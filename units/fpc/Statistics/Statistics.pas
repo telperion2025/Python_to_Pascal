@@ -10,9 +10,12 @@ unit Statistics;
   v0.1 scope:
     - Float-only data (open arrays of Double). Python's exact-Fraction
       machinery (_sum/_ss partials keyed by denominator) is substituted by
-      exact compensated summation (Shewchuk fsum) plus a two-pass
-      deviation sum; this preserves observable results for float inputs
-      while avoiding a Fraction dependency until the BigNum unit exists.
+      MathX.Fsum (CPython math.fsum port incl. specials) plus a two-pass
+      deviation sum, and dot products by MathX.SumProd; this preserves
+      observable results for float inputs while avoiding a Fraction
+      dependency until the BigNum unit exists. Note EMathError from
+      MathX may escape mean-like entry points on intermediate overflow
+      (CPython raises OverflowError there).
     - NormalDist is deferred (depends on the RandomX unit and erf; see
       PLAN.md M2+).
     - correlation(method='ranked') (Spearman) is implemented via a
@@ -107,120 +110,13 @@ function LinearRegression(const X, Y: array of Double;
 implementation
 
 uses
-  Math, Bisect;
+  Math, Bisect, MathX;
 
 // ---- Private utilities ----------------------------------------------
 
-{ fsum: exact floating point summation (Shewchuk's algorithm, the same one
-  behind Python's math.fsum; finite inputs only - non-finite values are not
-  special-cased as in CPython and propagate through the partials). Partials
-  are non-overlapping, increasing magnitudes; consumed partials are compacted
-  away in place and the running sum replaces them (partials[W:] = [X]).
-  The final pass sums the partials exactly from the top (largest) down,
-  stopping when the sum becomes inexact, with CPython's half-even fix-up. }
-function FSum(const Data: array of Double): Double;
-var
-  Partials: array of Double = nil;
-  X, Y, Hi, Lo, Yr: Double;
-  I, J, K, N, W, Cap: Integer;
-
-  procedure Grow;
-  begin
-    if K >= Cap then
-    begin
-      Cap := Cap * 2;
-      SetLength(Partials, Cap);
-    end;
-  end;
-
-begin
-  Cap := 16;
-  SetLength(Partials, Cap);
-  K := 0;
-  for I := 0 to High(Data) do
-  begin
-    X := Data[I];
-    W := 0;
-    N := K;   { inner loop runs over the partials present on entry }
-    for J := 0 to N - 1 do
-    begin
-      Y := Partials[J];
-      if Abs(X) < Abs(Y) then
-      begin
-        Lo := X; X := Y; Y := Lo;   { swap so |X| >= |Y| }
-      end;
-      Hi := X + Y;
-      Yr := Hi - X;
-      Lo := Y - Yr;
-      if Lo <> 0.0 then
-      begin
-        Partials[W] := Lo;
-        Inc(W);
-      end;
-      X := Hi;
-    end;
-    K := W;   { consumed partials are dropped: partials[W:] = [X] }
-    if X <> 0.0 then
-    begin
-      Grow;
-      Partials[K] := X;
-      Inc(K);
-    end;
-  end;
-  { Final pass: sum the non-overlapping partials from the top down,
-    stopping when the sum becomes inexact. }
-  Result := 0.0;
-  Lo := 0.0;
-  if K > 0 then
-  begin
-    Dec(K);
-    Result := Partials[K];
-    while K > 0 do
-    begin
-      Dec(K);
-      X := Result;
-      Y := Partials[K];
-      Hi := X + Y;
-      Yr := Hi - X;
-      Lo := Y - Yr;
-      Result := Hi;
-      if Lo <> 0.0 then
-        Break;
-    end;
-    { Half-even fix-up across multiple partials (as in CPython). }
-    if (K > 0) and (((Lo < 0.0) and (Partials[K - 1] < 0.0)) or
-        ((Lo > 0.0) and (Partials[K - 1] > 0.0))) then
-    begin
-      Y := Lo * 2.0;
-      X := Result + Y;
-      Yr := X - Result;
-      if Y = Yr then
-        Result := X;
-    end;
-  end;
-end;
-
-{ sumprod: compensated dot product (Neumaier accumulation), stand-in for
-  Python 3.12 math.sumprod. }
-function SumProd(const X, Y: array of Double): Double;
-var
-  S, C, P, T: Double;
-  I: Integer;
-begin
-  S := 0.0;
-  C := 0.0;
-  for I := 0 to High(X) do
-  begin
-    P := X[I] * Y[I];
-    T := S + P;
-    if Abs(S) >= Abs(P) then
-      C := C + ((S - T) + P)
-    else
-      C := C + ((P - T) + S);
-    S := T;
-  end;
-  Result := S + C;
-end;
+{ Exact summation and dot products are delegated to the MathX unit
+  (MathX.Fsum / MathX.SumProd, the CPython math.fsum / math.sumprod
+  ports). }
 
 { _sum with a supplied centre: exact sum of squared deviations from Xbar,
   plus the count. Two-pass float translation of _ss(data, c). }
