@@ -83,8 +83,10 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   **Core done 2026-12-06** (see NOTICE.md): float64 contiguous arrays,
   broadcasting, reductions, reshape/transpose/concat/matmul.
 - **M8: Networking core** — StreamX, TelnetX (feeds Mac–Pi Phase 1), then
-  NetX and MachineX with the first per-target backends. StreamX/TelnetX
-  core done 2026-12-06 (see NOTICE.md); NetX/MachineX next.
+  NetX and MachineX with the first per-target backends. **Portable cores
+  done 2026-12-06** (see NOTICE.md): StreamX/TelnetX, NetX loopback
+  transport, MachineX simulated HAL. Per-target wire/hardware backends
+  remain subsequent work.
 - **M9: Down-ports begin** — first units translated to each of lisa_/mac_/tp_
   targets, proving the four-target flow.
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
