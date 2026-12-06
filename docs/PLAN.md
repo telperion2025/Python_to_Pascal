@@ -78,10 +78,11 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   further modules' golden files are added as their tests are regenerated).
 - **M4: Iteration + interchange** — IterUtils, FunctUtils, Json, Csv, Struct.
 - **M5: Data structures** — HashMap, then CollectionsX; BigNum, then Fractions.
-- **M6: Time series base** — DateTimeX.
+- **M6: Time series base** — DateTimeX. **Done 2026-12-06** (see NOTICE.md).
 - **M7: Array/matrix infrastructure** — NDArray (own design, NumPy-shaped).
 - **M8: Networking core** — StreamX, TelnetX (feeds Mac–Pi Phase 1), then
-  NetX and MachineX with the first per-target backends.
+  NetX and MachineX with the first per-target backends. StreamX/TelnetX
+  core done 2026-12-06 (see NOTICE.md); NetX/MachineX next.
 - **M9: Down-ports begin** — first units translated to each of lisa_/mac_/tp_
   targets, proving the four-target flow.
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
