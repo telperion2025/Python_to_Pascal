@@ -2,47 +2,59 @@
 
 ## Goal
 
-Give Free Pascal a Python-grade standard library of portable utility units,
-ported module by module, each with tests.
+Principally a **data-science-grade Pascal stack**: the portable heart of the
+Python standard library, then our own infrastructure, working toward a
+NumPy/Pandas-class stack in Pascal — in four dialect targets (FPC reference,
+plus Lisa, Mac, and Turbo Pascal down-ports).
 
-## Selection criteria (what makes a module worth porting)
+## Candidate assessment (scored 2026-12-06: usefulness × suitability)
 
-1. Broad day-to-day utility (it should come up in real programs).
-2. Portable core: the module's value is in pure logic, not OS or network plumbing.
-3. Maps cleanly to Pascal (records, arrays, plain functions) without fighting the language.
-4. Not already covered by FPC's RTL (e.g. basic `Math` exists; `statistics` does not).
+| Priority | Python module | Pascal unit | Extent | Why |
+| --- | --- | --- | --- | --- |
+| 1 | statistics | Statistics | Full | the heart of the ask; pure Python |
+| 1 | random | RandomX | Full | MT19937 core + distributions, bit-identical to CPython |
+| 1 | heapq | Heap | Full | priority queues underpin sampling/scheduling; tiny |
+| 1 | bisect | Bisect | Full | binary search; tiny |
+| 2 | itertools | IterUtils | Full | iteration plumbing for everything downstream |
+| 2 | functools | FunctUtils | Partial (reduce, partial, cmp_to_key) | key functions for sorting/grouping |
+| 2 | json | Json | Partial (parse/dump core) | data interchange for tabular data |
+| 2 | csv | Csv | Full | tabular I/O for the Pandas-class future |
+| 3 | datetime (core) | DateTimeX | Partial (no tz database) | time series |
+| 3 | collections | CollectionsX (+HashMap prereq) | Partial (Counter, deque, defaultdict) | needs HashMap unit first |
+| 3 | fractions | Fractions (needs BigNum) | Full after BigNum | exact rational arithmetic |
+| 3 | decimal | Decimal | Deferred | libmpdec port is a campaign of its own |
+| 4 | textwrap, string | TextWrap, StringUtils | Partial | utility, not data science |
 
-## Porting queue (draft order)
-
-| Priority | Python module | Pascal unit | Notes |
-| --- | --- | --- | --- |
-| 1 | itertools | IterUtils | iterator records / for-in support |
-| 1 | functools.partial, reduce | FunctUtils | function/proc-of-object patterns |
-| 2 | statistics | Statistics | mean, median, stdev, quantiles |
-| 2 | collections.Counter, deque | CollectionsX | generics-based |
-| 3 | datetime (core) | DateTimeX | date/timedelta arithmetic |
-| 3 | random (core distributions) | RandomX | seeded LCG/Mersenne, own implementation |
-| 4 | heapq | Heap | generic binary heap |
-| 4 | bisect | Bisect | binary search on arrays |
-| 5 | string helpers | StringUtils | Templates, formatting helpers |
-| 5 | textwrap | TextWrap | indentation-aware wrapping |
-
-Off-limits for now: anything whose value is CPython runtime integration
-(`ctypes`, `inspect`, `asyncio`), OS-bound modules, and network stacks.
+Off-limits: OS-bound, network, CPython-runtime-bound modules; `re` (a second
+project; revisit last).
 
 ## Milestones
 
-- **M0: Scaffold** (done) - repo structure, style guide, porting guide, template unit.
-- **M1: First port end-to-end** - itertools (IterUtils) with tests, proving the workflow.
-- **M2: Three units shipped** - IterUtils, FunctUtils, Statistics.
-- **M3: Golden tests** - harness that generates known-answer tests by running
-  Python 3 on the host and diffing against Pascal output.
-- **M4: Packaging** - single umbrella `PyUnits` unit, build script, fpcunit integration.
+- **M0: Scaffold** (done 2026-12-06) - repo structure, doctrine, style guide,
+  porting guide, template unit.
+- **M1: First port end-to-end** - Statistics (translate `Lib/statistics.py`),
+  proving the workflow incl. NOTICE.md.
+- **M2: The numeric base** - Statistics, RandomX, Heap, Bisect shipped
+  (the cheap data-science core).
+- **M3: Golden-test harness** - `src/golddump`: Python 3 generates
+  known-answer files; Pascal tests diff against them. RandomX should be
+  bit-identical to CPython, making exact golden diffs possible.
+- **M4: Iteration + interchange** - IterUtils, FunctUtils, Json, Csv.
+- **M5: Data structures** - HashMap, then CollectionsX; BigNum, then Fractions.
+- **M6: Time series base** - DateTimeX.
+- **M7: Array/matrix infrastructure** - own Pascal ndarray-class unit
+  (the NumPy-shaped keystone; not a Python port, our design).
+- **M8: Down-ports begin** - first unit translated to each of lisa_, mac_,
+  tp_ targets, proving the four-target flow.
+- **M9+ (endgame)** - toward a NumPy/Pandas-class stack: ndarray + dataframe
+  units, columnar ops, group-by, aggregation.
 
 ## Definition of done for a port
 
 - [ ] Unit compiles warning-free in `{$mode objfpc}` + `{$H+}`
+- [ ] Two layers respected: core portable, veneer FPC-only and logic-free
 - [ ] Public API documented in header comments
-- [ ] Known-answer tests pass, including edge cases (empty input, single element)
-- [ ] Where feasible, outputs cross-checked against CPython behaviour
-- [ ] PLAN.md status table updated
+- [ ] Known-answer tests pass, including edge cases (empty input, one element)
+- [ ] Outputs cross-checked against CPython where feasible
+- [ ] NOTICE.md entry added (attribution + change summary)
+- [ ] PLAN.md queue updated
