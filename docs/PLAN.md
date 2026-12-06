@@ -138,6 +138,9 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   source temp-checked (see NOTICE.md).
   HarnessX subset followed: tp_/mac_ verified 22/22 each, lisa_
   source temp-checked (see NOTICE.md).
+  Json subset followed: tp_/mac_ verified 45/45 each, lisa_ source
+  temp-checked (see NOTICE.md). All 25 FPC units now have dialect
+  versions in all three down-level targets.
   Struct subset followed: tp_/mac_ verified 40/40 each, lisa_ source
   temp-checked (see NOTICE.md).
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
