@@ -16,10 +16,10 @@ unit Statistics;
       dependency until the BigNum unit exists. Note EMathError from
       MathX may escape mean-like entry points on intermediate overflow
       (CPython raises OverflowError there).
-    - NormalDist is implemented except samples() (needs the RandomX
-      unit's gauss), operator syntax and __repr__/__hash__ (named
-      functions NormalDistAdd/... below instead; record assignment
-      copies state). FPC traps EInvalidOp on ordered comparisons with
+    - NormalDist is implemented; samples() is NormalDistSamples /
+      NormalDistSamplesSeeded via RandomX.Gauss. Operator syntax and
+      __repr__/__hash__ have no core analogue (named functions
+      NormalDistAdd/... instead; record assignment copies state). FPC traps EInvalidOp on ordered comparisons with
       NaN: NormalDist guards NaN before comparisons, other routines in
       this unit do not yet (documented follow-up, see MathX NOTICE).
     - correlation(method='ranked') (Spearman) is implemented via a
@@ -51,7 +51,7 @@ unit Statistics;
 interface
 
 uses
-  SysUtils;
+  SysUtils, RandomX;
 
 type
   { Public dynamic-array type. Down-level ports substitute caller buffers. }
@@ -130,6 +130,12 @@ procedure NormalDistQuantiles(const D: TNormalDist;
   out Cuts: TDoubleArray; N: Integer = 4);
 function NormalDistOverlap(const A, B: TNormalDist): Double;
 function NormalDistZscore(const D: TNormalDist; X: Double): Double;
+{ samples(): Python draws via Random.gauss (stateful); the seeded form
+  mirrors samples(n, seed=...) with a fresh RandomX state. }
+procedure NormalDistSamples(const D: TNormalDist;
+  var State: TRandomState; N: Integer; out Result: TDoubleArray);
+procedure NormalDistSamplesSeeded(const D: TNormalDist; N: Integer;
+  Seed: Int64; out Result: TDoubleArray);
 { Python properties .mean/.median/.mode/.stdev/.variance }
 function NormalDistMean(const D: TNormalDist): Double;
 function NormalDistMedian(const D: TNormalDist): Double;
@@ -922,6 +928,26 @@ begin
     raise EStatisticsError.Create(
       'zscore() not defined when sigma is zero');
   Result := (X - D.Mu) / D.Sigma;
+end;
+
+procedure NormalDistSamples(const D: TNormalDist;
+  var State: TRandomState; N: Integer; out Result: TDoubleArray);
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, N);
+  for I := 0 to N - 1 do
+    Result[I] := RandomX.Gauss(State, D.Mu, D.Sigma);
+end;
+
+procedure NormalDistSamplesSeeded(const D: TNormalDist; N: Integer;
+  Seed: Int64; out Result: TDoubleArray);
+var
+  S: TRandomState;
+begin
+  RandomX.SeedInt(S, Seed);
+  NormalDistSamples(D, S, N, Result);
 end;
 
 function NormalDistMean(const D: TNormalDist): Double;

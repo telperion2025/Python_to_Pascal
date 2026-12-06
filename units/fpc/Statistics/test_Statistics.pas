@@ -7,7 +7,7 @@ program test_Statistics;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Math, Statistics;
+  SysUtils, Math, RandomX, Statistics;
 
 var
   PassCount, FailCount: Integer;
@@ -48,6 +48,7 @@ var
   Empty: TDoubleArray;
   LR: TLinearRegression;
   ND: TNormalDist;
+  RS: TRandomState;
 
 begin
   PassCount := 0;
@@ -262,6 +263,26 @@ begin
     'normaldist equal golden');
   Check(not NormalDistEqual(NormalDist(1, 2), NormalDist(1, 3)),
     'normaldist not equal golden');
+  NormalDistSamplesSeeded(NormalDist(10, 2), 3, 42, Cuts);
+  Check(Length(Cuts) = 3, 'normaldist samples count');
+  if Length(Cuts) = 3 then
+  begin
+    { 3.12 semantics: samples draws via Random.gauss (3.14 changed to
+      inverse-CDF; this repo pins 3.12). }
+    CheckNear(9.711819340844142, Cuts[0], 'normaldist samples seeded[0] golden');
+    CheckNear(9.654192799336961, Cuts[1], 'normaldist samples seeded[1] golden');
+    CheckNear(9.777368276864674, Cuts[2], 'normaldist samples seeded[2] golden');
+  end;
+  SeedInt(RS, 7);
+  NormalDistSamples(NormalDist(), RS, 4, Cuts);
+  Check(Length(Cuts) = 4, 'normaldist samples stateful count');
+  if Length(Cuts) = 4 then
+  begin
+    CheckNear(-0.2558802884476004, Cuts[0], 'normaldist samples stateful[0] golden');
+    CheckNear(0.511431512516514, Cuts[1], 'normaldist samples stateful[1] golden');
+    CheckNear(-0.22609616478310476, Cuts[2], 'normaldist samples stateful[2] golden');
+    CheckNear(-0.3150684223311854, Cuts[3], 'normaldist samples stateful[3] golden');
+  end;
 
   // === Edge cases: exceptions (StatisticsError) ===
 
