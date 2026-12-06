@@ -114,6 +114,8 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   verified 38/38 each, lisa_ source temp-checked (see NOTICE.md).
   MathX subset followed: tp_/mac_ verified 72/72 each, lisa_ source
   temp-checked (see NOTICE.md).
+  Statistics subset followed (over tp_mathx/tp_bisect): tp_/mac_
+  verified 38/38 each, lisa_ source temp-checked (see NOTICE.md).
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
   ops, group-by, aggregation; Mac–Pi Phase 2 harness protocol on top of
   TelnetX/StreamX. Tables core v0.1 done 2026-12-06 (see NOTICE.md):
