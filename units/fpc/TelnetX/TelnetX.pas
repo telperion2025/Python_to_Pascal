@@ -235,19 +235,21 @@ begin
   case Command of
     TEL_DO:
       begin
-        SetLength(Result, 2);
-        Result[0] := Byte(TEL_WILL);
-        Result[1] := Option;
+        SetLength(Result, 3);
+        Result[0] := Byte(TEL_IAC);
+        Result[1] := Byte(TEL_WILL);
+        Result[2] := Option;
         if not Accept then
-          Result[0] := Byte(TEL_WONT);
+          Result[1] := Byte(TEL_WONT);
       end;
     TEL_WILL:
       begin
-        SetLength(Result, 2);
-        Result[0] := Byte(TEL_DO);
-        Result[1] := Option;
+        SetLength(Result, 3);
+        Result[0] := Byte(TEL_IAC);
+        Result[1] := Byte(TEL_DO);
+        Result[2] := Option;
         if not Accept then
-          Result[0] := Byte(TEL_DONT);
+          Result[1] := Byte(TEL_DONT);
       end;
     else
       { DONT/WONT and other commands get no response }

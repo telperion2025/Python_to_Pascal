@@ -126,13 +126,13 @@ begin
   Chunk[1] := 255;
   Chunk[2] := 2;
   CheckBytes([1, 255, 255, 2], TelnetEscapeData(Chunk), 'escape data doubles IAC');
-  CheckBytes([251, 1], TelnetRespondNegotiation(253, 1, True),
+  CheckBytes([255, 251, 1], TelnetRespondNegotiation(253, 1, True),
     'respond DO accept -> WILL');
-  CheckBytes([252, 1], TelnetRespondNegotiation(253, 1, False),
+  CheckBytes([255, 252, 1], TelnetRespondNegotiation(253, 1, False),
     'respond DO refuse -> WONT');
-  CheckBytes([253, 3], TelnetRespondNegotiation(251, 3, True),
+  CheckBytes([255, 253, 3], TelnetRespondNegotiation(251, 3, True),
     'respond WILL accept -> DO');
-  CheckBytes([254, 3], TelnetRespondNegotiation(251, 3, False),
+  CheckBytes([255, 254, 3], TelnetRespondNegotiation(251, 3, False),
     'respond WILL refuse -> DONT');
   Check(Length(TelnetRespondNegotiation(254, 1, True)) = 0,
     'respond DONT no reply');

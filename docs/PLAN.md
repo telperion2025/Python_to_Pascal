@@ -99,6 +99,8 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   TelnetX/StreamX. Tables core v0.1 done 2026-12-06 (see NOTICE.md):
   float64 columns, filter/sort/head/select, NaN-skipping reductions,
   group-by aggregation. String columns/indexes/joins deferred.
+  Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
+  NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md).
 
 ## Definition of done for a port
 
