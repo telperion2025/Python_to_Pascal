@@ -14,11 +14,17 @@ unit FunctUtils;
       (CallPartialBinaryWith) or preset too (CallPartialBinary).
       Python's arbitrary *args/**keywords partial has no
       portable-core analogue.
-    - lru_cache/cache/cached_property, singledispatch, total_ordering,
-      wraps/update_wrapper and partialmethod are not ported: they need
-      callable-object metadata, descriptor protocols or dynamic type
-      dispatch that the portable core cannot express (documented gap;
-      some become possible once HashMap exists).
+    - lru_cache is ported for unary Double->Double functions as
+      TLRUCache (HashMap-backed): LRUCacheCreate (bounded; a negative
+      maxsize disables caching, as in CPython 3.12),
+      LRUCacheCreateUnbounded (Python maxsize=None) and
+      LRUCacheCreateDefault (Python's default maxsize=128), plus
+      hit/miss/size/maxsize accessors and LRUCacheClear (resets the
+      statistics, as cache_clear does). typed=True is inapplicable:
+      the single argument type is fixed. cached_property,
+      singledispatch, total_ordering, wraps/update_wrapper and
+      partialmethod remain unported (descriptor/dynamic-dispatch
+      machinery the portable core cannot express).
     - SortWithComparator is stable, like Python's sort through
       cmp_to_key; SortByKey is likewise stable.
     - Argument order follows the repository data-first convention
@@ -37,7 +43,7 @@ unit FunctUtils;
 interface
 
 uses
-  SysUtils;
+  SysUtils, HashMap;
 
 type
   EFunctError = class(EArgumentException);
@@ -74,6 +80,31 @@ procedure SortWithComparator(const A: array of Double;
   Cmp: TCompareFunc; out Result: TDoubleArray);
 procedure SortByKey(const A: array of Double; Key: TKeyFunc;
   out Result: TDoubleArray);
+
+{ functools.lru_cache adaptation (unary Double->Double). The cache
+  record must not be copied by value after use (the HashMap inside is
+  shared by assignment, as elsewhere in the stack). }
+type
+  TLRUCache = record
+    Func: TKeyFunc;
+    MaxSize: Integer;        { 0 = caching disabled }
+    Unbounded: Boolean;
+    Map: THashMap;           { Double key -> computed value }
+    Order: TDoubleArray;     { keys, LRU first, MRU last }
+    Hits: Int64;
+    Misses: Int64;
+  end;
+
+function LRUCacheCreate(Func: TKeyFunc; MaxSize: Integer): TLRUCache;
+function LRUCacheCreateUnbounded(Func: TKeyFunc): TLRUCache;
+function LRUCacheCreateDefault(Func: TKeyFunc): TLRUCache;
+function LRUCacheCall(var C: TLRUCache; X: Double): Double;
+procedure LRUCacheClear(var C: TLRUCache);
+function LRUCacheHits(const C: TLRUCache): Int64;
+function LRUCacheMisses(const C: TLRUCache): Int64;
+function LRUCacheSize(const C: TLRUCache): Integer;
+function LRUCacheMaxSize(const C: TLRUCache): Integer;
+function LRUCacheIsUnbounded(const C: TLRUCache): Boolean;
 
 implementation
 
@@ -202,6 +233,124 @@ begin
     Result[J + 1] := V;
     Keys[J + 1] := KV;
   end;
+end;
+
+// ---- lru_cache adaptation ----------------------------------------------------
+
+procedure CacheTouch(var C: TLRUCache; X: Double);
+var
+  I, J: Integer;
+begin
+  for I := 0 to High(C.Order) do
+    if C.Order[I] = X then
+    begin
+      for J := I to High(C.Order) - 1 do
+        C.Order[J] := C.Order[J + 1];
+      C.Order[High(C.Order)] := X;
+      Exit;
+    end;
+end;
+
+procedure CacheEvictLRU(var C: TLRUCache);
+var
+  I: Integer;
+begin
+  HashMapDelete(C.Map, DoubleKeyBytes(C.Order[0]));
+  for I := 0 to High(C.Order) - 1 do
+    C.Order[I] := C.Order[I + 1];
+  SetLength(C.Order, Length(C.Order) - 1);
+end;
+
+function LRUCacheCreate(Func: TKeyFunc; MaxSize: Integer): TLRUCache;
+begin
+  if not Assigned(Func) then
+    raise EFunctError.Create('lru_cache func must not be nil');
+  Result.Func := Func;
+  if MaxSize < 0 then
+    MaxSize := 0;  { CPython 3.12: negative maxsize behaves as 0 }
+  Result.MaxSize := MaxSize;
+  Result.Unbounded := False;
+  HashMapInit(Result.Map);
+  Result.Order := nil;
+  Result.Hits := 0;
+  Result.Misses := 0;
+end;
+
+function LRUCacheCreateUnbounded(Func: TKeyFunc): TLRUCache;
+begin
+  Result := LRUCacheCreate(Func, 0);
+  Result.Unbounded := True;
+end;
+
+function LRUCacheCreateDefault(Func: TKeyFunc): TLRUCache;
+begin
+  Result := LRUCacheCreate(Func, 128);
+end;
+
+function LRUCacheCall(var C: TLRUCache; X: Double): Double;
+var
+  Found: Boolean;
+begin
+  if Assigned(C.Func) = False then
+    raise EFunctError.Create('lru_cache func must not be nil');
+  if (not C.Unbounded) and (C.MaxSize = 0) then
+  begin
+    Inc(C.Misses);
+    Result := C.Func(X);
+    Exit;
+  end;
+  Found := HashMapGetDouble(C.Map, X, Result);
+  if Found then
+  begin
+    Inc(C.Hits);
+    CacheTouch(C, X);
+  end
+  else
+  begin
+    Inc(C.Misses);
+    Result := C.Func(X);
+    HashMapPutDouble(C.Map, X, Result);
+    SetLength(C.Order, Length(C.Order) + 1);
+    C.Order[High(C.Order)] := X;
+    if (not C.Unbounded) and (Length(C.Order) > C.MaxSize) then
+      CacheEvictLRU(C);
+  end;
+end;
+
+procedure LRUCacheClear(var C: TLRUCache);
+begin
+  HashMapClear(C.Map);
+  C.Order := nil;
+  C.Hits := 0;
+  C.Misses := 0;
+end;
+
+function LRUCacheHits(const C: TLRUCache): Int64;
+begin
+  Result := C.Hits;
+end;
+
+function LRUCacheMisses(const C: TLRUCache): Int64;
+begin
+  Result := C.Misses;
+end;
+
+function LRUCacheSize(const C: TLRUCache): Integer;
+begin
+  Result := Length(C.Order);
+end;
+
+function LRUCacheMaxSize(const C: TLRUCache): Integer;
+begin
+  if C.Unbounded then
+    Result := -1
+  else
+    Result := C.MaxSize;
+end;
+
+function LRUCacheIsUnbounded(const C: TLRUCache): Boolean;
+begin
+  Result := C.Unbounded;
 end;
 
 end.

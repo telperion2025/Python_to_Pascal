@@ -78,8 +78,18 @@ begin
 end;
 
 var
+  SquareCalls: Integer;
+
+function CountingSquare(const X: Double): Double;
+begin
+  Inc(SquareCalls);
+  Result := X * X;
+end;
+
+var
   R: TDoubleArray;
   P2: TPartialBinary;
+  Cache: TLRUCache;
 
 begin
   PassCount := 0;
@@ -117,6 +127,52 @@ begin
   SortByKey([], @AbsKey, R);
   Check(Length(R) = 0, 'sort empty golden');
 
+  // === lru_cache goldens (CPython 3.12 probe) ===
+
+  SquareCalls := 0;
+  Cache := LRUCacheCreate(@CountingSquare, 2);
+  Check(LRUCacheCall(Cache, 1) = 1, 'lru value 1 golden');
+  Check(LRUCacheCall(Cache, 2) = 4, 'lru value 2 golden');
+  Check(LRUCacheCall(Cache, 1) = 1, 'lru hit value golden');
+  Check(LRUCacheCall(Cache, 3) = 9, 'lru value 3 golden');
+  Check(LRUCacheCall(Cache, 2) = 4, 'lru evicted 2 recomputed golden');
+  Check(LRUCacheCall(Cache, 1) = 1, 'lru evicted 1 recomputed golden');
+  Check(SquareCalls = 5, 'lru underlying calls golden');
+  Check(LRUCacheHits(Cache) = 1, 'lru hits golden');
+  Check(LRUCacheMisses(Cache) = 5, 'lru misses golden');
+  Check(LRUCacheSize(Cache) = 2, 'lru currsize golden');
+  Check(LRUCacheMaxSize(Cache) = 2, 'lru maxsize golden');
+  Check(not LRUCacheIsUnbounded(Cache), 'lru bounded flag');
+
+  SquareCalls := 0;
+  Cache := LRUCacheCreate(@CountingSquare, 0);
+  LRUCacheCall(Cache, 5);
+  LRUCacheCall(Cache, 5);
+  Check(SquareCalls = 2, 'lru maxsize 0 never caches golden');
+  Check((LRUCacheHits(Cache) = 0) and (LRUCacheMisses(Cache) = 2) and
+    (LRUCacheSize(Cache) = 0), 'lru maxsize 0 stats golden');
+
+  Cache := LRUCacheCreate(@CountingSquare, -3);
+  LRUCacheCall(Cache, 5);
+  Check(LRUCacheMaxSize(Cache) = 0,
+    'lru negative maxsize behaves as 0 golden');
+
+  SquareCalls := 0;
+  Cache := LRUCacheCreateUnbounded(@CountingSquare);
+  LRUCacheCall(Cache, 1);
+  LRUCacheCall(Cache, 1);
+  LRUCacheCall(Cache, 2);
+  Check(SquareCalls = 2, 'lru unbounded calls golden');
+  Check(LRUCacheIsUnbounded(Cache), 'lru unbounded flag');
+  LRUCacheClear(Cache);
+  Check((LRUCacheHits(Cache) = 0) and (LRUCacheMisses(Cache) = 0) and
+    (LRUCacheSize(Cache) = 0), 'lru clear resets stats golden');
+  LRUCacheCall(Cache, 1);
+  Check(SquareCalls = 3, 'lru clear drops entries golden');
+
+  Cache := LRUCacheCreateDefault(@CountingSquare);
+  Check(LRUCacheMaxSize(Cache) = 128, 'lru default maxsize golden');
+
   // === Errors ===
 
   try
@@ -150,6 +206,14 @@ begin
   except
     on E: EFunctError do
       Check(True, 'sort nil comparator raises');
+  end;
+
+  try
+    Cache := LRUCacheCreate(nil, 2);
+    Check(False, 'lru nil func raises (no exception)');
+  except
+    on E: EFunctError do
+      Check(True, 'lru nil func raises');
   end;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
