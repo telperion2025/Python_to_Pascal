@@ -131,6 +131,38 @@ begin
   DT := DateTimeParse('2023-034', '%Y-%j');
   Check(S(DT) = '2023-02-03T00:00:00', 'strptime yday golden');
 
+  // Week-code parse goldens (CPython _strptime behaviour)
+  Check(S(DateTimeParse('2023 00 0', '%Y %U %w')) =
+    '2023-01-01T00:00:00', 'strptime %U week0 sunday golden');
+  Check(S(DateTimeParse('2023 01 3', '%Y %U %w')) =
+    '2023-01-04T00:00:00', 'strptime %U week1 wednesday golden');
+  Check(S(DateTimeParse('2023 52 6', '%Y %U %w')) =
+    '2023-12-30T00:00:00', 'strptime %U week52 saturday golden');
+  Check(S(DateTimeParse('2022 00 0', '%Y %U %w')) =
+    '2021-12-26T00:00:00', 'strptime %U week0 previous year golden');
+  Check(S(DateTimeParse('2022 01 6', '%Y %U %w')) =
+    '2022-01-08T00:00:00', 'strptime %U week1 saturday golden');
+  Check(S(DateTimeParse('2023 00 1', '%Y %W %w')) =
+    '2022-12-26T00:00:00', 'strptime %W week0 previous year golden');
+  Check(S(DateTimeParse('2023 01 1', '%Y %W %w')) =
+    '2023-01-02T00:00:00', 'strptime %W week1 monday golden');
+  Check(S(DateTimeParse('2023 01 0', '%Y %W %w')) =
+    '2023-01-08T00:00:00', 'strptime %W week1 sunday golden');
+  Check(S(DateTimeParse('2020 01 1', '%G %V %u')) =
+    '2019-12-30T00:00:00', 'strptime ISO 2020-W01 golden');
+  Check(S(DateTimeParse('2022 52 7', '%G %V %u')) =
+    '2023-01-01T00:00:00', 'strptime ISO spill golden');
+  Check(S(DateTimeParse('Thursday 2023 01', '%A %G %V')) =
+    '2023-01-05T00:00:00', 'strptime ISO weekday name golden');
+  Check(S(DateTimeParse('2023 01', '%Y %U')) =
+    '2023-01-01T00:00:00', 'strptime week w/o weekday defaults golden');
+  Check(DateFormat(DateCreate(2023, 1, 1), '%U %W %V %G %u %w %C') =
+    '01 00 52 2022 7 0 20', 'strftime week codes golden');
+  Check(DateFormat(DateCreate(2019, 12, 30), '%U %W %V %G %u %w %C') =
+    '52 52 01 2020 1 1 20', 'strftime ISO week1 golden');
+  Check(DateFormat(DateCreate(2020, 12, 31), '%U %W %V %G %u %w %C') =
+    '52 52 53 2020 4 4 20', 'strftime ISO week53 golden');
+
   // === Errors ===
 
   try
@@ -206,6 +238,43 @@ begin
   except
     on E: EDateTimeError do
       Check(True, 'timezone offset raises');
+  end;
+  try
+    DateTimeParse('20', '%C');
+    Check(False, 'percent C bad directive raises (no exception)');
+  except
+    on E: EDateTimeError do
+      Check(E.Message =
+        '''C'' is a bad directive in format ''%C''',
+        'percent C bad directive raises');
+  end;
+  try
+    DateTimeParse('2023 01', '%G %V');
+    Check(False, 'ISO missing weekday raises (no exception)');
+  except
+    on E: EDateTimeError do
+      Check(E.Message =
+        'ISO year directive ''%G'' must be used with the ISO week ' +
+        'directive ''%V'' and a weekday directive ' +
+        '(''%A'', ''%a'', ''%w'', or ''%u'').',
+        'ISO missing weekday raises');
+  end;
+  try
+    DateTimeParse('2021 53 1', '%G %V %u');
+    Check(False, 'ISO invalid week raises (no exception)');
+  except
+    on E: EDateTimeError do
+      Check(E.Message = 'Invalid week: 53', 'ISO invalid week raises');
+  end;
+  try
+    DateTimeParse('2023 01 1', '%Y %V %u');
+    Check(False, 'ISO with %Y raises (no exception)');
+  except
+    on E: EDateTimeError do
+      Check(E.Message =
+        'ISO week directive ''%V'' is incompatible with the year ' +
+        'directive ''%Y''. Use the ISO year ''%G'' instead.',
+        'ISO with %Y raises');
   end;
   try
     DateAddDays(DateCreate(9999, 12, 31), 1);

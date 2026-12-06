@@ -11,8 +11,11 @@ unit DateTimeX;
   v0.1 scope / adaptations:
     - Naive and fixed-offset timezones only (TTimezone = offset in
       seconds); tzinfo subclasses/DST rules are out of scope.
-    - strptime week-number codes (%U/%W/%V/%G) are rejected as
-      unsupported; %Z consumption is lenient.
+    - strptime/strftime week codes %U/%W (Sunday/Monday week numbers)
+      and ISO %V/%G/%u are supported, mirroring CPython _strptime
+      resolution (including year-boundary week-0 quirks and the
+      'must be used with' errors); %C formats but is a bad directive
+      on parse, as in CPython. %Z consumption is lenient.
     - fromisoformat accepts the common ISO forms (basic YYYYMMDD,
       extended YYYY-MM-DD, 'T'/space separator, fractional seconds,
       Z and ±HH:MM[:SS] offsets); week/ordinal date forms raise
@@ -873,6 +876,21 @@ begin
     Result := 1 + (Yday0 - FirstMondayOffset) div 7;
 end;
 
+procedure IsoCalendarInfo(const D: TDateRec;
+  out IsoYear, IsoWeek: Integer);
+var
+  OrdinalD, ThursdayOrd, Jan4Ord, Week1MondayOrd: Integer;
+  Jan4: TDateRec;
+begin
+  OrdinalD := DateOrdinal(D);
+  ThursdayOrd := OrdinalD - DateWeekday(D) + 3;
+  IsoYear := DateFromOrdinal(ThursdayOrd).Year;
+  Jan4 := DateCreate(IsoYear, 1, 4);
+  Jan4Ord := DateOrdinal(Jan4);
+  Week1MondayOrd := Jan4Ord - DateWeekday(Jan4);
+  IsoWeek := (OrdinalD - Week1MondayOrd) div 7 + 1;
+end;
+
 function TzNameFor(const DT: TDateTimeRec): string;
 begin
   if not DT.HasTz then
@@ -889,12 +907,13 @@ end;
 function FormatWithCodes(const DT: TDateTimeRec;
   const Fmt: string): string;
 var
-  I, WD, H12: Integer;
+  I, WD, H12, IsoY, IsoWk: Integer;
   Code: Char;
 begin
   Result := '';
   I := 1;
   WD := DateWeekday(DT.Date);
+  IsoCalendarInfo(DT.Date, IsoY, IsoWk);
   while I <= Length(Fmt) do
   begin
     if Fmt[I] <> '%' then
@@ -942,6 +961,10 @@ begin
       'w': Result := Result + IntToStr((WD + 1) mod 7);
       'U': Result := Result + PadNum(WeekNumberU(DT.Date), 2);
       'W': Result := Result + PadNum(WeekNumberW(DT.Date), 2);
+      'V': Result := Result + PadNum(IsoWk, 2);
+      'G': Result := Result + PadNum(IsoY, 4);
+      'u': Result := Result + IntToStr(DateIsoweekday(DT.Date));
+      'C': Result := Result + PadNum(DT.Date.Year div 100, 2);
       'z':
         if DT.HasTz then
           Result := Result + FormatOffset(DT.OffsetSeconds, False, False);
@@ -1003,6 +1026,10 @@ var
   Pos, FPos: Integer;
   Year, Month, Day, Hour, Minute, Second, Micro: Integer;
   YDay, PmFlag, Hour12: Integer;
+  WeekdayMon, WeekOfYear, IsoYear, IsoWeek: Integer;
+  WeekStartsMon, HasWeek, HasYearDir: Boolean;
+  CalcFirstWd, CalcDOW, CalcJulian, TmpOrd, TmpWeeks: Integer;
+  TmpDate: TDateRec;
   HasTz: Boolean;
   Offset: Integer;
   Code: Char;
@@ -1036,6 +1063,13 @@ begin
   YDay := 0;
   PmFlag := -1;
   Hour12 := -1;
+  WeekdayMon := -1;
+  WeekOfYear := -1;
+  IsoYear := -1;
+  IsoWeek := -1;
+  WeekStartsMon := False;
+  HasWeek := False;
+  HasYearDir := False;
   Pos := 1;
   FPos := 1;
   HasTz := False;
@@ -1069,7 +1103,11 @@ begin
             Mismatch;
           Inc(Pos);
         end;
-      'Y': Year := ReadDigits(4, 1);
+      'Y':
+        begin
+          Year := ReadDigits(4, 1);
+          HasYearDir := True;
+        end;
       'y':
         begin
           N := ReadDigits(2, 2);
@@ -1077,6 +1115,7 @@ begin
             Year := 1900 + N
           else
             Year := 2000 + N;
+          HasYearDir := True;
         end;
       'm': Month := ReadDigits(2, 1);
       'd', 'e':
@@ -1124,7 +1163,10 @@ begin
         begin
           if MatchNameAt(Input, Pos, WeekdayNamesLong, Idx, MLen) or
               MatchNameAt(Input, Pos, WeekdayNamesShort, Idx, MLen) then
-            Inc(Pos, MLen)
+          begin
+            WeekdayMon := Idx;
+            Inc(Pos, MLen);
+          end
           else
             Mismatch;
         end;
@@ -1148,7 +1190,38 @@ begin
           N := ReadDigits(1, 1);
           if N > 6 then
             Mismatch;
+          if N = 0 then
+            WeekdayMon := 6
+          else
+            WeekdayMon := N - 1;
         end;
+      'u':
+        begin
+          N := ReadDigits(1, 1);
+          if (N < 1) or (N > 7) then
+            Mismatch;
+          WeekdayMon := N - 1;
+        end;
+      'U':
+        begin
+          N := ReadDigits(2, 1);
+          if N > 53 then
+            Mismatch;
+          WeekOfYear := N;
+          HasWeek := True;
+          WeekStartsMon := False;
+        end;
+      'W':
+        begin
+          N := ReadDigits(2, 1);
+          if N > 53 then
+            Mismatch;
+          WeekOfYear := N;
+          HasWeek := True;
+          WeekStartsMon := True;
+        end;
+      'V': IsoWeek := ReadDigits(2, 1);
+      'G': IsoYear := ReadDigits(4, 1);
       'z':
         begin
           if (Pos <= Length(Input)) and
@@ -1172,9 +1245,9 @@ begin
               ((Input[Pos] >= 'a') and (Input[Pos] <= 'z'))) do
             Inc(Pos);
         end;
-      'U', 'W', 'V', 'G', 'C', 'u':
-        raise EDateTimeError.Create(
-          'unsupported strptime format code: %' + Code);
+      'C':
+        raise EDateTimeError.Create(Format(
+          '''%s'' is a bad directive in format ''%s''', [Code, Fmt]));
       else
         Mismatch;
     end;
@@ -1195,6 +1268,76 @@ begin
       DaysBeforeYear(Year) + YDay);
     Month := Result.Date.Month;
     Day := Result.Date.Day;
+  end;
+  { ISO week resolution (mirrors _strptime.py): %G requires %V and a
+    weekday directive; %j is incompatible with %G. }
+  if IsoYear >= 0 then
+  begin
+    if YDay > 0 then
+      raise EDateTimeError.Create(
+        'Day of the year directive ''%j'' is not compatible with ' +
+        'ISO year directive ''%G''. Use ''%Y'' instead.');
+    if (IsoWeek < 0) or (WeekdayMon < 0) then
+      raise EDateTimeError.Create(
+        'ISO year directive ''%G'' must be used with the ISO week ' +
+        'directive ''%V'' and a weekday directive ' +
+        '(''%A'', ''%a'', ''%w'', or ''%u'').');
+    { weeks in ISO year: 53 iff Jan 1 is Thursday, or Wednesday in a
+      leap year (Mon=0 weekday numbering) }
+    TmpOrd := DateWeekday(DateCreate(IsoYear, 1, 1));
+    TmpWeeks := 52;
+    if (TmpOrd = 3) or ((TmpOrd = 2) and IsLeapYear(IsoYear)) then
+      TmpWeeks := 53;
+    if (IsoWeek < 1) or (IsoWeek > TmpWeeks) then
+      raise EDateTimeError.CreateFmt('Invalid week: %d', [IsoWeek]);
+    TmpDate := DateCreate(IsoYear, 1, 4);
+    TmpOrd := DateOrdinal(TmpDate) - DateWeekday(TmpDate);
+    TmpDate := DateFromOrdinal(
+      TmpOrd + (IsoWeek - 1) * 7 + WeekdayMon);
+    Year := TmpDate.Year;
+    Month := TmpDate.Month;
+    Day := TmpDate.Day;
+  end
+  else if IsoWeek >= 0 then
+  begin
+    if (not HasYearDir) or (WeekdayMon < 0) then
+      raise EDateTimeError.Create(
+        'ISO week directive ''%V'' must be used with the ISO year ' +
+        'directive ''%G'' and a weekday directive ' +
+        '(''%A'', ''%a'', ''%w'', or ''%u'').');
+    raise EDateTimeError.Create(
+      'ISO week directive ''%V'' is incompatible with the year ' +
+      'directive ''%Y''. Use the ISO year ''%G'' instead.');
+  end;
+  { %U/%W resolution (mirrors _calc_julian_from_U_or_W); %j wins over
+    week numbers, and a week number without a weekday is ignored. }
+  if (IsoYear < 0) and (YDay = 0) and HasWeek and
+      (WeekdayMon >= 0) then
+  begin
+    CalcFirstWd := DateWeekday(DateCreate(Year, 1, 1));
+    CalcDOW := WeekdayMon;
+    if not WeekStartsMon then
+    begin
+      CalcFirstWd := (CalcFirstWd + 1) mod 7;
+      CalcDOW := (CalcDOW + 1) mod 7;
+    end;
+    if WeekOfYear = 0 then
+      CalcJulian := 1 + CalcDOW - CalcFirstWd
+    else
+      CalcJulian := 1 + ((7 - CalcFirstWd) mod 7) +
+        7 * (WeekOfYear - 1) + CalcDOW;
+    if CalcJulian <= 0 then
+    begin
+      Dec(Year);
+      if IsLeapYear(Year) then
+        CalcJulian := CalcJulian + 366
+      else
+        CalcJulian := CalcJulian + 365;
+    end;
+    TmpDate := DateFromOrdinal(DaysBeforeYear(Year) + CalcJulian);
+    Year := TmpDate.Year;
+    Month := TmpDate.Month;
+    Day := TmpDate.Day;
   end;
   Result.Date := DateCreate(Year, Month, Day);
   Result.Time := TimeCreate(Hour, Minute, Second, Micro);
