@@ -124,6 +124,8 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   source temp-checked (see NOTICE.md).
   TelnetX subset followed: tp_/mac_ verified 28/28 each, lisa_
   source temp-checked (see NOTICE.md).
+  DateTimeX subset followed: tp_/mac_ verified 67/67 each, lisa_
+  source temp-checked (see NOTICE.md).
   Struct subset followed: tp_/mac_ verified 40/40 each, lisa_ source
   temp-checked (see NOTICE.md).
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
