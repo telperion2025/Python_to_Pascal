@@ -100,6 +100,9 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   each, lisa_formatx source temp-checked (see NOTICE.md).
   HashMap subset followed: tp_hashmap/mac_hashmap verified 36/36
   each, lisa_hashmap source temp-checked (see NOTICE.md).
+  CollectionsX subset (deque/CounterS/ChainMap over the dialect
+  hash maps) followed: tp_/mac_ verified 40/40 each, lisa_ source
+  temp-checked (see NOTICE.md).
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
   ops, group-by, aggregation; Mac–Pi Phase 2 harness protocol on top of
   TelnetX/StreamX. Tables core v0.1 done 2026-12-06 (see NOTICE.md):
