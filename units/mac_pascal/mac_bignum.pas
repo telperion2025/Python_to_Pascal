@@ -6,8 +6,9 @@ unit mac_bignum;
   following Python int semantics): sign-magnitude integers with
   128 little-endian 32-bit limbs, decimal string conversion,
   add/sub/mul, comparison, and small (LongWord) multiply/divide.
-  Floor divmod by big operands, shifts, pow, gcd and base
-  conversion beyond decimal are documented gaps in this subset.
+  Shifts, pow, gcd and base conversion beyond decimal are
+  documented gaps in this subset. Big divmod is truncating
+  (remainder sign follows the dividend).
 
   Errors set mac_LastError:
     0 = no error
@@ -56,6 +57,8 @@ procedure mac_BigMul(var A: mac_BigVal; var B: mac_BigVal;
 procedure mac_BigMulSmall(var A: mac_BigVal; M: LongWord);
 function mac_BigDivModSmall(var A: mac_BigVal; D: LongWord;
   var Q: mac_BigVal): LongWord;
+function mac_BigDivMod(var A: mac_BigVal; var B: mac_BigVal;
+  var Q: mac_BigVal; var R: mac_BigVal): Boolean;
 
 implementation
 
@@ -440,6 +443,113 @@ begin
   end;
   Normalize(Q);
   mac_BigDivModSmall := LongWord(Rem);
+end;
+
+function GetBit(var A: mac_BigVal; Bit: Integer): LongWord;
+begin
+  GetBit := (A.Limbs[Bit div 32] shr (Bit mod 32)) and 1;
+end;
+
+procedure SetBit(var A: mac_BigVal; Bit: Integer);
+begin
+  A.Limbs[Bit div 32] := A.Limbs[Bit div 32] or
+    (LongWord(1) shl (Bit mod 32));
+  if A.Len < (Bit div 32) + 1 then
+    A.Len := (Bit div 32) + 1;
+end;
+
+procedure ShiftLeft1(var X: mac_BigVal);
+var
+  I: Integer;
+  Carry, NewCarry: LongWord;
+begin
+  Carry := 0;
+  for I := 0 to X.Len - 1 do
+  begin
+    NewCarry := X.Limbs[I] shr 31;
+    X.Limbs[I] := (X.Limbs[I] shl 1) or Carry;
+    Carry := NewCarry;
+  end;
+  if Carry <> 0 then
+  begin
+    if X.Len < mac_MaxLimbs then
+    begin
+      X.Limbs[X.Len] := Carry;
+      X.Len := X.Len + 1;
+    end
+    else
+      mac_LastError := mac_ErrOverflow;
+  end;
+  if X.Len > 0 then
+    X.Sign := 1;
+end;
+
+procedure DivModMag(var A: mac_BigVal; var B: mac_BigVal;
+  var Q: mac_BigVal; var R: mac_BigVal);
+var
+  Rem, Tmp: mac_BigVal;
+  Bit, TopBit, TopLimb: Integer;
+begin
+  mac_BigInit(Q);
+  mac_BigInit(Rem);
+  mac_BigInit(R);
+  if CompareMag(A, B) < 0 then
+  begin
+    R := A;
+    Exit;
+  end;
+  TopLimb := A.Len - 1;
+  TopBit := 31;
+  while (TopBit > 0) and (GetBit(A, TopLimb * 32 + TopBit) = 0) do
+    Dec(TopBit);
+  for Bit := TopLimb * 32 + TopBit downto 0 do
+  begin
+    ShiftLeft1(Rem);
+    if GetBit(A, Bit) = 1 then
+      AddSmall(Rem, 1);
+    if CompareMag(Rem, B) >= 0 then
+    begin
+      SubMag(Rem, B, Tmp);
+      Rem := Tmp;
+      if Rem.Len > 0 then
+        Rem.Sign := 1;
+      SetBit(Q, Bit);
+    end;
+  end;
+  R := Rem;
+  if Q.Len > 0 then
+    Normalize(Q);
+end;
+
+function mac_BigDivMod(var A: mac_BigVal; var B: mac_BigVal;
+  var Q: mac_BigVal; var R: mac_BigVal): Boolean;
+var
+  MA, MB: mac_BigVal;
+begin
+  mac_LastError := mac_ErrNone;
+  if B.Sign = 0 then
+  begin
+    mac_LastError := mac_ErrDivZero;
+    mac_BigDivMod := False;
+    Exit;
+  end;
+  MA := A;
+  if MA.Sign < 0 then
+    MA.Sign := 1;
+  MB := B;
+  if MB.Sign < 0 then
+    MB.Sign := 1;
+  DivModMag(MA, MB, Q, R);
+  if Q.Len > 0 then
+  begin
+    if (A.Sign < 0) xor (B.Sign < 0) then
+      Q.Sign := -1
+    else
+      Q.Sign := 1;
+  end;
+  if R.Len > 0 then
+    R.Sign := A.Sign;
+  mac_BigDivMod := True;
 end;
 
 function mac_BigFromString(S: string): mac_BigVal;

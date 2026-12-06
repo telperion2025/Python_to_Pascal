@@ -118,6 +118,31 @@ begin
   Rem := lisa_BigDivModSmall(A, 0, Q);
   Check(lisa_LastError = lisa_ErrDivZero, 'divmod zero error code');
 
+  { Big divmod (truncating) }
+  A := lisa_BigFromString('18446744073709551616');
+  B := lisa_BigFromString('3');
+  Check(lisa_BigDivMod(A, B, Q, R), 'big divmod succeeds');
+  CheckStr(Q, '6148914691236517205', 'big divmod quotient golden');
+  CheckStr(R, '1', 'big divmod remainder golden');
+  A := lisa_BigFromString('121932631112635269');
+  B := lisa_BigFromString('123456789');
+  Check(lisa_BigDivMod(A, B, Q, R), 'big divmod exact succeeds');
+  CheckStr(Q, '987654321', 'big divmod exact quotient golden');
+  Check(lisa_BigIsZero(R), 'big divmod exact remainder zero golden');
+  A := lisa_BigFromString('1000000000000000000000000000000');
+  B := lisa_BigFromString('7');
+  lisa_BigDivMod(A, B, Q, R);
+  CheckStr(Q, '142857142857142857142857142857', 'big divmod 10^30 golden');
+  CheckStr(R, '1', 'big divmod 10^30 remainder golden');
+  A := lisa_BigFromString('-7');
+  B := lisa_BigFromString('2');
+  lisa_BigDivMod(A, B, Q, R);
+  CheckStr(Q, '-3', 'big divmod trunc quotient golden');
+  CheckStr(R, '-1', 'big divmod trunc remainder golden');
+  B := lisa_BigFromString('0');
+  Check(not lisa_BigDivMod(A, B, Q, R), 'big divmod by zero fails');
+  Check(lisa_LastError = lisa_ErrDivZero, 'big divmod zero error code');
+
   { NegAbs }
   A := lisa_BigFromString('-77');
   lisa_BigAbs(A);

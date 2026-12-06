@@ -118,6 +118,31 @@ begin
   Rem := tp_BigDivModSmall(A, 0, Q);
   Check(tp_LastError = tp_ErrDivZero, 'divmod zero error code');
 
+  { Big divmod (truncating) }
+  A := tp_BigFromString('18446744073709551616');
+  B := tp_BigFromString('3');
+  Check(tp_BigDivMod(A, B, Q, R), 'big divmod succeeds');
+  CheckStr(Q, '6148914691236517205', 'big divmod quotient golden');
+  CheckStr(R, '1', 'big divmod remainder golden');
+  A := tp_BigFromString('121932631112635269');
+  B := tp_BigFromString('123456789');
+  Check(tp_BigDivMod(A, B, Q, R), 'big divmod exact succeeds');
+  CheckStr(Q, '987654321', 'big divmod exact quotient golden');
+  Check(tp_BigIsZero(R), 'big divmod exact remainder zero golden');
+  A := tp_BigFromString('1000000000000000000000000000000');
+  B := tp_BigFromString('7');
+  tp_BigDivMod(A, B, Q, R);
+  CheckStr(Q, '142857142857142857142857142857', 'big divmod 10^30 golden');
+  CheckStr(R, '1', 'big divmod 10^30 remainder golden');
+  A := tp_BigFromString('-7');
+  B := tp_BigFromString('2');
+  tp_BigDivMod(A, B, Q, R);
+  CheckStr(Q, '-3', 'big divmod trunc quotient golden');
+  CheckStr(R, '-1', 'big divmod trunc remainder golden');
+  B := tp_BigFromString('0');
+  Check(not tp_BigDivMod(A, B, Q, R), 'big divmod by zero fails');
+  Check(tp_LastError = tp_ErrDivZero, 'big divmod zero error code');
+
   { NegAbs }
   A := tp_BigFromString('-77');
   tp_BigAbs(A);

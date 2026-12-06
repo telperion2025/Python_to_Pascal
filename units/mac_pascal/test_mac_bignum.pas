@@ -118,6 +118,31 @@ begin
   Rem := mac_BigDivModSmall(A, 0, Q);
   Check(mac_LastError = mac_ErrDivZero, 'divmod zero error code');
 
+  { Big divmod (truncating) }
+  A := mac_BigFromString('18446744073709551616');
+  B := mac_BigFromString('3');
+  Check(mac_BigDivMod(A, B, Q, R), 'big divmod succeeds');
+  CheckStr(Q, '6148914691236517205', 'big divmod quotient golden');
+  CheckStr(R, '1', 'big divmod remainder golden');
+  A := mac_BigFromString('121932631112635269');
+  B := mac_BigFromString('123456789');
+  Check(mac_BigDivMod(A, B, Q, R), 'big divmod exact succeeds');
+  CheckStr(Q, '987654321', 'big divmod exact quotient golden');
+  Check(mac_BigIsZero(R), 'big divmod exact remainder zero golden');
+  A := mac_BigFromString('1000000000000000000000000000000');
+  B := mac_BigFromString('7');
+  mac_BigDivMod(A, B, Q, R);
+  CheckStr(Q, '142857142857142857142857142857', 'big divmod 10^30 golden');
+  CheckStr(R, '1', 'big divmod 10^30 remainder golden');
+  A := mac_BigFromString('-7');
+  B := mac_BigFromString('2');
+  mac_BigDivMod(A, B, Q, R);
+  CheckStr(Q, '-3', 'big divmod trunc quotient golden');
+  CheckStr(R, '-1', 'big divmod trunc remainder golden');
+  B := mac_BigFromString('0');
+  Check(not mac_BigDivMod(A, B, Q, R), 'big divmod by zero fails');
+  Check(mac_LastError = mac_ErrDivZero, 'big divmod zero error code');
+
   { NegAbs }
   A := mac_BigFromString('-77');
   mac_BigAbs(A);
