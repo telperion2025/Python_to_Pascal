@@ -15,10 +15,9 @@ unit Statistics;
       while avoiding a Fraction dependency until the BigNum unit exists.
     - NormalDist is deferred (depends on the RandomX unit and erf; see
       PLAN.md M2+).
-    - correlation(method='ranked') (Spearman) is deferred with _rank:
-      TCorrelationMethod already includes cmRanked so the signature
-      matches Python, but requesting it raises EStatisticsError until
-      _rank exists.
+    - correlation(method='ranked') (Spearman) is implemented via a
+      private _rank translation (ties averaged, ranks centred on zero);
+      bisection comes from the Bisect unit.
     - Mode/Multimode support floats only (Python's nominal/string mode is
       a StringX follow-up).
     - linear_regression proportional mode is implemented as in CPython
@@ -65,7 +64,7 @@ type
   TQuantileMethod = (qmExclusive, qmInclusive);
 
   { correlation(method=...): 'linear' (default, Pearson) or 'ranked'
-    (Spearman; deferred - requesting cmRanked raises EStatisticsError). }
+    (Spearman). }
   TCorrelationMethod = (cmLinear, cmRanked);
 
 // === Measures of central tendency (averages) ===
@@ -108,7 +107,7 @@ function LinearRegression(const X, Y: array of Double;
 implementation
 
 uses
-  Math;
+  Math, Bisect;
 
 // ---- Private utilities ----------------------------------------------
 
@@ -298,42 +297,52 @@ begin
   SortDoubles(Result);
 end;
 
-{ bisect_left / bisect_right on ascending data: first/last index where
-  Value could be inserted keeping order. Binary search, as in Python. }
-function BisectLeft(const A: array of Double; Value: Double): Integer;
+{ _rank(data, start=Start): ranks with ties averaged (statistics.py).
+  Lowest value gets rank Start; equal values share the average of the
+  ranks they span. Only the correlation(method='ranked') settings are
+  needed here (reverse=False, ties='average'). }
+function RankData(const Data: array of Double; Start: Double): TDoubleArray;
 var
-  Lo, Hi, Mid: Integer;
+  Idx: array of Integer = nil;
+  N, I, J, K, GroupStart, GroupSize, TmpIdx: Integer;
+  RankBase, Rank: Double;
 begin
-  Lo := 0;
-  Hi := Length(A);
-  while Lo < Hi do
+  Result := nil;
+  N := Length(Data);
+  SetLength(Result, N);
+  SetLength(Idx, N);
+  for I := 0 to N - 1 do
+    Idx[I] := I;
+  { insertion-sort the indices by data value; ties are averaged below }
+  for I := 1 to N - 1 do
   begin
-    Mid := (Lo + Hi) div 2;
-    if A[Mid] < Value then
-      Lo := Mid + 1
-    else
-      Hi := Mid;
+    TmpIdx := Idx[I];
+    J := I - 1;
+    while (J >= 0) and (Data[Idx[J]] > Data[TmpIdx]) do
+    begin
+      Idx[J + 1] := Idx[J];
+      Dec(J);
+    end;
+    Idx[J + 1] := TmpIdx;
   end;
-  Result := Lo;
+  RankBase := Start - 1.0;
+  GroupStart := 0;
+  while GroupStart < N do
+  begin
+    GroupSize := 1;
+    while (GroupStart + GroupSize < N) and
+        (Data[Idx[GroupStart + GroupSize]] = Data[Idx[GroupStart]]) do
+      Inc(GroupSize);
+    Rank := RankBase + (GroupSize + 1) / 2.0;
+    for K := GroupStart to GroupStart + GroupSize - 1 do
+      Result[Idx[K]] := Rank;
+    RankBase := RankBase + GroupSize;
+    GroupStart := GroupStart + GroupSize;
+  end;
 end;
 
-function BisectRight(const A: array of Double; Value: Double;
-  LoStart: Integer): Integer;
-var
-  Lo, Hi, Mid: Integer;
-begin
-  Lo := LoStart;
-  Hi := Length(A);
-  while Lo < Hi do
-  begin
-    Mid := (Lo + Hi) div 2;
-    if Value < A[Mid] then
-      Hi := Mid
-    else
-      Lo := Mid + 1;
-  end;
-  Result := Lo;
-end;
+{ Bisection is delegated to the Bisect unit (BisectLeft/BisectRight);
+  see MedianGrouped for the use site. }
 
 // ---- Measures of central tendency -----------------------------------
 
@@ -721,16 +730,22 @@ begin
     raise EStatisticsError.Create(
       'correlation requires at least two data points');
   if Method = cmRanked then
-    raise EStatisticsError.Create(
-      'correlation method ranked (Spearman) is deferred until _rank exists');
-  Xbar := FSum(X) / N;
-  Ybar := FSum(Y) / N;
-  SetLength(DX, N);
-  SetLength(DY, N);
-  for I := 0 to N - 1 do
   begin
-    DX[I] := X[I] - Xbar;
-    DY[I] := Y[I] - Ybar;
+    { Spearman: replace data by ranks centred on zero (statistics.py). }
+    DX := RankData(X, (N - 1) / -2.0);
+    DY := RankData(Y, (N - 1) / -2.0);
+  end
+  else
+  begin
+    Xbar := FSum(X) / N;
+    Ybar := FSum(Y) / N;
+    SetLength(DX, N);
+    SetLength(DY, N);
+    for I := 0 to N - 1 do
+    begin
+      DX[I] := X[I] - Xbar;
+      DY[I] := Y[I] - Ybar;
+    end;
   end;
   Result := SumProd(DX, DY);
   SXX := SumProd(DX, DX);

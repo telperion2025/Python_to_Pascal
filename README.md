@@ -82,6 +82,10 @@ fpc test_<name>.pas   # build and run the tests
 ./test_<name>
 ```
 
+Units may depend on sibling units (e.g. `Statistics` uses `Bisect` in its
+implementation): build the dependency first, then add `-Fu../<Dep>` to the
+`fpc` commands for the dependent unit.
+
 FPC 3.2.2 is installed natively on this Mac (2026-12-06): the official
 universal dmg payload extracted to `~/fpc` (no/admin-free), tools symlinked
 into `~/.local/bin` (on PATH), and `~/.fpc.cfg -> ~/fpc/etc/fpc.cfg`

@@ -172,6 +172,15 @@ begin
   CheckNear(1.0,
     Correlation([1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 5, 6, 7, 8, 9]),
     'correlation self golden');
+  CheckNear(0.6, Correlation([1, 2, 3, 4], [2, 1, 4, 3], cmRanked),
+    'correlation ranked golden');
+  CheckNear(1.0, Correlation([1, 2, 3, 4], [10, 20, 30, 40], cmRanked),
+    'correlation ranked monotonic golden');
+  CheckNear(-1.0, Correlation([1, 2, 3, 4], [40, 30, 20, 10], cmRanked),
+    'correlation ranked reversed golden');
+  CheckNear(0.9486832980505138,
+    Correlation([1, 2, 2, 3], [1, 2, 3, 4], cmRanked),
+    'correlation ranked ties golden');
 
   LR := LinearRegression([1, 2, 3, 4, 5], [2.1, 3.9, 6.2, 7.8, 10.4]);
   CheckNear(2.05, LR.Slope, 'linear_regression slope golden');
@@ -228,11 +237,11 @@ begin
       Check(True, 'correlation constant input raises');
   end;
   try
-    Correlation([1, 2, 3], [2, 1, 4], cmRanked);
-    Check(False, 'correlation ranked deferred raises (no exception)');
+    Correlation([1, 1, 1], [1, 2, 3], cmRanked);
+    Check(False, 'correlation ranked constant input raises (no exception)');
   except
     on E: EStatisticsError do
-      Check(True, 'correlation ranked deferred raises');
+      Check(True, 'correlation ranked constant input raises');
   end;
   try
     LR := LinearRegression([2, 2, 2], [1, 2, 3]);

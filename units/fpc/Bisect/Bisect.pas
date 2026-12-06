@@ -22,9 +22,8 @@ unit Bisect;
       when a probe lands at/after len(a) (possible with hi > len(a));
       both become EBisectError here. Probing faithfully reproduces which
       out-of-range hi values raise, rather than pre-validating hi.
-    - Statistics still carries private copies of these two loops
-      (Statistics.BisectLeft/BisectRight, insertion sort); replacing
-      them with this unit is a follow-up refactor, out of scope here.
+    - Statistics' MedianGrouped delegates its bisection to this unit
+      (refactored 2026-12-06); its private insertion sort remains.
 
   Layers: this unit is entirely portable core. The FPC veneer is deferred.
   Down-port seams:
