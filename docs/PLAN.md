@@ -130,6 +130,8 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   source temp-checked (see NOTICE.md).
   Csv subset followed: tp_/mac_ verified 31/31 each, lisa_ source
   temp-checked (see NOTICE.md).
+  MachineX subset followed: tp_/mac_ verified 53/53 each, lisa_
+  source temp-checked (see NOTICE.md).
   Struct subset followed: tp_/mac_ verified 40/40 each, lisa_ source
   temp-checked (see NOTICE.md).
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
