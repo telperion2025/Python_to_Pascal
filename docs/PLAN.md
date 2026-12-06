@@ -94,6 +94,8 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   toolchain available; temp-check only — see NOTICE.md). Heap core
   followed the same pattern 2026-12-06: tp_heap/mac_heap verified
   34/34 each, lisa_heap source temp-checked (see NOTICE.md).
+  StreamX followed 2026-12-06: tp_streamx/mac_streamx verified 17/17
+  each, lisa_streamx source temp-checked (see NOTICE.md).
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
   ops, group-by, aggregation; Mac–Pi Phase 2 harness protocol on top of
   TelnetX/StreamX. Tables core v0.1 done 2026-12-06 (see NOTICE.md):
