@@ -5,29 +5,40 @@ Porting useful Python libraries to Free Pascal, so Pascal has increased function
 ## Mission
 
 Python's standard library is a treasure chest of battle-tested, well-documented
-functionality. Pascal's is comparatively thin. This project ports the portable
-heart of that treasure chest into modern Free Pascal units, written idiomatically
-in Pascal rather than transliterated line-by-line from Python.
+functionality. Pascal's is comparatively thin. This project ports that treasure
+chest into modern Free Pascal units, so Pascal has increased functionality.
 
-Doctrine:
+Doctrine (confirmed by Andrew, 2026-12-06):
 
-- **Port the functionality, not the syntax.** A Python generator expression does not
-  become a pointer-to-callback abomination; it becomes a Pascal iterator record or a
-  plain loop. The goal is Pascal that a Pascal programmer would have written.
-- **Portable core only.** Everything targets pure FPC (`{$mode objfpc}`, no OS-specific
-  calls) so units can also serve as candidate source for down-level dialect targets
-  (Turbo-era, Lisa-era) later.
-- **From scratch per house conventions.** We write our own implementations against the
-  documented behaviour of the Python standard library. Python source is consulted as
-  *specification*, not copied; CPython implementations are MIT/PSF-licensed but we
-  treat the observable behaviour, not the code, as the thing being ported.
-- **Every unit ships with tests.** A port that is not tested against known-answer cases
-  (including CPython outputs where practical) is not done.
+- **Translate, don't reinvent.** Where a Python module is written in Python, we
+  translate its source directly into Pascal — as directly as the language allows —
+  so behaviour and structure track the original.
+- **C-based modules are implemented in Pascal.** Where CPython implements a module
+  in C (itertools, collections, heapq, bisect, random, datetime, statistics, ...),
+  we do not translate the C; we implement the documented behaviour from scratch in
+  Pascal, in idiomatic Pascal style.
+- **Target: modern Free Pascal** (`{$mode objfpc}`, `{$H+}`), pure portable code,
+  no OS-specific units.
+- **Every unit ships with tests.** Known-answer cases, ideally cross-checked against
+  real CPython output.
+- **Down-level doctrine.** Where a modern-only feature is unavoidable (generics,
+  exceptions), isolate it behind the smallest possible surface so the same source
+  is a plausible starting point for later down-level dialect targets (Turbo-era,
+  Lisa-era).
+
+## Licensing
+
+CPython and the standard library are PSF-2.0 licensed. Translated units are
+derivative works of PSF-licensed code: each translated unit carries a header
+note naming its Python source module, and the required PSF notice and change
+summary live in [NOTICE.md](NOTICE.md). C-based modules implemented from
+documented behaviour need no PSF attribution, but cite the Python docs as spec.
 
 ## Repository layout
 
 ```
 README.md            this file
+NOTICE.md            PSF attribution + change summary for translated units
 docs/
   PLAN.md            roadmap, porting queue, status
   STYLE.md           Pascal style guide for this project
