@@ -10,13 +10,12 @@ chest into modern Free Pascal units, so Pascal has increased functionality.
 
 Doctrine (confirmed by Andrew, 2026-12-06):
 
-- **Translate, don't reinvent.** Where a Python module is written in Python, we
-  translate its source directly into Pascal — as directly as the language allows —
-  so behaviour and structure track the original.
-- **C-based modules are implemented in Pascal.** Where CPython implements a module
-  in C (itertools, collections, heapq, bisect, random, datetime, statistics, ...),
-  we do not translate the C; we implement the documented behaviour from scratch in
-  Pascal, in idiomatic Pascal style.
+- **Translate the source.** Whatever language CPython implements a module in —
+  Python or C — we translate that source into Pascal as far as possible,
+  tracking structure, names and control flow closely.
+- **Docs fill the gaps.** Where a direct translation does not map cleanly
+  (runtime magic, object model, machine-level tricks), the documented behaviour
+  of the module is the authority for filling the gap.
 - **Target: modern Free Pascal** (`{$mode objfpc}`, `{$H+}`), pure portable code,
   no OS-specific units.
 - **Every unit ships with tests.** Known-answer cases, ideally cross-checked against
@@ -28,17 +27,16 @@ Doctrine (confirmed by Andrew, 2026-12-06):
 
 ## Licensing
 
-CPython and the standard library are PSF-2.0 licensed. Translated units are
-derivative works of PSF-licensed code: each translated unit carries a header
-note naming its Python source module, and the required PSF notice and change
-summary live in [NOTICE.md](NOTICE.md). C-based modules implemented from
-documented behaviour need no PSF attribution, but cite the Python docs as spec.
+CPython and the standard library are PSF-2.0 licensed. Because units here are
+translated from CPython source (Python or C), they are derivative works: each
+unit carries a header note naming its Python module, and the required PSF
+notice plus a change summary live in [NOTICE.md](NOTICE.md).
 
 ## Repository layout
 
 ```
 README.md            this file
-NOTICE.md            PSF attribution + change summary for translated units
+NOTICE.md            PSF-2.0 attribution + change summary per translated unit
 docs/
   PLAN.md            roadmap, porting queue, status
   STYLE.md           Pascal style guide for this project
