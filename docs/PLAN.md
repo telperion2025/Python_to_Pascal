@@ -5,54 +5,87 @@
 Principally a **data-science-grade Pascal stack**: the portable heart of the
 Python standard library, then our own infrastructure, working toward a
 NumPy/Pandas-class stack in Pascal — in four dialect targets (FPC reference,
-plus Lisa, Mac, and Turbo Pascal down-ports).
+plus Lisa, Mac, and Turbo Pascal down-ports). A second field of interest:
+**I/O, electronics (MicroPython-style), networking and internet**, to support
+the Mac–Pi telnet/streaming harness work on Lisa and Mac environments.
 
-## Candidate assessment (scored 2026-12-06: usefulness × suitability)
+## Doctrine notes
 
-| Priority | Python module | Pascal unit | Extent | Why |
-| --- | --- | --- | --- | --- |
-| 1 | statistics | Statistics | Full | the heart of the ask; pure Python |
-| 1 | random | RandomX | Full | MT19937 core + distributions, bit-identical to CPython |
-| 1 | heapq | Heap | Full | priority queues underpin sampling/scheduling; tiny |
-| 1 | bisect | Bisect | Full | binary search; tiny |
-| 2 | itertools | IterUtils | Full | iteration plumbing for everything downstream |
-| 2 | functools | FunctUtils | Partial (reduce, partial, cmp_to_key) | key functions for sorting/grouping |
-| 2 | json | Json | Partial (parse/dump core) | data interchange for tabular data |
-| 2 | csv | Csv | Full | tabular I/O for the Pandas-class future |
-| 3 | datetime (core) | DateTimeX | Partial (no tz database) | time series |
-| 3 | collections | CollectionsX (+HashMap prereq) | Partial (Counter, deque, defaultdict) | needs HashMap unit first |
-| 3 | fractions | Fractions (needs BigNum) | Full after BigNum | exact rational arithmetic |
-| 3 | decimal | Decimal | Deferred | libmpdec port is a campaign of its own |
-| 4 | textwrap, string | TextWrap, StringUtils | Partial | utility, not data science |
+- **Port in full, even where FPC duplicates the functionality.** The FPC unit
+  is the reference for all four targets; Turbo/Lisa/Mac Pascal lack FPC's
+  equivalents, so duplication in FPC is not a reason to trim a port
+  (e.g. MathX is a FULL math port, not a gaps-only unit).
+- See ARCHITECTURE.md for the four-target layout, prefix rules, and the
+  portable-core + backend/veneer split.
 
-Off-limits: OS-bound, network, CPython-runtime-bound modules; `re` (a second
-project; revisit last).
+## Field A: data science (principal)
+
+| Priority | Python module | Pascal unit | Extent |
+| --- | --- | --- | --- |
+| 1 | statistics | Statistics | Full |
+| 1 | random | RandomX | Full (MT19937, bit-identical) |
+| 1 | heapq | Heap | Full |
+| 1 | bisect | Bisect | Full |
+| 1 | math | MathX | **Full** (all four targets need it) |
+| 1 | array | ArrayX | Full (ndarray warm-up) |
+| 2 | itertools | IterUtils | Full |
+| 2 | functools | FunctUtils | Partial (reduce, partial, cmp_to_key) |
+| 2 | json | Json | Partial (parse/dump core) |
+| 2 | csv | Csv | Full |
+| 2 | struct | Struct | Full (binary pack/unpack) |
+| 3 | datetime (core) | DateTimeX | Partial (no tz database) |
+| 3 | collections | CollectionsX (+HashMap prereq) | Partial |
+| 3 | fractions | Fractions (needs BigNum) | Full after BigNum |
+| 3 | decimal | Decimal | Deferred until BigNum exists |
+
+Own infrastructure (not ports): **BigNum**, **HashMap**, **NDArray** (M7),
+**Tables/DataFrame core** (M9+, column-oriented, designed for group-by),
+**FormatX** (string building).
+
+## Field B: I/O, electronics, networking, internet
+
+Supports the Mac–Pi project (classic Mac telnet client + Pi streaming
+harness) and MicroPython-style electronics work.
+
+| Priority | Python source | Pascal unit | Extent |
+| --- | --- | --- | --- |
+| 1 | telnetlib (reference impl) | TelnetX | Full protocol core: IAC parser, option negotiation; + VT100-family terminal-emulation core |
+| 1 | io (concepts) | StreamX | Buffered byte-stream abstraction (read/write/peek/flush) that transports and protocols sit on |
+| 2 | socket (API shape) | NetX | Thin socket-style API, per-target transports: FPC Sockets / MacTCP / Lisa serial |
+| 2 | machine, time (MicroPython) | MachineX | HAL: digital I/O, timing/pulse measurement, delays — portable interface, per-target hardware backends |
+
+Doctrine for this field: protocol and state-machine logic is the portable
+core (translatable to all four dialects); transports and hardware are
+per-target backends behind a declared interface, exactly like the veneer
+pattern (core never knows which wire it is on).
+
+Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
+`re` (revisit last), full SciPy/HTTP/database stacks until the base is mature.
 
 ## Milestones
 
-- **M0: Scaffold** (done 2026-12-06) - repo structure, doctrine, style guide,
-  porting guide, template unit.
-- **M1: First port end-to-end** - Statistics (translate `Lib/statistics.py`),
+- **M0: Scaffold** (done 2026-12-06).
+- **M1: First port end-to-end** — Statistics (translate `Lib/statistics.py`),
   proving the workflow incl. NOTICE.md.
-- **M2: The numeric base** - Statistics, RandomX, Heap, Bisect shipped
-  (the cheap data-science core).
-- **M3: Golden-test harness** - `src/golddump`: Python 3 generates
-  known-answer files; Pascal tests diff against them. RandomX should be
-  bit-identical to CPython, making exact golden diffs possible.
-- **M4: Iteration + interchange** - IterUtils, FunctUtils, Json, Csv.
-- **M5: Data structures** - HashMap, then CollectionsX; BigNum, then Fractions.
-- **M6: Time series base** - DateTimeX.
-- **M7: Array/matrix infrastructure** - own Pascal ndarray-class unit
-  (the NumPy-shaped keystone; not a Python port, our design).
-- **M8: Down-ports begin** - first unit translated to each of lisa_, mac_,
-  tp_ targets, proving the four-target flow.
-- **M9+ (endgame)** - toward a NumPy/Pandas-class stack: ndarray + dataframe
-  units, columnar ops, group-by, aggregation.
+- **M2: Numeric base** — Statistics, RandomX, Heap, Bisect, MathX, ArrayX.
+- **M3: Golden-test harness** — `src/golddump`: Python 3 generates
+  known-answer files; Pascal tests diff against them. RandomX bit-identical.
+- **M4: Iteration + interchange** — IterUtils, FunctUtils, Json, Csv, Struct.
+- **M5: Data structures** — HashMap, then CollectionsX; BigNum, then Fractions.
+- **M6: Time series base** — DateTimeX.
+- **M7: Array/matrix infrastructure** — NDArray (own design, NumPy-shaped).
+- **M8: Networking core** — StreamX, TelnetX (feeds Mac–Pi Phase 1), then
+  NetX and MachineX with the first per-target backends.
+- **M9: Down-ports begin** — first units translated to each of lisa_/mac_/tp_
+  targets, proving the four-target flow.
+- **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
+  ops, group-by, aggregation; Mac–Pi Phase 2 harness protocol on top of
+  TelnetX/StreamX.
 
 ## Definition of done for a port
 
 - [ ] Unit compiles warning-free in `{$mode objfpc}` + `{$H+}`
-- [ ] Two layers respected: core portable, veneer FPC-only and logic-free
+- [ ] Two layers respected: core portable, veneer/backend FPC-or-OS-only and logic-free
 - [ ] Public API documented in header comments
 - [ ] Known-answer tests pass, including edge cases (empty input, one element)
 - [ ] Outputs cross-checked against CPython where feasible
