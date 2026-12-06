@@ -18,12 +18,13 @@ Doctrine (confirmed by Andrew, 2026-12-06):
   of the module is the authority for filling the gap.
 - **Target: modern Free Pascal** (`{$mode objfpc}`, `{$H+}`), pure portable code,
   no OS-specific units.
+- **Two-layer architecture** (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)):
+  every unit is a portable core (plain Pascal) plus a thin modern veneer
+  (all FPC-isms), because later versions of these units are expected to be
+  ported to Lisa-era and Mac-era Pascal implementations, which lack generics
+  and modern features. The veneer is discarded on those targets.
 - **Every unit ships with tests.** Known-answer cases, ideally cross-checked against
   real CPython output.
-- **Down-level doctrine.** Where a modern-only feature is unavoidable (generics,
-  exceptions), isolate it behind the smallest possible surface so the same source
-  is a plausible starting point for later down-level dialect targets (Turbo-era,
-  Lisa-era).
 
 ## Licensing
 
@@ -39,6 +40,7 @@ README.md            this file
 NOTICE.md            PSF-2.0 attribution + change summary per translated unit
 docs/
   PLAN.md            roadmap, porting queue, status
+  ARCHITECTURE.md    two-layer unit architecture (portable core + veneer)
   STYLE.md           Pascal style guide for this project
   PORTING.md         how to port a Python module, step by step
 units/               one directory per ported module
