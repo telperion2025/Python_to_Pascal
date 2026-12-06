@@ -19,8 +19,9 @@ unit mac_iterutils;
     3 = batched(): incomplete batch (strict only)
     4 = buffer overflow (more than 256 results)
 
-  Deferred in this subset: combinations / permutations / product /
-  tee / groupby / starmap (see the FPC IterUtils unit).
+  Deferred in this subset: tee (see the FPC IterUtils unit).
+  Combinations/permutations/product/groupby/starmap are included
+  with op/key kinds as enums instead of function pointers.
 
   Verified here by compiling and running with FPC in macpas mode
   (FPC 3.2.2). See NOTICE.md. }
@@ -36,6 +37,7 @@ const
   mac_ErrIslice = 2;
   mac_ErrIncompleteBatch = 3;
   mac_ErrOverflow = 4;
+  mac_ErrArgs = 5;
 
   mac_PredTruthy = 0;
   mac_PredNegative = 1;
@@ -46,6 +48,7 @@ const
   mac_OpMul = 1;
   mac_OpMax = 2;
   mac_OpMin = 3;
+  mac_OpPow = 4;
 
 type
   mac_Buffer = record
@@ -55,6 +58,16 @@ type
 
   mac_BatchList = record
     Batches: array[0..63] of mac_Buffer;
+    Count: Integer;
+  end;
+
+  mac_Group = record
+    Key: Double;
+    Items: mac_Buffer;
+  end;
+
+  mac_GroupList = record
+    Groups: array[0..63] of mac_Group;
     Count: Integer;
   end;
 
@@ -92,6 +105,18 @@ procedure mac_Batched(var A: mac_Buffer; N: Integer;
   Strict: Boolean; var OutList: mac_BatchList);
 procedure mac_ZipLongest2(var A: mac_Buffer; var B: mac_Buffer;
   Fill: Double; var OutList: mac_BatchList);
+procedure mac_Combinations(var A: mac_Buffer; R: LongInt;
+  var OutList: mac_BatchList);
+procedure mac_CombinationsWithReplacement(var A: mac_Buffer;
+  R: LongInt; var OutList: mac_BatchList);
+procedure mac_Permutations(var A: mac_Buffer; R: LongInt;
+  var OutList: mac_BatchList);
+procedure mac_Product(var Inputs: mac_BatchList;
+  var OutList: mac_BatchList);
+procedure mac_GroupBy(var A: mac_Buffer; KeyKind: Integer;
+  var Groups: mac_GroupList);
+procedure mac_Starmap(OpKind: Integer; var Pairs: mac_BatchList;
+  var OutBuf: mac_Buffer);
 
 implementation
 
@@ -111,6 +136,7 @@ end;
 function ApplyOp(OpKind: Integer; A: Double; B: Double): Double;
 var
   Res: Double;
+  I: LongInt;
 begin
   case OpKind of
     mac_OpMul: Res := A * B;
@@ -124,6 +150,21 @@ begin
         Res := A
       else
         Res := B;
+    mac_OpPow:
+      begin
+        if B = Trunc(B) then
+        begin
+          Res := 1.0;
+          for I := 1 to Integer(Trunc(B)) do
+            Res := Res * A;
+          if B < 0.0 then
+            Res := 1.0 / Res;
+        end
+        else if A > 0.0 then
+          Res := Exp(B * Ln(A))
+        else
+          Res := 0.0;
+      end;
     else
       Res := A + B;
   end;
@@ -491,6 +532,302 @@ begin
     if not Ok then
       Exit;
     Inc(OutList.Count);
+  end;
+end;
+
+
+{ ---- Combinations / permutations / product / groupby / starmap ---- }
+
+procedure EmitIndices(var A: mac_Buffer; var Idx: array of Integer;
+  R: Integer; var OutList: mac_BatchList);
+var
+  J: Integer;
+  Ok: Boolean;
+begin
+  if OutList.Count > 63 then
+  begin
+    mac_LastError := mac_ErrOverflow;
+    Exit;
+  end;
+  mac_BufferInit(OutList.Batches[OutList.Count]);
+  for J := 0 to R - 1 do
+  begin
+    Ok := mac_BufferAppend(OutList.Batches[OutList.Count],
+      A.Data[Idx[J]]);
+    if not Ok then
+      Exit;
+  end;
+  Inc(OutList.Count);
+end;
+
+procedure mac_Combinations(var A: mac_Buffer; R: LongInt;
+  var OutList: mac_BatchList);
+var
+  Idx: array[0..63] of Integer;
+  N, RR, I, J: Integer;
+  Done: Boolean;
+begin
+  OutList.Count := 0;
+  mac_LastError := mac_ErrNone;
+  if R < 0 then
+  begin
+    mac_LastError := mac_ErrNegativeCount;
+    Exit;
+  end;
+  N := A.Count;
+  RR := Integer(R);
+  if RR > N then
+    Exit;
+  if RR > 64 then
+  begin
+    mac_LastError := mac_ErrOverflow;
+    Exit;
+  end;
+  for I := 0 to RR - 1 do
+    Idx[I] := I;
+  EmitIndices(A, Idx, RR, OutList);
+  if RR = 0 then
+    Exit;
+  Done := False;
+  while not Done and (mac_LastError = mac_ErrNone) do
+  begin
+    I := RR - 1;
+    while (I >= 0) and (Idx[I] = I + (N - RR)) do
+      Dec(I);
+    if I < 0 then
+      Done := True
+    else
+    begin
+      Inc(Idx[I]);
+      for J := I + 1 to RR - 1 do
+        Idx[J] := Idx[J - 1] + 1;
+      EmitIndices(A, Idx, RR, OutList);
+    end;
+  end;
+end;
+
+procedure mac_CombinationsWithReplacement(var A: mac_Buffer;
+  R: LongInt; var OutList: mac_BatchList);
+var
+  Idx: array[0..63] of Integer;
+  N, RR, I: Integer;
+  Done: Boolean;
+begin
+  OutList.Count := 0;
+  mac_LastError := mac_ErrNone;
+  if R < 0 then
+  begin
+    mac_LastError := mac_ErrNegativeCount;
+    Exit;
+  end;
+  N := A.Count;
+  RR := Integer(R);
+  if RR > 64 then
+  begin
+    mac_LastError := mac_ErrOverflow;
+    Exit;
+  end;
+  if (RR > 0) and (N = 0) then
+    Exit;
+  for I := 0 to RR - 1 do
+    Idx[I] := 0;
+  EmitIndices(A, Idx, RR, OutList);
+  if RR = 0 then
+    Exit;
+  Done := False;
+  while not Done and (mac_LastError = mac_ErrNone) do
+  begin
+    I := RR - 1;
+    while (I >= 0) and (Idx[I] = N - 1) do
+      Dec(I);
+    if I < 0 then
+      Done := True
+    else
+    begin
+      Inc(Idx[I]);
+      Inc(I);
+      while I < RR do
+      begin
+        Idx[I] := Idx[I - 1];
+        Inc(I);
+      end;
+      EmitIndices(A, Idx, RR, OutList);
+    end;
+  end;
+end;
+
+procedure mac_Permutations(var A: mac_Buffer; R: LongInt;
+  var OutList: mac_BatchList);
+var
+  Idx: array[0..63] of Integer;
+  Used: array[0..255] of Boolean;
+  N, RR, I: Integer;
+
+  procedure Gen(Pos: Integer);
+  var
+    I: Integer;
+  begin
+    if mac_LastError <> mac_ErrNone then
+      Exit;
+    if Pos = RR then
+    begin
+      EmitIndices(A, Idx, RR, OutList);
+      Exit;
+    end;
+    for I := 0 to N - 1 do
+      if not Used[I] then
+      begin
+        Used[I] := True;
+        Idx[Pos] := I;
+        Gen(Pos + 1);
+        Used[I] := False;
+        if mac_LastError <> mac_ErrNone then
+          Exit;
+      end;
+  end;
+
+begin
+  OutList.Count := 0;
+  mac_LastError := mac_ErrNone;
+  if R < 0 then
+  begin
+    mac_LastError := mac_ErrNegativeCount;
+    Exit;
+  end;
+  N := A.Count;
+  RR := Integer(R);
+  if RR > N then
+    Exit;
+  if RR > 64 then
+  begin
+    mac_LastError := mac_ErrOverflow;
+    Exit;
+  end;
+  for I := 0 to 255 do
+    Used[I] := False;
+  Gen(0);
+end;
+
+procedure mac_Product(var Inputs: mac_BatchList;
+  var OutList: mac_BatchList);
+var
+  Counters: array[0..63] of Integer;
+  I: Integer;
+  Done: Boolean;
+  Ok: Boolean;
+begin
+  OutList.Count := 0;
+  mac_LastError := mac_ErrNone;
+  for I := 0 to Inputs.Count - 1 do
+  begin
+    Counters[I] := 0;
+    if Inputs.Batches[I].Count = 0 then
+      Exit;
+  end;
+  if Inputs.Count > 64 then
+  begin
+    mac_LastError := mac_ErrOverflow;
+    Exit;
+  end;
+  Done := False;
+  while not Done do
+  begin
+    if OutList.Count > 63 then
+    begin
+      mac_LastError := mac_ErrOverflow;
+      Exit;
+    end;
+    mac_BufferInit(OutList.Batches[OutList.Count]);
+    for I := 0 to Inputs.Count - 1 do
+    begin
+      Ok := mac_BufferAppend(OutList.Batches[OutList.Count],
+        Inputs.Batches[I].Data[Counters[I]]);
+      if not Ok then
+        Exit;
+    end;
+    Inc(OutList.Count);
+    I := Inputs.Count - 1;
+    Done := True;
+    while I >= 0 do
+    begin
+      Inc(Counters[I]);
+      if Counters[I] < Inputs.Batches[I].Count then
+      begin
+        Done := False;
+        I := -1;
+      end
+      else
+      begin
+        Counters[I] := 0;
+        Dec(I);
+      end;
+    end;
+  end;
+end;
+
+procedure mac_GroupBy(var A: mac_Buffer; KeyKind: Integer;
+  var Groups: mac_GroupList);
+var
+  I: Integer;
+  K: Double;
+  Ok: Boolean;
+begin
+  Groups.Count := 0;
+  mac_LastError := mac_ErrNone;
+  for I := 0 to A.Count - 1 do
+  begin
+    K := 0.0;
+    case KeyKind of
+      mac_PredNegative:
+        if A.Data[I] < 0.0 then
+          K := 1.0;
+      mac_PredPositive:
+        if A.Data[I] > 0.0 then
+          K := 1.0;
+      mac_PredZero:
+        if A.Data[I] = 0.0 then
+          K := 1.0;
+      else
+        K := A.Data[I];
+    end;
+    if (Groups.Count = 0) or
+        (Groups.Groups[Groups.Count - 1].Key <> K) then
+    begin
+      if Groups.Count >= 64 then
+      begin
+        mac_LastError := mac_ErrOverflow;
+        Exit;
+      end;
+      Groups.Groups[Groups.Count].Key := K;
+      mac_BufferInit(Groups.Groups[Groups.Count].Items);
+      Inc(Groups.Count);
+    end;
+    Ok := mac_BufferAppend(
+      Groups.Groups[Groups.Count - 1].Items, A.Data[I]);
+    if not Ok then
+      Exit;
+  end;
+end;
+
+procedure mac_Starmap(OpKind: Integer; var Pairs: mac_BatchList;
+  var OutBuf: mac_Buffer);
+var
+  I: Integer;
+  Ok: Boolean;
+begin
+  mac_BufferInit(OutBuf);
+  mac_LastError := mac_ErrNone;
+  for I := 0 to Pairs.Count - 1 do
+  begin
+    if Pairs.Batches[I].Count < 2 then
+    begin
+      mac_LastError := mac_ErrArgs;
+      Exit;
+    end;
+    Ok := mac_BufferAppend(OutBuf, ApplyOp(OpKind,
+      Pairs.Batches[I].Data[0], Pairs.Batches[I].Data[1]));
+    if not Ok then
+      Exit;
   end;
 end;
 

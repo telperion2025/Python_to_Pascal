@@ -15,7 +15,8 @@ type
 var
   PassCount, FailCount: Integer;
   A, B, S, OutBuf: lisa_Buffer;
-  L: lisa_BatchList;
+  L, OutList: lisa_BatchList;
+  Groups: lisa_GroupList;
   I: Integer;
 
 procedure Check(Cond: Boolean; Msg: TMsg);
@@ -136,6 +137,63 @@ begin
   Check(L.Count = 4, 'zip_longest count golden');
   Check((L.Batches[1].Data[1] = -1.0) and
     (L.Batches[3].Data[0] = 4.0), 'zip_longest fill golden');
+
+  { Combinations / permutations / product / groupby / starmap }
+  B.Count := 4;
+  B.Data[0] := 1.0;
+  B.Data[1] := 2.0;
+  B.Data[2] := 3.0;
+  B.Data[3] := 4.0;
+  lisa_Combinations(B, 2, L);
+  Check(L.Count = 6, 'combinations count golden');
+  Check((L.Batches[5].Data[0] = 3.0) and
+    (L.Batches[5].Data[1] = 4.0), 'combinations last golden');
+  lisa_CombinationsWithReplacement(B, 2, L);
+  Check(L.Count = 10, 'combinations_with_replacement count golden');
+  Check((L.Batches[9].Data[0] = 4.0) and
+    (L.Batches[9].Data[1] = 4.0), 'cwr last golden');
+  B.Count := 3;
+  lisa_Permutations(B, 2, L);
+  Check(L.Count = 6, 'permutations count golden');
+  Check((L.Batches[3].Data[0] = 2.0) and
+    (L.Batches[3].Data[1] = 3.0), 'permutations order golden');
+  lisa_Permutations(B, 3, L);
+  Check(L.Count = 6, 'permutations full count golden');
+
+  L.Count := 2;
+  lisa_BufferInit(L.Batches[0]);
+  lisa_BufferAppend(L.Batches[0], 1.0);
+  lisa_BufferAppend(L.Batches[0], 2.0);
+  lisa_BufferInit(L.Batches[1]);
+  lisa_BufferAppend(L.Batches[1], 3.0);
+  lisa_BufferAppend(L.Batches[1], 4.0);
+  lisa_Product(L, OutList);
+  Check(OutList.Count = 4, 'product count golden');
+  Check((OutList.Batches[2].Data[0] = 2.0) and
+    (OutList.Batches[2].Data[1] = 3.0), 'product order golden');
+
+  B.Count := 5;
+  B.Data[0] := 1.0;
+  B.Data[1] := 1.0;
+  B.Data[2] := 2.0;
+  B.Data[3] := 3.0;
+  B.Data[4] := 3.0;
+  lisa_GroupBy(B, lisa_PredTruthy, Groups);
+  Check(Groups.Count = 3, 'groupby count golden');
+  Check((Groups.Groups[0].Key = 1.0) and
+    (Groups.Groups[0].Items.Count = 2) and
+    (Groups.Groups[2].Items.Count = 2), 'groupby values golden');
+
+  L.Count := 2;
+  lisa_BufferInit(L.Batches[0]);
+  lisa_BufferAppend(L.Batches[0], 2.0);
+  lisa_BufferAppend(L.Batches[0], 3.0);
+  lisa_BufferInit(L.Batches[1]);
+  lisa_BufferAppend(L.Batches[1], 3.0);
+  lisa_BufferAppend(L.Batches[1], 2.0);
+  lisa_Starmap(lisa_OpPow, L, OutBuf);
+  Check((OutBuf.Count = 2) and (OutBuf.Data[0] = 8.0) and
+    (OutBuf.Data[1] = 9.0), 'starmap golden');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
