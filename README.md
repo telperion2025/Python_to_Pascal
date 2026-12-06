@@ -53,6 +53,7 @@ Two layers — read this before redistributing any unit:
 
 ```
 README.md            this file
+HANDOVER.md          handover notes for the next programmer (state, traps, workflow)
 LICENSE              MIT license (this project's original code/docs)
 LICENSE-PSF.txt      PSF-2.0 license text (CPython-derived units)
 NOTICE.md            PSF-2.0 attribution + change summary per translated unit
