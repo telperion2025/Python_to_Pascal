@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  fpc-reference:
+    name: FPC reference suite (units/fpc)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FPC
+        run: sudo apt-get update && sudo apt-get install -y fpc
+      - name: Build and run all FPC unit tests
+        run: sh .github/scripts/run_fpc_suite.sh units/fpc
+
+  turbo-pascal:
+    name: Turbo Pascal dialect (FPC tp mode)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FPC
+        run: sudo apt-get update && sudo apt-get install -y fpc
+      - name: Build and run tp_ tests
+        run: sh .github/scripts/run_flat_suite.sh units/turbo_pascal
+
+  mac-pascal:
+    name: Macintosh Pascal dialect (FPC macpas mode)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FPC
+        run: sudo apt-get update && sudo apt-get install -y fpc
+      - name: Build and run mac_ tests
+        run: sh .github/scripts/run_flat_suite.sh units/mac_pascal
+
+  lisa-lint:
+    name: Lisa subset lint (lisa_ sources)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint lisa_ units against the Clascal-era subset contract
+        run: python3 src/lisa_lint.py units/lisa_pascal

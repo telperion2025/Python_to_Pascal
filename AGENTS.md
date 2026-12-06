@@ -26,7 +26,10 @@ Steps:
 4. Build and run: `fpc <Name>.pas && fpc test_<Name>.pas && ./test_<Name>`.
    The runner must exit 0. Do not weaken a test to make it pass; fix the unit.
 5. Update `NOTICE.md` (attribution + change summary) and the `docs/PLAN.md`
-   queue. Then stop for review — do not self-merge to main.
+   queue. Direct pushes to main are authorized (Andrew, 2026-12-06; see
+   HANDOVER.md section 6.7) — do not squash or rebase pushed history. CI
+   (GitHub Actions) runs the full FPC/tp/mac suites and the Lisa lint on
+   every push and is the enforcement gate.
 
 ## Hard rules
 
@@ -47,6 +50,9 @@ Steps:
 - **Scope discipline**: translate exactly the functions in the task. Do not
   add functions the Python module does not have. Deferred functionality
   goes in the unit header as a documented gap, never silently.
+- **lisa_ sources** must stay inside the Clascal-era subset contract; run
+  `python3 src/lisa_lint.py units/lisa_pascal` before pushing (CI enforces
+  it).
 
 ## Current unit status
 
@@ -58,7 +64,8 @@ Steps:
   compaction loop (see NOTICE.md). FPC 3.2.2 is installed natively on
   this Mac at `~/fpc` (official dmg payload, extracted admin-free;
   `~/.local/bin/fpc`, `~/.fpc.cfg -> ~/fpc/etc/fpc.cfg`) — see README
-  "Building".
+  "Building". See HANDOVER.md for the current all-units state; trust
+  NOTICE.md over any summary when they diverge.
 
 ## Definition of done (from PLAN.md)
 
