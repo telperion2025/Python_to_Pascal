@@ -1,0 +1,17 @@
+# Golden expressions for units/fpc/Statistics (CPython 3.12 semantics;
+# regenerated with: python3 src/golddump.py src/goldens/statistics.txt)
+mean_golden ::= st.mean([-1.0, 2.5, 3.25, 5.75])
+geometric_mean_golden ::= st.geometric_mean([54, 24, 36])
+harmonic_mean_golden ::= st.harmonic_mean([40, 60])
+median_grouped_golden ::= st.median_grouped([2, 2, 3, 3, 3, 4])
+stdev_golden ::= st.stdev([2.5, 3.25, 5.5, 11.25, 11.75])
+variance_golden ::= st.variance([2.75, 1.75, 1.25, 0.25, 0.5, 1.25, 3.5])
+quantiles_exclusive ::= st.quantiles([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], n=4)
+quantiles_inclusive ::= st.quantiles([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], n=4, method='inclusive')
+covariance_golden ::= st.covariance([1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 1, 2, 3, 1, 2, 3])
+correlation_ranked_ties ::= st.correlation([1, 2, 2, 3], [1, 2, 3, 4], method='ranked')
+linear_regression_slope ::= st.linear_regression([1, 2, 3, 4, 5], [2.1, 3.9, 6.2, 7.8, 10.4]).slope
+linear_regression_proportional_slope ::= st.linear_regression([1, 2, 3, 4, 5], [2.1, 3.9, 6.2, 7.8, 10.4], proportional=True).slope
+normaldist_pdf0 ::= st.NormalDist().pdf(0)
+normaldist_inv_cdf_0975 ::= st.NormalDist().inv_cdf(0.975)
+normaldist_overlap_doc ::= st.NormalDist(2.4, 1.6).overlap(st.NormalDist(3.2, 2.0))

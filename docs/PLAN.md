@@ -74,6 +74,8 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   **M2 complete 2026-12-06** with ArrayX v0.1 (see NOTICE.md).
 - **M3: Golden-test harness** — `src/golddump`: Python 3 generates
   known-answer files; Pascal tests diff against them. RandomX bit-identical.
+  **Done 2026-12-06** (`src/golddump.py` + `src/goldens/statistics.txt`;
+  further modules' golden files are added as their tests are regenerated).
 - **M4: Iteration + interchange** — IterUtils, FunctUtils, Json, Csv, Struct.
 - **M5: Data structures** — HashMap, then CollectionsX; BigNum, then Fractions.
 - **M6: Time series base** — DateTimeX.
