@@ -36,7 +36,7 @@ the Mac–Pi telnet/streaming harness work on Lisa and Mac environments.
 | 3 | datetime (core) | DateTimeX | Partial (no tz database) |
 | 3 | collections | CollectionsX (+HashMap prereq) | Partial |
 | 3 | fractions | Fractions (needs BigNum) | Full after BigNum |
-| 3 | decimal | Decimal | Deferred until BigNum exists |
+| 3 | decimal | DecimalX | Done (see NOTICE.md) |
 
 Own infrastructure (not ports): **BigNum**, **HashMap**, **NDArray** (M7),
 **Tables/DataFrame core** (M9+, column-oriented, designed for group-by),
@@ -91,7 +91,9 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   targets, proving the four-target flow.
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
   ops, group-by, aggregation; Mac–Pi Phase 2 harness protocol on top of
-  TelnetX/StreamX.
+  TelnetX/StreamX. Tables core v0.1 done 2026-12-06 (see NOTICE.md):
+  float64 columns, filter/sort/head/select, NaN-skipping reductions,
+  group-by aggregation. String columns/indexes/joins deferred.
 
 ## Definition of done for a port
 
