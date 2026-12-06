@@ -155,6 +155,34 @@ begin
   CheckDec(R, '0.3333333333', 'prec10 div golden');
   lisa_DecValSetPrecision(28);
 
+  { Sqrt goldens }
+  A := DVal('2');
+  Check(lisa_DecValSqrt(A, R), 'sqrt ok');
+  CheckDec(R, '1.414213562373095048801688724', 'sqrt 2 golden');
+  A := DVal('4');
+  lisa_DecValSqrt(A, R);
+  CheckDec(R, '2', 'sqrt 4 golden');
+  A := DVal('1.44');
+  lisa_DecValSqrt(A, R);
+  CheckDec(R, '1.2', 'sqrt 1.44 golden');
+  A := DVal('0.01');
+  lisa_DecValSqrt(A, R);
+  CheckDec(R, '0.1', 'sqrt 0.01 golden');
+  A := DVal('15241578750190521');
+  lisa_DecValSqrt(A, R);
+  CheckDec(R, '123456789', 'sqrt big perfect square golden');
+  A := DVal('0');
+  lisa_DecValSqrt(A, R);
+  CheckDec(R, '0', 'sqrt zero golden');
+  A := DVal('-1');
+  Check(not lisa_DecValSqrt(A, R), 'sqrt negative fails');
+  Check(lisa_LastError = lisa_DErrDomain, 'sqrt domain error code');
+  lisa_DecValSetPrecision(10);
+  A := DVal('2');
+  lisa_DecValSqrt(A, R);
+  CheckDec(R, '1.414213562', 'sqrt prec10 golden');
+  lisa_DecValSetPrecision(28);
+
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
     Halt(1);

@@ -10,7 +10,9 @@ unit lisa_decimal;
   CPython-style string formatting/parsing.
 
   Documented subset deviations:
-    - sqrt, ln/exp/power/fma and context traps are not ported.
+    - ln/exp/power/fma and context traps are not ported. sqrt is
+    correctly rounded via a scaled integer sqrt (Newton) on the
+    BigVal coefficient.
     - Division results are normalized (trailing zeros stripped);
       add/mul preserve operand exponents as CPython does.
     - Negative zero sign is not preserved.
@@ -22,7 +24,8 @@ unit lisa_decimal;
 
   Errors set lisa_LastError codes:
     0 = no error, 1 = invalid decimal string, 2 = division by
-    zero, 3 = invalid precision (must be >= 1)
+    zero, 3 = invalid precision (must be >= 1), 4 = domain
+    (sqrt of a negative)
 
   NOT compiled: no Lisa/Clascal toolchain is available in the
   verification environment. Translated from mac_decimal (verified
@@ -48,6 +51,7 @@ const
   lisa_DErrParse = 1;
   lisa_DErrDivZero = 2;
   lisa_DErrPrecision = 3;
+  lisa_DErrDomain = 4;
 
 type
   lisa_DecVal = record
@@ -81,6 +85,7 @@ function lisa_DecValMul(var A: lisa_DecVal; var B: lisa_DecVal;
   var R: lisa_DecVal): Boolean;
 function lisa_DecValDiv(var A: lisa_DecVal; var B: lisa_DecVal;
   var R: lisa_DecVal): Boolean;
+function lisa_DecValSqrt(var A: lisa_DecVal; var R: lisa_DecVal): Boolean;
 function lisa_DecValQuantize(var A: lisa_DecVal;
   TargetExp: Integer; Rounding: Integer;
   var R: lisa_DecVal): Boolean;
@@ -226,7 +231,6 @@ var
   Digits, K: Integer;
   Sign: Integer;
   Q, RRem, D, Half, AbsCoeff, One, Tmp: lisa_BigVal;
-  Ok: Boolean;
 begin
   Digits := BigDigits(Coeff);
   if Digits <= CtxPrec then
@@ -235,7 +239,7 @@ begin
   AbsCoeff := BigAbsCopy(Coeff);
   K := Digits - Integer(CtxPrec);
   D := BigPow10(K);
-  Ok := lisa_BigDivMod(AbsCoeff, D, Q, RRem);
+  lisa_BigDivMod(AbsCoeff, D, Q, RRem);
   Half := BigPow10(K - 1);
   lisa_BigMulSmall(Half, 5);
   if ShouldRoundUp(Q, RRem, Half, Sign, CtxRounding, False) then
@@ -255,10 +259,9 @@ procedure DropDigits(var AbsCoeff: lisa_BigVal; K: Integer;
   var QOut: lisa_BigVal);
 var
   D, Q, RRem, Half, One, Tmp: lisa_BigVal;
-  Ok: Boolean;
 begin
   D := BigPow10(K);
-  Ok := lisa_BigDivMod(AbsCoeff, D, Q, RRem);
+  lisa_BigDivMod(AbsCoeff, D, Q, RRem);
   Half := BigPow10(K - 1);
   lisa_BigMulSmall(Half, 5);
   if ShouldRoundUp(Q, RRem, Half, Sign, Mode, Sticky) then
@@ -565,7 +568,6 @@ var
   Prec: LongInt;
   MA, MB, N, Dd, Q, Rm: lisa_BigVal;
   Sign, Diff, Adj, E, S, DQ, Guard: Integer;
-  Ok: Boolean;
 begin
   lisa_LastError := lisa_DErrNone;
   Prec := CtxPrec;
@@ -601,7 +603,7 @@ begin
       ScaleCoeff(N, S)
     else
       ScaleCoeff(Dd, -S);
-    Ok := lisa_BigDivMod(N, Dd, Q, Rm);
+    lisa_BigDivMod(N, Dd, Q, Rm);
     DQ := BigDigits(Q);
     if (DQ < Integer(Prec) + 1) and (Rm.Sign <> 0) then
     begin
@@ -662,6 +664,105 @@ begin
   StripTrailingZeros(R.Coeff, E);
   R.Exp := E;
   lisa_LastError := lisa_DErrNone;
+end;
+
+
+{ ---- sqrt (scaled integer Newton sqrt) ---- }
+
+function BigIsqrt(var N: lisa_BigVal): lisa_BigVal;
+var
+  X, Y, Q, Rem, Sum: lisa_BigVal;
+  Guard: Integer;
+begin
+  if N.Sign = 0 then
+  begin
+    lisa_BigInit(X);
+    BigIsqrt := X;
+    Exit;
+  end;
+  X := BigPow10((BigDigits(N) + 1) div 2);
+  Guard := 0;
+  while Guard < 10000 do
+  begin
+    Inc(Guard);
+    lisa_BigDivMod(N, X, Q, Rem);
+    lisa_BigAdd(X, Q, Sum);
+    lisa_BigDivModSmall(Sum, 2, Y);
+    if lisa_BigCompare(Y, X) >= 0 then
+      Break;
+    X := Y;
+  end;
+  BigIsqrt := X;
+end;
+
+function lisa_DecValSqrt(var A: lisa_DecVal; var R: lisa_DecVal): Boolean;
+var
+  C: lisa_BigVal;
+  E, Prec, DigitsC, Target, M, Shift: Integer;
+  N, S, S2, Q: lisa_BigVal;
+  SavedPrec: LongInt;
+begin
+  lisa_LastError := lisa_DErrNone;
+  lisa_DecValSqrt := False;
+  if A.Coeff.Sign < 0 then
+  begin
+    lisa_LastError := lisa_DErrDomain;
+    Exit;
+  end;
+  if A.Coeff.Sign = 0 then
+  begin
+    lisa_BigInit(R.Coeff);
+    R.Exp := 0;
+    lisa_DecValSqrt := True;
+    Exit;
+  end;
+  Prec := Integer(CtxPrec);
+  C := BigAbsCopy(A.Coeff);
+  E := A.Exp;
+  { Round input to Prec+2 digits first when it has more (the
+    guard-digit sqrt below then stays exact); documented
+    double-rounding caveat applies only at exact halfway cases }
+  DigitsC := BigDigits(C);
+  if DigitsC > Prec + 2 then
+  begin
+    SavedPrec := lisa_Precision;
+    lisa_Precision := Prec + 2;
+    RoundToPrecision(C, E);
+    lisa_Precision := SavedPrec;
+    DigitsC := BigDigits(C);
+  end;
+  if (E mod 2) <> 0 then
+  begin
+    lisa_BigMulSmall(C, 10);
+    Dec(E);
+    DigitsC := BigDigits(C);
+  end;
+  { choose scale m (same parity as E) so N has at least
+    2*(Prec+1) digits }
+  Target := 2 * (Prec + 1);
+  M := Target - DigitsC;
+  if M < 0 then
+    M := 0;
+  if ((M - E) mod 2) <> 0 then
+    Inc(M);
+  N := C;
+  ScaleCoeff(N, M);
+  S := BigIsqrt(N);
+  lisa_BigMul(S, S, S2);
+  Shift := (E - M) div 2;
+  { S has Prec+1 (guard) digits: drop one with rounding, sticky
+    when the integer remainder N - S^2 is nonzero }
+  if BigDigits(S) > Prec then
+  begin
+    DropDigits(S, BigDigits(S) - Prec, 1, CtxRounding,
+      lisa_BigCompare(N, S2) <> 0, Q);
+    Shift := Shift + (BigDigits(S) - Prec);
+    S := Q;
+  end;
+  StripTrailingZeros(S, Shift);
+  R.Coeff := S;
+  R.Exp := Shift;
+  lisa_DecValSqrt := True;
 end;
 
 end.

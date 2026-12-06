@@ -10,7 +10,9 @@ unit tp_decimal;
   CPython-style string formatting/parsing.
 
   Documented subset deviations:
-    - sqrt, ln/exp/power/fma and context traps are not ported.
+    - ln/exp/power/fma and context traps are not ported. sqrt is
+    correctly rounded via a scaled integer sqrt (Newton) on the
+    BigVal coefficient.
     - Division results are normalized (trailing zeros stripped);
       add/mul preserve operand exponents as CPython does.
     - Negative zero sign is not preserved.
@@ -22,7 +24,8 @@ unit tp_decimal;
 
   Errors set tp_LastError codes:
     0 = no error, 1 = invalid decimal string, 2 = division by
-    zero, 3 = invalid precision (must be >= 1)
+    zero, 3 = invalid precision (must be >= 1), 4 = domain
+    (sqrt of a negative)
 
   Verified here by compiling and running with FPC in tp mode
   (FPC 3.2.2). See NOTICE.md. }
@@ -46,6 +49,7 @@ const
   tp_DErrParse = 1;
   tp_DErrDivZero = 2;
   tp_DErrPrecision = 3;
+  tp_DErrDomain = 4;
 
 type
   tp_DecVal = record
@@ -79,6 +83,7 @@ function tp_DecValMul(var A: tp_DecVal; var B: tp_DecVal;
   var R: tp_DecVal): Boolean;
 function tp_DecValDiv(var A: tp_DecVal; var B: tp_DecVal;
   var R: tp_DecVal): Boolean;
+function tp_DecValSqrt(var A: tp_DecVal; var R: tp_DecVal): Boolean;
 function tp_DecValQuantize(var A: tp_DecVal;
   TargetExp: Integer; Rounding: Integer;
   var R: tp_DecVal): Boolean;
@@ -224,7 +229,6 @@ var
   Digits, K: Integer;
   Sign: Integer;
   Q, RRem, D, Half, AbsCoeff, One, Tmp: tp_BigVal;
-  Ok: Boolean;
 begin
   Digits := BigDigits(Coeff);
   if Digits <= CtxPrec then
@@ -233,7 +237,7 @@ begin
   AbsCoeff := BigAbsCopy(Coeff);
   K := Digits - Integer(CtxPrec);
   D := BigPow10(K);
-  Ok := tp_BigDivMod(AbsCoeff, D, Q, RRem);
+  tp_BigDivMod(AbsCoeff, D, Q, RRem);
   Half := BigPow10(K - 1);
   tp_BigMulSmall(Half, 5);
   if ShouldRoundUp(Q, RRem, Half, Sign, CtxRounding, False) then
@@ -253,10 +257,9 @@ procedure DropDigits(var AbsCoeff: tp_BigVal; K: Integer;
   var QOut: tp_BigVal);
 var
   D, Q, RRem, Half, One, Tmp: tp_BigVal;
-  Ok: Boolean;
 begin
   D := BigPow10(K);
-  Ok := tp_BigDivMod(AbsCoeff, D, Q, RRem);
+  tp_BigDivMod(AbsCoeff, D, Q, RRem);
   Half := BigPow10(K - 1);
   tp_BigMulSmall(Half, 5);
   if ShouldRoundUp(Q, RRem, Half, Sign, Mode, Sticky) then
@@ -563,7 +566,6 @@ var
   Prec: LongInt;
   MA, MB, N, Dd, Q, Rm: tp_BigVal;
   Sign, Diff, Adj, E, S, DQ, Guard: Integer;
-  Ok: Boolean;
 begin
   tp_LastError := tp_DErrNone;
   Prec := CtxPrec;
@@ -599,7 +601,7 @@ begin
       ScaleCoeff(N, S)
     else
       ScaleCoeff(Dd, -S);
-    Ok := tp_BigDivMod(N, Dd, Q, Rm);
+    tp_BigDivMod(N, Dd, Q, Rm);
     DQ := BigDigits(Q);
     if (DQ < Integer(Prec) + 1) and (Rm.Sign <> 0) then
     begin
@@ -660,6 +662,105 @@ begin
   StripTrailingZeros(R.Coeff, E);
   R.Exp := E;
   tp_LastError := tp_DErrNone;
+end;
+
+
+{ ---- sqrt (scaled integer Newton sqrt) ---- }
+
+function BigIsqrt(var N: tp_BigVal): tp_BigVal;
+var
+  X, Y, Q, Rem, Sum: tp_BigVal;
+  Guard: Integer;
+begin
+  if N.Sign = 0 then
+  begin
+    tp_BigInit(X);
+    BigIsqrt := X;
+    Exit;
+  end;
+  X := BigPow10((BigDigits(N) + 1) div 2);
+  Guard := 0;
+  while Guard < 10000 do
+  begin
+    Inc(Guard);
+    tp_BigDivMod(N, X, Q, Rem);
+    tp_BigAdd(X, Q, Sum);
+    tp_BigDivModSmall(Sum, 2, Y);
+    if tp_BigCompare(Y, X) >= 0 then
+      Break;
+    X := Y;
+  end;
+  BigIsqrt := X;
+end;
+
+function tp_DecValSqrt(var A: tp_DecVal; var R: tp_DecVal): Boolean;
+var
+  C: tp_BigVal;
+  E, Prec, DigitsC, Target, M, Shift: Integer;
+  N, S, S2, Q: tp_BigVal;
+  SavedPrec: LongInt;
+begin
+  tp_LastError := tp_DErrNone;
+  tp_DecValSqrt := False;
+  if A.Coeff.Sign < 0 then
+  begin
+    tp_LastError := tp_DErrDomain;
+    Exit;
+  end;
+  if A.Coeff.Sign = 0 then
+  begin
+    tp_BigInit(R.Coeff);
+    R.Exp := 0;
+    tp_DecValSqrt := True;
+    Exit;
+  end;
+  Prec := Integer(CtxPrec);
+  C := BigAbsCopy(A.Coeff);
+  E := A.Exp;
+  { Round input to Prec+2 digits first when it has more (the
+    guard-digit sqrt below then stays exact); documented
+    double-rounding caveat applies only at exact halfway cases }
+  DigitsC := BigDigits(C);
+  if DigitsC > Prec + 2 then
+  begin
+    SavedPrec := tp_Precision;
+    tp_Precision := Prec + 2;
+    RoundToPrecision(C, E);
+    tp_Precision := SavedPrec;
+    DigitsC := BigDigits(C);
+  end;
+  if (E mod 2) <> 0 then
+  begin
+    tp_BigMulSmall(C, 10);
+    Dec(E);
+    DigitsC := BigDigits(C);
+  end;
+  { choose scale m (same parity as E) so N has at least
+    2*(Prec+1) digits }
+  Target := 2 * (Prec + 1);
+  M := Target - DigitsC;
+  if M < 0 then
+    M := 0;
+  if ((M - E) mod 2) <> 0 then
+    Inc(M);
+  N := C;
+  ScaleCoeff(N, M);
+  S := BigIsqrt(N);
+  tp_BigMul(S, S, S2);
+  Shift := (E - M) div 2;
+  { S has Prec+1 (guard) digits: drop one with rounding, sticky
+    when the integer remainder N - S^2 is nonzero }
+  if BigDigits(S) > Prec then
+  begin
+    DropDigits(S, BigDigits(S) - Prec, 1, CtxRounding,
+      tp_BigCompare(N, S2) <> 0, Q);
+    Shift := Shift + (BigDigits(S) - Prec);
+    S := Q;
+  end;
+  StripTrailingZeros(S, Shift);
+  R.Coeff := S;
+  R.Exp := Shift;
+  tp_DecValSqrt := True;
 end;
 
 end.

@@ -155,6 +155,34 @@ begin
   CheckDec(R, '0.3333333333', 'prec10 div golden');
   mac_DecValSetPrecision(28);
 
+  { Sqrt goldens }
+  A := DVal('2');
+  Check(mac_DecValSqrt(A, R), 'sqrt ok');
+  CheckDec(R, '1.414213562373095048801688724', 'sqrt 2 golden');
+  A := DVal('4');
+  mac_DecValSqrt(A, R);
+  CheckDec(R, '2', 'sqrt 4 golden');
+  A := DVal('1.44');
+  mac_DecValSqrt(A, R);
+  CheckDec(R, '1.2', 'sqrt 1.44 golden');
+  A := DVal('0.01');
+  mac_DecValSqrt(A, R);
+  CheckDec(R, '0.1', 'sqrt 0.01 golden');
+  A := DVal('15241578750190521');
+  mac_DecValSqrt(A, R);
+  CheckDec(R, '123456789', 'sqrt big perfect square golden');
+  A := DVal('0');
+  mac_DecValSqrt(A, R);
+  CheckDec(R, '0', 'sqrt zero golden');
+  A := DVal('-1');
+  Check(not mac_DecValSqrt(A, R), 'sqrt negative fails');
+  Check(mac_LastError = mac_DErrDomain, 'sqrt domain error code');
+  mac_DecValSetPrecision(10);
+  A := DVal('2');
+  mac_DecValSqrt(A, R);
+  CheckDec(R, '1.414213562', 'sqrt prec10 golden');
+  mac_DecValSetPrecision(28);
+
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
     Halt(1);
