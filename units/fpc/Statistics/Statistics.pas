@@ -16,8 +16,12 @@ unit Statistics;
       dependency until the BigNum unit exists. Note EMathError from
       MathX may escape mean-like entry points on intermediate overflow
       (CPython raises OverflowError there).
-    - NormalDist is deferred (depends on the RandomX unit and erf; see
-      PLAN.md M2+).
+    - NormalDist is implemented except samples() (needs the RandomX
+      unit's gauss), operator syntax and __repr__/__hash__ (named
+      functions NormalDistAdd/... below instead; record assignment
+      copies state). FPC traps EInvalidOp on ordered comparisons with
+      NaN: NormalDist guards NaN before comparisons, other routines in
+      this unit do not yet (documented follow-up, see MathX NOTICE).
     - correlation(method='ranked') (Spearman) is implemented via a
       private _rank translation (ties averaged, ranks centred on zero);
       bisection comes from the Bisect unit.
@@ -63,6 +67,14 @@ type
     Intercept: Double;
   end;
 
+  { NormalDist(mu, sigma) - Python class with __slots__; here a record
+    plus functions. Create via NormalDist() so sigma >= 0 is validated;
+    record assignment copies state (Python __getstate__ analogue). }
+  TNormalDist = record
+    Mu: Double;
+    Sigma: Double;
+  end;
+
   { quantiles(method=...): 'exclusive' (default) or 'inclusive'. }
   TQuantileMethod = (qmExclusive, qmInclusive);
 
@@ -106,6 +118,34 @@ function Correlation(const X, Y: array of Double;
   Method: TCorrelationMethod = cmLinear): Double;
 function LinearRegression(const X, Y: array of Double;
   Proportional: Boolean = False): TLinearRegression;
+
+// === Normal distribution ===
+
+function NormalDist(Mu: Double = 0.0; Sigma: Double = 1.0): TNormalDist;
+function NormalDistFromSamples(const Data: array of Double): TNormalDist;
+function NormalDistPdf(const D: TNormalDist; X: Double): Double;
+function NormalDistCdf(const D: TNormalDist; X: Double): Double;
+function NormalDistInvCdf(const D: TNormalDist; P: Double): Double;
+procedure NormalDistQuantiles(const D: TNormalDist;
+  out Cuts: TDoubleArray; N: Integer = 4);
+function NormalDistOverlap(const A, B: TNormalDist): Double;
+function NormalDistZscore(const D: TNormalDist; X: Double): Double;
+{ Python properties .mean/.median/.mode/.stdev/.variance }
+function NormalDistMean(const D: TNormalDist): Double;
+function NormalDistMedian(const D: TNormalDist): Double;
+function NormalDistMode(const D: TNormalDist): Double;
+function NormalDistStdev(const D: TNormalDist): Double;
+function NormalDistVariance(const D: TNormalDist): Double;
+{ Python operator adaptations (__add__/__sub__/__mul__/__truediv__/
+  __neg__/__eq__; __pos__ is the identity copy) }
+function NormalDistAdd(const A, B: TNormalDist): TNormalDist;
+function NormalDistAddConst(const D: TNormalDist; C: Double): TNormalDist;
+function NormalDistSub(const A, B: TNormalDist): TNormalDist;
+function NormalDistSubConst(const D: TNormalDist; C: Double): TNormalDist;
+function NormalDistMul(const D: TNormalDist; C: Double): TNormalDist;
+function NormalDistDiv(const D: TNormalDist; C: Double): TNormalDist;
+function NormalDistNeg(const D: TNormalDist): TNormalDist;
+function NormalDistEqual(const A, B: TNormalDist): Boolean;
 
 implementation
 
@@ -694,6 +734,288 @@ begin
     Result.Intercept := 0.0
   else
     Result.Intercept := Ybar - Result.Slope * Xbar;
+end;
+
+// ---- Normal distribution ----------------------------------------------
+
+{ _normal_dist_inv_cdf(p, 0, 1): Wichura AS241 rational approximation,
+  coefficients exactly as in statistics.py (generated from the source
+  text, underscores stripped). }
+function NormalDistInvCdfStd(P: Double): Double;
+var
+  Q, R, Num, Den: Double;
+begin
+  Q := P - 0.5;
+  if System.Abs(Q) <= 0.425 then
+  begin
+    R := 0.180625 - Q * Q;
+    Num := (((((((2.5090809287301226727e+3 * r + 3.3430575583588128105e+4) * r + 6.7265770927008700853e+4) * r + 4.5921953931549871457e+4) * r + 1.3731693765509461125e+4) * r + 1.9715909503065514427e+3) * r + 1.3314166789178437745e+2) * r + 3.3871328727963666080e+0) * q;
+    Den := (((((((5.2264952788528545610e+3 * r + 2.8729085735721942674e+4) * r + 3.9307895800092710610e+4) * r + 2.1213794301586595867e+4) * r + 5.3941960214247511077e+3) * r + 6.8718700749205790830e+2) * r + 4.2313330701600911252e+1) * r + 1.0);
+    Result := Num / Den;
+    Exit;
+  end;
+  if Q <= 0.0 then
+    R := P
+  else
+    R := 1.0 - P;
+  R := System.Sqrt(-System.Ln(R));
+  if R <= 5.0 then
+  begin
+    R := R - 1.6;
+    Num := (((((((7.74545014278341407640e-4 * r + 2.27238449892691845833e-2) * r + 2.41780725177450611770e-1) * r + 1.27045825245236838258e+0) * r + 3.64784832476320460504e+0) * r + 5.76949722146069140550e+0) * r + 4.63033784615654529590e+0) * r + 1.42343711074968357734e+0);
+    Den := (((((((1.05075007164441684324e-9 * r + 5.47593808499534494600e-4) * r + 1.51986665636164571966e-2) * r + 1.48103976427480074590e-1) * r + 6.89767334985100004550e-1) * r + 1.67638483018380384940e+0) * r + 2.05319162663775882187e+0) * r + 1.0);
+  end
+  else
+  begin
+    R := R - 5.0;
+    Num := (((((((2.01033439929228813265e-7 * r + 2.71155556874348757815e-5) * r + 1.24266094738807843860e-3) * r + 2.65321895265761230930e-2) * r + 2.96560571828504891230e-1) * r + 1.78482653991729133580e+0) * r + 5.46378491116411436990e+0) * r + 6.65790464350110377720e+0);
+    Den := (((((((2.04426310338993978564e-15 * r + 1.42151175831644588870e-7) * r + 1.84631831751005468180e-5) * r + 7.86869131145613259100e-4) * r + 1.48753612908506148525e-2) * r + 1.36929880922735805310e-1) * r + 5.99832206555887937690e-1) * r + 1.0);
+  end;
+  Result := Num / Den;
+  if Q < 0.0 then
+    Result := -Result;
+end;
+
+function NormalDist(Mu: Double; Sigma: Double): TNormalDist;
+begin
+  if (not MathX.IsNaN(Sigma)) and (Sigma < 0.0) then
+    raise EStatisticsError.Create('sigma must be non-negative');
+  Result.Mu := Mu;
+  Result.Sigma := Sigma;
+end;
+
+function NormalDistFromSamples(const Data: array of Double): TNormalDist;
+var
+  SS: Double;
+  Cnt: Integer;
+  Mu: Double;
+begin
+  if Length(Data) < 2 then
+    raise EStatisticsError.Create(
+      'stdev requires at least two data points');
+  Mu := FSum(Data) / Length(Data);
+  SSWithCentre(Data, Mu, SS, Cnt);
+  Result.Mu := Mu;
+  Result.Sigma := System.Sqrt(SS / (Length(Data) - 1));
+end;
+
+function NormalDistPdf(const D: TNormalDist; X: Double): Double;
+var
+  Var_: Double;
+  Diff: Double;
+begin
+  try
+    Var_ := D.Sigma * D.Sigma;
+  except
+    on EOverflow do
+      Var_ := MathX.Inf;
+  end;
+  if (not MathX.IsNaN(Var_)) and (Var_ = 0.0) then
+    raise EStatisticsError.Create(
+      'pdf() not defined when sigma is zero');
+  Diff := X - D.Mu;
+  try
+    Result := MathX.Exp(Diff * Diff / (-2.0 * Var_)) /
+      System.Sqrt(MathX.Tau * Var_);
+  except
+    on EOverflow do
+      Result := 0.0;
+  end;
+end;
+
+function NormalDistCdf(const D: TNormalDist; X: Double): Double;
+var
+  Arg: Double;
+begin
+  if (not MathX.IsNaN(D.Sigma)) and (D.Sigma = 0.0) then
+    raise EStatisticsError.Create(
+      'cdf() not defined when sigma is zero');
+  try
+    Arg := (X - D.Mu) / (D.Sigma * System.Sqrt(2.0));
+  except
+    on EOverflow do
+      Arg := 0.0;
+  end;
+  Result := 0.5 * (1.0 + MathX.Erf(Arg));
+end;
+
+function NormalDistInvCdf(const D: TNormalDist; P: Double): Double;
+begin
+  if MathX.IsNaN(P) then
+  begin
+    Result := MathX.NaN;
+    Exit;
+  end;
+  if (P <= 0.0) or (P >= 1.0) then
+    raise EStatisticsError.Create(
+      'p must be in the range 0.0 < p < 1.0');
+  Result := D.Mu + NormalDistInvCdfStd(P) * D.Sigma;
+end;
+
+procedure NormalDistQuantiles(const D: TNormalDist;
+  out Cuts: TDoubleArray; N: Integer);
+var
+  I: Integer;
+begin
+  SetLength(Cuts, 0);
+  for I := 1 to N - 1 do
+  begin
+    SetLength(Cuts, Length(Cuts) + 1);
+    Cuts[High(Cuts)] := NormalDistInvCdf(D, I / N);
+  end;
+end;
+
+function NormalDistOverlap(const A, B: TNormalDist): Double;
+var
+  XA, YA: TNormalDist;
+  XVar, YVar, DV, DM, ACoeff, BCoeff, X1, X2: Double;
+begin
+  XA := A;
+  YA := B;
+  if (not MathX.IsNaN(YA.Sigma)) and (not MathX.IsNaN(XA.Sigma)) and
+      ((YA.Sigma < XA.Sigma) or
+      ((YA.Sigma = XA.Sigma) and (YA.Mu < XA.Mu))) then
+  begin
+    XA := B;
+    YA := A;
+  end;
+  try
+    XVar := XA.Sigma * XA.Sigma;
+    YVar := YA.Sigma * YA.Sigma;
+  except
+    on EOverflow do
+    begin
+      XVar := MathX.Inf;
+      YVar := MathX.Inf;
+    end;
+  end;
+  if ((not MathX.IsNaN(XVar)) and (XVar = 0.0)) or
+      ((not MathX.IsNaN(YVar)) and (YVar = 0.0)) then
+    raise EStatisticsError.Create(
+      'overlap() not defined when sigma is zero');
+  DV := YVar - XVar;
+  DM := System.Abs(YA.Mu - XA.Mu);
+  if DV = 0.0 then
+  begin
+    Result := 1.0 - MathX.Erf(DM / (2.0 * XA.Sigma *
+      System.Sqrt(2.0)));
+    Exit;
+  end;
+  try
+    ACoeff := XA.Mu * YVar - YA.Mu * XVar;
+    BCoeff := XA.Sigma * YA.Sigma *
+      System.Sqrt(DM * DM + DV * MathX.Log(YVar / XVar));
+    X1 := (ACoeff + BCoeff) / DV;
+    X2 := (ACoeff - BCoeff) / DV;
+    Result := 1.0 - (System.Abs(NormalDistCdf(YA, X1) -
+      NormalDistCdf(XA, X1)) +
+      System.Abs(NormalDistCdf(YA, X2) - NormalDistCdf(XA, X2)));
+  except
+    on EOverflow do
+      Result := 0.0;
+  end;
+end;
+
+function NormalDistZscore(const D: TNormalDist; X: Double): Double;
+begin
+  if (not MathX.IsNaN(D.Sigma)) and (D.Sigma = 0.0) then
+    raise EStatisticsError.Create(
+      'zscore() not defined when sigma is zero');
+  Result := (X - D.Mu) / D.Sigma;
+end;
+
+function NormalDistMean(const D: TNormalDist): Double;
+begin
+  Result := D.Mu;
+end;
+
+function NormalDistMedian(const D: TNormalDist): Double;
+begin
+  Result := D.Mu;
+end;
+
+function NormalDistMode(const D: TNormalDist): Double;
+begin
+  Result := D.Mu;
+end;
+
+function NormalDistStdev(const D: TNormalDist): Double;
+begin
+  Result := D.Sigma;
+end;
+
+function NormalDistVariance(const D: TNormalDist): Double;
+begin
+  try
+    Result := D.Sigma * D.Sigma;
+  except
+    on EOverflow do
+      Result := MathX.Inf;
+  end;
+end;
+
+function NormalDistAdd(const A, B: TNormalDist): TNormalDist;
+begin
+  Result := NormalDist(A.Mu + B.Mu, MathX.Hypot(A.Sigma, B.Sigma));
+end;
+
+function NormalDistAddConst(const D: TNormalDist; C: Double): TNormalDist;
+begin
+  Result := NormalDist(D.Mu + C, D.Sigma);
+end;
+
+function NormalDistSub(const A, B: TNormalDist): TNormalDist;
+begin
+  Result := NormalDist(A.Mu - B.Mu, MathX.Hypot(A.Sigma, B.Sigma));
+end;
+
+function NormalDistSubConst(const D: TNormalDist; C: Double): TNormalDist;
+begin
+  Result := NormalDist(D.Mu - C, D.Sigma);
+end;
+
+function NormalDistMul(const D: TNormalDist; C: Double): TNormalDist;
+begin
+  try
+    Result := NormalDist(D.Mu * C, D.Sigma * System.Abs(C));
+  except
+    on EOverflow do
+    begin
+      Result.Mu := D.Mu * C;
+      Result.Sigma := MathX.Inf;
+    end;
+  end;
+end;
+
+function NormalDistDiv(const D: TNormalDist; C: Double): TNormalDist;
+begin
+  if (not MathX.IsNaN(C)) and (C = 0.0) then
+    raise EStatisticsError.Create('division by zero');
+  try
+    Result := NormalDist(D.Mu / C, D.Sigma / System.Abs(C));
+  except
+    on EOverflow do
+    begin
+      Result.Mu := D.Mu / C;
+      Result.Sigma := MathX.Inf;
+    end;
+  end;
+end;
+
+function NormalDistNeg(const D: TNormalDist): TNormalDist;
+begin
+  Result := NormalDist(-D.Mu, D.Sigma);
+end;
+
+function NormalDistEqual(const A, B: TNormalDist): Boolean;
+begin
+  if MathX.IsNaN(A.Mu) or MathX.IsNaN(B.Mu) or
+      MathX.IsNaN(A.Sigma) or MathX.IsNaN(B.Sigma) then
+  begin
+    Result := False;
+    Exit;
+  end;
+  Result := (A.Mu = B.Mu) and (A.Sigma = B.Sigma);
 end;
 
 end.

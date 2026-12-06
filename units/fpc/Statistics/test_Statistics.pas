@@ -47,6 +47,7 @@ var
   Modes: TDoubleArray;
   Empty: TDoubleArray;
   LR: TLinearRegression;
+  ND: TNormalDist;
 
 begin
   PassCount := 0;
@@ -197,6 +198,70 @@ begin
   { constant nonzero x: proportional mode does not centre, so no raise }
   LR := LinearRegression([2, 2, 2], [1, 2, 3], True);
   CheckNear(1.0, LR.Slope, 'linear_regression proportional constant-x golden');
+
+  // === NormalDist goldens ===
+  ND := NormalDist();
+  CheckNear(0.3989422804014327, NormalDistPdf(ND, 0), 'normaldist pdf(0) golden');
+  CheckNear(0.5, NormalDistCdf(ND, 0), 'normaldist cdf(0) golden');
+  CheckNear(0.8413447460685429, NormalDistCdf(ND, 1), 'normaldist cdf(1) golden');
+  CheckNear(1.9599639845400536, NormalDistInvCdf(ND, 0.975), 'inv_cdf golden');
+  CheckNear(-1.9599639845400538, NormalDistInvCdf(ND, 0.025), 'inv_cdf low golden');
+  CheckNear(0.0, NormalDistInvCdf(ND, 0.5), 'inv_cdf(0.5) golden');
+  CheckNear(-3.090232306167813, NormalDistInvCdf(ND, 0.001), 'inv_cdf tail golden');
+  CheckNear(3.090232306167813, NormalDistInvCdf(ND, 0.999), 'inv_cdf upper tail golden');
+  NormalDistQuantiles(ND, Cuts);
+  Check(Length(Cuts) = 3, 'normaldist quantiles count');
+  if Length(Cuts) = 3 then
+  begin
+    CheckNear(-0.6744897501960817, Cuts[0], 'normaldist quantiles[0] golden');
+    CheckNear(0.0, Cuts[1], 'normaldist quantiles[1] golden');
+    CheckNear(0.6744897501960817, Cuts[2], 'normaldist quantiles[2] golden');
+  end;
+  NormalDistQuantiles(ND, Cuts, 10);
+  Check(Length(Cuts) = 9, 'normaldist quantiles(10) count');
+  if Length(Cuts) = 9 then
+  begin
+    CheckNear(-1.2815515655446008, Cuts[0], 'normaldist quantiles(10)[0] golden');
+    CheckNear(1.2815515655446008, Cuts[8], 'normaldist quantiles(10)[8] golden');
+  end;
+  CheckNear(0.8035050657330205,
+    NormalDistOverlap(NormalDist(2.4, 1.6), NormalDist(3.2, 2.0)),
+    'normaldist overlap docstring golden');
+  CheckNear(1.0, NormalDistOverlap(ND, ND), 'normaldist overlap identical golden');
+  ND := NormalDistFromSamples([1, 2, 3, 4, 5]);
+  CheckNear(3.0, ND.Mu, 'normaldist from_samples mu golden');
+  CheckNear(1.5811388300841898, ND.Sigma, 'normaldist from_samples sigma golden');
+  CheckNear(2.5, NormalDistZscore(NormalDist(10, 2), 15), 'normaldist zscore golden');
+  CheckNear(0.12098536225957168, NormalDistPdf(NormalDist(1, 2), 3),
+    'normaldist pdf shifted golden');
+  CheckNear(0.8413447460685429, NormalDistCdf(NormalDist(1, 2), 3),
+    'normaldist cdf shifted golden');
+  ND := NormalDist(7, 3);
+  CheckNear(7.0, NormalDistMean(ND), 'normaldist mean property');
+  CheckNear(7.0, NormalDistMedian(ND), 'normaldist median property');
+  CheckNear(7.0, NormalDistMode(ND), 'normaldist mode property');
+  CheckNear(3.0, NormalDistStdev(ND), 'normaldist stdev property');
+  CheckNear(9.0, NormalDistVariance(ND), 'normaldist variance property');
+  ND := NormalDistAdd(NormalDist(1, 2), NormalDist(3, 4));
+  CheckNear(4.0, ND.Mu, 'normaldist add mu golden');
+  CheckNear(4.47213595499958, ND.Sigma, 'normaldist add sigma golden');
+  ND := NormalDistAddConst(NormalDist(1, 2), 5);
+  CheckNear(6.0, ND.Mu, 'normaldist add_const mu golden');
+  CheckNear(2.0, ND.Sigma, 'normaldist add_const sigma golden');
+  ND := NormalDistSubConst(NormalDist(1, 2), 5);
+  CheckNear(-4.0, ND.Mu, 'normaldist sub_const mu golden');
+  ND := NormalDistMul(NormalDist(1, 2), -3);
+  CheckNear(-3.0, ND.Mu, 'normaldist mul mu golden');
+  CheckNear(6.0, ND.Sigma, 'normaldist mul sigma golden');
+  ND := NormalDistDiv(NormalDist(2, 4), 2);
+  CheckNear(1.0, ND.Mu, 'normaldist div mu golden');
+  CheckNear(2.0, ND.Sigma, 'normaldist div sigma golden');
+  ND := NormalDistNeg(NormalDist(1, 2));
+  CheckNear(-1.0, ND.Mu, 'normaldist neg mu golden');
+  Check(NormalDistEqual(NormalDist(1, 2), NormalDist(1, 2)),
+    'normaldist equal golden');
+  Check(not NormalDistEqual(NormalDist(1, 2), NormalDist(1, 3)),
+    'normaldist not equal golden');
 
   // === Edge cases: exceptions (StatisticsError) ===
 
@@ -386,6 +451,87 @@ begin
   except
     on E: EStatisticsError do
       Check(True, 'linear_regression one point raises');
+  end;
+
+  try
+    NormalDist(0, -1);
+    Check(False, 'normaldist sigma<0 raises (no exception)');
+  except
+    on E: EStatisticsError do
+      Check(E.Message = 'sigma must be non-negative',
+        'normaldist sigma<0 raises');
+  end;
+  try
+    NormalDistPdf(NormalDist(0, 0), 0);
+    Check(False, 'normaldist pdf sigma=0 raises (no exception)');
+  except
+    on E: EStatisticsError do
+      Check(E.Message = 'pdf() not defined when sigma is zero',
+        'normaldist pdf sigma=0 raises');
+  end;
+  try
+    NormalDistCdf(NormalDist(0, 0), 0);
+    Check(False, 'normaldist cdf sigma=0 raises (no exception)');
+  except
+    on E: EStatisticsError do
+      Check(E.Message = 'cdf() not defined when sigma is zero',
+        'normaldist cdf sigma=0 raises');
+  end;
+  try
+    NormalDistInvCdf(NormalDist(), 0);
+    Check(False, 'normaldist inv_cdf p=0 raises (no exception)');
+  except
+    on E: EStatisticsError do
+      Check(E.Message = 'p must be in the range 0.0 < p < 1.0',
+        'normaldist inv_cdf p=0 raises');
+  end;
+  try
+    NormalDistInvCdf(NormalDist(), 1);
+    Check(False, 'normaldist inv_cdf p=1 raises (no exception)');
+  except
+    on E: EStatisticsError do
+      Check(E.Message = 'p must be in the range 0.0 < p < 1.0',
+        'normaldist inv_cdf p=1 raises');
+  end;
+  try
+    NormalDistZscore(NormalDist(0, 0), 1);
+    Check(False, 'normaldist zscore sigma=0 raises (no exception)');
+  except
+    on E: EStatisticsError do
+      Check(E.Message = 'zscore() not defined when sigma is zero',
+        'normaldist zscore sigma=0 raises');
+  end;
+  try
+    NormalDistOverlap(NormalDist(0, 0), NormalDist());
+    Check(False, 'normaldist overlap sigma=0 raises (no exception)');
+  except
+    on E: EStatisticsError do
+      Check(E.Message = 'overlap() not defined when sigma is zero',
+        'normaldist overlap sigma=0 raises');
+  end;
+  try
+    ND := NormalDistDiv(NormalDist(1, 1), 0);
+    Check(False, 'normaldist div by zero raises (no exception)');
+  except
+    on E: EStatisticsError do
+      Check(E.Message = 'division by zero',
+        'normaldist div by zero raises');
+  end;
+  try
+    ND := NormalDistFromSamples([5]);
+    Check(False, 'normaldist from_samples one point raises (no exception)');
+  except
+    on E: EStatisticsError do
+      Check(E.Message = 'stdev requires at least two data points',
+        'normaldist from_samples one point raises');
+  end;
+  try
+    ND := NormalDistFromSamples(Empty);
+    Check(False, 'normaldist from_samples empty raises (no exception)');
+  except
+    on E: EStatisticsError do
+      Check(E.Message = 'stdev requires at least two data points',
+        'normaldist from_samples empty raises');
   end;
 
   // === Edge cases: degenerate-but-valid ===
