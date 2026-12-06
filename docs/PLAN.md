@@ -116,6 +116,8 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   temp-checked (see NOTICE.md).
   Statistics subset followed (over tp_mathx/tp_bisect): tp_/mac_
   verified 38/38 each, lisa_ source temp-checked (see NOTICE.md).
+  RandomX subset followed: tp_/mac_ verified 33/33 each, lisa_
+  source temp-checked (see NOTICE.md).
   Struct subset followed: tp_/mac_ verified 40/40 each, lisa_ source
   temp-checked (see NOTICE.md).
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
