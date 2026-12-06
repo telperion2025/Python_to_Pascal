@@ -91,7 +91,9 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   targets, proving the four-target flow. **Started 2026-12-06** with
   Bisect: tp_bisect (verified under FPC tp mode, 24/24), mac_bisect
   (verified under FPC macpas mode, 20/20), lisa_bisect source (no Lisa
-  toolchain available; temp-check only — see NOTICE.md).
+  toolchain available; temp-check only — see NOTICE.md). Heap core
+  followed the same pattern 2026-12-06: tp_heap/mac_heap verified
+  34/34 each, lisa_heap source temp-checked (see NOTICE.md).
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
   ops, group-by, aggregation; Mac–Pi Phase 2 harness protocol on top of
   TelnetX/StreamX. Tables core v0.1 done 2026-12-06 (see NOTICE.md):
