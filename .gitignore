@@ -1,0 +1,7 @@
+*.o
+*.ppu
+*.exe
+*.a
+lib/
+test_*
+!units/_template/test_NewUnit.pas
