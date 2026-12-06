@@ -21,7 +21,8 @@ unit Json;
       to UTF-8 (surrogate pairs combined; lone surrogates become
       CESU-8 three-byte sequences, preserving the code unit).
       ensure_ascii dump decodes UTF-8 (invalid bytes become U+FFFD).
-    - Indent is an Integer space count (Python also accepts a string).
+    - Indent is an Integer space count in JsonDump; string indents
+      (e.g. tabs) go through JsonDumpWithIndent.
     - Nesting is capped at 1000 levels (CPython raises RecursionError;
       here EJsonError).
     - Error messages follow CPython's JSONDecodeError text with
@@ -76,6 +77,12 @@ function JsonGet(const V: TJsonValue; const Key: string): TJsonValue;
 
 function JsonDump(const V: TJsonValue; Indent: Integer = -1;
   Compact: Boolean = False; EnsureAscii: Boolean = True;
+  SortKeys: Boolean = False; AllowNan: Boolean = True): string;
+
+{ CPython dumps(..., indent=<str>): the unit string repeats once per
+  nesting level. An empty unit still emits newlines (as in CPython). }
+function JsonDumpWithIndent(const V: TJsonValue;
+  const IndentUnit: string; EnsureAscii: Boolean = True;
   SortKeys: Boolean = False; AllowNan: Boolean = True): string;
 
 implementation
@@ -806,12 +813,17 @@ begin
 end;
 
 procedure AppendJsonValue(var OutStr: string; const V: TJsonValue;
-  Level: Integer; Indent: Integer; Compact: Boolean;
+  Level: Integer; const IndentUnit: string; IndentEnabled: Boolean;
+  Compact: Boolean;
   EnsureAscii: Boolean; SortKeys: Boolean; AllowNan: Boolean);
 
   function IndentStr(N: Integer): string;
+  var
+    K: Integer;
   begin
-    Result := StringOfChar(' ', N * Indent);
+    Result := '';
+    for K := 1 to N do
+      Result := Result + IndentUnit;
   end;
 
 var
@@ -861,7 +873,7 @@ begin
           OutStr := OutStr + '[]';
           Exit;
         end;
-        if Indent >= 0 then
+        if IndentEnabled then
         begin
           OutStr := OutStr + '[' + #10;
           for I := 0 to High(V.Items) do
@@ -869,8 +881,8 @@ begin
             if I > 0 then
               OutStr := OutStr + ',' + #10;
             OutStr := OutStr + IndentStr(Level + 1);
-            AppendJsonValue(OutStr, V.Items[I], Level + 1, Indent,
-              Compact, EnsureAscii, SortKeys, AllowNan);
+            AppendJsonValue(OutStr, V.Items[I], Level + 1, IndentUnit,
+              IndentEnabled, Compact, EnsureAscii, SortKeys, AllowNan);
           end;
           OutStr := OutStr + #10 + IndentStr(Level) + ']';
         end
@@ -885,8 +897,8 @@ begin
           begin
             if I > 0 then
               OutStr := OutStr + ItemSep;
-            AppendJsonValue(OutStr, V.Items[I], Level + 1, Indent,
-              Compact, EnsureAscii, SortKeys, AllowNan);
+            AppendJsonValue(OutStr, V.Items[I], Level + 1, IndentUnit,
+              IndentEnabled, Compact, EnsureAscii, SortKeys, AllowNan);
           end;
           OutStr := OutStr + ']';
         end;
@@ -914,7 +926,7 @@ begin
                 Order[I] := Order[J];
                 Order[J] := TmpI;
               end;
-        if Indent >= 0 then
+        if IndentEnabled then
         begin
           OutStr := OutStr + '{' + #10;
           for I := 0 to High(Order) do
@@ -925,7 +937,8 @@ begin
             AppendEscapedString(OutStr, V.Keys[Order[I]], EnsureAscii);
             OutStr := OutStr + KeySep;
             AppendJsonValue(OutStr, V.Values[Order[I]], Level + 1,
-              Indent, Compact, EnsureAscii, SortKeys, AllowNan);
+              IndentUnit, IndentEnabled, Compact, EnsureAscii, SortKeys,
+              AllowNan);
           end;
           OutStr := OutStr + #10 + IndentStr(Level) + '}';
         end
@@ -943,7 +956,8 @@ begin
             AppendEscapedString(OutStr, V.Keys[Order[I]], EnsureAscii);
             OutStr := OutStr + KeySep;
             AppendJsonValue(OutStr, V.Values[Order[I]], Level + 1,
-              Indent, Compact, EnsureAscii, SortKeys, AllowNan);
+              IndentUnit, IndentEnabled, Compact, EnsureAscii, SortKeys,
+              AllowNan);
           end;
           OutStr := OutStr + '}';
         end;
@@ -954,10 +968,25 @@ end;
 function JsonDump(const V: TJsonValue; Indent: Integer;
   Compact: Boolean; EnsureAscii: Boolean; SortKeys: Boolean;
   AllowNan: Boolean): string;
+var
+  UnitStr: string;
 begin
   Result := '';
-  AppendJsonValue(Result, V, 0, Indent, Compact, EnsureAscii,
-    SortKeys, AllowNan);
+  if Indent >= 0 then
+    UnitStr := StringOfChar(' ', Indent)
+  else
+    UnitStr := '';
+  AppendJsonValue(Result, V, 0, UnitStr, Indent >= 0, Compact,
+    EnsureAscii, SortKeys, AllowNan);
+end;
+
+function JsonDumpWithIndent(const V: TJsonValue;
+  const IndentUnit: string; EnsureAscii: Boolean;
+  SortKeys: Boolean; AllowNan: Boolean): string;
+begin
+  Result := '';
+  AppendJsonValue(Result, V, 0, IndentUnit, True, False,
+    EnsureAscii, SortKeys, AllowNan);
 end;
 
 end.

@@ -93,6 +93,21 @@ begin
   CheckStr('{' + #10 + '  "a":[' + #10 + '    1' + #10 + '  ]' + #10 + '}',
     JsonDump(JsonParse('{"a": [1]}'), 2, True),
     'dump indent+compact separators golden');
+  { String-indent goldens (CPython dumps indent=<str>) }
+  V := JsonObject(['a'], [JsonArray([JsonInt(1), JsonInt(2)])]);
+  CheckStr('{' + #10 + #9 + '"a": [' + #10 + #9 + #9 + '1,' + #10 +
+    #9 + #9 + '2' + #10 + #9 + ']' + #10 + '}',
+    JsonDumpWithIndent(V, #9), 'dump tab indent golden');
+  V := JsonArray([JsonInt(1), JsonArray([JsonInt(2)])]);
+  CheckStr('[' + #10 + '1,' + #10 + '[' + #10 + '2' + #10 + ']' + #10 + ']',
+    JsonDumpWithIndent(V, ''), 'dump empty indent unit golden');
+  V := JsonObject(['b', 'a'],
+    [JsonInt(1), JsonObject(['x'], [JsonInt(1)])]);
+  CheckStr('{' + #10 + '--"a": {' + #10 + '----"x": 1' + #10 + '--},' +
+    #10 + '--"b": 1' + #10 + '}',
+    JsonDumpWithIndent(V, '--', True, True),
+    'dump dash indent sorted golden');
+
   V := JsonObject(['b', 'a'],
     [JsonInt(1), JsonInt(2)]);
   CheckStr('{"a": 2, "b": 1}', JsonDump(V, -1, False, True, True),
