@@ -14,8 +14,14 @@ unit Csv;
       takes the whole input, FormatCsv returns the whole output.
       Rows are arrays of strings (all fields are strings, where
       Python would also accept numbers when writing).
-    - Sniffer is not ported (documented gap; dialect detection
-      heuristics have no byte-exact contract to translate against).
+    - Sniffer is ported as a subset (SniffCsvDialect /
+      SniffHasHeader): quote+delimiter pattern guessing and the
+      delimiter consistency algorithm follow CPython Lib/csv.py,
+      with documented adaptations (candidate delimiters are the
+      preferred set plus punctuation present in the sample rather
+      than every ASCII char; has_header numeric detection is
+      float-only, not complex(); an empty sample returns False
+      instead of raising StopIteration).
     - DictReader restval/restkey: missing values read as '' (Python
       None), extra fields come back in the parallel Extras output.
     - QUOTE_NONNUMERIC quotes every field (all fields are strings
@@ -87,6 +93,14 @@ procedure ParseCsvDict(const Input: string; const D: TDialect;
 function FormatCsvDict(const FieldNames: TStringArray;
   const Rows: TStringsArray; const D: TDialect;
   WriteHeader: Boolean): string;
+
+{ Sniffer subset (see header). Delimiters = '' means unrestricted
+  (CPython's None). Raises ECsvError('Could not determine delimiter')
+  when no candidate fits. }
+function SniffCsvDialect(const Sample: string;
+  const Delimiters: string): TDialect;
+function SniffCsvDialectDefault(const Sample: string): TDialect;
+function SniffHasHeader(const Sample: string): Boolean;
 
 implementation
 
@@ -587,6 +601,602 @@ begin
     end;
   end;
   Result := FormatCsv(AllRows, D);
+end;
+
+
+// ---- Sniffer subset ---------------------------------------------------------
+
+type
+  TCharArray = array of Char;
+  TIntArray = array of Integer;
+
+  TQuoteMatch = record
+    Quote: Char;
+    PreDelim: Char;
+    PostDelim: Char;
+    SpaceBefore: Boolean;
+    SpaceAfterPost: Boolean;
+    HasDouble: Boolean;
+  end;
+  TQuoteMatches = array of TQuoteMatch;
+
+function NormalizeNewlines(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] = #13 then
+    begin
+      Result := Result + #10;
+      if (I < Length(S)) and (S[I + 1] = #10) then
+        Inc(I);
+    end
+    else
+      Result := Result + S[I];
+    Inc(I);
+  end;
+end;
+
+function SplitSampleLines(const S: string): TStringArray;
+var
+  Start, I: Integer;
+  Line: string;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+  begin
+    if (I > Length(S)) or (S[I] = #10) then
+    begin
+      Line := Copy(S, Start, I - Start);
+      if Line <> '' then
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := Line;
+      end;
+      Start := I + 1;
+    end;
+  end;
+end;
+
+function CountCharIn(const Line: string; C: Char): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 1 to Length(Line) do
+    if Line[I] = C then
+      Inc(Result);
+end;
+
+function CountSubstrIn(const Line, Sub: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  I := 1;
+  while I + Length(Sub) - 1 <= Length(Line) do
+  begin
+    if Copy(Line, I, Length(Sub)) = Sub then
+    begin
+      Inc(Result);
+      Inc(I, Length(Sub));
+    end
+    else
+      Inc(I);
+  end;
+end;
+
+function CharInList(C: Char; const List: TCharArray): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(List) do
+    if List[I] = C then
+      Result := True;
+end;
+
+function BuildCandidates(const Delimiters, Sample: string): TCharArray;
+var
+  I: Integer;
+  C: Char;
+  IsWord: Boolean;
+begin
+  Result := nil;
+  if Delimiters <> '' then
+  begin
+    for I := 1 to Length(Delimiters) do
+    begin
+      C := Delimiters[I];
+      if not CharInList(C, Result) then
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := C;
+      end;
+    end;
+    Exit;
+  end;
+  SetLength(Result, 5);
+  Result[0] := ',';
+  Result[1] := #9;
+  Result[2] := ';';
+  Result[3] := ' ';
+  Result[4] := ':';
+  for I := 1 to Length(Sample) do
+  begin
+    C := Sample[I];
+    IsWord := ((C >= '0') and (C <= '9')) or
+      ((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or
+      (C = '_') or (C = '"') or (C = '''') or (C = #10) or (C = #13);
+    if (not IsWord) and (not CharInList(C, Result)) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := C;
+    end;
+  end;
+end;
+
+procedure ScanQuoteMatches(const Line: string;
+  const Candidates: TCharArray; var Matches: TQuoteMatches);
+var
+  I, J: Integer;
+  Q, PreDelim, PostDelim: Char;
+  SpaceBefore, SpaceAfterPost, HasDouble, Closed: Boolean;
+begin
+  for I := 1 to Length(Line) do
+  begin
+    Q := Line[I];
+    if (Q <> '"') and (Q <> '''') then
+      Continue;
+    PreDelim := #0;
+    SpaceBefore := False;
+    if I > 1 then
+    begin
+      if CharInList(Line[I - 1], Candidates) then
+        PreDelim := Line[I - 1]
+      else if Line[I - 1] = ' ' then
+      begin
+        if I = 2 then
+          SpaceBefore := True
+        else if CharInList(Line[I - 2], Candidates) then
+        begin
+          SpaceBefore := True;
+          PreDelim := Line[I - 2];
+        end
+        else
+          Continue;
+      end
+      else
+        Continue;
+    end;
+    { find closing quote (doubled quotes stay inside the body) }
+    HasDouble := False;
+    Closed := False;
+    J := I + 1;
+    while J <= Length(Line) do
+    begin
+      if Line[J] = Q then
+      begin
+        if (J < Length(Line)) and (Line[J + 1] = Q) then
+        begin
+          HasDouble := True;
+          J := J + 2;
+        end
+        else
+        begin
+          Closed := True;
+          Break;
+        end;
+      end
+      else
+        Inc(J);
+    end;
+    if not Closed then
+      Continue;
+    PostDelim := #0;
+    SpaceAfterPost := False;
+    if J < Length(Line) then
+    begin
+      if CharInList(Line[J + 1], Candidates) then
+      begin
+        PostDelim := Line[J + 1];
+        if (J + 2 <= Length(Line)) and (Line[J + 2] = ' ') then
+          SpaceAfterPost := True;
+      end
+      else
+        Continue;
+    end;
+    if (PreDelim <> #0) and (PostDelim <> #0) and
+        (PreDelim <> PostDelim) then
+      Continue;
+    SetLength(Matches, Length(Matches) + 1);
+    Matches[High(Matches)].Quote := Q;
+    Matches[High(Matches)].PreDelim := PreDelim;
+    Matches[High(Matches)].PostDelim := PostDelim;
+    Matches[High(Matches)].SpaceBefore := SpaceBefore;
+    Matches[High(Matches)].SpaceAfterPost := SpaceAfterPost;
+    Matches[High(Matches)].HasDouble := HasDouble;
+  end;
+end;
+
+function GuessQuoteAndDelimiter(const Lines: TStringArray;
+  const Candidates: TCharArray; out QuoteChar: Char;
+  out DoubleQuote: Boolean; out Delim: Char;
+  out SkipInitSpace: Boolean): Boolean;
+var
+  Matches: TQuoteMatches = nil;
+  QuoteSeen: array[0..1] of Char;
+  I, M, Cnt, BestCount, Spaces: Integer;
+  Involved: Boolean;
+begin
+  QuoteChar := #0;
+  DoubleQuote := False;
+  Delim := #0;
+  SkipInitSpace := False;
+  for I := 0 to High(Lines) do
+    ScanQuoteMatches(Lines[I], Candidates, Matches);
+  if Length(Matches) = 0 then
+    Exit(False);
+  QuoteSeen[0] := '"';
+  QuoteSeen[1] := '''';
+  QuoteChar := QuoteSeen[0];
+  BestCount := -1;
+  for I := 0 to 1 do
+  begin
+    Cnt := 0;
+    for M := 0 to High(Matches) do
+      if Matches[M].Quote = QuoteSeen[I] then
+        Inc(Cnt);
+    if Cnt > BestCount then
+    begin
+      BestCount := Cnt;
+      QuoteChar := QuoteSeen[I];
+    end;
+  end;
+  if BestCount <= 0 then
+    Exit(False);
+  Delim := #0;
+  BestCount := -1;
+  for I := 0 to High(Candidates) do
+  begin
+    Cnt := 0;
+    for M := 0 to High(Matches) do
+      if Matches[M].Quote = QuoteChar then
+      begin
+        if (Matches[M].PostDelim = Candidates[I]) or
+            ((Matches[M].PostDelim = #0) and
+            (Matches[M].PreDelim = Candidates[I])) then
+          Inc(Cnt);
+      end;
+    if Cnt > BestCount then
+    begin
+      BestCount := Cnt;
+      Delim := Candidates[I];
+    end;
+  end;
+  if BestCount <= 0 then
+  begin
+    Delim := #0;
+    Result := True;
+    Exit;
+  end;
+  Spaces := 0;
+  Cnt := 0;
+  for M := 0 to High(Matches) do
+    if Matches[M].Quote = QuoteChar then
+    begin
+      Involved := (Matches[M].PostDelim = Delim) or
+        ((Matches[M].PostDelim = #0) and
+        (Matches[M].PreDelim = Delim));
+      if Involved then
+      begin
+        Inc(Cnt);
+        if ((Matches[M].PreDelim = Delim) and
+            Matches[M].SpaceBefore) or
+            ((Matches[M].PostDelim = Delim) and
+            Matches[M].SpaceAfterPost) then
+          Inc(Spaces);
+        if Matches[M].HasDouble then
+          DoubleQuote := True;
+      end;
+    end;
+  SkipInitSpace := Spaces = Cnt;
+  Result := True;
+end;
+
+function ComputeSkipInitialSpace(const FirstLine: string;
+  D: Char): Boolean;
+begin
+  Result := CountCharIn(FirstLine, D) =
+    CountSubstrIn(FirstLine, D + ' ');
+end;
+
+function GuessDelimiter(const Lines: TStringArray;
+  const Candidates: TCharArray; out Delim: Char;
+  out SkipInitSpace: Boolean): Boolean;
+var
+  Meta: array of TIntArray = nil;
+  ModeFreqArr, ModeAdjArr: TIntArray;
+  FoundList: TCharArray = nil;
+  ChunkSize, Processed, StartIdx, EndIdx, LI, CI, Freq, F, Items, ModeF,
+    ModeMeta, Pct, I, J: Integer;
+  PrefFound: Boolean;
+begin
+  Delim := #0;
+  SkipInitSpace := False;
+  Result := False;
+  if Length(Lines) = 0 then
+    Exit;
+  ChunkSize := 10;
+  if Length(Lines) < ChunkSize then
+    ChunkSize := Length(Lines);
+  SetLength(Meta, Length(Candidates));
+  for CI := 0 to High(Candidates) do
+    Meta[CI] := nil;
+  SetLength(ModeFreqArr, Length(Candidates));
+  SetLength(ModeAdjArr, Length(Candidates));
+  StartIdx := 0;
+  Processed := 0;
+  while StartIdx < Length(Lines) do
+  begin
+    EndIdx := StartIdx + ChunkSize;
+    if EndIdx > Length(Lines) then
+      EndIdx := Length(Lines);
+    for LI := StartIdx to EndIdx - 1 do
+      for CI := 0 to High(Candidates) do
+      begin
+        Freq := CountCharIn(Lines[LI], Candidates[CI]);
+        if Freq >= Length(Meta[CI]) then
+          SetLength(Meta[CI], Freq + 1);
+        Meta[CI][Freq] := Meta[CI][Freq] + 1;
+      end;
+    Processed := EndIdx;
+    for CI := 0 to High(Candidates) do
+    begin
+      ModeFreqArr[CI] := 0;
+      ModeAdjArr[CI] := 0;
+      Items := 0;
+      ModeF := 0;
+      ModeMeta := -1;
+      for F := 0 to High(Meta[CI]) do
+        if Meta[CI][F] > 0 then
+        begin
+          Inc(Items);
+          if Meta[CI][F] > ModeMeta then
+          begin
+            ModeMeta := Meta[CI][F];
+            ModeF := F;
+          end;
+        end;
+      if (Items = 1) and (ModeF = 0) then
+        Continue;
+      ModeFreqArr[CI] := ModeF;
+      if Items > 1 then
+        ModeAdjArr[CI] := ModeMeta - (Processed - ModeMeta)
+      else
+        ModeAdjArr[CI] := ModeMeta;
+    end;
+    if Length(FoundList) = 0 then
+    begin
+      Pct := 100;
+      while (Pct >= 90) and (Length(FoundList) = 0) do
+      begin
+        for CI := 0 to High(Candidates) do
+          if (ModeFreqArr[CI] > 0) and (ModeAdjArr[CI] > 0) and
+              (ModeAdjArr[CI] * 100 >= Pct * Processed) then
+          begin
+            SetLength(FoundList, Length(FoundList) + 1);
+            FoundList[High(FoundList)] := Candidates[CI];
+          end;
+        Dec(Pct);
+      end;
+    end;
+    if Length(FoundList) = 1 then
+    begin
+      Delim := FoundList[0];
+      SkipInitSpace := ComputeSkipInitialSpace(Lines[0], Delim);
+      Result := True;
+      Exit;
+    end;
+    StartIdx := EndIdx;
+  end;
+  if Length(FoundList) = 0 then
+    Exit(False);
+  { preferred order fallback: comma, tab, semicolon, space, colon }
+  Delim := FoundList[High(FoundList)];
+  PrefFound := False;
+  I := 0;
+  while (I <= 4) and not PrefFound do
+  begin
+    case I of
+      0: F := Ord(',');
+      1: F := Ord(#9);
+      2: F := Ord(';');
+      3: F := Ord(' ');
+      else F := Ord(':');
+    end;
+    for J := 0 to High(FoundList) do
+      if Ord(FoundList[J]) = F then
+      begin
+        Delim := FoundList[J];
+        PrefFound := True;
+        Break;
+      end;
+    Inc(I);
+  end;
+  SkipInitSpace := ComputeSkipInitialSpace(Lines[0], Delim);
+  Result := True;
+end;
+
+function SniffCsvDialect(const Sample: string;
+  const Delimiters: string): TDialect;
+var
+  Lines: TStringArray = nil;
+  Candidates: TCharArray = nil;
+  Normalized: string;
+  QuoteChar, Delim: Char;
+  DoubleQuote, SkipInitSpace, FoundQuote: Boolean;
+begin
+  Normalized := NormalizeNewlines(Sample);
+  Lines := SplitSampleLines(Normalized);
+  Candidates := BuildCandidates(Delimiters, Normalized);
+  QuoteChar := #0;
+  DoubleQuote := False;
+  Delim := #0;
+  SkipInitSpace := False;
+  FoundQuote := GuessQuoteAndDelimiter(Lines, Candidates, QuoteChar,
+    DoubleQuote, Delim, SkipInitSpace);
+  if not FoundQuote then
+    DoubleQuote := False;
+  if Delim = #0 then
+  begin
+    if not GuessDelimiter(Lines, Candidates, Delim, SkipInitSpace) then
+      raise ECsvError.Create('Could not determine delimiter');
+  end;
+  Result := ExcelDialect;
+  Result.Delimiter := Delim;
+  if QuoteChar <> #0 then
+    Result.QuoteChar := QuoteChar
+  else
+    Result.QuoteChar := '"';
+  Result.DoubleQuote := DoubleQuote;
+  Result.SkipInitialSpace := SkipInitSpace;
+end;
+
+function SniffCsvDialectDefault(const Sample: string): TDialect;
+begin
+  Result := SniffCsvDialect(Sample, '');
+end;
+
+function IsNumericText(const S: string): Boolean;
+var
+  T: string;
+  I, Len, Digits: Integer;
+begin
+  T := S;
+  while (Length(T) > 0) and (T[1] = ' ') do
+    Delete(T, 1, 1);
+  while (Length(T) > 0) and (T[Length(T)] = ' ') do
+    Delete(T, Length(T), 1);
+  if T = '' then
+    Exit(False);
+  I := 1;
+  Len := Length(T);
+  if (I <= Len) and ((T[I] = '+') or (T[I] = '-')) then
+    Inc(I);
+  if (UpperCase(Copy(T, I, 3)) = 'INF') or
+      (UpperCase(Copy(T, I, 8)) = 'INFINITY') or
+      (UpperCase(Copy(T, I, 3)) = 'NAN') then
+  begin
+    Result := (I + 3 = Len + 1) or (I + 8 = Len + 1);
+    Exit;
+  end;
+  Digits := 0;
+  while (I <= Len) and (T[I] >= '0') and (T[I] <= '9') do
+  begin
+    Inc(I);
+    Inc(Digits);
+  end;
+  if (I <= Len) and (T[I] = '.') then
+  begin
+    Inc(I);
+    while (I <= Len) and (T[I] >= '0') and (T[I] <= '9') do
+    begin
+      Inc(I);
+      Inc(Digits);
+    end;
+  end;
+  if Digits = 0 then
+    Exit(False);
+  if (I <= Len) and ((T[I] = 'e') or (T[I] = 'E')) then
+  begin
+    Inc(I);
+    if (I <= Len) and ((T[I] = '+') or (T[I] = '-')) then
+      Inc(I);
+    Digits := 0;
+    while (I <= Len) and (T[I] >= '0') and (T[I] <= '9') do
+    begin
+      Inc(I);
+      Inc(Digits);
+    end;
+    if Digits = 0 then
+      Exit(False);
+  end;
+  Result := I > Len;
+end;
+
+function SniffHasHeader(const Sample: string): Boolean;
+var
+  D: TDialect;
+  Rows: TStringsArray = nil;
+  Cols, R, C, Checked, Vote: Integer;
+  Kinds: TIntArray = nil;
+  Lens: TIntArray = nil;
+  ThisKind, ThisLen: Integer;
+begin
+  D := SniffCsvDialectDefault(Sample);
+  ParseCsv(Sample, D, Rows);
+  if Length(Rows) = 0 then
+    Exit(False);
+  Cols := Length(Rows[0]);
+  if Cols = 0 then
+    Exit(False);
+  SetLength(Kinds, Cols);
+  SetLength(Lens, Cols);
+  Checked := 0;
+  for R := 1 to High(Rows) do
+  begin
+    Inc(Checked);
+    if Checked > 20 then
+      Break;
+    if Length(Rows[R]) <> Cols then
+      Continue;
+    for C := 0 to Cols - 1 do
+    begin
+      if Kinds[C] = 3 then
+        Continue;
+      if IsNumericText(Rows[R][C]) then
+      begin
+        ThisKind := 1;
+        ThisLen := 0;
+      end
+      else
+      begin
+        ThisKind := 2;
+        ThisLen := Length(Rows[R][C]);
+      end;
+      if Kinds[C] = 0 then
+      begin
+        Kinds[C] := ThisKind;
+        Lens[C] := ThisLen;
+      end
+      else if (Kinds[C] <> ThisKind) or
+          ((Kinds[C] = 2) and (Lens[C] <> ThisLen)) then
+        Kinds[C] := 3;
+    end;
+  end;
+  Vote := 0;
+  for C := 0 to Cols - 1 do
+  begin
+    if Kinds[C] = 3 then
+      Continue;
+    if Kinds[C] = 2 then
+    begin
+      if Length(Rows[0][C]) <> Lens[C] then
+        Inc(Vote)
+      else
+        Dec(Vote);
+    end
+    else if (Kinds[C] = 1) and IsNumericText(Rows[0][C]) then
+      Dec(Vote)
+    else
+      Inc(Vote);
+  end;
+  Result := Vote > 0;
 end;
 
 end.

@@ -41,6 +41,7 @@ var
   Names: TStringArray;
   Extras: TStringsArray;
   D: TDialect;
+  Raised: Boolean;
   S: string;
 
 begin
@@ -254,6 +255,56 @@ begin
       Check(E.Message = 'dict contains fields not in fieldnames',
         'dictwriter extra fields raises');
   end;
+
+  // === Sniffer goldens (CPython csv.Sniffer probes) ===
+
+  D := SniffCsvDialectDefault('a,b,c' + #10 + '1,2,3' + #10 + '4,5,6' + #10);
+  Check(D.Delimiter = ',', 'sniff comma delimiter golden');
+  Check(not D.DoubleQuote and not D.SkipInitialSpace,
+    'sniff comma flags golden');
+  D := SniffCsvDialectDefault('a;b;c' + #10 + '1;2;3' + #10);
+  Check(D.Delimiter = ';', 'sniff semicolon delimiter golden');
+  D := SniffCsvDialectDefault('a' + #9 + 'b' + #9 + 'c' + #10 +
+    '1' + #9 + '2' + #9 + '3' + #10);
+  Check(D.Delimiter = #9, 'sniff tab delimiter golden');
+  D := SniffCsvDialectDefault('a:b:c' + #10 + '1:2:3' + #10);
+  Check(D.Delimiter = ':', 'sniff colon delimiter golden');
+  D := SniffCsvDialectDefault('a|b|c' + #10 + '1|2|3' + #10);
+  Check(D.Delimiter = '|', 'sniff pipe delimiter golden');
+  D := SniffCsvDialectDefault('"a","b"' + #10 + '"1","2"' + #10);
+  Check((D.Delimiter = ',') and (D.QuoteChar = '"'),
+    'sniff quoted comma golden');
+  D := SniffCsvDialectDefault('''a'',''b''' + #10 + '''1'',''2''' + #10);
+  Check((D.Delimiter = ',') and (D.QuoteChar = ''''),
+    'sniff single-quoted comma golden');
+  D := SniffCsvDialectDefault('"a ""x"" b","c"' + #10 + '"1","2"' + #10);
+  Check(D.DoubleQuote, 'sniff doubled quotes golden');
+  D := SniffCsvDialectDefault('a, b, c' + #10 + '1, 2, 3' + #10);
+  Check((D.Delimiter = ',') and D.SkipInitialSpace,
+    'sniff skipinitialspace golden');
+  D := SniffCsvDialect('a;b;c' + #10 + '1;2;3' + #10, ';');
+  Check(D.Delimiter = ';', 'sniff restricted delimiters golden');
+  Raised := False;
+  try
+    SniffCsvDialect('a;b;c' + #10 + '1;2;3' + #10, ',');
+  except
+    on E: ECsvError do
+    begin
+      Raised := True;
+      Check(E.Message = 'Could not determine delimiter',
+        'sniff restricted miss message golden');
+    end;
+  end;
+  Check(Raised, 'sniff restricted miss raises');
+
+  Check(SniffHasHeader('a,b,c' + #10 + '1,2,3' + #10),
+    'has_header true golden');
+  Check(not SniffHasHeader('1,2,3' + #10 + '4,5,6' + #10),
+    'has_header numeric first row golden');
+  Check(SniffHasHeader('aa,bb' + #10 + 'ccc,ddd' + #10),
+    'has_header strings golden');
+  Check(SniffHasHeader('a,b,c' + #10),
+    'has_header single row golden');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
