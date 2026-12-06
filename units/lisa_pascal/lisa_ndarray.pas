@@ -350,26 +350,126 @@ begin
   lisa_NDSameShape := Ok;
 end;
 
+procedure BroadcastDims(var A: lisa_NdVal; var B: lisa_NdVal;
+  var R: lisa_NdVal);
+var
+  RDims, I, DimA, DimB, OffA, OffB: Integer;
+begin
+  lisa_LastError := lisa_NErrNone;
+  if A.NDims >= B.NDims then
+    RDims := A.NDims
+  else
+    RDims := B.NDims;
+  R.NDims := RDims;
+  R.Shape[0] := 0;
+  R.Shape[1] := 0;
+  R.Shape[2] := 0;
+  for I := 0 to RDims - 1 do
+  begin
+    OffA := I - (RDims - A.NDims);
+    OffB := I - (RDims - B.NDims);
+    if OffA < 0 then
+      DimA := 1
+    else
+      DimA := A.Shape[OffA];
+    if OffB < 0 then
+      DimB := 1
+    else
+      DimB := B.Shape[OffB];
+    if DimA = DimB then
+      R.Shape[I] := DimA
+    else if DimA = 1 then
+      R.Shape[I] := DimB
+    else if DimB = 1 then
+      R.Shape[I] := DimA
+    else
+    begin
+      lisa_LastError := lisa_NErrMismatch;
+      R.Shape[I] := DimA;
+    end;
+  end;
+end;
+
+procedure DecomposeR(var X: lisa_NdVal; Lin: Integer;
+  var C0: Integer; var C1: Integer; var C2: Integer);
+{ C0,C1,C2 aligned to trailing dims: C2 is last-dim index }
+var
+  T: Integer;
+begin
+  C0 := 0;
+  C1 := 0;
+  C2 := 0;
+  if X.NDims = 3 then
+  begin
+    C2 := Lin mod X.Shape[2];
+    T := Lin div X.Shape[2];
+    C1 := T mod X.Shape[1];
+    C0 := T div X.Shape[1];
+  end
+  else if X.NDims = 2 then
+  begin
+    C2 := Lin mod X.Shape[1];
+    C1 := Lin div X.Shape[1];
+  end
+  else
+    C2 := Lin;
+end;
+
+function OperandOffset(var Op: lisa_NdVal; RDims: Integer;
+  C0: Integer; C1: Integer; C2: Integer): Integer;
+var
+  Res: Integer;
+  D, ResIdx, Idx: Integer;
+begin
+  Res := 0;
+  for D := 0 to Op.NDims - 1 do
+  begin
+    ResIdx := D + (RDims - Op.NDims);
+    { map ResIdx (from left) to trailing-aligned slot:
+      slot = ResIdx - (RDims-3) ... use direct comps by position
+      from the right instead }
+    Idx := 0;
+    if RDims - 1 - ResIdx = 0 then
+      Idx := C2
+    else if RDims - 1 - ResIdx = 1 then
+      Idx := C1
+    else
+      Idx := C0;
+    if Op.Shape[D] = 1 then
+      Idx := 0;
+    Res := Res * Op.Shape[D] + Idx;
+  end;
+  OperandOffset := Res;
+end;
+
 procedure ElemOp(var A: lisa_NdVal; var B: lisa_NdVal;
   Op: Integer; var R: lisa_NdVal);
 var
-  I, N: Integer;
+  I, N, C0, C1, C2: Integer;
+  RS: lisa_NdVal;
+  AV, BV: Double;
 begin
   lisa_LastError := lisa_NErrNone;
-  R := A;
-  if not lisa_NDSameShape(A, B) then
+  BroadcastDims(A, B, RS);
+  if lisa_LastError <> lisa_NErrNone then
   begin
-    lisa_LastError := lisa_NErrMismatch;
+    R := RS;
     Exit;
   end;
-  N := ShapeSize(A);
+  R := RS;
+  N := ShapeSize(RS);
   for I := 0 to N - 1 do
+  begin
+    DecomposeR(RS, I, C0, C1, C2);
+    AV := A.Data[OperandOffset(A, RS.NDims, C0, C1, C2)];
+    BV := B.Data[OperandOffset(B, RS.NDims, C0, C1, C2)];
     case Op of
-      0: R.Data[I] := A.Data[I] + B.Data[I];
-      1: R.Data[I] := A.Data[I] - B.Data[I];
-      2: R.Data[I] := A.Data[I] * B.Data[I];
-      else R.Data[I] := A.Data[I] / B.Data[I];
+      0: R.Data[I] := AV + BV;
+      1: R.Data[I] := AV - BV;
+      2: R.Data[I] := AV * BV;
+      else R.Data[I] := AV / BV;
     end;
+  end;
 end;
 
 procedure lisa_NDAdd(var A: lisa_NdVal; var B: lisa_NdVal;
@@ -774,8 +874,8 @@ end;
 function lisa_NDConcatenate(var A: lisa_NdVal; var B: lisa_NdVal;
   Axis: Integer; var R: lisa_NdVal): Boolean;
 var
-  NA, I, Lin, Total: Integer;
-  IA, IB, JA, JB, KA, KB: Integer;
+  NA, Lin, Total: Integer;
+  IA, JA, KA: Integer;
   U: Integer;
   Ok: Boolean;
 begin
@@ -825,9 +925,6 @@ begin
   for Lin := 0 to Total - 1 do
   begin
     Decompose(R, Lin, IA, JA, KA);
-    IB := IA;
-    JB := JA;
-    KB := KA;
     if A.NDims = 1 then
     begin
       if IA < A.Shape[0] then

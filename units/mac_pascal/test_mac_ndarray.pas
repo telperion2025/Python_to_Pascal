@@ -100,7 +100,7 @@ begin
   mac_NDAdd(A, B, R);
   CheckFlat(R, [11.0, 22.0, 33.0, 44.0, 55.0, 66.0], 6,
     'add same shape golden');
-  mac_NDInit(B, 3, 0, 0);
+  mac_NDInit(B, 2, 0, 0);
   mac_NDAdd(A, B, R);
   Check(mac_LastError = mac_NErrMismatch, 'shape mismatch error');
 
@@ -173,6 +173,31 @@ begin
 
   Check(mac_NDEqual(A, A), 'equal golden');
   Check(not mac_NDEqual(A, B), 'not equal golden');
+
+  { Broadcasting goldens }
+  Fill123456;
+  Flat.Count := 3;
+  Flat.Data[0] := 10.0;
+  Flat.Data[1] := 20.0;
+  Flat.Data[2] := 30.0;
+  mac_NDFromFlat(Flat, 3, 0, 0, B);
+  mac_NDAdd(A, B, R);
+  CheckFlat(R, [11.0, 22.0, 33.0, 14.0, 25.0, 36.0], 6,
+    'broadcast add golden');
+  Flat.Count := 2;
+  Flat.Data[0] := 2.0;
+  Flat.Data[1] := 3.0;
+  mac_NDFromFlat(Flat, 2, 1, 0, B);
+  mac_NDMul(A, B, R);
+  CheckFlat(R, [2.0, 4.0, 6.0, 12.0, 15.0, 18.0], 6,
+    'broadcast mul column golden');
+  Flat.Count := 2;
+  Flat.Data[0] := 1.0;
+  Flat.Data[1] := 2.0;
+  mac_NDFromFlat(Flat, 2, 0, 0, B);
+  mac_NDAdd(A, B, R);
+  Check(mac_LastError = mac_NErrMismatch,
+    'broadcast incompatible error');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
