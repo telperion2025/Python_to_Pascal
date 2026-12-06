@@ -136,6 +136,30 @@ begin
   CheckNear(0.0, tp_Log(-1.0), 'log domain returns 0');
   Check(tp_LastError = tp_MErrDomain, 'log domain error code');
 
+  { erf / gamma goldens }
+  CheckNear(0.8427007929497148, tp_Erf(1.0), 'erf(1) golden');
+  CheckNear(-0.8427007929497148, tp_Erf(-1.0), 'erf(-1) golden');
+  CheckNear(0.5204998778130465, tp_Erf(0.5), 'erf(0.5) golden');
+  CheckNear(0.9953222650189527, tp_Erf(2.0), 'erf(2) golden');
+  CheckNear(0.0, tp_Erf(0.0), 'erf(0) golden');
+  CheckNear(0.15729920705028516, tp_Erfc(1.0), 'erfc(1) golden');
+  CheckNear(1.8427007929497148, tp_Erfc(-1.0), 'erfc(-1) golden');
+  CheckNear(0.0046777349810472645, tp_Erfc(2.0), 'erfc(2) golden');
+  CheckNear(24.0, tp_Gamma(5.0), 'gamma(5) golden');
+  CheckNear(1.7724538509055159, tp_Gamma(0.5), 'gamma(0.5) golden');
+  CheckNear(0.886226925452758, tp_Gamma(1.5), 'gamma(1.5) golden');
+  CheckNear(-3.544907701811032, tp_Gamma(-0.5), 'gamma(-0.5) golden');
+  CheckNear(2.3632718012073544, tp_Gamma(-1.5), 'gamma(-1.5) golden');
+  CheckNear(362880.0, tp_Gamma(10.0), 'gamma(10) golden');
+  CheckNear(3.178053830347945, tp_Lgamma(5.0), 'lgamma(5) golden');
+  CheckNear(0.5723649429247004, tp_Lgamma(0.5), 'lgamma(0.5) golden');
+  CheckNear(1.265512123484645, tp_Lgamma(-0.5), 'lgamma(-0.5) golden');
+  CheckNear(12.801827480081467, tp_Lgamma(10.0), 'lgamma(10) golden');
+  CheckNear(0.0, tp_Gamma(0.0), 'gamma(0) returns 0');
+  Check(tp_LastError = tp_MErrDomain, 'gamma pole error code');
+  CheckNear(0.0, tp_Lgamma(0.0), 'lgamma(0) returns 0');
+  Check(tp_LastError = tp_MErrDomain, 'lgamma pole error code');
+
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
     Halt(1);

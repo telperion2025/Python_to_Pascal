@@ -11,10 +11,9 @@ unit tp_mathx;
   sum/prod/fsum (Neumaier compensated summation — a documented
   deviation from CPython's exact fsum).
 
-  Documented gaps in this subset: erf/erfc, gamma/lgamma,
-  sinh/cosh inverses beyond asinh/acosh/atanh (included), dist
-  (2-D hypot helper included), rint/round-half-even included via
-  remainder support functions.
+  Documented gaps in this subset: dist (2-D hypot is included),
+  exact CPython fsum (Neumaier used), and OverflowError raising
+  (exp/gamma overflow returns Inf).
 
   Errors set tp_LastError (1 = math domain error, result 0.0;
   overflow in exp/pow returns Inf instead of raising, documented
@@ -85,6 +84,10 @@ function tp_Remainder(X: Double; Y: Double): Double;
 function tp_Frexp(X: Double; var Exp: LongInt): Double;
 function tp_Modf(X: Double; var IntPart: Double): Double;
 function tp_Ldexp(X: Double; E: LongInt): Double;
+function tp_Erf(X: Double): Double;
+function tp_Erfc(X: Double): Double;
+function tp_Gamma(X: Double): Double;
+function tp_Lgamma(X: Double): Double;
 function tp_Factorial(N: LongInt): Double;
 function tp_Comb(N: LongInt; K: LongInt): Double;
 function tp_Perm(N: LongInt; K: LongInt): Double;
@@ -974,6 +977,174 @@ begin
     S := T;
   end;
   tp_FsumBuf := S + C;
+end;
+
+
+{ ---- erf / gamma (Lanczos + incomplete gamma) ---- }
+
+function IsGammaPole(X: Double): Boolean;
+begin
+  IsGammaPole := (X <= 0.0) and (Frac(X) = 0.0);
+end;
+
+function LgammaPos(X: Double): Double;
+var
+  C: array[0..8] of Double;
+  Z, A, T, Res: Double;
+  I: Integer;
+begin
+  C[0] := 0.99999999999980993;
+  C[1] := 676.5203681218851;
+  C[2] := -1259.1392167224028;
+  C[3] := 771.32342877765313;
+  C[4] := -176.61502916214059;
+  C[5] := 12.507343278686905;
+  C[6] := -0.13857109526572012;
+  C[7] := 9.9843695780195716E-6;
+  C[8] := 1.5056327351493116E-7;
+  Z := X - 1.0;
+  A := C[0];
+  for I := 1 to 8 do
+    A := A + C[I] / (Z + I);
+  T := Z + 7.5;
+  Res := 0.9189385332046727 + (Z + 0.5) * Ln(T) - T + Ln(A);
+  LgammaPos := Res;
+end;
+
+function tp_Lgamma(X: Double): Double;
+var
+  Res: Double;
+begin
+  tp_LastError := tp_MErrNone;
+  if IsGammaPole(X) then
+  begin
+    tp_LastError := tp_MErrDomain;
+    tp_Lgamma := 0.0;
+    Exit;
+  end;
+  if X < 0.5 then
+    Res := Ln(Pi) - Ln(tp_Fabs(Sin(Pi * X))) - LgammaPos(1.0 - X)
+  else
+    Res := LgammaPos(X);
+  tp_Lgamma := Res;
+end;
+
+function tp_Gamma(X: Double): Double;
+var
+  Res: Double;
+begin
+  tp_LastError := tp_MErrNone;
+  if IsGammaPole(X) then
+  begin
+    tp_LastError := tp_MErrDomain;
+    tp_Gamma := 0.0;
+    Exit;
+  end;
+  if X < 0.5 then
+    Res := Pi / (Sin(Pi * X) * tp_Gamma(1.0 - X))
+  else
+    Res := tp_Exp(LgammaPos(X));
+  tp_Gamma := Res;
+end;
+
+function GammaSeriesP(A: Double; X: Double): Double;
+var
+  Ap, Sum, Del, Res: Double;
+  I: Integer;
+begin
+  if X = 0.0 then
+  begin
+    GammaSeriesP := 0.0;
+    Exit;
+  end;
+  Ap := A;
+  Sum := 1.0 / A;
+  Del := Sum;
+  for I := 1 to 200 do
+  begin
+    Ap := Ap + 1.0;
+    Del := Del * X / Ap;
+    Sum := Sum + Del;
+    if tp_Fabs(Del) < tp_Fabs(Sum) * 1.0E-15 then
+      Break;
+  end;
+  Res := Sum * Exp(-X + A * Ln(X) - LgammaPos(A));
+  GammaSeriesP := Res;
+end;
+
+function GammaCFQ(A: Double; X: Double): Double;
+var
+  B, C, D, H, An, Del, Res: Double;
+  I: Integer;
+begin
+  B := X + 1.0 - A;
+  C := 1.0E300;
+  D := 1.0 / B;
+  H := D;
+  for I := 1 to 200 do
+  begin
+    An := -I * (I - A);
+    B := B + 2.0;
+    D := An * D + B;
+    if tp_Fabs(D) < 1.0E-300 then
+      D := 1.0E-300;
+    C := B + An / C;
+    if tp_Fabs(C) < 1.0E-300 then
+      C := 1.0E-300;
+    D := 1.0 / D;
+    Del := D * C;
+    H := H * Del;
+    if tp_Fabs(Del - 1.0) < 1.0E-15 then
+      Break;
+  end;
+  Res := Exp(-X + A * Ln(X) - LgammaPos(A)) * H;
+  GammaCFQ := Res;
+end;
+
+function tp_Erf(X: Double): Double;
+var
+  XX, Res: Double;
+begin
+  tp_LastError := tp_MErrNone;
+  XX := X * X;
+  if X >= 0.0 then
+  begin
+    if XX < 1.5 then
+      Res := GammaSeriesP(0.5, XX)
+    else
+      Res := 1.0 - GammaCFQ(0.5, XX);
+  end
+  else
+  begin
+    if XX < 1.5 then
+      Res := -GammaSeriesP(0.5, XX)
+    else
+      Res := -(1.0 - GammaCFQ(0.5, XX));
+  end;
+  tp_Erf := Res;
+end;
+
+function tp_Erfc(X: Double): Double;
+var
+  XX, Res: Double;
+begin
+  tp_LastError := tp_MErrNone;
+  XX := X * X;
+  if X >= 0.0 then
+  begin
+    if XX < 1.5 then
+      Res := 1.0 - GammaSeriesP(0.5, XX)
+    else
+      Res := GammaCFQ(0.5, XX);
+  end
+  else
+  begin
+    if XX < 1.5 then
+      Res := 1.0 + GammaSeriesP(0.5, XX)
+    else
+      Res := 1.0 + (1.0 - GammaCFQ(0.5, XX));
+  end;
+  tp_Erfc := Res;
 end;
 
 end.
