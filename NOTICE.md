@@ -14,4 +14,4 @@ license's redistribution terms.
 
 | Unit | Python module | CPython source file | Changes |
 | --- | --- | --- | --- |
-| (none yet) | | | |
+| units/fpc/Statistics | statistics | Lib/statistics.py (3.12 branch, SHA db108b3) | Float-only (Double) v0.1: exact-Fraction accumulation (_sum/_ss) replaced by Shewchuk fsum + two-pass squared-deviation sums; sumprod replaced by Neumaier compensated dot product; sorted()/bisect translated to a private insertion sort and binary searches; StatisticsError -> EStatisticsError (EArgumentException); quantile method strings -> TQuantileMethod enum; LinearRegression namedtuple -> TLinearRegression record. Deferred with documented reasons: NormalDist (needs RandomX + erf), Spearman correlation (needs _rank), string/nominal mode (needs StringX). Golden values generated from real CPython 3.12. |
