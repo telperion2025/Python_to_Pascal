@@ -3,5 +3,6 @@
 *.exe
 *.a
 lib/
+# test runner binaries only - sources are test_*.pas and must be tracked
 test_*
-!units/_template/test_NewUnit.pas
+!test_*.pas

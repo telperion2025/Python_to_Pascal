@@ -66,7 +66,9 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
 
 - **M0: Scaffold** (done 2026-12-06).
 - **M1: First port end-to-end** — Statistics (translate `Lib/statistics.py`),
-  proving the workflow incl. NOTICE.md.
+  proving the workflow incl. NOTICE.md. **v0.1 done 2026-12-06**: compiles
+  warning-free (FPC 3.2.2), 47/47 known-answer tests pass (see NOTICE.md
+  compile-fix note). Float-only scope; NormalDist/Spearman/StringX mode deferred.
 - **M2: Numeric base** — Statistics, RandomX, Heap, Bisect, MathX, ArrayX.
 - **M3: Golden-test harness** — `src/golddump`: Python 3 generates
   known-answer files; Pascal tests diff against them. RandomX bit-identical.

@@ -10,8 +10,20 @@ are therefore derivative works of PSF-licensed code. Each unit header names its
 Python source module; per-file change summaries are recorded below, per the
 license's redistribution terms.
 
+## Licensing of this repository
+
+This project's own original code and documentation are MIT-licensed (see
+`LICENSE`). That MIT grant does **not** — and cannot — relicense
+CPython-derived material: every translated unit remains under PSF-2.0.
+The full PSF-2.0 text is in `LICENSE-PSF.txt`; redistributing a translated
+unit requires retaining the PSF copyright notice and license text and a
+brief summary of changes (the table below satisfies the summary term).
+Rule of thumb for any file: its header (and the table below) names a
+CPython module → PSF-2.0 derivative; no Python source named → original
+to this project, MIT.
+
 ## Translated units
 
 | Unit | Python module | CPython source file | Changes |
 | --- | --- | --- | --- |
-| units/fpc/Statistics | statistics | Lib/statistics.py (3.12 branch, SHA db108b3) | Float-only (Double) v0.1: exact-Fraction accumulation (_sum/_ss) replaced by Shewchuk fsum + two-pass squared-deviation sums; sumprod replaced by Neumaier compensated dot product; sorted()/bisect translated to a private insertion sort and binary searches; StatisticsError -> EStatisticsError (EArgumentException); quantile method strings -> TQuantileMethod enum; LinearRegression namedtuple -> TLinearRegression record. Deferred with documented reasons: NormalDist (needs RandomX + erf), Spearman correlation (needs _rank), string/nominal mode (needs StringX). Golden values generated from real CPython 3.12. |
+| units/fpc/Statistics | statistics | Lib/statistics.py (3.12 branch, SHA db108b3) | Float-only (Double) v0.1: exact-Fraction accumulation (_sum/_ss) replaced by Shewchuk fsum + two-pass squared-deviation sums; sumprod replaced by Neumaier compensated dot product; sorted()/bisect translated to a private insertion sort and binary searches; StatisticsError -> EStatisticsError (EArgumentException); quantile method strings -> TQuantileMethod enum; LinearRegression namedtuple -> TLinearRegression record. Deferred with documented reasons: NormalDist (needs RandomX + erf), Spearman correlation (needs _rank), string/nominal mode (needs StringX). Golden values generated from real CPython 3.12. Compile fix (2026-12-06, first FPC 3.2.2 build): closed the unterminated unit-header comment (whole file was inside a comment); split `DX, DY` initialized declarations in Covariance/Correlation; rewrote the FSum inner loop to CPython math.fsum's compaction (`partials[W:] = [X]`, top-down exact final pass) — the previous version appended remainders without consuming partials and double-counted (16/47 golden tests failed). No golden values changed; 47/47 tests pass warning-free. Review fix (2026-12-06): implemented the `linear_regression(proportional=True)` branch (uncentred fit through origin, previously silently omitted) with golden tests; `Correlation` gained a `TCorrelationMethod` parameter (`cmLinear` default, `cmRanked` raises `EStatisticsError` until `_rank`/Spearman lands) so the signature matches CPython. Documented deviations (2026-12-06): Python optional arguments split into separate routines (`FMeanWeighted`, `HarmonicMeanWeighted`, `VarianceWithXbar`, `PvarianceWithMu`, `StdevWithXbar`, `PstdevWithMu`) so the portable core needs no default parameters; `HarmonicMean` rejects negatives up front (CPython's lazy `_fail_neg` returns 0 for `[0, -1]`); `Stdev`/`Pstdev` use Double `Sqrt` (CPython: correctly-rounded sqrt of the exact fraction; ≤1 ulp difference). Test hardening: `CheckNear` gained an absolute tolerance floor; added coverage for weighted means, quantile boundaries/defaults, centre-argument variants, `MedianGrouped` intervals, and mismatch/empty/zero raises. 92/92 tests pass. |

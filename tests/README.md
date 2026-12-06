@@ -4,7 +4,7 @@ Each unit carries its own `test_<name>.pas` console runner next to the unit
 (see `units/_template/`). Build and run:
 
 ```sh
-cd units/<name>
+cd units/fpc/<name>
 fpc <name>.pas && fpc test_<name>.pas && ./test_<name>
 ```
 

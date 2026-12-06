@@ -52,9 +52,13 @@ Steps:
 
 - `units/fpc/Statistics/` — M1 exemplar (float-only v0.1; NormalDist and
   Spearman correlation deferred with documented reasons). Written with
-  golden values from CPython 3.12; **hand-written without a local FPC
-  toolchain, so the first agent task is: compile it, run the tests, fix any
-  compile-level issues without changing semantics or golden values.**
+  golden values from CPython 3.12. **Compiled and tested green 2026-12-06**
+  (FPC 3.2.2, warning-free, 47/47 tests pass) after fixing an unterminated
+  header comment, two `DX, DY` initialized declarations, and the `FSum`
+  compaction loop (see NOTICE.md). FPC 3.2.2 is installed natively on
+  this Mac at `~/fpc` (official dmg payload, extracted admin-free;
+  `~/.local/bin/fpc`, `~/.fpc.cfg -> ~/fpc/etc/fpc.cfg`) — see README
+  "Building".
 
 ## Definition of done (from PLAN.md)
 

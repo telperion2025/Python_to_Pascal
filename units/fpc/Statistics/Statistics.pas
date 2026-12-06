@@ -5,7 +5,7 @@ unit Statistics;
   Translated from CPython Lib/statistics.py (3.12 branch, SHA db108b3),
   per the Python_to_Pascal doctrine: translate the source as closely as
   possible; documented behaviour fills gaps. See NOTICE.md for attribution
-  and the change summary.
+  and the change summary (PSF-2.0; full license text in LICENSE-PSF.txt).
 
   v0.1 scope:
     - Float-only data (open arrays of Double). Python's exact-Fraction
@@ -15,9 +15,22 @@ unit Statistics;
       while avoiding a Fraction dependency until the BigNum unit exists.
     - NormalDist is deferred (depends on the RandomX unit and erf; see
       PLAN.md M2+).
-    - correlation(method='ranked') (Spearman) is deferred with _rank.
+    - correlation(method='ranked') (Spearman) is deferred with _rank:
+      TCorrelationMethod already includes cmRanked so the signature
+      matches Python, but requesting it raises EStatisticsError until
+      _rank exists.
     - Mode/Multimode support floats only (Python's nominal/string mode is
       a StringX follow-up).
+    - linear_regression proportional mode is implemented as in CPython
+      (uncentred fit through the origin; intercept 0.0).
+    - Python optional arguments are split into separate routines
+      (fmean/harmonic_mean weights -> FMeanWeighted/HarmonicMeanWeighted;
+      variance/pvariance/stdev/pstdev centre -> *WithXbar/*WithMu) so the
+      portable core needs no default parameters for down-porting.
+    - HarmonicMean checks for negatives up front, unlike CPython's lazy
+      _fail_neg: HarmonicMean([0, -1]) raises here, returns 0 in Python.
+    - Stdev/Pstdev use Sqrt in Double (CPython: correctly-rounded sqrt of
+      the exact fraction); results may differ by <= 1 ulp.
 
   Layers: this unit is entirely portable core. The FPC veneer (generic
   containers, for-in iterators) is deferred until the first unit that
@@ -25,7 +38,7 @@ unit Statistics;
     - open-array parameters -> pointer+count parameters
     - default parameter values -> explicit overloads
     - dynamic arrays (TDoubleArray, out Modes/Cuts) -> caller buffers
-    - exceptions -> error codes (raise sites are marked)
+    - exceptions -> error codes (raise sites are marked) }
 
 {$mode objfpc}{$H+}
 
@@ -50,6 +63,10 @@ type
 
   { quantiles(method=...): 'exclusive' (default) or 'inclusive'. }
   TQuantileMethod = (qmExclusive, qmInclusive);
+
+  { correlation(method=...): 'linear' (default, Pearson) or 'ranked'
+    (Spearman; deferred - requesting cmRanked raises EStatisticsError). }
+  TCorrelationMethod = (cmLinear, cmRanked);
 
 // === Measures of central tendency (averages) ===
 
@@ -83,8 +100,10 @@ function PstdevWithMu(const Data: array of Double; Mu: Double): Double;
 // === Statistics for relations between two inputs ===
 
 function Covariance(const X, Y: array of Double): Double;
-function Correlation(const X, Y: array of Double): Double;
-function LinearRegression(const X, Y: array of Double): TLinearRegression;
+function Correlation(const X, Y: array of Double;
+  Method: TCorrelationMethod = cmLinear): Double;
+function LinearRegression(const X, Y: array of Double;
+  Proportional: Boolean = False): TLinearRegression;
 
 implementation
 
@@ -94,13 +113,17 @@ uses
 // ---- Private utilities ----------------------------------------------
 
 { fsum: exact floating point summation (Shewchuk's algorithm, the same one
-  behind Python's math.fsum). Partials are non-overlapping, increasing
-  magnitudes; the final pass adds them exactly. }
+  behind Python's math.fsum; finite inputs only - non-finite values are not
+  special-cased as in CPython and propagate through the partials). Partials
+  are non-overlapping, increasing magnitudes; consumed partials are compacted
+  away in place and the running sum replaces them (partials[W:] = [X]).
+  The final pass sums the partials exactly from the top (largest) down,
+  stopping when the sum becomes inexact, with CPython's half-even fix-up. }
 function FSum(const Data: array of Double): Double;
 var
   Partials: array of Double = nil;
-  X, Y, Hi, Lo: Double;
-  I, J, K, Cap: Integer;
+  X, Y, Hi, Lo, Yr: Double;
+  I, J, K, N, W, Cap: Integer;
 
   procedure Grow;
   begin
@@ -118,7 +141,9 @@ begin
   for I := 0 to High(Data) do
   begin
     X := Data[I];
-    for J := 0 to K - 1 do
+    W := 0;
+    N := K;   { inner loop runs over the partials present on entry }
+    for J := 0 to N - 1 do
     begin
       Y := Partials[J];
       if Abs(X) < Abs(Y) then
@@ -126,23 +151,54 @@ begin
         Lo := X; X := Y; Y := Lo;   { swap so |X| >= |Y| }
       end;
       Hi := X + Y;
-      Lo := Y - (Hi - X);
+      Yr := Hi - X;
+      Lo := Y - Yr;
       if Lo <> 0.0 then
       begin
-        Grow;
-        Partials[K] := Lo;
-        Inc(K);
+        Partials[W] := Lo;
+        Inc(W);
       end;
       X := Hi;
     end;
-    Grow;
-    Partials[K] := X;
-    Inc(K);
+    K := W;   { consumed partials are dropped: partials[W:] = [X] }
+    if X <> 0.0 then
+    begin
+      Grow;
+      Partials[K] := X;
+      Inc(K);
+    end;
   end;
-  { Final pass: sum the non-overlapping partials front to back. }
+  { Final pass: sum the non-overlapping partials from the top down,
+    stopping when the sum becomes inexact. }
   Result := 0.0;
-  for J := 0 to K - 1 do
-    Result := Result + Partials[J];
+  Lo := 0.0;
+  if K > 0 then
+  begin
+    Dec(K);
+    Result := Partials[K];
+    while K > 0 do
+    begin
+      Dec(K);
+      X := Result;
+      Y := Partials[K];
+      Hi := X + Y;
+      Yr := Hi - X;
+      Lo := Y - Yr;
+      Result := Hi;
+      if Lo <> 0.0 then
+        Break;
+    end;
+    { Half-even fix-up across multiple partials (as in CPython). }
+    if (K > 0) and (((Lo < 0.0) and (Partials[K - 1] < 0.0)) or
+        ((Lo > 0.0) and (Partials[K - 1] > 0.0))) then
+    begin
+      Y := Lo * 2.0;
+      X := Result + Y;
+      Yr := X - Result;
+      if Y = Yr then
+        Result := X;
+    end;
+  end;
 end;
 
 { sumprod: compensated dot product (Neumaier accumulation), stand-in for
@@ -235,6 +291,7 @@ function SortedCopy(const Data: array of Double): TDoubleArray;
 var
   I: Integer;
 begin
+  Result := nil;
   SetLength(Result, Length(Data));
   for I := 0 to High(Data) do
     Result[I] := Data[I];
@@ -623,7 +680,8 @@ function Covariance(const X, Y: array of Double): Double;
 var
   N: Integer;
   Xbar, Ybar: Double;
-  DX, DY: array of Double = nil;
+  DX: array of Double = nil;
+  DY: array of Double = nil;
   I: Integer;
 begin
   N := Length(X);
@@ -645,11 +703,13 @@ begin
   Result := SumProd(DX, DY) / (N - 1);
 end;
 
-function Correlation(const X, Y: array of Double): Double;
+function Correlation(const X, Y: array of Double;
+  Method: TCorrelationMethod): Double;
 var
   N: Integer;
   Xbar, Ybar: Double;
-  DX, DY: array of Double = nil;
+  DX: array of Double = nil;
+  DY: array of Double = nil;
   SXX, SYY: Double;
   I: Integer;
 begin
@@ -660,6 +720,9 @@ begin
   if N < 2 then
     raise EStatisticsError.Create(
       'correlation requires at least two data points');
+  if Method = cmRanked then
+    raise EStatisticsError.Create(
+      'correlation method ranked (Spearman) is deferred until _rank exists');
   Xbar := FSum(X) / N;
   Ybar := FSum(Y) / N;
   SetLength(DX, N);
@@ -677,7 +740,8 @@ begin
   Result := Result / Sqrt(SXX * SYY);
 end;
 
-function LinearRegression(const X, Y: array of Double): TLinearRegression;
+function LinearRegression(const X, Y: array of Double;
+  Proportional: Boolean): TLinearRegression;
 var
   N: Integer;
   Xbar, Ybar, SXY, SXX: Double;
@@ -692,21 +756,33 @@ begin
   if N < 2 then
     raise EStatisticsError.Create(
       'linear regression requires at least two data points');
-  Xbar := FSum(X) / N;
-  Ybar := FSum(Y) / N;
-  SetLength(DX, N);
-  SetLength(DY, N);
-  for I := 0 to N - 1 do
+  if Proportional then
   begin
-    DX[I] := X[I] - Xbar;
-    DY[I] := Y[I] - Ybar;
+    { CPython proportional mode: raw (uncentred) sums, fit through origin. }
+    SXY := SumProd(X, Y);
+    SXX := SumProd(X, X);
+  end
+  else
+  begin
+    Xbar := FSum(X) / N;
+    Ybar := FSum(Y) / N;
+    SetLength(DX, N);
+    SetLength(DY, N);
+    for I := 0 to N - 1 do
+    begin
+      DX[I] := X[I] - Xbar;
+      DY[I] := Y[I] - Ybar;
+    end;
+    SXY := SumProd(DX, DY);
+    SXX := SumProd(DX, DX);
   end;
-  SXY := SumProd(DX, DY);
-  SXX := SumProd(DX, DX);
   if SXX = 0 then
     raise EStatisticsError.Create('x is constant');
   Result.Slope := SXY / SXX;
-  Result.Intercept := Ybar - Result.Slope * Xbar;
+  if Proportional then
+    Result.Intercept := 0.0
+  else
+    Result.Intercept := Ybar - Result.Slope * Xbar;
 end;
 
 end.
