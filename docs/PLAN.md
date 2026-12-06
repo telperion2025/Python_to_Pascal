@@ -70,7 +70,7 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   warning-free (FPC 3.2.2), 47/47 known-answer tests pass (see NOTICE.md
   compile-fix note). Float-only scope; NormalDist/Spearman/StringX mode deferred.
 - **M2: Numeric base** — Statistics, RandomX, Heap, Bisect, MathX, ArrayX.
-  Statistics v0.1 and Bisect v0.1 done 2026-12-06 (see NOTICE.md).
+  Statistics v0.1, Bisect v0.1 and Heap v0.1 done 2026-12-06 (see NOTICE.md).
 - **M3: Golden-test harness** — `src/golddump`: Python 3 generates
   known-answer files; Pascal tests diff against them. RandomX bit-identical.
 - **M4: Iteration + interchange** — IterUtils, FunctUtils, Json, Csv, Struct.
