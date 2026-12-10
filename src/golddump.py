@@ -44,6 +44,7 @@ import sys
 import textwrap
 import tomllib
 import zoneinfo as _zoneinfo_mod
+import re as _re_mod
 import logging as _logging_mod
 
 try:
@@ -73,6 +74,7 @@ NAMESPACE = {
     "pprint": _pprint_mod,
     "cmath": _cmath_mod,
     "zoneinfo": _zoneinfo_mod,
+    "re": _re_mod,
     "logging": _logging_mod,
     "datetime": datetime,
     "difflib": difflib,

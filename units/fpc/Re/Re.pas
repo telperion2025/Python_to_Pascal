@@ -1,0 +1,731 @@
+unit Re;
+
+{ Re - Free Pascal port of Python's re module (core subset).
+
+  Full-port structure after CPython 3.12 (SHA 40533a4):
+  ReParser (Lib/re/_parser.py transliteration) -> ReCompiler
+  (Lib/re/_compiler.py bytecode, internal representation adapted -
+  see that unit's header) -> ReVM (backtracking VM with _sre
+  semantics). This unit is the public API surface corresponding to
+  Lib/re/__init__.py: Pattern/Match objects and the module-level
+  functions, with sre_parse_template-based substitution.
+
+  Adaptations / documented gaps (see NOTICE.md for the full list):
+    - Patterns and subjects are UTF-8 strings decoded to codepoints;
+      match spans are codepoint indices as in CPython str.
+    - Bytes patterns are not supported (str only); the LOCALE flag
+      therefore always raises, as in CPython for str patterns.
+    - EndPos = -1 is the Pascal default meaning end-of-string
+      (CPython treats an explicit -1 as 0; other negative values
+      clamp to 0 here as in CPython).
+    - finditer/findall are materialized arrays (no lazy iterator).
+    - findall with more than one group joins each match's groups with
+      a Unit Separator character (FindAllGroups gives the structured
+      form); unmatched groups read as '' (CPython: None).
+    - subn returns (string, count) via out parameters.
+    - re.Scanner, re.purge cache internals beyond RePurge, DEBUG
+      flag dumping, and TEMPLATE flag semantics are not reproduced.
+    - Exception type for all re errors is EReError (CPython's
+      IndexError for bad group references in Match methods raises
+      EReError here).
+    - backslash-N name lookup covers the name table in ReTables
+      (selected blocks) plus algorithmic CJK ideograph names;
+      other names raise "undefined character name". }
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  SysUtils, PyTypes, ReParser, ReCompiler, ReVM;
+
+type
+  EReError = ReParser.EReError;
+
+  TRePattern = class;
+  TReMatch = class;
+
+  TReMatchList = array of TReMatch;
+  TReStringMatches = array of TStringArray;
+
+  TRePattern = class
+  public
+    PatternStr: string;
+    Flags: Integer;
+    Groups: Integer;
+    IndexGroup: TStringArray;  { [gid] -> name or '' (gid 0 unused) }
+    constructor Create(const APattern: string; AFlags: Integer);
+    function Match(const S: string; Pos: Integer = 0;
+      EndPos: Integer = -1): TReMatch;
+    function Search(const S: string; Pos: Integer = 0;
+      EndPos: Integer = -1): TReMatch;
+    function FullMatch(const S: string; Pos: Integer = 0;
+      EndPos: Integer = -1): TReMatch;
+    function FindIter(const S: string): TReMatchList;
+    function FindAllGroups(const S: string): TReStringMatches;
+    function FindAll(const S: string): TStringArray;
+    function Sub(const Repl, S: string; Count: Integer = 0): string;
+    procedure Subn(const Repl, S: string; Count: Integer;
+      out NewString: string; out Num: Integer);
+    function Split(const S: string; MaxSplit: Integer = 0): TStringArray;
+  private
+    FProg: TReProgram;
+    function TryAt(const SubjectCPs: TIntArray; StartPos, Limit: Integer;
+      RequireEnd, MustAdvance: Boolean; RealLength: Integer): TReMatch;
+    function SearchCPs(const SubjectCPs: TIntArray; Limit: Integer;
+      FromPos: Integer; MustAdv: Boolean): TReMatch;
+    function MakeMatch(const SubjectCPs: TIntArray; const Saves: TIntArray;
+      LastGroup, PosParam, EndParam: Integer): TReMatch;
+  end;
+
+  TReMatch = class
+  public
+    PatternRef: TRePattern;
+    SubjectStr: string;
+    Pos: Integer;
+    EndPos: Integer;
+    LastIndex: Integer;
+    LastGroup: string;
+    constructor Create(APattern: TRePattern; const ASubject: string;
+      const SubjectCPs: TIntArray; const ASaves: TIntArray;
+      APos, AEndPos, ALastIndex: Integer);
+    function Group: string; overload;
+    function Group(Idx: Integer): string; overload;
+    function Group(const Name: string): string; overload;
+    function Groups: TStringArray;
+    procedure GroupDict(out Names, Values: TStringArray);
+    function Start(Idx: Integer = 0): Integer;
+    function EndOf(Idx: Integer = 0): Integer;
+    procedure SpanOf(Idx: Integer; out S, E: Integer); overload;
+    procedure SpanOf(out S, E: Integer); overload;
+    function Expand(const Template: string): string;
+  private
+    FSubjectCPs: TIntArray;
+    FSaves: TIntArray;
+    function GroupText(Idx: Integer): string;
+    function ResolveGroup(const Name: string): Integer;
+    procedure CheckGroupIdx(Idx: Integer);
+  end;
+
+const
+  RE_NOFLAG = 0;
+  RE_ASCII = ReParser.RE_FLAG_ASCII;
+  RE_IGNORECASE = ReParser.RE_FLAG_IGNORECASE;
+  RE_LOCALE = ReParser.RE_FLAG_LOCALE;
+  RE_MULTILINE = ReParser.RE_FLAG_MULTILINE;
+  RE_DOTALL = ReParser.RE_FLAG_DOTALL;
+  RE_VERBOSE = ReParser.RE_FLAG_VERBOSE;
+  RE_UNICODE = ReParser.RE_FLAG_UNICODE;
+  RE_TEMPLATE = ReParser.RE_FLAG_TEMPLATE;
+  RE_DEBUG = ReParser.RE_FLAG_DEBUG;
+
+function ReCompile(const Pattern: string; Flags: Integer = 0): TRePattern;
+procedure RePurge;
+function ReMatch(const Pattern, S: string; Flags: Integer = 0): TReMatch;
+function ReSearch(const Pattern, S: string; Flags: Integer = 0): TReMatch;
+function ReFullMatch(const Pattern, S: string; Flags: Integer = 0): TReMatch;
+function ReFindIter(const Pattern, S: string; Flags: Integer = 0): TReMatchList;
+function ReFindAll(const Pattern, S: string; Flags: Integer = 0): TStringArray;
+function ReFindAllGroups(const Pattern, S: string;
+  Flags: Integer = 0): TReStringMatches;
+function ReSub(const Pattern, Repl, S: string; Count: Integer = 0;
+  Flags: Integer = 0): string;
+procedure ReSubn(const Pattern, Repl, S: string; Count: Integer;
+  Flags: Integer; out NewString: string; out Num: Integer);
+function ReSplit(const Pattern, S: string; MaxSplit: Integer = 0;
+  Flags: Integer = 0): TStringArray;
+function ReEscape(const S: string): string;
+
+implementation
+
+type
+  TSubstResult = record
+    Text: string;
+    Num: Integer;
+  end;
+
+{ ---- match object ---- }
+
+constructor TReMatch.Create(APattern: TRePattern; const ASubject: string;
+  const SubjectCPs: TIntArray; const ASaves: TIntArray;
+  APos, AEndPos, ALastIndex: Integer);
+begin
+  inherited Create;
+  PatternRef := APattern;
+  SubjectStr := ASubject;
+  FSubjectCPs := SubjectCPs;
+  FSaves := ASaves;
+  Pos := APos;
+  EndPos := AEndPos;
+  LastIndex := ALastIndex;
+  if (ALastIndex >= 1) and (ALastIndex <= High(APattern.IndexGroup)) then
+    LastGroup := APattern.IndexGroup[ALastIndex]
+  else
+    LastGroup := '';
+end;
+
+procedure TReMatch.CheckGroupIdx(Idx: Integer);
+begin
+  if (Idx < 0) or (Idx > PatternRef.Groups) then
+    raise EReError.Create('no such group', '', -1);
+end;
+
+function TReMatch.ResolveGroup(const Name: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 1 to PatternRef.Groups do
+    if PatternRef.IndexGroup[I] = Name then
+    begin
+      Result := I;
+      Exit;
+    end;
+  raise EReError.Create(
+    Format('unknown group name %s', [RePythonRepr(Name)]), '', -1);
+end;
+
+function TReMatch.GroupText(Idx: Integer): string;
+var
+  S0, E0: Integer;
+begin
+  CheckGroupIdx(Idx);
+  S0 := FSaves[Idx * 2];
+  E0 := FSaves[Idx * 2 + 1];
+  if (S0 < 0) or (E0 < 0) then
+    Exit('');
+  Result := ReEncodeCPs(FSubjectCPs, S0, E0 - S0);
+end;
+
+function TReMatch.Group: string;
+begin
+  Result := GroupText(0);
+end;
+
+function TReMatch.Group(Idx: Integer): string;
+begin
+  Result := GroupText(Idx);
+end;
+
+function TReMatch.Group(const Name: string): string;
+begin
+  Result := GroupText(ResolveGroup(Name));
+end;
+
+function TReMatch.Groups: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, PatternRef.Groups);
+  for I := 1 to PatternRef.Groups do
+    Result[I - 1] := GroupText(I);
+end;
+
+procedure TReMatch.GroupDict(out Names, Values: TStringArray);
+var
+  I, N: Integer;
+begin
+  Names := nil;
+  Values := nil;
+  N := 0;
+  for I := 1 to PatternRef.Groups do
+    if PatternRef.IndexGroup[I] <> '' then
+      Inc(N);
+  SetLength(Names, N);
+  SetLength(Values, N);
+  N := 0;
+  for I := 1 to PatternRef.Groups do
+    if PatternRef.IndexGroup[I] <> '' then
+    begin
+      Names[N] := PatternRef.IndexGroup[I];
+      Values[N] := GroupText(I);
+      Inc(N);
+    end;
+end;
+
+function TReMatch.Start(Idx: Integer): Integer;
+begin
+  CheckGroupIdx(Idx);
+  Result := FSaves[Idx * 2];
+end;
+
+function TReMatch.EndOf(Idx: Integer): Integer;
+begin
+  CheckGroupIdx(Idx);
+  Result := FSaves[Idx * 2 + 1];
+end;
+
+procedure TReMatch.SpanOf(Idx: Integer; out S, E: Integer);
+begin
+  S := Start(Idx);
+  E := EndOf(Idx);
+end;
+
+procedure TReMatch.SpanOf(out S, E: Integer);
+begin
+  SpanOf(0, S, E);
+end;
+
+procedure BuildGroupNameArrays(Pat: TRePattern;
+  out Names: TStringArray; out Ids: TIntArray);
+var
+  I: Integer;
+begin
+  Names := nil;
+  Ids := nil;
+  for I := 1 to Pat.Groups do
+    if Pat.IndexGroup[I] <> '' then
+    begin
+      SetLength(Names, Length(Names) + 1);
+      Names[High(Names)] := Pat.IndexGroup[I];
+      SetLength(Ids, Length(Ids) + 1);
+      Ids[High(Ids)] := I;
+    end;
+end;
+
+function TReMatch.Expand(const Template: string): string;
+var
+  Parts: TReTemplateParts;
+  I: Integer;
+  GNames: TStringArray;
+  GIds: TIntArray;
+begin
+  BuildGroupNameArrays(PatternRef, GNames, GIds);
+  Parts := ReParseTemplate(Template, PatternRef.Groups, GNames, GIds);
+  Result := '';
+  for I := 0 to High(Parts) do
+    if Parts[I].IsGroup then
+    begin
+      if (Parts[I].Group < 0) or (Parts[I].Group > PatternRef.Groups) then
+        raise EReError.Create(
+          Format('invalid group reference %d', [Parts[I].Group]), '', -1);
+      Result := Result + GroupText(Parts[I].Group);
+    end
+    else
+      Result := Result + Parts[I].Text;
+end;
+
+{ ---- pattern object ---- }
+
+constructor TRePattern.Create(const APattern: string; AFlags: Integer);
+var
+  State: TReParseState;
+  SubPat: TReSubPattern;
+  I: Integer;
+begin
+  inherited Create;
+  PatternStr := APattern;
+  SubPat := ReParsePattern(APattern, AFlags, State);
+  Flags := State.Flags;
+  Groups := State.GroupsCount - 1;
+  SetLength(IndexGroup, Groups + 1);
+  for I := 0 to High(IndexGroup) do
+    IndexGroup[I] := '';
+  for I := 0 to High(State.GroupDictNames) do
+    IndexGroup[State.GroupDictIds[I]] := State.GroupDictNames[I];
+  FProg := ReCompileProgram(SubPat, State.Flags);
+end;
+
+function TRePattern.MakeMatch(const SubjectCPs: TIntArray;
+  const Saves: TIntArray; LastGroup, PosParam, EndParam: Integer): TReMatch;
+begin
+  Result := TReMatch.Create(Self, '', SubjectCPs, Saves,
+    PosParam, EndParam, LastGroup);
+end;
+
+function TRePattern.TryAt(const SubjectCPs: TIntArray;
+  StartPos, Limit: Integer; RequireEnd, MustAdvance: Boolean;
+  RealLength: Integer): TReMatch;
+var
+  Saves: TIntArray;
+  EndPos, LastGroup, I: Integer;
+  Ok: Boolean;
+begin
+  Result := nil;
+  SetLength(Saves, 2 * (Groups + 1));
+  for I := 0 to High(Saves) do
+    Saves[I] := -1;
+  Ok := ReVMMatchRange(FProg, SubjectCPs, 0, High(FProg.Code),
+    StartPos, Limit, RealLength, RequireEnd, MustAdvance, Saves, EndPos,
+    LastGroup);
+  if Ok then
+    Result := MakeMatch(SubjectCPs, Saves, LastGroup, StartPos, Limit);
+end;
+
+function TRePattern.SearchCPs(const SubjectCPs: TIntArray;
+  Limit: Integer; FromPos: Integer; MustAdv: Boolean): TReMatch;
+var
+  S: Integer;
+begin
+  Result := nil;
+  for S := FromPos to Limit do
+  begin
+    Result := TryAt(SubjectCPs, S, Limit, False,
+      MustAdv and (S = FromPos), Length(SubjectCPs));
+    if Assigned(Result) then
+      Exit;
+  end;
+end;
+
+function ResolveEndPos(EndPos, Len: Integer): Integer;
+begin
+  if EndPos = -1 then
+    Result := Len
+  else if EndPos < 0 then
+    Result := 0
+  else if EndPos > Len then
+    Result := Len
+  else
+    Result := EndPos;
+end;
+
+function ClampPos(Pos, Len: Integer): Integer;
+begin
+  if Pos < 0 then
+    Result := 0
+  else if Pos > Len then
+    Result := Len
+  else
+    Result := Pos;
+end;
+
+function TRePattern.Match(const S: string; Pos: Integer;
+  EndPos: Integer): TReMatch;
+var
+  CPs: TIntArray;
+  P0, L0: Integer;
+begin
+  Result := nil;
+  CPs := ReDecodeUTF8(S);
+  P0 := ClampPos(Pos, Length(CPs));
+  L0 := ResolveEndPos(EndPos, Length(CPs));
+  Result := TryAt(CPs, P0, L0, False, False, Length(CPs));
+  if Assigned(Result) then
+    Result.SubjectStr := S;
+end;
+
+function TRePattern.Search(const S: string; Pos: Integer;
+  EndPos: Integer): TReMatch;
+var
+  CPs: TIntArray;
+  P0, L0: Integer;
+begin
+  Result := nil;
+  CPs := ReDecodeUTF8(S);
+  P0 := ClampPos(Pos, Length(CPs));
+  L0 := ResolveEndPos(EndPos, Length(CPs));
+  Result := SearchCPs(CPs, L0, P0, False);
+  if Assigned(Result) then
+    Result.SubjectStr := S;
+end;
+
+function TRePattern.FullMatch(const S: string; Pos: Integer;
+  EndPos: Integer): TReMatch;
+var
+  CPs: TIntArray;
+  P0, L0: Integer;
+begin
+  Result := nil;
+  CPs := ReDecodeUTF8(S);
+  P0 := ClampPos(Pos, Length(CPs));
+  L0 := ResolveEndPos(EndPos, Length(CPs));
+  Result := TryAt(CPs, P0, L0, True, False, Length(CPs));
+  if Assigned(Result) then
+    Result.SubjectStr := S;
+end;
+
+function TRePattern.FindIter(const S: string): TReMatchList;
+var
+  CPs: TIntArray;
+  Pos, Len: Integer;
+  M: TReMatch;
+  MustAdv: Boolean;
+begin
+  Result := nil;
+  CPs := ReDecodeUTF8(S);
+  Len := Length(CPs);
+  Pos := 0;
+  MustAdv := False;
+  while Pos <= Len do
+  begin
+    M := SearchCPs(CPs, Len, Pos, MustAdv);
+    if M = nil then
+      Break;
+    M.SubjectStr := S;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := M;
+    MustAdv := M.EndOf(0) = M.Start(0);
+    Pos := M.EndOf(0);
+  end;
+end;
+
+function TRePattern.FindAllGroups(const S: string): TReStringMatches;
+var
+  Matches: TReMatchList;
+  I, G: Integer;
+begin
+  Result := nil;
+  Matches := FindIter(S);
+  SetLength(Result, Length(Matches));
+  for I := 0 to High(Matches) do
+  begin
+    if Groups = 0 then
+    begin
+      SetLength(Result[I], 1);
+      Result[I][0] := Matches[I].Group(0);
+    end
+    else
+    begin
+      SetLength(Result[I], Groups);
+      for G := 1 to Groups do
+        Result[I][G - 1] := Matches[I].Group(G);
+    end;
+  end;
+end;
+
+function TRePattern.FindAll(const S: string): TStringArray;
+var
+  AllGroups: TReStringMatches;
+  I, G: Integer;
+  Entry: string;
+begin
+  Result := nil;
+  AllGroups := FindAllGroups(S);
+  SetLength(Result, Length(AllGroups));
+  for I := 0 to High(AllGroups) do
+  begin
+    if Length(AllGroups[I]) = 1 then
+      Result[I] := AllGroups[I][0]
+    else
+    begin
+      Entry := '';
+      for G := 0 to High(AllGroups[I]) do
+      begin
+        if G > 0 then
+          Entry := Entry + #31;
+        Entry := Entry + AllGroups[I][G];
+      end;
+      Result[I] := Entry;
+    end;
+  end;
+end;
+
+function ExpandParts(M: TReMatch; const Parts: TReTemplateParts): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Parts) do
+    if Parts[I].IsGroup then
+      Result := Result + M.Group(Parts[I].Group)
+    else
+      Result := Result + Parts[I].Text;
+end;
+
+function DoSub(Pat: TRePattern; const Repl, S: string;
+  Count: Integer): TSubstResult;
+var
+  Parts: TReTemplateParts;
+  CPs: TIntArray;
+  Len, Pos, Last, Num: Integer;
+  M: TReMatch;
+  MustAdv: Boolean;
+  GroupNames: TStringArray;
+  GroupIds: TIntArray;
+  I: Integer;
+begin
+  BuildGroupNameArrays(Pat, GroupNames, GroupIds);
+  Parts := ReParseTemplate(Repl, Pat.Groups, GroupNames, GroupIds);
+  CPs := ReDecodeUTF8(S);
+  Len := Length(CPs);
+  Result.Text := '';
+  Result.Num := 0;
+  Pos := 0;
+  Last := 0;
+  MustAdv := False;
+  while Pos <= Len do
+  begin
+    if (Count > 0) and (Result.Num >= Count) then
+      Break;
+    M := Pat.SearchCPs(CPs, Len, Pos, MustAdv);
+    if M = nil then
+      Break;
+    M.SubjectStr := S;
+    Result.Text := Result.Text +
+      ReEncodeCPs(CPs, Last, M.Start(0) - Last);
+    Result.Text := Result.Text + ExpandParts(M, Parts);
+    Inc(Result.Num);
+    Last := M.EndOf(0);
+    MustAdv := M.EndOf(0) = M.Start(0);
+    Pos := M.EndOf(0);
+  end;
+  Result.Text := Result.Text + ReEncodeCPs(CPs, Last, Len - Last);
+end;
+
+function TRePattern.Sub(const Repl, S: string; Count: Integer): string;
+begin
+  Result := DoSub(Self, Repl, S, Count).Text;
+end;
+
+procedure TRePattern.Subn(const Repl, S: string; Count: Integer;
+  out NewString: string; out Num: Integer);
+var
+  R: TSubstResult;
+begin
+  R := DoSub(Self, Repl, S, Count);
+  NewString := R.Text;
+  Num := R.Num;
+end;
+
+function TRePattern.Split(const S: string; MaxSplit: Integer): TStringArray;
+var
+  CPs: TIntArray;
+  Len, Pos, Last, NumSplits, G: Integer;
+  M: TReMatch;
+  MustAdv: Boolean;
+begin
+  Result := nil;
+  CPs := ReDecodeUTF8(S);
+  Len := Length(CPs);
+  Pos := 0;
+  Last := 0;
+  NumSplits := 0;
+  MustAdv := False;
+  while Pos <= Len do
+  begin
+    if (MaxSplit > 0) and (NumSplits >= MaxSplit) then
+      Break;
+    M := SearchCPs(CPs, Len, Pos, MustAdv);
+    if M = nil then
+      Break;
+    M.SubjectStr := S;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := ReEncodeCPs(CPs, Last, M.Start(0) - Last);
+    for G := 1 to Groups do
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := M.Group(G);
+    end;
+    Inc(NumSplits);
+    Last := M.EndOf(0);
+    MustAdv := M.EndOf(0) = M.Start(0);
+    Pos := M.EndOf(0);
+  end;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := ReEncodeCPs(CPs, Last, Len - Last);
+end;
+
+{ ---- module functions + cache ---- }
+
+var
+  FCachePatterns: TStringArray;
+  FCacheFlags: TIntArray;
+  FCacheObjs: array of TRePattern;
+  FCacheLen: Integer = 0;
+
+function ReCompile(const Pattern: string; Flags: Integer): TRePattern;
+var
+  I: Integer;
+begin
+  for I := 0 to FCacheLen - 1 do
+    if (FCachePatterns[I] = Pattern) and (FCacheFlags[I] = Flags) then
+      Exit(FCacheObjs[I]);
+  Result := TRePattern.Create(Pattern, Flags);
+  if FCacheLen >= 512 then
+  begin
+    for I := 1 to FCacheLen - 1 do
+    begin
+      FCachePatterns[I - 1] := FCachePatterns[I];
+      FCacheFlags[I - 1] := FCacheFlags[I];
+      FCacheObjs[I - 1] := FCacheObjs[I];
+    end;
+    Dec(FCacheLen);
+  end
+  else
+  begin
+    SetLength(FCachePatterns, 512);
+    SetLength(FCacheFlags, 512);
+    SetLength(FCacheObjs, 512);
+  end;
+  FCachePatterns[FCacheLen] := Pattern;
+  FCacheFlags[FCacheLen] := Flags;
+  FCacheObjs[FCacheLen] := Result;
+  Inc(FCacheLen);
+end;
+
+procedure RePurge;
+begin
+  FCacheLen := 0;
+  FCachePatterns := nil;
+  FCacheFlags := nil;
+  FCacheObjs := nil;
+end;
+
+function ReMatch(const Pattern, S: string; Flags: Integer): TReMatch;
+begin
+  Result := ReCompile(Pattern, Flags).Match(S);
+end;
+
+function ReSearch(const Pattern, S: string; Flags: Integer): TReMatch;
+begin
+  Result := ReCompile(Pattern, Flags).Search(S);
+end;
+
+function ReFullMatch(const Pattern, S: string; Flags: Integer): TReMatch;
+begin
+  Result := ReCompile(Pattern, Flags).FullMatch(S);
+end;
+
+function ReFindIter(const Pattern, S: string; Flags: Integer): TReMatchList;
+begin
+  Result := ReCompile(Pattern, Flags).FindIter(S);
+end;
+
+function ReFindAll(const Pattern, S: string; Flags: Integer): TStringArray;
+begin
+  Result := ReCompile(Pattern, Flags).FindAll(S);
+end;
+
+function ReFindAllGroups(const Pattern, S: string;
+  Flags: Integer): TReStringMatches;
+begin
+  Result := ReCompile(Pattern, Flags).FindAllGroups(S);
+end;
+
+function ReSub(const Pattern, Repl, S: string; Count: Integer;
+  Flags: Integer): string;
+begin
+  Result := ReCompile(Pattern, Flags).Sub(Repl, S, Count);
+end;
+
+procedure ReSubn(const Pattern, Repl, S: string; Count: Integer;
+  Flags: Integer; out NewString: string; out Num: Integer);
+begin
+  ReCompile(Pattern, Flags).Subn(Repl, S, Count, NewString, Num);
+end;
+
+function ReSplit(const Pattern, S: string; MaxSplit: Integer;
+  Flags: Integer): TStringArray;
+begin
+  Result := ReCompile(Pattern, Flags).Split(S, MaxSplit);
+end;
+
+function ReEscape(const S: string): string;
+var
+  CPs: TIntArray;
+  I, CP: Integer;
+begin
+  Result := '';
+  CPs := ReDecodeUTF8(S);
+  for I := 0 to High(CPs) do
+  begin
+    CP := CPs[I];
+    if CP in [40, 41, 91, 93, 123, 125, 63, 42, 43, 45, 124, 94, 36, 92,
+      46, 38, 126, 35, 32, 9, 10, 13, 11, 12] then
+      Result := Result + '\';
+    Result := Result + ReEncodeCP(CP);
+  end;
+end;
+
+end.
