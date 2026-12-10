@@ -89,7 +89,8 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   remain subsequent work. **First real backend done 2026-12-10**:
   NetXSockets (TCP/IPv4 over FPC Sockets/BaseUnix) behind the new
   NetX transport seam; HarnessX sessions now run end-to-end over real
-  loopback TCP (see NOTICE.md).
+  loopback TCP (see NOTICE.md). Lisa serial transport seam also defined
+  2026-12-10 (`lisa_serial`, emulator-bridge shape; see NOTICE.md).
 - **M9: Down-ports begin** — first units translated to each of lisa_/mac_/tp_
   targets, proving the four-target flow. **Started 2026-12-06** with
   Bisect: tp_bisect (verified under FPC tp mode, 24/24), mac_bisect

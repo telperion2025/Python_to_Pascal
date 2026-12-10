@@ -270,7 +270,7 @@ begin
     Exit;
   end;
   { Transliteration of CPython fractions.py limit_denominator :
-    p0,q0,p1,q1 = 0,1,1,0; iterate a = n//d (floor) until the
+    p0,q0,p1,q1 = 0,1,1,0; iterate a = n div d (floor) until the
     next denominator would exceed the limit. }
   lisa_BigInit(P0);
   lisa_BigFromLongInt(1, Q0);
@@ -300,7 +300,7 @@ begin
     NNum := DDen;
     DDen := T2;
   end;
-  { k = (MD - q0) // q1 }
+  { k = (MD - q0) div q1 }
   lisa_BigSub(MD, Q0, T1);
   FloorDivModPos(T1, Q1, A, Rem);
   { compare 2*d*(q0+k*q1) <= Den }
