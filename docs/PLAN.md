@@ -161,8 +161,10 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   2026-12-10** (see NOTICE.md): TextWrapper wrap/fill with the full
   option set, Wrap/Fill/Shorten convenience functions and Dedent/Indent;
   the regex splitter is transliterated to ASCII scanners and validated
-  differentially against CPython 3.12. Down-ports for this 26th unit are
-  the next M9 step.
+  differentially against CPython 3.12. tp_/mac_/lisa_ down-ports also
+  done (bounded short-string subsets, error codes; 59/60/60 tests).
+  Differential checks: 2,507 texts x 10 wrap configs (25,070) and 2,007
+  shorten/dedent/indent cases per dialect, all identical to CPython 3.12.
 
 ## Definition of done for a port
 

@@ -39,13 +39,13 @@ versions**:
   `.github/scripts/run_all_suites.sh`; do not trust a count in this
   file). Recent additions: NetX 46 (real TCP backend), HarnessX 28
   (session over TCP), Tables 76 (string columns + joins), TextWrap 53
-  (new port, decoded from CPython 3.12; no down-ports yet).
-- Turbo Pascal: 25 units, all green (FPC `tp` mode)
-- Macintosh Pascal: 25 units, all green (FPC `macpas` mode)
-- Lisa: 26 units, all green when built directly under FPC's default
+  (new port, decoded from CPython 3.12).
+- Turbo Pascal: 26 units, all green (FPC `tp` mode); TextWrap 59.
+- Macintosh Pascal: 26 units, all green (FPC `macpas` mode); TextWrap 60.
+- Lisa: 27 units, all green when built directly under FPC's default
   mode; the sources also pass the Clascal-era lint. **No real Clascal
-  compiler has ever seen them.** (The 26th Lisa file is `lisa_serial`;
-  TextWrap's `tp_`/`mac_`/`lisa_` versions are still to write.)
+  compiler has ever seen them.** (The 27th Lisa file is `lisa_textwrap`,
+  translated from `mac_textwrap`; the 26th was `lisa_serial`.)
 
 Dialect versions are **subsets**: bounded buffers (256 elements,
 ≤4096-byte streams, short strings, ≤3 NDArray dims), error codes
