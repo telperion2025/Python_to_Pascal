@@ -28,13 +28,11 @@ unit MathX;
       'math range error', and the function-specific texts). Domain
       checks are done up front; residual FPC floating-point exceptions
       (EOverflow/EInvalidOp) and infinite results from finite inputs
-      are mapped to the same errors. To make that mapping work on
-      platforms where FPC enables hardware FP traps by default
-      (Linux/Windows), unit initialization masks InvalidOp,
-      ZeroDivide and Overflow traps (C-library semantics: libm
-      returns NaN/Inf and this unit raises EMathError itself);
-      programs relying on hardware traps should re-enable them
-      after initialization.
+      are mapped to the same errors. This unit does not alter the
+      process/thread FP exception mask: libm calls that can signal
+      are individually wrapped so hardware traps (enabled by default
+      on Linux/Windows) become EMathError inside MathX only, on any
+      thread, without affecting caller code.
     - fsum ports mathmodule.c's Shewchuk implementation including
       special-value handling (intermediate overflow raises, as in
       CPython). sumprod ports CPython's Dekker triple-length
@@ -417,17 +415,38 @@ end;
 
 function Sin(X: Double): Double;
 begin
-  Result := System.Sin(X);
+  if Math.IsInfinite(X) then
+    DomainError;
+  try
+    Result := System.Sin(X);
+  except
+    on EInvalidOp do
+      DomainError;
+  end;
 end;
 
 function Cos(X: Double): Double;
 begin
-  Result := System.Cos(X);
+  if Math.IsInfinite(X) then
+    DomainError;
+  try
+    Result := System.Cos(X);
+  except
+    on EInvalidOp do
+      DomainError;
+  end;
 end;
 
 function Tan(X: Double): Double;
 begin
-  Result := Math.Tan(X);
+  if Math.IsInfinite(X) then
+    DomainError;
+  try
+    Result := Math.Tan(X);
+  except
+    on EInvalidOp do
+      DomainError;
+  end;
 end;
 
 function Asin(X: Double): Double;
@@ -622,6 +641,11 @@ var
 begin
   if (not Math.IsNaN(X)) and (X <= -1.0) then
     DomainError;
+  if Math.IsInfinite(X) then
+  begin
+    Result := X;
+    Exit;
+  end;
   Y := 1.0 + X;
   if Y = 1.0 then
     Result := X
@@ -684,7 +708,14 @@ begin
     Result := MakeNaN;
     Exit;
   end;
-  Result := Math.Hypot(X, Y);
+  try
+    Result := Math.Hypot(X, Y);
+  except
+    on EOverflow do
+      Result := PosInf;
+    on EInvalidOp do
+      Result := MakeNaN;
+  end;
 end;
 
 function Fabs(X: Double): Double;
@@ -739,7 +770,12 @@ begin
     Result := X;
     Exit;
   end;
-  Q := X / Y;
+  try
+    Q := X / Y;
+  except
+    on EOverflow do
+      RangeError;
+  end;
   { floor of the quotient, in Double }
   N := System.Int(Q);
   if N > Q then
@@ -788,6 +824,14 @@ begin
     Result := X;
     Exit;
   end;
+  if System.Abs(X) > 1.0e154 then
+  begin
+    if X > 0 then
+      Result := 1.0
+    else
+      Result := -1.0;
+    Exit;
+  end;
   Result := GammaP(0.5, X * X);
   if X < 0 then
     Result := -Result;
@@ -801,6 +845,14 @@ begin
     Exit;
   end;
   if Math.IsInfinite(X) then
+  begin
+    if X > 0 then
+      Result := 0.0
+    else
+      Result := 2.0;
+    Exit;
+  end;
+  if System.Abs(X) > 1.0e154 then
   begin
     if X > 0 then
       Result := 0.0
@@ -844,7 +896,14 @@ begin
   CheckGammaDomain(X);
   if X < 0.0 then
   begin
-    Result := Pi / (System.Sin(Pi * X) * Gamma(1.0 - X));
+    try
+      Result := Pi / (System.Sin(Pi * X) * Gamma(1.0 - X));
+    except
+      on EOverflow do
+        RangeError;
+      on EInvalidOp do
+        DomainError;
+    end;
     Exit;
   end;
   { ln(DBL_MAX); exponentiating beyond this is a range error, and the
@@ -865,6 +924,7 @@ end;
 
 function Lgamma(X: Double): Double;
 begin
+  try
   if Math.IsNaN(X) then
   begin
     Result := X;
@@ -881,6 +941,12 @@ begin
       LnGammaPos(1.0 - X)
   else
     Result := LnGammaPos(X);
+  except
+    on EOverflow do
+      RangeError;
+    on EInvalidOp do
+      DomainError;
+  end;
 end;
 
 function Cbrt(X: Double): Double;
@@ -1252,6 +1318,7 @@ var
   LoBits: QWord;
   I, J, K, N, W: Integer;
 begin
+  try
   SetLength(Partials, 16);
   K := 0;
   { Special values are tracked as flags, not accumulated in floating
@@ -1388,6 +1455,10 @@ begin
       if Y = Yr then
         Result := X;
     end;
+  end;
+  except
+    on EOverflow do
+      raise EMathError.Create('intermediate overflow in fsum');
   end;
 end;
 
@@ -1538,12 +1609,5 @@ begin
       Result := PosInf;
   end;
 end;
-
-initialization
-  { C-library FP semantics (see header): mask hardware traps for
-    InvalidOp/ZeroDivide/Overflow so libm calls return NaN/Inf and
-    the wrappers above raise EMathError themselves. }
-  SetExceptionMask(GetExceptionMask +
-    [exInvalidOp, exZeroDivide, exOverflow]);
 
 end.

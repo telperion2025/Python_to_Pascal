@@ -336,6 +336,31 @@ begin
       Check(True, 'ldexp overflow raises');
   end;
 
+  try
+    Sin(Inf());
+    Check(False, 'sin(inf) raises (no exception)');
+  except
+    on E: EMathError do
+      Check(True, 'sin(inf) raises');
+  end;
+  try
+    Cos(Inf());
+    Check(False, 'cos(inf) raises (no exception)');
+  except
+    on E: EMathError do
+      Check(True, 'cos(inf) raises');
+  end;
+  try
+    Tan(Inf());
+    Check(False, 'tan(inf) raises (no exception)');
+  except
+    on E: EMathError do
+      Check(True, 'tan(inf) raises');
+  end;
+  Check(IsInf(Log1p(Inf())), 'log1p(inf) golden');
+  CheckNear(1.0, Erf(1.0e200), 'erf huge golden');
+  CheckNear(0.0, Erfc(1.0e200), 'erfc huge golden');
+
   // === Integer-function errors (CPython 3.12 messages) ===
 
   try

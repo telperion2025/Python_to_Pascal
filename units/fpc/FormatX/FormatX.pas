@@ -376,9 +376,13 @@ end;
 { Fast path for %f: compute round(|F| * 10^Prec) in Extended
   arithmetic, rounding half-up on the Extended product, but only
   when the fractional part is safely away from the .5 tie boundary
-  (tolerance ~200x the Extended multiplication error bound);
-  near ties (and large magnitudes) the exact BigNum path decides.
-  Returns False to request the exact path. }
+  (tolerance ~20000x the 80-bit Extended multiplication error
+  bound); near ties (and large magnitudes) the exact BigNum path
+  decides. Returns False to request the exact path.
+  Platform gate: on targets where Extended is just Double
+  (Apple Silicon, 64-bit Windows, ARM Linux) the Extended product
+  has no extra precision and the margin argument collapses, so
+  the fast path is disabled there and the exact path always runs. }
 function TryFastFixedDigits(F: Double; Prec: Integer;
   out Digits: string; out Neg: Boolean): Boolean;
 var
@@ -388,6 +392,12 @@ var
   I: Integer;
 begin
   Result := False;
+{$IFNDEF CPUX86}
+{$IFNDEF CPUX86_64}
+  { Extended == Double on this platform: no fast path }
+  Exit;
+{$ENDIF}
+{$ENDIF}
   if (Prec < 0) or (Prec > 15) then
     Exit;
   Neg := ExactSignBit(F);
@@ -400,7 +410,7 @@ begin
     Exit;
   IntPart := Int64(Trunc(Scaled));
   Frac := Scaled - Extended(IntPart);
-  if Abs(Frac - 0.5) <= Scaled * 1.0e-17 + 1.0e-12 then
+  if Abs(Frac - 0.5) <= Scaled * 1.0e-15 + 1.0e-12 then
     Exit;  { near a tie: exact path decides }
   Rounded := UInt64(IntPart);
   if Frac > 0.5 then
