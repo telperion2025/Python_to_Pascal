@@ -71,8 +71,8 @@ begin
   B.Data[2] := 2.0;
   B.Data[3] := 3.0;
   B.Count := 4;
-  Check(lisa_BisectLeftAll(B, 2.0, KeyAbs) = 1, 'key bisect_left golden');
-  Check(lisa_BisectRightAll(B, 2.0, KeyAbs) = 3,
+  Check(lisa_BisectLeftAll(B, 2.0, @KeyAbs) = 1, 'key bisect_left golden');
+  Check(lisa_BisectRightAll(B, 2.0, @KeyAbs) = 3,
     'key bisect_right golden');
 
   { insort applies the key to x itself (CPython semantics) }
@@ -80,7 +80,7 @@ begin
   B.Data[0] := -1.0;
   B.Data[1] := 3.0;
   B.Count := 2;
-  Check(lisa_InsorRightAll(B, -2.0, KeyAbs), 'key insort succeeds');
+  Check(lisa_InsorRightAll(B, -2.0, @KeyAbs), 'key insort succeeds');
   Check(B.Count = 3, 'key insort count');
   Check(B.Data[1] = -2.0, 'key insort position golden');
   Check(lisa_InsorLeftAll(B, 2.0, nil), 'plain insort left succeeds');

@@ -44,3 +44,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Lint lisa_ units against the Clascal-era subset contract
         run: python3 src/lisa_lint.py units/lisa_pascal
+
+  lisa-suite:
+    name: Lisa dialect tests (FPC default mode)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FPC
+        run: sudo apt-get update && sudo apt-get install -y fpc
+      - name: Build and run lisa_ tests
+        run: sh .github/scripts/run_flat_suite.sh units/lisa_pascal

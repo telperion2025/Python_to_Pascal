@@ -35,18 +35,15 @@ summary PSF-2.0 requires. **Update NOTICE.md for every unit you touch.**
 All **25 FPC units** exist and pass, and **all 25 now have tp/mac/lisa
 versions**:
 
-- FPC reference: **1,353 tests passing** across 25 units
-  (Statistics 154, MathX 157, RandomX 114, DateTimeX 66, Csv 56,
-  Struct 56, NDArray 55, Heap 54, MachineX 36, Json 51, ArrayX 50,
-  BigNum 48, CollectionsX 41, DateTimeX 66, Fractions 41, HashMap 40,
-  DecimalX 39, FunctUtils 38, Bisect 32, TelnetX 23, IterUtils 41,
-  FormatX 47, Tables 46, NetX 29, StreamX 17, HarnessX 22 — see the
-  sweep output pattern in §3 to re-measure rather than trusting this list)
-- Turbo Pascal: 25 units, **1,024 tests passing** (FPC `tp` mode)
-- Macintosh Pascal: 25 units, **1,020 tests passing** (FPC `macpas` mode)
-- Lisa: 25 sources; each was temp-checked by copying it to a scratch
-  dir, prepending `{$mode objfpc}`, compiling and running its tests —
-  all pass that way, but **no real Clascal compiler has ever seen them**
+- FPC reference: **25 units, all suites green** (re-measure with
+  `.github/scripts/run_all_suites.sh`; do not trust a count in this
+  file). Recent additions: NetX 46 (real TCP backend), HarnessX 28
+  (session over TCP), Tables 76 (string columns + joins).
+- Turbo Pascal: 25 units, all green (FPC `tp` mode)
+- Macintosh Pascal: 25 units, all green (FPC `macpas` mode)
+- Lisa: 26 units, all green when built directly under FPC's default
+  mode; the sources also pass the Clascal-era lint. **No real Clascal
+  compiler has ever seen them.**
 
 Dialect versions are **subsets**: bounded buffers (256 elements,
 ≤4096-byte streams, short strings, ≤3 NDArray dims), error codes
@@ -65,6 +62,12 @@ FPC 3.2.2 is installed admin-free on this Mac: payload in `~/fpc`,
 **If a system FPC is ever installed, delete the `~/.fpc.cfg` symlink
 first** or the relocated config will shadow it.
 
+Pre-push sweep (same checks as CI, all four targets + lint):
+
+```sh
+sh .github/scripts/run_all_suites.sh
+```
+
 Per unit (from the unit's directory):
 
 ```sh
@@ -82,7 +85,9 @@ clean `*.o *.ppu` plus the test **executable by exact name**.
 
 Dialect units build the same way in their directories
 (`fpc test_tp_bisect.pas` etc. — the `{$mode}` directive is in the
-unit). Units with dialect dependencies (tp_tables → tp_ndarray +
+unit). The Lisa tests build under FPC's default mode with no prepended
+directive (the procedural-pass arguments are written `@KeyAbs` in the
+tests); this is now CI-gated. Units with dialect dependencies (tp_tables → tp_ndarray +
 tp_mathx, tp_harnessx → tp_netx + tp_telnetx + tp_streamx, …) need
 those compiled first in the same directory (FPC finds sibling
 units in the current directory by default when compiling from there;
@@ -205,11 +210,13 @@ Checked builds used during development:
 
 ## 7. What remains
 
-- **Lisa verification**: compile all 25 `lisa_*` units with a real
+- **Lisa verification**: compile all 26 `lisa_*` units with a real
   Clascal/Lisa toolchain and fix dialect discrepancies (objects,
   string limits, pointer syntax are the likely friction points).
   Expect a debugging pass; the sources were generated from the mac
-  versions by rename + temp objfpc checks only.
+  versions by rename + checks under FPC default mode only. CI now runs
+  those tests directly, which catches ordinary syntax/logic rot but
+  still proves nothing about a genuine Lisa compiler.
 - **Deepen dialect subsets**: bounds (256 elems, short strings),
   tp_decimal ln/exp/power, tp_mathx remaining functions, tp_ndarray
   slicing/views, tp_iterutils tee, tp_csv Sniffer/DictReader,
