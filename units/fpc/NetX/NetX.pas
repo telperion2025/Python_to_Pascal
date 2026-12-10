@@ -15,17 +15,29 @@ unit NetX;
   than waiting. Stream buffers for a pair are owned by the pair and
   are not disposed by NetClose (documented; harness-scale lifetimes).
 
+  Transport seam (added 2026-12-10): a socket created with
+  NetAttachTransport dispatches lifecycle and byte operations through
+  a TNetTransport record of plain procedures/functions (the portable
+  equivalent of a vtable). The default remains the in-process loopback;
+  units/fpc/NetX/NetXSockets.pas supplies a real TCP transport backed by
+  FPC's Sockets/BaseUnix units, outside this OS-free core. A transport
+  owns its own OS handle in TNetSocket.Tag; stream buffers stay nil for
+  transport sockets.
+
   Documented gaps / backend seams:
     - Real wire transports (FPC Sockets unit, MacTCP, Lisa serial) are
       per-target backends implementing this same shape; they are not in
       this portable core, and no OS-specific units are used here.
     - No DNS resolution (hostnames are carried as text), no UDP, no
-      timeouts/select, no TLS.
+      TLS. The sockets backend resolves IPv4 hostnames via the system
+      resolver; other transports may not.
     - NetAccept raises when no connection is pending (non-blocking).
 
-  Layers: this unit is entirely portable core. Down-port seams:
+  Layers: this unit is portable core plus a transport seam. Down-port
+  seams:
     - exceptions -> error codes (raise sites are marked)
-    - unit-level listener registry -> per-target transport table }
+    - unit-level listener registry -> per-target transport table
+    - TNetTransport -> per-target transport record }
 
 {$mode objfpc}{$H+}
 
@@ -45,6 +57,7 @@ type
 
   TNetSocketState = (nssClosed, nssListening, nssConnected);
 
+  PNetTransport = ^TNetTransport;
   PNetSocket = ^TNetSocket;
   TNetSocket = record
     State: TNetSocketState;
@@ -55,7 +68,32 @@ type
     Inbound: PByteStream;    { bytes arriving at this socket }
     Outbound: PByteStream;   { peer's Inbound buffer }
     Pending: array of PNetSocket;  { listening only: queued accepts }
+    Transport: PNetTransport; { nil = in-process loopback }
+    Tag: PtrInt;             { transport-private handle }
   end;
+
+  { Backend seam. A transport supplies real wire operations; the core
+    keeps address validation, lifecycle checks and error wording. All
+    callbacks receive the socket by pointer so the backend can update
+    the caller's record. }
+  TNetTransport = record
+    Name: string;
+    Bind: procedure(S: PNetSocket; const Addr: TNetAddress);
+    Listen: procedure(S: PNetSocket);
+    Connect: procedure(S: PNetSocket; const Addr: TNetAddress);
+    Accept: procedure(S: PNetSocket; out Accepted: TNetSocket);
+    Close: procedure(S: PNetSocket);
+    Send: function(S: PNetSocket; const Data: TByteArray): Integer;
+    Recv: function(S: PNetSocket; N: Integer;
+      out Data: TByteArray): Integer;
+    Available: function(S: PNetSocket): Integer;
+    Peek: function(S: PNetSocket; out B: Byte): Boolean;
+  end;
+
+{ ---- Transport seam ---- }
+procedure NetAttachTransport(var S: TNetSocket; T: PNetTransport);
+function NetTransportName(const S: TNetSocket): string;
+function NetHasTransport(const S: TNetSocket): Boolean;
 
 { ---- Addresses ---- }
 function NetIPv4Address(const Host: string; Port: Integer): TNetAddress;
@@ -218,14 +256,37 @@ begin
   S.Inbound := MyInbound;
   S.Outbound := PeerInbound;
   S.Pending := nil;
+  S.Transport := nil;
+  S.Tag := 0;
 end;
 
 procedure CheckConnected(const S: TNetSocket);  { entry point }
 begin
   if S.State <> nssConnected then
     raise ENetError.Create('socket is not connected');
-  if (S.Inbound = nil) or (S.Outbound = nil) then
+  if (S.Transport = nil) and ((S.Inbound = nil) or (S.Outbound = nil)) then
     raise ENetError.Create('socket transport is not available');
+end;
+
+{ ---- Transport seam ---- }
+
+procedure NetAttachTransport(var S: TNetSocket; T: PNetTransport);
+begin
+  S.Transport := T;
+  S.Tag := 0;
+end;
+
+function NetTransportName(const S: TNetSocket): string;
+begin
+  if S.Transport = nil then
+    Result := 'loopback'
+  else
+    Result := S.Transport^.Name;
+end;
+
+function NetHasTransport(const S: TNetSocket): Boolean;
+begin
+  Result := S.Transport <> nil;
 end;
 
 { ---- Addresses ---- }
@@ -304,6 +365,8 @@ begin
   Result.Inbound := nil;
   Result.Outbound := nil;
   Result.Pending := nil;
+  Result.Transport := nil;
+  Result.Tag := 0;
 end;
 
 procedure NetBind(var S: TNetSocket; const Addr: TNetAddress);
@@ -312,8 +375,13 @@ begin
     raise ENetError.Create('cannot bind: socket is not closed');
   if S.HasLocal then
     raise ENetError.Create('cannot bind: address already bound');
-  S.LocalAddress := Addr;
-  S.HasLocal := True;
+  if S.Transport <> nil then
+    S.Transport^.Bind(@S, Addr)
+  else
+  begin
+    S.LocalAddress := Addr;
+    S.HasLocal := True;
+  end;
 end;
 
 procedure NetListen(var S: TNetSocket);
@@ -322,8 +390,11 @@ begin
     raise ENetError.Create('cannot listen: socket is not closed');
   if not S.HasLocal then
     raise ENetError.Create('cannot listen: socket is not bound');
+  if S.Transport <> nil then
+    S.Transport^.Listen(@S)
+  else
+    RegisterListener(@S);
   S.State := nssListening;
-  RegisterListener(@S);
 end;
 
 procedure NetConnect(var S: TNetSocket; const Addr: TNetAddress);
@@ -335,6 +406,11 @@ var
 begin
   if S.State <> nssClosed then
     raise ENetError.Create('cannot connect: socket is not closed');
+  if S.Transport <> nil then
+  begin
+    S.Transport^.Connect(@S, Addr);
+    Exit;
+  end;
   Listener := FindListener(Addr);
   if Listener = nil then
     raise ENetError.CreateFmt('connection refused: %s',
@@ -357,6 +433,11 @@ var
 begin
   if S.State <> nssListening then
     raise ENetError.Create('cannot accept: socket is not listening');
+  if S.Transport <> nil then
+  begin
+    S.Transport^.Accept(@S, Accepted);
+    Exit;
+  end;
   if Length(S.Pending) = 0 then
     raise ENetError.Create('cannot accept: no pending connection');
   Head := S.Pending[0];
@@ -386,12 +467,15 @@ end;
 
 procedure NetClose(var S: TNetSocket);
 begin
-  if S.State = nssListening then
+  if S.Transport <> nil then
+    S.Transport^.Close(@S)
+  else if S.State = nssListening then
     UnregisterListener(@S);
   S.State := nssClosed;
   S.Inbound := nil;
   S.Outbound := nil;
   S.Pending := nil;
+  S.Tag := 0;
 end;
 
 function NetIsListening(const S: TNetSocket): Boolean;
@@ -423,14 +507,22 @@ end;
 function NetAvailable(const S: TNetSocket): Integer;
 begin
   CheckConnected(S);
-  Result := StreamAvailable(S.Inbound^);
+  if S.Transport <> nil then
+    Result := S.Transport^.Available(@S)
+  else
+    Result := StreamAvailable(S.Inbound^);
 end;
 
 function NetSend(var S: TNetSocket; const Data: TByteArray): Integer;
 begin
   CheckConnected(S);
-  StreamWriteBytes(S.Outbound^, Data);
-  Result := Length(Data);
+  if S.Transport <> nil then
+    Result := S.Transport^.Send(@S, Data)
+  else
+  begin
+    StreamWriteBytes(S.Outbound^, Data);
+    Result := Length(Data);
+  end;
 end;
 
 function NetSendString(var S: TNetSocket; const Text: string): Integer;
@@ -448,20 +540,38 @@ function NetRecv(var S: TNetSocket; N: Integer;
   out Data: TByteArray): Integer;
 begin
   CheckConnected(S);
-  Result := StreamRead(S.Inbound^, N, Data);
+  if S.Transport <> nil then
+    Result := S.Transport^.Recv(@S, N, Data)
+  else
+    Result := StreamRead(S.Inbound^, N, Data);
 end;
 
 function NetRecvString(var S: TNetSocket; N: Integer;
   out Text: string): Integer;
+var
+  Data: TByteArray = nil;
+  I: Integer;
 begin
   CheckConnected(S);
-  Result := StreamReadString(S.Inbound^, N, Text);
+  if S.Transport <> nil then
+  begin
+    Result := S.Transport^.Recv(@S, N, Data);
+    Text := '';
+    SetLength(Text, Length(Data));
+    for I := 0 to High(Data) do
+      Text[I + 1] := Char(Data[I]);
+  end
+  else
+    Result := StreamReadString(S.Inbound^, N, Text);
 end;
 
 function NetPeekByte(const S: TNetSocket; out B: Byte): Boolean;
 begin
   CheckConnected(S);
-  Result := StreamPeekByte(S.Inbound^, B);
+  if S.Transport <> nil then
+    Result := S.Transport^.Peek(@S, B)
+  else
+    Result := StreamPeekByte(S.Inbound^, B);
 end;
 
 end.

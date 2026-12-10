@@ -7,7 +7,7 @@ program test_NetX;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, StreamX, NetX;
+  SysUtils, StreamX, NetX, NetXSockets;
 
 var
   PassCount, FailCount: Integer;
@@ -20,6 +20,19 @@ begin
   begin
     Inc(FailCount);
     WriteLn('FAIL: ', What);
+  end;
+end;
+
+function WaitAvail(const S: TNetSocket; N: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to 1000 do
+  begin
+    if NetAvailable(S) >= N then
+      Exit(True);
+    Sleep(1);
   end;
 end;
 
@@ -144,6 +157,7 @@ begin
   N := NetRecvString(Accepted, 4, Text);
   Check(Text = 'ping', 'client to accepted direction');
   NetSendString(Accepted, 'pong');
+  Check(WaitAvail(Client, 4), 'sockets client sees pong');
   N := NetRecvString(Client, 4, Text);
   Check(Text = 'pong', 'accepted to client direction');
   NetClose(Client);
@@ -160,6 +174,58 @@ begin
   end;
   Check(Raised, 'connect refused raises');
   NetClose(Server);
+
+  // Real TCP transport: listener, client, accepted socket on 127.0.0.1
+  Server := NetSocketsCreate;
+  Check(NetTransportName(Server) = 'sockets', 'sockets transport attached');
+  NetBind(Server, NetIPv4Address('127.0.0.1', 19101));
+  Check(NetLocalAddress(Server).Port = 19101, 'sockets bound port');
+  NetListen(Server);
+  Check(NetIsListening(Server), 'sockets listening');
+  Raised := False;
+  try
+    NetAccept(Server, Accepted);
+  except
+    on E: ENetError do
+      Raised := True;
+  end;
+  Check(Raised, 'sockets accept with none pending raises');
+  Client := NetSocketsCreate;
+  NetConnect(Client, NetIPv4Address('127.0.0.1', 19101));
+  Check(NetIsConnected(Client), 'sockets client connected');
+  Check(NetRemoteAddress(Client).Port = 19101, 'sockets client remote port');
+  NetAccept(Server, Accepted);
+  Check(NetIsConnected(Accepted), 'sockets accepted connected');
+  Check(NetRemoteAddress(Accepted).Port = NetLocalAddress(Client).Port,
+    'sockets accepted peer port matches client');
+  N := NetSendString(Client, 'ping');
+  Check(N = 4, 'sockets send returns byte count');
+  Check(WaitAvail(Accepted, 4), 'sockets peer available bytes');
+  Check(NetPeekByte(Accepted, ByteVal) and (ByteVal = Ord('p')),
+    'sockets peek byte');
+  N := NetRecvString(Accepted, 4, Text);
+  Check((N = 4) and (Text = 'ping'), 'sockets client to accepted');
+  N := NetRecvString(Accepted, 4, Text);
+  Check(N = 0, 'sockets recv empty returns 0');
+  NetSendString(Accepted, 'pong');
+  Check(WaitAvail(Client, 4), 'sockets client sees pong');
+  N := NetRecvString(Client, 4, Text);
+  Check(Text = 'pong', 'sockets accepted to client');
+  NetClose(Client);
+  NetClose(Accepted);
+  NetClose(Server);
+
+  // Sockets connect to a closed port raises
+  Client := NetSocketsCreate;
+  Raised := False;
+  try
+    NetConnect(Client, NetIPv4Address('127.0.0.1', 19999));
+  except
+    on E: ENetError do
+      Raised := True;
+  end;
+  Check(Raised, 'sockets connect refused raises');
+  NetClose(Client);
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

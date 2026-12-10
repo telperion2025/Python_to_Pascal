@@ -7,7 +7,7 @@ program test_HarnessX;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, StreamX, NetX, TelnetX, HarnessX;
+  SysUtils, StreamX, NetX, NetXSockets, TelnetX, HarnessX;
 
 var
   PassCount, FailCount: Integer;
@@ -23,10 +23,39 @@ begin
   end;
 end;
 
+function PumpServerUntil(var S: TSession; const Needle: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to 1000 do
+  begin
+    SessionPumpServer(S);
+    if Pos(Needle, SessionServerText(S)) > 0 then
+      Exit(True);
+    Sleep(1);
+  end;
+  Result := False;
+end;
+
+function PumpClientUntil(var S: TSession; const Needle: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to 1000 do
+  begin
+    SessionPumpClient(S);
+    if Pos(Needle, SessionClientText(S)) > 0 then
+      Exit(True);
+    Sleep(1);
+  end;
+  Result := False;
+end;
+
 var
   S: TSession;
   Raw: TByteArray;
   N: Integer;
+  Listener, Client, Accepted: TNetSocket;
 
 begin
   PassCount := 0;
@@ -108,6 +137,44 @@ begin
   { Empty pumps return 0 }
   Check(SessionPumpServer(S) = 0, 'empty server pump');
   Check(SessionPumpClient(S) = 0, 'empty client pump');
+
+  { Session over a real TCP transport (NetXSockets) }
+  Listener := NetSocketsCreate;
+  NetBind(Listener, NetIPv4Address('127.0.0.1', 19121));
+  NetListen(Listener);
+  Client := NetSocketsCreate;
+  NetConnect(Client, NetIPv4Address('127.0.0.1', 19121));
+  NetAccept(Listener, Accepted);
+  Check(NetIsConnected(Client) and NetIsConnected(Accepted),
+    'tcp session ends connected');
+  SessionInitWithSockets(S, Client, Accepted, 20, 5);
+  Check(SessionServerText(S) = '', 'tcp server log initially empty');
+  SessionClientSendString(S, 'tcp hello');
+  Check(PumpServerUntil(S, 'tcp hello'), 'tcp client text reaches server');
+  SessionServerSendString(S, 'tcp reply');
+  Check(PumpClientUntil(S, 'tcp reply'), 'tcp server text reaches client');
+  SetLength(Raw, 3);
+  Raw[0] := 255; Raw[1] := 253; Raw[2] := 1;
+  SessionClientSendRaw(S, Raw);
+  for N := 1 to 1000 do
+  begin
+    SessionPumpServer(S);
+    if S.ServerNegotiations >= 1 then
+      Break;
+    Sleep(1);
+  end;
+  Check(S.ServerNegotiations >= 1, 'tcp negotiation seen by server');
+  for N := 1 to 1000 do
+  begin
+    SessionPumpClient(S);
+    if S.ClientNegotiations >= 1 then
+      Break;
+    Sleep(1);
+  end;
+  Check(S.ClientNegotiations >= 1, 'tcp negotiation reply seen by client');
+  NetClose(Client);
+  NetClose(Accepted);
+  NetClose(Listener);
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

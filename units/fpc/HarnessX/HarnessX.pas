@@ -11,7 +11,9 @@ unit HarnessX;
 
   v0.1 transport is the NetX in-process loopback pair. Real wire
   transports (FPC Sockets / MacTCP / Lisa serial) plug in behind the
-  NetX socket shape without changing this layer. This unit is
+  NetX socket shape without changing this layer: SessionInitWithSockets
+  takes an already-connected client/server pair (for example one end of
+  a NetXSockets listener/accept and its connecting peer). This unit is
   original project work (MIT); not a CPython port.
 
   Layers: portable core over NetX + TelnetX. Down-port seams:
@@ -46,6 +48,8 @@ type
   end;
 
 procedure SessionInit(var S: TSession; Width, Height: Integer);
+procedure SessionInitWithSockets(var S: TSession;
+  const Client, Server: TNetSocket; Width, Height: Integer);
 procedure SessionClientSendString(var S: TSession; const Text: string);
 procedure SessionClientSendBytes(var S: TSession;
   const Data: TByteArray);
@@ -126,9 +130,11 @@ begin
     end;
 end;
 
-procedure SessionInit(var S: TSession; Width, Height: Integer);
+procedure SessionInitWithSockets(var S: TSession;
+  const Client, Server: TNetSocket; Width, Height: Integer);
 begin
-  NetLoopbackPair(S.Client, S.Server);
+  S.Client := Client;
+  S.Server := Server;
   TelnetParserInit(S.ServerParser);
   TelnetParserInit(S.ClientParser);
   TerminalInit(S.ServerScreen, Width, Height);
@@ -142,6 +148,14 @@ begin
   S.LastClientNegCommand := 0;
   S.LastClientNegOption := 0;
   S.AcceptEcho := True;
+end;
+
+procedure SessionInit(var S: TSession; Width, Height: Integer);
+var
+  Client, Server: TNetSocket;
+begin
+  NetLoopbackPair(Client, Server);
+  SessionInitWithSockets(S, Client, Server, Width, Height);
 end;
 
 procedure SessionClientSendBytes(var S: TSession;
