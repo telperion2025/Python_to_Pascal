@@ -226,11 +226,33 @@ begin
   end;
 end;
 
+{$IFDEF UNIX}
+function c_getenv(Name: PAnsiChar): PAnsiChar;
+  cdecl; external 'c' name 'getenv';
+{$ENDIF}
+
 function EnvValue(const Name: string; out Value: string): Boolean;
+{$IFDEF UNIX}
+var
+  Pv: PAnsiChar;
+begin
+  { libc getenv (not SysUtils.GetEnvironmentVariable): on Linux the
+    SysUtils version consults a startup snapshot and does not see
+    runtime setenv calls; libc getenv is the process-environment
+    semantics expandvars/expanduser intend. }
+  Pv := c_getenv(PAnsiChar(AnsiString(Name)));
+  if Pv <> nil then
+    Value := string(Pv)
+  else
+    Value := '';
+  Result := Value <> '';
+end;
+{$ELSE}
 begin
   Value := GetEnvironmentVariable(Name);
   Result := Value <> '';
 end;
+{$ENDIF}
 
 function TPathLib.NormCase(const S: string): string;
 begin

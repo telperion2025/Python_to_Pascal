@@ -1861,11 +1861,25 @@ end;
 { Local zone for asctime: TZ environment key (or absolute TZ file
   path), else /etc/localtime, else UTC. Cached per TZ value so tests
   can switch zones by setting TZ. }
+{$IFDEF UNIX}
+function c_getenv_lg(Name: PAnsiChar): PAnsiChar;
+  cdecl; external 'c' name 'getenv';
+{$ENDIF}
+
 function LoadLocalZone: Boolean;
 var
   TZName, Key: string;
+  Pv: PAnsiChar;
 begin
+{$IFDEF UNIX}
+  Pv := c_getenv_lg('TZ');
+  if Pv <> nil then
+    TZName := string(Pv)
+  else
+    TZName := '';
+{$ELSE}
   TZName := GetEnvironmentVariable('TZ');
+{$ENDIF}
   if FLocalZoneTried and (TZName = FLocalZoneTZ) then
     Exit(FLocalZoneLoaded);
   FLocalZoneTried := True;

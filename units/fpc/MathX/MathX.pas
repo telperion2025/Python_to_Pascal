@@ -28,7 +28,13 @@ unit MathX;
       'math range error', and the function-specific texts). Domain
       checks are done up front; residual FPC floating-point exceptions
       (EOverflow/EInvalidOp) and infinite results from finite inputs
-      are mapped to the same errors.
+      are mapped to the same errors. To make that mapping work on
+      platforms where FPC enables hardware FP traps by default
+      (Linux/Windows), unit initialization masks InvalidOp,
+      ZeroDivide and Overflow traps (C-library semantics: libm
+      returns NaN/Inf and this unit raises EMathError itself);
+      programs relying on hardware traps should re-enable them
+      after initialization.
     - fsum ports mathmodule.c's Shewchuk implementation including
       special-value handling (intermediate overflow raises, as in
       CPython). sumprod ports CPython's Dekker triple-length
@@ -1532,5 +1538,12 @@ begin
       Result := PosInf;
   end;
 end;
+
+initialization
+  { C-library FP semantics (see header): mask hardware traps for
+    InvalidOp/ZeroDivide/Overflow so libm calls return NaN/Inf and
+    the wrappers above raise EMathError themselves. }
+  SetExceptionMask(GetExceptionMask +
+    [exInvalidOp, exZeroDivide, exOverflow]);
 
 end.
