@@ -1,0 +1,44 @@
+# Benchmarks
+
+Reproducible comparisons behind the project's speed claims. Each pair
+(`bench_X.pas` / `bench_X.py`) does the same work on the same
+deterministic data and prints a checksum so outputs can be cross-checked.
+
+Run everything:
+
+```sh
+sh bench/run_benches.sh        # builds FPC with -O3, runs both sides
+```
+
+Python side uses `/opt/local/bin/python3.12` when present (falls back to
+`python3`). FPC side is FPC 3.2.2, `-O3`, no range/overflow checks.
+
+**Caveats.** Timings are averages over repeated reps on one machine
+(the numbers below are from the development Mac, 2026-12-10, FPC 3.2.2 /
+CPython 3.12). They are indicative, not universal: CPython C loops
+(`json`, `csv`, `sorted`) are hard to beat from Pascal, NumPy vectorizes
+where our NDArray unit loops in Pascal, and Python's `statistics` module
+uses exact Fraction arithmetic (slower, more accurate) where our unit
+uses doubles. "Pascal is faster" is workload-dependent — these benches
+exist to keep claims honest and to catch regressions (e.g. the Json
+builder and Statistics insertion-sort fixes below were found this way).
+
+## Results (2026-12-10, development Mac)
+
+| Bench | Work | FPC (avg ms) | Python (avg ms) | Notes |
+| --- | --- | ---: | ---: | --- |
+| json | dumps 5,000 objects, compact (362,040 chars) | 27.1 | 5.0 (`json` C encoder) | identical output length |
+| csv | parse+format 50,001 rows × 4 cols | 162.1 | 106.4 (`csv` C module) | identical output + checksum |
+| sort | sort 1M LCG ints | 69.8 | 259.4 (`sorted`, Timsort) | FPC side is in-bench quicksort (no sort unit yet); checksums equal |
+| statistics | mean+median+stdev, 200k doubles | 58.9 | 234.6 (`statistics`, exact) | identical results to 4 dp. Caught+fixed our O(n²) insertion sort: 6,888 ms → 59 ms |
+| ndarray | arange(1M)·1.5+2.25, sum | 25.6 | 7.0 (NumPy) | identical sum |
+
+## Pairs
+
+- `bench_json` — Json unit vs `json.dumps(..., separators=(',', ':'))`.
+- `bench_csv` — Csv unit round-trip vs `csv` reader/writer.
+- `bench_sort` — in-bench quicksort vs `list.sort` (same LCG data).
+- `bench_statistics` — Statistics unit (`Mean`/`Median`/`Stdev`) vs
+  `statistics` module (same LCG-derived data).
+- `bench_ndarray` — NDArray unit (`Arange`/`MulScalar`/`AddScalar`/
+  `SumAll`) vs NumPy.

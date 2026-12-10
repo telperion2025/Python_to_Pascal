@@ -208,24 +208,45 @@ begin
       raise EStatisticsError.Create(ErrMsg);
 end;
 
-{ sorted(): a private ascending insertion sort (portable core; observable
-  behaviour equals Python's sorted() for doubles). }
-procedure SortDoubles(var A: array of Double);
+{ sorted(): private ascending quicksort (portable core; observable
+  behaviour equals Python's sorted() for doubles; NaN placement is
+  unspecified, as with CPython sorted() on NaN keys). Replaced the
+  original O(n^2) insertion sort after bench_statistics exposed it
+  (200k elements: seconds vs milliseconds); sorted output identical. }
+procedure QuickSortDoubles(var A: array of Double; L, R: Integer);
 var
   I, J: Integer;
-  V: Double;
+  P, T: Double;
 begin
-  for I := 1 + Low(A) to High(A) do
-  begin
-    V := A[I];
-    J := I - 1;
-    while (J >= Low(A)) and (A[J] > V) do
+  if L >= R then
+    Exit;
+  I := L;
+  J := R;
+  P := A[(L + R) div 2];
+  repeat
+    while A[I] < P do
+      Inc(I);
+    while A[J] > P do
+      Dec(J);
+    if I <= J then
     begin
-      A[J + 1] := A[J];
+      T := A[I];
+      A[I] := A[J];
+      A[J] := T;
+      Inc(I);
       Dec(J);
     end;
-    A[J + 1] := V;
-  end;
+  until I > J;
+  if L < J then
+    QuickSortDoubles(A, L, J);
+  if I < R then
+    QuickSortDoubles(A, I, R);
+end;
+
+procedure SortDoubles(var A: array of Double);
+begin
+  if Length(A) > 1 then
+    QuickSortDoubles(A, Low(A), High(A));
 end;
 
 function SortedCopy(const Data: array of Double): TDoubleArray;
