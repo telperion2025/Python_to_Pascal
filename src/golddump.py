@@ -23,6 +23,7 @@ import base64
 import bisect
 import collections
 import calendar as _calendar_mod
+import pprint as _pprint_mod
 import cmath as _cmath_mod
 import csv
 import datetime
@@ -67,6 +68,7 @@ NAMESPACE = {
     "collections": collections,
     "csv": csv,
     "calendar": _calendar_mod,
+    "pprint": _pprint_mod,
     "cmath": _cmath_mod,
     "datetime": datetime,
     "difflib": difflib,
@@ -89,6 +91,7 @@ SAFE_BUILTINS = {
     "max": max,
     "min": min,
     "range": range,
+    "repr": repr,
     "round": round,
     "sorted": sorted,
     "str": str,
