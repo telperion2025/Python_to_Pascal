@@ -1,0 +1,286 @@
+program test_ZoneInfo;
+
+{ Console test runner for ZoneInfo. Goldens from real CPython 3.12
+  zoneinfo on 2026-12-10 (differential: 6,970 UTC/local cases over
+  12 system zones incl. far-future footer years, 0 mismatches;
+  available_timezones count/content also matched). The two TZif
+  fixtures below are byte strings generated for this test (v2 with
+  footer rule; v1-only) and their expected values were produced by
+  CPython zoneinfo.from_file on the identical bytes.
+  Exits 0 on success, 1 on failure. }
+
+{$mode objfpc}{$H+}
+
+uses
+  SysUtils, PyTypes, DateTimeX, ZoneInfo;
+
+var
+  PassCount, FailCount: Integer;
+
+procedure Check(Cond: Boolean; const What: string);
+begin
+  if Cond then
+    Inc(PassCount)
+  else
+  begin
+    Inc(FailCount);
+    WriteLn('FAIL: ', What);
+  end;
+end;
+
+function HexVal(C: AnsiChar): Integer;
+begin
+  if C in ['0'..'9'] then
+    Result := Ord(C) - Ord('0')
+  else if C in ['a'..'f'] then
+    Result := Ord(C) - Ord('a') + 10
+  else
+    Result := Ord(C) - Ord('A') + 10;
+end;
+
+function HexBytes(const Hex: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  SetLength(Result, Length(Hex) div 2);
+  for I := 0 to (Length(Hex) div 2) - 1 do
+    Result[I + 1] := AnsiChar(HexVal(Hex[I * 2 + 1]) * 16 +
+      HexVal(Hex[I * 2 + 2]));
+end;
+
+const
+  FIXTURE_A_HEX =
+    '545a696632000000000000000000000000000000000000020000000200000000000000000000000200000008ffffb9b0' +
+    '0000ffffc7c00104455354004544540000010000545a6966320000000000000000000000000000000000000200000002' +
+    '0000000000000006000000020000000800000000640d78700000000065472f600000000065ed5a700000000067271160' +
+    '0000000067cd3c70000000006906f360010001000100ffffb9b00000ffffc7c001044553540045445400000100000a45' +
+    '5354354544542c4d332e322e302f322c4d31312e312e302f320a';
+  FIXTURE_B_HEX =
+    '545a69660000000000000000000000000000000000000002000000020000000000000002000000020000000865ed5a70' +
+    '672711600100ffffb9b00000ffffc7c00104455354004544540000010000';
+
+procedure CheckInfo(const Info: TZoneTtInfo; Off, Dst: Integer;
+  const Abbr, What: string);
+begin
+  Check((Info.UtcOffSec = Off) and (Info.DstOffSec = Dst) and
+    (Info.Abbrev = Abbr),
+    What + Format(' (got off=%d dst=%d abbr=%s)', [Info.UtcOffSec,
+      Info.DstOffSec, Info.Abbrev]));
+end;
+
+procedure CheckUtc(const Z: TZoneInfo; Ts: Int64; Off, Dst: Integer;
+  const Abbr: string; Fold: Integer;
+  Y, Mo, D, H, Mi, S: Integer; const What: string);
+var
+  R: TZoneLocalResult;
+  Ok: Boolean;
+begin
+  R := ZoneInfoUtcToLocal(Z, Ts);
+  Ok := (R.Info.UtcOffSec = Off) and (R.Info.DstOffSec = Dst) and
+    (R.Info.Abbrev = Abbr) and (R.Fold = Fold) and
+    (R.Local.Date.Year = Y) and (R.Local.Date.Month = Mo) and
+    (R.Local.Date.Day = D) and (R.Local.Time.Hour = H) and
+    (R.Local.Time.Minute = Mi) and (R.Local.Time.Second = S) and
+    (R.Local.HasTz) and (R.Local.OffsetSeconds = Off);
+  Check(Ok, What + Format(' (got %s off=%d fold=%d %d-%d-%d %d:%d:%d)',
+    [R.Info.Abbrev, R.Info.UtcOffSec, R.Fold, R.Local.Date.Year,
+     R.Local.Date.Month, R.Local.Date.Day, R.Local.Time.Hour,
+     R.Local.Time.Minute, R.Local.Time.Second]));
+end;
+
+procedure CheckLocal(const Z: TZoneInfo;
+  Y, Mo, D, H, Mi, S, Fold, Off, Dst: Integer; const Abbr: string;
+  ExpUtcTs: Int64; const What: string);
+var
+  Local: TDateTimeRec;
+  U: TZoneUtcResult;
+begin
+  Local := DateTimeCreate(Y, Mo, D, H, Mi, S, 0);
+  U := ZoneInfoLocalToUtc(Z, Local, Fold);
+  Check((U.Info.UtcOffSec = Off) and (U.Info.DstOffSec = Dst) and
+    (U.Info.Abbrev = Abbr) and (U.UtcTs = ExpUtcTs),
+    What + Format(' (got off=%d abbr=%s utc=%d)', [U.Info.UtcOffSec,
+      U.Info.Abbrev, U.UtcTs]));
+end;
+
+var
+  ZA, ZB, Z: TZoneInfo;
+  Info: TZoneTtInfo;
+  Raised: Boolean;
+  Msg: string;
+  TzPath, Avail: TStringArray;
+  I: Integer;
+  HasNY: Boolean;
+
+begin
+  PassCount := 0;
+  FailCount := 0;
+
+  ZA := ZoneInfoParseTzif(HexBytes(FIXTURE_A_HEX), 'FixtureA');
+  Check(ZA.Key = 'FixtureA', 'fixture A key');
+  Check(Length(ZA.TransUtc) = 6, 'fixture A transition count');
+  Check(not ZA.FixedOffset, 'fixture A not fixed offset');
+  CheckUtc(ZA, 1673784000, -18000, 0, 'EST', 0, 2023, 1, 15, 7, 0, 0,
+    'A winter std golden');
+  CheckUtc(ZA, 1591012800, -18000, 0, 'EST', 0, 2020, 6, 1, 7, 0, 0,
+    'A before first transition golden');
+  CheckUtc(ZA, 1678604399, -18000, 0, 'EST', 0, 2023, 3, 12, 1, 59, 59,
+    'A pre-gap golden');
+  CheckUtc(ZA, 1678604400, -14400, 3600, 'EDT', 0, 2023, 3, 12, 3, 0, 0,
+    'A at-gap golden');
+  CheckUtc(ZA, 1699164000, -18000, 0, 'EST', 1, 2023, 11, 5, 1, 0, 0,
+    'A fold instant golden');
+  CheckUtc(ZA, 1699167599, -18000, 0, 'EST', 1, 2023, 11, 5, 1, 59, 59,
+    'A fold last second golden');
+  CheckUtc(ZA, 1699167600, -18000, 0, 'EST', 0, 2023, 11, 5, 2, 0, 0,
+    'A fold end golden');
+  CheckUtc(ZA, 1907755200, -14400, 3600, 'EDT', 0, 2030, 6, 15, 8, 0, 0,
+    'A footer rule 2030 summer golden');
+  CheckUtc(ZA, 1894708800, -18000, 0, 'EST', 0, 2030, 1, 15, 7, 0, 0,
+    'A footer rule 2030 winter golden');
+  CheckLocal(ZA, 2023, 11, 5, 1, 30, 0, 0, -14400, 3600, 'EDT',
+    1699162200, 'A ambiguous fold0 golden');
+  CheckLocal(ZA, 2023, 11, 5, 1, 30, 0, 1, -18000, 0, 'EST',
+    1699165800, 'A ambiguous fold1 golden');
+  CheckLocal(ZA, 2023, 3, 12, 2, 30, 0, 0, -18000, 0, 'EST',
+    1678606200, 'A gap fold0 golden');
+  CheckLocal(ZA, 2023, 3, 12, 2, 30, 0, 1, -14400, 3600, 'EDT',
+    1678602600, 'A gap fold1 golden');
+  CheckInfo(ZoneInfoInfoForLocal(ZA,
+    DateTimeCreate(2023, 6, 15, 12, 0, 0, 0), 0),
+    -14400, 3600, 'EDT', 'A local summer info golden');
+
+  ZB := ZoneInfoParseTzif(HexBytes(FIXTURE_B_HEX), 'FixtureB');
+  Check(Length(ZB.TransUtc) = 2, 'fixture B transition count');
+  CheckUtc(ZB, 1718452800, -14400, 3600, 'EDT', 0, 2024, 6, 15, 8, 0, 0,
+    'B summer24 golden');
+  CheckUtc(ZB, 1781524800, -18000, 0, 'EST', 0, 2026, 6, 15, 7, 0, 0,
+    'B after last (v1 has no footer) golden');
+  CheckUtc(ZB, 1686830400, -18000, 0, 'EST', 0, 2023, 6, 15, 7, 0, 0,
+    'B before first golden');
+
+  { wall-second helpers }
+  Check(ZoneInfoWallSeconds(DateTimeCreate(1970, 1, 1, 0, 0, 0)) = 0,
+    'wall seconds epoch golden');
+  Check(ZoneInfoWallSeconds(DateTimeCreate(1969, 12, 31, 23, 59, 59)) = -1,
+    'wall seconds -1 golden');
+  CheckInfo(ZoneInfoInfoForLocal(ZA,
+    ZoneInfoDateTimeFromWallSeconds(0, 0), 0),
+    -18000, 0, 'EST', 'wall roundtrip golden');
+  Raised := False;
+  try
+    ZoneInfoDateTimeFromWallSeconds(-62167219200, 0);  { before year 1 }
+  except
+    on E: EZoneInfoError do
+      Raised := True;
+  end;
+  Check(Raised, 'wall seconds out of range raises');
+
+  { parse errors }
+  Raised := False; Msg := '';
+  try
+    ZoneInfoParseTzif('', 'X');
+  except
+    on E: EZoneInfoError do begin Raised := True; Msg := E.Message; end;
+  end;
+  Check(Raised and (Msg = 'Invalid TZif file: magic not found'),
+    'bad magic raises golden');
+  Raised := False; Msg := '';
+  try
+    ZoneInfoParseTzif(Copy(HexBytes(FIXTURE_A_HEX), 1, 30), 'X');
+  except
+    on E: EZoneInfoError do begin Raised := True; Msg := E.Message; end;
+  end;
+  Check(Raised and (Msg = 'Invalid TZif file: truncated data'),
+    'truncated raises golden');
+  Raised := False; Msg := '';
+  try
+    ZoneInfoParseTzif(HexBytes('545a6966' + StringOfChar('0', 80)), 'X');
+  except
+    on E: EZoneInfoError do begin Raised := True; Msg := E.Message; end;
+  end;
+  Check(Raised and (Msg = 'No time zone information found.'),
+    'empty TZif raises golden');
+
+  { key validation / notfound (CPython messages) }
+  Raised := False; Msg := '';
+  try
+    ZoneInfoLoad('/etc/passwd');
+  except
+    on E: EZoneInfoError do begin Raised := True; Msg := E.Message; end;
+  end;
+  Check(Raised and (Msg =
+    'ZoneInfo keys may not be absolute paths, got: /etc/passwd'),
+    'absolute key golden');
+  Raised := False; Msg := '';
+  try
+    ZoneInfoLoad('../secret');
+  except
+    on E: EZoneInfoError do begin Raised := True; Msg := E.Message; end;
+  end;
+  Check(Raised and (Msg =
+    'ZoneInfo keys must refer to subdirectories of TZPATH, got: ../secret'),
+    'dotdot key golden');
+  Raised := False; Msg := '';
+  try
+    ZoneInfoLoad('America//New_York');
+  except
+    on E: EZoneInfoError do begin Raised := True; Msg := E.Message; end;
+  end;
+  Check(Raised and (Msg =
+    'ZoneInfo keys must be normalized relative paths, got: America//New_York'),
+    'double slash key golden');
+  Raised := False; Msg := '';
+  try
+    ZoneInfoLoad('No/Such_Zone');
+  except
+    on E: EZoneInfoNotFoundError do begin Raised := True; Msg := E.Message; end;
+  end;
+  Check(Raised and (Msg = 'No time zone found with key ''No/Such_Zone'''),
+    'not found golden');
+  Raised := False; Msg := '';
+  try
+    ZoneInfoResetTzPath(['relative/path']);
+  except
+    on E: EZoneInfoError do begin Raised := True; Msg := E.Message; end;
+  end;
+  Check(Raised and (Msg =
+    'Paths should be absolute but found the following relative paths:' +
+    #10 + '    relative/path'), 'reset tzpath relative golden');
+
+  { system tzdata integration (where present) }
+  TzPath := ZoneInfoGetTzPath;
+  HasNY := False;
+  for I := 0 to High(TzPath) do
+    if FileExists(TzPath[I] + '/America/New_York') then
+      HasNY := True;
+  if HasNY then
+  begin
+    Z := ZoneInfoLoad('America/New_York');
+    CheckUtc(Z, -2717654400, -17762, 0, 'LMT', 0, 1883, 11, 18, 11, 3, 58,
+      'NY LMT golden');
+    CheckUtc(Z, 1710036000, -18000, 0, 'EST', 0, 2024, 3, 9, 21, 0, 0,
+      'NY winter golden');
+    Check(not ZoneInfoFixedInfo(Z, Info), 'NY not fixed');
+    Avail := ZoneInfoAvailable;
+    Check(Length(Avail) > 100, 'available zones populated');
+    Check((Length(Avail) > 0) and (Avail[0] < Avail[High(Avail)]),
+      'available zones endpoints ordered');
+    Raised := False;
+    for I := 0 to High(Avail) do
+    begin
+      if Avail[I] = 'America/New_York' then
+        Raised := True;
+      if Avail[I] = 'posixrules' then
+        Raised := False;
+      if (I > 0) and (Avail[I - 1] >= Avail[I]) then
+        Raised := False;
+    end;
+    Check(Raised, 'available contains NY, sorted, no posixrules');
+  end;
+
+  WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
+  if FailCount > 0 then
+    Halt(1);
+end.

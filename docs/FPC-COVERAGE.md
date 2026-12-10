@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 0 | repo port documents complete in-scope API |
-| subset | 32 | partial repo port; documented gaps remain |
+| subset | 33 | partial repo port; documented gaps remain |
 | missing | 57 | no repo/shipped unit identified |
 | RTL already | 22 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 25 | portable core possible; OS/external backend needed |
+| needs backend | 24 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -239,4 +239,4 @@ Total inventoried public module names: **212**.
 | `zipfile` | RTL already | Zipper | archives; not Python zipfile API | curated FPC RTL/FCL |
 | `zipimport` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `zlib` | RTL already | zlib | FPC shipped unit name match; API parity not claimed | PPu scan |
-| `zoneinfo` | needs backend | — | backend required | curated backend |
+| `zoneinfo` | subset | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend | units/fpc + per-unit NOTICE/header |

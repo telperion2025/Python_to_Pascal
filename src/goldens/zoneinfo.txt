@@ -1,0 +1,8 @@
+# Golden expressions for units/fpc/ZoneInfo (CPython 3.12 zoneinfo;
+# regenerate with: python3 src/golddump.py src/goldens/zoneinfo.txt)
+ny_key ::= zoneinfo.ZoneInfo('America/New_York').key
+ny_winter_offset ::= str(datetime.datetime(2024, 1, 15, 12, tzinfo=datetime.timezone.utc).astimezone(zoneinfo.ZoneInfo('America/New_York')).utcoffset())
+ny_summer_tzname ::= datetime.datetime(2024, 6, 15, 12, tzinfo=zoneinfo.ZoneInfo('America/New_York')).tzname()
+ny_fold_offset ::= str(datetime.datetime(2023, 11, 5, 1, 30, tzinfo=zoneinfo.ZoneInfo('America/New_York'), fold=1).utcoffset())
+kathmandu_offset ::= str(datetime.datetime(2024, 1, 1, tzinfo=zoneinfo.ZoneInfo('Asia/Kathmandu')).utcoffset())
+utc_str ::= str(zoneinfo.ZoneInfo('UTC'))

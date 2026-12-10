@@ -85,7 +85,7 @@ seams.
 | 2 | json | Json | Partial (parse/dump core) |
 | 2 | csv | Csv | Subset (DictReader/Writer + Sniffer subset; documented gaps) |
 | 2 | struct | Struct | Full (binary pack/unpack) |
-| 3 | datetime (core) | DateTimeX | Partial (naive + fixed-offset; no tz database/DST; documented ISO scope) |
+| 3 | datetime (core) | DateTimeX | Partial (naive + fixed-offset core; tz database/DST via ZoneInfo unit; documented ISO scope) |
 | 3 | collections | CollectionsX (+HashMap prereq) | Partial |
 | 3 | fractions | Fractions (BigNum prereq) | Subset (BigNum-backed; documented gaps) |
 | 3 | decimal | DecimalX | Subset (see NOTICE.md documented gaps) |
@@ -112,6 +112,7 @@ harness) and MicroPython-style electronics work.
 | 2 | difflib | DiffLib | Subset (SequenceMatcher + unified_diff + close matches; no Differ/HtmlDiff) |
 | 3 | calendar | Calendar | Subset (core math + Calendar/TextCalendar; no HTML/locale) |
 | 3 | cmath | CMath | Subset (finite core; no inf/nan tables; see NOTICE) |
+| 3 | zoneinfo | ZoneInfo | Subset (TZif + PEP 495 lookup + POSIX footer rules; see NOTICE) |
 | 2 | pprint | PPrint | Subset (pformat over TJsonValue; see NOTICE) |
 | 2 | machine, time (MicroPython) | MachineX | HAL: digital I/O, timing/pulse measurement, delays — portable interface, per-target hardware backends |
 

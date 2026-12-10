@@ -61,6 +61,7 @@ REPO_MODULES = {
     "telnetlib": ("TelnetX", "subset", "telnet protocol + VT100 subset; event model; transports behind NetX"),
     "textwrap": ("TextWrap", "subset", "wrap/fill/shorten/dedent/indent; ASCII-only gaps"),
     "tomllib": ("TomlLib", "subset", "TOML 1.0 core subset; datetimes as canonical text; Int64"),
+    "zoneinfo": ("ZoneInfo", "subset", "TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend"),
 }
 
 FPC_RTL_MODULES = {
@@ -95,7 +96,7 @@ NEEDS_BACKEND = {
     "asyncio", "curses", "dbm", "ftplib", "http", "imaplib", "multiprocessing",
     "nntplib", "os", "pathlib", "poplib", "shelve", "signal", "smtplib",
     "socket", "sqlite3", "ssl", "stat", "subprocess", "tempfile", "threading",
-    "tkinter", "urllib", "wsgiref", "xmlrpc", "zoneinfo",
+    "tkinter", "urllib", "wsgiref", "xmlrpc",
 }
 
 OUT_OF_SCOPE = {

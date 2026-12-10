@@ -43,6 +43,7 @@ import struct as _struct
 import sys
 import textwrap
 import tomllib
+import zoneinfo as _zoneinfo_mod
 
 try:
     import array as _array
@@ -70,6 +71,7 @@ NAMESPACE = {
     "calendar": _calendar_mod,
     "pprint": _pprint_mod,
     "cmath": _cmath_mod,
+    "zoneinfo": _zoneinfo_mod,
     "datetime": datetime,
     "difflib": difflib,
     "fnmatch": fnmatch,
