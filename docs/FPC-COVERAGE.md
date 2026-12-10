@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 0 | repo port documents complete in-scope API |
-| subset | 22 | partial repo port; documented gaps remain |
-| missing | 67 | no repo/shipped unit identified |
+| subset | 24 | partial repo port; documented gaps remain |
+| missing | 65 | no repo/shipped unit identified |
 | RTL already | 22 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 25 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -129,13 +129,13 @@ Total inventoried public module names: **212**.
 | `nis` | out of scope | — | not currently targeted | curated scope |
 | `nntplib` | needs backend | — | backend required | curated backend |
 | `nt` | out of scope | — | not currently targeted | curated scope |
-| `ntpath` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `ntpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
 | `nturl2path` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `numbers` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `opcode` | out of scope | — | not currently targeted | curated scope |
 | `operator` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `optparse` | RTL already | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
-| `os` | needs backend | SysUtils + BaseUnix | OS pieces; no Python os match | curated backend |
+| `os` | needs backend | OsPath subset + SysUtils/BaseUnix | os.path subset ported; rest of os needs backend; no full os match | curated backend |
 | `ossaudiodev` | out of scope | — | not currently targeted | curated scope |
 | `pathlib` | needs backend | — | backend required | curated backend |
 | `pdb` | out of scope | — | not currently targeted | curated scope |
@@ -147,7 +147,7 @@ Total inventoried public module names: **212**.
 | `plistlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `poplib` | needs backend | — | backend required | curated backend |
 | `posix` | out of scope | — | not currently targeted | curated scope |
-| `posixpath` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `posixpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
 | `pprint` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `profile` | out of scope | — | not currently targeted | curated scope |
 | `pstats` | out of scope | — | not currently targeted | curated scope |

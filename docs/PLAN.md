@@ -104,6 +104,7 @@ harness) and MicroPython-style electronics work.
 | 1 | telnetlib (reference impl) | TelnetX | Full protocol core: IAC parser, option negotiation; + VT100-family terminal-emulation core |
 | 1 | io (concepts) | StreamX | Buffered byte-stream abstraction (read/write/peek/flush) that transports and protocols sit on |
 | 2 | socket (API shape) | NetX | Thin socket-style API; `NetXSockets` FPC TCP + MacTCP/Lisa serial per-target; FPC first |
+| 2 | os.path (posixpath/ntpath) | OsPath | Subset (pure path functions both flavours + host queries; see NOTICE) |
 | 2 | machine, time (MicroPython) | MachineX | HAL: digital I/O, timing/pulse measurement, delays — portable interface, per-target hardware backends |
 
 Doctrine for this field: FPC protocol + state-machine logic first;
