@@ -30,7 +30,10 @@ unit MathX;
       (EOverflow/EInvalidOp) and infinite results from finite inputs
       are mapped to the same errors. This unit does not alter the
       process/thread FP exception mask: libm calls that can signal
-      are individually wrapped so hardware traps (enabled by default
+      are masked only for the duration of each public call (every
+      public routine is a wrapper that saves the caller's FP mask,
+      masks InvalidOp/ZeroDivide/Overflow, calls the implementation,
+      and restores the mask), so hardware traps (enabled by default
       on Linux/Windows) become EMathError inside MathX only, on any
       thread, without affecting caller code.
     - fsum ports mathmodule.c's Shewchuk implementation including
@@ -142,6 +145,70 @@ implementation
 
 uses
   Math;
+
+{ Implementations (renamed Impl; public wrappers at end of unit mask FP traps per call). }
+function InfImpl: Double forward;
+function NaNImpl: Double forward;
+function IsNaNImpl(X: Double): Boolean forward;
+function IsInfImpl(X: Double): Boolean forward;
+function IsFiniteImpl(X: Double): Boolean forward;
+function SqrtImpl(X: Double): Double forward;
+function SinImpl(X: Double): Double forward;
+function CosImpl(X: Double): Double forward;
+function TanImpl(X: Double): Double forward;
+function AsinImpl(X: Double): Double forward;
+function AcosImpl(X: Double): Double forward;
+function AtanImpl(X: Double): Double forward;
+function Atan2Impl(Y, X: Double): Double forward;
+function SinhImpl(X: Double): Double forward;
+function CoshImpl(X: Double): Double forward;
+function TanhImpl(X: Double): Double forward;
+function AsinhImpl(X: Double): Double forward;
+function AcoshImpl(X: Double): Double forward;
+function AtanhImpl(X: Double): Double forward;
+function ExpImpl(X: Double): Double forward;
+function Exp2Impl(X: Double): Double forward;
+function Expm1Impl(X: Double): Double forward;
+function LogImpl(X: Double): Double forward;
+function Log2Impl(X: Double): Double forward;
+function Log10Impl(X: Double): Double forward;
+function Log1pImpl(X: Double): Double forward;
+function PowImpl(X, Y: Double): Double forward;
+function HypotImpl(X, Y: Double): Double forward;
+function FabsImpl(X: Double): Double forward;
+function CopysignImpl(X, Y: Double): Double forward;
+function FmodImpl(X, Y: Double): Double forward;
+function RemainderImpl(X, Y: Double): Double forward;
+function DegreesImpl(X: Double): Double forward;
+function RadiansImpl(X: Double): Double forward;
+function ErfImpl(X: Double): Double forward;
+function ErfcImpl(X: Double): Double forward;
+function GammaImpl(X: Double): Double forward;
+function LgammaImpl(X: Double): Double forward;
+function CbrtImpl(X: Double): Double forward;
+function CeilImpl(X: Double): Int64 forward;
+function FloorImpl(X: Double): Int64 forward;
+function TruncImpl(X: Double): Int64 forward;
+function FactorialImpl(N: Integer): Int64 forward;
+function CombImpl(N, K: Integer): Int64 forward;
+function PermImpl(N, K: Integer): Int64 forward;
+function GcdImpl(A, B: Int64): Int64 forward;
+function GcdAllImpl(const Values: array of Int64): Int64 forward;
+function LcmImpl(A, B: Int64): Int64 forward;
+function LcmAllImpl(const Values: array of Int64): Int64 forward;
+function IsqrtImpl(N: Int64): Int64 forward;
+procedure FrexpImpl(X: Double; out Mantissa: Double; out Exponent: Integer) forward;
+function LdexpImpl(X: Double; I: Integer): Double forward;
+procedure ModfImpl(X: Double; out FracPart: Double; out IntPart: Double) forward;
+function NextafterImpl(X, Y: Double): Double forward;
+function UlpImpl(X: Double): Double forward;
+function IsCloseImpl(A, B: Double; RelTol: Double ;
+  AbsTol: Double ): Boolean forward;
+function FsumImpl(const Data: array of Double): Double forward;
+function SumProdImpl(const X, Y: array of Double): Double forward;
+function ProdImpl(const Data: array of Double; Start: Double ): Double forward;
+function DistImpl(const P, Q: array of Double): Double forward;
+
 
 // ---- Private helpers ------------------------------------------------
 
@@ -379,41 +446,41 @@ end;
 
 // ---- Constants --------------------------------------------------------
 
-function Inf: Double;
+function InfImpl: Double;
 begin
   Result := PosInf;
 end;
 
-function NaN: Double;
+function NaNImpl: Double;
 begin
   Result := MakeNaN;
 end;
 
-function IsNaN(X: Double): Boolean;
+function IsNaNImpl(X: Double): Boolean;
 begin
   Result := Math.IsNaN(X);
 end;
 
-function IsInf(X: Double): Boolean;
+function IsInfImpl(X: Double): Boolean;
 begin
   Result := Math.IsInfinite(X);
 end;
 
-function IsFinite(X: Double): Boolean;
+function IsFiniteImpl(X: Double): Boolean;
 begin
   Result := not Math.IsInfinite(X) and not Math.IsNaN(X);
 end;
 
 // ---- Trigonometric ----------------------------------------------------
 
-function Sqrt(X: Double): Double;
+function SqrtImpl(X: Double): Double;
 begin
   if (not Math.IsNaN(X)) and (X < 0) then
     DomainError;
   Result := System.Sqrt(X);
 end;
 
-function Sin(X: Double): Double;
+function SinImpl(X: Double): Double;
 begin
   if Math.IsInfinite(X) then
     DomainError;
@@ -425,7 +492,7 @@ begin
   end;
 end;
 
-function Cos(X: Double): Double;
+function CosImpl(X: Double): Double;
 begin
   if Math.IsInfinite(X) then
     DomainError;
@@ -437,7 +504,7 @@ begin
   end;
 end;
 
-function Tan(X: Double): Double;
+function TanImpl(X: Double): Double;
 begin
   if Math.IsInfinite(X) then
     DomainError;
@@ -449,7 +516,7 @@ begin
   end;
 end;
 
-function Asin(X: Double): Double;
+function AsinImpl(X: Double): Double;
 begin
   if (not Math.IsNaN(X)) and ((X < -1.0) or (X > 1.0)) then
     DomainError;
@@ -461,7 +528,7 @@ begin
   end;
 end;
 
-function Acos(X: Double): Double;
+function AcosImpl(X: Double): Double;
 begin
   if (not Math.IsNaN(X)) and ((X < -1.0) or (X > 1.0)) then
     DomainError;
@@ -473,17 +540,17 @@ begin
   end;
 end;
 
-function Atan(X: Double): Double;
+function AtanImpl(X: Double): Double;
 begin
   Result := System.ArcTan(X);
 end;
 
-function Atan2(Y, X: Double): Double;
+function Atan2Impl(Y, X: Double): Double;
 begin
   Result := Math.ArcTan2(Y, X);
 end;
 
-function Sinh(X: Double): Double;
+function SinhImpl(X: Double): Double;
 begin
   { asinh(DBL_MAX) ~ 710.476; pre-check because Extended->Double
     conversion saturates to a finite value instead of signalling. }
@@ -499,7 +566,7 @@ begin
   end;
 end;
 
-function Cosh(X: Double): Double;
+function CoshImpl(X: Double): Double;
 begin
   if IsFinite(X) and (System.Abs(X) > 710.4758600739439) then
     RangeError;
@@ -513,17 +580,17 @@ begin
   end;
 end;
 
-function Tanh(X: Double): Double;
+function TanhImpl(X: Double): Double;
 begin
   Result := Math.Tanh(X);
 end;
 
-function Asinh(X: Double): Double;
+function AsinhImpl(X: Double): Double;
 begin
   Result := Math.ArcSinh(X);
 end;
 
-function Acosh(X: Double): Double;
+function AcoshImpl(X: Double): Double;
 begin
   if (not Math.IsNaN(X)) and (X < 1.0) then
     DomainError;
@@ -535,7 +602,7 @@ begin
   end;
 end;
 
-function Atanh(X: Double): Double;
+function AtanhImpl(X: Double): Double;
 begin
   if (not Math.IsNaN(X)) and ((X <= -1.0) or (X >= 1.0)) then
     DomainError;
@@ -549,7 +616,7 @@ end;
 
 // ---- Exponential / logarithmic ---------------------------------------
 
-function Exp(X: Double): Double;
+function ExpImpl(X: Double): Double;
 begin
   { FPC's Extended exp result saturates (not Inf) on assignment to
     Double, so overflow must be pre-checked against ln(DBL_MAX). }
@@ -565,7 +632,7 @@ begin
   end;
 end;
 
-function Exp2(X: Double): Double;
+function Exp2Impl(X: Double): Double;
 var
   A: Double;
 begin
@@ -582,7 +649,7 @@ begin
   end;
 end;
 
-function Expm1(X: Double): Double;
+function Expm1Impl(X: Double): Double;
 var
   U: Double;
 begin
@@ -614,28 +681,28 @@ begin
   end;
 end;
 
-function Log(X: Double): Double;
+function LogImpl(X: Double): Double;
 begin
   if (not Math.IsNaN(X)) and (X <= 0) then
     DomainError;
   Result := System.Ln(X);
 end;
 
-function Log2(X: Double): Double;
+function Log2Impl(X: Double): Double;
 begin
   if (not Math.IsNaN(X)) and (X <= 0) then
     DomainError;
   Result := Math.Log2(X);
 end;
 
-function Log10(X: Double): Double;
+function Log10Impl(X: Double): Double;
 begin
   if (not Math.IsNaN(X)) and (X <= 0) then
     DomainError;
   Result := Math.Log10(X);
 end;
 
-function Log1p(X: Double): Double;
+function Log1pImpl(X: Double): Double;
 var
   Y: Double;
 begin
@@ -655,7 +722,7 @@ end;
 
 // ---- Power / hypot / fabs / copysign / fmod / remainder ---------------
 
-function Pow(X, Y: Double): Double;
+function PowImpl(X, Y: Double): Double;
 begin
   if Math.IsNaN(Y) then
   begin
@@ -696,7 +763,7 @@ begin
     RangeError;
 end;
 
-function Hypot(X, Y: Double): Double;
+function HypotImpl(X, Y: Double): Double;
 begin
   if Math.IsInfinite(X) or Math.IsInfinite(Y) then
   begin
@@ -718,19 +785,19 @@ begin
   end;
 end;
 
-function Fabs(X: Double): Double;
+function FabsImpl(X: Double): Double;
 begin
   Result := System.Abs(X);
 end;
 
-function Copysign(X, Y: Double): Double;
+function CopysignImpl(X, Y: Double): Double;
 begin
   Result := System.Abs(X);
   if SignBit(Y) then
     Result := -Result;
 end;
 
-function Fmod(X, Y: Double): Double;
+function FmodImpl(X, Y: Double): Double;
 begin
   if Math.IsNaN(X) or Math.IsNaN(Y) then
   begin
@@ -754,7 +821,7 @@ begin
   end;
 end;
 
-function Remainder(X, Y: Double): Double;
+function RemainderImpl(X, Y: Double): Double;
 var
   Q, N, F: Double;
 begin
@@ -792,19 +859,19 @@ begin
   Result := X - N * Y;
 end;
 
-function Degrees(X: Double): Double;
+function DegreesImpl(X: Double): Double;
 begin
   Result := Math.RadToDeg(X);
 end;
 
-function Radians(X: Double): Double;
+function RadiansImpl(X: Double): Double;
 begin
   Result := Math.DegToRad(X);
 end;
 
 // ---- Special functions -------------------------------------------------
 
-function Erf(X: Double): Double;
+function ErfImpl(X: Double): Double;
 begin
   if Math.IsNaN(X) then
   begin
@@ -837,7 +904,7 @@ begin
     Result := -Result;
 end;
 
-function Erfc(X: Double): Double;
+function ErfcImpl(X: Double): Double;
 begin
   if Math.IsNaN(X) then
   begin
@@ -878,7 +945,7 @@ begin
   end;
 end;
 
-function Gamma(X: Double): Double;
+function GammaImpl(X: Double): Double;
 begin
   if Math.IsNaN(X) then
   begin
@@ -922,7 +989,7 @@ begin
     RangeError;
 end;
 
-function Lgamma(X: Double): Double;
+function LgammaImpl(X: Double): Double;
 begin
   try
   if Math.IsNaN(X) then
@@ -949,7 +1016,7 @@ begin
   end;
 end;
 
-function Cbrt(X: Double): Double;
+function CbrtImpl(X: Double): Double;
 var
   A, Y: Double;
   I: Integer;
@@ -976,7 +1043,7 @@ end;
 
 // ---- Integer-valued functions -------------------------------------------
 
-function Ceil(X: Double): Int64;
+function CeilImpl(X: Double): Int64;
 begin
   if Math.IsNaN(X) then
     raise EMathError.Create('cannot convert float NaN to integer');
@@ -987,7 +1054,7 @@ begin
   Result := Math.Ceil(X);
 end;
 
-function Floor(X: Double): Int64;
+function FloorImpl(X: Double): Int64;
 begin
   if Math.IsNaN(X) then
     raise EMathError.Create('cannot convert float NaN to integer');
@@ -998,7 +1065,7 @@ begin
   Result := Math.Floor(X);
 end;
 
-function Trunc(X: Double): Int64;
+function TruncImpl(X: Double): Int64;
 begin
   if Math.IsNaN(X) then
     raise EMathError.Create('cannot convert float NaN to integer');
@@ -1012,7 +1079,7 @@ end;
 const
   MaxInt64AsExtended: Extended = 9223372036854775807;
 
-function Factorial(N: Integer): Int64;
+function FactorialImpl(N: Integer): Int64;
 var
   Acc: Extended;
   I: Integer;
@@ -1029,7 +1096,7 @@ begin
   Result := System.Trunc(Acc);
 end;
 
-function Comb(N, K: Integer): Int64;
+function CombImpl(N, K: Integer): Int64;
 var
   Acc: Extended;
   I, KK: Integer;
@@ -1056,7 +1123,7 @@ begin
   Result := System.Trunc(Acc);
 end;
 
-function Perm(N, K: Integer): Int64;
+function PermImpl(N, K: Integer): Int64;
 var
   Acc: Extended;
   I: Integer;
@@ -1080,12 +1147,12 @@ begin
   Result := System.Trunc(Acc);
 end;
 
-function Gcd(A, B: Int64): Int64;
+function GcdImpl(A, B: Int64): Int64;
 begin
   Result := Int64FromUInt64Checked(GcdUInt64(Magnitude(A), Magnitude(B)));
 end;
 
-function GcdAll(const Values: array of Int64): Int64;
+function GcdAllImpl(const Values: array of Int64): Int64;
 var
   G: UInt64;
   I: Integer;
@@ -1112,13 +1179,13 @@ begin
   Result := A * B;
 end;
 
-function Lcm(A, B: Int64): Int64;
+function LcmImpl(A, B: Int64): Int64;
 begin
   Result := Int64FromUInt64Checked(
     LcmValue(Magnitude(A), Magnitude(B)));
 end;
 
-function LcmAll(const Values: array of Int64): Int64;
+function LcmAllImpl(const Values: array of Int64): Int64;
 var
   L: UInt64;
   I: Integer;
@@ -1129,7 +1196,7 @@ begin
   Result := Int64FromUInt64Checked(L);
 end;
 
-function Isqrt(N: Int64): Int64;
+function IsqrtImpl(N: Int64): Int64;
 begin
   if N < 0 then
     raise EMathError.Create('isqrt() argument must be nonnegative');
@@ -1143,7 +1210,7 @@ end;
 
 // ---- frexp / ldexp / modf / nextafter / ulp ----------------------------
 
-procedure Frexp(X: Double; out Mantissa: Double; out Exponent: Integer);
+procedure FrexpImpl(X: Double; out Mantissa: Double; out Exponent: Integer);
 var
   M: Extended;
   E: LongInt;
@@ -1168,7 +1235,7 @@ begin
   Move(Bits, Result, SizeOf(Result));
 end;
 
-function Ldexp(X: Double; I: Integer): Double;
+function LdexpImpl(X: Double; I: Integer): Double;
 var
   Remaining: Integer;
 begin
@@ -1206,13 +1273,13 @@ begin
     RangeError;
 end;
 
-procedure Modf(X: Double; out FracPart: Double; out IntPart: Double);
+procedure ModfImpl(X: Double; out FracPart: Double; out IntPart: Double);
 begin
   IntPart := System.Int(X);
   FracPart := System.Frac(X);
 end;
 
-function Nextafter(X, Y: Double): Double;
+function NextafterImpl(X, Y: Double): Double;
 var
   Bits: QWord;
   IncMag: Boolean;
@@ -1249,7 +1316,7 @@ begin
   Move(Bits, Result, SizeOf(Result));
 end;
 
-function Ulp(X: Double): Double;
+function UlpImpl(X: Double): Double;
 var
   Bits: QWord;
   Mantissa: Double;
@@ -1279,7 +1346,7 @@ end;
 
 // ---- isclose ------------------------------------------------------------
 
-function IsClose(A, B: Double; RelTol: Double; AbsTol: Double): Boolean;
+function IsCloseImpl(A, B: Double; RelTol: Double; AbsTol: Double): Boolean;
 var
   Diff: Double;
 begin
@@ -1310,7 +1377,7 @@ end;
 
 // ---- fsum (mathmodule.c Shewchuk implementation, with specials) -----------
 
-function Fsum(const Data: array of Double): Double;
+function FsumImpl(const Data: array of Double): Double;
 var
   Partials: TDoubleArray = nil;
   HasPosInf, HasNegInf, SawNaN: Boolean;
@@ -1462,7 +1529,7 @@ begin
   end;
 end;
 
-function SumProd(const X, Y: array of Double): Double;
+function SumProdImpl(const X, Y: array of Double): Double;
 var
   Total: TTripleLength;
   HasPosInf, HasNegInf, SawNaN: Boolean;
@@ -1531,7 +1598,7 @@ begin
   end;
 end;
 
-function Prod(const Data: array of Double; Start: Double): Double;
+function ProdImpl(const Data: array of Double; Start: Double): Double;
 var
   I: Integer;
 begin
@@ -1554,7 +1621,7 @@ begin
   end;
 end;
 
-function Dist(const P, Q: array of Double): Double;
+function DistImpl(const P, Q: array of Double): Double;
 var
   Diffs: TDoubleArray = nil;
   MaxD, Sum: Double;
@@ -1607,6 +1674,790 @@ begin
   except
     on EOverflow do
       Result := PosInf;
+  end;
+end;
+
+
+{ ---- FP-trap-scoped public wrappers ---- }
+
+function Inf: Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := InfImpl();
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function NaN: Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := NaNImpl();
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function IsNaN(X: Double): Boolean;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := IsNaNImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function IsInf(X: Double): Boolean;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := IsInfImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function IsFinite(X: Double): Boolean;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := IsFiniteImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Sqrt(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := SqrtImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Sin(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := SinImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Cos(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := CosImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Tan(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := TanImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Asin(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := AsinImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Acos(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := AcosImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Atan(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := AtanImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Atan2(Y, X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := Atan2Impl(Y, X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Sinh(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := SinhImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Cosh(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := CoshImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Tanh(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := TanhImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Asinh(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := AsinhImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Acosh(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := AcoshImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Atanh(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := AtanhImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Exp(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := ExpImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Exp2(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := Exp2Impl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Expm1(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := Expm1Impl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Log(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := LogImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Log2(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := Log2Impl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Log10(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := Log10Impl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Log1p(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := Log1pImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Pow(X, Y: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := PowImpl(X, Y);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Hypot(X, Y: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := HypotImpl(X, Y);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Fabs(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := FabsImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Copysign(X, Y: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := CopysignImpl(X, Y);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Fmod(X, Y: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := FmodImpl(X, Y);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Remainder(X, Y: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := RemainderImpl(X, Y);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Degrees(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := DegreesImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Radians(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := RadiansImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Erf(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := ErfImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Erfc(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := ErfcImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Gamma(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := GammaImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Lgamma(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := LgammaImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Cbrt(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := CbrtImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Ceil(X: Double): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := CeilImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Floor(X: Double): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := FloorImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Trunc(X: Double): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := TruncImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Factorial(N: Integer): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := FactorialImpl(N);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Comb(N, K: Integer): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := CombImpl(N, K);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Perm(N, K: Integer): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := PermImpl(N, K);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Gcd(A, B: Int64): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := GcdImpl(A, B);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function GcdAll(const Values: array of Int64): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := GcdAllImpl(Values);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Lcm(A, B: Int64): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := LcmImpl(A, B);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function LcmAll(const Values: array of Int64): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := LcmAllImpl(Values);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Isqrt(N: Int64): Int64;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := IsqrtImpl(N);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+procedure Frexp(X: Double; out Mantissa: Double; out Exponent: Integer);
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    FrexpImpl(X, Mantissa, Exponent);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Ldexp(X: Double; I: Integer): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := LdexpImpl(X, I);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+procedure Modf(X: Double; out FracPart: Double; out IntPart: Double);
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    ModfImpl(X, FracPart, IntPart);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Nextafter(X, Y: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := NextafterImpl(X, Y);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Ulp(X: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := UlpImpl(X);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function IsClose(A, B: Double; RelTol: Double ;
+  AbsTol: Double ): Boolean;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := IsCloseImpl(A, B, RelTol, AbsTol);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Fsum(const Data: array of Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := FsumImpl(Data);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function SumProd(const X, Y: array of Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := SumProdImpl(X, Y);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Prod(const Data: array of Double; Start: Double ): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := ProdImpl(Data, Start);
+  finally
+    SetExceptionMask(OldMask);
+  end;
+end;
+
+function Dist(const P, Q: array of Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  try
+    SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
+    Result := DistImpl(P, Q);
+  finally
+    SetExceptionMask(OldMask);
   end;
 end;
 
