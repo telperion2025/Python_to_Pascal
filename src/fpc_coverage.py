@@ -41,6 +41,7 @@ REPO_MODULES = {
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),
     "datetime": ("DateTimeX", "subset", "naive + fixed-offset; no tz database/DST; documented ISO/strftime scope"),
     "decimal": ("DecimalX", "subset", "documented context arithmetic subset"),
+    "difflib": ("DiffLib", "subset", "SequenceMatcher + unified_diff + get_close_matches; no Differ/HtmlDiff"),
     "fractions": ("Fractions", "subset", "BigNum-backed rationals; details per NOTICE"),
     "functools": ("FunctUtils", "subset", "reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred"),
     "heapq": ("Heap", "subset", "Double heapq + merge/nlargest/nsmallest; see NOTICE"),

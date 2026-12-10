@@ -24,6 +24,7 @@ import bisect
 import collections
 import csv
 import datetime
+import difflib
 import decimal
 import fnmatch
 import fractions
@@ -64,6 +65,7 @@ NAMESPACE = {
     "collections": collections,
     "csv": csv,
     "datetime": datetime,
+    "difflib": difflib,
     "fnmatch": fnmatch,
     "io": io,
     "itertools": itertools,

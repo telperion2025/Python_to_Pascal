@@ -1,0 +1,9 @@
+# Golden expressions for units/fpc/DiffLib (CPython 3.12 difflib;
+# regenerate with: python3 src/golddump.py src/goldens/difflib.txt)
+ratio_golden ::= difflib.SequenceMatcher(None, 'abcd', 'bcde').ratio()
+quick_ratio_golden ::= difflib.SequenceMatcher(None, 'abcd', 'bcde').quick_ratio()
+longest_golden ::= str(difflib.SequenceMatcher(None, ' abcd', 'abcd abcd').find_longest_match(0, 5, 0, 9))
+blocks_golden ::= str(difflib.SequenceMatcher(None, 'abxcd', 'abcd').get_matching_blocks())
+opcodes_golden ::= str(difflib.SequenceMatcher(None, 'qabxcd', 'abycdf').get_opcodes())
+unified_golden ::= list(difflib.unified_diff(['one', 'two', 'three', 'four'], ['zero', 'one', 'tree', 'four'], 'Original', 'Current', '2005-01-26 23:30:50', '2010-04-02 10:20:52', lineterm=''))
+close_golden ::= difflib.get_close_matches('appel', ['ape', 'apple', 'peach', 'puppy'])

@@ -108,7 +108,7 @@ Steps:
 
 ## Current unit status
 
-- **FPC:** 33 ported units + PyTypes infrastructure (34 runners), suites
+- **FPC:** 34 ported units + PyTypes infrastructure (35 runners), suites
   green (plain + checked CI jobs). Dialect down-ports are on `downports`.
   Shared array types live in `PyTypes`. Re-measure; don't trust summaries.
 - `units/fpc/Statistics/` — M1 exemplar. Goldens from CPython 3.12.

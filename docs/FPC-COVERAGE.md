@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 0 | repo port documents complete in-scope API |
-| subset | 28 | partial repo port; documented gaps remain |
-| missing | 61 | no repo/shipped unit identified |
+| subset | 29 | partial repo port; documented gaps remain |
+| missing | 60 | no repo/shipped unit identified |
 | RTL already | 22 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 25 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -70,7 +70,7 @@ Total inventoried public module names: **212**.
 | `datetime` | subset | DateTimeX | naive + fixed-offset; no tz database/DST; documented ISO/strftime scope | units/fpc + per-unit NOTICE/header |
 | `dbm` | needs backend | — | backend required | curated backend |
 | `decimal` | subset | DecimalX | documented context arithmetic subset | units/fpc + per-unit NOTICE/header |
-| `difflib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `difflib` | subset | DiffLib | SequenceMatcher + unified_diff + get_close_matches; no Differ/HtmlDiff | units/fpc + per-unit NOTICE/header |
 | `dis` | out of scope | — | not currently targeted | curated scope |
 | `doctest` | out of scope | — | not currently targeted | curated scope |
 | `email` | missing | — | no repo or shipped FPC unit identified | automatic scan |
