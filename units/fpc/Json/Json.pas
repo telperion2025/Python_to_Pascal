@@ -85,6 +85,9 @@ function JsonDumpWithIndent(const V: TJsonValue;
   const IndentUnit: string; EnsureAscii: Boolean = True;
   SortKeys: Boolean = False; AllowNan: Boolean = True): string;
 
+{ CPython float repr (shortest round-trip), shared with PPrint. }
+function PythonFloatRepr(V: Double): string;
+
 implementation
 
 uses

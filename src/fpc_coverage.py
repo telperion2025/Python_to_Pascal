@@ -41,6 +41,7 @@ REPO_MODULES = {
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),
     "datetime": ("DateTimeX", "subset", "naive + fixed-offset; no tz database/DST; documented ISO/strftime scope"),
     "decimal": ("DecimalX", "subset", "documented context arithmetic subset"),
+    "pprint": ("PPrint", "subset", "pformat over TJsonValue; no bytes/tuples/sets/dataclasses"),
     "cmath": ("CMath", "subset", "finite core transliterated; no inf/nan special tables"),
     "calendar": ("Calendar", "subset", "isleap/weekday/monthrange + Calendar/TextCalendar; no HTML/locale"),
     "difflib": ("DiffLib", "subset", "SequenceMatcher + unified_diff + get_close_matches; no Differ/HtmlDiff"),

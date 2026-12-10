@@ -57,7 +57,7 @@ queue. `docs/FPC-COVERAGE.md` generated FPC stdlib inventory; regenerate
 
 ### FPC reference
 
-**36 ported units + PyTypes infrastructure (37 test runners), all suites
+**37 ported units + PyTypes infrastructure (38 test runners), all suites
 green.** Recent FPC-only additions: **Base64**, **ArgParse**, **PyTypes**
 (shared array types), **OsPath** (posixpath/ntpath), **FnMatch**, **Shlex**,
 **Glob**, **TomlLib** — all differential-tested vs CPython 3.12; no dialects.

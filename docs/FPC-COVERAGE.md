@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 0 | repo port documents complete in-scope API |
-| subset | 31 | partial repo port; documented gaps remain |
-| missing | 58 | no repo/shipped unit identified |
+| subset | 32 | partial repo port; documented gaps remain |
+| missing | 57 | no repo/shipped unit identified |
 | RTL already | 22 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 25 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -148,7 +148,7 @@ Total inventoried public module names: **212**.
 | `poplib` | needs backend | — | backend required | curated backend |
 | `posix` | out of scope | — | not currently targeted | curated scope |
 | `posixpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
-| `pprint` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `pprint` | subset | PPrint | pformat over TJsonValue; no bytes/tuples/sets/dataclasses | units/fpc + per-unit NOTICE/header |
 | `profile` | out of scope | — | not currently targeted | curated scope |
 | `pstats` | out of scope | — | not currently targeted | curated scope |
 | `pty` | out of scope | — | not currently targeted | curated scope |

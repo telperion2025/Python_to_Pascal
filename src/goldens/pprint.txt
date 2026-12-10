@@ -1,0 +1,7 @@
+# Golden expressions for units/fpc/PPrint (CPython 3.12 pprint;
+# regenerate with: python3 src/golddump.py src/goldens/pprint.txt)
+pformat_sorted ::= pprint.pformat({'b': 2, 'a': 1})
+pformat_nested ::= pprint.pformat([1, [2, [3, [4, [5]]]]])
+pformat_long_string ::= pprint.pformat('a long string with several words that should wrap nicely indeed yes')
+saferepr_golden ::= pprint.saferepr({'a': 1})
+repr_quote ::= repr("it's")
