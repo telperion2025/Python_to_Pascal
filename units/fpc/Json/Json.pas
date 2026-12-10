@@ -90,15 +90,6 @@ implementation
 uses
   MathX;
 
-{ Locale-invariant float formatting/parsing: JSON/CPython always use
-  '.' as the decimal separator, regardless of the system locale. }
-function InvariantFloatSettings: TFormatSettings;
-begin
-  Result := DefaultFormatSettings;
-  Result.DecimalSeparator := '.';
-  Result.ThousandSeparator := #0;
-end;
-
 // ---- Constructors -----------------------------------------------------
 
 function JsonNull: TJsonValue;
@@ -412,7 +403,7 @@ begin
     Exit;
   end;
   try
-    Result.NumberValue := StrToFloat(Tok, InvariantFloatSettings);
+    Result.NumberValue := StrToFloat(Tok, PyTypes.InvariantFloatSettings);
   except
     on E: Exception do
     begin
@@ -631,6 +622,7 @@ var
   DecPt, ExpVal, I, J: Integer;
   Sci: Boolean;
   ResultDigits: string;
+  FS: TFormatSettings;
 begin
   if BitsOf(V) = UInt64($8000000000000000) then
   begin
@@ -650,11 +642,12 @@ begin
     A := -V;
   end;
   S := '';
+  FS := PyTypes.InvariantFloatSettings;  { fetched once, not per precision }
   for Prec := 1 to 17 do
   begin
-    S := Format('%.' + IntToStr(Prec) + 'g', [A], InvariantFloatSettings);
+    S := Format('%.' + IntToStr(Prec) + 'g', [A], FS);
     try
-      Parsed := StrToFloat(S, InvariantFloatSettings);
+      Parsed := StrToFloat(S, FS);
     except
       Parsed := 0.0;
     end;
@@ -777,82 +770,62 @@ begin
   Result := False;
 end;
 
-{ Parts builder for dump output (avoids quadratic string appends). }
-type
-  TJsonBuilder = record
-    Parts: TStringArray;
-    Total: Integer;
-  end;
-
-procedure JBAppend(var B: TJsonBuilder; const S: string);
-begin
-  if S = '' then
-    Exit;
-  SetLength(B.Parts, Length(B.Parts) + 1);
-  B.Parts[High(B.Parts)] := S;
-  Inc(B.Total, Length(S));
-end;
-
-function JBToString(const B: TJsonBuilder): string;
+{ Dump output accumulates in the shared PyTypes doubling buffer. }
+procedure AppendEscapedString(var OutStr: PyTypes.TStringBuilder;
+  const S: string; EnsureAscii: Boolean);
 var
-  I, Pos: Integer;
-begin
-  Result := '';
-  SetLength(Result, B.Total);
-  Pos := 1;
-  for I := 0 to High(B.Parts) do
-  begin
-    if Length(B.Parts[I]) > 0 then
-      Move(B.Parts[I][1], Result[Pos], Length(B.Parts[I]));
-    Inc(Pos, Length(B.Parts[I]));
-  end;
-end;
-
-procedure AppendEscapedString(var OutStr: TJsonBuilder; const S: string;
-  EnsureAscii: Boolean);
-var
-  I, Len: Integer;
+  I, Len, RunStart: Integer;
   CP: LongWord;
   B0: Byte;
 begin
-  JBAppend(OutStr, '"');
+  SBAppend(OutStr, '"');
   I := 1;
+  RunStart := 1;
   while I <= Length(S) do
   begin
     B0 := Ord(S[I]);
-    case B0 of
-      Ord('"'): JBAppend(OutStr, '\"');
-      Ord('\'): JBAppend(OutStr, '\\');
-      8: JBAppend(OutStr, '\b');
-      12: JBAppend(OutStr, '\f');
-      10: JBAppend(OutStr, '\n');
-      13: JBAppend(OutStr, '\r');
-      9: JBAppend(OutStr, '\t');
+    if (B0 = Ord('"')) or (B0 = Ord('\')) or (B0 < $20) or
+       (EnsureAscii and (B0 >= $80)) then
+    begin
+      if I > RunStart then
+        SBAppend(OutStr, Copy(S, RunStart, I - RunStart));
+      case B0 of
+        Ord('"'): SBAppend(OutStr, '\"');
+        Ord('\'): SBAppend(OutStr, '\\');
+        8: SBAppend(OutStr, '\b');
+        12: SBAppend(OutStr, '\f');
+        10: SBAppend(OutStr, '\n');
+        13: SBAppend(OutStr, '\r');
+        9: SBAppend(OutStr, '\t');
       else
         if B0 < $20 then
-          JBAppend(OutStr, '\u' + Hex4(B0))
-        else if EnsureAscii and (B0 >= $80) then
+          SBAppend(OutStr, '\u' + Hex4(B0))
+        else
         begin
           DecodeUtf8At(S, I, CP, Len);
           if CP <= $FFFF then
-            JBAppend(OutStr, '\u' + Hex4(CP))
+            SBAppend(OutStr, '\u' + Hex4(CP))
           else
           begin
             CP := CP - $10000;
-            JBAppend(OutStr, '\u' + Hex4($D800 + (CP shr 10)) +
+            SBAppend(OutStr, '\u' + Hex4($D800 + (CP shr 10)) +
               '\u' + Hex4($DC00 + (CP and $3FF)));
           end;
           Inc(I, Len - 1);
-        end
-        else
-          JBAppend(OutStr, S[I]);
-    end;
-    Inc(I);
+        end;
+      end;
+      Inc(I);
+      RunStart := I;
+    end
+    else
+      Inc(I);
   end;
-  JBAppend(OutStr, '"');
+  if Length(S) >= RunStart then
+    SBAppend(OutStr, Copy(S, RunStart, Length(S) - RunStart + 1));
+  SBAppend(OutStr, '"');
 end;
 
-procedure AppendJsonValue(var OutStr: TJsonBuilder; const V: TJsonValue;
+procedure AppendJsonValue(var OutStr: PyTypes.TStringBuilder; const V: TJsonValue;
   Level: Integer; const IndentUnit: string; IndentEnabled: Boolean;
   Compact: Boolean;
   EnsureAscii: Boolean; SortKeys: Boolean; AllowNan: Boolean);
@@ -873,22 +846,22 @@ var
   TmpI: Integer;
 begin
   case V.Kind of
-    jkNull: JBAppend(OutStr, 'null');
+    jkNull: SBAppend(OutStr, 'null');
     jkBool:
       if V.BoolValue then
-        JBAppend(OutStr, 'true')
+        SBAppend(OutStr, 'true')
       else
-        JBAppend(OutStr, 'false');
+        SBAppend(OutStr, 'false');
     jkNumber:
       begin
         if V.IsInt then
-          JBAppend(OutStr, IntToStr(V.IntValue))
+          SBAppend(OutStr, IntToStr(V.IntValue))
         else if MathX.IsNaN(V.NumberValue) then
         begin
           if not AllowNan then
             raise EJsonError.Create(
               'Out of range float values are not JSON compliant: nan');
-          JBAppend(OutStr, 'NaN');
+          SBAppend(OutStr, 'NaN');
         end
         else if MathX.IsInf(V.NumberValue) then
         begin
@@ -897,12 +870,12 @@ begin
               'Out of range float values are not JSON compliant: ' +
               BoolToStr(V.NumberValue > 0, 'inf', '-inf'));
           if V.NumberValue > 0 then
-            JBAppend(OutStr, 'Infinity')
+            SBAppend(OutStr, 'Infinity')
           else
-            JBAppend(OutStr, '-Infinity');
+            SBAppend(OutStr, '-Infinity');
         end
         else
-          JBAppend(OutStr, PythonFloatRepr(V.NumberValue));
+          SBAppend(OutStr, PythonFloatRepr(V.NumberValue));
       end;
     jkString:
       AppendEscapedString(OutStr, V.StringValue, EnsureAscii);
@@ -910,21 +883,21 @@ begin
       begin
         if Length(V.Items) = 0 then
         begin
-          JBAppend(OutStr, '[]');
+          SBAppend(OutStr, '[]');
           Exit;
         end;
         if IndentEnabled then
         begin
-          JBAppend(OutStr, '[' + #10);
+          SBAppend(OutStr, '[' + #10);
           for I := 0 to High(V.Items) do
           begin
             if I > 0 then
-              JBAppend(OutStr, ',' + #10);
-            JBAppend(OutStr, IndentStr(Level + 1));
+              SBAppend(OutStr, ',' + #10);
+            SBAppend(OutStr, IndentStr(Level + 1));
             AppendJsonValue(OutStr, V.Items[I], Level + 1, IndentUnit,
               IndentEnabled, Compact, EnsureAscii, SortKeys, AllowNan);
           end;
-          JBAppend(OutStr, #10 + IndentStr(Level) + ']');
+          SBAppend(OutStr, #10 + IndentStr(Level) + ']');
         end
         else
         begin
@@ -932,22 +905,22 @@ begin
             ItemSep := ','
           else
             ItemSep := ', ';
-          JBAppend(OutStr, '[');
+          SBAppend(OutStr, '[');
           for I := 0 to High(V.Items) do
           begin
             if I > 0 then
-              JBAppend(OutStr, ItemSep);
+              SBAppend(OutStr, ItemSep);
             AppendJsonValue(OutStr, V.Items[I], Level + 1, IndentUnit,
               IndentEnabled, Compact, EnsureAscii, SortKeys, AllowNan);
           end;
-          JBAppend(OutStr, ']');
+          SBAppend(OutStr, ']');
         end;
       end;
     jkObject:
       begin
         if Length(V.Keys) = 0 then
         begin
-          JBAppend(OutStr, '{}');
+          SBAppend(OutStr, '{}');
           Exit;
         end;
         if Compact then
@@ -968,19 +941,19 @@ begin
               end;
         if IndentEnabled then
         begin
-          JBAppend(OutStr, '{' + #10);
+          SBAppend(OutStr, '{' + #10);
           for I := 0 to High(Order) do
           begin
             if I > 0 then
-              JBAppend(OutStr, ',' + #10);
-            JBAppend(OutStr, IndentStr(Level + 1));
+              SBAppend(OutStr, ',' + #10);
+            SBAppend(OutStr, IndentStr(Level + 1));
             AppendEscapedString(OutStr, V.Keys[Order[I]], EnsureAscii);
-            JBAppend(OutStr, KeySep);
+            SBAppend(OutStr, KeySep);
             AppendJsonValue(OutStr, V.Values[Order[I]], Level + 1,
               IndentUnit, IndentEnabled, Compact, EnsureAscii, SortKeys,
               AllowNan);
           end;
-          JBAppend(OutStr, #10 + IndentStr(Level) + '}');
+          SBAppend(OutStr, #10 + IndentStr(Level) + '}');
         end
         else
         begin
@@ -988,18 +961,18 @@ begin
             ItemSep := ','
           else
             ItemSep := ', ';
-          JBAppend(OutStr, '{');
+          SBAppend(OutStr, '{');
           for I := 0 to High(Order) do
           begin
             if I > 0 then
-              JBAppend(OutStr, ItemSep);
+              SBAppend(OutStr, ItemSep);
             AppendEscapedString(OutStr, V.Keys[Order[I]], EnsureAscii);
-            JBAppend(OutStr, KeySep);
+            SBAppend(OutStr, KeySep);
             AppendJsonValue(OutStr, V.Values[Order[I]], Level + 1,
               IndentUnit, IndentEnabled, Compact, EnsureAscii, SortKeys,
               AllowNan);
           end;
-          JBAppend(OutStr, '}');
+          SBAppend(OutStr, '}');
         end;
       end;
   end;
@@ -1010,30 +983,28 @@ function JsonDump(const V: TJsonValue; Indent: Integer;
   AllowNan: Boolean): string;
 var
   UnitStr: string;
-  B: TJsonBuilder;
+  B: PyTypes.TStringBuilder;
 begin
-  B.Parts := nil;
-  B.Total := 0;
+  PyTypes.SBInit(B);
   if Indent >= 0 then
     UnitStr := StringOfChar(' ', Indent)
   else
     UnitStr := '';
   AppendJsonValue(B, V, 0, UnitStr, Indent >= 0, Compact,
     EnsureAscii, SortKeys, AllowNan);
-  Result := JBToString(B);
+  Result := PyTypes.SBToString(B);
 end;
 
 function JsonDumpWithIndent(const V: TJsonValue;
   const IndentUnit: string; EnsureAscii: Boolean;
   SortKeys: Boolean; AllowNan: Boolean): string;
 var
-  B: TJsonBuilder;
+  B: PyTypes.TStringBuilder;
 begin
-  B.Parts := nil;
-  B.Total := 0;
+  PyTypes.SBInit(B);
   AppendJsonValue(B, V, 0, IndentUnit, True, False,
     EnsureAscii, SortKeys, AllowNan);
-  Result := JBToString(B);
+  Result := PyTypes.SBToString(B);
 end;
 
 end.

@@ -33,15 +33,13 @@ unit FormatX;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   EFormatError = class(EArgumentException);
 
-  TStringBuilder = record
-    Parts: array of string;
-    TotalLength: Integer;
-  end;
+  { Shared doubling-buffer builder (PyTypes); alias keeps the public name. }
+  TStringBuilder = PyTypes.TStringBuilder;
 
   TFormatArgKind = (faString, faInt, faFloat, faChar);
   TFormatArg = record
@@ -95,41 +93,27 @@ end;
 
 function SBCreate: TStringBuilder;
 begin
-  Result.Parts := nil;
-  Result.TotalLength := 0;
+  Result := PyTypes.SBCreate;
 end;
 
 procedure SBAppend(var B: TStringBuilder; const Text: string);
 begin
-  if Text = '' then
-    Exit;
-  SetLength(B.Parts, Length(B.Parts) + 1);
-  B.Parts[High(B.Parts)] := Text;
-  Inc(B.TotalLength, Length(Text));
+  PyTypes.SBAppend(B, Text);
 end;
 
 procedure SBAppendChar(var B: TStringBuilder; Ch: Char);
 begin
-  SBAppend(B, Ch);
+  PyTypes.SBAppendChar(B, Ch);
 end;
 
 procedure SBAppendInt(var B: TStringBuilder; Value: Int64);
 begin
-  SBAppend(B, IntToStr(Value));
-end;
-
-{ Locale-invariant float formatting: CPython %g/%f/%e always use '.'
-  as the decimal separator, regardless of the system locale. }
-function InvariantFloatSettings: TFormatSettings;
-begin
-  Result := DefaultFormatSettings;
-  Result.DecimalSeparator := '.';
-  Result.ThousandSeparator := #0;
+  PyTypes.SBAppend(B, IntToStr(Value));
 end;
 
 procedure SBAppendFloat(var B: TStringBuilder; Value: Double);
 begin
-  SBAppend(B, Format('%.15g', [Value], InvariantFloatSettings));
+  SBAppend(B, Format('%.15g', [Value], PyTypes.InvariantFloatSettings));
 end;
 
 procedure SBAppendLine(var B: TStringBuilder; const Text: string);
@@ -140,22 +124,17 @@ end;
 
 procedure SBReset(var B: TStringBuilder);
 begin
-  B.Parts := nil;
-  B.TotalLength := 0;
+  PyTypes.SBReset(B);
 end;
 
 function SBLength(const B: TStringBuilder): Integer;
 begin
-  Result := B.TotalLength;
+  Result := PyTypes.SBLength(B);
 end;
 
 function SBToString(const B: TStringBuilder): string;
-var
-  I: Integer;
 begin
-  Result := '';
-  for I := 0 to High(B.Parts) do
-    Result := Result + B.Parts[I];
+  Result := PyTypes.SBToString(B);
 end;
 
 { ---- Padding / repeat / join ---- }
@@ -428,7 +407,7 @@ begin
   begin
     FixedPrec := P - 1 - X;
     Result := Format('%' + '.' + IntToStr(FixedPrec) + 'f', [V],
-      InvariantFloatSettings);
+      PyTypes.InvariantFloatSettings);
   end
   else
     Result := Sci;
@@ -499,7 +478,7 @@ begin
     's':
       begin
         if Arg.Kind = faFloat then
-          Result := Format('%g', [Arg.F], InvariantFloatSettings)
+          Result := Format('%g', [Arg.F], PyTypes.InvariantFloatSettings)
         else if Arg.Kind = faInt then
           Result := IntToStr(Arg.I)
         else if Arg.Kind = faChar then
@@ -570,9 +549,9 @@ begin
         else
           Spec := '%.6f';
         if Arg.Kind = faInt then
-          Result := Format(Spec, [Double(Arg.I)], InvariantFloatSettings)
+          Result := Format(Spec, [Double(Arg.I)], PyTypes.InvariantFloatSettings)
         else
-          Result := Format(Spec, [Arg.F], InvariantFloatSettings);
+          Result := Format(Spec, [Arg.F], PyTypes.InvariantFloatSettings);
         if AltForm and (Prec = 0) and (Pos('.', Result) = 0) then
           Result := Result + '.';
       end;
