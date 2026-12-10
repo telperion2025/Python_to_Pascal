@@ -35,15 +35,17 @@ summary PSF-2.0 requires. **Update NOTICE.md for every unit you touch.**
 All **25 FPC units** exist and pass, and **all 25 now have tp/mac/lisa
 versions**:
 
-- FPC reference: **25 units, all suites green** (re-measure with
+- FPC reference: **26 units, all suites green** (re-measure with
   `.github/scripts/run_all_suites.sh`; do not trust a count in this
   file). Recent additions: NetX 46 (real TCP backend), HarnessX 28
-  (session over TCP), Tables 76 (string columns + joins).
+  (session over TCP), Tables 76 (string columns + joins), TextWrap 53
+  (new port, decoded from CPython 3.12; no down-ports yet).
 - Turbo Pascal: 25 units, all green (FPC `tp` mode)
 - Macintosh Pascal: 25 units, all green (FPC `macpas` mode)
 - Lisa: 26 units, all green when built directly under FPC's default
   mode; the sources also pass the Clascal-era lint. **No real Clascal
-  compiler has ever seen them.**
+  compiler has ever seen them.** (The 26th Lisa file is `lisa_serial`;
+  TextWrap's `tp_`/`mac_`/`lisa_` versions are still to write.)
 
 Dialect versions are **subsets**: bounded buffers (256 elements,
 ≤4096-byte streams, short strings, ≤3 NDArray dims), error codes

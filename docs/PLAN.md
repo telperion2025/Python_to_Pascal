@@ -143,10 +143,11 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   HarnessX subset followed: tp_/mac_ verified 22/22 each, lisa_
   source temp-checked (see NOTICE.md).
   Json subset followed: tp_/mac_ verified 45/45 each, lisa_ source
-  temp-checked (see NOTICE.md). All 25 FPC units now have dialect
-  versions in all three down-level targets.
+  temp-checked (see NOTICE.md). At that point all 25 FPC units then
+  existing had dialect versions in all three down-level targets.
   Struct subset followed: tp_/mac_ verified 40/40 each, lisa_ source
-  temp-checked (see NOTICE.md).
+  temp-checked (see NOTICE.md). The 26th FPC unit (TextWrap, 2026-12-10)
+  still needs its tp_/mac_/lisa_ down-ports.
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
   ops, group-by, aggregation; Mac–Pi Phase 2 harness protocol on top of
   TelnetX/StreamX. Tables core v0.1 done 2026-12-06 (see NOTICE.md):
@@ -156,6 +157,12 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
   NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md), now
   tested over the NetXSockets TCP backend.
+- **M11: Text/string utilities** — new stdlib port. **TextWrap done
+  2026-12-10** (see NOTICE.md): TextWrapper wrap/fill with the full
+  option set, Wrap/Fill/Shorten convenience functions and Dedent/Indent;
+  the regex splitter is transliterated to ASCII scanners and validated
+  differentially against CPython 3.12. Down-ports for this 26th unit are
+  the next M9 step.
 
 ## Definition of done for a port
 
