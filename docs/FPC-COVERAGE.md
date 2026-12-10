@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 0 | repo port documents complete in-scope API |
-| subset | 24 | partial repo port; documented gaps remain |
-| missing | 65 | no repo/shipped unit identified |
+| subset | 27 | partial repo port; documented gaps remain |
+| missing | 62 | no repo/shipped unit identified |
 | RTL already | 22 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 25 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -82,7 +82,7 @@ Total inventoried public module names: **212**.
 | `fcntl` | out of scope | — | not currently targeted | curated scope |
 | `filecmp` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `fileinput` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `fnmatch` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `fnmatch` | subset | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | subset | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | needs backend | — | backend required | curated backend |
 | `functools` | subset | FunctUtils | reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred | units/fpc + per-unit NOTICE/header |
@@ -91,7 +91,7 @@ Total inventoried public module names: **212**.
 | `getopt` | RTL already | GetOpts | FPC GetOpts; Python getopt short/long option API not fully matched | curated FPC RTL/FCL |
 | `getpass` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `gettext` | RTL already | gettext | FPC shipped unit name match; API parity not claimed | PPu scan |
-| `glob` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `glob` | subset | Glob | host glob with root_dir/recursive/hidden; no dir_fd | units/fpc + per-unit NOTICE/header |
 | `graphlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `grp` | out of scope | — | not currently targeted | curated scope |
 | `gzip` | RTL already | ZStream | TGZFileStream; no full Python gzip API match | curated FPC RTL/FCL |
@@ -172,7 +172,7 @@ Total inventoried public module names: **212**.
 | `select` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `selectors` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `shelve` | needs backend | — | backend required | curated backend |
-| `shlex` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `shlex` | subset | Shlex | string split/quote/join + string lexer; no streams/punctuation | units/fpc + per-unit NOTICE/header |
 | `shutil` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `signal` | needs backend | — | backend required | curated backend |
 | `site` | out of scope | — | not currently targeted | curated scope |

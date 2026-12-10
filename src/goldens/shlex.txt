@@ -1,0 +1,10 @@
+# Golden expressions for units/fpc/Shlex (CPython 3.12 shlex;
+# regenerate with: python3 src/golddump.py src/goldens/shlex.txt)
+split_basic ::= shlex.split('a b c')
+split_quotes ::= shlex.split("'a b' c")
+split_escaped_space ::= shlex.split('a\\ b')
+split_empty_quotes ::= shlex.split("''")
+split_nonposix ::= shlex.split('"a b"', posix=False)
+quote_golden ::= shlex.quote('a b')
+quote_apostrophe ::= shlex.quote("a'b")
+join_golden ::= shlex.join(['a b', 'c'])

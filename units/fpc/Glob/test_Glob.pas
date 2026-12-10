@@ -1,0 +1,115 @@
+program test_Glob;
+
+{ Console test runner for Glob. Goldens from real CPython 3.12 glob
+  (root_dir semantics verified on an identical temp tree, 2026-12-10).
+  Results compared as sorted sets (CPython order is scandir order).
+  Exits 0 on success, 1 on failure. }
+
+{$mode objfpc}{$H+}
+
+uses
+  SysUtils, Classes, Glob;
+
+var
+  PassCount, FailCount: Integer;
+
+procedure Check(Cond: Boolean; const What: string);
+begin
+  if Cond then
+    Inc(PassCount)
+  else
+  begin
+    Inc(FailCount);
+    WriteLn('FAIL: ', What);
+  end;
+end;
+
+function SortedJoin(const A: TStringArray): string;
+var
+  B: TStringArray;
+  I, J: Integer;
+  Tmp: string;
+begin
+  B := Copy(A);
+  for I := 0 to High(B) do
+    for J := I + 1 to High(B) do
+      if B[J] < B[I] then
+      begin
+        Tmp := B[I];
+        B[I] := B[J];
+        B[J] := Tmp;
+      end;
+  Result := '';
+  for I := 0 to High(B) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + B[I];
+  end;
+end;
+
+procedure CheckGlob(const ExpectedJoined: string; const Actual: TStringArray;
+  const What: string);
+begin
+  Check(SortedJoin(Actual) = ExpectedJoined,
+    What + Format(' (expected [%s], got [%s])', [ExpectedJoined, SortedJoin(Actual)]));
+end;
+
+procedure Touch(const Path: string);
+var
+  FS: TFileStream;
+begin
+  FS := TFileStream.Create(Path, fmCreate);
+  FS.Free;
+end;
+
+var
+  Root: string;
+  Sep: Char;
+
+begin
+  PassCount := 0;
+  FailCount := 0;
+  Sep := '/';
+  {$IFDEF WINDOWS}
+  Sep := '\';
+  {$ENDIF}
+
+  Root := IncludeTrailingPathDelimiter(GetTempDir) + 'pytypes_glob_test';
+  ForceDirectories(Root + Sep + 'sub' + Sep + 'deep');
+  Touch(Root + Sep + 'a.txt');
+  Touch(Root + Sep + 'b.py');
+  Touch(Root + Sep + '.hidden');
+  Touch(Root + Sep + 'sub' + Sep + 'c.txt');
+  Touch(Root + Sep + 'sub' + Sep + 'deep' + Sep + 'd.txt');
+
+  CheckGlob('a.txt,b.py,sub', Glob.Glob('*', Root), 'glob star');
+  CheckGlob('a.txt', Glob.Glob('*.txt', Root), 'glob txt');
+  CheckGlob('a.txt,b.py,sub,sub' + Sep + 'c.txt,sub' + Sep + 'deep,sub' + Sep + 'deep' + Sep + 'd.txt',
+    Glob.Glob('**', Root, True), 'glob recursive starstar');
+  CheckGlob('a.txt,sub' + Sep + 'c.txt,sub' + Sep + 'deep' + Sep + 'd.txt',
+    Glob.Glob('**/*.txt', Root, True), 'glob recursive txt');
+  CheckGlob('.hidden,a.txt,b.py,sub', Glob.Glob('*', Root, False, True),
+    'glob include hidden');
+  CheckGlob('sub' + Sep + 'c.txt,sub' + Sep + 'deep',
+    Glob.Glob('sub/*', Root), 'glob sub star');
+  CheckGlob('sub' + Sep, Glob.Glob('sub' + Sep, Root), 'glob dir only trailing slash');
+  CheckGlob('a.txt', Glob.Glob('a.txt', Root), 'glob literal');
+  CheckGlob('', Glob.Glob('zzz*', Root), 'glob no match');
+  Check(Glob.GlobEscape('/x/*.txt') = '/x/[*].txt', 'glob escape star');
+  Check(Glob.GlobEscape('a?b[c') = 'a[?]b[[]c', 'glob escape question bracket');
+
+  { cleanup (best effort) }
+  DeleteFile(Root + Sep + 'sub' + Sep + 'deep' + Sep + 'd.txt');
+  DeleteFile(Root + Sep + 'sub' + Sep + 'c.txt');
+  DeleteFile(Root + Sep + 'a.txt');
+  DeleteFile(Root + Sep + 'b.py');
+  DeleteFile(Root + Sep + '.hidden');
+  RemoveDir(Root + Sep + 'sub' + Sep + 'deep');
+  RemoveDir(Root + Sep + 'sub');
+  RemoveDir(Root);
+
+  WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
+  if FailCount > 0 then
+    Halt(1);
+end.

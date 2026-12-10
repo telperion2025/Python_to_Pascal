@@ -25,11 +25,13 @@ import collections
 import csv
 import datetime
 import decimal
+import fnmatch
 import fractions
 import heapq
 import io
 import itertools
 import json
+import shlex
 import math
 import random as _random
 import statistics
@@ -60,8 +62,10 @@ NAMESPACE = {
     "collections": collections,
     "csv": csv,
     "datetime": datetime,
+    "fnmatch": fnmatch,
     "io": io,
     "itertools": itertools,
+    "shlex": shlex,
     "st": statistics,
     "m": math,
 }

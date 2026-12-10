@@ -1,0 +1,11 @@
+# Golden expressions for units/fpc/FnMatch (CPython 3.12 fnmatch;
+# regenerate with: python3 src/golddump.py src/goldens/fnmatch.txt)
+translate_star ::= fnmatch.translate('*.txt')
+translate_class ::= fnmatch.translate('[abc]x')
+translate_negated ::= fnmatch.translate('[!abc]x')
+translate_range ::= fnmatch.translate('[0-9]')
+case_match ::= fnmatch.fnmatchcase('foo.txt', '*.txt')
+case_sensitive ::= fnmatch.fnmatchcase('Ab', 'ab')
+case_class ::= fnmatch.fnmatchcase('a1', 'a[0-9]')
+case_empty_range ::= fnmatch.fnmatchcase('a', '[z-a]')
+filter_golden ::= fnmatch.filter(['a.txt', 'b.py', 'c.txt'], '*.txt')
