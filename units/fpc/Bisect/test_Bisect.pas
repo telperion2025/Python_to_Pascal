@@ -50,6 +50,67 @@ begin
   Result := Abs(Value);
 end;
 
+{ --- Generic veneer tests (FPC addition; CPython semantics on strings/records) --- }
+
+type
+  TRec = record
+    Name: string;
+    Score: Integer;
+  end;
+
+function CmpStr(constref A, B: string): Integer;
+begin
+  if A < B then
+    Result := -1
+  else if A > B then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+function CmpRec(constref A, B: TRec): Integer;
+begin
+  if A.Score < B.Score then
+    Result := -1
+  else if A.Score > B.Score then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+procedure TestGenerics;
+var
+  Words: specialize TGenArray<string>;
+  Recs: specialize TGenArray<TRec>;
+  R: TRec;
+begin
+  Words := nil;
+  specialize InsortRightG<string>(Words, 'cherry', @CmpStr);
+  specialize InsortRightG<string>(Words, 'apple', @CmpStr);
+  specialize InsortRightG<string>(Words, 'date', @CmpStr);
+  Check(Length(Words) = 3, 'generic insort_right length');
+  Check(Words[0] = 'apple', 'generic insort_right [0]');
+  Check(Words[1] = 'cherry', 'generic insort_right [1]');
+  Check(Words[2] = 'date', 'generic insort_right [2]');
+  Check(specialize BisectLeftG<string>(Words, 'cherry', @CmpStr) = 1,
+    'generic bisect_left strings');
+  Check(specialize BisectRightG<string>(Words, 'cherry', @CmpStr) = 2,
+    'generic bisect_right strings');
+
+  SetLength(Recs, 3);
+  Recs[0].Name := 'a'; Recs[0].Score := 10;
+  Recs[1].Name := 'b'; Recs[1].Score := 20;
+  Recs[2].Name := 'c'; Recs[2].Score := 30;
+  R.Name := 'x'; R.Score := 20;
+  Check(specialize BisectLeftG<TRec>(Recs, R, @CmpRec) = 1,
+    'generic bisect_left records');
+  Check(specialize BisectRightG<TRec>(Recs, R, @CmpRec) = 2,
+    'generic bisect_right records');
+  specialize InsortLeftG<TRec>(Recs, R, @CmpRec);
+  Check(Length(Recs) = 4, 'generic insort_left records length');
+  Check(Recs[1].Name = 'x', 'generic insort_left records position');
+end;
+
 var
   A: TDoubleArray;
 
@@ -153,6 +214,8 @@ begin
       Check(E.Message = 'list index out of range',
         'bisect_right hi probe out of range raises');
   end;
+
+  TestGenerics;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

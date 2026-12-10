@@ -44,6 +44,74 @@ begin
   Result := Abs(Value);
 end;
 
+{ --- Generic veneer tests (FPC addition; CPython semantics on strings/records) --- }
+
+type
+  TRec = record
+    Name: string;
+    Score: Integer;
+  end;
+
+function CmpStr(constref A, B: string): Integer;
+begin
+  if A < B then
+    Result := -1
+  else if A > B then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+function CmpRec(constref A, B: TRec): Integer;
+begin
+  if A.Score < B.Score then
+    Result := -1
+  else if A.Score > B.Score then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+procedure TestGenerics;
+var
+  H: specialize THeapArray<string>;
+  R: specialize THeapArray<TRec>;
+  Rec: TRec;
+begin
+  H := nil;
+  specialize HeappushG<string>(H, 'pear', @CmpStr);
+  specialize HeappushG<string>(H, 'apple', @CmpStr);
+  specialize HeappushG<string>(H, 'kiwi', @CmpStr);
+  Check(specialize HeappopG<string>(H, @CmpStr) = 'apple', 'generic heappop strings 1');
+  Check(specialize HeappopG<string>(H, @CmpStr) = 'kiwi', 'generic heappop strings 2');
+  Check(specialize HeappopG<string>(H, @CmpStr) = 'pear', 'generic heappop strings 3');
+
+  H := nil;
+  specialize HeappushG<string>(H, 'b', @CmpStr);
+  specialize HeappushG<string>(H, 'a', @CmpStr);
+  Check(specialize HeapreplaceG<string>(H, 'c', @CmpStr) = 'a', 'generic heapreplace strings');
+  Check(specialize HeappopG<string>(H, @CmpStr) = 'b', 'generic heapreplace then pop');
+  Check(specialize HeappushpopG<string>(H, 'z', @CmpStr) = 'c', 'generic heappushpop strings');
+
+  R := nil;
+  Rec.Name := 'b'; Rec.Score := 20;
+  specialize HeappushG<TRec>(R, Rec, @CmpRec);
+  Rec.Name := 'a'; Rec.Score := 10;
+  specialize HeappushG<TRec>(R, Rec, @CmpRec);
+  Rec.Name := 'c'; Rec.Score := 30;
+  specialize HeappushG<TRec>(R, Rec, @CmpRec);
+  Check(specialize HeappopG<TRec>(R, @CmpRec).Name = 'a', 'generic heappop records 1');
+  Check(specialize HeappopG<TRec>(R, @CmpRec).Name = 'b', 'generic heappop records 2');
+  Check(specialize HeappopG<TRec>(R, @CmpRec).Name = 'c', 'generic heappop records 3');
+
+  SetLength(R, 3);
+  R[0].Name := 'x'; R[0].Score := 30;
+  R[1].Name := 'y'; R[1].Score := 10;
+  R[2].Name := 'z'; R[2].Score := 20;
+  specialize HeapifyG<TRec>(R, @CmpRec);
+  Check(specialize HeappopG<TRec>(R, @CmpRec).Score = 10, 'generic heapify records');
+end;
+
 function MakeArray(const Values: array of Double): TDoubleArray;
 var
   I: Integer;
@@ -229,6 +297,8 @@ begin
     on E: EHeapError do
       Check(E.Message = 'index out of range', 'heappop_max empty raises');
   end;
+
+  TestGenerics;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

@@ -12,9 +12,13 @@ unit Bisect;
   change summary (PSF-2.0; full license text in LICENSE-PSF.txt).
 
   v0.1 scope:
-    - Float-only data (open arrays of Double), like Statistics. Python's
-      arbitrary-element sequences become Double arrays; TDoubleArray here
-      is structurally identical to Statistics.TDoubleArray.
+    - Float-only core data (open arrays of Double), like Statistics.
+      Python's arbitrary-element sequences become Double arrays in the
+      core; TDoubleArray is PyTypes.TDoubleArray (identical type across
+      units since the PyTypes refactor).
+    - FPC generic veneer (original addition, 2026-12-10): BisectLeftG /
+      BisectRightG / InsortLeftG / InsortRightG for any element type with
+      a comparator (specialize at call site; full-array ranges).
     - key= is a plain function pointer (TKeyFunction, nil = no key).
       As in CPython, bisect_* does not apply the key to the search value,
       while insort_* searches for key(x) and inserts the raw x.
@@ -76,6 +80,24 @@ procedure InsortRight(var A: TDoubleArray; X: Double;
 { Alias for InsortRight (Python: insort = insort_right). }
 procedure Insort(var A: TDoubleArray; X: Double;
   Lo: Integer = 0; Hi: Integer = -1; Key: TKeyFunction = nil);
+
+{ --- FPC generic veneer (original addition, not CPython-derived) ---
+  Type-parameterized bisect/insort for any element type, mirroring the
+  core algorithms. Comparator returns <0/0/>0. Specialize at call site:
+  `Bisect.BisectLeftG<string>(A, X, @Cmp)` via `specialize ...` in
+  objfpc mode. Ranges are full-array only (Lo/Hi are 0..Length). }
+type
+  generic TCompareFunc<T> = function(constref A, B: T): Integer;
+  generic TGenArray<T> = array of T;
+
+generic function BisectLeftG<T>(const A: array of T; const X: T;
+  Cmp: specialize TCompareFunc<T>): Integer;
+generic function BisectRightG<T>(const A: array of T; const X: T;
+  Cmp: specialize TCompareFunc<T>): Integer;
+generic procedure InsortLeftG<T>(var A: specialize TGenArray<T>;
+  const X: T; Cmp: specialize TCompareFunc<T>);
+generic procedure InsortRightG<T>(var A: specialize TGenArray<T>;
+  const X: T; Cmp: specialize TCompareFunc<T>);
 
 implementation
 
@@ -193,6 +215,68 @@ procedure Insort(var A: TDoubleArray; X: Double;
   Lo: Integer; Hi: Integer; Key: TKeyFunction);
 begin
   InsortRight(A, X, Lo, Hi, Key);
+end;
+
+// ---- FPC generic veneer bodies (mirror core algorithms) ----
+
+generic function BisectLeftG<T>(const A: array of T; const X: T;
+  Cmp: specialize TCompareFunc<T>): Integer;
+var
+  Lo, Hi, Mid: Integer;
+begin
+  Lo := 0;
+  Hi := Length(A);
+  while Lo < Hi do
+  begin
+    Mid := Lo + (Hi - Lo) div 2;  { overflow-safe midpoint }
+    if Cmp(A[Mid], X) < 0 then
+      Lo := Mid + 1
+    else
+      Hi := Mid;
+  end;
+  Result := Lo;
+end;
+
+generic function BisectRightG<T>(const A: array of T; const X: T;
+  Cmp: specialize TCompareFunc<T>): Integer;
+var
+  Lo, Hi, Mid: Integer;
+begin
+  Lo := 0;
+  Hi := Length(A);
+  while Lo < Hi do
+  begin
+    Mid := Lo + (Hi - Lo) div 2;
+    if Cmp(X, A[Mid]) < 0 then
+      Hi := Mid
+    else
+      Lo := Mid + 1;
+  end;
+  Result := Lo;
+end;
+
+generic procedure InsortLeftG<T>(var A: specialize TGenArray<T>;
+  const X: T; Cmp: specialize TCompareFunc<T>);
+var
+  Index: Integer;
+begin
+  Index := specialize BisectLeftG<T>(A, X, Cmp);
+  SetLength(A, Length(A) + 1);
+  if Index < High(A) then
+    Move(A[Index], A[Index + 1], (High(A) - Index) * SizeOf(T));
+  A[Index] := X;
+end;
+
+generic procedure InsortRightG<T>(var A: specialize TGenArray<T>;
+  const X: T; Cmp: specialize TCompareFunc<T>);
+var
+  Index: Integer;
+begin
+  Index := specialize BisectRightG<T>(A, X, Cmp);
+  SetLength(A, Length(A) + 1);
+  if Index < High(A) then
+    Move(A[Index], A[Index + 1], (High(A) - Index) * SizeOf(T));
+  A[Index] := X;
 end;
 
 end.

@@ -28,6 +28,10 @@ unit Heap;
       extreme-value routines are built on them in the source).
     - Error mapping: CPython raises IndexError 'index out of range'
       for pops/replaces on an empty heap; here EHeapError.
+    - FPC generic veneer (original addition, 2026-12-10): HeapifyG /
+      HeappushG / HeappopG / HeappushpopG / HeapreplaceG for any element
+      type with a comparator (specialize at call site). The layer gloss
+      "entirely portable core" below predates it; generics are FPC-only.
 
   Layers: this unit is entirely portable core. The FPC veneer is deferred.
   Down-port seams:
@@ -76,6 +80,32 @@ procedure NLargest(N: Integer; const Data: array of Double;
 procedure Merge(const Inputs: array of TDoubleArray;
   out Merged: TDoubleArray; Reverse: Boolean = False;
   Key: TKeyFunction = nil);
+
+{ --- FPC generic veneer (original addition, not CPython-derived) ---
+  Type-parameterized min-heap mirroring the core algorithms (heapq
+  heapify/heappush/heappop/heappushpop/heapreplace). Comparator
+  returns <0/0/>0; specialize at call site, e.g.
+  `specialize HeappushG<string>(H, X, @Cmp)` with Heap in uses. }
+type
+  generic THeapCompare<T> = function(constref A, B: T): Integer;
+  generic THeapArray<T> = array of T;
+
+generic procedure HeapifyG<T>(var H: specialize THeapArray<T>;
+  Cmp: specialize THeapCompare<T>);
+generic procedure HeappushG<T>(var H: specialize THeapArray<T>;
+  const Item: T; Cmp: specialize THeapCompare<T>);
+generic function HeappopG<T>(var H: specialize THeapArray<T>;
+  Cmp: specialize THeapCompare<T>): T;
+generic function HeappushpopG<T>(var H: specialize THeapArray<T>;
+  const Item: T; Cmp: specialize THeapCompare<T>): T;
+generic function HeapreplaceG<T>(var H: specialize THeapArray<T>;
+  const Item: T; Cmp: specialize THeapCompare<T>): T;
+
+{ Sift helpers for the generic veneer (mirror core SiftDown/SiftUp). }
+generic procedure HeapSiftDownG<T>(var H: specialize THeapArray<T>;
+  StartPos, Pos: Integer; Cmp: specialize THeapCompare<T>);
+generic procedure HeapSiftUpG<T>(var H: specialize THeapArray<T>;
+  Pos: Integer; Cmp: specialize THeapCompare<T>);
 
 implementation
 
@@ -492,6 +522,111 @@ begin
       Inc(Cursors[Idx]);
     end;
   end;
+end;
+
+// ---- FPC generic veneer bodies (faithful transliterations) ----
+
+generic procedure HeapSiftDownG<T>(var H: specialize THeapArray<T>;
+  StartPos, Pos: Integer; Cmp: specialize THeapCompare<T>);
+var
+  ParentPos: Integer;
+  Parent, NewItem: T;
+begin
+  NewItem := H[Pos];
+  while Pos > StartPos do
+  begin
+    ParentPos := (Pos - 1) shr 1;
+    Parent := H[ParentPos];
+    if Cmp(NewItem, Parent) < 0 then
+    begin
+      H[Pos] := Parent;
+      Pos := ParentPos;
+    end
+    else
+      Break;
+  end;
+  H[Pos] := NewItem;
+end;
+
+generic procedure HeapSiftUpG<T>(var H: specialize THeapArray<T>;
+  Pos: Integer; Cmp: specialize THeapCompare<T>);
+var
+  EndPos, StartPos, ChildPos, RightPos: Integer;
+  NewItem: T;
+begin
+  EndPos := Length(H);
+  StartPos := Pos;
+  NewItem := H[Pos];
+  ChildPos := 2 * Pos + 1;
+  while ChildPos < EndPos do
+  begin
+    RightPos := ChildPos + 1;
+    if (RightPos < EndPos) and not (Cmp(H[ChildPos], H[RightPos]) < 0) then
+      ChildPos := RightPos;
+    H[Pos] := H[ChildPos];
+    Pos := ChildPos;
+    ChildPos := 2 * Pos + 1;
+  end;
+  H[Pos] := NewItem;
+  specialize HeapSiftDownG<T>(H, StartPos, Pos, Cmp);
+end;
+
+generic procedure HeapifyG<T>(var H: specialize THeapArray<T>;
+  Cmp: specialize THeapCompare<T>);
+var
+  I: Integer;
+begin
+  for I := (Length(H) div 2) - 1 downto 0 do
+    specialize HeapSiftUpG<T>(H, I, Cmp);
+end;
+
+generic procedure HeappushG<T>(var H: specialize THeapArray<T>;
+  const Item: T; Cmp: specialize THeapCompare<T>);
+begin
+  SetLength(H, Length(H) + 1);
+  H[High(H)] := Item;
+  specialize HeapSiftDownG<T>(H, 0, High(H), Cmp);
+end;
+
+generic function HeappopG<T>(var H: specialize THeapArray<T>;
+  Cmp: specialize THeapCompare<T>): T;
+var
+  LastElt: T;
+begin
+  if Length(H) = 0 then
+    raise EHeapError.Create('index out of range');
+  LastElt := H[High(H)];
+  SetLength(H, Length(H) - 1);
+  if Length(H) > 0 then
+  begin
+    Result := H[0];
+    H[0] := LastElt;
+    specialize HeapSiftUpG<T>(H, 0, Cmp);
+  end
+  else
+    Result := LastElt;
+end;
+
+generic function HeappushpopG<T>(var H: specialize THeapArray<T>;
+  const Item: T; Cmp: specialize THeapCompare<T>): T;
+begin
+  Result := Item;
+  if (Length(H) > 0) and (Cmp(H[0], Item) < 0) then
+  begin
+    Result := H[0];
+    H[0] := Item;
+    specialize HeapSiftUpG<T>(H, 0, Cmp);
+  end;
+end;
+
+generic function HeapreplaceG<T>(var H: specialize THeapArray<T>;
+  const Item: T; Cmp: specialize THeapCompare<T>): T;
+begin
+  if Length(H) = 0 then
+    raise EHeapError.Create('index out of range');
+  Result := H[0];
+  H[0] := Item;
+  specialize HeapSiftUpG<T>(H, 0, Cmp);
 end;
 
 end.
