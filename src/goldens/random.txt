@@ -1,0 +1,9 @@
+# Golden expressions for units/fpc/RandomX (CPython 3.12 random, MT19937;
+# regenerate with: python3 src/golddump.py src/goldens/random.txt)
+# NOTE: FPC RandomX is seeded bit-identically only for its documented
+# seeding paths; these document the CPython streams for those seeds.
+seeded_random_seed42 ::= random.Random(42).random()
+seeded_random_seed0 ::= random.Random(0).random()
+seeded_randint ::= random.Random(42).randint(1, 100)
+seeded_randrange ::= random.Random(42).randrange(10)
+seeded_choice ::= random.Random(42).choice([10, 20, 30])

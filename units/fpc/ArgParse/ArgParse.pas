@@ -331,7 +331,10 @@ var I: Integer;
 begin
   Result := False;
   for I := 0 to High(A) do
-    if A[I] = S then begin Result := True; Exit; end;
+    if A[I] = S then begin
+      Result := True;
+      Exit;
+    end;
 end;
 
 function JoinStr(const A: array of string; const Sep: string): string;
@@ -396,7 +399,10 @@ begin
       if (I > 1) and (I < N) and IsDigit(S[I - 1]) and IsDigit(S[I + 1]) then
         Continue
       else
-      begin Result := Result + S[I]; Continue; end;
+      begin
+        Result := Result + S[I];
+        Continue;
+      end;
     end;
     Result := Result + S[I];
   end;
@@ -408,16 +414,32 @@ begin
   Result := False; Value := 0; T := Trim(S); if T = '' then Exit; L := AnsiLowerCase(T);
   NumPart := L;
   if (NumPart[1] = '+') or (NumPart[1] = '-') then NumPart := Copy(NumPart, 2, Length(NumPart));
-  if NumPart = 'nan' then begin Value := NaN; Result := True; Exit; end;
-  if (L = 'nan') or (L = '+nan') or (L = '-nan') then begin Value := NaN; Result := True; Exit; end;
+  if NumPart = 'nan' then begin
+    Value := NaN;
+    Result := True;
+    Exit;
+  end;
+  if (L = 'nan') or (L = '+nan') or (L = '-nan') then begin
+    Value := NaN;
+    Result := True;
+    Exit;
+  end;
   if (NumPart = 'inf') or (NumPart = 'infinity') then
   begin
     if L[1] = '-' then Value := NegInfinity else Value := Infinity;
     Result := True; Exit;
   end;
   if (L = 'inf') or (L = 'infinity') or (L = '+inf') or (L = '+infinity') then
-  begin Value := Infinity; Result := True; Exit; end;
-  if (L = '-inf') or (L = '-infinity') then begin Value := NegInfinity; Result := True; Exit; end;
+  begin
+    Value := Infinity;
+    Result := True;
+    Exit;
+  end;
+  if (L = '-inf') or (L = '-infinity') then begin
+    Value := NegInfinity;
+    Result := True;
+    Exit;
+  end;
   Val(CleanNumericUnderscores(T), Value, Code); Result := Code = 0;
 end;
 
@@ -468,10 +490,16 @@ begin
   Result := '';
   for I := 0 to High(A.Names) do
     if (Length(A.Names[I]) = 2) and (Pos(A.Names[I][1], PrefixChars) > 0) then
-    begin Result := A.Names[I]; Exit; end;
+    begin
+      Result := A.Names[I];
+      Exit;
+    end;
   for I := 0 to High(A.Names) do
     if Pos(A.Names[I][1], PrefixChars) > 0 then
-    begin Result := A.Names[I]; Exit; end;
+    begin
+      Result := A.Names[I];
+      Exit;
+    end;
   if Length(A.Names) > 0 then Result := A.Names[0];
 end;
 
@@ -482,7 +510,10 @@ begin
   for I := 0 to High(A.Names) do
     if (Length(A.Names[I]) > 2) and (A.Names[I][1] = PrefixChars[1]) and
        (A.Names[I][2] = PrefixChars[1]) then
-    begin Result := A.Names[I]; Exit; end;
+    begin
+      Result := A.Names[I];
+      Exit;
+    end;
 end;
 
 procedure TArgument.SetNargs(Value: TArgumentNargs);
@@ -523,14 +554,20 @@ end;
 { ---- TParsedArguments ---- }
 
 procedure TParsedArguments.Clear;
-begin FItems := nil; FUnknown := nil; end;
+begin
+  FItems := nil;
+  FUnknown := nil;
+end;
 
 function TParsedArguments.FindIndex(const Name: string): Integer;
 var I: Integer;
 begin
   Result := -1;
   for I := 0 to High(FItems) do
-    if FItems[I].Name = Name then begin Result := I; Exit; end;
+    if FItems[I].Name = Name then begin
+      Result := I;
+      Exit;
+    end;
 end;
 
 procedure TParsedArguments.Put(const Name: string; const Values: array of string;
@@ -562,11 +599,17 @@ end;
 
 function TParsedArguments.Has(const Name: string): Boolean;
 var I: Integer;
-begin I := FindIndex(Name); Result := (I >= 0) and FItems[I].Present; end;
+begin
+  I := FindIndex(Name);
+  Result := (I >= 0) and FItems[I].Present;
+end;
 
 function TParsedArguments.IsSet(const Name: string): Boolean;
 var I: Integer;
-begin I := FindIndex(Name); Result := (I >= 0) and FItems[I].IsSet; end;
+begin
+  I := FindIndex(Name);
+  Result := (I >= 0) and FItems[I].IsSet;
+end;
 
 function TParsedArguments.ValueCount(const Name: string): Integer;
 var I: Integer;
@@ -586,7 +629,9 @@ begin
 end;
 
 function TParsedArguments.GetString(const Name, DefaultValue: string): string;
-begin Result := GetRaw(Name, DefaultValue); end;
+begin
+  Result := GetRaw(Name, DefaultValue);
+end;
 
 function TParsedArguments.GetInteger(const Name: string; const DefaultValue: Int64): Int64;
 var Raw: string;
@@ -634,7 +679,9 @@ begin
 end;
 
 function TArgumentGroup.AddArgument(const Name: string): TArgument;
-begin Result := AddArgument(Strings([Name])); end;
+begin
+  Result := AddArgument(Strings([Name]));
+end;
 
 { ---- TSubparsers ---- }
 
@@ -654,7 +701,9 @@ begin
 end;
 
 function TSubparsers.AddParser(const Name, HelpText, Description: string): TArgumentParser;
-begin Result := AddParserAliases(Name, [], HelpText, Description); end;
+begin
+  Result := AddParserAliases(Name, [], HelpText, Description);
+end;
 
 function TSubparsers.AddParserAliases(const Name: string;
   const Aliases: array of string; const HelpText, Description: string): TArgumentParser;
@@ -759,11 +808,16 @@ begin
 
   if FArgumentDefaultSuppress then Result.FDefaultSuppress := True
   else if FArgumentDefaultSet then
-  begin Result.FDefaultValue := FArgumentDefault; Result.FDefaultSet := True; end;
+  begin
+    Result.FDefaultValue := FArgumentDefault;
+    Result.FDefaultSet := True;
+  end;
 end;
 
 function TArgumentParser.AddArgument(const Name: string): TArgument;
-begin Result := AddArgument(Strings([Name])); end;
+begin
+  Result := AddArgument(Strings([Name]));
+end;
 
 function TArgumentParser.AddArgumentGroup(const Title, Description: string): TArgumentGroup;
 var G: TArgumentGroup;
@@ -819,7 +873,10 @@ var I: Integer;
 begin
   I := 0;
   while I + 1 <= High(Defaults) do
-  begin SetDefault(Defaults[I], Defaults[I + 1]); Inc(I, 2); end;
+  begin
+    SetDefault(Defaults[I], Defaults[I + 1]);
+    Inc(I, 2);
+  end;
 end;
 
 procedure TArgumentParser.SetDefaultSuppress(const Name: string);
@@ -828,7 +885,11 @@ begin
   Norm := Underscore(Name);
   for I := 0 to High(FArguments) do
     if FArguments[I].Dest = Norm then
-    begin FArguments[I].FDefaultSuppress := True; FArguments[I].FDefaultSet := False; Exit; end;
+    begin
+      FArguments[I].FDefaultSuppress := True;
+      FArguments[I].FDefaultSet := False;
+      Exit;
+    end;
   SetDefault(Name, ''); FArguments[High(FArguments)].FDefaultSuppress := True;
 end;
 
@@ -853,10 +914,17 @@ begin
 end;
 
 procedure TArgumentParser.SetArgumentDefault(const Value: string);
-begin FArgumentDefault := Value; FArgumentDefaultSet := True; FArgumentDefaultSuppress := False; end;
+begin
+  FArgumentDefault := Value;
+  FArgumentDefaultSet := True;
+  FArgumentDefaultSuppress := False;
+end;
 
 procedure TArgumentParser.SetArgumentDefaultSuppress;
-begin FArgumentDefaultSuppress := True; FArgumentDefaultSet := False; end;
+begin
+  FArgumentDefaultSuppress := True;
+  FArgumentDefaultSet := False;
+end;
 
 { ---- matching + formatting ---- }
 
@@ -867,7 +935,10 @@ begin
   for I := 0 to High(FArguments) do
     for J := 0 to High(FArguments[I].Names) do
       if FArguments[I].Names[J] = Name then
-      begin Result := FArguments[I]; Exit; end;
+      begin
+        Result := FArguments[I];
+        Exit;
+      end;
 end;
 
 function TArgumentParser.FindPrefixedMatch(const Name: string): TArgument;
@@ -928,10 +999,22 @@ begin
     Parts := '{' + JoinStr(A.Choices, ',') + '}';
     { replace M in generated patterns with choice set }
     case A.Nargs of
-      anOne: begin Result := Parts; Exit; end;
-      anOptional: begin Result := '[' + Parts + ']'; Exit; end;
-      anZeroOrMore: begin Result := '[' + Parts + ' ...]'; Exit; end;
-      anOneOrMore: begin Result := Parts + ' [' + Parts + ' ...]'; Exit; end;
+      anOne: begin
+        Result := Parts;
+        Exit;
+      end;
+      anOptional: begin
+        Result := '[' + Parts + ']';
+        Exit;
+      end;
+      anZeroOrMore: begin
+        Result := '[' + Parts + ' ...]';
+        Exit;
+      end;
+      anOneOrMore: begin
+        Result := Parts + ' [' + Parts + ' ...]';
+        Exit;
+      end;
     end;
   end;
   case A.Nargs of
@@ -943,7 +1026,10 @@ begin
       begin
         Parts := '';
         for I := 1 to A.NargsCount do
-        begin if I > 1 then Parts := Parts + ' '; Parts := Parts + M; end;
+        begin
+          if I > 1 then Parts := Parts + ' ';
+          Parts := Parts + M;
+        end;
         Result := Parts;
       end;
     anRemainder: Result := '...';
@@ -969,7 +1055,10 @@ end;
 function TArgumentParser.FormatUsageFragment(A: TArgument): string;
 var Name, Suffix, NoName, LongName: string;
 begin
-  if not A.Optional then begin Result := FormatPositionalUsage(A); Exit; end;
+  if not A.Optional then begin
+    Result := FormatPositionalUsage(A);
+    Exit;
+  end;
   Name := FirstOptionName(A, FPrefixChars); Suffix := FormatValuePattern(A);
   if Suffix <> '' then Result := Name + ' ' + Suffix else Result := Name;
   if A.Action = aaBooleanOptional then
@@ -1083,7 +1172,10 @@ var
   begin
     Result := False;
     for X := 0 to High(CustomGroupIDs) do
-      if CustomGroupIDs[X] = AGID then begin Result := True; Exit; end;
+      if CustomGroupIDs[X] = AGID then begin
+        Result := True;
+        Exit;
+      end;
   end;
 
   procedure RenderOptionSection(const Title, Description: string;
@@ -1096,7 +1188,10 @@ var
     for X := 0 to High(Names) do
     begin
       Line := '  ' + Names[X]; if Helps[X] <> '' then
-      begin while Length(Line) < ColWidth + 2 do Line := Line + ' '; Line := Line + Helps[X]; end;
+      begin
+        while Length(Line) < ColWidth + 2 do Line := Line + ' ';
+        Line := Line + Helps[X];
+      end;
       Result := Result + Line + #10;
     end; Result := Result + #10;
   end;
@@ -1155,12 +1250,21 @@ begin
   end;
 
   ColWidth := 12;
-  for I := 0 to High(PosNames) do begin Len := Length(PosNames[I]) + 2; if Len > ColWidth then ColWidth := Len; end;
-  for I := 0 to High(OptNames) do begin Len := Length(OptNames[I]) + 2; if Len > ColWidth then ColWidth := Len; end;
+  for I := 0 to High(PosNames) do begin
+    Len := Length(PosNames[I]) + 2;
+    if Len > ColWidth then ColWidth := Len;
+  end;
+  for I := 0 to High(OptNames) do begin
+    Len := Length(OptNames[I]) + 2;
+    if Len > ColWidth then ColWidth := Len;
+  end;
   for I := 0 to High(FArguments) do
     if FArguments[I].Optional and IsCustomGroup(FArguments[I].FGroupID) and
        not FArguments[I].FHelpSuppressed then
-    begin Len := Length(FormatOptionInvocation(FArguments[I])) + 2; if Len > ColWidth then ColWidth := Len; end;
+    begin
+      Len := Length(FormatOptionInvocation(FArguments[I])) + 2;
+      if Len > ColWidth then ColWidth := Len;
+    end;
   if ColWidth > 32 then ColWidth := 32;
 
   Result := FormatUsage; if FDescription <> '' then Result := Result + FDescription + #10 + #10;
@@ -1171,13 +1275,19 @@ begin
     for I := 0 to High(PosNames) do
     begin
       S := '  ' + PosNames[I]; if PosHelps[I] <> '' then
-      begin while Length(S) < ColWidth + 2 do S := S + ' '; S := S + PosHelps[I]; end;
+      begin
+        while Length(S) < ColWidth + 2 do S := S + ' ';
+        S := S + PosHelps[I];
+      end;
       Result := Result + S + #10;
     end;
     for J := 0 to High(SubNames) do
     begin
       S := '    ' + SubNames[J]; if SubHelps[J] <> '' then
-      begin while Length(S) < ColWidth + 2 do S := S + ' '; S := S + SubHelps[J]; end;
+      begin
+        while Length(S) < ColWidth + 2 do S := S + ' ';
+        S := S + SubHelps[J];
+      end;
       Result := Result + S + #10;
     end; Result := Result + #10;
   end;
@@ -1218,8 +1328,14 @@ begin
      (Result[Length(Result) - 1] = #10) then
     SetLength(Result, Length(Result) - 1);   { CPython trailing single newline }
 end;
-procedure TArgumentParser.PrintUsage; begin Write(FormatUsage); end;
-procedure TArgumentParser.PrintHelp; begin Write(FormatHelp); end;
+procedure TArgumentParser.PrintUsage;
+begin
+  Write(FormatUsage);
+end;
+procedure TArgumentParser.PrintHelp;
+begin
+  Write(FormatHelp);
+end;
 
 { ---- conversion + defaults + output ---- }
 
@@ -1249,7 +1365,10 @@ begin
     begin
       Choices := '';
       for I := 0 to High(A.Choices) do
-      begin if I > 0 then Choices := Choices + ', '; Choices := Choices + A.Choices[I]; end;
+      begin
+        if I > 0 then Choices := Choices + ', ';
+        Choices := Choices + A.Choices[I];
+      end;
       raise EArgumentTypeError.CreateFmt(
         'argument %s: invalid choice: %s (choose from %s)',
         [DisplayName(A), Quote(Value), Choices]);
@@ -1269,7 +1388,10 @@ var V: TStringArray;
 begin
   V := nil;
   if A.FDefaultSuppress then
-  begin Output.Put(A.Dest, [], False, False); Exit; end;
+  begin
+    Output.Put(A.Dest, [], False, False);
+    Exit;
+  end;
   case A.Action of
     aaStoreTrue:
       if A.FDefaultSet then V := Strings([A.FDefaultValue]) else V := Strings(['false']);
@@ -1408,7 +1530,10 @@ var
       end;
   end;
 
-  function OptLike(const S: string): Boolean; begin Result := IsOptionLike(S, FPrefixChars); end;
+  function OptLike(const S: string): Boolean;
+  begin
+    Result := IsOptionLike(S, FPrefixChars);
+  end;
 
   function ApplyFlag(Opt: TArgument; const Vals: array of string; ConvertFlag: Boolean): Boolean;
   begin
@@ -1437,8 +1562,16 @@ begin
   while I <= High(ArgList) do
   begin
     Tok := ArgList[I];
-    if StopOptions then begin PosTokens := AppendString(PosTokens, Tok); Inc(I); Continue; end;
-    if Tok = '--' then begin StopOptions := True; Inc(I); Continue; end;
+    if StopOptions then begin
+      PosTokens := AppendString(PosTokens, Tok);
+      Inc(I);
+      Continue;
+    end;
+    if Tok = '--' then begin
+      StopOptions := True;
+      Inc(I);
+      Continue;
+    end;
 
     if OptLike(Tok) then
     begin
@@ -1459,7 +1592,12 @@ begin
               begin
                 MatchedName := BoolNoName(FArguments[J].Names[K], FPrefixChars);
                 if MatchedName = NameTok then
-                begin Target := FArguments[J]; NoForm := True; FoundNo := True; Break; end;
+                begin
+                  Target := FArguments[J];
+                  NoForm := True;
+                  FoundNo := True;
+                  Break;
+                end;
               end;
           { FPC can't `if FoundNo then Break` outside inner cleanly; check }
         if FoundNo then ;
@@ -1544,7 +1682,10 @@ begin
                     else
                     begin
                       while (I + 1 <= High(ArgList)) and not OptLike(ArgList[I + 1]) do
-                      begin Inc(I); Values := AppendString(Values, ArgList[I]); end;
+                      begin
+                        Inc(I);
+                        Values := AppendString(Values, ArgList[I]);
+                      end;
                     end;
                   end;
                 anOneOrMore:
@@ -1553,7 +1694,10 @@ begin
                     else
                     begin
                       while (I + 1 <= High(ArgList)) and not OptLike(ArgList[I + 1]) do
-                      begin Inc(I); Values := AppendString(Values, ArgList[I]); end;
+                      begin
+                        Inc(I);
+                        Values := AppendString(Values, ArgList[I]);
+                      end;
                     end;
                     if Length(Values) = 0 then raise EArgParseError.CreateFmt(
                       'argument %s: expected at least one argument', [DisplayName(Target)]);
@@ -1571,7 +1715,10 @@ begin
                 anRemainder:
                   begin
                     if HasInline then Values := Strings([InlineValue]);
-                    while I + 1 <= High(ArgList) do begin Inc(I); Values := AppendString(Values, ArgList[I]); end;
+                    while I + 1 <= High(ArgList) do begin
+                      Inc(I);
+                      Values := AppendString(Values, ArgList[I]);
+                    end;
                   end;
               end;
               PutOutput(Target, Values, True);
@@ -1596,9 +1743,15 @@ begin
             if ShortRest[1] = '=' then Delete(ShortRest, 1, 1);
             case Target.Nargs of
               anOne:
-                begin PutOutput(Target, Strings([ShortRest]), True); HandledShort := True; end;
+                begin
+                  PutOutput(Target, Strings([ShortRest]), True);
+                  HandledShort := True;
+                end;
               anOptional, anZeroOrMore, anOneOrMore:
-                begin PutOutput(Target, Strings([ShortRest]), True); HandledShort := True; end;
+                begin
+                  PutOutput(Target, Strings([ShortRest]), True);
+                  HandledShort := True;
+                end;
               anCount:
                 begin
                   Values := Strings([ShortRest]);
@@ -1621,7 +1774,10 @@ begin
             begin
               ShortName := Copy(Tok, 1, 1) + Tok[J];
               Target := FindOption(ShortName);
-              if Target = nil then begin HandledShort := False; Break; end;
+              if Target = nil then begin
+                HandledShort := False;
+                Break;
+              end;
               case Target.Action of
                 aaStoreTrue: PutOutput(Target, ['true'], False);
                 aaStoreFalse: PutOutput(Target, ['false'], False);
@@ -1638,10 +1794,16 @@ begin
                   begin
                     Existing := Output.GetList(Target.Dest);
                     if Target.FConstSet then
-                    begin SetLength(Existing, Length(Existing) + 1); Existing[High(Existing)] := Target.ConstValue; end;
+                    begin
+                      SetLength(Existing, Length(Existing) + 1);
+                      Existing[High(Existing)] := Target.ConstValue;
+                    end;
                     CheckMutualExclusion(Target, Output); Output.Put(Target.Dest, Existing, True, True);
                   end;
-              else begin HandledShort := False; Break; end;
+              else begin
+                HandledShort := False;
+                Break;
+              end;
               end;
               Inc(J);
             end;
@@ -1658,7 +1820,10 @@ begin
     begin
       PosTokens := AppendString(PosTokens, Tok); Inc(I);
       while I <= High(ArgList) do
-      begin PosTokens := AppendString(PosTokens, ArgList[I]); Inc(I); end;
+      begin
+        PosTokens := AppendString(PosTokens, ArgList[I]);
+        Inc(I);
+      end;
       Break;
     end
     else
@@ -1680,12 +1845,18 @@ begin
       anOptional:
         begin
           if Remaining - Reserved >= 1 then
-          begin PutOutput(A, [PosTokens[PosIndex]], True); Inc(PosIndex); end;
+          begin
+            PutOutput(A, [PosTokens[PosIndex]], True);
+            Inc(PosIndex);
+          end;
         end;
       anZeroOrMore:
         begin
           Take := Remaining - Reserved; if Take < 0 then Take := 0;
-          Values := nil; for K := 1 to Take do begin Values := AppendString(Values, PosTokens[PosIndex]); Inc(PosIndex); end;
+          Values := nil; for K := 1 to Take do begin
+            Values := AppendString(Values, PosTokens[PosIndex]);
+            Inc(PosIndex);
+          end;
           if Length(Values) > 0 then PutOutput(A, Values, True)
           else if not A.FDefaultSet and not A.FDefaultSuppress then Output.Put(A.Dest, [], True, True);
           { no args + default leaves initialized default }
@@ -1694,26 +1865,38 @@ begin
         begin
           Take := Remaining - Reserved; if Take < 1 then
             raise EArgParseError.CreateFmt('the following arguments are required: %s', [A.Dest]);
-          Values := nil; for K := 1 to Take do begin Values := AppendString(Values, PosTokens[PosIndex]); Inc(PosIndex); end;
+          Values := nil; for K := 1 to Take do begin
+            Values := AppendString(Values, PosTokens[PosIndex]);
+            Inc(PosIndex);
+          end;
           PutOutput(A, Values, True);
         end;
       anCount:
         begin
           if Remaining - Reserved < A.NargsCount then
             raise EArgParseError.CreateFmt('the following arguments are required: %s', [A.Dest]);
-          Values := nil; for K := 1 to A.NargsCount do begin Values := AppendString(Values, PosTokens[PosIndex]); Inc(PosIndex); end;
+          Values := nil; for K := 1 to A.NargsCount do begin
+            Values := AppendString(Values, PosTokens[PosIndex]);
+            Inc(PosIndex);
+          end;
           PutOutput(A, Values, True);
         end;
       anRemainder:
         begin
-          Values := nil; while PosIndex <= High(PosTokens) do begin Values := AppendString(Values, PosTokens[PosIndex]); Inc(PosIndex); end;
+          Values := nil; while PosIndex <= High(PosTokens) do begin
+            Values := AppendString(Values, PosTokens[PosIndex]);
+            Inc(PosIndex);
+          end;
           PutOutput(A, Values, True);
         end;
     end;
   end;
 
   while PosIndex <= High(PosTokens) do
-  begin UnknownTokens := AppendString(UnknownTokens, PosTokens[PosIndex]); Inc(PosIndex); end;
+  begin
+    UnknownTokens := AppendString(UnknownTokens, PosTokens[PosIndex]);
+    Inc(PosIndex);
+  end;
 
   Unknown := UnknownTokens;
   CheckRequired(Output);
@@ -1733,16 +1916,29 @@ begin
 
   for I := 0 to High(ArgList) do
   begin
-    if ArgList[I] = '--' then begin StopOptions := True; Continue; end;
+    if ArgList[I] = '--' then begin
+      StopOptions := True;
+      Continue;
+    end;
     if not StopOptions and IsOptionLike(ArgList[I], FPrefixChars) then
       Continue;   { conservative optional scan }
     for J := 0 to High(FSubparsers.FNames) do
     begin
       if ArgList[I] = FSubparsers.FNames[J] then
-      begin CmdPos := I; CmdName := FSubparsers.FNames[J]; Child := FSubparsers.FParsers[J]; Break; end;
+      begin
+        CmdPos := I;
+        CmdName := FSubparsers.FNames[J];
+        Child := FSubparsers.FParsers[J];
+        Break;
+      end;
       for K := 0 to High(FSubparsers.FAliases[J]) do
         if ArgList[I] = FSubparsers.FAliases[J][K] then
-        begin CmdPos := I; CmdName := FSubparsers.FNames[J]; Child := FSubparsers.FParsers[J]; Break; end;
+        begin
+          CmdPos := I;
+          CmdName := FSubparsers.FNames[J];
+          Child := FSubparsers.FParsers[J];
+          Break;
+        end;
       if CmdPos >= 0 then Break;
     end;
     if CmdPos >= 0 then Break;
@@ -1780,7 +1976,10 @@ begin
     if FSubparsers <> nil then
     begin
       if ParseSubparsers(ArgList, Result, Unknown) then
-      begin Result.Unknown := Unknown; Exit; end;
+      begin
+        Result.Unknown := Unknown;
+        Exit;
+      end;
     end;
     ParseSimpleArgs(ArgList, Result, Unknown); Result.Unknown := Unknown;
   except Result.Free; raise; end;
@@ -1808,8 +2007,14 @@ function TArgumentParser.ParseArgsOrExit(const ArgList: TStringArray): TParsedAr
 begin
   try Result := ParseArgs(ArgList);
   except
-    on H: EArgParseHelp do begin WriteLn(H.Message); Halt(0); end;
-    on V: EArgParseVersion do begin WriteLn(V.Message); Halt(0); end;
+    on H: EArgParseHelp do begin
+      WriteLn(H.Message);
+      Halt(0);
+    end;
+    on V: EArgParseVersion do begin
+      WriteLn(V.Message);
+      Halt(0);
+    end;
     on E: EArgParseError do
     begin
       { CPython prints usage + error to stderr; help/version go to stdout. }

@@ -92,8 +92,8 @@ updated.
 - Every unit ships `test_<name>.pas`, console, exits non-zero on failure.
 - Known-answer assertions + real CPython 3.12 goldens; don't invent.
 - Empty, singleton, boundary, invalid, round-trip cases; no timing-dependent
-  correctness tests. FPC scans existing downports too but new FPC units
-  don't require new `lisa_`/`mac_`/`tp_`.
+  correctness tests. New FPC units don't require new `lisa_`/`mac_`/`tp_`
+  (those live on the `downports` branch).
 - **Performance benchmarks separate**, reproducible; baselines + hardware +
   build mode + workload + timing + memory. No blanket speed claims.
 - Never weaken a test; correct only proven-wrong expectations, document why.

@@ -1,18 +1,14 @@
 #!/bin/sh
-# run_all_suites.sh - FPC-first sweep + existing downports + lint.
+# run_all_suites.sh - FPC sweep: reference suite + checked suite.
 #
-# Runs existing checks in one go; FPC work isn't blocked on downports,
-# but shared pushes in this checkout must not regress committed downports.
-#   1. units/fpc           (FPC reference suite; primary target)
-#   2. units/turbo_pascal  (FPC {$mode tp}; downports branch checks)
-#   3. units/mac_pascal    (FPC {$mode macpas}; downports branch checks)
-#   4. units/lisa_pascal   (FPC default mode; lisa sources are linted too)
-#   5. src/lisa_lint.py    (Clascal-era subset contract)
+# Dialect down-ports (tp_/mac_/lisa_) live on the `downports` branch and
+# are not run from main. This script mirrors the two FPC CI jobs:
+#   1. units/fpc  (reference suite, plain)
+#   2. units/fpc  (checked: -Cr -Co -Sew, warnings halt)
 #
 # Usage: sh .github/scripts/run_all_suites.sh
-# Exits non-zero if any suite or the lint fails. Compile artifacts stay in
-# the unit directories (they are gitignored); clean them with the exact
-# executable names if desired.
+# Exits non-zero if any suite fails. Compile artifacts stay in the unit
+# directories (they are gitignored).
 
 set -u
 FAIL=0
@@ -31,16 +27,13 @@ run() {
 }
 
 run "FPC reference suite" .github/scripts/run_fpc_suite.sh units/fpc
-run "Turbo Pascal dialect" .github/scripts/run_flat_suite.sh units/turbo_pascal
-run "Macintosh Pascal dialect" .github/scripts/run_flat_suite.sh units/mac_pascal
-run "Lisa dialect" .github/scripts/run_flat_suite.sh units/lisa_pascal
 
 echo ""
-echo "######## Lisa subset lint ########"
-if python3 src/lisa_lint.py units/lisa_pascal; then
+echo "######## FPC checked suite (-Cr -Co -Sew) ########"
+if FPC_EXTRA_FLAGS="-Cr -Co -Sew" sh .github/scripts/run_fpc_suite.sh units/fpc; then
     :
 else
-    echo "FAILED: Lisa lint"
+    echo "FAILED: FPC checked suite"
     FAIL=1
 fi
 

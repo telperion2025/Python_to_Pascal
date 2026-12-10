@@ -1,0 +1,8 @@
+# Golden expressions for units/fpc/Bisect (CPython 3.12 bisect;
+# regenerate with: python3 src/golddump.py src/goldens/bisect.txt)
+left_dup ::= bisect.bisect_left([1.0, 2.0, 2.0, 3.0], 2.0)
+right_dup ::= bisect.bisect_right([1.0, 2.0, 2.0, 3.0], 2.0)
+left_below ::= bisect.bisect_left([1.0, 2.0, 3.0], 0.5)
+left_above ::= bisect.bisect_left([1.0, 2.0, 3.0], 9.0)
+left_lo_hi ::= bisect.bisect_left([1.0, 2.0, 2.0, 3.0], 2.0, 2, 4)
+insort_result ::= sorted([3.0, 1.0, 2.0])

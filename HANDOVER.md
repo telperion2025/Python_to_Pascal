@@ -24,13 +24,11 @@ FPC work isn't blocked on other dialects.
 
 ### Downports — separate development branch
 
-A `downports` branch (pushed 2026-12-10 at `8116bd0`) preserves the dialect
-sources; the directories still also live on `main` pending an explicit
-removal decision — do not delete them from main without updating CI/docs.
-In this checkout, historical downports exist and are tested, but are **not
-per-unit FPC requirements**. On the downports branch:
+Dialect down-ports live on the **`downports` branch** (cut 2026-12-10,
+fast-forwarded to `b6991ff`; removed from `main` the same day). They are
+**not** per-unit FPC requirements. On that branch:
 
-| Folder | Dialect | Prefix | How verified here |
+| Folder | Dialect | Prefix | How verified there |
 |---|---|---|---|
 | `units/turbo_pascal/` | Turbo Pascal subset | `tp_` | FPC in `{$mode tp}` |
 | `units/mac_pascal/` | Macintosh Pascal subset | `mac_` | FPC in `{$mode macpas}` |
@@ -67,16 +65,15 @@ green.** FPC-only additions in current work:
 Other recent additions include **TextWrap** (26th; CPython 3.12-oriented),
 NetX real TCP transport + transport seam, `NetXSockets`, HarnessX real
 loopback testing, Tables string columns + joins. Unit-specific counts +
-details in NOTICE; recent full sweep currently includes existing downports.
+details in NOTICE.
 
-### Downports (currently committed; separate branch work)
+### Downports (on `downports` branch; state at cut)
 
 - **Turbo Pascal:** 26 units green in FPC `tp`; conditional subsets.
 - **Macintosh Pascal:** 26 units green in FPC `macpas`.
-- **Lisa:** 27 FPC-emulated tests + lint in checkout; **no real Clascal
-  compiler has ever seen Lisa sources.** No claim of real Lisa verification.
-- FPC Base64 (27th) + ArgParse (28th) not currently downported;
-  FPC TextWrap has downports.
+- **Lisa:** 27 FPC-emulated tests + lint; **no real Clascal compiler has
+  ever seen Lisa sources.** No claim of real Lisa verification.
+- FPC Base64 (27th) + ArgParse (28th) have no down-ports; TextWrap does.
 
 Milestones: M0–M8 FPC/downport history; M9 historical downport coverage;
 M10 Tables/HarnessX; M11 TextWrap/Base64/FPC coverage work. FPC-first
@@ -90,8 +87,8 @@ FPC 3.2.2 is installed admin-free on this Mac: payload in `~/fpc`,
 **If a system FPC is ever installed, delete the `~/.fpc.cfg` symlink
 first** or the relocated config will shadow it.
 
-Pre-push sweep (FPC-first; also checks existing downports in checkout + lint;
-CI additionally runs the FPC suite checked with `-Cr -Co -Sew` — warnings fail):
+Pre-push sweep (FPC plain + checked `-Cr -Co -Sew`, warnings fail; dialect
+suites run only on the `downports` branch):
 
 ```sh
 sh .github/scripts/run_all_suites.sh
@@ -112,15 +109,13 @@ everything: parse each unit/test `uses` clause, add `-Fu` per sibling
 unit found, compile unit then test in its own directory, run, and
 clean `*.o *.ppu` plus the test **executable by exact name**.
 
-Dialect units build the same way in their directories
-(`fpc test_tp_bisect.pas` etc. — the `{$mode}` directive is in the
-unit). The Lisa tests build under FPC's default mode with no prepended
-directive (the procedural-pass arguments are written `@KeyAbs` in the
-tests); this is now CI-gated. Units with dialect dependencies (tp_tables → tp_ndarray +
-tp_mathx, tp_harnessx → tp_netx + tp_telnetx + tp_streamx, …) need
-those compiled first in the same directory (FPC finds sibling
-units in the current directory by default when compiling from there;
-test programs may need the dependency `.ppu`s present).
+On the `downports` branch, dialect units build the same way in their
+directories (`fpc test_tp_bisect.pas` etc. — the `{$mode}` directive is in
+the unit). The Lisa tests there build under FPC's default mode with no
+prepended directive (the procedural-pass arguments are written `@KeyAbs`
+in the tests). Units with dialect dependencies (tp_tables → tp_ndarray +
+tp_mathx, tp_harnessx → tp_netx + tp_telnetx + tp_streamx, …) need those
+compiled first in the same directory.
 
 **Clean-up warning:** compiled artifacts (`*.o`, `*.ppu`, test
 executables) are gitignored via `test_*` + `!test_*.pas`, but be
@@ -217,8 +212,8 @@ Checked builds used during development:
 3. Write `units/fpc/<Name>/<Name>.pas` + `test_<Name>.pas`; known-answer
    tests incl. empty, one element, boundary, invalid, round trip. Golden
    values from real CPython 3.12 runs (see §4); don't invent.
-4. Build/run normal + `-Cr -Co`; FPC suite; full shared sweep when shared
-   code/docs or existing downports are touched. Never weaken tests. Correct
+4. Build/run normal + `-Cr -Co`; FPC suite; full sweep before pushing.
+   Never weaken tests. Correct
    only a test proven to encode wrong expectation, with comment; fix unit
    otherwise. Performance claims require reproducible benchmark + baseline.
 5. Update `NOTICE.md` attribution + change summary + gaps; `docs/PLAN.md`
@@ -268,7 +263,7 @@ Checked builds used during development:
   transports, real GPIO, Lisa serial wiring, target harness verification;
   other OS/process/filesystem/database backends as selected. NetX/MachineX/
   HarnessX don't claim production-complete real hardware.
-- **Lisa lint/CI** remains verification hygiene, not FPC unit gate.
+- **Checked CI** (`-Cr -Co -Sew`) is the gate for the documented promises.
 
 ### Downports branch (not FPC blockers)
 

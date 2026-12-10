@@ -18,8 +18,8 @@ are authoritative over rollups.
 
 ### Downports are a separate development branch
 
-The other historical targets in this checkout are **not required for FPC
-progress**:
+The other historical targets live on the `downports` branch (removed from
+`main` 2026-12-10) and are **not required for FPC progress**:
 
 | Folder | Dialect | Unit prefix | Example |
 | --- | --- | --- | --- |

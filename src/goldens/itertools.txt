@@ -1,0 +1,12 @@
+# Golden expressions for units/fpc/IterUtils (CPython 3.12 itertools;
+# regenerate with: python3 src/golddump.py src/goldens/itertools.txt)
+islice_take3 ::= list(itertools.islice(itertools.count(10), 3))
+accumulate_golden ::= list(itertools.accumulate([1, 2, 3, 4]))
+chain_golden ::= list(itertools.chain([1, 2], [3]))
+compress_golden ::= list(itertools.compress('ABCDE', [1, 0, 1, 0, 1]))
+dropwhile_golden ::= list(itertools.dropwhile(lambda x: x < 3, [1, 2, 3, 4, 1]))
+takewhile_golden ::= list(itertools.takewhile(lambda x: x < 3, [1, 2, 3, 4, 1]))
+repeat_take ::= list(itertools.islice(itertools.repeat('x'), 3))
+product_pairs ::= list(itertools.product([1, 2], ['a', 'b']))
+combinations_3_2 ::= list(itertools.combinations([1, 2, 3], 2))
+permutations_3_2 ::= list(itertools.permutations([1, 2, 3], 2))

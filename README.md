@@ -55,10 +55,10 @@ as CPython compatibility.
 
 ### Downports (separate development branch)
 
-Historical four-target support remains in-tree but is **not a per-unit FPC
-gate**. `lisa_pascal/`, `mac_pascal/`, `turbo_pascal/` are down-ports for a
-separate branch. FPC unit creation does not require `lisa_`, `mac_`, `tp_`
-versions; NOTICE dialect rows are added only when those versions are added.
+Historical four-target support lives on the **`downports` branch** (removed
+from `main` 2026-12-10) and is **not a per-unit FPC gate**. FPC unit creation
+does not require `lisa_`, `mac_`, `tp_` versions; NOTICE dialect rows are
+added only when those versions are added (on that branch).
 
 On the downports branch:
 - `lisa_` Lisa/Clascal-era; `mac_` THINK Pascal class; `tp_` Turbo Pascal;
@@ -97,11 +97,9 @@ docs/
   PORTING.md         how to port a Python module, step by step
 units/
   fpc/               FPC-first reference implementations, unprefixed
-  lisa_pascal/       (downports branch) lisa_-prefixed
-  mac_pascal/        (downports branch) mac_-prefixed
-  turbo_pascal/      (downports branch) tp_-prefixed
   _template/         copy to start a new port
-src/                 helper programs (goldens, coverage, lint, ...)
+  (lisa_pascal/ mac_pascal/ turbo_pascal/ live on the `downports` branch)
+src/                 helper programs (goldens, coverage, ...)
 tests/               shared test harness
 ```
 

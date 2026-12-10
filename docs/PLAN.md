@@ -16,11 +16,9 @@ exceed CPython when documented as additions; CPython-derived scope isn't
 silently trimmed.
 
 **FPC mainline** is not blocked on Lisa, Macintosh Pascal, or Turbo Pascal.
-**Downports are a separate development branch**, tracked separately, with
-`lisa_`, `mac_`, `tp_` variants; existing in-tree downports don't reduce
-FPC-first priority. Currently committed downports need not remain green as
-a precondition for *new* FPC-only work, but pushes must not intentionally
-regress them; run shared sweep when touching shared cores/docs.
+**Downports live on the `downports` branch** (dirs removed from `main`
+2026-12-10; branch preserves `lisa_`/`mac_`/`tp_` variants) and don't reduce
+FPC-first priority.
 
 Secondary historical field remains I/O, electronics (MicroPython-style),
 networking and internet, especially Mac–Pi / Lisa–Pi harness work, usually
@@ -258,8 +256,7 @@ required before breadth elsewhere but may be revisited when scheduled.
       no weakened tests; no invented goldens
 - [ ] FPC RTL/FCL checked; sibling dependencies + build instructions
 - [ ] `NOTICE.md`, `PLAN.md`, `FPC-COVERAGE.md`, HANDOVER if needed
-- [ ] FPC suite; checked build; full shared sweep when shared/downport
-      checkout requires it; Lisa lint on downports shared pushes
+- [ ] FPC suite plain + checked (`-Cr -Co -Sew` CI job); full sweep
 - [ ] Performance claims measured + reproducible, if made
 - [ ] **Downports branch separately:** per-dialect NOTICE/PLAN; bounded
       subsets; dialect lint + verification; FPC `full` ≠ dialect `full`

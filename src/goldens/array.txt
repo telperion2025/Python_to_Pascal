@@ -1,0 +1,7 @@
+# Golden expressions for units/fpc/ArrayX (CPython 3.12 array;
+# regenerate with: python3 src/golddump.py src/goldens/array.txt)
+array_int_list ::= array.array('i', [1, 2, 3]).tolist()
+array_double_list ::= array.array('d', [1.5, 2.5]).tolist()
+array_itemsize_i ::= array.array('i').itemsize
+array_len ::= len(array.array('i', [1, 2, 3]))
+array_bytes ::= array.array('B', [65, 66]).tobytes()

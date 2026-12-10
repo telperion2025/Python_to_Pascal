@@ -59,8 +59,8 @@ restrictions.
    failure. Known-answer + empty + one + boundary + invalid + round trip.
    Goldens from actual CPython 3.12, never invented. Cross-check randomized
    cases + CPython 3.12 messages/ordering where feasible. Build/run normal
-   **and `-Cr -Co`**; full FPC suite; full `run_all_suites.sh` because
-   existing downports in checkout must not regress. Never weaken tests;
+   **and `-Cr -Co`**; full FPC suite; full `run_all_suites.sh` before
+   pushing (dialect suites run on the downports branch). Never weaken tests;
    correct a test only when its expectation about documented semantics is
    proven wrong, document why. Lisa not required on FPC branch.
 7. **Test performance if claiming it.** Committed/reproducible benchmark;

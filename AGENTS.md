@@ -14,14 +14,15 @@ capable language, not merely to reproduce narrow snippets. Primary value is:
    libraries.
 
 FPC is the first and primary target. **Lisa / Macintosh Pascal (`lisa_`,
-`mac_`) and Turbo Pascal (`tp_`) are a separate development branch**, not a
-per-unit or per-port gate for FPC work. On the downports branch, preserve the
-historical four-target layout (`units/fpc`, `units/lisa_pascal`,
-`units/mac_pascal`, `units/turbo_pascal`; prefix rules in
-`docs/ARCHITECTURE.md`), add NOTICE rows per dialect, and verify dialects
-explicitly. FPC-only additions do not need dialect down-ports. Do not let
-portable-core restrictions for old dialects dominate idiomatic FPC APIs;
-keep those restrictions in down-portable cores on the downports branch.
+`mac_`) and Turbo Pascal (`tp_`) down-ports live on the `downports` branch**
+(removed from `main` 2026-12-10; branch tip preserves them), not a per-unit
+or per-port gate for FPC work. On that branch, preserve the historical layout
+(`units/fpc`, `units/lisa_pascal`, `units/mac_pascal`, `units/turbo_pascal`;
+prefix rules in `docs/ARCHITECTURE.md` on that branch), add NOTICE rows per
+dialect, and verify dialects explicitly. FPC-only additions do not need
+dialect down-ports. Do not let portable-core restrictions for old dialects
+dominate idiomatic FPC APIs; keep those restrictions in down-portable cores
+on the downports branch.
 
 Consult `docs/FPC-COVERAGE.md` for CPython 3.12 stdlib coverage and
 `docs/PLAN.md` for queue/status. Regenerate coverage with
@@ -58,9 +59,9 @@ Steps:
    must come from REAL Python 3.12 output (run it; do not invent values).
 4. Build/run `fpc <Name>.pas && fpc test_<Name>.pas && ./test_<Name>`.
    Runner exits 0. Never weaken a test; fix the unit. Run normal + `-Cr -Co`
-   and the FPC suite; run full `.github/scripts/run_all_suites.sh` before
-   pushing because existing downports must not regress. Lisa additionally
-   requires `python3 src/lisa_lint.py units/lisa_pascal` on downports.
+   and the FPC suite; run full `.github/scripts/run_all_suites.sh` (plain +
+   checked) before pushing. (On the downports branch: also run the dialect
+   suites and `python3 src/lisa_lint.py units/lisa_pascal`.)
 5. Update `NOTICE.md` (attribution + change summary; per-dialect rows only
    for dialect versions added on the downports branch), `docs/PLAN.md`, and
    `docs/FPC-COVERAGE.md`. Performance claims require committed or documented
@@ -101,16 +102,15 @@ Steps:
   Python API. Deferred CPython functionality is a documented gap. Original
   FPC-ergonomic conveniences must be documented as additions. Never silently
   omit scope.
-- **Lisa on downports.** `lisa_` sources stay in Clascal-era subset; run
-  `python3 src/lisa_lint.py units/lisa_pascal` before pushing (CI on
-  downports / shared pushes enforces when run).
+- **Downports branch only.** Dialect dirs (`lisa_`/`mac_`/`tp_`) live on
+  `downports`, not `main`; `lisa_` sources there stay in the Clascal-era
+  subset (`src/lisa_lint.py` there). Don't re-add dialect dirs to main.
 
 ## Current unit status
 
 - **FPC:** 28 ported units + PyTypes infrastructure (29 runners), suites
-  green; full existing cross-target sweep runs currently committed
-  downports. Base64 + ArgParse are FPC-only; shared array types live in
-  `PyTypes`. Re-measure; don't trust summaries.
+  green (plain + checked CI jobs). Dialect down-ports are on `downports`.
+  Shared array types live in `PyTypes`. Re-measure; don't trust summaries.
 - `units/fpc/Statistics/` — M1 exemplar. Goldens from CPython 3.12.
   NormalDist + Spearman `cmRanked` implemented; scope per NOTICE. FPC 3.2.2
   warning-free + tested. Trust `NOTICE.md` over other summaries.

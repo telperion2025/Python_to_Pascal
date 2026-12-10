@@ -1,0 +1,7 @@
+# Golden expressions for units/fpc/Heap (CPython 3.12 heapq;
+# regenerate with: python3 src/golddump.py src/goldens/heapq.txt)
+nlargest2 ::= heapq.nlargest(2, [5.0, 1.0, 4.0, 2.0])
+nsmallest2 ::= heapq.nsmallest(2, [5.0, 1.0, 4.0, 2.0])
+merge_sorted ::= list(heapq.merge([1.0, 3.0], [2.0, 4.0]))
+heappop_min ::= heapq.heappop([1.0, 3.0, 2.0])
+heap_sorted ::= sorted([5.0, 1.0, 4.0, 2.0])

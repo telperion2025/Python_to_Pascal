@@ -21,9 +21,14 @@ expected arguments, spot-checking against the values already there.
 import argparse
 import base64
 import bisect
+import collections
+import csv
+import datetime
 import decimal
 import fractions
 import heapq
+import io
+import itertools
 import json
 import math
 import random as _random
@@ -52,6 +57,11 @@ NAMESPACE = {
     "Fraction": fractions.Fraction,
     "json": json,
     "textwrap": textwrap,
+    "collections": collections,
+    "csv": csv,
+    "datetime": datetime,
+    "io": io,
+    "itertools": itertools,
     "st": statistics,
     "m": math,
 }

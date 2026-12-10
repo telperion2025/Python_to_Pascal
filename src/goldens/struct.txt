@@ -1,0 +1,10 @@
+# Golden expressions for units/fpc/Struct (CPython 3.12 struct;
+# regenerate with: python3 src/golddump.py src/goldens/struct.txt)
+# bytes results render as $-hex byte lists in golddump output.
+pack_3i ::= struct.pack('<3i', 1, 2, 3)
+pack_d ::= struct.pack('<d', 1.5)
+calcsize_3i ::= struct.calcsize('<3i')
+calcsize_d ::= struct.calcsize('<d')
+calcsize_2s ::= struct.calcsize('2s')
+unpack_2i ::= struct.unpack('<2i', struct.pack('<2i', 7, 8))
+pack_big_endian ::= struct.pack('>2h', 1, 2)
