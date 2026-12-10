@@ -6,3 +6,5 @@ lib/
 # test runner binaries only - sources are test_*.pas and must be tracked
 test_*
 !test_*.pas
+# toml-test driver binary (built by src/run_toml_test.py)
+tomltest_driver

@@ -373,6 +373,42 @@ begin
   Result := Bits < 0;
 end;
 
+{ Fast path for %f: compute round(|F| * 10^Prec) in Extended
+  arithmetic, rounding half-up on the Extended product, but only
+  when the fractional part is safely away from the .5 tie boundary
+  (tolerance ~200x the Extended multiplication error bound);
+  near ties (and large magnitudes) the exact BigNum path decides.
+  Returns False to request the exact path. }
+function TryFastFixedDigits(F: Double; Prec: Integer;
+  out Digits: string; out Neg: Boolean): Boolean;
+var
+  A, Scaled, Frac, Pow10E: Extended;
+  IntPart: Int64;
+  Rounded: UInt64;
+  I: Integer;
+begin
+  Result := False;
+  if (Prec < 0) or (Prec > 15) then
+    Exit;
+  Neg := ExactSignBit(F);
+  A := Abs(F);
+  Pow10E := 1.0;
+  for I := 1 to Prec do
+    Pow10E := Pow10E * 10.0;
+  Scaled := Extended(A) * Pow10E;
+  if not (Scaled <= 1.0e16) then
+    Exit;
+  IntPart := Int64(Trunc(Scaled));
+  Frac := Scaled - Extended(IntPart);
+  if Abs(Frac - 0.5) <= Scaled * 1.0e-17 + 1.0e-12 then
+    Exit;  { near a tie: exact path decides }
+  Rounded := UInt64(IntPart);
+  if Frac > 0.5 then
+    Inc(Rounded);
+  Digits := IntToStr(Rounded);
+  Result := True;
+end;
+
 function FormatFloatFixed(F: Double; Prec: Integer; Alt: Boolean): string;
 var
   Digits, IntPart, FracPart: string;
@@ -381,8 +417,11 @@ var
 begin
   if Prec < 0 then
     Prec := 6;
-  Neg := ExactSignBit(F);
-  Digits := ExactRoundScaledAbs(F, Prec);
+  if not TryFastFixedDigits(F, Prec, Digits, Neg) then
+  begin
+    Neg := ExactSignBit(F);
+    Digits := ExactRoundScaledAbs(F, Prec);
+  end;
   if Prec > 0 then
   begin
     if Length(Digits) > Prec then

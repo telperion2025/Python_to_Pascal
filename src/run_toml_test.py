@@ -10,8 +10,11 @@ the suite) is run, matching TomlLib's documented scope; pass --all
 to include TOML 1.1 tests as well (failures there are expected for
 a 1.0 parser).
 
-The suite is cloned to $TOML_TEST_DIR or /tmp/toml-test (depth-1
-clone) if not already present; no network is needed afterwards.
+The suite is pinned to commit 96fd088448ec0f4d9f061c730ed7854399c46faf
+(post-v2.2.0 snapshot the results were verified against) and cloned
+to $TOML_TEST_DIR or /tmp/toml-test-96fd088 if not already present;
+no network is needed afterwards. Set TOML_TEST_DIR to use a
+different/local checkout.
 
 Usage: python3 src/run_toml_test.py [substring ...] [--all]
 """
@@ -30,16 +33,32 @@ DRIVER_SRC = ROOT / 'units/fpc/TomlLib/tomltest_driver.pas'
 DRIVER_BIN = ROOT / 'units/fpc/TomlLib/tomltest_driver'
 
 
+PINNED_COMMIT = '96fd088448ec0f4d9f061c730ed7854399c46faf'
+
+
 def ensure_suite():
-    dest = os.environ.get('TOML_TEST_DIR', '/tmp/toml-test')
-    if (Path(dest) / 'tests').is_dir():
-        return Path(dest)
-    print(f'cloning toml-test into {dest} ...', file=sys.stderr)
-    r = subprocess.run(['git', 'clone', '--depth', '1',
-                        'https://github.com/BurntSushi/toml-test.git', dest])
-    if r.returncode != 0:
-        raise SystemExit('failed to clone toml-test suite')
-    return Path(dest)
+    override = os.environ.get('TOML_TEST_DIR')
+    if override:
+        return Path(override)
+    dest = Path('/tmp') / ('toml-test-' + PINNED_COMMIT[:7])
+    if (dest / 'tests').is_dir():
+        return dest
+    print(f'cloning toml-test@{PINNED_COMMIT[:7]} into {dest} ...',
+          file=sys.stderr)
+    dest.mkdir(parents=True, exist_ok=True)
+    cmds = [
+        ['git', '-C', str(dest), 'init', '-q'],
+        ['git', '-C', str(dest), 'remote', 'add', 'origin',
+         'https://github.com/BurntSushi/toml-test.git'],
+        ['git', '-C', str(dest), 'fetch', '--depth', '1', 'origin',
+         PINNED_COMMIT],
+        ['git', '-C', str(dest), 'checkout', '-q', 'FETCH_HEAD'],
+    ]
+    for c in cmds:
+        r = subprocess.run(c)
+        if r.returncode != 0:
+            raise SystemExit('failed to fetch pinned toml-test suite')
+    return dest
 
 
 def build_driver():
@@ -172,6 +191,7 @@ def main():
         else:
             failures.append((rel, 'accepted invalid TOML'))
 
+    print(f'toml-test suite: {PINNED_COMMIT} (TOML 1.0.0 list)')
     print(f'valid:   {vpass} passed, {len(valid) - vpass} failed (of {len(valid)})')
     print(f'invalid: {ipass} passed, {len(invalid) - ipass} failed (of {len(invalid)})')
     for rel, msg in failures:

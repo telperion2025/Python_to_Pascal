@@ -28,3 +28,18 @@ jobs:
         env:
           FPC_EXTRA_FLAGS: "-Cr -Co -Sew"
         run: sh .github/scripts/run_fpc_suite.sh units/fpc
+
+  toml-test:
+    name: toml-test suite (TomlLib, pinned)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FPC
+        run: sudo apt-get update && sudo apt-get install -y fpc
+      - name: Cache pinned toml-test suite
+        uses: actions/cache@v4
+        with:
+          path: /tmp/toml-test-96fd088
+          key: toml-test-96fd088448ec0f4d9f061c730ed7854399c46faf
+      - name: Run official toml-test suite (TOML 1.0.0 list)
+        run: python3 src/run_toml_test.py

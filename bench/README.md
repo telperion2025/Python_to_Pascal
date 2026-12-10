@@ -42,3 +42,21 @@ builder and Statistics insertion-sort fixes below were found this way).
   `statistics` module (same LCG-derived data).
 - `bench_ndarray` — NDArray unit (`Arange`/`MulScalar`/`AddScalar`/
   `SumAll`) vs NumPy.
+
+## Float formatting (2026-12-11, development Mac, -O3)
+
+`bench_formatfloat` formats 100,000 deterministic doubles four ways
+(no Python pair; SysUtils.Format is the baseline):
+
+| Conversion | FPC (ms / 100k) | Notes |
+| --- | ---: | --- |
+| FormatX `%.2f` (exact, fast path) | 58 | was 485 before the fast path |
+| FormatX `%f` (exact, fast path) | 61 | was 612 |
+| FormatX `%e` (exact) | 1334 | exact-only path, no fast path yet |
+| FormatX `%g` (exact) | 1290 | exact-only path, no fast path yet |
+| SysUtils `%.2f` (baseline) | 52 | half-away rounding, not CPython-exact |
+
+The `%f` fast path uses Extended arithmetic with a wide tie margin
+and falls back to exact BigNum rounding near .5 boundaries and for
+large magnitudes, so output stays bit-identical to the exact path
+(verified: 224 random-double cases vs CPython `%`, 0 mismatches).
