@@ -431,6 +431,54 @@ begin
     StrOf(RangeBytes(3)), 'urlsafe rt');
   Check(HexOf(B64Decode('YQ==')) = '61', 'b64 hex check');
 
+  { ---- a85/b85 goldens (CPython 3.12, 2026-12-10) ---- }
+  CheckStr('', A85Encode(BytesOf(''), False, 0, False, False), 'a85 empty');
+  CheckStr('@/', A85Encode(BytesOf('a'), False, 0, False, False), 'a85 a');
+  CheckStr('@:E_W', A85Encode(BytesOf('abcd'), False, 0, False, False), 'a85 abcd');
+  CheckStr('BOu!rD]j7BEbo7', A85Encode(BytesOf('hello world'), False, 0, False, False),
+    'a85 hello world');
+  CheckStr('z', A85Encode(BytesOf([0, 0, 0, 0]), False, 0, False, False), 'a85 foldnuls z');
+  CheckStr('yy', A85Encode(BytesOf('        '), True, 0, False, False), 'a85 foldspaces y');
+  CheckStr('<~@:E_W~>', A85Encode(BytesOf('abcd'), False, 0, False, True), 'a85 adobe');
+  CheckStr('@/p9-', A85Encode(BytesOf('a'), False, 0, True, False), 'a85 pad');
+  CheckStr('VE', B85Encode(BytesOf('a'), False), 'b85 a');
+  CheckStr('VPa!s', B85Encode(BytesOf('abcd'), False), 'b85 abcd');
+  CheckStr('Xk~0{Zy<MXa%^M', B85Encode(BytesOf('hello world'), False), 'b85 hello world');
+  CheckStr('00000', B85Encode(BytesOf([0, 0, 0, 0]), False), 'b85 zeros');
+  CheckStr('VE_OC', B85Encode(BytesOf('a'), True), 'b85 pad');
+  CheckStr('abcd', StrOf(A85Decode('@:E_W', False, False)), 'a85 decode abcd');
+  CheckStr('abcd', StrOf(A85Decode('<~@:E_W~>', False, True)), 'a85 decode adobe');
+  Check(HexOf(A85Decode('z', False, False)) = '00000000', 'a85 decode z');
+  Check(HexOf(A85Decode('y', True, False)) = '20202020', 'a85 decode foldspaces y');
+  CheckStr('hello world', StrOf(B85Decode('Xk~0{Zy<MXa%^M')), 'b85 decode hello');
+  Check(HexOf(B85Decode('VE_OC')) = '61000000', 'b85 decode padded keeps NULs');
+  Check(StrOf(A85Decode(A85Encode(RangeBytes(255), True, 80, False, True), True, True)) =
+    StrOf(RangeBytes(255)), 'a85 rt adobe wrap foldspaces');
+  Check(StrOf(B85Decode(B85Encode(RangeBytes(255), False))) =
+    StrOf(RangeBytes(255)), 'b85 rt binary');
+  try
+    A85Decode('uuuuu', False, False);
+    Check(False, 'a85 overflow raises (no exception)');
+  except
+    on Ex: EBase64Error do
+      CheckStr('Ascii85 overflow', Ex.Message, 'a85 overflow raises');
+  end;
+  try
+    A85Decode('az!', False, False);
+    Check(False, 'a85 z raises (no exception)');
+  except
+    on Ex: EBase64Error do
+      CheckStr('z inside Ascii85 5-tuple', Ex.Message, 'a85 z raises');
+  end;
+  try
+    B85Decode('~~~~~');
+    Check(False, 'b85 overflow raises (no exception)');
+  except
+    on Ex: EBase64Error do
+      CheckStr('base85 overflow in hunk starting at byte 0', Ex.Message,
+        'b85 overflow raises');
+  end;
+
   { ---- summary ---- }
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

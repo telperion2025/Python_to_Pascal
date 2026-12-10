@@ -37,7 +37,7 @@ Total inventoried public module names: **212**.
 | `asyncio` | needs backend | — | backend required | curated backend |
 | `atexit` | RTL already | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
 | `audioop` | out of scope | — | not currently targeted | curated scope |
-| `base64` | subset | Base64 | b64/b32/b32hex/b16; no a85/b85, legacy uu/xx, or file helpers | units/fpc + per-unit NOTICE/header |
+| `base64` | subset | Base64 | b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers | units/fpc + per-unit NOTICE/header |
 | `bdb` | out of scope | — | not currently targeted | curated scope |
 | `binascii` | subset | Base64 | only base64-related binascii paths; no full binascii suite | units/fpc + per-unit NOTICE/header |
 | `bisect` | subset | Bisect | Double arrays; documented probe behavior; key= status per NOTICE | units/fpc + per-unit NOTICE/header |

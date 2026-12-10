@@ -18,9 +18,12 @@ unit Base64;
   portable core needs no default parameters for down-porting.
 
   v0.1 scope / documented adaptations:
-    - Not ported (documented gaps): a85/b85 (ASCII85/Base85), the
-      legacy uu/xx codecs (encode/decode/encodebytes/decodebytes), and
-      the file-oriented encode/decode helpers.
+    - a85/b85 implemented (2026-12-10): A85Encode/A85Decode(+Ignore) and
+      B85Encode/B85Decode transliterate _85encode + wrappers incl.
+      foldspaces, wrapcol, pad, adobe framing and CPython error messages.
+    - Not ported (documented gaps): the legacy uu/xx codecs
+      (encode/decode/encodebytes/decodebytes) and the file-oriented
+      encode/decode helpers.
     - b64decode lenient mode reproduces binascii.a2b_base64 (CPython
       3.12) streaming semantics: non-alphabet bytes are discarded;
       '=' padding inside a quantum is skipped or completes it; once a
@@ -72,6 +75,14 @@ function B32HexDecode(const S: string; CaseFold: Boolean): TByteArray;
 
 function B16Encode(const Data: TByteArray): string;
 function B16Decode(const S: string; CaseFold: Boolean): TByteArray;
+
+function A85Encode(const Data: TByteArray; FoldSpaces: Boolean;
+  WrapCol: Integer; Pad: Boolean; Adobe: Boolean): string;
+function A85Decode(const S: string; FoldSpaces: Boolean; Adobe: Boolean): TByteArray;
+function A85DecodeIgnore(const S: string; FoldSpaces: Boolean; Adobe: Boolean;
+  const IgnoreChars: string): TByteArray;
+function B85Encode(const Data: TByteArray; Pad: Boolean): string;
+function B85Decode(const S: string): TByteArray;
 
 implementation
 
@@ -538,6 +549,273 @@ begin    { raise sites marked }
     Out[I] := Byte((Hi shl 4) or Lo);
   end;
   Result := Out;
+end;
+
+{ ---- base85 (a85/b85) ---- }
+
+const
+  B85Alphabet = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz!#$%&()*+-;<=>?@^_`{|}~';
+
+function A85AlphabetStr: string;
+begin
+  Result := '!' + '"' + '#$%&' + Chr(39) +
+    '()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstu';
+end;
+
+function Encode85Word(W: UInt32; const Alphabet: string): string;
+var
+  D: array[0..4] of Integer;
+  I: Integer;
+  W2: UInt32;
+begin
+  W2 := W;
+  for I := 4 downto 0 do
+  begin
+    D[I] := Integer(W2 mod 85);
+    W2 := W2 div 85;
+  end;
+  Result := '';
+  for I := 0 to 4 do
+    Result := Result + Alphabet[D[I] + 1];
+end;
+
+function Encode85Core(const Data: TByteArray; const Alphabet: string;
+  Pad, FoldNuls, FoldSpaces: Boolean): string;
+var
+  N, Padding, I, WordCount: Integer;
+  Buf: TByteArray;
+  W: UInt32;
+  Chunks: array of string;
+  Chunk: string;
+begin
+  N := Length(Data);
+  Padding := (4 - (N mod 4)) mod 4;  { Pascal mod keeps dividend sign }
+  SetLength(Buf, N + Padding);
+  for I := 0 to N - 1 do
+    Buf[I] := Data[I];
+  for I := N to High(Buf) do
+    Buf[I] := 0;
+  WordCount := Length(Buf) div 4;
+  Chunks := nil;
+  for I := 0 to WordCount - 1 do
+  begin
+    W := (UInt32(Buf[4 * I]) shl 24) or (UInt32(Buf[4 * I + 1]) shl 16) or
+      (UInt32(Buf[4 * I + 2]) shl 8) or UInt32(Buf[4 * I + 3]);
+    if FoldNuls and (W = 0) then
+      Chunk := 'z'
+    else if FoldSpaces and (W = $20202020) then
+      Chunk := 'y'
+    else
+      Chunk := Encode85Word(W, Alphabet);
+    SetLength(Chunks, Length(Chunks) + 1);
+    Chunks[High(Chunks)] := Chunk;
+  end;
+  if (Padding > 0) and not Pad and (Length(Chunks) > 0) then
+  begin
+    if Chunks[High(Chunks)] = 'z' then
+      Chunks[High(Chunks)] := StringOfChar(Alphabet[1], 5);
+    SetLength(Chunks[High(Chunks)],
+      Length(Chunks[High(Chunks)]) - Padding);
+  end;
+  Result := '';
+  for I := 0 to High(Chunks) do
+    Result := Result + Chunks[I];
+end;
+
+function A85Encode(const Data: TByteArray; FoldSpaces: Boolean;
+  WrapCol: Integer; Pad: Boolean; Adobe: Boolean): string;
+var
+  R: string;
+  Chunks: TStringArray;
+  I, WC: Integer;
+  LastLen: Integer;
+begin
+  R := Encode85Core(Data, A85AlphabetStr, Pad, True, FoldSpaces);
+  if Adobe then
+    R := '<~' + R;
+  if WrapCol <> 0 then
+  begin
+    WC := WrapCol;
+    if Adobe then
+    begin
+      if WC < 2 then
+        WC := 2;
+    end
+    else if WC < 1 then
+      WC := 1;
+    Chunks := nil;
+    I := 1;
+    while I <= Length(R) do
+    begin
+      SetLength(Chunks, Length(Chunks) + 1);
+      Chunks[High(Chunks)] := Copy(R, I, WC);
+      Inc(I, WC);
+    end;
+    if Adobe and (Length(Chunks) > 0) then
+    begin
+      LastLen := Length(Chunks[High(Chunks)]);
+      if LastLen + 2 > WC then
+      begin
+        SetLength(Chunks, Length(Chunks) + 1);
+        Chunks[High(Chunks)] := '';
+      end;
+    end;
+    R := '';
+    for I := 0 to High(Chunks) do
+    begin
+      if I > 0 then
+        R := R + #10;
+      R := R + Chunks[I];
+    end;
+  end;
+  if Adobe then
+    R := R + '~>';
+  Result := R;
+end;
+
+function AppendBytes(var Out: TByteArray; const B: array of Byte): Integer;
+var
+  I: Integer;
+begin
+  Result := Length(Out);
+  SetLength(Out, Length(Out) + Length(B));
+  for I := 0 to High(B) do
+    Out[Result + I] := B[I];
+end;
+
+function A85DecodeIgnore(const S: string; FoldSpaces: Boolean; Adobe: Boolean;
+  const IgnoreChars: string): TByteArray;
+var
+  B: string;
+  I, Padding: Integer;
+  Curr: array of Byte;
+  J: Integer;
+  Out: TByteArray;
+  Acc: UInt64;
+  WordBytes: array[0..3] of Byte;
+  C: Byte;
+begin    { raise sites marked }
+  B := S;
+  if Adobe then
+  begin
+    if (Length(B) < 2) or (Copy(B, Length(B) - 1, 2) <> '~>') then
+      raise EBase64Error.Create(
+        'Ascii85 encoded byte sequences must end with b''~>''');
+    if Copy(B, 1, 2) = '<~' then
+      B := Copy(B, 3, Length(B) - 4)
+    else
+      B := Copy(B, 1, Length(B) - 2);
+  end;
+  Out := nil;
+  Curr := nil;
+  { loop over B + 'uuuu' }
+  for I := 1 to Length(B) + 4 do
+  begin
+    if I <= Length(B) then
+      C := Byte(Ord(B[I]))
+    else
+      C := Byte(Ord('u'));
+    if (C >= Byte(Ord('!'))) and (C <= Byte(Ord('u'))) then
+    begin
+      SetLength(Curr, Length(Curr) + 1);
+      Curr[High(Curr)] := C;
+      if Length(Curr) = 5 then
+      begin
+        Acc := 0;
+        for J := 0 to 4 do
+          Acc := Acc * 85 + UInt64(Curr[J] - 33);
+        if Acc > $FFFFFFFF then
+          raise EBase64Error.Create('Ascii85 overflow');
+        WordBytes[0] := Byte((Acc shr 24) and $FF);
+        WordBytes[1] := Byte((Acc shr 16) and $FF);
+        WordBytes[2] := Byte((Acc shr 8) and $FF);
+        WordBytes[3] := Byte(Acc and $FF);
+        AppendBytes(Out, WordBytes);
+        Curr := nil;
+      end;
+    end
+    else if C = Byte(Ord('z')) then
+    begin
+      if Length(Curr) > 0 then
+        raise EBase64Error.Create('z inside Ascii85 5-tuple');
+      AppendBytes(Out, [0, 0, 0, 0]);
+    end
+    else if FoldSpaces and (C = Byte(Ord('y'))) then
+    begin
+      if Length(Curr) > 0 then
+        raise EBase64Error.Create('y inside Ascii85 5-tuple');
+      AppendBytes(Out, [$20, $20, $20, $20]);
+    end
+    else if Pos(Chr(C), IgnoreChars) > 0 then
+      Continue
+    else
+      raise EBase64Error.CreateFmt('Non-Ascii85 digit found: %s', [Chr(C)]);
+  end;
+  Padding := 4 - Length(Curr);
+  if Padding > 0 then
+    SetLength(Out, Length(Out) - Padding);
+  Result := Out;
+end;
+
+function A85Decode(const S: string; FoldSpaces: Boolean; Adobe: Boolean): TByteArray;
+begin
+  Result := A85DecodeIgnore(S, FoldSpaces, Adobe, ' ' + #9 + #10 + #13 + #11);
+end;
+
+function B85Encode(const Data: TByteArray; Pad: Boolean): string;
+begin
+  Result := Encode85Core(Data, B85Alphabet, Pad, False, False);
+end;
+
+function B85Value(C: Char): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 1 to Length(B85Alphabet) do
+    if B85Alphabet[I] = C then
+    begin
+      Result := I - 1;
+      Exit;
+    end;
+end;
+
+function B85Decode(const S: string): TByteArray;
+var
+  B: string;
+  Padding, I, J: Integer;
+  Acc: UInt64;
+  V: Integer;
+  WordBytes: array[0..3] of Byte;
+begin    { raise sites marked }
+  B := S;
+  Padding := (5 - (Length(B) mod 5)) mod 5;  { Pascal mod keeps dividend sign }
+  B := B + StringOfChar('~', Padding);
+  Result := nil;
+  I := 1;
+  while I <= Length(B) do
+  begin
+    Acc := 0;
+    for J := 0 to 4 do
+    begin
+      V := B85Value(B[I + J]);
+      if V < 0 then
+        raise EBase64Error.CreateFmt('bad base85 character at position %d',
+          [I - 1 + J]);
+      Acc := Acc * 85 + UInt64(V);
+    end;
+    if Acc > $FFFFFFFF then
+      raise EBase64Error.CreateFmt('base85 overflow in hunk starting at byte %d',
+        [I - 1]);
+    WordBytes[0] := Byte((Acc shr 24) and $FF);
+    WordBytes[1] := Byte((Acc shr 16) and $FF);
+    WordBytes[2] := Byte((Acc shr 8) and $FF);
+    WordBytes[3] := Byte(Acc and $FF);
+    AppendBytes(Result, WordBytes);
+    Inc(I, 5);
+  end;
+  if Padding > 0 then
+    SetLength(Result, Length(Result) - Padding);
 end;
 
 end.
