@@ -108,6 +108,7 @@ harness) and MicroPython-style electronics work.
 | 2 | fnmatch | FnMatch | Subset (translate byte-exact + direct matcher; see NOTICE) |
 | 2 | glob | Glob | Subset (host glob + escape; no dir_fd; see NOTICE) |
 | 2 | shlex | Shlex | Subset (split/quote/join + string lexer; see NOTICE) |
+| 2 | tomllib | TomlLib | Subset (TOML 1.0 core; datetimes as text; see NOTICE) |
 | 2 | machine, time (MicroPython) | MachineX | HAL: digital I/O, timing/pulse measurement, delays — portable interface, per-target hardware backends |
 
 Doctrine for this field: FPC protocol + state-machine logic first;

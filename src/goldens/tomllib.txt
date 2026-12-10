@@ -1,0 +1,14 @@
+# Golden expressions for units/fpc/TomlLib (CPython 3.12 tomllib;
+# regenerate with: python3 src/golddump.py src/goldens/tomllib.txt)
+# NOTE: FPC TomlLib stores datetimes as canonical text (see NOTICE);
+# loads() results below are Python objects for reference.
+load_int ::= tomllib.loads('a = 1')['a']
+load_string ::= tomllib.loads('a = "x"')['a']
+load_float ::= tomllib.loads('a = 1.5')['a']
+load_bool ::= tomllib.loads('a = true')['a']
+load_hex ::= tomllib.loads('a = 0xFF')['a']
+load_array ::= tomllib.loads('a = [1, 2]')['a']
+load_table ::= tomllib.loads('[t]\nx = 1')['t']['x']
+load_dotted ::= tomllib.loads('a.b = 2')['a']['b']
+load_date ::= str(tomllib.loads('a = 1979-05-27')['a'])
+load_datetime ::= str(tomllib.loads('a = 1979-05-27T07:32:00Z')['a'])

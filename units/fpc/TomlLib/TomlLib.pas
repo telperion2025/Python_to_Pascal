@@ -1,0 +1,1425 @@
+unit TomlLib;
+
+{ TomlLib - Free Pascal port of Python's tomllib module (TOML 1.0 subset).
+
+  Translated from CPython Lib/tomllib/_parser.py + _re.py (3.12 branch,
+  SHA 40533a4). FPC adaptations (documented in NOTICE):
+    - Values form a TTomlValue tree (tkString/tkInt/tkFloat/tkBool/
+      tkDateTime/tkArray/tkTable) instead of Python objects.
+    - Datetimes/dates/times are stored as tkDateTime with canonical
+      text (date as-is; time as-is; datetime joined with 'T', offset
+      preserved with 'Z' upper-cased) instead of datetime objects.
+    - Integers are Int64 (out-of-range is an error here; CPython is
+      arbitrary precision).
+    - Errors raise ETomllibError with CPython-style messages and
+      line/column suffixes where feasible; exact positions for every
+      error path are approximated.
+
+  Implemented: key/value pairs, dotted/quoted keys, [table] and
+  [[array-of-tables]] headers with duplicate-definition checks,
+  basic/literal single-line and multiline strings with escapes,
+  integers (dec/hex/oct/bin, underscore rules), floats (fraction/
+  exponent/inf/nan, underscores), booleans, dates/times/datetimes
+  (validated), arrays (nested, comments, trailing commas), inline
+  tables. See NOTICE.md for remaining gaps. }
+
+{$mode objfpc}{$H+}
+
+interface
+
+uses
+  SysUtils, Math, PyTypes;
+
+type
+  ETomllibError = class(EArgumentException);
+
+  TTomlKind = (tkString, tkInt, tkFloat, tkBool, tkDateTime, tkArray, tkTable);
+
+  TTomlValue = record
+    Kind: TTomlKind;
+    S: string;
+    I: Int64;
+    F: Double;
+    B: Boolean;
+    Items: array of TTomlValue;      { tkArray }
+    Keys: TStringArray;              { tkTable }
+    Vals: array of TTomlValue;       { tkTable }
+    Explicit: Boolean;               { header-defined table }
+    Frozen: Boolean;                 { inline/dotted-closed table }
+  end;
+
+function TomlLoads(const S: string): TTomlValue;
+function TomlIsTable(const V: TTomlValue): Boolean;
+function TomlFindKey(const V: TTomlValue; const Key: string): Integer;
+function TomlGet(const V: TTomlValue; const Key: string;
+  out Value: TTomlValue): Boolean;
+function TomlKindName(Kind: TTomlKind): string;
+
+implementation
+
+type
+  TParser = class
+  private
+    FSrc: string;
+    FPos: Integer;  { 1-based }
+    FRoot: TTomlValue;
+    FHeader: TStringArray;
+    function AtEnd: Boolean;
+    function Ch: Char;
+    function ChAt(Offset: Integer): Char;
+    function StartsWith(const Sub: string): Boolean;
+    function Err(const Msg: string): ETomllibError;
+    procedure SkipWs;
+    procedure SkipWsNewlines;
+    procedure SkipComment;
+    procedure SkipArrayWs;
+    function ParseKey: TStringArray;
+    function ParseKeyPart: string;
+    function ParseBasicEscaped(InMultiline: Boolean): string;
+    function ParseOneLineBasic: string;
+    function ParseLiteral: string;
+    function ParseMultiline(Literal: Boolean): string;
+    function ParseValue: TTomlValue;
+    function ParseArray: TTomlValue;
+    function ParseInlineTable: TTomlValue;
+    function TryParseDateTime(out Value: TTomlValue): Boolean;
+    function TryParseLocalTime(out Value: TTomlValue): Boolean;
+    function TryParseNumber(out Value: TTomlValue): Boolean;
+    function IsLeap(Year: Integer): Boolean;
+    function DaysInMonth(Year, Month: Integer): Integer;
+    procedure InsertKeyVal(TableIdxPath: TStringArray;
+      const KeyPath: TStringArray; const Value: TTomlValue);
+    procedure ApplyHeader(const Path: TStringArray; IsArray: Boolean);
+    procedure EnsureHeader(var Tbl: TTomlValue; const Path: TStringArray;
+      Depth: Integer; IsArray: Boolean);
+    procedure KeyValueRule;
+  public
+    constructor Create(const S: string); reintroduce;
+    function Execute: TTomlValue;
+  end;
+
+function TomlIsTable(const V: TTomlValue): Boolean;
+begin
+  Result := V.Kind = tkTable;
+end;
+
+function TomlKindName(Kind: TTomlKind): string;
+begin
+  case Kind of
+    tkString: Result := 'string';
+    tkInt: Result := 'int';
+    tkFloat: Result := 'float';
+    tkBool: Result := 'bool';
+    tkDateTime: Result := 'datetime';
+    tkArray: Result := 'array';
+  else
+    Result := 'table';
+  end;
+end;
+
+function TomlFindKey(const V: TTomlValue; const Key: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if V.Kind <> tkTable then
+    Exit;
+  for I := 0 to High(V.Keys) do
+    if V.Keys[I] = Key then
+    begin
+      Result := I;
+      Exit;
+    end;
+end;
+
+function TomlGet(const V: TTomlValue; const Key: string;
+  out Value: TTomlValue): Boolean;
+var
+  Idx: Integer;
+begin
+  Idx := TomlFindKey(V, Key);
+  if Idx < 0 then
+  begin
+    Value.Kind := tkString;
+    Value.S := '';
+    Value.I := 0;
+    Value.F := 0;
+    Value.B := False;
+    Value.Items := nil;
+    Value.Keys := nil;
+    Value.Vals := nil;
+    Value.Explicit := False;
+    Value.Frozen := False;
+    Result := False;
+  end
+  else
+  begin
+    Value := V.Vals[Idx];
+    Result := True;
+  end;
+end;
+
+function NewTable: TTomlValue;
+begin
+  Result.Kind := tkTable;
+  Result.S := '';
+  Result.I := 0;
+  Result.F := 0;
+  Result.B := False;
+  Result.Items := nil;
+  Result.Keys := nil;
+  Result.Vals := nil;
+  Result.Explicit := False;
+  Result.Frozen := False;
+end;
+
+function NewString(const S: string): TTomlValue;
+begin
+  Result := NewTable;
+  Result.Kind := tkString;
+  Result.S := S;
+end;
+
+{ ---- parser ---- }
+
+constructor TParser.Create(const S: string);
+begin
+  inherited Create;
+  FSrc := StringReplace(S, #13#10, #10, [rfReplaceAll]);
+  FPos := 1;
+  FRoot := NewTable;
+  FHeader := nil;
+end;
+
+function TParser.AtEnd: Boolean;
+begin
+  Result := FPos > Length(FSrc);
+end;
+
+function TParser.Ch: Char;
+begin
+  if AtEnd then
+    Result := #0
+  else
+    Result := FSrc[FPos];
+end;
+
+function TParser.ChAt(Offset: Integer): Char;
+begin
+  if (FPos + Offset >= 1) and (FPos + Offset <= Length(FSrc)) then
+    Result := FSrc[FPos + Offset]
+  else
+    Result := #0;
+end;
+
+function TParser.StartsWith(const Sub: string): Boolean;
+begin
+  Result := Copy(FSrc, FPos, Length(Sub)) = Sub;
+end;
+
+function TParser.Err(const Msg: string): ETomllibError;
+var
+  Line, Col, I: Integer;
+begin
+  if AtEnd then
+  begin
+    Result := ETomllibError.Create(Msg + ' (at end of document)');
+    Exit;
+  end;
+  Line := 1;
+  Col := 1;
+  for I := 1 to FPos - 1 do
+  begin
+    if FSrc[I] = #10 then
+    begin
+      Inc(Line);
+      Col := 1;
+    end
+    else
+      Inc(Col);
+  end;
+  { CPython column counts from last newline; our Col already 1-based-ish }
+  Result := ETomllibError.CreateFmt('%s (at line %d, column %d)', [Msg, Line, Col]);
+end;
+
+procedure TParser.SkipWs;
+begin
+  while not AtEnd and (Ch in [' ', #9]) do
+    Inc(FPos);
+end;
+
+procedure TParser.SkipComment;
+begin
+  if Ch <> '#' then
+    Exit;
+  while not AtEnd and (Ch <> #10) do
+    Inc(FPos);
+end;
+
+procedure TParser.SkipArrayWs;
+begin
+  while not AtEnd do
+  begin
+    if Ch in [' ', #9, #10] then
+      Inc(FPos)
+    else if Ch = '#' then
+      SkipComment
+    else
+      Break;
+  end;
+end;
+
+procedure TParser.SkipWsNewlines;
+begin
+  SkipArrayWs;
+end;
+
+function IsBareKeyChar(C: Char): Boolean;
+begin
+  Result := (C in ['A'..'Z', 'a'..'z', '0'..'9', '_', '-']);
+end;
+
+{ ---- table navigation helpers (operate on records by index paths) ---- }
+
+procedure TableSet(var_tbl: TTomlValue; Idx: Integer; const Value: TTomlValue);
+begin
+  var_tbl.Vals[Idx] := Value;
+end;
+
+function TableAdd(var var_tbl: TTomlValue; const Key: string;
+  const Value: TTomlValue): Integer;
+begin
+  SetLength(var_tbl.Keys, Length(var_tbl.Keys) + 1);
+  SetLength(var_tbl.Vals, Length(var_tbl.Vals) + 1);
+  Result := High(var_tbl.Keys);
+  var_tbl.Keys[Result] := Key;
+  var_tbl.Vals[Result] := Value;
+end;
+
+{ Navigate/create subtables along Path in Root. Returns index-path encoded
+  as the table found (by reference problem: Pascal records in arrays are
+  copied on access, so we navigate by re-finding each hop at insert time
+  instead of holding pointers). }
+function NavigatePathText(const Path: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Path) do
+  begin
+    if I > 0 then
+      Result := Result + '.';
+    Result := Result + Path[I];
+  end;
+end;
+
+{ ---- key parsing ---- }
+
+function TParser.ParseKeyPart: string;
+var
+  Start: Integer;
+begin
+  SkipWs;
+  if AtEnd then
+    raise Err('Invalid initial character for a key part');
+  if Ch = '"' then
+  begin
+    Result := ParseOneLineBasic;
+    Exit;
+  end;
+  if Ch = '''' then
+  begin
+    Result := ParseLiteral;
+    Exit;
+  end;
+  if not IsBareKeyChar(Ch) then
+    raise Err('Invalid initial character for a key part');
+  Start := FPos;
+  while not AtEnd and IsBareKeyChar(Ch) do
+    Inc(FPos);
+  Result := Copy(FSrc, Start, FPos - Start);
+end;
+
+function TParser.ParseKey: TStringArray;
+begin
+  Result := nil;
+  while True do
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := ParseKeyPart;
+    SkipWs;
+    if Ch <> '.' then
+      Break;
+    Inc(FPos);
+  end;
+end;
+
+{ ---- strings ---- }
+
+function HexVal(C: Char): Integer;
+begin
+  if (C >= '0') and (C <= '9') then
+    Result := Ord(C) - Ord('0')
+  else if (C >= 'a') and (C <= 'f') then
+    Result := Ord(C) - Ord('a') + 10
+  else if (C >= 'A') and (C <= 'F') then
+    Result := Ord(C) - Ord('A') + 10
+  else
+    Result := -1;
+end;
+
+function CpToUtf8(CP: Integer): string;
+begin
+  if CP < $80 then
+    Result := Chr(CP)
+  else if CP < $800 then
+    Result := Chr($C0 or (CP shr 6)) + Chr($80 or (CP and $3F))
+  else if CP < $10000 then
+    Result := Chr($E0 or (CP shr 12)) +
+      Chr($80 or ((CP shr 6) and $3F)) + Chr($80 or (CP and $3F))
+  else
+    Result := Chr($F0 or (CP shr 18)) +
+      Chr($80 or ((CP shr 12) and $3F)) +
+      Chr($80 or ((CP shr 6) and $3F)) + Chr($80 or (CP and $3F));
+end;
+
+function TParser.ParseBasicEscaped(InMultiline: Boolean): string;
+var
+  E: Char;
+  CP, I, HV: Integer;
+begin
+  { FPos at char after backslash; multiline line-ending handled by caller }
+  Result := '';
+  if AtEnd then
+    raise Err('Unterminated string');
+  E := Ch;
+  case E of
+    'b': begin Result := #8; Inc(FPos); end;
+    't': begin Result := #9; Inc(FPos); end;
+    'n': begin Result := #10; Inc(FPos); end;
+    'f': begin Result := #12; Inc(FPos); end;
+    'r': begin Result := #13; Inc(FPos); end;
+    '"': begin Result := '"'; Inc(FPos); end;
+    '\': begin Result := '\'; Inc(FPos); end;
+    'u', 'U':
+      begin
+        if E = 'u' then
+        begin
+          CP := 0;
+          Inc(FPos);
+          for I := 1 to 4 do
+          begin
+            if AtEnd then
+              raise Err('Unterminated string');
+            HV := HexVal(Ch);
+            if HV < 0 then
+              raise Err('Invalid escape sequence');
+            CP := CP * 16 + HV;
+            Inc(FPos);
+          end;
+        end
+        else
+        begin
+          CP := 0;
+          Inc(FPos);
+          for I := 1 to 8 do
+          begin
+            if AtEnd then
+              raise Err('Unterminated string');
+            HV := HexVal(Ch);
+            if HV < 0 then
+              raise Err('Invalid escape sequence');
+            CP := CP * 16 + HV;
+            Inc(FPos);
+          end;
+        end;
+        if (CP > $10FFFF) or ((CP >= $D800) and (CP <= $DFFF)) then
+          raise Err('Invalid Unicode scalar value');
+        Result := CpToUtf8(CP);
+      end;
+  else
+    raise Err('Invalid escape sequence');
+  end;
+  if InMultiline then
+    ;  { multiline line-ending backslash handled in ParseMultiline }
+end;
+
+function TParser.ParseOneLineBasic: string;
+begin
+  { FPos at opening '"' }
+  Inc(FPos);
+  Result := '';
+  while True do
+  begin
+    if AtEnd then
+      raise Err('Unterminated string');
+    if Ch = #10 then
+      raise Err('Unterminated string');
+    if Ch = '"' then
+    begin
+      Inc(FPos);
+      Break;
+    end;
+    if Ch = '\' then
+    begin
+      Inc(FPos);
+      Result := Result + ParseBasicEscaped(False);
+      Continue;
+    end;
+    if (Ord(Ch) < $20) and (Ch <> #9) then
+      raise Err('Invalid character in string');
+    Result := Result + Ch;
+    Inc(FPos);
+  end;
+end;
+
+function TParser.ParseLiteral: string;
+begin
+  Inc(FPos);  { opening ' }
+  Result := '';
+  while True do
+  begin
+    if AtEnd then
+      raise Err('Unterminated string');
+    if Ch = #10 then
+      raise Err('Unterminated string');
+    if Ch = '''' then
+    begin
+      Inc(FPos);
+      Break;
+    end;
+    Result := Result + Ch;
+    Inc(FPos);
+  end;
+end;
+
+function TParser.ParseMultiline(Literal: Boolean): string;
+var
+  Quote: Char;
+  RunLen: Integer;
+  SavePos: Integer;
+begin
+  if Literal then
+    Quote := ''''
+  else
+    Quote := '"';
+  Inc(FPos, 3);  { opening triple }
+  if Ch = #10 then
+    Inc(FPos);
+  Result := '';
+  while True do
+  begin
+    if AtEnd then
+      raise Err('Unterminated string');
+    if Ch = Quote then
+    begin
+      RunLen := 0;
+      while (not AtEnd) and (Ch = Quote) do
+      begin
+        Inc(RunLen);
+        Inc(FPos);
+      end;
+      if RunLen >= 3 then
+      begin
+        if RunLen > 3 then
+        begin
+          if RunLen = 4 then
+            Result := Result + Quote
+          else
+            Result := Result + Quote + Quote;
+          { runs >5: extras become following tokens (error upstream) }
+        end;
+        Break;
+      end
+      else
+      begin
+        { 1-2 quotes are content }
+        Result := Result + StringOfChar(Quote, RunLen);
+        Continue;
+      end;
+    end;
+    if (not Literal) and (Ch = '\') then
+    begin
+      { line-ending backslash? }
+      SavePos := FPos + 1;
+      while (SavePos <= Length(FSrc)) and (FSrc[SavePos] in [' ', #9]) do
+        Inc(SavePos);
+      if (SavePos <= Length(FSrc)) and (FSrc[SavePos] = #10) then
+      begin
+        FPos := SavePos + 1;
+        { skip all whitespace incl newlines }
+        while (not AtEnd) and (Ch in [' ', #9, #10]) do
+          Inc(FPos);
+        Continue;
+      end;
+      Inc(FPos);
+      Result := Result + ParseBasicEscaped(True);
+      Continue;
+    end;
+    Result := Result + Ch;
+    Inc(FPos);
+  end;
+end;
+
+{ ---- numbers/datetimes ---- }
+
+function IsDigitCh(C: Char): Boolean;
+begin
+  Result := (C >= '0') and (C <= '9');
+end;
+
+function TParser.IsLeap(Year: Integer): Boolean;
+begin
+  Result := ((Year mod 4 = 0) and (Year mod 100 <> 0)) or (Year mod 400 = 0);
+end;
+
+function TParser.DaysInMonth(Year, Month: Integer): Integer;
+const
+  Days: array[1..12] of Integer = (31,28,31,30,31,30,31,31,30,31,30,31);
+begin
+  if Month = 2 then
+  begin
+    if IsLeap(Year) then
+      Result := 29
+    else
+      Result := 28;
+  end
+  else
+    Result := Days[Month];
+end;
+
+function Digits2(const S: string; P1: Integer): Integer;
+begin
+  { P1 1-based position of first digit; caller guarantees digits }
+  Result := (Ord(S[P1]) - Ord('0')) * 10 + (Ord(S[P1 + 1]) - Ord('0'));
+end;
+
+function AllDigits(const S: string; A, B: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  for I := A to B do
+    if not IsDigitCh(S[I]) then
+      Exit(False);
+end;
+
+function TParser.TryParseDateTime(out Value: TTomlValue): Boolean;
+var
+  P0: Integer;
+  Year, Month, Day, Hour, Min, Sec: Integer;
+  Frac: string;
+  OffSign: Char;
+  OffH, OffM: Integer;
+  HasTime, HasOffset: Boolean;
+  DatePart, TimePart, OffPart: string;
+  S0: Integer;
+begin
+  Result := False;
+  P0 := FPos;
+  { need at least YYYY-MM-DD }
+  if Length(FSrc) - FPos + 1 < 10 then
+    Exit;
+  if not AllDigits(FSrc, FPos, FPos + 3) then
+    Exit;
+  if FSrc[FPos + 4] <> '-' then
+    Exit;
+  if not AllDigits(FSrc, FPos + 5, FPos + 6) then
+    Exit;
+  if FSrc[FPos + 7] <> '-' then
+    Exit;
+  if not AllDigits(FSrc, FPos + 8, FPos + 9) then
+    Exit;
+  Year := StrToInt(Copy(FSrc, FPos, 4));
+  Month := Digits2(FSrc, FPos + 5);
+  Day := Digits2(FSrc, FPos + 8);
+  if (Month < 1) or (Month > 12) or (Day < 1) or (Day > 31) then
+    Exit;
+  Inc(FPos, 10);
+  DatePart := Format('%.4d-%.2d-%.2d', [Year, Month, Day]);
+  HasTime := False;
+  HasOffset := False;
+  Frac := '';
+  OffSign := #0;
+  OffH := 0;
+  OffM := 0;
+  if (not AtEnd) and (Ch in ['T', 't', ' ']) then
+  begin
+    { lookahead for time: HH:MM:SS }
+    if (Length(FSrc) - FPos >= 8) and
+       AllDigits(FSrc, FPos + 1, FPos + 2) and (FSrc[FPos + 3] = ':') and
+       AllDigits(FSrc, FPos + 4, FPos + 5) and (FSrc[FPos + 6] = ':') and
+       AllDigits(FSrc, FPos + 7, FPos + 8) then
+    begin
+      Hour := Digits2(FSrc, FPos + 1);
+      Min := Digits2(FSrc, FPos + 4);
+      Sec := Digits2(FSrc, FPos + 7);
+      if (Hour > 23) or (Min > 59) or (Sec > 59) then
+        Exit;  { leave pos at date end; caller treats as date + junk }
+      Inc(FPos, 9);
+      HasTime := True;
+      if (not AtEnd) and (Ch = '.') then
+      begin
+        S0 := FPos;
+        Inc(FPos);
+        while (not AtEnd) and IsDigitCh(Ch) do
+          Inc(FPos);
+        if FPos = S0 + 1 then
+        begin
+          FPos := P0;
+          Exit;
+        end;
+        Frac := Copy(FSrc, S0, FPos - S0);
+      end;
+      if (not AtEnd) and ((Ch = 'Z') or (Ch = 'z')) then
+      begin
+        HasOffset := True;
+        OffSign := 'Z';
+        Inc(FPos);
+      end
+      else if (not AtEnd) and ((Ch = '+') or (Ch = '-')) and
+              (Length(FSrc) - FPos >= 5) and
+              AllDigits(FSrc, FPos + 1, FPos + 2) and
+              (FSrc[FPos + 3] = ':') and AllDigits(FSrc, FPos + 4, FPos + 5) then
+      begin
+        OffSign := Ch;
+        OffH := Digits2(FSrc, FPos + 1);
+        OffM := Digits2(FSrc, FPos + 4);
+        if (OffH > 23) or (OffM > 59) then
+        begin
+          FPos := P0;
+          Exit;
+        end;
+        HasOffset := True;
+        Inc(FPos, 6);
+      end;
+    end;
+  end;
+  { validate real calendar date }
+  if (Day > DaysInMonth(Year, Month)) then
+    raise Err('Invalid date or datetime');
+  Value := NewTable;
+  Value.Kind := tkDateTime;
+  if HasTime then
+  begin
+    TimePart := Format('%.2d:%.2d:%.2d', [Hour, Min, Sec]) + Frac;
+    if HasOffset then
+    begin
+      if OffSign = 'Z' then
+        OffPart := 'Z'
+      else
+        OffPart := OffSign + Format('%.2d:%.2d', [OffH, OffM]);
+    end
+    else
+      OffPart := '';
+    Value.S := DatePart + 'T' + TimePart + OffPart;
+  end
+  else
+    Value.S := DatePart;
+  Result := True;
+end;
+
+function TParser.TryParseLocalTime(out Value: TTomlValue): Boolean;
+var
+  Hour, Min, Sec: Integer;
+  Frac: string;
+  TokStart: Integer;
+begin
+  Result := False;
+  TokStart := FPos;
+  if Length(FSrc) - FPos + 1 < 8 then
+    Exit;
+  if not (AllDigits(FSrc, FPos, FPos + 1) and (FSrc[FPos + 2] = ':') and
+          AllDigits(FSrc, FPos + 3, FPos + 4) and (FSrc[FPos + 5] = ':') and
+          AllDigits(FSrc, FPos + 6, FPos + 7)) then
+    Exit;
+  Hour := Digits2(FSrc, FPos);
+  Min := Digits2(FSrc, FPos + 3);
+  Sec := Digits2(FSrc, FPos + 6);
+  if (Hour > 23) or (Min > 59) or (Sec > 59) then
+  begin
+    FPos := TokStart;
+    Exit;
+  end;
+  Inc(FPos, 8);
+  Frac := '';
+  if (not AtEnd) and (Ch = '.') then
+  begin
+    Inc(FPos);
+    if AtEnd or not IsDigitCh(Ch) then
+    begin
+      FPos := TokStart;
+      Exit;
+    end;
+    Frac := '.';
+    while not AtEnd and IsDigitCh(Ch) do
+    begin
+      Frac := Frac + Ch;
+      Inc(FPos);
+    end;
+  end;
+  Value := NewTable;
+  Value.Kind := tkDateTime;
+  Value.S := Format('%.2d:%.2d:%.2d', [Hour, Min, Sec]) + Frac;
+  Result := True;
+end;
+
+function UnderscoreDigitsOk(const Tok: string; B0: Integer): Boolean;
+{ validate underscore placement in numeric token starting at B0 (0-based in Tok slice terms):
+  each '_' must be between digits. Tok is the raw token text. }
+var
+  I: Integer;
+begin
+  Result := True;
+  for I := 2 to Length(Tok) - 1 do
+    if Tok[I] = '_' then
+    begin
+      if not (IsDigitCh(Tok[I - 1]) and IsDigitCh(Tok[I + 1])) then
+        Exit(False);
+    end;
+  { also no leading/trailing underscore handled by caller patterns }
+  if (Length(Tok) > 0) and ((Tok[1] = '_') or (Tok[Length(Tok)] = '_')) then
+    Result := False;
+end;
+
+function StripUnderscores(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(S) do
+    if S[I] <> '_' then
+      Result := Result + S[I];
+end;
+
+function TParser.TryParseNumber(out Value: TTomlValue): Boolean;
+label IntDone;
+var
+  Start: Integer;
+  Tok: string;
+  I: Integer;
+  IntPartEnd: Integer;
+  HasDotOrExp: Boolean;
+  Clean: string;
+  Code: Integer;
+  D: Double;
+  V: Int64;
+  ErrFlag: Boolean;
+  U: UInt64;
+  Neg: Boolean;
+  Base: Integer;
+  Hv: Integer;
+begin
+  Result := False;
+  Start := FPos;
+  { scan candidate token characters }
+  while not AtEnd and (Ch in ['0'..'9', 'a'..'f', 'A'..'F', 'x', 'o',
+        '+', '-', '.', '_']) do
+    Inc(FPos);
+  Tok := Copy(FSrc, Start, FPos - Start);
+  if Tok = '' then
+  begin
+    FPos := Start;
+    Exit;
+  end;
+  { validate via RE_NUMBER-equivalent manual parse; on failure rewind }
+  { hex/bin/oct }
+  if (Length(Tok) >= 3) and (Tok[1] = '0') and (Tok[2] in ['x', 'b', 'o']) then
+  begin
+    if Tok[2] = 'x' then Base := 16
+    else if Tok[2] = 'b' then Base := 2
+    else Base := 8;
+    U := 0;
+    Neg := False;
+    for I := 3 to Length(Tok) do
+    begin
+      if Tok[I] = '_' then
+        Continue;
+      Hv := HexVal(Tok[I]);
+      if (Hv < 0) or (Hv >= Base) then
+      begin
+        FPos := Start;
+        Exit;
+      end;
+      if U > (High(UInt64) - UInt64(Hv)) div UInt64(Base) then
+        raise Err('Integer out of range');
+      U := U * UInt64(Base) + UInt64(Hv);
+    end;
+    if U > UInt64(High(Int64)) then
+      raise Err('Integer out of range');
+    Value := NewTable;
+    Value.Kind := tkInt;
+    Value.I := Int64(U);
+    Inc(FPos, 0);  { already advanced }
+    Result := True;
+    Exit;
+  end;
+  { decimal int/float manual validation mirroring RE_NUMBER }
+  I := 1;
+  Neg := False;
+  if (I <= Length(Tok)) and (Tok[I] in ['+', '-']) then
+  begin
+    Neg := Tok[I] = '-';
+    Inc(I);
+  end;
+  IntPartEnd := I;
+  if (I <= Length(Tok)) and (Tok[I] = '0') then
+  begin
+    Inc(I);
+    { '0' alone as int part; next digit would be invalid (leading zero) }
+    if (I <= Length(Tok)) and IsDigitCh(Tok[I]) then
+    begin
+      { RE_NUMBER matches just '0'; caller delimiter check will error
+        on trailing digit exactly like CPython ('01' case). Rewind to
+        after '0' to mirror. }
+      FPos := Start + (I - 1);
+      Tok := Copy(Tok, 1, I - 1);
+      { fall through to parse Tok as int below }
+      HasDotOrExp := False;
+      goto IntDone;
+    end;
+  end
+  else
+  begin
+    if (I > Length(Tok)) or not IsDigitCh(Tok[I]) then
+    begin
+      FPos := Start;
+      Exit;
+    end;
+    while (I <= Length(Tok)) and (IsDigitCh(Tok[I]) or (Tok[I] = '_')) do
+      Inc(I);
+  end;
+  IntPartEnd := I;
+  HasDotOrExp := False;
+  if (I <= Length(Tok)) and (Tok[I] = '.') then
+  begin
+    HasDotOrExp := True;
+    Inc(I);
+    if (I > Length(Tok)) or not IsDigitCh(Tok[I]) then
+    begin
+      { RE matches without fraction; rewind to before dot }
+      FPos := Start + (IntPartEnd - 1);
+      Tok := Copy(Tok, 1, IntPartEnd - 1);
+      goto IntDone;
+    end;
+    while (I <= Length(Tok)) and (IsDigitCh(Tok[I]) or (Tok[I] = '_')) do
+      Inc(I);
+  end;
+  if (I <= Length(Tok)) and (Tok[I] in ['e', 'E']) then
+  begin
+    HasDotOrExp := True;
+    Inc(I);
+    if (I <= Length(Tok)) and (Tok[I] in ['+', '-']) then
+      Inc(I);
+    if (I > Length(Tok)) or not IsDigitCh(Tok[I]) then
+    begin
+      { exponent incomplete: RE matches up to before e/E }
+      FPos := Start + (I - 2);
+      if (Tok[I - 1] in ['+', '-']) then
+        Dec(FPos);
+      Tok := Copy(Tok, 1, FPos - Start);
+      goto IntDone;
+    end;
+    while (I <= Length(Tok)) and (IsDigitCh(Tok[I]) or (Tok[I] = '_')) do
+      Inc(I);
+  end;
+  if I <= Length(Tok) then
+  begin
+    { trailing junk within scanned token: RE matches prefix; rewind }
+    FPos := Start + (I - 1);
+    Tok := Copy(Tok, 1, I - 1);
+  end;
+IntDone:
+  if not UnderscoreDigitsOk(Tok, 0) then
+  begin
+    { CPython RE would match shorter valid prefix; approximate by
+      rewinding to before first bad underscore }
+    FPos := Start;
+    Exit;
+  end;
+  Clean := StripUnderscores(Tok);
+  if HasDotOrExp then
+  begin
+    Val(Clean, D, Code);
+    if Code <> 0 then
+    begin
+      FPos := Start;
+      Exit;
+    end;
+    Value := NewTable;
+    Value.Kind := tkFloat;
+    Value.F := D;
+    Result := True;
+    Exit;
+  end;
+  { integer }
+  V := 0;
+  ErrFlag := False;
+  begin
+    V := 0;
+    for I := 1 to Length(Clean) do
+    begin
+      if Clean[I] = '+' then
+        Continue;
+      if Clean[I] = '-' then
+        Continue;
+      if (V > (High(Int64) - (Ord(Clean[I]) - Ord('0'))) div 10) then
+      begin
+        ErrFlag := True;
+        Break;
+      end;
+      V := V * 10 + (Ord(Clean[I]) - Ord('0'));
+    end;
+    if ErrFlag then
+      raise Err('Integer out of range');
+    if Neg then
+      V := -V;
+    Value := NewTable;
+    Value.Kind := tkInt;
+    Value.I := V;
+    Result := True;
+  end;
+end;
+
+{ ---- values ---- }
+
+function TParser.ParseValue: TTomlValue;
+var
+  V: TTomlValue;
+begin
+  if AtEnd then
+    raise Err('Invalid value');
+  if Ch = '"' then
+  begin
+    if StartsWith('"""') then
+      Result := NewString(ParseMultiline(False))
+    else
+      Result := NewString(ParseOneLineBasic);
+    Exit;
+  end;
+  if Ch = '''' then
+  begin
+    if StartsWith('''' + '''' + '''') then
+      Result := NewString(ParseMultiline(True))
+    else
+      Result := NewString(ParseLiteral);
+    Exit;
+  end;
+  if StartsWith('true') then
+  begin
+    Inc(FPos, 4);
+    Result := NewTable;
+    Result.Kind := tkBool;
+    Result.B := True;
+    Exit;
+  end;
+  if StartsWith('false') then
+  begin
+    Inc(FPos, 5);
+    Result := NewTable;
+    Result.Kind := tkBool;
+    Result.B := False;
+    Exit;
+  end;
+  if Ch = '[' then
+  begin
+    Result := ParseArray;
+    Exit;
+  end;
+  if Ch = '{' then
+  begin
+    Result := ParseInlineTable;
+    Exit;
+  end;
+  if TryParseDateTime(V) then
+  begin
+    Result := V;
+    Exit;
+  end;
+  if TryParseLocalTime(V) then
+  begin
+    Result := V;
+    Exit;
+  end;
+  if TryParseNumber(V) then
+  begin
+    Result := V;
+    Exit;
+  end;
+  if StartsWith('inf') then
+  begin
+    Inc(FPos, 3);
+    Result := NewTable;
+    Result.Kind := tkFloat;
+    Result.F := Infinity;
+    Exit;
+  end;
+  if StartsWith('nan') then
+  begin
+    Inc(FPos, 3);
+    Result := NewTable;
+    Result.Kind := tkFloat;
+    Result.F := NaN;
+    Exit;
+  end;
+  if StartsWith('-inf') or StartsWith('+inf') then
+  begin
+    V := NewTable;
+    V.Kind := tkFloat;
+    if Ch = '-' then
+      V.F := NegInfinity
+    else
+      V.F := Infinity;
+    Inc(FPos, 4);
+    Result := V;
+    Exit;
+  end;
+  if StartsWith('-nan') or StartsWith('+nan') then
+  begin
+    Inc(FPos, 4);
+    Result := NewTable;
+    Result.Kind := tkFloat;
+    Result.F := NaN;
+    Exit;
+  end;
+  raise Err('Invalid value');
+end;
+
+function TParser.ParseArray: TTomlValue;
+begin
+  Result := NewTable;
+  Result.Kind := tkArray;
+  Inc(FPos);  { '[' }
+  SkipArrayWs;
+  if (not AtEnd) and (Ch = ']') then
+  begin
+    Inc(FPos);
+    Exit;
+  end;
+  while True do
+  begin
+    SetLength(Result.Items, Length(Result.Items) + 1);
+    Result.Items[High(Result.Items)] := ParseValue;
+    SkipArrayWs;
+    if AtEnd then
+      raise Err('Unterminated array');
+    if Ch = ']' then
+    begin
+      Inc(FPos);
+      Break;
+    end;
+    if Ch <> ',' then
+      raise Err('Expected ] or , in array');
+    Inc(FPos);
+    SkipArrayWs;
+    if (not AtEnd) and (Ch = ']') then
+    begin
+      Inc(FPos);
+      Break;
+    end;
+  end;
+end;
+
+procedure InsertIntoTable(var Tbl: TTomlValue; const KeyPath: TStringArray;
+  const Value: TTomlValue; Parser: TParser);
+var
+  I, Idx: Integer;
+  Child, Elem: TTomlValue;
+  Rest: TStringArray;
+begin
+  if Length(KeyPath) = 1 then
+  begin
+    if TomlFindKey(Tbl, KeyPath[0]) >= 0 then
+      raise Parser.Err('Cannot overwrite a value');
+    TableAdd(Tbl, KeyPath[0], Value);
+    Exit;
+  end;
+  Idx := TomlFindKey(Tbl, KeyPath[0]);
+  if Idx < 0 then
+  begin
+    Child := NewTable;
+    Child.Frozen := Tbl.Frozen;
+    Child.Explicit := True;
+    Idx := TableAdd(Tbl, KeyPath[0], Child);
+  end
+  else
+    Child := Tbl.Vals[Idx];
+  SetLength(Rest, Length(KeyPath) - 1);
+  for I := 1 to High(KeyPath) do
+    Rest[I - 1] := KeyPath[I];
+  if Child.Kind = tkArray then
+  begin
+    if Length(Child.Items) = 0 then
+      raise Parser.Err('Cannot overwrite a value');
+    Elem := Child.Items[High(Child.Items)];
+    if Elem.Kind <> tkTable then
+      raise Parser.Err('Cannot overwrite a value');
+    InsertIntoTable(Elem, Rest, Value, Parser);
+    Child.Items[High(Child.Items)] := Elem;
+    Tbl.Vals[Idx] := Child;
+    Exit;
+  end;
+  if Child.Kind <> tkTable then
+    raise Parser.Err('Cannot overwrite a value');
+  if Child.Frozen then
+    raise Parser.Err('Cannot mutate immutable namespace');
+  InsertIntoTable(Child, Rest, Value, Parser);
+  Tbl.Vals[Idx] := Child;
+end;
+
+function TParser.ParseInlineTable: TTomlValue;
+var
+  KeyPath: TStringArray;
+  Val: TTomlValue;
+begin
+  Result := NewTable;
+  Result.Frozen := True;
+  Inc(FPos);  { open brace }
+  SkipWs;
+  if (not AtEnd) and (Ch = '}') then
+  begin
+    Inc(FPos);
+    Exit;
+  end;
+  while True do
+  begin
+    KeyPath := ParseKey;
+    SkipWs;
+    if AtEnd or (Ch <> '=') then
+      raise Err('Expected an equals in inline table');
+    Inc(FPos);
+    SkipWs;
+    Val := ParseValue;
+    InsertIntoTable(Result, KeyPath, Val, Self);
+    SkipWs;
+    if AtEnd then
+      raise Err('Unterminated inline table');
+    if Ch = '}' then
+    begin
+      Inc(FPos);
+      Break;
+    end;
+    if Ch <> ',' then
+      raise Err('Expected , or } in inline table');
+    Inc(FPos);
+    SkipWs;
+    if (not AtEnd) and (Ch = '}') then
+      raise Err('Invalid initial character for a key part');
+  end;
+end;
+
+{ ---- document-level rules ---- }
+
+function FindInTable(var Tbl: TTomlValue; const Key: string): Integer;
+begin
+  Result := TomlFindKey(Tbl, Key);
+end;
+
+procedure TParser.InsertKeyVal(TableIdxPath: TStringArray;
+  const KeyPath: TStringArray; const Value: TTomlValue);
+{ Insert into root following FHeader + KeyPath dotted parts. }
+var
+  Full: TStringArray;
+  I: Integer;
+begin
+  SetLength(Full, Length(TableIdxPath) + Length(KeyPath));
+  for I := 0 to High(TableIdxPath) do
+    Full[I] := TableIdxPath[I];
+  for I := 0 to High(KeyPath) do
+    Full[Length(TableIdxPath) + I] := KeyPath[I];
+  InsertIntoTable(FRoot, Full, Value, Self);
+end;
+
+function KeyRepr(const Path: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '(';
+  for I := 0 to High(Path) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + '''' + Path[I] + '''';
+  end;
+  if Length(Path) = 1 then
+    Result := Result + ',';
+  Result := Result + ')';
+end;
+
+procedure TParser.EnsureHeader(var Tbl: TTomlValue;
+  const Path: TStringArray; Depth: Integer; IsArray: Boolean);
+var
+  Idx: Integer;
+  Child, Elem: TTomlValue;
+begin
+  Idx := TomlFindKey(Tbl, Path[Depth]);
+  if Depth = High(Path) then
+  begin
+    if IsArray then
+    begin
+      if Idx < 0 then
+      begin
+        Child := NewTable;
+        Child.Kind := tkArray;
+        Idx := TableAdd(Tbl, Path[Depth], Child);
+      end
+      else
+        Child := Tbl.Vals[Idx];
+      if Child.Kind <> tkArray then
+        raise Err('Cannot overwrite a value');
+      SetLength(Child.Items, Length(Child.Items) + 1);
+      Child.Items[High(Child.Items)] := NewTable;
+      Child.Items[High(Child.Items)].Explicit := True;
+      Tbl.Vals[Idx] := Child;
+    end
+    else
+    begin
+      if Idx < 0 then
+      begin
+        Child := NewTable;
+        Child.Explicit := True;
+        TableAdd(Tbl, Path[Depth], Child);
+      end
+      else
+      begin
+        Child := Tbl.Vals[Idx];
+        if Child.Kind <> tkTable then
+          raise Err('Cannot overwrite a value');
+        if Child.Explicit or Child.Frozen then
+          raise Err('Cannot declare ' + KeyRepr(Path) + ' twice');
+        Child.Explicit := True;
+        Tbl.Vals[Idx] := Child;
+      end;
+    end;
+    Exit;
+  end;
+  if Idx < 0 then
+  begin
+    Child := NewTable;
+    Idx := TableAdd(Tbl, Path[Depth], Child);
+  end
+  else
+    Child := Tbl.Vals[Idx];
+  if Child.Kind = tkArray then
+  begin
+    if Length(Child.Items) = 0 then
+      raise Err('Cannot overwrite a value');
+    Elem := Child.Items[High(Child.Items)];
+    if Elem.Kind <> tkTable then
+      raise Err('Cannot overwrite a value');
+    if Elem.Frozen then
+      raise Err('Cannot mutate immutable namespace');
+    EnsureHeader(Elem, Path, Depth + 1, IsArray);
+    Child.Items[High(Child.Items)] := Elem;
+    Tbl.Vals[Idx] := Child;
+    Exit;
+  end;
+  if Child.Kind <> tkTable then
+    raise Err('Cannot overwrite a value');
+  if Child.Frozen then
+    raise Err('Cannot mutate immutable namespace');
+  EnsureHeader(Child, Path, Depth + 1, IsArray);
+  Tbl.Vals[Idx] := Child;
+end;
+
+procedure TParser.ApplyHeader(const Path: TStringArray; IsArray: Boolean);
+begin
+  if Length(Path) = 0 then
+    raise Err('Invalid header');
+  EnsureHeader(FRoot, Path, 0, IsArray);
+  FHeader := Path;
+end;
+
+procedure TParser.KeyValueRule;
+var
+  KeyPath: TStringArray;
+  Val: TTomlValue;
+begin
+  KeyPath := ParseKey;
+  SkipWs;
+  if AtEnd or (Ch <> '=') then
+    raise Err('Expected an equals in key/value pair');
+  Inc(FPos);
+  SkipWs;
+  Val := ParseValue;
+  InsertKeyVal(FHeader, KeyPath, Val);
+end;
+
+function TParser.Execute: TTomlValue;
+var
+  C: Char;
+  Path: TStringArray;
+  IsArr: Boolean;
+begin
+  FHeader := nil;
+  while True do
+  begin
+    SkipWs;
+    if AtEnd then
+      Break;
+    C := Ch;
+    if C = #10 then
+    begin
+      Inc(FPos);
+      Continue;
+    end;
+    if IsBareKeyChar(C) or (C = '"') or (C = '''') then
+    begin
+      KeyValueRule;
+      SkipWs;
+    end
+    else if C = '[' then
+    begin
+      IsArr := ChAt(1) = '[';
+      if IsArr then
+        Inc(FPos, 2)
+      else
+        Inc(FPos);
+      Path := ParseKey;
+      SkipWs;
+      if IsArr then
+      begin
+        if Ch <> ']' then
+          raise Err('Invalid header');
+        Inc(FPos);
+        if Ch <> ']' then
+          raise Err('Invalid header');
+        Inc(FPos);
+      end
+      else
+      begin
+        if Ch <> ']' then
+          raise Err('Invalid header');
+        Inc(FPos);
+      end;
+      ApplyHeader(Path, IsArr);
+      SkipWs;
+    end
+    else if C <> '#' then
+      raise Err('Invalid statement');
+    SkipComment;
+    if AtEnd then
+      Break;
+    if Ch <> #10 then
+      raise Err('Expected newline or end of document after a statement');
+    Inc(FPos);
+  end;
+  Result := FRoot;
+end;
+
+const
+  TOML_WS = [' ', #9];
+
+function TomlLoads(const S: string): TTomlValue;
+var
+  P: TParser;
+begin
+  P := TParser.Create(S);
+  try
+    Result := P.Execute;
+  finally
+    P.Free;
+  end;
+end;
+
+end.

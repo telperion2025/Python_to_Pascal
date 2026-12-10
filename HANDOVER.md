@@ -57,10 +57,10 @@ queue. `docs/FPC-COVERAGE.md` generated FPC stdlib inventory; regenerate
 
 ### FPC reference
 
-**32 ported units + PyTypes infrastructure (33 test runners), all suites
+**33 ported units + PyTypes infrastructure (34 test runners), all suites
 green.** Recent FPC-only additions: **Base64**, **ArgParse**, **PyTypes**
 (shared array types), **OsPath** (posixpath/ntpath), **FnMatch**, **Shlex**,
-**Glob** — all differential-tested vs CPython 3.12; no dialects.
+**Glob**, **TomlLib** — all differential-tested vs CPython 3.12; no dialects.
 Other recent additions include **TextWrap** (26th; CPython 3.12-oriented),
 NetX real TCP transport + transport seam, `NetXSockets`, HarnessX real
 loopback testing, Tables string columns + joins. Unit-specific counts +

@@ -38,6 +38,7 @@ import statistics
 import struct as _struct
 import sys
 import textwrap
+import tomllib
 
 try:
     import array as _array
@@ -59,6 +60,7 @@ NAMESPACE = {
     "Fraction": fractions.Fraction,
     "json": json,
     "textwrap": textwrap,
+    "tomllib": tomllib,
     "collections": collections,
     "csv": csv,
     "datetime": datetime,

@@ -56,6 +56,7 @@ REPO_MODULES = {
     "struct": ("Struct", "subset", "binary pack/unpack; documented boundaries"),
     "telnetlib": ("TelnetX", "subset", "telnet protocol + VT100 subset; event model; transports behind NetX"),
     "textwrap": ("TextWrap", "subset", "wrap/fill/shorten/dedent/indent; ASCII-only gaps"),
+    "tomllib": ("TomlLib", "subset", "TOML 1.0 core subset; datetimes as canonical text; Int64"),
 }
 
 FPC_RTL_MODULES = {

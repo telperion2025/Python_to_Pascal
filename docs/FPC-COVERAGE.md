@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 0 | repo port documents complete in-scope API |
-| subset | 27 | partial repo port; documented gaps remain |
-| missing | 62 | no repo/shipped unit identified |
+| subset | 28 | partial repo port; documented gaps remain |
+| missing | 61 | no repo/shipped unit identified |
 | RTL already | 22 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 25 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -210,7 +210,7 @@ Total inventoried public module names: **212**.
 | `tkinter` | needs backend | — | backend required | curated backend |
 | `token` | out of scope | — | not currently targeted | curated scope |
 | `tokenize` | out of scope | — | not currently targeted | curated scope |
-| `tomllib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `tomllib` | subset | TomlLib | TOML 1.0 core subset; datetimes as canonical text; Int64 | units/fpc + per-unit NOTICE/header |
 | `trace` | out of scope | — | not currently targeted | curated scope |
 | `traceback` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `tracemalloc` | out of scope | — | not currently targeted | curated scope |
