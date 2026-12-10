@@ -22,6 +22,7 @@ import argparse
 import base64
 import bisect
 import collections
+import calendar as _calendar_mod
 import csv
 import datetime
 import difflib
@@ -64,6 +65,7 @@ NAMESPACE = {
     "tomllib": tomllib,
     "collections": collections,
     "csv": csv,
+    "calendar": _calendar_mod,
     "datetime": datetime,
     "difflib": difflib,
     "fnmatch": fnmatch,
