@@ -90,7 +90,7 @@ seams.
 | 3 | fractions | Fractions (BigNum prereq) | Subset (BigNum-backed; documented gaps) |
 | 3 | decimal | DecimalX | Subset (see NOTICE.md documented gaps) |
 
-Own infrastructure (not ports): **PyTypes** (shared array types), **BigNum**, **HashMap**, **NDArray** (M7),
+Own infrastructure (not ports): **PyTypes** (shared array types), **BigNum**, **HashMap**, **NDArray** (M7; +int64/bool dtypes 2026-12-10, see NOTICE),
 **Tables/DataFrame core** (M9+, column-oriented, designed for group-by),
 **FormatX** (string building).
 

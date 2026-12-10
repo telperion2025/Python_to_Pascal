@@ -10,8 +10,14 @@ unit NDArray;
 
   v0.1 scope / documented adaptations (deviations from NumPy, noted
   here per the working contract):
-    - dtype is float64 only (Double). Integer/bool arrays, casting
-      rules and dtype promotion are out of scope.
+    - dtype is float64 by default; int64 and bool arrays added
+      2026-12-10 (constructors, conversions, elementwise int ops with
+      wrap-on-overflow, bool logic, int reductions). No NumPy-style
+      promotion: mixed-dtype operands raise. Int/int division is a
+      true divide to float64 (by zero yields +/-Inf/NaN as in NumPy).
+      SumAll/MeanAll accept any dtype. MatMul/linspace/AllClose and
+      the float axis reductions remain float-only.
+      Zero-initialised records default to dtFloat64.
     - No views: every operation returns a fresh array; reshape and
       transpose copy. NumPy views/aliases are not modelled; record
       assignment shares the underlying dynamic arrays until a routine
@@ -45,9 +51,14 @@ type
   TDoubleArray = PyTypes.TDoubleArray;
   TIntArray = PyTypes.TIntArray;
 
+  TNDArrayDtype = (dtFloat64, dtInt64, dtBool);
+
   TNDArray = record
-    Data: TDoubleArray;   { row-major, contiguous }
-    Shape: TIntArray;     { 1..8 dimensions }
+    Data: TDoubleArray;          { float64 storage }
+    IntData: TInt64Array;        { int64 storage }
+    BoolData: array of Boolean;  { bool storage }
+    Shape: TIntArray;            { 1..8 dimensions }
+    Dtype: TNDArrayDtype;
   end;
 
 const
@@ -112,6 +123,56 @@ function NDArrayConcatenate(const A, B: TNDArray; Axis: Integer): TNDArray;
 function NDArrayEqual(const A, B: TNDArray): Boolean;
 function NDArrayAllClose(const A, B: TNDArray; Tol: Double): Boolean;
 
+{ ---- Dtypes: int64 / bool (added 2026-12-10) ---- }
+function NDArrayDtypeOf(const A: TNDArray): TNDArrayDtype;
+function NDArrayZerosInt(const Shape: array of Integer): TNDArray;
+function NDArrayOnesInt(const Shape: array of Integer): TNDArray;
+function NDArrayFullInt(const Shape: array of Integer; Value: Int64): TNDArray;
+function NDArrayFromFlatInt(const Data: array of Int64;
+  const Shape: array of Integer): TNDArray;
+function NDArrayArangeInt(Start, Stop, Step: Int64): TNDArray;
+function NDArrayZerosBool(const Shape: array of Integer): TNDArray;
+function NDArrayOnesBool(const Shape: array of Integer): TNDArray;
+function NDArrayFullBool(const Shape: array of Integer; Value: Boolean): TNDArray;
+function NDArrayFromFlatBool(const Data: array of Boolean;
+  const Shape: array of Integer): TNDArray;
+
+function NDArrayToInt64(const A: TNDArray): TNDArray;
+function NDArrayToFloat64(const A: TNDArray): TNDArray;
+function NDArrayToBool(const A: TNDArray): TNDArray;
+
+function NDArrayGetInt(const A: TNDArray;
+  const Indices: array of Integer): Int64;
+procedure NDArraySetInt(var A: TNDArray;
+  const Indices: array of Integer; Value: Int64);
+function NDArrayGetBool(const A: TNDArray;
+  const Indices: array of Integer): Boolean;
+procedure NDArraySetBool(var A: TNDArray;
+  const Indices: array of Integer; Value: Boolean);
+
+function NDArrayAddInt(const A, B: TNDArray): TNDArray;
+function NDArraySubInt(const A, B: TNDArray): TNDArray;
+function NDArrayMulInt(const A, B: TNDArray): TNDArray;
+function NDArrayDivInt(const A, B: TNDArray): TNDArray;  { true divide -> float64 }
+function NDArrayNegInt(const A: TNDArray): TNDArray;
+function NDArrayAddScalarInt(const A: TNDArray; V: Int64): TNDArray;
+function NDArraySubScalarInt(const A: TNDArray; V: Int64): TNDArray;
+function NDArrayMulScalarInt(const A: TNDArray; V: Int64): TNDArray;
+
+function NDArrayLogicalAnd(const A, B: TNDArray): TNDArray;
+function NDArrayLogicalOr(const A, B: TNDArray): TNDArray;
+function NDArrayLogicalNot(const A: TNDArray): TNDArray;
+
+function NDArraySumAllInt(const A: TNDArray): Int64;
+function NDArraySumAllBool(const A: TNDArray): Int64;
+function NDArrayMinAllInt(const A: TNDArray): Int64;
+function NDArrayMaxAllInt(const A: TNDArray): Int64;
+function NDArrayArgMinFlatInt(const A: TNDArray): Integer;
+function NDArrayArgMaxFlatInt(const A: TNDArray): Integer;
+function NDArraySumAxisInt(const A: TNDArray; Axis: Integer): TNDArray;
+function NDArrayMinAxisInt(const A: TNDArray; Axis: Integer): TNDArray;
+function NDArrayMaxAxisInt(const A: TNDArray; Axis: Integer): TNDArray;
+
 implementation
 
 { ---- Private helpers ---- }
@@ -141,6 +202,35 @@ begin
     Result := Result * Shape[I];
 end;
 
+function ActiveLength(const A: TNDArray): Integer;
+begin
+  case A.Dtype of
+    dtInt64: Result := Length(A.IntData);
+    dtBool: Result := Length(A.BoolData);
+  else
+    Result := Length(A.Data);
+  end;
+end;
+
+function DtypeName(D: TNDArrayDtype): string;
+begin
+  case D of
+    dtInt64: Result := 'int64';
+    dtBool: Result := 'bool';
+  else
+    Result := 'float64';
+  end;
+end;
+
+procedure RequireDtype(const A: TNDArray; Expected: TNDArrayDtype;
+  const What: string);
+begin
+  if A.Dtype <> Expected then
+    raise ENDArrayError.CreateFmt(
+      '%s: dtype mismatch (expected %s, got %s)',
+      [What, DtypeName(Expected), DtypeName(A.Dtype)]);
+end;
+
 function ShapeToIntArray(const Shape: array of Integer): TIntArray;
 var
   I: Integer;
@@ -157,18 +247,122 @@ var
 begin
   ValidateShape(A.Shape);
   Expected := ShapeSize(A.Shape);
-  if Length(A.Data) <> Expected then
+  if ActiveLength(A) <> Expected then
     raise ENDArrayError.CreateFmt(
       'array data length %d does not match shape size %d',
-      [Length(A.Data), Expected]);
+      [ActiveLength(A), Expected]);
+end;
+
+function MakeArrayDtype(const Shape: array of Integer;
+  Dtype: TNDArrayDtype): TNDArray;
+begin
+  ValidateShape(Shape);
+  Result.Shape := ShapeToIntArray(Shape);
+  Result.Dtype := Dtype;
+  Result.Data := nil;
+  Result.IntData := nil;
+  Result.BoolData := nil;
+  case Dtype of
+    dtInt64: SetLength(Result.IntData, ShapeSize(Shape));
+    dtBool: SetLength(Result.BoolData, ShapeSize(Shape));
+  else
+    SetLength(Result.Data, ShapeSize(Shape));
+  end;
+end;
+
+function ElemAsDouble(const A: TNDArray; Lin: Integer): Double;
+begin
+  case A.Dtype of
+    dtInt64: Result := Double(A.IntData[Lin]);
+    dtBool:
+      if A.BoolData[Lin] then
+        Result := 1.0
+      else
+        Result := 0.0;
+  else
+    Result := A.Data[Lin];
+  end;
+end;
+
+{ NumPy true-divide semantics: FPC traps 1/0 and 0/0 at runtime, whereas
+  NumPy returns +/-Inf / NaN. Sign of zero denominators is honoured. }
+function SignBitD(X: Double): Boolean;
+var
+  Bits: Int64;
+begin
+  Move(X, Bits, SizeOf(Bits));
+  Result := Bits < 0;
+end;
+
+function IsInfiniteD(X: Double): Boolean;
+var
+  Bits: Int64;
+begin
+  Move(X, Bits, SizeOf(Bits));
+  Result := (Bits and Int64($7FFFFFFFFFFFFFFF)) = Int64($7FF0000000000000);
+end;
+
+function TrueDivide(A, B: Double): Double;
+var
+  Bits: Int64;
+begin
+  if B = 0.0 then
+  begin
+    if (A = 0.0) or (A <> A) then
+    begin
+      Bits := Int64($7FF8000000000000);
+      Move(Bits, Result, SizeOf(Result));
+    end
+    else
+    begin
+      Bits := Int64($7FF0000000000000);
+      Move(Bits, Result, SizeOf(Result));
+      if SignBitD(A) xor SignBitD(B) then
+        Result := -Result;
+    end;
+  end
+  else if IsInfiniteD(A) and IsInfiniteD(B) then
+  begin
+    Bits := Int64($7FF8000000000000);
+    Move(Bits, Result, SizeOf(Result));
+  end
+  else
+    Result := A / B;
+end;
+
+procedure CopyStorage(var Dst: TNDArray; const Src: TNDArray);
+var
+  I: Integer;
+begin
+  Dst.Dtype := Src.Dtype;
+  Dst.Data := nil;
+  Dst.IntData := nil;
+  Dst.BoolData := nil;
+  case Src.Dtype of
+    dtInt64:
+      begin
+        SetLength(Dst.IntData, Length(Src.IntData));
+        for I := 0 to High(Src.IntData) do
+          Dst.IntData[I] := Src.IntData[I];
+      end;
+    dtBool:
+      begin
+        SetLength(Dst.BoolData, Length(Src.BoolData));
+        for I := 0 to High(Src.BoolData) do
+          Dst.BoolData[I] := Src.BoolData[I];
+      end;
+  else
+    begin
+      SetLength(Dst.Data, Length(Src.Data));
+      for I := 0 to High(Src.Data) do
+        Dst.Data[I] := Src.Data[I];
+    end;
+  end;
 end;
 
 function MakeArray(const Shape: array of Integer): TNDArray;
 begin
-  ValidateShape(Shape);
-  Result.Shape := ShapeToIntArray(Shape);
-  Result.Data := nil;
-  SetLength(Result.Data, ShapeSize(Shape));
+  Result := MakeArrayDtype(Shape, dtFloat64);
 end;
 
 procedure Decompose(Linear: Integer; const Shape: array of Integer;
@@ -247,6 +441,9 @@ begin
       'cannot create array of size %d from %d values',
       [ShapeSize(Shape), Length(Data)]);
   Result.Shape := ShapeToIntArray(Shape);
+  Result.Dtype := dtFloat64;
+  Result.IntData := nil;
+  Result.BoolData := nil;
   Result.Data := nil;
   SetLength(Result.Data, Length(Data));
   for I := 0 to High(Data) do
@@ -270,6 +467,9 @@ begin
   Result.Shape := nil;
   SetLength(Result.Shape, 1);
   Result.Shape[0] := N;
+  Result.Dtype := dtFloat64;
+  Result.IntData := nil;
+  Result.BoolData := nil;
   Result.Data := nil;
   SetLength(Result.Data, N);
   for I := 0 to N - 1 do
@@ -292,6 +492,9 @@ begin
   Result.Shape := nil;
   SetLength(Result.Shape, 1);
   Result.Shape[0] := N;
+  Result.Dtype := dtFloat64;
+  Result.IntData := nil;
+  Result.BoolData := nil;
   Result.Data := nil;
   SetLength(Result.Data, N);
   if N = 0 then
@@ -328,15 +531,10 @@ begin
 end;
 
 function NDArrayCopy(const A: TNDArray): TNDArray;
-var
-  I: Integer;
 begin
   ValidateArray(A);
   Result.Shape := ShapeToIntArray(A.Shape);
-  Result.Data := nil;
-  SetLength(Result.Data, Length(A.Data));
-  for I := 0 to High(A.Data) do
-    Result.Data[I] := A.Data[I];
+  CopyStorage(Result, A);
 end;
 
 { ---- Shape / access ---- }
@@ -344,7 +542,7 @@ end;
 function NDArraySize(const A: TNDArray): Integer;
 begin
   ValidateArray(A);
-  Result := Length(A.Data);
+  Result := ActiveLength(A);
 end;
 
 function NDArrayDimCount(const A: TNDArray): Integer;
@@ -380,6 +578,7 @@ function NDArrayGet(const A: TNDArray;
   const Indices: array of Integer): Double;
 begin
   ValidateArray(A);
+  RequireDtype(A, dtFloat64, 'NDArrayGet');
   Result := A.Data[NDArrayOffset(A.Shape, Indices)];
 end;
 
@@ -387,6 +586,7 @@ procedure NDArraySet(var A: TNDArray;
   const Indices: array of Integer; Value: Double);
 begin
   ValidateArray(A);
+  RequireDtype(A, dtFloat64, 'NDArraySet');
   A.Data[NDArrayOffset(A.Shape, Indices)] := Value;
 end;
 
@@ -483,6 +683,8 @@ var
 begin
   ValidateArray(A);
   ValidateArray(B);
+  RequireDtype(A, dtFloat64, 'elementwise');
+  RequireDtype(B, dtFloat64, 'elementwise');
   BShape := BroadcastShape(A.Shape, B.Shape);
   Result := MakeArray(BShape);
   Total := Length(Result.Data);
@@ -495,7 +697,7 @@ begin
       0: Result.Data[I] := AV + BV;
       1: Result.Data[I] := AV - BV;
       2: Result.Data[I] := AV * BV;
-      else Result.Data[I] := AV / BV;
+      else Result.Data[I] := TrueDivide(AV, BV);
     end;
   end;
 end;
@@ -525,13 +727,14 @@ var
   I: Integer;
 begin
   ValidateArray(A);
+  RequireDtype(A, dtFloat64, 'scaled');
   Result := NDArrayCopy(A);
   for I := 0 to High(Result.Data) do
     case Op of
       0: Result.Data[I] := Result.Data[I] + V;
       1: Result.Data[I] := Result.Data[I] - V;
       2: Result.Data[I] := Result.Data[I] * V;
-      else Result.Data[I] := Result.Data[I] / V;
+      else Result.Data[I] := TrueDivide(Result.Data[I], V);
     end;
 end;
 
@@ -557,6 +760,7 @@ end;
 
 function NDArrayNeg(const A: TNDArray): TNDArray;
 begin
+  RequireDtype(A, dtFloat64, 'NDArrayNeg');
   Result := NDArrayMulScalar(A, -1.0);
 end;
 
@@ -568,15 +772,15 @@ var
 begin
   ValidateArray(A);
   Result := 0.0;
-  for I := 0 to High(A.Data) do
-    Result := Result + A.Data[I];
+  for I := 0 to ActiveLength(A) - 1 do
+    Result := Result + ElemAsDouble(A, I);
 end;
 
 function NDArrayMeanAll(const A: TNDArray): Double;
 begin
   ValidateArray(A);
   CheckNonEmpty(A);
-  Result := NDArraySumAll(A) / Length(A.Data);
+  Result := NDArraySumAll(A) / ActiveLength(A);
 end;
 
 function NDArrayMinAll(const A: TNDArray): Double;
@@ -584,6 +788,7 @@ var
   I: Integer;
 begin
   ValidateArray(A);
+  RequireDtype(A, dtFloat64, 'NDArrayMinAll');
   CheckNonEmpty(A);
   Result := A.Data[0];
   for I := 1 to High(A.Data) do
@@ -596,6 +801,7 @@ var
   I: Integer;
 begin
   ValidateArray(A);
+  RequireDtype(A, dtFloat64, 'NDArrayMaxAll');
   CheckNonEmpty(A);
   Result := A.Data[0];
   for I := 1 to High(A.Data) do
@@ -608,6 +814,7 @@ var
   I: Integer;
 begin
   ValidateArray(A);
+  RequireDtype(A, dtFloat64, 'NDArrayArgMinFlat');
   CheckNonEmpty(A);
   Result := 0;
   for I := 1 to High(A.Data) do
@@ -620,6 +827,7 @@ var
   I: Integer;
 begin
   ValidateArray(A);
+  RequireDtype(A, dtFloat64, 'NDArrayArgMaxFlat');
   CheckNonEmpty(A);
   Result := 0;
   for I := 1 to High(A.Data) do
@@ -636,6 +844,7 @@ var
   First: Boolean;
 begin
   ValidateArray(A);
+  RequireDtype(A, dtFloat64, 'axis reduction');
   NDims := Length(A.Shape);
   NormAxis := NormalizeAxis(Axis, NDims);
   if NDims = 1 then
@@ -750,7 +959,7 @@ begin
     if NewShape[I] < -1 then
       raise ENDArrayError.CreateFmt(
         'negative dimension %d in shape', [NewShape[I]]);
-  Total := Length(A.Data);
+  Total := ActiveLength(A);
   UnknownAxis := -1;
   KnownProduct := 1;
   for I := 0 to High(NewShape) do
@@ -778,16 +987,13 @@ begin
     raise ENDArrayError.CreateFmt(
       'cannot reshape array of size %d into shape (%s)',
       [Total, IntArrayToStr(NewShape)]);
-  Result.Data := nil;
-  SetLength(Result.Data, Total);
-  for I := 0 to Total - 1 do
-    Result.Data[I] := A.Data[I];
+  CopyStorage(Result, A);
 end;
 
 function NDArrayFlatten(const A: TNDArray): TNDArray;
 begin
   ValidateArray(A);
-  Result := NDArrayReshape(A, [Length(A.Data)]);
+  Result := NDArrayReshape(A, [ActiveLength(A)]);
 end;
 
 function NDArrayTranspose(const A: TNDArray): TNDArray;
@@ -802,15 +1008,20 @@ begin
   SetLength(TShape, NDims);
   for Axis := 0 to NDims - 1 do
     TShape[Axis] := A.Shape[NDims - 1 - Axis];
-  Result := MakeArray(TShape);
-  for I := 0 to High(Result.Data) do
+  Result := MakeArrayDtype(TShape, A.Dtype);
+  for I := 0 to ActiveLength(Result) - 1 do
   begin
     Decompose(I, TShape, TIdx);
     Idx := nil;
     SetLength(Idx, NDims);
     for Axis := 0 to NDims - 1 do
       Idx[Axis] := TIdx[NDims - 1 - Axis];
-    Result.Data[I] := A.Data[OffsetOf(A.Shape, Idx)];
+    case A.Dtype of
+      dtInt64: Result.IntData[I] := A.IntData[OffsetOf(A.Shape, Idx)];
+      dtBool: Result.BoolData[I] := A.BoolData[OffsetOf(A.Shape, Idx)];
+    else
+      Result.Data[I] := A.Data[OffsetOf(A.Shape, Idx)];
+    end;
   end;
 end;
 
@@ -821,6 +1032,8 @@ var
 begin
   ValidateArray(A);
   ValidateArray(B);
+  RequireDtype(A, dtFloat64, 'matmul');
+  RequireDtype(B, dtFloat64, 'matmul');
   if (Length(A.Shape) <> 2) or (Length(B.Shape) <> 2) then
     raise ENDArrayError.Create('matmul: operands must be 2-D in v0.1');
   M := A.Shape[0];
@@ -860,14 +1073,23 @@ begin
       raise ENDArrayError.CreateFmt(
         'concatenate: dimension %d mismatch (%d vs %d)',
         [AxisI, A.Shape[AxisI], B.Shape[AxisI]]);
+  if A.Dtype <> B.Dtype then
+    raise ENDArrayError.Create('concatenate: dtype mismatch');
   NShape := ShapeToIntArray(A.Shape);
   NShape[NormAxis] := A.Shape[NormAxis] + B.Shape[NormAxis];
-  Result := MakeArray(NShape);
-  for I := 0 to High(Result.Data) do
+  Result := MakeArrayDtype(NShape, A.Dtype);
+  for I := 0 to ActiveLength(Result) - 1 do
   begin
     Decompose(I, NShape, Idx);
     if Idx[NormAxis] < A.Shape[NormAxis] then
-      Result.Data[I] := A.Data[OffsetOf(A.Shape, Idx)]
+    begin
+      case A.Dtype of
+        dtInt64: Result.IntData[I] := A.IntData[OffsetOf(A.Shape, Idx)];
+        dtBool: Result.BoolData[I] := A.BoolData[OffsetOf(A.Shape, Idx)];
+      else
+        Result.Data[I] := A.Data[OffsetOf(A.Shape, Idx)];
+      end;
+    end
     else
     begin
       BIdx := nil;
@@ -875,7 +1097,12 @@ begin
       for AxisI := 0 to NDims - 1 do
         BIdx[AxisI] := Idx[AxisI];
       BIdx[NormAxis] := Idx[NormAxis] - A.Shape[NormAxis];
-      Result.Data[I] := B.Data[OffsetOf(B.Shape, BIdx)];
+      case A.Dtype of
+        dtInt64: Result.IntData[I] := B.IntData[OffsetOf(B.Shape, BIdx)];
+        dtBool: Result.BoolData[I] := B.BoolData[OffsetOf(B.Shape, BIdx)];
+      else
+        Result.Data[I] := B.Data[OffsetOf(B.Shape, BIdx)];
+      end;
     end;
   end;
 end;
@@ -897,12 +1124,34 @@ begin
       Result := False;
       Exit;
     end;
-  for I := 0 to High(A.Data) do
-    if A.Data[I] <> B.Data[I] then
-    begin
-      Result := False;
-      Exit;
-    end;
+  if A.Dtype <> B.Dtype then
+  begin
+    Result := False;
+    Exit;
+  end;
+  case A.Dtype of
+    dtInt64:
+      for I := 0 to High(A.IntData) do
+        if A.IntData[I] <> B.IntData[I] then
+        begin
+          Result := False;
+          Exit;
+        end;
+    dtBool:
+      for I := 0 to High(A.BoolData) do
+        if A.BoolData[I] <> B.BoolData[I] then
+        begin
+          Result := False;
+          Exit;
+        end;
+  else
+    for I := 0 to High(A.Data) do
+      if A.Data[I] <> B.Data[I] then
+      begin
+        Result := False;
+        Exit;
+      end;
+  end;
   Result := True;
 end;
 
@@ -913,6 +1162,8 @@ var
 begin
   ValidateArray(A);
   ValidateArray(B);
+  RequireDtype(A, dtFloat64, 'NDArrayAllClose');
+  RequireDtype(B, dtFloat64, 'NDArrayAllClose');
   if Length(A.Shape) <> Length(B.Shape) then
     Exit(False);
   for I := 0 to High(A.Shape) do
@@ -927,6 +1178,534 @@ begin
       Exit(False);
   end;
   Result := True;
+end;
+
+{ ---- Dtypes: int64 / bool (added 2026-12-10) ---- }
+
+function NDArrayDtypeOf(const A: TNDArray): TNDArrayDtype;
+begin
+  ValidateArray(A);
+  Result := A.Dtype;
+end;
+
+function NDArrayZerosInt(const Shape: array of Integer): TNDArray;
+begin
+  Result := MakeArrayDtype(Shape, dtInt64);
+end;
+
+function NDArrayOnesInt(const Shape: array of Integer): TNDArray;
+var
+  I: Integer;
+begin
+  Result := MakeArrayDtype(Shape, dtInt64);
+  for I := 0 to High(Result.IntData) do
+    Result.IntData[I] := 1;
+end;
+
+function NDArrayFullInt(const Shape: array of Integer; Value: Int64): TNDArray;
+var
+  I: Integer;
+begin
+  Result := MakeArrayDtype(Shape, dtInt64);
+  for I := 0 to High(Result.IntData) do
+    Result.IntData[I] := Value;
+end;
+
+function NDArrayFromFlatInt(const Data: array of Int64;
+  const Shape: array of Integer): TNDArray;
+var
+  I: Integer;
+begin
+  ValidateShape(Shape);
+  if Length(Data) <> ShapeSize(Shape) then
+    raise ENDArrayError.CreateFmt(
+      'cannot create array of size %d from %d values',
+      [ShapeSize(Shape), Length(Data)]);
+  Result := MakeArrayDtype(Shape, dtInt64);
+  for I := 0 to High(Data) do
+    Result.IntData[I] := Data[I];
+end;
+
+function Sign64(V: Int64): Integer;
+begin
+  if V > 0 then
+    Result := 1
+  else if V < 0 then
+    Result := -1
+  else
+    Result := 0;
+end;
+
+function NDArrayArangeInt(Start, Stop, Step: Int64): TNDArray;
+var
+  N, I: Integer;
+  Diff: Int64;
+begin
+  if Step = 0 then
+    raise ENDArrayError.Create('arange step must not be zero');
+  Diff := Stop - Start;
+  if ((Diff > 0) and (Step < 0)) or ((Diff < 0) and (Step > 0)) or (Diff = 0) then
+    N := 0
+  else
+  begin
+    { ceil(Diff / Step) for same-sign values, truncating division }
+    N := Integer((Diff + Step - Sign64(Step)) div Step);
+    if N < 0 then
+      N := 0;
+  end;
+  Result.Shape := nil;
+  SetLength(Result.Shape, 1);
+  Result.Shape[0] := N;
+  Result.Dtype := dtInt64;
+  Result.Data := nil;
+  Result.BoolData := nil;
+  Result.IntData := nil;
+  SetLength(Result.IntData, N);
+  for I := 0 to N - 1 do
+    Result.IntData[I] := Start + Int64(I) * Step;
+end;
+
+function NDArrayZerosBool(const Shape: array of Integer): TNDArray;
+begin
+  Result := MakeArrayDtype(Shape, dtBool);
+end;
+
+function NDArrayOnesBool(const Shape: array of Integer): TNDArray;
+var
+  I: Integer;
+begin
+  Result := MakeArrayDtype(Shape, dtBool);
+  for I := 0 to High(Result.BoolData) do
+    Result.BoolData[I] := True;
+end;
+
+function NDArrayFullBool(const Shape: array of Integer; Value: Boolean): TNDArray;
+var
+  I: Integer;
+begin
+  Result := MakeArrayDtype(Shape, dtBool);
+  for I := 0 to High(Result.BoolData) do
+    Result.BoolData[I] := Value;
+end;
+
+function NDArrayFromFlatBool(const Data: array of Boolean;
+  const Shape: array of Integer): TNDArray;
+var
+  I: Integer;
+begin
+  ValidateShape(Shape);
+  if Length(Data) <> ShapeSize(Shape) then
+    raise ENDArrayError.CreateFmt(
+      'cannot create array of size %d from %d values',
+      [ShapeSize(Shape), Length(Data)]);
+  Result := MakeArrayDtype(Shape, dtBool);
+  for I := 0 to High(Data) do
+    Result.BoolData[I] := Data[I];
+end;
+
+function NDArrayToInt64(const A: TNDArray): TNDArray;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  Result := MakeArrayDtype(A.Shape, dtInt64);
+  for I := 0 to ActiveLength(A) - 1 do
+    case A.Dtype of
+      dtFloat64: Result.IntData[I] := Trunc(A.Data[I]);
+      dtInt64: Result.IntData[I] := A.IntData[I];
+    else
+      if A.BoolData[I] then
+        Result.IntData[I] := 1
+      else
+        Result.IntData[I] := 0;
+    end;
+end;
+
+function NDArrayToFloat64(const A: TNDArray): TNDArray;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  Result := MakeArray(A.Shape);
+  for I := 0 to ActiveLength(A) - 1 do
+    Result.Data[I] := ElemAsDouble(A, I);
+end;
+
+function NDArrayToBool(const A: TNDArray): TNDArray;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  Result := MakeArrayDtype(A.Shape, dtBool);
+  for I := 0 to ActiveLength(A) - 1 do
+    Result.BoolData[I] := ElemAsDouble(A, I) <> 0.0;
+end;
+
+function NDArrayGetInt(const A: TNDArray;
+  const Indices: array of Integer): Int64;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArrayGetInt');
+  Result := A.IntData[NDArrayOffset(A.Shape, Indices)];
+end;
+
+procedure NDArraySetInt(var A: TNDArray;
+  const Indices: array of Integer; Value: Int64);
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArraySetInt');
+  A.IntData[NDArrayOffset(A.Shape, Indices)] := Value;
+end;
+
+function NDArrayGetBool(const A: TNDArray;
+  const Indices: array of Integer): Boolean;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtBool, 'NDArrayGetBool');
+  Result := A.BoolData[NDArrayOffset(A.Shape, Indices)];
+end;
+
+procedure NDArraySetBool(var A: TNDArray;
+  const Indices: array of Integer; Value: Boolean);
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtBool, 'NDArraySetBool');
+  A.BoolData[NDArrayOffset(A.Shape, Indices)] := Value;
+end;
+
+{$OVERFLOWCHECKS OFF}
+function ElementwiseInt(const A, B: TNDArray; Op: Integer): TNDArray;
+var
+  BShape: TIntArray;
+  Total, I: Integer;
+  Idx: TIntArray;
+  AV, BV: Int64;
+begin
+  ValidateArray(A);
+  ValidateArray(B);
+  RequireDtype(A, dtInt64, 'elementwise int');
+  RequireDtype(B, dtInt64, 'elementwise int');
+  BShape := BroadcastShape(A.Shape, B.Shape);
+  Result := MakeArrayDtype(BShape, dtInt64);
+  Total := Length(Result.IntData);
+  for I := 0 to Total - 1 do
+  begin
+    Decompose(I, BShape, Idx);
+    AV := A.IntData[OperandOffset(A.Shape, Idx, Length(BShape))];
+    BV := B.IntData[OperandOffset(B.Shape, Idx, Length(BShape))];
+    case Op of
+      0: Result.IntData[I] := AV + BV;
+      1: Result.IntData[I] := AV - BV;
+    else
+      Result.IntData[I] := AV * BV;
+    end;
+  end;
+end;
+
+{$OVERFLOWCHECKS ON}
+
+{$OVERFLOWCHECKS OFF}
+function NDArrayAddInt(const A, B: TNDArray): TNDArray;
+begin
+  Result := ElementwiseInt(A, B, 0);
+end;
+
+function NDArraySubInt(const A, B: TNDArray): TNDArray;
+begin
+  Result := ElementwiseInt(A, B, 1);
+end;
+
+function NDArrayMulInt(const A, B: TNDArray): TNDArray;
+begin
+  Result := ElementwiseInt(A, B, 2);
+end;
+{$OVERFLOWCHECKS ON}
+
+function NDArrayDivInt(const A, B: TNDArray): TNDArray;
+var
+  BShape: TIntArray;
+  Total, I: Integer;
+  Idx: TIntArray;
+begin
+  ValidateArray(A);
+  ValidateArray(B);
+  RequireDtype(A, dtInt64, 'NDArrayDivInt');
+  RequireDtype(B, dtInt64, 'NDArrayDivInt');
+  BShape := BroadcastShape(A.Shape, B.Shape);
+  Result := MakeArray(BShape);
+  Total := Length(Result.Data);
+  for I := 0 to Total - 1 do
+  begin
+    Decompose(I, BShape, Idx);
+    Result.Data[I] := TrueDivide(
+      Double(A.IntData[OperandOffset(A.Shape, Idx, Length(BShape))]),
+      Double(B.IntData[OperandOffset(B.Shape, Idx, Length(BShape))]));
+  end;
+end;
+
+{$OVERFLOWCHECKS OFF}
+function NDArrayNegInt(const A: TNDArray): TNDArray;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArrayNegInt');
+  Result := MakeArrayDtype(A.Shape, dtInt64);
+  for I := 0 to High(A.IntData) do
+    Result.IntData[I] := -A.IntData[I];
+end;
+
+function NDArrayAddScalarInt(const A: TNDArray; V: Int64): TNDArray;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArrayAddScalarInt');
+  Result := MakeArrayDtype(A.Shape, dtInt64);
+  for I := 0 to High(A.IntData) do
+    Result.IntData[I] := A.IntData[I] + V;
+end;
+
+function NDArraySubScalarInt(const A: TNDArray; V: Int64): TNDArray;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArraySubScalarInt');
+  Result := MakeArrayDtype(A.Shape, dtInt64);
+  for I := 0 to High(A.IntData) do
+    Result.IntData[I] := A.IntData[I] - V;
+end;
+
+function NDArrayMulScalarInt(const A: TNDArray; V: Int64): TNDArray;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArrayMulScalarInt');
+  Result := MakeArrayDtype(A.Shape, dtInt64);
+  for I := 0 to High(A.IntData) do
+    Result.IntData[I] := A.IntData[I] * V;
+end;
+{$OVERFLOWCHECKS ON}
+
+function ElementwiseBool(const A, B: TNDArray; Op: Integer): TNDArray;
+var
+  BShape: TIntArray;
+  Total, I: Integer;
+  Idx: TIntArray;
+  AV, BV: Boolean;
+begin
+  ValidateArray(A);
+  ValidateArray(B);
+  RequireDtype(A, dtBool, 'logical op');
+  RequireDtype(B, dtBool, 'logical op');
+  BShape := BroadcastShape(A.Shape, B.Shape);
+  Result := MakeArrayDtype(BShape, dtBool);
+  Total := Length(Result.BoolData);
+  for I := 0 to Total - 1 do
+  begin
+    Decompose(I, BShape, Idx);
+    AV := A.BoolData[OperandOffset(A.Shape, Idx, Length(BShape))];
+    BV := B.BoolData[OperandOffset(B.Shape, Idx, Length(BShape))];
+    if Op = 0 then
+      Result.BoolData[I] := AV and BV
+    else
+      Result.BoolData[I] := AV or BV;
+  end;
+end;
+
+function NDArrayLogicalAnd(const A, B: TNDArray): TNDArray;
+begin
+  Result := ElementwiseBool(A, B, 0);
+end;
+
+function NDArrayLogicalOr(const A, B: TNDArray): TNDArray;
+begin
+  Result := ElementwiseBool(A, B, 1);
+end;
+
+function NDArrayLogicalNot(const A: TNDArray): TNDArray;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtBool, 'NDArrayLogicalNot');
+  Result := MakeArrayDtype(A.Shape, dtBool);
+  for I := 0 to High(A.BoolData) do
+    Result.BoolData[I] := not A.BoolData[I];
+end;
+
+{$OVERFLOWCHECKS OFF}
+function NDArraySumAllInt(const A: TNDArray): Int64;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArraySumAllInt');
+  CheckNonEmpty(A);
+  Result := 0;
+  for I := 0 to High(A.IntData) do
+    Result := Result + A.IntData[I];
+end;
+{$OVERFLOWCHECKS ON}
+
+function NDArraySumAllBool(const A: TNDArray): Int64;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtBool, 'NDArraySumAllBool');
+  CheckNonEmpty(A);
+  Result := 0;
+  for I := 0 to High(A.BoolData) do
+    if A.BoolData[I] then
+      Inc(Result);
+end;
+
+function NDArrayMinAllInt(const A: TNDArray): Int64;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArrayMinAllInt');
+  CheckNonEmpty(A);
+  Result := A.IntData[0];
+  for I := 1 to High(A.IntData) do
+    if A.IntData[I] < Result then
+      Result := A.IntData[I];
+end;
+
+function NDArrayMaxAllInt(const A: TNDArray): Int64;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArrayMaxAllInt');
+  CheckNonEmpty(A);
+  Result := A.IntData[0];
+  for I := 1 to High(A.IntData) do
+    if A.IntData[I] > Result then
+      Result := A.IntData[I];
+end;
+
+function NDArrayArgMinFlatInt(const A: TNDArray): Integer;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArrayArgMinFlatInt');
+  CheckNonEmpty(A);
+  Result := 0;
+  for I := 1 to High(A.IntData) do
+    if A.IntData[I] < A.IntData[Result] then
+      Result := I;
+end;
+
+function NDArrayArgMaxFlatInt(const A: TNDArray): Integer;
+var
+  I: Integer;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'NDArrayArgMaxFlatInt');
+  CheckNonEmpty(A);
+  Result := 0;
+  for I := 1 to High(A.IntData) do
+    if A.IntData[I] > A.IntData[Result] then
+      Result := I;
+end;
+
+{$OVERFLOWCHECKS OFF}
+function ReduceAxisInt(const A: TNDArray; Axis: Integer; Op: Integer): TNDArray;
+var
+  NDims, NormAxis, I, J, AxisLen: Integer;
+  RShape: TIntArray;
+  Idx, RIdx: TIntArray;
+  V: Int64;
+  First: Boolean;
+begin
+  ValidateArray(A);
+  RequireDtype(A, dtInt64, 'axis reduction (int)');
+  NDims := Length(A.Shape);
+  NormAxis := NormalizeAxis(Axis, NDims);
+  if NDims = 1 then
+  begin
+    RShape := nil;
+    SetLength(RShape, 1);
+    RShape[0] := 1;
+  end
+  else
+  begin
+    RShape := nil;
+    SetLength(RShape, NDims - 1);
+    J := 0;
+    for I := 0 to NDims - 1 do
+      if I <> NormAxis then
+      begin
+        RShape[J] := A.Shape[I];
+        Inc(J);
+      end;
+  end;
+  Result := MakeArrayDtype(RShape, dtInt64);
+  AxisLen := A.Shape[NormAxis];
+  if (Op <> 0) and (AxisLen = 0) then
+    raise ENDArrayError.Create('zero-size array to reduction operation');
+  for I := 0 to High(Result.IntData) do
+  begin
+    Decompose(I, RShape, RIdx);
+    if NDims = 1 then
+    begin
+      if Op = 0 then
+        Result.IntData[I] := NDArraySumAllInt(A)
+      else if Op = 1 then
+        Result.IntData[I] := NDArrayMinAllInt(A)
+      else
+        Result.IntData[I] := NDArrayMaxAllInt(A);
+      Continue;
+    end;
+    J := 0;
+    V := 0;
+    First := True;
+    while J < AxisLen do
+    begin
+      Idx := nil;
+      SetLength(Idx, NDims);
+      BuildFullIndex(RIdx, NormAxis, J, Idx);
+      case Op of
+        0: V := V + A.IntData[OffsetOf(A.Shape, Idx)];
+        1:
+          if First then
+            V := A.IntData[OffsetOf(A.Shape, Idx)]
+          else if A.IntData[OffsetOf(A.Shape, Idx)] < V then
+            V := A.IntData[OffsetOf(A.Shape, Idx)];
+      else
+        if First then
+          V := A.IntData[OffsetOf(A.Shape, Idx)]
+        else if A.IntData[OffsetOf(A.Shape, Idx)] > V then
+          V := A.IntData[OffsetOf(A.Shape, Idx)];
+      end;
+      First := False;
+      Inc(J);
+    end;
+    Result.IntData[I] := V;
+  end;
+end;
+
+{$OVERFLOWCHECKS ON}
+
+function NDArraySumAxisInt(const A: TNDArray; Axis: Integer): TNDArray;
+begin
+  Result := ReduceAxisInt(A, Axis, 0);
+end;
+
+function NDArrayMinAxisInt(const A: TNDArray; Axis: Integer): TNDArray;
+begin
+  Result := ReduceAxisInt(A, Axis, 1);
+end;
+
+function NDArrayMaxAxisInt(const A: TNDArray; Axis: Integer): TNDArray;
+begin
+  Result := ReduceAxisInt(A, Axis, 2);
 end;
 
 end.
