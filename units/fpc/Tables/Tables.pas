@@ -9,21 +9,26 @@ unit Tables;
   keys dropped, NaN sorts last in both directions, stable row sort.
 
   v0.1 scope / documented adaptations:
-    - All columns are float64 (Double). Missing values are NaN.
-      String/categorical columns, dtypes, indexes/labels, joins and
-      reshaping beyond column selection are out of scope.
-    - Group-by keys are exact Double values (bitwise key encoding via
-      HashMap DoubleKeyBytes); key column values such as 0.1 computed
-      differently may form distinct groups, as in any float-keyed map.
+    - Numeric columns are float64 (Double); missing values are NaN.
+      String columns (added 2026-12-10) hold non-null text; a missing
+      string appears only as '' on the unmatched side of a left join
+      (there is no separate null-string sentinel yet).
     - Column lookup is a linear scan (tables are harness-scale).
     - Record assignment shares column storage (copy-on-write like the
       rest of the stack); TableCopy makes a deep copy.
-    - Sort is a stable insertion sort.
+    - Sort is a stable insertion sort; numeric NaN keys sort last,
+      strings sort lexicographically (CompareStr).
+    - Join is a single-key inner/left merge, left row order first and
+      right match order within it. Right-side duplicate names gain a
+      '_right' suffix; the right key column is not repeated.
+    - dtypes beyond float/text, indexes/labels and reshape/stack are
+      still out of scope.
 
   Construction goldens and operation goldens in the test runner come
-  from a real Python 3 reference run on 2026-12-06 (pure-Python
+  from real Python 3 reference runs on 2026-12-06 (pure-Python
   implementation of the stated pandas-shaped semantics; pandas itself
-  was not installed in the harness environment).
+  was not installed in the harness environment). String-column and join
+  goldens were produced by a pure-Python reference run on 2026-12-10.
 
   Layers: this unit is portable core over HashMap + NDArray.
   Down-port seams:
@@ -40,10 +45,14 @@ uses
 type
   ETableError = class(EArgumentException);
   TTableColumnData = array of Double;
+  TTableStringData = array of string;
+  TTableColumnKind = (tckFloat, tckString);
 
   TTableColumn = record
     Name: string;
-    Data: TTableColumnData;
+    Kind: TTableColumnKind;
+    Data: TTableColumnData;      { tckFloat }
+    Text: TTableStringData;      { tckString }
   end;
 
   TTable = record
@@ -53,6 +62,7 @@ type
 
   TTableOp = (toAdd, toSub, toMul, toDiv);
   TGroupAgg = (gaSum, gaMean, gaMin, gaMax, gaCount);
+  TJoinKind = (jkInner, jkLeft);
 
 { ---- Special values ---- }
 function TableNaN: Double;
@@ -62,8 +72,12 @@ function TableIsNaN(V: Double): Boolean;
 function TableCreate: TTable;
 procedure TableAddColumn(var T: TTable; const Name: string;
   const Data: TTableColumnData);
+procedure TableAddStringColumn(var T: TTable; const Name: string;
+  const Data: TTableStringData);
 procedure TableAddColumnScalar(var T: TTable; const Name: string;
   Value: Double);
+procedure TableAddStringColumnScalar(var T: TTable; const Name: string;
+  const Value: string);
 procedure TableAddRow(var T: TTable; const Values: array of Double);
 procedure TableDropColumn(var T: TTable; const Name: string);
 procedure TableRenameColumn(var T: TTable; const OldName, NewName: string);
@@ -76,6 +90,8 @@ function TableFromNDArray(const A: TNDArray;
 function TableColumnCount(const T: TTable): Integer;
 function TableRowCount(const T: TTable): Integer;
 function TableColumnName(const T: TTable; Index: Integer): string;
+function TableColumnKindOf(const T: TTable; const Name: string):
+  TTableColumnKind;
 function TableFindColumn(const T: TTable; const Name: string): Integer;
 function TableGet(const T: TTable; Row: Integer;
   const ColName: string): Double;
@@ -84,6 +100,12 @@ procedure TableSet(var T: TTable; Row: Integer;
   const ColName: string; Value: Double);
 function TableColumnValues(const T: TTable;
   const ColName: string): TTableColumnData;
+function TableGetString(const T: TTable; Row: Integer;
+  const ColName: string): string;
+procedure TableSetString(var T: TTable; Row: Integer;
+  const ColName, Value: string);
+function TableColumnStrings(const T: TTable;
+  const ColName: string): TTableStringData;
 
 { ---- Column operations ---- }
 procedure TableAddComputedColumn(var T: TTable; const Name: string;
@@ -95,6 +117,10 @@ function TableSelectColumns(const T: TTable;
 function TableSortBy(const T: TTable; const ColName: string;
   Ascending: Boolean): TTable;
 function TableHead(const T: TTable; N: Integer): TTable;
+
+{ ---- Join ---- }
+function TableJoin(const Left, Right: TTable;
+  const LeftKey, RightKey: string; Kind: TJoinKind): TTable;
 
 { ---- Reductions (NaN-skipping) ---- }
 function TableColumnSum(const T: TTable; const ColName: string): Double;
@@ -144,10 +170,19 @@ begin
   if T.RowCount < 0 then
     raise ETableError.Create('table row count is negative');
   for I := 0 to High(T.Columns) do
-    if Length(T.Columns[I].Data) <> T.RowCount then
+  begin
+    if T.Columns[I].Kind = tckString then
+    begin
+      if Length(T.Columns[I].Text) <> T.RowCount then
+        raise ETableError.CreateFmt(
+          'string column ''%s'' has %d values but table has %d rows',
+          [T.Columns[I].Name, Length(T.Columns[I].Text), T.RowCount]);
+    end
+    else if Length(T.Columns[I].Data) <> T.RowCount then
       raise ETableError.CreateFmt(
         'column ''%s'' has %d values but table has %d rows',
         [T.Columns[I].Name, Length(T.Columns[I].Data), T.RowCount]);
+  end;
 end;
 
 function RequireColumn(const T: TTable; const Name: string): Integer;
@@ -175,6 +210,30 @@ begin
     Result[I] := Src[I];
 end;
 
+function CopyStringData(const Src: TTableStringData): TTableStringData;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Src));
+  for I := 0 to High(Src) do
+    Result[I] := Src[I];
+end;
+
+procedure RequireNumericColumn(const T: TTable; Idx: Integer);  { entry }
+begin
+  if T.Columns[Idx].Kind <> tckFloat then
+    raise ETableError.CreateFmt(
+      'column ''%s'' is not numeric', [T.Columns[Idx].Name]);
+end;
+
+procedure RequireStringColumn(const T: TTable; Idx: Integer);  { entry }
+begin
+  if T.Columns[Idx].Kind <> tckString then
+    raise ETableError.CreateFmt(
+      'column ''%s'' is not a string column', [T.Columns[Idx].Name]);
+end;
+
 procedure AppendColumn(var T: TTable; const Name: string;
   const Data: TTableColumnData);
 begin
@@ -189,7 +248,28 @@ begin
       [Name, Length(Data), T.RowCount]);
   SetLength(T.Columns, Length(T.Columns) + 1);
   T.Columns[High(T.Columns)].Name := Name;
+  T.Columns[High(T.Columns)].Kind := tckFloat;
   T.Columns[High(T.Columns)].Data := CopyColumnData(Data);
+  T.Columns[High(T.Columns)].Text := nil;
+end;
+
+procedure AppendStringColumn(var T: TTable; const Name: string;
+  const Data: TTableStringData);
+begin
+  ValidateTable(T);
+  if TableFindColumn(T, Name) >= 0 then
+    raise ETableError.CreateFmt('duplicate column name ''%s''', [Name]);
+  if Length(T.Columns) = 0 then
+    T.RowCount := Length(Data)
+  else if Length(Data) <> T.RowCount then
+    raise ETableError.CreateFmt(
+      'column ''%s'' has %d values but table has %d rows',
+      [Name, Length(Data), T.RowCount]);
+  SetLength(T.Columns, Length(T.Columns) + 1);
+  T.Columns[High(T.Columns)].Name := Name;
+  T.Columns[High(T.Columns)].Kind := tckString;
+  T.Columns[High(T.Columns)].Data := nil;
+  T.Columns[High(T.Columns)].Text := CopyStringData(Data);
 end;
 
 { ---- Construction ---- }
@@ -206,6 +286,12 @@ begin
   AppendColumn(T, Name, Data);
 end;
 
+procedure TableAddStringColumn(var T: TTable; const Name: string;
+  const Data: TTableStringData);
+begin
+  AppendStringColumn(T, Name, Data);
+end;
+
 procedure TableAddColumnScalar(var T: TTable; const Name: string;
   Value: Double);
 var
@@ -216,6 +302,18 @@ begin
   for I := 0 to High(Data) do
     Data[I] := Value;
   AppendColumn(T, Name, Data);
+end;
+
+procedure TableAddStringColumnScalar(var T: TTable; const Name: string;
+  const Value: string);
+var
+  Data: TTableStringData = nil;
+  I: Integer;
+begin
+  SetLength(Data, T.RowCount);
+  for I := 0 to High(Data) do
+    Data[I] := Value;
+  AppendStringColumn(T, Name, Data);
 end;
 
 procedure TableAddRow(var T: TTable; const Values: array of Double);
@@ -229,6 +327,10 @@ begin
     raise ETableError.CreateFmt(
       'row has %d values but table has %d columns',
       [Length(Values), Length(T.Columns)]);
+  for C := 0 to High(T.Columns) do
+    if T.Columns[C].Kind <> tckFloat then
+      raise ETableError.Create(
+        'cannot add a float row to a table with string columns');
   for C := 0 to High(T.Columns) do
   begin
     SetLength(T.Columns[C].Data, Length(T.Columns[C].Data) + 1);
@@ -270,7 +372,17 @@ begin
   for C := 0 to High(T.Columns) do
   begin
     Result.Columns[C].Name := T.Columns[C].Name;
-    Result.Columns[C].Data := CopyColumnData(T.Columns[C].Data);
+    Result.Columns[C].Kind := T.Columns[C].Kind;
+    if T.Columns[C].Kind = tckString then
+    begin
+      Result.Columns[C].Data := nil;
+      Result.Columns[C].Text := CopyStringData(T.Columns[C].Text);
+    end
+    else
+    begin
+      Result.Columns[C].Data := CopyColumnData(T.Columns[C].Data);
+      Result.Columns[C].Text := nil;
+    end;
   end;
   Result.RowCount := T.RowCount;
 end;
@@ -281,6 +393,8 @@ var
   Flat: TTableColumnData = nil;
 begin
   ValidateTable(T);
+  for C := 0 to High(T.Columns) do
+    RequireNumericColumn(T, C);
   Flat := nil;
   SetLength(Flat, T.RowCount * Length(T.Columns));
   for R := 0 to T.RowCount - 1 do
@@ -336,6 +450,13 @@ begin
   Result := T.Columns[Index].Name;
 end;
 
+function TableColumnKindOf(const T: TTable; const Name: string):
+  TTableColumnKind;
+begin
+  ValidateTable(T);
+  Result := T.Columns[RequireColumn(T, Name)].Kind;
+end;
+
 function TableFindColumn(const T: TTable; const Name: string): Integer;
 var
   I: Integer;
@@ -356,6 +477,7 @@ begin
   if (ColIndex < 0) or (ColIndex > High(T.Columns)) then
     raise ETableError.CreateFmt(
       'column index %d out of range', [ColIndex]);
+  RequireNumericColumn(T, ColIndex);
   Result := T.Columns[ColIndex].Data[Row];
 end;
 
@@ -368,18 +490,60 @@ end;
 
 procedure TableSet(var T: TTable; Row: Integer;
   const ColName: string; Value: Double);
+var
+  Idx: Integer;
 begin
   ValidateTable(T);
   CheckRow(T, Row);
-  T.Columns[RequireColumn(T, ColName)].Data[Row] := Value;
+  Idx := RequireColumn(T, ColName);
+  RequireNumericColumn(T, Idx);
+  T.Columns[Idx].Data[Row] := Value;
 end;
 
 function TableColumnValues(const T: TTable;
   const ColName: string): TTableColumnData;
+var
+  Idx: Integer;
 begin
   ValidateTable(T);
-  Result := CopyColumnData(
-    T.Columns[RequireColumn(T, ColName)].Data);
+  Idx := RequireColumn(T, ColName);
+  RequireNumericColumn(T, Idx);
+  Result := CopyColumnData(T.Columns[Idx].Data);
+end;
+
+function TableGetString(const T: TTable; Row: Integer;
+  const ColName: string): string;
+var
+  Idx: Integer;
+begin
+  ValidateTable(T);
+  CheckRow(T, Row);
+  Idx := RequireColumn(T, ColName);
+  RequireStringColumn(T, Idx);
+  Result := T.Columns[Idx].Text[Row];
+end;
+
+procedure TableSetString(var T: TTable; Row: Integer;
+  const ColName, Value: string);
+var
+  Idx: Integer;
+begin
+  ValidateTable(T);
+  CheckRow(T, Row);
+  Idx := RequireColumn(T, ColName);
+  RequireStringColumn(T, Idx);
+  T.Columns[Idx].Text[Row] := Value;
+end;
+
+function TableColumnStrings(const T: TTable;
+  const ColName: string): TTableStringData;
+var
+  Idx: Integer;
+begin
+  ValidateTable(T);
+  Idx := RequireColumn(T, ColName);
+  RequireStringColumn(T, Idx);
+  Result := CopyStringData(T.Columns[Idx].Text);
 end;
 
 { ---- Column operations ---- }
@@ -395,6 +559,8 @@ begin
   ValidateTable(T);
   ACol := RequireColumn(T, AName);
   BCol := RequireColumn(T, BName);
+  RequireNumericColumn(T, ACol);
+  RequireNumericColumn(T, BCol);
   SetLength(Data, T.RowCount);
   for R := 0 to T.RowCount - 1 do
   begin
@@ -413,8 +579,9 @@ end;
 function TableFilterRows(const T: TTable;
   const Mask: array of Boolean): TTable;
 var
-  R, C, Count: Integer;
+  R, C, Sel, Count: Integer;
   ColData: TTableColumnData = nil;
+  StrData: TTableStringData = nil;
 begin
   ValidateTable(T);
   if Length(Mask) <> T.RowCount then
@@ -428,16 +595,32 @@ begin
   Result := TableCreate;
   for C := 0 to High(T.Columns) do
   begin
-    ColData := nil;
-    SetLength(ColData, Count);
-    Count := 0;
-    for R := 0 to T.RowCount - 1 do
-      if Mask[R] then
-      begin
-        ColData[Count] := T.Columns[C].Data[R];
-        Inc(Count);
-      end;
-    TableAddColumn(Result, T.Columns[C].Name, ColData);
+    if T.Columns[C].Kind = tckString then
+    begin
+      StrData := nil;
+      SetLength(StrData, Count);
+      Sel := 0;
+      for R := 0 to T.RowCount - 1 do
+        if Mask[R] then
+        begin
+          StrData[Sel] := T.Columns[C].Text[R];
+          Inc(Sel);
+        end;
+      AppendStringColumn(Result, T.Columns[C].Name, StrData);
+    end
+    else
+    begin
+      ColData := nil;
+      SetLength(ColData, Count);
+      Sel := 0;
+      for R := 0 to T.RowCount - 1 do
+        if Mask[R] then
+        begin
+          ColData[Sel] := T.Columns[C].Data[R];
+          Inc(Sel);
+        end;
+      AppendColumn(Result, T.Columns[C].Name, ColData);
+    end;
   end;
   if Length(T.Columns) = 0 then
     Result.RowCount := Count;
@@ -446,13 +629,18 @@ end;
 function TableSelectColumns(const T: TTable;
   const Names: array of string): TTable;
 var
-  I: Integer;
+  I, Idx: Integer;
 begin
   ValidateTable(T);
   Result := TableCreate;
   for I := 0 to High(Names) do
-    TableAddColumn(Result, Names[I],
-      T.Columns[RequireColumn(T, Names[I])].Data);
+  begin
+    Idx := RequireColumn(T, Names[I]);
+    if T.Columns[Idx].Kind = tckString then
+      AppendStringColumn(Result, Names[I], T.Columns[Idx].Text)
+    else
+      AppendColumn(Result, Names[I], T.Columns[Idx].Data);
+  end;
   if Length(Names) = 0 then
     Result.RowCount := T.RowCount;
 end;
@@ -464,8 +652,10 @@ var
   Order: array of Integer;
   R, C, I, J, KeyRow: Integer;
   AVal, BVal: Double;
+  AStr, BStr: string;
   Less: Boolean;
   ColData: TTableColumnData = nil;
+  StrData: TTableStringData = nil;
 begin
   ValidateTable(T);
   KeyCol := RequireColumn(T, ColName);
@@ -473,23 +663,35 @@ begin
   SetLength(Order, T.RowCount);
   for R := 0 to T.RowCount - 1 do
     Order[R] := R;
-  { stable insertion sort; NaN keys always last }
+  { stable insertion sort; numeric NaN keys always last }
   for I := 1 to T.RowCount - 1 do
   begin
     KeyRow := Order[I];
     J := I - 1;
     while J >= 0 do
     begin
-      AVal := T.Columns[KeyCol].Data[Order[J]];
-      BVal := T.Columns[KeyCol].Data[KeyRow];
-      if IsNaNValue(BVal) then
-        Less := False
-      else if IsNaNValue(AVal) then
-        Less := True
-      else if Ascending then
-        Less := BVal < AVal
+      if T.Columns[KeyCol].Kind = tckString then
+      begin
+        AStr := T.Columns[KeyCol].Text[Order[J]];
+        BStr := T.Columns[KeyCol].Text[KeyRow];
+        if Ascending then
+          Less := CompareStr(BStr, AStr) < 0
+        else
+          Less := CompareStr(BStr, AStr) > 0;
+      end
       else
-        Less := BVal > AVal;
+      begin
+        AVal := T.Columns[KeyCol].Data[Order[J]];
+        BVal := T.Columns[KeyCol].Data[KeyRow];
+        if IsNaNValue(BVal) then
+          Less := False
+        else if IsNaNValue(AVal) then
+          Less := True
+        else if Ascending then
+          Less := BVal < AVal
+        else
+          Less := BVal > AVal;
+      end;
       if Less then
       begin
         Order[J + 1] := Order[J];
@@ -503,11 +705,22 @@ begin
   Result := TableCreate;
   for C := 0 to High(T.Columns) do
   begin
-    ColData := nil;
-    SetLength(ColData, T.RowCount);
-    for R := 0 to T.RowCount - 1 do
-      ColData[R] := T.Columns[C].Data[Order[R]];
-    TableAddColumn(Result, T.Columns[C].Name, ColData);
+    if T.Columns[C].Kind = tckString then
+    begin
+      StrData := nil;
+      SetLength(StrData, T.RowCount);
+      for R := 0 to T.RowCount - 1 do
+        StrData[R] := T.Columns[C].Text[Order[R]];
+      AppendStringColumn(Result, T.Columns[C].Name, StrData);
+    end
+    else
+    begin
+      ColData := nil;
+      SetLength(ColData, T.RowCount);
+      for R := 0 to T.RowCount - 1 do
+        ColData[R] := T.Columns[C].Data[Order[R]];
+      AppendColumn(Result, T.Columns[C].Name, ColData);
+    end;
   end;
   if Length(T.Columns) = 0 then
     Result.RowCount := T.RowCount;
@@ -517,6 +730,7 @@ function TableHead(const T: TTable; N: Integer): TTable;
 var
   R, C, Count: Integer;
   ColData: TTableColumnData = nil;
+  StrData: TTableStringData = nil;
 begin
   ValidateTable(T);
   if N < 0 then
@@ -527,11 +741,22 @@ begin
   Result := TableCreate;
   for C := 0 to High(T.Columns) do
   begin
-    ColData := nil;
-    SetLength(ColData, Count);
-    for R := 0 to Count - 1 do
-      ColData[R] := T.Columns[C].Data[R];
-    TableAddColumn(Result, T.Columns[C].Name, ColData);
+    if T.Columns[C].Kind = tckString then
+    begin
+      StrData := nil;
+      SetLength(StrData, Count);
+      for R := 0 to Count - 1 do
+        StrData[R] := T.Columns[C].Text[R];
+      AppendStringColumn(Result, T.Columns[C].Name, StrData);
+    end
+    else
+    begin
+      ColData := nil;
+      SetLength(ColData, Count);
+      for R := 0 to Count - 1 do
+        ColData[R] := T.Columns[C].Data[R];
+      AppendColumn(Result, T.Columns[C].Name, ColData);
+    end;
   end;
   if Length(T.Columns) = 0 then
     Result.RowCount := Count;
@@ -546,6 +771,7 @@ var
 begin
   ValidateTable(T);
   Idx := RequireColumn(T, ColName);
+  RequireNumericColumn(T, Idx);
   Result := 0;
   for R := 0 to T.RowCount - 1 do
     if not IsNaNValue(T.Columns[Idx].Data[R]) then
@@ -558,6 +784,7 @@ var
 begin
   ValidateTable(T);
   Idx := RequireColumn(T, ColName);
+  RequireNumericColumn(T, Idx);
   Result := 0.0;
   for R := 0 to T.RowCount - 1 do
     if not IsNaNValue(T.Columns[Idx].Data[R]) then
@@ -583,6 +810,7 @@ var
 begin
   ValidateTable(T);
   Idx := RequireColumn(T, ColName);
+  RequireNumericColumn(T, Idx);
   Found := False;
   Result := 0.0;
   for R := 0 to T.RowCount - 1 do
@@ -604,6 +832,7 @@ var
 begin
   ValidateTable(T);
   Idx := RequireColumn(T, ColName);
+  RequireNumericColumn(T, Idx);
   Found := False;
   Result := 0.0;
   for R := 0 to T.RowCount - 1 do
@@ -642,6 +871,8 @@ begin
   Counts := nil;
   KeyCol := RequireColumn(T, KeyColumn);
   ValCol := RequireColumn(T, ValueColumn);
+  RequireNumericColumn(T, KeyCol);
+  RequireNumericColumn(T, ValCol);
   HashMapInit(Map);
   for R := 0 to T.RowCount - 1 do
   begin
@@ -721,6 +952,136 @@ begin
     end;
   end;
   TableAddColumn(Result, ValueColumn + '_' + AggName, OutData);
+end;
+
+{ ---- Join ---- }
+
+function JoinKeysEqual(const L, R: TTableColumn;
+  LRow, RRow: Integer): Boolean;
+begin
+  if L.Kind <> R.Kind then
+    Exit(False);
+  if L.Kind = tckString then
+    Result := L.Text[LRow] = R.Text[RRow]
+  else
+  begin
+    if IsNaNValue(L.Data[LRow]) or IsNaNValue(R.Data[RRow]) then
+      Result := False
+    else
+      Result := L.Data[LRow] = R.Data[RRow];
+  end;
+end;
+
+function TableJoin(const Left, Right: TTable;
+  const LeftKey, RightKey: string; Kind: TJoinKind): TTable;
+var
+  LKeyCol, RKeyCol, C, LR, RR, P, PairCount: Integer;
+  OutLeft, OutRight: array of Integer;
+  Found: Boolean;
+  OutName: string;
+  ColData: TTableColumnData = nil;
+  StrData: TTableStringData = nil;
+  LRow, RRow: Integer;
+begin  { entry point }
+  ValidateTable(Left);
+  ValidateTable(Right);
+  LKeyCol := RequireColumn(Left, LeftKey);
+  RKeyCol := RequireColumn(Right, RightKey);
+  if Left.Columns[LKeyCol].Kind <> Right.Columns[RKeyCol].Kind then
+    raise ETableError.CreateFmt(
+      'join key kinds differ: ''%s'' is not comparable to ''%s''',
+      [LeftKey, RightKey]);
+  OutLeft := nil;
+  OutRight := nil;
+  PairCount := 0;
+  for LR := 0 to Left.RowCount - 1 do
+  begin
+    Found := False;
+    for RR := 0 to Right.RowCount - 1 do
+      if JoinKeysEqual(Left.Columns[LKeyCol], Right.Columns[RKeyCol],
+        LR, RR) then
+      begin
+        SetLength(OutLeft, PairCount + 1);
+        SetLength(OutRight, PairCount + 1);
+        OutLeft[PairCount] := LR;
+        OutRight[PairCount] := RR;
+        Inc(PairCount);
+        Found := True;
+      end;
+    if (not Found) and (Kind = jkLeft) then
+    begin
+      SetLength(OutLeft, PairCount + 1);
+      SetLength(OutRight, PairCount + 1);
+      OutLeft[PairCount] := LR;
+      OutRight[PairCount] := -1;
+      Inc(PairCount);
+    end;
+  end;
+
+  Result := TableCreate;
+  { Left columns, in order }
+  for C := 0 to High(Left.Columns) do
+  begin
+    if Left.Columns[C].Kind = tckString then
+    begin
+      StrData := nil;
+      SetLength(StrData, PairCount);
+      for P := 0 to PairCount - 1 do
+        StrData[P] := Left.Columns[C].Text[OutLeft[P]];
+      AppendStringColumn(Result, Left.Columns[C].Name, StrData);
+    end
+    else
+    begin
+      ColData := nil;
+      SetLength(ColData, PairCount);
+      for P := 0 to PairCount - 1 do
+        ColData[P] := Left.Columns[C].Data[OutLeft[P]];
+      AppendColumn(Result, Left.Columns[C].Name, ColData);
+    end;
+  end;
+
+  { Right columns except the key; duplicate names gain _right }
+  for C := 0 to High(Right.Columns) do
+  begin
+    if C = RKeyCol then
+      Continue;
+    OutName := Right.Columns[C].Name;
+    if TableFindColumn(Result, OutName) >= 0 then
+      OutName := OutName + '_right';
+    if TableFindColumn(Result, OutName) >= 0 then
+      raise ETableError.CreateFmt(
+        'join output column name ''%s'' is ambiguous', [OutName]);
+    if Right.Columns[C].Kind = tckString then
+    begin
+      StrData := nil;
+      SetLength(StrData, PairCount);
+      for P := 0 to PairCount - 1 do
+      begin
+        RRow := OutRight[P];
+        if RRow < 0 then
+          StrData[P] := ''
+        else
+          StrData[P] := Right.Columns[C].Text[RRow];
+      end;
+      AppendStringColumn(Result, OutName, StrData);
+    end
+    else
+    begin
+      ColData := nil;
+      SetLength(ColData, PairCount);
+      for P := 0 to PairCount - 1 do
+      begin
+        RRow := OutRight[P];
+        if RRow < 0 then
+          ColData[P] := TableNaN
+        else
+          ColData[P] := Right.Columns[C].Data[RRow];
+      end;
+      AppendColumn(Result, OutName, ColData);
+    end;
+  end;
+  if PairCount = 0 then
+    Result.RowCount := 0;
 end;
 
 end.

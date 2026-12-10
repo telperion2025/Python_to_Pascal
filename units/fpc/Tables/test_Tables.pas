@@ -66,9 +66,27 @@ begin
   Check(Ok, What);
 end;
 
+procedure CheckStrCol(const Expected: array of string; const T: TTable;
+  const ColName: string; const What: string);
 var
-  T, R, G: TTable;
+  Col: TTableStringData;
+  I: Integer;
+  Ok: Boolean;
+begin
+  Col := TableColumnStrings(T, ColName);
+  Ok := Length(Col) = Length(Expected);
+  if Ok then
+    for I := 0 to High(Expected) do
+      if Col[I] <> Expected[I] then
+        Ok := False;
+  Check(Ok, What);
+end;
+
+var
+  T, R, G, L, J: TTable;
   City, Sales, Qty: TTableColumnData;
+  SArr: TTableStringData;
+  Mask: array of Boolean;
   Raised: Boolean;
   A: TNDArray;
 
@@ -230,6 +248,117 @@ begin
   Check(Raised, 'mean of all-NaN raises');
   CheckNear(0.0, TableColumnSum(T, 'allnan'),
     'sum of all-NaN is 0 golden');
+
+  // ---- String columns (goldens from pure-Python reference, 2026-12-10) ----
+  L := TableCreate;
+  TableAddColumn(L, 'id', [1.0, 2.0, 3.0, 4.0]);
+  SetLength(SArr, 4);
+  SArr[0] := 'eng'; SArr[1] := 'sales'; SArr[2] := 'eng'; SArr[3] := 'hr';
+  TableAddStringColumn(L, 'dept', SArr);
+  TableAddColumn(L, 'salary', [100.0, 90.0, 110.0, 80.0]);
+  SetLength(SArr, 4);
+  SArr[0] := 'Ada'; SArr[1] := 'Bob'; SArr[2] := 'Cy'; SArr[3] := 'Dee';
+  TableAddStringColumn(L, 'person', SArr);
+  Check(TableColumnCount(L) = 4, 'string fixture column count');
+  Check(TableRowCount(L) = 4, 'string fixture row count');
+  Check(TableColumnKindOf(L, 'dept') = tckString, 'dept is string kind');
+  Check(TableColumnKindOf(L, 'id') = tckFloat, 'id is float kind');
+  Check(TableGetString(L, 1, 'person') = 'Bob', 'string get golden');
+  TableSetString(L, 1, 'person', 'Bobby');
+  Check(TableGetString(L, 1, 'person') = 'Bobby', 'string set golden');
+  TableSetString(L, 1, 'person', 'Bob');
+
+  // String sort descending is stable and lexicographic
+  R := TableSortBy(L, 'person', False);
+  CheckStrCol(['Dee', 'Cy', 'Bob', 'Ada'], R, 'person',
+    'string sort desc golden');
+  CheckCol([4.0, 3.0, 2.0, 1.0], R, 'id', 'string sort carries rows');
+
+  // Filter copies string and numeric columns
+  SetLength(Mask, 4);
+  Mask[0] := True; Mask[1] := False; Mask[2] := True; Mask[3] := True;
+  R := TableFilterRows(L, Mask);
+  CheckCol([1.0, 3.0, 4.0], R, 'id', 'string filter ids golden');
+  CheckStrCol(['Ada', 'Cy', 'Dee'], R, 'person',
+    'string filter persons golden');
+
+  // Select and head preserve string columns
+  R := TableSelectColumns(L, ['person', 'id']);
+  Check((TableColumnCount(R) = 2) and
+    (TableColumnKindOf(R, 'person') = tckString), 'select string column');
+  R := TableHead(L, 2);
+  CheckStrCol(['Ada', 'Bob'], R, 'person', 'string head golden');
+
+  // Numeric-only operations reject string columns
+  Raised := False;
+  try
+    TableColumnValues(L, 'dept');
+  except
+    on E: ETableError do
+      Raised := True;
+  end;
+  Check(Raised, 'numeric values on string column raises');
+  Raised := False;
+  try
+    TableGetString(L, 0, 'id');
+  except
+    on E: ETableError do
+      Raised := True;
+  end;
+  Check(Raised, 'string get on numeric column raises');
+  Raised := False;
+  try
+    TableToNDArray(L);
+  except
+    on E: ETableError do
+      Raised := True;
+  end;
+  Check(Raised, 'to ndarray with string column raises');
+  Raised := False;
+  try
+    TableAddRow(L, [5.0, 6.0, 7.0, 8.0]);
+  except
+    on E: ETableError do
+      Raised := True;
+  end;
+  Check(Raised, 'float row into string table raises');
+
+  // ---- Join (goldens from pure-Python reference, 2026-12-10) ----
+  J := TableCreate;
+  SetLength(SArr, 3);
+  SArr[0] := 'eng'; SArr[1] := 'sales'; SArr[2] := 'ops';
+  TableAddStringColumn(J, 'dept', SArr);
+  SetLength(SArr, 3);
+  SArr[0] := 'Grace'; SArr[1] := 'Lin'; SArr[2] := 'Ravi';
+  TableAddStringColumn(J, 'lead', SArr);
+  TableAddColumn(J, 'bonus', [10.0, 20.0, 30.0]);
+  TableAddColumn(J, 'salary', [1000.0, 2000.0, 3000.0]);
+
+  R := TableJoin(L, J, 'dept', 'dept', jkInner);
+  Check(TableColumnCount(R) = 7, 'inner join column count');
+  Check(TableRowCount(R) = 3, 'inner join row count');
+  CheckCol([1.0, 2.0, 3.0], R, 'id', 'inner join ids golden');
+  CheckStrCol(['eng', 'sales', 'eng'], R, 'dept',
+    'inner join dept golden');
+  CheckStrCol(['Grace', 'Lin', 'Grace'], R, 'lead',
+    'inner join lead golden');
+  CheckCol([10.0, 20.0, 10.0], R, 'bonus', 'inner join bonus golden');
+  CheckCol([1000.0, 2000.0, 1000.0], R, 'salary_right',
+    'inner join duplicate suffix golden');
+  Check(TableColumnName(R, 6) = 'salary_right',
+    'duplicate right name gains suffix');
+
+  R := TableJoin(L, J, 'dept', 'dept', jkLeft);
+  Check(TableRowCount(R) = 4, 'left join row count');
+  CheckCol([1.0, 2.0, 3.0, 4.0], R, 'id', 'left join ids golden');
+  CheckStrCol(['Grace', 'Lin', 'Grace', ''], R, 'lead',
+    'left join lead golden');
+  CheckCol([10.0, 20.0, 10.0, TableNaN], R, 'bonus',
+    'left join bonus golden');
+  CheckCol([1000.0, 2000.0, 1000.0, TableNaN], R, 'salary_right',
+    'left join missing numeric golden');
+  Check((TableRowCount(TableJoin(L, J, 'dept', 'dept', jkInner)) = 3),
+    'inner join drops unmatched golden');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

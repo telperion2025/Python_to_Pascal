@@ -151,9 +151,11 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   ops, group-by, aggregation; Mac–Pi Phase 2 harness protocol on top of
   TelnetX/StreamX. Tables core v0.1 done 2026-12-06 (see NOTICE.md):
   float64 columns, filter/sort/head/select, NaN-skipping reductions,
-  group-by aggregation. String columns/indexes/joins deferred.
+  group-by aggregation. **String columns and single-key inner/left joins
+  added 2026-12-10** (see NOTICE.md); indexes/labels remain deferred.
   Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
-  NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md).
+  NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md), now
+  tested over the NetXSockets TCP backend.
 
 ## Definition of done for a port
 
