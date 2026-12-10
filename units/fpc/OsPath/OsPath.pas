@@ -664,7 +664,7 @@ begin
   begin
     { ~user }
     TargetUser := Copy(P, 2, SepPos - 2);
-    CurrentUser := GetEnvironmentVariable('USERNAME');
+    EnvValue('USERNAME', CurrentUser);
     if TargetUser <> CurrentUser then
     begin
       if CurrentUser <> BaseName(Home) then
@@ -682,8 +682,7 @@ var
 
   function Lookup(const N: string; out V: string): Boolean;
   begin
-    V := GetEnvironmentVariable(N);
-    Result := V <> '';
+    Result := EnvValue(N, V);
   end;
 
 begin
