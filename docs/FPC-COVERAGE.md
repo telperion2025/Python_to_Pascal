@@ -16,9 +16,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 0 | repo port documents complete in-scope API |
-| subset | 34 | partial repo port; documented gaps remain |
+| subset | 35 | partial repo port; documented gaps remain |
 | missing | 57 | no repo/shipped unit identified |
-| RTL already | 21 | FPC shipped unit exists; verify API/source compatibility |
+| RTL already | 20 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 24 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -161,7 +161,7 @@ Total inventoried public module names: **212**.
 | `queue` | RTL already | Contnrs/SyncObjs | Contnrs.TQueue + SyncObjs; no verified blocking/priority/lifo queue API | curated FPC RTL/FCL |
 | `quopri` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `random` | subset | RandomX | MT19937; no OS seeding/arbitrary bigints; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `re` | RTL already | RegExpr/Regex | FPC regex; Python re syntax/API not matched | curated FPC RTL/FCL |
+| `re` | subset | Re | parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \N names) | units/fpc + per-unit NOTICE/header |
 | `readline` | out of scope | — | not currently targeted | curated scope |
 | `reprlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `resource` | out of scope | — | not currently targeted | curated scope |

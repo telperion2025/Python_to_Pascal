@@ -1,0 +1,7 @@
+# Golden expressions for units/fpc/Re (CPython 3.12 re;
+# regenerate with: python3 src/golddump.py src/goldens/re.txt)
+search_golden ::= re.search(r'(\d+)-(\d+)', 'x 123-45 y').groups()
+match_span ::= re.match(r'a(b|c)*d', 'abcbd').span()
+findall_golden ::= re.findall(r'\d+', 'a1 b22 c333')
+sub_golden ::= re.sub(r'(\w+)@(\w+)', r'\2@\1', 'user@host')
+split_golden ::= re.split(r'(x)', 'axbxc')
