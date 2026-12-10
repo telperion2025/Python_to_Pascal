@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Generate docs/FPC-COVERAGE.md: CPython 3.12 stdlib vs FPC coverage.
+
+FPC-first inventory. Statuses:
+  full          repo port documents complete in-scope API
+  subset        partial port; documented gaps remain
+  missing       no repo/shipped FPC unit identified
+  RTL already   shipped FPC RTL/FCL functionality; API parity not claimed
+  needs backend portable core possible; OS/external backend required
+  out of scope  not currently targeted; revisit only by explicit decision
+
+Classifications are planning labels, not proof of API compatibility.
+Run: python3 src/fpc_coverage.py
+"""
+from __future__ import annotations
+
+import os
+import shutil
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "docs" / "FPC-COVERAGE.md"
+
+# Public CPython 3.12 sys.stdlib_module_names snapshot (underscore-private
+# modules and __future__ excluded). Platform-specific names may appear;
+# classify them out-of-scope unless a backend is explicitly planned.
+CPYTHON_312_MODULES = ['abc', 'aifc', 'antigravity', 'argparse', 'array', 'ast', 'asyncio', 'atexit', 'audioop', 'base64', 'bdb', 'binascii', 'bisect', 'builtins', 'bz2', 'cProfile', 'calendar', 'cgi', 'cgitb', 'chunk', 'cmath', 'cmd', 'code', 'codecs', 'codeop', 'collections', 'colorsys', 'compileall', 'concurrent', 'configparser', 'contextlib', 'contextvars', 'copy', 'copyreg', 'crypt', 'csv', 'ctypes', 'curses', 'dataclasses', 'datetime', 'dbm', 'decimal', 'difflib', 'dis', 'doctest', 'email', 'encodings', 'ensurepip', 'enum', 'errno', 'faulthandler', 'fcntl', 'filecmp', 'fileinput', 'fnmatch', 'fractions', 'ftplib', 'functools', 'gc', 'genericpath', 'getopt', 'getpass', 'gettext', 'glob', 'graphlib', 'grp', 'gzip', 'hashlib', 'heapq', 'hmac', 'html', 'http', 'idlelib', 'imaplib', 'imghdr', 'importlib', 'inspect', 'io', 'ipaddress', 'itertools', 'json', 'keyword', 'lib2to3', 'linecache', 'locale', 'logging', 'lzma', 'mailbox', 'mailcap', 'marshal', 'math', 'mimetypes', 'mmap', 'modulefinder', 'msilib', 'msvcrt', 'multiprocessing', 'netrc', 'nis', 'nntplib', 'nt', 'ntpath', 'nturl2path', 'numbers', 'opcode', 'operator', 'optparse', 'os', 'ossaudiodev', 'pathlib', 'pdb', 'pickle', 'pickletools', 'pipes', 'pkgutil', 'platform', 'plistlib', 'poplib', 'posix', 'posixpath', 'pprint', 'profile', 'pstats', 'pty', 'pwd', 'py_compile', 'pyclbr', 'pydoc', 'pydoc_data', 'pyexpat', 'queue', 'quopri', 'random', 're', 'readline', 'reprlib', 'resource', 'rlcompleter', 'runpy', 'sched', 'secrets', 'select', 'selectors', 'shelve', 'shlex', 'shutil', 'signal', 'site', 'smtplib', 'sndhdr', 'socket', 'socketserver', 'spwd', 'sqlite3', 'sre_compile', 'sre_constants', 'sre_parse', 'ssl', 'stat', 'statistics', 'string', 'stringprep', 'struct', 'subprocess', 'sunau', 'symtable', 'sys', 'sysconfig', 'syslog', 'tabnanny', 'tarfile', 'telnetlib', 'tempfile', 'termios', 'textwrap', 'this', 'threading', 'time', 'timeit', 'tkinter', 'token', 'tokenize', 'tomllib', 'trace', 'traceback', 'tracemalloc', 'tty', 'turtle', 'turtledemo', 'types', 'typing', 'unicodedata', 'unittest', 'urllib', 'uu', 'uuid', 'venv', 'warnings', 'wave', 'weakref', 'webbrowser', 'winreg', 'winsound', 'wsgiref', 'xdrlib', 'xml', 'xmlrpc', 'zipapp', 'zipfile', 'zipimport', 'zlib', 'zoneinfo']
+
+# Existing repo ports. Conservative "subset" unless documented complete;
+# per-unit NOTICE.md is authoritative. Keys are CPython module names.
+REPO_MODULES = {
+    "array": ("ArrayX", "subset", "bounded typecode arrays; documented omissions"),
+    "base64": ("Base64", "subset", "b64/b32/b32hex/b16; no a85/b85, legacy uu/xx, or file helpers"),
+    "binascii": ("Base64", "subset", "only base64-related binascii paths; no full binascii suite"),
+    "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
+    "collections": ("CollectionsX", "subset", "deque/Counter/ChainMap subset; namedtuple/User* deferred"),
+    "csv": ("Csv", "subset", "in-memory strings + Sniffer subset; details per NOTICE"),
+    "datetime": ("DateTimeX", "subset", "core; no tz database; details per NOTICE"),
+    "decimal": ("DecimalX", "subset", "documented context arithmetic subset"),
+    "fractions": ("Fractions", "subset", "BigNum-backed rationals; details per NOTICE"),
+    "functools": ("FunctUtils", "subset", "reduce/partial/cmp_to_key/LRU; other hooks deferred"),
+    "heapq": ("Heap", "subset", "Double heapq + merge/nlargest/nsmallest; see NOTICE"),
+    "io": ("StreamX", "subset", "byte streams; not full Python IO hierarchy"),
+    "itertools": ("IterUtils", "subset", "eager materialised; infinite/lazy forms bounded"),
+    "json": ("Json", "subset", "parse/dump core; documented gaps"),
+    "math": ("MathX", "subset", "full scope with documented BigNum/overload deviations"),
+    "random": ("RandomX", "subset", "MT19937; no OS seeding/arbitrary bigints; see NOTICE"),
+    "socket": ("NetX + NetXSockets", "subset", "Python-shaped API + real TCP/IPv4; not full socket"),
+    "statistics": ("Statistics", "subset", "incl. NormalDist; scope per NOTICE"),
+    "struct": ("Struct", "subset", "binary pack/unpack; documented boundaries"),
+    "telnetlib": ("TelnetX", "subset", "protocol core; transports behind NetX"),
+    "textwrap": ("TextWrap", "subset", "wrap/fill/shorten/dedent/indent; ASCII-only gaps"),
+}
+
+FPC_RTL_MODULES = {
+    "datetime": ("SysUtils/DateUtils", "Python datetime API not source-compatible"),
+    "hashlib": ("MD5/SHA1/SHA256/HMAC", "some hashes; no unified hashlib"),
+    "logging": ("EventLog", "event log backend; not Python logging"),
+    "multiprocessing": ("Threads", "threads are not process parallelism"),
+    "os": ("SysUtils/FileUtil/BaseUnix", "OS pieces; no Python os match"),
+    "queue": ("SyncObjs", "synchronization; API differs"),
+    "re": ("RegExpr/Regex", "FPC regex; Python re syntax/API not matched"),
+    "shutil": ("FileUtil", "file copying; not full shutil"),
+    "sqlite3": ("sqlite3", "FPC SQLite; not Python sqlite3 API"),
+    "subprocess": ("Process", "process launching; no Python subprocess match"),
+    "tempfile": ("SysUtils", "temp name pieces; not full tempfile"),
+    "threading": ("Threads", "FPC threads; Python threading API differs"),
+    "unittest": ("FPCUnit", "test framework; not Python unittest API"),
+    "uuid": ("SysUtils", "GUID helpers where shipped; not full uuid"),
+    "xml": ("XMLRead/XMLWrite/SAX", "XML shipped; Python package API differs"),
+    "zipfile": ("Zipper", "archives; not Python zipfile API"),
+}
+
+NEEDS_BACKEND = {
+    "asyncio", "curses", "dbm", "ftplib", "http", "imaplib", "multiprocessing",
+    "nntplib", "os", "pathlib", "poplib", "shelve", "signal", "smtplib",
+    "socket", "sqlite3", "ssl", "subprocess", "tempfile", "threading",
+    "tkinter", "urllib", "wsgiref", "xmlrpc", "zoneinfo",
+}
+
+OUT_OF_SCOPE = {
+    # CPython-runtime/dev tooling, legacy/deprecated, GUI, platform-only.
+    "aifc", "antigravity", "audioop", "bdb", "binhex", "builtins", "cProfile",
+    "cgi", "cgitb", "chunk", "codeop", "compileall", "crypt", "ctypes",
+    "dis", "doctest", "ensurepip", "errno", "faulthandler", "fcntl", "grp",
+    "idlelib", "imghdr", "keyword", "lib2to3", "linecache", "mailcap", "marshal",
+    "modulefinder", "msilib", "msvcrt", "nis", "nt", "opcode", "ossaudiodev",
+    "pdb", "pipes", "pkgutil", "posix", "profile", "pstats", "pty", "pwd",
+    "py_compile", "pyclbr", "pydoc", "pydoc_data", "pyexpat", "readline",
+    "resource", "rlcompleter", "runpy", "site", "sndhdr", "spwd", "sre_compile",
+    "sre_constants", "sre_parse", "sunau", "symtable", "sys", "syslog",
+    "tabnanny", "termios", "test", "this", "token", "tokenize", "trace",
+    "tracemalloc", "tty", "turtle", "turtledemo", "uu", "venv", "webbrowser",
+    "winreg", "winsound", "xdrlib",
+}
+
+STATUSES = ["full", "subset", "missing", "RTL already", "needs backend", "out of scope"]
+MEANINGS = {
+    "full": "repo port documents complete in-scope API",
+    "subset": "partial repo port; documented gaps remain",
+    "missing": "no repo/shipped unit identified",
+    "RTL already": "FPC shipped unit exists; verify API/source compatibility",
+    "needs backend": "portable core possible; OS/external backend needed",
+    "out of scope": "not currently targeted",
+}
+
+
+def shipped_fpc_units() -> set[str]:
+    """FPC repo + shipped PPU names for planning, not API verification."""
+    repo = {p.stem.lower() for p in (ROOT / "units" / "fpc").glob("*/*.pas")}
+    repo = {n for n in repo if not n.startswith("test_")}
+
+    shipped = {"base64", "classes", "math", "process", "regexpr", "regex",
+               "strutils", "sysutils", "threads", "fpcunit", "fpjson"}
+    roots = []
+    if os.environ.get("FPC_UNIT_ROOTS"):
+        roots += [Path(p) for p in os.environ["FPC_UNIT_ROOTS"].split(os.pathsep) if p]
+    home = Path.home()
+    roots += [
+        home / "fpc" / "usr" / "local" / "lib" / "fpc",
+        home / "fpc" / "lib" / "fpc",
+        Path("/usr/lib/fpc"),
+        Path("/usr/local/lib/fpc"),
+    ]
+    for root in roots:
+        if root.exists():
+            shipped.update(p.stem.lower() for p in root.rglob("*.ppu"))
+    return repo | shipped
+
+
+def classify(module: str, shipped: set[str]) -> tuple[str, str, str, str]:
+    if module in REPO_MODULES:
+        unit, status, notes = REPO_MODULES[module]
+        return status, unit, notes, "units/fpc + per-unit NOTICE/header"
+    if module in OUT_OF_SCOPE:
+        return "out of scope", "", "not currently targeted", "curated scope"
+    if module in NEEDS_BACKEND:
+        unit, note = FPC_RTL_MODULES.get(module, ("", ""))
+        return "needs backend", unit, note or "backend required", "curated backend"
+    if module in FPC_RTL_MODULES:
+        unit, note = FPC_RTL_MODULES[module]
+        return "RTL already", unit, note, "curated FPC RTL/FCL"
+    if module.lower() in shipped:
+        return "RTL already", module, "FPC shipped unit name match; API parity not claimed", "PPu scan"
+    return "missing", "", "no repo or shipped FPC unit identified", "automatic scan"
+
+
+def render() -> str:
+    shipped = shipped_fpc_units()
+    rows = []
+    counts = {status: 0 for status in STATUSES}
+    for module in CPYTHON_312_MODULES:
+        status, unit, notes, evidence = classify(module, shipped)
+        counts[status] = counts.get(status, 0) + 1
+        rows.append((module, status, unit or "—", notes or "—", evidence))
+
+    lines = [
+        "# FPC coverage inventory — CPython 3.12 stdlib",
+        "",
+        "Generated by `python3 src/fpc_coverage.py`. **FPC-first development;**",
+        "dialect downports are separate work and are not required for FPC progress.",
+        "Classifications are planning labels, not claims of API/source compatibility.",
+        "`subset` + per-unit `NOTICE.md` are authoritative for implemented vs.",
+        "deferred details; `RTL already` means shipped FPC functionality exists,",
+        "not necessarily API/source compatibility.",
+        "",
+        "Snapshot: FPC 3.2.2; CPython 3.12 `sys.stdlib_module_names`;",
+        "FPC shipped-unit scan when available. Private `_*`, `__future__`,",
+        "non-stdlib packages excluded. Review diffs when regenerating.",
+        "",
+        "## Summary",
+        "",
+        "| Status | Count | Meaning |",
+        "| --- | ---: | --- |",
+    ]
+    for status in STATUSES:
+        lines.append(f"| {status} | {counts.get(status, 0)} | {MEANINGS[status]} |")
+    lines += [
+        "",
+        f"Total inventoried public module names: **{len(rows)}**.",
+        "",
+        "## Modules",
+        "",
+        "| Python module | Status | FPC / Pascal unit(s) | Notes | Basis |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for module, status, unit, notes, evidence in rows:
+        safe_notes = notes.replace("|", "\\|")
+        lines.append(f"| `{module}` | {status} | {unit} | {safe_notes} | {evidence} |")
+    return "\n".join(lines) + "\n"
+
+
+def main() -> int:
+    OUT.write_text(render())
+    print("wrote", OUT.relative_to(ROOT))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

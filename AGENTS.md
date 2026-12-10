@@ -1,16 +1,49 @@
 # AGENTS.md — Working contract for coding agents (OpenCode etc.)
 
-This repo ports Python standard-library functionality to Pascal, in four
-dialect targets, principally toward a data-science-grade stack. If you are an
-automated agent working here, follow this contract exactly.
+## Doctrine
+
+This repo ports as much Python standard-library functionality as practical to
+**modern Free Pascal (FPC)**. The goal is to revive Pascal as a serious,
+capable language, not merely to reproduce narrow snippets. Primary value is:
+
+1. breadth and correctness of FPC modules;
+2. Python-compatible portable cores;
+3. idiomatic FPC-only veneers and convenience APIs;
+4. measured speed/memory/startup advantages, without claiming universal
+   superiority over Python, NumPy, C extensions, or specialized Pascal
+   libraries.
+
+FPC is the first and primary target. **Lisa / Macintosh Pascal (`lisa_`,
+`mac_`) and Turbo Pascal (`tp_`) are a separate development branch**, not a
+per-unit or per-port gate for FPC work. On the downports branch, preserve the
+historical four-target layout (`units/fpc`, `units/lisa_pascal`,
+`units/mac_pascal`, `units/turbo_pascal`; prefix rules in
+`docs/ARCHITECTURE.md`), add NOTICE rows per dialect, and verify dialects
+explicitly. FPC-only additions do not need dialect down-ports. Do not let
+portable-core restrictions for old dialects dominate idiomatic FPC APIs;
+keep those restrictions in down-portable cores on the downports branch.
+
+Consult `docs/FPC-COVERAGE.md` for CPython 3.12 stdlib coverage and
+`docs/PLAN.md` for queue/status. Regenerate coverage with
+`python3 src/fpc_coverage.py`. Classify `full`, `subset`, `missing`,
+`RTL already`, `needs backend`, `out of scope`; verify `RTL already` and
+`full`, and prefer breadth + useful coverage over finishing downports.
+
+## FPC coverage inventory
+
+For each FPC unit added, compare CPython source, documented behaviour, FPC
+RTL/FCL equivalents, implemented API, tested API, documented gaps, and
+backend needs. Conservative status is `subset`, never silently `full`.
+Original Pascal-ergonomic additions must be documented as such; they are not
+false claims of CPython API.
 
 ## Your task shape
 
-You are usually given one line like:
-
-    Translate Lib/<module>.py into units/fpc/<Name>/ following the
-    Statistics exemplar; all tests must pass; do not deviate from source
-    structure.
+Usually: **Translate Lib/<module>.py into units/fpc/<Name>/ following the
+Statistics exemplar; all tests must pass; do not deviate from source
+structure.** FPC ports may add a thin idiomatic veneer only when it contains
+no logic; Python-compatible core remains faithful. FPC-first scope discipline
+still applies unless the task explicitly asks for FPC-ergonomic additions.
 
 Steps:
 
@@ -19,58 +52,74 @@ Steps:
 2. Fetch the named CPython source file (branch 3.12) and translate it as
    closely as the language allows: keep structure, names and control flow.
    Where a direct translation does not map (runtime magic, object model),
-   the module's documented behaviour is the authority — and every such
-   deviation MUST be noted in the unit header and in NOTICE.md.
+   documented behaviour is authoritative — and every deviation MUST be noted
+   in the unit header and `NOTICE.md`.
 3. Write `units/fpc/<Name>/<Name>.pas` + `test_<Name>.pas`. Golden values
-   must come from REAL Python 3 output (run it; do not invent values).
-4. Build and run: `fpc <Name>.pas && fpc test_<Name>.pas && ./test_<Name>`.
-   The runner must exit 0. Do not weaken a test to make it pass; fix the unit.
-5. Update `NOTICE.md` (attribution + change summary) and the `docs/PLAN.md`
-   queue. Direct pushes to main are authorized (Andrew, 2026-12-06; see
-   HANDOVER.md section 6.7) — do not squash or rebase pushed history. CI
-   (GitHub Actions) runs the full FPC/tp/mac suites and the Lisa lint on
-   every push and is the enforcement gate.
+   must come from REAL Python 3.12 output (run it; do not invent values).
+4. Build/run `fpc <Name>.pas && fpc test_<Name>.pas && ./test_<Name>`.
+   Runner exits 0. Never weaken a test; fix the unit. Run normal + `-Cr -Co`
+   and the FPC suite; run full `.github/scripts/run_all_suites.sh` before
+   pushing because existing downports must not regress. Lisa additionally
+   requires `python3 src/lisa_lint.py units/lisa_pascal` on downports.
+5. Update `NOTICE.md` (attribution + change summary; per-dialect rows only
+   for dialect versions added on the downports branch), `docs/PLAN.md`, and
+   `docs/FPC-COVERAGE.md`. Performance claims require committed or documented
+   benchmark methodology + baseline.
+6. Keep per-unit NOTICE accuracy over summaries. Direct pushes to main are
+   authorized (Andrew, 2026-12-06; see HANDOVER §6.7); do not squash/rebase
+   pushed history. CI runs existing FPC/tp/mac/Lisa checks + lint.
 
 ## Hard rules
 
-- **Do not deviate from the source's structure.** No "improvements", no
-  renaming beyond the documented name mapping (snake_case → PascalCase),
-  no algorithm substitutions unless the module docs justify it — and then
-  only with a header note + NOTICE.md entry.
-- **Portable core only**: no generics, no RTTI, no FPC-isms inside core
-  sections. If the unit has a veneer section, it contains no logic.
-  (`Statistics` v0.1 is core-only; that is a valid shape.)
-- **No OS-specific units** in data-plane code. Networking units use the
-  backend seam described in ARCHITECTURE.md.
-- **Tests are known-answer.** Edge cases required: empty input, one
-  element, boundary indexes. Golden numbers cite the Python that produced
-  them.
-- **Exceptions**: raise `EStatisticsError`-style project exceptions at entry
-  points; mark raise sites so down-ports can substitute error codes.
-- **Scope discipline**: translate exactly the functions in the task. Do not
-  add functions the Python module does not have. Deferred functionality
-  goes in the unit header as a documented gap, never silently.
-- **lisa_ sources** must stay inside the Clascal-era subset contract; run
-  `python3 src/lisa_lint.py units/lisa_pascal` before pushing (CI enforces
-  it).
+- **Faithful source translation for CPython-derived cores.** No improvements
+  beyond task, renaming only documented snake_case→PascalCase, no algorithm
+  substitutions without source justification + header + NOTICE. Pascal-
+  ergonomic veneer additions are allowed only when separately documented;
+  they never disguise incomplete CPython coverage.
+- **FPC-first.** No dialect downport is required for FPC completion. On
+  downports branch, portable core only in shared cores; FPC-isms belong in
+  FPC veneer, not portable sections. If a unit has a veneer, it has no logic.
+- **FPC veneer.** FPC-only layers may use generics, RTTI only where justified,
+  AnsiString/Unicode, classes, exceptions, overloads, operators, iterators.
+  Don't reduce FPC APIs merely to keep unselected downports simple.
+- **Core discipline for downportable units:** no generics/RTTI in core; no
+  AnsiString-only assumptions inside algorithms; plain records + arrays;
+  pointers where needed; no OS-specific units in data plane. Networking uses
+  backend seams in `docs/ARCHITECTURE.md`. Core-only FPC units are valid.
+- **No OS-specific units in data-plane code.** Real transports / hardware
+  backends are separate backend units; core never depends on which wire,
+  process, filesystem, or OS is used.
+- **Tests known-answer**; empty, singleton, boundary cases; CPython goldens
+  cite actual Python 3.12 output; no timing-dependent tests. Performance
+  benchmarks are separate, explicit, reproducible, and not correctness tests.
+- **Exceptions at entry points** in FPC; project-specific `E*Error` exceptions
+  (e.g. `EStatisticsError`); mark raise sites where downports can substitute
+  error codes. Portable cores isolate exceptions to entry points. FPC veneer
+  may expose richer exception/result ergonomics but cannot silently swallow
+  CPython-derived core errors.
+- **Scope discipline.** Translate requested CPython functions; don't invent
+  Python API. Deferred CPython functionality is a documented gap. Original
+  FPC-ergonomic conveniences must be documented as additions. Never silently
+  omit scope.
+- **Lisa on downports.** `lisa_` sources stay in Clascal-era subset; run
+  `python3 src/lisa_lint.py units/lisa_pascal` before pushing (CI on
+  downports / shared pushes enforces when run).
 
 ## Current unit status
 
-- `units/fpc/Statistics/` — M1 exemplar (float-only v0.1; NormalDist and
-  Spearman correlation deferred with documented reasons). Written with
-  golden values from CPython 3.12. **Compiled and tested green 2026-12-06**
-  (FPC 3.2.2, warning-free, 47/47 tests pass) after fixing an unterminated
-  header comment, two `DX, DY` initialized declarations, and the `FSum`
-  compaction loop (see NOTICE.md). FPC 3.2.2 is installed natively on
-  this Mac at `~/fpc` (official dmg payload, extracted admin-free;
-  `~/.local/bin/fpc`, `~/.fpc.cfg -> ~/fpc/etc/fpc.cfg`) — see README
-  "Building". See HANDOVER.md for the current all-units state; trust
-  NOTICE.md over any summary when they diverge.
+- **FPC:** 27 units, suites green; full existing cross-target sweep runs
+  currently committed downports. Base64 (27th FPC unit) is FPC-only;
+  TextWrap has dialect down-ports. Re-measure; don't trust summaries.
+- `units/fpc/Statistics/` — M1 exemplar. Goldens from CPython 3.12.
+  NormalDist + Spearman `cmRanked` implemented; scope per NOTICE. FPC 3.2.2
+  warning-free + tested. Trust `NOTICE.md` over other summaries.
 
-## Definition of done (from PLAN.md)
+## Definition of done (FPC-first; PLAN.md)
 
-- Compiles warning-free in `{$mode objfpc}` + `{$H+}`
-- Layers respected; down-port seams documented in the header
-- Public API documented
-- Known-answer tests pass, edge cases included
-- NOTICE.md + PLAN.md updated
+- Compiles warning-free `{$mode objfpc}` + `{$H+}`; `-Cr -Co`
+- FPC public API documented; layers respected; ergonomic FPC veneer separate
+  from faithful portable core; backend seams documented
+- Known-answer tests + edge cases + CPython cross-check; no weakened tests
+- NOTICE.md + PLAN.md + FPC-COVERAGE.md updated; per-unit gaps documented
+- Performance claims measured, if made
+- Dialect checklist applies on downports branch, not as FPC gate

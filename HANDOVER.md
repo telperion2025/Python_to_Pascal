@@ -9,54 +9,72 @@ what work remains. Read `AGENTS.md` first — it is the working contract
 
 ## 1. What this project is
 
-Ports of Python standard-library functionality to Pascal, plus own
-infrastructure units, in **four dialect targets**:
+**FPC-first** ports of Python standard-library functionality to Pascal,
+plus own infrastructure units. Goal: revive Pascal as a serious capable
+language; port as much Python stdlib as practical; faithful CPython cores +
+idiomatic FPC-ergonomic veneers; honest gaps; measured speed. Additional
+data-science direction: NumPy/Pandas-class stack. FPC reference is primary;
+FPC work isn't blocked on other dialects.
+
+### FPC verification
 
 | Folder | Dialect | Prefix | How verified here |
 |---|---|---|---|
-| `units/fpc/` | Modern Free Pascal (reference) | none | Native FPC 3.2.2, full test suites |
+| `units/fpc/` | Modern Free Pascal (reference) | none | Native FPC 3.2.2, full test suites, checked `-Cr -Co`, CPython-3.12 differential where feasible |
+
+### Downports — separate development branch
+
+In this checkout, historical downports exist and are tested, but are **not
+per-unit FPC requirements**. On the downports branch:
+
+| Folder | Dialect | Prefix | How verified here |
+|---|---|---|---|
 | `units/turbo_pascal/` | Turbo Pascal subset | `tp_` | FPC in `{$mode tp}` |
 | `units/mac_pascal/` | Macintosh Pascal subset | `mac_` | FPC in `{$mode macpas}` |
-| `units/lisa_pascal/` | Lisa/Clascal-era subset | `lisa_` | **Not compiled with a real Lisa toolchain** (see §7) |
+| `units/lisa_pascal/` | Lisa/Clascal-era subset | `lisa_` | **Not compiled with a real Lisa toolchain** (see §7); FPC-emulated tests + Lisa lint |
 
-Doctrine (from `docs/PLAN.md`): port in full even where FPC duplicates
-functionality — the FPC unit is the reference the other three targets
-down-port from. Portable core only in data-plane code; OS-specific
-units live behind backend seams (see ARCHITECTURE.md).
+Conditional downport discipline: bounded buffers/short strings, error
+codes instead of exceptions, kind enums instead of function pointers in TP,
+no RTTI/generics in core, portable core only; per-dialect NOTICE/PLAN.
+FPC-only veneers aren't shared into downports. Don't let these restrictions
+drive FPC-only APIs. Dialect details + deviations live in unit headers.
 
-**Licensing (two layers):** original project code/docs are MIT
-(`LICENSE`). Units translated from CPython source are PSF-2.0
-(`LICENSE-PSF.txt`); every translated unit's header names its Python
-module and `NOTICE.md` carries the per-unit attribution + change
-summary PSF-2.0 requires. **Update NOTICE.md for every unit you touch.**
+**Licensing (two layers):** original project code/docs are MIT (`LICENSE`).
+CPython-derived units are PSF-2.0 (`LICENSE-PSF.txt`); unit headers name
+Python modules; `NOTICE.md` carries per-unit attribution + change summary +
+documented deviations + Pascal-ergonomic additions. **Update NOTICE.md for
+every unit touched; per-dialect rows only when dialect versions added.**
+FPC-only units need no `lisa_`/`mac_`/`tp_` rows. Original Pascal units
+need no invented CPython attribution.
 
-## 2. Current state (as of commit `10b640e` + deepening commits)
+## 2. Current state
 
-All **25 FPC units** exist and pass, and **all 25 now have tp/mac/lisa
-versions**:
+Re-measure with `.github/scripts/run_all_suites.sh`; don't trust counts in
+this file; `NOTICE.md` authoritative per-unit status + `docs/PLAN.md`
+queue. `docs/FPC-COVERAGE.md` generated FPC stdlib inventory; regenerate
+`python3 src/fpc_coverage.py`.
 
-- FPC reference: **27 units, all suites green** (re-measure with
-  `.github/scripts/run_all_suites.sh`; do not trust a count in this
-  file). Recent additions: NetX 46 (real TCP backend), HarnessX 28
-  (session over TCP), Tables 76 (string columns + joins), TextWrap 53
-  (new port, decoded from CPython 3.12), Base64 105 (b64/b32/b32hex/
-  b16; differential-tested vs CPython 3.12; no dialect down-ports).
-- Turbo Pascal: 26 units, all green (FPC `tp` mode); TextWrap 59.
-- Macintosh Pascal: 26 units, all green (FPC `macpas` mode); TextWrap 60.
-- Lisa: 27 units, all green when built directly under FPC's default
-  mode; the sources also pass the Clascal-era lint. **No real Clascal
-  compiler has ever seen them.** (The 27th Lisa file is `lisa_textwrap`,
-  translated from `mac_textwrap`; the 26th was `lisa_serial`.)
+### FPC reference
 
-Dialect versions are **subsets**: bounded buffers (256 elements,
-≤4096-byte streams, short strings, ≤3 NDArray dims), error codes
-instead of exceptions, kind enums instead of function pointers in TP
-mode. Every subset deviation is documented in the unit header — read
-the header before extending a unit.
+**27 units, all suites green.** FPC-only additions in current work:
+**Base64** (27th) b64/b32/b32hex/b16 differential-tested vs CPython 3.12.
+Other recent additions include **TextWrap** (26th; CPython 3.12-oriented),
+NetX real TCP transport + transport seam, `NetXSockets`, HarnessX real
+loopback testing, Tables string columns + joins. Unit-specific counts +
+details in NOTICE; recent full sweep currently includes existing downports.
 
-Milestones: M0–M8 cores done, M9 (down-ports) reached full unit
-coverage, M10 started (Tables + HarnessX cores). See `docs/PLAN.md`
-for the queue and historical notes.
+### Downports (currently committed; separate branch work)
+
+- **Turbo Pascal:** 26 units green in FPC `tp`; conditional subsets.
+- **Macintosh Pascal:** 26 units green in FPC `macpas`.
+- **Lisa:** 27 FPC-emulated tests + lint in checkout; **no real Clascal
+  compiler has ever seen Lisa sources.** No claim of real Lisa verification.
+- FPC Base64 (27th) not currently downported; FPC TextWrap has downports.
+
+Milestones: M0–M8 FPC/downport history; M9 historical downport coverage;
+M10 Tables/HarnessX; M11 TextWrap/Base64/FPC coverage work. FPC-first
+coverage + ergonomic FPC veneer + measured speed are current emphasis;
+downport expansion tracked separately. See `docs/PLAN.md`.
 
 ## 3. Building and testing
 
@@ -65,7 +83,7 @@ FPC 3.2.2 is installed admin-free on this Mac: payload in `~/fpc`,
 **If a system FPC is ever installed, delete the `~/.fpc.cfg` symlink
 first** or the relocated config will shadow it.
 
-Pre-push sweep (same checks as CI, all four targets + lint):
+Pre-push sweep (FPC-first; also checks existing downports in checkout + lint):
 
 ```sh
 sh .github/scripts/run_all_suites.sh
@@ -181,58 +199,76 @@ Checked builds used during development:
 - Commit messages: pass subject and body as **separate `-m` flags**.
   One early commit (`5d23a3b`) has literal `\n` text in its body.
 
-## 6. How to add / deepen a unit
+## 6. How to add / deepen an FPC unit
 
-1. Read `docs/PORTING.md` + the FPC exemplar (`units/fpc/Statistics/`).
-2. Fetch the CPython 3.12 source for the module; translate structure
-   and names as closely as the language allows. Document every
-   deviation in the unit header **and** `NOTICE.md`.
-3. Write `units/fpc/<Name>/<Name>.pas` + `test_<Name>.pas` with
-   known-answer tests (empty input, one element, boundary indexes).
-   Golden values from real Python runs (see §4).
-4. Build/run normal **and** `-Cr -Co`; fix the unit, never weaken a
-   test to make it pass (one exception allowed by history: tests that
-   encoded a wrong expectation about the *unit's own documented
-   semantics* got corrected with a comment — e.g. TelnetX 3-byte
-   negotiation replies).
-5. Down-port pattern that works: bounded record buffers, error-code
-   var instead of exceptions, kind enums instead of function
-   pointers (TP), named fixed array/string types for parameters.
-   Generate mac from tp by prefix rename (`tp_`→`mac_`, mode line,
-   header wording), verify under `macpas`; generate lisa from mac the
-   same way, then temp-check lisa under objfpc in a scratch dir
-   (adapt only procedural-pass syntax in the *test copy* if needed,
-   e.g. `@KeyAbs` — unit sources themselves need no adaptation).
-6. Update `NOTICE.md` (one row per unit per dialect) and
-   `docs/PLAN.md` (milestone status lines).
-7. Commit per unit (subject + separate `-m` body), then
-   `git push origin main`. Direct pushes to `main` are the established
-   workflow here (Andrew authorized this; AGENTS.md's "stop for review"
-   is superseded by that authorization — but do not squash/rebase
-   pushed history).
+1. Read `docs/PORTING.md` + FPC exemplar (`units/fpc/Statistics/`); check
+   `docs/FPC-COVERAGE.md`, FPC RTL/FCL, NOTICE + PLAN.
+2. Fetch CPython 3.12 source; translate structure + names as closely as
+   Pascal allows. Document every CPython deviation + Pascal-ergonomic
+   addition in unit header **and** `NOTICE.md`.
+3. Write `units/fpc/<Name>/<Name>.pas` + `test_<Name>.pas`; known-answer
+   tests incl. empty, one element, boundary, invalid, round trip. Golden
+   values from real CPython 3.12 runs (see §4); don't invent.
+4. Build/run normal + `-Cr -Co`; FPC suite; full shared sweep when shared
+   code/docs or existing downports are touched. Never weaken tests. Correct
+   only a test proven to encode wrong expectation, with comment; fix unit
+   otherwise. Performance claims require reproducible benchmark + baseline.
+5. Update `NOTICE.md` attribution + change summary + gaps; `docs/PLAN.md`
+   status/queue; `docs/FPC-COVERAGE.md` (`python3 src/fpc_coverage.py`;
+   review diff); HANDOVER if operational. FPC-only work needs no per-
+   dialect NOTICE rows.
+6. Commit per unit with separate `-m` subject/body; push requested branch.
+   Direct pushes to `main` authorized for this checkout (Andrew,
+   2026-12-06); don't squash/rebase pushed history. CI remains gate.
+
+### Conditional: downports branch
+
+- FPC port + FPC tests first; shared FPC portable core, not FPC veneer.
+- `tp_`, generated `mac_`, generated `lisa_` variants; per-dialect NOTICE
+  + PLAN; bounded short-string/fixed-array subsets; error codes; kind enums
+  in TP; no RTTI/generics in core; document omissions.
+- Checked FPC `tp` + `macpas`; Lisa FPC-emulated test + `src/lisa_lint`;
+  real Lisa verification separate. Generated starting points aren't parity.
+- `mac_` from `tp_` rename + mode/header; `lisa_` from `mac_` rename;
+  adapt test copies only where procedural syntax requires, unit sources
+  need no adaptation per historical checks.
+- Run full existing suites incl. Lisa lint; don't add downports for FPC-
+  only units unless explicitly chosen.
 
 ## 7. What remains
 
-- **Lisa verification**: compile all 26 `lisa_*` units with a real
-  Clascal/Lisa toolchain and fix dialect discrepancies (objects,
-  string limits, pointer syntax are the likely friction points).
-  Expect a debugging pass; the sources were generated from the mac
-  versions by rename + checks under FPC default mode only. CI now runs
-  those tests directly, which catches ordinary syntax/logic rot but
-  still proves nothing about a genuine Lisa compiler.
-- **Deepen dialect subsets**: bounds (256 elems, short strings),
-  tp_decimal ln/exp/power, tp_mathx remaining functions, tp_ndarray
-  slicing/views, tp_iterutils tee, tp_csv Sniffer/DictReader,
-  tp_collections defaultdict.
-- **FPC documented gaps**: DecimalX transcendentals, FunctUtils
-  `cached_property`/`singledispatch`/`total_ordering`, CollectionsX
-  namedtuple/User* wrappers, DateTimeX tz database.
-- **Real backends**: NetX/MachineX/HarnessX are loopback/simulated
-  cores with documented seams. Writing FPC Sockets / MacTCP /
-  Lisa-serial transports and GPIO backends is the Mac–Pi Phase 2 work.
-- **Veneer layer** (ARCHITECTURE.md): the FPC units are core-only so
-  far (Statistics v0.1 shape); generic veneers were deferred until a
-  unit needs them.
+### FPC-first work
+
+- **Broaden CPython coverage.** Use `docs/FPC-COVERAGE.md`; prioritize
+  `missing` + `subset`, broadly useful, correctly testable modules; verify
+  `RTL already` + `full`. Original Pascal-ergonomic APIs + tests + docs;
+  no requirement to add tp/mac/lisa variants.
+- **Ergonomic FPC veneer.** Add idiomatic generic/container/string/
+  exception/result conveniences + application-level templates; no logic in
+  veneer; don't dilute faithful portable cores. FPC units aren't merely
+  core-only in perpetuity; some are core-only valid.
+- **Measured speed.** Committed benchmarks + reproducible baselines; don't
+  claim blanket Pascal > Python/NumPy. Deepen hot paths only with tests +
+  correctness checks.
+- **FPC documented gaps**, currently per unit; examples: Base64 a85/b85 +
+  legacy + files; DecimalX transcendentals; FunctUtils `cached_property` /
+  `singledispatch` / `total_ordering`; CollectionsX namedtuple/User*;
+  DateTimeX tz database; TextWrap Unicode; Json documented options; scope
+  status in NOTICE not this rollup.
+- **Real backends:** portable cores + backend seams; NetXSockets already
+  provides FPC TCP/IPv4; MachineX + HarnessX status per NOTICE. Remaining Mac–Pi Phase 2: MacTCP/Lisa-serial target
+  transports, real GPIO, Lisa serial wiring, target harness verification;
+  other OS/process/filesystem/database backends as selected. NetX/MachineX/
+  HarnessX don't claim production-complete real hardware.
+- **Lisa lint/CI** remains verification hygiene, not FPC unit gate.
+
+### Downports branch (not FPC blockers)
+
+- Real Lisa verification; **27 `lisa_*` units**; fix Lisa subset issues;
+  real Turbo Pascal + Macintosh Pascal verification when toolchain available.
+- Deepen dialect subsets only on branch; track current actual items from
+  unit headers rather than stale rollup.
+- Don't use downport backlog to slow FPC stdlib coverage.
 
 ## 8. Quick orientation map
 

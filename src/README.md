@@ -2,6 +2,11 @@
 
 Helper programs:
 
+- **fpc_coverage.py**: generate `docs/FPC-COVERAGE.md`, CPython 3.12
+  stdlib vs FPC repo + shipped FPC RTL/FCL inventory; review diffs after
+  regenerating. Classifications are conservative planning labels.
+- **lisa_lint.py**: check `lisa_` sources against Clascal-era subset;
+  downports branch / shared Lisa changes.
 - **golddump.py** (M3, done 2026-12-06): evaluates golden expressions
   in CPython and prints Pascal-ready values. Usage:
   `python3 src/golddump.py src/goldens/<module>.txt` (format:

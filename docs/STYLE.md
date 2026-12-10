@@ -1,59 +1,99 @@
 # Style Guide
 
+## FPC-first; conditional downport discipline
+
+Primary target is modern Free Pascal. FPC-only ergonomic APIs need not obey
+restrictions reserved for Lisa/Mac/Turbo downports. Faithful CPython-derived
+cores remain faithful; original Pascal-ergonomic conveniences are documented
+additions. **Downports are separate;** conditional rules in
+`docs/ARCHITECTURE.md`, not FPC requirements.
+
 ## Compiler mode
 
-Every unit begins with:
+Every FPC unit begins with:
 
 ```pascal
 {$mode objfpc}{$H+}
-```
 
-No OS-specific units in the interface section. Keep units pure.
+interface
+```
+(with unit header before `{$mode}`; keep header `{ ... }` closed). Use
+`{$H+}` AnsiString. Warning-free + `-Cr -Co`. No OS-specific units in
+interface/core data plane; backend units declare backend APIs separately.
+
+No short-string APIs in new FPC units. FPC can use Unicode/AnsiString,
+classes, generics, exceptions, overloads, operators, defaults, dynamic
+arrays, procedural types. `RTTI` only where justified. Use FPC `SysUtils`,
+`StrUtils`, `Math`, `Classes`, `Types`, etc. where appropriate. No goto;
+initializers explicit; no typed-const-as-mutable-state.
 
 ## Naming
 
-- Units: `PascalName`, no underscores, descriptive (IterUtils not itertools).
-- Routines: `PascalCase` for public, lowercase for private helpers in implementation.
-- Types: prefixed records (`TCounter`), classes (`TFoo`), enums (`TMonth`),
-  with the bare name exported via a type alias where it reads better.
-- Constants: `cDefaultFactor` or full-word consts in interface where public.
+- Units `PascalName`, no underscores; `IterUtils` not `itertools`.
+- Routines `PascalCase` public; lowercase private helpers.
+- Types `TCounter`, `TFoo`, `TMonth`, `EFooError`, `IFoo`, `PFoo`; bare
+  aliases where readability improves. Constants `cDefaultFactor` or
+  full-word public constants. CPython `snake_case`→PascalCase when porting;
+  other renames only documented.
+- FPC prefix `mac_`, `tp_`, `lisa_` only on downports branch; FPC unprefixed.
 
 ## Structure
 
-One unit per Python module, laid out as:
+FPC unit skeleton:
 
 ```pascal
 unit Foo;
 
 { Unit Foo - Pascal port of Python's foo module.
-  Ported from documented behaviour; one-paragraph description here. }
+  Ported from documented behaviour; one-paragraph description here.
+  Pascal-ergonomic additions and CPython deviations documented. }
 
 {$mode objfpc}{$H+}
 
 interface
 
-// ---- Types ----
-// ---- Public API ----
+{ ---- Types ---- }
+{ ---- Public API ---- }
 
 implementation
 
-// ---- Private ----
-// ---- Bodies ----
+{ ---- Private helpers ---- }
+{ ---- Bodies ---- }
 
 end.
 ```
 
-## Idioms
+One FPC unit per Python module where practical. **Faithful portable core +
+thin ergonomic FPC veneer** when intended for sharing/downporting; veneer
+forwards only. FPC-only units can expose best FPC API. Public API +
+documented gaps + source attribution in header; NOTICE + PLAN + COVERAGE
+updated.
 
-- Prefer arrays + open array parameters over linked structures where possible.
-- Use generics (`specialize`/`generic`) for containers; avoid COM-style interfaces.
-- Exceptions: raise existing FPC exceptions (`EArgumentOutOfRangeException`, etc.).
-  Do not invent exception hierarchies for a first pass.
-- No goto, no typed-const-as-mutable-state tricks; initializers explicit.
-- Strings are `AnsiString` (`{$H+}`); no short-string APIs in new units.
+## API idioms
+
+- Prefer arrays/open arrays where suitable; dynamic arrays + generic
+  containers in FPC veneer; avoid COM interfaces unless needed.
+- Choose `Result`, exceptions, output params, records, classes, overloads,
+  iterator records, generic wrappers per FPC ergonomics + CPython fidelity;
+  document trade-offs. Don't reduce FPC API to unselected old dialects.
+- **Exceptions:** CPython-derived units raise project `E*Error` exceptions at
+  entry points, mark raise sites for possible downport error codes; don't
+  silently swallow. Pascal-only units may choose `Result`, exception, or
+  output-param convention if documented. Portable cores isolate exceptions;
+  FPC veneer cannot hide CPython-derived errors.
+- Strings inside portable algorithms avoid AnsiString-only semantics; FPC
+  APIs can use AnsiString/Unicode appropriately.
+- Conditional downports replace exceptions with error codes, generics/RTTI
+  with monomorphic routines, dynamic arrays/short-string bounds as
+  documented, procedural types in TP with kind enums.
 
 ## Tests
 
-- Each unit ships `test_<name>.pas`, a console program exiting non-zero on failure.
-- Known-answer assertions with explicit expected values; no timing-dependent tests.
-- Edge cases required: empty container, one element, boundary indexes.
+- Every unit ships `test_<name>.pas`, console, exits non-zero on failure.
+- Known-answer assertions + real CPython 3.12 goldens; don't invent.
+- Empty, singleton, boundary, invalid, round-trip cases; no timing-dependent
+  correctness tests. FPC scans existing downports too but new FPC units
+  don't require new `lisa_`/`mac_`/`tp_`.
+- **Performance benchmarks separate**, reproducible; baselines + hardware +
+  build mode + workload + timing + memory. No blanket speed claims.
+- Never weaken a test; correct only proven-wrong expectations, document why.

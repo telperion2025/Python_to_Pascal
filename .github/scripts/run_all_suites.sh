@@ -1,10 +1,11 @@
 #!/bin/sh
-# run_all_suites.sh - local pre-push sweep for all four targets + lint.
+# run_all_suites.sh - FPC-first sweep + existing downports + lint.
 #
-# Runs the same checks as CI in one go:
-#   1. units/fpc           (FPC reference suite)
-#   2. units/turbo_pascal  (FPC {$mode tp})
-#   3. units/mac_pascal    (FPC {$mode macpas})
+# Runs existing checks in one go; FPC work isn't blocked on downports,
+# but shared pushes in this checkout must not regress committed downports.
+#   1. units/fpc           (FPC reference suite; primary target)
+#   2. units/turbo_pascal  (FPC {$mode tp}; downports branch checks)
+#   3. units/mac_pascal    (FPC {$mode macpas}; downports branch checks)
 #   4. units/lisa_pascal   (FPC default mode; lisa sources are linted too)
 #   5. src/lisa_lint.py    (Clascal-era subset contract)
 #

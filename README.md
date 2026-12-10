@@ -4,37 +4,69 @@ Porting useful Python libraries to Free Pascal, so Pascal has increased function
 
 ## Mission
 
-Principally: **give Pascal a data-science-grade library stack.** The long-term
-goal is a NumPy/Pandas-class stack in Pascal, built on the portable heart of
-the Python standard library (and, where the stdlib runs out, our own
-infrastructure units). Everything starts from the Python source: whatever
-language CPython implements a module in — Python or C — we translate it into
-Pascal as far as possible; documented behaviour fills the gaps.
+**Revive Pascal as a serious, capable language.** Principally, port as much
+Python standard-library functionality as practical to **modern Free Pascal
+(FPC)**, and provide idiomatic Pascal conveniences and measured speed wins.
+An additional long-term direction is a NumPy/Pandas-class data-science stack,
+built on a faithful portable heart plus own infrastructure. Pascal speed
+advantages are workload-dependent, not a claim that Pascal beats Python,
+NumPy, C extensions, or specialized libraries in every case.
 
-## Doctrine (confirmed by Andrew, 2026-12-06)
+Everything starts from the Python source where a CPython module exists:
+whatever language CPython implements a module in — Python or C — translate it
+into Pascal as far as possible; documented behaviour fills gaps. Original
+Pascal-ergonomic APIs are allowed when documented as additions, not disguised
+as CPython compatibility.
 
-- **Translate the source.** Track structure, names and control flow closely.
-- **Docs fill the gaps.** Where a direct translation does not map cleanly
-  (runtime magic, object model, machine-level tricks), the documented
-  behaviour of the module is the authority.
-- **Four dialect targets.** Every ported unit exists in up to four versions:
-  - `fpc/` — modern Free Pascal (`{$mode objfpc}`, `{$H+}`), unit names
-    unprefixed (`Statistics`). This is the reference implementation.
-  - `lisa_pascal/` — Lisa/Clascal-era Pascal, units prefixed `lisa_`
-    (`lisa_statistics`).
-  - `mac_pascal/` — Macintosh THINK Pascal class dialects, units prefixed
-    `mac_` (`mac_statistics`).
-  - `turbo_pascal/` — Turbo Pascal-era dialect, units prefixed `tp_`
-    (`tp_statistics`).
-  The FPC version is ported first; the other targets are down-ports of its
-  portable core (see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
-- **Portable core + modern veneer.** The FPC unit is written in two layers:
-  a portable core (plain Pascal, no generics/RTTI) that the down-level ports
-  translate, and a thin FPC-only veneer (generics, for-in) discarded on the
-  down-level targets.
-- **Pure portable code.** No OS-specific units in data-plane logic.
-- **Every unit ships with tests.** Known-answer cases, cross-checked against
-  real CPython output where feasible.
+## Doctrine (FPC-first; updated 2026-12-10)
+
+- **FPC reference first.** `units/fpc/` modern Free Pascal (`{$mode objfpc}`,
+  `{$H+}`) is the primary target; unit names are unprefixed. FPC work is not
+  blocked on other dialects. FPC-only veneers may use generics, classes,
+  exceptions, overloads, Unicode/AnsiString, and convenience wrappers; any
+  veneer is logic-free over a faithful core when intended for down-porting.
+- **Translate the source.** Track structure, names and control flow closely;
+  rename snake_case→PascalCase where documented; document every deviation in
+  unit header + `NOTICE.md`. Port in full, even where FPC duplicates
+  functionality, unless scope explicitly says otherwise; don't trim because
+  FPC already has something.
+- **FPC coverage inventory.** See [docs/FPC-COVERAGE.md](docs/FPC-COVERAGE.md)
+  for CPython 3.12 stdlib vs FPC / FPC-RTL / repo classifications:
+  `full`, `subset`, `missing`, `RTL already`, `needs backend`, `out of scope`.
+  Regenerate `python3 src/fpc_coverage.py`. Breadth + useful coverage take
+  priority over finishing dialect down-ports.
+- **Portable core + ergonomic veneer.** Faithful CPython-derived portable
+  core; FPC-only idiomatic layer on top. Portable-core restrictions for old
+  dialects apply on the downports branch, not to FPC-only APIs.
+- **Success measures.**
+  - *FPC mainline:* CPython modules translated, tested against real CPython
+    3.12 output, documented, gap-listed; ergonomic FPC API; measured
+    runtime/memory/startup/build speed; correctness under `-Cr -Co`.
+  - *Downports branch:* `tp_`/`mac_`/`lisa_` coverage + explicit dialect
+    verification + bounded-subset documentation.
+- **Pure portable code in data plane.** No OS-specific units in core; real
+  transports, filesystem/process/hardware, SQLite, etc. sit behind backend
+  seams. Networking uses declared transport interfaces.
+- **Every FPC unit ships known-answer tests**, empty/singleton/boundary
+  cases, cross-checks against CPython 3.12 where feasible; no weakened tests.
+- **Performance claims are measured.** Reproducible benchmarks state baseline
+  (CPython pure Python, NumPy/Pandas, other Pascal libraries where relevant),
+  hardware, build mode, workload, timing, memory; no blanket speed claims.
+
+### Downports (separate development branch)
+
+Historical four-target support remains in-tree but is **not a per-unit FPC
+gate**. `lisa_pascal/`, `mac_pascal/`, `turbo_pascal/` are down-ports for a
+separate branch. FPC unit creation does not require `lisa_`, `mac_`, `tp_`
+versions; NOTICE dialect rows are added only when those versions are added.
+
+On the downports branch:
+- `lisa_` Lisa/Clascal-era; `mac_` THINK Pascal class; `tp_` Turbo Pascal;
+- `mac_` from `tp_` rename + mode/header rename; `lisa_` from `mac_` rename,
+  temp-check + Lisa subset lint, on-going real Lisa verification;
+- portable core only; bounded short strings, fixed arrays, error codes,
+  kind enums instead of function pointers in TP, no RTTI/generics;
+- run full existing suites + `python3 src/lisa_lint.py units/lisa_pascal`.
 
 ## Licensing
 
@@ -59,16 +91,17 @@ LICENSE-PSF.txt      PSF-2.0 license text (CPython-derived units)
 NOTICE.md            PSF-2.0 attribution + change summary per translated unit
 docs/
   PLAN.md            roadmap, porting queue, status
+  FPC-COVERAGE.md    generated CPython 3.12 stdlib vs FPC inventory
   ARCHITECTURE.md    layers, targets, prefixes
   STYLE.md           Pascal style guide for this project
   PORTING.md         how to port a Python module, step by step
 units/
-  fpc/               reference implementations, unprefixed unit names
-  lisa_pascal/       lisa_-prefixed down-ports
-  mac_pascal/        mac_-prefixed down-ports
-  turbo_pascal/      tp_-prefixed down-ports
+  fpc/               FPC-first reference implementations, unprefixed
+  lisa_pascal/       (downports branch) lisa_-prefixed
+  mac_pascal/        (downports branch) mac_-prefixed
+  turbo_pascal/      (downports branch) tp_-prefixed
   _template/         copy to start a new port
-src/                 helper programs (e.g. golden-output generators)
+src/                 helper programs (goldens, coverage, lint, ...)
 tests/               shared test harness
 ```
 
