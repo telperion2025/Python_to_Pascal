@@ -8,7 +8,7 @@ program test_TomlLib;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Math, TomlLib;
+  SysUtils, Math, DateTimeX, TomlLib;
 
 var
   PassCount, FailCount: Integer;
@@ -95,6 +95,9 @@ end;
 
 var
   V, W: TTomlValue;
+  DT: TDateTimeRec;
+  DRec: TDateRec;
+  TRec: TTimeRec;
 
 begin
   PassCount := 0;
@@ -178,6 +181,62 @@ begin
   ExpectError('a = 01' + #10, 'leading zero raises');
   ExpectError('a = 1979-02-30' + #10, 'invalid date raises');
   ExpectError('a.b=1' + #10 + '[a]' + #10 + 'c=2' + #10, 'dotted then header raises');
+
+  { expanded edge cases (toml-test style; expected from CPython
+    tomllib 2026-12-11) }
+  V := TomlLoads('x = 9223372036854775807' + #10 + 'y = -9223372036854775808' + #10);
+  CheckInt(9223372036854775807, GetI(V, 'x'), 'max int64 golden');
+  CheckInt(-9223372036854775807 - 1, GetI(V, 'y'), 'min int64 golden');
+  V := TomlLoads('a = 1e6' + #10 + 'b = -2.5E-3' + #10 +
+    'c = 224_617.445_991_228' + #10);
+  Check(Abs(GetF(V, 'a') - 1000000.0) < 1e-9, 'float exponent golden');
+  Check(Abs(GetF(V, 'b') + 0.0025) < 1e-12, 'float negative exponent golden');
+  Check(Abs(GetF(V, 'c') - 224617.445991228) < 1e-9, 'float underscores golden');
+  V := TomlLoads('"quoted key" = 1' + #10 + 'bare-key_2 = 2' + #10 +
+    'a.b.c = 3' + #10);
+  CheckInt(1, GetI(V, 'quoted key'), 'hard quoted key golden');
+  CheckInt(2, GetI(V, 'bare-key_2'), 'hard bare key golden');
+  CheckInt(3, GetI(GetT(GetT(V, 'a'), 'b'), 'c'), 'hard dotted key golden');
+  V := TomlLoads('s = ''a "b" c''' + #10);
+  CheckStr('a "b" c', GetS(V, 's'), 'literal quotes golden');
+  V := TomlLoads('s = "Aé😀"' + #10);
+  CheckStr('Aé😀', GetS(V, 's'), 'unicode escapes golden');
+  V := TomlLoads('a = [[1, 2], [3, 4]]' + #10);
+  Check(TomlGet(V, 'a', W) and (Length(W.Items) = 2) and
+    (W.Items[1].Items[0].I = 3), 'nested array golden');
+  V := TomlLoads('a = [' + #10 + '  1, # comment' + #10 + '  2,' + #10 + ']' + #10);
+  Check(TomlGet(V, 'a', W) and (Length(W.Items) = 2), 'array comments golden');
+  V := TomlLoads('t = {a.b = 1, a.c = 2}' + #10);
+  CheckInt(2, GetI(GetT(GetT(V, 't'), 'a'), 'c'), 'inline dotted golden');
+  ExpectError('x = _1' + #10, 'leading underscore int raises');
+  ExpectError('x = 1_' + #10, 'trailing underscore int raises');
+  ExpectError('x = 1__2' + #10, 'double underscore int raises');
+  ExpectError('x = 01.0' + #10, 'float leading zero raises');
+  ExpectError('x = 1979-05-32' + #10, 'invalid day raises');
+  ExpectError('x = "\q"' + #10, 'bad escape raises');
+  ExpectError('x = "a' + #1 + 'b"' + #10, 'control char in string raises');
+
+  { typed datetime accessors }
+  V := TomlLoads('x = 1979-05-27T00:32:00.999999-07:00' + #10 +
+    'd = 1979-05-27' + #10 + 't = 07:32:00.999' + #10);
+  Check(TomlGet(V, 'x', W) and TomlAsDateTime(W, DT) and
+    (DT.Date.Year = 1979) and (DT.Date.Month = 5) and (DT.Date.Day = 27) and
+    (DT.Time.Hour = 0) and (DT.Time.Minute = 32) and
+    (DT.Time.Microsecond = 999999) and DT.HasTz and
+    (DT.OffsetSeconds = -25200), 'typed offset datetime golden');
+  Check(TomlGet(V, 'd', W) and TomlAsDate(W, DRec) and
+    (DRec.Year = 1979) and (DRec.Month = 5) and (DRec.Day = 27),
+    'typed date golden');
+  Check(TomlGet(V, 'd', W) and TomlAsDateTime(W, DT) and
+    (DT.Time.Hour = 0) and (DT.Time.Second = 0) and not DT.HasTz,
+    'typed date as datetime golden');
+  Check(TomlGet(V, 't', W) and TomlAsTime(W, TRec) and
+    (TRec.Hour = 7) and (TRec.Minute = 32) and (TRec.Second = 0) and
+    (TRec.Microsecond = 999000), 'typed time golden');
+  Check(TomlGet(V, 'd', W) and not TomlAsTime(W, TRec),
+    'typed date is not time golden');
+  Check(TomlGet(V, 'x', W) and not TomlAsDate(W, DRec),
+    'typed datetime is not date golden');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

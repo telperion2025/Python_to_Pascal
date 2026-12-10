@@ -28,7 +28,7 @@ unit TomlLib;
 interface
 
 uses
-  SysUtils, Math, PyTypes;
+  SysUtils, Math, PyTypes, DateTimeX;
 
 type
   ETomllibError = class(EArgumentException);
@@ -54,6 +54,15 @@ function TomlFindKey(const V: TTomlValue; const Key: string): Integer;
 function TomlGet(const V: TTomlValue; const Key: string;
   out Value: TTomlValue): Boolean;
 function TomlKindName(Kind: TTomlKind): string;
+
+{ Typed accessors for tkDateTime values (canonical text in S):
+  TomlAsDateTime accepts date-only (midnight, naive) and datetime
+  values; TomlAsDate only date-only; TomlAsTime only time-only.
+  Fractional seconds beyond microseconds are truncated, as in
+  CPython datetime parsing. }
+function TomlAsDateTime(const V: TTomlValue; out DT: TDateTimeRec): Boolean;
+function TomlAsDate(const V: TTomlValue; out D: TDateRec): Boolean;
+function TomlAsTime(const V: TTomlValue; out T: TTimeRec): Boolean;
 
 implementation
 
@@ -157,6 +166,88 @@ begin
     Value := V.Vals[Idx];
     Result := True;
   end;
+end;
+
+function TomlParseTimeText(const S: string; out T: TTimeRec): Boolean;
+var
+  DotPos, FracLen, Micro, I: Integer;
+  FracPart: string;
+begin
+  Result := False;
+  if Length(S) < 8 then
+    Exit;
+  if (S[3] <> ':') or (S[6] <> ':') then
+    Exit;
+  try
+    DotPos := Pos('.', S);
+    FracPart := '';
+    if DotPos > 0 then
+      FracPart := Copy(S, DotPos + 1, Length(S));
+    Micro := 0;
+    FracLen := Length(FracPart);
+    if FracLen > 6 then
+      FracLen := 6;
+    for I := 1 to FracLen do
+      Micro := Micro * 10 + Ord(FracPart[I]) - Ord('0');
+    for I := FracLen + 1 to 6 do
+      Micro := Micro * 10;
+    T := TimeCreate(
+      StrToInt(Copy(S, 1, 2)),
+      StrToInt(Copy(S, 4, 2)),
+      StrToInt(Copy(S, 7, 2)), Micro);
+    Result := True;
+  except
+    Result := False;
+  end;
+end;
+
+function TomlAsDateTime(const V: TTomlValue; out DT: TDateTimeRec): Boolean;
+var
+  D: TDateRec;
+begin
+  Result := False;
+  if V.Kind <> tkDateTime then
+    Exit;
+  try
+    if Length(V.S) = 10 then
+    begin
+      D := DateFromIsoFormat(V.S);
+      DT := DateTimeCreate(D.Year, D.Month, D.Day, 0, 0, 0, 0);
+      Result := True;
+    end
+    else if Pos('T', V.S) > 0 then
+    begin
+      DT := DateTimeFromIsoFormat(V.S);
+      Result := True;
+    end;
+  except
+    Result := False;
+  end;
+end;
+
+function TomlAsDate(const V: TTomlValue; out D: TDateRec): Boolean;
+begin
+  Result := False;
+  if (V.Kind <> tkDateTime) or (Length(V.S) <> 10) then
+    Exit;
+  try
+    D := DateFromIsoFormat(V.S);
+    Result := True;
+  except
+    Result := False;
+  end;
+end;
+
+function TomlAsTime(const V: TTomlValue; out T: TTimeRec): Boolean;
+begin
+  Result := False;
+  if V.Kind <> tkDateTime then
+    Exit;
+  if Pos('T', V.S) > 0 then
+    Exit;
+  if Length(V.S) = 10 then
+    Exit;
+  Result := TomlParseTimeText(V.S, T);
 end;
 
 function NewTable: TTomlValue;
@@ -952,33 +1043,51 @@ IntDone:
     Result := True;
     Exit;
   end;
-  { integer }
-  V := 0;
+  { integer (magnitude in UInt64 so -2^63 itself is representable) }
   ErrFlag := False;
+  U := 0;
+  for I := 1 to Length(Clean) do
   begin
-    V := 0;
-    for I := 1 to Length(Clean) do
+    if Clean[I] = '+' then
+      Continue;
+    if Clean[I] = '-' then
+      Continue;
+    { range-check against the signed limit for this sign }
+    if Neg then
     begin
-      if Clean[I] = '+' then
-        Continue;
-      if Clean[I] = '-' then
-        Continue;
-      if (V > (High(Int64) - (Ord(Clean[I]) - Ord('0'))) div 10) then
+      if U > (UInt64(9223372036854775808) -
+        UInt64(Ord(Clean[I]) - Ord('0'))) div UInt64(10) then
       begin
         ErrFlag := True;
         Break;
       end;
-      V := V * 10 + (Ord(Clean[I]) - Ord('0'));
+    end
+    else
+    begin
+      if U > (UInt64(High(Int64)) -
+        UInt64(Ord(Clean[I]) - Ord('0'))) div UInt64(10) then
+      begin
+        ErrFlag := True;
+        Break;
+      end;
     end;
-    if ErrFlag then
-      raise Err('Integer out of range');
-    if Neg then
-      V := -V;
-    Value := NewTable;
-    Value.Kind := tkInt;
-    Value.I := V;
-    Result := True;
+    U := U * UInt64(10) + UInt64(Ord(Clean[I]) - Ord('0'));
   end;
+  if ErrFlag then
+    raise Err('Integer out of range');
+  if Neg then
+  begin
+    if U = UInt64(9223372036854775808) then
+      V := Low(Int64)
+    else
+      V := -Int64(U);
+  end
+  else
+    V := Int64(U);
+  Value := NewTable;
+  Value.Kind := tkInt;
+  Value.I := V;
+  Result := True;
 end;
 
 { ---- values ---- }
@@ -1167,18 +1276,36 @@ begin
   Tbl.Vals[Idx] := Child;
 end;
 
+procedure FreezeDeep(var V: TTomlValue);
+var
+  I: Integer;
+begin
+  V.Frozen := True;
+  if V.Kind = tkTable then
+    for I := 0 to High(V.Vals) do
+      FreezeDeep(V.Vals[I]);
+  if V.Kind = tkArray then
+    for I := 0 to High(V.Items) do
+      FreezeDeep(V.Items[I]);
+end;
+
 function TParser.ParseInlineTable: TTomlValue;
 var
   KeyPath: TStringArray;
   Val: TTomlValue;
 begin
   Result := NewTable;
-  Result.Frozen := True;
+  { Frozen only after construction completes (see FreezeDeep call):
+    dotted siblings within this same inline table (a.b=1, a.c=2)
+    must remain mutable while parsing, but the finished inline
+    table is immutable to later dotted/header mutation. }
+  Result.Frozen := False;
   Inc(FPos);  { open brace }
   SkipWs;
   if (not AtEnd) and (Ch = '}') then
   begin
     Inc(FPos);
+    FreezeDeep(Result);
     Exit;
   end;
   while True do
@@ -1206,6 +1333,7 @@ begin
     if (not AtEnd) and (Ch = '}') then
       raise Err('Invalid initial character for a key part');
   end;
+  FreezeDeep(Result);
 end;
 
 { ---- document-level rules ---- }

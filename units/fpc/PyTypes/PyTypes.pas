@@ -20,11 +20,18 @@ uses
   SysUtils;
 
 type
-  TByteArray = array of Byte;
-  TDoubleArray = array of Double;
-  TIntArray = array of Integer;
-  TInt64Array = array of Int64;
-  TUInt64Array = array of UInt64;
+  { Canonical generic dynamic array: the concrete aliases below are
+    defined via it. (Heap/Bisect declare local generic array types
+    because FPC 3.2.2 cannot parse qualified specializations in
+    signatures; those are structurally identical - see their
+    headers and interop tests.) }
+  generic TGenArray<T> = array of T;
+
+  TByteArray = specialize TGenArray<Byte>;
+  TDoubleArray = specialize TGenArray<Double>;
+  TIntArray = specialize TGenArray<Integer>;
+  TInt64Array = specialize TGenArray<Int64>;
+  TUInt64Array = specialize TGenArray<UInt64>;
   { Identical to SysUtils.TStringArray, so Split results and helpers
     taking TStringArray interchange. }
   TStringArray = SysUtils.TStringArray;

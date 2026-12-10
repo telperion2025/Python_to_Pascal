@@ -19,7 +19,7 @@ begin
   State := 987654321;
   for I := 0 to N - 1 do
   begin
-    State := State * 1103515245 + 12345;
+    State := Cardinal(UInt64(State) * UInt64(1103515245) + 12345);
     Data[I] := ((State shr 8) and $FFFFFF) / 16777216.0 * 1000.0;
   end;
   TotalMs := 0;

@@ -25,13 +25,19 @@ unit Logging;
     - Exception info is pre-formatted text (ExcText) supplied via
       LogException overloads (class name + message); no traceback or
       stack_info generation.
-    - Formatter asctime uses UTC (CPython default converter is
-      localtime); thread/process/processName come from host backends
-      (MainThread/MainProcess in the main thread).
+    - Formatter asctime uses the local zone (TZ environment key or
+      /etc/localtime via the ZoneInfo unit, falling back to UTC;
+      POSIX TZ rule strings are not interpreted); thread/process/
+      processName come from host backends (MainThread/MainProcess in
+      the main thread).
     - %-formatting of log args is a typed subset ('%s %d %f %r %x %c'
       with flags/width/precision); brace style supports common specs
       (align/fill/sign/zero/width/grouping/precision/type) with
-      nested-width fields by name.
+      nested-width fields by name. The percent engine is local rather
+      than FormatX.FormatPercent: Logging needs mapping-mode record
+      fields and exact half-even float rounding (BigNum rational
+      arithmetic), where FormatX is sequential typed-arg formatting
+      with Double-based rounding.
     - No locks (single-threaded assumption); no dictConfig/fileConfig,
       LoggerAdapter, QueueHandler, socket/HTTP handlers, or
       captureWarnings (documented gaps). TLogCaptureHandler is an
@@ -337,6 +343,11 @@ var
   FDefaultFormatter: TLogFormatter;
   FLastResortHandler: TLogHandler;
 
+  FLocalZone: TZoneInfo;
+  FLocalZoneLoaded: Boolean = False;
+  FLocalZoneTried: Boolean = False;
+  FLocalZoneTZ: string = '';
+
 procedure EnsureLevelMaps;
   procedure AddPair(L: Integer; const N: string);
   begin
@@ -593,7 +604,7 @@ begin
     pvStr:
       begin
         try
-          Result := StrToFloat(Trim(PV.S));
+          Result := StrToFloat(Trim(PV.S), InvariantFloatSettings);
         except
           on E: Exception do
             raise ELoggingError.Create(
@@ -2091,6 +2102,49 @@ begin
   end;
 end;
 
+{ Local zone for asctime: TZ environment key (or absolute TZ file
+  path), else /etc/localtime, else UTC. Cached per TZ value so tests
+  can switch zones by setting TZ. }
+function LoadLocalZone: Boolean;
+var
+  TZName, Key: string;
+begin
+  TZName := GetEnvironmentVariable('TZ');
+  if FLocalZoneTried and (TZName = FLocalZoneTZ) then
+    Exit(FLocalZoneLoaded);
+  FLocalZoneTried := True;
+  FLocalZoneTZ := TZName;
+  FLocalZoneLoaded := False;
+  Key := TZName;
+  if (Length(Key) > 0) and (Key[1] = ':') then
+    Key := Copy(Key, 2, Length(Key));
+  try
+    if Key <> '' then
+    begin
+      if Key[1] = '/' then
+        FLocalZone := ZoneInfoFromFile(Key, 'localtime')
+      else
+        FLocalZone := ZoneInfoLoad(Key);
+      FLocalZoneLoaded := True;
+    end;
+  except
+    FLocalZoneLoaded := False;
+  end;
+  if not FLocalZoneLoaded then
+  begin
+    try
+      if FileExists('/etc/localtime') then
+      begin
+        FLocalZone := ZoneInfoFromFile('/etc/localtime', 'localtime');
+        FLocalZoneLoaded := True;
+      end;
+    except
+      FLocalZoneLoaded := False;
+    end;
+  end;
+  Result := FLocalZoneLoaded;
+end;
+
 function TLogFormatter.FormatTime(const Rec: TLogRecord;
   const ADateFmt: string): string;
 var
@@ -2099,7 +2153,10 @@ var
   MsecsInt: Integer;
 begin
   Secs := Trunc(Rec.Created);
-  UtcRec := ZoneInfoDateTimeFromWallSeconds(Secs, 0);
+  if LoadLocalZone then
+    UtcRec := ZoneInfoUtcToLocal(FLocalZone, Secs).Local
+  else
+    UtcRec := ZoneInfoDateTimeFromWallSeconds(Secs, 0);
   if ADateFmt <> '' then
     Result := DateTimeFormat(UtcRec, ADateFmt)
   else

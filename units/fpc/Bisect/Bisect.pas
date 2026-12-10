@@ -88,6 +88,11 @@ procedure Insort(var A: TDoubleArray; X: Double;
   objfpc mode. Ranges are full-array only (Lo/Hi are 0..Length). }
 type
   generic TCompareFunc<T> = function(constref A, B: T): Integer;
+  { FPC 3.2.2 cannot parse a qualified generic specialization
+    (specialize PyTypes.TGenArray<T>) in signatures, so this unit
+    declares its generic array type locally. Specializations are
+    structurally identical to PyTypes arrays (verified by the
+    interop checks in test_Bisect). }
   generic TGenArray<T> = array of T;
 
 generic function BisectLeftG<T>(const A: array of T; const X: T;

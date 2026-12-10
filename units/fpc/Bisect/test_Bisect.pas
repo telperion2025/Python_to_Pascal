@@ -8,7 +8,7 @@ program test_Bisect;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Bisect;
+  SysUtils, PyTypes, Bisect;
 
 var
   PassCount, FailCount: Integer;
@@ -78,10 +78,21 @@ begin
     Result := 0;
 end;
 
+function CmpDouble(constref A, B: Double): Integer;
+begin
+  if A < B then
+    Result := -1
+  else if A > B then
+    Result := 1
+  else
+    Result := 0;
+end;
+
 procedure TestGenerics;
 var
   Words: specialize TGenArray<string>;
   Recs: specialize TGenArray<TRec>;
+  D: PyTypes.TDoubleArray;
   R: TRec;
 begin
   Words := nil;
@@ -109,6 +120,16 @@ begin
   specialize InsortLeftG<TRec>(Recs, R, @CmpRec);
   Check(Length(Recs) = 4, 'generic insort_left records length');
   Check(Recs[1].Name = 'x', 'generic insort_left records position');
+
+  { Interop: canonical PyTypes.TDoubleArray through the generic veneer }
+  D := nil;
+  specialize InsortRightG<Double>(D, 3.0, @CmpDouble);
+  specialize InsortRightG<Double>(D, 1.0, @CmpDouble);
+  specialize InsortRightG<Double>(D, 2.0, @CmpDouble);
+  Check((Length(D) = 3) and (D[0] = 1.0) and (D[1] = 2.0) and (D[2] = 3.0),
+    'generic insort on TDoubleArray');
+  Check(specialize BisectLeftG<Double>(D, 2.0, @CmpDouble) = 1,
+    'generic bisect on TDoubleArray');
 end;
 
 var

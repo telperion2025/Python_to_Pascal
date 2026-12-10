@@ -11,6 +11,11 @@ program test_Logging;
 uses
   SysUtils, Classes, PyTypes, Logging;
 
+{$IFDEF UNIX}
+function c_setenv(Name, Value: PAnsiChar; Overwrite: Integer): Integer;
+  cdecl; external 'c' name 'setenv';
+{$ENDIF}
+
 var
   PassCount, FailCount: Integer;
 
@@ -86,6 +91,7 @@ var
   Lines: TStringList;
   Path: string;
   Cfg: TLogBasicConfig;
+  Sep: Char;
 
 begin
   PassCount := 0;
@@ -143,6 +149,9 @@ begin
     FmtText('%(levelname)-8s %(message)s', '', '%', Rec),
     'format left-justify golden');
   Rec := FixedRecord('hello', []);
+{$IFDEF UNIX}
+  c_setenv('TZ', 'UTC', 1);
+{$ENDIF}
   CheckStr('2023-11-14 22:13:20,123',
     FmtText('%(asctime)s', '', '%', Rec), 'format asctime golden');
   CheckStr('2023/11/14 22:13:20',
@@ -158,6 +167,15 @@ begin
   Rec := FixedRecord('neg %.2f', ['-0.001']);
   CheckStr('neg -0.00', FmtText('%(message)s', '', '%', Rec),
     'format negative zero golden');
+  Sep := FormatSettings.DecimalSeparator;
+  try
+    FormatSettings.DecimalSeparator := ',';
+    Rec := FixedRecord('x %.2f', ['1.5']);
+    CheckStr('x 1.50', FmtText('%(message)s', '', '%', Rec),
+      'float parse is locale-invariant golden');
+  finally
+    FormatSettings.DecimalSeparator := Sep;
+  end;
   Rec := FixedRecord('oops', []);
   Rec.ExcText := 'ValueError: preset';
   Rec.ExcTextIsNone := False;

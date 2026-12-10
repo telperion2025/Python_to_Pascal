@@ -218,29 +218,40 @@ var
   I, J: Integer;
   P, T: Double;
 begin
-  if L >= R then
-    Exit;
-  I := L;
-  J := R;
-  P := A[(L + R) div 2];
-  repeat
-    while A[I] < P do
-      Inc(I);
-    while A[J] > P do
-      Dec(J);
-    if I <= J then
+  { Recurse into the smaller partition and loop on the larger, so
+    recursion depth stays O(log n) even for unbalanced splits. }
+  while L < R do
+  begin
+    I := L;
+    J := R;
+    P := A[(L + R) div 2];
+    repeat
+      while A[I] < P do
+        Inc(I);
+      while A[J] > P do
+        Dec(J);
+      if I <= J then
+      begin
+        T := A[I];
+        A[I] := A[J];
+        A[J] := T;
+        Inc(I);
+        Dec(J);
+      end;
+    until I > J;
+    if (J - L) < (R - I) then
     begin
-      T := A[I];
-      A[I] := A[J];
-      A[J] := T;
-      Inc(I);
-      Dec(J);
+      if L < J then
+        QuickSortDoubles(A, L, J);
+      L := I;
+    end
+    else
+    begin
+      if I < R then
+        QuickSortDoubles(A, I, R);
+      R := J;
     end;
-  until I > J;
-  if L < J then
-    QuickSortDoubles(A, L, J);
-  if I < R then
-    QuickSortDoubles(A, I, R);
+  end;
 end;
 
 procedure SortDoubles(var A: array of Double);

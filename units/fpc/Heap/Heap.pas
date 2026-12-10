@@ -88,6 +88,11 @@ procedure Merge(const Inputs: array of TDoubleArray;
   `specialize HeappushG<string>(H, X, @Cmp)` with Heap in uses. }
 type
   generic THeapCompare<T> = function(constref A, B: T): Integer;
+  { FPC 3.2.2 cannot parse a qualified generic specialization
+    (specialize PyTypes.TGenArray<T>) in signatures, so this unit
+    declares its generic array type locally. Specializations are
+    structurally identical to PyTypes arrays (verified by the
+    interop checks in test_Heap). }
   generic THeapArray<T> = array of T;
 
 generic procedure HeapifyG<T>(var H: specialize THeapArray<T>;

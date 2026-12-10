@@ -8,7 +8,7 @@ program test_Heap;
 {$mode objfpc}{$H+}
 
 uses
-  SysUtils, Heap;
+  SysUtils, PyTypes, Heap;
 
 var
   PassCount, FailCount: Integer;
@@ -72,10 +72,21 @@ begin
     Result := 0;
 end;
 
+function CmpDouble(constref A, B: Double): Integer;
+begin
+  if A < B then
+    Result := -1
+  else if A > B then
+    Result := 1
+  else
+    Result := 0;
+end;
+
 procedure TestGenerics;
 var
   H: specialize THeapArray<string>;
   R: specialize THeapArray<TRec>;
+  D: PyTypes.TDoubleArray;
   Rec: TRec;
 begin
   H := nil;
@@ -110,6 +121,18 @@ begin
   R[2].Name := 'z'; R[2].Score := 20;
   specialize HeapifyG<TRec>(R, @CmpRec);
   Check(specialize HeappopG<TRec>(R, @CmpRec).Score = 10, 'generic heapify records');
+
+  { Interop: canonical PyTypes.TDoubleArray through the generic veneer }
+  D := nil;
+  specialize HeappushG<Double>(D, 3.0, @CmpDouble);
+  specialize HeappushG<Double>(D, 1.0, @CmpDouble);
+  specialize HeappushG<Double>(D, 2.0, @CmpDouble);
+  Check(specialize HeappopG<Double>(D, @CmpDouble) = 1.0,
+    'generic heap on TDoubleArray 1');
+  Check(specialize HeappopG<Double>(D, @CmpDouble) = 2.0,
+    'generic heap on TDoubleArray 2');
+  Check(specialize HeappopG<Double>(D, @CmpDouble) = 3.0,
+    'generic heap on TDoubleArray 3');
 end;
 
 function MakeArray(const Values: array of Double): TDoubleArray;
