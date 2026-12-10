@@ -40,11 +40,11 @@ unit Csv;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   ECsvError = class(EArgumentException);
-  TStringArray = array of string;
+  TStringArray = PyTypes.TStringArray;
   TStringsArray = array of TStringArray;
 
   { CPython dialect record (csv.Dialect attributes). EscapeChar #0
@@ -608,7 +608,7 @@ end;
 
 type
   TCharArray = array of Char;
-  TIntArray = array of Integer;
+  TIntArray = PyTypes.TIntArray;
 
   TQuoteMatch = record
     Quote: Char;

@@ -33,11 +33,11 @@ unit IterUtils;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   EIterError = class(EArgumentException);
-  TDoubleArray = array of Double;
+  TDoubleArray = PyTypes.TDoubleArray;
   TDoubleArrays = array of TDoubleArray;
   TUnaryFunc = function(const X: Double): Boolean;
   TBinaryFunc = function(const A, B: Double): Double;

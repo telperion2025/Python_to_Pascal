@@ -49,7 +49,7 @@ unit ArgParse;
 interface
 
 uses
-  SysUtils, Math;
+  SysUtils, Math, PyTypes;
 
 type
   EArgParseError = class(EArgumentException);
@@ -58,7 +58,7 @@ type
   EArgumentTypeError = class(EArgParseError);
   EArgumentError = class(EArgParseError);
 
-  TStringArray = array of string;
+  TStringArray = PyTypes.TStringArray;
 
   TArgumentAction = (
     aaStore, aaStoreConst, aaStoreTrue, aaStoreFalse,
@@ -1811,7 +1811,12 @@ begin
     on H: EArgParseHelp do begin WriteLn(H.Message); Halt(0); end;
     on V: EArgParseVersion do begin WriteLn(V.Message); Halt(0); end;
     on E: EArgParseError do
-    begin Write(FormatUsage); WriteLn(FProg + ': error: ' + E.Message); Halt(2); end;
+    begin
+      { CPython prints usage + error to stderr; help/version go to stdout. }
+      Write(ErrOutput, FormatUsage);
+      WriteLn(ErrOutput, FProg + ': error: ' + E.Message);
+      Halt(2);
+    end;
   end;
 end;
 

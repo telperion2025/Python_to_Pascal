@@ -56,9 +56,11 @@ queue. `docs/FPC-COVERAGE.md` generated FPC stdlib inventory; regenerate
 
 ### FPC reference
 
-**28 units, all suites green.** FPC-only additions in current work:
+**28 ported units + PyTypes infrastructure (29 test runners), all suites
+green.** FPC-only additions in current work:
 **Base64** (27th) b64/b32/b32hex/b16 differential-tested vs CPython 3.12.
 **ArgParse** (28th FPC unit; CPython argparse core + FPC adaptations; no dialects);
+**PyTypes** shared canonical array types aliased by 19 units.
 Other recent additions include **TextWrap** (26th; CPython 3.12-oriented),
 NetX real TCP transport + transport seam, `NetXSockets`, HarnessX real
 loopback testing, Tables string columns + joins. Unit-specific counts +
@@ -85,7 +87,8 @@ FPC 3.2.2 is installed admin-free on this Mac: payload in `~/fpc`,
 **If a system FPC is ever installed, delete the `~/.fpc.cfg` symlink
 first** or the relocated config will shadow it.
 
-Pre-push sweep (FPC-first; also checks existing downports in checkout + lint):
+Pre-push sweep (FPC-first; also checks existing downports in checkout + lint;
+CI additionally runs the FPC suite checked with `-Cr -Co -Sew` — warnings fail):
 
 ```sh
 sh .github/scripts/run_all_suites.sh

@@ -17,6 +17,18 @@ jobs:
       - name: Build and run all FPC unit tests
         run: sh .github/scripts/run_fpc_suite.sh units/fpc
 
+  fpc-reference-checked:
+    name: FPC checked suite (-Cr -Co, warnings as errors)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FPC
+        run: sudo apt-get update && sudo apt-get install -y fpc
+      - name: Build and run all FPC unit tests with range/overflow checks and -Sew
+        env:
+          FPC_EXTRA_FLAGS: "-Cr -Co -Sew"
+        run: sh .github/scripts/run_fpc_suite.sh units/fpc
+
   turbo-pascal:
     name: Turbo Pascal dialect (FPC tp mode)
     runs-on: ubuntu-latest

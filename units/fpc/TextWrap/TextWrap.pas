@@ -43,12 +43,12 @@ unit TextWrap;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   ETextWrapError = class(EArgumentException);
 
-  TStringArray = array of string;
+  TStringArray = PyTypes.TStringArray;
 
   TTextWrapper = record
     Width: Integer;

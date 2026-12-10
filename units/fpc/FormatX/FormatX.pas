@@ -118,9 +118,18 @@ begin
   SBAppend(B, IntToStr(Value));
 end;
 
+{ Locale-invariant float formatting: CPython %g/%f/%e always use '.'
+  as the decimal separator, regardless of the system locale. }
+function InvariantFloatSettings: TFormatSettings;
+begin
+  Result := DefaultFormatSettings;
+  Result.DecimalSeparator := '.';
+  Result.ThousandSeparator := #0;
+end;
+
 procedure SBAppendFloat(var B: TStringBuilder; Value: Double);
 begin
-  SBAppend(B, Format('%.15g', [Value]));
+  SBAppend(B, Format('%.15g', [Value], InvariantFloatSettings));
 end;
 
 procedure SBAppendLine(var B: TStringBuilder; const Text: string);
@@ -418,7 +427,8 @@ begin
   if (P > X) and (X >= -4) then
   begin
     FixedPrec := P - 1 - X;
-    Result := Format('%' + '.' + IntToStr(FixedPrec) + 'f', [V]);
+    Result := Format('%' + '.' + IntToStr(FixedPrec) + 'f', [V],
+      InvariantFloatSettings);
   end
   else
     Result := Sci;
@@ -489,7 +499,7 @@ begin
     's':
       begin
         if Arg.Kind = faFloat then
-          Result := Format('%g', [Arg.F])
+          Result := Format('%g', [Arg.F], InvariantFloatSettings)
         else if Arg.Kind = faInt then
           Result := IntToStr(Arg.I)
         else if Arg.Kind = faChar then
@@ -560,9 +570,9 @@ begin
         else
           Spec := '%.6f';
         if Arg.Kind = faInt then
-          Result := Format(Spec, [Double(Arg.I)])
+          Result := Format(Spec, [Double(Arg.I)], InvariantFloatSettings)
         else
-          Result := Format(Spec, [Arg.F]);
+          Result := Format(Spec, [Arg.F], InvariantFloatSettings);
         if AltForm and (Prec = 0) and (Pos('.', Result) = 0) then
           Result := Result + '.';
       end;

@@ -51,11 +51,11 @@ unit Statistics;
 interface
 
 uses
-  SysUtils, RandomX;
+  SysUtils, RandomX, PyTypes;
 
 type
   { Public dynamic-array type. Down-level ports substitute caller buffers. }
-  TDoubleArray = array of Double;
+  TDoubleArray = PyTypes.TDoubleArray;
 
   { StatisticsError is a subclass of ValueError in Python; the closest
     Pascal kin is an argument-range error. }

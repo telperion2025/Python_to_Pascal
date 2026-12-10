@@ -42,11 +42,11 @@ unit Heap;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   { Public dynamic-array type (same shape as Statistics/Bisect). }
-  TDoubleArray = array of Double;
+  TDoubleArray = PyTypes.TDoubleArray;
 
   { CPython raises IndexError here; mapped to a project exception. }
   EHeapError = class(EArgumentException);

@@ -43,11 +43,11 @@ unit FunctUtils;
 interface
 
 uses
-  SysUtils, HashMap;
+  SysUtils, HashMap, PyTypes;
 
 type
   EFunctError = class(EArgumentException);
-  TDoubleArray = array of Double;
+  TDoubleArray = PyTypes.TDoubleArray;
   TUnaryFunc = function(const X: Double): Boolean;
   TBinaryFunc = function(const A, B: Double): Double;
   TCompareFunc = function(const A, B: Double): Integer;

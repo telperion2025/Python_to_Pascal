@@ -38,12 +38,12 @@ unit NDArray;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   ENDArrayError = class(EArgumentException);
-  TDoubleArray = array of Double;
-  TIntArray = array of Integer;
+  TDoubleArray = PyTypes.TDoubleArray;
+  TIntArray = PyTypes.TIntArray;
 
   TNDArray = record
     Data: TDoubleArray;   { row-major, contiguous }

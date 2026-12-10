@@ -38,12 +38,12 @@ unit Bisect;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   { Public dynamic-array type (same shape as Statistics.TDoubleArray).
     Down-level ports substitute caller buffers. }
-  TDoubleArray = array of Double;
+  TDoubleArray = PyTypes.TDoubleArray;
 
   { Python raises ValueError (lo < 0) and IndexError (probe past the end
     of the sequence); both map to this project exception. }
@@ -85,14 +85,13 @@ implementation
   index past the end to an append; the bisect result can exceed
   Length(A) only via an explicit Lo > Length(A). }
 procedure InsertAt(var A: TDoubleArray; Index: Integer; X: Double);
-var
-  I: Integer;
 begin
   if Index > Length(A) then
     Index := Length(A);
   SetLength(A, Length(A) + 1);
-  for I := High(A) downto Index + 1 do
-    A[I] := A[I - 1];
+  if Index < High(A) then
+    Move(A[Index], A[Index + 1],
+      (High(A) - Index) * SizeOf(Double));
   A[Index] := X;
 end;
 

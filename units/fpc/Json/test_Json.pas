@@ -39,6 +39,7 @@ var
   V: TJsonValue;
   Third: Double;
   One: Double;
+  SaveDecSep, SaveThouSep: Char;
 
 begin
   PassCount := 0;
@@ -223,6 +224,24 @@ begin
       Check(E.Message =
         'Out of range float values are not JSON compliant: nan',
         'dump NaN disallowed raises');
+  end;
+
+  { Locale-independence: comma decimal separator must not leak into
+    JSON output or parsing (CPython 3.12 goldens always use '.'). }
+  begin
+    SaveDecSep := FormatSettings.DecimalSeparator;
+    SaveThouSep := FormatSettings.ThousandSeparator;
+    try
+      FormatSettings.DecimalSeparator := ',';
+      FormatSettings.ThousandSeparator := '.';
+      CheckStr('1.5', JsonDump(JsonNumber(1.5)), 'locale comma dump 1.5');
+      CheckStr('1234.5', JsonDump(JsonNumber(1234.5)), 'locale comma dump 1234.5');
+      CheckNear(1.5, JsonParse('1.5').NumberValue, 'locale comma parse 1.5');
+      CheckNear(1234.5, JsonParse('1234.5').NumberValue, 'locale comma parse big');
+    finally
+      FormatSettings.DecimalSeparator := SaveDecSep;
+      FormatSettings.ThousandSeparator := SaveThouSep;
+    end;
   end;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');

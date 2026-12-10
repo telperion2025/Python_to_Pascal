@@ -39,7 +39,7 @@ unit Json;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   EJsonError = class(EArgumentException)
@@ -47,7 +47,7 @@ type
     Position: Integer; { 0-based char index, as in CPython }
   end;
 
-  TStringArray = array of string;
+  TStringArray = PyTypes.TStringArray;
 
   TJsonKind = (jkNull, jkBool, jkNumber, jkString, jkArray, jkObject);
 
@@ -89,6 +89,15 @@ implementation
 
 uses
   MathX;
+
+{ Locale-invariant float formatting/parsing: JSON/CPython always use
+  '.' as the decimal separator, regardless of the system locale. }
+function InvariantFloatSettings: TFormatSettings;
+begin
+  Result := DefaultFormatSettings;
+  Result.DecimalSeparator := '.';
+  Result.ThousandSeparator := #0;
+end;
 
 // ---- Constructors -----------------------------------------------------
 
@@ -403,7 +412,7 @@ begin
     Exit;
   end;
   try
-    Result.NumberValue := StrToFloat(Tok);
+    Result.NumberValue := StrToFloat(Tok, InvariantFloatSettings);
   except
     on E: Exception do
     begin
@@ -643,9 +652,9 @@ begin
   S := '';
   for Prec := 1 to 17 do
   begin
-    S := Format('%.' + IntToStr(Prec) + 'g', [A]);
+    S := Format('%.' + IntToStr(Prec) + 'g', [A], InvariantFloatSettings);
     try
-      Parsed := StrToFloat(S);
+      Parsed := StrToFloat(S, InvariantFloatSettings);
     except
       Parsed := 0.0;
     end;

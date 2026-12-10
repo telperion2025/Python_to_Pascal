@@ -44,12 +44,12 @@ unit RandomX;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   ERandomError = class(EArgumentException);
-  TDoubleArray = array of Double;
-  TByteArray = array of Byte;
+  TDoubleArray = PyTypes.TDoubleArray;
+  TByteArray = PyTypes.TByteArray;
 
   { Complete generator state (CPython VERSION 3 getstate contents). }
   TRandomState = record

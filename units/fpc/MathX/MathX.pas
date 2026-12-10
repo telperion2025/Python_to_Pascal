@@ -49,11 +49,11 @@ unit MathX;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   EMathError = class(EArgumentException);
-  TDoubleArray = array of Double;
+  TDoubleArray = PyTypes.TDoubleArray;
 
 const
   Pi: Double = 3.14159265358979323846264338327950288;

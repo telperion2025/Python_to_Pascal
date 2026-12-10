@@ -26,13 +26,13 @@ unit HashMap;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   EHashMapError = class(EArgumentException);
-  TByteArray = array of Byte;
+  TByteArray = PyTypes.TByteArray;
   TBytesArray = array of TByteArray;
-  TDoubleArray = array of Double;
+  TDoubleArray = PyTypes.TDoubleArray;
 
   THashBytesFunc = function(const Key: TByteArray): UInt64;
   TEqualBytesFunc = function(const A, B: TByteArray): Boolean;

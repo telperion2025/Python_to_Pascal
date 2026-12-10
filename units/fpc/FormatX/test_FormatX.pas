@@ -32,6 +32,7 @@ end;
 var
   B: TStringBuilder;
   Raised: Boolean;
+  SaveDecSep, SaveThouSep: Char;
 
 begin
   PassCount := 0;
@@ -152,6 +153,23 @@ begin
       Raised := True;
   end;
   Check(Raised, 'trailing percent raises');
+
+  { Locale-independence: comma decimal separator must not leak into
+    %-formatting (CPython goldens always use '.'). }
+  SaveDecSep := FormatSettings.DecimalSeparator;
+  SaveThouSep := FormatSettings.ThousandSeparator;
+  try
+    FormatSettings.DecimalSeparator := ',';
+    FormatSettings.ThousandSeparator := '.';
+    CheckStr('1.5', FormatPercent('%g', [FmtFloat(1.5)]), 'locale comma %g');
+    CheckStr('1.50', FormatPercent('%.2f', [FmtFloat(1.5)]), 'locale comma %.2f');
+    SBReset(B);
+    SBAppendFloat(B, 1.5);
+    CheckStr('1.5', SBToString(B), 'locale comma builder float');
+  finally
+    FormatSettings.DecimalSeparator := SaveDecSep;
+    FormatSettings.ThousandSeparator := SaveThouSep;
+  end;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

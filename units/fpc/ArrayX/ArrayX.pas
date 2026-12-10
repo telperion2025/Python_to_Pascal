@@ -39,14 +39,14 @@ unit ArrayX;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   EArrayError = class(EArgumentException);
-  TByteArray = array of Byte;
-  TDoubleArray = array of Double;
-  TInt64Array = array of Int64;
-  TUInt64Array = array of UInt64;
+  TByteArray = PyTypes.TByteArray;
+  TDoubleArray = PyTypes.TDoubleArray;
+  TInt64Array = PyTypes.TInt64Array;
+  TUInt64Array = PyTypes.TUInt64Array;
 
   { CPython typecodes (sizes on LP64: b/B=1, h/H=2, i/I=4, l/L/q/Q=8,
     f=4, d=8). }

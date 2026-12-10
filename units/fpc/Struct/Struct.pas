@@ -39,15 +39,15 @@ unit Struct;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   EStructError = class(EArgumentException);
-  TByteArray = array of Byte;
+  TByteArray = PyTypes.TByteArray;
   TBytesArray = array of TByteArray;
-  TInt64Array = array of Int64;
-  TUInt64Array = array of UInt64;
-  TDoubleArray = array of Double;
+  TInt64Array = PyTypes.TInt64Array;
+  TUInt64Array = PyTypes.TUInt64Array;
+  TDoubleArray = PyTypes.TDoubleArray;
 
 function CalcSize(const Fmt: string): Int64;
 

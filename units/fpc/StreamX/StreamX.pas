@@ -16,11 +16,11 @@ unit StreamX;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   EStreamError = class(EArgumentException);
-  TByteArray = array of Byte;
+  TByteArray = PyTypes.TByteArray;
 
   TByteStream = record
     Buffer: TByteArray;

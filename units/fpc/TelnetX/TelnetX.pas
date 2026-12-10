@@ -25,12 +25,12 @@ unit TelnetX;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   ETelnetError = class(EArgumentException);
-  TByteArray = array of Byte;
-  TStringArray = array of string;
+  TByteArray = PyTypes.TByteArray;
+  TStringArray = PyTypes.TStringArray;
 
 const
   TEL_SE = 240;

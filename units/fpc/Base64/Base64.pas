@@ -43,12 +43,12 @@ unit Base64;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyTypes;
 
 type
   EBase64Error = class(EArgumentException);
 
-  TByteArray = array of Byte;
+  TByteArray = PyTypes.TByteArray;
 
 function B64Encode(const Data: TByteArray): string;
 function B64EncodeAlt(const Data: TByteArray;

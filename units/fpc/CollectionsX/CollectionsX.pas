@@ -32,12 +32,12 @@ unit CollectionsX;
 interface
 
 uses
-  SysUtils, HashMap;
+  SysUtils, HashMap, PyTypes;
 
 type
   ECollectionsError = class(EArgumentException);
-  TStringArray = array of string;
-  TInt64Array = array of Int64;
+  TStringArray = PyTypes.TStringArray;
+  TInt64Array = PyTypes.TInt64Array;
 
 { ---- deque ---- }
 
