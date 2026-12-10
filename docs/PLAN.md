@@ -113,6 +113,7 @@ harness) and MicroPython-style electronics work.
 | 3 | calendar | Calendar | Subset (core math + Calendar/TextCalendar; no HTML/locale) |
 | 3 | cmath | CMath | Subset (finite core; no inf/nan tables; see NOTICE) |
 | 3 | zoneinfo | ZoneInfo | Subset (TZif + PEP 495 lookup + POSIX footer rules; see NOTICE) |
+| 2 | logging | Logging | Subset (core loggers/handlers/formatters; see NOTICE) |
 | 2 | pprint | PPrint | Subset (pformat over TJsonValue; see NOTICE) |
 | 2 | machine, time (MicroPython) | MachineX | HAL: digital I/O, timing/pulse measurement, delays — portable interface, per-target hardware backends |
 

@@ -1,0 +1,9 @@
+# Golden expressions for units/fpc/Logging (CPython 3.12 logging;
+# regenerate with: python3 src/golddump.py src/goldens/logging.txt)
+level_name ::= logging.getLevelName(20)
+level_value ::= logging.getLevelName('INFO')
+level_unknown ::= logging.getLevelName(15)
+basic_format ::= logging.BASIC_FORMAT
+record_repr ::= repr(logging.makeLogRecord({'name': 'x', 'levelno': 20, 'pathname': '/a.py', 'lineno': 3, 'msg': 'hi'}))
+record_message ::= logging.makeLogRecord({'msg': 'hello %s', 'args': ('world',)}).getMessage()
+formatter_golden ::= logging.Formatter('%(levelname)s:%(name)s:%(message)s').format(logging.makeLogRecord({'name': 't', 'levelno': 20, 'levelname': 'INFO', 'msg': 'hello'}))

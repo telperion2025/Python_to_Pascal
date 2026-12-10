@@ -16,9 +16,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 0 | repo port documents complete in-scope API |
-| subset | 33 | partial repo port; documented gaps remain |
+| subset | 34 | partial repo port; documented gaps remain |
 | missing | 57 | no repo/shipped unit identified |
-| RTL already | 22 | FPC shipped unit exists; verify API/source compatibility |
+| RTL already | 21 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 24 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -113,7 +113,7 @@ Total inventoried public module names: **212**.
 | `lib2to3` | out of scope | — | not currently targeted | curated scope |
 | `linecache` | out of scope | — | not currently targeted | curated scope |
 | `locale` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `logging` | RTL already | EventLog | event log backend; not Python logging | curated FPC RTL/FCL |
+| `logging` | subset | Logging | core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info) | units/fpc + per-unit NOTICE/header |
 | `lzma` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `mailbox` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `mailcap` | out of scope | — | not currently targeted | curated scope |
