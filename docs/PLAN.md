@@ -29,6 +29,7 @@ the Mac–Pi telnet/streaming harness work on Lisa and Mac environments.
 | 1 | math | MathX | **Full** (all four targets need it) |
 | 1 | array | ArrayX | Full (ndarray warm-up) |
 | 2 | itertools | IterUtils | Full |
+| 2 | base64 | Base64 | Partial (b64/b32/b32hex/b16; no a85/b85, no legacy uu/xx, no file helpers) |
 | 2 | functools | FunctUtils | Partial (reduce, partial, cmp_to_key) |
 | 2 | json | Json | Partial (parse/dump core) |
 | 2 | csv | Csv | Full |
@@ -147,7 +148,8 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   existing had dialect versions in all three down-level targets.
   Struct subset followed: tp_/mac_ verified 40/40 each, lisa_ source
   temp-checked (see NOTICE.md). The 26th FPC unit (TextWrap, 2026-12-10)
-  still needs its tp_/mac_/lisa_ down-ports.
+  has its tp_/mac_/lisa_ down-ports (M11, 2026-12-10); Base64 (27th)
+  FPC-only so far.
 - **M10+ (endgame)** — NumPy/Pandas-class stack: Tables/DataFrame, columnar
   ops, group-by, aggregation; Mac–Pi Phase 2 harness protocol on top of
   TelnetX/StreamX. Tables core v0.1 done 2026-12-06 (see NOTICE.md):
@@ -165,6 +167,15 @@ Off-limits for now: CPython-runtime-bound modules, OS-specific GUI plumbing,
   done (bounded short-string subsets, error codes; 59/60/60 tests).
   Differential checks: 2,507 texts x 10 wrap configs (25,070) and 2,007
   shorten/dedent/indent cases per dialect, all identical to CPython 3.12.
+  **Base64 done 2026-12-10** (27th FPC unit; see NOTICE.md): base64
+  b64encode/b64decode (+altchars, validate, urlsafe, standard),
+  base32 + base32hex + base16 encode/decode (casefold; map01), as a
+  streaming transliteration of binascii a2b_base64 + base64.py helpers;
+  a85/b85 + legacy uu/xx + file helpers are documented gaps. Verified
+  differentially against CPython 3.12 (4,456 decode + 1,010 encode
+  cases incl. lenient/strict/casefold/altchars/map01; 0 mismatches);
+  105/105 tests, warning-free, also under -Cr -Co. No dialect
+  down-ports (M9 backlog).
 
 ## Definition of done for a port
 

@@ -35,11 +35,12 @@ summary PSF-2.0 requires. **Update NOTICE.md for every unit you touch.**
 All **25 FPC units** exist and pass, and **all 25 now have tp/mac/lisa
 versions**:
 
-- FPC reference: **26 units, all suites green** (re-measure with
+- FPC reference: **27 units, all suites green** (re-measure with
   `.github/scripts/run_all_suites.sh`; do not trust a count in this
   file). Recent additions: NetX 46 (real TCP backend), HarnessX 28
   (session over TCP), Tables 76 (string columns + joins), TextWrap 53
-  (new port, decoded from CPython 3.12).
+  (new port, decoded from CPython 3.12), Base64 105 (b64/b32/b32hex/
+  b16; differential-tested vs CPython 3.12; no dialect down-ports).
 - Turbo Pascal: 26 units, all green (FPC `tp` mode); TextWrap 59.
 - Macintosh Pascal: 26 units, all green (FPC `macpas` mode); TextWrap 60.
 - Lisa: 27 units, all green when built directly under FPC's default
