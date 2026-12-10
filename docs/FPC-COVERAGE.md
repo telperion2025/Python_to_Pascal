@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 0 | repo port documents complete in-scope API |
-| subset | 29 | partial repo port; documented gaps remain |
-| missing | 60 | no repo/shipped unit identified |
+| subset | 30 | partial repo port; documented gaps remain |
+| missing | 59 | no repo/shipped unit identified |
 | RTL already | 22 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 25 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -44,7 +44,7 @@ Total inventoried public module names: **212**.
 | `builtins` | out of scope | — | not currently targeted | curated scope |
 | `bz2` | RTL already | BZip2 | FPC BZip2 streams; no Python bz2 API match | curated FPC RTL/FCL |
 | `cProfile` | out of scope | — | not currently targeted | curated scope |
-| `calendar` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `calendar` | subset | Calendar | isleap/weekday/monthrange + Calendar/TextCalendar; no HTML/locale | units/fpc + per-unit NOTICE/header |
 | `cgi` | out of scope | — | not currently targeted | curated scope |
 | `cgitb` | out of scope | — | not currently targeted | curated scope |
 | `chunk` | out of scope | — | not currently targeted | curated scope |
