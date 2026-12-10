@@ -15,7 +15,7 @@ Run: python3 src/fpc_coverage.py
 from __future__ import annotations
 
 import os
-import shutil
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,44 +29,54 @@ CPYTHON_312_MODULES = ['abc', 'aifc', 'antigravity', 'argparse', 'array', 'ast',
 # Existing repo ports. Conservative "subset" unless documented complete;
 # per-unit NOTICE.md is authoritative. Keys are CPython module names.
 REPO_MODULES = {
-    "array": ("ArrayX", "subset", "bounded typecode arrays; documented omissions"),
+    "array": ("ArrayX", "subset", "b/B/h/H/i/I/l/L/q/Q/f/d; u omitted; LP64 l/L=q/Q; aliasing/dynamic-typing adaptations"),
+    "argparse": ("ArgParse", "subset", "positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations"),
     "base64": ("Base64", "subset", "b64/b32/b32hex/b16; no a85/b85, legacy uu/xx, or file helpers"),
     "binascii": ("Base64", "subset", "only base64-related binascii paths; no full binascii suite"),
     "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/ChainMap subset; namedtuple/User* deferred"),
-    "csv": ("Csv", "subset", "in-memory strings + Sniffer subset; details per NOTICE"),
-    "datetime": ("DateTimeX", "subset", "core; no tz database; details per NOTICE"),
+    "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),
+    "datetime": ("DateTimeX", "subset", "naive + fixed-offset; no tz database/DST; documented ISO/strftime scope"),
     "decimal": ("DecimalX", "subset", "documented context arithmetic subset"),
     "fractions": ("Fractions", "subset", "BigNum-backed rationals; details per NOTICE"),
-    "functools": ("FunctUtils", "subset", "reduce/partial/cmp_to_key/LRU; other hooks deferred"),
+    "functools": ("FunctUtils", "subset", "reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred"),
     "heapq": ("Heap", "subset", "Double heapq + merge/nlargest/nsmallest; see NOTICE"),
     "io": ("StreamX", "subset", "byte streams; not full Python IO hierarchy"),
     "itertools": ("IterUtils", "subset", "eager materialised; infinite/lazy forms bounded"),
     "json": ("Json", "subset", "parse/dump core; documented gaps"),
     "math": ("MathX", "subset", "full scope with documented BigNum/overload deviations"),
     "random": ("RandomX", "subset", "MT19937; no OS seeding/arbitrary bigints; see NOTICE"),
-    "socket": ("NetX + NetXSockets", "subset", "Python-shaped API + real TCP/IPv4; not full socket"),
+    "socket": ("NetX + NetXSockets", "subset", "Python-shaped API + real TCP/IPv4; no UDP/TLS; DNS + full socket deferred"),
     "statistics": ("Statistics", "subset", "incl. NormalDist; scope per NOTICE"),
     "struct": ("Struct", "subset", "binary pack/unpack; documented boundaries"),
-    "telnetlib": ("TelnetX", "subset", "protocol core; transports behind NetX"),
+    "telnetlib": ("TelnetX", "subset", "telnet protocol + VT100 subset; event model; transports behind NetX"),
     "textwrap": ("TextWrap", "subset", "wrap/fill/shorten/dedent/indent; ASCII-only gaps"),
 }
 
 FPC_RTL_MODULES = {
+    "atexit": ("SysUtils", "AddExitProc; no Python atexit register/unregister API match"),
+    "ctypes": ("DynLibs", "FPC native FFI + DynLibs; no Python ctypes API match"),
+    "bz2": ("BZip2", "FPC BZip2 streams; no Python bz2 API match"),
+    "configparser": ("IniFiles", "INI sections/keys read/write; no Python ConfigParser interpolation/API match"),
+    "gzip": ("ZStream", "TGZFileStream; no full Python gzip API match"),
+    "getopt": ("GetOpts", "FPC GetOpts; Python getopt short/long option API not fully matched"),
     "datetime": ("SysUtils/DateUtils", "Python datetime API not source-compatible"),
-    "hashlib": ("MD5/SHA1/SHA256/HMAC", "some hashes; no unified hashlib"),
+    "hashlib": ("MD5/SHA1/HMAC", "MD5/SHA1 + HMAC-MD5/SHA1 pieces; no unified hashlib; SHA256 not verified in FPC hash"),
     "logging": ("EventLog", "event log backend; not Python logging"),
     "multiprocessing": ("Threads", "threads are not process parallelism"),
-    "os": ("SysUtils/FileUtil/BaseUnix", "OS pieces; no Python os match"),
-    "queue": ("SyncObjs", "synchronization; API differs"),
+    "optparse": ("CustApp/GetOpts", "short/long option scanning; no Python optparse OptionParser match"),
+    "os": ("SysUtils + BaseUnix", "OS pieces; no Python os match"),
+    "queue": ("Contnrs/SyncObjs", "Contnrs.TQueue + SyncObjs; no verified blocking/priority/lifo queue API"),
     "re": ("RegExpr/Regex", "FPC regex; Python re syntax/API not matched"),
-    "shutil": ("FileUtil", "file copying; not full shutil"),
     "sqlite3": ("sqlite3", "FPC SQLite; not Python sqlite3 API"),
+    "stat": ("SysUtils + BaseUnix", "file attributes + FpStat/FpLstat; backend + API shape required"),
+    "string": ("StrUtils/SysUtils", "string helpers shipped; Python string templates + full API not matched"),
     "subprocess": ("Process", "process launching; no Python subprocess match"),
     "tempfile": ("SysUtils", "temp name pieces; not full tempfile"),
+    "time": ("SysUtils/DateUtils + Time", "time primitives shipped; no unified Python time API match"),
     "threading": ("Threads", "FPC threads; Python threading API differs"),
     "unittest": ("FPCUnit", "test framework; not Python unittest API"),
-    "uuid": ("SysUtils", "GUID helpers where shipped; not full uuid"),
+    "uuid": ("UUID/SysUtils", "FPC UUID + GUID helpers; not full Python uuid API"),
     "xml": ("XMLRead/XMLWrite/SAX", "XML shipped; Python package API differs"),
     "zipfile": ("Zipper", "archives; not Python zipfile API"),
 }
@@ -74,14 +84,14 @@ FPC_RTL_MODULES = {
 NEEDS_BACKEND = {
     "asyncio", "curses", "dbm", "ftplib", "http", "imaplib", "multiprocessing",
     "nntplib", "os", "pathlib", "poplib", "shelve", "signal", "smtplib",
-    "socket", "sqlite3", "ssl", "subprocess", "tempfile", "threading",
+    "socket", "sqlite3", "ssl", "stat", "subprocess", "tempfile", "threading",
     "tkinter", "urllib", "wsgiref", "xmlrpc", "zoneinfo",
 }
 
 OUT_OF_SCOPE = {
     # CPython-runtime/dev tooling, legacy/deprecated, GUI, platform-only.
     "aifc", "antigravity", "audioop", "bdb", "binhex", "builtins", "cProfile",
-    "cgi", "cgitb", "chunk", "codeop", "compileall", "crypt", "ctypes",
+    "cgi", "cgitb", "chunk", "codeop", "compileall", "crypt",
     "dis", "doctest", "ensurepip", "errno", "faulthandler", "fcntl", "grp",
     "idlelib", "imghdr", "keyword", "lib2to3", "linecache", "mailcap", "marshal",
     "modulefinder", "msilib", "msvcrt", "nis", "nt", "opcode", "ossaudiodev",
@@ -105,23 +115,50 @@ MEANINGS = {
 }
 
 
+def _fpc_value(flag: str) -> str:
+    try:
+        result = subprocess.run(["fpc", flag], check=True, capture_output=True,
+                                text=True, timeout=5)
+        return result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
 def shipped_fpc_units() -> set[str]:
-    """FPC repo + shipped PPU names for planning, not API verification."""
+    """FPC repo + current-target shipped PPU names, not API verification."""
     repo = {p.stem.lower() for p in (ROOT / "units" / "fpc").glob("*/*.pas")}
     repo = {n for n in repo if not n.startswith("test_")}
 
-    shipped = {"base64", "classes", "math", "process", "regexpr", "regex",
-               "strutils", "sysutils", "threads", "fpcunit", "fpjson"}
+    # Safe baseline only for FPC units verified in this repo's checks; the
+    # current-target scan below adds FPC RTL/FCL shipped units when present.
+    shipped = {"base64", "classes", "math", "regexpr", "regex", "strutils",
+               "sysutils", "threads"}
     roots = []
     if os.environ.get("FPC_UNIT_ROOTS"):
         roots += [Path(p) for p in os.environ["FPC_UNIT_ROOTS"].split(os.pathsep) if p]
-    home = Path.home()
-    roots += [
-        home / "fpc" / "usr" / "local" / "lib" / "fpc",
-        home / "fpc" / "lib" / "fpc",
-        Path("/usr/lib/fpc"),
-        Path("/usr/local/lib/fpc"),
-    ]
+    else:
+        version = _fpc_value("-iV")
+        cpu = _fpc_value("-iTP")
+        target_os = _fpc_value("-iTO")
+        target = f"{cpu}-{target_os}" if cpu and target_os else ""
+        home = Path.home()
+        fpc_roots = [
+            home / "fpc" / "usr" / "local" / "lib" / "fpc",
+            home / "fpc" / "lib" / "fpc",
+            Path("/usr/lib/fpc"),
+            Path("/usr/local/lib/fpc"),
+        ]
+        for root in fpc_roots:
+            if not root.exists():
+                continue
+            if version and target:
+                target_root = root / version / "units" / target
+                if target_root.exists():
+                    roots.append(target_root)
+            else:
+                # Cannot identify target; conservative scan of shipped root.
+                roots.append(root)
+
     for root in roots:
         if root.exists():
             shipped.update(p.stem.lower() for p in root.rglob("*.ppu"))

@@ -56,8 +56,9 @@ queue. `docs/FPC-COVERAGE.md` generated FPC stdlib inventory; regenerate
 
 ### FPC reference
 
-**27 units, all suites green.** FPC-only additions in current work:
+**28 units, all suites green.** FPC-only additions in current work:
 **Base64** (27th) b64/b32/b32hex/b16 differential-tested vs CPython 3.12.
+**ArgParse** (28th FPC unit; CPython argparse core + FPC adaptations; no dialects);
 Other recent additions include **TextWrap** (26th; CPython 3.12-oriented),
 NetX real TCP transport + transport seam, `NetXSockets`, HarnessX real
 loopback testing, Tables string columns + joins. Unit-specific counts +
@@ -69,7 +70,8 @@ details in NOTICE; recent full sweep currently includes existing downports.
 - **Macintosh Pascal:** 26 units green in FPC `macpas`.
 - **Lisa:** 27 FPC-emulated tests + lint in checkout; **no real Clascal
   compiler has ever seen Lisa sources.** No claim of real Lisa verification.
-- FPC Base64 (27th) not currently downported; FPC TextWrap has downports.
+- FPC Base64 (27th) + ArgParse (28th) not currently downported;
+  FPC TextWrap has downports.
 
 Milestones: M0–M8 FPC/downport history; M9 historical downport coverage;
 M10 Tables/HarnessX; M11 TextWrap/Base64/FPC coverage work. FPC-first

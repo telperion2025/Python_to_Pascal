@@ -16,11 +16,11 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 0 | repo port documents complete in-scope API |
-| subset | 21 | partial repo port; documented gaps remain |
-| missing | 75 | no repo/shipped unit identified |
-| RTL already | 15 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 24 | portable core possible; OS/external backend needed |
-| out of scope | 77 | not currently targeted |
+| subset | 22 | partial repo port; documented gaps remain |
+| missing | 67 | no repo/shipped unit identified |
+| RTL already | 22 | FPC shipped unit exists; verify API/source compatibility |
+| needs backend | 25 | portable core possible; OS/external backend needed |
+| out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
 
@@ -31,18 +31,18 @@ Total inventoried public module names: **212**.
 | `abc` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `aifc` | out of scope | — | not currently targeted | curated scope |
 | `antigravity` | out of scope | — | not currently targeted | curated scope |
-| `argparse` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `array` | subset | ArrayX | bounded typecode arrays; documented omissions | units/fpc + per-unit NOTICE/header |
+| `argparse` | subset | ArgParse | positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations | units/fpc + per-unit NOTICE/header |
+| `array` | subset | ArrayX | b/B/h/H/i/I/l/L/q/Q/f/d; u omitted; LP64 l/L=q/Q; aliasing/dynamic-typing adaptations | units/fpc + per-unit NOTICE/header |
 | `ast` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `asyncio` | needs backend | — | backend required | curated backend |
-| `atexit` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `atexit` | RTL already | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
 | `audioop` | out of scope | — | not currently targeted | curated scope |
 | `base64` | subset | Base64 | b64/b32/b32hex/b16; no a85/b85, legacy uu/xx, or file helpers | units/fpc + per-unit NOTICE/header |
 | `bdb` | out of scope | — | not currently targeted | curated scope |
 | `binascii` | subset | Base64 | only base64-related binascii paths; no full binascii suite | units/fpc + per-unit NOTICE/header |
 | `bisect` | subset | Bisect | Double arrays; documented probe behavior; key= status per NOTICE | units/fpc + per-unit NOTICE/header |
 | `builtins` | out of scope | — | not currently targeted | curated scope |
-| `bz2` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `bz2` | RTL already | BZip2 | FPC BZip2 streams; no Python bz2 API match | curated FPC RTL/FCL |
 | `cProfile` | out of scope | — | not currently targeted | curated scope |
 | `calendar` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `cgi` | out of scope | — | not currently targeted | curated scope |
@@ -57,17 +57,17 @@ Total inventoried public module names: **212**.
 | `colorsys` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `compileall` | out of scope | — | not currently targeted | curated scope |
 | `concurrent` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `configparser` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `configparser` | RTL already | IniFiles | INI sections/keys read/write; no Python ConfigParser interpolation/API match | curated FPC RTL/FCL |
 | `contextlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `contextvars` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `copy` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `copyreg` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `crypt` | out of scope | — | not currently targeted | curated scope |
-| `csv` | subset | Csv | in-memory strings + Sniffer subset; details per NOTICE | units/fpc + per-unit NOTICE/header |
-| `ctypes` | out of scope | — | not currently targeted | curated scope |
+| `csv` | subset | Csv | in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations | units/fpc + per-unit NOTICE/header |
+| `ctypes` | RTL already | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
 | `curses` | needs backend | — | backend required | curated backend |
 | `dataclasses` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `datetime` | subset | DateTimeX | core; no tz database; details per NOTICE | units/fpc + per-unit NOTICE/header |
+| `datetime` | subset | DateTimeX | naive + fixed-offset; no tz database/DST; documented ISO/strftime scope | units/fpc + per-unit NOTICE/header |
 | `dbm` | needs backend | — | backend required | curated backend |
 | `decimal` | subset | DecimalX | documented context arithmetic subset | units/fpc + per-unit NOTICE/header |
 | `difflib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
@@ -85,17 +85,17 @@ Total inventoried public module names: **212**.
 | `fnmatch` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `fractions` | subset | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | needs backend | — | backend required | curated backend |
-| `functools` | subset | FunctUtils | reduce/partial/cmp_to_key/LRU; other hooks deferred | units/fpc + per-unit NOTICE/header |
+| `functools` | subset | FunctUtils | reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred | units/fpc + per-unit NOTICE/header |
 | `gc` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `genericpath` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `getopt` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `getopt` | RTL already | GetOpts | FPC GetOpts; Python getopt short/long option API not fully matched | curated FPC RTL/FCL |
 | `getpass` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `gettext` | RTL already | gettext | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `glob` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `graphlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `grp` | out of scope | — | not currently targeted | curated scope |
-| `gzip` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `hashlib` | RTL already | MD5/SHA1/SHA256/HMAC | some hashes; no unified hashlib | curated FPC RTL/FCL |
+| `gzip` | RTL already | ZStream | TGZFileStream; no full Python gzip API match | curated FPC RTL/FCL |
+| `hashlib` | RTL already | MD5/SHA1/HMAC | MD5/SHA1 + HMAC-MD5/SHA1 pieces; no unified hashlib; SHA256 not verified in FPC hash | curated FPC RTL/FCL |
 | `heapq` | subset | Heap | Double heapq + merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `hmac` | RTL already | hmac | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `html` | missing | — | no repo or shipped FPC unit identified | automatic scan |
@@ -134,8 +134,8 @@ Total inventoried public module names: **212**.
 | `numbers` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `opcode` | out of scope | — | not currently targeted | curated scope |
 | `operator` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `optparse` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `os` | needs backend | SysUtils/FileUtil/BaseUnix | OS pieces; no Python os match | curated backend |
+| `optparse` | RTL already | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
+| `os` | needs backend | SysUtils + BaseUnix | OS pieces; no Python os match | curated backend |
 | `ossaudiodev` | out of scope | — | not currently targeted | curated scope |
 | `pathlib` | needs backend | — | backend required | curated backend |
 | `pdb` | out of scope | — | not currently targeted | curated scope |
@@ -158,7 +158,7 @@ Total inventoried public module names: **212**.
 | `pydoc` | out of scope | — | not currently targeted | curated scope |
 | `pydoc_data` | out of scope | — | not currently targeted | curated scope |
 | `pyexpat` | out of scope | — | not currently targeted | curated scope |
-| `queue` | RTL already | SyncObjs | synchronization; API differs | curated FPC RTL/FCL |
+| `queue` | RTL already | Contnrs/SyncObjs | Contnrs.TQueue + SyncObjs; no verified blocking/priority/lifo queue API | curated FPC RTL/FCL |
 | `quopri` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `random` | subset | RandomX | MT19937; no OS seeding/arbitrary bigints; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `re` | RTL already | RegExpr/Regex | FPC regex; Python re syntax/API not matched | curated FPC RTL/FCL |
@@ -173,12 +173,12 @@ Total inventoried public module names: **212**.
 | `selectors` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `shelve` | needs backend | — | backend required | curated backend |
 | `shlex` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `shutil` | RTL already | FileUtil | file copying; not full shutil | curated FPC RTL/FCL |
+| `shutil` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `signal` | needs backend | — | backend required | curated backend |
 | `site` | out of scope | — | not currently targeted | curated scope |
 | `smtplib` | needs backend | — | backend required | curated backend |
 | `sndhdr` | out of scope | — | not currently targeted | curated scope |
-| `socket` | subset | NetX + NetXSockets | Python-shaped API + real TCP/IPv4; not full socket | units/fpc + per-unit NOTICE/header |
+| `socket` | subset | NetX + NetXSockets | Python-shaped API + real TCP/IPv4; no UDP/TLS; DNS + full socket deferred | units/fpc + per-unit NOTICE/header |
 | `socketserver` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `spwd` | out of scope | — | not currently targeted | curated scope |
 | `sqlite3` | needs backend | sqlite3 | FPC SQLite; not Python sqlite3 API | curated backend |
@@ -186,9 +186,9 @@ Total inventoried public module names: **212**.
 | `sre_constants` | out of scope | — | not currently targeted | curated scope |
 | `sre_parse` | out of scope | — | not currently targeted | curated scope |
 | `ssl` | needs backend | — | backend required | curated backend |
-| `stat` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `stat` | needs backend | SysUtils + BaseUnix | file attributes + FpStat/FpLstat; backend + API shape required | curated backend |
 | `statistics` | subset | Statistics | incl. NormalDist; scope per NOTICE | units/fpc + per-unit NOTICE/header |
-| `string` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `string` | RTL already | StrUtils/SysUtils | string helpers shipped; Python string templates + full API not matched | curated FPC RTL/FCL |
 | `stringprep` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `struct` | subset | Struct | binary pack/unpack; documented boundaries | units/fpc + per-unit NOTICE/header |
 | `subprocess` | needs backend | Process | process launching; no Python subprocess match | curated backend |
@@ -199,13 +199,13 @@ Total inventoried public module names: **212**.
 | `syslog` | out of scope | — | not currently targeted | curated scope |
 | `tabnanny` | out of scope | — | not currently targeted | curated scope |
 | `tarfile` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `telnetlib` | subset | TelnetX | protocol core; transports behind NetX | units/fpc + per-unit NOTICE/header |
+| `telnetlib` | subset | TelnetX | telnet protocol + VT100 subset; event model; transports behind NetX | units/fpc + per-unit NOTICE/header |
 | `tempfile` | needs backend | SysUtils | temp name pieces; not full tempfile | curated backend |
 | `termios` | out of scope | — | not currently targeted | curated scope |
 | `textwrap` | subset | TextWrap | wrap/fill/shorten/dedent/indent; ASCII-only gaps | units/fpc + per-unit NOTICE/header |
 | `this` | out of scope | — | not currently targeted | curated scope |
 | `threading` | needs backend | Threads | FPC threads; Python threading API differs | curated backend |
-| `time` | RTL already | time | FPC shipped unit name match; API parity not claimed | PPu scan |
+| `time` | RTL already | SysUtils/DateUtils + Time | time primitives shipped; no unified Python time API match | curated FPC RTL/FCL |
 | `timeit` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `tkinter` | needs backend | — | backend required | curated backend |
 | `token` | out of scope | — | not currently targeted | curated scope |
@@ -223,7 +223,7 @@ Total inventoried public module names: **212**.
 | `unittest` | RTL already | FPCUnit | test framework; not Python unittest API | curated FPC RTL/FCL |
 | `urllib` | needs backend | — | backend required | curated backend |
 | `uu` | out of scope | — | not currently targeted | curated scope |
-| `uuid` | RTL already | SysUtils | GUID helpers where shipped; not full uuid | curated FPC RTL/FCL |
+| `uuid` | RTL already | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |
 | `venv` | out of scope | — | not currently targeted | curated scope |
 | `warnings` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `wave` | missing | — | no repo or shipped FPC unit identified | automatic scan |

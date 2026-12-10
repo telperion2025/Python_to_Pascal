@@ -107,8 +107,8 @@ Steps:
 
 ## Current unit status
 
-- **FPC:** 27 units, suites green; full existing cross-target sweep runs
-  currently committed downports. Base64 (27th FPC unit) is FPC-only;
+- **FPC:** 28 units, suites green; full existing cross-target sweep runs
+  currently committed downports. Base64 + ArgParse are FPC-only;
   TextWrap has dialect down-ports. Re-measure; don't trust summaries.
 - `units/fpc/Statistics/` — M1 exemplar. Goldens from CPython 3.12.
   NormalDist + Spearman `cmRanked` implemented; scope per NOTICE. FPC 3.2.2

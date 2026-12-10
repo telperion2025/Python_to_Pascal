@@ -81,12 +81,13 @@ seams.
 | 1 | math | MathX | Subset (full FPC scope with documented BigNum/overload gaps; not universal Python full) |
 | 1 | array | ArrayX | Subset (bounded typecode arrays; documented omissions) |
 | 2 | itertools | IterUtils | Subset (eager bounded/materialised + documented gaps) |
+| 2 | argparse | ArgParse | Subset (FPC core + ergonomic output; see NOTICE documented gaps) |
 | 2 | base64 | Base64 | Partial (b64/b32/b32hex/b16; no a85/b85, no legacy uu/xx, no file helpers) |
 | 2 | functools | FunctUtils | Partial (reduce/partial/cmp_to_key/LRU; other hooks deferred) |
 | 2 | json | Json | Partial (parse/dump core) |
 | 2 | csv | Csv | Subset (DictReader/Writer + Sniffer subset; documented gaps) |
 | 2 | struct | Struct | Full (binary pack/unpack) |
-| 3 | datetime (core) | DateTimeX | Partial (no tz database) |
+| 3 | datetime (core) | DateTimeX | Partial (naive + fixed-offset; no tz database/DST; documented ISO scope) |
 | 3 | collections | CollectionsX (+HashMap prereq) | Partial |
 | 3 | fractions | Fractions (BigNum prereq) | Subset (BigNum-backed; documented gaps) |
 | 3 | decimal | DecimalX | Subset (see NOTICE.md documented gaps) |
@@ -234,6 +235,16 @@ required before breadth elsewhere but may be revisited when scheduled.
   cases incl. lenient/strict/casefold/altchars/map01; 0 mismatches);
   105/105 tests, warning-free, also under -Cr -Co. No dialect
   down-ports (separate downports branch).
+  **ArgParse done 2026-12-10** (28th FPC unit; see NOTICE.md): FPC
+  argument parser core for positional/optional, nargs, string/integer/
+  float + choices, required, defaults, aliases, help/version + generated
+  usage/help, actions incl. append/count/extend/store_const/store_true/
+  store_false/append_const/BooleanOptional, argument + mutual-exclusive
+  groups, subparsers + aliases, `ParseKnownArgs`, `ParseArgsOrExit`;
+  byte-exact CPython 3.12 simple/nargs/subparser + exclusive help tests;
+  FPC output model + documented simplifications; no custom callables/
+  formatters/Namespace + documented full matching gaps; 105/105 tests,
+  warning-free + `-Cr -Co`; no dialects.
 
 ## Definition of done for an FPC port
 
