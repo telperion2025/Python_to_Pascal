@@ -80,7 +80,20 @@ function FmtChar(Ch: Char): TFormatArg;
 function FormatPercent(const Fmt: string;
   const Args: array of TFormatArg): string;
 
+{ Exact float cores (round-half-even on the exact binary value, as
+  in CPython float formatting). Prec < 0 means the Python default
+  (6). Shared with Logging, which delegates its float cores here. }
+function FormatFloatFixed(F: Double; Prec: Integer;
+  Alt: Boolean): string;
+function FormatFloatExp(F: Double; Prec: Integer;
+  Upper, Alt: Boolean): string;
+function FormatFloatGeneral(F: Double; Prec: Integer;
+  Upper, Alt: Boolean): string;
+
 implementation
+
+uses
+  BigNum, Json;
 
 { ---- Private helpers ---- }
 
@@ -244,15 +257,6 @@ begin
 end;
 
 
-function Pow10Int(N: Integer): Int64;
-var
-  I: Integer;
-begin
-  Result := 1;
-  for I := 1 to N do
-    Result := Result * 10;
-end;
-
 function ExpSuffix(Exp: Integer; Upper: Boolean): string;
 var
   Digits: string;
@@ -271,160 +275,265 @@ begin
   Result := Result + Digits;
 end;
 
-{ Python/C %e conversion (manual; FPC Format %e precision semantics
-  differ). Prec is digits after the decimal point. }
-function FormatScientific(V: Double; Prec: Integer;
-  Upper: Boolean): string;
+procedure ExactDecompose(F: Double; out Neg: Boolean;
+  out Mant: UInt64; out Exp2: Integer);
 var
-  Exp, Guard, I: Integer;
-  M: Double;
-  Factor, R, IntPart, FracPart: Int64;
-  FracStr: string;
+  Bits: Int64;
+  ExpField: Integer;
+begin
+  Move(F, Bits, SizeOf(Bits));
+  Neg := Bits < 0;
+  ExpField := Integer((UInt64(Bits) shr 52) and $7FF);
+  if ExpField = 0 then
+  begin
+    Mant := UInt64(Bits and $FFFFFFFFFFFFF);
+    Exp2 := -1074;
+  end
+  else
+  begin
+    Mant := UInt64($10000000000000) or UInt64(Bits and $FFFFFFFFFFFFF);
+    Exp2 := ExpField - 1023 - 52;
+  end;
+end;
+
+{ round(|F| * 10^Scale10) with round-half-even on the exact binary
+  value (Python float formatting semantics), returned as digits. }
+function ExactRoundScaledAbs(F: Double; Scale10: Integer): string;
+var
+  Neg: Boolean;
+  Mant: UInt64;
+  E2, E: Integer;
+  Num, Den, Q, R, TwoR, Q2, R2: TBigNum;
+  Cmp: Integer;
+begin
+  ExactDecompose(F, Neg, Mant, E2);
+  Num := BigFromUInt64(Mant);
+  Den := BigFromInt64(1);
+  if Scale10 >= 0 then
+    Num := BigMul(Num, BigPow(BigFromInt64(5), UInt64(Scale10)))
+  else
+    Den := BigMul(Den, BigPow(BigFromInt64(5), UInt64(-Scale10)));
+  E := E2 + Scale10;
+  if E >= 0 then
+    Num := BigShl(Num, UInt32(E))
+  else
+    Den := BigShl(Den, UInt32(-E));
+  BigFloorDivMod(Num, Den, Q, R);
+  TwoR := BigAdd(R, R);
+  Cmp := BigCompare(TwoR, Den);
+  if Cmp > 0 then
+    Q := BigAdd(Q, BigFromInt64(1))
+  else if Cmp = 0 then
+  begin
+    { tie: round to even }
+    BigFloorDivMod(Q, BigFromInt64(2), Q2, R2);
+    if not BigIsZero(R2) then
+      Q := BigAdd(Q, BigFromInt64(1));
+  end;
+  Result := BigToString(Q);
+end;
+
+{ -1/0/1 comparing |F| with 10^Exp10, exact }
+function ExactComparePow10(F: Double; Exp10: Integer): Integer;
+var
+  Neg: Boolean;
+  Mant: UInt64;
+  E2: Integer;
+  NumV, DenV, NumP, DenP, Left, Right: TBigNum;
+begin
+  ExactDecompose(F, Neg, Mant, E2);
+  NumV := BigFromUInt64(Mant);
+  DenV := BigFromInt64(1);
+  if E2 >= 0 then
+    NumV := BigShl(NumV, UInt32(E2))
+  else
+    DenV := BigShl(DenV, UInt32(-E2));
+  NumP := BigFromInt64(1);
+  DenP := BigFromInt64(1);
+  if Exp10 >= 0 then
+  begin
+    NumP := BigMul(NumP, BigPow(BigFromInt64(5), UInt64(Exp10)));
+    NumP := BigShl(NumP, UInt32(Exp10));
+  end
+  else
+  begin
+    DenP := BigMul(DenP, BigPow(BigFromInt64(5), UInt64(-Exp10)));
+    DenP := BigShl(DenP, UInt32(-Exp10));
+  end;
+  Left := BigMul(NumV, DenP);
+  Right := BigMul(NumP, DenV);
+  Result := BigCompare(Left, Right);
+end;
+
+function ExactSignBit(F: Double): Boolean;
+var
+  Bits: Int64;
+begin
+  Move(F, Bits, SizeOf(Bits));
+  Result := Bits < 0;
+end;
+
+function FormatFloatFixed(F: Double; Prec: Integer; Alt: Boolean): string;
+var
+  Digits, IntPart, FracPart: string;
+  Neg: Boolean;
+  PadZeros: Integer;
 begin
   if Prec < 0 then
     Prec := 6;
-  if Prec > 15 then
-    raise EFormatError.Create('format precision too large (max 15)');
-  if V = 0.0 then
-  begin
-    Result := '0';
-    if Prec > 0 then
-    begin
-      Result := Result + '.';
-      for I := 1 to Prec do
-        Result := Result + '0';
-    end;
-    Result := Result + ExpSuffix(0, Upper);
-    Exit;
-  end;
-  M := Abs(V);
-  Exp := 0;
-  Guard := 0;
-  while M >= 10.0 do
-  begin
-    M := M / 10.0;
-    Inc(Exp);
-    Inc(Guard);
-    if Guard > 400 then
-      Break;
-  end;
-  Guard := 0;
-  while M < 1.0 do
-  begin
-    M := M * 10.0;
-    Dec(Exp);
-    Inc(Guard);
-    if Guard > 400 then
-      Break;
-  end;
-  Factor := Pow10Int(Prec);
-  R := Round(M * Factor);
-  if R >= Pow10Int(Prec + 1) then
-  begin
-    R := R div 10;
-    Inc(Exp);
-  end;
-  IntPart := R div Factor;
-  FracPart := R mod Factor;
-  Result := '';
-  if V < 0 then
-    Result := '-';
-  Result := Result + IntToStr(IntPart);
+  Neg := ExactSignBit(F);
+  Digits := ExactRoundScaledAbs(F, Prec);
   if Prec > 0 then
   begin
-    FracStr := IntToStr(FracPart);
-    while Length(FracStr) < Prec do
-      FracStr := '0' + FracStr;
-    Result := Result + '.' + FracStr;
-  end;
-  Result := Result + ExpSuffix(Exp, Upper);
-end;
-
-function StripMantissaZeros(const S: string): string;
-var
-  EPos, DotPos: Integer;
-  Mant, ExpPart: string;
-begin
-  Mant := S;
-  ExpPart := '';
-  if Length(S) >= 2 then
-  begin
-    { locate exponent marker by scan from the right }
-    EPos := Length(S);
-    while (EPos >= 1) and not (S[EPos] in ['e', 'E']) do
-      Dec(EPos);
-    if EPos >= 1 then
+    if Length(Digits) > Prec then
     begin
-      Mant := Copy(S, 1, EPos - 1);
-      ExpPart := Copy(S, EPos, Length(S));
-    end;
-  end;
-  DotPos := Pos('.', Mant);
-  if DotPos > 0 then
-  begin
-    while (Length(Mant) > 0) and (Mant[Length(Mant)] = '0') do
-      Mant := Copy(Mant, 1, Length(Mant) - 1);
-    if (Length(Mant) > 0) and (Mant[Length(Mant)] = '.') then
-      Mant := Copy(Mant, 1, Length(Mant) - 1);
-  end;
-  Result := Mant + ExpPart;
-end;
-
-function FormatGeneral(V: Double; PrecIn: Integer;
-  Upper, AltForm: Boolean): string;
-var
-  P, X, I: Integer;
-  Sci: string;
-  FixedPrec: Integer;
-begin
-  P := PrecIn;
-  if P < 0 then
-    P := 6;
-  if P = 0 then
-    P := 1;
-  if V = 0.0 then
-  begin
-    if AltForm then
-    begin
-      Result := '0.';
-      for I := 1 to P - 1 do
-        Result := Result + '0';
+      IntPart := Copy(Digits, 1, Length(Digits) - Prec);
+      FracPart := Copy(Digits, Length(Digits) - Prec + 1, Prec);
     end
     else
-      Result := '0';
-    Exit;
-  end;
-  Sci := FormatScientific(V, P - 1, Upper);
-  { parse exponent X from Sci }
-  X := 0;
-  I := Length(Sci);
-  while (I >= 1) and not (Sci[I] in ['e', 'E']) do
-    Dec(I);
-  { Sci[I] is the marker; number follows with sign }
-  if I >= 1 then
-    X := StrToInt(Copy(Sci, I + 1, Length(Sci)));
-  if (P > X) and (X >= -4) then
-  begin
-    FixedPrec := P - 1 - X;
-    Result := Format('%' + '.' + IntToStr(FixedPrec) + 'f', [V],
-      PyTypes.InvariantFloatSettings);
+    begin
+      IntPart := '0';
+      PadZeros := Prec + 1 - Length(Digits);
+      FracPart := StringOfChar('0', PadZeros) + Digits;
+      if Length(FracPart) > Prec then
+        FracPart := Copy(FracPart, Length(FracPart) - Prec + 1, Prec);
+    end;
+    Result := IntPart + '.' + FracPart;
   end
   else
-    Result := Sci;
-  if not AltForm then
-    Result := StripMantissaZeros(Result)
-  else if Pos('.', Result) = 0 then
   begin
-    { ensure a decimal point for %#g; insert before exponent }
-    I := Length(Result);
-    while (I >= 1) and not (Result[I] in ['e', 'E']) do
-      Dec(I);
-    if I >= 1 then
-      Result := Copy(Result, 1, I - 1) + '.' +
-        Copy(Result, I, Length(Result))
-    else
+    Result := Digits;
+    if Alt then
       Result := Result + '.';
   end;
+  if Neg then
+    Result := '-' + Result;
+end;
+
+
+{ Normalized significant digits (length Prec, first digit nonzero
+  unless F is zero) and decimal exponent for round-half-even. }
+procedure ExactSignificantDigits(F: Double; Prec: Integer;
+  out Digits: string; out Exp10: Integer; out Neg: Boolean);
+var
+  A: Double;
+begin
+  Neg := ExactSignBit(F);
+  A := Abs(F);
+  if A = 0 then
+  begin
+    Exp10 := 0;
+    Digits := StringOfChar('0', Prec);
+    Exit;
+  end;
+  Exp10 := 0;
+  while ExactComparePow10(A, Exp10 + 1) >= 0 do
+    Inc(Exp10);
+  while ExactComparePow10(A, Exp10) < 0 do
+    Dec(Exp10);
+  Digits := ExactRoundScaledAbs(A, Prec - 1 - Exp10);
+  if Length(Digits) > Prec then
+  begin
+    { rounded up to a power of ten: 10.00.. -> 1.00.. with Exp+1 }
+    Inc(Exp10);
+    Digits := '1' + StringOfChar('0', Prec - 1);
+  end
+  else if Length(Digits) < Prec then
+    Digits := Digits + StringOfChar('0', Prec - Length(Digits));
+end;
+
+function FormatFloatExp(F: Double; Prec: Integer; Upper, Alt: Boolean): string;
+var
+  Digits: string;
+  Exp10: Integer;
+  Neg: Boolean;
+  MantStr: string;
+begin
+  if Prec < 0 then
+    Prec := 6;
+  ExactSignificantDigits(F, Prec + 1, Digits, Exp10, Neg);
+  if Prec > 0 then
+    MantStr := Copy(Digits, 1, 1) + '.' + Copy(Digits, 2, Prec)
+  else
+  begin
+    MantStr := Copy(Digits, 1, 1);
+    if Alt then
+      MantStr := MantStr + '.';
+  end;
+  Result := MantStr + ExpSuffix(Exp10, Upper);
+  if Neg then
+    Result := '-' + Result;
+end;
+
+procedure ExactStripZeros(var S: string);
+var
+  I: Integer;
+begin
+  I := Length(S);
+  while (I > 0) and (S[I] = '0') do
+    Dec(I);
+  S := Copy(S, 1, I);
+end;
+
+function FormatFloatGeneral(F: Double; Prec: Integer; Upper, Alt: Boolean): string;
+var
+  Digits, IntPart, FracPart, MantStr: string;
+  Exp10, IntCount: Integer;
+  Neg: Boolean;
+begin
+  if Prec < 0 then
+    Prec := 6;
+  if Prec <= 0 then
+    Prec := 1;
+  ExactSignificantDigits(F, Prec, Digits, Exp10, Neg);
+  if (Exp10 < -4) or (Exp10 >= Prec) then
+  begin
+    { exponential form }
+    MantStr := Copy(Digits, 1, 1);
+    FracPart := Copy(Digits, 2, Length(Digits));
+    if not Alt then
+      ExactStripZeros(FracPart);
+    if (FracPart <> '') or Alt then
+      MantStr := MantStr + '.' + FracPart
+    else if Alt then
+      MantStr := MantStr + '.' + FracPart;
+    if Prec = 1 then
+    begin
+      if Alt then
+        MantStr := Copy(Digits, 1, 1) + '.';
+    end;
+    Result := MantStr + ExpSuffix(Exp10, Upper);
+  end
+  else
+  begin
+    IntCount := Exp10 + 1;
+    if IntCount >= Length(Digits) then
+    begin
+      IntPart := Digits + StringOfChar('0', IntCount - Length(Digits));
+      FracPart := '';
+    end
+    else if IntCount > 0 then
+    begin
+      IntPart := Copy(Digits, 1, IntCount);
+      FracPart := Copy(Digits, IntCount + 1, Length(Digits));
+    end
+    else
+    begin
+      IntPart := '0';
+      FracPart := StringOfChar('0', -IntCount) + Digits;
+    end;
+    if not Alt then
+      ExactStripZeros(FracPart)
+    else if FracPart = '' then
+      FracPart := '';
+    Result := IntPart;
+    if FracPart <> '' then
+      Result := Result + '.' + FracPart
+    else if Alt then
+      Result := Result + '.';
+  end;
+  if Neg then
+    Result := '-' + Result;
 end;
 
 function FormatHexManual(Value: Int64; Upper: Boolean;
@@ -478,7 +587,7 @@ begin
     's':
       begin
         if Arg.Kind = faFloat then
-          Result := Format('%g', [Arg.F], PyTypes.InvariantFloatSettings)
+          Result := PythonFloatRepr(Arg.F)
         else if Arg.Kind = faInt then
           Result := IntToStr(Arg.I)
         else if Arg.Kind = faChar then
@@ -544,44 +653,28 @@ begin
       begin
         if (Arg.Kind <> faFloat) and (Arg.Kind <> faInt) then
           raise EFormatError.Create('must be real number, not str');
-        if Prec >= 0 then
-          Spec := Format('%%.%df', [Prec])
-        else
-          Spec := '%.6f';
         if Arg.Kind = faInt then
-          Result := Format(Spec, [Double(Arg.I)], PyTypes.InvariantFloatSettings)
+          Result := FormatFloatFixed(Double(Arg.I), Prec, AltForm)
         else
-          Result := Format(Spec, [Arg.F], PyTypes.InvariantFloatSettings);
-        if AltForm and (Prec = 0) and (Pos('.', Result) = 0) then
-          Result := Result + '.';
+          Result := FormatFloatFixed(Arg.F, Prec, AltForm);
       end;
     'e', 'E':
       begin
         if (Arg.Kind <> faFloat) and (Arg.Kind <> faInt) then
           raise EFormatError.Create('must be real number, not str');
         if Arg.Kind = faInt then
-          Result := FormatScientific(Double(Arg.I), Prec, Conv = 'E')
+          Result := FormatFloatExp(Double(Arg.I), Prec, Conv = 'E', AltForm)
         else
-          Result := FormatScientific(Arg.F, Prec, Conv = 'E');
-        if AltForm and (Prec = 0) then
-        begin
-          { insert decimal point before exponent marker }
-          Idx := Length(Result);
-          while (Idx >= 1) and not (Result[Idx] in ['e', 'E']) do
-            Dec(Idx);
-          if Idx >= 1 then
-            Result := Copy(Result, 1, Idx - 1) + '.' +
-              Copy(Result, Idx, Length(Result));
-        end;
+          Result := FormatFloatExp(Arg.F, Prec, Conv = 'E', AltForm);
       end;
     'g', 'G':
       begin
         if (Arg.Kind <> faFloat) and (Arg.Kind <> faInt) then
           raise EFormatError.Create('must be real number, not str');
         if Arg.Kind = faInt then
-          Result := FormatGeneral(Double(Arg.I), Prec, Conv = 'G', AltForm)
+          Result := FormatFloatGeneral(Double(Arg.I), Prec, Conv = 'G', AltForm)
         else
-          Result := FormatGeneral(Arg.F, Prec, Conv = 'G', AltForm);
+          Result := FormatFloatGeneral(Arg.F, Prec, Conv = 'G', AltForm);
       end;
     else
       raise EFormatError.CreateFmt(

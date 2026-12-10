@@ -74,13 +74,31 @@ begin
   Result.SetFormatter(TLogFormatter.Create(FmtStr, '', '%', True));
 end;
 
+type
+  TReentrantCapture = class(TLogCaptureHandler)
+    Target: TLogLogger;
+    Fired: Boolean;
+    procedure Emit(var Rec: TLogRecord); override;
+  end;
+
+procedure TReentrantCapture.Emit(var Rec: TLogRecord);
+begin
+  inherited Emit(Rec);
+  if not Fired then
+  begin
+    Fired := True;
+    Target.Info('inner');
+  end;
+end;
+
 var
   Rec: TLogRecord;
   F: TLogFormatter;
   Raised: Boolean;
   Msg: string;
   Root, LA, LB, L: TLogLogger;
-  Cap, Cap2, Cap3, CapF, CapM, CapE, CapB: TLogCaptureHandler;
+  Cap, Cap2, Cap3, CapF, CapM, CapE, CapB, InnerCap: TLogCaptureHandler;
+  ReCap: TReentrantCapture;
   Filt: TLogFilterRec;
   MemH: TLogMemoryHandler;
   NullH: TLogNullHandler;
@@ -369,6 +387,26 @@ begin
     Lines.Free;
   end;
   DeleteFile(Path);
+
+  { ---- re-entrant logging under the recursive lock ---- }
+  ReCap := TReentrantCapture.Create;
+  ReCap.SetFormatter(TLogFormatter.Create(
+    '%(levelname)s:%(name)s:%(message)s', '', '%', True));
+  ReCap.Fired := False;
+  InnerCap := NewCapture('%(levelname)s:%(name)s:%(message)s');
+  L := LogGetLogger('reentrant');
+  L.SetLevel(LOG_INFO);
+  L.Propagate := False;
+  L.AddHandler(ReCap);
+  ReCap.Target := LogGetLogger('reentrant.inner');
+  ReCap.Target.SetLevel(LOG_INFO);
+  ReCap.Target.Propagate := False;
+  ReCap.Target.AddHandler(InnerCap);
+  L.Info('outer');
+  CheckInt(1, Length(ReCap.Lines), 'reentrant outer captured golden');
+  CheckInt(1, Length(InnerCap.Lines), 'reentrant inner captured golden');
+  CheckStr('INFO:reentrant.inner:inner', InnerCap.Lines[0],
+    'reentrant inner line golden');
 
   { ---- basicConfig (last: reconfigures root) ---- }
   Cfg := LogBasicConfigDefault;

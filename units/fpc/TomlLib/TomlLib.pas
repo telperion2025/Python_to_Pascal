@@ -46,6 +46,8 @@ type
     Vals: array of TTomlValue;       { tkTable }
     Explicit: Boolean;               { header-defined table }
     Frozen: Boolean;                 { inline/dotted-closed table }
+    ExplicitNest: Boolean;           { header/AoT-declared or finalized dotted nest }
+    DottedPending: Boolean;          { dotted nest in current section, not yet finalized }
   end;
 
 function TomlLoads(const S: string): TTomlValue;
@@ -262,6 +264,8 @@ begin
   Result.Vals := nil;
   Result.Explicit := False;
   Result.Frozen := False;
+  Result.ExplicitNest := False;
+  Result.DottedPending := False;
 end;
 
 function NewString(const S: string): TTomlValue;
@@ -344,7 +348,11 @@ begin
   if Ch <> '#' then
     Exit;
   while not AtEnd and (Ch <> #10) do
+  begin
+    if ((Ord(Ch) < $20) and (Ch <> #9)) or (Ord(Ch) = $7F) then
+      raise Err('Found invalid character in comment');
     Inc(FPos);
+  end;
 end;
 
 procedure TParser.SkipArrayWs;
@@ -477,7 +485,8 @@ end;
 function TParser.ParseBasicEscaped(InMultiline: Boolean): string;
 var
   E: Char;
-  CP, I, HV: Integer;
+  UCP: UInt64;
+  Digits, I, HV: Integer;
 begin
   { FPos at char after backslash; multiline line-ending handled by caller }
   Result := '';
@@ -494,39 +503,25 @@ begin
     '\': begin Result := '\'; Inc(FPos); end;
     'u', 'U':
       begin
+        Inc(FPos);
+        UCP := 0;
         if E = 'u' then
-        begin
-          CP := 0;
-          Inc(FPos);
-          for I := 1 to 4 do
-          begin
-            if AtEnd then
-              raise Err('Unterminated string');
-            HV := HexVal(Ch);
-            if HV < 0 then
-              raise Err('Invalid escape sequence');
-            CP := CP * 16 + HV;
-            Inc(FPos);
-          end;
-        end
+          Digits := 4
         else
+          Digits := 8;
+        for I := 1 to Digits do
         begin
-          CP := 0;
+          if AtEnd then
+            raise Err('Unterminated string');
+          HV := HexVal(Ch);
+          if HV < 0 then
+            raise Err('Invalid escape sequence');
+          UCP := UCP * 16 + UInt64(HV);
           Inc(FPos);
-          for I := 1 to 8 do
-          begin
-            if AtEnd then
-              raise Err('Unterminated string');
-            HV := HexVal(Ch);
-            if HV < 0 then
-              raise Err('Invalid escape sequence');
-            CP := CP * 16 + HV;
-            Inc(FPos);
-          end;
         end;
-        if (CP > $10FFFF) or ((CP >= $D800) and (CP <= $DFFF)) then
-          raise Err('Invalid Unicode scalar value');
-        Result := CpToUtf8(CP);
+        if (UCP > $10FFFF) or ((UCP >= $D800) and (UCP <= $DFFF)) then
+          raise Err('Escaped character is not a Unicode scalar value');
+        Result := CpToUtf8(Integer(UCP));
       end;
   else
     raise Err('Invalid escape sequence');
@@ -557,8 +552,8 @@ begin
       Result := Result + ParseBasicEscaped(False);
       Continue;
     end;
-    if (Ord(Ch) < $20) and (Ch <> #9) then
-      raise Err('Invalid character in string');
+    if ((Ord(Ch) < $20) and (Ch <> #9)) or (Ord(Ch) = $7F) then
+      raise Err('Illegal character in string');
     Result := Result + Ch;
     Inc(FPos);
   end;
@@ -579,6 +574,8 @@ begin
       Inc(FPos);
       Break;
     end;
+    if ((Ord(Ch) < $20) and (Ch <> #9)) or (Ord(Ch) = $7F) then
+      raise Err('Illegal character in string');
     Result := Result + Ch;
     Inc(FPos);
   end;
@@ -604,11 +601,16 @@ begin
       raise Err('Unterminated string');
     if Ch = Quote then
     begin
+      { lookahead: count the quote run without consuming past the
+        closing triple plus at most two content quotes (CPython
+        parse_multiline_str); further quotes are left for the
+        upstream statement-end check to reject }
       RunLen := 0;
-      while (not AtEnd) and (Ch = Quote) do
+      SavePos := FPos;
+      while (SavePos <= Length(FSrc)) and (FSrc[SavePos] = Quote) do
       begin
         Inc(RunLen);
-        Inc(FPos);
+        Inc(SavePos);
       end;
       if RunLen >= 3 then
       begin
@@ -618,14 +620,16 @@ begin
             Result := Result + Quote
           else
             Result := Result + Quote + Quote;
-          { runs >5: extras become following tokens (error upstream) }
         end;
+        Inc(FPos, RunLen);
+        if RunLen > 5 then
+          Dec(FPos, RunLen - 5);
         Break;
       end
       else
       begin
-        { 1-2 quotes are content }
         Result := Result + StringOfChar(Quote, RunLen);
+        Inc(FPos, RunLen);
         Continue;
       end;
     end;
@@ -647,6 +651,9 @@ begin
       Result := Result + ParseBasicEscaped(True);
       Continue;
     end;
+    if ((Ord(Ch) < $20) and (Ch <> #9) and (Ch <> #10)) or
+      (Ord(Ch) = $7F) then
+      raise Err('Illegal character in string');
     Result := Result + Ch;
     Inc(FPos);
   end;
@@ -925,7 +932,15 @@ begin
     for I := 3 to Length(Tok) do
     begin
       if Tok[I] = '_' then
+      begin
+        if (I = 3) or (I = Length(Tok)) or (Tok[I - 1] = '_') or
+          (Tok[I + 1] = '_') then
+        begin
+          FPos := Start;
+          Exit;
+        end;
         Continue;
+      end;
       Hv := HexVal(Tok[I]);
       if (Hv < 0) or (Hv >= Base) then
       begin
@@ -1229,8 +1244,11 @@ begin
   end;
 end;
 
+function KeyRepr(const Path: TStringArray): string; forward;
+
 procedure InsertIntoTable(var Tbl: TTomlValue; const KeyPath: TStringArray;
-  const Value: TTomlValue; Parser: TParser);
+  const Value: TTomlValue; Parser: TParser;
+  HeaderLen: Integer; AbsPos: Integer);
 var
   I, Idx: Integer;
   Child, Elem: TTomlValue;
@@ -1248,7 +1266,8 @@ begin
   begin
     Child := NewTable;
     Child.Frozen := Tbl.Frozen;
-    Child.Explicit := True;
+    Child.Explicit := False;
+    Child.DottedPending := True;
     Idx := TableAdd(Tbl, KeyPath[0], Child);
   end
   else
@@ -1258,12 +1277,16 @@ begin
     Rest[I - 1] := KeyPath[I];
   if Child.Kind = tkArray then
   begin
+    if (AbsPos >= HeaderLen) and Child.ExplicitNest then
+      raise Parser.Err('Cannot redefine namespace ' + KeyRepr(KeyPath));
     if Length(Child.Items) = 0 then
       raise Parser.Err('Cannot overwrite a value');
     Elem := Child.Items[High(Child.Items)];
     if Elem.Kind <> tkTable then
       raise Parser.Err('Cannot overwrite a value');
-    InsertIntoTable(Elem, Rest, Value, Parser);
+    if Elem.Frozen then
+      raise Parser.Err('Cannot mutate immutable namespace');
+    InsertIntoTable(Elem, Rest, Value, Parser, HeaderLen, AbsPos + 1);
     Child.Items[High(Child.Items)] := Elem;
     Tbl.Vals[Idx] := Child;
     Exit;
@@ -1272,7 +1295,9 @@ begin
     raise Parser.Err('Cannot overwrite a value');
   if Child.Frozen then
     raise Parser.Err('Cannot mutate immutable namespace');
-  InsertIntoTable(Child, Rest, Value, Parser);
+  if (AbsPos >= HeaderLen) and Child.ExplicitNest then
+    raise Parser.Err('Cannot redefine namespace ' + KeyRepr(KeyPath));
+  InsertIntoTable(Child, Rest, Value, Parser, HeaderLen, AbsPos + 1);
   Tbl.Vals[Idx] := Child;
 end;
 
@@ -1317,7 +1342,7 @@ begin
     Inc(FPos);
     SkipWs;
     Val := ParseValue;
-    InsertIntoTable(Result, KeyPath, Val, Self);
+    InsertIntoTable(Result, KeyPath, Val, Self, 0, 0);
     SkipWs;
     if AtEnd then
       raise Err('Unterminated inline table');
@@ -1355,7 +1380,7 @@ begin
     Full[I] := TableIdxPath[I];
   for I := 0 to High(KeyPath) do
     Full[Length(TableIdxPath) + I] := KeyPath[I];
-  InsertIntoTable(FRoot, Full, Value, Self);
+  InsertIntoTable(FRoot, Full, Value, Self, Length(TableIdxPath), 0);
 end;
 
 function KeyRepr(const Path: TStringArray): string;
@@ -1389,12 +1414,15 @@ begin
       begin
         Child := NewTable;
         Child.Kind := tkArray;
+        Child.ExplicitNest := True;
         Idx := TableAdd(Tbl, Path[Depth], Child);
       end
       else
         Child := Tbl.Vals[Idx];
       if Child.Kind <> tkArray then
         raise Err('Cannot overwrite a value');
+      if not Child.ExplicitNest then
+        raise Err('Cannot mutate immutable namespace ' + KeyRepr(Path));
       SetLength(Child.Items, Length(Child.Items) + 1);
       Child.Items[High(Child.Items)] := NewTable;
       Child.Items[High(Child.Items)].Explicit := True;
@@ -1406,6 +1434,7 @@ begin
       begin
         Child := NewTable;
         Child.Explicit := True;
+        Child.ExplicitNest := True;
         TableAdd(Tbl, Path[Depth], Child);
       end
       else
@@ -1416,6 +1445,7 @@ begin
         if Child.Explicit or Child.Frozen then
           raise Err('Cannot declare ' + KeyRepr(Path) + ' twice');
         Child.Explicit := True;
+        Child.ExplicitNest := True;
         Tbl.Vals[Idx] := Child;
       end;
     end;
@@ -1450,10 +1480,29 @@ begin
   Tbl.Vals[Idx] := Child;
 end;
 
+procedure FinalizePending(var V: TTomlValue);
+var
+  I: Integer;
+begin
+  if V.DottedPending then
+  begin
+    V.DottedPending := False;
+    V.ExplicitNest := True;
+    V.Explicit := True;
+  end;
+  if V.Kind = tkTable then
+    for I := 0 to High(V.Vals) do
+      FinalizePending(V.Vals[I]);
+  if V.Kind = tkArray then
+    for I := 0 to High(V.Items) do
+      FinalizePending(V.Items[I]);
+end;
+
 procedure TParser.ApplyHeader(const Path: TStringArray; IsArray: Boolean);
 begin
   if Length(Path) = 0 then
     raise Err('Invalid header');
+  FinalizePending(FRoot);
   EnsureHeader(FRoot, Path, 0, IsArray);
   FHeader := Path;
 end;
@@ -1538,10 +1587,63 @@ end;
 const
   TOML_WS = [' ', #9];
 
+procedure ValidateUTF8(const S: string);
+var
+  I, B, CP, Extra, J: Integer;
+  Ok: Boolean;
+begin
+  I := 1;
+  while I <= Length(S) do
+  begin
+    B := Byte(Ord(S[I]));
+    if B < $80 then
+    begin
+      Inc(I);
+      Continue;
+    end;
+    if (B and $E0) = $C0 then
+    begin
+      CP := B and $1F;
+      Extra := 1;
+    end
+    else if (B and $F0) = $E0 then
+    begin
+      CP := B and $0F;
+      Extra := 2;
+    end
+    else if (B and $F8) = $F0 then
+    begin
+      CP := B and $07;
+      Extra := 3;
+    end
+    else
+      raise ETomllibError.Create('Invalid UTF-8 encoding');
+    Ok := I + Extra <= Length(S);
+    if Ok then
+      for J := 1 to Extra do
+      begin
+        if (Byte(Ord(S[I + J])) and $C0) <> $80 then
+        begin
+          Ok := False;
+          Break;
+        end;
+        CP := (CP shl 6) or (Byte(Ord(S[I + J])) and $3F);
+      end;
+    if not Ok then
+      raise ETomllibError.Create('Invalid UTF-8 encoding');
+    if ((Extra = 1) and (CP < $80)) or ((Extra = 2) and (CP < $800)) or
+      ((Extra = 3) and (CP < $10000)) or (CP > $10FFFF) or
+      ((CP >= $D800) and (CP <= $DFFF)) then
+      raise ETomllibError.Create('Invalid UTF-8 encoding');
+    Inc(I, Extra + 1);
+  end;
+end;
+
 function TomlLoads(const S: string): TTomlValue;
 var
   P: TParser;
 begin
+  ValidateUTF8(S);
   P := TParser.Create(S);
   try
     Result := P.Execute;

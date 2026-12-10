@@ -33,6 +33,7 @@ var
   B: TStringBuilder;
   Raised: Boolean;
   SaveDecSep, SaveThouSep: Char;
+  Third: Double;
 
 begin
   PassCount := 0;
@@ -109,6 +110,21 @@ begin
   CheckStr('-7', FormatPercent('%i', [FmtInt(-7)]), 'percent i golden');
   CheckStr('3.5', FormatPercent('%s', [FmtFloat(3.5)]),
     'percent s of float golden');
+  Third := 1.0;
+  Third := Third / 3.0;  { runtime division: a literal 1.0/3.0 would be
+    constant-folded to Single precision by FPC }
+  CheckStr('0.3333333333333333', FormatPercent('%s', [FmtFloat(Third)]),
+    'percent s of float repr golden');
+  CheckStr('2', FormatPercent('%.0f', [FmtFloat(2.5)]),
+    'percent f half-even 2.5 golden');
+  CheckStr('4', FormatPercent('%.0f', [FmtFloat(3.5)]),
+    'percent f half-even 3.5 golden');
+  CheckStr('0.12', FormatPercent('%.2f', [FmtFloat(0.125)]),
+    'percent f half-even 0.125 golden');
+  CheckStr('-0.00', FormatPercent('%.2f', [FmtFloat(-0.001)]),
+    'percent f negative zero golden');
+  CheckStr('0.25', FormatPercent('%.2f', [FmtFloat(0.25)]),
+    'percent f exact quarter golden');
   CheckStr('value=42!', FormatPercent('value=%d!', [FmtInt(42)]),
     'percent mixed text golden');
 

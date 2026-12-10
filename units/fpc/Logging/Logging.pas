@@ -33,15 +33,18 @@ unit Logging;
     - %-formatting of log args is a typed subset ('%s %d %f %r %x %c'
       with flags/width/precision); brace style supports common specs
       (align/fill/sign/zero/width/grouping/precision/type) with
-      nested-width fields by name. The percent engine is local rather
-      than FormatX.FormatPercent: Logging needs mapping-mode record
-      fields and exact half-even float rounding (BigNum rational
-      arithmetic), where FormatX is sequential typed-arg formatting
-      with Double-based rounding.
-    - No locks (single-threaded assumption); no dictConfig/fileConfig,
-      LoggerAdapter, QueueHandler, socket/HTTP handlers, or
-      captureWarnings (documented gaps). TLogCaptureHandler is an
-      FPC convenience addition (captured lines), not CPython API.
+      nested-width fields by name. Mapping-mode record formatting
+      is local (FormatX.FormatPercent is sequential typed-arg), but
+      the exact float cores (%f/%e/%g) are shared: they live in
+      FormatX (FormatFloatFixed/Exp/General, BigNum rational
+      half-even rounding) and Logging delegates to them.
+    - Threading: a global recursive critical section (mirroring
+      CPython's RLock) serializes registry mutation and handler
+      emission; re-entrant logging from within a handler is safe.
+      No dictConfig/fileConfig, LoggerAdapter, QueueHandler,
+      socket/HTTP handlers, or captureWarnings (documented gaps).
+      TLogCaptureHandler is an FPC convenience addition (captured
+      lines), not CPython API.
     - basicConfig takes a TLogBasicConfig record instead of kwargs. }
 
 {$mode objfpc}{$H+}
@@ -318,7 +321,7 @@ procedure LogRootLog(ALevel: Integer; const Msg: string;
 implementation
 
 uses
-  DateUtils, Json, ZoneInfo, DateTimeX, BigNum;
+  DateUtils, Json, ZoneInfo, DateTimeX, FormatX;
 
 { ---- globals ---- }
 
@@ -347,6 +350,24 @@ var
   FLocalZoneLoaded: Boolean = False;
   FLocalZoneTried: Boolean = False;
   FLocalZoneTZ: string = '';
+
+  FLock: TRTLCriticalSection;
+  FLockInited: Boolean = False;
+
+procedure AcquireLogLock;
+begin
+  if not FLockInited then
+  begin
+    InitCriticalSection(FLock);
+    FLockInited := True;
+  end;
+  EnterCriticalSection(FLock);
+end;
+
+procedure ReleaseLogLock;
+begin
+  LeaveCriticalSection(FLock);
+end;
 
 procedure EnsureLevelMaps;
   procedure AddPair(L: Integer; const N: string);
@@ -447,6 +468,8 @@ var
   FoundL, FoundN: Boolean;
 begin
   EnsureLevelMaps;
+  AcquireLogLock;
+  try
   FoundL := False;
   FoundN := False;
   for I := 0 to High(FLevelToNameLevels) do
@@ -474,6 +497,9 @@ begin
     FNameToLevelNames[High(FNameToLevelNames)] := LevelName;
     SetLength(FNameToLevelLevels, Length(FNameToLevelLevels) + 1);
     FNameToLevelLevels[High(FNameToLevelLevels)] := ALevel;
+  end;
+  finally
+    ReleaseLogLock;
   end;
 end;
 
@@ -660,278 +686,8 @@ begin
   end;
 end;
 
-procedure DoubleDecompose(F: Double; out Neg: Boolean;
-  out Mant: UInt64; out Exp2: Integer);
-var
-  Bits: Int64;
-  ExpField: Integer;
-begin
-  Move(F, Bits, SizeOf(Bits));
-  Neg := Bits < 0;
-  ExpField := Integer((UInt64(Bits) shr 52) and $7FF);
-  if ExpField = 0 then
-  begin
-    Mant := UInt64(Bits and $FFFFFFFFFFFFF);
-    Exp2 := -1074;
-  end
-  else
-  begin
-    Mant := UInt64($10000000000000) or UInt64(Bits and $FFFFFFFFFFFFF);
-    Exp2 := ExpField - 1023 - 52;
-  end;
-end;
-
-{ round(|F| * 10^Scale10) with round-half-even on the exact binary
-  value (Python float formatting semantics), returned as digits. }
-function RoundScaledAbs(F: Double; Scale10: Integer): string;
-var
-  Neg: Boolean;
-  Mant: UInt64;
-  E2, E: Integer;
-  Num, Den, Q, R, TwoR, Q2, R2: TBigNum;
-  Cmp: Integer;
-begin
-  DoubleDecompose(F, Neg, Mant, E2);
-  Num := BigFromUInt64(Mant);
-  Den := BigFromInt64(1);
-  if Scale10 >= 0 then
-    Num := BigMul(Num, BigPow(BigFromInt64(5), UInt64(Scale10)))
-  else
-    Den := BigMul(Den, BigPow(BigFromInt64(5), UInt64(-Scale10)));
-  E := E2 + Scale10;
-  if E >= 0 then
-    Num := BigShl(Num, UInt32(E))
-  else
-    Den := BigShl(Den, UInt32(-E));
-  BigFloorDivMod(Num, Den, Q, R);
-  TwoR := BigAdd(R, R);
-  Cmp := BigCompare(TwoR, Den);
-  if Cmp > 0 then
-    Q := BigAdd(Q, BigFromInt64(1))
-  else if Cmp = 0 then
-  begin
-    { tie: round to even }
-    BigFloorDivMod(Q, BigFromInt64(2), Q2, R2);
-    if not BigIsZero(R2) then
-      Q := BigAdd(Q, BigFromInt64(1));
-  end;
-  Result := BigToString(Q);
-end;
-
-{ -1/0/1 comparing |F| with 10^Exp10, exact }
-function CompareAbsToPow10(F: Double; Exp10: Integer): Integer;
-var
-  Neg: Boolean;
-  Mant: UInt64;
-  E2: Integer;
-  NumV, DenV, NumP, DenP, Left, Right: TBigNum;
-begin
-  DoubleDecompose(F, Neg, Mant, E2);
-  NumV := BigFromUInt64(Mant);
-  DenV := BigFromInt64(1);
-  if E2 >= 0 then
-    NumV := BigShl(NumV, UInt32(E2))
-  else
-    DenV := BigShl(DenV, UInt32(-E2));
-  NumP := BigFromInt64(1);
-  DenP := BigFromInt64(1);
-  if Exp10 >= 0 then
-  begin
-    NumP := BigMul(NumP, BigPow(BigFromInt64(5), UInt64(Exp10)));
-    NumP := BigShl(NumP, UInt32(Exp10));
-  end
-  else
-  begin
-    DenP := BigMul(DenP, BigPow(BigFromInt64(5), UInt64(-Exp10)));
-    DenP := BigShl(DenP, UInt32(-Exp10));
-  end;
-  Left := BigMul(NumV, DenP);
-  Right := BigMul(NumP, DenV);
-  Result := BigCompare(Left, Right);
-end;
-
-function SignBitOf(F: Double): Boolean;
-var
-  Bits: Int64;
-begin
-  Move(F, Bits, SizeOf(Bits));
-  Result := Bits < 0;
-end;
-
-function FmtFixedCore(F: Double; Prec: Integer; Alt: Boolean): string;
-var
-  Digits, IntPart, FracPart: string;
-  Neg: Boolean;
-  PadZeros: Integer;
-begin
-  Neg := SignBitOf(F);
-  Digits := RoundScaledAbs(F, Prec);
-  if Prec > 0 then
-  begin
-    if Length(Digits) > Prec then
-    begin
-      IntPart := Copy(Digits, 1, Length(Digits) - Prec);
-      FracPart := Copy(Digits, Length(Digits) - Prec + 1, Prec);
-    end
-    else
-    begin
-      IntPart := '0';
-      PadZeros := Prec + 1 - Length(Digits);
-      FracPart := StringOfChar('0', PadZeros) + Digits;
-      if Length(FracPart) > Prec then
-        FracPart := Copy(FracPart, Length(FracPart) - Prec + 1, Prec);
-    end;
-    Result := IntPart + '.' + FracPart;
-  end
-  else
-  begin
-    Result := Digits;
-    if Alt then
-      Result := Result + '.';
-  end;
-  if Neg then
-    Result := '-' + Result;
-end;
-
-function ExpSuffix(Exp: Integer): string;
-var
-  EStr: string;
-begin
-  EStr := IntToStr(Abs(Exp));
-  if Length(EStr) < 2 then
-    EStr := '0' + EStr;
-  if Exp < 0 then
-    Result := '-' + EStr
-  else
-    Result := '+' + EStr;
-end;
-
-{ Normalized significant digits (length Prec, first digit nonzero
-  unless F is zero) and decimal exponent for round-half-even. }
-procedure SignificantDigits(F: Double; Prec: Integer;
-  out Digits: string; out Exp10: Integer; out Neg: Boolean);
-var
-  A: Double;
-begin
-  Neg := SignBitOf(F);
-  A := Abs(F);
-  if A = 0 then
-  begin
-    Exp10 := 0;
-    Digits := StringOfChar('0', Prec);
-    Exit;
-  end;
-  Exp10 := 0;
-  while CompareAbsToPow10(A, Exp10 + 1) >= 0 do
-    Inc(Exp10);
-  while CompareAbsToPow10(A, Exp10) < 0 do
-    Dec(Exp10);
-  Digits := RoundScaledAbs(A, Prec - 1 - Exp10);
-  if Length(Digits) > Prec then
-  begin
-    { rounded up to a power of ten: 10.00.. -> 1.00.. with Exp+1 }
-    Inc(Exp10);
-    Digits := '1' + StringOfChar('0', Prec - 1);
-  end
-  else if Length(Digits) < Prec then
-    Digits := Digits + StringOfChar('0', Prec - Length(Digits));
-end;
-
-function FmtExpCore(F: Double; Prec: Integer; Upper, Alt: Boolean): string;
-var
-  Digits: string;
-  Exp10: Integer;
-  Neg: Boolean;
-  MantStr: string;
-begin
-  SignificantDigits(F, Prec + 1, Digits, Exp10, Neg);
-  if Prec > 0 then
-    MantStr := Copy(Digits, 1, 1) + '.' + Copy(Digits, 2, Prec)
-  else
-  begin
-    MantStr := Copy(Digits, 1, 1);
-    if Alt then
-      MantStr := MantStr + '.';
-  end;
-  if Upper then
-    Result := MantStr + 'E' + ExpSuffix(Exp10)
-  else
-    Result := MantStr + 'e' + ExpSuffix(Exp10);
-  if Neg then
-    Result := '-' + Result;
-end;
-
-procedure StripTrailingZeros(var S: string);
-var
-  I: Integer;
-begin
-  I := Length(S);
-  while (I > 0) and (S[I] = '0') do
-    Dec(I);
-  S := Copy(S, 1, I);
-end;
-
-function FmtGCore(F: Double; Prec: Integer; Upper, Alt: Boolean): string;
-var
-  Digits, IntPart, FracPart, MantStr: string;
-  Exp10, IntCount: Integer;
-  Neg: Boolean;
-begin
-  if Prec <= 0 then
-    Prec := 1;
-  SignificantDigits(F, Prec, Digits, Exp10, Neg);
-  if (Exp10 < -4) or (Exp10 >= Prec) then
-  begin
-    { exponential form }
-    MantStr := Copy(Digits, 1, 1);
-    FracPart := Copy(Digits, 2, Length(Digits));
-    if not Alt then
-      StripTrailingZeros(FracPart);
-    if (FracPart <> '') or Alt then
-      MantStr := MantStr + '.' + FracPart
-    else if Alt then
-      MantStr := MantStr + '.' + FracPart;
-    if Prec = 1 then
-    begin
-      if Alt then
-        MantStr := Copy(Digits, 1, 1) + '.';
-    end;
-    if Upper then
-      Result := MantStr + 'E' + ExpSuffix(Exp10)
-    else
-      Result := MantStr + 'e' + ExpSuffix(Exp10);
-  end
-  else
-  begin
-    IntCount := Exp10 + 1;
-    if IntCount >= Length(Digits) then
-    begin
-      IntPart := Digits + StringOfChar('0', IntCount - Length(Digits));
-      FracPart := '';
-    end
-    else if IntCount > 0 then
-    begin
-      IntPart := Copy(Digits, 1, IntCount);
-      FracPart := Copy(Digits, IntCount + 1, Length(Digits));
-    end
-    else
-    begin
-      IntPart := '0';
-      FracPart := StringOfChar('0', -IntCount) + Digits;
-    end;
-    if not Alt then
-      StripTrailingZeros(FracPart)
-    else if FracPart = '' then
-      FracPart := '';
-    Result := IntPart;
-    if FracPart <> '' then
-      Result := Result + '.' + FracPart
-    else if Alt then
-      Result := Result + '.';
-  end;
-  if Neg then
-    Result := '-' + Result;
-end;
+{ Exact float cores live in FormatX (FormatFloatFixed/Exp/General);
+  Logging delegates its %f/%e/%g conversions there. }
 
 function PadPercent(const Core: string; Width: Integer;
   LeftJustify, ZeroPad: Boolean; IsNumeric: Boolean): string;
@@ -1084,13 +840,13 @@ begin
             Prec := 6;
           PrecF := Prec;
           if TypeCh in ['f', 'F'] then
-            Core := FmtFixedCore(F, Integer(Trunc(PrecF)),
+            Core := FormatX.FormatFloatFixed(F, Integer(Trunc(PrecF)),
               FlagHas(Flags, '#'))
           else if TypeCh in ['e', 'E'] then
-            Core := FmtExpCore(F, Integer(Trunc(PrecF)),
+            Core := FormatX.FormatFloatExp(F, Integer(Trunc(PrecF)),
               TypeCh = 'E', FlagHas(Flags, '#'))
           else
-            Core := FmtGCore(F, Integer(Trunc(PrecF)),
+            Core := FormatX.FormatFloatGeneral(F, Integer(Trunc(PrecF)),
               TypeCh = 'G', FlagHas(Flags, '#'));
           if (Length(Core) > 0) and not (Core[1] in ['+', '-', ' ']) then
             if FlagHas(Flags, '+') then
@@ -2211,14 +1967,21 @@ end;
 
 procedure RegisterAllHandler(H: TLogHandler);
 begin
-  SetLength(FAllHandlers, Length(FAllHandlers) + 1);
-  FAllHandlers[High(FAllHandlers)] := H;
+  AcquireLogLock;
+  try
+    SetLength(FAllHandlers, Length(FAllHandlers) + 1);
+    FAllHandlers[High(FAllHandlers)] := H;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure RegisterNamedHandler(H: TLogHandler);
 var
   I: Integer;
 begin
+  AcquireLogLock;
+  try
   for I := 0 to High(FHandlerRegObjs) do
     if FHandlerRegObjs[I] = H then
       Exit;
@@ -2226,12 +1989,17 @@ begin
   FHandlerRegNames[High(FHandlerRegNames)] := H.FName;
   SetLength(FHandlerRegObjs, Length(FHandlerRegObjs) + 1);
   FHandlerRegObjs[High(FHandlerRegObjs)] := H;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure UnregisterNamedHandler(const AName: string);
 var
   I, J: Integer;
 begin
+  AcquireLogLock;
+  try
   for I := 0 to High(FHandlerRegNames) do
     if FHandlerRegNames[I] = AName then
     begin
@@ -2244,6 +2012,9 @@ begin
       SetLength(FHandlerRegObjs, Length(FHandlerRegObjs) - 1);
       Exit;
     end;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 function LogGetHandlerByName(const AName: string): TLogHandler;
@@ -2309,28 +2080,40 @@ end;
 
 procedure TLogHandler.SetName(const AName: string);
 begin
-  if FName <> '' then
-    UnregisterNamedHandler(FName);
-  FName := AName;
-  if FName <> '' then
-    RegisterNamedHandler(Self);
+  AcquireLogLock;
+  try
+    if FName <> '' then
+      UnregisterNamedHandler(FName);
+    FName := AName;
+    if FName <> '' then
+      RegisterNamedHandler(Self);
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure TLogHandler.AddFilter(const F: TLogFilterRec);
 var
   I: Integer;
 begin
-  for I := 0 to High(FFilters) do
-    if FFilters[I].Name = F.Name then
-      Exit;
-  SetLength(FFilters, Length(FFilters) + 1);
-  FFilters[High(FFilters)] := F;
+  AcquireLogLock;
+  try
+    for I := 0 to High(FFilters) do
+      if FFilters[I].Name = F.Name then
+        Exit;
+    SetLength(FFilters, Length(FFilters) + 1);
+    FFilters[High(FFilters)] := F;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure TLogHandler.RemoveFilter(const F: TLogFilterRec);
 var
   I, J: Integer;
 begin
+  AcquireLogLock;
+  try
   for I := 0 to High(FFilters) do
     if FFilters[I].Name = F.Name then
     begin
@@ -2339,6 +2122,9 @@ begin
       SetLength(FFilters, Length(FFilters) - 1);
       Exit;
     end;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 function TLogHandler.FormatRecord(var Rec: TLogRecord): string;
@@ -2360,7 +2146,12 @@ function TLogHandler.Handle(var Rec: TLogRecord): Boolean;
 begin
   if not FiltersPass(FFilters, Rec) then
     Exit(False);
-  Emit(Rec);
+  AcquireLogLock;
+  try
+    Emit(Rec);
+  finally
+    ReleaseLogLock;
+  end;
   Result := True;
 end;
 
@@ -2609,17 +2400,24 @@ procedure TLogLogger.AddHandler(H: TLogHandler);
 var
   I: Integer;
 begin
-  for I := 0 to High(FHandlers) do
-    if FHandlers[I] = H then
-      Exit;
-  SetLength(FHandlers, Length(FHandlers) + 1);
-  FHandlers[High(FHandlers)] := H;
+  AcquireLogLock;
+  try
+    for I := 0 to High(FHandlers) do
+      if FHandlers[I] = H then
+        Exit;
+    SetLength(FHandlers, Length(FHandlers) + 1);
+    FHandlers[High(FHandlers)] := H;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure TLogLogger.RemoveHandler(H: TLogHandler);
 var
   I, J: Integer;
 begin
+  AcquireLogLock;
+  try
   for I := 0 to High(FHandlers) do
     if FHandlers[I] = H then
     begin
@@ -2628,6 +2426,9 @@ begin
       SetLength(FHandlers, Length(FHandlers) - 1);
       Exit;
     end;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 function TLogLogger.HasHandlers: Boolean;
@@ -2650,17 +2451,24 @@ procedure TLogLogger.AddFilter(const F: TLogFilterRec);
 var
   I: Integer;
 begin
-  for I := 0 to High(FFilters) do
-    if FFilters[I].Name = F.Name then
-      Exit;
-  SetLength(FFilters, Length(FFilters) + 1);
-  FFilters[High(FFilters)] := F;
+  AcquireLogLock;
+  try
+    for I := 0 to High(FFilters) do
+      if FFilters[I].Name = F.Name then
+        Exit;
+    SetLength(FFilters, Length(FFilters) + 1);
+    FFilters[High(FFilters)] := F;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure TLogLogger.RemoveFilter(const F: TLogFilterRec);
 var
   I, J: Integer;
 begin
+  AcquireLogLock;
+  try
   for I := 0 to High(FFilters) do
     if FFilters[I].Name = F.Name then
     begin
@@ -2669,6 +2477,9 @@ begin
       SetLength(FFilters, Length(FFilters) - 1);
       Exit;
     end;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 function TLogLogger.GetChild(const Suffix: string): TLogLogger;
@@ -2742,11 +2553,16 @@ end;
 
 procedure TLogLogger.Handle(var Rec: TLogRecord);
 begin
-  if Disabled then
-    Exit;
-  if not FiltersPass(FFilters, Rec) then
-    Exit;
-  CallHandlers(Rec);
+  AcquireLogLock;
+  try
+    if Disabled then
+      Exit;
+    if not FiltersPass(FFilters, Rec) then
+      Exit;
+    CallHandlers(Rec);
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure TLogLogger.LogInternal(Level: Integer; const Msg: string;
@@ -2872,6 +2688,8 @@ var
   ParentName: string;
 begin
   EnsureManager;
+  AcquireLogLock;
+  try
   if (AName = '') or (AName = 'root') then
     Exit(FRoot);
   L := FindRegisteredLogger(AName);
@@ -2894,6 +2712,9 @@ begin
     L.Parent := LogGetLogger(ParentName);
   end;
   Result := L;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 function LogGetLogger: TLogLogger;
@@ -2915,23 +2736,40 @@ end;
 
 procedure LogSetLastResort(H: TLogHandler);
 begin
-  FLastResortHandler := H;
+  AcquireLogLock;
+  try
+    FLastResortHandler := H;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure LogDisable(ALevel: Integer);
 begin
-  FDisableLevel := LogCheckLevel(ALevel);
+  AcquireLogLock;
+  try
+    FDisableLevel := LogCheckLevel(ALevel);
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure LogDisable(const LevelName: string);
 begin
-  FDisableLevel := LogCheckLevel(LevelName);
+  AcquireLogLock;
+  try
+    FDisableLevel := LogCheckLevel(LevelName);
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure LogShutdown;
 var
   I: Integer;
 begin
+  AcquireLogLock;
+  try
   for I := High(FAllHandlers) downto 0 do
   begin
     if Assigned(FAllHandlers[I]) then
@@ -2947,10 +2785,18 @@ begin
       end;
     end;
   end;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 procedure EnsureManager;
 begin
+  if not FLockInited then
+  begin
+    InitCriticalSection(FLock);
+    FLockInited := True;
+  end;
   if FManagerReady then
     Exit;
   FManagerReady := True;
@@ -2992,6 +2838,8 @@ var
   I: Integer;
 begin
   EnsureManager;
+  AcquireLogLock;
+  try
   Root := FRoot;
   if Cfg.Force then
   begin
@@ -3047,6 +2895,9 @@ begin
   if Cfg.HasLevel then
     Root.SetLevel(Cfg.Level);
   Result := True;
+  finally
+    ReleaseLogLock;
+  end;
 end;
 
 { ---- root delegation ---- }
