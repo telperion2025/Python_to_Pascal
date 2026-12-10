@@ -1,0 +1,11 @@
+# Golden expressions for units/fpc/Fractions (CPython 3.12 fractions;
+# regenerate with: python3 src/golddump.py src/goldens/fractions.txt)
+frac_simple ::= str(Fraction(6, 8))
+frac_add ::= str(Fraction(1, 3) + Fraction(1, 6))
+frac_mul ::= str(Fraction(2, 3) * Fraction(9, 4))
+frac_div ::= str(Fraction(1, 2) / Fraction(3, 4))
+frac_from_decimal ::= str(Fraction(Decimal('1.25')))
+frac_float_exact ::= str(Fraction(0.1))
+frac_compare ::= Fraction(1, 3) < Fraction(2, 3)
+frac_numerator ::= Fraction(6, 8).numerator
+frac_denominator ::= Fraction(6, 8).denominator

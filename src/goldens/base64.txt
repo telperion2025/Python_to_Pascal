@@ -1,0 +1,13 @@
+# Golden expressions for units/fpc/Base64 (CPython 3.12 base64;
+# regenerate with: python3 src/golddump.py src/goldens/base64.txt)
+# bytes results render as $-hex byte lists in golddump output.
+b64_f ::= base64.b64encode(b'f')
+b64_foo ::= base64.b64encode(b'foo')
+b64_foobar ::= base64.b64encode(b'foobar')
+b64_alt_decode ::= base64.b64decode(b'-_--7w==', altchars=b'-_')
+b32_f ::= base64.b32encode(b'f')
+b32_foobar ::= base64.b32encode(b'foobar')
+b32hex_f ::= base64.b32hexencode(b'f')
+b16_foo ::= base64.b16encode(b'foo')
+b64decode_a ::= base64.b64decode('YQ==')
+b64decode_foob_spaced ::= base64.b64decode('Zm 9v\t\r\nYg==\n')

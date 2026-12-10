@@ -24,6 +24,9 @@ FPC work isn't blocked on other dialects.
 
 ### Downports — separate development branch
 
+A `downports` branch (pushed 2026-12-10 at `8116bd0`) preserves the dialect
+sources; the directories still also live on `main` pending an explicit
+removal decision — do not delete them from main without updating CI/docs.
 In this checkout, historical downports exist and are tested, but are **not
 per-unit FPC requirements**. On the downports branch:
 

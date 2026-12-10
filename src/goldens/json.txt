@@ -1,0 +1,13 @@
+# Golden expressions for units/fpc/Json (CPython 3.12 json;
+# regenerate with: python3 src/golddump.py src/goldens/json.txt)
+dumps_null ::= json.dumps(None)
+dumps_true ::= json.dumps(True)
+dumps_float ::= json.dumps(1.5)
+dumps_big_float ::= json.dumps(1234.5)
+dumps_string ::= json.dumps('a"b')
+dumps_list ::= json.dumps([1, 2.5, 'x'])
+dumps_dict_sorted ::= json.dumps({'b': 1, 'a': 2}, sort_keys=True)
+loads_int ::= json.loads('42')
+loads_float ::= json.loads('1.5')
+loads_string ::= json.loads('"hi"')
+loads_list ::= json.loads('[1, 2]')

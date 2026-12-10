@@ -1,0 +1,9 @@
+# Golden expressions for units/fpc/TextWrap (CPython 3.12 textwrap;
+# regenerate with: python3 src/golddump.py src/goldens/textwrap.txt)
+wrap_default ::= textwrap.wrap('The quick brown fox jumps over the lazy dog.')
+wrap_20 ::= textwrap.wrap('The quick brown fox jumps over the lazy dog.', 20)
+fill_20 ::= textwrap.fill('The quick brown fox jumps over the lazy dog.', 20)
+shorten_20 ::= textwrap.shorten('Hello  world!', 20)
+dedent_golden ::= textwrap.dedent('  a\n    b\n  c\n')
+indent_golden ::= textwrap.indent('a\n\nb', '> ')
+wrap_hyphens ::= textwrap.wrap('Look, goof-ball -- use the -b option!', 20)

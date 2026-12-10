@@ -19,13 +19,18 @@ expected arguments, spot-checking against the values already there.
 """
 
 import argparse
+import base64
 import bisect
+import decimal
+import fractions
 import heapq
+import json
 import math
 import random as _random
 import statistics
 import struct as _struct
 import sys
+import textwrap
 
 try:
     import array as _array
@@ -40,6 +45,13 @@ NAMESPACE = {
     "random": _random,
     "struct": _struct,
     "array": _array,
+    "base64": base64,
+    "decimal": decimal,
+    "Decimal": decimal.Decimal,
+    "fractions": fractions,
+    "Fraction": fractions.Fraction,
+    "json": json,
+    "textwrap": textwrap,
     "st": statistics,
     "m": math,
 }
@@ -57,6 +69,7 @@ SAFE_BUILTINS = {
     "range": range,
     "round": round,
     "sorted": sorted,
+    "str": str,
     "sum": sum,
     "tuple": tuple,
     "Inf": float("inf"),
@@ -72,7 +85,9 @@ def format_value(v):
             return "MathX.Inf()" if v > 0 else "-MathX.Inf()"
         return repr(v)
     if isinstance(v, bytes):
-        return "$" + ",".join(f"${b:02X}" for b in v) + " (bytes)"
+        if not v:
+            return "' (empty bytes)'"
+        return "$" + ",".join(f"{b:02X}" for b in v) + " (bytes)"
     return repr(v)
 
 

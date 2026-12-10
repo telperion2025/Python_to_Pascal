@@ -123,6 +123,68 @@ begin
   Check(DecimalCompare(D('-1'), D('0')) = -1, 'compare sign golden');
   Check(DecimalCompare(D('1.20'), D('1.19')) = 1, 'compare magnitude golden');
 
+  // === Rounding-mode goldens (CPython 3.12 decimal, 2026-12-10) ===
+
+  Ctx10 := DefaultDecimalContext;
+  Ctx10.Rounding := drHalfUp;
+  CheckStr('3', DecimalToString(DecimalQuantize(D('2.5'), D('1'), Ctx10)),
+    'quantize half-up golden');
+  CheckStr('-3', DecimalToString(DecimalQuantize(D('-2.5'), D('1'), Ctx10)),
+    'quantize half-up negative golden');
+  Ctx10.Rounding := drHalfDown;
+  CheckStr('2', DecimalToString(DecimalQuantize(D('2.5'), D('1'), Ctx10)),
+    'quantize half-down golden');
+  Ctx10.Rounding := drFloor;
+  CheckStr('2', DecimalToString(DecimalQuantize(D('2.9'), D('1'), Ctx10)),
+    'quantize floor golden');
+  CheckStr('-3', DecimalToString(DecimalQuantize(D('-2.1'), D('1'), Ctx10)),
+    'quantize floor negative golden');
+  Ctx10.Rounding := drCeiling;
+  CheckStr('-2', DecimalToString(DecimalQuantize(D('-2.9'), D('1'), Ctx10)),
+    'quantize ceiling negative golden');
+  Ctx10.Rounding := drDown;
+  CheckStr('2', DecimalToString(DecimalQuantize(D('2.1'), D('1'), Ctx10)),
+    'quantize down golden');
+  Ctx10.Rounding := drUp;
+  CheckStr('3', DecimalToString(DecimalQuantize(D('2.1'), D('1'), Ctx10)),
+    'quantize up golden');
+  Ctx10 := DefaultDecimalContext;
+  CheckStr('1.234', DecimalToString(DecimalQuantize(D('1.2345'), D('0.001'), Ctx10)),
+    'quantize 1.2345 golden');
+  CheckStr('1.236', DecimalToString(DecimalQuantize(D('1.2355'), D('0.001'), Ctx10)),
+    'quantize 1.2355 golden');
+
+  Ctx10.Prec := 10;
+  Ctx10.Rounding := drDown;
+  CheckStr('0.1428571428',
+    DecimalToString(DecimalDivCtx(D('1'), D('7'), Ctx10)),
+    'div prec=10 down golden');
+
+  CheckStr('-3', DecimalToString(DecimalToIntegral(D('-2.5'), drHalfUp)),
+    'to_integral half-up golden');
+  CheckStr('2', DecimalToString(DecimalToIntegral(D('2.9'), drDown)),
+    'to_integral down golden 2');
+  CheckStr('-2', DecimalToString(DecimalToIntegral(D('-2.1'), drCeiling)),
+    'to_integral ceiling golden');
+  CheckStr('2', DecimalToString(DecimalToIntegral(D('2.9'), drFloor)),
+    'to_integral floor golden');
+  CheckStr('-2', DecimalToString(DecimalToIntegral(D('-2.9'), drCeiling)),
+    'to_integral ceiling negative golden');
+
+  CheckStr('0', DecimalToString(DecimalNormalize(D('0.00'))),
+    'normalize zero golden');
+  Ctx10 := DefaultDecimalContext;
+  Ctx10.Prec := 10;
+  CheckStr('1.414213562', DecimalToString(DecimalSqrtCtx(D('2'), Ctx10)),
+    'sqrt prec=10 golden');
+  CheckStr('0.0000123', DecimalToString(D('0.0000123')), 'str small golden');
+  CheckStr('0.00012300', DecimalToString(D('1.2300E-4')), 'str small exp golden');
+  CheckStr('-1.5', DecimalToString(DecimalNeg(D('1.5'))), 'neg golden');
+  CheckStr('1.5', DecimalToString(DecimalAbs(D('-1.5'))), 'abs golden');
+  Check(DecimalSign(D('-1')) = -1, 'sign negative golden');
+  Check(DecimalSign(D('0.00')) = 0, 'sign zero golden');
+  Check(Abs(DecimalToDouble(D('1.5')) - 1.5) < 1e-15, 'to_double golden');
+
   // === Errors ===
 
   try
