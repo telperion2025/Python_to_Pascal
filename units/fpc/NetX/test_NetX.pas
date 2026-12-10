@@ -23,6 +23,24 @@ begin
   end;
 end;
 
+{ Real-TCP connect is async: poll accept briefly instead of racing it. }
+procedure AcceptWhenReady(ListenSock: TNetSocket; out AcceptedSock: TNetSocket);
+var
+  I: Integer;
+begin
+  for I := 1 to 1000 do
+  begin
+    try
+      NetAccept(ListenSock, AcceptedSock);
+      Exit;
+    except
+      on E: ENetError do
+        Sleep(1);
+    end;
+  end;
+  NetAccept(ListenSock, AcceptedSock);  { final attempt raises if still none }
+end;
+
 function WaitAvail(const S: TNetSocket; N: Integer): Boolean;
 var
   I: Integer;
@@ -151,7 +169,7 @@ begin
   NetConnect(Client, NetIPv4Address('127.0.0.1', 19001));
   Check(NetIsConnected(Client), 'client connected');
   Check(NetRemoteAddress(Client).Port = 19001, 'client remote port');
-  NetAccept(Server, Accepted);
+  AcceptWhenReady(Server, Accepted);
   Check(NetIsConnected(Accepted), 'accepted socket connected');
   NetSendString(Client, 'ping');
   N := NetRecvString(Accepted, 4, Text);
@@ -194,7 +212,7 @@ begin
   NetConnect(Client, NetIPv4Address('127.0.0.1', 19101));
   Check(NetIsConnected(Client), 'sockets client connected');
   Check(NetRemoteAddress(Client).Port = 19101, 'sockets client remote port');
-  NetAccept(Server, Accepted);
+  AcceptWhenReady(Server, Accepted);
   Check(NetIsConnected(Accepted), 'sockets accepted connected');
   Check(NetRemoteAddress(Accepted).Port = NetLocalAddress(Client).Port,
     'sockets accepted peer port matches client');

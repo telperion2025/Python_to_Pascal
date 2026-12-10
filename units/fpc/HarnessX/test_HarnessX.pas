@@ -23,6 +23,24 @@ begin
   end;
 end;
 
+{ Real-TCP connect is async: poll accept briefly instead of racing it. }
+procedure AcceptWhenReady(ListenSock: TNetSocket; out AcceptedSock: TNetSocket);
+var
+  I: Integer;
+begin
+  for I := 1 to 1000 do
+  begin
+    try
+      NetAccept(ListenSock, AcceptedSock);
+      Exit;
+    except
+      on E: ENetError do
+        Sleep(1);
+    end;
+  end;
+  NetAccept(ListenSock, AcceptedSock);  { final attempt raises if still none }
+end;
+
 function PumpServerUntil(var S: TSession; const Needle: string): Boolean;
 var
   I: Integer;
@@ -144,7 +162,7 @@ begin
   NetListen(Listener);
   Client := NetSocketsCreate;
   NetConnect(Client, NetIPv4Address('127.0.0.1', 19121));
-  NetAccept(Listener, Accepted);
+  AcceptWhenReady(Listener, Accepted);
   Check(NetIsConnected(Client) and NetIsConnected(Accepted),
     'tcp session ends connected');
   SessionInitWithSockets(S, Client, Accepted, 20, 5);
