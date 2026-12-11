@@ -586,13 +586,21 @@ function DiskUsage(const Path: string): TDiskUsage;
 {$IFDEF UNIX}
 var
   Buf: array[0..511] of Byte;
-  BSize, FrSize, Blocks, BFree, BAvail: UInt64;
+  BSize, FrSize, Blocks, BFree, BAvail, Mode, Size, Dev, Ino: UInt64;
+  Atime, Mtime: Int64;
 {$ELSE}
 var
   Dummy: Integer;
 {$ENDIF}
 begin
   {$IFDEF UNIX}
+  { Pre-check existence: libc statvfs sets the C errno, which
+    FpGetErrno does not observe on Linux (probed in CI: stale
+    errno 13 instead of 2). CPython raises FileNotFoundError
+    for a missing path via os.statvfs. }
+  if not StatInfo(Path, True, Mode, Size, Atime, Mtime, Dev, Ino) then
+    raise EShutilError.Create(Format(
+      '[Errno 2] No such file or directory: %s', [ReprPath(Path)]));
   FillChar(Buf, SizeOf(Buf), 0);
   if libc_statvfs(PChar(Path), @Buf[0]) <> 0 then
     raise EShutilError.Create(ErrMsg(Path));
