@@ -16,9 +16,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 53 | partial repo port; documented gaps remain |
+| subset | 54 | partial repo port; documented gaps remain |
 | missing | 49 | no repo/shipped unit identified |
-| RTL already | 14 | FPC shipped unit exists; verify API/source compatibility |
+| RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -233,7 +233,7 @@ Total inventoried public module names: **212**.
 | `winsound` | out of scope | — | not currently targeted | curated scope |
 | `wsgiref` | needs backend | — | backend required | curated backend |
 | `xdrlib` | out of scope | — | not currently targeted | curated scope |
-| `xml` | RTL already | XMLRead/XMLWrite/SAX | XML shipped; Python package API differs | curated FPC RTL/FCL |
+| `xml` | subset | ElemTree | ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite | units/fpc + per-unit NOTICE/header |
 | `xmlrpc` | needs backend | — | backend required | curated backend |
 | `zipapp` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `zipfile` | subset | ZipFileX | stored/deflated read/write, zip64 reading; no bzip2/lzma | units/fpc + per-unit NOTICE/header |

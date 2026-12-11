@@ -333,6 +333,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   in-memory model), 26/26 tests plain + checked,
   cross-verified with CPython both directions. Compression
   tranche (gzip/zipfile/tarfile) complete.
+  **ElemTree done 2026-12-11** (60th unit overall; see NOTICE.md):
+  ElementTree core subset (own parser, namespaces, ElementPath,
+  byte-identical serialization vs CPython on probed corpus),
+  67/67 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
