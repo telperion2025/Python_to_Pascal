@@ -407,6 +407,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 plistlib transliteration (XML +
   binary, byte-exact both directions on probed corpus),
   60/60 tests plain + checked.
+  **WaveX done 2026-12-11** (74th unit overall; see
+  NOTICE.md): CPython 3.12 wave transliteration (RIFF
+  chunks, extensible PCM, header patching), 43/43 tests
+  plain + checked, writer output byte-identical to
+  CPython. Track-1 tranche (Json float parsing, plistlib,
+  wave) complete.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
