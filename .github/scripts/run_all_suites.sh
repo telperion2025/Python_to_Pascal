@@ -29,11 +29,29 @@ run() {
 run "FPC reference suite" .github/scripts/run_fpc_suite.sh units/fpc
 
 echo ""
+echo "######## Extras reference suite (units/extras) ########"
+if FPC_DEP_FLAGS="-Fu../../fpc/*/" sh .github/scripts/run_fpc_suite.sh units/extras; then
+    :
+else
+    echo "FAILED: Extras reference suite"
+    FAIL=1
+fi
+
+echo ""
 echo "######## FPC checked suite (-Cr -Co -Sew) ########"
 if FPC_EXTRA_FLAGS="-Cr -Co -Sew" sh .github/scripts/run_fpc_suite.sh units/fpc; then
     :
 else
     echo "FAILED: FPC checked suite"
+    FAIL=1
+fi
+
+echo ""
+echo "######## Extras checked suite (-Cr -Co -Sew) ########"
+if FPC_EXTRA_FLAGS="-Cr -Co -Sew" FPC_DEP_FLAGS="-Fu../../fpc/*/" sh .github/scripts/run_fpc_suite.sh units/extras; then
+    :
+else
+    echo "FAILED: Extras checked suite"
     FAIL=1
 fi
 

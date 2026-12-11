@@ -305,6 +305,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   in both flavours; string-keyed defaultdict/ChainMap; deque
   index/insert/set/copy. 241/241 tests plain + checked, 1,500-case
   UserString differential vs CPython 3.12.
+  **RequestsX done 2026-12-11** (54th unit overall, first
+  units/extras unit; see NOTICE.md): original requests-style HTTP
+  client designed from documentation/behaviour (no translated
+  code) - session/redirects/cookies over a BaseUnix-socket plain
+  backend + fphttpclient HTTPS adapter. 52/52 tests plain +
+  checked against an embedded local server; extras suite wired
+  into run_all_suites.sh and both CI jobs.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

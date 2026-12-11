@@ -16,6 +16,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y fpc
       - name: Build and run all FPC unit tests
         run: sh .github/scripts/run_fpc_suite.sh units/fpc
+      - name: Build and run extras unit tests
+        env:
+          FPC_DEP_FLAGS: "-Fu../../fpc/*/"
+        run: sh .github/scripts/run_fpc_suite.sh units/extras
 
   fpc-reference-checked:
     name: FPC checked suite (-Cr -Co, warnings as errors)
@@ -28,6 +32,11 @@ jobs:
         env:
           FPC_EXTRA_FLAGS: "-Cr -Co -Sew"
         run: sh .github/scripts/run_fpc_suite.sh units/fpc
+      - name: Build and run extras unit tests with range/overflow checks and -Sew
+        env:
+          FPC_EXTRA_FLAGS: "-Cr -Co -Sew"
+          FPC_DEP_FLAGS: "-Fu../../fpc/*/"
+        run: sh .github/scripts/run_fpc_suite.sh units/extras
 
   toml-test:
     name: toml-test suite (TomlLib, pinned)

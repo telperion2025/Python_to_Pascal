@@ -8,9 +8,12 @@
 # Usage: run_fpc_suite.sh [units-root]   (default: units/fpc)
 # FPC_EXTRA_FLAGS (space-separated, optional) adds flags to every build,
 # e.g. FPC_EXTRA_FLAGS="-Cr -Co -Sew" for the checked/warnings-as-errors CI job.
+# FPC_DEP_FLAGS (optional) adds extra -Fu search paths, e.g. for units/extras
+# depending on units/fpc: FPC_DEP_FLAGS="-Fu../../fpc/*/"
 
 set -u
 FPC_EXTRA_FLAGS="${FPC_EXTRA_FLAGS:-}"
+FPC_DEP_FLAGS="${FPC_DEP_FLAGS:-}"
 ROOT="${1:-units/fpc}"
 FAIL=0
 BUILT=0
@@ -24,7 +27,7 @@ for dir in "$ROOT"/*/; do
         continue
     fi
     echo "== $name =="
-    if (cd "$dir" && fpc -vew -B $FPC_EXTRA_FLAGS -Fu../*/ "test_${name}.pas" > /tmp/fpc_out.txt 2>&1); then
+    if (cd "$dir" && fpc -vew -B $FPC_EXTRA_FLAGS $FPC_DEP_FLAGS -Fu../*/ "test_${name}.pas" > /tmp/fpc_out.txt 2>&1); then
         if (cd "$dir" && "./test_${name}" > /tmp/test_out.txt 2>&1); then
             tail -n 1 /tmp/test_out.txt
             BUILT=$((BUILT + 1))
