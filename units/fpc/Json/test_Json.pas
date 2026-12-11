@@ -2753,6 +2753,19 @@ begin
   CheckStr(Expected, PythonFloatRepr(VBits), What);
 end;
 
+procedure CheckParseBits(const Tok: string;
+  ExpectedBits: UInt64; const What: string);
+var
+  GotBits: UInt64;
+  Parsed: Double;
+begin
+  Parsed := JsonParse(Tok).NumberValue;
+  Move(Parsed, GotBits, SizeOf(GotBits));
+  Check(GotBits = ExpectedBits, What +
+    Format(' (expected bits %x, got %x)',
+      [ExpectedBits, GotBits]));
+end;
+
 var
   V: TJsonValue;
   FRI: Integer;
@@ -2864,6 +2877,29 @@ begin
     CheckReprBits(FloatReprBits[FRI],
       FloatReprExpected[FRI],
       Format('float repr bits %d', [FRI]));
+
+  { exact decimal->double parsing (CPython float() bits) }
+  CheckParseBits('0.1', QWord($3FB999999999999A),
+    'parse 0.1 bits golden');
+  CheckParseBits('2.5e-324', 1, 'parse above-half min subnormal');
+  CheckParseBits('7.5e-324', 2, 'parse 7.5e-324 golden');
+  CheckParseBits('5e-324', 1, 'parse min subnormal golden');
+  CheckParseBits(
+    '1.00000000000000011102230246251565404236316680908203125',
+    QWord($3FF0000000000000), 'parse halfway 1+2^-53 tie-even golden');
+  CheckParseBits(
+    '1.00000000000000011102230246251565404236316680908203126',
+    QWord($3FF0000000000001), 'parse halfway+1ulp golden');
+  CheckParseBits('1.7976931348623157e308',
+    QWord($7FEFFFFFFFFFFFFF), 'parse DBL_MAX golden');
+  CheckParseBits('1.7976931348623158e308',
+    QWord($7FEFFFFFFFFFFFFF), 'parse below overflow midpoint');
+  CheckParseBits('1e400', QWord($7FF0000000000000),
+    'parse overflow inf golden');
+  CheckParseBits('-1e-400', QWord($8000000000000000),
+    'parse underflow -0 golden');
+  CheckParseBits('2.2250738585072014e-308',
+    QWord($0010000000000000), 'parse min normal golden');
   CheckStr('[1,2.5,true,null,"x"]',
     JsonDump(JsonParse('[1, 2.5, true, null, "x"]'), -1, True),
     'roundtrip compact golden');

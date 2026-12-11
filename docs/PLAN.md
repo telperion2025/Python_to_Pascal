@@ -397,6 +397,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   Json tests plain + checked (1,349-case regression corpus),
   300k-pattern differential vs CPython repr clean
   (src/float_repr_diff.py).
+  **Json exact float parsing 2026-12-11** (bugfix; see
+  NOTICE.md): number tokens parse via exact BigNum
+  decimal->double (round-half-even) instead of StrToFloat
+  through Extended; 1,415/1,415 Json tests plain + checked,
+  104,018-token differential vs CPython float() clean
+  (src/parse_float_diff.py).
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

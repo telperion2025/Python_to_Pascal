@@ -348,12 +348,176 @@ begin
   end;
 end;
 
+{ Exact decimal -> Double conversion (correctly rounded,
+  round-half-even), replacing StrToFloat whose Extended
+  intermediate can double-round. Token grammar is the JSON
+  number scanner's; overflow becomes +/-Inf and underflow
+  signed zero, matching float(). }
+function CmpValToPow2(const Num, Den: TBigNum;
+  K: Integer): Integer;
+begin
+  if K >= 0 then
+    Result := BigCompare(Num, BigShl(Den, UInt32(K)))
+  else
+    Result := BigCompare(BigShl(Num, UInt32(-K)), Den);
+end;
+
+function ParseExactDecimalFloat(const Tok: string): Double;
+var
+  I, FracDigits, ExpPart, E10, NumDigits, E2, QuantumExp: Integer;
+  Neg, IsZero: Boolean;
+  IntDigits, FracStr, DigitsStr: string;
+  D, Num, Den, Nscaled, Dd, Q, R, RR: TBigNum;
+  CmpRes: Integer;
+  Mant, Bits, SignBit, ExpBits, FracBits: UInt64;
+begin
+  I := 1;
+  Neg := False;
+  if (I <= Length(Tok)) and (Tok[I] = '-') then
+  begin
+    Neg := True;
+    Inc(I);
+  end;
+  IntDigits := '';
+  while (I <= Length(Tok)) and (Tok[I] >= '0') and
+    (Tok[I] <= '9') do
+  begin
+    IntDigits := IntDigits + Tok[I];
+    Inc(I);
+  end;
+  FracStr := '';
+  if (I <= Length(Tok)) and (Tok[I] = '.') then
+  begin
+    Inc(I);
+    while (I <= Length(Tok)) and (Tok[I] >= '0') and
+      (Tok[I] <= '9') do
+    begin
+      FracStr := FracStr + Tok[I];
+      Inc(I);
+    end;
+  end;
+  ExpPart := 0;
+  if (I <= Length(Tok)) and
+    ((Tok[I] = 'e') or (Tok[I] = 'E')) then
+  begin
+    Inc(I);
+    FracDigits := 1;
+    if (I <= Length(Tok)) and (Tok[I] = '-') then
+    begin
+      FracDigits := -1;
+      Inc(I);
+    end
+    else if (I <= Length(Tok)) and (Tok[I] = '+') then
+      Inc(I);
+    while (I <= Length(Tok)) and (Tok[I] >= '0') and
+      (Tok[I] <= '9') do
+    begin
+      if ExpPart < 1000000 then
+        ExpPart := ExpPart * 10 + (Ord(Tok[I]) - Ord('0'));
+      Inc(I);
+    end;
+    ExpPart := ExpPart * FracDigits;
+  end;
+  FracDigits := Length(FracStr);
+  DigitsStr := IntDigits + FracStr;
+  IsZero := True;
+  for I := 1 to Length(DigitsStr) do
+    if DigitsStr[I] <> '0' then
+      IsZero := False;
+  SignBit := 0;
+  if Neg then
+    SignBit := UInt64(1) shl 63;
+  if IsZero then
+  begin
+    Bits := SignBit;
+    Move(Bits, Result, SizeOf(Result));
+    Exit;
+  end;
+  NumDigits := Length(DigitsStr);
+  while (NumDigits > 1) and (DigitsStr[1] = '0') do
+  begin
+    Delete(DigitsStr, 1, 1);
+    Dec(NumDigits);
+  end;
+  E10 := ExpPart - FracDigits;
+  if E10 > 320 then
+  begin
+    Bits := SignBit or (UInt64($7FF) shl 52);
+    Move(Bits, Result, SizeOf(Result));
+    Exit;
+  end;
+  if E10 < 0 then
+  begin
+    if -E10 > NumDigits + 330 then
+    begin
+      Bits := SignBit;
+      Move(Bits, Result, SizeOf(Result));
+      Exit;
+    end;
+  end;
+  D := BigFromString(DigitsStr);
+  if E10 >= 0 then
+  begin
+    Num := BigMul(D, BigPow(BigFromInt64(10), UInt64(E10)));
+    Den := BigFromInt64(1);
+  end
+  else
+  begin
+    Num := D;
+    Den := BigPow(BigFromInt64(10), UInt64(-E10));
+  end;
+  E2 := BigBitLength(Num) - BigBitLength(Den);
+  while CmpValToPow2(Num, Den, E2) < 0 do
+    Dec(E2);
+  while CmpValToPow2(Num, Den, E2 + 1) >= 0 do
+    Inc(E2);
+  if E2 >= -1022 then
+    QuantumExp := E2 - 52
+  else
+    QuantumExp := -1074;
+  if QuantumExp >= 0 then
+  begin
+    Nscaled := Num;
+    Dd := BigShl(Den, UInt32(QuantumExp));
+  end
+  else
+  begin
+    Nscaled := BigShl(Num, UInt32(-QuantumExp));
+    Dd := Den;
+  end;
+  BigFloorDivMod(Nscaled, Dd, Q, R);
+  RR := BigAdd(R, R);
+  CmpRes := BigCompare(RR, Dd);
+  if (CmpRes > 0) or ((CmpRes = 0) and (Length(Q.Limbs) > 0) and
+    ((Q.Limbs[0] and 1) <> 0)) then
+    Q := BigAdd(Q, BigFromInt64(1));
+  Mant := UInt64(BigToInt64(Q));
+  if E2 >= -1022 then
+  begin
+    if Mant = (UInt64(1) shl 53) then
+    begin
+      Mant := UInt64(1) shl 52;
+      Inc(E2);
+    end;
+    if E2 > 1023 then
+      Bits := SignBit or (UInt64($7FF) shl 52)
+    else
+    begin
+      ExpBits := UInt64(UInt32(E2 + 1023)) shl 52;
+      FracBits := Mant - (UInt64(1) shl 52);
+      Bits := SignBit or ExpBits or FracBits;
+    end;
+  end
+  else
+    Bits := SignBit or Mant;
+  Move(Bits, Result, SizeOf(Result));
+end;
+
 function ParseNumberValue(var P: TParser): TJsonValue;
 var
   StartPos, SavePos: Integer;
   Neg: Boolean;
   Tok: string;
-  ExpNeg: Boolean;
 begin
   StartPos := P.Pos;
   Neg := False;
@@ -409,26 +573,7 @@ begin
     Result.NumberValue := Double(Result.IntValue);
     Exit;
   end;
-  try
-    Result.NumberValue := StrToFloat(Tok, PyTypes.InvariantFloatSettings);
-  except
-    on E: Exception do
-    begin
-      { overflow -> +/-Inf, underflow -> signed zero }
-      ExpNeg := Pos('e-', LowerCase(Tok)) > 0;
-      if ExpNeg then
-      begin
-        if Neg then
-          Result.NumberValue := -0.0
-        else
-          Result.NumberValue := 0.0;
-      end
-      else if Neg then
-        Result.NumberValue := -MathX.Inf
-      else
-        Result.NumberValue := MathX.Inf;
-    end;
-  end;
+  Result.NumberValue := ParseExactDecimalFloat(Tok);
 end;
 
 function MatchLiteral(var P: TParser; const Lit: string;
