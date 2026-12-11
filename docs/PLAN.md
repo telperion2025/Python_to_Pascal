@@ -371,6 +371,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   Linear/Sequential/activation/Flatten modules, SGD/Adam;
   92/92 tests plain + checked, training loop verified
   bit-identical against PyTorch 2.2.2 float64.
+  **MarkdownX done 2026-12-11** (69th unit overall, extras; see
+  NOTICE.md): CommonMark-subset Markdown-to-HTML renderer
+  (blocks, lists, quotes, reference links, delimiter-stack
+  emphasis), 122/122 tests plain + checked, 119-case corpus
+  byte-identical to markdown-it 4.2.0 (CommonMark preset).
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
