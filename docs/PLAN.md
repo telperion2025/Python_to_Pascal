@@ -388,6 +388,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   signatures, cache, dircmp phases/reports), 34/34 tests
   plain + checked. Stdlib mini-tranche (mimetypes/netrc/
   filecmp) complete.
+  **Json float repr fix 2026-12-11** (bugfix; see NOTICE.md):
+  PythonFloatRepr rewritten with exact BigNum shortest-
+  round-trip digits (CPython dtoa-equivalent) after an
+  external 250k-pattern differential found EOverflow near
+  DBL_MAX, silent value changes, and wrong min-subnormal
+  output in the old Format/StrToFloat search. 1,404/1,404
+  Json tests plain + checked (1,349-case regression corpus),
+  300k-pattern differential vs CPython repr clean
+  (src/float_repr_diff.py).
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

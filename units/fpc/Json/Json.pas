@@ -17,6 +17,9 @@ unit Json;
       the BigNum unit); overflow tokens become +/-Inf as in float().
     - NaN/Infinity/-Infinity literals are accepted on parse and
       emitted on dump (AllowNan=True), exactly as CPython defaults.
+    - Float dumping uses an exact shortest-round-trip formatter
+      (CPython repr style) computed with BigNum exact arithmetic;
+      see the notes at PythonFloatRepr.
     - Strings are byte strings expected to hold UTF-8. \uXXXX decodes
       to UTF-8 (surrogate pairs combined; lone surrogates become
       CESU-8 three-byte sequences, preserving the code unit).
@@ -92,7 +95,7 @@ function PythonFloatRepr(V: Double): string;
 implementation
 
 uses
-  MathX;
+  MathX, BigNum;
 
 // ---- Constructors -----------------------------------------------------
 
@@ -616,19 +619,239 @@ begin
     Result := IntToStr(N);
 end;
 
+
+{ ---- exact shortest float repr ----
+  Replaces the old Format('%.Ng') precision search, whose
+  FPC formatting/parsing through Extended is not correctly
+  rounded (overflow near DBL_MAX, occasional wrong digits
+  and silent value changes). This computes, with exact
+  big-integer arithmetic, the shortest decimal that
+  round-trips to the same double under round-to-nearest-
+  even parsing - the same result as CPython's dtoa
+  (David Gay, mode 0) used by repr():
+    exact value = M * 2^E as a big rational;
+    for p = 1..17 digits: correctly rounded (half-even)
+    p-digit decimal via exact scaling/division; accept the
+    first candidate lying strictly between the midpoints
+    to the neighbouring doubles (ties allowed iff the
+    mantissa is even). Formatting (fixed vs exponential)
+    then follows CPython repr rules. }
+
+var
+  Pow10Cache: array of TBigNum = nil;
+
+function Pow10(N: Integer): TBigNum;
+var
+  Ten: TBigNum;
+begin
+  if Pow10Cache = nil then
+  begin
+    SetLength(Pow10Cache, 1);
+    Pow10Cache[0] := BigFromInt64(1);
+  end;
+  Ten := BigFromInt64(10);
+  while Length(Pow10Cache) <= N do
+  begin
+    SetLength(Pow10Cache, Length(Pow10Cache) + 1);
+    Pow10Cache[High(Pow10Cache)] :=
+      BigMul(Pow10Cache[High(Pow10Cache) - 1], Ten);
+  end;
+  Result := Pow10Cache[N];
+end;
+
+function CmpXToPow10(const Num, Den: TBigNum;
+  K: Integer): Integer;
+begin
+  if K >= 0 then
+    Result := BigCompare(Num, BigMul(Den, Pow10(K)))
+  else
+    Result := BigCompare(BigMul(Num, Pow10(-K)), Den);
+end;
+
+procedure MidpointRational(M1: UInt64; E1: Integer;
+  M2: UInt64; E2: Integer; out Num, Den: TBigNum);
+var
+  Emin: Integer;
+  A, B, S: TBigNum;
+begin
+  Emin := E1;
+  if E2 < Emin then
+    Emin := E2;
+  A := BigShl(BigFromUInt64(M1), UInt32(E1 - Emin));
+  B := BigShl(BigFromUInt64(M2), UInt32(E2 - Emin));
+  S := BigAdd(A, B);
+  Dec(Emin);
+  if Emin >= 0 then
+  begin
+    Num := BigShl(S, UInt32(Emin));
+    Den := BigFromInt64(1);
+  end
+  else
+  begin
+    Num := S;
+    Den := BigShl(BigFromInt64(1), UInt32(-Emin));
+  end;
+end;
+
+procedure ShortestDigits(Bits: UInt64;
+  out Digits: string; out DecExp: Integer);
+var
+  E, F: UInt64;
+  M: UInt64;
+  Exp2, P, S, TotalExp2, BitLenM, CmpRes, CmpLow, CmpHigh: Integer;
+  CurDecExp: Integer;
+  Num, Den, Nscaled, Dd, Q, R, RR: TBigNum;
+  Cnum, Cden, LowN, LowD, HighN, HighD: TBigNum;
+  PrevM, NextM: UInt64;
+  PrevE: Integer;
+  EvenMant: Boolean;
+  CQ: TBigNum;
+  CS, CandIdx: Integer;
+  FirstIsQ: Boolean;
+begin
+  E := (Bits shr 52) and $7FF;
+  F := Bits and ((UInt64(1) shl 52) - 1);
+  if E = 0 then
+  begin
+    M := F;
+    Exp2 := -1074;
+  end
+  else
+  begin
+    M := F or (UInt64(1) shl 52);
+    Exp2 := Integer(E) - 1075;
+  end;
+  if Exp2 >= 0 then
+  begin
+    Num := BigShl(BigFromUInt64(M), UInt32(Exp2));
+    Den := BigFromInt64(1);
+  end
+  else
+  begin
+    Num := BigFromUInt64(M);
+    Den := BigShl(BigFromInt64(1), UInt32(-Exp2));
+  end;
+  if (E = 0) and (M = 1) then
+  begin
+    PrevM := 0;
+    PrevE := Exp2;
+  end
+  else if (F = 0) and (E >= 1) then
+  begin
+    PrevM := (M shl 1) - 1;
+    PrevE := Exp2 - 1;
+  end
+  else
+  begin
+    PrevM := M - 1;
+    PrevE := Exp2;
+  end;
+  NextM := M + 1;
+  MidpointRational(PrevM, PrevE, M, Exp2, LowN, LowD);
+  MidpointRational(M, Exp2, NextM, Exp2, HighN, HighD);
+  EvenMant := (M and 1) = 0;
+  BitLenM := BigBitLength(BigFromUInt64(M));
+  TotalExp2 := (BitLenM - 1) + Exp2;
+  DecExp := Integer((Int64(TotalExp2) * 30103) div 100000);
+  while CmpXToPow10(Num, Den, DecExp) < 0 do
+    Dec(DecExp);
+  while CmpXToPow10(Num, Den, DecExp + 1) >= 0 do
+    Inc(DecExp);
+  Digits := '';
+  for P := 1 to 17 do
+  begin
+    S := DecExp - P + 1;
+    if S >= 0 then
+    begin
+      Nscaled := Num;
+      Dd := BigMul(Den, Pow10(S));
+    end
+    else
+    begin
+      Nscaled := BigMul(Num, Pow10(-S));
+      Dd := Den;
+    end;
+    BigFloorDivMod(Nscaled, Dd, Q, R);
+    RR := BigAdd(R, R);
+    CmpRes := BigCompare(RR, Dd);
+    { Try both neighbouring P-digit candidates, closest
+      first (ties: even last digit first). Near binade
+      boundaries (powers of two) the round-trip interval
+      is asymmetric, so the closest candidate can fall
+      outside it while its neighbour is inside - CPython's
+      dtoa picks the in-interval one. }
+    for CandIdx := 0 to 1 do
+    begin
+      if CmpRes < 0 then
+        FirstIsQ := CandIdx = 0
+      else if CmpRes > 0 then
+        FirstIsQ := CandIdx = 1
+      else if (Length(Q.Limbs) > 0) and
+        ((Q.Limbs[0] and 1) = 0) then
+        FirstIsQ := CandIdx = 0
+      else
+        FirstIsQ := CandIdx = 1;
+      if FirstIsQ then
+        CQ := Q
+      else
+        CQ := BigAdd(Q, BigFromInt64(1));
+      CS := S;
+      CurDecExp := DecExp;
+      if BigEqual(CQ, Pow10(P)) then
+      begin
+        CQ := Pow10(P - 1);
+        Inc(CurDecExp);
+        Inc(CS);
+      end;
+      if CS >= 0 then
+      begin
+        Cnum := BigMul(CQ, Pow10(CS));
+        Cden := BigFromInt64(1);
+      end
+      else
+      begin
+        Cnum := CQ;
+        Cden := Pow10(-CS);
+      end;
+      CmpLow := BigCompare(BigMul(Cnum, LowD),
+        BigMul(LowN, Cden));
+      CmpHigh := BigCompare(BigMul(Cnum, HighD),
+        BigMul(HighN, Cden));
+      if ((CmpLow > 0) or ((CmpLow = 0) and EvenMant)) and
+        ((CmpHigh < 0) or ((CmpHigh = 0) and EvenMant)) then
+      begin
+        Digits := BigToString(CQ);
+        DecExp := CurDecExp;
+        Exit;
+      end;
+    end;
+  end;
+end;
+
 function PythonFloatRepr(V: Double): string;
 var
   Sign: string;
-  A, Parsed: Double;
-  Prec: Integer;
-  S: string;
+  Bits: UInt64;
   Digits: string;
-  DecPt, ExpVal, I, J: Integer;
+  DecPt, ExpVal, DecExpV: Integer;
   Sci: Boolean;
   ResultDigits: string;
-  FS: TFormatSettings;
 begin
-  if BitsOf(V) = UInt64($8000000000000000) then
+  Bits := BitsOf(V);
+  if ((Bits shr 52) and $7FF) = $7FF then
+  begin
+    if (Bits and ((UInt64(1) shl 52) - 1)) <> 0 then
+    begin
+      Result := 'nan';
+      Exit;
+    end;
+    if (Bits shr 63) <> 0 then
+      Result := '-inf'
+    else
+      Result := 'inf';
+    Exit;
+  end;
+  if Bits = UInt64($8000000000000000) then
   begin
     Result := '-0.0';
     Exit;
@@ -639,48 +862,11 @@ begin
     Exit;
   end;
   Sign := '';
-  A := V;
-  if V < 0 then
-  begin
+  if (Bits shr 63) <> 0 then
     Sign := '-';
-    A := -V;
-  end;
-  S := '';
-  FS := PyTypes.InvariantFloatSettings;  { fetched once, not per precision }
-  for Prec := 1 to 17 do
-  begin
-    S := Format('%.' + IntToStr(Prec) + 'g', [A], FS);
-    try
-      Parsed := StrToFloat(S, FS);
-    except
-      Parsed := 0.0;
-    end;
-    if BitsOf(Parsed) = BitsOf(A) then
-      Break;
-  end;
-  { parse S into digits + decimal point position }
-  I := Pos('E', S);
-  if I > 0 then
-  begin
-    ExpVal := StrToInt(Copy(S, I + 1, Length(S)));
-    Digits := Copy(S, 1, I - 1);
-    Delete(Digits, Pos('.', Digits), 1);
-    DecPt := ExpVal + 1;
-  end
-  else
-  begin
-    ExpVal := Pos('.', S);
-    if ExpVal > 0 then
-    begin
-      DecPt := ExpVal - 1;
-      Digits := Copy(S, 1, ExpVal - 1) + Copy(S, ExpVal + 1, Length(S));
-    end
-    else
-    begin
-      DecPt := Length(S);
-      Digits := S;
-    end;
-  end;
+  ShortestDigits(Bits and UInt64($7FFFFFFFFFFFFFFF),
+    Digits, DecExpV);
+  DecPt := DecExpV + 1;
   { strip leading zeros (adjust DecPt) and trailing zeros }
   while (Length(Digits) > 1) and (Digits[1] = '0') do
   begin
