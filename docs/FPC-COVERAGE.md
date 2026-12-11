@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 40 | partial repo port; documented gaps remain |
+| subset | 41 | partial repo port; documented gaps remain |
 | missing | 52 | no repo/shipped unit identified |
 | RTL already | 19 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 24 | portable core possible; OS/external backend needed |
+| needs backend | 23 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -221,7 +221,7 @@ Total inventoried public module names: **212**.
 | `typing` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `unicodedata` | RTL already | unicodedata | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `unittest` | RTL already | FPCUnit | test framework; not Python unittest API | curated FPC RTL/FCL |
-| `urllib` | needs backend | — | backend required | curated backend |
+| `urllib` | subset | UrlParser | urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred | units/fpc + per-unit NOTICE/header |
 | `uu` | out of scope | — | not currently targeted | curated scope |
 | `uuid` | RTL already | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |
 | `venv` | out of scope | — | not currently targeted | curated scope |

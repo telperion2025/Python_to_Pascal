@@ -272,12 +272,40 @@ required before breadth elsewhere but may be revisited when scheduled.
   **IpAddress done 2026-12-11** (46th ported unit; see NOTICE.md):
   address+network subset, 523/523 tests plain + checked, 2,600-case
   random differential vs CPython 3.12.
+  **UrlParser done 2026-12-11** (47th ported unit; see NOTICE.md):
+  urllib.parse subset (split/parse/join/quote/unquote/qsl/urlencode),
+  240/240 tests plain + checked (first TestKit-based runner),
+  3,000-case random differential vs CPython 3.12.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
   **Html done 2026-12-11** (45th ported unit; see NOTICE.md): escape +
   unescape with generated HTML5 entity table, 60/60 tests plain +
   checked, 3,000-case byte-identical differential vs CPython 3.12.
+
+## Roadmap priorities (2026-12-11 review)
+
+Build order: shared test unit (TestKit, done) -> foundations
+(hashlib/hmac with NIST vectors, secrets via OS RNG - never MT;
+subprocess/shutil/tempfile/pathlib together; collections remainder)
+-> things built on those (requests-style client designed from
+documentation (Apache-2.0) over UrlParser + fphttpclient/OpenSSL
+backend, then HTML parsing; sqlite3 over FPC SQLite bindings;
+configparser; gzip/zipfile/tarfile Python interfaces;
+xml.etree.ElementTree veneer over FPC XML; concurrent.futures)
+-> images/output (Pillow-style via fcl-image, then plotting,
+terminal niceties) -> bigger projects (Flask-like server, YAML,
+Markdown/CommonMark, ONNX Runtime inference via its C API (needs
+backend), teaching autograd engine on NDArray after matmul work;
+check CAI Neural API to complement, not duplicate). Examples/
+folder and packaging (Lazarus .lpk/fpmake) alongside. Third-party
+lookalikes live outside the faithful-stdlib claim (e.g.
+units/extras or a sister repo) with their licences noted in
+NOTICE. Rules: every unit tested against an outside reference
+(real CPython, official suites/vectors); no hand-written crypto
+or TLS; fuzz untrusted-input parsers (web server, HTML parser);
+one unit per commit, CI watched to green; consider splitting CI
+jobs by area as the suite grows.
 
 ## Definition of done for an FPC port
 
