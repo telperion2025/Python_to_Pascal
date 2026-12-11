@@ -55,6 +55,7 @@ REPO_MODULES = {
     "pathlib": ("PathLib", "subset", "pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects"),
     "shutil": ("Shutil", "subset", "copy/move/copytree/rmtree/which/disk_usage; no make_archive/chown"),
     "tempfile": ("Tempfile", "subset", "mkstemp/mkdtemp/gettempdir + NamedTemporaryFile/TemporaryDirectory over OS entropy"),
+    "subprocess": ("Subprocess", "subset", "TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE"),
     "hmac": ("HashLib", "subset", "HMAC + compare_digest over THashState"),
     "io": ("StreamX", "subset", "byte streams; not full Python IO hierarchy"),
     "itertools": ("IterUtils", "subset", "eager materialised; infinite/lazy forms bounded"),
@@ -108,7 +109,7 @@ FPC_RTL_MODULES = {
 NEEDS_BACKEND = {
     "asyncio", "curses", "dbm", "ftplib", "http", "imaplib", "multiprocessing",
     "nntplib", "os", "poplib", "shelve", "signal", "smtplib",
-    "socket", "sqlite3", "ssl", "stat", "subprocess", "threading",
+    "socket", "sqlite3", "ssl", "stat", "threading",
     "tkinter", "urllib", "wsgiref", "xmlrpc",
 }
 

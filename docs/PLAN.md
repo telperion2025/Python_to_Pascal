@@ -296,6 +296,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   **Tempfile done 2026-12-11** (52nd ported unit; see NOTICE.md):
   tempfile subset (mkstemp/mkdtemp/gettempdir + named/dir/stream
   objects over OS entropy), 27/27 tests plain + checked.
+  **Subprocess done 2026-12-11** (53rd ported unit; see NOTICE.md):
+  subprocess subset (TPopen/RunCmd/CheckOutput over TProcess with
+  threaded pipes + timeouts), 27/27 tests plain + checked.
+  Foundations batch (pathlib/shutil/tempfile/subprocess) complete.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

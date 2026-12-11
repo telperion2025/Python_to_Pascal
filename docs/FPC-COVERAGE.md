@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 47 | partial repo port; documented gaps remain |
+| subset | 48 | partial repo port; documented gaps remain |
 | missing | 50 | no repo/shipped unit identified |
 | RTL already | 17 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 21 | portable core possible; OS/external backend needed |
+| needs backend | 20 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -191,7 +191,7 @@ Total inventoried public module names: **212**.
 | `string` | subset | StringX | constants + capwords + Template; Formatter deferred | units/fpc + per-unit NOTICE/header |
 | `stringprep` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `struct` | subset | Struct | binary pack/unpack; documented boundaries | units/fpc + per-unit NOTICE/header |
-| `subprocess` | needs backend | Process | process launching; no Python subprocess match | curated backend |
+| `subprocess` | subset | Subprocess | TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE | units/fpc + per-unit NOTICE/header |
 | `sunau` | out of scope | — | not currently targeted | curated scope |
 | `symtable` | out of scope | — | not currently targeted | curated scope |
 | `sys` | out of scope | — | not currently targeted | curated scope |
