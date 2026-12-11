@@ -1,0 +1,64 @@
+# Examples
+
+Small runnable programs showing the main units in use. Each demo is a
+single self-contained `.pas` file; together they cover parsing,
+numerics, a database, and a loopback web round-trip.
+
+## Build and run
+
+All demos at once (this is also wired into
+`.github/scripts/run_all_suites.sh`, so CI builds and runs them):
+
+```sh
+sh examples/run_examples.sh
+```
+
+Or one at a time from the repository root:
+
+```sh
+fpc -O2 -Fuunits/fpc/*/ -Fuunits/extras/*/ examples/json_demo.pas
+./json_demo
+```
+
+Notes:
+
+- FPC 3.2.2 is the reference compiler; demos use
+  `{$mode objfpc}{$H+}{$MINFPCONSTPREC 64}` like the units.
+- `sqlite_demo` loads `libsqlite3` dynamically at runtime.
+- `web_demo` binds an ephemeral loopback port (port 0), so it is safe
+  to run anywhere and never collides with a fixed port.
+- Binaries from `run_examples.sh` go to `examples/build/` (gitignored).
+
+## Demos
+
+| File | Units | What it shows |
+| --- | --- | --- |
+| `json_demo.pas` | `Json` | Parse, compact/pretty dump, exact float formatting at DBL_MAX and the min subnormal |
+| `ndstats_demo.pas` | `NDArray`, `Statistics` | Array reductions and row means vs scalar statistics |
+| `torch_demo.pas` | `TorchX` (extras) | Fit `y = 2x + 1` with `TLinear`, MSE loss, SGD+momentum (deterministic, weights start at 0) |
+| `sqlite_demo.pas` | `Sqlite3` | In-memory database: create, parameterized insert, ordered select |
+| `markdown_demo.pas` | `MarkdownX` (extras) | CommonMark document rendered to HTML |
+| `yaml_demo.pas` | `YamlX` (extras) | Parse YAML, look up values, canonical dump |
+| `web_demo.pas` | `WebServerX` + `RequestsX` (extras) | Routed loopback server (`/hello/<name>`, `/echo`) driven by the requests-style client |
+
+Sample output (`torch_demo`):
+
+```
+initial loss: 21.0
+final loss:   6.862735414195942e-05
+learned w = 1.996233338296638  b = 0.9984159742215554  (true: w=2, b=1)
+```
+
+Sample output (`json_demo`, abridged):
+
+```
+compact: {"name": "demo", "values": [0.1, 1.5, 1e+308], "nested": {"ok": true, "nothing": null}}
+DBL_MAX dump: 1.7976931348623157e+308
+min subnormal dump: 5e-324
+roundtrip 0.1 bits equal: TRUE
+```
+
+The units themselves (faithful CPython ports in `units/fpc/`, original
+extras in `units/extras/`) are documented per-unit in `NOTICE.md`, with
+test runners next to each unit (`test_<Name>.pas`, run via
+`.github/scripts/run_all_suites.sh`).

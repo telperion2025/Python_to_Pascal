@@ -413,6 +413,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   plain + checked, writer output byte-identical to
   CPython. Track-1 tranche (Json float parsing, plistlib,
   wave) complete.
+  **Examples folder done 2026-12-12** (not a unit; see
+  examples/README.md): seven runnable demos (Json floats,
+  NDArray+Statistics, TorchX training, Sqlite3, MarkdownX,
+  YamlX, WebServerX+RequestsX loopback) built and run by
+  examples/run_examples.sh, wired into run_all_suites.sh
+  and CI. Packaging (.lpk/fpmake) remains future work.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

@@ -5,6 +5,7 @@
 # are not run from main. This script mirrors the two FPC CI jobs:
 #   1. units/fpc  (reference suite, plain)
 #   2. units/fpc  (checked: -Cr -Co -Sew, warnings halt)
+#   3. examples/  (build + run every demo)
 #
 # Usage: sh .github/scripts/run_all_suites.sh
 # Exits non-zero if any suite fails. Compile artifacts stay in the unit
@@ -54,6 +55,8 @@ else
     echo "FAILED: Extras checked suite"
     FAIL=1
 fi
+
+run "Examples" examples/run_examples.sh
 
 echo ""
 echo "All suites: FAIL flag = $FAIL"
