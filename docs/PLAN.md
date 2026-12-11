@@ -357,6 +357,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): Flask-style routing/request/response server over
   raw sockets, 15/15 tests plain + checked against the
   RequestsX client.
+  **YamlX done 2026-12-11** (67th unit overall, extras; see
+  NOTICE.md): YAML subset loader/dumper (PyYAML 1.1 resolution,
+  anchors/merge keys, multi-doc), 49/49 tests plain + checked,
+  dump roundtrips cross-verified with PyYAML.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
