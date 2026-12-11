@@ -15,7 +15,8 @@ unit ReVM;
   < 8 sharing the stack above a base offset). On success the
   caller's Saves aliases the depth-0 slot buffer - callers that
   retain a match must copy it (Re.pas does). Instructions are read
-  in place (Prog.Code[PC]) rather than copied per step. }
+  in place (Prog.Code[PC]) rather than copied per step, and
+  CharsetMatch tests the ASCII bitmap inline. }
 
 {$mode objfpc}{$H+}
 
@@ -257,7 +258,26 @@ var
   I, J, Key: Integer;
   Found: Boolean;
 begin
-  Found := CharsetRawMatch(CS, CP);
+  if CP < 128 then
+  begin
+    { Inline bitmap test (same bits CharsetRawMatch checks): the
+      common path needs no further work unless ignorecase must
+      look for case variants of a non-matching char. }
+    if CP < 64 then
+      Found := ((CS.AsciiLo shr UInt32(CP)) and UInt64(1)) <> 0
+    else
+      Found := ((CS.AsciiHi shr UInt32(CP - 64)) and UInt64(1)) <> 0;
+    if Found or (not CS.IgnoreCase) then
+    begin
+      if CS.Negate then
+        Result := not Found
+      else
+        Result := Found;
+      Exit;
+    end;
+  end
+  else
+    Found := CharsetRawMatch(CS, CP);
   if (not Found) and CS.IgnoreCase then
   begin
     if CharsetRawMatch(CS, ReUniLower(CP)) or

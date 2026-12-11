@@ -29,6 +29,13 @@ for line in lines:
     count += len(pat.findall(line))
 findall_ms = (time.perf_counter() - t0) * 1000
 
+# Realistic loop usage: pat was compiled once above and reused.
+t0 = time.perf_counter()
+count_c = 0
+for line in lines:
+    count_c += len(pat.findall(line))
+compiled_ms = (time.perf_counter() - t0) * 1000
+
 t0 = time.perf_counter()
 subbed = re.sub(r'\s+', ' ', text)
 sub_ms = (time.perf_counter() - t0) * 1000
@@ -40,4 +47,5 @@ split_ms = (time.perf_counter() - t0) * 1000
 print(f're_sub_ms={sub_ms:.0f} len={len(subbed)}')
 print(f're_split_ms={split_ms:.0f} parts={len(parts)}')
 print(f're_findall_ms={findall_ms:.0f} lines={N} matched={count}')
-print(f'checksum={len(subbed) + len(parts) + count}')
+print(f're_findall_compiled_ms={compiled_ms:.0f} matched={count_c}')
+print(f'checksum={len(subbed) + len(parts) + count + count_c}')

@@ -1,7 +1,8 @@
 program bench_re;
-{ re benchmark: log-line parsing (findall), whitespace collapse (sub)
-  and split over deterministic generated text. Python counterpart:
-  bench_re.py with the same LCG data. See bench/README.md. }
+{ re benchmark: log-line parsing (findall module-level and
+  compiled-once variant), whitespace collapse (sub) and split over
+  deterministic generated text. Python counterpart: bench_re.py
+  with the same LCG data. See bench/README.md. }
 {$mode objfpc}{$H+}
 uses SysUtils, Re;
 const
@@ -12,8 +13,9 @@ var
   I: Integer;
   State: Cardinal;
   T0: QWord;
-  TotalMs: Int64;
-  Count: Int64;
+  TotalMs, CompiledMs: Int64;
+  Count, CountC: Int64;
+  CompiledPat: TRePattern;
   Found: TReStringMatches;
   Out2: TStringArray;
   Subbed: string;
@@ -47,6 +49,17 @@ begin
   end;
   TotalMs := GetTickCount64 - T0;
 
+  { Realistic loop usage: compile once, reuse the pattern object. }
+  CompiledPat := ReCompile('^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2}) (\w+) worker-(\d+) processed item (\d+) in (\d+)ms');
+  T0 := GetTickCount64;
+  CountC := 0;
+  for I := 0 to N - 1 do
+  begin
+    Found := CompiledPat.FindAllGroups(Lines[I]);
+    CountC := CountC + Length(Found);
+  end;
+  CompiledMs := GetTickCount64 - T0;
+
   T0 := GetTickCount64;
   Subbed := ReSub('\s+', ' ', Text);
   WriteLn('re_sub_ms=', GetTickCount64 - T0, ' len=', Length(Subbed));
@@ -56,5 +69,6 @@ begin
   WriteLn('re_split_ms=', GetTickCount64 - T0, ' parts=', Length(Out2));
 
   WriteLn('re_findall_ms=', TotalMs, ' lines=', N, ' matched=', Count);
-  WriteLn('checksum=', Length(Subbed) + Length(Out2) + Count);
+  WriteLn('re_findall_compiled_ms=', CompiledMs, ' matched=', CountC);
+  WriteLn('checksum=', Length(Subbed) + Length(Out2) + Count + CountC);
 end.

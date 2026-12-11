@@ -28,8 +28,13 @@ unit Re;
       critical section (eviction clears wholesale at 700 entries;
       evicted pattern objects are abandoned, never freed while
       possibly referenced).
-    - Performance: one VM workspace is allocated per top-level
-      operation and reused across start positions; findall/sub/split
+    - Performance: compile once for loops - the module-level
+      functions consult the compile cache on every call, so code
+      applying a pattern to many strings should keep the TRePattern
+      from ReCompile and reuse it (enables the decode cache, the
+      memo below, and pooled VM workspaces). One VM workspace
+      is allocated per top-level operation and reused across start
+      positions; findall/sub/split
       extract spans directly without creating match objects; search
       skips positions by mandatory literal prefix (or first-char
       predicate); UTF-8 decode/encode are presized single
@@ -438,6 +443,63 @@ begin
   end;
 end;
 
+{ ---- VM workspace pool ----
+  One workspace per thread (threadvar: no locking, no cross-thread
+  sharing). A top-level operation acquires the pooled workspace for
+  its duration; nested/reentrant acquisition on the same thread
+  (FPoolInUse already set) falls back to a fresh heap workspace, so
+  the outer operation is never disturbed. Today no public entry
+  point runs user callbacks mid-operation (sub takes a template
+  string, not a function as in CPython re.sub), so reentrancy
+  cannot occur yet; the flag keeps that true if a callback form of
+  sub is ever added. Release must be called on the acquiring
+  thread (try/finally at every call site). }
+threadvar
+  FPoolWS: TReVMWorkspace;
+  FPoolInUse: Boolean;
+  FPoolInited: Boolean;
+
+function AcquireVMWorkspace: PReVMWorkspace;
+begin
+  if not FPoolInited then
+  begin
+    FillChar(FPoolWS, SizeOf(FPoolWS), 0);
+    FPoolInUse := False;
+    FPoolInited := True;
+  end;
+  if FPoolInUse then
+  begin
+    New(Result);
+    FillChar(Result^, SizeOf(TReVMWorkspace), 0);
+  end
+  else
+  begin
+    FPoolInUse := True;
+    Result := @FPoolWS;
+  end;
+end;
+
+procedure ReleaseVMWorkspace(WS: PReVMWorkspace);
+var
+  I: Integer;
+begin
+  if WS = nil then
+    Exit;
+  if WS = @FPoolWS then
+    FPoolInUse := False
+  else
+  begin
+    WS^.Stack := nil;
+    for I := 0 to 7 do
+    begin
+      WS^.SlotSaves[I] := nil;
+      WS^.SlotCounters[I] := nil;
+      WS^.SlotIterStarts[I] := nil;
+    end;
+    Dispose(WS);
+  end;
+end;
+
 procedure TRePattern.ComputeFirstPredicate;
 var
   I: Integer;
@@ -587,21 +649,25 @@ var
   Saves, Owned: TIntArray;
   EndPos, LastGroup, I: Integer;
   Ok: Boolean;
-  WS: TReVMWorkspace;
+  WSP: PReVMWorkspace;
 begin
   Result := nil;
   Saves := nil;
-  FillChar(WS, SizeOf(WS), 0);
-  Ok := TryAtRun(SubjectCPs, StartPos, Limit, RequireEnd, MustAdvance,
-    RealLength, WS, Saves, EndPos, LastGroup);
-  if Ok then
-  begin
-    { The match owns its saves; the workspace slot buffer is reused. }
-    Owned := nil;
-    SetLength(Owned, Length(Saves));
-    for I := 0 to High(Saves) do
-      Owned[I] := Saves[I];
-    Result := MakeMatch(SubjectCPs, Owned, LastGroup, StartPos, Limit);
+  WSP := AcquireVMWorkspace;
+  try
+    Ok := TryAtRun(SubjectCPs, StartPos, Limit, RequireEnd, MustAdvance,
+      RealLength, WSP^, Saves, EndPos, LastGroup);
+    if Ok then
+    begin
+      { The match owns its saves; the workspace slot buffer is reused. }
+      Owned := nil;
+      SetLength(Owned, Length(Saves));
+      for I := 0 to High(Saves) do
+        Owned[I] := Saves[I];
+      Result := MakeMatch(SubjectCPs, Owned, LastGroup, StartPos, Limit);
+    end;
+  finally
+    ReleaseVMWorkspace(WSP);
   end;
 end;
 
@@ -662,20 +728,24 @@ function TRePattern.SearchCPs(const SubjectCPs: TIntArray;
   Limit: Integer; FromPos: Integer; MustAdv: Boolean): TReMatch;
 var
   Saves, Owned: TIntArray;
-  WS: TReVMWorkspace;
+  WSP: PReVMWorkspace;
   AttemptStart, LastGroup, I: Integer;
 begin
   Result := nil;
   Saves := nil;
-  FillChar(WS, SizeOf(WS), 0);
-  if SearchRunWS(SubjectCPs, Limit, FromPos, MustAdv, WS, Saves,
-    AttemptStart, LastGroup) then
-  begin
-    Owned := nil;
-    SetLength(Owned, Length(Saves));
-    for I := 0 to High(Saves) do
-      Owned[I] := Saves[I];
-    Result := MakeMatch(SubjectCPs, Owned, LastGroup, AttemptStart, Limit);
+  WSP := AcquireVMWorkspace;
+  try
+    if SearchRunWS(SubjectCPs, Limit, FromPos, MustAdv, WSP^, Saves,
+      AttemptStart, LastGroup) then
+    begin
+      Owned := nil;
+      SetLength(Owned, Length(Saves));
+      for I := 0 to High(Saves) do
+        Owned[I] := Saves[I];
+      Result := MakeMatch(SubjectCPs, Owned, LastGroup, AttemptStart, Limit);
+    end;
+  finally
+    ReleaseVMWorkspace(WSP);
   end;
 end;
 
@@ -752,32 +822,36 @@ var
   Pos, Len, AttemptStart, LastGroup, MStart, MEnd, I: Integer;
   M: TReMatch;
   MustAdv: Boolean;
-  WS: TReVMWorkspace;
+  WSP: PReVMWorkspace;
 begin
   Result := nil;
   Saves := nil;
-  FillChar(WS, SizeOf(WS), 0);
   CPs := DecodeCached(S);
   Len := Length(CPs);
   Pos := 0;
   MustAdv := False;
-  while Pos <= Len do
-  begin
-    if not SearchRunWS(CPs, Len, Pos, MustAdv, WS, Saves, AttemptStart,
-      LastGroup) then
-      Break;
-    MStart := Saves[0];
-    MEnd := Saves[1];
-    Owned := nil;
-    SetLength(Owned, Length(Saves));
-    for I := 0 to High(Saves) do
-      Owned[I] := Saves[I];
-    M := MakeMatch(CPs, Owned, LastGroup, AttemptStart, Len);
-    M.SubjectStr := S;
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := M;
-    MustAdv := MEnd = MStart;
-    Pos := MEnd;
+  WSP := AcquireVMWorkspace;
+  try
+    while Pos <= Len do
+    begin
+      if not SearchRunWS(CPs, Len, Pos, MustAdv, WSP^, Saves, AttemptStart,
+        LastGroup) then
+        Break;
+      MStart := Saves[0];
+      MEnd := Saves[1];
+      Owned := nil;
+      SetLength(Owned, Length(Saves));
+      for I := 0 to High(Saves) do
+        Owned[I] := Saves[I];
+      M := MakeMatch(CPs, Owned, LastGroup, AttemptStart, Len);
+      M.SubjectStr := S;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := M;
+      MustAdv := MEnd = MStart;
+      Pos := MEnd;
+    end;
+  finally
+    ReleaseVMWorkspace(WSP);
   end;
 end;
 
@@ -786,37 +860,41 @@ var
   CPs, Saves: TIntArray;
   Len, Pos, AttemptStart, LastGroup, MStart, MEnd, I, G: Integer;
   MustAdv: Boolean;
-  WS: TReVMWorkspace;
+  WSP: PReVMWorkspace;
 begin
   Result := nil;
   Saves := nil;
-  FillChar(WS, SizeOf(WS), 0);
   CPs := DecodeCached(S);
   Len := Length(CPs);
   Pos := 0;
   MustAdv := False;
-  while Pos <= Len do
-  begin
-    if not SearchRunWS(CPs, Len, Pos, MustAdv, WS, Saves, AttemptStart,
-      LastGroup) then
-      Break;
-    MStart := Saves[0];
-    MEnd := Saves[1];
-    SetLength(Result, Length(Result) + 1);
-    I := High(Result);
-    if Groups = 0 then
+  WSP := AcquireVMWorkspace;
+  try
+    while Pos <= Len do
     begin
-      SetLength(Result[I], 1);
-      Result[I][0] := GroupTextRun(CPs, Saves, 0);
-    end
-    else
-    begin
-      SetLength(Result[I], Groups);
-      for G := 1 to Groups do
-        Result[I][G - 1] := GroupTextRun(CPs, Saves, G);
+      if not SearchRunWS(CPs, Len, Pos, MustAdv, WSP^, Saves, AttemptStart,
+        LastGroup) then
+        Break;
+      MStart := Saves[0];
+      MEnd := Saves[1];
+      SetLength(Result, Length(Result) + 1);
+      I := High(Result);
+      if Groups = 0 then
+      begin
+        SetLength(Result[I], 1);
+        Result[I][0] := GroupTextRun(CPs, Saves, 0);
+      end
+      else
+      begin
+        SetLength(Result[I], Groups);
+        for G := 1 to Groups do
+          Result[I][G - 1] := GroupTextRun(CPs, Saves, G);
+      end;
+      MustAdv := MEnd = MStart;
+      Pos := MEnd;
     end;
-    MustAdv := MEnd = MStart;
-    Pos := MEnd;
+  finally
+    ReleaseVMWorkspace(WSP);
   end;
 end;
 
@@ -872,34 +950,38 @@ var
   GroupIds: TIntArray;
   I: Integer;
   B: TStringBuilder;
-  WS: TReVMWorkspace;
+  WSP: PReVMWorkspace;
 begin
   BuildGroupNameArrays(Pat, GroupNames, GroupIds);
   Parts := ReParseTemplate(Repl, Pat.Groups, GroupNames, GroupIds);
   CPs := Pat.DecodeCached(S);
   Len := Length(CPs);
   Saves := nil;
-  FillChar(WS, SizeOf(WS), 0);
   SBInit(B);
   Result.Num := 0;
   Pos := 0;
   Last := 0;
   MustAdv := False;
-  while Pos <= Len do
-  begin
-    if (Count > 0) and (Result.Num >= Count) then
-      Break;
-    if not Pat.SearchRunWS(CPs, Len, Pos, MustAdv, WS, Saves, AttemptStart,
-      LastGroup) then
-      Break;
-    MStart := Saves[0];
-    MEnd := Saves[1];
-    SBAppend(B, ReEncodeCPs(CPs, Last, MStart - Last));
-    SBAppend(B, ExpandParts(CPs, Saves, Parts));
-    Inc(Result.Num);
-    Last := MEnd;
-    MustAdv := MEnd = MStart;
-    Pos := MEnd;
+  WSP := AcquireVMWorkspace;
+  try
+    while Pos <= Len do
+    begin
+      if (Count > 0) and (Result.Num >= Count) then
+        Break;
+      if not Pat.SearchRunWS(CPs, Len, Pos, MustAdv, WSP^, Saves, AttemptStart,
+        LastGroup) then
+        Break;
+      MStart := Saves[0];
+      MEnd := Saves[1];
+      SBAppend(B, ReEncodeCPs(CPs, Last, MStart - Last));
+      SBAppend(B, ExpandParts(CPs, Saves, Parts));
+      Inc(Result.Num);
+      Last := MEnd;
+      MustAdv := MEnd = MStart;
+      Pos := MEnd;
+    end;
+  finally
+    ReleaseVMWorkspace(WSP);
   end;
   SBAppend(B, ReEncodeCPs(CPs, Last, Len - Last));
   Result.Text := SBToString(B);
@@ -926,37 +1008,41 @@ var
   Len, Pos, Last, NumSplits, G: Integer;
   AttemptStart, LastGroup, MStart, MEnd: Integer;
   MustAdv: Boolean;
-  WS: TReVMWorkspace;
+  WSP: PReVMWorkspace;
 begin
   Result := nil;
   Saves := nil;
-  FillChar(WS, SizeOf(WS), 0);
   CPs := DecodeCached(S);
   Len := Length(CPs);
   Pos := 0;
   Last := 0;
   NumSplits := 0;
   MustAdv := False;
-  while Pos <= Len do
-  begin
-    if (MaxSplit > 0) and (NumSplits >= MaxSplit) then
-      Break;
-    if not SearchRunWS(CPs, Len, Pos, MustAdv, WS, Saves, AttemptStart,
-      LastGroup) then
-      Break;
-    MStart := Saves[0];
-    MEnd := Saves[1];
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := ReEncodeCPs(CPs, Last, MStart - Last);
-    for G := 1 to Groups do
+  WSP := AcquireVMWorkspace;
+  try
+    while Pos <= Len do
     begin
+      if (MaxSplit > 0) and (NumSplits >= MaxSplit) then
+        Break;
+      if not SearchRunWS(CPs, Len, Pos, MustAdv, WSP^, Saves, AttemptStart,
+        LastGroup) then
+        Break;
+      MStart := Saves[0];
+      MEnd := Saves[1];
       SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := GroupTextRun(CPs, Saves, G);
+      Result[High(Result)] := ReEncodeCPs(CPs, Last, MStart - Last);
+      for G := 1 to Groups do
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := GroupTextRun(CPs, Saves, G);
+      end;
+      Inc(NumSplits);
+      Last := MEnd;
+      MustAdv := MEnd = MStart;
+      Pos := MEnd;
     end;
-    Inc(NumSplits);
-    Last := MEnd;
-    MustAdv := MEnd = MStart;
-    Pos := MEnd;
+  finally
+    ReleaseVMWorkspace(WSP);
   end;
   SetLength(Result, Length(Result) + 1);
   Result[High(Result)] := ReEncodeCPs(CPs, Last, Len - Last);
@@ -971,6 +1057,13 @@ const
 var
   FReLock: TRTLCriticalSection;
   FReLockInited: Boolean = False;
+  { Single-entry memo for the last ReCompile lookup (hot-loop case:
+    same pattern string repeatedly). Guarded by FReLock like the
+    hash table; FLastPattern holds a reference, so its buffer
+    identity is a sound key (same argument as the decode cache). }
+  FLastPattern: string = '';
+  FLastFlags: Integer = 0;
+  FLastObj: TRePattern = nil;
   FHashPatterns: TStringArray;
   FHashFlags: TIntArray;
   FHashObjs: array of TRePattern;
@@ -1017,6 +1110,8 @@ begin
   for I := 0 to CACHE_SIZE - 1 do
     FHashUsed[I] := False;
   FHashCount := 0;
+  FLastPattern := '';
+  FLastObj := nil;
 end;
 
 function ReCompile(const Pattern: string; Flags: Integer): TRePattern;
@@ -1026,12 +1121,21 @@ var
 begin
   AcquireReLock;
   try
+    if (FLastObj <> nil) and (FLastFlags = Flags) and
+      (Length(FLastPattern) = Length(Pattern)) and
+      (Pointer(FLastPattern) = Pointer(Pattern)) then
+      Exit(FLastObj);
     StartIdx := Integer(HashOf(Pattern, Flags) and (CACHE_SIZE - 1));
     Idx := StartIdx;
     while FHashUsed[Idx] do
     begin
       if (FHashPatterns[Idx] = Pattern) and (FHashFlags[Idx] = Flags) then
-        Exit(FHashObjs[Idx]);
+      begin
+        FLastPattern := Pattern;
+        FLastFlags := Flags;
+        FLastObj := FHashObjs[Idx];
+        Exit(FLastObj);
+      end;
       Idx := (Idx + 1) and (CACHE_SIZE - 1);
     end;
     Created := TRePattern.Create(Pattern, Flags);
@@ -1045,6 +1149,9 @@ begin
     FHashObjs[Idx] := Created;
     FHashUsed[Idx] := True;
     Inc(FHashCount);
+    FLastPattern := Pattern;
+    FLastFlags := Flags;
+    FLastObj := Created;
     Result := Created;
   finally
     ReleaseReLock;
