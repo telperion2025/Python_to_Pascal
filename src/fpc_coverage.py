@@ -60,6 +60,7 @@ REPO_MODULES = {
     "configparser": ("ConfigParserX", "subset", "parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE"),
     "gzip": ("GzipX", "subset", "compress/decompress + GzipFile; mtime=0 byte-identical via libz"),
     "zipfile": ("ZipFileX", "subset", "stored/deflated read/write, zip64 reading; no bzip2/lzma"),
+    "tarfile": ("TarFileX", "subset", "USTAR/PAX/GNU + transparent gzip; in-memory model; see NOTICE"),
     "hmac": ("HashLib", "subset", "HMAC + compare_digest over THashState"),
     "io": ("StreamX", "subset", "byte streams; not full Python IO hierarchy"),
     "itertools": ("IterUtils", "subset", "eager materialised; infinite/lazy forms bounded"),

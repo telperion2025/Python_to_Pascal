@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 52 | partial repo port; documented gaps remain |
-| missing | 50 | no repo/shipped unit identified |
+| subset | 53 | partial repo port; documented gaps remain |
+| missing | 49 | no repo/shipped unit identified |
 | RTL already | 14 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -198,7 +198,7 @@ Total inventoried public module names: **212**.
 | `sysconfig` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `syslog` | out of scope | — | not currently targeted | curated scope |
 | `tabnanny` | out of scope | — | not currently targeted | curated scope |
-| `tarfile` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `tarfile` | subset | TarFileX | USTAR/PAX/GNU + transparent gzip; in-memory model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `telnetlib` | subset | TelnetX | telnet protocol + VT100 subset; event model; transports behind NetX | units/fpc + per-unit NOTICE/header |
 | `tempfile` | subset | Tempfile | mkstemp/mkdtemp/gettempdir + NamedTemporaryFile/TemporaryDirectory over OS entropy | units/fpc + per-unit NOTICE/header |
 | `termios` | out of scope | — | not currently targeted | curated scope |

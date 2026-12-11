@@ -328,6 +328,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   zipfile subset (stored/deflated, zip64 reading, modes
   r/w/x/a) cross-verified with CPython both directions,
   25/25 tests plain + checked.
+  **TarFileX done 2026-12-11** (59th unit overall; see NOTICE.md):
+  tarfile subset (USTAR/PAX/GNU read+write, transparent gzip,
+  in-memory model), 26/26 tests plain + checked,
+  cross-verified with CPython both directions. Compression
+  tranche (gzip/zipfile/tarfile) complete.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
