@@ -317,6 +317,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   (connect/cursor/execute family, qmark+named params, error
   hierarchy with CPython messages, iterdump), 64/64 tests plain +
   checked; CI installs libsqlite3-0.
+  **ConfigParserX done 2026-12-11** (56th unit overall; see
+  NOTICE.md): configparser transliteration (parser, defaults,
+  Basic/Extended interpolation with CPython error messages,
+  typed getters, writer), 61/61 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

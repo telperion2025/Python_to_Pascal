@@ -16,9 +16,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 49 | partial repo port; documented gaps remain |
+| subset | 50 | partial repo port; documented gaps remain |
 | missing | 50 | no repo/shipped unit identified |
-| RTL already | 17 | FPC shipped unit exists; verify API/source compatibility |
+| RTL already | 16 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -57,7 +57,7 @@ Total inventoried public module names: **212**.
 | `colorsys` | full | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
 | `compileall` | out of scope | — | not currently targeted | curated scope |
 | `concurrent` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `configparser` | RTL already | IniFiles | INI sections/keys read/write; no Python ConfigParser interpolation/API match | curated FPC RTL/FCL |
+| `configparser` | subset | ConfigParserX | parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `contextlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `contextvars` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `copy` | missing | — | no repo or shipped FPC unit identified | automatic scan |
