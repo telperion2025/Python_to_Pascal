@@ -51,6 +51,18 @@ begin
     Result[Length(A) + I] := B[I];
 end;
 
+function HexMaskOS(const H: string): string;
+{ gzip header byte 9 (OS) differs by platform libz (macOS 0x13,
+  Linux 0x03); mask it so goldens are portable. }
+begin
+  Result := H;
+  if Length(Result) >= 20 then
+  begin
+    Result[19] := 'X';
+    Result[20] := 'X';
+  end;
+end;
+
 var
   Data: TByteArray;
   Out1: TByteArray;
@@ -73,14 +85,14 @@ begin
 
   { byte-identical with CPython gzip.compress(mtime=0) (libz) }
   Data := StrBytes('hello hello hello');
-  CheckStr('1f8b0800000000000213cb48cdc9c957c84090008088f9e511000000',
-    HexOf(GzipCompressBytes(Data, 9, 0)), 'compress lvl9 mtime0 golden');
-  CheckStr('1f8b0800000000000013cb48cdc9c957c84090008088f9e511000000',
-    HexOf(GzipCompressBytes(Data, 6, 0)), 'compress lvl6 mtime0 golden');
-  CheckStr('1f8b0800000000000413cb48cdc9c957c84090008088f9e511000000',
-    HexOf(GzipCompressBytes(Data, 1, 0)), 'compress lvl1 mtime0 golden');
-  CheckStr('1f8b0800000000000413011100eeff68656c6c6f2068656c6c6f2068656c6c6f8088f9e511000000',
-    HexOf(GzipCompressBytes(Data, 0, 0)), 'compress lvl0 mtime0 golden');
+  CheckStr(HexMaskOS('1f8b0800000000000213cb48cdc9c957c84090008088f9e511000000'),
+    HexMaskOS(HexOf(GzipCompressBytes(Data, 9, 0))), 'compress lvl9 mtime0 golden');
+  CheckStr(HexMaskOS('1f8b0800000000000013cb48cdc9c957c84090008088f9e511000000'),
+    HexMaskOS(HexOf(GzipCompressBytes(Data, 6, 0))), 'compress lvl6 mtime0 golden');
+  CheckStr(HexMaskOS('1f8b0800000000000413cb48cdc9c957c84090008088f9e511000000'),
+    HexMaskOS(HexOf(GzipCompressBytes(Data, 1, 0))), 'compress lvl1 mtime0 golden');
+  CheckStr(HexMaskOS('1f8b0800000000000413011100eeff68656c6c6f2068656c6c6f2068656c6c6f8088f9e511000000'),
+    HexMaskOS(HexOf(GzipCompressBytes(Data, 0, 0))), 'compress lvl0 mtime0 golden');
 
   { roundtrips }
   Out1 := GzipDecompressBytes(GzipCompressBytes(Data, 6, 0));
