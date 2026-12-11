@@ -276,6 +276,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   urllib.parse subset (split/parse/join/quote/unquote/qsl/urlencode),
   240/240 tests plain + checked (first TestKit-based runner),
   3,000-case random differential vs CPython 3.12.
+  **HashLib done 2026-12-11** (48th ported unit; see NOTICE.md):
+  hashlib+hmac subset (MD5/SHA-1/SHA-2/SHA-3/SHAKE, HMAC, PBKDF2,
+  scrypt; BLAKE2 deferred), 1,428/1,428 tests plain + checked,
+  2,000-case random differential byte-identical; bench_hashlib
+  records ~7-10x vs OpenSSL.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

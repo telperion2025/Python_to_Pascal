@@ -3,11 +3,11 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 FAIL=0
-for name in json csv sort statistics ndarray re; do
+for name in json csv sort statistics ndarray re hashlib; do
     echo "== $name =="
     fpc -O3 -B -Fuunits/fpc/Json -Fuunits/fpc/MathX -Fuunits/fpc/PyTypes \
         -Fuunits/fpc/Csv -Fuunits/fpc/Statistics -Fuunits/fpc/Bisect \
-        -Fuunits/fpc/RandomX -Fuunits/fpc/NDArray -Fuunits/fpc/HashMap -Fuunits/fpc/Re \
+        -Fuunits/fpc/RandomX -Fuunits/fpc/NDArray -Fuunits/fpc/HashMap -Fuunits/fpc/Re -Fuunits/fpc/HashLib -Fuunits/fpc/StreamX \
         "bench/bench_${name}.pas" -o"bench/bench_${name}" >/tmp/bench_build.log 2>&1 \
         || { echo "BUILD FAIL $name"; cat /tmp/bench_build.log; FAIL=1; continue; }
     "./bench/bench_${name}" || FAIL=1

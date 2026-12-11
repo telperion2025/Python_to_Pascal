@@ -16,9 +16,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 41 | partial repo port; documented gaps remain |
+| subset | 43 | partial repo port; documented gaps remain |
 | missing | 52 | no repo/shipped unit identified |
-| RTL already | 19 | FPC shipped unit exists; verify API/source compatibility |
+| RTL already | 17 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 23 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -95,9 +95,9 @@ Total inventoried public module names: **212**.
 | `graphlib` | subset | GraphLib | TopologicalSorter string-node subset; materialized static_order | units/fpc + per-unit NOTICE/header |
 | `grp` | out of scope | — | not currently targeted | curated scope |
 | `gzip` | RTL already | ZStream | TGZFileStream; no full Python gzip API match | curated FPC RTL/FCL |
-| `hashlib` | RTL already | MD5/SHA1/HMAC | MD5/SHA1 + HMAC-MD5/SHA1 pieces; no unified hashlib; SHA256 not verified in FPC hash | curated FPC RTL/FCL |
+| `hashlib` | subset | HashLib | MD5/SHA family/SHA3/SHAKE cores; no BLAKE2/OpenSSL-only digests | units/fpc + per-unit NOTICE/header |
 | `heapq` | subset | Heap | Double heapq + merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `hmac` | RTL already | hmac | FPC shipped unit name match; API parity not claimed | PPu scan |
+| `hmac` | subset | HashLib | HMAC + compare_digest over THashState | units/fpc + per-unit NOTICE/header |
 | `html` | subset | Html | escape/unescape full table; byte-counted candidate limit | units/fpc + per-unit NOTICE/header |
 | `http` | needs backend | — | backend required | curated backend |
 | `idlelib` | out of scope | — | not currently targeted | curated scope |

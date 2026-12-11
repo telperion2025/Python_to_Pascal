@@ -33,6 +33,7 @@ builder and Statistics insertion-sort fixes below were found this way).
 | statistics | mean+median+stdev, 200k doubles | 58.9 | 234.6 (`statistics`, exact) | identical results to 4 dp. Caught+fixed our O(n²) insertion sort: 6,888 ms → 59 ms |
 | ndarray | arange(1M)·1.5+2.25, sum | 25.6 | 7.0 (NumPy) | identical sum |
 | re | log-line findall (50k lines, module-level and compiled-once), `\s+` sub + split over 3.7 MB | 201 / ~200 / 243 / 313 | 59 / 56 / 162 / 144 (`re` C engine) | identical checksums (4281543, includes compiled count); ~1.5–3.6× slower than CPython's C engine after the 2026-12-11 profile-guided fixes (per-operation VM workspace reuse, threadvar workspace pool, compile-cache memo, 128-bit ASCII charset bitmaps tested inline, presized UTF-8 decode/encode, literal-prefix search skip; was 2490/3297/2215). Still exponential on nested-quantifier catastrophes like CPython's backtracker |
+| hashlib | MD5/SHA-256/SHA-512 over 10 MB deterministic data | 111 / 191 / 120 ms (90 / 52 / 83 MB/s) | 15 / 20 / 13 ms (`hashlib` OpenSSL) | identical digests; pure-Pascal cores are ~7–10× slower than OpenSSL's optimised assembly (expected; recorded honestly) |
 
 ## Pairs
 
@@ -45,6 +46,8 @@ builder and Statistics insertion-sort fixes below were found this way).
   `SumAll`) vs NumPy.
 - `bench_re` — Re unit (log-line `findall`, `sub`, `split`) vs
   Python `re` (same LCG data).
+- `bench_hashlib` — HashLib unit (MD5/SHA-256/SHA-512 over 10 MB)
+  vs Python `hashlib` (OpenSSL).
 
 ## Float formatting (2026-12-11, development Mac, -O3)
 
