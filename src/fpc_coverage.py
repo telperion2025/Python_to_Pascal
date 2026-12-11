@@ -43,6 +43,7 @@ REPO_MODULES = {
     "decimal": ("DecimalX", "subset", "documented context arithmetic subset"),
     "pprint": ("PPrint", "subset", "pformat over TJsonValue; no bytes/tuples/sets/dataclasses"),
     "cmath": ("CMath", "subset", "finite core transliterated; no inf/nan special tables"),
+    "colorsys": ("ColorSys", "full", "all six conversions + constants; out-param tuple returns"),
     "calendar": ("Calendar", "subset", "isleap/weekday/monthrange + Calendar/TextCalendar; no HTML/locale"),
     "difflib": ("DiffLib", "subset", "SequenceMatcher + unified_diff + get_close_matches; no Differ/HtmlDiff"),
     "fractions": ("Fractions", "subset", "BigNum-backed rationals; details per NOTICE"),

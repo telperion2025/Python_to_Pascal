@@ -255,6 +255,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   FPC output model + documented simplifications; no custom callables/
   formatters/Namespace + documented full matching gaps; 105/105 tests,
   warning-free + `-Cr -Co`; no dialects.
+  **ColorSys done 2026-12-11** (41st ported unit; see NOTICE.md): full
+  Lib/colorsys.py port (all six conversions + constants), 68/68 tests
+  plain + checked, 2,004-case random differential vs CPython 3.12.
+  Coverage resumed after the re performance rounds (fallback test
+  committed first); re speed work paused at ~1.5-3.6x vs CPython C
+  pending structural projects (byte-level matching / NFA engine).
 
 ## Definition of done for an FPC port
 

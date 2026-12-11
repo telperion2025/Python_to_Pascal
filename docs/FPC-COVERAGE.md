@@ -15,9 +15,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 0 | repo port documents complete in-scope API |
+| full | 1 | repo port documents complete in-scope API |
 | subset | 35 | partial repo port; documented gaps remain |
-| missing | 57 | no repo/shipped unit identified |
+| missing | 56 | no repo/shipped unit identified |
 | RTL already | 20 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 24 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -54,7 +54,7 @@ Total inventoried public module names: **212**.
 | `codecs` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `codeop` | out of scope | — | not currently targeted | curated scope |
 | `collections` | subset | CollectionsX | deque/Counter/ChainMap subset; namedtuple/User* deferred | units/fpc + per-unit NOTICE/header |
-| `colorsys` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `colorsys` | full | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
 | `compileall` | out of scope | — | not currently targeted | curated scope |
 | `concurrent` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `configparser` | RTL already | IniFiles | INI sections/keys read/write; no Python ConfigParser interpolation/API match | curated FPC RTL/FCL |
