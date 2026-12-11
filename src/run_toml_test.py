@@ -69,6 +69,7 @@ def build_driver():
             '-Fu' + str(ROOT / 'units/fpc/Bisect'),
             '-Fu' + str(ROOT / 'units/fpc/PyTypes'),
             '-Fu' + str(ROOT / 'units/fpc/DateTimeX'),
+            '-Fu' + str(ROOT / 'units/fpc/BigNum'),
             str(DRIVER_SRC)]
     r = subprocess.run(args, capture_output=True, text=True)
     if r.returncode != 0:
