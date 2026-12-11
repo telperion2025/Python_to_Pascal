@@ -293,6 +293,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   shutil subset (copy/move/tree/which/disk_usage) over PathLib +
   BaseUnix, 41/41 tests plain + checked with CPython 3.12-probed
   error messages.
+  **Tempfile done 2026-12-11** (52nd ported unit; see NOTICE.md):
+  tempfile subset (mkstemp/mkdtemp/gettempdir + named/dir/stream
+  objects over OS entropy), 27/27 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

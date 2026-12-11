@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 46 | partial repo port; documented gaps remain |
+| subset | 47 | partial repo port; documented gaps remain |
 | missing | 50 | no repo/shipped unit identified |
 | RTL already | 17 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 22 | portable core possible; OS/external backend needed |
+| needs backend | 21 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -200,7 +200,7 @@ Total inventoried public module names: **212**.
 | `tabnanny` | out of scope | — | not currently targeted | curated scope |
 | `tarfile` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `telnetlib` | subset | TelnetX | telnet protocol + VT100 subset; event model; transports behind NetX | units/fpc + per-unit NOTICE/header |
-| `tempfile` | needs backend | SysUtils | temp name pieces; not full tempfile | curated backend |
+| `tempfile` | subset | Tempfile | mkstemp/mkdtemp/gettempdir + NamedTemporaryFile/TemporaryDirectory over OS entropy | units/fpc + per-unit NOTICE/header |
 | `termios` | out of scope | — | not currently targeted | curated scope |
 | `textwrap` | subset | TextWrap | wrap/fill/shorten/dedent/indent; ASCII-only gaps | units/fpc + per-unit NOTICE/header |
 | `this` | out of scope | — | not currently targeted | curated scope |
