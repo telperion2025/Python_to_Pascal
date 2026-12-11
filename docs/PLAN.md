@@ -403,6 +403,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   through Extended; 1,415/1,415 Json tests plain + checked,
   104,018-token differential vs CPython float() clean
   (src/parse_float_diff.py).
+  **PlistLib done 2026-12-11** (73rd unit overall; see
+  NOTICE.md): CPython 3.12 plistlib transliteration (XML +
+  binary, byte-exact both directions on probed corpus),
+  60/60 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

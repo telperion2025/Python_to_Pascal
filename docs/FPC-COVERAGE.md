@@ -17,8 +17,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
 | subset | 55 | partial repo port; documented gaps remain |
-| missing | 45 | no repo/shipped unit identified |
-| RTL already | 16 | FPC shipped unit exists; verify API/source compatibility |
+| missing | 44 | no repo/shipped unit identified |
+| RTL already | 17 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -144,7 +144,7 @@ Total inventoried public module names: **212**.
 | `pipes` | out of scope | — | not currently targeted | curated scope |
 | `pkgutil` | out of scope | — | not currently targeted | curated scope |
 | `platform` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `plistlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `plistlib` | RTL already | plistlib | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `poplib` | needs backend | — | backend required | curated backend |
 | `posix` | out of scope | — | not currently targeted | curated scope |
 | `posixpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
