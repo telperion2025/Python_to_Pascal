@@ -1,0 +1,915 @@
+unit Secrets;
+
+{ Secrets - Free Pascal port of Python's secrets module (subset).
+
+  Translated from CPython Lib/secrets.py and the SystemRandom
+  methods of Lib/random.py (3.12 branch, SHA 40533a4). All
+  randomness comes from the operating system entropy source
+  (/dev/urandom on Unix; BCryptGenRandom on Windows) - never
+  from a Mersenne Twister or any seeded PRNG. The distribution
+  methods (uniform, triangular, gauss, gamma, beta, binomial,
+  ...) transliterate CPython random.py's algorithms on top of
+  the OS-backed Random() float source.
+
+  Documented adaptations:
+    - Sequences are TStringArray/TByteArray/TIntArray (choice,
+      choices, sample, shuffle overloads per element type).
+    - GetRandBits is capped at 64 bits (UInt64); RandBelowUInt64
+      is the UInt64 form of _randbelow.
+    - ValueError maps to ESecretsError, TypeError/
+      NotImplementedError to ESecretsTypeError, IndexError to
+      ESecretsIndexError; messages are CPython's where probed.
+    - SystemRandom.Seed is a no-op returning nothing, as in
+      CPython; GetState/SetState raise ESecretsTypeError.
+    - compare_digest delegates to HashLib (CPython imports it
+      from hmac the same way). No side-channel resistance is
+      claimed (see HashLib header). }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+interface
+
+uses
+  SysUtils, PyTypes;
+
+type
+  ESecretsError = class(EArgumentException);
+  ESecretsTypeError = class(Exception);
+  ESecretsIndexError = class(Exception);
+
+  TSystemRandom = class
+  private
+    FGaussNext: Double;
+    FHasGaussNext: Boolean;
+  public
+    constructor Create;
+    function GetRandBits(K: Integer): UInt64;
+    function RandBytes(N: Integer): TByteArray;
+    function Random: Double;
+    function RandBelowUInt64(N: UInt64): UInt64;
+    function RandBelowInt(N: Int64): UInt64;
+    function RandRange(Stop: Int64): Int64; overload;
+    function RandRange(Start, Stop: Int64): Int64; overload;
+    function RandRange(Start, Stop, Step: Int64): Int64; overload;
+    function RandInt(A, B: Int64): Int64;
+    function ChoiceStr(const Arr: TStringArray): string;
+    function ChoiceByte(const Arr: TByteArray): Byte;
+    function ChoiceInt(const Arr: TIntArray): Integer;
+    procedure ShuffleStr(var Arr: TStringArray);
+    procedure ShuffleBytes(var Arr: TByteArray);
+    procedure ShuffleInts(var Arr: TIntArray);
+    function SampleStr(const Population: TStringArray; K: Integer): TStringArray;
+    function SampleStrCounts(const Population: TStringArray;
+      const Counts: TIntArray; K: Integer): TStringArray;
+    function SampleBytes(const Population: TByteArray; K: Integer): TByteArray;
+    function SampleInts(const Population: TIntArray; K: Integer): TIntArray;
+    function ChoicesStr(const Population: TStringArray; K: Integer = 1): TStringArray;
+    function ChoicesStrW(const Population: TStringArray;
+      const Weights: array of Double; K: Integer = 1): TStringArray;
+    function ChoicesStrCum(const Population: TStringArray;
+      const CumWeights: array of Double; K: Integer = 1): TStringArray;
+    function Uniform(A, B: Double): Double;
+    function Triangular(Low: Double = 0.0; High: Double = 1.0): Double;
+    function TriangularMode(Low, High, Mode: Double): Double;
+    function NormalVariate(Mu: Double = 0.0; Sigma: Double = 1.0): Double;
+    function Gauss(Mu: Double = 0.0; Sigma: Double = 1.0): Double;
+    function LogNormVariate(Mu, Sigma: Double): Double;
+    function Expovariate(Lambd: Double = 1.0): Double;
+    function VonMisesVariate(Mu, Kappa: Double): Double;
+    function GammaVariate(Alpha, Beta: Double): Double;
+    function BetaVariate(Alpha, Beta: Double): Double;
+    function ParetoVariate(Alpha: Double): Double;
+    function WeibullVariate(Alpha, Beta: Double): Double;
+    function BinomialVariate(N: Integer = 1; P: Double = 0.5): Integer;
+    procedure Seed;
+    procedure GetState;
+    procedure SetState;
+  end;
+
+function SysRand: TSystemRandom;
+function RandBelow(N: Int64): UInt64;
+function RandBelowUInt64(N: UInt64): UInt64;
+function RandBits(K: Integer): UInt64;
+function TokenBytes(N: Integer = 32): TByteArray;
+function TokenHex(N: Integer = 32): string;
+function TokenUrlSafe(N: Integer = 32): string;
+function CompareDigest(const A, B: TByteArray): Boolean; overload;
+function CompareDigest(const A, B: string): Boolean; overload;
+
+implementation
+
+uses
+  Math, HashLib, Base64
+  {$IFDEF WINDOWS}, DynLibs{$ENDIF};
+
+{ ---- OS entropy backend ---- }
+
+function OsRandomBytes(N: Integer): TByteArray;
+{$IFDEF WINDOWS}
+type
+  TBCryptGenRandom = function(Alg: Pointer; Buf: Pointer;
+    BufLen: LongWord; Flags: LongWord): LongWord; cdecl;
+var
+  Lib: Pointer;
+  Gen: TBCryptGenRandom;
+  Status: LongWord;
+  hModule: Pointer;
+{$ELSE}
+var
+  F: file;
+  Filled, Got: Integer;
+{$ENDIF}
+begin
+  if N < 0 then
+    raise ESecretsError.Create('negative argument not allowed');
+  Result := nil;
+  SetLength(Result, N);
+  if N = 0 then
+    Exit;
+{$IFDEF WINDOWS}
+  { BCryptGenRandom from bcrypt.dll (untested on this build host;
+    the Unix path below is the tested one). }
+  Lib := LoadLibrary('bcrypt.dll');
+  if Lib = nil then
+    raise ESecretsError.Create('failed to load bcrypt.dll');
+  try
+    Gen := TBCryptGenRandom(GetProcAddress(Lib, 'BCryptGenRandom'));
+    if not Assigned(Gen) then
+      raise ESecretsError.Create('BCryptGenRandom not found');
+    Status := Gen(nil, @Result[0], LongWord(N), 0);
+    if Status <> 0 then
+      raise ESecretsError.Create('BCryptGenRandom failed');
+  finally
+    FreeLibrary(Lib);
+  end;
+{$ELSE}
+  AssignFile(F, '/dev/urandom');
+  {$I-}
+  Reset(F, 1);
+  {$I+}
+  if IOResult <> 0 then
+    raise ESecretsError.Create('failed to open OS entropy source');
+  try
+    Filled := 0;
+    while Filled < N do
+    begin
+      BlockRead(F, Result[Filled], N - Filled, Got);
+      if Got <= 0 then
+        raise ESecretsError.Create('failed to read OS entropy source');
+      Filled := Filled + Got;
+    end;
+  finally
+    CloseFile(F);
+  end;
+{$ENDIF}
+end;
+
+{ ---- helpers ---- }
+
+function BitLength64(V: UInt64): Integer;
+begin
+  Result := 0;
+  while V > 0 do
+  begin
+    Inc(Result);
+    V := V shr 1;
+  end;
+end;
+
+function LnGammaImpl(X: Double): Double;
+const
+  C: array[0..8] of Double = (0.99999999999980993, 676.5203681218851,
+    -1259.1392167224028, 771.32342877765313, -176.61502916214059,
+    12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6,
+    1.5056327351493116e-7);
+var
+  I: Integer;
+  Z, A, T: Double;
+begin
+  if X < 0.5 then
+    Exit(Ln(Pi) - Ln(Sin(Pi * X)) - LnGammaImpl(1 - X));
+  Z := X - 1;
+  A := C[0];
+  for I := 1 to 8 do
+    A := A + C[I] / (Z + I);
+  T := Z + 7.5;
+  Result := 0.5 * Ln(2 * Pi) + (Z + 0.5) * Ln(T) - T + Ln(A);
+end;
+
+{ ---- TSystemRandom core ---- }
+
+constructor TSystemRandom.Create;
+begin
+  inherited Create;
+  FGaussNext := 0;
+  FHasGaussNext := False;
+end;
+
+function TSystemRandom.GetRandBits(K: Integer): UInt64;
+var
+  NumBytes, I: Integer;
+  Buf: TByteArray;
+  V: UInt64;
+begin
+  if K < 0 then
+    raise ESecretsError.Create('number of bits must be non-negative');
+  if K = 0 then
+    Exit(0);
+  if K > 64 then
+    raise ESecretsError.Create('getrandbits too large (adaptation)');
+  NumBytes := (K + 7) div 8;
+  Buf := OsRandomBytes(NumBytes);
+  V := 0;
+  for I := 0 to NumBytes - 1 do
+    V := (V shl 8) or UInt64(Buf[I]);
+  Result := V shr (NumBytes * 8 - K);
+end;
+
+function TSystemRandom.RandBytes(N: Integer): TByteArray;
+begin
+  Result := OsRandomBytes(N);
+end;
+
+function TSystemRandom.Random: Double;
+begin
+  Result := Double(GetRandBits(53)) / 9007199254740992.0;
+end;
+
+function TSystemRandom.RandBelowUInt64(N: UInt64): UInt64;
+var
+  K: Integer;
+  R: UInt64;
+begin
+  if N = 0 then
+    raise ESecretsError.Create('Upper bound must be positive.');
+  K := BitLength64(N);
+  R := GetRandBits(K);
+  while R >= N do
+    R := GetRandBits(K);
+  Result := R;
+end;
+
+function TSystemRandom.RandBelowInt(N: Int64): UInt64;
+begin
+  if N <= 0 then
+    raise ESecretsError.Create('Upper bound must be positive.');
+  Result := RandBelowUInt64(UInt64(N));
+end;
+
+function TSystemRandom.RandRange(Stop: Int64): Int64;
+begin
+  if Stop > 0 then
+    Exit(Int64(RandBelowUInt64(UInt64(Stop))));
+  raise ESecretsError.Create('empty range for randrange()');
+end;
+
+function TSystemRandom.RandRange(Start, Stop: Int64): Int64;
+var
+  Width: Int64;
+begin
+  Width := Stop - Start;
+  if Width > 0 then
+    Exit(Start + Int64(RandBelowUInt64(UInt64(Width))));
+  raise ESecretsError.Create(Format('empty range in randrange(%d, %d)',
+    [Start, Stop]));
+end;
+
+function TSystemRandom.RandRange(Start, Stop, Step: Int64): Int64;
+var
+  Width, N: Int64;
+begin
+  Width := Stop - Start;
+  if Step = 1 then
+    Exit(RandRange(Start, Stop));
+  if Step > 0 then
+    N := (Width + Step - 1) div Step
+  else if Step < 0 then
+    N := (Width + Step + 1) div Step
+  else
+    raise ESecretsError.Create('zero step for randrange()');
+  if N <= 0 then
+    raise ESecretsError.Create(Format(
+      'empty range in randrange(%d, %d, %d)', [Start, Stop, Step]));
+  Result := Start + Step * Int64(RandBelowUInt64(UInt64(N)));
+end;
+
+function TSystemRandom.RandInt(A, B: Int64): Int64;
+begin
+  Result := RandRange(A, B + 1);
+end;
+
+function TSystemRandom.ChoiceStr(const Arr: TStringArray): string;
+begin
+  if Length(Arr) = 0 then
+    raise ESecretsIndexError.Create('Cannot choose from an empty sequence');
+  Result := Arr[RandBelowUInt64(UInt64(Length(Arr)))];
+end;
+
+function TSystemRandom.ChoiceByte(const Arr: TByteArray): Byte;
+begin
+  if Length(Arr) = 0 then
+    raise ESecretsIndexError.Create('Cannot choose from an empty sequence');
+  Result := Arr[RandBelowUInt64(UInt64(Length(Arr)))];
+end;
+
+function TSystemRandom.ChoiceInt(const Arr: TIntArray): Integer;
+begin
+  if Length(Arr) = 0 then
+    raise ESecretsIndexError.Create('Cannot choose from an empty sequence');
+  Result := Arr[RandBelowUInt64(UInt64(Length(Arr)))];
+end;
+
+procedure ShuffleIndices(const Idx: TIntArray; SR: TSystemRandom;
+  var Perm: TIntArray);
+var
+  I, J, Tmp: Integer;
+begin
+  Perm := Idx;
+  if Length(Perm) < 2 then
+  begin
+    Perm := System.Copy(Idx);
+    Exit;
+  end;
+  for I := High(Perm) downto 1 do
+  begin
+    J := Integer(SR.RandBelowUInt64(UInt64(I + 1)));
+    Tmp := Perm[I];
+    Perm[I] := Perm[J];
+    Perm[J] := Tmp;
+  end;
+end;
+
+procedure TSystemRandom.ShuffleStr(var Arr: TStringArray);
+var
+  Idx, Perm: TIntArray;
+  Src: TStringArray;
+  I: Integer;
+begin
+  SetLength(Idx, Length(Arr));
+  for I := 0 to High(Idx) do
+    Idx[I] := I;
+  ShuffleIndices(Idx, Self, Perm);
+  Src := System.Copy(Arr);
+  for I := 0 to High(Arr) do
+    Arr[I] := Src[Perm[I]];
+end;
+
+procedure TSystemRandom.ShuffleBytes(var Arr: TByteArray);
+var
+  Idx, Perm: TIntArray;
+  Src: TByteArray;
+  I: Integer;
+begin
+  SetLength(Idx, Length(Arr));
+  for I := 0 to High(Idx) do
+    Idx[I] := I;
+  ShuffleIndices(Idx, Self, Perm);
+  Src := System.Copy(Arr);
+  for I := 0 to High(Arr) do
+    Arr[I] := Src[Perm[I]];
+end;
+
+procedure TSystemRandom.ShuffleInts(var Arr: TIntArray);
+var
+  Idx, Perm: TIntArray;
+  Src: TIntArray;
+  I: Integer;
+begin
+  SetLength(Idx, Length(Arr));
+  for I := 0 to High(Idx) do
+    Idx[I] := I;
+  ShuffleIndices(Idx, Self, Perm);
+  Src := System.Copy(Arr);
+  for I := 0 to High(Arr) do
+    Arr[I] := Src[Perm[I]];
+end;
+
+function SampleIndices(SR: TSystemRandom; N, K: Integer): TIntArray;
+var
+  Pool: TIntArray;
+  Selected: array of Boolean;
+  I, J, SetSize: Integer;
+begin
+  Result := nil;
+  if (K < 0) or (K > N) then
+    raise ESecretsError.Create('Sample larger than population or is negative');
+  SetLength(Result, K);
+  SetSize := 21;
+  if K > 5 then
+    SetSize := SetSize + Trunc(Power(4, Ceil(Ln(K * 3) / Ln(4))));
+  if N <= SetSize then
+  begin
+    SetLength(Pool, N);
+    for I := 0 to N - 1 do
+      Pool[I] := I;
+    for I := 0 to K - 1 do
+    begin
+      J := Integer(SR.RandBelowUInt64(UInt64(N - I)));
+      Result[I] := Pool[J];
+      Pool[J] := Pool[N - I - 1];
+    end;
+  end
+  else
+  begin
+    SetLength(Selected, N);
+    for I := 0 to N - 1 do
+      Selected[I] := False;
+    for I := 0 to K - 1 do
+    begin
+      repeat
+        J := Integer(SR.RandBelowUInt64(UInt64(N)));
+      until not Selected[J];
+      Selected[J] := True;
+      Result[I] := J;
+    end;
+  end;
+end;
+
+function TSystemRandom.SampleStr(const Population: TStringArray;
+  K: Integer): TStringArray;
+var
+  Idx: TIntArray;
+  I: Integer;
+begin
+  Idx := SampleIndices(Self, Length(Population), K);
+  Result := nil;
+  SetLength(Result, Length(Idx));
+  for I := 0 to High(Idx) do
+    Result[I] := Population[Idx[I]];
+end;
+
+function TSystemRandom.SampleBytes(const Population: TByteArray;
+  K: Integer): TByteArray;
+var
+  Idx: TIntArray;
+  I: Integer;
+begin
+  Idx := SampleIndices(Self, Length(Population), K);
+  Result := nil;
+  SetLength(Result, Length(Idx));
+  for I := 0 to High(Idx) do
+    Result[I] := Population[Idx[I]];
+end;
+
+function TSystemRandom.SampleInts(const Population: TIntArray;
+  K: Integer): TIntArray;
+var
+  Idx: TIntArray;
+  I: Integer;
+begin
+  Idx := SampleIndices(Self, Length(Population), K);
+  Result := nil;
+  SetLength(Result, Length(Idx));
+  for I := 0 to High(Idx) do
+    Result[I] := Population[Idx[I]];
+end;
+
+function TSystemRandom.SampleStrCounts(const Population: TStringArray;
+  const Counts: TIntArray; K: Integer): TStringArray;
+var
+  CumCounts: TIntArray;
+  I, J, Total, At: Integer;
+  Idx: TIntArray;
+begin
+  if Length(Counts) <> Length(Population) then
+    raise ESecretsError.Create(
+      'The number of counts does not match the population');
+  SetLength(CumCounts, Length(Counts));
+  Total := 0;
+  for I := 0 to High(Counts) do
+  begin
+    Total := Total + Counts[I];
+    CumCounts[I] := Total;
+  end;
+  Idx := SampleIndices(Self, Total, K);
+  Result := nil;
+  SetLength(Result, Length(Idx));
+  for I := 0 to High(Idx) do
+  begin
+    At := Idx[I];
+    J := 0;
+    while (J < Length(CumCounts)) and (CumCounts[J] <= At) do
+      Inc(J);
+    Result[I] := Population[J];
+  end;
+end;
+
+function BisectRightD(const Cum: array of Double; X: Double;
+  Hi: Integer): Integer;
+var
+  Lo, Mid: Integer;
+begin
+  Lo := 0;
+  while Lo < Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if X < Cum[Mid] then
+      Hi := Mid
+    else
+      Lo := Mid + 1;
+  end;
+  Result := Lo;
+end;
+
+function TSystemRandom.ChoicesStr(const Population: TStringArray;
+  K: Integer = 1): TStringArray;
+var
+  I: Integer;
+  N: Double;
+begin
+  Result := nil;
+  SetLength(Result, K);
+  N := Length(Population);
+  for I := 0 to K - 1 do
+    Result[I] := Population[Floor(Random * N)];
+end;
+
+function TSystemRandom.ChoicesStrW(const Population: TStringArray;
+  const Weights: array of Double; K: Integer = 1): TStringArray;
+var
+  Cum: array of Double;
+  I: Integer;
+begin
+  SetLength(Cum, Length(Weights));
+  if Length(Weights) = 0 then
+    Exit(ChoicesStrCum(Population, Cum, K));
+  for I := 0 to High(Weights) do
+  begin
+    if I = 0 then
+      Cum[I] := Weights[I]
+    else
+      Cum[I] := Cum[I - 1] + Weights[I];
+  end;
+  Result := ChoicesStrCum(Population, Cum, K);
+end;
+
+function TSystemRandom.ChoicesStrCum(const Population: TStringArray;
+  const CumWeights: array of Double; K: Integer = 1): TStringArray;
+var
+  Total: Double;
+  I: Integer;
+begin
+  if Length(CumWeights) <> Length(Population) then
+    raise ESecretsError.Create(
+      'The number of weights does not match the population');
+  if Length(CumWeights) = 0 then
+    raise ESecretsError.Create('Total of weights must be greater than zero');
+  Total := CumWeights[High(CumWeights)] + 0.0;
+  if Total <= 0.0 then
+    raise ESecretsError.Create('Total of weights must be greater than zero');
+  if IsInfinite(Total) or IsNaN(Total) then
+    raise ESecretsError.Create('Total of weights must be finite');
+  Result := nil;
+  SetLength(Result, K);
+  for I := 0 to K - 1 do
+    Result[I] := Population[BisectRightD(CumWeights, Random * Total,
+      Length(Population) - 1)];
+end;
+
+function TSystemRandom.Uniform(A, B: Double): Double;
+begin
+  Result := A + (B - A) * Random;
+end;
+
+function TSystemRandom.Triangular(Low: Double = 0.0; High: Double = 1.0): Double;
+begin
+  Result := TriangularMode(Low, High, Low + 0.5 * (High - Low));
+end;
+
+function TSystemRandom.TriangularMode(Low, High, Mode: Double): Double;
+var
+  U, C: Double;
+begin
+  U := Random;
+  if High = Low then
+    Exit(Low);
+  C := (Mode - Low) / (High - Low);
+  if U > C then
+  begin
+    U := 1.0 - U;
+    C := 1.0 - C;
+    Result := High + (Low - High) * Sqrt(U * C);
+  end
+  else
+    Result := Low + (High - Low) * Sqrt(U * C);
+end;
+
+function TSystemRandom.NormalVariate(Mu: Double = 0.0; Sigma: Double = 1.0): Double;
+var
+  U1, U2, Z, ZZ, Magic: Double;
+begin
+  Magic := 4 * Exp(-0.5) / Sqrt(2.0);
+  while True do
+  begin
+    U1 := Random;
+    U2 := 1.0 - Random;
+    Z := Magic * (U1 - 0.5) / U2;
+    ZZ := Z * Z / 4.0;
+    if ZZ <= -Ln(U2) then
+      Break;
+  end;
+  Result := Mu + Z * Sigma;
+end;
+
+function TSystemRandom.Gauss(Mu: Double = 0.0; Sigma: Double = 1.0): Double;
+var
+  X2Pi, G2Rad, Z: Double;
+begin
+  if FHasGaussNext then
+  begin
+    Z := FGaussNext;
+    FHasGaussNext := False;
+  end
+  else
+  begin
+    X2Pi := Random * 2 * Pi;
+    G2Rad := Sqrt(-2.0 * Ln(1.0 - Random));
+    Z := Cos(X2Pi) * G2Rad;
+    FGaussNext := Sin(X2Pi) * G2Rad;
+    FHasGaussNext := True;
+  end;
+  Result := Mu + Z * Sigma;
+end;
+
+function TSystemRandom.LogNormVariate(Mu, Sigma: Double): Double;
+begin
+  Result := Exp(NormalVariate(Mu, Sigma));
+end;
+
+function TSystemRandom.Expovariate(Lambd: Double = 1.0): Double;
+begin
+  Result := -Ln(1.0 - Random) / Lambd;
+end;
+
+function ModTwoPi(X: Double): Double;
+begin
+  Result := X - Floor(X / (2 * Pi)) * 2 * Pi;
+end;
+
+function TSystemRandom.VonMisesVariate(Mu, Kappa: Double): Double;
+var
+  S, R, U1, Z, D, U2, Q, F, U3: Double;
+begin
+  if Kappa <= 1e-6 then
+    Exit(2 * Pi * Random);
+  S := 0.5 / Kappa;
+  R := S + Sqrt(1.0 + S * S);
+  while True do
+  begin
+    U1 := Random;
+    Z := Cos(Pi * U1);
+    D := Z / (R + Z);
+    U2 := Random;
+    if (U2 < 1.0 - D * D) or (U2 <= (1.0 - D) * Exp(D)) then
+      Break;
+  end;
+  Q := 1.0 / R;
+  F := (Q + Z) / (1.0 + Q * Z);
+  U3 := Random;
+  if U3 > 0.5 then
+    Result := ModTwoPi(Mu + ArcCos(F))
+  else
+    Result := ModTwoPi(Mu - ArcCos(F));
+end;
+
+function TSystemRandom.GammaVariate(Alpha, Beta: Double): Double;
+var
+  Ainv, Bbb, Ccc, U1, U2, V, X, Z, Rr, U, B, P: Double;
+  SG: Double;
+begin
+  if (Alpha <= 0.0) or (Beta <= 0.0) then
+    raise ESecretsError.Create('gammavariate: alpha and beta must be > 0.0');
+  SG := 1.0 + Ln(4.5);
+  if Alpha > 1.0 then
+  begin
+    Ainv := Sqrt(2.0 * Alpha - 1.0);
+    Bbb := Alpha - Ln(4.0);
+    Ccc := Alpha + Ainv;
+    while True do
+    begin
+      U1 := Random;
+      if not ((U1 > 1e-7) and (U1 < 0.9999999)) then
+        Continue;
+      U2 := 1.0 - Random;
+      V := Ln(U1 / (1.0 - U1)) / Ainv;
+      X := Alpha * Exp(V);
+      Z := U1 * U1 * U2;
+      Rr := Bbb + Ccc * V - X;
+      if (Rr + SG - 4.5 * Z >= 0.0) or (Rr >= Ln(Z)) then
+        Exit(X * Beta);
+    end;
+  end
+  else if Alpha = 1.0 then
+    Result := -Ln(1.0 - Random) * Beta
+  else
+  begin
+    while True do
+    begin
+      U := Random;
+      B := (Exp(1.0) + Alpha) / Exp(1.0);
+      P := B * U;
+      if P <= 1.0 then
+        X := Power(P, 1.0 / Alpha)
+      else
+        X := -Ln((B - P) / Alpha);
+      U1 := Random;
+      if P > 1.0 then
+      begin
+        if U1 <= Power(X, Alpha - 1.0) then
+          Break;
+      end
+      else if U1 <= Exp(-X) then
+        Break;
+    end;
+    Result := X * Beta;
+  end;
+end;
+
+function TSystemRandom.BetaVariate(Alpha, Beta: Double): Double;
+var
+  Y: Double;
+begin
+  Y := GammaVariate(Alpha, 1.0);
+  if Y <> 0 then
+    Result := Y / (Y + GammaVariate(Beta, 1.0))
+  else
+    Result := 0.0;
+end;
+
+function TSystemRandom.ParetoVariate(Alpha: Double): Double;
+var
+  U: Double;
+begin
+  U := 1.0 - Random;
+  Result := Power(U, -1.0 / Alpha);
+end;
+
+function TSystemRandom.WeibullVariate(Alpha, Beta: Double): Double;
+var
+  U: Double;
+begin
+  U := 1.0 - Random;
+  Result := Alpha * Power(-Ln(U), 1.0 / Beta);
+end;
+
+function TSystemRandom.BinomialVariate(N: Integer = 1; P: Double = 0.5): Integer;
+var
+  X, Y, C: Double;
+  Spq, B, A, Cc, Vr, U, Us, K, V, Alpha, Lpq, M, Hh: Double;
+  SetupComplete: Boolean;
+  KK: Integer;
+begin
+  if N < 0 then
+    raise ESecretsError.Create('n must be non-negative');
+  if (P <= 0.0) or (P >= 1.0) then
+  begin
+    if P = 0.0 then
+      Exit(0);
+    if P = 1.0 then
+      Exit(N);
+    raise ESecretsError.Create('p must be in the range 0.0 <= p <= 1.0');
+  end;
+  if N = 1 then
+  begin
+    if Random < P then
+      Exit(1)
+    else
+      Exit(0);
+  end;
+  if P > 0.5 then
+    Exit(N - BinomialVariate(N, 1.0 - P));
+  if N * P < 10.0 then
+  begin
+    X := 0;
+    Y := 0;
+    C := Log2(1.0 - P);
+    if C = 0 then
+      Exit(Trunc(X));
+    while True do
+    begin
+      Y := Y + Floor(Log2(Random) / C) + 1;
+      if Y > N then
+        Exit(Trunc(X));
+      X := X + 1;
+    end;
+  end;
+  SetupComplete := False;
+  Spq := Sqrt(N * P * (1.0 - P));
+  B := 1.15 + 2.53 * Spq;
+  A := -0.0873 + 0.0248 * B + 0.01 * P;
+  Cc := N * P + 0.5;
+  Vr := 0.92 - 4.2 / B;
+  Alpha := 0;
+  Lpq := 0;
+  M := 0;
+  Hh := 0;
+  while True do
+  begin
+    U := Random - 0.5;
+    Us := 0.5 - Abs(U);
+    K := Floor((2.0 * A / Us + B) * U + Cc);
+    KK := Trunc(K);
+    if (KK < 0) or (KK > N) then
+      Continue;
+    V := Random;
+    if (Us >= 0.07) and (V <= Vr) then
+      Exit(KK);
+    if not SetupComplete then
+    begin
+      Alpha := (2.83 + 5.1 / B) * Spq;
+      Lpq := Ln(P / (1.0 - P));
+      M := Floor((N + 1) * P);
+      Hh := LnGammaImpl(M + 1) + LnGammaImpl(N - M + 1);
+      SetupComplete := True;
+    end;
+    V := V * Alpha / (A / (Us * Us) + B);
+    if Ln(V) <= Hh - LnGammaImpl(KK + 1) - LnGammaImpl(N - KK + 1) +
+      (KK - M) * Lpq then
+      Exit(KK);
+  end;
+end;
+
+procedure TSystemRandom.Seed;
+begin
+  { CPython SystemRandom.seed is a no-op returning None. }
+end;
+
+procedure TSystemRandom.GetState;
+begin
+  raise ESecretsTypeError.Create(
+    'System entropy source does not have state.');
+end;
+
+procedure TSystemRandom.SetState;
+begin
+  raise ESecretsTypeError.Create(
+    'System entropy source does not have state.');
+end;
+
+{ ---- module-level (secrets.py) ---- }
+
+var
+  FSharedRand: TSystemRandom = nil;
+
+function SysRand: TSystemRandom;
+begin
+  if FSharedRand = nil then
+    FSharedRand := TSystemRandom.Create;
+  Result := FSharedRand;
+end;
+
+function RandBelow(N: Int64): UInt64;
+begin
+  Result := SysRand.RandBelowInt(N);
+end;
+
+function RandBelowUInt64(N: UInt64): UInt64;
+begin
+  Result := SysRand.RandBelowUInt64(N);
+end;
+
+function RandBits(K: Integer): UInt64;
+begin
+  Result := SysRand.GetRandBits(K);
+end;
+
+function TokenBytes(N: Integer = 32): TByteArray;
+begin
+  Result := OsRandomBytes(N);
+end;
+
+function TokenHex(N: Integer = 32): string;
+begin
+  Result := BytesToHex(OsRandomBytes(N));
+end;
+
+function TokenUrlSafe(N: Integer = 32): string;
+var
+  S: string;
+  I: Integer;
+begin
+  S := UrlsafeB64Encode(OsRandomBytes(N));
+  I := Length(S);
+  while (I > 0) and (S[I] = '=') do
+    Dec(I);
+  Result := Copy(S, 1, I);
+end;
+
+function CompareDigest(const A, B: TByteArray): Boolean;
+begin
+  Result := HashLib.CompareDigest(A, B);
+end;
+
+function CompareDigest(const A, B: string): Boolean;
+begin
+  Result := HashLib.CompareDigest(A, B);
+end;
+
+initialization
+  FSharedRand := TSystemRandom.Create;
+
+finalization
+  FSharedRand.Free;
+
+end.

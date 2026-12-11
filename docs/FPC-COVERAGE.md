@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 43 | partial repo port; documented gaps remain |
-| missing | 52 | no repo/shipped unit identified |
+| subset | 44 | partial repo port; documented gaps remain |
+| missing | 51 | no repo/shipped unit identified |
 | RTL already | 17 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 23 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -168,7 +168,7 @@ Total inventoried public module names: **212**.
 | `rlcompleter` | out of scope | — | not currently targeted | curated scope |
 | `runpy` | out of scope | — | not currently targeted | curated scope |
 | `sched` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `secrets` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `secrets` | subset | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
 | `select` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `selectors` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `shelve` | needs backend | — | backend required | curated backend |

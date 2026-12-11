@@ -51,6 +51,7 @@ REPO_MODULES = {
     "functools": ("FunctUtils", "subset", "reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred"),
     "heapq": ("Heap", "subset", "Double heapq + merge/nlargest/nsmallest; see NOTICE"),
     "hashlib": ("HashLib", "subset", "MD5/SHA family/SHA3/SHAKE cores; no BLAKE2/OpenSSL-only digests"),
+    "secrets": ("Secrets", "subset", "SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib"),
     "hmac": ("HashLib", "subset", "HMAC + compare_digest over THashState"),
     "io": ("StreamX", "subset", "byte streams; not full Python IO hierarchy"),
     "itertools": ("IterUtils", "subset", "eager materialised; infinite/lazy forms bounded"),
