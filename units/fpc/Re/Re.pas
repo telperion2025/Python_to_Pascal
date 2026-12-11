@@ -16,8 +16,15 @@ unit Re;
     - Bytes patterns are not supported (str only); the LOCALE flag
       therefore always raises, as in CPython for str patterns.
     - EndPos = -1 is the Pascal default meaning end-of-string
-      (CPython treats an explicit -1 as 0; other negative values
-      clamp to 0 here as in CPython).
+      (CPython explicit -1 means 0; other negatives clamp to 0 in both).
+    - Match spans are codepoint indices (as in CPython); use
+      ByteStart/ByteEnd/ByteSpanOf for UTF-8 byte offsets suitable
+      for Copy() on the Pascal string (FPC addition).
+    - Subjects are decoded to codepoints once per distinct string
+      buffer per pattern (cache keyed by buffer identity), and the
+      512-entry compile cache is a hash table guarded by a recursive
+      critical section (eviction clears wholesale; evicted pattern
+      objects are abandoned, never freed while possibly referenced).
     - finditer/findall are materialized arrays (no lazy iterator).
     - findall with more than one group joins each match's groups with
       a Unit Separator character (FindAllGroups gives the structured
@@ -70,6 +77,15 @@ type
     function Split(const S: string; MaxSplit: Integer = 0): TStringArray;
   private
     FProg: TReProgram;
+    FDecodeStr: string;
+    FDecodeCPs: TIntArray;
+    FDecodeValid: Boolean;
+    FPredKind: Integer;  { 0 none, 1 literal, 2 class }
+    FPredCh: Integer;
+    FPredMode: Integer;
+    FPredCharset: Integer;
+    function DecodeCached(const S: string): TIntArray;
+    procedure ComputeFirstPredicate;
     function TryAt(const SubjectCPs: TIntArray; StartPos, Limit: Integer;
       RequireEnd, MustAdvance: Boolean; RealLength: Integer): TReMatch;
     function SearchCPs(const SubjectCPs: TIntArray; Limit: Integer;
@@ -98,6 +114,10 @@ type
     function EndOf(Idx: Integer = 0): Integer;
     procedure SpanOf(Idx: Integer; out S, E: Integer); overload;
     procedure SpanOf(out S, E: Integer); overload;
+    function ByteStart(Idx: Integer = 0): Integer;
+    function ByteEnd(Idx: Integer = 0): Integer;
+    procedure ByteSpanOf(Idx: Integer; out S, E: Integer); overload;
+    procedure ByteSpanOf(out S, E: Integer); overload;
     function Expand(const Template: string): string;
   private
     FSubjectCPs: TIntArray;
@@ -306,7 +326,133 @@ begin
       Result := Result + Parts[I].Text;
 end;
 
+function CPByteLen(CP: Integer): Integer;
+begin
+  if CP < $80 then
+    Result := 1
+  else if CP < $800 then
+    Result := 2
+  else if CP < $10000 then
+    Result := 3
+  else
+    Result := 4;
+end;
+
+function TReMatch.ByteStart(Idx: Integer): Integer;
+var
+  S0, I: Integer;
+begin
+  S0 := Start(Idx);
+  if S0 < 0 then
+    Exit(-1);
+  Result := 0;
+  for I := 0 to S0 - 1 do
+    Inc(Result, CPByteLen(FSubjectCPs[I]));
+end;
+
+function TReMatch.ByteEnd(Idx: Integer): Integer;
+var
+  E0, I: Integer;
+begin
+  E0 := EndOf(Idx);
+  if E0 < 0 then
+    Exit(-1);
+  Result := 0;
+  for I := 0 to E0 - 1 do
+    Inc(Result, CPByteLen(FSubjectCPs[I]));
+end;
+
+procedure TReMatch.ByteSpanOf(Idx: Integer; out S, E: Integer);
+begin
+  S := ByteStart(Idx);
+  E := ByteEnd(Idx);
+end;
+
+procedure TReMatch.ByteSpanOf(out S, E: Integer);
+begin
+  ByteSpanOf(0, S, E);
+end;
+
 { ---- pattern object ---- }
+
+procedure AcquireReLock; forward;
+procedure ReleaseReLock; forward;
+
+function TRePattern.DecodeCached(const S: string): TIntArray;
+begin
+  AcquireReLock;
+  try
+    if FDecodeValid and (Pointer(S) = Pointer(FDecodeStr)) and
+      (Length(S) = Length(FDecodeStr)) then
+    begin
+      Result := FDecodeCPs;
+      Exit;
+    end;
+    FDecodeCPs := ReDecodeUTF8(S);
+    FDecodeStr := S;
+    FDecodeValid := True;
+    Result := FDecodeCPs;
+  finally
+    ReleaseReLock;
+  end;
+end;
+
+procedure TRePattern.ComputeFirstPredicate;
+var
+  I: Integer;
+  Instr: TReInstr;
+begin
+  FPredKind := 0;
+  FPredCharset := -1;
+  I := 1;  { skip whole-match Save }
+  while I <= High(FProg.Code) do
+  begin
+    Instr := FProg.Code[I];
+    case Instr.Op of
+      OP_SAVE, OP_COUNTER_INIT:
+        Inc(I);
+      OP_REPEAT_LOOP:
+        begin
+          if Instr.MinRep = 0 then
+            Exit;
+          I := Instr.Y;
+        end;
+      OP_REPEAT_ONE:
+        begin
+          if Instr.MinRep = 0 then
+            Exit;
+          Instr := FProg.Units[Instr.UnitIdx];
+          if Instr.Op = OP_LITERAL then
+          begin
+            FPredKind := 1;
+            FPredCh := Instr.Ch;
+            FPredMode := Instr.X;
+          end
+          else if Instr.Op = OP_CLASS then
+          begin
+            FPredKind := 2;
+            FPredCharset := Instr.CharsetIdx;
+          end;
+          Exit;
+        end;
+      OP_LITERAL:
+        begin
+          FPredKind := 1;
+          FPredCh := Instr.Ch;
+          FPredMode := Instr.X;
+          Exit;
+        end;
+      OP_CLASS:
+        begin
+          FPredKind := 2;
+          FPredCharset := Instr.CharsetIdx;
+          Exit;
+        end;
+    else
+      Exit;
+    end;
+  end;
+end;
 
 constructor TRePattern.Create(const APattern: string; AFlags: Integer);
 var
@@ -325,6 +471,10 @@ begin
   for I := 0 to High(State.GroupDictNames) do
     IndexGroup[State.GroupDictIds[I]] := State.GroupDictNames[I];
   FProg := ReCompileProgram(SubPat, State.Flags);
+  FDecodeValid := False;
+  FDecodeCPs := nil;
+  FDecodeStr := '';
+  ComputeFirstPredicate;
 end;
 
 function TRePattern.MakeMatch(const SubjectCPs: TIntArray;
@@ -361,6 +511,19 @@ begin
   Result := nil;
   for S := FromPos to Limit do
   begin
+    if (FPredKind <> 0) and (S < Length(SubjectCPs)) then
+    begin
+      if FPredKind = 1 then
+      begin
+        if not ReFoldEq(FPredCh, SubjectCPs[S], FPredMode) then
+          Continue;
+      end
+      else if not ReCharsetMatch(FProg.Charsets[FPredCharset],
+        SubjectCPs[S]) then
+        Continue;
+    end
+    else if (FPredKind <> 0) and (S >= Length(SubjectCPs)) then
+      Continue;
     Result := TryAt(SubjectCPs, S, Limit, False,
       MustAdv and (S = FromPos), Length(SubjectCPs));
     if Assigned(Result) then
@@ -397,7 +560,7 @@ var
   P0, L0: Integer;
 begin
   Result := nil;
-  CPs := ReDecodeUTF8(S);
+  CPs := DecodeCached(S);
   P0 := ClampPos(Pos, Length(CPs));
   L0 := ResolveEndPos(EndPos, Length(CPs));
   Result := TryAt(CPs, P0, L0, False, False, Length(CPs));
@@ -412,7 +575,7 @@ var
   P0, L0: Integer;
 begin
   Result := nil;
-  CPs := ReDecodeUTF8(S);
+  CPs := DecodeCached(S);
   P0 := ClampPos(Pos, Length(CPs));
   L0 := ResolveEndPos(EndPos, Length(CPs));
   Result := SearchCPs(CPs, L0, P0, False);
@@ -427,7 +590,7 @@ var
   P0, L0: Integer;
 begin
   Result := nil;
-  CPs := ReDecodeUTF8(S);
+  CPs := DecodeCached(S);
   P0 := ClampPos(Pos, Length(CPs));
   L0 := ResolveEndPos(EndPos, Length(CPs));
   Result := TryAt(CPs, P0, L0, True, False, Length(CPs));
@@ -443,7 +606,7 @@ var
   MustAdv: Boolean;
 begin
   Result := nil;
-  CPs := ReDecodeUTF8(S);
+  CPs := DecodeCached(S);
   Len := Length(CPs);
   Pos := 0;
   MustAdv := False;
@@ -534,12 +697,13 @@ var
   GroupNames: TStringArray;
   GroupIds: TIntArray;
   I: Integer;
+  B: TStringBuilder;
 begin
   BuildGroupNameArrays(Pat, GroupNames, GroupIds);
   Parts := ReParseTemplate(Repl, Pat.Groups, GroupNames, GroupIds);
-  CPs := ReDecodeUTF8(S);
+  CPs := Pat.DecodeCached(S);
   Len := Length(CPs);
-  Result.Text := '';
+  SBInit(B);
   Result.Num := 0;
   Pos := 0;
   Last := 0;
@@ -552,15 +716,15 @@ begin
     if M = nil then
       Break;
     M.SubjectStr := S;
-    Result.Text := Result.Text +
-      ReEncodeCPs(CPs, Last, M.Start(0) - Last);
-    Result.Text := Result.Text + ExpandParts(M, Parts);
+    SBAppend(B, ReEncodeCPs(CPs, Last, M.Start(0) - Last));
+    SBAppend(B, ExpandParts(M, Parts));
     Inc(Result.Num);
     Last := M.EndOf(0);
     MustAdv := M.EndOf(0) = M.Start(0);
     Pos := M.EndOf(0);
   end;
-  Result.Text := Result.Text + ReEncodeCPs(CPs, Last, Len - Last);
+  SBAppend(B, ReEncodeCPs(CPs, Last, Len - Last));
+  Result.Text := SBToString(B);
 end;
 
 function TRePattern.Sub(const Repl, S: string; Count: Integer): string;
@@ -586,7 +750,7 @@ var
   MustAdv: Boolean;
 begin
   Result := nil;
-  CPs := ReDecodeUTF8(S);
+  CPs := DecodeCached(S);
   Len := Length(CPs);
   Pos := 0;
   Last := 0;
@@ -618,48 +782,101 @@ end;
 
 { ---- module functions + cache ---- }
 
-var
-  FCachePatterns: TStringArray;
-  FCacheFlags: TIntArray;
-  FCacheObjs: array of TRePattern;
-  FCacheLen: Integer = 0;
+const
+  CACHE_SIZE = 1024;
+  CACHE_MAX = 700;
 
-function ReCompile(const Pattern: string; Flags: Integer): TRePattern;
+var
+  FReLock: TRTLCriticalSection;
+  FReLockInited: Boolean = False;
+  FHashPatterns: TStringArray;
+  FHashFlags: TIntArray;
+  FHashObjs: array of TRePattern;
+  FHashUsed: array of Boolean;
+  FHashCount: Integer = 0;
+
+procedure AcquireReLock;
+begin
+  if not FReLockInited then
+  begin
+    InitCriticalSection(FReLock);
+    FReLockInited := True;
+  end;
+  EnterCriticalSection(FReLock);
+end;
+
+procedure ReleaseReLock;
+begin
+  LeaveCriticalSection(FReLock);
+end;
+
+{$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
+function HashOf(const Pattern: string; Flags: Integer): Cardinal;
+var
+  I: Integer;
+  H: UInt64;
+begin
+  H := 1469598103934665603;
+  for I := 1 to Length(Pattern) do
+  begin
+    H := H xor UInt64(Byte(Ord(Pattern[I])));
+    H := H * 1099511628211;
+  end;
+  H := H xor UInt64(UInt32(Flags));
+  H := H * 1099511628211;
+  Result := Cardinal(H and UInt64($FFFFFFFF));
+end;
+{$OVERFLOWCHECKS ON}{$RANGECHECKS ON}
+
+procedure CacheClearAll;
 var
   I: Integer;
 begin
-  for I := 0 to FCacheLen - 1 do
-    if (FCachePatterns[I] = Pattern) and (FCacheFlags[I] = Flags) then
-      Exit(FCacheObjs[I]);
-  Result := TRePattern.Create(Pattern, Flags);
-  if FCacheLen >= 512 then
-  begin
-    for I := 1 to FCacheLen - 1 do
+  for I := 0 to CACHE_SIZE - 1 do
+    FHashUsed[I] := False;
+  FHashCount := 0;
+end;
+
+function ReCompile(const Pattern: string; Flags: Integer): TRePattern;
+var
+  Idx, StartIdx: Integer;
+  Created: TRePattern;
+begin
+  AcquireReLock;
+  try
+    StartIdx := Integer(HashOf(Pattern, Flags) and (CACHE_SIZE - 1));
+    Idx := StartIdx;
+    while FHashUsed[Idx] do
     begin
-      FCachePatterns[I - 1] := FCachePatterns[I];
-      FCacheFlags[I - 1] := FCacheFlags[I];
-      FCacheObjs[I - 1] := FCacheObjs[I];
+      if (FHashPatterns[Idx] = Pattern) and (FHashFlags[Idx] = Flags) then
+        Exit(FHashObjs[Idx]);
+      Idx := (Idx + 1) and (CACHE_SIZE - 1);
     end;
-    Dec(FCacheLen);
-  end
-  else
-  begin
-    SetLength(FCachePatterns, 512);
-    SetLength(FCacheFlags, 512);
-    SetLength(FCacheObjs, 512);
+    Created := TRePattern.Create(Pattern, Flags);
+    if FHashCount >= CACHE_MAX then
+      CacheClearAll;
+    Idx := StartIdx;
+    while FHashUsed[Idx] do
+      Idx := (Idx + 1) and (CACHE_SIZE - 1);
+    FHashPatterns[Idx] := Pattern;
+    FHashFlags[Idx] := Flags;
+    FHashObjs[Idx] := Created;
+    FHashUsed[Idx] := True;
+    Inc(FHashCount);
+    Result := Created;
+  finally
+    ReleaseReLock;
   end;
-  FCachePatterns[FCacheLen] := Pattern;
-  FCacheFlags[FCacheLen] := Flags;
-  FCacheObjs[FCacheLen] := Result;
-  Inc(FCacheLen);
 end;
 
 procedure RePurge;
 begin
-  FCacheLen := 0;
-  FCachePatterns := nil;
-  FCacheFlags := nil;
-  FCacheObjs := nil;
+  AcquireReLock;
+  try
+    CacheClearAll;
+  finally
+    ReleaseReLock;
+  end;
 end;
 
 function ReMatch(const Pattern, S: string; Flags: Integer): TReMatch;
@@ -727,5 +944,14 @@ begin
     Result := Result + ReEncodeCP(CP);
   end;
 end;
+
+
+initialization
+  InitCriticalSection(FReLock);
+  FReLockInited := True;
+  SetLength(FHashPatterns, CACHE_SIZE);
+  SetLength(FHashFlags, CACHE_SIZE);
+  SetLength(FHashObjs, CACHE_SIZE);
+  SetLength(FHashUsed, CACHE_SIZE);
 
 end.

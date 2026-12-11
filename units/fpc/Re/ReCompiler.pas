@@ -7,9 +7,10 @@ unit ReCompiler;
     - Charset optimization to bitmaps/BIGCHARSET is not reproduced;
       charsets are stored as (negate, ranges, categories, ignorecase)
       and evaluated directly by the VM.
-    - Repeat compilation uses explicit counter instructions instead
-      of sre REPEAT_ONE fast loops and MAX_UNTIL/MIN_UNTIL stacks;
-      possessive repeats compile as atomic-wrapped greedy repeats.
+    - Simple (single-unit) repeats compile to a REPEAT_ONE fast loop
+      with retry frames (O(1) backtrack memory); non-simple repeats
+      use explicit counter instructions, and non-simple possessive
+      repeats compile as atomic-wrapped greedy repeats.
     - The INFO prefix block is not emitted (matching semantics only).
     - Case-insensitive matching uses the VM's fold equality
       (tolower + _casefix extras) instead of compiler-emitted
@@ -41,6 +42,7 @@ const
   OP_REPEAT_LOOP = 40;
   OP_ATOMIC_BEGIN = 41;
   OP_ATOMIC_END = 42;
+  OP_REPEAT_ONE = 43;
 
   { literal ignorecase modes }
   LITMODE_NONE = 0;
@@ -66,12 +68,15 @@ type
     MinRep: Int64;
     MaxRep: Int64;
     Greedy: Boolean;
+    Possessive: Boolean;
     CharsetIdx: Integer;
+    UnitIdx: Integer;
   end;
 
   TReProgram = class
   public
     Code: array of TReInstr;
+    Units: array of TReInstr;
     Charsets: array of TReCharset;
     Groups: Integer;
     CounterCount: Integer;
@@ -102,6 +107,10 @@ type
     procedure CompileNode(const Node: TReNode; Flags: Integer);
     function IgnoreMode(Flags: Integer): Integer;
     procedure CompileCharset(const Node: TReNode; Flags: Integer);
+    function AddCharset(const Node: TReNode; Flags: Integer): Integer;
+    function SimpleUnit(Sub: TReSubPattern; Flags: Integer;
+      out UnitNode: TReNode; out UnitFlags: Integer): Boolean;
+    function TryRepeatOne(const Node: TReNode; Flags: Integer): Boolean;
   public
     constructor Create;
     function Run(Sub: TReSubPattern; Flags: Integer): TReProgram;
@@ -120,6 +129,7 @@ begin
   FillChar(Prog.Code[Result], SizeOf(TReInstr), 0);
   Prog.Code[Result].Op := Op;
   Prog.Code[Result].CharsetIdx := -1;
+  Prog.Code[Result].UnitIdx := -1;
 end;
 
 function TCompiler.CombineFlags(Flags, AddF, DelF: Integer): Integer;
@@ -139,7 +149,7 @@ begin
     Result := LITMODE_UNI;
 end;
 
-procedure TCompiler.CompileCharset(const Node: TReNode; Flags: Integer);
+function TCompiler.AddCharset(const Node: TReNode; Flags: Integer): Integer;
 var
   CS: TReCharset;
   I, Idx: Integer;
@@ -180,8 +190,104 @@ begin
   Idx := Length(Prog.Charsets);
   SetLength(Prog.Charsets, Idx + 1);
   Prog.Charsets[Idx] := CS;
+  Result := Idx;
+end;
+
+procedure TCompiler.CompileCharset(const Node: TReNode; Flags: Integer);
+begin
   Emit(OP_CLASS);
-  Prog.Code[High(Prog.Code)].CharsetIdx := Idx;
+  Prog.Code[High(Prog.Code)].CharsetIdx := AddCharset(Node, Flags);
+end;
+
+{ _simple() transliteration: single unit node, possibly wrapped in
+  plain non-capturing SUBPATTERNs. Returns the unit node and the
+  effective flags at that node. }
+function TCompiler.SimpleUnit(Sub: TReSubPattern; Flags: Integer;
+  out UnitNode: TReNode; out UnitFlags: Integer): Boolean;
+var
+  N: TReNode;
+begin
+  Result := False;
+  if Length(Sub.Data) <> 1 then
+    Exit;
+  N := Sub.Data[0];
+  if N.Op = ReParser.OP_SUBPATTERN then
+  begin
+    if N.Group <> 0 then
+      Exit;
+    Result := SimpleUnit(N.Child, CombineFlags(Flags, N.AddFlags, N.DelFlags),
+      UnitNode, UnitFlags);
+    Exit;
+  end;
+  case N.Op of
+    ReParser.OP_LITERAL, ReParser.OP_NOT_LITERAL, ReParser.OP_ANY,
+    ReParser.OP_IN, ReParser.OP_CATEGORY:
+      begin
+        UnitNode := N;
+        UnitFlags := Flags;
+        Result := True;
+      end;
+  end;
+end;
+
+function TCompiler.TryRepeatOne(const Node: TReNode; Flags: Integer): Boolean;
+var
+  UnitNode, CatNode: TReNode;
+  UnitFlags, Idx: Integer;
+  U: TReInstr;
+begin
+  Result := False;
+  if not SimpleUnit(Node.Child, Flags, UnitNode, UnitFlags) then
+    Exit;
+  FillChar(U, SizeOf(U), 0);
+  U.CharsetIdx := -1;
+  U.UnitIdx := -1;
+  case UnitNode.Op of
+    ReParser.OP_LITERAL:
+      begin
+        U.Op := OP_LITERAL;
+        U.Ch := UnitNode.Code;
+        U.X := IgnoreMode(UnitFlags);
+      end;
+    ReParser.OP_NOT_LITERAL:
+      begin
+        U.Op := OP_NOT_LITERAL;
+        U.Ch := UnitNode.Code;
+        U.X := IgnoreMode(UnitFlags);
+      end;
+    ReParser.OP_ANY:
+      if (UnitFlags and RE_FLAG_DOTALL) <> 0 then
+        U.Op := OP_ANY_ALL
+      else
+        U.Op := OP_ANY;
+    ReParser.OP_IN:
+      begin
+        U.Op := OP_CLASS;
+        U.CharsetIdx := AddCharset(UnitNode, UnitFlags);
+      end;
+    ReParser.OP_CATEGORY:
+      begin
+        U.Op := OP_CLASS;
+        CatNode := UnitNode;
+        CatNode.Items := nil;
+        SetLength(CatNode.Items, 1);
+        CatNode.Items[0] := UnitNode;
+        U.CharsetIdx := AddCharset(CatNode, UnitFlags);
+      end;
+  else
+    Exit;
+  end;
+  Idx := Length(Prog.Units);
+  SetLength(Prog.Units, Idx + 1);
+  Prog.Units[Idx] := U;
+  Emit(OP_REPEAT_ONE);
+  Prog.Code[High(Prog.Code)].UnitIdx := Idx;
+  Prog.Code[High(Prog.Code)].MinRep := Node.MinRep;
+  Prog.Code[High(Prog.Code)].MaxRep := Node.MaxRep;
+  Prog.Code[High(Prog.Code)].Greedy := Node.Op <> ReParser.OP_MIN_REPEAT;
+  Prog.Code[High(Prog.Code)].Possessive :=
+    Node.Op = ReParser.OP_POSSESSIVE_REPEAT;
+  Result := True;
 end;
 
 procedure TCompiler.CompileNode(const Node: TReNode; Flags: Integer);
@@ -320,6 +426,8 @@ begin
       end;
     ReParser.OP_MIN_REPEAT, ReParser.OP_MAX_REPEAT, ReParser.OP_POSSESSIVE_REPEAT:
       begin
+        if not TryRepeatOne(Node, Flags) then
+        begin
         if Node.Op = ReParser.OP_POSSESSIVE_REPEAT then
           Emit(OP_ATOMIC_BEGIN);
         Cid := Prog.CounterCount;
@@ -338,6 +446,7 @@ begin
         Prog.Code[LoopHead].Z := Length(Prog.Code);
         if Node.Op = ReParser.OP_POSSESSIVE_REPEAT then
           Emit(OP_ATOMIC_END);
+        end;
       end;
   else
     raise EReError.Create(Format(

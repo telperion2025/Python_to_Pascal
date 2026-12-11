@@ -1396,6 +1396,7 @@ begin
   Sub := TReSubPattern.Create(State);
   while True do
   begin
+    PrefixNode := Default(TReNode);
     HavePrefix := True;
     FirstFlag := True;
     for I := 0 to High(Items) do
@@ -1497,6 +1498,7 @@ var
   CondNameStr: string;
   IsGlobal: Boolean;
   CharTokLen: Integer;
+  NewData: TReNodeArray;
 
   function DigitsString: string;
   var
@@ -1980,11 +1982,23 @@ begin
     if (Node.Op = OP_SUBPATTERN) and (Node.Group = 0) and
       (Node.AddFlags = 0) and (Node.DelFlags = 0) then
     begin
-      SetLength(Sub.Data, Length(Sub.Data) + Length(Node.Child.Data) - 1);
-      for J := High(Sub.Data) downto I + 1 do
-        Sub.Data[J] := Sub.Data[J - Length(Node.Child.Data) + 1];
+      NewData := nil;
+      for J := 0 to I - 1 do
+      begin
+        SetLength(NewData, Length(NewData) + 1);
+        NewData[High(NewData)] := Sub.Data[J];
+      end;
       for J := 0 to High(Node.Child.Data) do
-        Sub.Data[I + J] := Node.Child.Data[J];
+      begin
+        SetLength(NewData, Length(NewData) + 1);
+        NewData[High(NewData)] := Node.Child.Data[J];
+      end;
+      for J := I + 1 to High(Sub.Data) do
+      begin
+        SetLength(NewData, Length(NewData) + 1);
+        NewData[High(NewData)] := Sub.Data[J];
+      end;
+      Sub.Data := NewData;
     end;
   end;
   Result := Sub;

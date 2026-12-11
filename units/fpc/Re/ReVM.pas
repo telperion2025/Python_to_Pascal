@@ -26,6 +26,8 @@ function ReVMMatchRange(Prog: TReProgram;
 
 function ReUniLower(CP: Integer): Integer;
 function ReUniUpper(CP: Integer): Integer;
+function ReCharsetMatch(const CS: TReCharset; CP: Integer): Boolean;
+function ReFoldEq(PatCP, SubjCP, Mode: Integer): Boolean;
 
 implementation
 
@@ -240,6 +242,12 @@ type
     IterStarts: TIntArray;
     AtomStack: TIntArray;
     LastGroup: Integer;
+    Kind: Integer;      { 0 normal, 1 repeat-one retry }
+    RepNext: Int64;
+    RepStep: Integer;
+    RepBound: Int64;
+    RepStart: Integer;
+    RepExit: Integer;
   end;
 
 function CloneInts(const A: TIntArray): TIntArray;
@@ -257,10 +265,40 @@ begin
   Result.PC := S.PC;
   Result.SP := S.SP;
   Result.LastGroup := S.LastGroup;
+  Result.Kind := S.Kind;
+  Result.RepNext := S.RepNext;
+  Result.RepStep := S.RepStep;
+  Result.RepBound := S.RepBound;
+  Result.RepStart := S.RepStart;
+  Result.RepExit := S.RepExit;
   Result.Saves := CloneInts(S.Saves);
   Result.Counters := CloneInts(S.Counters);
   Result.IterStarts := CloneInts(S.IterStarts);
   Result.AtomStack := CloneInts(S.AtomStack);
+end;
+
+function UnitMatches(Prog: TReProgram; const U: TReInstr;
+  CP: Integer): Boolean;
+begin
+  case U.Op of
+    OP_LITERAL: Result := FoldEq(U.Ch, CP, U.X);
+    OP_NOT_LITERAL: Result := not FoldEq(U.Ch, CP, U.X);
+    OP_ANY: Result := CP <> 10;
+    OP_ANY_ALL: Result := True;
+    OP_CLASS: Result := CharsetMatch(Prog.Charsets[U.CharsetIdx], CP);
+  else
+    Result := False;
+  end;
+end;
+
+function ReCharsetMatch(const CS: TReCharset; CP: Integer): Boolean;
+begin
+  Result := CharsetMatch(CS, CP);
+end;
+
+function ReFoldEq(PatCP, SubjCP, Mode: Integer): Boolean;
+begin
+  Result := FoldEq(PatCP, SubjCP, Mode);
 end;
 
 function ReVMMatchRange(Prog: TReProgram;
@@ -278,6 +316,9 @@ var
   I: Integer;
   AttemptSaves: TIntArray;
   AttemptEnd, AttemptLastGroup: Integer;
+  UnitInstr: TReInstr;
+  TmpSP, OrigSP: Integer;
+  N64, Cand, NextN: Int64;
   Ok: Boolean;
   G, S0, E0, K: Integer;
   Cnt: Int64;
@@ -472,6 +513,56 @@ begin
             else
               Failed := True;
           end;
+        OP_REPEAT_ONE:
+          begin
+            UnitInstr := Prog.Units[Instr.UnitIdx];
+            N64 := 0;
+            TmpSP := Cur.SP;
+            OrigSP := Cur.SP;
+            while (N64 < Instr.MaxRep) and (TmpSP < Limit) and
+              UnitMatches(Prog, UnitInstr, Subject[TmpSP]) do
+            begin
+              Inc(N64);
+              Inc(TmpSP);
+            end;
+            if N64 < Instr.MinRep then
+              Failed := True
+            else if Instr.Possessive then
+            begin
+              Cur.SP := TmpSP;
+              Inc(Cur.PC);
+            end
+            else if Instr.Greedy then
+            begin
+              if N64 > Instr.MinRep then
+              begin
+                PushState(Cur);
+                Stack[StackLen - 1].Kind := 1;
+                Stack[StackLen - 1].RepNext := N64 - 1;
+                Stack[StackLen - 1].RepStep := -1;
+                Stack[StackLen - 1].RepBound := Instr.MinRep;
+                Stack[StackLen - 1].RepStart := OrigSP;
+                Stack[StackLen - 1].RepExit := Cur.PC + 1;
+              end;
+              Cur.SP := TmpSP;
+              Inc(Cur.PC);
+            end
+            else
+            begin
+              if N64 > Instr.MinRep then
+              begin
+                PushState(Cur);
+                Stack[StackLen - 1].Kind := 1;
+                Stack[StackLen - 1].RepNext := Instr.MinRep + 1;
+                Stack[StackLen - 1].RepStep := 1;
+                Stack[StackLen - 1].RepBound := N64;
+                Stack[StackLen - 1].RepStart := OrigSP;
+                Stack[StackLen - 1].RepExit := Cur.PC + 1;
+              end;
+              Cur.SP := OrigSP + Integer(Instr.MinRep);
+              Inc(Cur.PC);
+            end;
+          end;
         OP_COUNTER_INIT:
           begin
             Cur.Counters[Instr.X] := 0;
@@ -580,6 +671,20 @@ begin
       Exit(False);
     Dec(StackLen);
     Cur := Stack[StackLen];
+    if Cur.Kind = 1 then
+    begin
+      Cand := Cur.RepNext;
+      NextN := Cand + Cur.RepStep;
+      if ((Cur.RepStep > 0) and (NextN <= Cur.RepBound)) or
+        ((Cur.RepStep < 0) and (NextN >= Cur.RepBound)) then
+      begin
+        PushState(Cur);
+        Stack[StackLen - 1].RepNext := NextN;
+      end;
+      Cur.Kind := 0;
+      Cur.SP := Cur.RepStart + Integer(Cand);
+      Cur.PC := Cur.RepExit;
+    end;
   end;
 end;
 
