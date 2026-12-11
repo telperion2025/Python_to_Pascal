@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 44 | partial repo port; documented gaps remain |
+| subset | 45 | partial repo port; documented gaps remain |
 | missing | 51 | no repo/shipped unit identified |
 | RTL already | 17 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 23 | portable core possible; OS/external backend needed |
+| needs backend | 22 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -137,7 +137,7 @@ Total inventoried public module names: **212**.
 | `optparse` | RTL already | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
 | `os` | needs backend | OsPath subset + SysUtils/BaseUnix | os.path subset ported; rest of os needs backend; no full os match | curated backend |
 | `ossaudiodev` | out of scope | — | not currently targeted | curated scope |
-| `pathlib` | needs backend | — | backend required | curated backend |
+| `pathlib` | subset | PathLib | pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects | units/fpc + per-unit NOTICE/header |
 | `pdb` | out of scope | — | not currently targeted | curated scope |
 | `pickle` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `pickletools` | missing | — | no repo or shipped FPC unit identified | automatic scan |
