@@ -72,6 +72,7 @@ REPO_MODULES = {
     "quopri": ("Quopri", "subset", "b2a_qp/a2b_qp transliteration over TByteArray; no istext=False"),
     "string": ("StringX", "subset", "constants + capwords + Template; Formatter deferred"),
     "html": ("Html", "subset", "escape/unescape full table; byte-counted candidate limit"),
+    "html.parser": ("HtmlParser", "subset", "HTMLParser events + naive tree builder; see NOTICE"),
     "ipaddress": ("IpAddress", "subset", "address+network subset; materialized iteration; no hosts()"),
     "urllib": ("UrlParser", "subset", "urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred"),
     "math": ("MathX", "subset", "full scope with documented BigNum/overload deviations"),

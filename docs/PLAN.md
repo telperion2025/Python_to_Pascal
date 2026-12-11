@@ -341,6 +341,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   concurrent.futures core (ThreadPoolExecutor, Future with
   callbacks/cancellation, wait/as_completed), 28/28 tests plain
   + checked, stable over repeated runs.
+  **HtmlParser done 2026-12-11** (62nd unit overall; see NOTICE.md):
+  html.parser subset (event parser + naive tree builder),
+  23/23 tests plain + checked; event streams cross-checked
+  against CPython 3.12 on a 26-document corpus.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
