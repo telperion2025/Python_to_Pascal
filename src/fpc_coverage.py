@@ -33,6 +33,7 @@ REPO_MODULES = {
     "argparse": ("ArgParse", "subset", "positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations"),
     "fnmatch": ("FnMatch", "subset", "fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath"),
     "glob": ("Glob", "subset", "host glob with root_dir/recursive/hidden; no dir_fd"),
+    "graphlib": ("GraphLib", "subset", "TopologicalSorter string-node subset; materialized static_order"),
     "shlex": ("Shlex", "subset", "string split/quote/join + string lexer; no streams/punctuation"),
     "base64": ("Base64", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
     "binascii": ("Base64", "subset", "only base64-related binascii paths; no full binascii suite"),

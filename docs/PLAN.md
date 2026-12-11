@@ -261,6 +261,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   Coverage resumed after the re performance rounds (fallback test
   committed first); re speed work paused at ~1.5-3.6x vs CPython C
   pending structural projects (byte-level matching / NFA engine).
+  **GraphLib done 2026-12-11** (42nd ported unit; see NOTICE.md):
+  TopologicalSorter subset (string nodes, materialized static_order),
+  46/46 tests plain + checked, 600-case random differential vs
+  CPython 3.12. Project-wide MINFPCONSTPREC fix landed first (see
+  docs/STYLE.md).
 
 ## Definition of done for an FPC port
 

@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 35 | partial repo port; documented gaps remain |
-| missing | 56 | no repo/shipped unit identified |
+| subset | 36 | partial repo port; documented gaps remain |
+| missing | 55 | no repo/shipped unit identified |
 | RTL already | 20 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 24 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -92,7 +92,7 @@ Total inventoried public module names: **212**.
 | `getpass` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `gettext` | RTL already | gettext | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `glob` | subset | Glob | host glob with root_dir/recursive/hidden; no dir_fd | units/fpc + per-unit NOTICE/header |
-| `graphlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `graphlib` | subset | GraphLib | TopologicalSorter string-node subset; materialized static_order | units/fpc + per-unit NOTICE/header |
 | `grp` | out of scope | — | not currently targeted | curated scope |
 | `gzip` | RTL already | ZStream | TGZFileStream; no full Python gzip API match | curated FPC RTL/FCL |
 | `hashlib` | RTL already | MD5/SHA1/HMAC | MD5/SHA1 + HMAC-MD5/SHA1 pieces; no unified hashlib; SHA256 not verified in FPC hash | curated FPC RTL/FCL |
