@@ -1831,6 +1831,18 @@ begin
         'bad range position golden');
   end;
 
+  { decode cache: repeat searches on one buffer, clear, large input }
+  P := ReCompile('b+');
+  M := NM(P.Search('aabbb'));
+  CheckStr('bbb', M.Group(0), 'decode cache first search golden');
+  M := NM(P.Search('aabbb'));
+  CheckStr('bbb', M.Group(0), 'decode cache repeat search golden');
+  P.ClearDecodeCache;
+  M := NM(P.Search('aabbb'));
+  CheckStr('bbb', M.Group(0), 'decode cache after clear golden');
+  M := NM(P.Search(StringOfChar('a', 1100000) + 'bb'));
+  CheckStr('bb', M.Group(0), 'decode over-cap search golden');
+
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
     Halt(1);

@@ -1678,7 +1678,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := SqrtImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1692,7 +1692,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := SinImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1706,7 +1706,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := CosImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1720,7 +1720,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := TanImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1734,7 +1734,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := AsinImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1748,7 +1748,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := AcosImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1762,7 +1762,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := AtanImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1776,7 +1776,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := Atan2Impl(Y, X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1790,7 +1790,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := SinhImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1804,7 +1804,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := CoshImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1818,7 +1818,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := TanhImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1832,7 +1832,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := AsinhImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1846,7 +1846,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := AcoshImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1860,7 +1860,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := AtanhImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1874,7 +1874,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := ExpImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1888,7 +1888,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := Exp2Impl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1902,7 +1902,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := Expm1Impl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1916,7 +1916,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := LogImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1930,7 +1930,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := Log2Impl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1944,7 +1944,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := Log10Impl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1958,7 +1958,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := Log1pImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1972,7 +1972,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := PowImpl(X, Y);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -1986,7 +1986,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := HypotImpl(X, Y);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2002,7 +2002,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := FmodImpl(X, Y);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2016,7 +2016,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := RemainderImpl(X, Y);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2030,7 +2030,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := DegreesImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2044,7 +2044,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := RadiansImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2058,7 +2058,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := ErfImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2072,7 +2072,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := ErfcImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2086,7 +2086,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := GammaImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2100,7 +2100,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := LgammaImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2114,7 +2114,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := CbrtImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2139,7 +2139,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     FrexpImpl(X, Mantissa, Exponent);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2153,7 +2153,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := LdexpImpl(X, I);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2167,7 +2167,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     ModfImpl(X, FracPart, IntPart);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2181,7 +2181,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := NextafterImpl(X, Y);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2195,7 +2195,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := UlpImpl(X);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2210,7 +2210,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := IsCloseImpl(A, B, RelTol, AbsTol);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2224,7 +2224,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := FsumImpl(Data);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2238,7 +2238,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := SumProdImpl(X, Y);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2252,7 +2252,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := ProdImpl(Data, Start);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;
@@ -2266,7 +2266,7 @@ begin
     SetExceptionMask(OldMask + [exInvalidOp, exZeroDivide, exOverflow]);
     Result := DistImpl(P, Q);
   finally
-    ClearExceptions;
+    ClearExceptions(False);
     SetExceptionMask(OldMask);
   end;
 end;

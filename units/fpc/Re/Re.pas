@@ -21,7 +21,9 @@ unit Re;
       ByteStart/ByteEnd/ByteSpanOf for UTF-8 byte offsets suitable
       for Copy() on the Pascal string (FPC addition).
     - Subjects are decoded to codepoints once per distinct string
-      buffer per pattern (cache keyed by buffer identity), and the
+      buffer per pattern (cache keyed by buffer identity; strings
+      over 1 MiB are not retained, and ClearDecodeCache releases the
+      cached subject explicitly), and the
       512-entry compile cache is a hash table guarded by a recursive
       critical section (eviction clears wholesale; evicted pattern
       objects are abandoned, never freed while possibly referenced).
@@ -75,6 +77,10 @@ type
     procedure Subn(const Repl, S: string; Count: Integer;
       out NewString: string; out Num: Integer);
     function Split(const S: string; MaxSplit: Integer = 0): TStringArray;
+    { Release the cached decoded subject (the cache otherwise keeps
+      the last searched string alive; strings over the cache size
+      cap are never retained - see NOTICE). }
+    procedure ClearDecodeCache;
   private
     FProg: TReProgram;
     FDecodeStr: string;
@@ -378,6 +384,10 @@ end;
 procedure AcquireReLock; forward;
 procedure ReleaseReLock; forward;
 
+const
+  DECODE_CACHE_MAX_BYTES = 1048576;  { 1 MiB: larger subjects are decoded
+    fresh per call and never retained by the cache }
+
 function TRePattern.DecodeCached(const S: string): TIntArray;
 begin
   AcquireReLock;
@@ -388,10 +398,25 @@ begin
       Result := FDecodeCPs;
       Exit;
     end;
-    FDecodeCPs := ReDecodeUTF8(S);
-    FDecodeStr := S;
-    FDecodeValid := True;
-    Result := FDecodeCPs;
+    Result := ReDecodeUTF8(S);
+    if Length(S) <= DECODE_CACHE_MAX_BYTES then
+    begin
+      FDecodeCPs := Result;
+      FDecodeStr := S;
+      FDecodeValid := True;
+    end;
+  finally
+    ReleaseReLock;
+  end;
+end;
+
+procedure TRePattern.ClearDecodeCache;
+begin
+  AcquireReLock;
+  try
+    FDecodeStr := '';
+    FDecodeCPs := nil;
+    FDecodeValid := False;
   finally
     ReleaseReLock;
   end;
