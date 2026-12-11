@@ -13,6 +13,7 @@ unit PyTypes;
   Original infrastructure (MIT); not derived from CPython source. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

@@ -20,6 +20,7 @@ unit HarnessX;
     - exceptions -> error codes (raise sites are marked in NetX) }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

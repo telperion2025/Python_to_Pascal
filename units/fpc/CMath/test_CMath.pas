@@ -5,6 +5,7 @@ program test_CMath;
   at 1e-9 relative tolerance). Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, Math, CMath;

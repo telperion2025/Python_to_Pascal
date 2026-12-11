@@ -6,6 +6,7 @@ program test_ArgParse;
   Build: fpc test_ArgParse.pas; exits 1 on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, Math, ArgParse;

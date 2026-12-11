@@ -6,6 +6,7 @@ unit ReTables;
   Do not edit by hand. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

@@ -2,6 +2,7 @@ program bench_ndarray;
 { NDArray benchmark: arange(1M) * 1.5 + 2.25, sum. FPC side uses the
   NDArray unit; Python side uses NumPy. See bench/README.md. }
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 uses SysUtils, NDArray;
 const
   N = 1000000;

@@ -42,6 +42,7 @@ unit Heap;
     - TKeyFunction function pointer -> per-target equivalent or dropped }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

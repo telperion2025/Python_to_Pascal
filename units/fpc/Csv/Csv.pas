@@ -36,6 +36,7 @@ unit Csv;
     - exceptions -> error codes (raise sites are marked) }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

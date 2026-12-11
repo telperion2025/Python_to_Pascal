@@ -48,6 +48,7 @@ unit Logging;
     - basicConfig takes a TLogBasicConfig record instead of kwargs. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

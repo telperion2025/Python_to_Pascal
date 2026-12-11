@@ -22,6 +22,7 @@ unit CMath;
   (CPython's z.conjugate() is CConj). }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

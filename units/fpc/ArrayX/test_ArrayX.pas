@@ -6,6 +6,7 @@ program test_ArrayX;
   success, 1 on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, MathX, ArrayX;

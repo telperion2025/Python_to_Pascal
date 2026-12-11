@@ -18,6 +18,7 @@ unit Shlex;
   Errors: EShlexError ('No closing quotation' / 'No escaped character'). }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

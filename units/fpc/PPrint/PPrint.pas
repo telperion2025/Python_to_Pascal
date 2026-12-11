@@ -23,6 +23,7 @@ unit PPrint;
   pass through as UTF-8). }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

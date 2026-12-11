@@ -5,6 +5,7 @@ program test_HarnessX;
   Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, StreamX, NetX, NetXSockets, TelnetX, HarnessX;

@@ -36,6 +36,7 @@ unit Tables;
     - open arrays -> pointer+count parameters }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

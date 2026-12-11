@@ -6,6 +6,7 @@ program tomltest_driver;
   Not a unit test runner (does not match test_*.pas). }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, Classes, Math, PyTypes, Json, TomlLib;

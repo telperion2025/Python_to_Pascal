@@ -54,6 +54,7 @@ unit Re;
       other names raise "undefined character name". }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

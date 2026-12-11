@@ -1,6 +1,7 @@
 program bench_json;
 { JSON dump benchmark: 5000 objects, compact. See bench/README.md. }
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 uses SysUtils, Json;
 var
   Root: TJsonValue;

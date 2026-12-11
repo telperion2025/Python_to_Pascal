@@ -33,6 +33,7 @@ unit NetXSockets;
   non-blocking accept, connect-refused) on FPC 3.2.2. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

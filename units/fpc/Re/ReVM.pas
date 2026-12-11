@@ -19,6 +19,7 @@ unit ReVM;
   CharsetMatch tests the ASCII bitmap inline. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

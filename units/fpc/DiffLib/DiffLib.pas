@@ -20,6 +20,7 @@ unit DiffLib;
   See NOTICE.md. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

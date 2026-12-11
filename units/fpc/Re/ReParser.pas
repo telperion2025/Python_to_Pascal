@@ -10,6 +10,7 @@ unit ReParser;
   undefined-character-name error as CPython. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

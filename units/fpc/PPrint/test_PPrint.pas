@@ -6,6 +6,7 @@ program test_PPrint;
   Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, Json, PPrint;

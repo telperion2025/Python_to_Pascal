@@ -5,6 +5,7 @@ program test_PyTypes;
   with SysUtils helpers. Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, PyTypes, Statistics, MathX, Bisect, ArgParse;

@@ -24,6 +24,7 @@ unit TomlLib;
   tables. See NOTICE.md for remaining gaps. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

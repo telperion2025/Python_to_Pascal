@@ -40,6 +40,7 @@ unit NetX;
     - TNetTransport -> per-target transport record }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

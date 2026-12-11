@@ -22,6 +22,7 @@ unit ColorSys;
       named vform. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 
@@ -29,8 +30,9 @@ uses
   SysUtils, Math;
 
 const
-  { Decimal literals (round-trip reprs), not 1.0/3.0 expressions:
-    FPC folds real constant expressions to Single precision. }
+  { Decimal literals (round-trip reprs). Without the project-wide
+    MINFPCONSTPREC directive above, FPC would fold 1.0/3.0-style
+    constant expressions to Single precision; literals are exact. }
   OneThird: Double = 0.3333333333333333;
   OneSixth: Double = 0.16666666666666666;
   TwoThird: Double = 0.6666666666666666;

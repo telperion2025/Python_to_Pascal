@@ -6,6 +6,7 @@ program test_Bisect;
   1 on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, PyTypes, Bisect;

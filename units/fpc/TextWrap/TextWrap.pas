@@ -39,6 +39,7 @@ unit TextWrap;
     - procedural-type Indent predicate -> explicit routine or error code }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

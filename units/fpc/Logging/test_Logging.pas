@@ -7,6 +7,7 @@ program test_Logging;
   mirrored from CPython probe runs). Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, Classes, PyTypes, Logging;

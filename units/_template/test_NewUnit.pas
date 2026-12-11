@@ -3,6 +3,7 @@ program test_NewUnit;
 { Console test runner for NewUnit. Exits 0 on success, non-zero on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, NewUnit;

@@ -18,6 +18,7 @@ unit ReCompiler;
       *_UNI_IGNORE opcode variants. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

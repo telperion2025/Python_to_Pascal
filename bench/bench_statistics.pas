@@ -3,6 +3,7 @@ program bench_statistics;
   Statistics unit. Python counterpart uses the statistics module
   (exact Fraction arithmetic). See bench/README.md. }
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 uses SysUtils, Statistics;
 const
   N = 200000;

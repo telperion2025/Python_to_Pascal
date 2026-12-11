@@ -3,6 +3,7 @@ program bench_formatfloat;
   round-half-even) vs FPC SysUtils.Format baseline, 100k values.
   See bench/README.md for methodology. }
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 uses SysUtils, PyTypes, FormatX;
 const
   N = 100000;

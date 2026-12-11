@@ -4,6 +4,7 @@ program bench_re;
   deterministic generated text. Python counterpart: bench_re.py
   with the same LCG data. See bench/README.md. }
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 uses SysUtils, Re;
 const
   N = 50000;

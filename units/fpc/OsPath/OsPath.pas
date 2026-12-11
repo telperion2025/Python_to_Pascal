@@ -34,6 +34,7 @@ unit OsPath;
   Layers: portable FPC core; SysUtils only for host queries + cwd/env. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

@@ -32,6 +32,7 @@ unit ZoneInfo;
   search-path resolution are FPC backend functions marked as such. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

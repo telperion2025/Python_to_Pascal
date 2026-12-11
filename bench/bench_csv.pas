@@ -1,6 +1,7 @@
 program bench_csv;
 { CSV parse+format benchmark: 50k rows x 4 cols. See bench/README.md. }
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 uses SysUtils, Csv;
 var
   Input: string;

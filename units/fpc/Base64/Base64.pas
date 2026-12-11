@@ -42,6 +42,7 @@ unit Base64;
     - default arguments -> explicit routine variants }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 

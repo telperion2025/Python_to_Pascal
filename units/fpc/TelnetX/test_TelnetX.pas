@@ -3,6 +3,7 @@ program test_TelnetX;
 { Console test runner for the TelnetX unit. Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, TelnetX;

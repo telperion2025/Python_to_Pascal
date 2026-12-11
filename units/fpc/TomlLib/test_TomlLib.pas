@@ -6,6 +6,7 @@ program test_TomlLib;
   Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 uses
   SysUtils, Math, DateTimeX, TomlLib;

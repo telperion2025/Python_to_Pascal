@@ -3,6 +3,7 @@ program bench_sort;
   quicksort (no sort unit exists yet); Python side uses built-in
   sorted() (Timsort in C). See bench/README.md. }
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 uses SysUtils;
 const
   N = 1000000;

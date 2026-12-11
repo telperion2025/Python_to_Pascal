@@ -9,6 +9,7 @@ unit NewUnit;
 }
 
 {$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
 
 interface
 
