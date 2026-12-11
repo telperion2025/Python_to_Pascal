@@ -17,8 +17,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
 | subset | 55 | partial repo port; documented gaps remain |
-| missing | 48 | no repo/shipped unit identified |
-| RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
+| missing | 45 | no repo/shipped unit identified |
+| RTL already | 16 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -80,7 +80,7 @@ Total inventoried public module names: **212**.
 | `errno` | out of scope | — | not currently targeted | curated scope |
 | `faulthandler` | out of scope | — | not currently targeted | curated scope |
 | `fcntl` | out of scope | — | not currently targeted | curated scope |
-| `filecmp` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `filecmp` | RTL already | filecmp | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `fileinput` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `fnmatch` | subset | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | subset | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
@@ -119,13 +119,13 @@ Total inventoried public module names: **212**.
 | `mailcap` | out of scope | — | not currently targeted | curated scope |
 | `marshal` | out of scope | — | not currently targeted | curated scope |
 | `math` | subset | MathX | full scope with documented BigNum/overload deviations | units/fpc + per-unit NOTICE/header |
-| `mimetypes` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `mimetypes` | RTL already | mimetypes | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `mmap` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `modulefinder` | out of scope | — | not currently targeted | curated scope |
 | `msilib` | out of scope | — | not currently targeted | curated scope |
 | `msvcrt` | out of scope | — | not currently targeted | curated scope |
 | `multiprocessing` | needs backend | Threads | threads are not process parallelism | curated backend |
-| `netrc` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `netrc` | RTL already | netrc | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `nis` | out of scope | — | not currently targeted | curated scope |
 | `nntplib` | needs backend | — | backend required | curated backend |
 | `nt` | out of scope | — | not currently targeted | curated scope |

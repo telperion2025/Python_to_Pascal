@@ -376,6 +376,18 @@ required before breadth elsewhere but may be revisited when scheduled.
   (blocks, lists, quotes, reference links, delimiter-stack
   emphasis), 122/122 tests plain + checked, 119-case corpus
   byte-identical to markdown-it 4.2.0 (CommonMark preset).
+  **Mimetypes done 2026-12-11** (70th unit overall; see
+  NOTICE.md): CPython 3.12 mimetypes transliteration,
+  126/126 tests plain + checked, 1,032-case extension
+  differential byte-identical to CPython 3.12.
+  **Netrc done 2026-12-11** (71st unit overall; see
+  NOTICE.md): CPython 3.12 netrc transliteration (lexer,
+  macdef, security check), 71/71 tests plain + checked.
+  **FileCmp done 2026-12-11** (72nd unit overall; see
+  NOTICE.md): CPython 3.12 filecmp transliteration (stat
+  signatures, cache, dircmp phases/reports), 34/34 tests
+  plain + checked. Stdlib mini-tranche (mimetypes/netrc/
+  filecmp) complete.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
