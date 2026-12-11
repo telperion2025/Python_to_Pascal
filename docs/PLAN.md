@@ -269,6 +269,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   **Quopri done 2026-12-11** (43rd ported unit; see NOTICE.md):
   binascii b2a_qp/a2b_qp transliteration, 67/67 tests plain +
   checked, 3,000-case byte-identical differential vs CPython 3.12.
+  **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
+  string constants + capwords + Template subset (Formatter deferred),
+  48/48 tests plain + checked, 2,500-case random differential.
 
 ## Definition of done for an FPC port
 

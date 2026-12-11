@@ -16,9 +16,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 37 | partial repo port; documented gaps remain |
+| subset | 38 | partial repo port; documented gaps remain |
 | missing | 54 | no repo/shipped unit identified |
-| RTL already | 20 | FPC shipped unit exists; verify API/source compatibility |
+| RTL already | 19 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 24 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -188,7 +188,7 @@ Total inventoried public module names: **212**.
 | `ssl` | needs backend | — | backend required | curated backend |
 | `stat` | needs backend | SysUtils + BaseUnix | file attributes + FpStat/FpLstat; backend + API shape required | curated backend |
 | `statistics` | subset | Statistics | incl. NormalDist; scope per NOTICE | units/fpc + per-unit NOTICE/header |
-| `string` | RTL already | StrUtils/SysUtils | string helpers shipped; Python string templates + full API not matched | curated FPC RTL/FCL |
+| `string` | subset | StringX | constants + capwords + Template; Formatter deferred | units/fpc + per-unit NOTICE/header |
 | `stringprep` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `struct` | subset | Struct | binary pack/unpack; documented boundaries | units/fpc + per-unit NOTICE/header |
 | `subprocess` | needs backend | Process | process launching; no Python subprocess match | curated backend |
