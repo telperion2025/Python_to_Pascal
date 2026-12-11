@@ -312,6 +312,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   backend + fphttpclient HTTPS adapter. 52/52 tests plain +
   checked against an embedded local server; extras suite wired
   into run_all_suites.sh and both CI jobs.
+  **Sqlite3 done 2026-12-11** (55th unit overall; see NOTICE.md):
+  sqlite3 DB-API subset over dynamically-loaded libsqlite3
+  (connect/cursor/execute family, qmark+named params, error
+  hierarchy with CPython messages, iterdump), 64/64 tests plain +
+  checked; CI installs libsqlite3-0.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

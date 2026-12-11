@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 48 | partial repo port; documented gaps remain |
+| subset | 49 | partial repo port; documented gaps remain |
 | missing | 50 | no repo/shipped unit identified |
 | RTL already | 17 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 20 | portable core possible; OS/external backend needed |
+| needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -181,7 +181,7 @@ Total inventoried public module names: **212**.
 | `socket` | subset | NetX + NetXSockets | Python-shaped API + real TCP/IPv4; no UDP/TLS; DNS + full socket deferred | units/fpc + per-unit NOTICE/header |
 | `socketserver` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `spwd` | out of scope | — | not currently targeted | curated scope |
-| `sqlite3` | needs backend | sqlite3 | FPC SQLite; not Python sqlite3 API | curated backend |
+| `sqlite3` | subset | Sqlite3 | DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `sre_compile` | out of scope | — | not currently targeted | curated scope |
 | `sre_constants` | out of scope | — | not currently targeted | curated scope |
 | `sre_parse` | out of scope | — | not currently targeted | curated scope |
