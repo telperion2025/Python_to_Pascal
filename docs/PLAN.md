@@ -345,6 +345,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   html.parser subset (event parser + naive tree builder),
   23/23 tests plain + checked; event streams cross-checked
   against CPython 3.12 on a 26-document corpus.
+  **ImageX done 2026-12-11** (63rd unit overall, extras; see
+  NOTICE.md): Pillow-style image subset over fcl-image with a
+  hand-written PNG encoder, 41/41 tests plain + checked,
+  cross-verified with Pillow both directions.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
