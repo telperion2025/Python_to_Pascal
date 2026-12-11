@@ -57,6 +57,7 @@ REPO_MODULES = {
     "re": ("Re", "subset", "parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \\N names)"),
     "quopri": ("Quopri", "subset", "b2a_qp/a2b_qp transliteration over TByteArray; no istext=False"),
     "string": ("StringX", "subset", "constants + capwords + Template; Formatter deferred"),
+    "html": ("Html", "subset", "escape/unescape full table; byte-counted candidate limit"),
     "math": ("MathX", "subset", "full scope with documented BigNum/overload deviations"),
     "random": ("RandomX", "subset", "MT19937; no OS seeding/arbitrary bigints; see NOTICE"),
     "posixpath": ("OsPath", "subset", "pure path functions both flavours; host queries SysUtils-backed; documented gaps"),

@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 38 | partial repo port; documented gaps remain |
-| missing | 54 | no repo/shipped unit identified |
+| subset | 39 | partial repo port; documented gaps remain |
+| missing | 53 | no repo/shipped unit identified |
 | RTL already | 19 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 24 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -98,7 +98,7 @@ Total inventoried public module names: **212**.
 | `hashlib` | RTL already | MD5/SHA1/HMAC | MD5/SHA1 + HMAC-MD5/SHA1 pieces; no unified hashlib; SHA256 not verified in FPC hash | curated FPC RTL/FCL |
 | `heapq` | subset | Heap | Double heapq + merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `hmac` | RTL already | hmac | FPC shipped unit name match; API parity not claimed | PPu scan |
-| `html` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `html` | subset | Html | escape/unescape full table; byte-counted candidate limit | units/fpc + per-unit NOTICE/header |
 | `http` | needs backend | — | backend required | curated backend |
 | `idlelib` | out of scope | — | not currently targeted | curated scope |
 | `imaplib` | needs backend | — | backend required | curated backend |

@@ -1,0 +1,332 @@
+unit Html;
+
+{ Html - Free Pascal port of Python's html module.
+
+  Translated from CPython Lib/html/__init__.py (3.12 branch,
+  SHA 40533a4): escape() and unescape(), with the HTML5 named
+  character reference table in HtmlTables (generated from
+  CPython 3.12 html.entities.html5).
+
+  The unescape scanner transliterates CPython's _charref regex
+  (numeric decimal/hex references with optional semicolon;
+  named candidates of 1..32 chars excluding tab/LF/FF/space/
+  </&#; followed by an optional semicolon) and _replace_charref
+  logic: exact html5 lookup, then longest-prefix lookup, else
+  the source text is left unchanged; numeric references follow
+  the HTML5 invalid-charref remapping and invalid-codepoint
+  dropping rules.
+
+  Documented adaptation: strings are UTF-8 byte strings and the
+  32-char candidate limit counts bytes rather than codepoints
+  (valid references are ASCII, so this only affects exotic
+  over-long non-ASCII candidates). }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+interface
+
+uses
+  SysUtils, PyTypes, HtmlTables;
+
+function HtmlEscape(const S: string; Quote: Boolean = True): string;
+function HtmlUnescape(const S: string): string;
+
+implementation
+
+function ReplaceAll(const S, Old, New: string): string;
+var
+  I, N: Integer;
+begin
+  Result := '';
+  N := Length(Old);
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if Copy(S, I, N) = Old then
+    begin
+      Result := Result + New;
+      I := I + N;
+    end
+    else
+    begin
+      Result := Result + S[I];
+      Inc(I);
+    end;
+  end;
+end;
+
+function HtmlEscape(const S: string; Quote: Boolean = True): string;
+begin
+  Result := ReplaceAll(S, '&', '&amp;');  { Must be done first! }
+  Result := ReplaceAll(Result, '<', '&lt;');
+  Result := ReplaceAll(Result, '>', '&gt;');
+  if Quote then
+  begin
+    Result := ReplaceAll(Result, '"', '&quot;');
+    Result := ReplaceAll(Result, '''', '&#x27;');
+  end;
+end;
+
+function Utf8EncodeCPs(const CPs: array of Integer;
+  StartIdx, Count: Integer): string;
+var
+  I, CP, NBytes, Pos: Integer;
+begin
+  NBytes := 0;
+  for I := StartIdx to StartIdx + Count - 1 do
+  begin
+    CP := CPs[I];
+    if CP < 0 then
+      CP := 0;
+    if CP < $80 then
+      Inc(NBytes)
+    else if CP < $800 then
+      Inc(NBytes, 2)
+    else if CP < $10000 then
+      Inc(NBytes, 3)
+    else
+      Inc(NBytes, 4);
+  end;
+  SetLength(Result, NBytes);
+  Pos := 1;
+  for I := StartIdx to StartIdx + Count - 1 do
+  begin
+    CP := CPs[I];
+    if CP < 0 then
+      CP := 0;
+    if CP < $80 then
+    begin
+      Result[Pos] := AnsiChar(CP);
+      Inc(Pos);
+    end
+    else if CP < $800 then
+    begin
+      Result[Pos] := AnsiChar($C0 or (CP shr 6));
+      Result[Pos + 1] := AnsiChar($80 or (CP and $3F));
+      Inc(Pos, 2);
+    end
+    else if CP < $10000 then
+    begin
+      Result[Pos] := AnsiChar($E0 or (CP shr 12));
+      Result[Pos + 1] := AnsiChar($80 or ((CP shr 6) and $3F));
+      Result[Pos + 2] := AnsiChar($80 or (CP and $3F));
+      Inc(Pos, 3);
+    end
+    else
+    begin
+      Result[Pos] := AnsiChar($F0 or (CP shr 18));
+      Result[Pos + 1] := AnsiChar($80 or ((CP shr 12) and $3F));
+      Result[Pos + 2] := AnsiChar($80 or ((CP shr 6) and $3F));
+      Result[Pos + 3] := AnsiChar($80 or (CP and $3F));
+      Inc(Pos, 4);
+    end;
+  end;
+end;
+
+function FindEntity(const Name: string; out Value: string): Boolean;
+var
+  Lo, Hi, Mid: Integer;
+begin
+  Lo := 0;
+  Hi := HTML5_COUNT - 1;
+  while Lo <= Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if Name < HTML5_NAMES[Mid] then
+      Hi := Mid - 1
+    else if Name > HTML5_NAMES[Mid] then
+      Lo := Mid + 1
+    else
+    begin
+      Value := Utf8EncodeCPs(HTML5_CPS, HTML5_STARTS[Mid],
+        HTML5_STARTS[Mid + 1] - HTML5_STARTS[Mid]);
+      Exit(True);
+    end;
+  end;
+  Value := '';
+  Result := False;
+end;
+
+function InvalidCharref(Num: Integer; out Value: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to HTML5_INVALID_COUNT - 1 do
+    if HTML5_INVALID_NUMS[I] = Num then
+    begin
+      Value := Utf8EncodeCPs(HTML5_INVALID_CPS, I, 1);
+      Exit(True);
+    end;
+  Value := '';
+  Result := False;
+end;
+
+function IsInvalidCodepoint(Num: Integer): Boolean;
+begin
+  if (Num >= 1) and (Num <= 8) then
+    Exit(True);
+  if (Num >= $E) and (Num <= $1F) then
+    Exit(True);
+  if (Num >= $7F) and (Num <= $9F) then
+    Exit(True);
+  if (Num >= $FDD0) and (Num <= $FDEF) then
+    Exit(True);
+  if Num = $B then
+    Exit(True);
+  Result := (Num and $FFFF) >= $FFFE;
+end;
+
+function IsDigitByte(B: Byte): Boolean;
+begin
+  Result := (B >= Ord('0')) and (B <= Ord('9'));
+end;
+
+function HexValByte(B: Byte): Integer;
+begin
+  if (B >= Ord('0')) and (B <= Ord('9')) then
+    Result := B - Ord('0')
+  else if (B >= Ord('a')) and (B <= Ord('f')) then
+    Result := B - Ord('a') + 10
+  else
+    Result := B - Ord('A') + 10;
+end;
+
+function IsNameCharByte(B: Byte): Boolean;
+{ CPython charref class: anything except tab/LF/FF/space/</&#; }
+begin
+  Result := (B <> 9) and (B <> 10) and (B <> 12) and (B <> 32) and
+    (B <> Ord('<')) and (B <> Ord('&')) and (B <> Ord('#')) and
+    (B <> Ord(';'));
+end;
+
+function AppendCodepoint(const R: string; Num: Integer): string;
+begin
+  Result := R;
+  if Num < $80 then
+    Result := Result + Chr(Num)
+  else if Num < $800 then
+    Result := Result + AnsiChar($C0 or (Num shr 6)) +
+      AnsiChar($80 or (Num and $3F))
+  else if Num < $10000 then
+    Result := Result + AnsiChar($E0 or (Num shr 12)) +
+      AnsiChar($80 or ((Num shr 6) and $3F)) +
+      AnsiChar($80 or (Num and $3F))
+  else
+    Result := Result + AnsiChar($F0 or (Num shr 18)) +
+      AnsiChar($80 or ((Num shr 12) and $3F)) +
+      AnsiChar($80 or ((Num shr 6) and $3F)) +
+      AnsiChar($80 or (Num and $3F));
+end;
+
+function NumericReplacement(Num: Integer): string;
+var
+  Value: string;
+begin
+  if InvalidCharref(Num, Value) then
+    Exit(Value);
+  if ((Num >= $D800) and (Num <= $DFFF)) or (Num > $10FFFF) then
+    Exit(AppendCodepoint('', $FFFD));
+  if IsInvalidCodepoint(Num) then
+    Exit('');
+  Result := AppendCodepoint('', Num);
+end;
+
+function HtmlUnescape(const S: string): string;
+var
+  I, J, Num, CandStart, CandEnd, X: Integer;
+  C, Value: string;
+  Found: Boolean;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] <> '&' then
+    begin
+      Result := Result + S[I];
+      Inc(I);
+      Continue;
+    end;
+    { Try to match a character reference at I (the '&'). }
+    if (I + 1 <= Length(S)) and (S[I + 1] = '#') then
+    begin
+      Num := 0;
+      if (I + 2 <= Length(S)) and ((S[I + 2] = 'x') or (S[I + 2] = 'X')) then
+      begin
+        J := I + 3;
+        while (J <= Length(S)) and
+          (((S[J] >= '0') and (S[J] <= '9')) or
+           ((S[J] >= 'a') and (S[J] <= 'f')) or
+           ((S[J] >= 'A') and (S[J] <= 'F'))) do
+        begin
+          if Num <= $10FFFF then
+            Num := Num * 16 + HexValByte(Byte(Ord(S[J])));
+          Inc(J);
+        end;
+        if J > I + 3 then
+        begin
+          if (J <= Length(S)) and (S[J] = ';') then
+            Inc(J);
+          Result := Result + NumericReplacement(Num);
+          I := J;
+          Continue;
+        end;
+      end
+      else if (I + 2 <= Length(S)) and IsDigitByte(Byte(Ord(S[I + 2]))) then
+      begin
+        J := I + 2;
+        while (J <= Length(S)) and IsDigitByte(Byte(Ord(S[J]))) do
+        begin
+          if Num <= $10FFFF then
+            Num := Num * 10 + (Byte(Ord(S[J])) - Ord('0'));
+          Inc(J);
+        end;
+        if (J <= Length(S)) and (S[J] = ';') then
+          Inc(J);
+        Result := Result + NumericReplacement(Num);
+        I := J;
+        Continue;
+      end;
+      { '#' but no valid numeric form: no match; '&' is literal }
+      Result := Result + '&';
+      Inc(I);
+      Continue;
+    end;
+    { named candidate: 1..32 name chars plus optional ';' }
+    CandStart := I + 1;
+    CandEnd := CandStart;
+    while (CandEnd <= Length(S)) and (CandEnd < CandStart + 32) and
+      IsNameCharByte(Byte(Ord(S[CandEnd]))) do
+      Inc(CandEnd);
+    if CandEnd = CandStart then
+    begin
+      Result := Result + '&';
+      Inc(I);
+      Continue;
+    end;
+    if (CandEnd <= Length(S)) and (S[CandEnd] = ';') then
+      Inc(CandEnd);
+    C := Copy(S, CandStart, CandEnd - CandStart);
+    if FindEntity(C, Value) then
+    begin
+      Result := Result + Value;
+    end
+    else
+    begin
+      Found := False;
+      for X := Length(C) - 1 downto 2 do
+        if FindEntity(Copy(C, 1, X), Value) then
+        begin
+          Result := Result + Value + Copy(C, X + 1, Length(C) - X);
+          Found := True;
+          Break;
+        end;
+      if not Found then
+        Result := Result + '&' + C;
+    end;
+    I := CandEnd;
+  end;
+end;
+
+end.
