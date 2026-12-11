@@ -234,10 +234,14 @@ end;
 
 function ReDecodeUTF8(const S: string): TIntArray;
 var
-  I, B, CP, Extra, J: Integer;
+  I, B, CP, Extra, J, N: Integer;
   Valid: Boolean;
 begin
+  { Codepoint count is at most the byte count: allocate once up front
+    instead of growing the array per character. }
   Result := nil;
+  SetLength(Result, Length(S));
+  N := 0;
   I := 1;
   while I <= Length(S) do
   begin
@@ -291,18 +295,20 @@ begin
         else if (CP >= $D800) and (CP <= $DFFF) then Valid := False;
       end;
     end;
-    SetLength(Result, Length(Result) + 1);
     if Valid then
     begin
-      Result[High(Result)] := CP;
+      Result[N] := CP;
+      Inc(N);
       Inc(I, Extra + 1);
     end
     else
     begin
-      Result[High(Result)] := B;
+      Result[N] := B;
+      Inc(N);
       Inc(I);
     end;
   end;
+  SetLength(Result, N);
 end;
 
 function ReEncodeCP(CP: Integer): string;
@@ -340,12 +346,61 @@ end;
 function ReEncodeCPs(const CPs: array of Integer;
   StartIdx, Count: Integer): string;
 var
-  I: Integer;
+  I, CP, NBytes, Pos: Integer;
 begin
-  Result := '';
+  { Size the result exactly, then fill bytes directly (same byte
+    formulas as ReEncodeCP) instead of concatenating per codepoint. }
+  NBytes := 0;
   for I := StartIdx to StartIdx + Count - 1 do
     if (I >= 0) and (I <= High(CPs)) then
-      Result := Result + ReEncodeCP(CPs[I]);
+    begin
+      CP := CPs[I];
+      if CP < 0 then
+        CP := 0;
+      if CP < $80 then
+        Inc(NBytes)
+      else if CP < $800 then
+        Inc(NBytes, 2)
+      else if CP < $10000 then
+        Inc(NBytes, 3)
+      else
+        Inc(NBytes, 4);
+    end;
+  SetLength(Result, NBytes);
+  Pos := 1;
+  for I := StartIdx to StartIdx + Count - 1 do
+    if (I >= 0) and (I <= High(CPs)) then
+    begin
+      CP := CPs[I];
+      if CP < 0 then
+        CP := 0;
+      if CP < $80 then
+      begin
+        Result[Pos] := AnsiChar(CP);
+        Inc(Pos);
+      end
+      else if CP < $800 then
+      begin
+        Result[Pos] := AnsiChar($C0 or (CP shr 6));
+        Result[Pos + 1] := AnsiChar($80 or (CP and $3F));
+        Inc(Pos, 2);
+      end
+      else if CP < $10000 then
+      begin
+        Result[Pos] := AnsiChar($E0 or (CP shr 12));
+        Result[Pos + 1] := AnsiChar($80 or ((CP shr 6) and $3F));
+        Result[Pos + 2] := AnsiChar($80 or (CP and $3F));
+        Inc(Pos, 3);
+      end
+      else
+      begin
+        Result[Pos] := AnsiChar($F0 or (CP shr 18));
+        Result[Pos + 1] := AnsiChar($80 or ((CP shr 12) and $3F));
+        Result[Pos + 2] := AnsiChar($80 or ((CP shr 6) and $3F));
+        Result[Pos + 3] := AnsiChar($80 or (CP and $3F));
+        Inc(Pos, 4);
+      end;
+    end;
 end;
 
 { ---- parse state ---- }

@@ -24,9 +24,16 @@ unit Re;
       buffer per pattern (cache keyed by buffer identity; strings
       over 1 MiB are not retained, and ClearDecodeCache releases the
       cached subject explicitly), and the
-      512-entry compile cache is a hash table guarded by a recursive
-      critical section (eviction clears wholesale; evicted pattern
-      objects are abandoned, never freed while possibly referenced).
+      compile cache is a 1024-slot hash table guarded by a recursive
+      critical section (eviction clears wholesale at 700 entries;
+      evicted pattern objects are abandoned, never freed while
+      possibly referenced).
+    - Performance: one VM workspace is allocated per top-level
+      operation and reused across start positions; findall/sub/split
+      extract spans directly without creating match objects; search
+      skips positions by mandatory literal prefix (or first-char
+      predicate); UTF-8 decode/encode are presized single
+      allocations. bench/bench_re.pas measures the result. 
     - finditer/findall are materialized arrays (no lazy iterator).
     - findall with more than one group joins each match's groups with
       a Unit Separator character (FindAllGroups gives the structured
@@ -90,12 +97,21 @@ type
     FPredCh: Integer;
     FPredMode: Integer;
     FPredCharset: Integer;
+    FPrefixCPs: TIntArray;    { mandatory literal prefix, len >= 2 }
+    FPrefixModes: TIntArray;
     function DecodeCached(const S: string): TIntArray;
     procedure ComputeFirstPredicate;
     function TryAt(const SubjectCPs: TIntArray; StartPos, Limit: Integer;
       RequireEnd, MustAdvance: Boolean; RealLength: Integer): TReMatch;
     function SearchCPs(const SubjectCPs: TIntArray; Limit: Integer;
       FromPos: Integer; MustAdv: Boolean): TReMatch;
+    function TryAtRun(const SubjectCPs: TIntArray; StartPos, Limit: Integer;
+      RequireEnd, MustAdvance: Boolean; RealLength: Integer;
+      var WS: TReVMWorkspace; var Saves: TIntArray;
+      out EndPos, LastGroup: Integer): Boolean;
+    function SearchRunWS(const SubjectCPs: TIntArray; Limit: Integer;
+      FromPos: Integer; MustAdv: Boolean; var WS: TReVMWorkspace;
+      var Saves: TIntArray; out AttemptStart, LastGroup: Integer): Boolean;
     function MakeMatch(const SubjectCPs: TIntArray; const Saves: TIntArray;
       LastGroup, PosParam, EndParam: Integer): TReMatch;
   end;
@@ -429,6 +445,33 @@ var
 begin
   FPredKind := 0;
   FPredCharset := -1;
+  { Mandatory literal prefix: straight-line OP_LITERAL sequence from
+    the start (OP_SAVE/OP_AT consume nothing, so skipping them keeps
+    the prefix a necessary condition for a match at a position). }
+  FPrefixCPs := nil;
+  FPrefixModes := nil;
+  I := 1;  { skip whole-match Save }
+  while I <= High(FProg.Code) do
+  begin
+    Instr := FProg.Code[I];
+    if Instr.Op = OP_LITERAL then
+    begin
+      SetLength(FPrefixCPs, Length(FPrefixCPs) + 1);
+      SetLength(FPrefixModes, Length(FPrefixModes) + 1);
+      FPrefixCPs[High(FPrefixCPs)] := Instr.Ch;
+      FPrefixModes[High(FPrefixModes)] := Instr.X;
+      Inc(I);
+    end
+    else if (Instr.Op = OP_SAVE) or (Instr.Op = OP_AT) then
+      Inc(I)
+    else
+      Break;
+  end;
+  if Length(FPrefixCPs) < 2 then
+  begin
+    FPrefixCPs := nil;
+    FPrefixModes := nil;
+  end;
   I := 1;  { skip whole-match Save }
   while I <= High(FProg.Code) do
   begin
@@ -509,34 +552,89 @@ begin
     PosParam, EndParam, LastGroup);
 end;
 
+function GroupTextRun(const CPs: TIntArray; const Saves: TIntArray;
+  Idx: Integer): string;
+var
+  S0, E0: Integer;
+begin
+  S0 := Saves[Idx * 2];
+  E0 := Saves[Idx * 2 + 1];
+  if (S0 < 0) or (E0 < 0) then
+    Exit('');
+  Result := ReEncodeCPs(CPs, S0, E0 - S0);
+end;
+
+function TRePattern.TryAtRun(const SubjectCPs: TIntArray;
+  StartPos, Limit: Integer; RequireEnd, MustAdvance: Boolean;
+  RealLength: Integer; var WS: TReVMWorkspace; var Saves: TIntArray;
+  out EndPos, LastGroup: Integer): Boolean;
+var
+  I: Integer;
+begin
+  if Length(Saves) <> 2 * (Groups + 1) then
+    SetLength(Saves, 2 * (Groups + 1));
+  for I := 0 to High(Saves) do
+    Saves[I] := -1;
+  Result := ReVMMatchRangeWS(FProg, SubjectCPs, 0, High(FProg.Code),
+    StartPos, Limit, RealLength, RequireEnd, MustAdvance, Saves, EndPos,
+    LastGroup, WS);
+end;
+
 function TRePattern.TryAt(const SubjectCPs: TIntArray;
   StartPos, Limit: Integer; RequireEnd, MustAdvance: Boolean;
   RealLength: Integer): TReMatch;
 var
-  Saves: TIntArray;
+  Saves, Owned: TIntArray;
   EndPos, LastGroup, I: Integer;
   Ok: Boolean;
+  WS: TReVMWorkspace;
 begin
   Result := nil;
-  SetLength(Saves, 2 * (Groups + 1));
-  for I := 0 to High(Saves) do
-    Saves[I] := -1;
-  Ok := ReVMMatchRange(FProg, SubjectCPs, 0, High(FProg.Code),
-    StartPos, Limit, RealLength, RequireEnd, MustAdvance, Saves, EndPos,
-    LastGroup);
+  Saves := nil;
+  FillChar(WS, SizeOf(WS), 0);
+  Ok := TryAtRun(SubjectCPs, StartPos, Limit, RequireEnd, MustAdvance,
+    RealLength, WS, Saves, EndPos, LastGroup);
   if Ok then
-    Result := MakeMatch(SubjectCPs, Saves, LastGroup, StartPos, Limit);
+  begin
+    { The match owns its saves; the workspace slot buffer is reused. }
+    Owned := nil;
+    SetLength(Owned, Length(Saves));
+    for I := 0 to High(Saves) do
+      Owned[I] := Saves[I];
+    Result := MakeMatch(SubjectCPs, Owned, LastGroup, StartPos, Limit);
+  end;
 end;
 
-function TRePattern.SearchCPs(const SubjectCPs: TIntArray;
-  Limit: Integer; FromPos: Integer; MustAdv: Boolean): TReMatch;
+function TRePattern.SearchRunWS(const SubjectCPs: TIntArray;
+  Limit: Integer; FromPos: Integer; MustAdv: Boolean;
+  var WS: TReVMWorkspace; var Saves: TIntArray;
+  out AttemptStart, LastGroup: Integer): Boolean;
 var
-  S: Integer;
+  S, EndPos, K: Integer;
+  PrefOK: Boolean;
 begin
-  Result := nil;
+  Result := False;
+  AttemptStart := FromPos;
+  LastGroup := 0;
   for S := FromPos to Limit do
   begin
-    if (FPredKind <> 0) and (S < Length(SubjectCPs)) then
+    if Length(FPrefixCPs) >= 2 then
+    begin
+      { Mandatory literal prefix must occur at S (within Limit). }
+      if S + Length(FPrefixCPs) > Limit then
+        Continue;
+      PrefOK := True;
+      for K := 0 to High(FPrefixCPs) do
+        if not ReFoldEq(FPrefixCPs[K], SubjectCPs[S + K],
+          FPrefixModes[K]) then
+        begin
+          PrefOK := False;
+          Break;
+        end;
+      if not PrefOK then
+        Continue;
+    end
+    else if (FPredKind <> 0) and (S < Length(SubjectCPs)) then
     begin
       if FPredKind = 1 then
       begin
@@ -549,10 +647,35 @@ begin
     end
     else if (FPredKind <> 0) and (S >= Length(SubjectCPs)) then
       Continue;
-    Result := TryAt(SubjectCPs, S, Limit, False,
-      MustAdv and (S = FromPos), Length(SubjectCPs));
-    if Assigned(Result) then
+    if TryAtRun(SubjectCPs, S, Limit, False,
+      MustAdv and (S = FromPos), Length(SubjectCPs), WS, Saves, EndPos,
+      LastGroup) then
+    begin
+      AttemptStart := S;
+      Result := True;
       Exit;
+    end;
+  end;
+end;
+
+function TRePattern.SearchCPs(const SubjectCPs: TIntArray;
+  Limit: Integer; FromPos: Integer; MustAdv: Boolean): TReMatch;
+var
+  Saves, Owned: TIntArray;
+  WS: TReVMWorkspace;
+  AttemptStart, LastGroup, I: Integer;
+begin
+  Result := nil;
+  Saves := nil;
+  FillChar(WS, SizeOf(WS), 0);
+  if SearchRunWS(SubjectCPs, Limit, FromPos, MustAdv, WS, Saves,
+    AttemptStart, LastGroup) then
+  begin
+    Owned := nil;
+    SetLength(Owned, Length(Saves));
+    for I := 0 to High(Saves) do
+      Owned[I] := Saves[I];
+    Result := MakeMatch(SubjectCPs, Owned, LastGroup, AttemptStart, Limit);
   end;
 end;
 
@@ -625,50 +748,75 @@ end;
 
 function TRePattern.FindIter(const S: string): TReMatchList;
 var
-  CPs: TIntArray;
-  Pos, Len: Integer;
+  CPs, Saves, Owned: TIntArray;
+  Pos, Len, AttemptStart, LastGroup, MStart, MEnd, I: Integer;
   M: TReMatch;
   MustAdv: Boolean;
+  WS: TReVMWorkspace;
 begin
   Result := nil;
+  Saves := nil;
+  FillChar(WS, SizeOf(WS), 0);
   CPs := DecodeCached(S);
   Len := Length(CPs);
   Pos := 0;
   MustAdv := False;
   while Pos <= Len do
   begin
-    M := SearchCPs(CPs, Len, Pos, MustAdv);
-    if M = nil then
+    if not SearchRunWS(CPs, Len, Pos, MustAdv, WS, Saves, AttemptStart,
+      LastGroup) then
       Break;
+    MStart := Saves[0];
+    MEnd := Saves[1];
+    Owned := nil;
+    SetLength(Owned, Length(Saves));
+    for I := 0 to High(Saves) do
+      Owned[I] := Saves[I];
+    M := MakeMatch(CPs, Owned, LastGroup, AttemptStart, Len);
     M.SubjectStr := S;
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := M;
-    MustAdv := M.EndOf(0) = M.Start(0);
-    Pos := M.EndOf(0);
+    MustAdv := MEnd = MStart;
+    Pos := MEnd;
   end;
 end;
 
 function TRePattern.FindAllGroups(const S: string): TReStringMatches;
 var
-  Matches: TReMatchList;
-  I, G: Integer;
+  CPs, Saves: TIntArray;
+  Len, Pos, AttemptStart, LastGroup, MStart, MEnd, I, G: Integer;
+  MustAdv: Boolean;
+  WS: TReVMWorkspace;
 begin
   Result := nil;
-  Matches := FindIter(S);
-  SetLength(Result, Length(Matches));
-  for I := 0 to High(Matches) do
+  Saves := nil;
+  FillChar(WS, SizeOf(WS), 0);
+  CPs := DecodeCached(S);
+  Len := Length(CPs);
+  Pos := 0;
+  MustAdv := False;
+  while Pos <= Len do
   begin
+    if not SearchRunWS(CPs, Len, Pos, MustAdv, WS, Saves, AttemptStart,
+      LastGroup) then
+      Break;
+    MStart := Saves[0];
+    MEnd := Saves[1];
+    SetLength(Result, Length(Result) + 1);
+    I := High(Result);
     if Groups = 0 then
     begin
       SetLength(Result[I], 1);
-      Result[I][0] := Matches[I].Group(0);
+      Result[I][0] := GroupTextRun(CPs, Saves, 0);
     end
     else
     begin
       SetLength(Result[I], Groups);
       for G := 1 to Groups do
-        Result[I][G - 1] := Matches[I].Group(G);
+        Result[I][G - 1] := GroupTextRun(CPs, Saves, G);
     end;
+    MustAdv := MEnd = MStart;
+    Pos := MEnd;
   end;
 end;
 
@@ -699,14 +847,15 @@ begin
   end;
 end;
 
-function ExpandParts(M: TReMatch; const Parts: TReTemplateParts): string;
+function ExpandParts(const CPs: TIntArray; const Saves: TIntArray;
+  const Parts: TReTemplateParts): string;
 var
   I: Integer;
 begin
   Result := '';
   for I := 0 to High(Parts) do
     if Parts[I].IsGroup then
-      Result := Result + M.Group(Parts[I].Group)
+      Result := Result + GroupTextRun(CPs, Saves, Parts[I].Group)
     else
       Result := Result + Parts[I].Text;
 end;
@@ -715,19 +864,22 @@ function DoSub(Pat: TRePattern; const Repl, S: string;
   Count: Integer): TSubstResult;
 var
   Parts: TReTemplateParts;
-  CPs: TIntArray;
+  CPs, Saves: TIntArray;
   Len, Pos, Last, Num: Integer;
-  M: TReMatch;
+  AttemptStart, LastGroup, MStart, MEnd: Integer;
   MustAdv: Boolean;
   GroupNames: TStringArray;
   GroupIds: TIntArray;
   I: Integer;
   B: TStringBuilder;
+  WS: TReVMWorkspace;
 begin
   BuildGroupNameArrays(Pat, GroupNames, GroupIds);
   Parts := ReParseTemplate(Repl, Pat.Groups, GroupNames, GroupIds);
   CPs := Pat.DecodeCached(S);
   Len := Length(CPs);
+  Saves := nil;
+  FillChar(WS, SizeOf(WS), 0);
   SBInit(B);
   Result.Num := 0;
   Pos := 0;
@@ -737,16 +889,17 @@ begin
   begin
     if (Count > 0) and (Result.Num >= Count) then
       Break;
-    M := Pat.SearchCPs(CPs, Len, Pos, MustAdv);
-    if M = nil then
+    if not Pat.SearchRunWS(CPs, Len, Pos, MustAdv, WS, Saves, AttemptStart,
+      LastGroup) then
       Break;
-    M.SubjectStr := S;
-    SBAppend(B, ReEncodeCPs(CPs, Last, M.Start(0) - Last));
-    SBAppend(B, ExpandParts(M, Parts));
+    MStart := Saves[0];
+    MEnd := Saves[1];
+    SBAppend(B, ReEncodeCPs(CPs, Last, MStart - Last));
+    SBAppend(B, ExpandParts(CPs, Saves, Parts));
     Inc(Result.Num);
-    Last := M.EndOf(0);
-    MustAdv := M.EndOf(0) = M.Start(0);
-    Pos := M.EndOf(0);
+    Last := MEnd;
+    MustAdv := MEnd = MStart;
+    Pos := MEnd;
   end;
   SBAppend(B, ReEncodeCPs(CPs, Last, Len - Last));
   Result.Text := SBToString(B);
@@ -769,12 +922,15 @@ end;
 
 function TRePattern.Split(const S: string; MaxSplit: Integer): TStringArray;
 var
-  CPs: TIntArray;
+  CPs, Saves: TIntArray;
   Len, Pos, Last, NumSplits, G: Integer;
-  M: TReMatch;
+  AttemptStart, LastGroup, MStart, MEnd: Integer;
   MustAdv: Boolean;
+  WS: TReVMWorkspace;
 begin
   Result := nil;
+  Saves := nil;
+  FillChar(WS, SizeOf(WS), 0);
   CPs := DecodeCached(S);
   Len := Length(CPs);
   Pos := 0;
@@ -785,21 +941,22 @@ begin
   begin
     if (MaxSplit > 0) and (NumSplits >= MaxSplit) then
       Break;
-    M := SearchCPs(CPs, Len, Pos, MustAdv);
-    if M = nil then
+    if not SearchRunWS(CPs, Len, Pos, MustAdv, WS, Saves, AttemptStart,
+      LastGroup) then
       Break;
-    M.SubjectStr := S;
+    MStart := Saves[0];
+    MEnd := Saves[1];
     SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := ReEncodeCPs(CPs, Last, M.Start(0) - Last);
+    Result[High(Result)] := ReEncodeCPs(CPs, Last, MStart - Last);
     for G := 1 to Groups do
     begin
       SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := M.Group(G);
+      Result[High(Result)] := GroupTextRun(CPs, Saves, G);
     end;
     Inc(NumSplits);
-    Last := M.EndOf(0);
-    MustAdv := M.EndOf(0) = M.Start(0);
-    Pos := M.EndOf(0);
+    Last := MEnd;
+    MustAdv := MEnd = MStart;
+    Pos := MEnd;
   end;
   SetLength(Result, Length(Result) + 1);
   Result[High(Result)] := ReEncodeCPs(CPs, Last, Len - Last);

@@ -32,7 +32,7 @@ builder and Statistics insertion-sort fixes below were found this way).
 | sort | sort 1M LCG ints | 69.8 | 259.4 (`sorted`, Timsort) | FPC side is in-bench quicksort (no sort unit yet); checksums equal |
 | statistics | mean+median+stdev, 200k doubles | 58.9 | 234.6 (`statistics`, exact) | identical results to 4 dp. Caught+fixed our O(n²) insertion sort: 6,888 ms → 59 ms |
 | ndarray | arange(1M)·1.5+2.25, sum | 25.6 | 7.0 (NumPy) | identical sum |
-| re | log-line findall (50k lines), `\s+` sub + split over 3.7 MB | 2490 / 3297 / 2215 | 58 / 166 / 141 (`re` C engine) | identical checksums; Pascal VM is ~15–40× slower than CPython's C engine on these, but linear (REPEAT_ONE fast loop + first-char search skip keep long-text cases flat) |
+| re | log-line findall (50k lines), `\s+` sub + split over 3.7 MB | 278 / 242 / 302 | 59 / 167 / 141 (`re` C engine) | identical checksums; ~1.5–4.7× slower than CPython's C engine after the 2026-12-11 profile-guided fixes (per-operation VM workspace reuse instead of per-position allocation, 128-bit ASCII charset bitmaps, ASCII category fast paths, presized UTF-8 decode/encode, literal-prefix search skip; was 2490/3297/2215). Still exponential on nested-quantifier catastrophes like CPython's backtracker |
 
 ## Pairs
 

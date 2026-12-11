@@ -8,7 +8,14 @@ unit ReVM;
   bound (anchors BEGINNING/END_STRING are relative to the real
   string start/end passed via StartPos=0 semantics: BEGINNING
   checks SP=0 of the full subject, END_STRING checks SP=Limit
-  only when Limit is the real end - callers pass RealLength). }
+  only when Limit is the real end - callers pass RealLength).
+  Performance: ReVMMatchRangeWS runs on a caller-owned workspace
+  (backtrack stack states and per-depth saves/counters buffers,
+  reused across start positions; assert subprograms nest at depth
+  < 8 sharing the stack above a base offset). On success the
+  caller's Saves aliases the depth-0 slot buffer - callers that
+  retain a match must copy it (Re.pas does). Instructions are read
+  in place (Prog.Code[PC]) rather than copied per step. }
 
 {$mode objfpc}{$H+}
 
@@ -17,12 +24,44 @@ interface
 uses
   SysUtils, PyTypes, ReCompiler, ReTables;
 
+type
+  TVMState = record
+    PC: Integer;
+    SP: Integer;
+    Saves: TIntArray;
+    Counters: TIntArray;
+    IterStarts: TIntArray;
+    AtomStack: TIntArray;
+    LastGroup: Integer;
+    Kind: Integer;      { 0 normal, 1 repeat-one retry }
+    RepNext: Int64;
+    RepStep: Integer;
+    RepBound: Int64;
+    RepStart: Integer;
+    RepExit: Integer;
+  end;
+
+TReVMWorkspace = record
+  Stack: array of TVMState;
+  SlotSaves: array[0..7] of TIntArray;
+  SlotCounters: array[0..7] of TIntArray;
+  SlotIterStarts: array[0..7] of TIntArray;
+end;
+PReVMWorkspace = ^TReVMWorkspace;
+
 function ReVMMatchRange(Prog: TReProgram;
   const Subject: TIntArray; RangeStart, RangeEnd: Integer;
   StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
   MustAdvance: Boolean;
   var Saves: TIntArray; out EndPos: Integer;
   out LastGroup: Integer): Boolean;
+
+function ReVMMatchRangeWS(Prog: TReProgram;
+  const Subject: TIntArray; RangeStart, RangeEnd: Integer;
+  StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
+  MustAdvance: Boolean;
+  var Saves: TIntArray; out EndPos: Integer;
+  out LastGroup: Integer; var WS: TReVMWorkspace): Boolean;
 
 function ReUniLower(CP: Integer): Integer;
 function ReUniUpper(CP: Integer): Integer;
@@ -100,17 +139,22 @@ end;
 
 function IsWordCP(CP: Integer; AsciiOnly: Boolean): Boolean;
 begin
-  if AsciiOnly then
+  if CP < 128 then
+    { Unicode and ASCII word definitions coincide below 128 }
     Result := ((CP >= 48) and (CP <= 57)) or ((CP >= 65) and (CP <= 90)) or
       ((CP >= 97) and (CP <= 122)) or (CP = 95)
+  else if AsciiOnly then
+    Result := False
   else
     Result := InRanges(RE_WORD_RANGES, CP);
 end;
 
 function IsDigitCP(CP: Integer; AsciiOnly: Boolean): Boolean;
 begin
-  if AsciiOnly then
+  if CP < 128 then
     Result := (CP >= 48) and (CP <= 57)
+  else if AsciiOnly then
+    Result := False
   else
     Result := InRanges(RE_DIGIT_RANGES, CP);
 end;
@@ -118,7 +162,10 @@ end;
 function IsSpaceCP(CP: Integer; AsciiOnly: Boolean): Boolean;
 begin
   if AsciiOnly then
-    Result := CP in [9, 10, 11, 12, 13, 32]
+    Result := ((CP >= 9) and (CP <= 13)) or (CP = 32)
+  else if CP < 128 then
+    { Unicode space below 128 also includes FS/GS/RS/US (28..31) }
+    Result := ((CP >= 9) and (CP <= 13)) or (CP >= 28) and (CP <= 32)
   else
     Result := InRanges(RE_SPACE_RANGES, CP);
 end;
@@ -189,6 +236,13 @@ function CharsetRawMatch(const CS: TReCharset; CP: Integer): Boolean;
 var
   I: Integer;
 begin
+  if CP < 128 then
+  begin
+    if CP < 64 then
+      Exit(((CS.AsciiLo shr UInt32(CP)) and UInt64(1)) <> 0)
+    else
+      Exit(((CS.AsciiHi shr UInt32(CP - 64)) and UInt64(1)) <> 0);
+  end;
   for I := 0 to High(CS.RangesLo) do
     if (CP >= CS.RangesLo[I]) and (CP <= CS.RangesHi[I]) then
       Exit(True);
@@ -233,23 +287,6 @@ begin
     Result := Found;
 end;
 
-type
-  TVMState = record
-    PC: Integer;
-    SP: Integer;
-    Saves: TIntArray;
-    Counters: TIntArray;
-    IterStarts: TIntArray;
-    AtomStack: TIntArray;
-    LastGroup: Integer;
-    Kind: Integer;      { 0 normal, 1 repeat-one retry }
-    RepNext: Int64;
-    RepStep: Integer;
-    RepBound: Int64;
-    RepStart: Integer;
-    RepExit: Integer;
-  end;
-
 function CloneInts(const A: TIntArray): TIntArray;
 var
   I: Integer;
@@ -258,6 +295,32 @@ begin
   SetLength(Result, Length(A));
   for I := 0 to High(A) do
     Result[I] := A[I];
+end;
+
+procedure CopyIntsInto(var Dst: TIntArray; const Src: TIntArray);
+begin
+  if Length(Dst) < Length(Src) then
+    SetLength(Dst, Length(Src));
+  if Length(Src) > 0 then
+    Move(Src[0], Dst[0], Length(Src) * SizeOf(Integer));
+  SetLength(Dst, Length(Src));
+end;
+
+procedure CloneIntoState(var Dst: TVMState; const Src: TVMState);
+begin
+  Dst.PC := Src.PC;
+  Dst.SP := Src.SP;
+  Dst.LastGroup := Src.LastGroup;
+  Dst.Kind := Src.Kind;
+  Dst.RepNext := Src.RepNext;
+  Dst.RepStep := Src.RepStep;
+  Dst.RepBound := Src.RepBound;
+  Dst.RepStart := Src.RepStart;
+  Dst.RepExit := Src.RepExit;
+  CopyIntsInto(Dst.Saves, Src.Saves);
+  CopyIntsInto(Dst.Counters, Src.Counters);
+  CopyIntsInto(Dst.IterStarts, Src.IterStarts);
+  CopyIntsInto(Dst.AtomStack, Src.AtomStack);
 end;
 
 function CloneState(const S: TVMState): TVMState;
@@ -301,22 +364,24 @@ begin
   Result := FoldEq(PatCP, SubjCP, Mode);
 end;
 
-function ReVMMatchRange(Prog: TReProgram;
+function RunCore(Prog: TReProgram;
   const Subject: TIntArray; RangeStart, RangeEnd: Integer;
   StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
   MustAdvance: Boolean;
   var Saves: TIntArray; out EndPos: Integer;
-  out LastGroup: Integer): Boolean;
+  out LastGroup: Integer;
+  WS: PReVMWorkspace; Depth: Integer; Base: Integer): Boolean;
 var
   Stack: array of TVMState;
   StackLen: Integer;
   Cur: TVMState;
-  Instr: TReInstr;
   Failed: Boolean;
   I: Integer;
   AttemptSaves: TIntArray;
   AttemptEnd, AttemptLastGroup: Integer;
   UnitInstr: TReInstr;
+  UseWS: Boolean;
+  NextWS: PReVMWorkspace;
   TmpSP, OrigSP: Integer;
   N64, Cand, NextN: Int64;
   Ok: Boolean;
@@ -325,28 +390,66 @@ var
 
   procedure PushState(const S: TVMState);
   begin
-    if StackLen >= Length(Stack) then
-      SetLength(Stack, (Length(Stack) * 2) + 16);
-    Stack[StackLen] := CloneState(S);
+    if UseWS then
+    begin
+      if StackLen >= Length(WS^.Stack) then
+      begin
+        SetLength(WS^.Stack, (Length(WS^.Stack) * 2) + 16);
+        Stack := WS^.Stack;
+      end;
+      CloneIntoState(Stack[StackLen], S);
+    end
+    else
+    begin
+      if StackLen >= Length(Stack) then
+        SetLength(Stack, (Length(Stack) * 2) + 16);
+      Stack[StackLen] := CloneState(S);
+    end;
     Inc(StackLen);
   end;
 
 begin
   Result := False;
   EndPos := StartPos;
-  Stack := nil;
-  SetLength(Stack, 64);
-  StackLen := 0;
+  UseWS := (WS <> nil) and (Depth < 8);
   FillChar(Cur, SizeOf(Cur), 0);
   Cur.PC := RangeStart;
   Cur.SP := StartPos;
-  Cur.Saves := CloneInts(Saves);
-  SetLength(Cur.Counters, Prog.CounterCount);
-  SetLength(Cur.IterStarts, Prog.CounterCount);
-  for I := 0 to High(Cur.Counters) do
+  if UseWS then
   begin
-    Cur.Counters[I] := 0;
-    Cur.IterStarts[I] := -1;
+    Stack := WS^.Stack;
+    StackLen := Base;
+    if Length(WS^.SlotSaves[Depth]) < Length(Saves) then
+      SetLength(WS^.SlotSaves[Depth], Length(Saves));
+    SetLength(WS^.SlotSaves[Depth], Length(Saves));
+    if Length(Saves) > 0 then
+      Move(Saves[0], WS^.SlotSaves[Depth][0], Length(Saves) * SizeOf(Integer));
+    Cur.Saves := WS^.SlotSaves[Depth];
+    if Length(WS^.SlotCounters[Depth]) <> Prog.CounterCount then
+      SetLength(WS^.SlotCounters[Depth], Prog.CounterCount);
+    Cur.Counters := WS^.SlotCounters[Depth];
+    if Length(WS^.SlotIterStarts[Depth]) <> Prog.CounterCount then
+      SetLength(WS^.SlotIterStarts[Depth], Prog.CounterCount);
+    Cur.IterStarts := WS^.SlotIterStarts[Depth];
+    for I := 0 to Prog.CounterCount - 1 do
+    begin
+      Cur.Counters[I] := 0;
+      Cur.IterStarts[I] := -1;
+    end;
+  end
+  else
+  begin
+    Stack := nil;
+    SetLength(Stack, 16);
+    StackLen := 0;
+    Cur.Saves := CloneInts(Saves);
+    SetLength(Cur.Counters, Prog.CounterCount);
+    SetLength(Cur.IterStarts, Prog.CounterCount);
+    for I := 0 to High(Cur.Counters) do
+    begin
+      Cur.Counters[I] := 0;
+      Cur.IterStarts[I] := -1;
+    end;
   end;
   Cur.AtomStack := nil;
   Cur.LastGroup := 0;
@@ -366,10 +469,11 @@ begin
         Saves := Cur.Saves;
         EndPos := Cur.SP;
         LastGroup := Cur.LastGroup;
+        if UseWS then
+          WS^.Stack := Stack;
         Exit(True);
       end;
-      Instr := Prog.Code[Cur.PC];
-      case Instr.Op of
+      case Prog.Code[Cur.PC].Op of
         OP_SUCCESS:
           begin
             if (RequireEnd and (Cur.SP <> Limit)) or
@@ -381,11 +485,13 @@ begin
             Saves := Cur.Saves;
             EndPos := Cur.SP;
             LastGroup := Cur.LastGroup;
+            if UseWS then
+              WS^.Stack := Stack;
             Exit(True);
           end;
         OP_LITERAL:
           if (Cur.SP < Limit) and
-            FoldEq(Instr.Ch, Subject[Cur.SP], Instr.X) then
+            FoldEq(Prog.Code[Cur.PC].Ch, Subject[Cur.SP], Prog.Code[Cur.PC].X) then
           begin
             Inc(Cur.SP);
             Inc(Cur.PC);
@@ -394,7 +500,7 @@ begin
             Failed := True;
         OP_NOT_LITERAL:
           if (Cur.SP < Limit) and
-            (not FoldEq(Instr.Ch, Subject[Cur.SP], Instr.X)) then
+            (not FoldEq(Prog.Code[Cur.PC].Ch, Subject[Cur.SP], Prog.Code[Cur.PC].X)) then
           begin
             Inc(Cur.SP);
             Inc(Cur.PC);
@@ -419,7 +525,7 @@ begin
             Failed := True;
         OP_CLASS:
           if (Cur.SP < Limit) and
-            CharsetMatch(Prog.Charsets[Instr.CharsetIdx], Subject[Cur.SP]) then
+            CharsetMatch(Prog.Charsets[Prog.Code[Cur.PC].CharsetIdx], Subject[Cur.SP]) then
           begin
             Inc(Cur.SP);
             Inc(Cur.PC);
@@ -428,22 +534,22 @@ begin
             Failed := True;
         OP_SAVE:
           begin
-            Cur.Saves[Instr.X] := Cur.SP;
-            if Odd(Instr.X) and (Instr.X > 1) then
-              Cur.LastGroup := Instr.X div 2;
+            Cur.Saves[Prog.Code[Cur.PC].X] := Cur.SP;
+            if Odd(Prog.Code[Cur.PC].X) and (Prog.Code[Cur.PC].X > 1) then
+              Cur.LastGroup := Prog.Code[Cur.PC].X div 2;
             Inc(Cur.PC);
           end;
         OP_SPLIT:
           begin
             PushState(Cur);
-            Stack[StackLen - 1].PC := Instr.Y;
-            Cur.PC := Instr.X;
+            Stack[StackLen - 1].PC := Prog.Code[Cur.PC].Y;
+            Cur.PC := Prog.Code[Cur.PC].X;
           end;
         OP_JMP:
-          Cur.PC := Instr.X;
+          Cur.PC := Prog.Code[Cur.PC].X;
         OP_BACKREF:
           begin
-            G := Instr.Ch;
+            G := Prog.Code[Cur.PC].Ch;
             S0 := Cur.Saves[G * 2];
             E0 := Cur.Saves[G * 2 + 1];
             if (S0 < 0) or (E0 < 0) then
@@ -455,7 +561,7 @@ begin
               if Ok then
                 for I := 0 to K - 1 do
                   if not FoldEq(Subject[S0 + I], Subject[Cur.SP + I],
-                    Instr.X) then
+                    Prog.Code[Cur.PC].X) then
                 begin
                   Ok := False;
                   Break;
@@ -470,14 +576,14 @@ begin
             end;
           end;
         OP_GROUP_EXISTS:
-          if Cur.Saves[Instr.Ch * 2] >= 0 then
+          if Cur.Saves[Prog.Code[Cur.PC].Ch * 2] >= 0 then
             Inc(Cur.PC)
           else
-            Cur.PC := Instr.Y;
+            Cur.PC := Prog.Code[Cur.PC].Y;
         OP_AT:
           begin
             Ok := False;
-            case Instr.X of
+            case Prog.Code[Cur.PC].X of
               0, 2: Ok := Cur.SP = 0;
               1: Ok := (Cur.SP = 0) or
                 ((Cur.SP > 0) and (Subject[Cur.SP - 1] = 10));
@@ -497,12 +603,12 @@ begin
                   end;
                   Ok := False;
                   if (Cur.SP > 0) and IsWordCP(Subject[Cur.SP - 1],
-                    Instr.Y <> 0) then
+                    Prog.Code[Cur.PC].Y <> 0) then
                     Ok := not Ok;
                   if (Cur.SP < Limit) and IsWordCP(Subject[Cur.SP],
-                    Instr.Y <> 0) then
+                    Prog.Code[Cur.PC].Y <> 0) then
                     Ok := not Ok;
-                  if Instr.X = 4 then
+                  if Prog.Code[Cur.PC].X = 4 then
                     Ok := not Ok;
                 end;
             else
@@ -515,32 +621,32 @@ begin
           end;
         OP_REPEAT_ONE:
           begin
-            UnitInstr := Prog.Units[Instr.UnitIdx];
+            UnitInstr := Prog.Units[Prog.Code[Cur.PC].UnitIdx];
             N64 := 0;
             TmpSP := Cur.SP;
             OrigSP := Cur.SP;
-            while (N64 < Instr.MaxRep) and (TmpSP < Limit) and
+            while (N64 < Prog.Code[Cur.PC].MaxRep) and (TmpSP < Limit) and
               UnitMatches(Prog, UnitInstr, Subject[TmpSP]) do
             begin
               Inc(N64);
               Inc(TmpSP);
             end;
-            if N64 < Instr.MinRep then
+            if N64 < Prog.Code[Cur.PC].MinRep then
               Failed := True
-            else if Instr.Possessive then
+            else if Prog.Code[Cur.PC].Possessive then
             begin
               Cur.SP := TmpSP;
               Inc(Cur.PC);
             end
-            else if Instr.Greedy then
+            else if Prog.Code[Cur.PC].Greedy then
             begin
-              if N64 > Instr.MinRep then
+              if N64 > Prog.Code[Cur.PC].MinRep then
               begin
                 PushState(Cur);
                 Stack[StackLen - 1].Kind := 1;
                 Stack[StackLen - 1].RepNext := N64 - 1;
                 Stack[StackLen - 1].RepStep := -1;
-                Stack[StackLen - 1].RepBound := Instr.MinRep;
+                Stack[StackLen - 1].RepBound := Prog.Code[Cur.PC].MinRep;
                 Stack[StackLen - 1].RepStart := OrigSP;
                 Stack[StackLen - 1].RepExit := Cur.PC + 1;
               end;
@@ -549,61 +655,61 @@ begin
             end
             else
             begin
-              if N64 > Instr.MinRep then
+              if N64 > Prog.Code[Cur.PC].MinRep then
               begin
                 PushState(Cur);
                 Stack[StackLen - 1].Kind := 1;
-                Stack[StackLen - 1].RepNext := Instr.MinRep + 1;
+                Stack[StackLen - 1].RepNext := Prog.Code[Cur.PC].MinRep + 1;
                 Stack[StackLen - 1].RepStep := 1;
                 Stack[StackLen - 1].RepBound := N64;
                 Stack[StackLen - 1].RepStart := OrigSP;
                 Stack[StackLen - 1].RepExit := Cur.PC + 1;
               end;
-              Cur.SP := OrigSP + Integer(Instr.MinRep);
+              Cur.SP := OrigSP + Integer(Prog.Code[Cur.PC].MinRep);
               Inc(Cur.PC);
             end;
           end;
         OP_COUNTER_INIT:
           begin
-            Cur.Counters[Instr.X] := 0;
-            Cur.IterStarts[Instr.X] := -1;
+            Cur.Counters[Prog.Code[Cur.PC].X] := 0;
+            Cur.IterStarts[Prog.Code[Cur.PC].X] := -1;
             Inc(Cur.PC);
           end;
         OP_REPEAT_LOOP:
           begin
-            Cnt := Cur.Counters[Instr.X];
-            if Cnt < Instr.MinRep then
+            Cnt := Cur.Counters[Prog.Code[Cur.PC].X];
+            if Cnt < Prog.Code[Cur.PC].MinRep then
             begin
-              Cur.Counters[Instr.X] := Integer(Cnt + 1);
-              Cur.IterStarts[Instr.X] := Cur.SP;
-              Cur.PC := Instr.Y;
+              Cur.Counters[Prog.Code[Cur.PC].X] := Integer(Cnt + 1);
+              Cur.IterStarts[Prog.Code[Cur.PC].X] := Cur.SP;
+              Cur.PC := Prog.Code[Cur.PC].Y;
             end
-            else if (Cur.IterStarts[Instr.X] >= 0) and
-              (Cur.SP = Cur.IterStarts[Instr.X]) then
-              Cur.PC := Instr.Z
-            else if Instr.Greedy then
+            else if (Cur.IterStarts[Prog.Code[Cur.PC].X] >= 0) and
+              (Cur.SP = Cur.IterStarts[Prog.Code[Cur.PC].X]) then
+              Cur.PC := Prog.Code[Cur.PC].Z
+            else if Prog.Code[Cur.PC].Greedy then
             begin
-              if Cnt < Instr.MaxRep then
+              if Cnt < Prog.Code[Cur.PC].MaxRep then
               begin
                 PushState(Cur);
-                Stack[StackLen - 1].PC := Instr.Z;
-                Cur.Counters[Instr.X] := Integer(Cnt + 1);
-                Cur.IterStarts[Instr.X] := Cur.SP;
-                Cur.PC := Instr.Y;
+                Stack[StackLen - 1].PC := Prog.Code[Cur.PC].Z;
+                Cur.Counters[Prog.Code[Cur.PC].X] := Integer(Cnt + 1);
+                Cur.IterStarts[Prog.Code[Cur.PC].X] := Cur.SP;
+                Cur.PC := Prog.Code[Cur.PC].Y;
               end
               else
-                Cur.PC := Instr.Z;
+                Cur.PC := Prog.Code[Cur.PC].Z;
             end
             else
             begin
-              if Cnt < Instr.MaxRep then
+              if Cnt < Prog.Code[Cur.PC].MaxRep then
               begin
                 PushState(Cur);
-                Stack[StackLen - 1].Counters[Instr.X] := Integer(Cnt + 1);
-                Stack[StackLen - 1].IterStarts[Instr.X] := Cur.SP;
-                Stack[StackLen - 1].PC := Instr.Y;
+                Stack[StackLen - 1].Counters[Prog.Code[Cur.PC].X] := Integer(Cnt + 1);
+                Stack[StackLen - 1].IterStarts[Prog.Code[Cur.PC].X] := Cur.SP;
+                Stack[StackLen - 1].PC := Prog.Code[Cur.PC].Y;
               end;
-              Cur.PC := Instr.Z;
+              Cur.PC := Prog.Code[Cur.PC].Z;
             end;
           end;
         OP_ATOMIC_BEGIN:
@@ -623,32 +729,46 @@ begin
           end;
         OP_ASSERT, OP_ASSERT_NOT:
           begin
+            if (WS <> nil) and (Depth + 1 < 8) then
+              NextWS := WS
+            else
+              NextWS := nil;
+            if UseWS then
+              WS^.Stack := Stack;
             AttemptSaves := CloneInts(Cur.Saves);
             AttemptLastGroup := Cur.LastGroup;
-            if Instr.X >= 0 then
+            if Prog.Code[Cur.PC].X >= 0 then
             begin
-              Ok := ReVMMatchRange(Prog, Subject, Instr.Y, Instr.Ch,
+              Ok := RunCore(Prog, Subject, Prog.Code[Cur.PC].Y, Prog.Code[Cur.PC].Ch,
                 Cur.SP, Limit, RealLength, False, False, AttemptSaves, AttemptEnd,
-                AttemptLastGroup);
+                AttemptLastGroup, NextWS, Depth + 1, StackLen);
+              if UseWS then
+                Stack := WS^.Stack;
             end
             else
             begin
-              if Cur.SP - Instr.Z < 0 then
+              if Cur.SP - Prog.Code[Cur.PC].Z < 0 then
                 Ok := False
               else
               begin
-                Ok := ReVMMatchRange(Prog, Subject, Instr.Y, Instr.Ch,
-                  Cur.SP - Instr.Z, Limit, RealLength, False, False, AttemptSaves,
-                  AttemptEnd, AttemptLastGroup) and (AttemptEnd = Cur.SP);
+                Ok := RunCore(Prog, Subject, Prog.Code[Cur.PC].Y, Prog.Code[Cur.PC].Ch,
+                  Cur.SP - Prog.Code[Cur.PC].Z, Limit, RealLength, False, False, AttemptSaves,
+                  AttemptEnd, AttemptLastGroup, NextWS, Depth + 1,
+                  StackLen) and (AttemptEnd = Cur.SP);
+                if UseWS then
+                  Stack := WS^.Stack;
               end;
             end;
-            if Instr.Op = OP_ASSERT then
+            if Prog.Code[Cur.PC].Op = OP_ASSERT then
             begin
               if Ok then
               begin
-                Cur.Saves := AttemptSaves;
+                if UseWS then
+                  CopyIntsInto(Cur.Saves, AttemptSaves)
+                else
+                  Cur.Saves := AttemptSaves;
                 Cur.LastGroup := AttemptLastGroup;
-                Cur.PC := Instr.Ch + 1;
+                Cur.PC := Prog.Code[Cur.PC].Ch + 1;
               end
               else
                 Failed := True;
@@ -656,7 +776,7 @@ begin
             else
             begin
               if not Ok then
-                Cur.PC := Instr.Ch + 1
+                Cur.PC := Prog.Code[Cur.PC].Ch + 1
               else
                 Failed := True;
             end;
@@ -667,10 +787,17 @@ begin
       if Failed then
         Break;
     end;
-    if StackLen = 0 then
+    if StackLen <= Base then
+    begin
+      if UseWS then
+        WS^.Stack := Stack;
       Exit(False);
+    end;
     Dec(StackLen);
-    Cur := Stack[StackLen];
+    if UseWS then
+      CloneIntoState(Cur, Stack[StackLen])
+    else
+      Cur := Stack[StackLen];
     if Cur.Kind = 1 then
     begin
       Cand := Cur.RepNext;
@@ -687,5 +814,31 @@ begin
     end;
   end;
 end;
+
+
+function ReVMMatchRange(Prog: TReProgram;
+  const Subject: TIntArray; RangeStart, RangeEnd: Integer;
+  StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
+  MustAdvance: Boolean;
+  var Saves: TIntArray; out EndPos: Integer;
+  out LastGroup: Integer): Boolean;
+begin
+  Result := RunCore(Prog, Subject, RangeStart, RangeEnd, StartPos, Limit,
+    RealLength, RequireEnd, MustAdvance, Saves, EndPos, LastGroup,
+    nil, 0, 0);
+end;
+
+function ReVMMatchRangeWS(Prog: TReProgram;
+  const Subject: TIntArray; RangeStart, RangeEnd: Integer;
+  StartPos, Limit, RealLength: Integer; RequireEnd: Boolean;
+  MustAdvance: Boolean;
+  var Saves: TIntArray; out EndPos: Integer;
+  out LastGroup: Integer; var WS: TReVMWorkspace): Boolean;
+begin
+  Result := RunCore(Prog, Subject, RangeStart, RangeEnd, StartPos, Limit,
+    RealLength, RequireEnd, MustAdvance, Saves, EndPos, LastGroup,
+    @WS, 0, 0);
+end;
+
 
 end.

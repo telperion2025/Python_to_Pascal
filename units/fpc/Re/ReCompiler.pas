@@ -4,9 +4,10 @@ unit ReCompiler;
   branch, SHA 40533a4) onto an internal bytecode mirroring the sre
   opcode structure. Documented internal-representation deviations
   (semantics preserved, verified differentially):
-    - Charset optimization to bitmaps/BIGCHARSET is not reproduced;
-      charsets are stored as (negate, ranges, categories, ignorecase)
-      and evaluated directly by the VM.
+    - CPython's BIGCHARSET optimization is not reproduced; charsets
+      are stored as (negate, ranges, categories, ignorecase) plus a
+      128-bit ASCII raw-match bitmap built at compile time (VM fast
+      path for codepoints < 128; ranges/categories above that).
     - Simple (single-unit) repeats compile to a REPEAT_ONE fast loop
       with retry frames (O(1) backtrack memory); non-simple repeats
       use explicit counter instructions, and non-simple possessive
@@ -57,6 +58,8 @@ type
     RangesLo: TIntArray;
     RangesHi: TIntArray;
     Cats: TIntArray;
+    AsciiLo: UInt64;  { raw-match bitmap for codepoints 0..63 }
+    AsciiHi: UInt64;  { raw-match bitmap for codepoints 64..127 }
   end;
 
   TReInstr = record
@@ -149,10 +152,38 @@ begin
     Result := LITMODE_UNI;
 end;
 
+function AsciiCatMatches(Cat, CP: Integer; AsciiOnly: Boolean): Boolean;
+var
+  IsDig, IsSpc, IsWrd, IsLB: Boolean;
+begin
+  IsDig := (CP >= 48) and (CP <= 57);
+  if AsciiOnly then
+    IsSpc := ((CP >= 9) and (CP <= 13)) or (CP = 32)
+  else
+    { Unicode space below 128 also includes FS/GS/RS/US (28..31) }
+    IsSpc := ((CP >= 9) and (CP <= 13)) or ((CP >= 28) and (CP <= 32));
+  IsWrd := IsDig or ((CP >= 65) and (CP <= 90)) or
+    ((CP >= 97) and (CP <= 122)) or (CP = 95);
+  IsLB := (CP >= 10) and (CP <= 13) or (CP = 28) or (CP = 29);
+  case Cat of
+    0: Result := IsDig;
+    1: Result := not IsDig;
+    2: Result := IsSpc;
+    3: Result := not IsSpc;
+    4: Result := IsWrd;
+    5: Result := not IsWrd;
+    6: Result := IsLB;
+    7: Result := not IsLB;
+  else
+    Result := False;
+  end;
+end;
+
 function TCompiler.AddCharset(const Node: TReNode; Flags: Integer): Integer;
 var
   CS: TReCharset;
-  I, Idx: Integer;
+  I, Idx, CP: Integer;
+  Raw: Boolean;
   M: TReNode;
 begin
   FillChar(CS, SizeOf(CS), 0);
@@ -186,6 +217,23 @@ begin
           CS.Cats[High(CS.Cats)] := M.Cat;
         end;
     end;
+  end;
+  { ASCII bitmap (raw match, before Negate/IgnoreCase handling in VM) }
+  for CP := 0 to 127 do
+  begin
+    Raw := False;
+    for I := 0 to High(CS.RangesLo) do
+      if (CP >= CS.RangesLo[I]) and (CP <= CS.RangesHi[I]) then
+        Raw := True;
+    if not Raw then
+      for I := 0 to High(CS.Cats) do
+        if AsciiCatMatches(CS.Cats[I], CP, CS.AsciiOnly) then
+          Raw := True;
+    if Raw then
+      if CP < 64 then
+        CS.AsciiLo := CS.AsciiLo or (UInt64(1) shl CP)
+      else
+        CS.AsciiHi := CS.AsciiHi or (UInt64(1) shl (CP - 64));
   end;
   Idx := Length(Prog.Charsets);
   SetLength(Prog.Charsets, Idx + 1);
