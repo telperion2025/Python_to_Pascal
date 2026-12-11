@@ -321,6 +321,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): configparser transliteration (parser, defaults,
   Basic/Extended interpolation with CPython error messages,
   typed getters, writer), 61/61 tests plain + checked.
+  **GzipX done 2026-12-11** (57th unit overall; see NOTICE.md):
+  gzip compress/decompress + GzipFile over the zlib unit
+  (byte-identical mtime=0 output), 22/22 tests plain + checked.
+  **ZipFileX done 2026-12-11** (58th unit overall; see NOTICE.md):
+  zipfile subset (stored/deflated, zip64 reading, modes
+  r/w/x/a) cross-verified with CPython both directions,
+  25/25 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

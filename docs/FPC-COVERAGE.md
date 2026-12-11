@@ -16,9 +16,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 50 | partial repo port; documented gaps remain |
+| subset | 52 | partial repo port; documented gaps remain |
 | missing | 50 | no repo/shipped unit identified |
-| RTL already | 16 | FPC shipped unit exists; verify API/source compatibility |
+| RTL already | 14 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -94,7 +94,7 @@ Total inventoried public module names: **212**.
 | `glob` | subset | Glob | host glob with root_dir/recursive/hidden; no dir_fd | units/fpc + per-unit NOTICE/header |
 | `graphlib` | subset | GraphLib | TopologicalSorter string-node subset; materialized static_order | units/fpc + per-unit NOTICE/header |
 | `grp` | out of scope | — | not currently targeted | curated scope |
-| `gzip` | RTL already | ZStream | TGZFileStream; no full Python gzip API match | curated FPC RTL/FCL |
+| `gzip` | subset | GzipX | compress/decompress + GzipFile; mtime=0 byte-identical via libz | units/fpc + per-unit NOTICE/header |
 | `hashlib` | subset | HashLib | MD5/SHA family/SHA3/SHAKE cores; no BLAKE2/OpenSSL-only digests | units/fpc + per-unit NOTICE/header |
 | `heapq` | subset | Heap | Double heapq + merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `hmac` | subset | HashLib | HMAC + compare_digest over THashState | units/fpc + per-unit NOTICE/header |
@@ -236,7 +236,7 @@ Total inventoried public module names: **212**.
 | `xml` | RTL already | XMLRead/XMLWrite/SAX | XML shipped; Python package API differs | curated FPC RTL/FCL |
 | `xmlrpc` | needs backend | — | backend required | curated backend |
 | `zipapp` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `zipfile` | RTL already | Zipper | archives; not Python zipfile API | curated FPC RTL/FCL |
+| `zipfile` | subset | ZipFileX | stored/deflated read/write, zip64 reading; no bzip2/lzma | units/fpc + per-unit NOTICE/header |
 | `zipimport` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `zlib` | RTL already | zlib | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `zoneinfo` | subset | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend | units/fpc + per-unit NOTICE/header |
