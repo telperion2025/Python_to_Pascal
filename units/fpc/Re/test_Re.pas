@@ -1831,6 +1831,9 @@ begin
         'bad range position golden');
   end;
 
+  { workspace pool: reentrant acquire falls back to fresh memory }
+  Check(ReTestWorkspacePoolFallback, 'workspace pool fallback golden');
+
   { decode cache: repeat searches on one buffer, clear, large input }
   P := ReCompile('b+');
   M := NM(P.Search('aabbb'));

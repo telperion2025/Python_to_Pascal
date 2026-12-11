@@ -182,6 +182,13 @@ procedure ReSubn(const Pattern, Repl, S: string; Count: Integer;
 function ReSplit(const Pattern, S: string; MaxSplit: Integer = 0;
   Flags: Integer = 0): TStringArray;
 function ReEscape(const S: string): string;
+{ Diagnostic test hook (not part of the CPython API): exercises the
+  workspace-pool reentrancy fallback (second acquire while the pool
+  is in use must yield a fresh workspace and leave the first
+  untouched). Always compiled: FPC $DEFINE in a test program does
+  not propagate to units, so a define-gated hook could silently
+  vanish from manual test builds. Only the test runner calls it. }
+function ReTestWorkspacePoolFallback: Boolean;
 
 implementation
 
@@ -497,6 +504,46 @@ begin
       WS^.SlotIterStarts[I] := nil;
     end;
     Dispose(WS);
+  end;
+end;
+
+function ReTestWorkspacePoolFallback: Boolean;
+var
+  W1, W2, W3: PReVMWorkspace;
+begin
+  Result := False;
+  W1 := AcquireVMWorkspace;
+  try
+    SetLength(W1^.SlotSaves[0], 3);
+    W1^.SlotSaves[0][0] := 12345;
+    W1^.SlotSaves[0][1] := -7;
+    W1^.SlotSaves[0][2] := 99;
+    W2 := AcquireVMWorkspace;
+    try
+      if (W2 = nil) or (W2 = W1) then
+        Exit;
+      if (Length(W2^.Stack) <> 0) or (Length(W2^.SlotSaves[0]) <> 0) then
+        Exit;
+      SetLength(W2^.SlotSaves[0], 2);
+      W2^.SlotSaves[0][0] := -999;
+    finally
+      ReleaseVMWorkspace(W2);
+    end;
+    if Length(W1^.SlotSaves[0]) <> 3 then
+      Exit;
+    if (W1^.SlotSaves[0][0] <> 12345) or (W1^.SlotSaves[0][1] <> -7) or
+      (W1^.SlotSaves[0][2] <> 99) then
+      Exit;
+    Result := True;
+  finally
+    SetLength(W1^.SlotSaves[0], 0);
+    ReleaseVMWorkspace(W1);
+  end;
+  W3 := AcquireVMWorkspace;
+  try
+    Result := Result and (W3 = W1);
+  finally
+    ReleaseVMWorkspace(W3);
   end;
 end;
 
