@@ -266,6 +266,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   46/46 tests plain + checked, 600-case random differential vs
   CPython 3.12. Project-wide MINFPCONSTPREC fix landed first (see
   docs/STYLE.md).
+  **Quopri done 2026-12-11** (43rd ported unit; see NOTICE.md):
+  binascii b2a_qp/a2b_qp transliteration, 67/67 tests plain +
+  checked, 3,000-case byte-identical differential vs CPython 3.12.
 
 ## Definition of done for an FPC port
 

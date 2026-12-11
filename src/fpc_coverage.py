@@ -55,6 +55,7 @@ REPO_MODULES = {
     "json": ("Json", "subset", "parse/dump core; documented gaps"),
     "logging": ("Logging", "subset", "core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info)"),
     "re": ("Re", "subset", "parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \\N names)"),
+    "quopri": ("Quopri", "subset", "b2a_qp/a2b_qp transliteration over TByteArray; no istext=False"),
     "math": ("MathX", "subset", "full scope with documented BigNum/overload deviations"),
     "random": ("RandomX", "subset", "MT19937; no OS seeding/arbitrary bigints; see NOTICE"),
     "posixpath": ("OsPath", "subset", "pure path functions both flavours; host queries SysUtils-backed; documented gaps"),

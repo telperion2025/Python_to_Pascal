@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 36 | partial repo port; documented gaps remain |
-| missing | 55 | no repo/shipped unit identified |
+| subset | 37 | partial repo port; documented gaps remain |
+| missing | 54 | no repo/shipped unit identified |
 | RTL already | 20 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 24 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -159,7 +159,7 @@ Total inventoried public module names: **212**.
 | `pydoc_data` | out of scope | — | not currently targeted | curated scope |
 | `pyexpat` | out of scope | — | not currently targeted | curated scope |
 | `queue` | RTL already | Contnrs/SyncObjs | Contnrs.TQueue + SyncObjs; no verified blocking/priority/lifo queue API | curated FPC RTL/FCL |
-| `quopri` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `quopri` | subset | Quopri | b2a_qp/a2b_qp transliteration over TByteArray; no istext=False | units/fpc + per-unit NOTICE/header |
 | `random` | subset | RandomX | MT19937; no OS seeding/arbitrary bigints; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `re` | subset | Re | parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \N names) | units/fpc + per-unit NOTICE/header |
 | `readline` | out of scope | — | not currently targeted | curated scope |
