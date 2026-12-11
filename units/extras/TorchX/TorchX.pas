@@ -18,7 +18,18 @@ unit TorchX;
   own SplitMix64+Box-Muller RNG - sequences do not match
   PyTorch's). No in-place ops, no views (ops copy), no
   min/max reductions, no autograd through int tensors. The
-  tape is cleared by each backward() unless retained. }
+  tape is cleared by each backward() unless retained.
+
+  Part 2 adds softmax/log-softmax, MSE/L1/cross-entropy
+  losses, nn-style modules (Linear over 2-D inputs,
+  Sequential, ReLU/Sigmoid/Tanh activations, Flatten) and
+  SGD/Adam optimizers, verified against PyTorch 2.2.2
+  float64. Documented deviations: Linear weight init is
+  randn scaled by sqrt(1/in_features) with zero bias (not
+  PyTorch's kaiming-uniform values), optimizers capture
+  their parameter list at construction, and there are no
+  dropout/embedding/convolution modules, LR schedulers or
+  in-place parameter updates outside the optimizers. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -117,6 +128,134 @@ function TensorBackward(Loss: TTensor;
 procedure TensorClearTape;
 procedure SetGradEnabled(V: Boolean);
 function GetGradEnabled: Boolean;
+function TensorAbs(A: TTensor): TTensor;
+function TensorSoftmax(A: TTensor; Axis: Integer): TTensor;
+function TensorLogSoftmax(A: TTensor; Axis: Integer): TTensor;
+function LossMSE(Pred, Target: TTensor): TTensor;
+function LossL1(Pred, Target: TTensor): TTensor;
+function LossCrossEntropy(Logits: TTensor;
+  const Labels: array of Integer): TTensor;
+procedure TensorSetFlat(T: TTensor; Index: Integer;
+  V: Double);
+
+type
+  TTensorArray = array of TTensor;
+
+  TModule = class
+  private
+    FParams: TTensorArray;
+    FModules: array of TModule;
+    FTraining: Boolean;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure AddParam(P: TTensor);
+    procedure AddModule(M: TModule);
+    function ParamCount: Integer;
+    function ParamAt(Index: Integer): TTensor;
+    function ModuleCount: Integer;
+    function ModuleAt(Index: Integer): TModule;
+    function ParametersList: TTensorArray;
+    procedure ZeroGrad;
+    procedure SetTraining(V: Boolean);
+    function IsTraining: Boolean;
+    function Forward(X: TTensor): TTensor; virtual; abstract;
+  end;
+
+  TLinear = class(TModule)
+  private
+    FWeight, FBias: TTensor;
+    FInF, FOutF: Integer;
+    FHasBias: Boolean;
+  public
+    constructor Create(InFeatures, OutFeatures: Integer;
+      Seed: Int64);
+    constructor CreateWith(W, B: TTensor);
+    function WeightTensor: TTensor;
+    function BiasTensor: TTensor;
+    function HasBias: Boolean;
+    function InFeatures: Integer;
+    function OutFeatures: Integer;
+    function Forward(X: TTensor): TTensor; override;
+  end;
+
+  TReluModule = class(TModule)
+  public
+    function Forward(X: TTensor): TTensor; override;
+  end;
+
+  TSigmoidModule = class(TModule)
+  public
+    function Forward(X: TTensor): TTensor; override;
+  end;
+
+  TTanhModule = class(TModule)
+  public
+    function Forward(X: TTensor): TTensor; override;
+  end;
+
+  TFlattenModule = class(TModule)
+  private
+    FStartDim: Integer;
+  public
+    constructor Create(StartDim: Integer = 1);
+    function StartDimValue: Integer;
+    function Forward(X: TTensor): TTensor; override;
+  end;
+
+  TSequential = class(TModule)
+  public
+    function Forward(X: TTensor): TTensor; override;
+  end;
+
+  TOptimizer = class
+  private
+    FParams: TTensorArray;
+  public
+    constructor Create(const Params: array of TTensor);
+    function ParamCount: Integer;
+    function ParamAt(Index: Integer): TTensor;
+    procedure ZeroGrad;
+    procedure Step; virtual; abstract;
+  end;
+
+  TDoubleArrayArray = array of TDoubleArray;
+
+  TSGD = class(TOptimizer)
+  private
+    FLR, FMomentum, FWeightDecay: Double;
+    FVel: TDoubleArrayArray;
+    FStateInit: Boolean;
+  public
+    constructor Create(const Params: array of TTensor;
+      LR: Double = 0.001; Momentum: Double = 0;
+      WeightDecay: Double = 0);
+    procedure Step; override;
+    property LearningRate: Double read FLR write FLR;
+    property Momentum: Double read FMomentum write FMomentum;
+    property WeightDecay: Double
+      read FWeightDecay write FWeightDecay;
+  end;
+
+  TAdam = class(TOptimizer)
+  private
+    FLR, FBeta1, FBeta2, FEps, FWeightDecay: Double;
+    FM1, FM2: TDoubleArrayArray;
+    FStateInit: Boolean;
+    FStepCount: Integer;
+  public
+    constructor Create(const Params: array of TTensor;
+      LR: Double = 0.001; Beta1: Double = 0.9;
+      Beta2: Double = 0.999; Eps: Double = 1e-8;
+      WeightDecay: Double = 0);
+    procedure Step; override;
+    property LearningRate: Double read FLR write FLR;
+    property Beta1: Double read FBeta1 write FBeta1;
+    property Beta2: Double read FBeta2 write FBeta2;
+    property Eps: Double read FEps write FEps;
+    property WeightDecay: Double
+      read FWeightDecay write FWeightDecay;
+  end;
 
 implementation
 
@@ -370,6 +509,10 @@ const
   opMeanAxis = 25;
   opReshape = 26;
   opTranspose = 27;
+  opAbs = 28;
+  opSoftmax = 29;
+  opLogSoftmax = 30;
+  opCrossEntropy = 31;
 
 type
   TTapeNode = record
@@ -903,9 +1046,8 @@ var
   ND: TNDArray;
 begin
   if (Length(A.FShape) <> 2) or (Length(B.FShape) <> 2) then
-    raise ETorchError.Create(Format(
-      'mat1 and mat2 shapes cannot be multiplied (%dx%d and %dx%d)',
-      [A.FShape[0], A.FShape[1], B.FShape[0], B.FShape[1]]));
+    raise ETorchError.Create(
+      'mat1 and mat2 must be 2-D tensors');
   if A.FShape[1] <> B.FShape[0] then
     raise ETorchError.Create(Format(
       'mat1 and mat2 shapes cannot be multiplied (%dx%d and %dx%d)',
@@ -953,6 +1095,16 @@ begin
     raise ETorchError.Create(Format(
       'Dimension out of range (expected to be in range of [%d, %d], but got %d)',
       [-DimCount, DimCount - 1, Axis]));
+end;
+
+function AxisStrideOf(const Shape: TIntArray;
+  Axis: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := 1;
+  for I := Axis + 1 to High(Shape) do
+    Result := Result * Shape[I];
 end;
 
 function TensorSumAxis(A: TTensor; Axis: Integer;
@@ -1130,6 +1282,179 @@ begin
     GradOn and A.FRequiresGrad and A.FIsFloat);
   if GradOn and A.FRequiresGrad and A.FIsFloat then
     RecordNode(opTranspose, Result, [A], [], 0, 0, A0, A1, []);
+end;
+
+{ ---- abs / softmax / log-softmax / losses ---- }
+
+procedure TensorSetFlat(T: TTensor; Index: Integer;
+  V: Double);
+begin
+  if T.FIsFloat then
+    T.FData.Data[Index] := V
+  else
+    T.FData.IntData[Index] := Trunc(V);
+end;
+
+function TensorAbs(A: TTensor): TTensor;
+var
+  Req: Boolean;
+  ND: TNDArray;
+  I: Integer;
+  IntArr: array of Int64;
+begin
+  Req := GradOn and A.FRequiresGrad and A.FIsFloat;
+  if A.FIsFloat then
+  begin
+    ND := NDArrayCopy(A.FData);
+    for I := 0 to High(ND.Data) do
+      ND.Data[I] := Abs(ND.Data[I]);
+    Result := MakeTensor(ND, A.FShape, True, Req);
+  end
+  else
+  begin
+    IntArr := Copy(A.FData.IntData);
+    for I := 0 to High(IntArr) do
+      if IntArr[I] < 0 then
+        IntArr[I] := -IntArr[I];
+    ND := NDArrayFromFlatInt(IntArr, NdShapeOf(A.FShape));
+    Result := MakeTensor(ND, A.FShape, False, False);
+    Exit;
+  end;
+  if Req then
+    RecordNode(opAbs, Result, [A], [A], 0, 0, 0, 0, []);
+end;
+
+function SoftmaxKernel(A: TTensor; Axis: Integer;
+  LogMode: Boolean): TTensor;
+var
+  Ax, DimK, Stride, OuterCount, O, K, Inner, Base: Integer;
+  InF, OutF: TDoubleArray;
+  MaxV, SumV, EV: Double;
+  Req: Boolean;
+  Op: Integer;
+begin
+  if Length(A.FShape) = 0 then
+    raise ETorchError.Create(
+      'softmax(): input must be at least 1-D');
+  Ax := NormAxis(Axis, Length(A.FShape));
+  DimK := A.FShape[Ax];
+  Stride := AxisStrideOf(A.FShape, Ax);
+  OuterCount := A.Numel div (DimK * Stride);
+  InF := FlatOfFloat(A);
+  OutF := nil;
+  SetLength(OutF, A.Numel);
+  for O := 0 to OuterCount - 1 do
+    for Inner := 0 to Stride - 1 do
+    begin
+      Base := O * DimK * Stride + Inner;
+      MaxV := InF[Base];
+      for K := 1 to DimK - 1 do
+        if InF[Base + K * Stride] > MaxV then
+          MaxV := InF[Base + K * Stride];
+      SumV := 0;
+      for K := 0 to DimK - 1 do
+      begin
+        EV := Exp(InF[Base + K * Stride] - MaxV);
+        OutF[Base + K * Stride] := EV;
+        SumV := SumV + EV;
+      end;
+      for K := 0 to DimK - 1 do
+        if LogMode then
+          OutF[Base + K * Stride] :=
+            (InF[Base + K * Stride] - MaxV) - Ln(SumV)
+        else
+          OutF[Base + K * Stride] :=
+            OutF[Base + K * Stride] / SumV;
+    end;
+  Req := GradOn and A.FRequiresGrad and A.FIsFloat;
+  Result := MakeTensor(NdFromFlatShape(OutF, A.FShape),
+    A.FShape, True, Req);
+  if Req then
+  begin
+    if LogMode then
+      Op := opLogSoftmax
+    else
+      Op := opSoftmax;
+    RecordNode(Op, Result, [A], [], 0, 0, Ax, 0, []);
+  end;
+end;
+
+function TensorSoftmax(A: TTensor; Axis: Integer): TTensor;
+begin
+  Result := SoftmaxKernel(A, Axis, False);
+end;
+
+function TensorLogSoftmax(A: TTensor;
+  Axis: Integer): TTensor;
+begin
+  Result := SoftmaxKernel(A, Axis, True);
+end;
+
+function LossMSE(Pred, Target: TTensor): TTensor;
+begin
+  Result := TensorMeanAll(
+    TensorPowScalar(TensorSub(Pred, Target), 2));
+end;
+
+function LossL1(Pred, Target: TTensor): TTensor;
+begin
+  Result := TensorMeanAll(
+    TensorAbs(TensorSub(Pred, Target)));
+end;
+
+function LossCrossEntropy(Logits: TTensor;
+  const Labels: array of Integer): TTensor;
+var
+  N, C, R, K, Lab: Integer;
+  LF: TDoubleArray;
+  MaxV, SumV, Total, EV: Double;
+  Req: Boolean;
+  LabShape: TIntArray;
+begin
+  if Length(Logits.FShape) <> 2 then
+    raise ETorchError.Create(
+      'cross_entropy expects a 2-D logits tensor');
+  N := Logits.FShape[0];
+  C := Logits.FShape[1];
+  if Length(Labels) <> N then
+    raise ETorchError.Create(Format(
+      'Expected input batch_size (%d) to match target batch_size (%d)',
+      [N, Length(Labels)]));
+  for R := 0 to N - 1 do
+  begin
+    Lab := Labels[R];
+    if (Lab < 0) or (Lab >= C) then
+      raise ETorchError.Create(Format(
+        'Target %d is out of bounds.', [Lab]));
+  end;
+  LF := FlatOfFloat(Logits);
+  Total := 0;
+  for R := 0 to N - 1 do
+  begin
+    MaxV := LF[R * C];
+    for K := 1 to C - 1 do
+      if LF[R * C + K] > MaxV then
+        MaxV := LF[R * C + K];
+    SumV := 0;
+    for K := 0 to C - 1 do
+    begin
+      EV := Exp(LF[R * C + K] - MaxV);
+      SumV := SumV + EV;
+    end;
+    Total := Total + (MaxV + Ln(SumV) - LF[R * C + Labels[R]]);
+  end;
+  Req := GradOn and Logits.FRequiresGrad and Logits.FIsFloat;
+  Result := MakeTensor(
+    NDArrayFromFlat([Total / N], [1]), [], True, Req);
+  if Req then
+  begin
+    LabShape := nil;
+    SetLength(LabShape, Length(Labels));
+    for R := 0 to High(Labels) do
+      LabShape[R] := Labels[R];
+    RecordNode(opCrossEntropy, Result, [Logits], [Logits],
+      0, 0, 0, 0, LabShape);
+  end;
 end;
 
 { ---- factories ---- }
@@ -1411,6 +1736,8 @@ var
   K: Integer;
   Tmp: TNDArray;
   KS: TIntArray;
+  SStride, SDim, SOuter, SO, SK, SI, SBase, SRow: Integer;
+  SDot, SMax, SSum: Double;
 begin
   Result := False;
   GradMap := nil;
@@ -1692,6 +2019,91 @@ begin
             A.FShape);
           AccumulateGrad(GradMap, A, Contrib);
         end;
+      opAbs:
+        if Node.InputReq[0] then
+        begin
+          AF := FlatOfFloat(Node.Saved[0]);
+          GF := G.Data;
+          OutF := nil;
+          SetLength(OutF, Length(GF));
+          for I := 0 to High(GF) do
+            if AF[I] > 0 then
+              OutF[I] := GF[I]
+            else if AF[I] < 0 then
+              OutF[I] := -GF[I]
+            else
+              OutF[I] := 0;
+          AccumulateGrad(GradMap, Node.Inputs[0],
+            FlatToND(OutF, Node.Inputs[0].FShape));
+        end;
+      opSoftmax, opLogSoftmax:
+        if Node.InputReq[0] then
+        begin
+          A := Node.Inputs[0];
+          SDim := A.FShape[Node.AuxI];
+          SStride := AxisStrideOf(A.FShape, Node.AuxI);
+          SOuter := A.Numel div (SDim * SStride);
+          AF := FlatOfFloat(Node.OutT);
+          GF := G.Data;
+          OutF := nil;
+          SetLength(OutF, Length(GF));
+          for SO := 0 to SOuter - 1 do
+            for SI := 0 to SStride - 1 do
+            begin
+              SBase := SO * SDim * SStride + SI;
+              SDot := 0;
+              for SK := 0 to SDim - 1 do
+                if Node.Op = opSoftmax then
+                  SDot := SDot + GF[SBase + SK * SStride] *
+                    AF[SBase + SK * SStride]
+                else
+                  SDot := SDot + GF[SBase + SK * SStride];
+              for SK := 0 to SDim - 1 do
+                if Node.Op = opSoftmax then
+                  OutF[SBase + SK * SStride] :=
+                    AF[SBase + SK * SStride] *
+                    (GF[SBase + SK * SStride] - SDot)
+                else
+                  OutF[SBase + SK * SStride] :=
+                    GF[SBase + SK * SStride] -
+                    Exp(AF[SBase + SK * SStride]) * SDot;
+            end;
+          AccumulateGrad(GradMap, A,
+            FlatToND(OutF, A.FShape));
+        end;
+      opCrossEntropy:
+        if Node.InputReq[0] then
+        begin
+          A := Node.Saved[0];
+          SDim := A.FShape[1];
+          SOuter := A.FShape[0];
+          AF := FlatOfFloat(A);
+          GF := G.Data;
+          OutF := nil;
+          SetLength(OutF, Length(AF));
+          for I := 0 to High(OutF) do
+            OutF[I] := 0;
+          for SRow := 0 to SOuter - 1 do
+          begin
+            SMax := AF[SRow * SDim];
+            for SK := 1 to SDim - 1 do
+              if AF[SRow * SDim + SK] > SMax then
+                SMax := AF[SRow * SDim + SK];
+            SSum := 0;
+            for SK := 0 to SDim - 1 do
+              SSum := SSum + Exp(AF[SRow * SDim + SK] - SMax);
+            for SK := 0 to SDim - 1 do
+            begin
+              SDot := Exp(AF[SRow * SDim + SK] - SMax) / SSum;
+              if SK = Node.AuxShape[SRow] then
+                SDot := SDot - 1;
+              OutF[SRow * SDim + SK] :=
+                SDot * GF[0] / SOuter;
+            end;
+          end;
+          AccumulateGrad(GradMap, Node.Inputs[0],
+            FlatToND(OutF, A.FShape));
+        end;
     end;
   end;
   { assign accumulated grads }
@@ -1711,5 +2123,379 @@ begin
   Result := True;
 end;
 
+{ ---- nn modules ---- }
+
+constructor TModule.Create;
+begin
+  inherited Create;
+  FTraining := True;
+end;
+
+destructor TModule.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FModules) do
+    FModules[I].Free;
+  inherited Destroy;
+end;
+
+procedure TModule.AddParam(P: TTensor);
+begin
+  SetLength(FParams, Length(FParams) + 1);
+  FParams[High(FParams)] := P;
+end;
+
+procedure TModule.AddModule(M: TModule);
+begin
+  SetLength(FModules, Length(FModules) + 1);
+  FModules[High(FModules)] := M;
+  M.SetTraining(FTraining);
+end;
+
+function TModule.ParamCount: Integer;
+begin
+  Result := Length(FParams);
+end;
+
+function TModule.ParamAt(Index: Integer): TTensor;
+begin
+  Result := FParams[Index];
+end;
+
+function TModule.ModuleCount: Integer;
+begin
+  Result := Length(FModules);
+end;
+
+function TModule.ModuleAt(Index: Integer): TModule;
+begin
+  Result := FModules[Index];
+end;
+
+function TModule.ParametersList: TTensorArray;
+var
+  I: Integer;
+  Sub: TTensorArray;
+begin
+  Result := nil;
+  for I := 0 to High(FParams) do
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := FParams[I];
+  end;
+  for I := 0 to High(FModules) do
+  begin
+    Sub := FModules[I].ParametersList;
+    if Length(Sub) > 0 then
+    begin
+      SetLength(Result, Length(Result) + Length(Sub));
+      Move(Sub[0], Result[Length(Result) - Length(Sub)],
+        Length(Sub) * SizeOf(TTensor));
+    end;
+  end;
+end;
+
+procedure TModule.ZeroGrad;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FParams) do
+    FParams[I].ZeroGrad;
+  for I := 0 to High(FModules) do
+    FModules[I].ZeroGrad;
+end;
+
+procedure TModule.SetTraining(V: Boolean);
+var
+  I: Integer;
+begin
+  FTraining := V;
+  for I := 0 to High(FModules) do
+    FModules[I].SetTraining(V);
+end;
+
+function TModule.IsTraining: Boolean;
+begin
+  Result := FTraining;
+end;
+
+constructor TLinear.Create(InFeatures,
+  OutFeatures: Integer; Seed: Int64);
+var
+  R0: TTensor;
+  I: Integer;
+  Scale: Double;
+begin
+  inherited Create;
+  FInF := InFeatures;
+  FOutF := OutFeatures;
+  FHasBias := True;
+  R0 := TensorRandn([OutFeatures, InFeatures], Seed);
+  FWeight := R0.Clone;
+  R0.Free;
+  FWeight.FRequiresGrad := True;
+  Scale := Sqrt(1.0 / InFeatures);
+  for I := 0 to High(FWeight.FData.Data) do
+    FWeight.FData.Data[I] :=
+      FWeight.FData.Data[I] * Scale;
+  FBias := TensorZeros([OutFeatures]);
+  FBias.FRequiresGrad := True;
+  AddParam(FWeight);
+  AddParam(FBias);
+end;
+
+constructor TLinear.CreateWith(W, B: TTensor);
+begin
+  inherited Create;
+  if Length(W.FShape) <> 2 then
+    raise ETorchError.Create(
+      'Linear weight must be a 2-D tensor');
+  FOutF := W.FShape[0];
+  FInF := W.FShape[1];
+  FWeight := W;
+  FBias := B;
+  FHasBias := B <> nil;
+  if FHasBias and ((Length(B.FShape) <> 1) or
+    (B.FShape[0] <> FOutF)) then
+    raise ETorchError.Create(
+      'Linear bias must have shape [out_features]');
+  AddParam(FWeight);
+  if FHasBias then
+    AddParam(FBias);
+end;
+
+function TLinear.WeightTensor: TTensor;
+begin
+  Result := FWeight;
+end;
+
+function TLinear.BiasTensor: TTensor;
+begin
+  Result := FBias;
+end;
+
+function TLinear.HasBias: Boolean;
+begin
+  Result := FHasBias;
+end;
+
+function TLinear.InFeatures: Integer;
+begin
+  Result := FInF;
+end;
+
+function TLinear.OutFeatures: Integer;
+begin
+  Result := FOutF;
+end;
+
+function TLinear.Forward(X: TTensor): TTensor;
+var
+  Wt: TTensor;
+begin
+  if Length(X.FShape) <> 2 then
+    raise ETorchError.Create(
+      'Linear expects a 2-D input tensor');
+  Wt := TensorTranspose(FWeight, 0, 1);
+  Result := TensorMatMul(X, Wt);
+  { Wt stays alive: the tape references it as the transpose output }
+  if FHasBias then
+    Result := TensorAdd(Result, FBias);
+end;
+
+function TReluModule.Forward(X: TTensor): TTensor;
+begin
+  Result := TensorRelu(X);
+end;
+
+function TSigmoidModule.Forward(X: TTensor): TTensor;
+begin
+  Result := TensorSigmoid(X);
+end;
+
+function TTanhModule.Forward(X: TTensor): TTensor;
+begin
+  Result := TensorTanh(X);
+end;
+
+constructor TFlattenModule.Create(StartDim: Integer);
+begin
+  inherited Create;
+  FStartDim := StartDim;
+end;
+
+function TFlattenModule.StartDimValue: Integer;
+begin
+  Result := FStartDim;
+end;
+
+function TFlattenModule.Forward(X: TTensor): TTensor;
+var
+  Ax, I, Prod: Integer;
+  NewShape: TIntArray;
+begin
+  Ax := NormAxis(FStartDim, Length(X.FShape));
+  NewShape := nil;
+  for I := 0 to Ax - 1 do
+  begin
+    SetLength(NewShape, Length(NewShape) + 1);
+    NewShape[High(NewShape)] := X.FShape[I];
+  end;
+  Prod := 1;
+  for I := Ax to High(X.FShape) do
+    Prod := Prod * X.FShape[I];
+  SetLength(NewShape, Length(NewShape) + 1);
+  NewShape[High(NewShape)] := Prod;
+  Result := TensorReshape(X, NewShape);
+end;
+
+function TSequential.Forward(X: TTensor): TTensor;
+var
+  I: Integer;
+  Cur: TTensor;
+begin
+  Cur := X;
+  for I := 0 to High(FModules) do
+    Cur := FModules[I].Forward(Cur);
+  Result := Cur;
+end;
+
+{ ---- optimizers ---- }
+
+constructor TOptimizer.Create(
+  const Params: array of TTensor);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FParams := nil;
+  SetLength(FParams, Length(Params));
+  for I := 0 to High(Params) do
+    FParams[I] := Params[I];
+  for I := 0 to High(FParams) do
+    if not FParams[I].FIsFloat then
+      raise ETorchError.Create(
+        'optimizer parameters must be floating point tensors');
+end;
+
+function TOptimizer.ParamCount: Integer;
+begin
+  Result := Length(FParams);
+end;
+
+function TOptimizer.ParamAt(Index: Integer): TTensor;
+begin
+  Result := FParams[Index];
+end;
+
+procedure TOptimizer.ZeroGrad;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FParams) do
+    FParams[I].ZeroGrad;
+end;
+
+constructor TSGD.Create(const Params: array of TTensor;
+  LR: Double; Momentum: Double; WeightDecay: Double);
+begin
+  inherited Create(Params);
+  FLR := LR;
+  FMomentum := Momentum;
+  FWeightDecay := WeightDecay;
+  FStateInit := False;
+end;
+
+procedure TSGD.Step;
+var
+  P, J: Integer;
+  G: Double;
+  PT: TTensor;
+begin
+  if not FStateInit then
+  begin
+    FVel := nil;
+    SetLength(FVel, Length(FParams));
+    for P := 0 to High(FParams) do
+      SetLength(FVel[P], FParams[P].Numel);
+    FStateInit := True;
+  end;
+  for P := 0 to High(FParams) do
+  begin
+    PT := FParams[P];
+    if not PT.FHasGrad then
+      Continue;
+    for J := 0 to PT.Numel - 1 do
+    begin
+      G := PT.FGrad.Data[J] +
+        FWeightDecay * PT.FData.Data[J];
+      if FMomentum <> 0 then
+        FVel[P][J] := FMomentum * FVel[P][J] + G
+      else
+        FVel[P][J] := G;
+      PT.FData.Data[J] :=
+        PT.FData.Data[J] - FLR * FVel[P][J];
+    end;
+  end;
+end;
+
+constructor TAdam.Create(const Params: array of TTensor;
+  LR: Double; Beta1: Double; Beta2: Double;
+  Eps: Double; WeightDecay: Double);
+begin
+  inherited Create(Params);
+  FLR := LR;
+  FBeta1 := Beta1;
+  FBeta2 := Beta2;
+  FEps := Eps;
+  FWeightDecay := WeightDecay;
+  FStateInit := False;
+  FStepCount := 0;
+end;
+
+procedure TAdam.Step;
+var
+  P, J: Integer;
+  G, M25, V25, MHat, VHat, BC1, BC2: Double;
+  PT: TTensor;
+begin
+  if not FStateInit then
+  begin
+    FM1 := nil;
+    FM2 := nil;
+    SetLength(FM1, Length(FParams));
+    SetLength(FM2, Length(FParams));
+    for P := 0 to High(FParams) do
+    begin
+      SetLength(FM1[P], FParams[P].Numel);
+      SetLength(FM2[P], FParams[P].Numel);
+    end;
+    FStateInit := True;
+  end;
+  FStepCount := FStepCount + 1;
+  BC1 := 1 - Power(FBeta1, FStepCount);
+  BC2 := 1 - Power(FBeta2, FStepCount);
+  for P := 0 to High(FParams) do
+  begin
+    PT := FParams[P];
+    if not PT.FHasGrad then
+      Continue;
+    for J := 0 to PT.Numel - 1 do
+    begin
+      G := PT.FGrad.Data[J] +
+        FWeightDecay * PT.FData.Data[J];
+      FM1[P][J] := FBeta1 * FM1[P][J] + (1 - FBeta1) * G;
+      FM2[P][J] := FBeta2 * FM2[P][J] +
+        (1 - FBeta2) * G * G;
+      M25 := FM1[P][J];
+      V25 := FM2[P][J];
+      MHat := M25 / BC1;
+      VHat := V25 / BC2;
+      PT.FData.Data[J] := PT.FData.Data[J] -
+        FLR * MHat / (Sqrt(VHat) + FEps);
+    end;
+  end;
+end;
 
 end.

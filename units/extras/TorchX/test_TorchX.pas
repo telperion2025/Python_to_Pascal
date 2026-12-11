@@ -13,11 +13,17 @@ uses
   SysUtils, Classes, PyTypes, TestKit, TorchX;
 
 var
-  A, B, R, Loss: TTensor;
+  A, B, R, Loss, TX, TY: TTensor;
   Sh: TIntArray;
   FDX, FDPlus, FDMinus: TDoubleArray;
   FDI: Integer;
   FDNum, FDAnalytic, FDEps: Double;
+  Lin: TLinear;
+  Seq: TSequential;
+  Mod1: TModule;
+  OptS: TSGD;
+  OptA: TAdam;
+  FFirstLoss, FFinalLoss: Double;
   EMsg: string;
   Caught: Boolean;
 
@@ -276,6 +282,259 @@ begin
   B := TensorRandn([4], 42);
   Check(A.FlatAt(0) = B.FlatAt(0), 'randn seeded reproducible golden');
   A.Free; B.Free;
+
+  { ---- part 2: softmax / losses / nn / optimizers ---- }
+
+  { softmax values (probed float64) }
+  A := TensorFloat([1, 2, 3, 1, 1, 1], [2, 3]);
+  R := TensorSoftmax(A, 1);
+  CheckNearV(0.09003057317038045, R.FlatAt(0),
+    'softmax value golden');
+  CheckNearV(0.6652409557748218, R.FlatAt(2),
+    'softmax value2 golden');
+  CheckNearV(0.3333333333333333, R.FlatAt(4),
+    'softmax uniform golden');
+  R.Free; A.Free;
+
+  { softmax weighted grad (probed) }
+  A := TensorParam([1, 2, 3, 1, 1, 1], [2, 3]);
+  B := TensorFloat([1, 0, 0, 0, 2, 0], [2, 3]);
+  R := TensorSoftmax(A, 1);
+  Loss := TensorSumAll(TensorMul(R, B));
+  TensorBackward(Loss);
+  CheckNearV(0.08192506906499322, A.GradFlatAt(0),
+    'softmax grad golden');
+  CheckNearV(-0.059892024544818914, A.GradFlatAt(2),
+    'softmax grad2 golden');
+  CheckNearV(0.4444444444444445, A.GradFlatAt(4),
+    'softmax grad3 golden');
+  Loss.Free; R.Free; A.Free; B.Free;
+
+  { log-softmax values + grad (probed) }
+  A := TensorParam([1, 2, 3], [1, 3]);
+  R := TensorLogSoftmax(A, 1);
+  CheckNearV(-2.4076059644443806, R.FlatAt(0),
+    'log_softmax value golden');
+  CheckNearV(-0.4076059644443804, R.FlatAt(2),
+    'log_softmax value2 golden');
+  B := TensorFloat([1, 0, 0], [1, 3]);
+  Loss := TensorSumAll(TensorMul(R, B));
+  TensorBackward(Loss);
+  CheckNearV(0.9099694268296196, A.GradFlatAt(0),
+    'log_softmax grad golden');
+  CheckNearV(-0.24472847105479764, A.GradFlatAt(1),
+    'log_softmax grad2 golden');
+  Loss.Free; R.Free; A.Free; B.Free;
+
+  { cross-entropy value + grad (probed) }
+  A := TensorParam([2, 0.5, -1, 0.1, 0.2, 0.3], [2, 3]);
+  R := LossCrossEntropy(A, [0, 2]);
+  CheckNearV(0.6216270724432006, R.FlatAt(0),
+    'cross_entropy value golden');
+  TensorBackward(R);
+  CheckNearV(-0.10720148270536206, A.GradFlatAt(0),
+    'cross_entropy grad golden');
+  CheckNearV(0.08764519607001835, A.GradFlatAt(1),
+    'cross_entropy grad2 golden');
+  CheckNearV(-0.3164172994445372, A.GradFlatAt(5),
+    'cross_entropy grad3 golden');
+  R.Free; A.Free;
+
+  { cross-entropy errors (probed messages) }
+  A := TensorFloat([1, 1, 1, 1, 1, 1], [2, 3]);
+  ResetCatch;
+  try R := LossCrossEntropy(A, [0, 5]);
+  except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
+  CheckStr('Target 5 is out of bounds.', EMsg,
+    'cross_entropy label msg golden');
+  ResetCatch;
+  try R := LossCrossEntropy(A, [0]);
+  except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
+  CheckStr('Expected input batch_size (2) to match target batch_size (1)',
+    EMsg, 'cross_entropy batch msg golden');
+  A.Free;
+
+  { MSE value + grad (probed) }
+  A := TensorParam([1, 2, 4], [3]);
+  B := TensorFloat([1, 1, 1], [3]);
+  R := LossMSE(A, B);
+  CheckNearV(3.3333333333333335, R.FlatAt(0), 'mse value golden');
+  TensorBackward(R);
+  CheckNearV(0.6666666666666666, A.GradFlatAt(1),
+    'mse grad golden');
+  CheckNearV(2.0, A.GradFlatAt(2), 'mse grad2 golden');
+  R.Free; A.Free; B.Free;
+
+  { L1 value (probed) + abs grad (probed) }
+  A := TensorFloat([1, 2, 4], [3]);
+  B := TensorFloat([1, 1, 1], [3]);
+  R := LossL1(A, B);
+  CheckNearV(1.3333333333333333, R.FlatAt(0), 'l1 value golden');
+  R.Free; A.Free; B.Free;
+  A := TensorParam([-2, 0, 3], [3]);
+  R := TensorAbs(A);
+  TensorBackward(TensorSumAll(R));
+  Check((A.GradFlatAt(0) = -1) and (A.GradFlatAt(1) = 0) and
+    (A.GradFlatAt(2) = 1), 'abs grad golden');
+  R.Free; A.Free;
+
+  { Linear forward with known weights (probed) }
+  A := TensorParam([1, 0, -1, 0.5, 0.5, 0.5], [2, 3]);
+  B := TensorParam([0.1, -0.2], [2]);
+  Lin := TLinear.CreateWith(A, B);
+  Check(Lin.ParamCount = 2, 'linear param count golden');
+  Check((Lin.InFeatures = 3) and (Lin.OutFeatures = 2),
+    'linear features golden');
+  TX := TensorFloat([1, 2, 3], [1, 3]);
+  R := Lin.Forward(TX);
+  CheckNearV(-1.9, R.FlatAt(0), 'linear forward golden');
+  CheckNearV(2.8, R.FlatAt(1), 'linear forward2 golden');
+  TensorBackward(TensorSumAll(R));
+  CheckNearV(2.0, A.GradFlatAt(1), 'linear weight grad golden');
+  CheckNearV(1.0, B.GradFlatAt(0), 'linear bias grad golden');
+  R.Free;
+
+  { Sequential(Linear, ReLU) + training flag + ZeroGrad }
+  Seq := TSequential.Create;
+  Seq.AddModule(Lin);
+  Mod1 := TReluModule.Create;
+  Seq.AddModule(Mod1);
+  Check(Length(Seq.ParametersList) = 2,
+    'sequential params golden');
+  R := Seq.Forward(TX);
+  CheckNearV(0.0, R.FlatAt(0), 'sequential relu golden');
+  CheckNearV(2.8, R.FlatAt(1), 'sequential relu2 golden');
+  R.Free;
+  Seq.SetTraining(False);
+  Check((not Seq.IsTraining) and
+    (not Seq.ModuleAt(0).IsTraining),
+    'training flag propagation golden');
+  Seq.SetTraining(True);
+  Seq.ZeroGrad;
+  Check(not A.HasGrad, 'module zerograd golden');
+  Seq.Free;
+  TX.Free;
+
+  { seeded Linear reproducibility + bias zero }
+  Lin := TLinear.Create(4, 3, 7);
+  Check((Lin.BiasTensor.FlatAt(0) = 0) and
+    (Lin.WeightTensor.Numel = 12), 'linear init golden');
+  A := Lin.WeightTensor;
+  Lin.Free;
+  Lin := TLinear.Create(4, 3, 7);
+  Check(A.FlatAt(0) = Lin.WeightTensor.FlatAt(0),
+    'linear seeded reproducible golden');
+  Lin.Free;
+
+  { Flatten module shapes }
+  A := TensorOnes([2, 3, 4]);
+  Mod1 := TFlattenModule.Create;
+  R := Mod1.Forward(A);
+  CheckShape(R, [2, 12], 'flatten shape golden');
+  R.Free;
+  Mod1.Free;
+  Mod1 := TFlattenModule.Create(0);
+  R := Mod1.Forward(A);
+  CheckShape(R, [24], 'flatten0 shape golden');
+  R.Free; Mod1.Free; A.Free;
+
+  { Sigmoid module smoke }
+  Mod1 := TSigmoidModule.Create;
+  A := TensorFloat([-1, 0, 1], [3]);
+  R := Mod1.Forward(A);
+  CheckNearV(0.5, R.FlatAt(1), 'sigmoid module golden');
+  R.Free; A.Free; Mod1.Free;
+
+  { SGD two steps with momentum (probed) }
+  A := TensorParam([1, 2], [2]);
+  B := TensorFloat([0.5, -1], [2]);
+  OptS := TSGD.Create([A], 0.1, 0.9, 0);
+  for FDI := 1 to 2 do
+  begin
+    OptS.ZeroGrad;
+    Loss := TensorSumAll(TensorMul(A, B));
+    TensorBackward(Loss);
+    OptS.Step;
+    if FDI = 1 then
+    begin
+      CheckNearV(0.95, A.FlatAt(0), 'sgd step1 golden');
+      CheckNearV(2.1, A.FlatAt(1), 'sgd step1b golden');
+    end
+    else
+    begin
+      CheckNearV(0.855, A.FlatAt(0), 'sgd step2 golden');
+      CheckNearV(2.29, A.FlatAt(1), 'sgd step2b golden');
+    end;
+    Loss.Free;
+  end;
+  OptS.Free; A.Free; B.Free;
+
+  { SGD weight-decay step (probed) }
+  A := TensorParam([1], [1]);
+  B := TensorFloat([0.5], [1]);
+  OptS := TSGD.Create([A], 0.1, 0, 0.1);
+  Loss := TensorSumAll(TensorMul(A, B));
+  TensorBackward(Loss);
+  OptS.Step;
+  CheckNearV(0.94, A.FlatAt(0), 'sgd wd golden');
+  Loss.Free; OptS.Free; A.Free; B.Free;
+
+  { Adam two steps (probed) }
+  A := TensorParam([1], [1]);
+  B := TensorFloat([0.5], [1]);
+  OptA := TAdam.Create([A], 0.1);
+  FDPlus := nil;
+  SetLength(FDPlus, 2);
+  FDPlus[0] := 0.900000002;
+  FDPlus[1] := 0.8000000040000006;
+  for FDI := 1 to 2 do
+  begin
+    OptA.ZeroGrad;
+    Loss := TensorSumAll(TensorMul(A, B));
+    TensorBackward(Loss);
+    OptA.Step;
+    CheckNearV(FDPlus[FDI - 1], A.FlatAt(0),
+      Format('adam step%d golden', [FDI]));
+    Loss.Free;
+  end;
+  OptA.Free; A.Free; B.Free;
+
+  { Adam weight-decay step (probed) }
+  A := TensorParam([1], [1]);
+  B := TensorFloat([0.5], [1]);
+  OptA := TAdam.Create([A], 0.1, 0.9, 0.999, 1e-8, 0.1);
+  Loss := TensorSumAll(TensorMul(A, B));
+  TensorBackward(Loss);
+  OptA.Step;
+  CheckNearV(0.9000000016666666, A.FlatAt(0),
+    'adam wd golden');
+  Loss.Free; OptA.Free; A.Free; B.Free;
+
+  { end-to-end training: fit y = 2x + 1 with SGD }
+  A := TensorParam([0], [1, 1]);
+  B := TensorParam([0], [1]);
+  Lin := TLinear.CreateWith(A, B);
+  TX := TensorFloat([0, 1, 2, 3], [4, 1]);
+  TY := TensorFloat([1, 3, 5, 7], [4, 1]);
+  OptS := TSGD.Create(Lin.ParametersList, 0.05, 0.9, 0);
+  for FDI := 1 to 100 do
+  begin
+    Lin.ZeroGrad;
+    R := Lin.Forward(TX);
+    Loss := LossMSE(R, TY);
+    if FDI = 1 then
+      FFirstLoss := Loss.FlatAt(0);
+    TensorBackward(Loss);
+    OptS.Step;
+    R.Free;
+  end;
+  FFinalLoss := Loss.FlatAt(0);
+  Check(FFinalLoss < FFirstLoss * 0.1,
+    Format('training reduces loss (first %.6g final %.6g)',
+      [FFirstLoss, FFinalLoss]));
+  Check(Abs(A.FlatAt(0) - 2) < 0.5,
+    Format('training recovers slope (got %.6g)', [A.FlatAt(0)]));
+  Loss.Free; OptS.Free; Lin.Free; TX.Free; TY.Free;
 
   { finite-difference cross-check (central diff, eps=1e-6) }
   begin

@@ -365,8 +365,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   extras; see NOTICE.md): PyTorch-style tensor + reverse-mode
   autograd over NDArray (broadcast-aware backward), 45/45
   tests plain + checked, gradients cross-verified against
-  PyTorch 2.2.2 float64 and finite differences. nn modules,
-  losses and optimizers follow in later TorchX commits.
+  PyTorch 2.2.2 float64 and finite differences.
+  **TorchX nn/losses/optimizers done 2026-12-11** (same unit;
+  see NOTICE.md): softmax/log-softmax, MSE/L1/cross-entropy,
+  Linear/Sequential/activation/Flatten modules, SGD/Adam;
+  92/92 tests plain + checked, training loop verified
+  bit-identical against PyTorch 2.2.2 float64.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
