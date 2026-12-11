@@ -1,0 +1,1910 @@
+unit IpAddress;
+
+{ IpAddress - Free Pascal port of Python's ipaddress module (subset).
+
+  Translated from CPython Lib/ipaddress.py (3.12 branch,
+  SHA 40533a4): IPv4/IPv6 addresses (parsing with CPython's exact
+  error messages, canonical compressed/exploded forms, packed
+  bytes, special-registry properties), networks (prefix/netmask/
+  hostmask forms, strict host-bits checking, contains/overlaps/
+  subnet/supernet/subnets/address_exclude), and interfaces.
+
+  Documented FPC adaptations:
+    - Classes become records (TIpAddress/TIpNetwork/TIpInterface);
+      equality/comparison are explicit functions (IpEqual/
+      IpCompare/NetEqual/NetCompare). IPv6 integers are Hi/Lo
+      UInt64 pairs (no UInt128 reliance); IPv6 int constructors
+      take Hi/Lo instead of an arbitrary-precision int.
+    - Iteration (hosts(), network iteration, subnets/supernet
+      generators) is materialized into arrays; subnets() is
+      capped at 2^20 entries. hosts() is not ported.
+    - num_addresses returns a decimal string (NetNumAddresses);
+      NetNumAddresses64 raises EIpError past UInt64 range.
+    - Strings are UTF-8 bytes; IPv6 scope ids are preserved on
+      addresses (network masking drops the scope, as CPython's
+      int-based masking does).
+    - Version-mismatch TypeErrors raise EIpTypeError. }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+interface
+
+uses
+  SysUtils, PyTypes;
+
+type
+  EIpError = class(EArgumentException);
+  EAddressValueError = class(EIpError);
+  ENetmaskValueError = class(EIpError);
+  EIpTypeError = class(Exception);
+
+  TIpAddress = record
+    Version: Integer;
+    Hi: UInt64;
+    Lo: UInt64;
+    ScopeId: string;
+  end;
+
+  TIpNetwork = record
+    Addr: TIpAddress;
+    PrefixLen: Integer;
+  end;
+
+  TIpInterface = record
+    Addr: TIpAddress;
+    PrefixLen: Integer;
+  end;
+
+  TIpNetworkArray = array of TIpNetwork;
+
+function ParseIpv4Address(const S: string): TIpAddress;
+function ParseIpv6Address(const S: string): TIpAddress;
+function ParseIpAddressStr(const S: string): TIpAddress;
+function Ipv4FromUInt32(V: UInt32): TIpAddress;
+function Ipv4FromInt64(V: Int64): TIpAddress;
+function Ipv6FromHiLo(Hi, Lo: UInt64): TIpAddress;
+function Ipv4FromPacked(const B: TByteArray): TIpAddress;
+function Ipv6FromPacked(const B: TByteArray): TIpAddress;
+function IpFromPacked(const B: TByteArray): TIpAddress;
+function IpPacked(const A: TIpAddress): TByteArray;
+function IpToString(const A: TIpAddress): string;
+function IpExploded(const A: TIpAddress): string;
+function IpReversePointer(const A: TIpAddress): string;
+function IpEqual(const A, B: TIpAddress): Boolean;
+function IpCompare(const A, B: TIpAddress): Integer;
+function Ipv4Mapped(const A: TIpAddress; out V4: TIpAddress): Boolean;
+function IpTeredo(const A: TIpAddress; out Server, Client: TIpAddress): Boolean;
+function IpSixtoFour(const A: TIpAddress; out V4: TIpAddress): Boolean;
+function IpIsPrivate(const A: TIpAddress): Boolean;
+function IpIsGlobal(const A: TIpAddress): Boolean;
+function IpIsLoopback(const A: TIpAddress): Boolean;
+function IpIsLinkLocal(const A: TIpAddress): Boolean;
+function IpIsMulticast(const A: TIpAddress): Boolean;
+function IpIsReserved(const A: TIpAddress): Boolean;
+function IpIsUnspecified(const A: TIpAddress): Boolean;
+function IpV6IsSiteLocal(const A: TIpAddress): Boolean;
+
+function ParseIpv4Network(const S: string; Strict: Boolean = True): TIpNetwork;
+function ParseIpv6Network(const S: string; Strict: Boolean = True): TIpNetwork;
+function ParseIpNetworkStr(const S: string; Strict: Boolean = True): TIpNetwork;
+function MakeIpv4Network(const Addr: TIpAddress; PrefixLen: Integer;
+  Strict: Boolean = True): TIpNetwork;
+function MakeIpv6Network(const Addr: TIpAddress; PrefixLen: Integer;
+  Strict: Boolean = True): TIpNetwork;
+function IpNetworkToString(const N: TIpNetwork): string;
+function NetEqual(const A, B: TIpNetwork): Boolean;
+function NetCompare(const A, B: TIpNetwork): Integer;
+function NetNetworkAddress(const N: TIpNetwork): TIpAddress;
+function NetBroadcastAddress(const N: TIpNetwork): TIpAddress;
+function NetNetmask(const N: TIpNetwork): TIpAddress;
+function NetHostmask(const N: TIpNetwork): TIpAddress;
+function NetNumAddresses(const N: TIpNetwork): string;
+function NetNumAddresses64(const N: TIpNetwork): UInt64;
+function NetWithPrefixlen(const N: TIpNetwork): string;
+function NetWithNetmask(const N: TIpNetwork): string;
+function NetWithHostmask(const N: TIpNetwork): string;
+function NetContainsAddr(const N: TIpNetwork; const A: TIpAddress): Boolean;
+function NetOverlaps(const A, B: TIpNetwork): Boolean;
+function NetSubnetOf(const N, Other: TIpNetwork): Boolean;
+function NetSupernetOf(const N, Other: TIpNetwork): Boolean;
+function NetIsPrivate(const N: TIpNetwork): Boolean;
+function NetIsGlobal(const N: TIpNetwork): Boolean;
+function NetIsLoopback(const N: TIpNetwork): Boolean;
+function NetIsLinkLocal(const N: TIpNetwork): Boolean;
+function NetIsMulticast(const N: TIpNetwork): Boolean;
+function NetIsReserved(const N: TIpNetwork): Boolean;
+function NetIsUnspecified(const N: TIpNetwork): Boolean;
+function NetV6IsSiteLocal(const N: TIpNetwork): Boolean;
+function NetSubnets(const N: TIpNetwork; PrefixlenDiff: Integer = 1;
+  NewPrefix: Integer = -1): TIpNetworkArray;
+function NetSupernet(const N: TIpNetwork; PrefixlenDiff: Integer = 1;
+  NewPrefix: Integer = -1): TIpNetwork;
+function NetAddressExclude(const N, Other: TIpNetwork): TIpNetworkArray;
+
+function ParseIpv4Interface(const S: string): TIpInterface;
+function ParseIpv6Interface(const S: string): TIpInterface;
+function ParseIpInterfaceStr(const S: string): TIpInterface;
+function IfaceIp(const I: TIpInterface): TIpAddress;
+function IfaceNetwork(const I: TIpInterface): TIpNetwork;
+function IfaceToString(const I: TIpInterface): string;
+function IfaceWithPrefixlen(const I: TIpInterface): string;
+function IfaceWithNetmask(const I: TIpInterface): string;
+function IfaceWithHostmask(const I: TIpInterface): string;
+
+implementation
+
+{ ---- small helpers ---- }
+
+function ReprStr(const S: string): string;
+var
+  I, B: Integer;
+begin
+  Result := '''';
+  for I := 1 to Length(S) do
+  begin
+    B := Byte(Ord(S[I]));
+    case B of
+      39: Result := Result + '\''';
+      92: Result := Result + '\\';
+      10: Result := Result + '\n';
+      13: Result := Result + '\r';
+      9: Result := Result + '\t';
+    else
+      if (B < 32) or (B = 127) then
+        Result := Result + Format('\x%.2x', [B])
+      else
+        Result := Result + S[I];
+    end;
+  end;
+  Result := Result + '''';
+end;
+
+function BytesRepr(const B: TByteArray): string;
+var
+  I, V: Integer;
+begin
+  Result := 'b''';
+  for I := 0 to High(B) do
+  begin
+    V := B[I];
+    if V = 39 then
+      Result := Result + '\' + ''''
+    else if V = 92 then
+      Result := Result + '\\'
+    else if V = 10 then
+      Result := Result + '\n'
+    else if V = 13 then
+      Result := Result + '\r'
+    else if V = 9 then
+      Result := Result + '\t'
+    else if (V >= 32) and (V < 127) then
+      Result := Result + Chr(V)
+    else
+      Result := Result + Format('\x%.2x', [V]);
+  end;
+  Result := Result + '''';
+end;
+
+function SplitChar(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function SplitMax(const S: string; Sep: Char; MaxSplit: Integer): TStringArray;
+var
+  I, Start, Count: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  Count := 0;
+  for I := 1 to Length(S) do
+    if (S[I] = Sep) and (Count < MaxSplit) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+      Inc(Count);
+    end;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := Copy(S, Start, Length(S) - Start + 1);
+end;
+
+function IsDigitCh(C: Char): Boolean;
+begin
+  Result := (C >= '0') and (C <= '9');
+end;
+
+function IsHexCh(C: Char): Boolean;
+begin
+  Result := IsDigitCh(C) or ((C >= 'a') and (C <= 'f')) or
+    ((C >= 'A') and (C <= 'F'));
+end;
+
+function HexValCh(C: Char): Integer;
+begin
+  if IsDigitCh(C) then
+    Result := Ord(C) - Ord('0')
+  else if (C >= 'a') and (C <= 'f') then
+    Result := Ord(C) - Ord('a') + 10
+  else
+    Result := Ord(C) - Ord('A') + 10;
+end;
+
+procedure Shl128(var Hi, Lo: UInt64; N: Integer);
+begin
+  if N = 0 then
+    Exit;
+  if N >= 64 then
+  begin
+    Hi := Lo shl (N - 64);
+    Lo := 0;
+  end
+  else
+  begin
+    Hi := (Hi shl N) or (Lo shr (64 - N));
+    Lo := Lo shl N;
+  end;
+end;
+
+procedure Shr128(var Hi, Lo: UInt64; N: Integer);
+begin
+  if N = 0 then
+    Exit;
+  if N >= 64 then
+  begin
+    Lo := Hi shr (N - 64);
+    Hi := 0;
+  end
+  else
+  begin
+    Lo := (Lo shr N) or (Hi shl (64 - N));
+    Hi := Hi shr N;
+  end;
+end;
+
+function Cmp128(AHi, ALo, BHi, BLo: UInt64): Integer;
+begin
+  if AHi < BHi then
+    Exit(-1);
+  if AHi > BHi then
+    Exit(1);
+  if ALo < BLo then
+    Exit(-1);
+  if ALo > BLo then
+    Exit(1);
+  Result := 0;
+end;
+
+function ExtractBits(Hi, Lo: UInt64; Shift, Width: Integer): UInt64;
+var
+  Mask: UInt64;
+begin
+  if Width >= 64 then
+    Mask := High(UInt64)
+  else
+    Mask := (UInt64(1) shl Width) - 1;
+  if Shift >= 64 then
+    Result := (Hi shr (Shift - 64)) and Mask
+  else if Shift + Width <= 64 then
+    Result := (Lo shr Shift) and Mask
+  else
+    Result := ((Lo shr Shift) or (Hi shl (64 - Shift))) and Mask;
+end;
+
+function V4Mask(PrefixLen: Integer): UInt32;
+begin
+  if PrefixLen = 0 then
+    Result := 0
+  else if PrefixLen >= 32 then
+    Result := UInt32($FFFFFFFF)
+  else
+    Result := UInt32($FFFFFFFF) shl (32 - PrefixLen);
+end;
+
+procedure Mask128For(Version, PrefixLen: Integer; out MHi, MLo: UInt64);
+begin
+  if Version = 4 then
+  begin
+    MHi := 0;
+    MLo := UInt64(V4Mask(PrefixLen));
+  end
+  else if PrefixLen = 0 then
+  begin
+    MHi := 0;
+    MLo := 0;
+  end
+  else if PrefixLen >= 128 then
+  begin
+    MHi := High(UInt64);
+    MLo := High(UInt64);
+  end
+  else if PrefixLen < 64 then
+  begin
+    MHi := High(UInt64) shl (64 - PrefixLen);
+    MLo := 0;
+  end
+  else if PrefixLen = 64 then
+  begin
+    MHi := High(UInt64);
+    MLo := 0;
+  end
+  else
+  begin
+    MHi := High(UInt64);
+    MLo := High(UInt64) shl (128 - PrefixLen);
+  end;
+end;
+
+function AddrEqual128(const A: TIpAddress; const B: TIpAddress): Boolean;
+begin
+  Result := (A.Hi = B.Hi) and (A.Lo = B.Lo);
+end;
+
+function MakeAddr(Version: Integer; Hi, Lo: UInt64): TIpAddress;
+begin
+  Result.Version := Version;
+  Result.Hi := Hi;
+  Result.Lo := Lo;
+  Result.ScopeId := '';
+end;
+
+{ ---- IPv4 parsing ---- }
+
+function ParseOctet(const OctetStr: string; out Msg: string): Integer;
+var
+  I, V: Integer;
+begin
+  Result := -1;
+  Msg := '';
+  if OctetStr = '' then
+  begin
+    Msg := 'Empty octet not permitted';
+    Exit;
+  end;
+  for I := 1 to Length(OctetStr) do
+    if not IsDigitCh(OctetStr[I]) then
+    begin
+      Msg := Format('Only decimal digits permitted in %s', [ReprStr(OctetStr)]);
+      Exit;
+    end;
+  if Length(OctetStr) > 3 then
+  begin
+    Msg := Format('At most 3 characters permitted in %s', [ReprStr(OctetStr)]);
+    Exit;
+  end;
+  if (OctetStr <> '0') and (OctetStr[1] = '0') then
+  begin
+    Msg := Format('Leading zeros are not permitted in %s', [ReprStr(OctetStr)]);
+    Exit;
+  end;
+  V := 0;
+  for I := 1 to Length(OctetStr) do
+    V := V * 10 + (Ord(OctetStr[I]) - Ord('0'));
+  if V > 255 then
+  begin
+    Msg := Format('Octet %d (> 255) not permitted', [V]);
+    Exit;
+  end;
+  Result := V;
+end;
+
+function Ipv4IntFromString(const IpStr: string): UInt32;
+var
+  Octets: TStringArray;
+  I, V: Integer;
+  Msg: string;
+begin
+  if IpStr = '' then
+    raise EAddressValueError.Create('Address cannot be empty');
+  Octets := SplitChar(IpStr, '.');
+  if Length(Octets) <> 4 then
+    raise EAddressValueError.Create(
+      Format('Expected 4 octets in %s', [ReprStr(IpStr)]));
+  Result := 0;
+  for I := 0 to 3 do
+  begin
+    V := ParseOctet(Octets[I], Msg);
+    if V < 0 then
+      raise EAddressValueError.Create(
+        Format('%s in %s', [Msg, ReprStr(IpStr)]));
+    Result := (Result shl 8) or UInt32(V);
+  end;
+end;
+
+function Ipv4ToString(V: UInt32): string;
+begin
+  Result := Format('%d.%d.%d.%d', [Integer(V shr 24),
+    Integer((V shr 16) and $FF), Integer((V shr 8) and $FF),
+    Integer(V and $FF)]);
+end;
+
+function ParseIpv4Address(const S: string): TIpAddress;
+begin
+  if Pos('/', S) > 0 then
+    raise EAddressValueError.Create(
+      Format('Unexpected ''/'' in %s', [ReprStr(S)]));
+  Result := MakeAddr(4, 0, UInt64(Ipv4IntFromString(S)));
+end;
+
+function Ipv4FromUInt32(V: UInt32): TIpAddress;
+begin
+  Result := MakeAddr(4, 0, UInt64(V));
+end;
+
+function CheckIntAddress(V: Int64; Version, MaxPrefixLen: Integer): UInt32;
+begin
+  if V < 0 then
+    raise EAddressValueError.Create(Format(
+      '%d (< 0) is not permitted as an IPv%d address', [V, Version]));
+  if Version = 4 then
+  begin
+    if UInt64(V) > UInt64($FFFFFFFF) then
+      raise EAddressValueError.Create(Format(
+        '%d (>= 2**%d) is not permitted as an IPv%d address',
+        [V, MaxPrefixLen, Version]));
+    Result := UInt32(V);
+  end
+  else
+    Result := UInt32(V);
+end;
+
+function Ipv4FromInt64(V: Int64): TIpAddress;
+begin
+  Result := MakeAddr(4, 0, UInt64(CheckIntAddress(V, 4, 32)));
+end;
+
+{ ---- IPv6 parsing ---- }
+
+function ParseHextet(const HS: string; out Msg: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  Msg := '';
+  for I := 1 to Length(HS) do
+    if not IsHexCh(HS[I]) then
+    begin
+      Msg := Format('Only hex digits permitted in %s', [ReprStr(HS)]);
+      Exit;
+    end;
+  if Length(HS) > 4 then
+  begin
+    Msg := Format('At most 4 characters permitted in %s', [ReprStr(HS)]);
+    Exit;
+  end;
+  if HS = '' then
+  begin
+    Msg := 'invalid literal for int() with base 16: ''''';
+    Exit;
+  end;
+  Result := 0;
+  for I := 1 to Length(HS) do
+    Result := (Result shl 4) or HexValCh(HS[I]);
+end;
+
+procedure V6IntFromString(const IpStr: string; out Hi, Lo: UInt64);
+var
+  Parts: TStringArray;
+  I, SkipIndex, PartsHi, PartsLo, PartsSkipped, V, V4Int: Integer;
+  Msg: string;
+  LastPart: string;
+begin
+  Hi := 0;
+  Lo := 0;
+  if IpStr = '' then
+    raise EAddressValueError.Create('Address cannot be empty');
+  if Length(IpStr) > 45 then
+  begin
+    if Length(IpStr) > 100 then
+      raise EAddressValueError.Create(Format(
+        'At most 45 characters expected in %s',
+        [ReprStr(Copy(IpStr, 1, 45) +
+          Format('(%d chars elided)', [Length(IpStr) - 90]) +
+          Copy(IpStr, Length(IpStr) - 44, 45))]))
+    else
+      raise EAddressValueError.Create(Format(
+        'At most 45 characters expected in %s', [ReprStr(IpStr)]));
+  end;
+  Parts := SplitMax(IpStr, ':', 9);
+  if Length(Parts) < 3 then
+    raise EAddressValueError.Create(Format(
+      'At least 3 parts expected in %s', [ReprStr(IpStr)]));
+  if Pos('.', Parts[High(Parts)]) > 0 then
+  begin
+    LastPart := Parts[High(Parts)];
+    SetLength(Parts, Length(Parts) - 1);
+    try
+      V4Int := Integer(Ipv4IntFromString(LastPart));
+    except
+      on E: EAddressValueError do
+        raise EAddressValueError.Create(
+          Format('%s in %s', [E.Message, ReprStr(IpStr)]));
+    end;
+    SetLength(Parts, Length(Parts) + 2);
+    Parts[Length(Parts) - 2] := Format('%x', [(V4Int shr 16) and $FFFF]);
+    Parts[Length(Parts) - 1] := Format('%x', [V4Int and $FFFF]);
+  end;
+  if Length(Parts) > 9 then
+    raise EAddressValueError.Create(Format(
+      'At most 8 colons permitted in %s', [ReprStr(IpStr)]));
+  SkipIndex := -1;
+  for I := 1 to Length(Parts) - 2 do
+    if Parts[I] = '' then
+    begin
+      if SkipIndex >= 0 then
+        raise EAddressValueError.Create(Format(
+          'At most one ''::'' permitted in %s', [ReprStr(IpStr)]));
+      SkipIndex := I;
+    end;
+  if SkipIndex >= 0 then
+  begin
+    PartsHi := SkipIndex;
+    PartsLo := Length(Parts) - SkipIndex - 1;
+    if Parts[0] = '' then
+    begin
+      Dec(PartsHi);
+      if PartsHi <> 0 then
+        raise EAddressValueError.Create(Format(
+          'Leading '':'' only permitted as part of ''::'' in %s',
+          [ReprStr(IpStr)]));
+    end;
+    if Parts[High(Parts)] = '' then
+    begin
+      Dec(PartsLo);
+      if PartsLo <> 0 then
+        raise EAddressValueError.Create(Format(
+          'Trailing '':'' only permitted as part of ''::'' in %s',
+          [ReprStr(IpStr)]));
+    end;
+    PartsSkipped := 8 - (PartsHi + PartsLo);
+    if PartsSkipped < 1 then
+      raise EAddressValueError.Create(Format(
+        'Expected at most 7 other parts with ''::'' in %s',
+        [ReprStr(IpStr)]));
+  end
+  else
+  begin
+    if Length(Parts) <> 8 then
+      raise EAddressValueError.Create(Format(
+        'Exactly 8 parts expected without ''::'' in %s', [ReprStr(IpStr)]));
+    if Parts[0] = '' then
+      raise EAddressValueError.Create(Format(
+        'Leading '':'' only permitted as part of ''::'' in %s',
+        [ReprStr(IpStr)]));
+    if Parts[High(Parts)] = '' then
+      raise EAddressValueError.Create(Format(
+        'Trailing '':'' only permitted as part of ''::'' in %s',
+        [ReprStr(IpStr)]));
+    PartsHi := Length(Parts);
+    PartsLo := 0;
+    PartsSkipped := 0;
+  end;
+  try
+    for I := 0 to PartsHi - 1 do
+    begin
+      V := ParseHextet(Parts[I], Msg);
+      if V < 0 then
+        raise EAddressValueError.Create(
+          Format('%s in %s', [Msg, ReprStr(IpStr)]));
+      Shl128(Hi, Lo, 16);
+      Lo := Lo or UInt64(V);
+    end;
+    Shl128(Hi, Lo, 16 * PartsSkipped);
+    for I := Length(Parts) - PartsLo to High(Parts) do
+    begin
+      V := ParseHextet(Parts[I], Msg);
+      if V < 0 then
+        raise EAddressValueError.Create(
+          Format('%s in %s', [Msg, ReprStr(IpStr)]));
+      Shl128(Hi, Lo, 16);
+      Lo := Lo or UInt64(V);
+    end;
+  except
+    on E: EAddressValueError do
+      raise;
+  end;
+end;
+
+function ParseIpv6Address(const S: string): TIpAddress;
+var
+  AddrStr, ScopeId: string;
+  PctPos: Integer;
+  Hi, Lo: UInt64;
+begin
+  if Pos('/', S) > 0 then
+    raise EAddressValueError.Create(
+      Format('Unexpected ''/'' in %s', [ReprStr(S)]));
+  PctPos := Pos('%', S);
+  AddrStr := S;
+  ScopeId := '';
+  if PctPos > 0 then
+  begin
+    AddrStr := Copy(S, 1, PctPos - 1);
+    ScopeId := Copy(S, PctPos + 1, Length(S));
+    if (ScopeId = '') or (Pos('%', ScopeId) > 0) then
+      raise EAddressValueError.Create(Format(
+        'Invalid IPv6 address: "%s"', [ReprStr(S)]));
+  end;
+  V6IntFromString(AddrStr, Hi, Lo);
+  Result := MakeAddr(6, Hi, Lo);
+  Result.ScopeId := ScopeId;
+end;
+
+function Ipv6FromHiLo(Hi, Lo: UInt64): TIpAddress;
+begin
+  Result := MakeAddr(6, Hi, Lo);
+end;
+
+{ ---- packed ---- }
+
+function Ipv4FromPacked(const B: TByteArray): TIpAddress;
+var
+  I: Integer;
+  V: UInt32;
+begin
+  if Length(B) <> 4 then
+    raise EAddressValueError.Create(Format(
+      '%s (len %d != %d) is not permitted as an IPv%d address',
+      [BytesRepr(B), Length(B), 4, 4]));
+  V := 0;
+  for I := 0 to 3 do
+    V := (V shl 8) or UInt32(B[I]);
+  Result := MakeAddr(4, 0, UInt64(V));
+end;
+
+function Ipv6FromPacked(const B: TByteArray): TIpAddress;
+var
+  I: Integer;
+  Hi, Lo: UInt64;
+begin
+  if Length(B) <> 16 then
+    raise EAddressValueError.Create(Format(
+      '%s (len %d != %d) is not permitted as an IPv%d address',
+      [BytesRepr(B), Length(B), 16, 6]));
+  Hi := 0;
+  Lo := 0;
+  for I := 0 to 7 do
+    Hi := (Hi shl 8) or UInt64(B[I]);
+  for I := 8 to 15 do
+    Lo := (Lo shl 8) or UInt64(B[I]);
+  Result := MakeAddr(6, Hi, Lo);
+end;
+
+function IpFromPacked(const B: TByteArray): TIpAddress;
+begin
+  if Length(B) = 4 then
+    Exit(Ipv4FromPacked(B));
+  if Length(B) = 16 then
+    Exit(Ipv6FromPacked(B));
+  raise EIpError.Create(Format(
+    '%s does not appear to be an IPv4 or IPv6 address', [BytesRepr(B)]));
+end;
+
+function IpPacked(const A: TIpAddress): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if A.Version = 4 then
+  begin
+    SetLength(Result, 4);
+    for I := 0 to 3 do
+      Result[I] := Byte((A.Lo shr (24 - I * 8)) and $FF);
+  end
+  else
+  begin
+    SetLength(Result, 16);
+    for I := 0 to 7 do
+      Result[I] := Byte((A.Hi shr (56 - I * 8)) and $FF);
+    for I := 0 to 7 do
+      Result[8 + I] := Byte((A.Lo shr (56 - I * 8)) and $FF);
+  end;
+end;
+
+{ ---- formatting ---- }
+
+function HextetsOf(const A: TIpAddress): TIntArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, 8);
+  for I := 0 to 7 do
+    Result[I] := Integer(ExtractBits(A.Hi, A.Lo, 112 - I * 16, 16));
+end;
+
+function CompressHextets(Hextets: TStringArray): TStringArray;
+var
+  BestStart, BestLen, CurStart, CurLen, I, BestEnd, J: Integer;
+  Work, Rebuilt: TStringArray;
+begin
+  BestStart := -1;
+  BestLen := 0;
+  CurStart := -1;
+  CurLen := 0;
+  for I := 0 to High(Hextets) do
+  begin
+    if Hextets[I] = '0' then
+    begin
+      Inc(CurLen);
+      if CurStart = -1 then
+        CurStart := I;
+      if CurLen > BestLen then
+      begin
+        BestLen := CurLen;
+        BestStart := CurStart;
+      end;
+    end
+    else
+    begin
+      CurLen := 0;
+      CurStart := -1;
+    end;
+  end;
+  Result := Hextets;
+  if BestLen > 1 then
+  begin
+    Work := Hextets;
+    BestEnd := BestStart + BestLen;
+    if BestEnd = Length(Work) then
+    begin
+      SetLength(Work, Length(Work) + 1);
+      Work[High(Work)] := '';
+    end;
+    Rebuilt := nil;
+    for I := 0 to BestStart - 1 do
+    begin
+      SetLength(Rebuilt, Length(Rebuilt) + 1);
+      Rebuilt[High(Rebuilt)] := Work[I];
+    end;
+    SetLength(Rebuilt, Length(Rebuilt) + 1);
+    Rebuilt[High(Rebuilt)] := '';
+    for I := BestEnd to High(Work) do
+    begin
+      SetLength(Rebuilt, Length(Rebuilt) + 1);
+      Rebuilt[High(Rebuilt)] := Work[I];
+    end;
+    if BestStart = 0 then
+    begin
+      SetLength(Rebuilt, Length(Rebuilt) + 1);
+      for J := High(Rebuilt) downto 1 do
+        Rebuilt[J] := Rebuilt[J - 1];
+      Rebuilt[0] := '';
+    end;
+    Result := Rebuilt;
+  end;
+end;
+
+function JoinColon(const Parts: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Parts) do
+  begin
+    if I > 0 then
+      Result := Result + ':';
+    Result := Result + Parts[I];
+  end;
+end;
+
+function HexLower(V: UInt64): string;
+const
+  DigitsHex: string = '0123456789abcdef';
+var
+  Tmp: array[1..16] of Char;
+  N, I: Integer;
+begin
+  if V = 0 then
+    Exit('0');
+  N := 0;
+  while V > 0 do
+  begin
+    Inc(N);
+    Tmp[N] := DigitsHex[(V and 15) + 1];
+    V := V shr 4;
+  end;
+  Result := '';
+  for I := N downto 1 do
+    Result := Result + Tmp[I];
+end;
+
+function HexLowerPad(V: UInt64; Width: Integer): string;
+var
+  I: Integer;
+begin
+  Result := HexLower(V);
+  while Length(Result) < Width do
+    Result := '0' + Result;
+  I := Length(Result);
+  if I > Width then
+    Result := Copy(Result, I - Width + 1, Width);
+end;
+
+function V6StringFromHiLo(Hi, Lo: UInt64): string;
+var
+  Hextets: TStringArray;
+  I: Integer;
+  A: TIpAddress;
+begin
+  A := MakeAddr(6, Hi, Lo);
+  SetLength(Hextets, 8);
+  for I := 0 to 7 do
+    Hextets[I] := HexLower(UInt64(HextetsOf(A)[I]));
+  Result := JoinColon(CompressHextets(Hextets));
+end;
+
+function Ipv4MappedAddr(const A: TIpAddress; out V4: TIpAddress): Boolean;
+begin
+  Result := (A.Version = 6) and (A.Hi = 0) and
+    ((A.Lo shr 32) = UInt64($FFFF));
+  if Result then
+    V4 := MakeAddr(4, 0, A.Lo and UInt64($FFFFFFFF));
+end;
+
+function Ipv4Mapped(const A: TIpAddress; out V4: TIpAddress): Boolean;
+begin
+  Result := Ipv4MappedAddr(A, V4);
+end;
+
+function IpToString(const A: TIpAddress): string;
+var
+  V4: TIpAddress;
+  Hi96Hi, Hi96Lo: UInt64;
+begin
+  if A.Version = 4 then
+    Exit(Ipv4ToString(UInt32(A.Lo)));
+  if Ipv4MappedAddr(A, V4) then
+  begin
+    Hi96Hi := A.Hi;
+    Hi96Lo := A.Lo shr 32;
+    Result := V6StringFromHiLo(Hi96Hi, Hi96Lo) + ':' + IpToString(V4);
+  end
+  else
+    Result := V6StringFromHiLo(A.Hi, A.Lo);
+  if A.ScopeId <> '' then
+    Result := Result + '%' + A.ScopeId;
+end;
+
+function V6ExplodedPlain(const A: TIpAddress): string;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  SetLength(Parts, 8);
+  for I := 0 to 7 do
+    Parts[I] := HexLowerPad(UInt64(HextetsOf(A)[I]), 4);
+  Result := JoinColon(Parts);
+end;
+
+function IpExploded(const A: TIpAddress): string;
+var
+  V4: TIpAddress;
+  DummyHi, DummyLo: UInt64;
+begin
+  if A.Version = 4 then
+    Exit(IpToString(A));
+  if A.ScopeId <> '' then
+    { CPython re-parses str(self) including the scope id and fails;
+      replicate (the exception message comes from that parse). }
+    V6IntFromString(IpToString(A), DummyHi, DummyLo);
+  if Ipv4MappedAddr(A, V4) then
+    Result := Copy(V6ExplodedPlain(A), 1, 30) + IpToString(V4)
+  else
+    Result := V6ExplodedPlain(A);
+end;
+
+function IpReversePointer(const A: TIpAddress): string;
+var
+  V4: TIpAddress;
+  S: string;
+  I: Integer;
+  Chars: string;
+begin
+  if A.Version = 4 then
+    Exit(Format('%d.%d.%d.%d.in-addr.arpa', [
+      Integer(A.Lo and $FF), Integer((A.Lo shr 8) and $FF),
+      Integer((A.Lo shr 16) and $FF), Integer((A.Lo shr 24) and $FF)]));
+  if Ipv4MappedAddr(A, V4) then
+  begin
+    S := Copy(V6ExplodedPlain(A), 1, 30) + HexLowerPad(V4.Lo, 8);
+  end
+  else
+    S := V6ExplodedPlain(A);
+  Chars := '';
+  for I := Length(S) downto 1 do
+    if S[I] <> ':' then
+      Chars := Chars + S[I];
+  Result := '';
+  for I := 1 to Length(Chars) do
+  begin
+    if I > 1 then
+      Result := Result + '.';
+    Result := Result + Chars[I];
+  end;
+  Result := Result + '.ip6.arpa';
+end;
+
+function IpEqual(const A, B: TIpAddress): Boolean;
+begin
+  Result := (A.Version = B.Version) and (A.Hi = B.Hi) and (A.Lo = B.Lo) and
+    (A.ScopeId = B.ScopeId);
+end;
+
+function IpCompare(const A, B: TIpAddress): Integer;
+begin
+  if A.Version <> B.Version then
+    raise EIpTypeError.Create(Format(
+      '%s and %s are not of the same version',
+      [IpToString(A), IpToString(B)]));
+  Result := Cmp128(A.Hi, A.Lo, B.Hi, B.Lo);
+end;
+
+function IpTeredo(const A: TIpAddress; out Server, Client: TIpAddress): Boolean;
+begin
+  Result := (A.Version = 6) and
+    (ExtractBits(A.Hi, A.Lo, 96, 32) = UInt64($20010000));
+  if Result then
+  begin
+    Server := MakeAddr(4, 0, ExtractBits(A.Hi, A.Lo, 64, 32));
+    Client := MakeAddr(4, 0, UInt64(UInt32(not A.Lo)));
+  end;
+end;
+
+function IpSixtoFour(const A: TIpAddress; out V4: TIpAddress): Boolean;
+begin
+  Result := (A.Version = 6) and
+    (ExtractBits(A.Hi, A.Lo, 112, 16) = UInt64($2002));
+  if Result then
+    V4 := MakeAddr(4, 0, ExtractBits(A.Hi, A.Lo, 80, 32));
+end;
+
+{ ---- special-registry properties ---- }
+
+type
+  TIP4NetConst = record
+    Net: UInt32;
+    PrefixLen: Integer;
+  end;
+  TIP6NetConst = record
+    Hi: UInt64;
+    Lo: UInt64;
+    PrefixLen: Integer;
+  end;
+
+const
+  V4_PRIVATE: array[0..13] of TIP4NetConst = (
+    (Net: $00000000; PrefixLen: 8),
+    (Net: $0A000000; PrefixLen: 8),
+    (Net: $7F000000; PrefixLen: 8),
+    (Net: $A9FE0000; PrefixLen: 16),
+    (Net: $AC100000; PrefixLen: 12),
+    (Net: $C0000000; PrefixLen: 24),
+    (Net: $C00000AA; PrefixLen: 31),
+    (Net: $C0000200; PrefixLen: 24),
+    (Net: $C0A80000; PrefixLen: 16),
+    (Net: $C6120000; PrefixLen: 15),
+    (Net: $C6336400; PrefixLen: 24),
+    (Net: $CB007100; PrefixLen: 24),
+    (Net: $F0000000; PrefixLen: 4),
+    (Net: $FFFFFFFF; PrefixLen: 32)
+  );
+  V4_PRIVATE_EXC: array[0..1] of TIP4NetConst = (
+    (Net: $C0000009; PrefixLen: 32),
+    (Net: $C000000A; PrefixLen: 32)
+  );
+  V6_PRIVATE: array[0..10] of TIP6NetConst = (
+    (Hi: UInt64($0000000000000000); Lo: UInt64($0000000000000001); PrefixLen: 128),
+    (Hi: UInt64($0000000000000000); Lo: UInt64($0000000000000000); PrefixLen: 128),
+    (Hi: UInt64($0000000000000000); Lo: UInt64($0000FFFF00000000); PrefixLen: 96),
+    (Hi: UInt64($0064FF9B00010000); Lo: UInt64($0000000000000000); PrefixLen: 48),
+    (Hi: UInt64($0100000000000000); Lo: UInt64($0000000000000000); PrefixLen: 64),
+    (Hi: UInt64($2001000000000000); Lo: UInt64($0000000000000000); PrefixLen: 23),
+    (Hi: UInt64($20010DB800000000); Lo: UInt64($0000000000000000); PrefixLen: 32),
+    (Hi: UInt64($2002000000000000); Lo: UInt64($0000000000000000); PrefixLen: 16),
+    (Hi: UInt64($3FFF000000000000); Lo: UInt64($0000000000000000); PrefixLen: 20),
+    (Hi: UInt64($FC00000000000000); Lo: UInt64($0000000000000000); PrefixLen: 7),
+    (Hi: UInt64($FE800000) shl 32; Lo: UInt64($0000000000000000); PrefixLen: 10)
+  );
+  V6_PRIVATE_EXC: array[0..5] of TIP6NetConst = (
+    (Hi: UInt64($2001000100000000); Lo: UInt64($0000000000000001); PrefixLen: 128),
+    (Hi: UInt64($2001000100000000); Lo: UInt64($0000000000000002); PrefixLen: 128),
+    (Hi: UInt64($2001000300000000); Lo: UInt64($0000000000000000); PrefixLen: 32),
+    (Hi: UInt64($2001000401120000); Lo: UInt64($0000000000000000); PrefixLen: 48),
+    (Hi: UInt64($2001002000000000); Lo: UInt64($0000000000000000); PrefixLen: 28),
+    (Hi: UInt64($2001003000000000); Lo: UInt64($0000000000000000); PrefixLen: 28)
+  );
+  V6_RESERVED: array[0..14] of TIP6NetConst = (
+    (Hi: UInt64($0000000000000000); Lo: UInt64($0000000000000000); PrefixLen: 8),
+    (Hi: UInt64($0100000000000000); Lo: UInt64($0000000000000000); PrefixLen: 8),
+    (Hi: UInt64($0200000000000000); Lo: UInt64($0000000000000000); PrefixLen: 7),
+    (Hi: UInt64($0400000000000000); Lo: UInt64($0000000000000000); PrefixLen: 6),
+    (Hi: UInt64($0800000000000000); Lo: UInt64($0000000000000000); PrefixLen: 5),
+    (Hi: UInt64($1000000000000000); Lo: UInt64($0000000000000000); PrefixLen: 4),
+    (Hi: UInt64($4000000000000000); Lo: UInt64($0000000000000000); PrefixLen: 3),
+    (Hi: UInt64($6000000000000000); Lo: UInt64($0000000000000000); PrefixLen: 3),
+    (Hi: UInt64($8000000000000000); Lo: UInt64($0000000000000000); PrefixLen: 3),
+    (Hi: UInt64($A000000000000000); Lo: UInt64($0000000000000000); PrefixLen: 3),
+    (Hi: UInt64($C000000000000000); Lo: UInt64($0000000000000000); PrefixLen: 3),
+    (Hi: UInt64($E000000000000000); Lo: UInt64($0000000000000000); PrefixLen: 4),
+    (Hi: UInt64($F000000000000000); Lo: UInt64($0000000000000000); PrefixLen: 5),
+    (Hi: UInt64($F800000000000000); Lo: UInt64($0000000000000000); PrefixLen: 6),
+    (Hi: UInt64($FE00000000000000); Lo: UInt64($0000000000000000); PrefixLen: 9)
+  );
+
+function V4InNet(V: UInt32; Net: UInt32; PrefixLen: Integer): Boolean;
+begin
+  Result := (V and V4Mask(PrefixLen)) = (Net and V4Mask(PrefixLen));
+end;
+
+function V4InAny(V: UInt32; const Nets: array of TIP4NetConst): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(Nets) do
+    if V4InNet(V, Nets[I].Net, Nets[I].PrefixLen) then
+      Exit(True);
+end;
+
+function V6InNet(Hi, Lo: UInt64; const Net: TIP6NetConst): Boolean;
+var
+  MHi, MLo: UInt64;
+begin
+  Mask128For(6, Net.PrefixLen, MHi, MLo);
+  Result := ((Hi and MHi) = (Net.Hi and MHi)) and
+    ((Lo and MLo) = (Net.Lo and MLo));
+end;
+
+function V6InAny(Hi, Lo: UInt64; const Nets: array of TIP6NetConst): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(Nets) do
+    if V6InNet(Hi, Lo, Nets[I]) then
+      Exit(True);
+end;
+
+function V4IsPrivate(V: UInt32): Boolean;
+begin
+  Result := V4InAny(V, V4_PRIVATE) and not V4InAny(V, V4_PRIVATE_EXC);
+end;
+
+function V4IsGlobal(V: UInt32): Boolean;
+begin
+  Result := (not V4InNet(V, UInt32($64400000), 10)) and not V4IsPrivate(V);
+end;
+
+function IpIsPrivate(const A: TIpAddress): Boolean;
+var
+  V4: TIpAddress;
+begin
+  if A.Version = 4 then
+    Exit(V4IsPrivate(UInt32(A.Lo)));
+  if Ipv4MappedAddr(A, V4) then
+    Exit(V4IsPrivate(UInt32(V4.Lo)));
+  Result := V6InAny(A.Hi, A.Lo, V6_PRIVATE) and
+    not V6InAny(A.Hi, A.Lo, V6_PRIVATE_EXC);
+end;
+
+function IpIsGlobal(const A: TIpAddress): Boolean;
+var
+  V4: TIpAddress;
+begin
+  if A.Version = 4 then
+    Exit(V4IsGlobal(UInt32(A.Lo)));
+  if Ipv4MappedAddr(A, V4) then
+    Exit(V4IsGlobal(UInt32(V4.Lo)));
+  Result := not IpIsPrivate(A);
+end;
+
+function IpIsLoopback(const A: TIpAddress): Boolean;
+var
+  V4: TIpAddress;
+begin
+  if A.Version = 4 then
+    Exit(V4InNet(UInt32(A.Lo), UInt32($7F000000), 8));
+  if Ipv4MappedAddr(A, V4) then
+    Exit(V4InNet(UInt32(V4.Lo), UInt32($7F000000), 8));
+  Result := (A.Hi = 0) and (A.Lo = 1);
+end;
+
+function IpIsLinkLocal(const A: TIpAddress): Boolean;
+var
+  V4: TIpAddress;
+  N: TIP6NetConst;
+begin
+  if A.Version = 4 then
+    Exit(V4InNet(UInt32(A.Lo), UInt32($A9FE0000), 16));
+  if Ipv4MappedAddr(A, V4) then
+    Exit(V4InNet(UInt32(V4.Lo), UInt32($A9FE0000), 16));
+  N.PrefixLen := 10;
+  N.Hi := UInt64($FE800000) shl 32;
+  N.Lo := 0;
+  Result := V6InNet(A.Hi, A.Lo, N);
+end;
+
+function IpIsMulticast(const A: TIpAddress): Boolean;
+var
+  V4: TIpAddress;
+  N: TIP6NetConst;
+begin
+  if A.Version = 4 then
+    Exit(V4InNet(UInt32(A.Lo), UInt32($E0000000), 4));
+  if Ipv4MappedAddr(A, V4) then
+    Exit(V4InNet(UInt32(V4.Lo), UInt32($E0000000), 4));
+  N.PrefixLen := 8;
+  N.Hi := UInt64($FF000000) shl 32;
+  N.Lo := 0;
+  Result := V6InNet(A.Hi, A.Lo, N);
+end;
+
+function IpIsReserved(const A: TIpAddress): Boolean;
+var
+  V4: TIpAddress;
+begin
+  if A.Version = 4 then
+    Exit(V4InNet(UInt32(A.Lo), UInt32($F0000000), 4));
+  if Ipv4MappedAddr(A, V4) then
+    Exit(V4InNet(UInt32(V4.Lo), UInt32($F0000000), 4));
+  Result := V6InAny(A.Hi, A.Lo, V6_RESERVED);
+end;
+
+function IpIsUnspecified(const A: TIpAddress): Boolean;
+var
+  V4: TIpAddress;
+begin
+  if A.Version = 4 then
+    Exit(A.Lo = 0);
+  if Ipv4MappedAddr(A, V4) then
+    Exit(V4.Lo = 0);
+  Result := (A.Hi = 0) and (A.Lo = 0);
+end;
+
+function IpV6IsSiteLocal(const A: TIpAddress): Boolean;
+var
+  N: TIP6NetConst;
+begin
+  if A.Version <> 6 then
+    Exit(False);
+  N.PrefixLen := 10;
+  N.Hi := UInt64($FEC00000) shl 32;
+  N.Lo := 0;
+  Result := V6InNet(A.Hi, A.Lo, N);
+end;
+
+{ ---- network helpers ---- }
+
+function PrefixFromPrefixString(const S: string; MaxPrefixLen: Integer): Integer;
+var
+  I, V: Integer;
+  Big: Boolean;
+begin
+  for I := 1 to Length(S) do
+    if not IsDigitCh(S[I]) then
+      raise ENetmaskValueError.Create(Format('%s is not a valid netmask',
+        [ReprStr(S)]));
+  if S = '' then
+    raise ENetmaskValueError.Create(Format('%s is not a valid netmask',
+      [ReprStr(S)]));
+  V := 0;
+  Big := False;
+  for I := 1 to Length(S) do
+  begin
+    if V <= MaxPrefixLen then
+      V := V * 10 + (Ord(S[I]) - Ord('0'))
+    else
+      Big := True;
+  end;
+  if Big or (V > MaxPrefixLen) then
+    raise ENetmaskValueError.Create(Format('%s is not a valid netmask',
+      [ReprStr(S)]));
+  Result := V;
+end;
+
+function PrefixLenFromIpInt128(Hi, Lo: UInt64; MaxBits: Integer;
+  out PrefixLen: Integer): Boolean;
+{ True if the value is a contiguous leading-ones netmask. }
+var
+  I, BitPos: Integer;
+  SeenZero: Boolean;
+  B: Integer;
+begin
+  Result := False;
+  PrefixLen := 0;
+  SeenZero := False;
+  for I := 0 to MaxBits - 1 do
+  begin
+    BitPos := MaxBits - 1 - I;
+    if BitPos >= 64 then
+      B := Integer((Hi shr (BitPos - 64)) and 1)
+    else
+      B := Integer((Lo shr BitPos) and 1);
+    if B = 1 then
+    begin
+      if SeenZero then
+        Exit;
+      Inc(PrefixLen);
+    end
+    else
+      SeenZero := True;
+  end;
+  Result := True;
+end;
+
+function PrefixFromIpStringV4(const S: string): Integer;
+var
+  V, Inv: UInt32;
+  Plen: Integer;
+begin
+  try
+    V := Ipv4IntFromString(S);
+  except
+    on E: EAddressValueError do
+      raise ENetmaskValueError.Create(Format(
+        '%s is not a valid netmask', [ReprStr(S)]));
+  end;
+  if PrefixLenFromIpInt128(0, UInt64(V), 32, Plen) then
+    Exit(Plen);
+  Inv := not V;
+  if PrefixLenFromIpInt128(0, UInt64(Inv), 32, Plen) then
+    Exit(Plen);
+  raise ENetmaskValueError.Create(Format(
+    '%s is not a valid netmask', [ReprStr(S)]));
+end;
+
+procedure SplitOptionalNetmask(const S: string;
+  out AddrStr, MaskStr: string; out HasMask: Boolean);
+var
+  Parts: TStringArray;
+begin
+  Parts := SplitChar(S, '/');
+  if Length(Parts) > 2 then
+    raise EAddressValueError.Create(Format(
+      'Only one ''/'' permitted in %s', [ReprStr(S)]));
+  AddrStr := Parts[0];
+  if Length(Parts) = 2 then
+  begin
+    MaskStr := Parts[1];
+    HasMask := True;
+  end
+  else
+  begin
+    MaskStr := '';
+    HasMask := False;
+  end;
+end;
+
+function NetMaskPrefixV4(const MaskStr: string; HasMask: Boolean): Integer;
+begin
+  if not HasMask then
+    Exit(32);
+  try
+    Exit(PrefixFromPrefixString(MaskStr, 32));
+  except
+    on E: ENetmaskValueError do
+      Exit(PrefixFromIpStringV4(MaskStr));
+  end;
+end;
+
+function NetMaskPrefixV6(const MaskStr: string; HasMask: Boolean): Integer;
+begin
+  if not HasMask then
+    Exit(128);
+  Result := PrefixFromPrefixString(MaskStr, 128);
+end;
+
+function MakeNetworkFromAddr(const Addr: TIpAddress; PrefixLen: Integer;
+  Strict: Boolean): TIpNetwork;
+var
+  MHi, MLo: UInt64;
+  MaskedHi, MaskedLo: UInt64;
+begin
+  Mask128For(Addr.Version, PrefixLen, MHi, MLo);
+  MaskedHi := Addr.Hi and MHi;
+  MaskedLo := Addr.Lo and MLo;
+  if (MaskedHi <> Addr.Hi) or (MaskedLo <> Addr.Lo) then
+  begin
+    if Strict then
+      raise EIpError.Create(Format('%s/%d has host bits set',
+        [IpToString(Addr), PrefixLen]));
+    Result.Addr := MakeAddr(Addr.Version, MaskedHi, MaskedLo);
+  end
+  else
+    Result.Addr := Addr;
+  Result.PrefixLen := PrefixLen;
+end;
+
+function MakeIpv4Network(const Addr: TIpAddress; PrefixLen: Integer;
+  Strict: Boolean = True): TIpNetwork;
+var
+  A: TIpAddress;
+begin
+  if Addr.Version <> 4 then
+    A := ParseIpv4Address(IpToString(Addr))
+  else
+    A := Addr;
+  if (PrefixLen < 0) or (PrefixLen > 32) then
+    raise ENetmaskValueError.Create(Format('%d is not a valid netmask',
+      [PrefixLen]));
+  Result := MakeNetworkFromAddr(A, PrefixLen, Strict);
+end;
+
+function MakeIpv6Network(const Addr: TIpAddress; PrefixLen: Integer;
+  Strict: Boolean = True): TIpNetwork;
+begin
+  if Addr.Version <> 6 then
+    raise EIpTypeError.Create('IPv6 network requires IPv6 address');
+  if (PrefixLen < 0) or (PrefixLen > 128) then
+    raise ENetmaskValueError.Create(Format('%d is not a valid netmask',
+      [PrefixLen]));
+  Result := MakeNetworkFromAddr(Addr, PrefixLen, Strict);
+end;
+
+function ParseIpv4Network(const S: string; Strict: Boolean = True): TIpNetwork;
+var
+  AddrStr, MaskStr: string;
+  HasMask: Boolean;
+  Addr: TIpAddress;
+  PrefixLen: Integer;
+begin
+  SplitOptionalNetmask(S, AddrStr, MaskStr, HasMask);
+  Addr := ParseIpv4Address(AddrStr);
+  PrefixLen := NetMaskPrefixV4(MaskStr, HasMask);
+  Result := MakeNetworkFromAddr(Addr, PrefixLen, Strict);
+end;
+
+function ParseIpv6Network(const S: string; Strict: Boolean = True): TIpNetwork;
+var
+  AddrStr, MaskStr: string;
+  HasMask: Boolean;
+  Addr: TIpAddress;
+  PrefixLen: Integer;
+begin
+  SplitOptionalNetmask(S, AddrStr, MaskStr, HasMask);
+  Addr := ParseIpv6Address(AddrStr);
+  PrefixLen := NetMaskPrefixV6(MaskStr, HasMask);
+  Result := MakeNetworkFromAddr(Addr, PrefixLen, Strict);
+end;
+
+function ParseIpNetworkStr(const S: string; Strict: Boolean = True): TIpNetwork;
+begin
+  try
+    Exit(ParseIpv4Network(S, Strict));
+  except
+    on E: EAddressValueError do ;
+    on E: ENetmaskValueError do ;
+  end;
+  try
+    Exit(ParseIpv6Network(S, Strict));
+  except
+    on E: EAddressValueError do ;
+    on E: ENetmaskValueError do ;
+  end;
+  raise EIpError.Create(Format(
+    '%s does not appear to be an IPv4 or IPv6 network', [ReprStr(S)]));
+end;
+
+function ParseIpAddressStr(const S: string): TIpAddress;
+begin
+  try
+    Exit(ParseIpv4Address(S));
+  except
+    on E: EAddressValueError do ;
+    on E: ENetmaskValueError do ;
+  end;
+  try
+    Exit(ParseIpv6Address(S));
+  except
+    on E: EAddressValueError do ;
+    on E: ENetmaskValueError do ;
+  end;
+  raise EIpError.Create(Format(
+    '%s does not appear to be an IPv4 or IPv6 address', [ReprStr(S)]));
+end;
+
+function IpNetworkToString(const N: TIpNetwork): string;
+begin
+  Result := Format('%s/%d', [IpToString(N.Addr), N.PrefixLen]);
+end;
+
+function NetEqual(const A, B: TIpNetwork): Boolean;
+begin
+  Result := (A.Addr.Version = B.Addr.Version) and
+    IpEqual(A.Addr, B.Addr) and (A.PrefixLen = B.PrefixLen);
+end;
+
+function NetCompare(const A, B: TIpNetwork): Integer;
+var
+  MaskA, MaskB: TIpAddress;
+begin
+  if A.Addr.Version <> B.Addr.Version then
+    raise EIpTypeError.Create(Format(
+      '%s and %s are not of the same version',
+      [IpNetworkToString(A), IpNetworkToString(B)]));
+  Result := IpCompare(A.Addr, B.Addr);
+  if Result <> 0 then
+    Exit;
+  MaskA := NetNetmask(A);
+  MaskB := NetNetmask(B);
+  Result := IpCompare(MaskA, MaskB);
+end;
+
+function NetNetworkAddress(const N: TIpNetwork): TIpAddress;
+begin
+  Result := N.Addr;
+end;
+
+function NetNetmask(const N: TIpNetwork): TIpAddress;
+var
+  MHi, MLo: UInt64;
+begin
+  Mask128For(N.Addr.Version, N.PrefixLen, MHi, MLo);
+  Result := MakeAddr(N.Addr.Version, MHi, MLo);
+end;
+
+function NetHostmask(const N: TIpNetwork): TIpAddress;
+var
+  MHi, MLo: UInt64;
+begin
+  Mask128For(N.Addr.Version, N.PrefixLen, MHi, MLo);
+  Result := MakeAddr(N.Addr.Version, not MHi, not MLo);
+  if N.Addr.Version = 4 then
+  begin
+    Result.Hi := 0;
+    Result.Lo := Result.Lo and UInt64($FFFFFFFF);
+  end;
+end;
+
+function NetBroadcastAddress(const N: TIpNetwork): TIpAddress;
+var
+  H: TIpAddress;
+begin
+  H := NetHostmask(N);
+  Result := MakeAddr(N.Addr.Version, N.Addr.Hi or H.Hi, N.Addr.Lo or H.Lo);
+end;
+
+function DoubleDecimalStr(S: string): string;
+var
+  I, Carry, D: Integer;
+begin
+  Carry := 0;
+  for I := Length(S) downto 1 do
+  begin
+    D := (Ord(S[I]) - Ord('0')) * 2 + Carry;
+    S[I] := Chr(Ord('0') + (D mod 10));
+    Carry := D div 10;
+  end;
+  if Carry > 0 then
+    Result := Chr(Ord('0') + Carry) + S
+  else
+    Result := S;
+end;
+
+function NetNumAddresses(const N: TIpNetwork): string;
+var
+  I, HostBits: Integer;
+begin
+  if N.Addr.Version = 4 then
+    HostBits := 32 - N.PrefixLen
+  else
+    HostBits := 128 - N.PrefixLen;
+  Result := '1';
+  for I := 1 to HostBits do
+    Result := DoubleDecimalStr(Result);
+end;
+
+function NetNumAddresses64(const N: TIpNetwork): UInt64;
+var
+  HostBits: Integer;
+begin
+  if N.Addr.Version = 4 then
+    HostBits := 32 - N.PrefixLen
+  else
+    HostBits := 128 - N.PrefixLen;
+  if HostBits >= 64 then
+    raise EIpError.Create(
+      'num_addresses exceeds UInt64 range; use NetNumAddresses');
+  Result := UInt64(1) shl HostBits;
+end;
+
+function NetWithPrefixlen(const N: TIpNetwork): string;
+begin
+  Result := IpNetworkToString(N);
+end;
+
+function NetWithNetmask(const N: TIpNetwork): string;
+begin
+  Result := Format('%s/%s', [IpToString(N.Addr), IpToString(NetNetmask(N))]);
+end;
+
+function NetWithHostmask(const N: TIpNetwork): string;
+begin
+  Result := Format('%s/%s', [IpToString(N.Addr), IpToString(NetHostmask(N))]);
+end;
+
+function NetContainsAddr(const N: TIpNetwork; const A: TIpAddress): Boolean;
+var
+  MHi, MLo: UInt64;
+begin
+  if N.Addr.Version <> A.Version then
+    Exit(False);
+  Mask128For(N.Addr.Version, N.PrefixLen, MHi, MLo);
+  Result := ((A.Hi and MHi) = (N.Addr.Hi and MHi)) and
+    ((A.Lo and MLo) = (N.Addr.Lo and MLo));
+end;
+
+function NetOverlaps(const A, B: TIpNetwork): Boolean;
+begin
+  Result := NetContainsAddr(B, A.Addr) or
+    NetContainsAddr(B, NetBroadcastAddress(A)) or
+    NetContainsAddr(A, B.Addr) or
+    NetContainsAddr(A, NetBroadcastAddress(B));
+end;
+
+function NetSubnetOf(const N, Other: TIpNetwork): Boolean;
+begin
+  if N.Addr.Version <> Other.Addr.Version then
+    raise EIpTypeError.Create(Format(
+      '%s and %s are not of the same version',
+      [IpNetworkToString(N), IpNetworkToString(Other)]));
+  Result := NetContainsAddr(Other, N.Addr) and
+    NetContainsAddr(Other, NetBroadcastAddress(N));
+end;
+
+function NetSupernetOf(const N, Other: TIpNetwork): Boolean;
+begin
+  Result := NetSubnetOf(Other, N);
+end;
+
+function AddrInV4ConstNet(V: UInt32; const Net: TIP4NetConst): Boolean;
+begin
+  Result := V4InNet(V, Net.Net, Net.PrefixLen);
+end;
+
+function NetIsPrivate(const N: TIpNetwork): Boolean;
+var
+  I: Integer;
+  Bcast: TIpAddress;
+  InPriv, InExc: Boolean;
+begin
+  Bcast := NetBroadcastAddress(N);
+  InPriv := False;
+  InExc := False;
+  if N.Addr.Version = 4 then
+  begin
+    for I := 0 to High(V4_PRIVATE) do
+      if AddrInV4ConstNet(UInt32(N.Addr.Lo), V4_PRIVATE[I]) and
+        AddrInV4ConstNet(UInt32(Bcast.Lo), V4_PRIVATE[I]) then
+        InPriv := True;
+    for I := 0 to High(V4_PRIVATE_EXC) do
+      if AddrInV4ConstNet(UInt32(N.Addr.Lo), V4_PRIVATE_EXC[I]) or
+        AddrInV4ConstNet(UInt32(Bcast.Lo), V4_PRIVATE_EXC[I]) then
+        InExc := True;
+  end
+  else
+  begin
+    for I := 0 to High(V6_PRIVATE) do
+      if V6InNet(N.Addr.Hi, N.Addr.Lo, V6_PRIVATE[I]) and
+        V6InNet(Bcast.Hi, Bcast.Lo, V6_PRIVATE[I]) then
+        InPriv := True;
+    for I := 0 to High(V6_PRIVATE_EXC) do
+      if V6InNet(N.Addr.Hi, N.Addr.Lo, V6_PRIVATE_EXC[I]) or
+        V6InNet(Bcast.Hi, Bcast.Lo, V6_PRIVATE_EXC[I]) then
+        InExc := True;
+  end;
+  Result := InPriv and not InExc;
+end;
+
+function NetIsGlobal(const N: TIpNetwork): Boolean;
+begin
+  if N.Addr.Version = 4 then
+  begin
+    if V4InNet(UInt32(N.Addr.Lo), UInt32($64400000), 10) and
+      V4InNet(UInt32(NetBroadcastAddress(N).Lo), UInt32($64400000), 10) then
+      Exit(False);
+  end;
+  Result := not NetIsPrivate(N);
+end;
+
+function NetIsLoopback(const N: TIpNetwork): Boolean;
+begin
+  Result := IpIsLoopback(N.Addr) and IpIsLoopback(NetBroadcastAddress(N));
+end;
+
+function NetIsLinkLocal(const N: TIpNetwork): Boolean;
+begin
+  Result := IpIsLinkLocal(N.Addr) and IpIsLinkLocal(NetBroadcastAddress(N));
+end;
+
+function NetIsMulticast(const N: TIpNetwork): Boolean;
+begin
+  Result := IpIsMulticast(N.Addr) and IpIsMulticast(NetBroadcastAddress(N));
+end;
+
+function NetIsReserved(const N: TIpNetwork): Boolean;
+begin
+  Result := IpIsReserved(N.Addr) and IpIsReserved(NetBroadcastAddress(N));
+end;
+
+function NetIsUnspecified(const N: TIpNetwork): Boolean;
+begin
+  Result := IpIsUnspecified(N.Addr) and
+    IpIsUnspecified(NetBroadcastAddress(N));
+end;
+
+function NetV6IsSiteLocal(const N: TIpNetwork): Boolean;
+begin
+  Result := IpV6IsSiteLocal(N.Addr) and
+    IpV6IsSiteLocal(NetBroadcastAddress(N));
+end;
+
+function MaxPrefixOf(const N: TIpNetwork): Integer;
+begin
+  if N.Addr.Version = 4 then
+    Result := 32
+  else
+    Result := 128;
+end;
+
+procedure Add128(const Hi, Lo: UInt64; const SHi, SLo: UInt64;
+  out OH, OL: UInt64);
+begin
+  OL := Lo + SLo;
+  OH := Hi + SHi;
+  if OL < Lo then
+    Inc(OH);
+end;
+
+function NetSubnets(const N: TIpNetwork; PrefixlenDiff: Integer = 1;
+  NewPrefix: Integer = -1): TIpNetworkArray;
+var
+  Diff, NewPlen, Count, I: Integer;
+  StepHi, StepLo, CurHi, CurLo, NHi, NLo: UInt64;
+  BitPos: Integer;
+  Child: TIpNetwork;
+begin
+  Result := nil;
+  if N.PrefixLen = MaxPrefixOf(N) then
+  begin
+    SetLength(Result, 1);
+    Result[0] := N;
+    Exit;
+  end;
+  Diff := PrefixlenDiff;
+  if NewPrefix >= 0 then
+  begin
+    if NewPrefix < N.PrefixLen then
+      raise EIpError.Create('new prefix must be longer');
+    if PrefixlenDiff <> 1 then
+      raise EIpError.Create('cannot set prefixlen_diff and new_prefix');
+    Diff := NewPrefix - N.PrefixLen;
+  end;
+  if Diff < 0 then
+    raise EIpError.Create('prefix length diff must be > 0');
+  NewPlen := N.PrefixLen + Diff;
+  if NewPlen > MaxPrefixOf(N) then
+    raise EIpError.Create(Format(
+      'prefix length diff %d is invalid for netblock %s',
+      [NewPlen, IpNetworkToString(N)]));
+  if Diff > 20 then
+    raise EIpError.Create('subnets materialization limit exceeded (2^20)');
+  Count := 1 shl Diff;
+  BitPos := MaxPrefixOf(N) - N.PrefixLen - Diff;
+  StepHi := 0;
+  StepLo := 0;
+  if BitPos >= 64 then
+    StepHi := UInt64(1) shl (BitPos - 64)
+  else
+    StepLo := UInt64(1) shl BitPos;
+  CurHi := N.Addr.Hi;
+  CurLo := N.Addr.Lo;
+  SetLength(Result, Count);
+  for I := 0 to Count - 1 do
+  begin
+    Child.Addr := MakeAddr(N.Addr.Version, CurHi, CurLo);
+    Child.PrefixLen := NewPlen;
+    Result[I] := Child;
+    Add128(CurHi, CurLo, StepHi, StepLo, NHi, NLo);
+    CurHi := NHi;
+    CurLo := NLo;
+  end;
+end;
+
+function NetSupernet(const N: TIpNetwork; PrefixlenDiff: Integer = 1;
+  NewPrefix: Integer = -1): TIpNetwork;
+var
+  Diff, NewPlen: Integer;
+  MHi, MLo, NHi, NLo: UInt64;
+begin
+  if N.PrefixLen = 0 then
+    Exit(N);
+  Diff := PrefixlenDiff;
+  if NewPrefix >= 0 then
+  begin
+    if NewPrefix > N.PrefixLen then
+      raise EIpError.Create('new prefix must be shorter');
+    if PrefixlenDiff <> 1 then
+      raise EIpError.Create('cannot set prefixlen_diff and new_prefix');
+    Diff := N.PrefixLen - NewPrefix;
+  end;
+  NewPlen := N.PrefixLen - Diff;
+  if NewPlen < 0 then
+    raise EIpError.Create(Format(
+      'current prefixlen is %d, cannot have a prefixlen_diff of %d',
+      [N.PrefixLen, Diff]));
+  Mask128For(N.Addr.Version, NewPlen, MHi, MLo);
+  NHi := N.Addr.Hi and MHi;
+  NLo := N.Addr.Lo and MLo;
+  Result.Addr := MakeAddr(N.Addr.Version, NHi, NLo);
+  Result.PrefixLen := NewPlen;
+end;
+
+function NetAddressExclude(const N, Other: TIpNetwork): TIpNetworkArray;
+var
+  Oth: TIpNetwork;
+  S1, S2: TIpNetworkArray;
+  Cur1, Cur2: TIpNetwork;
+  Guard: Integer;
+begin
+  Result := nil;
+  if N.Addr.Version <> Other.Addr.Version then
+    raise EIpTypeError.Create(Format(
+      '%s and %s are not of the same version',
+      [IpNetworkToString(N), IpNetworkToString(Other)]));
+  if not NetSubnetOf(Other, N) then
+    raise EIpError.Create(Format('%s not contained in %s',
+      [IpNetworkToString(Other), IpNetworkToString(N)]));
+  if NetEqual(Other, N) then
+    Exit;
+  Oth := MakeNetworkFromAddr(Other.Addr, Other.PrefixLen, True);
+  S1 := NetSubnets(N);
+  Cur1 := S1[0];
+  Cur2 := S1[1];
+  Guard := 0;
+  while not NetEqual(Cur1, Oth) and not NetEqual(Cur2, Oth) do
+  begin
+    Inc(Guard);
+    if Guard > 10000 then
+      raise EIpError.Create('Error performing exclusion');
+    if NetSubnetOf(Oth, Cur1) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Cur2;
+      S2 := NetSubnets(Cur1);
+      Cur1 := S2[0];
+      Cur2 := S2[1];
+    end
+    else if NetSubnetOf(Oth, Cur2) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Cur1;
+      S2 := NetSubnets(Cur2);
+      Cur1 := S2[0];
+      Cur2 := S2[1];
+    end
+    else
+      raise EIpError.Create('Error performing exclusion');
+  end;
+  if NetEqual(Cur1, Oth) then
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Cur2;
+  end
+  else
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Cur1;
+  end;
+end;
+
+{ ---- interfaces ---- }
+
+function ParseInterfaceCommon(const S: string; Version: Integer): TIpInterface;
+var
+  AddrStr, MaskStr: string;
+  HasMask: Boolean;
+  Addr: TIpAddress;
+  PrefixLen: Integer;
+begin
+  SplitOptionalNetmask(S, AddrStr, MaskStr, HasMask);
+  if Version = 4 then
+  begin
+    Addr := ParseIpv4Address(AddrStr);
+    PrefixLen := NetMaskPrefixV4(MaskStr, HasMask);
+  end
+  else
+  begin
+    Addr := ParseIpv6Address(AddrStr);
+    PrefixLen := NetMaskPrefixV6(MaskStr, HasMask);
+  end;
+  Result.Addr := Addr;
+  Result.PrefixLen := PrefixLen;
+end;
+
+function ParseIpv4Interface(const S: string): TIpInterface;
+begin
+  Result := ParseInterfaceCommon(S, 4);
+end;
+
+function ParseIpv6Interface(const S: string): TIpInterface;
+begin
+  Result := ParseInterfaceCommon(S, 6);
+end;
+
+function ParseIpInterfaceStr(const S: string): TIpInterface;
+begin
+  try
+    Exit(ParseIpv4Interface(S));
+  except
+    on E: EAddressValueError do ;
+    on E: ENetmaskValueError do ;
+  end;
+  try
+    Exit(ParseIpv6Interface(S));
+  except
+    on E: EAddressValueError do ;
+    on E: ENetmaskValueError do ;
+  end;
+  raise EIpError.Create(Format(
+    '%s does not appear to be an IPv4 or IPv6 interface', [ReprStr(S)]));
+end;
+
+function IfaceIp(const I: TIpInterface): TIpAddress;
+begin
+  Result := I.Addr;
+  Result.ScopeId := '';
+end;
+
+function IfaceNetwork(const I: TIpInterface): TIpNetwork;
+var
+  MHi, MLo: UInt64;
+begin
+  Mask128For(I.Addr.Version, I.PrefixLen, MHi, MLo);
+  Result.Addr := MakeAddr(I.Addr.Version, I.Addr.Hi and MHi, I.Addr.Lo and MLo);
+  Result.PrefixLen := I.PrefixLen;
+end;
+
+function IfaceToString(const I: TIpInterface): string;
+begin
+  Result := Format('%s/%d', [IpToString(I.Addr), I.PrefixLen]);
+end;
+
+function IfaceAddrPlain(const I: TIpInterface): string;
+begin
+  if I.Addr.Version = 6 then
+    Result := V6StringFromHiLo(I.Addr.Hi, I.Addr.Lo)
+  else
+    Result := IpToString(IfaceIp(I));
+end;
+
+function IfaceWithPrefixlen(const I: TIpInterface): string;
+begin
+  Result := Format('%s/%d', [IfaceAddrPlain(I), I.PrefixLen]);
+end;
+
+function IfaceWithNetmask(const I: TIpInterface): string;
+begin
+  Result := Format('%s/%s', [IfaceAddrPlain(I),
+    IpToString(NetNetmask(IfaceNetwork(I)))]);
+end;
+
+function IfaceWithHostmask(const I: TIpInterface): string;
+begin
+  Result := Format('%s/%s', [IfaceAddrPlain(I),
+    IpToString(NetHostmask(IfaceNetwork(I)))]);
+end;
+
+end.

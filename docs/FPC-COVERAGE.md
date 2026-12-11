@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 39 | partial repo port; documented gaps remain |
-| missing | 53 | no repo/shipped unit identified |
+| subset | 40 | partial repo port; documented gaps remain |
+| missing | 52 | no repo/shipped unit identified |
 | RTL already | 19 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 24 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -106,7 +106,7 @@ Total inventoried public module names: **212**.
 | `importlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `inspect` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `io` | subset | StreamX | byte streams; not full Python IO hierarchy | units/fpc + per-unit NOTICE/header |
-| `ipaddress` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `ipaddress` | subset | IpAddress | address+network subset; materialized iteration; no hosts() | units/fpc + per-unit NOTICE/header |
 | `itertools` | subset | IterUtils | eager materialised; infinite/lazy forms bounded | units/fpc + per-unit NOTICE/header |
 | `json` | subset | Json | parse/dump core; documented gaps | units/fpc + per-unit NOTICE/header |
 | `keyword` | out of scope | — | not currently targeted | curated scope |
