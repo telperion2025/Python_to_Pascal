@@ -53,6 +53,7 @@ REPO_MODULES = {
     "hashlib": ("HashLib", "subset", "MD5/SHA family/SHA3/SHAKE cores; no BLAKE2/OpenSSL-only digests"),
     "secrets": ("Secrets", "subset", "SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib"),
     "pathlib": ("PathLib", "subset", "pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects"),
+    "shutil": ("Shutil", "subset", "copy/move/copytree/rmtree/which/disk_usage; no make_archive/chown"),
     "hmac": ("HashLib", "subset", "HMAC + compare_digest over THashState"),
     "io": ("StreamX", "subset", "byte streams; not full Python IO hierarchy"),
     "itertools": ("IterUtils", "subset", "eager materialised; infinite/lazy forms bounded"),

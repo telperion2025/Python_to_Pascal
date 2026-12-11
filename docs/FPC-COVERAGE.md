@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 45 | partial repo port; documented gaps remain |
-| missing | 51 | no repo/shipped unit identified |
+| subset | 46 | partial repo port; documented gaps remain |
+| missing | 50 | no repo/shipped unit identified |
 | RTL already | 17 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 22 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -173,7 +173,7 @@ Total inventoried public module names: **212**.
 | `selectors` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `shelve` | needs backend | — | backend required | curated backend |
 | `shlex` | subset | Shlex | string split/quote/join + string lexer; no streams/punctuation | units/fpc + per-unit NOTICE/header |
-| `shutil` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `shutil` | subset | Shutil | copy/move/copytree/rmtree/which/disk_usage; no make_archive/chown | units/fpc + per-unit NOTICE/header |
 | `signal` | needs backend | — | backend required | curated backend |
 | `site` | out of scope | — | not currently targeted | curated scope |
 | `smtplib` | needs backend | — | backend required | curated backend |

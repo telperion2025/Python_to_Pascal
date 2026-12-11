@@ -289,6 +289,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   UNC splitroot transliteration + concrete host Path ops),
   349/349 tests plain + checked, 2,000-case differential vs
   CPython 3.12.
+  **Shutil done 2026-12-11** (51st ported unit; see NOTICE.md):
+  shutil subset (copy/move/tree/which/disk_usage) over PathLib +
+  BaseUnix, 41/41 tests plain + checked with CPython 3.12-probed
+  error messages.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
