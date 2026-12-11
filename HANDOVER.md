@@ -184,7 +184,10 @@ Checked builds used during development:
   `{$OVERFLOWCHECKS OFF}` (`{$O-}` alone is ineffective).
 - FPC zero-initializes `out` params: aliased calls like
   `BigFloorDivMod(Den, …, Den, …)` can zero their own input — use a
-  temp variable.
+  temp variable. Same trap via a `const` input param aliased with
+  an `out` param (`SplitNetloc(U, 3, Netloc, U)` in UrlParser
+  zeroed U on entry, silently emptying the netloc split) — pass a
+  temp for the out argument whenever it aliases any input.
 - `Move` of a Double into a record for bit tests is the portable
   NaN/inf/ulp mechanism used across MathX/RandomX-downports.
 - **`Packed` is a reserved word** — cannot name a variable that.
