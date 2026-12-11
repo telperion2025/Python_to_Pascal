@@ -353,6 +353,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   extras; see NOTICE.md): deterministic ASCII/SVG plotting and
   ANSI terminal helpers (styling, progress bars, tables),
   6/6 and 25/25 tests plain + checked.
+  **WebServerX done 2026-12-11** (66th unit overall, extras; see
+  NOTICE.md): Flask-style routing/request/response server over
+  raw sockets, 15/15 tests plain + checked against the
+  RequestsX client.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
