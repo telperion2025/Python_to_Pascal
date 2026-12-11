@@ -86,7 +86,7 @@ seams.
 | 2 | csv | Csv | Subset (DictReader/Writer + Sniffer subset; documented gaps) |
 | 2 | struct | Struct | Full (binary pack/unpack) |
 | 3 | datetime (core) | DateTimeX | Partial (naive + fixed-offset core; tz database/DST via ZoneInfo unit; documented ISO scope) |
-| 3 | collections | CollectionsX (+HashMap prereq) | Partial |
+| 3 | collections | CollectionsX (+HashMap prereq) | Subset, expanded 2026-12-11 (namedtuple/UserDict/UserList/UserString + Counter/ChainMap/defaultdict completion; see NOTICE) |
 | 3 | fractions | Fractions (BigNum prereq) | Subset (BigNum-backed; documented gaps) |
 | 3 | decimal | DecimalX | Subset (see NOTICE.md documented gaps) |
 
@@ -300,6 +300,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   subprocess subset (TPopen/RunCmd/CheckOutput over TProcess with
   threaded pipes + timeouts), 27/27 tests plain + checked.
   Foundations batch (pathlib/shutil/tempfile/subprocess) complete.
+  **CollectionsX v0.2 done 2026-12-11** (extension, see NOTICE.md):
+  namedtuple/UserDict/UserList/UserString added; Counter completed
+  in both flavours; string-keyed defaultdict/ChainMap; deque
+  index/insert/set/copy. 241/241 tests plain + checked, 1,500-case
+  UserString differential vs CPython 3.12.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

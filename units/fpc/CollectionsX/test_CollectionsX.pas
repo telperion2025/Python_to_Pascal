@@ -8,7 +8,7 @@ program test_CollectionsX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, HashMap, CollectionsX;
+  SysUtils, HashMap, CollectionsX, FormatX;
 
 var
   PassCount, FailCount: Integer;
@@ -52,6 +52,27 @@ begin
   Check(Ok, What);
 end;
 
+var
+  EMsg: string;
+  CaughtFlag: Boolean;
+
+procedure CheckStrEq(const Expected, Actual: string; const What: string);
+begin
+  Check(Expected = Actual,
+    What + Format(' (expected [%s], got [%s])', [Expected, Actual]));
+end;
+
+procedure ResetCatch;
+begin
+  EMsg := '';
+  CaughtFlag := False;
+end;
+
+function StrFactory: string;
+begin
+  Result := 'SF';
+end;
+
 function FortyTwo: Double;
 begin
   Result := 42;
@@ -70,6 +91,16 @@ var
   KeysS: TStringArray;
   Counts: TInt64Array;
   V: Double;
+  S1, S2, S3: string;
+  DD2: TDefaultDictS;
+  CM2: TChainMapS;
+  UD, UD2: TUserDict;
+  UL, UL2: TUserList;
+  US: TUserString;
+  M3: THashMap;
+  NVs: TNamedValueArray;
+  PntT, P2T, SampT: TNamedTupleType;
+  Pnt: TNamedTuple;
 
 begin
   PassCount := 0;
@@ -228,6 +259,608 @@ begin
       Check(E.Message = 'deque index out of range',
         'deque index oob raises');
   end;
+
+
+  // === v0.2 additions: deque ===
+
+  D := NewDeque();
+  DequeExtend(D, [1, 2, 3, 2]);
+  Check(DequeIndex(D, 2) = 1, 'deque index golden');
+  Check(DequeIndexRange(D, 2, 2, 4) = 3, 'deque index range golden');
+  ResetCatch;
+  try DequeIndex(D, 9); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  Check(CaughtFlag, 'deque index missing raises');
+  CheckStrEq('9 is not in deque', EMsg, 'deque index missing msg golden');
+  D := NewDeque();
+  DequeExtend(D, [1, 2]);
+  DequeInsert(D, 1, 9);
+  Check((DequeGet(D, 0) = 1) and (DequeGet(D, 1) = 9) and
+    (DequeGet(D, 2) = 2), 'deque insert golden');
+  D := NewDeque();
+  DequeExtend(D, [1, 2, 3]);
+  DequeInsert(D, -1, 9);
+  Check(DequeGet(D, 2) = 9, 'deque insert neg golden');
+  DequeInsert(D, -99, 0);
+  Check(DequeGet(D, 0) = 0, 'deque insert very neg golden');
+  DequeInsert(D, 99, 7);
+  Check(DequeGet(D, -1) = 7, 'deque insert oob end golden');
+  DequeSet(D, -1, 8);
+  Check(DequeGet(D, -1) = 8, 'deque setitem golden');
+  ResetCatch;
+  try DequeSet(D, 99, 1); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('deque index out of range', EMsg, 'deque setitem oob msg golden');
+  D := DequeCopy(D);
+  Check(DequeLength(D) = 6, 'deque copy len golden');
+
+  // === v0.2 additions: Counter (string) ===
+
+  CS := CounterAddOpS(CounterFromStrings(['a', 'b', 'b', 'b']),
+    CounterFromStrings(['b', 'c', 'c']));
+  CheckStrEq('Counter({''b'': 4, ''c'': 2, ''a'': 1})',
+    CounterReprS(CS), 'counterS addop repr golden');
+  CS := CounterSubOpS(CounterFromStrings(['a', 'b', 'b', 'b', 'c']),
+    CounterFromStrings(['b', 'c', 'c', 'd']));
+  CheckStrEq('Counter({''b'': 2, ''a'': 1})', CounterReprS(CS),
+    'counterS subop repr golden');
+  CS := CounterMaxOpS(CounterFromStrings(['a', 'b', 'b', 'b']),
+    CounterFromStrings(['b', 'c', 'c']));
+  CheckStrEq('Counter({''b'': 3, ''c'': 2, ''a'': 1})',
+    CounterReprS(CS), 'counterS orop repr golden');
+  CS := CounterMinOpS(CounterFromStrings(['a', 'b', 'b', 'b']),
+    CounterFromStrings(['b', 'c', 'c']));
+  CheckStrEq('Counter({''b'': 1})', CounterReprS(CS),
+    'counterS andop repr golden');
+  CS := NewCounterS;
+  CounterSetS(CS, 'a', 1);
+  CounterSetS(CS, 'b', 0);
+  CounterSetS(CS, 'c', -2);
+  CheckStrEq('Counter({''a'': 1})', CounterReprS(CounterPosS(CS)),
+    'counterS pos golden');
+  CheckStrEq('Counter({''c'': 2})', CounterReprS(CounterNegS(CS)),
+    'counterS neg golden');
+  Check(CounterTotalS(CS) = -1, 'counterS total golden');
+  CounterSubtractFromS(CS, ['a', 'a']);
+  Check(CounterGetS(CS, 'a') = -1, 'counterS subtract golden');
+  CS := CounterFromStrings(['a', 'b', 'b', 'b']);
+  CounterIAddS(CS, CounterFromStrings(['b', 'c', 'c']));
+  CheckStrEq('Counter({''b'': 4, ''c'': 2, ''a'': 1})',
+    CounterReprS(CS), 'counterS iadd golden');
+  CS := CounterFromStrings(['a', 'b', 'b', 'b', 'c']);
+  CounterISubS(CS, CounterFromStrings(['b', 'c', 'c', 'd']));
+  CheckStrEq('Counter({''b'': 2, ''a'': 1})', CounterReprS(CS),
+    'counterS isub golden');
+  CS := CounterFromStrings(['a', 'b', 'b', 'b']);
+  CounterIIorS(CS, CounterFromStrings(['b', 'c', 'c']));
+  CheckStrEq('Counter({''b'': 3, ''c'': 2, ''a'': 1})',
+    CounterReprS(CS), 'counterS ior golden');
+  CS := CounterFromStrings(['a', 'b', 'b', 'b']);
+  CounterIIandS(CS, CounterFromStrings(['b', 'c', 'c']));
+  CheckStrEq('Counter({''b'': 1})', CounterReprS(CS),
+    'counterS iand golden');
+  CS := NewCounterS;
+  CounterSetS(CS, 'a', 0);
+  Check(CounterEqS(CS, NewCounterS), 'counterS eq missing-zero golden');
+  Check(CounterLeS(CounterFromStrings(['a', 'b']),
+    CounterFromStrings(['a', 'a', 'b'])), 'counterS le golden');
+  Check(CounterLtS(CounterFromStrings(['a', 'b']),
+    CounterFromStrings(['a', 'a', 'b'])), 'counterS lt golden');
+  Check(not CounterLeS(CounterFromStrings(['a', 'a', 'b']),
+    CounterFromStrings(['a', 'b'])), 'counterS not-le golden');
+  Check(CounterGeS(CounterFromStrings(['a', 'a', 'b']),
+    CounterFromStrings(['a', 'b'])), 'counterS ge golden');
+  Check(CounterGtS(CounterFromStrings(['a', 'a', 'b']),
+    CounterFromStrings(['a', 'b'])), 'counterS gt golden');
+  CS := NewCounterS;
+  CounterSetS(CS, 'a', 2);
+  HashMapInit(M3);
+  HashMapPutString(M3, 'a', 3);
+  HashMapPutString(M3, 'b', 1);
+  CounterUpdateMapS(CS, M3);
+  Check((CounterGetS(CS, 'a') = 5) and (CounterGetS(CS, 'b') = 1),
+    'counterS update-map golden');
+  CounterDelS(CS, 'b');
+  CounterDelS(CS, 'zzz');
+  Check(CounterGetS(CS, 'b') = 0, 'counterS del golden');
+  CheckStrEq('Counter()', CounterReprS(NewCounterS),
+    'counterS empty repr golden');
+  ResetCatch;
+  try CounterFromKeysS; except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Counter.fromkeys() is undefined.  Use Counter(iterable) instead.',
+    EMsg, 'counterS fromkeys msg golden');
+
+  // === v0.2 additions: Counter (double) ===
+
+  C := CounterFromDoubles([1, 1, 2]);
+  CounterSetD(C, 3, 0);
+  CounterSetD(C, 4, -5);
+  CheckStrEq('Counter({1: 2, 2: 1})', CounterReprD(CounterPosD(C)),
+    'counterD pos golden');
+  CheckStrEq('Counter({4: 5})', CounterReprD(CounterNegD(C)),
+    'counterD neg golden');
+  Check(CounterEqD(CounterFromDoubles([1, 1]),
+    CounterFromDoubles([1, 1])), 'counterD eq golden');
+  Check(CounterLtD(CounterFromDoubles([1]),
+    CounterFromDoubles([1, 1])), 'counterD lt golden');
+  C := CounterFromDoubles([1, 1, 1, 2, 2, 2, 2]);
+  CounterIAddD(C, CounterFromDoubles([2, 3, 3]));
+  CheckStrEq('Counter({2: 5, 1: 3, 3: 2})', CounterReprD(C),
+    'counterD iadd golden');
+  C := CounterFromDoubles([1]);
+  CounterSetD(C, 2, 2);
+  HashMapInit(M3);
+  HashMapPutDouble(M3, 2, 3);
+  HashMapPutDouble(M3, 5, 1);
+  CounterUpdateMapD(C, M3);
+  Check((CounterGetD(C, 2) = 5) and (CounterGetD(C, 5) = 1),
+    'counterD update-map golden');
+  ResetCatch;
+  try CounterFromKeysD; except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Counter.fromkeys() is undefined.  Use Counter(iterable) instead.',
+    EMsg, 'counterD fromkeys msg golden');
+
+  // === v0.2 additions: defaultdict (string) ===
+
+  DD2 := NewDefaultDictS(@StrFactory);
+  CheckStrEq('SF', DefaultDictGetS(DD2, 'k'), 'defaultdictS factory golden');
+  CheckStrEq('SF', DefaultDictGetS(DD2, 'k'), 'defaultdictS stored golden');
+  DefaultDictSetS(DD2, 'k', 'v');
+  CheckStrEq('v', DefaultDictGetS(DD2, 'k'), 'defaultdictS set golden');
+  DD2 := NewDefaultDictS(nil);
+  CheckStrEq('', DefaultDictGetS(DD2, 'x'),
+    'defaultdictS nil factory golden');
+
+  // === v0.2 additions: ChainMap (string) ===
+
+  HashMapInit(M1);
+  HashMapPutString(M1, 'a', 1);
+  HashMapInit(M2);
+  HashMapPutString(M2, 'a', 9);
+  HashMapPutString(M2, 'b', 2);
+  CM2 := NewChainMapS(M2);
+  ChainMapSNewChild(CM2, M1);
+  Check(ChainMapGetS(CM2, 'a', V) and (V = 1),
+    'chainmapS first wins golden');
+  Check(ChainMapGetS(CM2, 'b', V) and (V = 2),
+    'chainmapS falls through golden');
+  Check(ChainMapLenS(CM2) = 2, 'chainmapS len golden');
+  ChainMapKeysS(CM2, RS);
+  CheckStrings(['a', 'b'], RS, 'chainmapS keys golden');
+  Check(ChainMapContainsS(CM2, 'b') and not ChainMapContainsS(CM2, 'z'),
+    'chainmapS contains golden');
+  CheckStrEq('ChainMap({''a'': 1}, {''a'': 9, ''b'': 2})',
+    ChainMapReprS(CM2), 'chainmapS repr golden');
+  ResetCatch;
+  try ChainMapDeleteS(CM2, 'b'); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Key not found in the first mapping: ''b''', EMsg,
+    'chainmapS del msg golden');
+  Check(ChainMapPopS(CM2, 'a', V) and (V = 1), 'chainmapS pop golden');
+  Check(ChainMapGetS(CM2, 'a', V) and (V = 9),
+    'chainmapS pop falls through golden');
+  CM2 := ChainMapFromKeysS(['x', 'y'], 7);
+  ChainMapPopItemS(CM2, S1, V);
+  Check((S1 = 'y') and (V = 7), 'chainmapS popitem LIFO golden');
+  CM2 := NewChainMapSEmpty;
+  ResetCatch;
+  try ChainMapPopItemS(CM2, S1, V); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('No keys found in the first mapping.', EMsg,
+    'chainmapS popitem empty msg golden');
+  { fresh maps: the pop above deleted 'a' from the shared M1 }
+  HashMapInit(M1);
+  HashMapPutString(M1, 'a', 1);
+  CM2 := NewChainMapS(M1);
+  ChainMapSNewChild(CM2, M2);
+  CM2 := ChainMapSParents(CM2);
+  Check(ChainMapGetS(CM2, 'a', V) and (V = 1) and
+    not ChainMapGetS(CM2, 'b', V),
+    'chainmapS parents golden');
+  ChainMapSNewChildEmpty(CM2);
+  ChainMapPutS(CM2, 'b', 5);
+  Check(ChainMapGetS(CM2, 'b', V) and (V = 5),
+    'chainmapS new_child empty put golden');
+  ChainMapClearS(CM2);
+  Check(not ChainMapContainsS(CM2, 'b') or ChainMapGetS(CM2, 'a', V),
+    'chainmapS clear first only golden');
+
+  // === v0.2 additions: UserDict ===
+
+  UD := NewUserDict;
+  UserDictSet(UD, 'a', 1);
+  UserDictSet(UD, 'b', 2.5);
+  CheckStrEq('{''a'': 1, ''b'': 2.5}', UserDictRepr(UD),
+    'userdict repr golden');
+  Check((UserDictLen(UD) = 2) and UserDictContains(UD, 'a') and
+    not UserDictContains(UD, 'z'), 'userdict len/contains golden');
+  Check(UserDictGet(UD, 'z', 99) = 99, 'userdict get default golden');
+  ResetCatch;
+  try UserDictGetItem(UD, 'z'); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('''z''', EMsg, 'userdict getitem missing msg golden');
+  ResetCatch;
+  try UserDictDel(UD, 'z'); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('''z''', EMsg, 'userdict del missing msg golden');
+  Check(UserDictPop(UD, 'a', V) and (V = 1), 'userdict pop golden');
+  Check(not UserDictPop(UD, 'a', V), 'userdict pop missing golden');
+  Check(UserDictPopDefault(UD, 'a', 99, V) = False,
+    'userdict popdefault missing golden');
+  Check(V = 99, 'userdict popdefault value golden');
+  UD := UserDictFromKeys(['a', 'b'], 0);
+  UserDictSet(UD, 'a', 1);
+  UserDictSet(UD, 'b', 2);
+  UserDictPopItem(UD, S1, V);
+  Check((S1 = 'a') and (V = 1), 'userdict popitem first golden');
+  ResetCatch;
+  try
+    UD2 := NewUserDict;
+    UserDictPopItem(UD2, S1, V);
+  except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('', EMsg, 'userdict popitem empty msg golden');
+  UD := NewUserDict;
+  Check(UserDictSetDefault(UD, 'a', 5) = 5, 'userdict setdefault insert golden');
+  Check(UserDictSetDefault(UD, 'a', 9) = 5, 'userdict setdefault keep golden');
+  UserDictUpdatePairs(UD, ['c', 'd'], [3, 4]);
+  Check(UserDictLen(UD) = 3, 'userdict update pairs golden');
+  UD2 := UserDictOr(UD, UserDictFromKeys(['a', 'z'], 0));
+  Check((UserDictGetItem(UD2, 'a') = 0) and
+    (UserDictGetItem(UD2, 'z') = 0), 'userdict or golden');
+  UserDictIOr(UD, UserDictFromKeys(['q'], 1));
+  Check(UserDictContains(UD, 'q'), 'userdict ior golden');
+  UD2 := UserDictCopy(UD);
+  UserDictSet(UD2, 'a', 100);
+  Check(UserDictGetItem(UD, 'a') = 5, 'userdict copy independence golden');
+  Check(UserDictEq(UD, UserDictCopy(UD)), 'userdict eq golden');
+  UserDictKeys(UserDictFromKeys(['b', 'a'], 0), RS);
+  CheckStrings(['b', 'a'], RS, 'userdict keys order golden');
+  UserDictClear(UD);
+  Check(UserDictLen(UD) = 0, 'userdict clear golden');
+
+  // === v0.2 additions: UserList ===
+
+  UL := NewUserList([1, 2, 3]);
+  UserListAppend(UL, 4);
+  CheckStrEq('[1, 2, 3, 4]', UserListRepr(UL), 'userlist repr golden');
+  Check(UserListGet(UL, -1) = 4, 'userlist get neg golden');
+  CheckStrEq('[2, 3]', UserListRepr(UserListSlice(UL, 1, 3)),
+    'userlist slice golden');
+  CheckStrEq('[1, 3]', UserListRepr(UserListSlice(UL, 0, 4, 2)),
+    'userlist slice step golden');
+  ResetCatch;
+  try UserListGet(UL, 9); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('list index out of range', EMsg, 'userlist get oob msg golden');
+  ResetCatch;
+  try UserListSet(UL, 9, 0); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('list assignment index out of range', EMsg,
+    'userlist set oob msg golden');
+  ResetCatch;
+  try UserListDel(UL, 9); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('list assignment index out of range', EMsg,
+    'userlist del oob msg golden');
+  UL2 := NewUserList([]);
+  ResetCatch;
+  try UserListPop(UL2); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('pop from empty list', EMsg, 'userlist pop empty msg golden');
+  Check(UserListPop(UL) = 4, 'userlist pop default golden');
+  ResetCatch;
+  try UserListRemove(UL, 9); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('list.remove(x): x not in list', EMsg,
+    'userlist remove missing msg golden');
+  ResetCatch;
+  try UserListIndex(UL, 9); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('9 is not in list', EMsg, 'userlist index missing msg golden');
+  Check(UserListIndexRange(UL, 2, 1, 3) = 1, 'userlist index range golden');
+  Check(UserListCount(UL, 2) = 1, 'userlist count golden');
+  CheckStrEq('[]', UserListRepr(UserListMul(UL, 0)), 'userlist mul0 golden');
+  CheckStrEq('[1, 2, 3]', UserListRepr(UserListMul(UL, 1)),
+    'userlist mul1 golden');
+  CheckStrEq('[1, 2, 3, 5]',
+    UserListRepr(UserListAdd(UL, NewUserList([5]))),
+    'userlist add golden');
+  Check(UserListCompare(NewUserList([1, 2]),
+    NewUserList([1, 3])) < 0, 'userlist lt golden');
+  Check(UserListCompare(NewUserList([1, 2]),
+    NewUserList([1, 2, 0])) < 0, 'userlist shorter-lt golden');
+  Check(UserListEq(NewUserList([1, 2, 3]), UL), 'userlist eq golden');
+  UL := NewUserList([3, 1, 2]);
+  UserListSort(UL, True);
+  CheckStrEq('[3, 2, 1]', UserListRepr(UL), 'userlist sort desc golden');
+  UserListSort(UL);
+  CheckStrEq('[1, 2, 3]', UserListRepr(UL), 'userlist sort asc golden');
+  UserListInsert(UL, -100, 0);
+  Check(UserListGet(UL, 0) = 0, 'userlist insert neg golden');
+  UserListInsert(UL, 99, 9);
+  Check(UserListGet(UL, -1) = 9, 'userlist insert oob golden');
+  UL2 := UserListIAdd(UL, [8]);
+  Check(UserListGet(UL2, -1) = 8, 'userlist iadd golden');
+  UL2 := UserListIMul(UL, 0);
+  CheckStrEq('[]', UserListRepr(UL2), 'userlist imul0 golden');
+  UL := NewUserList([1, 2]);
+  UL2 := UserListCopy(UL);
+  UserListAppend(UL2, 3);
+  Check(UserListLen(UL) = 2, 'userlist copy independence golden');
+  UserListReverse(UL2);
+  CheckStrEq('[3, 2, 1]', UserListRepr(UL2), 'userlist reverse golden');
+  UserListClear(UL2);
+  Check(UserListLen(UL2) = 0, 'userlist clear golden');
+  Check(UserListContains(NewUserList([7]), 7), 'userlist contains golden');
+
+  // === v0.2 additions: UserString ===
+
+  US := NewUserString('Hello World');
+  CheckStrEq('''Hello World''', UserStringReprOf(US),
+    'userstring repr golden');
+  Check(UserStringLen(US) = 11, 'userstring len golden');
+  CheckStrEq('e', UserStringGetChar(US, 1), 'userstring getitem golden');
+  CheckStrEq('d', UserStringGetChar(US, -1), 'userstring getitem neg golden');
+  ResetCatch;
+  try UserStringGetChar(US, 99); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('string index out of range', EMsg,
+    'userstring getitem oob msg golden');
+  CheckStrEq('ell', UserStringData(UserStringSlice(US, 1, 4)),
+    'userstring slice golden');
+  CheckStrEq('lle', UserStringData(UserStringSlice(
+    NewUserString('Hello'), 3, 0, -1)), 'userstring slice negstep golden');
+  ResetCatch;
+  try UserStringSlice(US, 0, 4, 0); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('slice step cannot be zero', EMsg,
+    'userstring slice step0 msg golden');
+  Check(UserStringContains(US, 'ell'), 'userstring contains golden');
+  Check(UserStringCompare(NewUserString('abc'), 'abd') < 0,
+    'userstring lt golden');
+  Check(UserStringEq(US, 'Hello World'), 'userstring eq golden');
+  CheckStrEq('Hello World!', UserStringData(UserStringAdd(US, '!')),
+    'userstring add golden');
+  CheckStrEq('ababab',
+    UserStringData(UserStringMul(NewUserString('ab'), 3)),
+    'userstring mul golden');
+  CheckStrEq('Hello world',
+    UserStringCapitalize(NewUserString('hELLO wORLD')),
+    'userstring capitalize golden');
+  CheckStrEq('Hello World_Example' + Chr(39) + 'S',
+    UserStringTitle(NewUserString('hello world_example' + Chr(39) + 's')),
+    'userstring title golden');
+  CheckStrEq('--ab-', UserStringCenter(NewUserString('ab'), 5, '-'),
+    'userstring center golden');
+  CheckStrEq('ab---', UserStringLjust(NewUserString('ab'), 5, '-'),
+    'userstring ljust golden');
+  CheckStrEq('---ab', UserStringRjust(NewUserString('ab'), 5, '-'),
+    'userstring rjust golden');
+  CheckStrEq('-0042', UserStringZfill(NewUserString('-42'), 5),
+    'userstring zfill golden');
+  ResetCatch;
+  try UserStringCenter(US, 3, 'xy'); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('The fill character must be exactly one character long',
+    EMsg, 'userstring center fill msg golden');
+  Check(UserStringCountSub(NewUserString('aaa'), 'a') = 3,
+    'userstring count golden');
+  Check(UserStringCountRange(NewUserString('aaa'), 'a', 1, 2) = 1,
+    'userstring count range golden');
+  Check(UserStringCountSub(NewUserString('abc'), '') = 4,
+    'userstring count empty golden');
+  Check(UserStringFind(NewUserString('abc'), 'z') = -1,
+    'userstring find missing golden');
+  ResetCatch;
+  try UserStringIndexSub(NewUserString('abc'), 'z'); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('substring not found', EMsg,
+    'userstring index missing msg golden');
+  Check(UserStringRFind(NewUserString('abcabc'), 'b') = 4,
+    'userstring rfind golden');
+  Check(UserStringStartswithAny(NewUserString('abc'), ['x', 'ab']),
+    'userstring startswith-any golden');
+  Check(UserStringEndswithAt(NewUserString('abc'), 'b', 0, 2),
+    'userstring endswith range golden');
+  CheckStrEq('hi', UserStringStrip(NewUserString('xxhixx'), 'x'),
+    'userstring strip golden');
+  CheckStrEq('hixx', UserStringLstrip(NewUserString('xxhixx'), 'x'),
+    'userstring lstrip golden');
+  CheckStrEq('xxhi', UserStringRstrip(NewUserString('xxhixx'), 'x'),
+    'userstring rstrip golden');
+  CheckStrEq('c', UserStringRemoveprefix(NewUserString('abc'), 'ab'),
+    'userstring removeprefix golden');
+  CheckStrEq('abc', UserStringRemovesuffix(NewUserString('abc'), 'z'),
+    'userstring removesuffix missing golden');
+  CheckStrEq('-a-b-c-', UserStringReplace(NewUserString('abc'), '', '-'),
+    'userstring replace empty-old golden');
+  CheckStrEq('bba', UserStringReplace(NewUserString('aaa'), 'a', 'b', 2),
+    'userstring replace count golden');
+  UserStringPartition(NewUserString('a=b=c'), '=', S1, S2, S3);
+  Check((S1 = 'a') and (S2 = '=') and (S3 = 'b=c'),
+    'userstring partition golden');
+  UserStringPartition(NewUserString('abc'), 'z', S1, S2, S3);
+  Check((S1 = 'abc') and (S2 = '') and (S3 = ''),
+    'userstring partition missing golden');
+  UserStringRPartition(NewUserString('a=b=c'), '=', S1, S2, S3);
+  Check((S1 = 'a=b') and (S2 = '=') and (S3 = 'c'),
+    'userstring rpartition golden');
+  ResetCatch;
+  try UserStringPartition(US, '', S1, S2, S3); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('empty separator', EMsg, 'userstring partition empty-sep msg golden');
+  CheckStrings(['a', 'b', 'c'],
+    UserStringSplitWS(NewUserString('  a  b c ')),
+    'userstring split-ws golden');
+  CheckStrings(['a', 'b', '', 'c'],
+    UserStringSplitSep(NewUserString('a,b,,c'), ','),
+    'userstring split-sep golden');
+  CheckStrings(['a', 'b,c'],
+    UserStringSplitSep(NewUserString('a,b,c'), ',', 1),
+    'userstring split-sep maxsplit golden');
+  CheckStrings(['a,b', 'c'],
+    UserStringRSplitSep(NewUserString('a,b,c'), ',', 1),
+    'userstring rsplit-sep maxsplit golden');
+  CheckStrings(['a', 'b c'],
+    UserStringSplitWS(NewUserString('a b c'), 1),
+    'userstring split-ws maxsplit golden');
+  CheckStrings(['a b', 'c'],
+    UserStringRSplitWS(NewUserString('a b c'), 1),
+    'userstring rsplit-ws maxsplit golden');
+  ResetCatch;
+  try UserStringSplitSep(US, ''); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('empty separator', EMsg, 'userstring split empty-sep msg golden');
+  CheckStrEq('a,b', UserStringJoin(NewUserString(','), ['a', 'b']),
+    'userstring join golden');
+  CheckStrEq('a   b', UserStringExpandTabs(NewUserString('a' + Chr(9) + 'b'), 4),
+    'userstring expandtabs golden');
+  CheckStrEq('ab', UserStringExpandTabs(NewUserString('a' + Chr(9) + 'b'), 0),
+    'userstring expandtabs0 golden');
+  Check(UserStringIsLower(NewUserString('abc1')),
+    'userstring islower golden');
+  Check(UserStringIsTitle(NewUserString('Hello World')),
+    'userstring istitle golden');
+  Check(UserStringIsIdentifier(NewUserString('_a1')),
+    'userstring isidentifier golden');
+  Check(not UserStringIsIdentifier(NewUserString('1a')),
+    'userstring not-identifier golden');
+  Check(UserStringIsSpace(NewUserString('  ')), 'userstring isspace golden');
+  Check(UserStringIsAlpha(NewUserString('abc')),
+    'userstring isalpha golden');
+  CheckStrEq('aBc', UserStringSwapcase(NewUserString('AbC')),
+    'userstring swapcase golden');
+  Check(UserStringToInt(NewUserString(' 42 ')) = 42,
+    'userstring int golden');
+  Check(UserStringToInt(NewUserString('1_000')) = 1000,
+    'userstring int underscore golden');
+  ResetCatch;
+  try UserStringToInt(NewUserString('x')); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('invalid literal for int() with base 10: ''x''', EMsg,
+    'userstring int bad msg golden');
+  Check(Abs(UserStringToFloat(NewUserString('1.5')) - 1.5) < 1e-12,
+    'userstring float golden');
+  ResetCatch;
+  try UserStringToFloat(NewUserString('x')); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('could not convert string to float: ''x''', EMsg,
+    'userstring float bad msg golden');
+  CheckStrEq('a=3', UserStringMod(NewUserString('%s=%d'),
+    [FormatX.FmtStr('a'), FormatX.FmtInt(3)]), 'userstring mod golden');
+  RS := nil;
+  SetLength(RS, 2);
+  RS[0] := 'a';
+  RS[1] := 'b';
+
+  // === v0.2 additions: namedtuple ===
+
+  PntT := NamedTupleTypeOf('Point', ['x', 'y'], nil, False);
+  Pnt := NamedTupleMake(PntT,
+    [NamedDouble(11), NamedDouble(22)]);
+  CheckStrEq('Point(x=11, y=22)', NamedTupleRepr(Pnt),
+    'namedtuple repr golden');
+  CheckStrings(['x', 'y'], NamedTupleFields(PntT),
+    'namedtuple fields golden');
+  Check(NamedTupleLen(Pnt) = 2, 'namedtuple len golden');
+  Check(NamedTupleGetIndex(Pnt, -1).D = 22,
+    'namedtuple getitem neg golden');
+  Check(NamedTupleGetField(Pnt, 'x').D = 11,
+    'namedtuple getfield golden');
+  ResetCatch;
+  try NamedTupleGetIndex(Pnt, 5); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('tuple index out of range', EMsg,
+    'namedtuple getitem oob msg golden');
+  ResetCatch;
+  try NamedTupleGetField(Pnt, 'z'); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('''Point'' object has no attribute ''z''', EMsg,
+    'namedtuple bad attr msg golden');
+  ResetCatch;
+  try NamedTupleNew(PntT, [NamedDouble(1)]); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Point.__new__() missing 1 required positional argument: ''y''',
+    EMsg, 'namedtuple ctor short msg golden');
+  ResetCatch;
+  try NamedTupleNew(PntT,
+    [NamedDouble(1), NamedDouble(2), NamedDouble(3)]);
+  except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Point.__new__() takes 3 positional arguments but 4 were given',
+    EMsg, 'namedtuple ctor long msg golden');
+  ResetCatch;
+  try NamedTupleMake(PntT, [NamedDouble(1)]); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Expected 2 arguments, got 1', EMsg,
+    'namedtuple make short msg golden');
+  CheckStrEq('Point(x=100, y=22)',
+    NamedTupleRepr(NamedTupleReplace(Pnt, ['x'], [NamedDouble(100)])),
+    'namedtuple replace golden');
+  ResetCatch;
+  try NamedTupleReplace(Pnt, ['z'], [NamedDouble(1)]); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Got unexpected field names: [''z'']', EMsg,
+    'namedtuple replace bad msg golden');
+  NamedTupleAsDict(Pnt, RS, NVs);
+  Check((Length(RS) = 2) and (RS[0] = 'x') and (NVs[1].D = 22),
+    'namedtuple asdict golden');
+  Check(NamedTupleCountValue(NamedTupleMake(PntT,
+    [NamedDouble(1), NamedDouble(1)]), NamedDouble(1)) = 2,
+    'namedtuple count golden');
+  Check(NamedTupleIndexValue(Pnt, NamedDouble(22)) = 1,
+    'namedtuple index golden');
+  ResetCatch;
+  try NamedTupleIndexValue(Pnt, NamedDouble(9)); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('tuple.index(x): x not in tuple', EMsg,
+    'namedtuple index missing msg golden');
+  Check(NamedTupleEqualValues(Pnt, [NamedDouble(11), NamedDouble(22)]),
+    'namedtuple eq tuple golden');
+  Pnt := NamedTupleNewByName(PntT, ['y', 'x'],
+    [NamedDouble(22), NamedDouble(11)]);
+  CheckStrEq('Point(x=11, y=22)', NamedTupleRepr(Pnt),
+    'namedtuple byname golden');
+  ResetCatch;
+  try NamedTupleNewByName(PntT, ['x', 'z'],
+    [NamedDouble(1), NamedDouble(2)]);
+  except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Point.__new__() got an unexpected keyword argument ''z''',
+    EMsg, 'namedtuple byname unknown msg golden');
+  ResetCatch;
+  try NamedTupleNewByName(PntT, ['x', 'x'],
+    [NamedDouble(1), NamedDouble(9)]);
+  except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Point.__new__() got multiple values for argument ''x''',
+    EMsg, 'namedtuple byname dup msg golden');
+  { defaults }
+  NVs := nil;
+  SetLength(NVs, 1);
+  NVs[0] := NamedDouble(0);
+  P2T := NamedTupleTypeOf('P2', ['x', 'y'], NVs, False);
+  CheckStrEq('P2(x=5, y=0)',
+    NamedTupleRepr(NamedTupleNew(P2T, [NamedDouble(5)])),
+    'namedtuple defaults golden');
+  NamedTupleFieldDefaults(P2T, RS, NVs);
+  Check((Length(RS) = 1) and (RS[0] = 'y') and (NVs[0].D = 0),
+    'namedtuple field_defaults golden');
+  ResetCatch;
+  try NamedTupleNew(P2T, []); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('P2.__new__() missing 1 required positional argument: ''x''',
+    EMsg, 'namedtuple defaults missing msg golden');
+  { missing-3 message }
+  PntT := NamedTupleTypeOf('P3', ['x', 'y', 'z'], nil, False);
+  ResetCatch;
+  try NamedTupleNew(PntT, []); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('P3.__new__() missing 3 required positional arguments: ''x'', ''y'', and ''z''',
+    EMsg, 'namedtuple missing3 msg golden');
+  { validation }
+  ResetCatch;
+  try NamedTupleTypeOf('1bad', ['x'], nil, False); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Type names and field names must be valid identifiers: ''1bad''',
+    EMsg, 'namedtuple bad typename msg golden');
+  ResetCatch;
+  try NamedTupleTypeOf('P', ['class'], nil, False); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Type names and field names cannot be a keyword: ''class''',
+    EMsg, 'namedtuple keyword field msg golden');
+  ResetCatch;
+  try NamedTupleTypeOf('P', ['_x'], nil, False); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Field names cannot start with an underscore: ''_x''',
+    EMsg, 'namedtuple underscore field msg golden');
+  ResetCatch;
+  try NamedTupleTypeOf('P', ['x', 'x'], nil, False); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Encountered duplicate field name: ''x''', EMsg,
+    'namedtuple dup field msg golden');
+  PntT := NamedTupleTypeOf('P', ['class', '_x', 'x', 'x'], nil, True);
+  CheckStrings(['_0', '_1', 'x', '_3'], NamedTupleFields(PntT),
+    'namedtuple rename golden');
+  NVs := nil;
+  SetLength(NVs, 2);
+  NVs[0] := NamedDouble(1);
+  NVs[1] := NamedDouble(2);
+  ResetCatch;
+  try NamedTupleTypeOf('P', ['x'], NVs, False); except on E: ECollectionsError do begin CaughtFlag := True; EMsg := E.Message; end; end;
+  CheckStrEq('Got more default values than field names', EMsg,
+    'namedtuple too-many-defaults msg golden');
+  SampT := NamedTupleTypeFromFieldString('Samp', 's v', nil, False);
+  Pnt := NamedTupleMake(SampT,
+    [NamedString('a"b'), NamedDouble(1.5)]);
+  CheckStrEq('Samp(s=' + Chr(39) + 'a"b' + Chr(39) + ', v=1.5)',
+    NamedTupleRepr(Pnt), 'namedtuple string repr golden');
+
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

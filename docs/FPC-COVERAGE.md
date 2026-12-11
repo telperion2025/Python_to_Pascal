@@ -53,7 +53,7 @@ Total inventoried public module names: **212**.
 | `code` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `codecs` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `codeop` | out of scope | — | not currently targeted | curated scope |
-| `collections` | subset | CollectionsX | deque/Counter/ChainMap subset; namedtuple/User* deferred | units/fpc + per-unit NOTICE/header |
+| `collections` | subset | CollectionsX | deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
 | `colorsys` | full | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
 | `compileall` | out of scope | — | not currently targeted | curated scope |
 | `concurrent` | missing | — | no repo or shipped FPC unit identified | automatic scan |

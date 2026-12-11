@@ -38,7 +38,7 @@ REPO_MODULES = {
     "base64": ("Base64", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
     "binascii": ("Base64", "subset", "only base64-related binascii paths; no full binascii suite"),
     "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
-    "collections": ("CollectionsX", "subset", "deque/Counter/ChainMap subset; namedtuple/User* deferred"),
+    "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),
     "datetime": ("DateTimeX", "subset", "naive + fixed-offset; no tz database/DST; documented ISO/strftime scope"),
     "decimal": ("DecimalX", "subset", "documented context arithmetic subset"),
