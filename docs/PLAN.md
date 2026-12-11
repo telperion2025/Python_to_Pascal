@@ -361,6 +361,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): YAML subset loader/dumper (PyYAML 1.1 resolution,
   anchors/merge keys, multi-doc), 49/49 tests plain + checked,
   dump roundtrips cross-verified with PyYAML.
+  **TorchX tensor core done 2026-12-11** (68th unit overall,
+  extras; see NOTICE.md): PyTorch-style tensor + reverse-mode
+  autograd over NDArray (broadcast-aware backward), 45/45
+  tests plain + checked, gradients cross-verified against
+  PyTorch 2.2.2 float64 and finite differences. nn modules,
+  losses and optimizers follow in later TorchX commits.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
