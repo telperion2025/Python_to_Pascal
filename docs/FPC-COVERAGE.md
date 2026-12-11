@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 54 | partial repo port; documented gaps remain |
-| missing | 49 | no repo/shipped unit identified |
+| subset | 55 | partial repo port; documented gaps remain |
+| missing | 48 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -56,7 +56,7 @@ Total inventoried public module names: **212**.
 | `collections` | subset | CollectionsX | deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
 | `colorsys` | full | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
 | `compileall` | out of scope | — | not currently targeted | curated scope |
-| `concurrent` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `concurrent` | subset | Futures | ThreadPoolExecutor/Future/wait/as_completed; no ProcessPoolExecutor | units/fpc + per-unit NOTICE/header |
 | `configparser` | subset | ConfigParserX | parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `contextlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `contextvars` | missing | — | no repo or shipped FPC unit identified | automatic scan |
