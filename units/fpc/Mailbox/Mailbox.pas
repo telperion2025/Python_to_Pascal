@@ -433,9 +433,17 @@ begin
     IntToStr(Y);
 end;
 
+function MailboxNowUnix: Int64;
+var
+  T: Int64;
+begin
+  FpTime(T);
+  Result := T;
+end;
+
 function NowCtime: string;
 begin
-  Result := CtimeFromUnix(Int64(FpTime(nil)));
+  Result := CtimeFromUnix(MailboxNowUnix);
 end;
 
 function ExpandUserPath(const P: string): string;
@@ -1662,7 +1670,7 @@ begin
   while True do
   begin
     Candidate := Format('%s.%d.%s.%d',
-      [Path, Int64(FpTime(nil)), HostName,
+      [Path, MailboxNowUnix, HostName,
        Integer(FpGetpid)]);
     if Counter > 0 then
       Candidate := Candidate + '.' + IntToStr(Counter);
@@ -1699,7 +1707,7 @@ begin
     LockPath := FPath + '.lock';
     try
       TmpPath := Format('%s.%d.%s.%d',
-        [LockPath, Int64(FpTime(nil)), HostName,
+        [LockPath, MailboxNowUnix, HostName,
          Integer(FpGetpid)]);
       PreLock := CreateCarefully(TmpPath);
       PreLock.Free;

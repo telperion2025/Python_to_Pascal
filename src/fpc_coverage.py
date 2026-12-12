@@ -70,7 +70,7 @@ REPO_MODULES = {
     "logging": ("Logging", "subset", "core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info)"),
     "re": ("Re", "subset", "parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \\N names)"),
     "quopri": ("Quopri", "subset", "b2a_qp/a2b_qp transliteration over TByteArray; no istext=False"),
-    "string": ("StringX", "subset", "constants + capwords + Template; Formatter deferred"),
+    "string": ("StringX", "subset", "constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE"),
     "html": ("Html", "subset", "escape/unescape full table; byte-counted candidate limit"),
     "html.parser": ("HtmlParser", "subset", "HTMLParser events + naive tree builder; see NOTICE"),
     "ipaddress": ("IpAddress", "subset", "address+network subset; materialized iteration; no hosts()"),

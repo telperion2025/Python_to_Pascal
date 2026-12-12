@@ -188,7 +188,7 @@ Total inventoried public module names: **212**.
 | `ssl` | needs backend | — | backend required | curated backend |
 | `stat` | needs backend | SysUtils + BaseUnix | file attributes + FpStat/FpLstat; backend + API shape required | curated backend |
 | `statistics` | subset | Statistics | incl. NormalDist; scope per NOTICE | units/fpc + per-unit NOTICE/header |
-| `string` | subset | StringX | constants + capwords + Template; Formatter deferred | units/fpc + per-unit NOTICE/header |
+| `string` | subset | StringX | constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE | units/fpc + per-unit NOTICE/header |
 | `stringprep` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `struct` | subset | Struct | binary pack/unpack; documented boundaries | units/fpc + per-unit NOTICE/header |
 | `subprocess` | subset | Subprocess | TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE | units/fpc + per-unit NOTICE/header |

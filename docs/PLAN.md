@@ -457,6 +457,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
+  **StringX Formatter done 2026-12-12** (same unit; see NOTICE.md):
+  TStringFormatter PEP 3101 machinery over TJsonValue (parse,
+  vformat, convert/format_field mini-language with exact
+  round-half-even float rendering), 123/123 tests plain + checked,
+  1,603-case CPython 3.12 differential clean.
   **Html done 2026-12-11** (45th ported unit; see NOTICE.md): escape +
   unescape with generated HTML5 entity table, 60/60 tests plain +
   checked, 3,000-case byte-identical differential vs CPython 3.12.
