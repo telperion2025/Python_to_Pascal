@@ -39,6 +39,7 @@ units=units/fpc/ArgParse/ArgParse \
     units/fpc/Logging/Logging \
     units/fpc/Lzma/Lzma \
     units/fpc/MachineX/MachineX \
+    units/fpc/Mailbox/Mailbox \
     units/fpc/MathX/MathX \
     units/fpc/Mimetypes/Mimetypes \
     units/fpc/Mmap/Mmap \
@@ -127,6 +128,7 @@ options=-Fu./units/fpc/ArgParse \
     -Fu./units/fpc/Logging \
     -Fu./units/fpc/Lzma \
     -Fu./units/fpc/MachineX \
+    -Fu./units/fpc/Mailbox \
     -Fu./units/fpc/MathX \
     -Fu./units/fpc/Mimetypes \
     -Fu./units/fpc/Mmap \

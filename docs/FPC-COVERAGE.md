@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 65 | partial repo port; documented gaps remain |
-| missing | 38 | no repo/shipped unit identified |
+| subset | 66 | partial repo port; documented gaps remain |
+| missing | 37 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -115,7 +115,7 @@ Total inventoried public module names: **212**.
 | `locale` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `logging` | subset | Logging | core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info) | units/fpc + per-unit NOTICE/header |
 | `lzma` | subset | Lzma | XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `mailbox` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `mailbox` | subset | Mailbox | mbox/MMDF over _singlefileMailbox; raw header-line messages; no Maildir/MH/Babyl; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailcap` | out of scope | — | not currently targeted | curated scope |
 | `marshal` | out of scope | — | not currently targeted | curated scope |
 | `math` | subset | MathX | full scope with documented BigNum/overload deviations | units/fpc + per-unit NOTICE/header |

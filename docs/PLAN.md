@@ -449,6 +449,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   + getpwuid, tty echo-off prompt with stdin fallback),
   12/12 tests plain + checked. Coverage tranche 2
   (pickle/getpass) complete.
+  **Mailbox done 2026-12-12** (80th unit overall; see
+  NOTICE.md): CPython 3.12 mailbox subset (mbox/MMDF over
+  _singlefileMailbox: TOC, deferred flush rewrite,
+  lockf/dotlock locking), 52/52 tests plain + checked
+  against probed goldens.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

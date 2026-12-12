@@ -479,6 +479,22 @@ begin
       CheckStr('base85 overflow in hunk starting at byte 0', Ex.Message,
         'b85 overflow raises');
   end;
+  { probed 2026-12-12: wrapcol+pad+adobe combined, max-valid
+    a85 group, adobe missing terminator }
+  CheckStr('<~BOu!rD]j' + #10 + '7BEbo8/BOu' + #10 +
+    '!rD]j7BEbo' + #10 + '80~>',
+    A85Encode(BytesOf('hello world hello world!'),
+      False, 10, True, True), 'a85 wrap+pad+adobe (probed)');
+  Check(HexOf(A85Decode('s8W-!', False, False)) = 'FFFFFFFF',
+    'a85 max-valid group (probed)');
+  try
+    A85Decode('hello', False, True);
+    Check(False, 'a85 adobe missing raises (no exception)');
+  except
+    on Ex: EBase64Error do
+      CheckStr('Ascii85 encoded byte sequences must end with ' +
+        'b''~>''', Ex.Message, 'a85 adobe missing raises (probed)');
+  end;
 
   { ---- summary ---- }
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
