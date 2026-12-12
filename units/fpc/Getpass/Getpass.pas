@@ -58,6 +58,9 @@ function libc_tcsetattr(Fd, Action: Integer;
 function libc_getpwuid(Uid: UInt32): Pointer; cdecl;
   external 'c' name 'getpwuid';
 
+function libc_getenv(Name: PChar): PChar; cdecl;
+  external 'c' name 'getenv';
+
 const
   ECHO_FLAG = 8;
   TCSAFLUSH = 2;
@@ -132,7 +135,12 @@ var
 begin
   for I := 0 to 3 do
   begin
-    V := GetEnvironmentVariable(EnvNames[I]);
+    { libc getenv (not SysUtils, which snapshots the
+      environment at first use on some platforms) }
+    if libc_getenv(PChar(EnvNames[I])) <> nil then
+      V := StrPas(libc_getenv(PChar(EnvNames[I])))
+    else
+      V := '';
     if V <> '' then
       Exit(V);
   end;
