@@ -84,6 +84,7 @@ units=units/fpc/ArgParse/ArgParse \
     units/fpc/TextWrap/TextWrap \
     units/fpc/TomlLib/TomlLib \
     units/fpc/UrlParser/UrlParser \
+    units/fpc/Warnings/Warnings \
     units/fpc/WaveX/WaveX \
     units/fpc/ZipFileX/ZipFileX \
     units/fpc/ZoneInfo/ZoneInfo \
@@ -174,6 +175,7 @@ options=-Fu./units/fpc/ArgParse \
     -Fu./units/fpc/TextWrap \
     -Fu./units/fpc/TomlLib \
     -Fu./units/fpc/UrlParser \
+    -Fu./units/fpc/Warnings \
     -Fu./units/fpc/WaveX \
     -Fu./units/fpc/ZipFileX \
     -Fu./units/fpc/ZoneInfo \
