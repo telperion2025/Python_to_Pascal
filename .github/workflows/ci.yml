@@ -20,6 +20,15 @@ jobs:
         env:
           FPC_DEP_FLAGS: "-Fu../../fpc/*/"
         run: sh .github/scripts/run_fpc_suite.sh units/extras
+      - name: Build and run examples
+        run: sh examples/run_examples.sh
+      - name: Build package (Makefile.fpc via fpcmake)
+        run: |
+          export FPCDIR="$(fpc -iD)"
+          if [ ! -d "$FPCDIR/units" ]; then
+            FPCDIR=/usr/lib/x86_64-linux-gnu/fpc/3.2.2
+          fi
+          fpcmake && make
 
   fpc-reference-checked:
     name: FPC checked suite (-Cr -Co, warnings as errors)

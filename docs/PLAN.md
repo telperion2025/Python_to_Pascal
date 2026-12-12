@@ -433,6 +433,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   (file/anonymous/raw mappings, msync flush, Linux
   mremap resize), 83/83 tests plain + checked.
   Coverage tranche (lzma/sched/mmap) complete.
+  **Packaging done 2026-12-12** (not a unit): generated
+  Makefile.fpc + PythonToPascal.lpk (src/gen_package_files.py)
+  covering all 85 unit files; package builds clean via
+  fpcmake+make locally and in CI (first job, with examples).
+  A program-style fpmake.pp is deferred: its generator unit
+  (fcl-fpmake) is not present in the dev FPC install.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

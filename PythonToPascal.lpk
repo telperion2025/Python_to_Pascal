@@ -1,0 +1,359 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CONFIG>
+  <Package Version="5">
+    <Name Value="PythonToPascal"/>
+    <Type Value="RunAndDesignTime"/>
+    <Description Value="Python standard-library ports and extras for Free Pascal (see NOTICE.md)"/>
+    <Version Value="1.0"/>
+    <Files>
+      <Item1>
+        <Filename Value="units/fpc/ArgParse/ArgParse.pas"/>
+        <UnitName Value="ArgParse"/>
+      </Item1>
+      <Item2>
+        <Filename Value="units/fpc/ArrayX/ArrayX.pas"/>
+        <UnitName Value="ArrayX"/>
+      </Item2>
+      <Item3>
+        <Filename Value="units/fpc/Base64/Base64.pas"/>
+        <UnitName Value="Base64"/>
+      </Item3>
+      <Item4>
+        <Filename Value="units/fpc/BigNum/BigNum.pas"/>
+        <UnitName Value="BigNum"/>
+      </Item4>
+      <Item5>
+        <Filename Value="units/fpc/Bisect/Bisect.pas"/>
+        <UnitName Value="Bisect"/>
+      </Item5>
+      <Item6>
+        <Filename Value="units/fpc/CMath/CMath.pas"/>
+        <UnitName Value="CMath"/>
+      </Item6>
+      <Item7>
+        <Filename Value="units/fpc/Calendar/Calendar.pas"/>
+        <UnitName Value="Calendar"/>
+      </Item7>
+      <Item8>
+        <Filename Value="units/fpc/CollectionsX/CollectionsX.pas"/>
+        <UnitName Value="CollectionsX"/>
+      </Item8>
+      <Item9>
+        <Filename Value="units/fpc/ColorSys/ColorSys.pas"/>
+        <UnitName Value="ColorSys"/>
+      </Item9>
+      <Item10>
+        <Filename Value="units/fpc/ConfigParserX/ConfigParserX.pas"/>
+        <UnitName Value="ConfigParserX"/>
+      </Item10>
+      <Item11>
+        <Filename Value="units/fpc/Csv/Csv.pas"/>
+        <UnitName Value="Csv"/>
+      </Item11>
+      <Item12>
+        <Filename Value="units/fpc/DateTimeX/DateTimeX.pas"/>
+        <UnitName Value="DateTimeX"/>
+      </Item12>
+      <Item13>
+        <Filename Value="units/fpc/DecimalX/DecimalX.pas"/>
+        <UnitName Value="DecimalX"/>
+      </Item13>
+      <Item14>
+        <Filename Value="units/fpc/DiffLib/DiffLib.pas"/>
+        <UnitName Value="DiffLib"/>
+      </Item14>
+      <Item15>
+        <Filename Value="units/fpc/ElemTree/ElemTree.pas"/>
+        <UnitName Value="ElemTree"/>
+      </Item15>
+      <Item16>
+        <Filename Value="units/fpc/FileCmp/FileCmp.pas"/>
+        <UnitName Value="FileCmp"/>
+      </Item16>
+      <Item17>
+        <Filename Value="units/fpc/FnMatch/FnMatch.pas"/>
+        <UnitName Value="FnMatch"/>
+      </Item17>
+      <Item18>
+        <Filename Value="units/fpc/FormatX/FormatX.pas"/>
+        <UnitName Value="FormatX"/>
+      </Item18>
+      <Item19>
+        <Filename Value="units/fpc/Fractions/Fractions.pas"/>
+        <UnitName Value="Fractions"/>
+      </Item19>
+      <Item20>
+        <Filename Value="units/fpc/FunctUtils/FunctUtils.pas"/>
+        <UnitName Value="FunctUtils"/>
+      </Item20>
+      <Item21>
+        <Filename Value="units/fpc/Futures/Futures.pas"/>
+        <UnitName Value="Futures"/>
+      </Item21>
+      <Item22>
+        <Filename Value="units/fpc/Glob/Glob.pas"/>
+        <UnitName Value="Glob"/>
+      </Item22>
+      <Item23>
+        <Filename Value="units/fpc/GraphLib/GraphLib.pas"/>
+        <UnitName Value="GraphLib"/>
+      </Item23>
+      <Item24>
+        <Filename Value="units/fpc/GzipX/GzipX.pas"/>
+        <UnitName Value="GzipX"/>
+      </Item24>
+      <Item25>
+        <Filename Value="units/fpc/HarnessX/HarnessX.pas"/>
+        <UnitName Value="HarnessX"/>
+      </Item25>
+      <Item26>
+        <Filename Value="units/fpc/HashLib/HashLib.pas"/>
+        <UnitName Value="HashLib"/>
+      </Item26>
+      <Item27>
+        <Filename Value="units/fpc/HashMap/HashMap.pas"/>
+        <UnitName Value="HashMap"/>
+      </Item27>
+      <Item28>
+        <Filename Value="units/fpc/Heap/Heap.pas"/>
+        <UnitName Value="Heap"/>
+      </Item28>
+      <Item29>
+        <Filename Value="units/fpc/Html/Html.pas"/>
+        <UnitName Value="Html"/>
+      </Item29>
+      <Item30>
+        <Filename Value="units/fpc/Html/HtmlTables.pas"/>
+        <UnitName Value="HtmlTables"/>
+      </Item30>
+      <Item31>
+        <Filename Value="units/fpc/HtmlParser/HtmlParser.pas"/>
+        <UnitName Value="HtmlParser"/>
+      </Item31>
+      <Item32>
+        <Filename Value="units/fpc/IpAddress/IpAddress.pas"/>
+        <UnitName Value="IpAddress"/>
+      </Item32>
+      <Item33>
+        <Filename Value="units/fpc/IterUtils/IterUtils.pas"/>
+        <UnitName Value="IterUtils"/>
+      </Item33>
+      <Item34>
+        <Filename Value="units/fpc/Json/Json.pas"/>
+        <UnitName Value="Json"/>
+      </Item34>
+      <Item35>
+        <Filename Value="units/fpc/Logging/Logging.pas"/>
+        <UnitName Value="Logging"/>
+      </Item35>
+      <Item36>
+        <Filename Value="units/fpc/Lzma/Lzma.pas"/>
+        <UnitName Value="Lzma"/>
+      </Item36>
+      <Item37>
+        <Filename Value="units/fpc/MachineX/MachineX.pas"/>
+        <UnitName Value="MachineX"/>
+      </Item37>
+      <Item38>
+        <Filename Value="units/fpc/MathX/MathX.pas"/>
+        <UnitName Value="MathX"/>
+      </Item38>
+      <Item39>
+        <Filename Value="units/fpc/Mimetypes/Mimetypes.pas"/>
+        <UnitName Value="Mimetypes"/>
+      </Item39>
+      <Item40>
+        <Filename Value="units/fpc/Mmap/Mmap.pas"/>
+        <UnitName Value="Mmap"/>
+      </Item40>
+      <Item41>
+        <Filename Value="units/fpc/NDArray/NDArray.pas"/>
+        <UnitName Value="NDArray"/>
+      </Item41>
+      <Item42>
+        <Filename Value="units/fpc/NetX/NetX.pas"/>
+        <UnitName Value="NetX"/>
+      </Item42>
+      <Item43>
+        <Filename Value="units/fpc/NetX/NetXSockets.pas"/>
+        <UnitName Value="NetXSockets"/>
+      </Item43>
+      <Item44>
+        <Filename Value="units/fpc/Netrc/Netrc.pas"/>
+        <UnitName Value="Netrc"/>
+      </Item44>
+      <Item45>
+        <Filename Value="units/fpc/OsPath/OsPath.pas"/>
+        <UnitName Value="OsPath"/>
+      </Item45>
+      <Item46>
+        <Filename Value="units/fpc/PPrint/PPrint.pas"/>
+        <UnitName Value="PPrint"/>
+      </Item46>
+      <Item47>
+        <Filename Value="units/fpc/PathLib/PathLib.pas"/>
+        <UnitName Value="PathLib"/>
+      </Item47>
+      <Item48>
+        <Filename Value="units/fpc/PlistLib/PlistLib.pas"/>
+        <UnitName Value="PlistLib"/>
+      </Item48>
+      <Item49>
+        <Filename Value="units/fpc/PyTypes/PyTypes.pas"/>
+        <UnitName Value="PyTypes"/>
+      </Item49>
+      <Item50>
+        <Filename Value="units/fpc/Quopri/Quopri.pas"/>
+        <UnitName Value="Quopri"/>
+      </Item50>
+      <Item51>
+        <Filename Value="units/fpc/RandomX/RandomX.pas"/>
+        <UnitName Value="RandomX"/>
+      </Item51>
+      <Item52>
+        <Filename Value="units/fpc/Re/Re.pas"/>
+        <UnitName Value="Re"/>
+      </Item52>
+      <Item53>
+        <Filename Value="units/fpc/Re/ReCompiler.pas"/>
+        <UnitName Value="ReCompiler"/>
+      </Item53>
+      <Item54>
+        <Filename Value="units/fpc/Re/ReParser.pas"/>
+        <UnitName Value="ReParser"/>
+      </Item54>
+      <Item55>
+        <Filename Value="units/fpc/Re/ReTables.pas"/>
+        <UnitName Value="ReTables"/>
+      </Item55>
+      <Item56>
+        <Filename Value="units/fpc/Re/ReVM.pas"/>
+        <UnitName Value="ReVM"/>
+      </Item56>
+      <Item57>
+        <Filename Value="units/fpc/Sched/Sched.pas"/>
+        <UnitName Value="Sched"/>
+      </Item57>
+      <Item58>
+        <Filename Value="units/fpc/Secrets/Secrets.pas"/>
+        <UnitName Value="Secrets"/>
+      </Item58>
+      <Item59>
+        <Filename Value="units/fpc/Shlex/Shlex.pas"/>
+        <UnitName Value="Shlex"/>
+      </Item59>
+      <Item60>
+        <Filename Value="units/fpc/Shutil/Shutil.pas"/>
+        <UnitName Value="Shutil"/>
+      </Item60>
+      <Item61>
+        <Filename Value="units/fpc/Sqlite3/Sqlite3.pas"/>
+        <UnitName Value="Sqlite3"/>
+      </Item61>
+      <Item62>
+        <Filename Value="units/fpc/Statistics/Statistics.pas"/>
+        <UnitName Value="Statistics"/>
+      </Item62>
+      <Item63>
+        <Filename Value="units/fpc/StreamX/StreamX.pas"/>
+        <UnitName Value="StreamX"/>
+      </Item63>
+      <Item64>
+        <Filename Value="units/fpc/StringX/StringX.pas"/>
+        <UnitName Value="StringX"/>
+      </Item64>
+      <Item65>
+        <Filename Value="units/fpc/Struct/Struct.pas"/>
+        <UnitName Value="Struct"/>
+      </Item65>
+      <Item66>
+        <Filename Value="units/fpc/Subprocess/Subprocess.pas"/>
+        <UnitName Value="Subprocess"/>
+      </Item66>
+      <Item67>
+        <Filename Value="units/fpc/Tables/Tables.pas"/>
+        <UnitName Value="Tables"/>
+      </Item67>
+      <Item68>
+        <Filename Value="units/fpc/TarFileX/TarFileX.pas"/>
+        <UnitName Value="TarFileX"/>
+      </Item68>
+      <Item69>
+        <Filename Value="units/fpc/TelnetX/TelnetX.pas"/>
+        <UnitName Value="TelnetX"/>
+      </Item69>
+      <Item70>
+        <Filename Value="units/fpc/Tempfile/Tempfile.pas"/>
+        <UnitName Value="Tempfile"/>
+      </Item70>
+      <Item71>
+        <Filename Value="units/fpc/TestKit/TestKit.pas"/>
+        <UnitName Value="TestKit"/>
+      </Item71>
+      <Item72>
+        <Filename Value="units/fpc/TextWrap/TextWrap.pas"/>
+        <UnitName Value="TextWrap"/>
+      </Item72>
+      <Item73>
+        <Filename Value="units/fpc/TomlLib/TomlLib.pas"/>
+        <UnitName Value="TomlLib"/>
+      </Item73>
+      <Item74>
+        <Filename Value="units/fpc/UrlParser/UrlParser.pas"/>
+        <UnitName Value="UrlParser"/>
+      </Item74>
+      <Item75>
+        <Filename Value="units/fpc/WaveX/WaveX.pas"/>
+        <UnitName Value="WaveX"/>
+      </Item75>
+      <Item76>
+        <Filename Value="units/fpc/ZipFileX/ZipFileX.pas"/>
+        <UnitName Value="ZipFileX"/>
+      </Item76>
+      <Item77>
+        <Filename Value="units/fpc/ZoneInfo/ZoneInfo.pas"/>
+        <UnitName Value="ZoneInfo"/>
+      </Item77>
+      <Item78>
+        <Filename Value="units/extras/ImageX/ImageX.pas"/>
+        <UnitName Value="ImageX"/>
+      </Item78>
+      <Item79>
+        <Filename Value="units/extras/MarkdownX/MarkdownX.pas"/>
+        <UnitName Value="MarkdownX"/>
+      </Item79>
+      <Item80>
+        <Filename Value="units/extras/PlotX/PlotX.pas"/>
+        <UnitName Value="PlotX"/>
+      </Item80>
+      <Item81>
+        <Filename Value="units/extras/RequestsX/RequestsX.pas"/>
+        <UnitName Value="RequestsX"/>
+      </Item81>
+      <Item82>
+        <Filename Value="units/extras/TerminalX/TerminalX.pas"/>
+        <UnitName Value="TerminalX"/>
+      </Item82>
+      <Item83>
+        <Filename Value="units/extras/TorchX/TorchX.pas"/>
+        <UnitName Value="TorchX"/>
+      </Item83>
+      <Item84>
+        <Filename Value="units/extras/WebServerX/WebServerX.pas"/>
+        <UnitName Value="WebServerX"/>
+      </Item84>
+      <Item85>
+        <Filename Value="units/extras/YamlX/YamlX.pas"/>
+        <UnitName Value="YamlX"/>
+      </Item85>
+    </Files>
+    <RequiredPackages>
+      <Item1>
+        <PackageName Value="FCL"/>
+      </Item1>
+    </RequiredPackages>
+    <UsageOptions>
+      <UnitPath Value="units/fpc/ArgParse;units/fpc/ArrayX;units/fpc/Base64;units/fpc/BigNum;units/fpc/Bisect;units/fpc/CMath;units/fpc/Calendar;units/fpc/CollectionsX;units/fpc/ColorSys;units/fpc/ConfigParserX;units/fpc/Csv;units/fpc/DateTimeX;units/fpc/DecimalX;units/fpc/DiffLib;units/fpc/ElemTree;units/fpc/FileCmp;units/fpc/FnMatch;units/fpc/FormatX;units/fpc/Fractions;units/fpc/FunctUtils;units/fpc/Futures;units/fpc/Glob;units/fpc/GraphLib;units/fpc/GzipX;units/fpc/HarnessX;units/fpc/HashLib;units/fpc/HashMap;units/fpc/Heap;units/fpc/Html;units/fpc/HtmlParser;units/fpc/IpAddress;units/fpc/IterUtils;units/fpc/Json;units/fpc/Logging;units/fpc/Lzma;units/fpc/MachineX;units/fpc/MathX;units/fpc/Mimetypes;units/fpc/Mmap;units/fpc/NDArray;units/fpc/NetX;units/fpc/Netrc;units/fpc/OsPath;units/fpc/PPrint;units/fpc/PathLib;units/fpc/PlistLib;units/fpc/PyTypes;units/fpc/Quopri;units/fpc/RandomX;units/fpc/Re;units/fpc/Sched;units/fpc/Secrets;units/fpc/Shlex;units/fpc/Shutil;units/fpc/Sqlite3;units/fpc/Statistics;units/fpc/StreamX;units/fpc/StringX;units/fpc/Struct;units/fpc/Subprocess;units/fpc/Tables;units/fpc/TarFileX;units/fpc/TelnetX;units/fpc/Tempfile;units/fpc/TestKit;units/fpc/TextWrap;units/fpc/TomlLib;units/fpc/UrlParser;units/fpc/WaveX;units/fpc/ZipFileX;units/fpc/ZoneInfo;units/extras/ImageX;units/extras/MarkdownX;units/extras/PlotX;units/extras/RequestsX;units/extras/TerminalX;units/extras/TorchX;units/extras/WebServerX;units/extras/YamlX"/>
+    </UsageOptions>
+  </Package>
+</CONFIG>

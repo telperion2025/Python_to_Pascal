@@ -10,3 +10,10 @@ test_*
 tomltest_driver
 # example demo binaries (built by examples/run_examples.sh)
 examples/build/
+# fpcmake package build artifacts (Makefile.fpc flow)
+Makefile
+fpcmade.*
+units/x86_64-darwin/
+units/x86_64-linux/
+units/aarch64-darwin/
+units/aarch64-linux/
