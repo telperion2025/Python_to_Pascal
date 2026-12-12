@@ -475,6 +475,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 reprlib transliteration over
   TJsonValue (truncating repr with indent joining),
   33/33 tests plain + checked, 1,160-case differential.
+  **PyOperator done 2026-12-12** (86th unit overall; see
+  NOTICE.md): CPython 3.12 operator subset over
+  TJsonValue (getters, comparisons, arithmetic),
+  55/55 tests plain + checked, 11,884-case differential.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

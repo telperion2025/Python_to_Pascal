@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 71 | partial repo port; documented gaps remain |
-| missing | 32 | no repo/shipped unit identified |
+| subset | 72 | partial repo port; documented gaps remain |
+| missing | 31 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -133,7 +133,7 @@ Total inventoried public module names: **212**.
 | `nturl2path` | subset | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `numbers` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `opcode` | out of scope | — | not currently targeted | curated scope |
-| `operator` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `operator` | subset | PyOperator | getters/comparisons/arithmetic over TJsonValue; no methodcaller/bitwise; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `optparse` | RTL already | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
 | `os` | needs backend | OsPath subset + SysUtils/BaseUnix | os.path subset ported; rest of os needs backend; no full os match | curated backend |
 | `ossaudiodev` | out of scope | — | not currently targeted | curated scope |

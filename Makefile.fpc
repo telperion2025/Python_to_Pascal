@@ -51,6 +51,7 @@ units=units/fpc/ArgParse/ArgParse \
     units/fpc/NetX/NetXSockets \
     units/fpc/Netrc/Netrc \
     units/fpc/NtUrl2Path/NtUrl2Path \
+    units/fpc/Operator/PyOperator \
     units/fpc/OsPath/OsPath \
     units/fpc/PPrint/PPrint \
     units/fpc/PathLib/PathLib \
@@ -144,6 +145,7 @@ options=-Fu./units/fpc/ArgParse \
     -Fu./units/fpc/NetX \
     -Fu./units/fpc/Netrc \
     -Fu./units/fpc/NtUrl2Path \
+    -Fu./units/fpc/Operator \
     -Fu./units/fpc/OsPath \
     -Fu./units/fpc/PPrint \
     -Fu./units/fpc/PathLib \

@@ -102,6 +102,7 @@ REPO_MODULES = {
     "contextlib": ("ContextLib", "subset", "ExitStack/closing/suppress/nullcontext; no generator CMs/async/redirects; see NOTICE"),
     "fileinput": ("FileInput", "subset", "lazy iteration state machine + inplace + module state; hooks via GzipX; see NOTICE"),
     "reprlib": ("ReprLib", "subset", "truncating Repr over TJsonValue incl. indent joining; no tuple/set kinds; see NOTICE"),
+    "operator": ("PyOperator", "subset", "getters/comparisons/arithmetic over TJsonValue; no methodcaller/bitwise; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {
