@@ -28,6 +28,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Fractions/Fractions \
     units/fpc/FunctUtils/FunctUtils \
     units/fpc/Futures/Futures \
+    units/fpc/GenericPath/GenericPath \
     units/fpc/Getpass/Getpass \
     units/fpc/Glob/Glob \
     units/fpc/GraphLib/GraphLib \
@@ -129,6 +130,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Fractions \
     -Fu./units/fpc/FunctUtils \
     -Fu./units/fpc/Futures \
+    -Fu./units/fpc/GenericPath \
     -Fu./units/fpc/Getpass \
     -Fu./units/fpc/Glob \
     -Fu./units/fpc/GraphLib \

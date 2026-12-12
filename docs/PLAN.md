@@ -499,6 +499,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 numbers subset (numeric
   tower classes + Abc-backed registration, value-kind
   checks), 23/23 tests plain + checked.
+  **GenericPath done 2026-12-12** (92nd unit overall; see
+  NOTICE.md): CPython 3.12 genericpath transliteration
+  over BaseUnix stat (exists/islink/times/samefile),
+  33/33 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

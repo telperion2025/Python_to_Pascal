@@ -108,6 +108,7 @@ REPO_MODULES = {
     "enum": ("Enum", "subset", "Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE"),
     "copyreg": ("CopyReg", "subset", "reduction dispatch table + extension registry; see NOTICE"),
     "numbers": ("Numbers", "subset", "numeric tower classes + Abc registration + value checks; see NOTICE"),
+    "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

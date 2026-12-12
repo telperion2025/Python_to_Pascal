@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 77 | partial repo port; documented gaps remain |
-| missing | 26 | no repo/shipped unit identified |
+| subset | 78 | partial repo port; documented gaps remain |
+| missing | 25 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -87,7 +87,7 @@ Total inventoried public module names: **212**.
 | `ftplib` | needs backend | — | backend required | curated backend |
 | `functools` | subset | FunctUtils | reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred | units/fpc + per-unit NOTICE/header |
 | `gc` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `genericpath` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `genericpath` | subset | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `getopt` | RTL already | GetOpts | FPC GetOpts; Python getopt short/long option API not fully matched | curated FPC RTL/FCL |
 | `getpass` | subset | Getpass | getuser cascade + getpwuid; tty echo-off prompt with stdin fallback; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `gettext` | RTL already | gettext | FPC shipped unit name match; API parity not claimed | PPu scan |
