@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 64 | partial repo port; documented gaps remain |
-| missing | 39 | no repo/shipped unit identified |
+| subset | 65 | partial repo port; documented gaps remain |
+| missing | 38 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -89,7 +89,7 @@ Total inventoried public module names: **212**.
 | `gc` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `genericpath` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `getopt` | RTL already | GetOpts | FPC GetOpts; Python getopt short/long option API not fully matched | curated FPC RTL/FCL |
-| `getpass` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `getpass` | subset | Getpass | getuser cascade + getpwuid; tty echo-off prompt with stdin fallback; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `gettext` | RTL already | gettext | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `glob` | subset | Glob | host glob with root_dir/recursive/hidden; no dir_fd | units/fpc + per-unit NOTICE/header |
 | `graphlib` | subset | GraphLib | TopologicalSorter string-node subset; materialized static_order | units/fpc + per-unit NOTICE/header |

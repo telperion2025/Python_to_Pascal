@@ -22,6 +22,7 @@ units=units/fpc/ArgParse/ArgParse \
     units/fpc/Fractions/Fractions \
     units/fpc/FunctUtils/FunctUtils \
     units/fpc/Futures/Futures \
+    units/fpc/Getpass/Getpass \
     units/fpc/Glob/Glob \
     units/fpc/GraphLib/GraphLib \
     units/fpc/GzipX/GzipX \
@@ -48,6 +49,7 @@ units=units/fpc/ArgParse/ArgParse \
     units/fpc/OsPath/OsPath \
     units/fpc/PPrint/PPrint \
     units/fpc/PathLib/PathLib \
+    units/fpc/Pickle/Pickle \
     units/fpc/PlistLib/PlistLib \
     units/fpc/PyTypes/PyTypes \
     units/fpc/Quopri/Quopri \
@@ -109,6 +111,7 @@ options=-Fu./units/fpc/ArgParse \
     -Fu./units/fpc/Fractions \
     -Fu./units/fpc/FunctUtils \
     -Fu./units/fpc/Futures \
+    -Fu./units/fpc/Getpass \
     -Fu./units/fpc/Glob \
     -Fu./units/fpc/GraphLib \
     -Fu./units/fpc/GzipX \
@@ -133,6 +136,7 @@ options=-Fu./units/fpc/ArgParse \
     -Fu./units/fpc/OsPath \
     -Fu./units/fpc/PPrint \
     -Fu./units/fpc/PathLib \
+    -Fu./units/fpc/Pickle \
     -Fu./units/fpc/PlistLib \
     -Fu./units/fpc/PyTypes \
     -Fu./units/fpc/Quopri \

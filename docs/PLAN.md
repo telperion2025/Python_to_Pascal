@@ -444,6 +444,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   primitive type subset (protocols 0-5, byte-identical dumps
   modulo shared-subobject memoization), 829/829 tests plain
   + checked.
+  **Getpass done 2026-12-12** (79th unit overall; see
+  NOTICE.md): CPython 3.12 getpass subset (getuser cascade
+  + getpwuid, tty echo-off prompt with stdin fallback),
+  12/12 tests plain + checked. Coverage tranche 2
+  (pickle/getpass) complete.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

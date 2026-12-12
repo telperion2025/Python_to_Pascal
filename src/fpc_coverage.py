@@ -95,6 +95,7 @@ REPO_MODULES = {
     "sched": ("Sched", "subset", "heap scheduler with injectable clock/delay; Pointer-arg actions; single-threaded"),
     "mmap": ("Mmap", "subset", "file/anonymous/raw mappings over FpMmap; Linux mremap resize; see NOTICE"),
     "pickle": ("Pickle", "subset", "protocols 0-5 primitive types both directions; tree values, REDUCE subset; see NOTICE"),
+    "getpass": ("Getpass", "subset", "getuser cascade + getpwuid; tty echo-off prompt with stdin fallback; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

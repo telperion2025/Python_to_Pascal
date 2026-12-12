@@ -1,0 +1,155 @@
+program test_Getpass;
+
+{ Console test runner for Getpass. Goldens from real
+  CPython 3.12 getpass (probed 2026-12-12). The /dev/tty
+  echo-off path is not exercised here (no controlling
+  terminal in CI); GetPassFromStreams covers the fallback
+  logic deterministically. Exits 0 on success, 1 on failure. }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+uses
+  SysUtils, Classes, PyTypes, TestKit, Getpass, BaseUnix;
+
+function libc_setenv(Name, Value: PChar;
+  Overwrite: Integer): Integer; cdecl;
+  external 'c' name 'setenv';
+
+function libc_unsetenv(Name: PChar): Integer; cdecl;
+  external 'c' name 'unsetenv';
+
+function libc_getpwuid_test(Uid: UInt32): Pointer; cdecl;
+  external 'c' name 'getpwuid';
+
+procedure SetEnv(const Name, Value: string);
+begin
+  libc_setenv(PChar(Name), PChar(Value), 1);
+end;
+
+procedure UnsetEnv(const Name: string);
+begin
+  libc_unsetenv(PChar(Name));
+end;
+
+var
+  Caught: Boolean;
+  EMsg: string;
+  OldEnv: array[0..3] of string;
+  OldSet: array[0..3] of Boolean;
+  InStream, OutStream: TMemoryStream;
+  Warned: Boolean;
+  ResultStr, OutText: string;
+  I, Uid: Integer;
+  ExpectedUser: string;
+  Pw: Pointer;
+
+procedure ResetCatch;
+begin
+  EMsg := '';
+  Caught := False;
+end;
+
+function StreamText(S: TMemoryStream): string;
+begin
+  Result := '';
+  SetLength(Result, S.Size);
+  if S.Size > 0 then
+  begin
+    S.Position := 0;
+    S.Read(Result[1], S.Size);
+  end;
+end;
+
+procedure SetInput(const S: string);
+begin
+  InStream := TMemoryStream.Create;
+  if Length(S) > 0 then
+    InStream.Write(S[1], Length(S));
+  InStream.Position := 0;
+  OutStream := TMemoryStream.Create;
+end;
+
+procedure FreeStreams;
+begin
+  InStream.Free;
+  OutStream.Free;
+end;
+
+const
+  EnvNames: array[0..3] of string =
+    ('LOGNAME', 'USER', 'LNAME', 'USERNAME');
+
+begin
+  for I := 0 to 3 do
+  begin
+    OldEnv[I] := GetEnvironmentVariable(EnvNames[I]);
+    OldSet[I] := OldEnv[I] <> '';
+  end;
+
+  { environment cascade (probed) }
+  UnsetEnv('LOGNAME');
+  SetEnv('USER', 'envuser');
+  CheckStr('envuser', GetUser, 'getuser USER golden');
+  SetEnv('LOGNAME', 'loguser');
+  CheckStr('loguser', GetUser, 'getuser LOGNAME wins golden');
+  SetEnv('LOGNAME', '');
+  CheckStr('envuser', GetUser, 'getuser empty skipped golden');
+  for I := 0 to 3 do
+    UnsetEnv(EnvNames[I]);
+
+  { password database fallback (probed on this machine) }
+  Uid := Integer(FpGetuid);
+  Pw := libc_getpwuid_test(UInt32(Uid));
+  if Pw <> nil then
+    ExpectedUser := StrPas(PChar(Pw^))
+  else
+    ExpectedUser := '';
+  Check(ExpectedUser <> '', 'passwd entry exists golden');
+  CheckStr(ExpectedUser, GetUser, 'getuser passwd golden');
+
+  for I := 0 to 3 do
+    if OldSet[I] then
+      SetEnv(EnvNames[I], OldEnv[I])
+    else
+      UnsetEnv(EnvNames[I]);
+
+  { fallback stream behaviour (probed) }
+  SetInput('secret' + #10 + 'rest');
+  ResultStr := GetPassFromStreams('Password: ', InStream,
+    OutStream, Warned);
+  CheckStr('secret', ResultStr, 'fallback secret golden');
+  Check(Warned, 'fallback warned golden');
+  OutText := StreamText(OutStream);
+  CheckStr('Warning: Password input may be echoed.' + #10 +
+    'Password: ', OutText, 'fallback output golden');
+  FreeStreams;
+
+  SetInput('no-newline');
+  ResultStr := GetPassFromStreams('', InStream,
+    OutStream, Warned);
+  CheckStr('no-newline', ResultStr, 'fallback partial line golden');
+  FreeStreams;
+
+  SetInput('');
+  ResetCatch;
+  try
+    ResultStr := GetPassFromStreams('Password: ', InStream,
+      OutStream, Warned);
+  except on Ex: Exception do
+    begin Caught := True; EMsg := Ex.Message; end; end;
+  Check(Caught, 'fallback EOF raises golden');
+  CheckStr('Warning: Password input may be echoed.' + #10 +
+    'Password: ', StreamText(OutStream),
+    'fallback EOF output golden');
+  FreeStreams;
+
+  SetInput('a' + #13 + #10 + 'b');
+  ResultStr := GetPassFromStreams('', InStream,
+    OutStream, Warned);
+  CheckStr('a', ResultStr, 'fallback CRLF golden');
+  FreeStreams;
+
+  if TestFinish <> 0 then
+    Halt(1);
+end.
