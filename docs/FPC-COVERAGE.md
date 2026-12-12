@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 74 | partial repo port; documented gaps remain |
-| missing | 29 | no repo/shipped unit identified |
+| subset | 75 | partial repo port; documented gaps remain |
+| missing | 28 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -76,7 +76,7 @@ Total inventoried public module names: **212**.
 | `email` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `encodings` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `ensurepip` | out of scope | — | not currently targeted | curated scope |
-| `enum` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `enum` | subset | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `errno` | out of scope | — | not currently targeted | curated scope |
 | `faulthandler` | out of scope | — | not currently targeted | curated scope |
 | `fcntl` | out of scope | — | not currently targeted | curated scope |

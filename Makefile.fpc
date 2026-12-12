@@ -19,6 +19,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/DecimalX/DecimalX \
     units/fpc/DiffLib/DiffLib \
     units/fpc/ElemTree/ElemTree \
+    units/fpc/Enum/Enum \
     units/fpc/FileCmp/FileCmp \
     units/fpc/FileInput/FileInput \
     units/fpc/FnMatch/FnMatch \
@@ -117,6 +118,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/DecimalX \
     -Fu./units/fpc/DiffLib \
     -Fu./units/fpc/ElemTree \
+    -Fu./units/fpc/Enum \
     -Fu./units/fpc/FileCmp \
     -Fu./units/fpc/FileInput \
     -Fu./units/fpc/FnMatch \

@@ -105,6 +105,7 @@ REPO_MODULES = {
     "operator": ("PyOperator", "subset", "getters/comparisons/arithmetic over TJsonValue; no methodcaller/bitwise; see NOTICE"),
     "warnings": ("Warnings", "subset", "filter registry + actions + catch recording; explicit call-site params; see NOTICE"),
     "abc": ("Abc", "subset", "virtual subclass registries + cache token; abstractness compile-time; see NOTICE"),
+    "enum": ("Enum", "subset", "Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {
