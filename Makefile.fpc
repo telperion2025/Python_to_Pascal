@@ -11,6 +11,7 @@ units=units/fpc/ArgParse/ArgParse \
     units/fpc/CollectionsX/CollectionsX \
     units/fpc/ColorSys/ColorSys \
     units/fpc/ConfigParserX/ConfigParserX \
+    units/fpc/ContextLib/ContextLib \
     units/fpc/Copy/Copy \
     units/fpc/Csv/Csv \
     units/fpc/DateTimeX/DateTimeX \
@@ -103,6 +104,7 @@ options=-Fu./units/fpc/ArgParse \
     -Fu./units/fpc/CollectionsX \
     -Fu./units/fpc/ColorSys \
     -Fu./units/fpc/ConfigParserX \
+    -Fu./units/fpc/ContextLib \
     -Fu./units/fpc/Copy \
     -Fu./units/fpc/Csv \
     -Fu./units/fpc/DateTimeX \
