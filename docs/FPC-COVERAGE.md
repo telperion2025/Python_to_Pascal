@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 75 | partial repo port; documented gaps remain |
-| missing | 28 | no repo/shipped unit identified |
+| subset | 77 | partial repo port; documented gaps remain |
+| missing | 26 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -61,7 +61,7 @@ Total inventoried public module names: **212**.
 | `contextlib` | subset | ContextLib | ExitStack/closing/suppress/nullcontext; no generator CMs/async/redirects; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `contextvars` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `copy` | subset | Copy | shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `copyreg` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `copyreg` | subset | CopyReg | reduction dispatch table + extension registry; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `crypt` | out of scope | — | not currently targeted | curated scope |
 | `csv` | subset | Csv | in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations | units/fpc + per-unit NOTICE/header |
 | `ctypes` | RTL already | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
@@ -131,7 +131,7 @@ Total inventoried public module names: **212**.
 | `nt` | out of scope | — | not currently targeted | curated scope |
 | `ntpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
 | `nturl2path` | subset | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `numbers` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `numbers` | subset | Numbers | numeric tower classes + Abc registration + value checks; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `opcode` | out of scope | — | not currently targeted | curated scope |
 | `operator` | subset | PyOperator | getters/comparisons/arithmetic over TJsonValue; no methodcaller/bitwise; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `optparse` | RTL already | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |

@@ -14,6 +14,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/ConfigParserX/ConfigParserX \
     units/fpc/ContextLib/ContextLib \
     units/fpc/Copy/Copy \
+    units/fpc/CopyReg/CopyReg \
     units/fpc/Csv/Csv \
     units/fpc/DateTimeX/DateTimeX \
     units/fpc/DecimalX/DecimalX \
@@ -53,6 +54,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/NetX/NetXSockets \
     units/fpc/Netrc/Netrc \
     units/fpc/NtUrl2Path/NtUrl2Path \
+    units/fpc/Numbers/Numbers \
     units/fpc/Operator/PyOperator \
     units/fpc/OsPath/OsPath \
     units/fpc/PPrint/PPrint \
@@ -113,6 +115,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ConfigParserX \
     -Fu./units/fpc/ContextLib \
     -Fu./units/fpc/Copy \
+    -Fu./units/fpc/CopyReg \
     -Fu./units/fpc/Csv \
     -Fu./units/fpc/DateTimeX \
     -Fu./units/fpc/DecimalX \
@@ -150,6 +153,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/NetX \
     -Fu./units/fpc/Netrc \
     -Fu./units/fpc/NtUrl2Path \
+    -Fu./units/fpc/Numbers \
     -Fu./units/fpc/Operator \
     -Fu./units/fpc/OsPath \
     -Fu./units/fpc/PPrint \

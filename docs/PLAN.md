@@ -491,6 +491,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 enum subset (Enum/IntEnum/
   StrEnum/Flag/IntFlag model with aliases, auto,
   unique, flag composition), 43/43 tests plain + checked.
+  **CopyReg done 2026-12-12** (90th unit overall; see
+  NOTICE.md): CPython 3.12 copyreg subset (reduction
+  dispatch table, extension-code registry),
+  29/29 tests plain + checked.
+  **Numbers done 2026-12-12** (91st unit overall; see
+  NOTICE.md): CPython 3.12 numbers subset (numeric
+  tower classes + Abc-backed registration, value-kind
+  checks), 23/23 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
