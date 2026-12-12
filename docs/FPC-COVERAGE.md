@@ -17,8 +17,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
 | subset | 55 | partial repo port; documented gaps remain |
-| missing | 43 | no repo/shipped unit identified |
-| RTL already | 18 | FPC shipped unit exists; verify API/source compatibility |
+| missing | 42 | no repo/shipped unit identified |
+| RTL already | 19 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -167,7 +167,7 @@ Total inventoried public module names: **212**.
 | `resource` | out of scope | — | not currently targeted | curated scope |
 | `rlcompleter` | out of scope | — | not currently targeted | curated scope |
 | `runpy` | out of scope | — | not currently targeted | curated scope |
-| `sched` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `sched` | RTL already | sched | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `secrets` | subset | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
 | `select` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `selectors` | missing | — | no repo or shipped FPC unit identified | automatic scan |

@@ -424,6 +424,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   liblzma (XZ/ALONE/RAW/AUTO, streaming classes, TLzmaFile),
   105/105 tests plain + checked, outputs byte-identical
   to CPython/liblzma on probed corpus.
+  **Sched done 2026-12-12** (76th unit overall; see
+  NOTICE.md): CPython 3.12 sched transliteration (heap
+  queue, injectable clock/delay), 25/25 tests plain +
+  checked against fake-clock goldens.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
