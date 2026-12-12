@@ -454,6 +454,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   _singlefileMailbox: TOC, deferred flush rewrite,
   lockf/dotlock locking), 52/52 tests plain + checked
   against probed goldens.
+  **Copy done 2026-12-12** (81st unit overall; see
+  NOTICE.md): CPython 3.12 copy subset over TJsonValue
+  (shallow/deepcopy with memo identity via storage
+  pointers), 26/26 tests plain + checked.
+  **NtUrl2Path done 2026-12-12** (82nd unit overall; see
+  NOTICE.md): CPython 3.12 nturl2path transliteration
+  over UrlParser quote/unquote, 55/55 tests plain +
+  checked against probed goldens.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

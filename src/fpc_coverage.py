@@ -97,6 +97,8 @@ REPO_MODULES = {
     "pickle": ("Pickle", "subset", "protocols 0-5 primitive types both directions; tree values, REDUCE subset; see NOTICE"),
     "getpass": ("Getpass", "subset", "getuser cascade + getpwuid; tty echo-off prompt with stdin fallback; see NOTICE"),
     "mailbox": ("Mailbox", "subset", "mbox/MMDF over _singlefileMailbox; raw header-line messages; no Maildir/MH/Babyl; see NOTICE"),
+    "copy": ("Copy", "subset", "shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE"),
+    "nturl2path": ("NtUrl2Path", "subset", "url2pathname/pathname2url transliteration over UrlParser; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

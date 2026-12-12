@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 66 | partial repo port; documented gaps remain |
-| missing | 37 | no repo/shipped unit identified |
+| subset | 68 | partial repo port; documented gaps remain |
+| missing | 35 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -60,7 +60,7 @@ Total inventoried public module names: **212**.
 | `configparser` | subset | ConfigParserX | parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `contextlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `contextvars` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `copy` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `copy` | subset | Copy | shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `copyreg` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `crypt` | out of scope | — | not currently targeted | curated scope |
 | `csv` | subset | Csv | in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations | units/fpc + per-unit NOTICE/header |
@@ -130,7 +130,7 @@ Total inventoried public module names: **212**.
 | `nntplib` | needs backend | — | backend required | curated backend |
 | `nt` | out of scope | — | not currently targeted | curated scope |
 | `ntpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
-| `nturl2path` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `nturl2path` | subset | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `numbers` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `opcode` | out of scope | — | not currently targeted | curated scope |
 | `operator` | missing | — | no repo or shipped FPC unit identified | automatic scan |
