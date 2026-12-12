@@ -17,8 +17,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
 | subset | 55 | partial repo port; documented gaps remain |
-| missing | 44 | no repo/shipped unit identified |
-| RTL already | 17 | FPC shipped unit exists; verify API/source compatibility |
+| missing | 43 | no repo/shipped unit identified |
+| RTL already | 18 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -114,7 +114,7 @@ Total inventoried public module names: **212**.
 | `linecache` | out of scope | — | not currently targeted | curated scope |
 | `locale` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `logging` | subset | Logging | core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info) | units/fpc + per-unit NOTICE/header |
-| `lzma` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `lzma` | RTL already | lzma | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `mailbox` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `mailcap` | out of scope | — | not currently targeted | curated scope |
 | `marshal` | out of scope | — | not currently targeted | curated scope |

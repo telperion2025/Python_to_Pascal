@@ -419,6 +419,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   YamlX, WebServerX+RequestsX loopback) built and run by
   examples/run_examples.sh, wired into run_all_suites.sh
   and CI. Packaging (.lpk/fpmake) remains future work.
+  **Lzma done 2026-12-12** (75th unit overall; see
+  NOTICE.md): CPython 3.12 lzma interface over dynamic
+  liblzma (XZ/ALONE/RAW/AUTO, streaming classes, TLzmaFile),
+  105/105 tests plain + checked, outputs byte-identical
+  to CPython/liblzma on probed corpus.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
