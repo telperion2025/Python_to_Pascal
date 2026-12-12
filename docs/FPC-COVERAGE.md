@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 79 | partial repo port; documented gaps remain |
-| missing | 24 | no repo/shipped unit identified |
+| subset | 80 | partial repo port; documented gaps remain |
+| missing | 23 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -206,7 +206,7 @@ Total inventoried public module names: **212**.
 | `this` | out of scope | — | not currently targeted | curated scope |
 | `threading` | needs backend | Threads | FPC threads; Python threading API differs | curated backend |
 | `time` | RTL already | SysUtils/DateUtils + Time | time primitives shipped; no unified Python time API match | curated FPC RTL/FCL |
-| `timeit` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `timeit` | subset | TimeIt | Timer/repeat/autorange with injectable clock; callable statements only; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tkinter` | needs backend | — | backend required | curated backend |
 | `token` | out of scope | — | not currently targeted | curated scope |
 | `tokenize` | out of scope | — | not currently targeted | curated scope |

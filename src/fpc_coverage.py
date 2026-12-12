@@ -110,6 +110,7 @@ REPO_MODULES = {
     "numbers": ("Numbers", "subset", "numeric tower classes + Abc registration + value checks; see NOTICE"),
     "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
     "pickletools": ("PickleTools", "subset", "genops/dis/optimize with generated opcode table; see NOTICE"),
+    "timeit": ("TimeIt", "subset", "Timer/repeat/autorange with injectable clock; callable statements only; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {
