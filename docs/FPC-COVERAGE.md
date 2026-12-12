@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 73 | partial repo port; documented gaps remain |
-| missing | 30 | no repo/shipped unit identified |
+| subset | 74 | partial repo port; documented gaps remain |
+| missing | 29 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -28,7 +28,7 @@ Total inventoried public module names: **212**.
 
 | Python module | Status | FPC / Pascal unit(s) | Notes | Basis |
 | --- | --- | --- | --- | --- |
-| `abc` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `abc` | subset | Abc | virtual subclass registries + cache token; abstractness compile-time; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `aifc` | out of scope | — | not currently targeted | curated scope |
 | `antigravity` | out of scope | — | not currently targeted | curated scope |
 | `argparse` | subset | ArgParse | positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations | units/fpc + per-unit NOTICE/header |

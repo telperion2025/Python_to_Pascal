@@ -483,6 +483,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 warnings subset (filter
   registry, actions, catch_warnings recording),
   37/37 tests plain + checked.
+  **Abc done 2026-12-12** (88th unit overall; see
+  NOTICE.md): CPython 3.12 abc subset (virtual subclass
+  registries with transitive checks, cache token),
+  25/25 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

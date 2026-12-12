@@ -104,6 +104,7 @@ REPO_MODULES = {
     "reprlib": ("ReprLib", "subset", "truncating Repr over TJsonValue incl. indent joining; no tuple/set kinds; see NOTICE"),
     "operator": ("PyOperator", "subset", "getters/comparisons/arithmetic over TJsonValue; no methodcaller/bitwise; see NOTICE"),
     "warnings": ("Warnings", "subset", "filter registry + actions + catch recording; explicit call-site params; see NOTICE"),
+    "abc": ("Abc", "subset", "virtual subclass registries + cache token; abstractness compile-time; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {
