@@ -428,6 +428,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 sched transliteration (heap
   queue, injectable clock/delay), 25/25 tests plain +
   checked against fake-clock goldens.
+  **Mmap done 2026-12-12** (77th unit overall; see
+  NOTICE.md): CPython 3.12 mmap behaviour over FpMmap
+  (file/anonymous/raw mappings, msync flush, Linux
+  mremap resize), 83/83 tests plain + checked.
+  Coverage tranche (lzma/sched/mmap) complete.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

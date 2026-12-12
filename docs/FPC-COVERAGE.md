@@ -17,8 +17,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
 | subset | 55 | partial repo port; documented gaps remain |
-| missing | 42 | no repo/shipped unit identified |
-| RTL already | 19 | FPC shipped unit exists; verify API/source compatibility |
+| missing | 41 | no repo/shipped unit identified |
+| RTL already | 20 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -120,7 +120,7 @@ Total inventoried public module names: **212**.
 | `marshal` | out of scope | — | not currently targeted | curated scope |
 | `math` | subset | MathX | full scope with documented BigNum/overload deviations | units/fpc + per-unit NOTICE/header |
 | `mimetypes` | RTL already | mimetypes | FPC shipped unit name match; API parity not claimed | PPu scan |
-| `mmap` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `mmap` | RTL already | mmap | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `modulefinder` | out of scope | — | not currently targeted | curated scope |
 | `msilib` | out of scope | — | not currently targeted | curated scope |
 | `msvcrt` | out of scope | — | not currently targeted | curated scope |
