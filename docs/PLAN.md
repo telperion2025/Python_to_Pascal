@@ -511,6 +511,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 timeit subset (Timer with
   injectable clock, repeat/autorange transliterated),
   19/19 tests plain + checked with fake-clock goldens.
+  **OnnxRuntime done 2026-12-12** (95th unit overall; see
+  NOTICE.md): ONNX Runtime 1.20.0 C API binding with
+  vendored linux-x86_64/darwin-x86_64 libraries
+  (provisioning option 3, user-selected), session/tensor
+  inference API, generated OrtApi layout, handcrafted
+  test models. 17/17 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
