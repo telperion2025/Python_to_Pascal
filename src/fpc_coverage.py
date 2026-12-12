@@ -101,6 +101,7 @@ REPO_MODULES = {
     "nturl2path": ("NtUrl2Path", "subset", "url2pathname/pathname2url transliteration over UrlParser; see NOTICE"),
     "contextlib": ("ContextLib", "subset", "ExitStack/closing/suppress/nullcontext; no generator CMs/async/redirects; see NOTICE"),
     "fileinput": ("FileInput", "subset", "lazy iteration state machine + inplace + module state; hooks via GzipX; see NOTICE"),
+    "reprlib": ("ReprLib", "subset", "truncating Repr over TJsonValue incl. indent joining; no tuple/set kinds; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

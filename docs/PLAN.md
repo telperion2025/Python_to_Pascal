@@ -471,6 +471,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   (lazy file iteration state machine, inplace mode,
   module state functions, encoded/compressed hooks),
   49/49 tests plain + checked.
+  **ReprLib done 2026-12-12** (85th unit overall; see
+  NOTICE.md): CPython 3.12 reprlib transliteration over
+  TJsonValue (truncating repr with indent joining),
+  33/33 tests plain + checked, 1,160-case differential.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

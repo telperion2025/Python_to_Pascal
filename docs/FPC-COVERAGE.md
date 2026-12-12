@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 70 | partial repo port; documented gaps remain |
-| missing | 33 | no repo/shipped unit identified |
+| subset | 71 | partial repo port; documented gaps remain |
+| missing | 32 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -163,7 +163,7 @@ Total inventoried public module names: **212**.
 | `random` | subset | RandomX | MT19937; no OS seeding/arbitrary bigints; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `re` | subset | Re | parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \N names) | units/fpc + per-unit NOTICE/header |
 | `readline` | out of scope | — | not currently targeted | curated scope |
-| `reprlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `reprlib` | subset | ReprLib | truncating Repr over TJsonValue incl. indent joining; no tuple/set kinds; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `resource` | out of scope | — | not currently targeted | curated scope |
 | `rlcompleter` | out of scope | — | not currently targeted | curated scope |
 | `runpy` | out of scope | — | not currently targeted | curated scope |

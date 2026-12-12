@@ -64,6 +64,7 @@ units=units/fpc/ArgParse/ArgParse \
     units/fpc/Re/ReParser \
     units/fpc/Re/ReTables \
     units/fpc/Re/ReVM \
+    units/fpc/ReprLib/ReprLib \
     units/fpc/Sched/Sched \
     units/fpc/Secrets/Secrets \
     units/fpc/Shlex/Shlex \
@@ -152,6 +153,7 @@ options=-Fu./units/fpc/ArgParse \
     -Fu./units/fpc/Quopri \
     -Fu./units/fpc/RandomX \
     -Fu./units/fpc/Re \
+    -Fu./units/fpc/ReprLib \
     -Fu./units/fpc/Sched \
     -Fu./units/fpc/Secrets \
     -Fu./units/fpc/Shlex \
