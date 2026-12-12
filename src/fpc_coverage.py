@@ -100,6 +100,7 @@ REPO_MODULES = {
     "copy": ("Copy", "subset", "shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE"),
     "nturl2path": ("NtUrl2Path", "subset", "url2pathname/pathname2url transliteration over UrlParser; see NOTICE"),
     "contextlib": ("ContextLib", "subset", "ExitStack/closing/suppress/nullcontext; no generator CMs/async/redirects; see NOTICE"),
+    "fileinput": ("FileInput", "subset", "lazy iteration state machine + inplace + module state; hooks via GzipX; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

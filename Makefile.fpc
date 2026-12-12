@@ -19,6 +19,7 @@ units=units/fpc/ArgParse/ArgParse \
     units/fpc/DiffLib/DiffLib \
     units/fpc/ElemTree/ElemTree \
     units/fpc/FileCmp/FileCmp \
+    units/fpc/FileInput/FileInput \
     units/fpc/FnMatch/FnMatch \
     units/fpc/FormatX/FormatX \
     units/fpc/Fractions/Fractions \
@@ -112,6 +113,7 @@ options=-Fu./units/fpc/ArgParse \
     -Fu./units/fpc/DiffLib \
     -Fu./units/fpc/ElemTree \
     -Fu./units/fpc/FileCmp \
+    -Fu./units/fpc/FileInput \
     -Fu./units/fpc/FnMatch \
     -Fu./units/fpc/FormatX \
     -Fu./units/fpc/Fractions \

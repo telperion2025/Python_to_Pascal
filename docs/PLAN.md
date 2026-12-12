@@ -466,6 +466,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 contextlib subset (ExitStack
   transliteration, closing/suppress/nullcontext,
   RunContext with-helper), 31/31 tests plain + checked.
+  **FileInput done 2026-12-12** (84th unit overall; see
+  NOTICE.md): CPython 3.12 fileinput transliteration
+  (lazy file iteration state machine, inplace mode,
+  module state functions, encoded/compressed hooks),
+  49/49 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

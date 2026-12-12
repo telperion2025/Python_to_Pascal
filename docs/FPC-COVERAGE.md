@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 69 | partial repo port; documented gaps remain |
-| missing | 34 | no repo/shipped unit identified |
+| subset | 70 | partial repo port; documented gaps remain |
+| missing | 33 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -81,7 +81,7 @@ Total inventoried public module names: **212**.
 | `faulthandler` | out of scope | — | not currently targeted | curated scope |
 | `fcntl` | out of scope | — | not currently targeted | curated scope |
 | `filecmp` | subset | FileCmp | stat-signature cmp + cache + dircmp phases/reports; eager phases, second-resolution mtimes | units/fpc + per-unit NOTICE/header |
-| `fileinput` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `fileinput` | subset | FileInput | lazy iteration state machine + inplace + module state; hooks via GzipX; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `fnmatch` | subset | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | subset | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | needs backend | — | backend required | curated backend |
