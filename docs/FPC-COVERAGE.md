@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 78 | partial repo port; documented gaps remain |
-| missing | 25 | no repo/shipped unit identified |
+| subset | 79 | partial repo port; documented gaps remain |
+| missing | 24 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -140,7 +140,7 @@ Total inventoried public module names: **212**.
 | `pathlib` | subset | PathLib | pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects | units/fpc + per-unit NOTICE/header |
 | `pdb` | out of scope | — | not currently targeted | curated scope |
 | `pickle` | subset | Pickle | protocols 0-5 primitive types both directions; tree values, REDUCE subset; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `pickletools` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `pickletools` | subset | PickleTools | genops/dis/optimize with generated opcode table; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `pipes` | out of scope | — | not currently targeted | curated scope |
 | `pkgutil` | out of scope | — | not currently targeted | curated scope |
 | `platform` | missing | — | no repo or shipped FPC unit identified | automatic scan |

@@ -61,6 +61,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PPrint/PPrint \
     units/fpc/PathLib/PathLib \
     units/fpc/Pickle/Pickle \
+    units/fpc/PickleTools/PickleTools \
     units/fpc/PlistLib/PlistLib \
     units/fpc/PyTypes/PyTypes \
     units/fpc/Quopri/Quopri \
@@ -161,6 +162,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PPrint \
     -Fu./units/fpc/PathLib \
     -Fu./units/fpc/Pickle \
+    -Fu./units/fpc/PickleTools \
     -Fu./units/fpc/PlistLib \
     -Fu./units/fpc/PyTypes \
     -Fu./units/fpc/Quopri \

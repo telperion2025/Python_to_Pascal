@@ -503,6 +503,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 genericpath transliteration
   over BaseUnix stat (exists/islink/times/samefile),
   33/33 tests plain + checked.
+  **PickleTools done 2026-12-12** (93rd unit overall; see
+  NOTICE.md): CPython 3.12 pickletools subset (genops
+  with full opcode table, dis, optimize),
+  15/15 tests plain + checked, 1,245-case differential.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
