@@ -86,6 +86,15 @@ REPO_MODULES = {
     "textwrap": ("TextWrap", "subset", "wrap/fill/shorten/dedent/indent; ASCII-only gaps"),
     "tomllib": ("TomlLib", "subset", "TOML 1.0 core subset; datetimes as canonical text; Int64"),
     "zoneinfo": ("ZoneInfo", "subset", "TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend"),
+    "mimetypes": ("Mimetypes", "subset", "CPython 3.12 tables + guess/add/read; no Windows registry; see NOTICE"),
+    "netrc": ("Netrc", "subset", "lexer + machine/default/macdef + security check; numeric-uid owner messages"),
+    "filecmp": ("FileCmp", "subset", "stat-signature cmp + cache + dircmp phases/reports; eager phases, second-resolution mtimes"),
+    "plistlib": ("PlistLib", "subset", "XML + binary both directions; Int64 ints; tree values; see NOTICE"),
+    "wave": ("WaveX", "subset", "RIFF chunk read/write incl. extensible PCM; little-endian hosts"),
+    "lzma": ("Lzma", "subset", "XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE"),
+    "sched": ("Sched", "subset", "heap scheduler with injectable clock/delay; Pointer-arg actions; single-threaded"),
+    "mmap": ("Mmap", "subset", "file/anonymous/raw mappings over FpMmap; Linux mremap resize; see NOTICE"),
+    "pickle": ("Pickle", "subset", "protocols 0-5 primitive types both directions; tree values, REDUCE subset; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

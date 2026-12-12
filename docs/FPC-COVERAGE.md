@@ -16,9 +16,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 55 | partial repo port; documented gaps remain |
-| missing | 41 | no repo/shipped unit identified |
-| RTL already | 20 | FPC shipped unit exists; verify API/source compatibility |
+| subset | 64 | partial repo port; documented gaps remain |
+| missing | 39 | no repo/shipped unit identified |
+| RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
@@ -80,7 +80,7 @@ Total inventoried public module names: **212**.
 | `errno` | out of scope | — | not currently targeted | curated scope |
 | `faulthandler` | out of scope | — | not currently targeted | curated scope |
 | `fcntl` | out of scope | — | not currently targeted | curated scope |
-| `filecmp` | RTL already | filecmp | FPC shipped unit name match; API parity not claimed | PPu scan |
+| `filecmp` | subset | FileCmp | stat-signature cmp + cache + dircmp phases/reports; eager phases, second-resolution mtimes | units/fpc + per-unit NOTICE/header |
 | `fileinput` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `fnmatch` | subset | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | subset | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
@@ -114,18 +114,18 @@ Total inventoried public module names: **212**.
 | `linecache` | out of scope | — | not currently targeted | curated scope |
 | `locale` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `logging` | subset | Logging | core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info) | units/fpc + per-unit NOTICE/header |
-| `lzma` | RTL already | lzma | FPC shipped unit name match; API parity not claimed | PPu scan |
+| `lzma` | subset | Lzma | XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailbox` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `mailcap` | out of scope | — | not currently targeted | curated scope |
 | `marshal` | out of scope | — | not currently targeted | curated scope |
 | `math` | subset | MathX | full scope with documented BigNum/overload deviations | units/fpc + per-unit NOTICE/header |
-| `mimetypes` | RTL already | mimetypes | FPC shipped unit name match; API parity not claimed | PPu scan |
-| `mmap` | RTL already | mmap | FPC shipped unit name match; API parity not claimed | PPu scan |
+| `mimetypes` | subset | Mimetypes | CPython 3.12 tables + guess/add/read; no Windows registry; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `mmap` | subset | Mmap | file/anonymous/raw mappings over FpMmap; Linux mremap resize; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `modulefinder` | out of scope | — | not currently targeted | curated scope |
 | `msilib` | out of scope | — | not currently targeted | curated scope |
 | `msvcrt` | out of scope | — | not currently targeted | curated scope |
 | `multiprocessing` | needs backend | Threads | threads are not process parallelism | curated backend |
-| `netrc` | RTL already | netrc | FPC shipped unit name match; API parity not claimed | PPu scan |
+| `netrc` | subset | Netrc | lexer + machine/default/macdef + security check; numeric-uid owner messages | units/fpc + per-unit NOTICE/header |
 | `nis` | out of scope | — | not currently targeted | curated scope |
 | `nntplib` | needs backend | — | backend required | curated backend |
 | `nt` | out of scope | — | not currently targeted | curated scope |
@@ -139,12 +139,12 @@ Total inventoried public module names: **212**.
 | `ossaudiodev` | out of scope | — | not currently targeted | curated scope |
 | `pathlib` | subset | PathLib | pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects | units/fpc + per-unit NOTICE/header |
 | `pdb` | out of scope | — | not currently targeted | curated scope |
-| `pickle` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `pickle` | subset | Pickle | protocols 0-5 primitive types both directions; tree values, REDUCE subset; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `pickletools` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `pipes` | out of scope | — | not currently targeted | curated scope |
 | `pkgutil` | out of scope | — | not currently targeted | curated scope |
 | `platform` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `plistlib` | RTL already | plistlib | FPC shipped unit name match; API parity not claimed | PPu scan |
+| `plistlib` | subset | PlistLib | XML + binary both directions; Int64 ints; tree values; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `poplib` | needs backend | — | backend required | curated backend |
 | `posix` | out of scope | — | not currently targeted | curated scope |
 | `posixpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
@@ -167,7 +167,7 @@ Total inventoried public module names: **212**.
 | `resource` | out of scope | — | not currently targeted | curated scope |
 | `rlcompleter` | out of scope | — | not currently targeted | curated scope |
 | `runpy` | out of scope | — | not currently targeted | curated scope |
-| `sched` | RTL already | sched | FPC shipped unit name match; API parity not claimed | PPu scan |
+| `sched` | subset | Sched | heap scheduler with injectable clock/delay; Pointer-arg actions; single-threaded | units/fpc + per-unit NOTICE/header |
 | `secrets` | subset | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
 | `select` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `selectors` | missing | — | no repo or shipped FPC unit identified | automatic scan |
@@ -226,7 +226,7 @@ Total inventoried public module names: **212**.
 | `uuid` | RTL already | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |
 | `venv` | out of scope | — | not currently targeted | curated scope |
 | `warnings` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `wave` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `wave` | subset | WaveX | RIFF chunk read/write incl. extensible PCM; little-endian hosts | units/fpc + per-unit NOTICE/header |
 | `weakref` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `webbrowser` | out of scope | — | not currently targeted | curated scope |
 | `winreg` | out of scope | — | not currently targeted | curated scope |

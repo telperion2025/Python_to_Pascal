@@ -439,6 +439,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   fpcmake+make locally and in CI (first job, with examples).
   A program-style fpmake.pp is deferred: its generator unit
   (fcl-fpmake) is not present in the dev FPC install.
+  **Pickle done 2026-12-12** (78th unit overall; see
+  NOTICE.md): CPython 3.12 pickle transliteration for the
+  primitive type subset (protocols 0-5, byte-identical dumps
+  modulo shared-subobject memoization), 829/829 tests plain
+  + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
