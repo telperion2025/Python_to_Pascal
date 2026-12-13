@@ -111,6 +111,7 @@ REPO_MODULES = {
     "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
     "pickletools": ("PickleTools", "subset", "genops/dis/optimize with generated opcode table; see NOTICE"),
     "timeit": ("TimeIt", "subset", "Timer/repeat/autorange with injectable clock; callable statements only; see NOTICE"),
+    "platform": ("Platform", "subset", "uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

@@ -517,6 +517,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   (provisioning option 3, user-selected), session/tensor
   inference API, generated OrtApi layout, handcrafted
   test models. 17/17 tests plain + checked.
+  **Platform done 2026-12-13** (96th unit overall; see
+  NOTICE.md): CPython 3.12 platform subset (uname fields
+  via libc, processor via uname -p, mac_ver via sw_vers,
+  composite platform string), 23/23 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

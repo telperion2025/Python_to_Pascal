@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 80 | partial repo port; documented gaps remain |
-| missing | 23 | no repo/shipped unit identified |
+| subset | 81 | partial repo port; documented gaps remain |
+| missing | 22 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -143,7 +143,7 @@ Total inventoried public module names: **212**.
 | `pickletools` | subset | PickleTools | genops/dis/optimize with generated opcode table; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `pipes` | out of scope | — | not currently targeted | curated scope |
 | `pkgutil` | out of scope | — | not currently targeted | curated scope |
-| `platform` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `platform` | subset | Platform | uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `plistlib` | subset | PlistLib | XML + binary both directions; Int64 ints; tree values; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `poplib` | needs backend | — | backend required | curated backend |
 | `posix` | out of scope | — | not currently targeted | curated scope |
