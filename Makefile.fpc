@@ -11,6 +11,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/CMath/CMath \
     units/fpc/Calendar/Calendar \
     units/fpc/Cmd/Cmd \
+    units/fpc/Code/Code \
     units/fpc/Codecs/Codecs \
     units/fpc/CollectionsX/CollectionsX \
     units/fpc/ColorSys/ColorSys \
@@ -134,6 +135,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/CMath \
     -Fu./units/fpc/Calendar \
     -Fu./units/fpc/Cmd \
+    -Fu./units/fpc/Code \
     -Fu./units/fpc/Codecs \
     -Fu./units/fpc/CollectionsX \
     -Fu./units/fpc/ColorSys \

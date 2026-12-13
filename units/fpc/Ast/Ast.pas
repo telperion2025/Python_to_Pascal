@@ -1200,6 +1200,7 @@ type
     function ErrHere(const Msg: string): ESyntaxError;
     procedure ExpectOp(const S: string);
     procedure PushBracket(const Tok: TToken);
+    procedure RaiseUnclosed;
     procedure PopBracketIfMatches(const Closer: string);
     procedure ExpectName(const S: string);
     function MkNode(const TypeName: string;
@@ -1401,9 +1402,19 @@ begin
   end;
 end;
 
-procedure TParser.ExpectOp(const S: string);
+procedure TParser.RaiseUnclosed;
 var
   E: ESyntaxError;
+begin
+  E := MakeSyntaxError(Format('''%s'' was never closed',
+    [BCh[0]]), BLine[0], BCol[0]);
+  if (BLine[0] >= 1) and
+    (BLine[0] <= Length(Lines)) then
+    E.SourceText := Lines[BLine[0] - 1] + #10;
+  raise E;
+end;
+
+procedure TParser.ExpectOp(const S: string);
 begin
   if AcceptOp(S) then
   begin
@@ -1412,14 +1423,7 @@ begin
     Exit;
   end;
   if (Cur.Kind = tkEOF) and (Length(BCh) > 0) then
-  begin
-    E := MakeSyntaxError(Format('''%s'' was never closed',
-      [BCh[0]]), BLine[0], BCol[0]);
-    if (BLine[0] >= 1) and
-      (BLine[0] <= Length(Lines)) then
-      E.SourceText := Lines[BLine[0] - 1] + #10;
-    raise E;
-  end;
+    RaiseUnclosed;
   raise ErrHere('invalid syntax');
 end;
 
@@ -3294,6 +3298,8 @@ begin
     Exit(MkNodeSpan('Set', ['elts'],
       [JsonArray(Items)], StartTok));
   end;
+  if (Cur.Kind = tkEOF) and (Length(BCh) > 0) then
+    RaiseUnclosed;
   raise ErrHere('invalid syntax');
 end;
 

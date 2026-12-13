@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 99 | partial repo port; documented gaps remain |
-| missing | 4 | no repo/shipped unit identified |
+| subset | 100 | partial repo port; documented gaps remain |
+| missing | 3 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -50,7 +50,7 @@ Total inventoried public module names: **212**.
 | `chunk` | out of scope | — | not currently targeted | curated scope |
 | `cmath` | subset | CMath | finite core transliterated; no inf/nan special tables | units/fpc + per-unit NOTICE/header |
 | `cmd` | subset | Cmd | command loop/parseline/help/columnize over injected streams; explicit registration; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `code` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `code` | subset | Code | compile_command classification + interactive interpreter/console over injected runner per NOTICE | units/fpc + per-unit NOTICE/header |
 | `codecs` | subset | Codecs | registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib; incremental buffering; namereplace/bz2/uu/quopri gaps per NOTICE | units/fpc + per-unit NOTICE/header |
 | `codeop` | out of scope | — | not currently targeted | curated scope |
 | `collections` | subset | CollectionsX | deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
