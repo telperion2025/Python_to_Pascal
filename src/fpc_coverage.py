@@ -120,6 +120,8 @@ REPO_MODULES = {
     "gc": ("Gc", "subset", "thresholds/flags/collect counters; no-op collector model; see NOTICE"),
     "locale": ("Locale", "subset", "C/POSIX setlocale/getlocale/preferred encoding; see NOTICE"),
     "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize over injected streams; explicit registration; see NOTICE"),
+    "typing": ("Typing", "subset", "type-expression data model with CPython reprs/origins/args; see NOTICE"),
+    "sysconfig": ("Sysconfig", "subset", "get_platform/paths/config vars core; prefix from env or exe dir; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

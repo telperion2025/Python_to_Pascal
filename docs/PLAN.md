@@ -543,6 +543,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 cmd subset (command loop,
   parseline/onecmd/help/columnize, completion dispatch),
   15/15 tests plain + checked.
+  **Typing done 2026-12-13** (104th unit overall; see
+  NOTICE.md): CPython 3.12 typing data-model subset
+  (reprs/origins/args, MatchesValue), 59/59 tests
+  plain + checked.
+  **Sysconfig done 2026-12-13** (105th unit overall; see
+  NOTICE.md): CPython 3.12 sysconfig core subset
+  (get_platform/get_paths/get_config_var),
+  24/24 tests plain + checked.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),

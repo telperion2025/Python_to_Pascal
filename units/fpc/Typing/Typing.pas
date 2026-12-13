@@ -1,0 +1,843 @@
+unit Typing;
+
+{ Typing - Pascal port of Python's typing module
+  (subset, data model).
+
+  Ported from CPython 3.12 Lib/typing.py documented
+  behaviour: type expressions as data (Any, named types,
+  Union/Optional, List/Dict/Set/FrozenSet/Tuple, Callable,
+  Literal, Annotated, Type, ClassVar, Final, TypeVar and
+  the Sized/ByteString special forms) with CPython repr()
+  strings, get_origin()/get_args() semantics, structural
+  equality, and a MatchesValue isinstance-style check
+  over TJsonValue.
+
+  Documented gaps and adaptations:
+  - This is a data model, not CPython's runtime typing
+    machinery: no runtime subscription of real classes,
+    no Protocols, no generic alias __class_getitem__
+    against Pascal classes, no cast/no_type_check
+    evaluation helpers beyond MatchesValue.
+  - get_origin() returns origin name strings ('list',
+    'dict', 'typing.Union', 'collections.abc.Callable',
+    ...) instead of class objects.
+  - Tuple/Set/FrozenSet matching uses jkArray as the
+    stand-in container kind (the value model has no
+    tuple/set kinds); bytes matching is not supported
+    (no bytes kind - jkString matches str only).
+  - Callable args are represented as a single
+    TArgListExpr holding the parameter types, mirroring
+    CPython's get_args() shape ([params], result). }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+interface
+
+uses
+  SysUtils, Json;
+
+type
+  ETypingError = class(Exception);
+
+  TTypeExpr = class;
+
+  TTypeExprArray = array of TTypeExpr;
+  TJsonValues = array of TJsonValue;
+
+  TTypeExpr = class
+  public
+    function Repr: string; virtual; abstract;
+    function Origin: string; virtual;
+    function Args: TTypeExprArray; virtual;
+  end;
+
+  TAnyType = class(TTypeExpr)
+  public
+    function Repr: string; override;
+  end;
+
+  TNeverType = class(TTypeExpr)
+  public
+    function Repr: string; override;
+  end;
+
+  TNamedType = class(TTypeExpr)
+  private
+    FName: string;
+  public
+    constructor Create(const AName: string);
+    function Repr: string; override;
+    property Name: string read FName;
+  end;
+
+  TValueExpr = class(TTypeExpr)
+  private
+    FValue: TJsonValue;
+  public
+    constructor Create(const AValue: TJsonValue);
+    function Repr: string; override;
+    property Value: TJsonValue read FValue;
+  end;
+
+  TArgListExpr = class(TTypeExpr)
+  private
+    FItems: TTypeExprArray;
+  public
+    constructor Create(const AItems: TTypeExprArray);
+    function Repr: string; override;
+    function Args: TTypeExprArray; override;
+    property Items: TTypeExprArray read FItems;
+  end;
+
+  TUnionType = class(TTypeExpr)
+  private
+    FMembers: TTypeExprArray;
+  public
+    constructor Create(const AMembers: TTypeExprArray);
+    function Repr: string; override;
+    function Origin: string; override;
+    function Args: TTypeExprArray; override;
+    property Members: TTypeExprArray read FMembers;
+  end;
+
+  TGenericType = class(TTypeExpr)
+  private
+    FOriginName: string;
+    FOriginLabel: string;
+    FArgs: TTypeExprArray;
+  public
+    constructor Create(const AOriginName, AOriginLabel: string;
+      const AArgs: TTypeExprArray);
+    function Repr: string; override;
+    function Origin: string; override;
+    function Args: TTypeExprArray; override;
+    property OriginName: string read FOriginName;
+  end;
+
+  TCallableType = class(TTypeExpr)
+  private
+    FParams: TTypeExprArray;
+    FRet: TTypeExpr;
+  public
+    constructor Create(const AParams: TTypeExprArray;
+      ARet: TTypeExpr);
+    function Repr: string; override;
+    function Origin: string; override;
+    function Args: TTypeExprArray; override;
+    property Params: TTypeExprArray read FParams;
+    property RetType: TTypeExpr read FRet;
+  end;
+
+  TAnnotatedType = class(TTypeExpr)
+  private
+    FInner: TTypeExpr;
+    FMeta: array of TJsonValue;
+  public
+    constructor Create(AInner: TTypeExpr;
+      const AMeta: array of TJsonValue);
+    function Repr: string; override;
+    function Origin: string; override;
+    function Args: TTypeExprArray; override;
+    property Inner: TTypeExpr read FInner;
+    property Meta: TJsonValues read FMeta;
+  end;
+
+  TSpecialForm = class(TTypeExpr)
+  private
+    FName: string;
+    FOriginName: string;
+  public
+    constructor Create(const AName, AOriginName: string);
+    function Repr: string; override;
+    function Origin: string; override;
+  end;
+
+  TTypeVarType = class(TTypeExpr)
+  private
+    FName: string;
+  public
+    constructor Create(const AName: string);
+    function Repr: string; override;
+    property Name: string read FName;
+  end;
+
+function AnyType: TTypeExpr;
+function NeverType: TTypeExpr;
+function NoneTypeExpr: TTypeExpr;
+function NamedType(const Name: string): TTypeExpr;
+function EllipsisType: TTypeExpr;
+function UnionOf(const Members: array of TTypeExpr): TTypeExpr;
+function OptionalOf(Inner: TTypeExpr): TTypeExpr;
+function ListOf(Inner: TTypeExpr): TTypeExpr;
+function DictOf(K, V: TTypeExpr): TTypeExpr;
+function SetOf(Inner: TTypeExpr): TTypeExpr;
+function FrozenSetOf(Inner: TTypeExpr): TTypeExpr;
+function TupleOf(const Elems: array of TTypeExpr): TTypeExpr;
+function TupleVariadic(Elem: TTypeExpr): TTypeExpr;
+function CallableOf(const Params: array of TTypeExpr;
+  Ret: TTypeExpr): TTypeExpr;
+function LiteralOf(const Values: array of TJsonValue): TTypeExpr;
+function AnnotatedOf(Inner: TTypeExpr;
+  const Meta: array of TJsonValue): TTypeExpr;
+function TypeOfExpr(Inner: TTypeExpr): TTypeExpr;
+function ClassVarOf(Inner: TTypeExpr): TTypeExpr;
+function FinalOf(Inner: TTypeExpr): TTypeExpr;
+function TypeVarOf(const Name: string): TTypeExpr;
+function SpecialFormOf(const Name: string): TTypeExpr;
+function IterableOf(Inner: TTypeExpr): TTypeExpr;
+function ExprRepr(E: TTypeExpr): string;
+function ExprOrigin(E: TTypeExpr): string;
+function ExprArgs(E: TTypeExpr): TTypeExprArray;
+function ExprEqual(A, B: TTypeExpr): Boolean;
+function MatchesValue(E: TTypeExpr;
+  const V: TJsonValue): Boolean;
+
+implementation
+
+uses
+  StringX;
+
+function TTypeExpr.Origin: string;
+begin
+  Result := '';
+end;
+
+function TTypeExpr.Args: TTypeExprArray;
+begin
+  Result := nil;
+end;
+
+function TAnyType.Repr: string;
+begin
+  Result := 'typing.Any';
+end;
+
+function TNeverType.Repr: string;
+begin
+  Result := 'typing.Never';
+end;
+
+constructor TNamedType.Create(const AName: string);
+begin
+  inherited Create;
+  FName := AName;
+end;
+
+function TNamedType.Repr: string;
+begin
+  Result := FName;
+end;
+
+constructor TValueExpr.Create(const AValue: TJsonValue);
+begin
+  inherited Create;
+  FValue := AValue;
+end;
+
+function TValueExpr.Repr: string;
+begin
+  Result := PythonReprOf(FValue);
+end;
+
+constructor TArgListExpr.Create(const AItems: TTypeExprArray);
+begin
+  inherited Create;
+  FItems := System.Copy(AItems);
+end;
+
+function TArgListExpr.Repr: string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(FItems) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + FItems[I].Repr;
+  end;
+  Result := Result + ']';
+end;
+
+function TArgListExpr.Args: TTypeExprArray;
+begin
+  Result := System.Copy(FItems);
+end;
+
+function JoinReprs(const Items: TTypeExprArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Items) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + Items[I].Repr;
+  end;
+end;
+
+constructor TUnionType.Create(const AMembers: TTypeExprArray);
+var
+  I, J: Integer;
+  Dup: Boolean;
+begin
+  inherited Create;
+  FMembers := nil;
+  for I := 0 to High(AMembers) do
+  begin
+    Dup := False;
+    for J := 0 to High(FMembers) do
+      if FMembers[J].Repr = AMembers[I].Repr then
+        Dup := True;
+    if Dup then
+      Continue;
+    if AMembers[I] is TUnionType then
+    begin
+      for J := 0 to High(TUnionType(AMembers[I]).FMembers) do
+      begin
+        SetLength(FMembers, Length(FMembers) + 1);
+        FMembers[High(FMembers)] :=
+          TUnionType(AMembers[I]).FMembers[J];
+      end;
+      Continue;
+    end;
+    SetLength(FMembers, Length(FMembers) + 1);
+    FMembers[High(FMembers)] := AMembers[I];
+  end;
+end;
+
+function TUnionType.Repr: string;
+var
+  I: Integer;
+  NoneCount: Integer;
+begin
+  if Length(FMembers) = 2 then
+  begin
+    NoneCount := 0;
+    for I := 0 to High(FMembers) do
+      if FMembers[I] is TNamedType then
+        if TNamedType(FMembers[I]).Name = 'NoneType' then
+          Inc(NoneCount);
+    if NoneCount = 1 then
+    begin
+      for I := 0 to High(FMembers) do
+        if not ((FMembers[I] is TNamedType) and
+          (TNamedType(FMembers[I]).Name = 'NoneType')) then
+          Exit('typing.Optional[' + FMembers[I].Repr + ']');
+    end;
+  end;
+  Result := 'typing.Union[' + JoinReprs(FMembers) + ']';
+end;
+
+function TUnionType.Origin: string;
+begin
+  Result := 'typing.Union';
+end;
+
+function TUnionType.Args: TTypeExprArray;
+begin
+  Result := System.Copy(FMembers);
+end;
+
+constructor TGenericType.Create(const AOriginName,
+  AOriginLabel: string;
+  const AArgs: TTypeExprArray);
+begin
+  inherited Create;
+  FOriginName := AOriginName;
+  FOriginLabel := AOriginLabel;
+  FArgs := System.Copy(AArgs);
+end;
+
+function TGenericType.Repr: string;
+begin
+  if Length(FArgs) = 0 then
+    Result := 'typing.' + FOriginLabel
+  else
+    Result := 'typing.' + FOriginLabel + '[' +
+      JoinReprs(FArgs) + ']';
+end;
+
+function TGenericType.Origin: string;
+begin
+  Result := FOriginName;
+end;
+
+function TGenericType.Args: TTypeExprArray;
+begin
+  Result := System.Copy(FArgs);
+end;
+
+constructor TCallableType.Create(
+  const AParams: TTypeExprArray; ARet: TTypeExpr);
+begin
+  inherited Create;
+  FParams := System.Copy(AParams);
+  FRet := ARet;
+end;
+
+function TCallableType.Repr: string;
+var
+  List: TArgListExpr;
+begin
+  List := TArgListExpr.Create(FParams);
+  try
+    Result := 'typing.Callable[' + List.Repr + ', ' +
+      FRet.Repr + ']';
+  finally
+    List.Free;
+  end;
+end;
+
+function TCallableType.Origin: string;
+begin
+  Result := 'collections.abc.Callable';
+end;
+
+function TCallableType.Args: TTypeExprArray;
+var
+  List: TArgListExpr;
+begin
+  List := TArgListExpr.Create(FParams);
+  Result := nil;
+  SetLength(Result, 2);
+  Result[0] := List;
+  Result[1] := FRet;
+end;
+
+constructor TAnnotatedType.Create(AInner: TTypeExpr;
+  const AMeta: array of TJsonValue);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FInner := AInner;
+  SetLength(FMeta, Length(AMeta));
+  for I := 0 to High(AMeta) do
+    FMeta[I] := AMeta[I];
+end;
+
+function TAnnotatedType.Repr: string;
+var
+  I: Integer;
+begin
+  Result := 'typing.Annotated[' + FInner.Repr;
+  for I := 0 to High(FMeta) do
+    Result := Result + ', ' + PythonReprOf(FMeta[I]);
+  Result := Result + ']';
+end;
+
+function TAnnotatedType.Origin: string;
+begin
+  Result := 'typing.Annotated';
+end;
+
+function TAnnotatedType.Args: TTypeExprArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FMeta) + 1);
+  Result[0] := FInner;
+  for I := 0 to High(FMeta) do
+    Result[I + 1] := TValueExpr.Create(FMeta[I]);
+end;
+
+constructor TSpecialForm.Create(const AName,
+  AOriginName: string);
+begin
+  inherited Create;
+  FName := AName;
+  FOriginName := AOriginName;
+end;
+
+function TSpecialForm.Repr: string;
+begin
+  Result := 'typing.' + FName;
+end;
+
+function TSpecialForm.Origin: string;
+begin
+  Result := FOriginName;
+end;
+
+constructor TTypeVarType.Create(const AName: string);
+begin
+  inherited Create;
+  FName := AName;
+end;
+
+function TTypeVarType.Repr: string;
+begin
+  Result := FName;
+end;
+
+{ ---- constructors ---- }
+
+var
+  GAny: TAnyType = nil;
+  GNever: TNeverType = nil;
+  GNone: TNamedType = nil;
+  GEllipsis: TNamedType = nil;
+  GText: TNamedType = nil;
+
+function AnyType: TTypeExpr;
+begin
+  if GAny = nil then
+    GAny := TAnyType.Create;
+  Result := GAny;
+end;
+
+function NeverType: TTypeExpr;
+begin
+  if GNever = nil then
+    GNever := TNeverType.Create;
+  Result := GNever;
+end;
+
+function NoneTypeExpr: TTypeExpr;
+begin
+  if GNone = nil then
+    GNone := TNamedType.Create('NoneType');
+  Result := GNone;
+end;
+
+function NamedType(const Name: string): TTypeExpr;
+begin
+  if Name = 'Text' then
+  begin
+    if GText = nil then
+      GText := TNamedType.Create('str');
+    Exit(GText);
+  end;
+  Result := TNamedType.Create(Name);
+end;
+
+function EllipsisType: TTypeExpr;
+begin
+  if GEllipsis = nil then
+    GEllipsis := TNamedType.Create('...');
+  Result := GEllipsis;
+end;
+
+function UnionOf(const Members: array of TTypeExpr): TTypeExpr;
+var
+  Arr: TTypeExprArray;
+  I: Integer;
+begin
+  SetLength(Arr, Length(Members));
+  for I := 0 to High(Members) do
+    Arr[I] := Members[I];
+  Result := TUnionType.Create(Arr);
+end;
+
+function OptionalOf(Inner: TTypeExpr): TTypeExpr;
+begin
+  Result := UnionOf([Inner, NoneTypeExpr]);
+end;
+
+function ListOf(Inner: TTypeExpr): TTypeExpr;
+begin
+  Result := TGenericType.Create('list', 'List', [Inner]);
+end;
+
+function DictOf(K, V: TTypeExpr): TTypeExpr;
+begin
+  Result := TGenericType.Create('dict', 'Dict', [K, V]);
+end;
+
+function SetOf(Inner: TTypeExpr): TTypeExpr;
+begin
+  Result := TGenericType.Create('set', 'Set', [Inner]);
+end;
+
+function FrozenSetOf(Inner: TTypeExpr): TTypeExpr;
+begin
+  Result := TGenericType.Create('frozenset', 'FrozenSet',
+    [Inner]);
+end;
+
+function TupleOf(const Elems: array of TTypeExpr): TTypeExpr;
+var
+  Arr: TTypeExprArray;
+  I: Integer;
+begin
+  SetLength(Arr, Length(Elems));
+  for I := 0 to High(Elems) do
+    Arr[I] := Elems[I];
+  Result := TGenericType.Create('tuple', 'Tuple', Arr);
+end;
+
+function TupleVariadic(Elem: TTypeExpr): TTypeExpr;
+begin
+  Result := TGenericType.Create('tuple', 'Tuple',
+    [Elem, EllipsisType]);
+end;
+
+function CallableOf(const Params: array of TTypeExpr;
+  Ret: TTypeExpr): TTypeExpr;
+var
+  Arr: TTypeExprArray;
+  I: Integer;
+begin
+  SetLength(Arr, Length(Params));
+  for I := 0 to High(Params) do
+    Arr[I] := Params[I];
+  Result := TCallableType.Create(Arr, Ret);
+end;
+
+function LiteralOf(const Values: array of TJsonValue): TTypeExpr;
+var
+  Arr: TTypeExprArray;
+  I: Integer;
+begin
+  SetLength(Arr, Length(Values));
+  for I := 0 to High(Values) do
+    Arr[I] := TValueExpr.Create(Values[I]);
+  Result := TGenericType.Create('typing.Literal', 'Literal', Arr);
+end;
+
+function AnnotatedOf(Inner: TTypeExpr;
+  const Meta: array of TJsonValue): TTypeExpr;
+begin
+  Result := TAnnotatedType.Create(Inner, Meta);
+end;
+
+function TypeOfExpr(Inner: TTypeExpr): TTypeExpr;
+begin
+  Result := TGenericType.Create('type', 'Type', [Inner]);
+end;
+
+function ClassVarOf(Inner: TTypeExpr): TTypeExpr;
+begin
+  Result := TGenericType.Create('typing.ClassVar', 'ClassVar',
+    [Inner]);
+end;
+
+function FinalOf(Inner: TTypeExpr): TTypeExpr;
+begin
+  Result := TGenericType.Create('typing.Final', 'Final',
+    [Inner]);
+end;
+
+function TypeVarOf(const Name: string): TTypeExpr;
+begin
+  Result := TTypeVarType.Create(Name);
+end;
+
+function SpecialFormOf(const Name: string): TTypeExpr;
+begin
+  if Name = 'ByteString' then
+    Result := TSpecialForm.Create('ByteString',
+      'collections.abc.ByteString')
+  else if Name = 'Sized' then
+    Result := TSpecialForm.Create('Sized',
+      'collections.abc.Sized')
+  else
+    Result := TSpecialForm.Create(Name, '');
+end;
+
+function IterableOf(Inner: TTypeExpr): TTypeExpr;
+begin
+  Result := TGenericType.Create('collections.abc.Iterable',
+    'Iterable', [Inner]);
+end;
+
+function ExprRepr(E: TTypeExpr): string;
+begin
+  if E = nil then
+    Exit('None');
+  Result := E.Repr;
+end;
+
+function ExprOrigin(E: TTypeExpr): string;
+begin
+  if E = nil then
+    Exit('');
+  Result := E.Origin;
+end;
+
+function ExprArgs(E: TTypeExpr): TTypeExprArray;
+begin
+  if E = nil then
+    Exit(nil);
+  Result := E.Args;
+end;
+
+function ExprEqual(A, B: TTypeExpr): Boolean;
+begin
+  if (A = nil) or (B = nil) then
+    Exit(A = B);
+  Result := A.Repr = B.Repr;
+end;
+
+function JsonValuesEqual(A, B: TJsonValue): Boolean;
+begin
+  if (A.Kind = jkNumber) and (B.Kind = jkNumber) then
+  begin
+    if A.IsInt and B.IsInt then
+      Exit(A.IntValue = B.IntValue);
+    if A.IsInt then
+      Exit(Double(A.IntValue) = B.NumberValue);
+    if B.IsInt then
+      Exit(A.NumberValue = Double(B.IntValue));
+    Exit(A.NumberValue = B.NumberValue);
+  end;
+  if A.Kind <> B.Kind then
+  begin
+    if (A.Kind = jkBool) and (B.Kind = jkNumber) and B.IsInt then
+      Exit(Ord(A.BoolValue) = B.IntValue);
+    if (B.Kind = jkBool) and (A.Kind = jkNumber) and A.IsInt then
+      Exit(Ord(B.BoolValue) = A.IntValue);
+    Exit(False);
+  end;
+  case A.Kind of
+    jkNull: Result := True;
+    jkBool: Result := A.BoolValue = B.BoolValue;
+    jkString: Result := A.StringValue = B.StringValue;
+  else
+    Result := False;
+  end;
+end;
+
+function MatchesNamed(const Name: string;
+  const V: TJsonValue): Boolean;
+begin
+  if Name = 'int' then
+    Exit((V.Kind = jkNumber) and V.IsInt or (V.Kind = jkBool));
+  if Name = 'float' then
+    Exit((V.Kind = jkNumber) and (not V.IsInt));
+  if Name = 'bool' then
+    Exit(V.Kind = jkBool);
+  if Name = 'str' then
+    Exit(V.Kind = jkString);
+  if Name = 'NoneType' then
+    Exit(V.Kind = jkNull);
+  if Name = 'list' then
+    Exit(V.Kind = jkArray);
+  if Name = 'dict' then
+    Exit(V.Kind = jkObject);
+  if Name = 'object' then
+    Exit(True);
+  Result := False;
+end;
+
+function MatchesValue(E: TTypeExpr;
+  const V: TJsonValue): Boolean;
+var
+  Args: TTypeExprArray;
+  I: Integer;
+  IsVariadic: Boolean;
+begin
+  if E = nil then
+    Exit(False);
+  if E is TAnyType then
+    Exit(True);
+  if E is TNeverType then
+    Exit(False);
+  if E is TNamedType then
+    Exit(MatchesNamed(TNamedType(E).Name, V));
+  if E is TUnionType then
+  begin
+    for I := 0 to High(TUnionType(E).Members) do
+      if MatchesValue(TUnionType(E).Members[I], V) then
+        Exit(True);
+    Exit(False);
+  end;
+  if E is TAnnotatedType then
+    Exit(MatchesValue(TAnnotatedType(E).Inner, V));
+  if E is TValueExpr then
+    Exit(JsonValuesEqual(TValueExpr(E).Value, V));
+  if E is TGenericType then
+  begin
+    Args := TGenericType(E).Args;
+    case TGenericType(E).OriginName of
+      'list', 'set', 'frozenset':
+        begin
+          if V.Kind <> jkArray then
+            Exit(False);
+          if Length(Args) = 0 then
+            Exit(True);
+          for I := 0 to High(V.Items) do
+            if not MatchesValue(Args[0], V.Items[I]) then
+              Exit(False);
+          Exit(True);
+        end;
+      'dict':
+        begin
+          if V.Kind <> jkObject then
+            Exit(False);
+          if Length(Args) < 2 then
+            Exit(True);
+          for I := 0 to High(V.Keys) do
+          begin
+            if not MatchesValue(Args[0],
+              JsonString(V.Keys[I])) then
+              Exit(False);
+            if not MatchesValue(Args[1], V.Values[I]) then
+              Exit(False);
+          end;
+          Exit(True);
+        end;
+      'tuple':
+        begin
+          if V.Kind <> jkArray then
+            Exit(False);
+          IsVariadic := (Length(Args) = 2) and
+            (Args[1] is TNamedType) and
+            (TNamedType(Args[1]).Name = '...');
+          if IsVariadic then
+          begin
+            for I := 0 to High(V.Items) do
+              if not MatchesValue(Args[0], V.Items[I]) then
+                Exit(False);
+            Exit(True);
+          end;
+          if Length(V.Items) <> Length(Args) then
+            Exit(False);
+          for I := 0 to High(Args) do
+            if not MatchesValue(Args[I], V.Items[I]) then
+              Exit(False);
+          Exit(True);
+        end;
+      'typing.Literal':
+        begin
+          for I := 0 to High(Args) do
+            if (Args[I] is TValueExpr) and
+              JsonValuesEqual(TValueExpr(Args[I]).Value, V) then
+              Exit(True);
+          Exit(False);
+        end;
+      'collections.abc.Iterable':
+        Exit((V.Kind = jkArray) or (V.Kind = jkString) or
+          (V.Kind = jkObject));
+    end;
+    Exit(False);
+  end;
+  if E is TSpecialForm then
+  begin
+    if TSpecialForm(E).Origin = 'collections.abc.Sized' then
+      Exit((V.Kind = jkArray) or (V.Kind = jkObject) or
+        (V.Kind = jkString));
+    Exit(False);
+  end;
+  Result := False;
+end;
+
+initialization
+  GAny := nil;
+  GNever := nil;
+  GNone := nil;
+  GEllipsis := nil;
+  GText := nil;
+
+finalization
+  GAny.Free;
+  GNever.Free;
+  GNone.Free;
+  GEllipsis.Free;
+  GText.Free;
+
+end.

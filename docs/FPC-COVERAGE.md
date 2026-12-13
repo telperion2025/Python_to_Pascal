@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 89 | partial repo port; documented gaps remain |
-| missing | 14 | no repo/shipped unit identified |
+| subset | 91 | partial repo port; documented gaps remain |
+| missing | 12 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -195,7 +195,7 @@ Total inventoried public module names: **212**.
 | `sunau` | out of scope | — | not currently targeted | curated scope |
 | `symtable` | out of scope | — | not currently targeted | curated scope |
 | `sys` | out of scope | — | not currently targeted | curated scope |
-| `sysconfig` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `sysconfig` | subset | Sysconfig | get_platform/paths/config vars core; prefix from env or exe dir; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `syslog` | out of scope | — | not currently targeted | curated scope |
 | `tabnanny` | out of scope | — | not currently targeted | curated scope |
 | `tarfile` | subset | TarFileX | USTAR/PAX/GNU + transparent gzip; in-memory model; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -218,7 +218,7 @@ Total inventoried public module names: **212**.
 | `turtle` | out of scope | — | not currently targeted | curated scope |
 | `turtledemo` | out of scope | — | not currently targeted | curated scope |
 | `types` | RTL already | types | FPC shipped unit name match; API parity not claimed | PPu scan |
-| `typing` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `typing` | subset | Typing | type-expression data model with CPython reprs/origins/args; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `unicodedata` | RTL already | unicodedata | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `unittest` | RTL already | FPCUnit | test framework; not Python unittest API | curated FPC RTL/FCL |
 | `urllib` | subset | UrlParser | urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred | units/fpc + per-unit NOTICE/header |

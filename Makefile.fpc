@@ -90,6 +90,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/StringX/StringX \
     units/fpc/Struct/Struct \
     units/fpc/Subprocess/Subprocess \
+    units/fpc/Sysconfig/Sysconfig \
     units/fpc/Tables/Tables \
     units/fpc/TarFileX/TarFileX \
     units/fpc/TelnetX/TelnetX \
@@ -99,6 +100,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/TimeIt/TimeIt \
     units/fpc/TomlLib/TomlLib \
     units/fpc/Traceback/Traceback \
+    units/fpc/Typing/Typing \
     units/fpc/UrlParser/UrlParser \
     units/fpc/Warnings/Warnings \
     units/fpc/WaveX/WaveX \
@@ -197,6 +199,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/StringX \
     -Fu./units/fpc/Struct \
     -Fu./units/fpc/Subprocess \
+    -Fu./units/fpc/Sysconfig \
     -Fu./units/fpc/Tables \
     -Fu./units/fpc/TarFileX \
     -Fu./units/fpc/TelnetX \
@@ -206,6 +209,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/TimeIt \
     -Fu./units/fpc/TomlLib \
     -Fu./units/fpc/Traceback \
+    -Fu./units/fpc/Typing \
     -Fu./units/fpc/UrlParser \
     -Fu./units/fpc/Warnings \
     -Fu./units/fpc/WaveX \
