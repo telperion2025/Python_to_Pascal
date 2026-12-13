@@ -43,7 +43,14 @@ unit Ast;
   - String literal Unicode-name escapes are not evaluated
     (SyntaxError).
   - Text is byte strings (UTF-8 assumed for source);
-    columns are byte offsets like CPython. }
+    columns are byte offsets like CPython (tabs count
+    as one column). F-string field positions, spans
+    and field error messages follow CPython 3.12
+    (125-case differential clean); remaining gaps:
+    raw newlines inside single-quoted format specs are
+    treated as literal text where CPython drops or
+    rejects them per position, and nested strings in
+    fields may not reuse the outer quote character. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -492,6 +499,7 @@ type
     Kind: TTokKind;
     Text: string;   { op/name text, number raw, string content }
     Prefix: string; { string token prefix letters (lowercase) }
+    QuoteLen: Integer; { string token quote length 1 or 3 }
     Line: Integer;
     Col: Integer;
     EndLine: Integer;
@@ -609,10 +617,7 @@ begin
   I := LineStart;
   while I < P do
   begin
-    if Src[I] = #9 then
-      C := C + (8 - (C mod 8))
-    else
-      Inc(C);
+    Inc(C);
     Inc(I);
   end;
   Result := C;
@@ -657,6 +662,7 @@ begin
   Toks[High(Toks)].Kind := AKind;
   Toks[High(Toks)].Text := AText;
   Toks[High(Toks)].Prefix := '';
+  Toks[High(Toks)].QuoteLen := 1;
   Toks[High(Toks)].Line := SLine;
   Toks[High(Toks)].Col := SCol;
   Toks[High(Toks)].EndLine := ELine;
@@ -774,11 +780,19 @@ var
   Triple: Boolean;
   Content: string;
   StartLine, StartCol: Integer;
+  IsF: Boolean;
+  BDepth, PI: Integer;
+  Q2: Char;
 begin
   Quote := Src[Pos];
   StartLine := Line;
   StartCol := ColAt(StartPos);
   Triple := (Peek(1) = Quote) and (Peek(2) = Quote);
+  IsF := False;
+  for PI := 1 to Length(Prefix) do
+    if (Prefix[PI] = 'f') or (Prefix[PI] = 'F') then
+      IsF := True;
+  BDepth := 0;
   if Triple then
     Inc(Pos, 3)
   else
@@ -796,6 +810,45 @@ begin
         LexError(Format(
           'unterminated string literal (detected at line %d)',
           [StartLine]), StartLine, StartCol);
+    end;
+    if IsF and (not Triple) and (BDepth > 0) and
+      ((Cur = Chr(39)) or (Cur = '"')) and (Cur <> Quote) then
+    begin
+      Q2 := Cur;
+      Content := Content + Cur;
+      Inc(Pos);
+      while True do
+      begin
+        if AtEof then
+          LexError(Format(
+            'unterminated string literal (detected at line %d)',
+            [StartLine]), StartLine, StartCol);
+        if Cur = #10 then
+          LexError(Format(
+            'unterminated string literal (detected at line %d)',
+            [StartLine]), StartLine, StartCol);
+        Content := Content + Cur;
+        if Cur = '\' then
+        begin
+          Inc(Pos);
+          if not AtEof then
+          begin
+            Content := Content + Cur;
+            if Cur = #10 then
+              AdvanceLine
+            else
+              Inc(Pos);
+          end;
+        end
+        else if Cur = Q2 then
+        begin
+          Inc(Pos);
+          Break;
+        end
+        else
+          Inc(Pos);
+      end;
+      Continue;
     end;
     if Cur = Quote then
     begin
@@ -817,7 +870,8 @@ begin
     end
     else if Cur = #10 then
     begin
-      if not Triple then
+      if (not Triple) and
+        not (IsF and (BDepth > 0)) then
         LexError(Format(
           'unterminated string literal (detected at line %d)',
           [StartLine]), StartLine, StartCol);
@@ -839,6 +893,34 @@ begin
     end
     else
     begin
+      if IsF and (not Triple) then
+      begin
+        if Cur = '{' then
+        begin
+          if (BDepth = 0) and (Peek(1) = '{') then
+          begin
+            Content := Content + Cur;
+            Inc(Pos);
+            Content := Content + Cur;
+            Inc(Pos);
+            Continue;
+          end;
+          Inc(BDepth);
+        end
+        else if Cur = '}' then
+        begin
+          if (BDepth = 0) and (Peek(1) = '}') then
+          begin
+            Content := Content + Cur;
+            Inc(Pos);
+            Content := Content + Cur;
+            Inc(Pos);
+            Continue;
+          end;
+          if BDepth > 0 then
+            Dec(BDepth);
+        end;
+      end;
       Content := Content + Cur;
       Inc(Pos);
     end;
@@ -846,6 +928,10 @@ begin
   AddTok(tkString, Content, StartLine, StartCol,
     Line, ColAt(Pos));
   Toks[High(Toks)].Prefix := Prefix;
+  if Triple then
+    Toks[High(Toks)].QuoteLen := 3
+  else
+    Toks[High(Toks)].QuoteLen := 1;
   LineHasTokens := True;
   AtLineStart := False;
 end;
@@ -1226,6 +1312,9 @@ type
     function StringConstant(const Tok: TToken): TJsonValue;
     function ParseFString(const Content: string;
       IsRaw: Boolean; const Tok: TToken): TJsonValue;
+    function ParseFStringAt(const Content: string;
+      IsRaw: Boolean; const Tok: TToken;
+      BaseIdx: Integer; IsSpec: Boolean): TJsonValue;
     function EvalEscapeAt(const Content: string;
       var I: Integer; IsRaw: Boolean;
       IsBytes: Boolean;
@@ -2014,29 +2103,94 @@ end;
 
 function TParser.ParseFString(const Content: string;
   IsRaw: Boolean; const Tok: TToken): TJsonValue;
+begin
+  Result := Self.ParseFStringAt(Content, IsRaw, Tok, 0, False);
+end;
+
+function TParser.ParseFStringAt(const Content: string;
+  IsRaw: Boolean; const Tok: TToken; BaseIdx: Integer;
+  IsSpec: Boolean): TJsonValue;
 var
   Parts: TJsonValueArray;
-  Literal, FieldText, ExprText, SpecText: string;
+  Literal, FieldText, ExprPart, ExprToParse, SpecText, ExprLex: string;
   Conversion: Integer;
-  I, FieldEnd, J, Depth: Integer;
-  ExprNode, SpecNode: TJsonValue;
+  I, FieldEnd, J, Depth, RunStart, BraceIdx, FieldStartIdx: Integer;
+  ExprNode, SpecNode, SpecValues: TJsonValue;
   SubParser: TParser;
   SubToks: TTokenArray;
   K: Integer;
-  AllConst: Boolean;
-  Joined: string;
-  SawBraceEscape: Boolean;
-  SpecParts: TJsonValueArray;
   FoundConv, FoundSpec: Boolean;
-  ConvChar: Char;
+  ConvChar, Q, NX: Char;
+  TrimEnd, ColonIdx, SpecStartInField: Integer;
+  IsDebug: Boolean;
+  SL, SC, EL, EC, FLn, FCl: Integer;
+  OpLen, TEnd, WPos, K2, K3: Integer;
+  Two: string;
+  WOnly, EqOnly, SpecStarted, NestedOpen, NestedClosed: Boolean;
+
+  procedure PosOf(Idx: Integer; out Ln, Cl: Integer);
+  var
+    A, AbsEnd, N: Integer;
+  begin
+    Ln := Tok.Line;
+    Cl := Tok.Col + Length(Tok.Prefix) + Tok.QuoteLen;
+    AbsEnd := BaseIdx + Idx - 1;
+    N := AbsEnd;
+    if N > Length(Tok.Text) then
+      N := Length(Tok.Text);
+    for A := 1 to N do
+    begin
+      if Tok.Text[A] = #10 then
+      begin
+        Inc(Ln);
+        Cl := 0;
+      end
+      else
+        Inc(Cl);
+    end;
+    if AbsEnd > Length(Tok.Text) then
+      Cl := Cl + (AbsEnd - Length(Tok.Text));
+  end;
+
+  function FErrAt(SIdx, EIdx: Integer;
+    const Msg: string): ESyntaxError;
+  var
+    Ln, Cl, ELn, ECl: Integer;
+  begin
+    PosOf(SIdx, Ln, Cl);
+    PosOf(EIdx, ELn, ECl);
+    Result := MakeSyntaxError(Msg, Ln, Cl);
+    Result.EndLineno := ELn;
+    Result.EndOffset := ECl + 1;
+    if (Ln >= 1) and (Ln <= Length(Lines)) then
+      Result.SourceText := Lines[Ln - 1] + #10;
+  end;
+
+  procedure AdjustToks;
+  var
+    T: Integer;
+  begin
+    for T := 0 to High(SubToks) do
+    begin
+      if SubToks[T].Line = 1 then
+        Inc(SubToks[T].Col, FCl);
+      Inc(SubToks[T].Line, FLn - 1);
+      if SubToks[T].EndLine = 1 then
+        Inc(SubToks[T].EndCol, FCl);
+      Inc(SubToks[T].EndLine, FLn - 1);
+    end;
+  end;
 
   procedure FlushLiteral;
   begin
     if Literal <> '' then
     begin
+      PosOf(RunStart, SL, SC);
+      PosOf(I, EL, EC);
       SetLength(Parts, Length(Parts) + 1);
-      Parts[High(Parts)] := ConstNode(
-        JsonString(Literal), '', Tok);
+      Parts[High(Parts)] := MkNode('Constant',
+        ['value', 'kind'],
+        [JsonString(Literal), JsonNull], SL, SC, EL, EC);
       Literal := '';
     end;
   end;
@@ -2044,129 +2198,418 @@ var
 begin
   Parts := nil;
   Literal := '';
-  SawBraceEscape := False;
   I := 1;
+  RunStart := 1;
   while I <= Length(Content) do
   begin
     if Content[I] = '{' then
     begin
       if (I < Length(Content)) and (Content[I + 1] = '{') then
       begin
-        SawBraceEscape := True;
+        if Literal = '' then
+          RunStart := I;
         Literal := Literal + '{';
         Inc(I, 2);
         Continue;
       end;
       FlushLiteral;
+      BraceIdx := I;
       if not FindFieldEnd(Content, I + 1, FieldEnd) then
-        raise ErrAt(Tok,
-          'f-string: expecting ''}''');
+      begin
+        Depth := 1;
+        SpecStarted := False;
+        NestedOpen := False;
+        NestedClosed := False;
+        K := I + 1;
+        while K <= Length(Content) do
+        begin
+          if (Content[K] = Chr(39)) or (Content[K] = '"') then
+          begin
+            Q := Content[K];
+            Inc(K);
+            while K <= Length(Content) do
+            begin
+              if Content[K] = '\' then
+              begin
+                Inc(K, 2);
+                Continue;
+              end;
+              if Content[K] = Q then
+              begin
+                Inc(K);
+                Break;
+              end;
+              Inc(K);
+            end;
+            Continue;
+          end;
+          if Content[K] in ['{', '[', '('] then
+          begin
+            if (Depth = 1) and SpecStarted and
+              (Content[K] = '{') then
+              NestedOpen := True;
+            Inc(Depth);
+          end
+          else if Content[K] in ['}', ']', ')'] then
+          begin
+            Dec(Depth);
+            if (Depth = 1) and NestedOpen then
+              NestedClosed := True;
+          end
+          else if (Content[K] = ':') and (Depth = 1) then
+            SpecStarted := True;
+          Inc(K);
+        end;
+        if IsSpec or
+          (SpecStarted and ((not NestedOpen) or NestedClosed)) then
+          raise FErrAt(Length(Content) + 1, Length(Content) + 2,
+            'f-string: expecting ''}'', or format specs')
+        else
+          raise FErrAt(Length(Content) + 1, Length(Content) + 1,
+            'f-string: expecting ''}''');
+      end;
+      FieldStartIdx := I + 1;
       FieldText := Copy(Content, I + 1, FieldEnd - I - 1);
-      { split conversion / spec at depth 0 }
-      ExprText := FieldText;
+      { split conversion / spec at depth 0, skipping quotes }
+      ExprPart := FieldText;
       SpecText := '';
       FoundSpec := False;
       FoundConv := False;
       Conversion := -1;
       Depth := 0;
+      ColonIdx := -1;
+      SpecStartInField := -1;
       J := 1;
       while J <= Length(FieldText) do
       begin
-        if FieldText[J] = '{' then
-          Inc(Depth)
-        else if FieldText[J] = '}' then
-          Dec(Depth)
-        else if (Depth = 0) and (FieldText[J] = '!') and
-          (J < Length(FieldText)) and
-          ((FieldText[J + 1] = 's') or
-          (FieldText[J + 1] = 'r') or
-          (FieldText[J + 1] = 'a')) and
-          ((J + 2 > Length(FieldText)) or
-          (FieldText[J + 2] = ':')) then
+        if (FieldText[J] = Chr(39)) or
+          (FieldText[J] = '"') then
         begin
-          ExprText := Copy(FieldText, 1, J - 1);
-          ConvChar := FieldText[J + 1];
-          if ConvChar = 's' then
-            Conversion := 115
-          else if ConvChar = 'r' then
-            Conversion := 114
-          else
-            Conversion := 97;
-          FoundConv := True;
-          if J + 2 <= Length(FieldText) then
+          Q := FieldText[J];
+          Inc(J);
+          while J <= Length(FieldText) do
           begin
-            FoundSpec := True;
-            SpecText := Copy(FieldText, J + 3,
-              Length(FieldText) - J - 2);
+            if FieldText[J] = '\' then
+            begin
+              Inc(J, 2);
+              Continue;
+            end;
+            if FieldText[J] = Q then
+            begin
+              Inc(J);
+              Break;
+            end;
+            Inc(J);
           end;
-          Break;
+          Continue;
+        end;
+        if FieldText[J] in ['{', '[', '('] then
+          Inc(Depth)
+        else if FieldText[J] in ['}', ']', ')'] then
+          Dec(Depth)
+        else if (Depth = 0) and (FieldText[J] = '!') then
+        begin
+          if J = Length(FieldText) then
+            raise FErrAt(FieldEnd, FieldEnd + 1,
+              'f-string: missing conversion character');
+          NX := FieldText[J + 1];
+          if NX = '=' then
+            Inc(J)
+          else if NX in [' ', #9, #10, #13] then
+          begin
+            K2 := J + 1;
+            while (K2 <= Length(FieldText)) and
+              (FieldText[K2] in [' ', #9, #10, #13]) do
+              Inc(K2);
+            if K2 > Length(FieldText) then
+              raise FErrAt(FieldEnd, FieldEnd + 1,
+                'f-string: missing conversion character');
+            if FieldText[K2] = '=' then
+              raise FErrAt(FieldStartIdx + K2 - 1,
+                FieldStartIdx + K2,
+                'f-string: invalid conversion character');
+            raise FErrAt(FieldStartIdx + J - 1,
+              FieldStartIdx + K2,
+              'f-string: conversion type must come right after the exclamanation mark');
+          end
+          else if NX = ':' then
+            raise FErrAt(FieldStartIdx + J,
+              FieldStartIdx + J + 1,
+              'f-string: missing conversion character')
+          else if (NX = 's') or (NX = 'r') or (NX = 'a') then
+          begin
+            ExprPart := Copy(FieldText, 1, J - 1);
+            ConvChar := NX;
+            if ConvChar = 's' then
+              Conversion := 115
+            else if ConvChar = 'r' then
+              Conversion := 114
+            else
+              Conversion := 97;
+            FoundConv := True;
+            K2 := J + 2;
+            if K2 > Length(FieldText) then
+              Break;
+            if FieldText[K2] in [' ', #9, #10, #13] then
+            begin
+              K3 := K2;
+              while (K3 <= Length(FieldText)) and
+                (FieldText[K3] in [' ', #9, #10, #13]) do
+                Inc(K3);
+              if K3 > Length(FieldText) then
+                Break;
+              if FieldText[K3] <> ':' then
+                raise FErrAt(FieldStartIdx + K3 - 1,
+                  FieldStartIdx + K3,
+                  'f-string: expecting '':'' or ''}''');
+              FoundSpec := True;
+              SpecText := Copy(FieldText, K3 + 1,
+                Length(FieldText) - K3);
+              SpecStartInField := K3 + 1;
+              Break;
+            end;
+            if FieldText[K2] = ':' then
+            begin
+              FoundSpec := True;
+              SpecText := Copy(FieldText, J + 3,
+                Length(FieldText) - J - 2);
+              SpecStartInField := J + 3;
+              Break;
+            end;
+            if FieldText[K2] = '!' then
+              raise FErrAt(FieldStartIdx + K2 - 1,
+                FieldStartIdx + K2,
+                'f-string: expecting '':'' or ''}''');
+            if not (((FieldText[K2] >= 'a') and
+              (FieldText[K2] <= 'z')) or
+              ((FieldText[K2] >= 'A') and
+              (FieldText[K2] <= 'Z')) or
+              ((FieldText[K2] >= '0') and
+              (FieldText[K2] <= '9')) or
+              (FieldText[K2] = '_')) then
+              raise FErrAt(FieldStartIdx + K2 - 1,
+                FieldStartIdx + K2,
+                'f-string: expecting '':'' or ''}''');
+            K3 := J + 1;
+            while (K3 <= Length(FieldText)) and
+              (((FieldText[K3] >= 'a') and
+              (FieldText[K3] <= 'z')) or
+              ((FieldText[K3] >= 'A') and
+              (FieldText[K3] <= 'Z')) or
+              ((FieldText[K3] >= '0') and
+              (FieldText[K3] <= '9')) or
+              (FieldText[K3] = '_')) do
+              Inc(K3);
+            if K3 > J + 2 then
+              raise FErrAt(FieldStartIdx + J,
+                FieldStartIdx + K3 - 1,
+                'f-string: invalid conversion character ' +
+                Chr(39) + Copy(FieldText, J + 1, K3 - J - 1) +
+                Chr(39) + ': expected ''s'', ''r'', or ''a''');
+            raise FErrAt(FieldStartIdx + J,
+              FieldStartIdx + J + 2,
+              'f-string: invalid conversion character ' +
+              Chr(39) + NX + FieldText[K2] + Chr(39) +
+              ': expected ''s'', ''r'', or ''a''');
+          end
+          else if ((NX >= 'a') and (NX <= 'z')) or
+            ((NX >= 'A') and (NX <= 'Z')) or (NX = '_') then
+          begin
+            K3 := J + 1;
+            while (K3 <= Length(FieldText)) and
+              (((FieldText[K3] >= 'a') and
+              (FieldText[K3] <= 'z')) or
+              ((FieldText[K3] >= 'A') and
+              (FieldText[K3] <= 'Z')) or
+              ((FieldText[K3] >= '0') and
+              (FieldText[K3] <= '9')) or
+              (FieldText[K3] = '_')) do
+              Inc(K3);
+            raise FErrAt(FieldStartIdx + J,
+              FieldStartIdx + K3 - 1,
+              'f-string: invalid conversion character ' +
+              Chr(39) + Copy(FieldText, J + 1, K3 - J - 1) +
+              Chr(39) + ': expected ''s'', ''r'', or ''a''');
+          end
+          else if (NX >= '0') and (NX <= '9') then
+          begin
+            K3 := J + 1;
+            while (K3 <= Length(FieldText)) and
+              (FieldText[K3] >= '0') and
+              (FieldText[K3] <= '9') do
+              Inc(K3);
+            raise FErrAt(FieldStartIdx + J,
+              FieldStartIdx + K3 - 1,
+              'f-string: invalid conversion character');
+          end
+          else
+            raise FErrAt(FieldStartIdx + J,
+              FieldStartIdx + J + 1,
+              'f-string: invalid conversion character');
         end
         else if (Depth = 0) and (FieldText[J] = ':') then
         begin
-          ExprText := Copy(FieldText, 1, J - 1);
+          ExprPart := Copy(FieldText, 1, J - 1);
           FoundSpec := True;
           SpecText := Copy(FieldText, J + 1,
             Length(FieldText) - J);
+          SpecStartInField := J + 1;
           Break;
-        end
-        else if (Depth = 0) and (FieldText[J] = '=') then
-        begin
-          { '=' debug specifier: not supported in subset;
-            treat as part of expression start -> the '=' will
-            fail expression parsing like CPython would treat
-            debug-format fields specially; documented gap }
         end;
         Inc(J);
       end;
-      { debug '=' specifier: trailing '=' at depth 0 before
-        conversion/spec/end becomes a literal Constant and
-        defaults conversion to repr }
-      if (Length(ExprText) > 0) and
-        (ExprText[Length(ExprText)] = '=') and
-        ((Length(ExprText) = 1) or
-        (not (ExprText[Length(ExprText) - 1] in
-        ['=', '<', '>', '!', ':']))) then
+      if FoundSpec then
+        ColonIdx := FieldStartIdx + SpecStartInField - 2;
+      if FoundSpec then
       begin
-        FlushLiteral;
+        WPos := 1;
+        while (WPos <= Length(ExprPart)) and
+          (ExprPart[WPos] in [' ', #9, #10, #13]) do
+          Inc(WPos);
+        if (Length(ExprPart) - WPos + 1 >= 6) and
+          (Copy(ExprPart, WPos, 6) = 'lambda') and
+          ((WPos + 6 > Length(ExprPart)) or
+          (ExprPart[WPos + 6] in [' ', #9, #10, #13])) then
+          raise FErrAt(FieldStartIdx + WPos - 1, ColonIdx + 1,
+            'f-string: lambda expressions are not allowed without parentheses');
+      end;
+      { debug '=' specifier: trailing '=' (after optional
+        whitespace) that is not part of ==, <=, >=, !=, :=
+        or a format spec; the verbatim text becomes a
+        Constant preceding the FormattedValue and the
+        conversion defaults to repr when no explicit
+        conversion or format spec is given }
+      TrimEnd := Length(ExprPart);
+      while (TrimEnd > 0) and
+        (ExprPart[TrimEnd] in [' ', #9, #10, #13]) do
+        Dec(TrimEnd);
+      IsDebug := (TrimEnd > 0) and
+        (ExprPart[TrimEnd] = '=') and
+        ((TrimEnd = 1) or
+        (not (ExprPart[TrimEnd - 1] in
+        ['=', '<', '>', '!', ':'])));
+      ExprToParse := ExprPart;
+      if IsDebug then
+      begin
+        PosOf(FieldStartIdx, SL, SC);
+        PosOf(FieldStartIdx + Length(ExprPart), EL, EC);
         SetLength(Parts, Length(Parts) + 1);
-        Parts[High(Parts)] := ConstNode(
-          JsonString(ExprText), '', Tok);
-        ExprText := Copy(ExprText, 1, Length(ExprText) - 1);
-        if not FoundConv then
+        Parts[High(Parts)] := MkNode('Constant',
+          ['value', 'kind'],
+          [JsonString(ExprPart), JsonNull], SL, SC, EL, EC);
+        ExprToParse := Copy(ExprPart, 1, TrimEnd - 1);
+        if (not FoundConv) and (not FoundSpec) then
           Conversion := 114;
       end;
-      if ExprText = '' then
-        raise ErrAt(Tok, 'f-string: valid expression required before ''}''');
-      SubToks := LexAll(ExprText);
+      WOnly := True;
+      for K := 1 to Length(ExprToParse) do
+        if not (ExprToParse[K] in [' ', #9, #10, #13]) then
+          WOnly := False;
+      if WOnly then
+      begin
+        EqOnly := False;
+        if IsDebug then
+        begin
+          EqOnly := True;
+          for K := 1 to TrimEnd - 1 do
+            if not (ExprPart[K] in [' ', #9, #10, #13]) then
+              EqOnly := False;
+        end;
+        if EqOnly then
+          raise FErrAt(FieldStartIdx + TrimEnd - 1,
+            FieldStartIdx + TrimEnd,
+            'f-string: valid expression required before ''=''')
+        else if FoundConv then
+          raise FErrAt(FieldStartIdx + Length(ExprPart),
+            FieldStartIdx + Length(ExprPart) + 1,
+            'f-string: valid expression required before ''!''')
+        else if FoundSpec then
+          raise FErrAt(ColonIdx, ColonIdx + 1,
+            'f-string: valid expression required before '':''')
+        else
+          raise FErrAt(FieldEnd, FieldEnd + 1,
+            'f-string: valid expression required before ''}''');
+      end;
+      { trailing incomplete operator }
+      TEnd := Length(ExprToParse);
+      while (TEnd > 0) and
+        (ExprToParse[TEnd] in [' ', #9, #10, #13]) do
+        Dec(TEnd);
+      OpLen := 0;
+      if TEnd >= 2 then
+      begin
+        Two := Copy(ExprToParse, TEnd - 1, 2);
+        if (Two = '==') or (Two = '!=') or (Two = '<=') or
+          (Two = '>=') or (Two = '**') or (Two = '//') or
+          (Two = '<<') or (Two = '>>') then
+          OpLen := 2;
+      end;
+      if (OpLen = 0) and (TEnd >= 1) then
+        if ExprToParse[TEnd] in ['+', '-', '*', '/', '%',
+          '<', '>', '&', '|', '^', '@', '='] then
+          OpLen := 1;
+      if OpLen > 0 then
+      begin
+        if IsDebug and (OpLen = 1) and
+          (ExprToParse[TEnd] = '=') then
+          raise FErrAt(FieldStartIdx + TrimEnd - 1,
+            FieldStartIdx + TrimEnd,
+            'f-string: expecting ''!'', or '':'', or ''}''')
+        else
+          raise FErrAt(FieldStartIdx + TEnd - OpLen,
+            FieldStartIdx + TEnd,
+            'f-string: expecting ''='', or ''!'', or '':'', or ''}''');
+      end;
+      WPos := 1;
+      while (WPos <= Length(ExprToParse)) and
+        (ExprToParse[WPos] in [' ', #9, #10, #13]) do
+        Inc(WPos);
+      ExprLex := Copy(ExprToParse, WPos,
+        Length(ExprToParse) - WPos + 1);
+      SubToks := LexAll(ExprLex);
+      { drop newline/indent tokens: inside f-string braces
+        newlines are implicit continuations, and tokens
+        retain absolute line/col for AdjustToks }
+      K := 0;
+      for J := 0 to High(SubToks) do
+        if not (SubToks[J].Kind in
+          [tkNewline, tkIndent, tkDedent]) then
+        begin
+          SubToks[K] := SubToks[J];
+          Inc(K);
+        end;
+      SetLength(SubToks, K);
+      PosOf(FieldStartIdx + WPos - 1, FLn, FCl);
+      AdjustToks;
       SubParser := TParser.Create(SubToks, Lines);
       try
-        ExprNode := SubParser.ParseExpr;
+        ExprNode := SubParser.ParseExprList;
         if SubParser.Cur.Kind = tkNewline then
           SubParser.Advance;
         if not SubParser.AtEofTok then
-          raise ErrAt(Tok, 'invalid syntax');
+          raise ErrAt(SubParser.Cur, 'invalid syntax');
       finally
         SubParser.Free;
       end;
       if FoundSpec then
       begin
-        SpecNode := ParseFString(SpecText, IsRaw, Tok);
-        if NodeTypeOf(SpecNode) = 'Constant' then
-        begin
-          SetLength(SpecParts, 1);
-          SpecParts[0] := SpecNode;
-          SpecNode := MkNode('JoinedStr', ['values'],
-            [JsonArray(SpecParts)],
-            Tok.Line, Tok.Col, Tok.EndLine, Tok.EndCol);
-        end;
+        SpecNode := Self.ParseFStringAt(SpecText, IsRaw, Tok,
+          BaseIdx + ColonIdx, True);
+        SpecValues := JsonGet(SpecNode, 'values');
+        PosOf(ColonIdx, SL, SC);
+        PosOf(FieldEnd, EL, EC);
+        SpecNode := MkNode('JoinedStr', ['values'],
+          [SpecValues], SL, SC, EL, EC);
       end
       else
         SpecNode := JsonNull;
+      PosOf(BraceIdx, SL, SC);
+      PosOf(FieldEnd + 1, EL, EC);
       SetLength(Parts, Length(Parts) + 1);
       Parts[High(Parts)] := MkNode('FormattedValue',
         ['value', 'conversion', 'format_spec'],
         [ExprNode, JsonInt(Conversion), SpecNode],
-        Tok.Line, Tok.Col, Tok.EndLine, Tok.EndCol);
+        SL, SC, EL, EC);
       I := FieldEnd + 1;
       Continue;
     end;
@@ -2174,13 +2617,16 @@ begin
     begin
       if (I < Length(Content)) and (Content[I + 1] = '}') then
       begin
-        SawBraceEscape := True;
+        if Literal = '' then
+          RunStart := I;
         Literal := Literal + '}';
         Inc(I, 2);
         Continue;
       end;
-      raise ErrAt(Tok, 'f-string: single ''}'' is not allowed');
+      raise FErrAt(I, I, 'f-string: single ''}'' is not allowed');
     end;
+    if Literal = '' then
+      RunStart := I;
     if Content[I] = '\' then
     begin
       Inc(I);
@@ -2197,23 +2643,10 @@ begin
     Inc(I);
   end;
   FlushLiteral;
-  AllConst := True;
-  Joined := '';
-  for K := 0 to High(Parts) do
-  begin
-    if NodeTypeOf(Parts[K]) = 'Constant' then
-      Joined := Joined + JsonGet(Parts[K], 'value').StringValue
-    else
-      AllConst := False;
-  end;
-  if AllConst and (not SawBraceEscape) then
-  begin
-    Result := ConstNode(JsonString(Joined), '', Tok);
-    Exit;
-  end;
   Result := MkNode('JoinedStr', ['values'], [JsonArray(Parts)],
     Tok.Line, Tok.Col, Tok.EndLine, Tok.EndCol);
 end;
+
 
 { ---- expression parsing ---- }
 
@@ -2292,8 +2725,9 @@ begin
     (Cur.Text <> 'True') and (Cur.Text <> 'False') and
     (Cur.Text <> 'None') then
   begin
-    Target := MkNodeSpan('Name', ['id', 'ctx'],
-      [JsonString(Cur.Text), CtxNode('Store')], Cur);
+    Target := MkNode('Name', ['id', 'ctx'],
+      [JsonString(Cur.Text), CtxNode('Store')],
+      Cur.Line, Cur.Col, Cur.EndLine, Cur.EndCol);
     Advance;
     Advance;
     Value := Self.ParseConditional;

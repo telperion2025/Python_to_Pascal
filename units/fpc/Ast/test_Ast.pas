@@ -268,6 +268,101 @@ begin
   CheckStr('Module(body=[TypeAlias(name=Name(id=''Alias'', ctx=Store()), type_params=[TypeVar(name=''T'')], value=Subscript(value=Name(id=''list'', ctx=Load()), slice=Name(id=''T'', ctx=Load()), ctx=Load()))], type_ignores=[])', AstDump(AstParse('type Alias[T] = list[T]')), 'typeparams dump');
   CheckStr('Module(body=[TypeAlias(name=Name(id=''X'', ctx=Store()), type_params=[], value=BinOp(left=Name(id=''int'', ctx=Load()), op=BitOr(), right=Name(id=''str'', ctx=Load())))], type_ignores=[])', AstDump(AstParse('type X = int | str')), 'typeparams dump');
   CheckStr('Module(body=[AsyncFunctionDef(name=''f'', args=arguments(posonlyargs=[], args=[arg(arg=''x'', annotation=Name(id=''T'', ctx=Load()))], kwonlyargs=[], kw_defaults=[], defaults=[]), body=[Pass()], decorator_list=[], type_params=[TypeVar(name=''T'')])], type_ignores=[])', AstDump(AstParse('async def f[T](x: T):' + Chr(10) + '    pass')), 'typeparams dump');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[FormattedValue(value=Name(id=''x'', ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=8), conversion=-1, lineno=1, col_offset=6, end_lineno=1, end_col_offset=9)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=10), lineno=1, col_offset=0, end_lineno=1, end_col_offset=10)], type_ignores=[])', AstDumpOpts(AstParse('s = f''{x}'''), True, True, '', False), 'fstring attr s = f''{x}''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[Constant(value=''ab'', lineno=1, col_offset=6, end_lineno=1, end_col_offset=8), FormattedValue(value=Name(id=''x'', ctx=Load(), lineno=1, col_offset=9, end_lineno=1, end_col_offset=10), conversion=-1, lineno=1, col_offset=8, end_lineno=1, end_col_offset=11), Constant(value=''cd'', lineno=1, col_offset=11, end_lineno=1, end_col_offset=13), FormattedValue(value=Name(id=''y'', ctx=Load(), lineno=1, col_offset=14, end_lineno=1, end_col_offset=15), conversion=114, format_spec=JoinedStr(values=[Constant(value=''>'', lineno=1, col_offset=18, end_lineno=1, end_col_offset=19), FormattedValue(value=Name(id=''w'', ctx=Load(), lineno=1, col_offset=20, end_lineno=1, end_col_offset=21), conversion=-1, lineno=1, col_offset=19, end_lineno=1, end_col_offset=22)], lineno=1, col_offset=17, end_lineno=1, end_col_offset=22), lineno=1, col_offset=13, end_lineno=1, end_col_offset=23), Constant(value=''ef'', lineno=1, col_offset=23, end_lineno=1, end_col_offset=25)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=26), lineno=1, col_offset=0, end_lineno=1, end_col_offset=26)], type_ignores=[])', AstDumpOpts(AstParse('s = f''ab{x}cd{y!r:>{w}}ef'''), True, True, '', False), 'fstring attr s = f''ab{x}cd{y!r:>{w}}e');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[Constant(value=''line1' + Chr(92) + 'n'', lineno=1, col_offset=8, end_lineno=2, end_col_offset=0), FormattedValue(value=Name(id=''x'', ctx=Load(), lineno=2, col_offset=1, end_lineno=2, end_col_offset=2), conversion=-1, lineno=2, col_offset=0, end_lineno=2, end_col_offset=3), Constant(value='' tail'', lineno=2, col_offset=3, end_lineno=2, end_col_offset=8)], lineno=1, col_offset=4, end_lineno=2, end_col_offset=11), lineno=1, col_offset=0, end_lineno=2, end_col_offset=11)], type_ignores=[])', AstDumpOpts(AstParse('s = f"""line1' + Chr(10) + '{x} tail"""'), True, True, '', False), 'fstring attr s = f"""line1' + Chr(10) + '{x} tail""');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[FormattedValue(value=Name(id=''x'', ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=8), conversion=-1, format_spec=JoinedStr(values=[FormattedValue(value=Name(id=''w'', ctx=Load(), lineno=1, col_offset=10, end_lineno=1, end_col_offset=11), conversion=-1, format_spec=JoinedStr(values=[Constant(value=''>'', lineno=1, col_offset=12, end_lineno=1, end_col_offset=13), FormattedValue(value=Name(id=''v'', ctx=Load(), lineno=1, col_offset=14, end_lineno=1, end_col_offset=15), conversion=-1, lineno=1, col_offset=13, end_lineno=1, end_col_offset=16)], lineno=1, col_offset=11, end_lineno=1, end_col_offset=16), lineno=1, col_offset=9, end_lineno=1, end_col_offset=17)], lineno=1, col_offset=8, end_lineno=1, end_col_offset=17), lineno=1, col_offset=6, end_lineno=1, end_col_offset=18)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=19), lineno=1, col_offset=0, end_lineno=1, end_col_offset=19)], type_ignores=[])', AstDumpOpts(AstParse('s = f''{x:{w:>{v}}}'''), True, True, '', False), 'fstring attr s = f''{x:{w:>{v}}}''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[Constant(value=''{lit} '', lineno=1, col_offset=6, end_lineno=1, end_col_offset=14), FormattedValue(value=Name(id=''v'', ctx=Load(), lineno=1, col_offset=15, end_lineno=1, end_col_offset=16), conversion=-1, lineno=1, col_offset=14, end_lineno=1, end_col_offset=17)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=18), lineno=1, col_offset=0, end_lineno=1, end_col_offset=18)], type_ignores=[])', AstDumpOpts(AstParse('s = f''{{lit}} {v}'''), True, True, '', False), 'fstring attr s = f''{{lit}} {v}''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[Constant(value=''x='', lineno=1, col_offset=7, end_lineno=1, end_col_offset=9), FormattedValue(value=Name(id=''x'', ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=8), conversion=114, lineno=1, col_offset=6, end_lineno=1, end_col_offset=10)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=11), lineno=1, col_offset=0, end_lineno=1, end_col_offset=11)], type_ignores=[])', AstDumpOpts(AstParse('s = f''{x=}'''), True, True, '', False), 'fstring attr s = f''{x=}''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[Constant(value=''x = '', lineno=1, col_offset=7, end_lineno=1, end_col_offset=11), FormattedValue(value=Name(id=''x'', ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=8), conversion=114, lineno=1, col_offset=6, end_lineno=1, end_col_offset=14)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=15), lineno=1, col_offset=0, end_lineno=1, end_col_offset=15)], type_ignores=[])', AstDumpOpts(AstParse('s = f''{x = !r}'''), True, True, '', False), 'fstring attr s = f''{x = !r}''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[], lineno=1, col_offset=4, end_lineno=1, end_col_offset=7), lineno=1, col_offset=0, end_lineno=1, end_col_offset=7)], type_ignores=[])', AstDumpOpts(AstParse('s = f'''''), True, True, '', False), 'fstring attr s = f''''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[Constant(value=''plain'', lineno=1, col_offset=6, end_lineno=1, end_col_offset=11)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=12), lineno=1, col_offset=0, end_lineno=1, end_col_offset=12)], type_ignores=[])', AstDumpOpts(AstParse('s = f''plain'''), True, True, '', False), 'fstring attr s = f''plain''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[FormattedValue(value=Subscript(value=Name(id=''x'', ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=8), slice=Slice(lower=Constant(value=1, lineno=1, col_offset=9, end_lineno=1, end_col_offset=10), upper=Constant(value=2, lineno=1, col_offset=11, end_lineno=1, end_col_offset=12), lineno=1, col_offset=9, end_lineno=1, end_col_offset=12), ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=13), conversion=-1, lineno=1, col_offset=6, end_lineno=1, end_col_offset=14)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=15), lineno=1, col_offset=0, end_lineno=1, end_col_offset=15)], type_ignores=[])', AstDumpOpts(AstParse('s = f''{x[1:2]}'''), True, True, '', False), 'fstring attr s = f''{x[1:2]}''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[FormattedValue(value=Tuple(elts=[Name(id=''x'', ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=8)], ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=9), conversion=-1, lineno=1, col_offset=6, end_lineno=1, end_col_offset=10)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=11), lineno=1, col_offset=0, end_lineno=1, end_col_offset=11)], type_ignores=[])', AstDumpOpts(AstParse('s = f''{x,}'''), True, True, '', False), 'fstring attr s = f''{x,}''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[FormattedValue(value=NamedExpr(target=Name(id=''x'', ctx=Store(), lineno=1, col_offset=8, end_lineno=1, end_col_offset=9), value=Name(id=''y'', ctx=Load(), lineno=1, col_offset=11, end_lineno=1, end_col_offset=12), lineno=1, col_offset=8, end_lineno=1, end_col_offset=12), conversion=-1, lineno=1, col_offset=6, end_lineno=1, end_col_offset=14)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=15), lineno=1, col_offset=0, end_lineno=1, end_col_offset=15)], type_ignores=[])', AstDumpOpts(AstParse('s = f''{(x:=y)}'''), True, True, '', False), 'fstring attr s = f''{(x:=y)}''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[Constant(value=''a' + Chr(92) + 'n'', lineno=1, col_offset=6, end_lineno=1, end_col_offset=9), FormattedValue(value=Name(id=''x'', ctx=Load(), lineno=1, col_offset=10, end_lineno=1, end_col_offset=11), conversion=-1, lineno=1, col_offset=9, end_lineno=1, end_col_offset=12)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=13), lineno=1, col_offset=0, end_lineno=1, end_col_offset=13)], type_ignores=[])', AstDumpOpts(AstParse('s = f''a' + Chr(92) + 'n{x}'''), True, True, '', False), 'fstring attr s = f''a' + Chr(92) + 'n{x}''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[FormattedValue(value=Name(id=''x'', ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=8), conversion=-1, format_spec=JoinedStr(values=[FormattedValue(value=Name(id=''w'', ctx=Load(), lineno=1, col_offset=10, end_lineno=1, end_col_offset=11), conversion=-1, lineno=1, col_offset=9, end_lineno=1, end_col_offset=12)], lineno=1, col_offset=8, end_lineno=1, end_col_offset=12), lineno=1, col_offset=6, end_lineno=1, end_col_offset=13)], lineno=1, col_offset=4, end_lineno=1, end_col_offset=14), lineno=1, col_offset=0, end_lineno=1, end_col_offset=14)], type_ignores=[])', AstDumpOpts(AstParse('s = f''{x:{w}}'''), True, True, '', False), 'fstring attr s = f''{x:{w}}''');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''s'', ctx=Store(), lineno=1, col_offset=0, end_lineno=1, end_col_offset=1)], value=JoinedStr(values=[FormattedValue(value=BinOp(left=Name(id=''x'', ctx=Load(), lineno=1, col_offset=7, end_lineno=1, end_col_offset=8), op=Add(), right=Name(id=''y'', ctx=Load(), lineno=3, col_offset=0, end_lineno=3, end_col_offset=1), lineno=1, col_offset=7, end_lineno=3, end_col_offset=1), conversion=-1, lineno=1, col_offset=6, end_lineno=3, end_col_offset=2)], lineno=1, col_offset=4, end_lineno=3, end_col_offset=3), lineno=1, col_offset=0, end_lineno=3, end_col_offset=3)], type_ignores=[])', AstDumpOpts(AstParse('s = f''{x' + Chr(10) + '+' + Chr(10) + 'y}'''), True, True, '', False), 'fstring attr s = f''{x' + Chr(10) + '+' + Chr(10) + 'y}''');
+  ResetCatch;
+  try
+    AstParse('s = f''{}''');
+  except
+    on E: ESyntaxError do Capture(E);
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: valid expression required before ''}''@1:8'), 'fstring error s = f''{}''');
+  ResetCatch;
+  try
+    AstParse('s = f''{x!q}''');
+  except
+    on E: ESyntaxError do Capture(E);
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: invalid conversion character ''q'': expected ''s'', ''r'', or ''a''@1:10'), 'fstring error s = f''{x!q}''');
+  ResetCatch;
+  try
+    AstParse('s = f''{x!}''');
+  except
+    on E: ESyntaxError do Capture(E);
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: missing conversion character@1:10'), 'fstring error s = f''{x!}''');
+  ResetCatch;
+  try
+    AstParse('s = f''}''');
+  except
+    on E: ESyntaxError do Capture(E);
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: single ''}'' is not allowed@1:7'), 'fstring error s = f''}''');
+  ResetCatch;
+  try
+    AstParse('s = f''{x''');
+  except
+    on E: ESyntaxError do Capture(E);
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: expecting ''}''@1:9'), 'fstring error s = f''{x''');
+  ResetCatch;
+  try
+    AstParse('s = f''{x==}''');
+  except
+    on E: ESyntaxError do Capture(E);
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: expecting ''='', or ''!'', or '':'', or ''}''@1:9'), 'fstring error s = f''{x==}''');
+  ResetCatch;
+  try
+    AstParse('s = f''{lambda: 1}''');
+  except
+    on E: ESyntaxError do Capture(E);
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: lambda expressions are not allowed without parentheses@1:8'), 'fstring error s = f''{lambda: 1}''');
+  ResetCatch;
+  try
+    AstParse('s = f''{x:{y}''');
+  except
+    on E: ESyntaxError do Capture(E);
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: expecting ''}'', or format specs@1:13'), 'fstring error s = f''{x:{y}''');
+  ResetCatch;
+  try
+    AstParse('s = f''{x!r!}''');
+  except
+    on E: ESyntaxError do Capture(E);
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: expecting '':'' or ''}''@1:11'), 'fstring error s = f''{x!r!}''');
+  ResetCatch;
+  try
+    AstParse('s = f''{x = =}''');
+  except
+    on E: ESyntaxError do Capture(E);
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: expecting ''!'', or '':'', or ''}''@1:12'), 'fstring error s = f''{x = =}''');
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

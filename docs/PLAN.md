@@ -595,6 +595,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   parameters (def/class generics, TypeVarTuple/
   ParamSpec, type alias statements), 240-case
   differential clean; test suite now 95 checks.
+  **Ast f-string fidelity added 2026-12-13** (depth
+  pass on the same unit; see NOTICE.md): exact field
+  positions/spans and CPython field error messages
+  (conversions, debug '=', nested specs, multiline
+  fields), byte-offset tab columns, walrus target span
+  fix; 125-case f-string differential clean plain +
+  checked; test suite now 120 checks.
   **Dataclasses done 2026-12-13** (112th unit overall; see
   NOTICE.md): CPython 3.12 dataclasses subset (explicit
   field registration, init binding, repr/eq/order/hash,
