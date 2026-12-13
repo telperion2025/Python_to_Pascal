@@ -565,6 +565,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 zipimport subset (zipimporter
   find_spec/get_source/get_data over ZipFileX archives),
   37/37 tests plain + checked.
+  **Codecs done 2026-12-13** (109th unit overall; see
+  NOTICE.md): CPython 3.12 codecs subset (registry,
+  utf-8/16/32 families, ascii/latin-1/cp1252, escapes,
+  utf-7, rot13, base64/hex/zlib, incremental buffering,
+  CPython error-handler semantics), 143/143 tests
+  plain + checked; 3,296-case differential clean.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),
