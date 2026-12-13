@@ -35,6 +35,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/FnMatch/FnMatch \
     units/fpc/FormatX/FormatX \
     units/fpc/Fractions/Fractions \
+    units/fpc/Ftplib/Ftplib \
     units/fpc/FunctUtils/FunctUtils \
     units/fpc/Futures/Futures \
     units/fpc/Gc/Gc \
@@ -116,6 +117,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Warnings/Warnings \
     units/fpc/WaveX/WaveX \
     units/fpc/Weakref/Weakref \
+    units/fpc/XmlRpc/XmlRpc \
     units/fpc/ZipApp/ZipApp \
     units/fpc/ZipFileX/ZipFileX \
     units/fpc/ZipImport/ZipImport \
@@ -164,6 +166,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/FnMatch \
     -Fu./units/fpc/FormatX \
     -Fu./units/fpc/Fractions \
+    -Fu./units/fpc/Ftplib \
     -Fu./units/fpc/FunctUtils \
     -Fu./units/fpc/Futures \
     -Fu./units/fpc/Gc \
@@ -239,6 +242,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Warnings \
     -Fu./units/fpc/WaveX \
     -Fu./units/fpc/Weakref \
+    -Fu./units/fpc/XmlRpc \
     -Fu./units/fpc/ZipApp \
     -Fu./units/fpc/ZipFileX \
     -Fu./units/fpc/ZipImport \

@@ -685,6 +685,19 @@ required before breadth elsewhere but may be revisited when scheduled.
   .dir/.dat/.bak formats, 18/18 scenario tests plain +
   checked; 18-case differential clean. Gnu/ndbm
   backends remain unavailable (recognized only).
+  **XmlRpc done 2026-12-13** (120th unit overall; see
+  NOTICE.md): CPython 3.12 xmlrpc.client marshalling
+  core (dumps/loads byte-exact, DateTime/Binary
+  wrappers, Fault) + ServerProxy/MultiCall over a
+  transport seam, 44/44 tests plain + checked;
+  44-case differential clean. Built-in HTTP transports
+  remain backend-outstanding.
+  **Ftplib done 2026-12-13** (121st unit overall; see
+  NOTICE.md): CPython 3.12 ftplib protocol core over
+  control-stream + data-connector seams (login,
+  transfers, PASV/EPSV/PORT, MLSD), 21/21 scenario
+  tests plain + checked; 21-case differential clean.
+  Socket/TLS backends remain outstanding.
 
 ## Roadmap priorities (2026-12-11 review)
 

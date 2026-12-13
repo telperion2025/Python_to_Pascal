@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 106 | partial repo port; documented gaps remain |
+| subset | 108 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 16 | portable core possible; OS/external backend needed |
+| needs backend | 14 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -84,7 +84,7 @@ Total inventoried public module names: **212**.
 | `fileinput` | subset | FileInput | lazy iteration state machine + inplace + module state; hooks via GzipX; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `fnmatch` | subset | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | subset | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
-| `ftplib` | needs backend | — | backend required | curated backend |
+| `ftplib` | subset | Ftplib | FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `functools` | subset | FunctUtils | reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred | units/fpc + per-unit NOTICE/header |
 | `gc` | subset | Gc | thresholds/flags/collect counters; no-op collector model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `genericpath` | subset | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -234,7 +234,7 @@ Total inventoried public module names: **212**.
 | `wsgiref` | needs backend | — | backend required | curated backend |
 | `xdrlib` | out of scope | — | not currently targeted | curated scope |
 | `xml` | subset | ElemTree | ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite | units/fpc + per-unit NOTICE/header |
-| `xmlrpc` | needs backend | — | backend required | curated backend |
+| `xmlrpc` | subset | XmlRpc | xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE | units/fpc + per-unit NOTICE/header |
 | `zipapp` | subset | ZipApp | create_archive/get_interpreter over ZipFileX; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `zipfile` | subset | ZipFileX | stored/deflated read/write, zip64 reading; no bzip2/lzma | units/fpc + per-unit NOTICE/header |
 | `zipimport` | subset | ZipImport | zipimporter find_spec/get_source/get_data; no code execution; see NOTICE | units/fpc + per-unit NOTICE/header |
