@@ -104,7 +104,7 @@ Total inventoried public module names: **212**.
 | `imaplib` | needs backend | — | backend required | curated backend |
 | `imghdr` | out of scope | — | not currently targeted | curated scope |
 | `importlib` | subset | Importlib | find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE | units/fpc + per-unit NOTICE/header |
-| `inspect` | subset | Inspect | Parameter/Signature model + formatting/validation, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
+| `inspect` | subset | Inspect | Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
 | `io` | subset | StreamX | byte streams; not full Python IO hierarchy | units/fpc + per-unit NOTICE/header |
 | `ipaddress` | subset | IpAddress | address+network subset; materialized iteration; no hosts() | units/fpc + per-unit NOTICE/header |
 | `itertools` | subset | IterUtils | eager materialised; infinite/lazy forms bounded | units/fpc + per-unit NOTICE/header |

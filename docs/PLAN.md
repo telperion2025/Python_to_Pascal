@@ -615,6 +615,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   Signature model + formatting/validation, fullargspec,
   signature-from-Ast, source lines, descriptor
   predicates), 28/28 tests plain + checked.
+  **Inspect Signature.bind added 2026-12-13** (depth
+  pass on the same unit; see NOTICE.md): _bind state
+  machine transliteration with BoundArguments
+  formatting/args/kwargs/apply_defaults, 40/40 tests.
   **Importlib done 2026-12-13** (116th unit overall; see
   NOTICE.md): CPython 3.12 importlib subset (find_spec
   over dirs/zips, spec_from_file_location, cache name

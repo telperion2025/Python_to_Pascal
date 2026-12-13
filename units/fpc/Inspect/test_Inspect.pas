@@ -17,6 +17,7 @@ var
   Sig: TSignatureInfo;
   Node, FuncNode: TJsonValue;
   Lines: TStringArray;
+  Bnd: TBoundArguments;
   FirstLine: Integer;
   Src: string;
 
@@ -209,6 +210,75 @@ begin
   CheckStr('@dec', Lines[0], 'source decorator line');
   CheckStr('def f(a):', Lines[1], 'source def line');
   CheckStr('    return a', Lines[2], 'source body line');
+
+
+  { Signature.bind (CPython 3.12 probes) }
+  Node := AstParse(
+    'def f(a, b=2, *args, c=3, **kw):' + #10 + '    pass');
+  Sig := SignatureFromDef(
+    JsonGet(Node, 'body').Items[0]);
+  Bnd := SignatureBind(Sig, [JsonInt(1)], JsonNull);
+  CheckStr('<BoundArguments (a=1)>',
+    FormatBoundArguments(Bnd), 'bind simple');
+  CheckStr('[1]', JsonDump(JsonArray(BoundArgs(Bnd))),
+    'bind args');
+  Bnd := SignatureBind(Sig,
+    [JsonInt(1), JsonInt(2), JsonInt(3), JsonInt(4)],
+    JsonObject(['c', 'x'], [JsonInt(5), JsonInt(6)]));
+  CheckStr(
+    '<BoundArguments (a=1, b=2, args=(3, 4), c=5, kw={''x'': 6})>',
+    FormatBoundArguments(Bnd), 'bind full');
+  CheckStr('[1, 2, 3, 4]',
+    JsonDump(JsonArray(BoundArgs(Bnd))), 'bind full args');
+  CheckStr('{"c": 5, "x": 6}',
+    JsonDump(BoundKwargs(Bnd)), 'bind full kwargs');
+  ResetCatch;
+  try
+    SignatureBind(Sig, [], JsonNull);
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('missing a required argument: ''a''',
+    'EInspectTypeError', 'bind missing');
+  ResetCatch;
+  try
+    SignatureBind(Sig, [JsonInt(1), JsonInt(2)],
+      JsonObject(['a'], [JsonInt(3)]));
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('multiple values for argument ''a''',
+    'EInspectTypeError', 'bind multiple values');
+  Bnd := SignatureBindPartial(Sig, [JsonInt(9)], JsonNull);
+  CheckStr('<BoundArguments (a=9)>',
+    FormatBoundArguments(Bnd), 'bind_partial');
+  BoundApplyDefaults(Bnd);
+  CheckStr('{"a": 9, "b": 2, "args": [], "c": 3, "kw": {}}',
+    JsonDump(Bnd.Arguments), 'apply_defaults');
+  Check(BoundArgumentsEqual(
+    SignatureBind(Sig, [JsonInt(9)], JsonNull),
+    SignatureBindPartial(Sig, [JsonInt(9)], JsonNull)),
+    'bound equality');
+  Node := AstParse('def g(x, /, y):' + #10 + '    pass');
+  Sig := SignatureFromDef(JsonGet(Node, 'body').Items[0]);
+  ResetCatch;
+  try
+    SignatureBind(Sig, [],
+      JsonObject(['x', 'y'], [JsonInt(1), JsonInt(2)]));
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('missing a required positional-only argument: ''x''',
+    'EInspectTypeError', 'bind posonly missing');
+  ResetCatch;
+  try
+    SignatureBind(Sig, [JsonInt(1), JsonInt(2)],
+      JsonObject(['x'], [JsonInt(3)]));
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('got an unexpected keyword argument ''x''',
+    'EInspectTypeError', 'bind posonly unexpected');
 
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then

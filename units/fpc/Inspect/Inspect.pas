@@ -25,7 +25,10 @@ unit Inspect;
   is SignatureFromAst/SignatureFromDef only;
   annotation rendering covers common expression forms
   (Name, Constant, Attribute, Subscript, BinOp '|',
-  Tuple, strings) via AstExprRepr. }
+  Tuple, strings) via AstExprRepr. Signature.bind /
+  bind_partial transliterate CPython's _bind state
+  machine including BoundArguments formatting,
+  args/kwargs reconstruction and apply_defaults. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -33,7 +36,7 @@ unit Inspect;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, Json, Ast;
+  SysUtils, Classes, PyTypes, Json, Ast, StringX;
 
 type
   EInspectError = class(Exception);
@@ -89,10 +92,25 @@ function IsClassDesc(const V: TJsonValue): Boolean;
 function IsDataDescriptorDesc(const V: TJsonValue): Boolean;
 function MakeCallableDesc(const CKind: string): TJsonValue;
 
-implementation
+type
+  TBoundArguments = record
+    Signature: TSignatureInfo;
+    Arguments: TJsonValue; { ordered JsonObject }
+  end;
 
-uses
-  StringX;
+function SignatureBind(const Sig: TSignatureInfo;
+  const PosArgs: array of TJsonValue;
+  const KwArgs: TJsonValue): TBoundArguments;
+function SignatureBindPartial(const Sig: TSignatureInfo;
+  const PosArgs: array of TJsonValue;
+  const KwArgs: TJsonValue): TBoundArguments;
+procedure BoundApplyDefaults(var Bound: TBoundArguments);
+function BoundArgs(const Bound: TBoundArguments): TJsonValueArray;
+function BoundKwargs(const Bound: TBoundArguments): TJsonValue;
+function FormatBoundArguments(const Bound: TBoundArguments): string;
+function BoundArgumentsEqual(const A, B: TBoundArguments): Boolean;
+
+implementation
 
 function ReprJsonValue(const V: TJsonValue): string; forward;
 function JoinArr(const Parts: TStringArray;
@@ -292,6 +310,429 @@ begin
       PrevRank := ParamKindRank(Params[I].Kind);
   end;
 end;
+
+
+{ ---- Signature.bind (transliteration of inspect._bind) ---- }
+
+function BindTypeError(const Msg: string): EInspectTypeError;
+begin
+  Result := EInspectTypeError.Create(Msg);
+end;
+
+function KwHasKey(const Kw: TJsonValue;
+  const K: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if Kw.Kind <> jkObject then
+    Exit;
+  for I := 0 to High(Kw.Keys) do
+    if Kw.Keys[I] = K then
+      Exit(True);
+end;
+
+function KwPop(var Kw: TJsonValue;
+  const K: string; out V: TJsonValue): Boolean;
+var
+  I, J: Integer;
+begin
+  Result := False;
+  V := JsonNull;
+  if Kw.Kind <> jkObject then
+    Exit;
+  for I := 0 to High(Kw.Keys) do
+    if Kw.Keys[I] = K then
+    begin
+      V := Kw.Values[I];
+      for J := I to High(Kw.Keys) - 1 do
+      begin
+        Kw.Keys[J] := Kw.Keys[J + 1];
+        Kw.Values[J] := Kw.Values[J + 1];
+      end;
+      SetLength(Kw.Keys, Length(Kw.Keys) - 1);
+      SetLength(Kw.Values, Length(Kw.Values) - 1);
+      Exit(True);
+    end;
+end;
+
+procedure BoundSet(var Bound: TBoundArguments;
+  const K: string; const V: TJsonValue);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Bound.Arguments.Keys) do
+    if Bound.Arguments.Keys[I] = K then
+    begin
+      Bound.Arguments.Values[I] := V;
+      Exit;
+    end;
+  SetLength(Bound.Arguments.Keys,
+    Length(Bound.Arguments.Keys) + 1);
+  SetLength(Bound.Arguments.Values,
+    Length(Bound.Arguments.Values) + 1);
+  Bound.Arguments.Keys[High(Bound.Arguments.Keys)] := K;
+  Bound.Arguments.Values[High(Bound.Arguments.Values)] := V;
+end;
+
+function BoundHas(const Bound: TBoundArguments;
+  const K: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(Bound.Arguments.Keys) do
+    if Bound.Arguments.Keys[I] = K then
+      Exit(True);
+end;
+
+function DoBind(const Sig: TSignatureInfo;
+  const PosArgs: array of TJsonValue;
+  const KwArgsIn: TJsonValue;
+  Partial: Boolean): TBoundArguments;
+var
+  Params: TParameterArray;
+  Kw: TJsonValue;
+  PIdx, AIdx: Integer;
+  ParamExIdx: Integer;
+  HasParamEx: Boolean;
+  PosOnlyInKwargs: TStringArray;
+  KwParam: TParameterInfo;
+  HasKwParam: Boolean;
+  P: TParameterInfo;
+  V: TJsonValue;
+  ArgType: string;
+  Names: string;
+  I: Integer;
+  StartIdx: Integer;
+  Arr: TJsonValueArray;
+
+  function NextParam: Boolean;
+  begin
+    if PIdx <= High(Params) then
+    begin
+      P := Params[PIdx];
+      Inc(PIdx);
+      Result := True;
+    end
+    else
+      Result := False;
+  end;
+
+begin
+  Params := Sig.Params;
+  if KwArgsIn.Kind = jkObject then
+    Kw := JsonObject(System.Copy(KwArgsIn.Keys),
+      System.Copy(KwArgsIn.Values))
+  else
+    Kw := JsonObject(nil, EmptyValArrI);
+  PIdx := 0;
+  AIdx := 0;
+  HasParamEx := False;
+  ParamExIdx := -1;
+  PosOnlyInKwargs := nil;
+  KwParam := Default(TParameterInfo);
+  HasKwParam := False;
+  Result.Signature := Sig;
+  Result.Arguments := JsonObject(nil, EmptyValArrI);
+
+  { phase 1: positional arguments }
+  while True do
+  begin
+    if AIdx > High(PosArgs) then
+    begin
+      if not NextParam then
+        Break;
+      if P.Kind = pkVarPositional then
+        Break;
+      if KwHasKey(Kw, P.Name) then
+      begin
+        if P.Kind = pkPositionalOnly then
+        begin
+          if not P.HasDefault then
+            raise BindTypeError(Format(
+              'missing a required positional-only argument: %s',
+              [PythonReprStr(P.Name)]));
+          SetLength(PosOnlyInKwargs,
+            Length(PosOnlyInKwargs) + 1);
+          PosOnlyInKwargs[High(PosOnlyInKwargs)] := P.Name;
+          Continue;
+        end;
+        ParamExIdx := PIdx - 1;
+        HasParamEx := True;
+        Break;
+      end;
+      if (P.Kind = pkVarKeyword) or P.HasDefault then
+      begin
+        ParamExIdx := PIdx - 1;
+        HasParamEx := True;
+        Break;
+      end;
+      if Partial then
+      begin
+        ParamExIdx := PIdx - 1;
+        HasParamEx := True;
+        Break;
+      end;
+      if P.Kind = pkKeywordOnly then
+        ArgType := ' keyword-only'
+      else
+        ArgType := '';
+      raise BindTypeError(Format(
+        'missing a required%s argument: %s',
+        [ArgType, PythonReprStr(P.Name)]));
+    end
+    else
+    begin
+      if not NextParam then
+        raise BindTypeError('too many positional arguments');
+      if (P.Kind = pkVarKeyword) or
+        (P.Kind = pkKeywordOnly) then
+        raise BindTypeError('too many positional arguments');
+      if P.Kind = pkVarPositional then
+      begin
+        Arr := nil;
+        while AIdx <= High(PosArgs) do
+        begin
+          SetLength(Arr, Length(Arr) + 1);
+          Arr[High(Arr)] := PosArgs[AIdx];
+          Inc(AIdx);
+        end;
+        BoundSet(Result, P.Name, JsonArray(Arr));
+        Break;
+      end;
+      if KwHasKey(Kw, P.Name) and
+        (P.Kind <> pkPositionalOnly) then
+        raise BindTypeError(Format(
+          'multiple values for argument %s',
+          [PythonReprStr(P.Name)]));
+      BoundSet(Result, P.Name, PosArgs[AIdx]);
+      Inc(AIdx);
+    end;
+  end;
+
+  { phase 2: remaining parameters, processing keywords }
+  if HasParamEx then
+    StartIdx := ParamExIdx
+  else
+    StartIdx := PIdx;
+  for I := StartIdx to High(Params) do
+  begin
+    P := Params[I];
+    if P.Kind = pkVarKeyword then
+    begin
+      KwParam := P;
+      HasKwParam := True;
+      Continue;
+    end;
+    if P.Kind = pkVarPositional then
+      Continue;
+    if KwPop(Kw, P.Name, V) then
+      BoundSet(Result, P.Name, V)
+    else
+    begin
+      if (not Partial) and (not P.HasDefault) then
+        raise BindTypeError(Format(
+          'missing a required argument: %s',
+          [PythonReprStr(P.Name)]));
+    end;
+  end;
+
+  if Kw.Kind = jkObject then
+    if Length(Kw.Keys) > 0 then
+    begin
+      if HasKwParam then
+        BoundSet(Result, KwParam.Name, Kw)
+      else if Length(PosOnlyInKwargs) > 0 then
+      begin
+        Names := '';
+        for I := 0 to High(PosOnlyInKwargs) do
+        begin
+          if I > 0 then
+            Names := Names + ', ';
+          Names := Names + PosOnlyInKwargs[I];
+        end;
+        raise BindTypeError(Format(
+          'got some positional-only arguments passed as keyword arguments: %s',
+          [PythonReprStr(Names)]));
+      end
+      else
+        raise BindTypeError(Format(
+          'got an unexpected keyword argument %s',
+          [PythonReprStr(Kw.Keys[0])]));
+    end;
+end;
+
+function SignatureBind(const Sig: TSignatureInfo;
+  const PosArgs: array of TJsonValue;
+  const KwArgs: TJsonValue): TBoundArguments;
+begin
+  Result := DoBind(Sig, PosArgs, KwArgs, False);
+end;
+
+function SignatureBindPartial(const Sig: TSignatureInfo;
+  const PosArgs: array of TJsonValue;
+  const KwArgs: TJsonValue): TBoundArguments;
+begin
+  Result := DoBind(Sig, PosArgs, KwArgs, True);
+end;
+
+procedure BoundApplyDefaults(var Bound: TBoundArguments);
+var
+  I: Integer;
+  P: TParameterInfo;
+  NewArgs: TJsonValue;
+begin
+  NewArgs := JsonObject(nil, EmptyValArrI);
+  for I := 0 to High(Bound.Signature.Params) do
+  begin
+    P := Bound.Signature.Params[I];
+    if BoundHas(Bound, P.Name) then
+      ObjSet(NewArgs, P.Name, JsonGet(Bound.Arguments, P.Name))
+    else if P.HasDefault then
+      ObjSet(NewArgs, P.Name, P.Default)
+    else if P.Kind = pkVarPositional then
+      ObjSet(NewArgs, P.Name, JsonArray(EmptyValArrI))
+    else if P.Kind = pkVarKeyword then
+      ObjSet(NewArgs, P.Name, JsonObject(nil, EmptyValArrI));
+  end;
+  Bound.Arguments := NewArgs;
+end;
+
+function BoundArgs(const Bound: TBoundArguments): TJsonValueArray;
+var
+  I, J: Integer;
+  P: TParameterInfo;
+  V: TJsonValue;
+begin
+  Result := nil;
+  for I := 0 to High(Bound.Signature.Params) do
+  begin
+    P := Bound.Signature.Params[I];
+    if (P.Kind = pkVarKeyword) or
+      (P.Kind = pkKeywordOnly) then
+      Break;
+    if not BoundHas(Bound, P.Name) then
+      Break;
+    V := JsonGet(Bound.Arguments, P.Name);
+    if P.Kind = pkVarPositional then
+    begin
+      for J := 0 to High(V.Items) do
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := V.Items[J];
+      end;
+    end
+    else
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := V;
+    end;
+  end;
+end;
+
+function BoundKwargs(const Bound: TBoundArguments): TJsonValue;
+var
+  I, J: Integer;
+  P: TParameterInfo;
+  Started: Boolean;
+  V: TJsonValue;
+begin
+  Result := JsonObject(nil, EmptyValArrI);
+  Started := False;
+  for I := 0 to High(Bound.Signature.Params) do
+  begin
+    P := Bound.Signature.Params[I];
+    if not Started then
+    begin
+      if (P.Kind = pkVarKeyword) or
+        (P.Kind = pkKeywordOnly) then
+        Started := True
+      else if not BoundHas(Bound, P.Name) then
+      begin
+        Started := True;
+        Continue;
+      end;
+    end;
+    if not Started then
+      Continue;
+    if BoundHas(Bound, P.Name) then
+    begin
+      V := JsonGet(Bound.Arguments, P.Name);
+      if P.Kind = pkVarKeyword then
+      begin
+        for J := 0 to High(V.Keys) do
+          ObjSet(Result, V.Keys[J], V.Values[J]);
+      end
+      else
+        ObjSet(Result, P.Name, V);
+    end;
+  end;
+end;
+
+function BoundValueRepr(const Bound: TBoundArguments;
+  const K: string): string;
+var
+  I, J: Integer;
+  V: TJsonValue;
+  Parts: TStringArray;
+begin
+  V := JsonGet(Bound.Arguments, K);
+  for I := 0 to High(Bound.Signature.Params) do
+    if (Bound.Signature.Params[I].Name = K) and
+      (Bound.Signature.Params[I].Kind = pkVarPositional) then
+    begin
+      Parts := nil;
+      for J := 0 to High(V.Items) do
+      begin
+        SetLength(Parts, Length(Parts) + 1);
+        Parts[High(Parts)] := ReprJsonValue(V.Items[J]);
+      end;
+      if Length(Parts) = 1 then
+        Exit('(' + Parts[0] + ',)');
+      Exit('(' + JoinArr(Parts, ', ') + ')');
+    end;
+  Result := ReprJsonValue(V);
+end;
+
+function FormatBoundArguments(
+  const Bound: TBoundArguments): string;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  Parts := nil;
+  for I := 0 to High(Bound.Arguments.Keys) do
+  begin
+    SetLength(Parts, Length(Parts) + 1);
+    Parts[High(Parts)] := Bound.Arguments.Keys[I] + '=' +
+      BoundValueRepr(Bound, Bound.Arguments.Keys[I]);
+  end;
+  Result := '<BoundArguments (' +
+    JoinArr(Parts, ', ') + ')>';
+end;
+
+function BoundArgumentsEqual(const A, B: TBoundArguments): Boolean;
+var
+  I: Integer;
+begin
+  if FormatSignature(A.Signature) <>
+    FormatSignature(B.Signature) then
+    Exit(False);
+  if Length(A.Arguments.Keys) <>
+    Length(B.Arguments.Keys) then
+    Exit(False);
+  for I := 0 to High(A.Arguments.Keys) do
+  begin
+    if A.Arguments.Keys[I] <> B.Arguments.Keys[I] then
+      Exit(False);
+    if ReprJsonValue(A.Arguments.Values[I]) <>
+      ReprJsonValue(B.Arguments.Values[I]) then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
 
 function KindDisplay(K: TParamKind): string;
 begin
