@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 81 | partial repo port; documented gaps remain |
-| missing | 22 | no repo/shipped unit identified |
+| subset | 83 | partial repo port; documented gaps remain |
+| missing | 20 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -169,8 +169,8 @@ Total inventoried public module names: **212**.
 | `runpy` | out of scope | — | not currently targeted | curated scope |
 | `sched` | subset | Sched | heap scheduler with injectable clock/delay; Pointer-arg actions; single-threaded | units/fpc + per-unit NOTICE/header |
 | `secrets` | subset | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
-| `select` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `selectors` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `select` | subset | Selectors | poll backend shared with selectors; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `selectors` | subset | Selectors | PollSelector + select()/poll over FpPoll; fd-based; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `shelve` | needs backend | — | backend required | curated backend |
 | `shlex` | subset | Shlex | string split/quote/join + string lexer; no streams/punctuation | units/fpc + per-unit NOTICE/header |
 | `shutil` | subset | Shutil | copy/move/copytree/rmtree/which/disk_usage; no make_archive/chown | units/fpc + per-unit NOTICE/header |

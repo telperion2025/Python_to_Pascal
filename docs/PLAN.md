@@ -521,6 +521,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 platform subset (uname fields
   via libc, processor via uname -p, mac_ver via sw_vers,
   composite platform string), 23/23 tests plain + checked.
+  **Selectors done 2026-12-13** (97th unit overall; see
+  NOTICE.md): CPython 3.12 selectors/select subset on a
+  poll backend (PollSelector, select(), poll object),
+  34/34 tests plain + checked over real pipes.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

@@ -112,6 +112,8 @@ REPO_MODULES = {
     "pickletools": ("PickleTools", "subset", "genops/dis/optimize with generated opcode table; see NOTICE"),
     "timeit": ("TimeIt", "subset", "Timer/repeat/autorange with injectable clock; callable statements only; see NOTICE"),
     "platform": ("Platform", "subset", "uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE"),
+    "selectors": ("Selectors", "subset", "PollSelector + select()/poll over FpPoll; fd-based; see NOTICE"),
+    "select": ("Selectors", "subset", "poll backend shared with selectors; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

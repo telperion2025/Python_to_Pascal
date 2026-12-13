@@ -76,6 +76,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/ReprLib/ReprLib \
     units/fpc/Sched/Sched \
     units/fpc/Secrets/Secrets \
+    units/fpc/Selectors/Selectors \
     units/fpc/Shlex/Shlex \
     units/fpc/Shutil/Shutil \
     units/fpc/Sqlite3/Sqlite3 \
@@ -176,6 +177,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ReprLib \
     -Fu./units/fpc/Sched \
     -Fu./units/fpc/Secrets \
+    -Fu./units/fpc/Selectors \
     -Fu./units/fpc/Shlex \
     -Fu./units/fpc/Shutil \
     -Fu./units/fpc/Sqlite3 \
