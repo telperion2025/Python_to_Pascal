@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 102 | partial repo port; documented gaps remain |
-| missing | 1 | no repo/shipped unit identified |
+| subset | 103 | partial repo port; documented gaps remain |
+| missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -73,7 +73,7 @@ Total inventoried public module names: **212**.
 | `difflib` | subset | DiffLib | SequenceMatcher + unified_diff + get_close_matches; no Differ/HtmlDiff | units/fpc + per-unit NOTICE/header |
 | `dis` | out of scope | — | not currently targeted | curated scope |
 | `doctest` | out of scope | — | not currently targeted | curated scope |
-| `email` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `email` | subset | Email | headers/addresses/dates/RFC2047/multipart/transfer-decode/building per NOTICE; defect collection gaps | units/fpc + per-unit NOTICE/header |
 | `encodings` | subset | Encodings | 48 charmaps + aliases + punycode + idna (NFKC 3.2.0 nameprep); CJK multibyte codecs not registered per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ensurepip` | out of scope | — | not currently targeted | curated scope |
 | `enum` | subset | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE | units/fpc + per-unit NOTICE/header |

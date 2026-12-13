@@ -606,6 +606,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   over dirs/zips, spec_from_file_location, cache name
   mapping, PEP 263 decode_source, resolve_name),
   51/51 tests plain + checked.
+  **Email done 2026-12-13** (117th unit overall; see
+  NOTICE.md): CPython 3.12 email subset (header/address/
+  date parsing, RFC 2047, multipart, transfer decoding,
+  EmailMessage-style building), 40/40 tests plain +
+  checked. With this unit every CPython 3.12 stdlib
+  module has at least a subset port (coverage 'missing'
+  reaches 0); remaining work is deepening subsets.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),

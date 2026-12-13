@@ -26,6 +26,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/DecimalX/DecimalX \
     units/fpc/DiffLib/DiffLib \
     units/fpc/ElemTree/ElemTree \
+    units/fpc/Email/Email \
     units/fpc/Encodings/Encodings \
     units/fpc/Enum/Enum \
     units/fpc/FileCmp/FileCmp \
@@ -152,6 +153,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/DecimalX \
     -Fu./units/fpc/DiffLib \
     -Fu./units/fpc/ElemTree \
+    -Fu./units/fpc/Email \
     -Fu./units/fpc/Encodings \
     -Fu./units/fpc/Enum \
     -Fu./units/fpc/FileCmp \

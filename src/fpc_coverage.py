@@ -45,6 +45,7 @@ REPO_MODULES = {
     "code": ("Code", "subset", "compile_command classification + interactive interpreter/console over injected runner per NOTICE"),
     "inspect": ("Inspect", "subset", "Parameter/Signature model + formatting/validation, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE"),
     "importlib": ("Importlib", "subset", "find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE"),
+    "email": ("Email", "subset", "headers/addresses/dates/RFC2047/multipart/transfer-decode/building per NOTICE; defect collection gaps"),
     "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),
