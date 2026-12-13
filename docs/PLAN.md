@@ -601,6 +601,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   Signature model + formatting/validation, fullargspec,
   signature-from-Ast, source lines, descriptor
   predicates), 28/28 tests plain + checked.
+  **Importlib done 2026-12-13** (116th unit overall; see
+  NOTICE.md): CPython 3.12 importlib subset (find_spec
+  over dirs/zips, spec_from_file_location, cache name
+  mapping, PEP 263 decode_source, resolve_name),
+  51/51 tests plain + checked.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),

@@ -48,6 +48,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Html/Html \
     units/fpc/Html/HtmlTables \
     units/fpc/HtmlParser/HtmlParser \
+    units/fpc/Importlib/Importlib \
     units/fpc/Inspect/Inspect \
     units/fpc/IpAddress/IpAddress \
     units/fpc/IterUtils/IterUtils \
@@ -172,6 +173,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Heap \
     -Fu./units/fpc/Html \
     -Fu./units/fpc/HtmlParser \
+    -Fu./units/fpc/Importlib \
     -Fu./units/fpc/Inspect \
     -Fu./units/fpc/IpAddress \
     -Fu./units/fpc/IterUtils \

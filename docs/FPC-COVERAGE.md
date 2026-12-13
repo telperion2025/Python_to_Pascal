@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 101 | partial repo port; documented gaps remain |
-| missing | 2 | no repo/shipped unit identified |
+| subset | 102 | partial repo port; documented gaps remain |
+| missing | 1 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -103,7 +103,7 @@ Total inventoried public module names: **212**.
 | `idlelib` | out of scope | — | not currently targeted | curated scope |
 | `imaplib` | needs backend | — | backend required | curated backend |
 | `imghdr` | out of scope | — | not currently targeted | curated scope |
-| `importlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `importlib` | subset | Importlib | find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE | units/fpc + per-unit NOTICE/header |
 | `inspect` | subset | Inspect | Parameter/Signature model + formatting/validation, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
 | `io` | subset | StreamX | byte streams; not full Python IO hierarchy | units/fpc + per-unit NOTICE/header |
 | `ipaddress` | subset | IpAddress | address+network subset; materialized iteration; no hosts() | units/fpc + per-unit NOTICE/header |
