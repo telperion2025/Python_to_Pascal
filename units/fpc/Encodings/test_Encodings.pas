@@ -117,13 +117,12 @@ begin
   CheckStr('punycode', LookupCodec('punycode').Name, 'punycode');
   CheckStr('idna', LookupCodec('idna').Name, 'idna');
   CheckStr('cp866', LookupCodec('866').Name, 'alias 866');
-  ResetCatch;
-  try
-    LookupCodec('shift_jis');
-  except
-    on E: Exception do Capture(E);
-  end;
-  CheckErr('unknown encoding: shift_jis', 'shift_jis gap');
+  CheckStr('shift_jis', LookupCodec('shift_jis').Name,
+    'shift_jis registered');
+  CheckStr('shift_jis', LookupCodec('sjis').Name, 'alias sjis');
+  CheckStr('big5', LookupCodec('big5').Name, 'big5 registered');
+  CheckStr('iso2022_jp', LookupCodec('iso2022_jp').Name,
+    'iso2022_jp registered');
 
   CheckBytes('81', CodecEncodeText('' + Chr(195) + '' + Chr(188) + '', 'cp437', 'strict'), 'enc cp437 ''' + Chr(195) + '' + Chr(188) + '''');
   CheckBytes('c16fc2', CodecEncodeText('A' + Chr(228) + '' + Chr(184) + '' + Chr(173) + 'B', 'cp500', 'replace'), 'enc cp500 ''A' + Chr(228) + '' + Chr(184) + '' + Chr(173) + 'B''');
@@ -278,6 +277,91 @@ begin
   end;
   CheckErr('Unsupported error handling ignore', 'dec idna b''xn--bcher-kva.de''');
 
+  CheckBytes('82a0', CodecEncodeText('' + Chr(227) + '' + Chr(129) + '' + Chr(130) + '', 'shift_jis', 'strict'), 'cjk enc');
+  CheckBytes('a4a2', CodecEncodeText('' + Chr(227) + '' + Chr(129) + '' + Chr(130) + '', 'euc_jp', 'strict'), 'cjk enc');
+  CheckBytes('1b244224221b2842', CodecEncodeText('' + Chr(227) + '' + Chr(129) + '' + Chr(130) + '', 'iso2022_jp', 'strict'), 'cjk enc');
+  CheckBytes('d6d0', CodecEncodeText('' + Chr(228) + '' + Chr(184) + '' + Chr(173) + '', 'gb2312', 'strict'), 'cjk enc');
+  CheckBytes('a4a4', CodecEncodeText('' + Chr(228) + '' + Chr(184) + '' + Chr(173) + '', 'big5', 'strict'), 'cjk enc');
+  CheckBytes('7e7b56507e7d', CodecEncodeText('' + Chr(228) + '' + Chr(184) + '' + Chr(173) + '', 'hz', 'strict'), 'cjk enc');
+  CheckBytes('d6d0', CodecEncodeText('' + Chr(228) + '' + Chr(184) + '' + Chr(173) + '', 'gbk', 'strict'), 'cjk enc');
+  CheckBytes('c7d1', CodecEncodeText('' + Chr(237) + '' + Chr(149) + '' + Chr(156) + '', 'euc_kr', 'strict'), 'cjk enc');
+  CheckBytes('d065', CodecEncodeText('' + Chr(237) + '' + Chr(149) + '' + Chr(156) + '', 'johab', 'strict'), 'cjk enc');
+  CheckBytes('1b284a5c1b2842', CodecEncodeText('' + Chr(194) + '' + Chr(165) + '', 'iso2022_jp', 'strict'), 'cjk enc');
+  CheckBytes('8eb6', CodecEncodeText('' + Chr(239) + '' + Chr(189) + '' + Chr(182) + '', 'euc_jp', 'strict'), 'cjk enc');
+  CheckText('e38182', CodecDecodeBytes(SB('' + Chr(130) + '' + Chr(160) + ''), 'shift_jis', 'strict'), 'cjk dec');
+  CheckText('e38182', CodecDecodeBytes(SB('' + Chr(164) + '' + Chr(162) + ''), 'euc_jp', 'strict'), 'cjk dec');
+  CheckText('efbdb6', CodecDecodeBytes(SB('' + Chr(142) + '' + Chr(182) + ''), 'euc_jp', 'strict'), 'cjk dec');
+  CheckText('7e', CodecDecodeBytes(SB('' + Chr(143) + '' + Chr(162) + '' + Chr(183) + ''), 'euc_jp', 'strict'), 'cjk dec');
+  CheckText('e38182', CodecDecodeBytes(SB('' + Chr(27) + '$B$"' + Chr(27) + '(B'), 'iso2022_jp', 'strict'), 'cjk dec');
+  CheckText('ed959c', CodecDecodeBytes(SB('' + Chr(199) + '' + Chr(209) + ''), 'euc_kr', 'strict'), 'cjk dec');
+  CheckText('e5958a', CodecDecodeBytes(SB('' + Chr(176) + '' + Chr(161) + ''), 'gb2312', 'strict'), 'cjk dec');
+  CheckText('e4b882', CodecDecodeBytes(SB('' + Chr(129) + '@'), 'gbk', 'strict'), 'cjk dec');
+  CheckText('e4b880', CodecDecodeBytes(SB('' + Chr(164) + '@'), 'big5', 'strict'), 'cjk dec');
+  CheckText('e88eab', CodecDecodeBytes(SB('~{D*~}'), 'hz', 'strict'), 'cjk dec');
+  CheckText('e38080', CodecDecodeBytes(SB('' + Chr(132) + 'A'), 'johab', 'strict'), 'cjk dec');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB('' + Chr(255) + ''), 'shift_jis', 'strict');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''shift_jis'' codec can''t decode byte 0xff in position 0: illegal multibyte sequence', 'cjk dec err');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB('' + Chr(130) + ''), 'shift_jis', 'strict');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''shift_jis'' codec can''t decode byte 0x82 in position 0: incomplete multibyte sequence', 'cjk dec err');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB('' + Chr(235) + ''), 'shift_jis', 'strict');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''shift_jis'' codec can''t decode byte 0xeb in position 0: illegal multibyte sequence', 'cjk dec err');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB('' + Chr(128) + ''), 'euc_kr', 'strict');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''euc_kr'' codec can''t decode byte 0x80 in position 0: incomplete multibyte sequence', 'cjk dec err');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB('' + Chr(128) + ''), 'gb2312', 'strict');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''gb2312'' codec can''t decode byte 0x80 in position 0: incomplete multibyte sequence', 'cjk dec err');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB('' + Chr(128) + ''), 'euc_jp', 'strict');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''euc_jp'' codec can''t decode byte 0x80 in position 0: incomplete multibyte sequence', 'cjk dec err');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB('' + Chr(27) + '(I6'), 'iso2022_jp', 'strict');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''iso2022_jp'' codec can''t decode bytes in position 0-2: illegal multibyte sequence', 'cjk dec err');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB('~x'), 'hz', 'strict');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''hz'' codec can''t decode byte 0x7e in position 0: illegal multibyte sequence', 'cjk dec err');
+  ResetCatch;
+  try
+    CodecEncodeText('' + Chr(240) + '' + Chr(159) + '' + Chr(152) + '' + Chr(128) + '', 'euc_jp', 'strict');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''euc_jp'' codec can''t encode character ''' + Chr(92) + 'U0001f600'' in position 0: illegal multibyte sequence', 'cjk enc err');
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

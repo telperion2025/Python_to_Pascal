@@ -611,6 +611,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   over dirs/zips, spec_from_file_location, cache name
   mapping, PEP 263 decode_source, resolve_name),
   51/51 tests plain + checked.
+  **Encodings CJK codecs added 2026-12-13** (depth pass
+  on the same unit; see NOTICE.md): shift_jis, euc_jp,
+  iso2022_jp, euc_kr, gb2312, gbk, big5, hz, johab with
+  generated tables, 99/99 tests plain + checked;
+  2,921-case CJK differential clean.
   **Email done 2026-12-13** (117th unit overall; see
   NOTICE.md): CPython 3.12 email subset (header/address/
   date parsing, RFC 2047, multipart, transfer decoding,
