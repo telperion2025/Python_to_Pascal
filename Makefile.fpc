@@ -20,6 +20,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Copy/Copy \
     units/fpc/CopyReg/CopyReg \
     units/fpc/Csv/Csv \
+    units/fpc/Dataclasses/Dataclasses \
     units/fpc/DateTimeX/DateTimeX \
     units/fpc/DecimalX/DecimalX \
     units/fpc/DiffLib/DiffLib \
@@ -141,6 +142,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Copy \
     -Fu./units/fpc/CopyReg \
     -Fu./units/fpc/Csv \
+    -Fu./units/fpc/Dataclasses \
     -Fu./units/fpc/DateTimeX \
     -Fu./units/fpc/DecimalX \
     -Fu./units/fpc/DiffLib \

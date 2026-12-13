@@ -581,6 +581,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   recursive-descent parser to TJsonValue trees,
   ast.dump transliteration), 78/78 tests plain +
   checked; 162-case differential clean.
+  **Dataclasses done 2026-12-13** (112th unit overall; see
+  NOTICE.md): CPython 3.12 dataclasses subset (explicit
+  field registration, init binding, repr/eq/order/hash,
+  frozen, InitVar/ClassVar/kw_only, asdict/replace),
+  33/33 tests plain + checked.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),

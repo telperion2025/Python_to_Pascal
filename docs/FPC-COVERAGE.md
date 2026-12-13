@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 97 | partial repo port; documented gaps remain |
-| missing | 6 | no repo/shipped unit identified |
+| subset | 98 | partial repo port; documented gaps remain |
+| missing | 5 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -66,7 +66,7 @@ Total inventoried public module names: **212**.
 | `csv` | subset | Csv | in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations | units/fpc + per-unit NOTICE/header |
 | `ctypes` | RTL already | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
 | `curses` | needs backend | — | backend required | curated backend |
-| `dataclasses` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `dataclasses` | subset | Dataclasses | explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE | units/fpc + per-unit NOTICE/header |
 | `datetime` | subset | DateTimeX | naive + fixed-offset; no tz database/DST; documented ISO/strftime scope | units/fpc + per-unit NOTICE/header |
 | `dbm` | needs backend | — | backend required | curated backend |
 | `decimal` | subset | DecimalX | documented context arithmetic subset | units/fpc + per-unit NOTICE/header |
