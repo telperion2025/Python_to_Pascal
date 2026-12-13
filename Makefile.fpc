@@ -23,6 +23,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Csv/Csv \
     units/fpc/Dataclasses/Dataclasses \
     units/fpc/DateTimeX/DateTimeX \
+    units/fpc/Dbm/Dbm \
     units/fpc/DecimalX/DecimalX \
     units/fpc/DiffLib/DiffLib \
     units/fpc/ElemTree/ElemTree \
@@ -151,6 +152,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Csv \
     -Fu./units/fpc/Dataclasses \
     -Fu./units/fpc/DateTimeX \
+    -Fu./units/fpc/Dbm \
     -Fu./units/fpc/DecimalX \
     -Fu./units/fpc/DiffLib \
     -Fu./units/fpc/ElemTree \

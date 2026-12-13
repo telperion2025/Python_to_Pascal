@@ -1,0 +1,1005 @@
+program test_Dbm;
+
+{ Console test runner for Dbm. Expected values from
+  real CPython 3.12 dbm.dumb/shelve probed 2026-12-13
+  (file formats compared byte-exactly).
+  Exits 0 on success, 1 on failure. }
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+uses SysUtils, Classes, PyTypes, StringX, Json, Ast, Pickle, Dbm;
+var Total, Bad, CaseNo: Integer;
+var DB: TDumbDbm;
+var SH: TShelf;
+var Acc: string;
+var PV0, PV1, PV2, PV3, PV4, PV5, PV6, PV7, PV8, PV9, PV10, PV11, PV12, PV13, PV14, PV15: TPickleValue;
+function HexOf(const B: TByteArray): string;
+const H: string = '0123456789abcdef';
+var I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(B) do
+    Result := Result + H[(B[I] shr 4) + 1] + H[(B[I] and 15) + 1];
+end;
+function StrBytesOf(const S: string): TByteArray;
+var I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, System.Length(S));
+  for I := 1 to System.Length(S) do Result[I-1] := Byte(S[I]);
+end;
+function ErrCat(E: Exception): string;
+begin
+  if E is EDbmKeyError then Result := 'KeyError'
+  else if E is EDbmValueError then Result := 'ValueError'
+  else if E is EDbmError then Result := 'error'
+  else if E is EDbmOSError then
+  begin
+    if Copy(E.Message, 1, 8) = '[Errno 2' then Result := 'FileNotFoundError' else Result := 'OSError';
+  end
+  else if E is EPickleError then Result := 'EPickleError'
+  else Result := E.ClassName;
+end;
+procedure Chk(const Got, Exp: string);
+begin Inc(Total);
+  if Got <> Exp then begin Inc(Bad); WriteLn('MISMATCH case=', CaseNo, #10, ' exp=[', Exp, ']', #10, ' got=[', Got, ']'); end;
+end;
+function FileHex(const Name: string): string;
+var FS: TFileStream; B: TByteArray; N: Int64;
+begin
+  if not FileExists(Name) then Exit('NONE');
+  FS := TFileStream.Create(Name, fmOpenRead or fmShareDenyNone);
+  try
+    N := FS.Size;
+    B := nil;
+    if N > 0 then begin SetLength(B, N); FS.Read(B[0], N); end;
+    Result := HexOf(B);
+  finally FS.Free; end;
+end;
+procedure CleanFiles;
+var Suf: TStringArray; I: Integer;
+begin
+  Suf := nil;
+  SetLength(Suf, 6);
+  Suf[0] := ''; Suf[1] := '.dat'; Suf[2] := '.dir'; Suf[3] := '.bak'; Suf[4] := '.pag'; Suf[5] := '.db';
+  for I := 0 to High(Suf) do SysUtils.DeleteFile('dbtest' + Suf[I]);
+  SysUtils.DeleteFile('junkfile');
+  SysUtils.DeleteFile('gnufile');
+end;
+procedure AddLog(const S: string);
+begin
+  if Acc <> '' then Acc := Acc + #10;
+  Acc := Acc + S;
+end;
+
+
+function JoinHexKeys(const Keys: TStringArray): string;
+var I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Keys) do
+  begin
+    if I > 0 then Result := Result + '|';
+    Result := Result + HexOf(StrBytesOf(Keys[I]));
+  end;
+end;
+function JoinHexItems(D: TDumbDbm): string;
+var Items: TDbmItemArray; I: Integer;
+begin
+  Items := D.ItemsList;
+  Result := '';
+  for I := 0 to High(Items) do
+  begin
+    if I > 0 then Result := Result + '|';
+    Result := Result + HexOf(StrBytesOf(Items[I].Key)) + '=' + HexOf(StrBytesOf(Items[I].Value));
+  end;
+end;
+function BoolDigit(B: Boolean): string;
+begin if B then Result := '1' else Result := '0'; end;
+procedure WriteBytesToFile(const Name: string; const B: TByteArray);
+var FS: TFileStream;
+begin
+  FS := TFileStream.Create(Name, fmCreate or fmShareDenyNone);
+  try
+    if System.Length(B) > 0 then FS.Write(B[0], System.Length(B));
+  finally FS.Free; end;
+end;
+function WhichDbText(const Name: string): string;
+var Known: Boolean; R: string;
+begin
+  R := DbmWhichDb(Name, Known);
+  if Known then Result := R else Result := 'None';
+end;
+
+procedure Chunk0;
+begin
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'c');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('key1', 'value1');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('key2', 'textval');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('keys ' + JoinHexKeys(DB.KeysList));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('key1'))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('len ' + IntToStr(DB.Count));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('contains ' + BoolDigit(DB.Contains('key2')));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('contains ' + BoolDigit(DB.Contains('nope')));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('key1', 'v2-longer-value');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.bak ' + FileHex('dbtest.bak'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dat ' + FileHex('dbtest.dat'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('whichdb ' + WhichDbText('dbtest'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB := DumbOpen('dbtest', 'r');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('key1'))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('key2'))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'open ok' + Chr(10) + 'set ok' + Chr(10) + 'set ok' + Chr(10) + 'keys 6b657931|6b657932' + Chr(10) + 'get 76616c756531' + Chr(10) + 'len 2' + Chr(10) + 'contains 1' + Chr(10) + 'contains 0' + Chr(10) + 'file.dir 276b657931272c2028302c2036290a276b657932272c20283531322c2037290a' + Chr(10) + 'set ok' + Chr(10) + 'file.dir 276b657931272c2028302c2036290a276b657932272c20283531322c2037290a' + Chr(10) + 'close ok' + Chr(10) + 'file.dir 276b657931272c2028302c203135290a276b657932272c20283531322c2037290a' + Chr(10) + 'file.bak 276b657931272c2028302c2036290a276b657932272c20283531322c2037290a' + Chr(10) + 'file.dat 76322d6c6f6e6765722d76616c756500000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007465787476616c' + Chr(10) + 'whichdb dbm.dumb' + Chr(10) + 'open ok' + Chr(10) + 'get 76322d6c6f6e6765722d76616c7565' + Chr(10) + 'get 7465787476616c' + Chr(10) + 'close ok');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'c');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a', 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a', 'short');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('a'))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a', 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('a'))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dat ' + FileHex('dbtest.dat'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'open ok' + Chr(10) + 'set ok' + Chr(10) + 'set ok' + Chr(10) + 'get 73686f7274' + Chr(10) + 'set ok' + Chr(10) + 'get 797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979' + Chr(10) + 'close ok' + Chr(10) + 'file.dir 2761272c20283531322c20363030290a' + Chr(10) + 'file.dat 73686f7274787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979797979');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+end;
+
+procedure Chunk1;
+begin
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'c');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a', '1');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('b', '2');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.DelItem('a');
+    AddLog('del ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('keys ' + JoinHexKeys(DB.KeysList));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.bak ' + FileHex('dbtest.bak'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'open ok' + Chr(10) + 'set ok' + Chr(10) + 'set ok' + Chr(10) + 'del ok' + Chr(10) + 'keys 62' + Chr(10) + 'file.dir 2762272c20283531322c2031290a' + Chr(10) + 'close ok' + Chr(10) + 'file.dir 2762272c20283531322c2031290a' + Chr(10) + 'file.bak 2762272c20283531322c2031290a');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'c');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a', '1');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB := DumbOpen('dbtest', 'r');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('x', 'y');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.DelItem('a');
+    AddLog('del ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('a'))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'open ok' + Chr(10) + 'set ok' + Chr(10) + 'close ok' + Chr(10) + 'open ok' + Chr(10) + 'ERR OSError The database is opened for reading only' + Chr(10) + 'ERR OSError The database is opened for reading only' + Chr(10) + 'get 31' + Chr(10) + 'close ok');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'c');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a', '1');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB := DumbOpen('dbtest', 'n');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('keys ' + JoinHexKeys(DB.KeysList));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('len ' + IntToStr(DB.Count));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'open ok' + Chr(10) + 'set ok' + Chr(10) + 'close ok' + Chr(10) + 'open ok' + Chr(10) + 'keys ' + Chr(10) + 'len 0' + Chr(10) + 'close ok' + Chr(10) + 'file.dir ');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'w');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'ERR FileNotFoundError [Errno 2] No such file or directory: b''dbtest.dat''');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+end;
+
+procedure Chunk2;
+begin
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'c');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a', '1');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    SysUtils.DeleteFile('dbtest.dir');
+    AddLog('delfile ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB := DumbOpen('dbtest', 'r');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'open ok' + Chr(10) + 'set ok' + Chr(10) + 'close ok' + Chr(10) + 'delfile ok' + Chr(10) + 'ERR FileNotFoundError [Errno 2] No such file or directory: b''dbtest.dir''');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'x');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'ERR ValueError Flag must be one of ''r'', ''w'', ''c'', or ''n''');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'c');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('missing'))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.DelItem('missing');
+    AddLog('del ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('', 'emptykey');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem(''))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('keys ' + JoinHexKeys(DB.KeysList));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'open ok' + Chr(10) + 'ERR KeyError b''missing''' + Chr(10) + 'ERR KeyError b''missing''' + Chr(10) + 'set ok' + Chr(10) + 'get 656d7074796b6579' + Chr(10) + 'keys ' + Chr(10) + 'close ok');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'c');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('' + Chr(255) + '' + Chr(254) + '', '' + Chr(0) + '' + Chr(1) + '' + Chr(255) + '');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a''b' + Chr(92) + 'c' + Chr(10) + 'd', 'v');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('' + Chr(128) + '' + Chr(173) + '', 'w');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dat ' + FileHex('dbtest.dat'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB := DumbOpen('dbtest', 'r');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('' + Chr(255) + '' + Chr(254) + ''))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('a''b' + Chr(92) + 'c' + Chr(10) + 'd'))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('' + Chr(128) + '' + Chr(173) + ''))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('keys ' + JoinHexKeys(DB.KeysList));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'open ok' + Chr(10) + 'set ok' + Chr(10) + 'set ok' + Chr(10) + 'set ok' + Chr(10) + 'close ok' + Chr(10) + 'file.dir 27fffe272c2028302c2033290a226127625c5c635c6e64222c20283531322c2031290a275c7838305c786164272c2028313032342c2031290a' + Chr(10) + 'file.dat 0001ff0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000760000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000077' + Chr(10) + 'open ok' + Chr(10) + 'get 0001ff' + Chr(10) + 'get 76' + Chr(10) + 'get 77' + Chr(10) + 'keys fffe|6127625c630a64|80ad' + Chr(10) + 'close ok');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+end;
+
+procedure Chunk3;
+begin
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'c');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a', '1');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('keys ' + JoinHexKeys(DB.KeysList));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('get ' + HexOf(StrBytesOf(DB.GetItem('a'))));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('b', '2');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.DelItem('a');
+    AddLog('del ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('contains ' + BoolDigit(DB.Contains('a')));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('len ' + IntToStr(DB.Count));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Sync;
+    AddLog('sync ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'open ok' + Chr(10) + 'set ok' + Chr(10) + 'close ok' + Chr(10) + 'ERR OSError DBM object has already been closed' + Chr(10) + 'ERR OSError DBM object has already been closed' + Chr(10) + 'ERR OSError DBM object has already been closed' + Chr(10) + 'ERR OSError DBM object has already been closed' + Chr(10) + 'ERR OSError DBM object has already been closed' + Chr(10) + 'ERR OSError DBM object has already been closed' + Chr(10) + 'sync ok');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DumbOpen('dbtest', 'c');
+    AddLog('open ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a', '1');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Sync;
+    AddLog('sync ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.SetItem('a', 'longer-value');
+    AddLog('set ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'open ok' + Chr(10) + 'set ok' + Chr(10) + 'sync ok' + Chr(10) + 'file.dir 2761272c2028302c2031290a' + Chr(10) + 'set ok' + Chr(10) + 'file.dir 2761272c2028302c2031290a' + Chr(10) + 'close ok' + Chr(10) + 'file.dir 2761272c2028302c203132290a');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    DB := DbmOpenFile('dbtest', 'r');
+    AddLog('gopen ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'ERR error db file doesn''t exist; use ''c'' or ''n'' flag to create a new db');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    WriteBytesToFile('junkfile', StrBytesOf('hello world not a db'));
+    AddLog('writefile ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('whichdb ' + WhichDbText('junkfile'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('whichdb ' + WhichDbText('no-such-file-xyz'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    WriteBytesToFile('gnufile', StrBytesOf('' + Chr(206) + 'y5' + Chr(19) + 'rest'));
+    AddLog('writefile ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('whichdb ' + WhichDbText('gnufile'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    DB := DbmOpenFile('gnufile', 'r');
+    AddLog('gopen ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'writefile ok' + Chr(10) + 'whichdb ' + Chr(10) + 'whichdb None' + Chr(10) + 'writefile ok' + Chr(10) + 'whichdb ' + Chr(10) + 'ERR error db type could not be determined');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+end;
+
+procedure Chunk4;
+begin
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    SH := ShelfOpen('dbtest', 'c', 4, False);
+    AddLog('sopen ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleList;
+    PV1 := PickleInt(1);
+    PickleListAppend(PV0, PV1);
+    PV2 := PickleInt(2);
+    PickleListAppend(PV0, PV2);
+    PV3 := PickleInt(3);
+    PickleListAppend(PV0, PV3);
+    SH.SetItem('nums', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleStr('test');
+    SH.SetItem('name', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleDict;
+    PV1 := PickleStr('a');
+    PV2 := PickleTuple;
+    PV3 := PickleInt(1);
+    PickleListAppend(PV2, PV3);
+    PV4 := PickleFloat(2.5);
+    PickleListAppend(PV2, PV4);
+    PV5 := PickleStr('x');
+    PickleListAppend(PV2, PV5);
+    PickleDictSet(PV0, PV1, PV2);
+    SH.SetItem('nested', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('nums'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('name'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('nested'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('skeys ' + JoinHexKeys(SH.KeysList));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('scontains ' + BoolDigit(SH.Contains('nums')));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('scontains ' + BoolDigit(SH.Contains('nope')));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    SH.Close;
+    AddLog('sclose ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dat ' + FileHex('dbtest.dat'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    SH := ShelfOpen('dbtest', 'r', 5, False);
+    AddLog('sopen ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('nums'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('missing'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    SH.Close;
+    AddLog('sclose ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('nums'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'sopen ok' + Chr(10) + 'sset ok' + Chr(10) + 'sset ok' + Chr(10) + 'sset ok' + Chr(10) + 'sget 8004950b000000000000005d94284b014b024b03652e' + Chr(10) + 'sget 80049508000000000000008c0474657374942e' + Chr(10) + 'sget 80049519000000000000007d948c0161944b014740040000000000008c0178948794732e' + Chr(10) + 'skeys 6e756d73|6e616d65|6e6573746564' + Chr(10) + 'scontains 1' + Chr(10) + 'scontains 0' + Chr(10) + 'sclose ok' + Chr(10) + 'file.dir 276e756d73272c2028302c203232290a276e616d65272c20283531322c203139290a276e6573746564272c2028313032342c203336290a' + Chr(10) + 'file.dat 8004950b000000000000005d94284b014b024b03652e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080049508000000000000008c0474657374942e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080049519000000000000007d948c0161944b014740040000000000008c0178948794732e' + Chr(10) + 'sopen ok' + Chr(10) + 'sget 8004950b000000000000005d94284b014b024b03652e' + Chr(10) + 'ERR KeyError b''missing''' + Chr(10) + 'sclose ok' + Chr(10) + 'ERR ValueError invalid operation on closed shelf');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    SH := ShelfOpen('dbtest', 'c', 0, False);
+    AddLog('sopen ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleInt(42);
+    SH.SetItem('i', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleStr('hello');
+    SH.SetItem('s', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    SH.Close;
+    AddLog('sclose ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dat ' + FileHex('dbtest.dat'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'sopen ok' + Chr(10) + 'sset ok' + Chr(10) + 'sset ok' + Chr(10) + 'sclose ok' + Chr(10) + 'file.dat 4934320a2e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005668656c6c6f0a70300a2e');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    SH := ShelfOpen('dbtest', 'c', 4, True);
+    AddLog('sopen ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleList;
+    PV1 := PickleInt(1);
+    PickleListAppend(PV0, PV1);
+    SH.SetItem('a', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('a'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleList;
+    PV1 := PickleInt(1);
+    PickleListAppend(PV0, PV1);
+    PV2 := PickleInt(2);
+    PickleListAppend(PV0, PV2);
+    SH.SetItem('a', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    SH.Sync;
+    AddLog('ssync ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('a'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    SH.DelItem('a');
+    AddLog('sdel ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('scontains ' + BoolDigit(SH.Contains('a')));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    SH.Close;
+    AddLog('sclose ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'sopen ok' + Chr(10) + 'sset ok' + Chr(10) + 'sget 80049506000000000000005d944b01612e' + Chr(10) + 'sset ok' + Chr(10) + 'ssync ok' + Chr(10) + 'sget 80049509000000000000005d94284b014b02652e' + Chr(10) + 'sdel ok' + Chr(10) + 'scontains 0' + Chr(10) + 'sclose ok');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+end;
+
+procedure Chunk5;
+begin
+  Inc(CaseNo);
+  CleanFiles;
+  Acc := '';
+  DB := nil; SH := nil;
+  try
+    SH := ShelfOpen('dbtest', 'c', 4, False);
+    AddLog('sopen ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleFloat(3.25);
+    SH.SetItem('f', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleBool(True);
+    SH.SetItem('b', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleNone;
+    SH.SetItem('n', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleBytes(StrBytesOf('bytes' + Chr(0) + 'here'));
+    SH.SetItem('by', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    PV0 := PickleTuple;
+    PV1 := PickleInt(1);
+    PickleListAppend(PV0, PV1);
+    PV2 := PickleStr('two');
+    PickleListAppend(PV0, PV2);
+    SH.SetItem('tup', PV0);
+    AddLog('sset ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('f'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('b'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('n'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('by'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('sget ' + HexOf(PickleDumps(SH.GetItem('tup'), 4)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    SH.Close;
+    AddLog('sclose ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dat ' + FileHex('dbtest.dat'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  try
+    AddLog('file.dir ' + FileHex('dbtest.dir'));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E) + ' ' + E.Message);
+  end;
+  Chk(Acc, 'sopen ok' + Chr(10) + 'sset ok' + Chr(10) + 'sset ok' + Chr(10) + 'sset ok' + Chr(10) + 'sset ok' + Chr(10) + 'sset ok' + Chr(10) + 'sget 8004950a0000000000000047400a0000000000002e' + Chr(10) + 'sget 8004882e' + Chr(10) + 'sget 80044e2e' + Chr(10) + 'sget 8004950e00000000000000430a62797465730068657265942e' + Chr(10) + 'sget 8004950b000000000000004b018c0374776f9486942e' + Chr(10) + 'sclose ok' + Chr(10) + 'file.dat 8004950a0000000000000047400a0000000000002e00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008004882e0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000080044e2e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008004950e00000000000000430a62797465730068657265942e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008004950b000000000000004b018c0374776f9486942e' + Chr(10) + 'file.dir 2766272c2028302c203231290a2762272c20283531322c2034290a276e272c2028313032342c2034290a276279272c2028313533362c203235290a27747570272c2028323034382c203232290a');
+  if DB <> nil then begin DB.Close; DB.Free; DB := nil; end;
+  if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
+end;
+
+begin
+  Total := 0; Bad := 0; CaseNo := 0;
+  Chunk0;
+  Chunk1;
+  Chunk2;
+  Chunk3;
+  Chunk4;
+  Chunk5;
+  CleanFiles;
+  WriteLn('passed: ', Total - Bad, ' failed: ', Bad);
+  if Bad > 0 then Halt(1);
+end.

@@ -1,0 +1,1054 @@
+unit Dbm;
+
+{ Dbm - Pascal port of CPython 3.12 Lib/dbm/dumb.py (the
+  dumbdbm format: .dir text index of "%r, (pos, siz)" lines
+  plus .dat data at _BLOCKSIZE-aligned offsets), the generic
+  dbm.open/whichdb dispatch of Lib/dbm/__init__.py limited
+  to the dumb backend, and Lib/shelve.py Shelf over it
+  (values via the Pickle unit).
+
+  Documented gaps:
+  - Only the dumb backend is implemented: existing gnu/ndbm
+    databases are recognized by whichdb but open raises
+    EDbmError like CPython without those modules; new
+    databases are always dumb format (CPython picks its
+    available default backend, which is ndbm on some
+    systems - file formats differ).
+  - Keys/values are byte strings (Pascal string); the
+    TypeError paths for non-string keys/values in
+    dbm.dumb are unreachable through this API.
+  - A corrupt .dir line raises ESyntaxError from the Ast
+    literal_eval transliteration (CPython raises SyntaxError
+    with its own message rendering).
+  - BsdDbShelf is not ported; Shelf wraps a TDumbDbm.
+  - Text is byte strings (UTF-8 assumed for str keys). }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+interface
+
+uses
+  SysUtils, Classes, PyTypes, Json, Ast, Pickle;
+
+type
+  EDbmError = class(Exception);
+  EDbmOSError = class(Exception);
+  EDbmValueError = class(Exception);
+  EDbmKeyError = class(Exception)
+  public
+    Key: string;
+    constructor CreateKey(const K: string);
+  end;
+
+function DbmWhichDb(const Filename: string;
+  out Known: Boolean): string;
+
+type
+  TDbmItem = record
+    Key: string;
+    Value: string;
+  end;
+  TDbmItemArray = array of TDbmItem;
+
+  TDumbDbm = class
+  private
+    FMode: Integer;
+    FReadOnly: Boolean;
+    FDirFile, FDatFile, FBakFile: string;
+    FIndexKeys: TStringArray;
+    FIndexPos: array of Int64;
+    FIndexSiz: array of Int64;
+    FModified: Boolean;
+    FClosed: Boolean;
+    function FindIndex(const Key: string): Integer;
+    procedure VerifyOpen;
+    procedure CreateFiles(const Flag: string);
+    procedure UpdateIndex(const Flag: string);
+    procedure CommitInternal;
+    procedure AddVal(const Val: string;
+      out Pos, Siz: Int64);
+    procedure SetVal(Pos: Int64; const Val: string;
+      out Siz: Int64);
+    procedure AddKey(const Key: string; Pos, Siz: Int64);
+    procedure ChmodFile(const Path: string);
+  public
+    constructor Create(const FileBasename: string;
+      Mode: Integer; const Flag: string);
+    destructor Destroy; override;
+    procedure Close;
+    procedure Sync;
+    function IsClosed: Boolean;
+    function GetItem(const Key: string): string;
+    procedure SetItem(const Key, Val: string);
+    procedure DelItem(const Key: string);
+    function Contains(const Key: string): Boolean;
+    function KeysList: TStringArray;
+    function ItemsList: TDbmItemArray;
+    function Count: Integer;
+  end;
+
+function DumbOpen(const Filename: string;
+  const Flag: string = 'c';
+  Mode: Integer = $1A6): TDumbDbm;
+function DbmOpenFile(const Filename: string;
+  const Flag: string = 'r';
+  Mode: Integer = $1A6): TDumbDbm;
+
+type
+  TShelf = class
+  private
+    FDict: TDumbDbm;
+    FClosed: Boolean;
+    FProtocol: Integer;
+    FWriteback: Boolean;
+    FCacheKeys: TStringArray;
+    FCacheVals: array of TPickleValue;
+    procedure CheckOpen;
+    function CacheFind(const Key: string): Integer;
+    procedure CacheSet(const Key: string;
+      const V: TPickleValue);
+    procedure CacheRemove(const Key: string);
+  public
+    constructor Create(D: TDumbDbm;
+      Protocol: Integer = 4;
+      Writeback: Boolean = False);
+    destructor Destroy; override;
+    function GetItem(const Key: string): TPickleValue;
+    procedure SetItem(const Key: string;
+      const V: TPickleValue);
+    procedure DelItem(const Key: string);
+    function Contains(const Key: string): Boolean;
+    function GetOr(const Key: string;
+      const Default: TPickleValue;
+      out V: TPickleValue): Boolean;
+    function KeysList: TStringArray;
+    function Count: Integer;
+    procedure Sync;
+    procedure Close;
+  end;
+
+function ShelfOpen(const Filename: string;
+  const Flag: string = 'c';
+  Protocol: Integer = 4;
+  Writeback: Boolean = False): TShelf;
+
+implementation
+
+uses
+  BaseUnix, StringX;
+
+const
+  DBM_BLOCKSIZE = 512;
+
+{ ---- byte helpers ---- }
+
+function StrToBytesDbm(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, System.Length(S));
+  for I := 1 to System.Length(S) do
+    Result[I - 1] := Byte(S[I]);
+end;
+
+function BytesToStrDbm(const B: TByteArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(B) do
+    Result := Result + Chr(B[I]);
+end;
+
+function BytesReprDbm(const B: string): string; forward;
+
+function OSErrorText(ErrNo: Integer;
+  const Msg, Path: string): string;
+begin
+  if Path = '' then
+    Result := Format('[Errno %d] %s', [ErrNo, Msg])
+  else
+    Result := Format('[Errno %d] %s: %s',
+      [ErrNo, Msg, BytesReprDbm(Path)]);
+end;
+
+function Hex2Lower(V: Integer): string;
+begin
+  Result := '0123456789abcdef'[(V shr 4) + 1] +
+    '0123456789abcdef'[(V and 15) + 1];
+end;
+
+function BytesReprDbm(const B: string): string;
+var
+  I, V: Integer;
+  Q: Char;
+  HasSq, HasDq: Boolean;
+begin
+  HasSq := False;
+  HasDq := False;
+  for I := 1 to System.Length(B) do
+  begin
+    if B[I] = Chr(39) then
+      HasSq := True;
+    if B[I] = '"' then
+      HasDq := True;
+  end;
+  if HasSq and (not HasDq) then
+    Q := '"'
+  else
+    Q := Chr(39);
+  Result := 'b' + Q;
+  for I := 1 to System.Length(B) do
+  begin
+    V := Byte(B[I]);
+    if (V = Byte(Q)) then
+      Result := Result + '\' + Q
+    else if V = 92 then
+      Result := Result + '\\'
+    else if V = 10 then
+      Result := Result + '\n'
+    else if V = 13 then
+      Result := Result + '\r'
+    else if V = 9 then
+      Result := Result + '\t'
+    else if (V >= 32) and (V < 127) then
+      Result := Result + Chr(V)
+    else
+      Result := Result + '\x' + Hex2Lower(V);
+  end;
+  Result := Result + Q;
+end;
+
+constructor EDbmKeyError.CreateKey(const K: string);
+begin
+  Key := K;
+  inherited Create(BytesReprDbm(K));
+end;
+
+function Latin1Repr(const B: string): string;
+var
+  I, V: Integer;
+  Q: Char;
+  HasSq, HasDq: Boolean;
+begin
+  HasSq := False;
+  HasDq := False;
+  for I := 1 to System.Length(B) do
+  begin
+    if B[I] = Chr(39) then
+      HasSq := True;
+    if B[I] = '"' then
+      HasDq := True;
+  end;
+  if HasSq and (not HasDq) then
+    Q := '"'
+  else
+    Q := Chr(39);
+  Result := Q;
+  for I := 1 to System.Length(B) do
+  begin
+    V := Byte(B[I]);
+    if (V = Byte(Q)) then
+      Result := Result + '\' + Q
+    else if V = 92 then
+      Result := Result + '\\'
+    else if V = 10 then
+      Result := Result + '\n'
+    else if V = 13 then
+      Result := Result + '\r'
+    else if V = 9 then
+      Result := Result + '\t'
+    else if (V >= 32) and (V < 127) and (V <> 173) then
+      Result := Result + Chr(V)
+    else if (V >= 160) and (V <> 173) then
+      Result := Result + Chr(V)
+    else
+      Result := Result + '\x' + Hex2Lower(V);
+  end;
+  Result := Result + Q;
+end;
+
+function ReadAllBytes(const Path: string): TByteArray;
+var
+  FS: TFileStream;
+  N: Int64;
+begin
+  Result := nil;
+  FS := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
+  try
+    N := FS.Size;
+    if N > 0 then
+    begin
+      SetLength(Result, N);
+      FS.Read(Result[0], N);
+    end;
+  finally
+    FS.Free;
+  end;
+end;
+
+function FileSizeDbm(const Path: string;
+  out Size: Int64): Boolean;
+var
+  FS: TFileStream;
+begin
+  Result := False;
+  Size := 0;
+  if not SysUtils.FileExists(Path) then
+    Exit;
+  FS := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
+  try
+    Size := FS.Size;
+    Result := True;
+  finally
+    FS.Free;
+  end;
+end;
+
+procedure ChmodRaise(const Path: string; Mode: Integer);
+begin
+  if FpChmod(PChar(Path), Mode) <> 0 then
+    raise EDbmOSError.Create(OSErrorText(1,
+      'Operation not permitted', Path));
+end;
+
+function libc_umask_h(NewMask: Integer): Integer; cdecl;
+  external 'c' name 'umask';
+
+function AdjustedMode(Mode: Integer): Integer;
+var
+  Um: Integer;
+begin
+  Um := libc_umask_h(0);
+  libc_umask_h(Um);
+  Result := Mode and (not Um);
+end;
+
+{ ---- whichdb ---- }
+
+function DbmWhichDb(const Filename: string;
+  out Known: Boolean): string;
+var
+  FDat, FDir, FPag, FDb: string;
+  Data: TByteArray;
+  Sz: Int64;
+  Magic: UInt32;
+  I: Integer;
+begin
+  Result := '';
+  Known := True;
+  FDat := Filename + '.dat';
+  FDir := Filename + '.dir';
+  FPag := Filename + '.pag';
+  FDb := Filename + '.db';
+  if SysUtils.FileExists(FPag) and
+    SysUtils.FileExists(FDir) then
+    Exit('dbm.ndbm');
+  { .db (Berkeley/ndbm): ndbm backend unavailable here,
+    CPython falls through when ndbm cannot open it }
+  if SysUtils.FileExists(FDat) then
+  begin
+    if FileSizeDbm(FDir, Sz) then
+    begin
+      if Sz = 0 then
+        Exit('dbm.dumb');
+      try
+        Data := ReadAllBytes(FDir);
+      except
+        Data := nil;
+      end;
+      if (System.Length(Data) >= 1) and
+        ((Data[0] = 39) or (Data[0] = 34)) then
+        Exit('dbm.dumb');
+    end;
+  end;
+  if not SysUtils.FileExists(Filename) then
+  begin
+    Known := False;
+    Exit('');
+  end;
+  try
+    Data := ReadAllBytes(Filename);
+  except
+    Known := False;
+    Exit('');
+  end;
+  if System.Length(Data) < 4 then
+    Exit('');
+  Magic := UInt32(Data[0]) or
+    (UInt32(Data[1]) shl 8) or
+    (UInt32(Data[2]) shl 16) or
+    (UInt32(Data[3]) shl 24);
+  if (Magic = $13579ACE) or (Magic = $13579ACD) or
+    (Magic = $13579ACF) then
+    Exit('dbm.gnu');
+  { CPython unpacks bytes 12..15 (Berkeley pad check is a
+    no-op returning "" in 3.12) }
+  if System.Length(Data) >= 16 then
+  begin
+    Magic := UInt32(Data[12]) or
+      (UInt32(Data[13]) shl 8) or
+      (UInt32(Data[14]) shl 16) or
+      (UInt32(Data[15]) shl 24);
+    I := Integer(Magic);
+    if I = 0 then
+      ;
+  end;
+  Result := '';
+end;
+
+{ ---- TDumbDbm ---- }
+
+constructor TDumbDbm.Create(const FileBasename: string;
+  Mode: Integer; const Flag: string);
+begin
+  inherited Create;
+  FMode := Mode;
+  FReadOnly := Flag = 'r';
+  FDirFile := FileBasename + '.dir';
+  FDatFile := FileBasename + '.dat';
+  FBakFile := FileBasename + '.bak';
+  FIndexKeys := nil;
+  FIndexPos := nil;
+  FIndexSiz := nil;
+  FModified := False;
+  FClosed := False;
+  CreateFiles(Flag);
+  UpdateIndex(Flag);
+end;
+
+destructor TDumbDbm.Destroy;
+begin
+  Close;
+  inherited Destroy;
+end;
+
+function TDumbDbm.IsClosed: Boolean;
+begin
+  Result := FClosed;
+end;
+
+procedure TDumbDbm.ChmodFile(const Path: string);
+begin
+  ChmodRaise(Path, FMode);
+end;
+
+procedure TDumbDbm.CreateFiles(const Flag: string);
+var
+  FS: TFileStream;
+  P: string;
+begin
+  if Flag = 'n' then
+  begin
+    for P in [FDatFile, FBakFile, FDirFile] do
+      SysUtils.DeleteFile(P);
+  end;
+  if not SysUtils.FileExists(FDatFile) then
+  begin
+    if (Flag <> 'c') and (Flag <> 'n') then
+      raise EDbmOSError.Create(OSErrorText(2,
+        'No such file or directory', FDatFile));
+    FS := TFileStream.Create(FDatFile,
+      fmCreate or fmShareDenyNone);
+    FS.Free;
+    ChmodFile(FDatFile);
+  end;
+end;
+
+procedure TDumbDbm.UpdateIndex(const Flag: string);
+var
+  Data: TByteArray;
+  Text, Line, Rest: string;
+  K, P2: Integer;
+  Node, Elts, PairNode, KeyNode, PosNode, SizNode: TJsonValue;
+  KeyStr: string;
+  PosV, SizV: Int64;
+begin
+  FModified := False;
+  FIndexKeys := nil;
+  FIndexPos := nil;
+  FIndexSiz := nil;
+  if not SysUtils.FileExists(FDirFile) then
+  begin
+    if (Flag <> 'c') and (Flag <> 'n') then
+      raise EDbmOSError.Create(OSErrorText(2,
+        'No such file or directory', FDirFile));
+    FModified := True;
+    Exit;
+  end;
+  Data := ReadAllBytes(FDirFile);
+  Text := BytesToStrDbm(Data);
+  Rest := Text;
+  while Rest <> '' do
+  begin
+    K := Pos(#10, Rest);
+    if K < 1 then
+    begin
+      Line := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Line := Copy(Rest, 1, K - 1);
+      Rest := Copy(Rest, K + 1, System.Length(Rest) - K);
+    end;
+    while (System.Length(Line) > 0) and
+      (Line[System.Length(Line)] in [' ', #9, #13]) do
+      SetLength(Line, System.Length(Line) - 1);
+    if Line = '' then
+      Continue;
+    Node := AstParse(Line);
+    Elts := JsonGet(JsonGet(JsonGet(Node, 'body').Items[0],
+      'value'), 'elts');
+    KeyNode := Elts.Items[0];
+    PairNode := Elts.Items[1];
+    KeyStr := JsonGet(KeyNode, 'value').StringValue;
+    PosNode := JsonGet(PairNode, 'elts').Items[0];
+    SizNode := JsonGet(PairNode, 'elts').Items[1];
+    PosV := JsonGet(PosNode, 'value').IntValue;
+    SizV := JsonGet(SizNode, 'value').IntValue;
+    P2 := FindIndex(KeyStr);
+    if P2 >= 0 then
+    begin
+      FIndexPos[P2] := PosV;
+      FIndexSiz[P2] := SizV;
+    end
+    else
+    begin
+      SetLength(FIndexKeys, System.Length(FIndexKeys) + 1);
+      SetLength(FIndexPos, System.Length(FIndexPos) + 1);
+      SetLength(FIndexSiz, System.Length(FIndexSiz) + 1);
+      FIndexKeys[High(FIndexKeys)] := KeyStr;
+      FIndexPos[High(FIndexPos)] := PosV;
+      FIndexSiz[High(FIndexSiz)] := SizV;
+    end;
+  end;
+end;
+
+procedure TDumbDbm.CommitInternal;
+var
+  FS: TFileStream;
+  I: Integer;
+  Entry: string;
+  Data: TByteArray;
+begin
+  if FClosed or (not FModified) then
+    Exit;
+  SysUtils.DeleteFile(FBakFile);
+  SysUtils.RenameFile(FDirFile, FBakFile);
+  FS := TFileStream.Create(FDirFile,
+    fmCreate or fmShareDenyNone);
+  try
+    ChmodFile(FDirFile);
+    for I := 0 to High(FIndexKeys) do
+    begin
+      Entry := Format('%s, (%d, %d)' + #10,
+        [Latin1Repr(FIndexKeys[I]),
+        FIndexPos[I], FIndexSiz[I]]);
+      Data := StrToBytesDbm(Entry);
+      FS.Write(Data[0], System.Length(Data));
+    end;
+  finally
+    FS.Free;
+  end;
+end;
+
+procedure TDumbDbm.Sync;
+begin
+  CommitInternal;
+end;
+
+procedure TDumbDbm.Close;
+begin
+  if FClosed then
+    Exit;
+  try
+    CommitInternal;
+  finally
+    FClosed := True;
+    FIndexKeys := nil;
+    FIndexPos := nil;
+    FIndexSiz := nil;
+  end;
+end;
+
+procedure TDumbDbm.VerifyOpen;
+begin
+  if FClosed then
+    raise EDbmOSError.Create(
+      'DBM object has already been closed');
+end;
+
+function TDumbDbm.FindIndex(const Key: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to High(FIndexKeys) do
+    if FIndexKeys[I] = Key then
+      Exit(I);
+end;
+
+function TDumbDbm.GetItem(const Key: string): string;
+var
+  Idx: Integer;
+  FS: TFileStream;
+  Buf: TByteArray;
+  Got: Int64;
+begin
+  VerifyOpen;
+  Idx := FindIndex(Key);
+  if Idx < 0 then
+    raise EDbmKeyError.CreateKey(Key);
+  FS := TFileStream.Create(FDatFile,
+    fmOpenRead or fmShareDenyNone);
+  try
+    FS.Seek(FIndexPos[Idx], soFromBeginning);
+    SetLength(Buf, FIndexSiz[Idx]);
+    if FIndexSiz[Idx] > 0 then
+    begin
+      Got := FS.Read(Buf[0], FIndexSiz[Idx]);
+      SetLength(Buf, Got);
+    end;
+  finally
+    FS.Free;
+  end;
+  Result := BytesToStrDbm(Buf);
+end;
+
+procedure TDumbDbm.AddVal(const Val: string;
+  out Pos, Siz: Int64);
+var
+  FS: TFileStream;
+  Cur, NPos, Pad: Int64;
+  VB: TByteArray;
+  Zeros: TByteArray;
+begin
+  FS := TFileStream.Create(FDatFile,
+    fmOpenReadWrite or fmShareDenyNone);
+  try
+    Cur := FS.Seek(0, soFromEnd);
+    NPos := ((Cur + DBM_BLOCKSIZE - 1) div
+      DBM_BLOCKSIZE) * DBM_BLOCKSIZE;
+    Pad := NPos - Cur;
+    if Pad > 0 then
+    begin
+      SetLength(Zeros, Pad);
+      FS.Write(Zeros[0], Pad);
+    end;
+    Pos := NPos;
+    VB := StrToBytesDbm(Val);
+    if System.Length(VB) > 0 then
+      FS.Write(VB[0], System.Length(VB));
+    Siz := System.Length(VB);
+  finally
+    FS.Free;
+  end;
+end;
+
+procedure TDumbDbm.SetVal(Pos: Int64; const Val: string;
+  out Siz: Int64);
+var
+  FS: TFileStream;
+  VB: TByteArray;
+begin
+  FS := TFileStream.Create(FDatFile,
+    fmOpenReadWrite or fmShareDenyNone);
+  try
+    FS.Seek(Pos, soFromBeginning);
+    VB := StrToBytesDbm(Val);
+    if System.Length(VB) > 0 then
+      FS.Write(VB[0], System.Length(VB));
+    Siz := System.Length(VB);
+  finally
+    FS.Free;
+  end;
+end;
+
+procedure TDumbDbm.AddKey(const Key: string;
+  Pos, Siz: Int64);
+var
+  FS: TFileStream;
+  Entry: string;
+  Data: TByteArray;
+  Idx: Integer;
+begin
+  Idx := FindIndex(Key);
+  if Idx >= 0 then
+  begin
+    FIndexPos[Idx] := Pos;
+    FIndexSiz[Idx] := Siz;
+  end
+  else
+  begin
+    SetLength(FIndexKeys, System.Length(FIndexKeys) + 1);
+    SetLength(FIndexPos, System.Length(FIndexPos) + 1);
+    SetLength(FIndexSiz, System.Length(FIndexSiz) + 1);
+    FIndexKeys[High(FIndexKeys)] := Key;
+    FIndexPos[High(FIndexPos)] := Pos;
+    FIndexSiz[High(FIndexSiz)] := Siz;
+  end;
+  if SysUtils.FileExists(FDirFile) then
+    FS := TFileStream.Create(FDirFile,
+      fmOpenWrite or fmShareDenyNone)
+  else
+    FS := TFileStream.Create(FDirFile,
+      fmCreate or fmShareDenyNone);
+  try
+    FS.Seek(0, soFromEnd);
+    ChmodFile(FDirFile);
+    Entry := Format('%s, (%d, %d)' + #10,
+      [Latin1Repr(Key), Pos, Siz]);
+    Data := StrToBytesDbm(Entry);
+    FS.Write(Data[0], System.Length(Data));
+  finally
+    FS.Free;
+  end;
+end;
+
+procedure TDumbDbm.SetItem(const Key, Val: string);
+var
+  Idx: Integer;
+  Pos, Siz, OldBlocks, NewBlocks, NewPos, NewSiz: Int64;
+begin
+  if FReadOnly then
+    raise EDbmOSError.Create(
+      'The database is opened for reading only');
+  VerifyOpen;
+  FModified := True;
+  Idx := FindIndex(Key);
+  if Idx < 0 then
+  begin
+    AddVal(Val, Pos, Siz);
+    AddKey(Key, Pos, Siz);
+  end
+  else
+  begin
+    Pos := FIndexPos[Idx];
+    Siz := FIndexSiz[Idx];
+    OldBlocks := (Siz + DBM_BLOCKSIZE - 1) div DBM_BLOCKSIZE;
+    NewBlocks := (System.Length(Val) + DBM_BLOCKSIZE - 1) div
+      DBM_BLOCKSIZE;
+    if NewBlocks <= OldBlocks then
+    begin
+      SetVal(Pos, Val, NewSiz);
+      FIndexPos[Idx] := Pos;
+      FIndexSiz[Idx] := NewSiz;
+    end
+    else
+    begin
+      AddVal(Val, NewPos, NewSiz);
+      FIndexPos[Idx] := NewPos;
+      FIndexSiz[Idx] := NewSiz;
+    end;
+  end;
+end;
+
+procedure TDumbDbm.DelItem(const Key: string);
+var
+  Idx, I: Integer;
+begin
+  if FReadOnly then
+    raise EDbmOSError.Create(
+      'The database is opened for reading only');
+  VerifyOpen;
+  FModified := True;
+  Idx := FindIndex(Key);
+  if Idx < 0 then
+    raise EDbmKeyError.CreateKey(Key);
+  for I := Idx to System.Length(FIndexKeys) - 2 do
+  begin
+    FIndexKeys[I] := FIndexKeys[I + 1];
+    FIndexPos[I] := FIndexPos[I + 1];
+    FIndexSiz[I] := FIndexSiz[I + 1];
+  end;
+  SetLength(FIndexKeys, System.Length(FIndexKeys) - 1);
+  SetLength(FIndexPos, System.Length(FIndexPos) - 1);
+  SetLength(FIndexSiz, System.Length(FIndexSiz) - 1);
+  CommitInternal;
+end;
+
+function TDumbDbm.Contains(const Key: string): Boolean;
+begin
+  VerifyOpen;
+  Result := FindIndex(Key) >= 0;
+end;
+
+function TDumbDbm.KeysList: TStringArray;
+begin
+  if FClosed then
+    raise EDbmOSError.Create(
+      'DBM object has already been closed');
+  Result := System.Copy(FIndexKeys);
+end;
+
+function TDumbDbm.ItemsList: TDbmItemArray;
+var
+  I: Integer;
+begin
+  VerifyOpen;
+  Result := nil;
+  SetLength(Result, System.Length(FIndexKeys));
+  for I := 0 to High(FIndexKeys) do
+  begin
+    Result[I].Key := FIndexKeys[I];
+    Result[I].Value := GetItem(FIndexKeys[I]);
+  end;
+end;
+
+function TDumbDbm.Count: Integer;
+begin
+  if FClosed then
+    raise EDbmOSError.Create(
+      'DBM object has already been closed');
+  Result := System.Length(FIndexKeys);
+end;
+
+function DumbOpen(const Filename: string;
+  const Flag: string = 'c';
+  Mode: Integer = $1A6): TDumbDbm;
+begin
+  if (Flag <> 'r') and (Flag <> 'w') and
+    (Flag <> 'c') and (Flag <> 'n') then
+    raise EDbmValueError.Create(
+      'Flag must be one of ''r'', ''w'', ''c'', or ''n''');
+  Result := TDumbDbm.Create(Filename,
+    AdjustedMode(Mode), Flag);
+end;
+
+function DbmOpenFile(const Filename: string;
+  const Flag: string = 'r';
+  Mode: Integer = $1A6): TDumbDbm;
+var
+  Known: Boolean;
+  Res: string;
+begin
+  if Pos('n', Flag) > 0 then
+    Res := ''
+  else
+    Res := DbmWhichDb(Filename, Known);
+  if Pos('n', Flag) > 0 then
+    Known := False;
+  if not Known then
+  begin
+    if (Pos('c', Flag) > 0) or (Pos('n', Flag) > 0) then
+      Result := DumbOpen(Filename, Flag, Mode)
+    else
+      raise EDbmError.Create(
+        'db file doesn''t exist; use ''c'' or ''n'' flag to create a new db');
+    Exit;
+  end;
+  if Res = '' then
+    raise EDbmError.Create(
+      'db type could not be determined');
+  if Res <> 'dbm.dumb' then
+    raise EDbmError.Create(Format(
+      'db type is %s, but the module is not available', [Res]));
+  Result := DumbOpen(Filename, Flag, Mode);
+end;
+
+{ ---- shelve ---- }
+
+constructor TShelf.Create(D: TDumbDbm;
+  Protocol: Integer = 4;
+  Writeback: Boolean = False);
+begin
+  inherited Create;
+  FDict := D;
+  FClosed := False;
+  FProtocol := Protocol;
+  FWriteback := Writeback;
+  FCacheKeys := nil;
+  FCacheVals := nil;
+end;
+
+destructor TShelf.Destroy;
+begin
+  Close;
+  inherited Destroy;
+end;
+
+procedure TShelf.CheckOpen;
+begin
+  if FClosed then
+    raise EDbmValueError.Create(
+      'invalid operation on closed shelf');
+end;
+
+function TShelf.CacheFind(const Key: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to High(FCacheKeys) do
+    if FCacheKeys[I] = Key then
+      Exit(I);
+end;
+
+procedure TShelf.CacheSet(const Key: string;
+  const V: TPickleValue);
+var
+  Idx: Integer;
+begin
+  Idx := CacheFind(Key);
+  if Idx >= 0 then
+  begin
+    FCacheVals[Idx] := V;
+    Exit;
+  end;
+  SetLength(FCacheKeys, System.Length(FCacheKeys) + 1);
+  SetLength(FCacheVals, System.Length(FCacheVals) + 1);
+  FCacheKeys[High(FCacheKeys)] := Key;
+  FCacheVals[High(FCacheVals)] := V;
+end;
+
+procedure TShelf.CacheRemove(const Key: string);
+var
+  Idx, I: Integer;
+begin
+  Idx := CacheFind(Key);
+  if Idx < 0 then
+    Exit;
+  for I := Idx to System.Length(FCacheKeys) - 2 do
+  begin
+    FCacheKeys[I] := FCacheKeys[I + 1];
+    FCacheVals[I] := FCacheVals[I + 1];
+  end;
+  SetLength(FCacheKeys, System.Length(FCacheKeys) - 1);
+  SetLength(FCacheVals, System.Length(FCacheVals) - 1);
+end;
+
+function TShelf.GetItem(const Key: string): TPickleValue;
+var
+  Idx: Integer;
+  Raw: string;
+begin
+  CheckOpen;
+  Idx := CacheFind(Key);
+  if Idx >= 0 then
+    Exit(FCacheVals[Idx]);
+  Raw := FDict.GetItem(Key);
+  Result := PickleLoads(StrToBytesDbm(Raw));
+  if FWriteback then
+    CacheSet(Key, Result);
+end;
+
+procedure TShelf.SetItem(const Key: string;
+  const V: TPickleValue);
+var
+  Data: TByteArray;
+begin
+  CheckOpen;
+  if FWriteback then
+    CacheSet(Key, V);
+  Data := PickleDumps(V, FProtocol);
+  FDict.SetItem(Key, BytesToStrDbm(Data));
+end;
+
+procedure TShelf.DelItem(const Key: string);
+begin
+  CheckOpen;
+  FDict.DelItem(Key);
+  CacheRemove(Key);
+end;
+
+function TShelf.Contains(const Key: string): Boolean;
+begin
+  CheckOpen;
+  Result := FDict.Contains(Key);
+end;
+
+function TShelf.GetOr(const Key: string;
+  const Default: TPickleValue;
+  out V: TPickleValue): Boolean;
+begin
+  CheckOpen;
+  if FDict.Contains(Key) then
+  begin
+    V := GetItem(Key);
+    Result := True;
+  end
+  else
+  begin
+    V := Default;
+    Result := False;
+  end;
+end;
+
+function TShelf.KeysList: TStringArray;
+begin
+  CheckOpen;
+  Result := FDict.KeysList;
+end;
+
+function TShelf.Count: Integer;
+begin
+  CheckOpen;
+  Result := FDict.Count;
+end;
+
+procedure TShelf.Sync;
+var
+  I: Integer;
+  K: string;
+  SavedKeys: TStringArray;
+  SavedVals: array of TPickleValue;
+begin
+  if FClosed then
+    Exit;
+  if FWriteback and (System.Length(FCacheKeys) > 0) then
+  begin
+    SavedKeys := System.Copy(FCacheKeys);
+    SavedVals := Copy(FCacheVals);
+    FWriteback := False;
+    try
+      for I := 0 to High(SavedKeys) do
+      begin
+        K := SavedKeys[I];
+        SetItem(K, SavedVals[I]);
+      end;
+    except
+      FWriteback := True;
+      raise;
+    end;
+    FWriteback := True;
+    FCacheKeys := nil;
+    FCacheVals := nil;
+  end;
+  if FDict <> nil then
+    FDict.Sync;
+end;
+
+procedure TShelf.Close;
+begin
+  if FClosed then
+    Exit;
+  try
+    Sync;
+  finally
+    if FDict <> nil then
+    begin
+      FDict.Close;
+      FDict.Free;
+      FDict := nil;
+    end;
+    FClosed := True;
+    FCacheKeys := nil;
+    FCacheVals := nil;
+  end;
+end;
+
+function ShelfOpen(const Filename: string;
+  const Flag: string = 'c';
+  Protocol: Integer = 4;
+  Writeback: Boolean = False): TShelf;
+var
+  D: TDumbDbm;
+begin
+  D := DbmOpenFile(Filename, Flag);
+  Result := TShelf.Create(D, Protocol, Writeback);
+end;
+
+end.

@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 104 | partial repo port; documented gaps remain |
+| subset | 106 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 18 | portable core possible; OS/external backend needed |
+| needs backend | 16 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -68,7 +68,7 @@ Total inventoried public module names: **212**.
 | `curses` | needs backend | — | backend required | curated backend |
 | `dataclasses` | subset | Dataclasses | explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE | units/fpc + per-unit NOTICE/header |
 | `datetime` | subset | DateTimeX | naive + fixed-offset; no tz database/DST; documented ISO/strftime scope | units/fpc + per-unit NOTICE/header |
-| `dbm` | needs backend | — | backend required | curated backend |
+| `dbm` | subset | Dbm | dbm.dumb format + whichdb/open dispatch; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
 | `decimal` | subset | DecimalX | documented context arithmetic subset | units/fpc + per-unit NOTICE/header |
 | `difflib` | subset | DiffLib | SequenceMatcher + unified_diff + get_close_matches; no Differ/HtmlDiff | units/fpc + per-unit NOTICE/header |
 | `dis` | out of scope | — | not currently targeted | curated scope |
@@ -171,7 +171,7 @@ Total inventoried public module names: **212**.
 | `secrets` | subset | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
 | `select` | subset | Selectors | poll backend shared with selectors; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `selectors` | subset | Selectors | PollSelector + select()/poll over FpPoll; fd-based; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `shelve` | needs backend | — | backend required | curated backend |
+| `shelve` | subset | Dbm | Shelf over dumb dbm + Pickle values, writeback cache; no BsdDbShelf per NOTICE | units/fpc + per-unit NOTICE/header |
 | `shlex` | subset | Shlex | string split/quote/join + string lexer; no streams/punctuation | units/fpc + per-unit NOTICE/header |
 | `shutil` | subset | Shutil | copy/move/copytree/rmtree/which/disk_usage; no make_archive/chown | units/fpc + per-unit NOTICE/header |
 | `signal` | needs backend | — | backend required | curated backend |

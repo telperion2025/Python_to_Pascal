@@ -679,6 +679,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   64/64 tests plain + checked; 85-case differential
   clean. HTTPConnection/server/cookiejar remain
   backend-outstanding.
+  **Dbm done 2026-12-13** (119th unit overall; see
+  NOTICE.md): CPython 3.12 dbm.dumb + whichdb/open
+  dispatch + shelve over the Pickle unit, byte-exact
+  .dir/.dat/.bak formats, 18/18 scenario tests plain +
+  checked; 18-case differential clean. Gnu/ndbm
+  backends remain unavailable (recognized only).
 
 ## Roadmap priorities (2026-12-11 review)
 
