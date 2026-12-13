@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 95 | partial repo port; documented gaps remain |
-| missing | 8 | no repo/shipped unit identified |
+| subset | 96 | partial repo port; documented gaps remain |
+| missing | 7 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -74,7 +74,7 @@ Total inventoried public module names: **212**.
 | `dis` | out of scope | — | not currently targeted | curated scope |
 | `doctest` | out of scope | — | not currently targeted | curated scope |
 | `email` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `encodings` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `encodings` | subset | Encodings | 48 charmaps + aliases + punycode + idna (NFKC 3.2.0 nameprep); CJK multibyte codecs not registered per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ensurepip` | out of scope | — | not currently targeted | curated scope |
 | `enum` | subset | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `errno` | out of scope | — | not currently targeted | curated scope |

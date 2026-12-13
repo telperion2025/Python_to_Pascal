@@ -571,6 +571,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   utf-7, rot13, base64/hex/zlib, incremental buffering,
   CPython error-handler semantics), 143/143 tests
   plain + checked; 3,296-case differential clean.
+  **Encodings done 2026-12-13** (110th unit overall; see
+  NOTICE.md): CPython 3.12 encodings subset (48 charmap
+  codecs with generated tables, alias registry, punycode,
+  idna with full NFKC 3.2.0 nameprep), 65/65 tests
+  plain + checked; 339-case differential clean.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),
