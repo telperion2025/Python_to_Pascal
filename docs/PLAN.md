@@ -717,6 +717,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   threads (Thread/Lock/RLock/Event/Condition/
   Semaphore/Barrier/Timer/local), scenario test plain
   + checked; differential clean.
+  **Smtplib done 2026-12-13** (126th unit overall; see
+  NOTICE.md): CPython 3.12 smtplib client core over a
+  stream seam (EHLO/features, AUTH PLAIN/LOGIN/
+  CRAM-MD5, sendmail/send_message), 18/18 scenario
+  tests plain + checked; differential clean.
 
 ## Roadmap priorities (2026-12-11 review)
 
