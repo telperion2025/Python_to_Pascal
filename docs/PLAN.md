@@ -671,6 +671,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   (depth pass on the same unit; see NOTICE.md):
   MimeParameters-equivalent collapse in GetParam/
   GetFilename with quote-aware splitting, 93/93 tests.
+  **Http done 2026-12-13** (118th unit overall; see
+  NOTICE.md): CPython 3.12 http subset (HTTPStatus/
+  HTTPMethod tables, cookies with two-phase load parse,
+  HTTPResponse parsing core over TStream - chunked,
+  content-length, interim responses, header limits),
+  64/64 tests plain + checked; 85-case differential
+  clean. HTTPConnection/server/cookiejar remain
+  backend-outstanding.
 
 ## Roadmap priorities (2026-12-11 review)
 

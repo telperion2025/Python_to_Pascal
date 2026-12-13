@@ -46,6 +46,7 @@ REPO_MODULES = {
     "inspect": ("Inspect", "subset", "Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE"),
     "importlib": ("Importlib", "subset", "find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE"),
     "email": ("Email", "subset", "headers/addresses/dates/RFC2047/RFC2231-continuations/multipart/transfer-decode/building per NOTICE; defect collection gaps"),
+    "http": ("Http", "subset", "HTTPStatus/HTTPMethod + cookies + HTTPResponse parsing core over TStream; no HTTPConnection/server/cookiejar per NOTICE"),
     "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),

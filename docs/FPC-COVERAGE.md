@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 103 | partial repo port; documented gaps remain |
+| subset | 104 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 19 | portable core possible; OS/external backend needed |
+| needs backend | 18 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -99,7 +99,7 @@ Total inventoried public module names: **212**.
 | `heapq` | subset | Heap | Double heapq + merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `hmac` | subset | HashLib | HMAC + compare_digest over THashState | units/fpc + per-unit NOTICE/header |
 | `html` | subset | Html | escape/unescape full table; byte-counted candidate limit | units/fpc + per-unit NOTICE/header |
-| `http` | needs backend | — | backend required | curated backend |
+| `http` | subset | Http | HTTPStatus/HTTPMethod + cookies + HTTPResponse parsing core over TStream; no HTTPConnection/server/cookiejar per NOTICE | units/fpc + per-unit NOTICE/header |
 | `idlelib` | out of scope | — | not currently targeted | curated scope |
 | `imaplib` | needs backend | — | backend required | curated backend |
 | `imghdr` | out of scope | — | not currently targeted | curated scope |
