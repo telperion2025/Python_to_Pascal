@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 98 | partial repo port; documented gaps remain |
-| missing | 5 | no repo/shipped unit identified |
+| subset | 99 | partial repo port; documented gaps remain |
+| missing | 4 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -227,7 +227,7 @@ Total inventoried public module names: **212**.
 | `venv` | out of scope | — | not currently targeted | curated scope |
 | `warnings` | subset | Warnings | filter registry + actions + catch recording; explicit call-site params; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `wave` | subset | WaveX | RIFF chunk read/write incl. extensible PCM; little-endian hosts | units/fpc + per-unit NOTICE/header |
-| `weakref` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `weakref` | subset | Weakref | explicit-death model: refs/callbacks/proxies/finalize/WeakKeyDictionary/WeakSet per NOTICE | units/fpc + per-unit NOTICE/header |
 | `webbrowser` | out of scope | — | not currently targeted | curated scope |
 | `winreg` | out of scope | — | not currently targeted | curated scope |
 | `winsound` | out of scope | — | not currently targeted | curated scope |

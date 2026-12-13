@@ -586,6 +586,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   field registration, init binding, repr/eq/order/hash,
   frozen, InitVar/ClassVar/kw_only, asdict/replace),
   33/33 tests plain + checked.
+  **Weakref done 2026-12-13** (113th unit overall; see
+  NOTICE.md): CPython 3.12 weakref subset under an
+  explicit-death model (refs, callbacks, proxies,
+  finalize, WeakKeyDictionary/WeakSet), 37/37 tests
+  plain + checked.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),
