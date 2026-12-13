@@ -29,6 +29,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Fractions/Fractions \
     units/fpc/FunctUtils/FunctUtils \
     units/fpc/Futures/Futures \
+    units/fpc/Gc/Gc \
     units/fpc/GenericPath/GenericPath \
     units/fpc/Getpass/Getpass \
     units/fpc/Glob/Glob \
@@ -44,6 +45,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/IpAddress/IpAddress \
     units/fpc/IterUtils/IterUtils \
     units/fpc/Json/Json \
+    units/fpc/Locale/Locale \
     units/fpc/Logging/Logging \
     units/fpc/Lzma/Lzma \
     units/fpc/MachineX/MachineX \
@@ -139,6 +141,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Fractions \
     -Fu./units/fpc/FunctUtils \
     -Fu./units/fpc/Futures \
+    -Fu./units/fpc/Gc \
     -Fu./units/fpc/GenericPath \
     -Fu./units/fpc/Getpass \
     -Fu./units/fpc/Glob \
@@ -153,6 +156,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/IpAddress \
     -Fu./units/fpc/IterUtils \
     -Fu./units/fpc/Json \
+    -Fu./units/fpc/Locale \
     -Fu./units/fpc/Logging \
     -Fu./units/fpc/Lzma \
     -Fu./units/fpc/MachineX \

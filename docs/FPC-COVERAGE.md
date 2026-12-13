@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 86 | partial repo port; documented gaps remain |
-| missing | 17 | no repo/shipped unit identified |
+| subset | 88 | partial repo port; documented gaps remain |
+| missing | 15 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -86,7 +86,7 @@ Total inventoried public module names: **212**.
 | `fractions` | subset | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | needs backend | — | backend required | curated backend |
 | `functools` | subset | FunctUtils | reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred | units/fpc + per-unit NOTICE/header |
-| `gc` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `gc` | subset | Gc | thresholds/flags/collect counters; no-op collector model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `genericpath` | subset | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `getopt` | RTL already | GetOpts | FPC GetOpts; Python getopt short/long option API not fully matched | curated FPC RTL/FCL |
 | `getpass` | subset | Getpass | getuser cascade + getpwuid; tty echo-off prompt with stdin fallback; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -112,7 +112,7 @@ Total inventoried public module names: **212**.
 | `keyword` | out of scope | — | not currently targeted | curated scope |
 | `lib2to3` | out of scope | — | not currently targeted | curated scope |
 | `linecache` | out of scope | — | not currently targeted | curated scope |
-| `locale` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `locale` | subset | Locale | C/POSIX setlocale/getlocale/preferred encoding; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `logging` | subset | Logging | core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info) | units/fpc + per-unit NOTICE/header |
 | `lzma` | subset | Lzma | XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailbox` | subset | Mailbox | mbox/MMDF over _singlefileMailbox; raw header-line messages; no Maildir/MH/Babyl; see NOTICE | units/fpc + per-unit NOTICE/header |

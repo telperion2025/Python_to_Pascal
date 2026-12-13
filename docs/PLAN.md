@@ -536,6 +536,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   **ContextVars done 2026-12-13** (100th unit overall; see
   NOTICE.md): CPython 3.12 contextvars subset (ContextVar
   tokens, copy/run isolation), 26/26 tests plain + checked.
+  **Gc done 2026-12-13** (101st unit overall; see
+  NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
+  collect/stats counters; no-op collector model),
+  24/24 tests plain + checked.
+  **Locale done 2026-12-13** (102nd unit overall; see
+  NOTICE.md): CPython 3.12 locale C/POSIX subset
+  (setlocale/getlocale/preferred encoding/codeset),
+  16/16 tests plain + checked.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.

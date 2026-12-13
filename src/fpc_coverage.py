@@ -117,6 +117,8 @@ REPO_MODULES = {
     "socketserver": ("SocketServer", "subset", "TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE"),
     "traceback": ("Traceback", "subset", "format_exception/only/tb/stack over explicit frame records; no capture; see NOTICE"),
     "contextvars": ("ContextVars", "subset", "ContextVar tokens + copy/run over explicit contexts; single-context model; see NOTICE"),
+    "gc": ("Gc", "subset", "thresholds/flags/collect counters; no-op collector model; see NOTICE"),
+    "locale": ("Locale", "subset", "C/POSIX setlocale/getlocale/preferred encoding; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {
