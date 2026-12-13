@@ -154,6 +154,18 @@ procedure RegisterErrorHandler(const Name: string;
   Func: TErrorHandlerFunc);
 function LookupErrorHandler(const Name: string;
   out Func: TErrorHandlerFunc): Boolean;
+function CheckErrors(const Errors: string): string;
+function ApplyDecodeError(const EncName: string;
+  const B: TByteArray; const Errors: string;
+  ErrPos, ErrEnd: Integer; const Reason: string;
+  var OutText: string): Integer;
+function ApplyEncodeError(const EncName: string;
+  const S: string; const Errors: string;
+  Cp: Integer; CpIndex: Integer;
+  var OutBytes: TByteArray): Boolean;
+procedure RaiseEncodeError(const Enc: string;
+  Cp: Integer; Pos: Integer;
+  const Reason: string);
 
 function CodecEncodeText(const S: string;
   const Encoding: string = 'utf-8';
@@ -3365,6 +3377,7 @@ function GetIncrementalDecoder(const Encoding: string;
   const Errors: string): TIncrementalDecoder;
 var
   C: TCodec;
+  HookObj: TObject;
 begin
   C := LookupCodec(Encoding);
   if C is TTextCodec then
@@ -3379,6 +3392,9 @@ begin
       Exit(TUtf32IncDecoder.Create(True, Errors));
     if C.Name = 'utf-32-be' then
       Exit(TUtf32IncDecoder.Create(False, Errors));
+    HookObj := TTextCodec(C).MakeIncrementalDecoder(Errors);
+    if HookObj <> nil then
+      Exit(TIncrementalDecoder(HookObj));
     Exit(TStatelessDecoder.Create(TTextCodec(C), Errors));
   end;
   if C is TBytesCodec then
