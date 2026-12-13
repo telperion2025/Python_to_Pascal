@@ -56,6 +56,7 @@ REPO_MODULES = {
     "os": ("Os", "subset", "posix subset: environ/cwd/mkdir/link/scandir/access/fd-I/O/ids/urandom/times per NOTICE; no fork/exec/walk"),
     "threading": ("Threading", "subset", "Thread/Lock/RLock/Event/Condition/Semaphore/Barrier/Timer/local over FPC threads; method-pointer targets, cthreads-first per NOTICE"),
     "smtplib": ("Smtplib", "subset", "SMTP client core over stream seam (EHLO/AUTH/sendmail); no socket/TLS/LMTP backend per NOTICE"),
+    "poplib": ("Poplib", "subset", "POP3 client core over stream seam (USER/PASS/STAT/LIST/RETR/APOP/CAPA); no socket/TLS backend per NOTICE"),
     "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),

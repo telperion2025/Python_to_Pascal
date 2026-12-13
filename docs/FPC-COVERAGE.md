@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 113 | partial repo port; documented gaps remain |
+| subset | 114 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 9 | portable core possible; OS/external backend needed |
+| needs backend | 8 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -145,7 +145,7 @@ Total inventoried public module names: **212**.
 | `pkgutil` | out of scope | — | not currently targeted | curated scope |
 | `platform` | subset | Platform | uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `plistlib` | subset | PlistLib | XML + binary both directions; Int64 ints; tree values; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `poplib` | needs backend | — | backend required | curated backend |
+| `poplib` | subset | Poplib | POP3 client core over stream seam (USER/PASS/STAT/LIST/RETR/APOP/CAPA); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `posix` | out of scope | — | not currently targeted | curated scope |
 | `posixpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
 | `pprint` | subset | PPrint | pformat over TJsonValue; no bytes/tuples/sets/dataclasses | units/fpc + per-unit NOTICE/header |

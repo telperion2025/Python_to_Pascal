@@ -81,6 +81,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PickleTools/PickleTools \
     units/fpc/Platform/Platform \
     units/fpc/PlistLib/PlistLib \
+    units/fpc/Poplib/Poplib \
     units/fpc/PyTypes/PyTypes \
     units/fpc/Quopri/Quopri \
     units/fpc/RandomX/RandomX \
@@ -215,6 +216,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PickleTools \
     -Fu./units/fpc/Platform \
     -Fu./units/fpc/PlistLib \
+    -Fu./units/fpc/Poplib \
     -Fu./units/fpc/PyTypes \
     -Fu./units/fpc/Quopri \
     -Fu./units/fpc/RandomX \

@@ -722,6 +722,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   stream seam (EHLO/features, AUTH PLAIN/LOGIN/
   CRAM-MD5, sendmail/send_message), 18/18 scenario
   tests plain + checked; differential clean.
+  **Poplib done 2026-12-13** (127th unit overall; see
+  NOTICE.md): CPython 3.12 poplib POP3 core over a
+  stream seam (USER/PASS/STAT/LIST/RETR/APOP/CAPA),
+  12/12 scenario tests plain + checked; differential
+  clean. Socket/TLS backends remain outstanding.
 
 ## Roadmap priorities (2026-12-11 review)
 
