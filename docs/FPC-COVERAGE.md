@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 109 | partial repo port; documented gaps remain |
+| subset | 110 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 13 | portable core possible; OS/external backend needed |
+| needs backend | 12 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -174,7 +174,7 @@ Total inventoried public module names: **212**.
 | `shelve` | subset | Dbm | Shelf over dumb dbm + Pickle values, writeback cache; no BsdDbShelf per NOTICE | units/fpc + per-unit NOTICE/header |
 | `shlex` | subset | Shlex | string split/quote/join + string lexer; no streams/punctuation | units/fpc + per-unit NOTICE/header |
 | `shutil` | subset | Shutil | copy/move/copytree/rmtree/which/disk_usage; no make_archive/chown | units/fpc + per-unit NOTICE/header |
-| `signal` | needs backend | — | backend required | curated backend |
+| `signal` | subset | Signal | signal constants/Signals enum + disposition registry over libc signal(); deferred PollSignals invocation, no setitimer per NOTICE | units/fpc + per-unit NOTICE/header |
 | `site` | out of scope | — | not currently targeted | curated scope |
 | `smtplib` | needs backend | — | backend required | curated backend |
 | `sndhdr` | out of scope | — | not currently targeted | curated scope |

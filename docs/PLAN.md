@@ -702,6 +702,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 stat constants/predicates/
   filemode + os.stat_result records via FpStat,
   47/47 tests plain + checked; differential clean.
+  **Signal done 2026-12-13** (123rd unit overall; see
+  NOTICE.md): CPython 3.12 signal constants/enums +
+  disposition registry over libc signal() with
+  deferred PollSignals handler invocation,
+  scenario test plain + checked; differential clean.
 
 ## Roadmap priorities (2026-12-11 review)
 
