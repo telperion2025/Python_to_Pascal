@@ -112,6 +112,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Tempfile/Tempfile \
     units/fpc/TestKit/TestKit \
     units/fpc/TextWrap/TextWrap \
+    units/fpc/Threading/Threading \
     units/fpc/TimeIt/TimeIt \
     units/fpc/TomlLib/TomlLib \
     units/fpc/Traceback/Traceback \
@@ -240,6 +241,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Tempfile \
     -Fu./units/fpc/TestKit \
     -Fu./units/fpc/TextWrap \
+    -Fu./units/fpc/Threading \
     -Fu./units/fpc/TimeIt \
     -Fu./units/fpc/TomlLib \
     -Fu./units/fpc/Traceback \

@@ -1,0 +1,28 @@
+main MainThread cur=True ident=True count=1 enum=['MainThread']
+names Thread-1|Thread-2 daemon=False
+alive False started-again-err=RuntimeError threads can only be started once
+lock1 True locked=True
+lock2 False
+lock3 [True] locked=False
+rel-unlocked ERR RuntimeError release unlocked lock
+rl True True owned=True
+rl owned2=False
+rl rel ERR RuntimeError cannot release un-acquired lock
+ev False False
+ev2 True True
+ev3 False
+cond got=['first', 'second']
+sem True False
+sem over ERR ValueError Semaphore released too many times
+barrier idxs=[0, 1, 2] broken=False nwaiting=0
+bar2 ERR BrokenBarrierError '' broken=True
+bar2b ERR BrokenBarrierError ''
+bar2 reset broken=False nw=0
+bar0 ERR ValueError parties must be >= 1
+timer fired=['x']
+timer cancel fired=[]
+tl main=1 worker=[False, 2]
+exc ['ValueError kaboom']
+daemon True join30=None alive=True
+daemonset ERR RuntimeError cannot set daemon status of active thread
+cond2 got=['v']

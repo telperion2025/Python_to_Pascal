@@ -712,6 +712,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   cwd, mkdir/link/scandir/access, fd I/O, ids,
   urandom, times), scenario tests plain + checked;
   differential clean.
+  **Threading done 2026-12-13** (125th unit overall; see
+  NOTICE.md): CPython 3.12 threading subset over FPC
+  threads (Thread/Lock/RLock/Event/Condition/
+  Semaphore/Barrier/Timer/local), scenario test plain
+  + checked; differential clean.
 
 ## Roadmap priorities (2026-12-11 review)
 
