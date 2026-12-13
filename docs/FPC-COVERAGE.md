@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 84 | partial repo port; documented gaps remain |
-| missing | 19 | no repo/shipped unit identified |
+| subset | 85 | partial repo port; documented gaps remain |
+| missing | 18 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -212,7 +212,7 @@ Total inventoried public module names: **212**.
 | `tokenize` | out of scope | — | not currently targeted | curated scope |
 | `tomllib` | subset | TomlLib | TOML 1.0 core subset; datetimes as canonical text; Int64 | units/fpc + per-unit NOTICE/header |
 | `trace` | out of scope | — | not currently targeted | curated scope |
-| `traceback` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `traceback` | subset | Traceback | format_exception/only/tb/stack over explicit frame records; no capture; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tracemalloc` | out of scope | — | not currently targeted | curated scope |
 | `tty` | out of scope | — | not currently targeted | curated scope |
 | `turtle` | out of scope | — | not currently targeted | curated scope |

@@ -115,6 +115,7 @@ REPO_MODULES = {
     "selectors": ("Selectors", "subset", "PollSelector + select()/poll over FpPoll; fd-based; see NOTICE"),
     "select": ("Selectors", "subset", "poll backend shared with selectors; see NOTICE"),
     "socketserver": ("SocketServer", "subset", "TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE"),
+    "traceback": ("Traceback", "subset", "format_exception/only/tb/stack over explicit frame records; no capture; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

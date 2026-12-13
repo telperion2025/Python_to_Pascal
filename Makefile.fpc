@@ -94,6 +94,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/TextWrap/TextWrap \
     units/fpc/TimeIt/TimeIt \
     units/fpc/TomlLib/TomlLib \
+    units/fpc/Traceback/Traceback \
     units/fpc/UrlParser/UrlParser \
     units/fpc/Warnings/Warnings \
     units/fpc/WaveX/WaveX \
@@ -196,6 +197,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/TextWrap \
     -Fu./units/fpc/TimeIt \
     -Fu./units/fpc/TomlLib \
+    -Fu./units/fpc/Traceback \
     -Fu./units/fpc/UrlParser \
     -Fu./units/fpc/Warnings \
     -Fu./units/fpc/WaveX \
