@@ -88,6 +88,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Statistics/Statistics \
     units/fpc/StreamX/StreamX \
     units/fpc/StringX/StringX \
+    units/fpc/Stringprep/Stringprep \
     units/fpc/Struct/Struct \
     units/fpc/Subprocess/Subprocess \
     units/fpc/Sysconfig/Sysconfig \
@@ -197,6 +198,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Statistics \
     -Fu./units/fpc/StreamX \
     -Fu./units/fpc/StringX \
+    -Fu./units/fpc/Stringprep \
     -Fu./units/fpc/Struct \
     -Fu./units/fpc/Subprocess \
     -Fu./units/fpc/Sysconfig \

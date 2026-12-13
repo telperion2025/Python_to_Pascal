@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 91 | partial repo port; documented gaps remain |
-| missing | 12 | no repo/shipped unit identified |
+| subset | 92 | partial repo port; documented gaps remain |
+| missing | 11 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -189,7 +189,7 @@ Total inventoried public module names: **212**.
 | `stat` | needs backend | SysUtils + BaseUnix | file attributes + FpStat/FpLstat; backend + API shape required | curated backend |
 | `statistics` | subset | Statistics | incl. NormalDist; scope per NOTICE | units/fpc + per-unit NOTICE/header |
 | `string` | subset | StringX | constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE | units/fpc + per-unit NOTICE/header |
-| `stringprep` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `stringprep` | subset | Stringprep | RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `struct` | subset | Struct | binary pack/unpack; documented boundaries | units/fpc + per-unit NOTICE/header |
 | `subprocess` | subset | Subprocess | TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE | units/fpc + per-unit NOTICE/header |
 | `sunau` | out of scope | — | not currently targeted | curated scope |

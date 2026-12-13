@@ -122,6 +122,7 @@ REPO_MODULES = {
     "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize over injected streams; explicit registration; see NOTICE"),
     "typing": ("Typing", "subset", "type-expression data model with CPython reprs/origins/args; see NOTICE"),
     "sysconfig": ("Sysconfig", "subset", "get_platform/paths/config vars core; prefix from env or exe dir; see NOTICE"),
+    "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

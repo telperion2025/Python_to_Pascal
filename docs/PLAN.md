@@ -551,6 +551,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 sysconfig core subset
   (get_platform/get_paths/get_config_var),
   24/24 tests plain + checked.
+  **Stringprep done 2026-12-13** (106th unit overall; see
+  NOTICE.md): CPython 3.12 stringprep transliteration
+  with generated Unicode 3.2.0 tables (ranges + B2/B3
+  maps), 46/46 tests plain + checked incl. full-range
+  membership counts.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),
