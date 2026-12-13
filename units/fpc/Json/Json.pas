@@ -92,6 +92,10 @@ function JsonDumpWithIndent(const V: TJsonValue;
 { CPython float repr (shortest round-trip), shared with PPrint. }
 function PythonFloatRepr(V: Double): string;
 
+{ Exact decimal -> Double conversion (round-half-even),
+  shared with the Ast unit for float literals. }
+function PythonFloatParse(const S: string): Double;
+
 implementation
 
 uses
@@ -971,6 +975,11 @@ begin
       end;
     end;
   end;
+end;
+
+function PythonFloatParse(const S: string): Double;
+begin
+  Result := ParseExactDecimalFloat(S);
 end;
 
 function PythonFloatRepr(V: Double): string;
