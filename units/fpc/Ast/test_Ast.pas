@@ -251,6 +251,17 @@ begin
     'invalid mode');
 
 
+  CheckStr('Module(body=[Match(subject=Name(id=''x'', ctx=Load()), cases=[match_case(pattern=MatchValue(value=Constant(value=1)), body=[Pass()])])], type_ignores=[])', AstDump(AstParse('match x:' + Chr(10) + '    case 1:' + Chr(10) + '        pass')), 'match dump');
+  CheckStr('Module(body=[Match(subject=Name(id=''x'', ctx=Load()), cases=[match_case(pattern=MatchSequence(patterns=[MatchAs(name=''a''), MatchStar(name=''rest'')]), body=[Pass()])])], type_ignores=[])', AstDump(AstParse('match x:' + Chr(10) + '    case [a, *rest]:' + Chr(10) + '        pass')), 'match dump');
+  CheckStr('Module(body=[Match(subject=Name(id=''x'', ctx=Load()), cases=[match_case(pattern=MatchMapping(keys=[Constant(value=''k'')], patterns=[MatchAs(name=''v'')], rest=''rest''), body=[Pass()])])], type_ignores=[])', AstDump(AstParse('match x:' + Chr(10) + '    case {''k'': v, **rest}:' + Chr(10) + '        pass')), 'match dump');
+  CheckStr('Module(body=[Match(subject=Name(id=''x'', ctx=Load()), cases=[match_case(pattern=MatchAs(pattern=MatchClass(cls=Name(id=''Point'', ctx=Load()), patterns=[], kwd_attrs=[''x'', ''y''], kwd_patterns=[MatchValue(value=Constant(value=0)), MatchValue(value=Constant(value=0))]), name=''p''), body=[Pass()])])], type_ignores=[])', AstDump(AstParse('match x:' + Chr(10) + '    case Point(x=0, y=0) as p:' + Chr(10) + '        pass')), 'match dump');
+  CheckStr('Module(body=[Match(subject=Name(id=''x'', ctx=Load()), cases=[match_case(pattern=MatchOr(patterns=[MatchValue(value=Attribute(value=Name(id=''Color'', ctx=Load()), attr=''RED'', ctx=Load())), MatchSingleton(value=None)]), body=[Pass()])])], type_ignores=[])', AstDump(AstParse('match x:' + Chr(10) + '    case Color.RED | None:' + Chr(10) + '        pass')), 'match dump');
+  CheckStr('Module(body=[Match(subject=Name(id=''x'', ctx=Load()), cases=[match_case(pattern=MatchAs(name=''n''), guard=Compare(left=Name(id=''n'', ctx=Load()), ops=[Gt()], comparators=[Constant(value=0)]), body=[Pass()])])], type_ignores=[])', AstDump(AstParse('match x:' + Chr(10) + '    case n if n > 0:' + Chr(10) + '        pass')), 'match dump');
+  CheckStr('Module(body=[Match(subject=Tuple(elts=[Name(id=''x'', ctx=Load()), Name(id=''y'', ctx=Load())], ctx=Load()), cases=[match_case(pattern=MatchSequence(patterns=[MatchValue(value=Constant(value=1)), MatchAs()]), body=[Pass()])])], type_ignores=[])', AstDump(AstParse('match (x, y):' + Chr(10) + '    case (1, _):' + Chr(10) + '        pass')), 'match dump');
+  CheckStr('Module(body=[Match(subject=Name(id=''x'', ctx=Load()), cases=[match_case(pattern=MatchValue(value=UnaryOp(op=USub(), operand=Constant(value=1.5))), body=[Pass()])])], type_ignores=[])', AstDump(AstParse('match x:' + Chr(10) + '    case -1.5:' + Chr(10) + '        pass')), 'match dump');
+  CheckStr('Module(body=[Match(subject=Name(id=''x'', ctx=Load()), cases=[match_case(pattern=MatchValue(value=Constant(value=''ab'')), body=[Pass()])])], type_ignores=[])', AstDump(AstParse('match x:' + Chr(10) + '    case ''a'' ''b'':' + Chr(10) + '        pass')), 'match dump');
+  CheckStr('Module(body=[Assign(targets=[Name(id=''match'', ctx=Store())], value=Constant(value=5))], type_ignores=[])', AstDump(AstParse('match = 5')), 'match dump');
+  CheckStr('Module(body=[Expr(value=Call(func=Name(id=''match'', ctx=Load()), args=[Name(id=''x'', ctx=Load())], keywords=[]))], type_ignores=[])', AstDump(AstParse('match(x)')), 'match dump');
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

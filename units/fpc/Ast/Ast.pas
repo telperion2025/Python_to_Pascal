@@ -27,9 +27,12 @@ unit Ast;
   Int64), floats (exact Json float parser), imaginary.
 
   Documented gaps:
-  - match/case statements and 3.12 type-parameter
-    syntax (def f[T], type X = ...) are not parsed
-    (SyntaxError 'invalid syntax').
+  - 3.12 type-parameter syntax (def f[T], type X = ...)
+    is not parsed (SyntaxError 'invalid syntax').
+    match/case statements ARE supported (all pattern
+    forms incl. or-patterns, mapping/class patterns,
+    guards, starred captures) via soft-keyword trial
+    parsing in ParseStatement.
   - SyntaxError messages are CPython's where probed
     ('invalid syntax', 'unterminated string literal',
     'expected an indented block', 'unindent does not
@@ -84,6 +87,8 @@ uses
 
 type
   TJsonValueArray = array of TJsonValue;
+
+function JsonArrayOfStrings(const Arr: TStringArray): TJsonValue; forward;
 
 var
   EmptyJsonArr: TJsonValueArray;
@@ -1243,6 +1248,17 @@ type
     function ParseAwaitPrimary: TJsonValue;
     function ParseAtomTrailers: TJsonValue;
     function ParseAtom: TJsonValue;
+    function ParseStringConcat(
+      const FirstTok: TToken): TJsonValue;
+    function ParsePattern: TJsonValue;
+    function ParseAsPattern: TJsonValue;
+    function ParseOrPattern: TJsonValue;
+    function ParseClosedPattern: TJsonValue;
+    function ParseLiteralExpr: TJsonValue;
+    function ParseMappingKey: TJsonValue;
+    function ParseDottedExpr: TJsonValue;
+    function ParseMatchRest(const Subject: TJsonValue;
+      const StartTok: TToken): TJsonValueArray;
     function ParseCallArgs(
       out Args: TJsonValueArray;
       out Keywords: TJsonValueArray;
@@ -2982,33 +2998,18 @@ begin
 end;
 
 
-function TParser.ParseAtom: TJsonValue;
+
+function TParser.ParseStringConcat(
+  const FirstTok: TToken): TJsonValue;
 var
-  StartTok: TToken;
-  Items, Keys, Vals, Comps: TJsonValueArray;
-  Item, Key, Value, First, Arr, JV: TJsonValue;
-  SawComma: Boolean;
-  SavedWalrus: Boolean;
   StrParts: TJsonValueArray;
   SawJoined: Boolean;
   HasPlain: Boolean;
-  MixErr: ESyntaxError;
   PlainText, PlainCk: string;
-  FirstTok: TToken;
+  Item, JV: TJsonValue;
   J3: Integer;
-  Tok: TToken;
-  J: Integer;
+  MixErr: ESyntaxError;
 begin
-  StartTok := Cur;
-  Tok := Cur;
-  if Tok.Kind = tkNumber then
-  begin
-    Advance;
-    Exit(NumberConstant(Tok));
-  end;
-  if Tok.Kind = tkString then
-  begin
-    FirstTok := Tok;
     StrParts := nil;
     SawJoined := False;
     HasPlain := False;
@@ -3086,12 +3087,38 @@ begin
           JsonString(PlainText), PlainCk, FirstTok);
       end;
       Result := MkNodeSpan('JoinedStr', ['values'],
-        [JsonArray(StrParts)], StartTok);
+        [JsonArray(StrParts)], FirstTok);
       Exit;
     end;
     Exit(ConstNode(JsonString(PlainText), PlainCk, FirstTok));
-  end;
+end;
 
+function TParser.ParseAtom: TJsonValue;
+var
+  StartTok: TToken;
+  Items, Keys, Vals, Comps: TJsonValueArray;
+  Item, Key, Value, First, Arr, JV: TJsonValue;
+  SawComma: Boolean;
+  SavedWalrus: Boolean;
+  StrParts: TJsonValueArray;
+  SawJoined: Boolean;
+  HasPlain: Boolean;
+  MixErr: ESyntaxError;
+  PlainText, PlainCk: string;
+  FirstTok: TToken;
+  J3: Integer;
+  Tok: TToken;
+  J: Integer;
+begin
+  StartTok := Cur;
+  Tok := Cur;
+  if Tok.Kind = tkNumber then
+  begin
+    Advance;
+    Exit(NumberConstant(Tok));
+  end;
+  if Tok.Kind = tkString then
+    Exit(ParseStringConcat(Tok));
   if Tok.Kind = tkName then
   begin
     Advance;
@@ -3538,8 +3565,487 @@ begin
   end;
 end;
 
-function TParser.ParseStatement: TJsonValueArray;
+
+function IsImagTok(const Tok: TToken): Boolean;
 begin
+  Result := (Tok.Kind = tkNumber) and
+    (Length(Tok.Text) > 0) and
+    ((Tok.Text[Length(Tok.Text)] = 'j') or
+    (Tok.Text[Length(Tok.Text)] = 'J'));
+end;
+
+function TParser.ParseLiteralExpr: TJsonValue;
+var
+  StartTok, NegTok, OpTok: TToken;
+  Neg: Boolean;
+  C1, C2: TJsonValue;
+  OpName: string;
+begin
+  StartTok := Cur;
+  Neg := False;
+  if AtOp('-') then
+  begin
+    NegTok := Cur;
+    Advance;
+    if Cur.Kind <> tkNumber then
+      raise ErrHere('invalid syntax');
+    C1 := NumberConstant(Cur);
+    Advance;
+    Neg := True;
+  end
+  else if Cur.Kind = tkNumber then
+  begin
+    C1 := NumberConstant(Cur);
+    Advance;
+  end
+  else if Cur.Kind = tkString then
+  begin
+    C1 := ParseStringConcat(Cur);
+    if NodeTypeOf(C1) <> 'Constant' then
+      raise ErrHere('invalid syntax');
+    Exit(C1);
+  end
+  else
+    raise ErrHere('invalid syntax');
+  if AtOp('+') or AtOp('-') then
+  begin
+    if (PeekTok(1).Kind = tkNumber) and
+      (not IsImagTok(PeekTok(1))) then
+      raise ErrAt(PeekTok(1),
+        'imaginary number required in complex literal');
+    if (PeekTok(1).Kind = tkNumber) and
+      IsImagTok(PeekTok(1)) then
+    begin
+      OpTok := Cur;
+      if AtOp('+') then
+        OpName := 'Add'
+      else
+        OpName := 'Sub';
+      Advance;
+      C2 := NumberConstant(Cur);
+      Advance;
+      if Neg then
+        C1 := MkNodeSpan('UnaryOp', ['op', 'operand'],
+          [OpNode('USub', NegTok), C1], NegTok);
+      Exit(MkNodeSpan('BinOp', ['left', 'op', 'right'],
+        [C1, OpNode(OpName, OpTok), C2], StartTok));
+    end;
+  end;
+  if Neg then
+    Exit(MkNodeSpan('UnaryOp', ['op', 'operand'],
+      [OpNode('USub', NegTok), C1], NegTok));
+  Result := C1;
+end;
+
+function TParser.ParseDottedExpr: TJsonValue;
+var
+  StartTok: TToken;
+  Node: TJsonValue;
+begin
+  StartTok := Cur;
+  Node := MkNode('Name', ['id', 'ctx'],
+    [JsonString(Cur.Text), CtxNode('Load')],
+    Cur.Line, Cur.Col, Cur.EndLine, Cur.EndCol);
+  Advance;
+  while AtOp('.') do
+  begin
+    Advance;
+    if Cur.Kind <> tkName then
+      raise ErrHere('invalid syntax');
+    Node := MkNodeSpan('Attribute', ['value', 'attr', 'ctx'],
+      [Node, JsonString(Cur.Text), CtxNode('Load')],
+      StartTok);
+    Advance;
+  end;
+  Result := Node;
+end;
+
+function TParser.ParseClosedPattern: TJsonValue;
+var
+  StartTok, Tok: TToken;
+  Items, Keys, Vals: TJsonValueArray;
+  First, KeyNode, ValNode, Dotted: TJsonValue;
+  RestName: string;
+  SeenKw: Boolean;
+  KwAttrs: TStringArray;
+  KwPatterns: TJsonValueArray;
+  PosPatterns: TJsonValueArray;
+  IsList: Boolean;
+  SErr: ESyntaxError;
+
+  function ParseSeqElement: TJsonValue;
+  var
+    ETok: TToken;
+    NM: string;
+  begin
+    ETok := Cur;
+    if AcceptOp('*') then
+    begin
+      if Cur.Kind <> tkName then
+        raise ErrHere('invalid syntax');
+      NM := Cur.Text;
+      Advance;
+      if NM = '_' then
+        Exit(MkNodeSpan('MatchStar', ['name'],
+          [JsonNull], ETok));
+      Exit(MkNodeSpan('MatchStar', ['name'],
+        [JsonString(NM)], ETok));
+    end;
+    Result := ParseAsPattern;
+  end;
+
+begin
+  StartTok := Cur;
+  Tok := Cur;
+  if AtOp('[') or AtOp('(') then
+  begin
+    IsList := AtOp('[');
+    Advance;
+    PushBracket(Tok);
+    if IsList then
+    begin
+      Items := nil;
+      if not AtOp(']') then
+      begin
+        while True do
+        begin
+          SetLength(Items, Length(Items) + 1);
+          Items[High(Items)] := ParseSeqElement;
+          if not AcceptOp(',') then
+            Break;
+          if AtOp(']') then
+            Break;
+        end;
+      end;
+      ExpectOp(']');
+      Exit(MkNodeSpan('MatchSequence', ['patterns'],
+        [JsonArray(Items)], StartTok));
+    end;
+    { '(' group or sequence }
+    if AcceptOp(')') then
+    begin
+      PopBracketIfMatches(')');
+      Exit(MkNodeSpan('MatchSequence', ['patterns'],
+        [JsonArray(EmptyJsonArr)], StartTok));
+    end;
+    First := ParseSeqElement;
+    if not AtOp(',') then
+    begin
+      ExpectOp(')');
+      Exit(First);
+    end;
+    Items := nil;
+    SetLength(Items, 1);
+    Items[0] := First;
+    while AcceptOp(',') do
+    begin
+      if AtOp(')') then
+        Break;
+      SetLength(Items, Length(Items) + 1);
+      Items[High(Items)] := ParseSeqElement;
+    end;
+    ExpectOp(')');
+    Exit(MkNodeSpan('MatchSequence', ['patterns'],
+      [JsonArray(Items)], StartTok));
+  end;
+  if AtOp('{') then
+  begin
+    Advance;
+    PushBracket(Tok);
+    Keys := nil;
+    Vals := nil;
+    RestName := '';
+    if not AtOp('}') then
+    begin
+      while True do
+      begin
+        if AtOp('**') then
+        begin
+          Advance;
+          if (Cur.Kind <> tkName) or (Cur.Text = '_') then
+            raise ErrHere('invalid syntax');
+          RestName := Cur.Text;
+          Advance;
+          if AcceptOp(',') then
+          begin
+            if not AtOp('}') then
+              raise ErrHere('invalid syntax');
+          end;
+          Break;
+        end;
+        KeyNode := ParseMappingKey;
+        ExpectOp(':');
+        ValNode := ParseAsPattern;
+        SetLength(Keys, Length(Keys) + 1);
+        SetLength(Vals, Length(Vals) + 1);
+        Keys[High(Keys)] := KeyNode;
+        Vals[High(Vals)] := ValNode;
+        if not AcceptOp(',') then
+          Break;
+        if AtOp('}') then
+          Break;
+      end;
+    end;
+    ExpectOp('}');
+    if RestName <> '' then
+      Exit(MkNodeSpan('MatchMapping',
+        ['keys', 'patterns', 'rest'],
+        [JsonArray(Keys), JsonArray(Vals),
+        JsonString(RestName)], StartTok));
+    Exit(MkNodeSpan('MatchMapping', ['keys', 'patterns'],
+      [JsonArray(Keys), JsonArray(Vals)], StartTok));
+  end;
+  if (Cur.Kind = tkNumber) or (Cur.Kind = tkString) or
+    AtOp('-') then
+  begin
+    Exit(MkNodeSpan('MatchValue', ['value'],
+      [ParseLiteralExpr], StartTok));
+  end;
+  if AtOp('*') then
+  begin
+    Advance;
+    if Cur.Kind = tkName then
+    begin
+      SErr := ErrAt(Cur, 'invalid syntax');
+      SErr.Offset := Cur.EndCol + 1;
+      raise SErr;
+    end;
+    raise ErrHere('invalid syntax');
+  end;
+  if Cur.Kind = tkName then
+  begin
+    if (Cur.Text = 'True') or (Cur.Text = 'False') or
+      (Cur.Text = 'None') then
+    begin
+      Tok := Cur;
+      Advance;
+      if Tok.Text = 'None' then
+        Exit(MkNodeSpan('MatchSingleton', ['value'],
+          [JsonNull], StartTok));
+      Exit(MkNodeSpan('MatchSingleton', ['value'],
+        [JsonBool(Tok.Text = 'True')], StartTok));
+    end;
+    if Cur.Text = '_' then
+    begin
+      Advance;
+      Exit(MkNodeSpan('MatchAs', ['pattern', 'name'],
+        [JsonNull, JsonNull], StartTok));
+    end;
+    Dotted := ParseDottedExpr;
+    if AtOp('(') then
+    begin
+      Advance;
+      PushBracket(Tok);
+      PosPatterns := nil;
+      KwPatterns := nil;
+      KwAttrs := nil;
+      SeenKw := False;
+      if not AtOp(')') then
+      begin
+        while True do
+        begin
+          if (Cur.Kind = tkName) and
+            (PeekTok(1).Kind = tkOp) and
+            (PeekTok(1).Text = '=') and
+            (Cur.Text <> 'True') and
+            (Cur.Text <> 'False') and
+            (Cur.Text <> 'None') then
+          begin
+            SeenKw := True;
+            SetLength(KwAttrs, Length(KwAttrs) + 1);
+            KwAttrs[High(KwAttrs)] := Cur.Text;
+            Advance;
+            Advance;
+            SetLength(KwPatterns, Length(KwPatterns) + 1);
+            KwPatterns[High(KwPatterns)] := ParseAsPattern;
+          end
+          else
+          begin
+            if SeenKw then
+              raise ErrHere(
+                'positional patterns follow keyword patterns');
+            SetLength(PosPatterns, Length(PosPatterns) + 1);
+            PosPatterns[High(PosPatterns)] := ParseAsPattern;
+          end;
+          if not AcceptOp(',') then
+            Break;
+          if AtOp(')') then
+            Break;
+        end;
+      end;
+      ExpectOp(')');
+      Exit(MkNodeSpan('MatchClass',
+        ['cls', 'patterns', 'kwd_attrs', 'kwd_patterns'],
+        [Dotted, JsonArray(PosPatterns),
+        JsonArrayOfStrings(KwAttrs),
+        JsonArray(KwPatterns)], StartTok));
+    end;
+    if NodeTypeOf(Dotted) = 'Name' then
+      Exit(MkNodeSpan('MatchAs', ['pattern', 'name'],
+        [JsonNull,
+        JsonString(JsonGet(Dotted, 'id').StringValue)],
+        StartTok));
+    Exit(MkNodeSpan('MatchValue', ['value'],
+      [Dotted], StartTok));
+  end;
+  raise ErrHere('invalid syntax');
+end;
+
+function TParser.ParseMappingKey: TJsonValue;
+var
+  Tok: TToken;
+begin
+  Tok := Cur;
+  if (Cur.Kind = tkNumber) or (Cur.Kind = tkString) or
+    (AtOp('-') and (PeekTok(1).Kind = tkNumber)) then
+    Exit(ParseLiteralExpr);
+  if Cur.Kind = tkName then
+  begin
+    if (Cur.Text = 'True') or (Cur.Text = 'False') or
+      (Cur.Text = 'None') then
+    begin
+      Advance;
+      if Tok.Text = 'None' then
+        Exit(ConstNode(JsonNull, '', Tok));
+      Exit(ConstNode(JsonBool(Tok.Text = 'True'), '', Tok));
+    end;
+    Exit(ParseDottedExpr);
+  end;
+  raise ErrHere('invalid syntax');
+end;
+
+function TParser.ParseOrPattern: TJsonValue;
+var
+  StartTok: TToken;
+  Items: TJsonValueArray;
+  First: TJsonValue;
+begin
+  StartTok := Cur;
+  First := ParseClosedPattern;
+  if not AtOp('|') then
+    Exit(First);
+  Items := nil;
+  SetLength(Items, 1);
+  Items[0] := First;
+  while AcceptOp('|') do
+  begin
+    SetLength(Items, Length(Items) + 1);
+    Items[High(Items)] := ParseClosedPattern;
+  end;
+  Result := MkNodeSpan('MatchOr', ['patterns'],
+    [JsonArray(Items)], StartTok);
+end;
+
+function TParser.ParseAsPattern: TJsonValue;
+var
+  StartTok: TToken;
+  Pat: TJsonValue;
+  TargetName: string;
+begin
+  StartTok := Cur;
+  Pat := ParseOrPattern;
+  if AcceptName('as') then
+  begin
+    if Cur.Kind <> tkName then
+      raise ErrHere('invalid syntax');
+    TargetName := Cur.Text;
+    Advance;
+    Exit(MkNodeSpan('MatchAs', ['pattern', 'name'],
+      [Pat, JsonString(TargetName)], StartTok));
+  end;
+  Result := Pat;
+end;
+
+function TParser.ParsePattern: TJsonValue;
+begin
+  Result := ParseAsPattern;
+end;
+
+function TParser.ParseMatchRest(const Subject: TJsonValue;
+  const StartTok: TToken): TJsonValueArray;
+var
+  Cases: TJsonValueArray;
+  CaseTok: TToken;
+  Pat, Guard: TJsonValue;
+  Body: TJsonValueArray;
+  E: EIndentationError;
+  ColonLine: Integer;
+begin
+  Result := nil;
+  ColonLine := Cur.Line;
+  ExpectOp(':');
+  if Cur.Kind = tkNewline then
+    Advance
+  else
+    raise ErrHere('invalid syntax');
+  if Cur.Kind <> tkIndent then
+  begin
+    E := EIndentationError.Create(Format(
+      'expected an indented block after ''match'' statement on line %d',
+      [ColonLine]));
+    E.Msg := E.Message;
+    E.Lineno := Cur.Line;
+    E.Offset := Cur.Col + 1;
+    E.EndLineno := Cur.Line;
+    E.EndOffset := Cur.Col + 1;
+    if (Cur.Line >= 1) and (Cur.Line <= Length(Lines)) then
+      E.SourceText := Lines[Cur.Line - 1] + #10;
+    raise E;
+  end;
+  Advance;
+  Cases := nil;
+  while AtName('case') do
+  begin
+    CaseTok := Cur;
+    Advance;
+    Pat := ParsePattern;
+    Guard := JsonNull;
+    if AcceptName('if') then
+      Guard := ParseExpr;
+    Body := ParseSuite('case');
+    SetLength(Cases, Length(Cases) + 1);
+    Cases[High(Cases)] := MkNodeSpan('match_case',
+      ['pattern', 'guard', 'body'],
+      [Pat, Guard, JsonArray(Body)], CaseTok);
+  end;
+  if Length(Cases) = 0 then
+    raise ErrHere('invalid syntax');
+  if Cur.Kind <> tkDedent then
+    raise ErrHere('invalid syntax');
+  Advance;
+  SetLength(Result, 1);
+  Result[0] := MkNodeSpan('Match', ['subject', 'cases'],
+    [Subject, JsonArray(Cases)], StartTok);
+end;
+
+function TParser.ParseStatement: TJsonValueArray;
+var
+  SavePos: Integer;
+  StartTokM: TToken;
+  Subject: TJsonValue;
+  TrialOk: Boolean;
+begin
+  if AtName('match') then
+  begin
+    SavePos := P;
+    StartTokM := Cur;
+    Advance;
+    TrialOk := False;
+    Subject := JsonNull;
+    try
+      Subject := ParseExprList;
+      TrialOk := AtOp(':');
+    except
+      on E: ESyntaxError do
+        TrialOk := False;
+    end;
+    if TrialOk then
+    begin
+      Result := ParseMatchRest(Subject, StartTokM);
+      Exit;
+    end;
+    P := SavePos;
+  end;
   if AtName('if') or AtName('while') or AtName('for') or
     AtName('def') or AtName('class') or AtName('with') or
     AtName('try') or AtName('async') or AtOp('@') then
