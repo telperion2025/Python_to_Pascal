@@ -586,6 +586,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   pattern parsing (soft-keyword trial) with CPython
   dumps, 218-case differential clean plain + checked;
   test suite now 89 checks.
+  **Ast type parameters added 2026-12-13** (depth pass
+  on the same unit; see NOTICE.md): PEP 695 type
+  parameters (def/class generics, TypeVarTuple/
+  ParamSpec, type alias statements), 240-case
+  differential clean; test suite now 95 checks.
   **Dataclasses done 2026-12-13** (112th unit overall; see
   NOTICE.md): CPython 3.12 dataclasses subset (explicit
   field registration, init binding, repr/eq/order/hash,

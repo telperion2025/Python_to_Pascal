@@ -27,12 +27,12 @@ unit Ast;
   Int64), floats (exact Json float parser), imaginary.
 
   Documented gaps:
-  - 3.12 type-parameter syntax (def f[T], type X = ...)
-    is not parsed (SyntaxError 'invalid syntax').
-    match/case statements ARE supported (all pattern
-    forms incl. or-patterns, mapping/class patterns,
-    guards, starred captures) via soft-keyword trial
-    parsing in ParseStatement.
+  - None for syntax shapes in the supported subset:
+    match/case statements (all pattern forms incl.
+    or-patterns, mapping/class patterns, guards,
+    starred captures) via soft-keyword trial parsing
+    in ParseStatement, and PEP 695 type parameters
+    (def f[T], class C[T], type X = ...) are parsed.
   - SyntaxError messages are CPython's where probed
     ('invalid syntax', 'unterminated string literal',
     'expected an indented block', 'unindent does not
@@ -1257,6 +1257,8 @@ type
     function ParseLiteralExpr: TJsonValue;
     function ParseMappingKey: TJsonValue;
     function ParseDottedExpr: TJsonValue;
+    function ParseTypeParams(
+      CtxKind: Integer): TJsonValueArray;
     function ParseMatchRest(const Subject: TJsonValue;
       const StartTok: TToken): TJsonValueArray;
     function ParseCallArgs(
@@ -3961,6 +3963,118 @@ begin
   Result := ParseAsPattern;
 end;
 
+
+function TParser.ParseTypeParams(
+  CtxKind: Integer): TJsonValueArray;
+var
+  StartTok, NameTok: TToken;
+  Bound: TJsonValue;
+  PName: string;
+begin
+  Result := nil;
+  StartTok := Cur;
+  Advance; { '[' }
+  PushBracket(StartTok);
+  if AtOp(']') then
+  begin
+    if CtxKind = 0 then
+      raise ErrAt(StartTok, 'expected ''(''');
+    raise ErrHere('invalid syntax');
+  end;
+  while True do
+  begin
+    NameTok := Cur;
+    if AtOp('**') then
+    begin
+      Advance;
+      if Cur.Kind <> tkName then
+      begin
+        if CtxKind = 0 then
+          raise ErrAt(StartTok, 'expected ''(''');
+        raise ErrHere('invalid syntax');
+      end;
+      PName := Cur.Text;
+      Advance;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := MkNodeSpan('ParamSpec',
+        ['name'], [JsonString(PName)], NameTok);
+    end
+    else if AtOp('*') then
+    begin
+      Advance;
+      if Cur.Kind <> tkName then
+      begin
+        if CtxKind = 0 then
+          raise ErrAt(StartTok, 'expected ''(''');
+        raise ErrHere('invalid syntax');
+      end;
+      PName := Cur.Text;
+      Advance;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := MkNodeSpan('TypeVarTuple',
+        ['name'], [JsonString(PName)], NameTok);
+    end
+    else if Cur.Kind = tkName then
+    begin
+      PName := Cur.Text;
+      Advance;
+      Bound := JsonNull;
+      if AcceptOp(':') then
+      begin
+        if CtxKind = 0 then
+        begin
+          try
+            Bound := ParseDisjunction;
+          except
+            on E: ESyntaxError do
+              raise ErrAt(StartTok, 'expected ''(''');
+          end;
+        end
+        else
+          Bound := ParseDisjunction;
+      end;
+      SetLength(Result, Length(Result) + 1);
+      if Bound.Kind <> jkNull then
+        Result[High(Result)] := MkNodeSpan('TypeVar',
+          ['name', 'bound'],
+          [JsonString(PName), Bound], NameTok)
+      else
+        Result[High(Result)] := MkNodeSpan('TypeVar',
+          ['name', 'bound'],
+          [JsonString(PName), JsonNull], NameTok);
+    end
+    else
+    begin
+      if CtxKind = 0 then
+        raise ErrAt(Cur, 'expected ''(''');
+      if (CtxKind = 2) and AtOp('=') then
+        raise ErrAt(Cur,
+          'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?');
+      raise ErrHere('invalid syntax');
+    end;
+    if AcceptOp('=') then
+    begin
+      if CtxKind = 0 then
+        raise ErrAt(StartTok,
+          'expected ''(''');
+      if CtxKind = 2 then
+        raise ErrAt(NameTok,
+          'invalid syntax. Maybe you meant ''=='' or '':='' instead of ''=''?');
+      raise ErrAt(Prev, 'invalid syntax');
+    end;
+    if not AcceptOp(',') then
+      Break;
+    if AtOp(']') then
+      Break;
+  end;
+  if CtxKind = 0 then
+  begin
+    if not AtOp(']') then
+      raise ErrAt(StartTok, 'expected ''(''');
+  end;
+  ExpectOp(']');
+end;
+
 function TParser.ParseMatchRest(const Subject: TJsonValue;
   const StartTok: TToken): TJsonValueArray;
 var
@@ -4123,6 +4237,10 @@ var
   Names: TStringArray;
   NameStr: string;
   SimpleFlag: Integer;
+  SavePos: Integer;
+  TrialOk: Boolean;
+  TypeParams: TJsonValueArray;
+  AliasNameTok: TToken;
   Level: Integer;
   SawParen: Boolean;
   IsGlobal: Boolean;
@@ -4292,6 +4410,38 @@ begin
     end;
     Exit(MkNodeSpan('Delete', ['targets'],
       [JsonArray(Targets)], StartTok));
+  end;
+
+  { type alias statement (soft keyword 'type') }
+  if AtName('type') then
+  begin
+    SavePos := P;
+    StartTok := Cur;
+    Advance;
+    TrialOk := False;
+    TypeParams := nil;
+    AliasNameTok := Cur;
+    if Cur.Kind = tkName then
+    begin
+      Advance;
+      if AtOp('[') then
+        TypeParams := ParseTypeParams(2);
+      TrialOk := AtOp('=');
+    end;
+    if TrialOk then
+    begin
+      Advance;
+      Value := ParseExpr;
+      Exit(MkNodeSpan('TypeAlias',
+        ['name', 'type_params', 'value'],
+        [MkNode('Name', ['id', 'ctx'],
+          [JsonString(AliasNameTok.Text),
+          CtxNode('Store')],
+          AliasNameTok.Line, AliasNameTok.Col,
+          AliasNameTok.EndLine, AliasNameTok.EndCol),
+        JsonArray(TypeParams), Value], StartTok));
+    end;
+    P := SavePos;
   end;
 
   { expression / assignment family }
@@ -4688,7 +4838,7 @@ var
   StartTok: TToken;
   NameStr: string;
   ArgsNode, RetNode: TJsonValue;
-  Body: TJsonValueArray;
+  Body, TypeParams: TJsonValueArray;
 begin
   Result := nil;
   StartTok := Cur;
@@ -4697,6 +4847,11 @@ begin
     raise ErrHere('invalid syntax');
   NameStr := Cur.Text;
   Advance;
+  TypeParams := nil;
+  if AtOp('[') then
+    TypeParams := ParseTypeParams(0);
+  if not AtOp('(') then
+    raise ErrAt(Cur, 'expected ''(''');
   PushBracket(Cur);
   ExpectOp('(');
   ArgsNode := ParseParamList(False);
@@ -4712,14 +4867,14 @@ begin
       'type_comment', 'type_params'],
       [JsonString(NameStr), ArgsNode, JsonArray(Body),
       JsonArray(Deco), RetNode, JsonNull,
-      JsonArray(EmptyJsonArr)], StartTok)
+      JsonArray(TypeParams)], StartTok)
   else
     Result[0] := MkNodeSpan('FunctionDef',
       ['name', 'args', 'body', 'decorator_list', 'returns',
       'type_comment', 'type_params'],
       [JsonString(NameStr), ArgsNode, JsonArray(Body),
       JsonArray(Deco), RetNode, JsonNull,
-      JsonArray(EmptyJsonArr)], StartTok);
+      JsonArray(TypeParams)], StartTok);
 end;
 
 function TParser.ParseClassStatement(
@@ -4727,7 +4882,7 @@ function TParser.ParseClassStatement(
 var
   StartTok, KTok: TToken;
   NameStr: string;
-  Bases, Keywords: TJsonValueArray;
+  Bases, Keywords, TypeParams: TJsonValueArray;
   Body: TJsonValueArray;
   Item: TJsonValue;
 begin
@@ -4738,6 +4893,9 @@ begin
     raise ErrHere('invalid syntax');
   NameStr := Cur.Text;
   Advance;
+  TypeParams := nil;
+  if AtOp('[') then
+    TypeParams := ParseTypeParams(1);
   Bases := nil;
   Keywords := nil;
   KTok := Cur;
@@ -4789,7 +4947,7 @@ begin
     'type_params'],
     [JsonString(NameStr), JsonArray(Bases),
     JsonArray(Keywords), JsonArray(Body), JsonArray(Deco),
-    JsonArray(EmptyJsonArr)], StartTok);
+    JsonArray(TypeParams)], StartTok);
 end;
 
 function TParser.ParseModule: TJsonValue;
