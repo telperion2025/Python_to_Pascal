@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 83 | partial repo port; documented gaps remain |
-| missing | 20 | no repo/shipped unit identified |
+| subset | 84 | partial repo port; documented gaps remain |
+| missing | 19 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -179,7 +179,7 @@ Total inventoried public module names: **212**.
 | `smtplib` | needs backend | — | backend required | curated backend |
 | `sndhdr` | out of scope | — | not currently targeted | curated scope |
 | `socket` | subset | NetX + NetXSockets | Python-shaped API + real TCP/IPv4; no UDP/TLS; DNS + full socket deferred | units/fpc + per-unit NOTICE/header |
-| `socketserver` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `socketserver` | subset | SocketServer | TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `spwd` | out of scope | — | not currently targeted | curated scope |
 | `sqlite3` | subset | Sqlite3 | DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `sre_compile` | out of scope | — | not currently targeted | curated scope |

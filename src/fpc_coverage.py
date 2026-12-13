@@ -114,6 +114,7 @@ REPO_MODULES = {
     "platform": ("Platform", "subset", "uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE"),
     "selectors": ("Selectors", "subset", "PollSelector + select()/poll over FpPoll; fd-based; see NOTICE"),
     "select": ("Selectors", "subset", "poll backend shared with selectors; see NOTICE"),
+    "socketserver": ("SocketServer", "subset", "TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

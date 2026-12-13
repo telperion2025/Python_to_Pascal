@@ -525,6 +525,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 selectors/select subset on a
   poll backend (PollSelector, select(), poll object),
   34/34 tests plain + checked over real pipes.
+  **SocketServer done 2026-12-13** (98th unit overall; see
+  NOTICE.md): CPython 3.12 socketserver subset (TCP/UDP
+  servers, stream/datagram handlers, threading mixins),
+  11/11 tests plain + checked over loopback.
   **StringX done 2026-12-11** (44th ported unit; see NOTICE.md):
   string constants + capwords + Template subset (Formatter deferred),
   48/48 tests plain + checked, 2,500-case random differential.
