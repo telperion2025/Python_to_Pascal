@@ -21,8 +21,9 @@ unit Codecs;
   - UTF-8/16/32/7 decode error positions/reasons mirror
     CPython's readers incl. multi-byte spans and strict
     encode run grouping ('characters in position S-E').
-  - namereplace is not supported (no Unicode name data);
-    bz2/uu/quopri codecs are not registered. Bytes-to-
+  - namereplace is not supported (no Unicode name data).
+    quopri/bz2/uu bytes codecs are registered (bz2 via
+    dynamically loaded libbz2). Bytes-to-
     bytes codecs with errors <> 'strict' raise the same
     bare AssertionError as CPython's codec asserts.
   - Incremental encoders/decoders buffer incomplete
@@ -51,6 +52,8 @@ type
   ECodecsTypeError = class(ECodecsError);
   ECodecsAssertionError = class(ECodecsError);
   ECodecsBinAsciiError = class(ECodecsError);
+  ECodecsOSError = class(ECodecsError);
+  ECodecsValueError = class(ECodecsError);
   ECodecsRuntimeError = class(ECodecsError);
 
   TUnicodeErrorInfo = record
@@ -195,7 +198,7 @@ function BomUtf32Be: TByteArray;
 implementation
 
 uses
-  StringX, zlib;
+  StringX, zlib, DynLibs;
 
 function LowerHex2(V: Integer): string;
 const
@@ -3170,6 +3173,756 @@ begin
   Result := ZlibInflateAll(B);
 end;
 
+function StrBytesOf(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  for I := 1 to Length(S) do
+    Result[I - 1] := Byte(S[I]);
+end;
+
+
+{ ---- quopri / bz2 / uu bytes codecs ---- }
+
+function QpNeedsQuoting(V: Integer): Boolean;
+begin
+  { quotetabs=True, header=False (encodings/quopri_codec) }
+  if (V = 32) or (V = 9) then
+    Exit(True);
+  if V = 13 then
+    Exit(False);
+  Result := (V = 61) or (V < 32) or (V > 126);
+end;
+
+function QpQuote(V: Integer): string;
+const
+  H: string = '0123456789ABCDEF';
+begin
+  Result := '=' + H[(V shr 4) + 1] + H[(V and 15) + 1];
+end;
+
+procedure QpAppendLine(var OutB: TByteArray;
+  const S: string; const LineEnd: string);
+var
+  T: string;
+begin
+  T := S;
+  if (Length(T) > 0) and (T[Length(T)] in [' ', #9]) then
+    T := Copy(T, 1, Length(T) - 1) +
+      QpQuote(Byte(T[Length(T)]));
+  if T = '.' then
+    T := QpQuote(Ord('.'));
+  AppendTextBytes(OutB, T + LineEnd);
+end;
+
+function QpEncode(const B: TByteArray): TByteArray;
+var
+  Phys: TStringArray;
+  I, J, Start: Integer;
+  Content, Stripped, PrevLine: string;
+  HavePrev: Boolean;
+
+  function EncodedUnit(C: Char): string;
+  begin
+    if QpNeedsQuoting(Byte(C)) then
+      Result := QpQuote(Byte(C))
+    else
+      Result := C;
+  end;
+
+  procedure EmitSegments(const Content: string;
+    out LastSeg: string);
+  var
+    K: Integer;
+    Cur, U: string;
+    IsLastUnit: Boolean;
+  begin
+    Cur := '';
+    LastSeg := '';
+    for K := 1 to Length(Content) do
+    begin
+      U := EncodedUnit(Content[K]);
+      IsLastUnit := K = Length(Content);
+      if (Length(Cur) > 0) and
+        (Length(Cur) + Length(U) > 75) and
+        not (IsLastUnit and (Length(U) = 1) and
+        (Length(Cur) = 75)) then
+      begin
+        QpAppendLine(Result, Cur, '=' + #10);
+        Cur := U;
+      end
+      else
+        Cur := Cur + U;
+    end;
+    LastSeg := Cur;
+  end;
+
+begin
+  Result := nil;
+  Phys := nil;
+  Start := 0;
+  for I := 0 to High(B) do
+    if B[I] = 10 then
+    begin
+      SetLength(Phys, Length(Phys) + 1);
+      Phys[High(Phys)] := BytesToText(
+        System.Copy(B, Start, I - Start + 1));
+      Start := I + 1;
+    end;
+  if Start <= High(B) then
+  begin
+    SetLength(Phys, Length(Phys) + 1);
+    Phys[High(Phys)] := BytesToText(
+      System.Copy(B, Start, Length(B) - Start));
+  end;
+  PrevLine := '';
+  HavePrev := False;
+  Stripped := '';
+  for I := 0 to High(Phys) do
+  begin
+    Content := Phys[I];
+    Stripped := '';
+    if (Length(Content) > 0) and
+      (Content[Length(Content)] = #10) then
+    begin
+      Stripped := #10;
+      Content := Copy(Content, 1, Length(Content) - 1);
+    end;
+    if HavePrev then
+      QpAppendLine(Result, PrevLine, #10);
+    EmitSegments(Content, PrevLine);
+    HavePrev := True;
+  end;
+  if HavePrev then
+    QpAppendLine(Result, PrevLine, Stripped);
+end;
+
+function QpDecode(const B: TByteArray): TByteArray;
+var
+  I, N, Start, PhysEnd, K: Integer;
+  Line: TByteArray;
+  Partial, SoftBreak: Boolean;
+begin
+  Result := nil;
+  Start := 0;
+  I := 0;
+  while I <= High(B) do
+  begin
+    PhysEnd := I;
+    while (PhysEnd <= High(B)) and (B[PhysEnd] <> 10) do
+      Inc(PhysEnd);
+    Partial := PhysEnd > High(B);
+    N := PhysEnd;
+    if not Partial then
+    begin
+      { strip one trailing CR (for soft-break detection
+        and CRLF passthrough the CR is kept unless it
+        follows a soft-break '=') }
+      if (N > Start) and (B[N - 1] = 13) then
+        Dec(N);
+    end;
+    SetLength(Line, N - Start);
+    if N > Start then
+      Move(B[Start], Line[0], N - Start);
+    K := 0;
+    SoftBreak := False;
+    while K < Length(Line) do
+    begin
+      if Line[K] <> 61 then
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := Line[K];
+        Inc(K);
+      end
+      else if (K + 1 = Length(Line)) then
+      begin
+        if Partial and (PhysEnd > High(B)) then
+        begin
+          { trailing '=' at EOF: CPython drops it }
+          SoftBreak := True;
+          Break;
+        end;
+        if not Partial then
+        begin
+          SoftBreak := True;
+          Break;
+        end;
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := 61;
+        Inc(K);
+      end
+      else if (K + 1 < Length(Line)) and
+        (Line[K + 1] = 61) then
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := 61;
+        Inc(K, 2);
+      end
+      else if (K + 2 < Length(Line)) and
+        (IsHexDigit2(Line[K + 1])) and
+        (IsHexDigit2(Line[K + 2])) then
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := Byte(
+          HexValByte(Line[K + 1]) * 16 +
+          HexValByte(Line[K + 2]));
+        Inc(K, 3);
+      end
+      else
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := 61;
+        Inc(K);
+      end;
+    end;
+    if (not Partial) and (not SoftBreak) then
+    begin
+      { re-emit CR stripped above when the line did not end
+        in a soft break }
+      if (PhysEnd > Start) and (B[PhysEnd - 1] = 13) then
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := 13;
+      end;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := 10;
+    end;
+    I := PhysEnd + 1;
+    Start := I;
+  end;
+end;
+
+function UuEncodeLine(const B: TByteArray;
+  Start, Count: Integer): string;
+var
+  G, NGroups, Chars, B0, B1, B2, J: Integer;
+  Full: string;
+begin
+  NGroups := (Count + 2) div 3;
+  Chars := NGroups * 4;
+  Full := Chr(Count + 32);
+  for G := 0 to NGroups - 1 do
+  begin
+    B0 := 0;
+    B1 := 0;
+    B2 := 0;
+    J := Start + G * 3;
+    if J <= High(B) then
+      B0 := B[J];
+    if J + 1 <= High(B) then
+      B1 := B[J + 1];
+    if J + 2 <= High(B) then
+      B2 := B[J + 2];
+    Full := Full + Chr((B0 shr 2) + 32);
+    Full := Full + Chr((((B0 and 3) shl 4) or
+      (B1 shr 4)) + 32);
+    Full := Full + Chr((((B1 and 15) shl 2) or
+      (B2 shr 6)) + 32);
+    Full := Full + Chr((B2 and 63) + 32);
+  end;
+  Result := Copy(Full, 1, Chars + 1);
+end;
+
+function UuEncodeBytes(const B: TByteArray): TByteArray;
+var
+  I, N: Integer;
+  Header: string;
+begin
+  Result := nil;
+  Header := 'begin 666 <data>' + #10;
+  AppendTextBytes(Result, Header);
+  I := 0;
+  while I < Length(B) do
+  begin
+    N := Length(B) - I;
+    if N > 45 then
+      N := 45;
+    AppendTextBytes(Result, UuEncodeLine(B, I, N) + #10);
+    Inc(I, N);
+  end;
+  AppendTextBytes(Result, ' ' + #10 + 'end' + #10);
+end;
+
+function A2bUu(const Line: TByteArray): TByteArray;
+var
+  S: TByteArray;
+  I, N, Need, Avail, V0, V1, V2, V3, Got: Integer;
+  Ch: Integer;
+
+  function CharVal(Idx: Integer): Integer;
+  begin
+    if Idx < Length(S) then
+      Result := (Integer(S[Idx]) - 32) and 63
+    else
+      Result := 0;
+  end;
+
+begin
+  Result := nil;
+  S := System.Copy(Line);
+  if (Length(S) > 0) and (S[High(S)] = 10) then
+    SetLength(S, Length(S) - 1);
+  if Length(S) = 0 then
+  begin
+    SetLength(Result, 45);
+    for I := 0 to 44 do
+      Result[I] := 0;
+    Exit;
+  end;
+  if (S[0] < 32) or (S[0] > 95) then
+    raise ECodecsBinAsciiError.Create('Illegal char');
+  N := S[0] - 32;
+  Need := ((N + 2) div 3) * 4;
+  Avail := Length(S) - 1;
+  if Avail > Need then
+    raise ECodecsBinAsciiError.Create('Trailing garbage');
+  for I := 0 to Avail - 1 do
+    if (S[I + 1] < 32) or (S[I + 1] > 95) then
+      raise ECodecsBinAsciiError.Create('Illegal char');
+  Got := 0;
+  I := 1;
+  while Got < N do
+  begin
+    V0 := CharVal(I);
+    V1 := CharVal(I + 1);
+    V2 := CharVal(I + 2);
+    V3 := CharVal(I + 3);
+    Ch := (V0 shl 2) or (V1 shr 4);
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Byte(Ch);
+    Inc(Got);
+    if Got < N then
+    begin
+      Ch := ((V1 and 15) shl 4) or (V2 shr 2);
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Byte(Ch);
+      Inc(Got);
+    end;
+    if Got < N then
+    begin
+      Ch := ((V2 and 3) shl 6) or V3;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Byte(Ch);
+      Inc(Got);
+    end;
+    Inc(I, 4);
+  end;
+end;
+
+function UuDecodeBytes(const B: TByteArray): TByteArray;
+var
+  Lines: array of TByteArray;
+  I, J, Start: Integer;
+  Line: TByteArray;
+  FoundBegin: Boolean;
+  Data: TByteArray;
+  Nbytes: Integer;
+begin
+  Result := nil;
+  Lines := nil;
+  Start := 0;
+  for I := 0 to High(B) do
+    if B[I] = 10 then
+    begin
+      SetLength(Lines, Length(Lines) + 1);
+      SetLength(Lines[High(Lines)], I - Start + 1);
+      Move(B[Start], Lines[High(Lines)][0], I - Start + 1);
+      Start := I + 1;
+    end;
+  if Start <= High(B) then
+  begin
+    SetLength(Lines, Length(Lines) + 1);
+    SetLength(Lines[High(Lines)], Length(B) - Start);
+    Move(B[Start], Lines[High(Lines)][0], Length(B) - Start);
+  end;
+  FoundBegin := False;
+  I := 0;
+  while I <= High(Lines) do
+  begin
+    Line := Lines[I];
+    if (Length(Line) >= 5) and
+      (Line[0] = Ord('b')) and (Line[1] = Ord('e')) and
+      (Line[2] = Ord('g')) and (Line[3] = Ord('i')) and
+      (Line[4] = Ord('n')) then
+    begin
+      FoundBegin := True;
+      Inc(I);
+      Break;
+    end;
+    Inc(I);
+  end;
+  if not FoundBegin then
+    raise ECodecsValueError.Create(
+      'Missing "begin" line in input data');
+  while I <= High(Lines) do
+  begin
+    Line := Lines[I];
+    if (Length(Line) = 4) and (Line[0] = Ord('e')) and
+      (Line[1] = Ord('n')) and (Line[2] = Ord('d')) and
+      (Line[3] = 10) then
+    begin
+      Exit;
+    end;
+    try
+      Data := A2bUu(Line);
+    except
+      on E: ECodecsBinAsciiError do
+      begin
+        if Length(Line) = 0 then
+          raise;
+        Nbytes := (((Integer(Line[0]) - 32) and 63) * 4 +
+          5) div 3;
+        if Nbytes > Length(Line) then
+          Nbytes := Length(Line);
+        Data := A2bUu(System.Copy(Line, 0, Nbytes));
+      end;
+    end;
+    for J := 0 to High(Data) do
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Data[J];
+    end;
+    Inc(I);
+  end;
+  raise ECodecsValueError.Create('Truncated input data');
+end;
+
+type
+  TQuopriCodec = class(TBytesCodec)
+  public
+    function Name: string; override;
+    function EncodeBytes(const B: TByteArray): TByteArray;
+      override;
+    function DecodeBytes(const B: TByteArray): TByteArray;
+      override;
+  end;
+
+  TUuCodec = class(TBytesCodec)
+  public
+    function Name: string; override;
+    function EncodeBytes(const B: TByteArray): TByteArray;
+      override;
+    function DecodeBytes(const B: TByteArray): TByteArray;
+      override;
+  end;
+
+function TQuopriCodec.Name: string;
+begin
+  Result := 'quopri';
+end;
+
+function TQuopriCodec.EncodeBytes(
+  const B: TByteArray): TByteArray;
+begin
+  Result := QpEncode(B);
+end;
+
+function TQuopriCodec.DecodeBytes(
+  const B: TByteArray): TByteArray;
+begin
+  Result := QpDecode(B);
+end;
+
+function TUuCodec.Name: string;
+begin
+  Result := 'uu';
+end;
+
+function TUuCodec.EncodeBytes(
+  const B: TByteArray): TByteArray;
+begin
+  Result := UuEncodeBytes(B);
+end;
+
+function TUuCodec.DecodeBytes(
+  const B: TByteArray): TByteArray;
+begin
+  Result := UuDecodeBytes(B);
+end;
+
+{ ---- bz2 (dynamic libbz2) ---- }
+
+type
+  TBzCompressInitFunc = function(Strm: Pointer;
+    Level, Verbosity, WorkFactor: Integer): Integer; cdecl;
+  TBzCompressFunc = function(Strm: Pointer;
+    Action: Integer): Integer; cdecl;
+  TBzEndFunc = function(Strm: Pointer): Integer; cdecl;
+  TBzDecompressInitFunc = function(Strm: Pointer;
+    Verbosity, Small: Integer): Integer; cdecl;
+  TBzDecompressFunc = function(Strm: Pointer): Integer; cdecl;
+
+var
+  BzLibHandle: TLibHandle = 0;
+  BzLibTried: Boolean = False;
+  BzCompressInitFn: TBzCompressInitFunc;
+  BzCompressFn: TBzCompressFunc;
+  BzCompressEndFn: TBzEndFunc;
+  BzDecompressInitFn: TBzDecompressInitFunc;
+  BzDecompressFn: TBzDecompressFunc;
+  BzDecompressEndFn: TBzEndFunc;
+
+procedure LoadBz2Lib;
+var
+  Names: array[0..4] of string;
+  I: Integer;
+  Found: Boolean;
+begin
+  if BzLibTried then
+    Exit;
+  BzLibTried := True;
+  Names[0] := 'libbz2.so.1';
+  Names[1] := 'libbz2.so';
+  Names[2] := 'libbz2.1.dylib';
+  Names[3] := 'libbz2.dylib';
+  Names[4] := 'libbz2-1.dll';
+  Found := False;
+  for I := 0 to 4 do
+  begin
+    BzLibHandle := LoadLibrary(PChar(Names[I]));
+    if BzLibHandle <> 0 then
+    begin
+      Found := True;
+      Break;
+    end;
+  end;
+  if not Found then
+    raise ECodecsError.Create(
+      'libbz2 shared library not found');
+  BzCompressInitFn := TBzCompressInitFunc(
+    GetProcAddress(BzLibHandle, 'BZ2_bzCompressInit'));
+  BzCompressFn := TBzCompressFunc(
+    GetProcAddress(BzLibHandle, 'BZ2_bzCompress'));
+  BzCompressEndFn := TBzEndFunc(
+    GetProcAddress(BzLibHandle, 'BZ2_bzCompressEnd'));
+  BzDecompressInitFn := TBzDecompressInitFunc(
+    GetProcAddress(BzLibHandle, 'BZ2_bzDecompressInit'));
+  BzDecompressFn := TBzDecompressFunc(
+    GetProcAddress(BzLibHandle, 'BZ2_bzDecompress'));
+  BzDecompressEndFn := TBzEndFunc(
+    GetProcAddress(BzLibHandle, 'BZ2_bzDecompressEnd'));
+  if (@BzCompressInitFn = nil) or
+    (@BzCompressFn = nil) or
+    (@BzDecompressInitFn = nil) or
+    (@BzDecompressFn = nil) then
+    raise ECodecsError.Create(
+      'libbz2 shared library is missing required symbols');
+end;
+
+procedure BzPutPtr(Buf: Pointer; Off: Integer;
+  P: Pointer);
+begin
+  Move(P, PByte(Buf)[Off], SizeOf(Pointer));
+end;
+
+procedure BzPutUInt(Buf: Pointer; Off: Integer;
+  V: Cardinal);
+begin
+  Move(V, PByte(Buf)[Off], 4);
+end;
+
+function BzGetUInt(Buf: Pointer; Off: Integer): Cardinal;
+begin
+  Move(PByte(Buf)[Off], Result, 4);
+end;
+
+procedure BzRaiseForRet(Ret: Integer);
+begin
+  if Ret = -3 then
+    raise ECodecsOSError.Create('Not enough memory');
+  raise ECodecsOSError.Create('Invalid data stream');
+end;
+
+function Bz2CompressAll(const B: TByteArray): TByteArray;
+var
+  Buf: array[0..255] of Byte;
+  Strm: Pointer;
+  Ret: Integer;
+  Chunk: array[0..16383] of Byte;
+  Produced: Integer;
+begin
+  LoadBz2Lib;
+  Result := nil;
+  FillChar(Buf, SizeOf(Buf), 0);
+  Strm := @Buf[0];
+  Ret := BzCompressInitFn(Strm, 9, 0, 0);
+  if Ret <> 0 then
+    BzRaiseForRet(Ret);
+  try
+    if Length(B) > 0 then
+    begin
+      BzPutPtr(Strm, 0, @B[0]);
+      BzPutUInt(Strm, 8, Cardinal(Length(B)));
+    end;
+    repeat
+      BzPutPtr(Strm, 24, @Chunk[0]);
+      BzPutUInt(Strm, 32, SizeOf(Chunk));
+      Ret := BzCompressFn(Strm, 2);
+      Produced := SizeOf(Chunk) - Integer(BzGetUInt(Strm, 32));
+      if Produced > 0 then
+      begin
+        SetLength(Result, Length(Result) + Produced);
+        Move(Chunk[0],
+          Result[Length(Result) - Produced], Produced);
+      end;
+      if Ret = 4 then
+        Break;
+      if Ret <> 1 then
+        BzRaiseForRet(Ret);
+    until False;
+  finally
+    BzCompressEndFn(Strm);
+  end;
+end;
+
+function Bz2DecompressAll(const B: TByteArray): TByteArray;
+var
+  Buf: array[0..255] of Byte;
+  Strm: Pointer;
+  Ret: Integer;
+  Chunk: array[0..16383] of Byte;
+  Produced: Integer;
+  Finished: Boolean;
+begin
+  Result := nil;
+  if Length(B) = 0 then
+    Exit;
+  LoadBz2Lib;
+  FillChar(Buf, SizeOf(Buf), 0);
+  Strm := @Buf[0];
+  Ret := BzDecompressInitFn(Strm, 0, 0);
+  if Ret <> 0 then
+    BzRaiseForRet(Ret);
+  Finished := False;
+  try
+    BzPutPtr(Strm, 0, @B[0]);
+    BzPutUInt(Strm, 8, Cardinal(Length(B)));
+    repeat
+      BzPutPtr(Strm, 24, @Chunk[0]);
+      BzPutUInt(Strm, 32, SizeOf(Chunk));
+      Ret := BzDecompressFn(Strm);
+      Produced := SizeOf(Chunk) - Integer(BzGetUInt(Strm, 32));
+      if Produced > 0 then
+      begin
+        SetLength(Result, Length(Result) + Produced);
+        Move(Chunk[0],
+          Result[Length(Result) - Produced], Produced);
+      end;
+      if Ret = 4 then
+      begin
+        Finished := True;
+        Break;
+      end;
+      if Ret <> 0 then
+        BzRaiseForRet(Ret);
+      if BzGetUInt(Strm, 8) = 0 then
+        Break;
+    until False;
+  finally
+    BzDecompressEndFn(Strm);
+  end;
+  if not Finished then
+    raise ECodecsValueError.Create(
+      'Compressed data ended before the end-of-stream marker was reached');
+end;
+
+type
+  TBz2Codec = class(TBytesCodec)
+  public
+    function Name: string; override;
+    function EncodeBytes(const B: TByteArray): TByteArray;
+      override;
+    function DecodeBytes(const B: TByteArray): TByteArray;
+      override;
+  end;
+
+function TBz2Codec.Name: string;
+begin
+  Result := 'bz2';
+end;
+
+function TBz2Codec.EncodeBytes(
+  const B: TByteArray): TByteArray;
+begin
+  Result := Bz2CompressAll(B);
+end;
+
+function TBz2Codec.DecodeBytes(
+  const B: TByteArray): TByteArray;
+begin
+  Result := Bz2DecompressAll(B);
+end;
+
+type
+  TBytesIncEncoder = class(TIncrementalEncoder)
+  private
+    FCodec: TBytesCodec;
+    FErrors: string;
+    FBuffer: TByteArray;
+    FIsBz2: Boolean;
+  public
+    constructor Create(ACodec: TBytesCodec;
+      const AErrors: string);
+    function Encode(const S: string;
+      Final: Boolean = False): TByteArray; override;
+    procedure Reset; override;
+    function GetState: TByteArray; override;
+    procedure SetState(const State: TByteArray); override;
+  end;
+
+constructor TBytesIncEncoder.Create(ACodec: TBytesCodec;
+  const AErrors: string);
+begin
+  inherited Create;
+  FCodec := ACodec;
+  FErrors := AErrors;
+  FIsBz2 := ACodec is TBz2Codec;
+  FBuffer := nil;
+end;
+
+function TBytesIncEncoder.Encode(const S: string;
+  Final: Boolean): TByteArray;
+var
+  B: TByteArray;
+  I: Integer;
+begin
+  if FErrors <> 'strict' then
+    raise ECodecsAssertionError.Create('');
+  B := StrBytesOf(S);
+  if FIsBz2 then
+  begin
+    for I := 0 to High(B) do
+    begin
+      SetLength(FBuffer, Length(FBuffer) + 1);
+      FBuffer[High(FBuffer)] := B[I];
+    end;
+    if not Final then
+      Exit(nil);
+    Result := FCodec.EncodeBytes(FBuffer);
+    FBuffer := nil;
+    Exit;
+  end;
+  Result := FCodec.EncodeBytes(B);
+end;
+
+procedure TBytesIncEncoder.Reset;
+begin
+  FBuffer := nil;
+end;
+
+function TBytesIncEncoder.GetState: TByteArray;
+begin
+  Result := System.Copy(FBuffer);
+end;
+
+procedure TBytesIncEncoder.SetState(const State: TByteArray);
+begin
+  FBuffer := System.Copy(State);
+end;
+
+
 { ---- incremental adapters ---- }
 
 type
@@ -3410,6 +4163,8 @@ begin
   C := LookupCodec(Encoding);
   if C is TTextCodec then
     Exit(TStatelessEncoder.Create(TTextCodec(C), Errors));
+  if C is TBytesCodec then
+    Exit(TBytesIncEncoder.Create(TBytesCodec(C), Errors));
   raise ECodecsTypeError.Create(
     'to encode str, encoding must not be bytes-to-bytes');
 end;
@@ -3530,6 +4285,9 @@ begin
   RegisterBuiltin(TBase64Codec.Create);
   RegisterBuiltin(THexCodec.Create);
   RegisterBuiltin(TZlibCodec.Create);
+  RegisterBuiltin(TQuopriCodec.Create);
+  RegisterBuiltin(TBz2Codec.Create);
+  RegisterBuiltin(TUuCodec.Create);
 end;
 
 initialization

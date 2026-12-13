@@ -571,6 +571,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   utf-7, rot13, base64/hex/zlib, incremental buffering,
   CPython error-handler semantics), 143/143 tests
   plain + checked; 3,296-case differential clean.
+  **Codecs quopri/bz2/uu added 2026-12-13** (depth pass
+  on the same unit; see NOTICE.md): quopri (unit-aware
+  wrap), bz2 via dynamic libbz2, uu; 164/164 tests;
+  71-case differential clean.
   **Encodings done 2026-12-13** (110th unit overall; see
   NOTICE.md): CPython 3.12 encodings subset (48 charmap
   codecs with generated tables, alias registry, punycode,

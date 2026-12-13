@@ -637,6 +637,45 @@ begin
   TestSearch.Free;
 
 
+  CheckBytes('68656c6c6f3d3230776f726c64', CodecEncodeBytes(SB('hello world'), 'quopri'), 'quopri enc');
+  CheckBytes('6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161613d0a61616161616161616161616161616161616161616161616161', CodecEncodeBytes(SB('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), 'quopri'), 'quopri enc');
+  CheckBytes('6361663d43333d41393d32303d46463d32307461623d3039686572653d32303d33443d323065713d32300a6e6578743d32303d32300a', CodecEncodeBytes(SB('caf' + Chr(195) + '' + Chr(169) + ' ' + Chr(255) + ' tab' + Chr(9) + 'here = eq ' + Chr(10) + 'next  ' + Chr(10) + ''), 'quopri'), 'quopri enc');
+  CheckBytes('636166c3a920736f667477726170202074616209656e64', CodecDecodeToBytes(SB('caf=C3=A9 soft=' + Chr(10) + 'wrap =20tab' + Chr(9) + 'end'), 'quopri'), 'quopri dec');
+  CheckBytes('3d5a5a', CodecDecodeToBytes(SB('=ZZ'), 'quopri'), 'quopri dec');
+  CheckBytes('616263', CodecDecodeToBytes(SB('abc='), 'quopri'), 'quopri dec');
+  CheckBytes('425a683917724538509000000000', CodecEncodeBytes(SB(''), 'bz2'), 'bz2 enc');
+  CheckBytes('', CodecDecodeToBytes(SB('BZh9' + Chr(23) + 'rE8P' + Chr(144) + '' + Chr(0) + '' + Chr(0) + '' + Chr(0) + '' + Chr(0) + ''), 'bz2'), 'bz2 roundtrip');
+  CheckBytes('425a68393141592653599e625bfe000002910040000244a000211460668291ef23470bb9229c28484f312dff00', CodecEncodeBytes(SB('hello hello hello'), 'bz2'), 'bz2 enc');
+  CheckBytes('68656c6c6f2068656c6c6f2068656c6c6f', CodecDecodeToBytes(SB('BZh91AY&SY' + Chr(158) + 'b[' + Chr(254) + '' + Chr(0) + '' + Chr(0) + '' + Chr(2) + '' + Chr(145) + '' + Chr(0) + '@' + Chr(0) + '' + Chr(2) + 'D' + Chr(160) + '' + Chr(0) + '!' + Chr(20) + '`f' + Chr(130) + '' + Chr(145) + '' + Chr(239) + '#G' + Chr(11) + '' + Chr(185) + '"' + Chr(156) + '(HO1-' + Chr(255) + '' + Chr(0) + ''), 'bz2'), 'bz2 roundtrip');
+  ResetCatch;
+  try
+    CodecDecodeToBytes(SB('not bz2'), 'bz2');
+  except
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg = 'Invalid data stream'), 'bz2 error case');
+  ResetCatch;
+  try
+    CodecDecodeToBytes(SB('BZh91AY&SY' + Chr(9) + '$n' + Chr(168) + '' + Chr(0) + ''), 'bz2');
+  except
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg = 'Compressed data ended before the end-of-stream marker was reached'), 'bz2 error case');
+  CheckBytes('626567696e20363636203c646174613e0a200a656e640a', CodecEncodeBytes(SB(''), 'uu'), 'uu enc');
+  CheckBytes('', CodecDecodeToBytes(SB('begin 666 <data>' + Chr(10) + ' ' + Chr(10) + 'end' + Chr(10) + ''), 'uu'), 'uu dec');
+  CheckBytes('626567696e20363636203c646174613e0a253a26354c3b265c200a200a656e640a', CodecEncodeBytes(SB('hello'), 'uu'), 'uu enc');
+  CheckBytes('68656c6c6f', CodecDecodeToBytes(SB('begin 666 <data>' + Chr(10) + '%:&5L;&' + Chr(92) + ' ' + Chr(10) + ' ' + Chr(10) + 'end' + Chr(10) + ''), 'uu'), 'uu dec');
+  CheckBytes('626567696e20363636203c646174613e0a4d3836254138362541383625413836254138362541383625413836254138362541383625413836254138362541383625413836254138362541383625410a21383020200a200a656e640a', CodecEncodeBytes(SB('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), 'uu'), 'uu enc');
+  CheckBytes('61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161', CodecDecodeToBytes(SB('begin 666 <data>' + Chr(10) + 'M86%A86%A86%A86%A86%A86%A86%A86%A86%A86%A86%A86%A86%A86%A86%A' + Chr(10) + '!80  ' + Chr(10) + ' ' + Chr(10) + 'end' + Chr(10) + ''), 'uu'), 'uu dec');
+  CheckBytes('626567696e20363636203c646174613e0a23202020200a200a656e640a', CodecEncodeBytes(SB('' + Chr(0) + '' + Chr(0) + '' + Chr(0) + ''), 'uu'), 'uu enc');
+  CheckBytes('000000', CodecDecodeToBytes(SB('begin 666 <data>' + Chr(10) + '#    ' + Chr(10) + ' ' + Chr(10) + 'end' + Chr(10) + ''), 'uu'), 'uu dec');
+  ResetCatch;
+  try
+    CodecDecodeToBytes(SB('garbage'), 'uu');
+  except
+    on E: Exception do Capture(E);
+  end;
+  Check(Caught and (EMsg = 'Missing "begin" line in input data'), 'uu missing begin');
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);
