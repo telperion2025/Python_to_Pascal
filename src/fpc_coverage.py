@@ -51,6 +51,7 @@ REPO_MODULES = {
     "shelve": ("Dbm", "subset", "Shelf over dumb dbm + Pickle values, writeback cache; no BsdDbShelf per NOTICE"),
     "xmlrpc": ("XmlRpc", "subset", "xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE"),
     "ftplib": ("Ftplib", "subset", "FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE"),
+    "stat": ("Stat", "subset", "mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE"),
     "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),

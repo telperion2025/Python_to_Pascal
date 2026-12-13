@@ -96,6 +96,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Shutil/Shutil \
     units/fpc/SocketServer/SocketServer \
     units/fpc/Sqlite3/Sqlite3 \
+    units/fpc/Stat/Stat \
     units/fpc/Statistics/Statistics \
     units/fpc/StreamX/StreamX \
     units/fpc/StringX/StringX \
@@ -221,6 +222,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Shutil \
     -Fu./units/fpc/SocketServer \
     -Fu./units/fpc/Sqlite3 \
+    -Fu./units/fpc/Stat \
     -Fu./units/fpc/Statistics \
     -Fu./units/fpc/StreamX \
     -Fu./units/fpc/StringX \

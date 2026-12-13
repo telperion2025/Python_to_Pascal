@@ -698,6 +698,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   transfers, PASV/EPSV/PORT, MLSD), 21/21 scenario
   tests plain + checked; 21-case differential clean.
   Socket/TLS backends remain outstanding.
+  **Stat done 2026-12-13** (122nd unit overall; see
+  NOTICE.md): CPython 3.12 stat constants/predicates/
+  filemode + os.stat_result records via FpStat,
+  47/47 tests plain + checked; differential clean.
 
 ## Roadmap priorities (2026-12-11 review)
 
