@@ -116,6 +116,7 @@ REPO_MODULES = {
     "select": ("Selectors", "subset", "poll backend shared with selectors; see NOTICE"),
     "socketserver": ("SocketServer", "subset", "TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE"),
     "traceback": ("Traceback", "subset", "format_exception/only/tb/stack over explicit frame records; no capture; see NOTICE"),
+    "contextvars": ("ContextVars", "subset", "ContextVar tokens + copy/run over explicit contexts; single-context model; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

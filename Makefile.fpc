@@ -13,6 +13,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/ColorSys/ColorSys \
     units/fpc/ConfigParserX/ConfigParserX \
     units/fpc/ContextLib/ContextLib \
+    units/fpc/ContextVars/ContextVars \
     units/fpc/Copy/Copy \
     units/fpc/CopyReg/CopyReg \
     units/fpc/Csv/Csv \
@@ -122,6 +123,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ColorSys \
     -Fu./units/fpc/ConfigParserX \
     -Fu./units/fpc/ContextLib \
+    -Fu./units/fpc/ContextVars \
     -Fu./units/fpc/Copy \
     -Fu./units/fpc/CopyReg \
     -Fu./units/fpc/Csv \

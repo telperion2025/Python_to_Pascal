@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 85 | partial repo port; documented gaps remain |
-| missing | 18 | no repo/shipped unit identified |
+| subset | 86 | partial repo port; documented gaps remain |
+| missing | 17 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -59,7 +59,7 @@ Total inventoried public module names: **212**.
 | `concurrent` | subset | Futures | ThreadPoolExecutor/Future/wait/as_completed; no ProcessPoolExecutor | units/fpc + per-unit NOTICE/header |
 | `configparser` | subset | ConfigParserX | parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `contextlib` | subset | ContextLib | ExitStack/closing/suppress/nullcontext; no generator CMs/async/redirects; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `contextvars` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `contextvars` | subset | ContextVars | ContextVar tokens + copy/run over explicit contexts; single-context model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `copy` | subset | Copy | shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `copyreg` | subset | CopyReg | reduction dispatch table + extension registry; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `crypt` | out of scope | — | not currently targeted | curated scope |
