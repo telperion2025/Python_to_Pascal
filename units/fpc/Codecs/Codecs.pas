@@ -98,6 +98,25 @@ type
       const Errors: string): string; override;
   end;
 
+  TCharmapCodec = class(TTextCodec)
+  private
+    FName: string;
+    FAliases: TStringArray;
+    FDecodeMap: array[0..255] of Integer;
+    FEncodeRev: array of Integer;
+    FEncodeFor: array of Integer;
+  public
+    constructor Create(const AName: string;
+      const ADecodeTable: array of Integer;
+      const AAliases: TStringArray);
+    function Name: string; override;
+    function Aliases: TStringArray; override;
+    function EncodeText(const S: string;
+      const Errors: string): TByteArray; override;
+    function DecodeBytes(const B: TByteArray;
+      const Errors: string): string; override;
+  end;
+
   TBytesCodec = class(TCodec)
   public
     function EncodeBytes(const B: TByteArray): TByteArray;
@@ -130,6 +149,7 @@ type
 function NormalizeEncodingName(const Name: string): string;
 function LookupCodec(const Name: string): TCodec;
 procedure RegisterSearchFunction(Func: TCodecSearchFunc);
+procedure RegisterCodec(C: TCodec);
 procedure RegisterErrorHandler(const Name: string;
   Func: TErrorHandlerFunc);
 function LookupErrorHandler(const Name: string;
@@ -483,6 +503,11 @@ procedure RegisterBuiltin(C: TCodec);
 begin
   SetLength(GCodecs, Length(GCodecs) + 1);
   GCodecs[High(GCodecs)] := C;
+end;
+
+procedure RegisterCodec(C: TCodec);
+begin
+  RegisterBuiltin(C);
 end;
 
 function LookupCodec(const Name: string): TCodec;
@@ -988,24 +1013,6 @@ type
       const Errors: string): string; override;
   end;
 
-  TCharmapCodec = class(TTextCodec)
-  private
-    FName: string;
-    FAliases: TStringArray;
-    FDecodeMap: array[0..255] of Integer;
-    FEncodeRev: array of Integer;
-    FEncodeFor: array of Integer;
-  public
-    constructor Create(const AName: string;
-      const ADecodeTable: array of Integer;
-      const AAliases: TStringArray);
-    function Name: string; override;
-    function Aliases: TStringArray; override;
-    function EncodeText(const S: string;
-      const Errors: string): TByteArray; override;
-    function DecodeBytes(const B: TByteArray;
-      const Errors: string): string; override;
-  end;
 
   TUndefinedCodec = class(TTextCodec)
   public
@@ -1185,8 +1192,7 @@ constructor TCharmapCodec.Create(const AName: string;
   const ADecodeTable: array of Integer;
   const AAliases: TStringArray);
 var
-  I, Cp: Integer;
-  Used: array of Boolean;
+  I, J, Cp: Integer;
 begin
   inherited Create;
   FName := AName;
@@ -1195,21 +1201,26 @@ begin
     FDecodeMap[I] := -1;
   for I := 0 to High(ADecodeTable) do
     FDecodeMap[I] := ADecodeTable[I];
-  SetLength(Used, 65536);
-  for I := 0 to 65535 do
-    Used[I] := False;
   FEncodeFor := nil;
   FEncodeRev := nil;
   for I := 0 to 255 do
   begin
     Cp := FDecodeMap[I];
-    if (Cp >= 0) and (Cp < 65536) and (not Used[Cp]) then
+    if (Cp >= 0) and (Cp < 65536) then
     begin
-      Used[Cp] := True;
-      SetLength(FEncodeFor, Length(FEncodeFor) + 1);
-      SetLength(FEncodeRev, Length(FEncodeRev) + 1);
-      FEncodeFor[High(FEncodeFor)] := Cp;
-      FEncodeRev[High(FEncodeRev)] := I;
+      J := 0;
+      while (J <= High(FEncodeFor)) and
+        (FEncodeFor[J] <> Cp) do
+        Inc(J);
+      if J <= High(FEncodeFor) then
+        FEncodeRev[J] := I
+      else
+      begin
+        SetLength(FEncodeFor, Length(FEncodeFor) + 1);
+        SetLength(FEncodeRev, Length(FEncodeRev) + 1);
+        FEncodeFor[High(FEncodeFor)] := Cp;
+        FEncodeRev[High(FEncodeRev)] := I;
+      end;
     end;
   end;
 end;
@@ -1229,7 +1240,7 @@ function TCharmapCodec.EncodeText(const S: string;
 var
   Cps: TIntArray;
   I, J, K: Integer;
-  Err: string;
+  Err, Esc: string;
 begin
   Err := CheckErrors(Errors);
   Result := nil;
@@ -1263,6 +1274,29 @@ begin
           'character maps to <undefined>');
       RaiseEncodeError('charmap', Cps[I], I,
         'character maps to <undefined>');
+    end
+    else if (Err = 'replace') or
+      (Err = 'backslashreplace') or
+      (Err = 'xmlcharrefreplace') then
+    begin
+      if Err = 'replace' then
+        Esc := '?'
+      else if Err = 'backslashreplace' then
+        Esc := BackslashEscapeCp(Cps[I])
+      else
+        Esc := '&#' + IntToStr(Cps[I]) + ';';
+      for J := 1 to Length(Esc) do
+      begin
+        K := 0;
+        while (K <= High(FEncodeFor)) and
+          (FEncodeFor[K] <> Ord(Esc[J])) do
+          Inc(K);
+        SetLength(Result, Length(Result) + 1);
+        if K <= High(FEncodeFor) then
+          Result[High(Result)] := Byte(FEncodeRev[K])
+        else
+          Result[High(Result)] := Byte(Esc[J]);
+      end;
     end
     else
       ApplyEncodeError('charmap', S, Err, Cps[I], I, Result);
