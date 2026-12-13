@@ -576,6 +576,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   codecs with generated tables, alias registry, punycode,
   idna with full NFKC 3.2.0 nameprep), 65/65 tests
   plain + checked; 339-case differential clean.
+  **Ast done 2026-12-13** (111th unit overall; see
+  NOTICE.md): CPython 3.12 ast subset (own lexer +
+  recursive-descent parser to TJsonValue trees,
+  ast.dump transliteration), 78/78 tests plain +
+  checked; 162-case differential clean.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),
