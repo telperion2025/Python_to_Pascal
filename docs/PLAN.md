@@ -573,7 +573,8 @@ required before breadth elsewhere but may be revisited when scheduled.
   plain + checked; 3,296-case differential clean.
   **Codecs quopri/bz2/uu added 2026-12-13** (depth pass
   on the same unit; see NOTICE.md): quopri (unit-aware
-  wrap), bz2 via dynamic libbz2, uu; 164/164 tests;
+  wrap), bz2 via dynamic libbz2, uu; 166/166 tests
+  (incl. separator-insensitive codec lookup);
   71-case differential clean.
   **Encodings done 2026-12-13** (110th unit overall; see
   NOTICE.md): CPython 3.12 encodings subset (48 charmap
@@ -666,6 +667,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   **Html done 2026-12-11** (45th ported unit; see NOTICE.md): escape +
   unescape with generated HTML5 entity table, 60/60 tests plain +
   checked, 3,000-case byte-identical differential vs CPython 3.12.
+  **Email RFC 2231 continuations added 2026-12-13**
+  (depth pass on the same unit; see NOTICE.md):
+  MimeParameters-equivalent collapse in GetParam/
+  GetFilename with quote-aware splitting, 93/93 tests.
 
 ## Roadmap priorities (2026-12-11 review)
 

@@ -525,9 +525,26 @@ begin
   RegisterBuiltin(C);
 end;
 
+function FlatEncodingName(const Name: string): string;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := '';
+  for I := 1 to Length(Name) do
+  begin
+    C := Name[I];
+    if (C = '-') or (C = '_') or (C = ' ') then
+      Continue;
+    if (C >= 'A') and (C <= 'Z') then
+      C := Chr(Ord(C) + 32);
+    Result := Result + C;
+  end;
+end;
+
 function LookupCodec(const Name: string): TCodec;
 var
-  Norm: string;
+  Norm, Flat: string;
   I, J: Integer;
   Aliases: TStringArray;
   Found: TCodec;
@@ -546,6 +563,24 @@ begin
   begin
     Found := nil;
     if GSearchFuncs[I](Norm, Found) and (Found <> nil) then
+      Exit(Found);
+  end;
+  { CPython-compatible fallback: separators '-', '_', ' '
+    are insignificant (e.g. 'iso-8859-1' for 'iso8859-1') }
+  Flat := FlatEncodingName(Name);
+  for I := 0 to High(GCodecs) do
+  begin
+    if FlatEncodingName(GCodecs[I].Name) = Flat then
+      Exit(GCodecs[I]);
+    Aliases := GCodecs[I].Aliases;
+    for J := 0 to High(Aliases) do
+      if FlatEncodingName(Aliases[J]) = Flat then
+        Exit(GCodecs[I]);
+  end;
+  for I := 0 to High(GSearchFuncs) do
+  begin
+    Found := nil;
+    if GSearchFuncs[I](Flat, Found) and (Found <> nil) then
       Exit(Found);
   end;
   raise ECodecsLookupError.Create(Format(

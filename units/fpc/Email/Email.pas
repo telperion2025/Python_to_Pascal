@@ -21,8 +21,13 @@ unit Email;
   - Header defects (invalid addresses/dates) are not
     collected like CPython's policy defects; malformed
     values are parsed leniently instead.
-  - RFC 2231 parameter continuations beyond the
-    single-segment charset''percent form, group
+  - RFC 2231 continuations collapse per CPython's
+    MimeParameters algorithm (section sort, duplicate
+    and gap handling, charset from the first extended
+    segment) with one divergence: an extended first
+    segment without charset''lang'' quotes followed by
+    further segments is kept (CPython's defect path
+    drops it). Group
     addresses (flattened to their members), and
     nested message/rfc822 parts (treated as opaque
     text) are not fully modeled.
@@ -1225,102 +1230,327 @@ begin
   SetHeader('Date', FormatEmailDate(DT));
 end;
 
+function PercentDecodeBytesE(const S: string): TByteArray;
+var
+  J: Integer;
+begin
+  Result := nil;
+  J := 1;
+  while J <= Length(S) do
+  begin
+    if (S[J] = '%') and (J + 2 <= Length(S)) and
+      (HexValE(S[J + 1]) >= 0) and
+      (HexValE(S[J + 2]) >= 0) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Byte(
+        HexValE(S[J + 1]) * 16 + HexValE(S[J + 2]));
+      Inc(J, 3);
+    end
+    else
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Byte(S[J]);
+      Inc(J);
+    end;
+  end;
+end;
+
+function DecodeCharsetBytesE(const B: TByteArray;
+  const Charset: string): string;
+begin
+  try
+    Result := CodecDecodeBytes(B, Charset, 'replace');
+  except
+    try
+      Result := CodecDecodeBytes(B, 'utf-8', 'replace');
+    except
+      Result := BytesToStrE(B);
+    end;
+  end;
+end;
+
+function Strip2231Charset(const V: string;
+  out Eff, Charset: string): Boolean;
+var
+  P1, P2: Integer;
+begin
+  Result := False;
+  Eff := V;
+  Charset := '';
+  P1 := Pos('''', V);
+  if P1 < 1 then
+    Exit;
+  P2 := Pos('''', Copy(V, P1 + 1, Length(V) - P1));
+  if P2 < 1 then
+    Exit;
+  Inc(P2, P1);
+  Charset := Copy(V, 1, P1 - 1);
+  Eff := Copy(V, P2 + 1, Length(V) - P2);
+  Result := True;
+end;
+
+function ParamFromRawValue(const RawHeader: string;
+  const PName: string; out Value: string): Boolean;
+type
+  TSeg = record
+    SectionNum: Integer;
+    Extended: Boolean;
+    Val: string;
+  end;
+  TSegArray = array of TSeg;
+var
+  Segs: TSegArray;
+  Chunks: TStringArray;
+  Rest: string;
+  CI, I, J, K, Semi, EqPos, StarPos, SecNum, Idx: Integer;
+  Chunk, Key, ValRaw, LowerKey, BasePart, RestK, Target: string;
+  InQuote: Boolean;
+  Cur: string;
+  AllDigits: Boolean;
+  IsExt, Matches: Boolean;
+  TmpSeg: TSeg;
+  Charset, Eff, SegText, CharsetDummy: string;
+  RawBytes: TByteArray;
+  Expected: Integer;
+
+  function Unq(const V: string): string;
+  begin
+    if (Length(V) >= 2) and (V[1] = '"') and
+      (V[Length(V)] = '"') then
+      Result := UnquoteDisplay(Copy(V, 2, Length(V) - 2))
+    else
+      Result := V;
+  end;
+
+begin
+  Result := False;
+  Value := '';
+  Segs := nil;
+  Chunks := nil;
+  Target := LowerAsciiE(PName);
+  { find first ';' outside quotes }
+  Semi := 0;
+  InQuote := False;
+  I := 1;
+  while I <= Length(RawHeader) do
+  begin
+    if InQuote then
+    begin
+      if RawHeader[I] = '\' then
+        Inc(I);
+      if (I <= Length(RawHeader)) and
+        (RawHeader[I] = '"') then
+        InQuote := False;
+    end
+    else if RawHeader[I] = '"' then
+      InQuote := True
+    else if RawHeader[I] = ';' then
+    begin
+      Semi := I;
+      Break;
+    end;
+    Inc(I);
+  end;
+  if Semi < 1 then
+    Exit;
+  Rest := Copy(RawHeader, Semi + 1, Length(RawHeader) - Semi);
+  { split on ';' outside quotes }
+  Cur := '';
+  InQuote := False;
+  I := 1;
+  while I <= Length(Rest) do
+  begin
+    if InQuote then
+    begin
+      Cur := Cur + Rest[I];
+      if Rest[I] = '\' then
+      begin
+        if I < Length(Rest) then
+        begin
+          Cur := Cur + Rest[I + 1];
+          Inc(I);
+        end;
+      end
+      else if Rest[I] = '"' then
+        InQuote := False;
+      Inc(I);
+      Continue;
+    end;
+    if Rest[I] = '"' then
+    begin
+      InQuote := True;
+      Cur := Cur + Rest[I];
+    end
+    else if Rest[I] = ';' then
+    begin
+      SetLength(Chunks, Length(Chunks) + 1);
+      Chunks[High(Chunks)] := Cur;
+      Cur := '';
+    end
+    else
+      Cur := Cur + Rest[I];
+    Inc(I);
+  end;
+  SetLength(Chunks, Length(Chunks) + 1);
+  Chunks[High(Chunks)] := Cur;
+
+  for CI := 0 to High(Chunks) do
+  begin
+    Chunk := TrimSpaces(Chunks[CI]);
+    if Chunk = '' then
+      Continue;
+    EqPos := Pos('=', Chunk);
+    if EqPos > 0 then
+    begin
+      Key := TrimSpaces(Copy(Chunk, 1, EqPos - 1));
+      ValRaw := TrimSpaces(Copy(Chunk, EqPos + 1,
+        Length(Chunk) - EqPos));
+    end
+    else
+    begin
+      Key := Chunk;
+      ValRaw := '';
+    end;
+    LowerKey := LowerAsciiE(Key);
+    StarPos := Pos('*', LowerKey);
+    Matches := False;
+    SecNum := 0;
+    IsExt := False;
+    if StarPos < 1 then
+    begin
+      if LowerKey = Target then
+        Matches := True;
+    end
+    else
+    begin
+      BasePart := Copy(LowerKey, 1, StarPos - 1);
+      RestK := Copy(LowerKey, StarPos + 1,
+        Length(LowerKey) - StarPos);
+      if RestK = '' then
+      begin
+        if BasePart = Target then
+        begin
+          Matches := True;
+          IsExt := True;
+          SecNum := 0;
+        end;
+      end
+      else
+      begin
+        AllDigits := True;
+        for K := 1 to Length(RestK) do
+          if (RestK[K] < '0') or (RestK[K] > '9') then
+            AllDigits := False;
+        if AllDigits and (BasePart = Target) then
+        begin
+          Matches := True;
+          SecNum := 0;
+          for K := 1 to Length(RestK) do
+            SecNum := SecNum * 10 +
+              (Ord(RestK[K]) - Ord('0'));
+        end
+        else if (Length(RestK) >= 2) and
+          (RestK[Length(RestK)] = '*') then
+        begin
+          AllDigits := True;
+          for K := 1 to Length(RestK) - 1 do
+            if (RestK[K] < '0') or (RestK[K] > '9') then
+              AllDigits := False;
+          if AllDigits and (BasePart = Target) then
+          begin
+            Matches := True;
+            IsExt := True;
+            SecNum := 0;
+            for K := 1 to Length(RestK) - 1 do
+              SecNum := SecNum * 10 +
+                (Ord(RestK[K]) - Ord('0'));
+          end;
+        end;
+      end;
+    end;
+    if Matches then
+    begin
+      SetLength(Segs, Length(Segs) + 1);
+      Idx := High(Segs);
+      Segs[Idx].SectionNum := SecNum;
+      Segs[Idx].Extended := IsExt;
+      Segs[Idx].Val := Unq(ValRaw);
+    end;
+  end;
+  if Length(Segs) < 1 then
+    Exit;
+
+  { stable sort by section number }
+  for I := 1 to High(Segs) do
+  begin
+    TmpSeg := Segs[I];
+    J := I - 1;
+    while (J >= 0) and
+      (Segs[J].SectionNum > TmpSeg.SectionNum) do
+    begin
+      Segs[J + 1] := Segs[J];
+      Dec(J);
+    end;
+    Segs[J + 1] := TmpSeg;
+  end;
+
+  { charset from first segment when extended with pattern }
+  Charset := 'utf-8';
+  if Segs[0].Extended then
+  begin
+    if Strip2231Charset(Segs[0].Val, Eff, Charset) then
+    begin
+      if Charset = '' then
+        Charset := 'utf-8';
+    end
+    else
+      Charset := 'utf-8';
+  end;
+
+  { duplicate plain/single at section 0: first wins only }
+  if (not Segs[0].Extended) and (Length(Segs) > 1) and
+    (Segs[1].SectionNum = 0) then
+    SetLength(Segs, 1);
+
+  Result := True;
+  Expected := 0;
+  for I := 0 to High(Segs) do
+  begin
+    if Segs[I].SectionNum <> Expected then
+    begin
+      if not Segs[I].Extended then
+        Continue;
+    end;
+    Inc(Expected);
+    if Segs[I].Extended then
+    begin
+      Eff := Segs[I].Val;
+      if Segs[I].SectionNum = 0 then
+        Strip2231Charset(Segs[I].Val, Eff, CharsetDummy);
+      RawBytes := PercentDecodeBytesE(Eff);
+      SegText := DecodeCharsetBytesE(RawBytes, Charset);
+      Value := Value + SegText;
+    end
+    else
+      Value := Value + Segs[I].Val;
+  end;
+end;
+
 function TEmailMessage.GetParam(const PName: string;
   out Value: string): Boolean;
 var
-  CT, Rest, Key: string;
-  I, SEq, Semi, P1, P2, J: Integer;
-  EncodedPart, Charset: string;
-  RawBytes: TByteArray;
-  Val: string;
-  Target: string;
+  CT: string;
 begin
   Result := False;
   Value := '';
   if not GetHeaderRaw('Content-Type', CT) then
     Exit;
-  Rest := CT;
-  Target := LowerAsciiE(PName);
-  I := Pos(';', Rest);
-  if I < 1 then
-    Exit;
-  Rest := Copy(Rest, I + 1, Length(Rest) - I);
-  while Rest <> '' do
-  begin
-    Semi := Pos(';', Rest);
-    if Semi < 1 then
-    begin
-      Val := Rest;
-      Rest := '';
-    end
-    else
-    begin
-      Val := Copy(Rest, 1, Semi - 1);
-      Rest := Copy(Rest, Semi + 1, Length(Rest) - Semi);
-    end;
-    SEq := Pos('=', Val);
-    if SEq > 0 then
-    begin
-      Key := TrimSpaces(Copy(Val, 1, SEq - 1));
-      if LowerAsciiE(Key) = Target then
-      begin
-        Value := TrimSpaces(Copy(Val, SEq + 1,
-          Length(Val) - SEq));
-        if (Length(Value) >= 2) and
-          (Value[1] = '"') and
-          (Value[Length(Value)] = '"') then
-          Value := UnquoteDisplay(
-            Copy(Value, 2, Length(Value) - 2));
-        { RFC 2231 single-segment charset''lang''percent }
-        if Pos('''', Value) > 0 then
-        begin
-          P1 := Pos('''', Value);
-          P2 := Pos('''', Copy(Value, P1 + 1,
-            Length(Value) - P1));
-          if P2 > 0 then
-          begin
-            Inc(P2, P1);
-            EncodedPart := Copy(Value, P2 + 1,
-              Length(Value) - P2);
-            RawBytes := nil;
-            J := 1;
-            while J <= Length(EncodedPart) do
-            begin
-              if (EncodedPart[J] = '%') and
-                (J + 2 <= Length(EncodedPart)) and
-                (HexValE(EncodedPart[J + 1]) >= 0) and
-                (HexValE(EncodedPart[J + 2]) >= 0) then
-              begin
-                SetLength(RawBytes, Length(RawBytes) + 1);
-                RawBytes[High(RawBytes)] := Byte(
-                  HexValE(EncodedPart[J + 1]) * 16 +
-                  HexValE(EncodedPart[J + 2]));
-                Inc(J, 3);
-              end
-              else
-              begin
-                SetLength(RawBytes, Length(RawBytes) + 1);
-                RawBytes[High(RawBytes)] :=
-                  Byte(EncodedPart[J]);
-                Inc(J);
-              end;
-            end;
-            Charset := Copy(Value, 1, P1 - 1);
-            if Charset = '' then
-              Charset := 'utf-8';
-            try
-              Value := CodecDecodeBytes(RawBytes,
-                Charset, 'replace');
-            except
-              Value := BytesToStrE(RawBytes);
-            end;
-          end;
-        end;
-        Exit(True);
-      end;
-    end;
-  end;
+  Result := ParamFromRawValue(CT, PName, Value);
+  if not Result then
+    Value := '';
 end;
+
 
 function TEmailMessage.GetContentType: string;
 var
@@ -1356,30 +1586,11 @@ end;
 function TEmailMessage.GetFilename: string;
 var
   CD, FN: string;
-  I, P: Integer;
 begin
   Result := '';
   if GetHeaderRaw('Content-Disposition', CD) then
-  begin
-    P := Pos('filename', LowerAsciiE(CD));
-    if P > 0 then
-    begin
-      FN := Copy(CD, P + 8, Length(CD) - P - 7);
-      FN := TrimSpaces(FN);
-      if (Length(FN) > 0) and (FN[1] = '=') then
-        Delete(FN, 1, 1);
-      FN := TrimSpaces(FN);
-      I := Pos(';', FN);
-      if I > 0 then
-        FN := Copy(FN, 1, I - 1);
-      FN := TrimSpaces(FN);
-      if (Length(FN) >= 2) and (FN[1] = '"') and
-        (FN[Length(FN)] = '"') then
-        FN := UnquoteDisplay(Copy(FN, 2, Length(FN) - 2));
-      Result := FN;
-      Exit;
-    end;
-  end;
+    if ParamFromRawValue(CD, 'filename', FN) then
+      Exit(FN);
   if GetParam('name', FN) then
     Result := FN;
 end;

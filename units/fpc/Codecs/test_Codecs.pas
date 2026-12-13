@@ -176,6 +176,10 @@ begin
   end;
   CheckErr('unknown encoding: bogus-enc', 'unknown encoding');
   CheckErrClass('ECodecsLookupError', 'unknown encoding class');
+  CheckStr('latin-1', LookupCodec('iso-8859-1').Name,
+    'alias iso-8859-1 separators');
+  CheckStr('latin-1', LookupCodec('ISO 8859 1').Name,
+    'alias ISO 8859 1 separators');
   CheckStr('utf-8', LookupCodec('cp65001').Name, 'alias cp65001');
   CheckStr('utf-8', LookupCodec('U8').Name, 'alias U8');
   CheckStr('utf-8', LookupCodec('UTF_8').Name, 'alias UTF_8');
