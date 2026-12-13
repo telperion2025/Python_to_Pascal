@@ -123,6 +123,7 @@ REPO_MODULES = {
     "typing": ("Typing", "subset", "type-expression data model with CPython reprs/origins/args; see NOTICE"),
     "sysconfig": ("Sysconfig", "subset", "get_platform/paths/config vars core; prefix from env or exe dir; see NOTICE"),
     "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
+    "zipapp": ("ZipApp", "subset", "create_archive/get_interpreter over ZipFileX; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

@@ -1,0 +1,507 @@
+unit ZipApp;
+
+{ ZipApp - Pascal port of Python's zipapp module
+  (subset).
+
+  Ported from CPython 3.12 Lib/zipapp.py:
+  create_archive() from a directory source (sorted
+  recursive entries, optional filter predicate over
+  archive names, optional generated __main__.py from a
+  'module:function' entry point, optional shebang line
+  and executable-bit chmod), file-source archive copying
+  with shebang replacement (_copy_archive), and
+  get_interpreter().
+
+  Documented gaps and adaptations:
+  - The zip payload is built in memory with ZipFileX in
+    write mode, then shebang-prefixed with the central
+    directory offsets patched by the prefix length
+    (CPython's zipfile writes the prefix first and
+    records absolute offsets directly; the resulting
+    archives are equivalent and readable by both).
+  - The filter predicate receives the archive name
+    (posix relative path string) instead of a
+    pathlib.Path.
+  - Targets are file paths (CreateArchive) or a target
+    stream (CreateArchiveToStream, documented addition);
+    chmod +x applies only to path targets.
+  - Entry-point identifier validation uses ASCII
+    identifiers (CPython uses str.isidentifier, which
+    is Unicode-aware).
+  - Errors raise EZipAppError (ValueError subclass in
+    CPython) with CPython message text; missing sources
+    for get_interpreter raise EZipAppOSError with
+    '[Errno 2] ...' text. }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+interface
+
+uses
+  SysUtils, Classes, PyTypes;
+
+type
+  EZipAppError = class(Exception);
+  EZipAppOSError = class(EZipAppError);
+
+  TZipAppFilter = function(const ArcName: string): Boolean
+    of object;
+
+function CreateArchive(const Source: string;
+  const Target: string = '';
+  const Interpreter: string = '';
+  const Main: string = '';
+  Filter: TZipAppFilter = nil;
+  Compressed: Boolean = False): Boolean;
+function CreateArchiveToStream(const Source: string;
+  Target: TStream;
+  const Interpreter: string = '';
+  const Main: string = '';
+  Filter: TZipAppFilter = nil;
+  Compressed: Boolean = False): Boolean;
+function GetInterpreter(const Archive: string): string;
+function GetInterpreterEx(const Archive: string;
+  out Found: Boolean): string;
+
+implementation
+
+uses
+  ZipFileX, BaseUnix;
+
+function StatFileMode(const Path: string): Cardinal; forward;
+function StringToBytes(const S: string): TByteArray; forward;
+
+function Le16At(const B: TByteArray; P: Integer): Integer;
+begin
+  Result := B[P] or (B[P + 1] shl 8);
+end;
+
+function Le32At(const B: TByteArray; P: Integer): UInt32;
+begin
+  Result := UInt32(B[P]) or (UInt32(B[P + 1]) shl 8) or
+    (UInt32(B[P + 2]) shl 16) or (UInt32(B[P + 3]) shl 24);
+end;
+
+procedure PutLe32(var B: TByteArray; P: Integer;
+  V: UInt32);
+begin
+  B[P] := Byte(V);
+  B[P + 1] := Byte(V shr 8);
+  B[P + 2] := Byte(V shr 16);
+  B[P + 3] := Byte(V shr 24);
+end;
+
+procedure PatchOffsets(var Data: TByteArray;
+  Delta: Integer);
+var
+  I, Eocd, CdOffset, CdSize, Count, P, NameLen,
+  ExtraLen, CommentLen: Integer;
+begin
+  if Delta = 0 then
+    Exit;
+  Eocd := -1;
+  for I := Length(Data) - 22 downto 0 do
+  begin
+    if (Data[I] = $50) and (Data[I + 1] = $4B) and
+      (Data[I + 2] = $05) and (Data[I + 3] = $06) then
+    begin
+      if I + 22 + Le16At(Data, I + 20) = Length(Data) then
+      begin
+        Eocd := I;
+        Break;
+      end;
+    end;
+  end;
+  if Eocd < 0 then
+    Exit;
+  CdOffset := Integer(Le32At(Data, Eocd + 16));
+  CdSize := Integer(Le32At(Data, Eocd + 12));
+  Count := Le16At(Data, Eocd + 10);
+  PutLe32(Data, Eocd + 16, UInt32(CdOffset + Delta));
+  P := CdOffset;
+  while P + 46 <= CdOffset + CdSize do
+  begin
+    if (Data[P] <> $50) or (Data[P + 1] <> $4B) or
+      (Data[P + 2] <> $01) or (Data[P + 3] <> $02) then
+      Break;
+    PutLe32(Data, P + 42,
+      Le32At(Data, P + 42) + UInt32(UInt64(Delta)));
+    NameLen := Le16At(Data, P + 28);
+    ExtraLen := Le16At(Data, P + 30);
+    CommentLen := Le16At(Data, P + 32);
+    Inc(P, 46 + NameLen + ExtraLen + CommentLen);
+    Dec(Count);
+    if Count <= 0 then
+      Break;
+  end;
+end;
+
+function IsIdentPart(const S: string): Boolean;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := False;
+  if S = '' then
+    Exit;
+  if not ((S[1] = '_') or
+    ((S[1] >= 'A') and (S[1] <= 'Z')) or
+    ((S[1] >= 'a') and (S[1] <= 'z')) or
+    (Byte(S[1]) >= $80)) then
+    Exit;
+  for I := 2 to Length(S) do
+  begin
+    C := S[I];
+    if not ((C = '_') or
+      ((C >= 'A') and (C <= 'Z')) or
+      ((C >= 'a') and (C <= 'z')) or
+      ((C >= '0') and (C <= '9')) or
+      (Byte(C) >= $80)) then
+      Exit;
+  end;
+  Result := True;
+end;
+
+function DottedIdentsOk(const S: string): Boolean;
+var
+  Start, I: Integer;
+begin
+  Result := False;
+  if S = '' then
+    Exit;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+  begin
+    if (I > Length(S)) or (S[I] = '.') then
+    begin
+      if not IsIdentPart(Copy(S, Start, I - Start)) then
+        Exit;
+      Start := I + 1;
+    end;
+  end;
+  Result := True;
+end;
+
+function WithPyzSuffix(const Source: string): string;
+var
+  Slash, Dot, I: Integer;
+begin
+  Slash := 0;
+  Dot := 0;
+  for I := 1 to Length(Source) do
+    if Source[I] = '/' then
+      Slash := I
+    else if Source[I] = '.' then
+      Dot := I;
+  if (Dot > Slash) and (Dot > 1) then
+    Result := Copy(Source, 1, Dot - 1) + '.pyz'
+  else
+    Result := Source + '.pyz';
+end;
+
+procedure CollectEntries(const Dir: string;
+  const Prefix: string;
+  List: TStringList);
+var
+  SR: TSearchRec;
+  Full, Rel: string;
+begin
+  if FindFirst(Dir + '/*', faAnyFile, SR) <> 0 then
+    Exit;
+  try
+    repeat
+      if (SR.Name = '.') or (SR.Name = '..') then
+        Continue;
+      Full := Dir + '/' + SR.Name;
+      Rel := Prefix + SR.Name;
+      List.Add(Rel);
+      if (SR.Attr and faDirectory) <> 0 then
+        CollectEntries(Full, Rel + '/', List);
+    until FindNext(SR) <> 0;
+  finally
+    FindClose(SR);
+  end;
+end;
+
+function MainPyText(const Main: string;
+  out ModName, FnName: string): string;
+var
+  Colon: Integer;
+begin
+  Colon := Pos(':', Main);
+  ModName := Copy(Main, 1, Colon - 1);
+  FnName := Copy(Main, Colon + 1, Length(Main) - Colon);
+  Result := '# -*- coding: utf-8 -*-' + #10 +
+    'import ' + ModName + #10 +
+    ModName + '.' + FnName + '()' + #10;
+end;
+
+function DoCreateArchive(const Source: string;
+  TargetStream: TStream;
+  const TargetPath: string;
+  const Interpreter: string;
+  const Main: string;
+  Filter: TZipAppFilter;
+  Compressed: Boolean): Boolean;
+var
+  IsFileSource: Boolean;
+  SrcStream: TFileStream;
+  First2: array[0..1] of Byte;
+  N: Integer;
+  Rest: TByteArray;
+  Shebang: string;
+  HasMain, MainOk: Boolean;
+  MainText, ModName, FnName: string;
+  Entries: TStringList;
+  MemStream: TMemoryStream;
+  ZF: TZipFile;
+  Data: TByteArray;
+  I: Integer;
+  ArcName, RealPath: string;
+  CompType: Integer;
+  Colon: Integer;
+begin
+  Result := False;
+  IsFileSource := False;
+  if FileExists(Source) then
+    IsFileSource := True
+  else if not DirectoryExists(Source) then
+    raise EZipAppError.Create('Source does not exist');
+  if IsFileSource then
+  begin
+    SrcStream := TFileStream.Create(Source, fmOpenRead
+      or fmShareDenyNone);
+    try
+      N := SrcStream.Read(First2, 2);
+      if (N = 2) and (First2[0] = Ord('#')) and
+        (First2[1] = Ord('!')) then
+      begin
+        { discard rest of shebang line }
+        while True do
+        begin
+          N := SrcStream.Read(First2[0], 1);
+          if (N = 0) or (First2[0] = 10) then
+            Break;
+        end;
+        SetLength(Rest, 0);
+      end
+      else
+      begin
+        SetLength(Rest, N);
+        if N >= 2 then
+        begin
+          Rest[0] := First2[0];
+          Rest[1] := First2[1];
+        end
+        else if N = 1 then
+          Rest[0] := First2[0];
+      end;
+      if Interpreter <> '' then
+      begin
+        Shebang := '#!' + Interpreter + #10;
+        TargetStream.Write(Shebang[1], Length(Shebang));
+      end;
+      if Length(Rest) > 0 then
+        TargetStream.Write(Rest[0], Length(Rest));
+      TargetStream.CopyFrom(SrcStream, SrcStream.Size -
+        SrcStream.Position);
+    finally
+      SrcStream.Free;
+    end;
+    if (Interpreter <> '') and (TargetPath <> '') then
+      FpChmod(TargetPath,
+        Integer(StatFileMode(TargetPath)) or $49);
+    Exit(True);
+  end;
+  HasMain := FileExists(Source + '/__main__.py');
+  if (Main <> '') and HasMain then
+    raise EZipAppError.Create(
+      'Cannot specify entry point if the source has __main__.py');
+  if (Main = '') and (not HasMain) then
+    raise EZipAppError.Create('Archive has no entry point');
+  MainText := '';
+  if Main <> '' then
+  begin
+    Colon := Pos(':', Main);
+    MainOk := (Colon > 0) and
+      (Pos(':', Copy(Main, Colon + 1,
+        Length(Main) - Colon)) = 0) and
+      DottedIdentsOk(Copy(Main, 1, Colon - 1)) and
+      DottedIdentsOk(Copy(Main, Colon + 1,
+        Length(Main) - Colon));
+    if not MainOk then
+      raise EZipAppError.Create('Invalid entry point: ' + Main);
+    MainText := MainPyText(Main, ModName, FnName);
+  end;
+  Entries := TStringList.Create;
+  try
+    Entries.Sorted := True;
+    Entries.Duplicates := dupIgnore;
+    CollectEntries(Source, '', Entries);
+    MemStream := TMemoryStream.Create;
+    try
+      if Compressed then
+        CompType := ZIP_DEFLATED
+      else
+        CompType := ZIP_STORED;
+      ZF := TZipFile.CreateFromStream(MemStream, 'w',
+        CompType);
+      try
+        for I := 0 to Entries.Count - 1 do
+        begin
+          ArcName := Entries[I];
+          if (Filter <> nil) and
+            (not Filter(ArcName)) then
+            Continue;
+          RealPath := Source + '/' + ArcName;
+          ZF.WriteFile(RealPath, ArcName);
+        end;
+        if MainText <> '' then
+        begin
+          ZF.WriteStr('__main__.py',
+            StringToBytes(MainText), ZIP_STORED);
+        end;
+      finally
+        ZF.Close;
+        ZF.Free;
+      end;
+      SetLength(Data, MemStream.Size);
+      if MemStream.Size > 0 then
+      begin
+        MemStream.Position := 0;
+        MemStream.Read(Data[0], MemStream.Size);
+      end;
+    finally
+      MemStream.Free;
+    end;
+  finally
+    Entries.Free;
+  end;
+  if Interpreter <> '' then
+  begin
+    Shebang := '#!' + Interpreter + #10;
+    TargetStream.Write(Shebang[1], Length(Shebang));
+    PatchOffsets(Data, Length(Shebang));
+  end;
+  if Length(Data) > 0 then
+    TargetStream.Write(Data[0], Length(Data));
+  if (Interpreter <> '') and (TargetPath <> '') then
+    FpChmod(TargetPath,
+      Integer(StatFileMode(TargetPath)) or $49);
+  Result := True;
+end;
+
+function StatFileMode(const Path: string): Cardinal;
+var
+  St: Stat;
+begin
+  Result := $1B6;
+  if FpStat(Path, St) = 0 then
+    Result := St.st_mode;
+end;
+
+function StringToBytes(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  for I := 1 to Length(S) do
+    Result[I - 1] := Byte(S[I]);
+end;
+
+function CreateArchive(const Source: string;
+  const Target: string;
+  const Interpreter: string;
+  const Main: string;
+  Filter: TZipAppFilter;
+  Compressed: Boolean): Boolean;
+var
+  FS: TFileStream;
+  TargetPath: string;
+begin
+  if Target = '' then
+    TargetPath := WithPyzSuffix(Source)
+  else
+    TargetPath := Target;
+  FS := TFileStream.Create(TargetPath, fmCreate);
+  try
+    try
+      Result := DoCreateArchive(Source, FS, TargetPath,
+        Interpreter, Main, Filter, Compressed);
+    except
+      FS.Free;
+      FS := nil;
+      DeleteFile(TargetPath);
+      raise;
+    end;
+  finally
+    FS.Free;
+  end;
+end;
+
+function CreateArchiveToStream(const Source: string;
+  Target: TStream;
+  const Interpreter: string;
+  const Main: string;
+  Filter: TZipAppFilter;
+  Compressed: Boolean): Boolean;
+begin
+  Result := DoCreateArchive(Source, Target, '',
+    Interpreter, Main, Filter, Compressed);
+end;
+
+function GetInterpreterEx(const Archive: string;
+  out Found: Boolean): string;
+var
+  FS: TFileStream;
+  B: array[0..8191] of Byte;
+  N, I: Integer;
+  Line: string;
+begin
+  Result := '';
+  Found := False;
+  if not FileExists(Archive) then
+    raise EZipAppOSError.Create(Format(
+      '[Errno 2] No such file or directory: ''%s''',
+      [Archive]));
+  FS := TFileStream.Create(Archive, fmOpenRead);
+  try
+    N := FS.Read(B, 2);
+    if (N = 2) and (B[0] = Ord('#')) and (B[1] = Ord('!')) then
+    begin
+      Found := True;
+      Line := '';
+      while True do
+      begin
+        N := FS.Read(B, SizeOf(B));
+        if N = 0 then
+          Break;
+        for I := 0 to N - 1 do
+        begin
+          if B[I] = 10 then
+          begin
+            Result := Trim(Line);
+            Exit;
+          end;
+          Line := Line + Chr(B[I]);
+        end;
+      end;
+      Result := Trim(Line);
+    end;
+  finally
+    FS.Free;
+  end;
+end;
+
+function GetInterpreter(const Archive: string): string;
+var
+  Found: Boolean;
+begin
+  Result := GetInterpreterEx(Archive, Found);
+  if not Found then
+    Result := '';
+end;
+
+end.

@@ -105,6 +105,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/UrlParser/UrlParser \
     units/fpc/Warnings/Warnings \
     units/fpc/WaveX/WaveX \
+    units/fpc/ZipApp/ZipApp \
     units/fpc/ZipFileX/ZipFileX \
     units/fpc/ZoneInfo/ZoneInfo \
     units/extras/ImageX/ImageX \
@@ -215,6 +216,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/UrlParser \
     -Fu./units/fpc/Warnings \
     -Fu./units/fpc/WaveX \
+    -Fu./units/fpc/ZipApp \
     -Fu./units/fpc/ZipFileX \
     -Fu./units/fpc/ZoneInfo \
     -Fu./units/extras/ImageX \

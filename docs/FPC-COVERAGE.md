@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 92 | partial repo port; documented gaps remain |
-| missing | 11 | no repo/shipped unit identified |
+| subset | 93 | partial repo port; documented gaps remain |
+| missing | 10 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -235,7 +235,7 @@ Total inventoried public module names: **212**.
 | `xdrlib` | out of scope | — | not currently targeted | curated scope |
 | `xml` | subset | ElemTree | ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite | units/fpc + per-unit NOTICE/header |
 | `xmlrpc` | needs backend | — | backend required | curated backend |
-| `zipapp` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `zipapp` | subset | ZipApp | create_archive/get_interpreter over ZipFileX; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `zipfile` | subset | ZipFileX | stored/deflated read/write, zip64 reading; no bzip2/lzma | units/fpc + per-unit NOTICE/header |
 | `zipimport` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `zlib` | RTL already | zlib | FPC shipped unit name match; API parity not claimed | PPu scan |

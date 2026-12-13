@@ -556,6 +556,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   with generated Unicode 3.2.0 tables (ranges + B2/B3
   maps), 46/46 tests plain + checked incl. full-range
   membership counts.
+  **ZipApp done 2026-12-13** (107th unit overall; see
+  NOTICE.md): CPython 3.12 zipapp subset (create_archive
+  from directory/file sources, shebang handling,
+  get_interpreter) over ZipFileX, 21/21 tests plain +
+  checked, cross-verified with CPython zipfile.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),

@@ -1,0 +1,199 @@
+program test_ZipApp;
+
+{ Console test runner for ZipApp. Expected values from
+  real CPython 3.12 zipapp probed 2026-12-13.
+  Exits 0 on success, 1 on failure. }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+uses
+  SysUtils, Classes, PyTypes, ZipFileX, ZipApp, Tempfile;
+
+var
+  PassCount, FailCount: Integer;
+  Caught: Boolean;
+  EMsg, EClass, Scratch, Src, Target: string;
+  Z: TZipFile;
+  Names: TStringArray;
+  Found: Boolean;
+
+procedure Check(Cond: Boolean; const What: string);
+begin
+  if Cond then
+    Inc(PassCount)
+  else
+  begin
+    Inc(FailCount);
+    WriteLn('FAIL: ', What);
+  end;
+end;
+
+procedure CheckStr(const Expected, Actual: string; const What: string);
+begin
+  Check(Expected = Actual,
+    What + Format(' (expected [%s], got [%s])', [Expected, Actual]));
+end;
+
+procedure ResetCatch;
+begin
+  Caught := False; EMsg := ''; EClass := '';
+end;
+
+procedure WriteTextFile(const Path, Content: string);
+var
+  FS: TFileStream;
+begin
+  FS := TFileStream.Create(Path, fmCreate);
+  try
+    if Length(Content) > 0 then
+      FS.Write(Content[1], Length(Content));
+  finally
+    FS.Free;
+  end;
+end;
+
+function ReadAllBytes(const Path: string): TByteArray;
+var
+  FS: TFileStream;
+  Raw: array of Byte;
+  I: Integer;
+begin
+  Result := nil;
+  FS := TFileStream.Create(Path, fmOpenRead);
+  try
+    SetLength(Raw, FS.Size);
+    if FS.Size > 0 then
+      FS.Read(Raw[0], FS.Size);
+  finally
+    FS.Free;
+  end;
+  SetLength(Result, Length(Raw));
+  for I := 0 to High(Raw) do
+    Result[I] := Raw[I];
+end;
+
+function BytesText(const Data: TByteArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  SetLength(Result, Length(Data));
+  for I := 0 to High(Data) do
+    Result[I + 1] := Chr(Data[I]);
+end;
+
+function JoinNames(const Arr: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Arr) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + Arr[I];
+  end;
+end;
+
+begin
+  PassCount := 0;
+  FailCount := 0;
+  Scratch := IncludeTrailingPathDelimiter(GetTempDir) +
+    'fpc_zipapp_test';
+  ForceDirectories(Scratch + '/src/pkg');
+  Src := Scratch + '/src';
+  DeleteFile(Scratch + '/src/pkg.pyz');
+  WriteTextFile(Src + '/__main__.py',
+    'import sys' + #10 + 'print(1)' + #10);
+  WriteTextFile(Src + '/pkg/__init__.py', '');
+  WriteTextFile(Src + '/pkg/mod.py', 'X = 1' + #10);
+  WriteTextFile(Src + '/data.txt', 'payload');
+
+  { basic archive }
+  Target := Scratch + '/app.pyz';
+  Check(CreateArchive(Src, Target), 'create golden');
+  Z := TZipFile.CreateFromFile(Target, 'r');
+  Z.NameList(Names);
+  CheckStr('__main__.py,data.txt,pkg/,pkg/__init__.py,pkg/mod.py',
+    JoinNames(Names), 'namelist golden');
+  CheckStr('payload', BytesText(Z.ReadBytes('data.txt')),
+    'data content golden');
+  Z.Close;
+  Z.Free;
+  CheckStr('', GetInterpreter(Target), 'get_interp none golden');
+  GetInterpreterEx(Target, Found);
+  Check(not Found, 'get_interp ex none golden');
+
+  { interpreter + shebang + chmod }
+  Target := Scratch + '/app2.pyz';
+  Check(CreateArchive(Src, Target, '/usr/bin/env python3'),
+    'create interp golden');
+  CheckStr('/usr/bin/env python3', GetInterpreter(Target),
+    'get_interp shebang golden');
+  Check(Pos('#!/usr/bin/env python3' + #10,
+    Copy(BytesText(ReadAllBytes(Target)), 1, 23)) = 1,
+    'shebang bytes golden');
+  Z := TZipFile.CreateFromFile(Target, 'r');
+  Z.NameList(Names);
+  CheckStr('__main__.py,data.txt,pkg/,pkg/__init__.py,pkg/mod.py',
+    JoinNames(Names), 'namelist interp golden');
+  Z.Close;
+  Z.Free;
+
+  { generated __main__ from entry point }
+  ForceDirectories(Scratch + '/src2');
+  WriteTextFile(Scratch + '/src2/mod.py', 'def run():' + #10 + '    pass' + #10);
+  Target := Scratch + '/app3.pyz';
+  Check(CreateArchive(Scratch + '/src2', Target, '', 'mod:run'),
+    'create main golden');
+  Z := TZipFile.CreateFromFile(Target, 'r');
+  Z.NameList(Names);
+  CheckStr('mod.py,__main__.py', JoinNames(Names), 'main namelist golden');
+  CheckStr('# -*- coding: utf-8 -*-' + #10 +
+    'import mod' + #10 + 'mod.run()' + #10,
+    BytesText(Z.ReadBytes('__main__.py')), 'main content golden');
+  Z.Close;
+  Z.Free;
+
+  { errors }
+  ResetCatch;
+  try CreateArchive(Src, Scratch + '/x.pyz', '', 'mod:run');
+  except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
+  CheckStr('EZipAppError', EClass, 'main conflict class golden');
+  CheckStr('Cannot specify entry point if the source has __main__.py',
+    EMsg, 'main conflict msg golden');
+
+  ResetCatch;
+  try CreateArchive(Scratch + '/src2', Scratch + '/x.pyz', '', 'nocolon');
+  except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
+  CheckStr('Invalid entry point: nocolon', EMsg, 'bad main msg golden');
+
+  ResetCatch;
+  try CreateArchive(Scratch + '/nope', Scratch + '/x.pyz');
+  except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
+  CheckStr('Source does not exist', EMsg, 'missing source msg golden');
+
+  ForceDirectories(Scratch + '/empty');
+  ResetCatch;
+  try CreateArchive(Scratch + '/empty', Scratch + '/x.pyz');
+  except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
+  CheckStr('Archive has no entry point', EMsg, 'no entry msg golden');
+
+  { default target name }
+  Check(CreateArchive(Src + '/pkg', '', '', 'mod:run'),
+    'default target attempt golden');
+  Check(FileExists(Scratch + '/src/pkg.pyz'),
+    'default target exists golden');
+
+  { get_interpreter on missing file }
+  ResetCatch;
+  try GetInterpreter(Scratch + '/nope.pyz');
+  except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
+  Check(Caught, 'get_interp missing raises golden');
+  CheckStr('EZipAppOSError', EClass, 'get_interp missing class golden');
+
+  WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
+  if FailCount > 0 then
+    Halt(1);
+end.
