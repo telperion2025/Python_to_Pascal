@@ -362,6 +362,22 @@ begin
     on E: Exception do Capture(E);
   end;
   CheckErr('''euc_jp'' codec can''t encode character ''' + Chr(92) + 'U0001f600'' in position 0: illegal multibyte sequence', 'cjk enc err');
+  CheckBytes('82a0', CodecEncodeText('' + Chr(227) + '' + Chr(129) + '' + Chr(130) + '', 'cp932', 'strict'), 'cp932 enc');
+  ResetCatch;
+  try
+    CodecEncodeText('' + Chr(194) + '' + Chr(165) + '', 'cp932', 'strict');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''cp932'' codec can''t encode character ''\xa5'' in position 0: illegal multibyte sequence', 'cp932 enc err');
+  CheckBytes('8160', CodecEncodeText('' + Chr(239) + '' + Chr(189) + '' + Chr(158) + '', 'cp932', 'strict'), 'cp932 enc');
+  CheckBytes('b1', CodecEncodeText('' + Chr(239) + '' + Chr(189) + '' + Chr(177) + '', 'cp932', 'strict'), 'cp932 enc');
+  CheckText('c280', CodecDecodeBytes(SB('' + Chr(128) + ''), 'cp932', 'strict'), 'cp932 dec');
+  CheckText('efa3b0', CodecDecodeBytes(SB('' + Chr(160) + ''), 'cp932', 'strict'), 'cp932 dec');
+  CheckText('e285b0', CodecDecodeBytes(SB('' + Chr(250) + '@'), 'cp932', 'strict'), 'cp932 dec');
+  CheckText('e38182', CodecDecodeBytes(SB('' + Chr(130) + '' + Chr(160) + ''), 'cp932', 'strict'), 'cp932 dec');
+  CheckStr('cp932', LookupCodec('ms932').Name, 'alias ms932');
+  CheckStr('cp932', LookupCodec('932').Name, 'alias 932');
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

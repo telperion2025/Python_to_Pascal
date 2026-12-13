@@ -8,7 +8,7 @@ type
   end;
 
 const
-  ENCODING_ALIASES: array[0..193] of TEncodingAlias = (
+  ENCODING_ALIASES: array[0..197] of TEncodingAlias = (
     (Alias: '1026'; Canonical: 'cp1026'),
     (Alias: '1140'; Canonical: 'cp1140'),
     (Alias: '1250'; Canonical: 'cp1250'),
@@ -35,6 +35,7 @@ const
     (Alias: '865'; Canonical: 'cp865'),
     (Alias: '866'; Canonical: 'cp866'),
     (Alias: '869'; Canonical: 'cp869'),
+    (Alias: '932'; Canonical: 'cp932'),
     (Alias: '936'; Canonical: 'gbk'),
     (Alias: 'arabic'; Canonical: 'iso8859-6'),
     (Alias: 'asmo_708'; Canonical: 'iso8859-6'),
@@ -185,7 +186,10 @@ const
     (Alias: 'maclatin2'; Canonical: 'mac-latin2'),
     (Alias: 'macroman'; Canonical: 'mac-roman'),
     (Alias: 'ms1361'; Canonical: 'johab'),
+    (Alias: 'ms932'; Canonical: 'cp932'),
     (Alias: 'ms936'; Canonical: 'gbk'),
+    (Alias: 'ms_kanji'; Canonical: 'cp932'),
+    (Alias: 'mskanji'; Canonical: 'cp932'),
     (Alias: 's_jis'; Canonical: 'shift_jis'),
     (Alias: 'shiftjis'; Canonical: 'shift_jis'),
     (Alias: 'sjis'; Canonical: 'shift_jis'),

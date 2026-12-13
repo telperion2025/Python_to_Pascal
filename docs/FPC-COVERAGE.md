@@ -74,7 +74,7 @@ Total inventoried public module names: **212**.
 | `dis` | out of scope | — | not currently targeted | curated scope |
 | `doctest` | out of scope | — | not currently targeted | curated scope |
 | `email` | subset | Email | headers/addresses/dates/RFC2047/multipart/transfer-decode/building per NOTICE; defect collection gaps | units/fpc + per-unit NOTICE/header |
-| `encodings` | subset | Encodings | 48 charmaps + aliases + punycode + idna (NFKC 3.2.0 nameprep); CJK multibyte codecs not registered per NOTICE | units/fpc + per-unit NOTICE/header |
+| `encodings` | subset | Encodings | 48 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc/iso2022/gb/big5/hz/johab) per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ensurepip` | out of scope | — | not currently targeted | curated scope |
 | `enum` | subset | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `errno` | out of scope | — | not currently targeted | curated scope |

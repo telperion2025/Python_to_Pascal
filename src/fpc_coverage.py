@@ -38,7 +38,7 @@ REPO_MODULES = {
     "base64": ("Base64", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
     "binascii": ("Base64", "subset", "only base64-related binascii paths; no full binascii suite"),
     "codecs": ("Codecs", "subset", "registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib; incremental buffering; namereplace/bz2/uu/quopri gaps per NOTICE"),
-    "encodings": ("Encodings", "subset", "48 charmaps + aliases + punycode + idna (NFKC 3.2.0 nameprep); CJK multibyte codecs not registered per NOTICE"),
+    "encodings": ("Encodings", "subset", "48 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc/iso2022/gb/big5/hz/johab) per NOTICE"),
     "ast": ("Ast", "subset", "lexer + recursive-descent parser subset to TJsonValue trees + ast.dump; match/type-params syntax gap per NOTICE"),
     "dataclasses": ("Dataclasses", "subset", "explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE"),
     "weakref": ("Weakref", "subset", "explicit-death model: refs/callbacks/proxies/finalize/WeakKeyDictionary/WeakSet per NOTICE"),

@@ -621,6 +621,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   iso2022_jp, euc_kr, gb2312, gbk, big5, hz, johab with
   generated tables, 99/99 tests plain + checked;
   2,921-case CJK differential clean.
+  **Encodings cp932 added 2026-12-13** (depth pass on
+  the same unit; see NOTICE.md): Windows cp932 variant
+  (NEC/IBM extensions, PUA single-byte fallbacks),
+  109/109 tests; 3,255-case CJK differential clean.
   **Email done 2026-12-13** (117th unit overall; see
   NOTICE.md): CPython 3.12 email subset (header/address/
   date parsing, RFC 2047, multipart, transfer decoding,
