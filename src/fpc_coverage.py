@@ -43,6 +43,7 @@ REPO_MODULES = {
     "dataclasses": ("Dataclasses", "subset", "explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE"),
     "weakref": ("Weakref", "subset", "explicit-death model: refs/callbacks/proxies/finalize/WeakKeyDictionary/WeakSet per NOTICE"),
     "code": ("Code", "subset", "compile_command classification + interactive interpreter/console over injected runner per NOTICE"),
+    "inspect": ("Inspect", "subset", "Parameter/Signature model + formatting/validation, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE"),
     "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),

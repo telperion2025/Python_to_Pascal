@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 100 | partial repo port; documented gaps remain |
-| missing | 3 | no repo/shipped unit identified |
+| subset | 101 | partial repo port; documented gaps remain |
+| missing | 2 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -104,7 +104,7 @@ Total inventoried public module names: **212**.
 | `imaplib` | needs backend | — | backend required | curated backend |
 | `imghdr` | out of scope | — | not currently targeted | curated scope |
 | `importlib` | missing | — | no repo or shipped FPC unit identified | automatic scan |
-| `inspect` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `inspect` | subset | Inspect | Parameter/Signature model + formatting/validation, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
 | `io` | subset | StreamX | byte streams; not full Python IO hierarchy | units/fpc + per-unit NOTICE/header |
 | `ipaddress` | subset | IpAddress | address+network subset; materialized iteration; no hosts() | units/fpc + per-unit NOTICE/header |
 | `itertools` | subset | IterUtils | eager materialised; infinite/lazy forms bounded | units/fpc + per-unit NOTICE/header |

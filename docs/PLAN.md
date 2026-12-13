@@ -596,6 +596,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   incompleteness classification over Ast, interactive
   interpreter/console with injected runner and CPython
   transcripts), 33/33 tests plain + checked.
+  **Inspect done 2026-12-13** (115th unit overall; see
+  NOTICE.md): CPython 3.12 inspect subset (Parameter/
+  Signature model + formatting/validation, fullargspec,
+  signature-from-Ast, source lines, descriptor
+  predicates), 28/28 tests plain + checked.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),
