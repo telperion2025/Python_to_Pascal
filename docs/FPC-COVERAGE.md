@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 110 | partial repo port; documented gaps remain |
+| subset | 111 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 12 | portable core possible; OS/external backend needed |
+| needs backend | 11 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -135,7 +135,7 @@ Total inventoried public module names: **212**.
 | `opcode` | out of scope | — | not currently targeted | curated scope |
 | `operator` | subset | PyOperator | getters/comparisons/arithmetic over TJsonValue; no methodcaller/bitwise; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `optparse` | RTL already | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
-| `os` | needs backend | OsPath subset + SysUtils/BaseUnix | os.path subset ported; rest of os needs backend; no full os match | curated backend |
+| `os` | subset | Os | posix subset: environ/cwd/mkdir/link/scandir/access/fd-I/O/ids/urandom/times per NOTICE; no fork/exec/walk | units/fpc + per-unit NOTICE/header |
 | `ossaudiodev` | out of scope | — | not currently targeted | curated scope |
 | `pathlib` | subset | PathLib | pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects | units/fpc + per-unit NOTICE/header |
 | `pdb` | out of scope | — | not currently targeted | curated scope |

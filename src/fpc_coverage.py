@@ -53,6 +53,7 @@ REPO_MODULES = {
     "ftplib": ("Ftplib", "subset", "FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE"),
     "stat": ("Stat", "subset", "mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE"),
     "signal": ("Signal", "subset", "signal constants/Signals enum + disposition registry over libc signal(); deferred PollSignals invocation, no setitimer per NOTICE"),
+    "os": ("Os", "subset", "posix subset: environ/cwd/mkdir/link/scandir/access/fd-I/O/ids/urandom/times per NOTICE; no fork/exec/walk"),
     "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),

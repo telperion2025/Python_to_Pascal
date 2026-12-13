@@ -707,6 +707,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   disposition registry over libc signal() with
   deferred PollSignals handler invocation,
   scenario test plain + checked; differential clean.
+  **Os done 2026-12-13** (124th unit overall; see
+  NOTICE.md): CPython 3.12 os posix subset (environ,
+  cwd, mkdir/link/scandir/access, fd I/O, ids,
+  urandom, times), scenario tests plain + checked;
+  differential clean.
 
 ## Roadmap priorities (2026-12-11 review)
 

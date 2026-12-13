@@ -73,6 +73,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Numbers/Numbers \
     units/fpc/OnnxRuntime/OnnxRuntime \
     units/fpc/Operator/PyOperator \
+    units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
     units/fpc/PPrint/PPrint \
     units/fpc/PathLib/PathLib \
@@ -204,6 +205,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Numbers \
     -Fu./units/fpc/OnnxRuntime \
     -Fu./units/fpc/Operator \
+    -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
     -Fu./units/fpc/PPrint \
     -Fu./units/fpc/PathLib \
