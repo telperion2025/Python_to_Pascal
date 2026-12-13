@@ -107,6 +107,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/WaveX/WaveX \
     units/fpc/ZipApp/ZipApp \
     units/fpc/ZipFileX/ZipFileX \
+    units/fpc/ZipImport/ZipImport \
     units/fpc/ZoneInfo/ZoneInfo \
     units/extras/ImageX/ImageX \
     units/extras/MarkdownX/MarkdownX \
@@ -218,6 +219,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/WaveX \
     -Fu./units/fpc/ZipApp \
     -Fu./units/fpc/ZipFileX \
+    -Fu./units/fpc/ZipImport \
     -Fu./units/fpc/ZoneInfo \
     -Fu./units/extras/ImageX \
     -Fu./units/extras/MarkdownX \

@@ -561,6 +561,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   from directory/file sources, shebang handling,
   get_interpreter) over ZipFileX, 21/21 tests plain +
   checked, cross-verified with CPython zipfile.
+  **ZipImport done 2026-12-13** (108th unit overall; see
+  NOTICE.md): CPython 3.12 zipimport subset (zipimporter
+  find_spec/get_source/get_data over ZipFileX archives),
+  37/37 tests plain + checked.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),

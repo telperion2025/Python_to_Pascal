@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 93 | partial repo port; documented gaps remain |
-| missing | 10 | no repo/shipped unit identified |
+| subset | 94 | partial repo port; documented gaps remain |
+| missing | 9 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -237,6 +237,6 @@ Total inventoried public module names: **212**.
 | `xmlrpc` | needs backend | — | backend required | curated backend |
 | `zipapp` | subset | ZipApp | create_archive/get_interpreter over ZipFileX; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `zipfile` | subset | ZipFileX | stored/deflated read/write, zip64 reading; no bzip2/lzma | units/fpc + per-unit NOTICE/header |
-| `zipimport` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `zipimport` | subset | ZipImport | zipimporter find_spec/get_source/get_data; no code execution; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `zlib` | RTL already | zlib | FPC shipped unit name match; API parity not claimed | PPu scan |
 | `zoneinfo` | subset | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend | units/fpc + per-unit NOTICE/header |
