@@ -536,6 +536,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   **ContextVars done 2026-12-13** (100th unit overall; see
   NOTICE.md): CPython 3.12 contextvars subset (ContextVar
   tokens, copy/run isolation), 26/26 tests plain + checked.
+  **Gc done 2026-12-13** (101st unit overall; see NOTICE.md)
+  and **Locale done 2026-12-13** (102nd unit overall; see
+  NOTICE.md) were committed together earlier today.
+  **Cmd done 2026-12-13** (103rd unit overall; see
+  NOTICE.md): CPython 3.12 cmd subset (command loop,
+  parseline/onecmd/help/columnize, completion dispatch),
+  15/15 tests plain + checked.
   **Gc done 2026-12-13** (101st unit overall; see
   NOTICE.md): CPython 3.12 gc subset (thresholds, flags,
   collect/stats counters; no-op collector model),

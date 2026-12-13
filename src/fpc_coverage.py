@@ -119,6 +119,7 @@ REPO_MODULES = {
     "contextvars": ("ContextVars", "subset", "ContextVar tokens + copy/run over explicit contexts; single-context model; see NOTICE"),
     "gc": ("Gc", "subset", "thresholds/flags/collect counters; no-op collector model; see NOTICE"),
     "locale": ("Locale", "subset", "C/POSIX setlocale/getlocale/preferred encoding; see NOTICE"),
+    "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize over injected streams; explicit registration; see NOTICE"),
 }
 
 FPC_RTL_MODULES = {

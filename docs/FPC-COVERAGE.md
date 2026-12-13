@@ -16,8 +16,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 88 | partial repo port; documented gaps remain |
-| missing | 15 | no repo/shipped unit identified |
+| subset | 89 | partial repo port; documented gaps remain |
+| missing | 14 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 19 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
@@ -49,7 +49,7 @@ Total inventoried public module names: **212**.
 | `cgitb` | out of scope | — | not currently targeted | curated scope |
 | `chunk` | out of scope | — | not currently targeted | curated scope |
 | `cmath` | subset | CMath | finite core transliterated; no inf/nan special tables | units/fpc + per-unit NOTICE/header |
-| `cmd` | missing | — | no repo or shipped FPC unit identified | automatic scan |
+| `cmd` | subset | Cmd | command loop/parseline/help/columnize over injected streams; explicit registration; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `code` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `codecs` | missing | — | no repo or shipped FPC unit identified | automatic scan |
 | `codeop` | out of scope | — | not currently targeted | curated scope |

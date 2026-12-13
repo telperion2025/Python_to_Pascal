@@ -1,0 +1,783 @@
+unit Cmd;
+
+{ Cmd - Pascal port of Python's cmd module (subset).
+
+  Ported from CPython 3.12 Lib/cmd.py: the Cmd command
+  loop (cmdloop/precmd/postcmd/preloop/postloop hooks),
+  parseline ('?' -> help, '!' -> shell when registered),
+  onecmd/emptyline/default dispatch, help generation
+  (do_help with documented/undocumented/misc topics and
+  columnize layout), and completion helpers
+  (completenames/complete/completedefault).
+
+  Documented gaps and adaptations:
+  - Commands are registered explicitly with
+    RegisterCommand(name, handler, doc) instead of
+    subclass do_<name> methods discovered via getattr;
+    help topics via RegisterHelpTopic and per-command
+    completers via RegisterCompleter replace the
+    help_<name>/complete_<name> method conventions.
+  - Input/output are injected TStreams (default: raw
+    fd 0/1 wrappers, never closed by the loop). The
+    rawinput/readline interactive path is not ported:
+    the prompt is always written to the output stream
+    and lines are read from the input stream.
+  - EOF is processed as the command 'EOF' exactly as
+    in CPython (whose base Cmd defines no do_EOF, so an
+    unhandled EOF prints '*** Unknown syntax: EOF' and
+    repeats, mirroring CPython); register
+    @Cmd.DoEOF to end the loop on EOF. The loop always
+    writes the prompt before reading, so EOF output is
+    a trailing prompt with no newline (CPython's
+    input() variant prints a newline on EOFError; the
+    stream variant does not).
+  - Columnize uses display width 80 fixed (CPython
+    queries the terminal size). }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+interface
+
+uses
+  SysUtils, Classes;
+
+type
+  ECmdError = class(Exception);
+
+  TCmd = class;
+
+  TStringArrayT = array of string;
+
+  TCmdHandler = function(
+    const Arg: string): Boolean of object;
+  TCmdCompleter = function(Cmd: TCmd;
+    const Text, Line: string;
+    BegIdx, EndIdx: Integer): TStringArrayT of object;
+
+  TCmdEntry = record
+    Name: string;
+    Handler: TCmdHandler;
+    Doc: string;
+  end;
+  TTopicEntry = record
+    Name: string;
+    Text: string;
+  end;
+  TCompleterEntry = record
+    Name: string;
+    Func: TCmdCompleter;
+  end;
+
+  TCmd = class
+  private
+    FPrompt: string;
+    FIntro: string;
+    FInput: TStream;
+    FOutput: TStream;
+    FOwnInput: Boolean;
+    FOwnOutput: Boolean;
+    FCmdQueue: TStringArrayT;
+    FLastCmd: string;
+    FCommands: array of TCmdEntry;
+    FTopics: array of TTopicEntry;
+    FCompleters: array of TCompleterEntry;
+    FDefaultInputStream: TStream;
+    FDefaultOutputStream: TStream;
+    function FindCommand(const Name: string;
+      out Idx: Integer): Boolean;
+    function FindTopic(const Name: string;
+      out Idx: Integer): Boolean;
+    function FindCompleter(const Name: string;
+      out Idx: Integer): Boolean;
+    function IsIdentChar(C: Char): Boolean;
+    function ReadLoopLine(out Line: string): Boolean;
+    procedure WriteToOutput(const S: string);
+    procedure Columnize(const List: TStringArrayT;
+      DisplayWidth: Integer);
+    procedure PrintTopics(const Header: string;
+      const Cmds: TStringArrayT);
+    function DoHelp(const Arg: string): Boolean;
+  public
+    Ruler: string;
+    DocLeader: string;
+    DocHeader: string;
+    MiscHeader: string;
+    UndocHeader: string;
+    NoHelp: string;
+    IdentChars: string;
+    constructor Create(InputStream: TStream = nil;
+      OutputStream: TStream = nil);
+    destructor Destroy; override;
+    procedure RegisterCommand(const Name: string;
+      Handler: TCmdHandler; const Doc: string = '');
+    procedure RegisterHelpTopic(const Name,
+      Text: string);
+    procedure RegisterCompleter(const Name: string;
+      Func: TCmdCompleter);
+    procedure QueueCommand(const Line: string);
+    function PreCmd(const Line: string): string; virtual;
+    function PostCmd(Stop: Boolean;
+      const Line: string): Boolean; virtual;
+    procedure PreLoop; virtual;
+    procedure PostLoop; virtual;
+    function ParseLine(const Line: string;
+      out CmdName, Arg, Rest: string): Boolean;
+    function OneCmd(const Line: string): Boolean;
+    function EmptyLine: Boolean; virtual;
+    function DefaultCmd(const Line: string): Boolean; virtual;
+    function CompleteNames(const Text: string): TStringArrayT;
+    function CompleteDefault(const Text, Line: string;
+      BegIdx, EndIdx: Integer): TStringArrayT; virtual;
+    function Complete(const Text, Line: string;
+      BegIdx, EndIdx: Integer): TStringArrayT;
+    function GetNames: TStringArrayT;
+    procedure CmdLoop(const IntroText: string = '');
+    function DoEOF(const Arg: string): Boolean;
+    property Prompt: string read FPrompt write FPrompt;
+    property Intro: string read FIntro write FIntro;
+    property LastCmd: string read FLastCmd;
+    property StdIn: TStream read FInput;
+    property StdOut: TStream read FOutput;
+  end;
+
+implementation
+
+uses
+  BaseUnix;
+
+type
+  TFdStream = class(TStream)
+  private
+    FFd: Integer;
+  public
+    constructor CreateFd(AFd: Integer);
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+    function Write(const Buffer; Count: LongInt): LongInt; override;
+    function Seek(const Offset: Int64;
+      Origin: TSeekOrigin): Int64; override;
+    function GetSize: Int64; override;
+  end;
+
+constructor TFdStream.CreateFd(AFd: Integer);
+begin
+  inherited Create;
+  FFd := AFd;
+end;
+
+function TFdStream.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  Result := FpRead(FFd, Buffer, NativeUInt(Count));
+end;
+
+function TFdStream.Write(const Buffer; Count: LongInt): LongInt;
+begin
+  Result := FpWrite(FFd, Buffer, NativeUInt(Count));
+end;
+
+function TFdStream.Seek(const Offset: Int64;
+  Origin: TSeekOrigin): Int64;
+begin
+  Result := 0;
+end;
+
+function TFdStream.GetSize: Int64;
+begin
+  Result := 0;
+end;
+
+constructor TCmd.Create(InputStream: TStream;
+  OutputStream: TStream);
+begin
+  inherited Create;
+  FPrompt := '(Cmd) ';
+  FIntro := '';
+  FDefaultInputStream := nil;
+  FDefaultOutputStream := nil;
+  if InputStream = nil then
+  begin
+    FDefaultInputStream := TFdStream.CreateFd(0);
+    FInput := FDefaultInputStream;
+    FOwnInput := True;
+  end
+  else
+    FInput := InputStream;
+  if OutputStream = nil then
+  begin
+    FDefaultOutputStream := TFdStream.CreateFd(1);
+    FOutput := FDefaultOutputStream;
+    FOwnOutput := True;
+  end
+  else
+    FOutput := OutputStream;
+  FCmdQueue := nil;
+  FLastCmd := '';
+  FCommands := nil;
+  FTopics := nil;
+  FCompleters := nil;
+  Ruler := '=';
+  DocLeader := '';
+  DocHeader := 'Documented commands (type help <topic>):';
+  MiscHeader := 'Miscellaneous help topics:';
+  UndocHeader := 'Undocumented commands:';
+  NoHelp := '*** No help on %s';
+  IdentChars :=
+    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_';
+  RegisterCommand('help', @DoHelp,
+    'List available commands with "help" or detailed help with "help cmd".');
+end;
+
+destructor TCmd.Destroy;
+begin
+  FDefaultInputStream.Free;
+  FDefaultOutputStream.Free;
+  inherited Destroy;
+end;
+
+procedure TCmd.RegisterCommand(const Name: string;
+  Handler: TCmdHandler; const Doc: string);
+var
+  Idx: Integer;
+begin
+  if FindCommand(Name, Idx) then
+  begin
+    FCommands[Idx].Handler := Handler;
+    FCommands[Idx].Doc := Doc;
+    Exit;
+  end;
+  SetLength(FCommands, Length(FCommands) + 1);
+  FCommands[High(FCommands)].Name := Name;
+  FCommands[High(FCommands)].Handler := Handler;
+  FCommands[High(FCommands)].Doc := Doc;
+end;
+
+procedure TCmd.RegisterHelpTopic(const Name,
+  Text: string);
+var
+  I: Integer;
+begin
+  for I := 0 to High(FTopics) do
+    if FTopics[I].Name = Name then
+    begin
+      FTopics[I].Text := Text;
+      Exit;
+    end;
+  SetLength(FTopics, Length(FTopics) + 1);
+  FTopics[High(FTopics)].Name := Name;
+  FTopics[High(FTopics)].Text := Text;
+end;
+
+procedure TCmd.RegisterCompleter(const Name: string;
+  Func: TCmdCompleter);
+var
+  I: Integer;
+begin
+  for I := 0 to High(FCompleters) do
+    if FCompleters[I].Name = Name then
+    begin
+      FCompleters[I].Func := Func;
+      Exit;
+    end;
+  SetLength(FCompleters, Length(FCompleters) + 1);
+  FCompleters[High(FCompleters)].Name := Name;
+  FCompleters[High(FCompleters)].Func := Func;
+end;
+
+function TCmd.FindCommand(const Name: string;
+  out Idx: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  Idx := -1;
+  for I := 0 to High(FCommands) do
+    if FCommands[I].Name = Name then
+    begin
+      Idx := I;
+      Exit(True);
+    end;
+end;
+
+function TCmd.FindTopic(const Name: string;
+  out Idx: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  Idx := -1;
+  for I := 0 to High(FTopics) do
+    if FTopics[I].Name = Name then
+    begin
+      Idx := I;
+      Exit(True);
+    end;
+end;
+
+function TCmd.FindCompleter(const Name: string;
+  out Idx: Integer): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  Idx := -1;
+  for I := 0 to High(FCompleters) do
+    if FCompleters[I].Name = Name then
+    begin
+      Idx := I;
+      Exit(True);
+    end;
+end;
+
+function TCmd.IsIdentChar(C: Char): Boolean;
+begin
+  Result := Pos(C, IdentChars) > 0;
+end;
+
+function TrimWs(const S: string): string;
+var
+  A, B: Integer;
+begin
+  A := 1;
+  B := Length(S);
+  while (A <= B) and (S[A] <= ' ') do
+    Inc(A);
+  while (B >= A) and (S[B] <= ' ') do
+    Dec(B);
+  if A > B then
+    Exit('');
+  Result := Copy(S, A, B - A + 1);
+end;
+
+function TCmd.ParseLine(const Line: string;
+  out CmdName, Arg, Rest: string): Boolean;
+var
+  L: string;
+  I: Integer;
+begin
+  L := TrimWs(Line);
+  Rest := L;
+  CmdName := '';
+  Arg := '';
+  Result := False;
+  if L = '' then
+    Exit;
+  if L[1] = '?' then
+    L := 'help ' + Copy(L, 2, Length(L) - 1)
+  else if L[1] = '!' then
+  begin
+    if FindCommand('shell', I) then
+      L := 'shell ' + Copy(L, 2, Length(L) - 1)
+    else
+    begin
+      Rest := L;
+      Exit(False);
+    end;
+  end;
+  I := 1;
+  while (I <= Length(L)) and IsIdentChar(L[I]) do
+    Inc(I);
+  CmdName := Copy(L, 1, I - 1);
+  Arg := TrimWs(Copy(L, I, Length(L) - I + 1));
+  Rest := L;
+  Result := True;
+end;
+
+function TCmd.PreCmd(const Line: string): string;
+begin
+  Result := Line;
+end;
+
+function TCmd.PostCmd(Stop: Boolean;
+  const Line: string): Boolean;
+begin
+  Result := Stop;
+end;
+
+procedure TCmd.PreLoop;
+begin
+end;
+
+procedure TCmd.PostLoop;
+begin
+end;
+
+function TCmd.EmptyLine: Boolean;
+begin
+  if FLastCmd <> '' then
+    Exit(OneCmd(FLastCmd));
+  Result := False;
+end;
+
+function TCmd.DefaultCmd(const Line: string): Boolean;
+begin
+  WriteToOutput(Format(
+    '*** Unknown syntax: %s' + #10, [Line]));
+  Result := False;
+end;
+
+function TCmd.OneCmd(const Line: string): Boolean;
+var
+  CmdName, Arg, Rest: string;
+  Ok: Boolean;
+  Idx: Integer;
+begin
+  Ok := ParseLine(Line, CmdName, Arg, Rest);
+  if Rest = '' then
+    Exit(EmptyLine);
+  if not Ok then
+    Exit(DefaultCmd(Rest));
+  if Rest = 'EOF' then
+    FLastCmd := ''
+  else
+    FLastCmd := Rest;
+  if CmdName = '' then
+    Exit(DefaultCmd(Rest));
+  if FindCommand(CmdName, Idx) then
+    Exit(FCommands[Idx].Handler(Arg));
+  Result := DefaultCmd(Rest);
+end;
+
+procedure TCmd.QueueCommand(const Line: string);
+begin
+  SetLength(FCmdQueue, Length(FCmdQueue) + 1);
+  FCmdQueue[High(FCmdQueue)] := Line;
+end;
+
+procedure TCmd.WriteToOutput(const S: string);
+begin
+  if Length(S) > 0 then
+    FOutput.Write(S[1], Length(S));
+end;
+
+function TCmd.ReadLoopLine(out Line: string): Boolean;
+var
+  Bytes: array[0..8191] of Byte;
+  N, I: Integer;
+  B: Byte;
+begin
+  Line := '';
+  Result := False;
+  I := 0;
+  while True do
+  begin
+    N := FInput.Read(B, 1);
+    if N = 0 then
+      Exit;
+    Bytes[I] := B;
+    Inc(I);
+    if B = 10 then
+      Break;
+    if I >= Length(Bytes) then
+    begin
+      SetLength(Line, Length(Line) + I);
+      Move(Bytes[0], Line[Length(Line) - I + 1], I);
+      I := 0;
+    end;
+  end;
+  if I > 0 then
+  begin
+    SetLength(Line, Length(Line) + I);
+    Move(Bytes[0], Line[Length(Line) - I + 1], I);
+  end;
+  while (Length(Line) > 0) and
+    ((Line[Length(Line)] = #10) or
+     (Line[Length(Line)] = #13)) do
+    SetLength(Line, Length(Line) - 1);
+  Result := True;
+end;
+
+procedure TCmd.CmdLoop(const IntroText: string);
+var
+  Stop: Boolean;
+  Line: string;
+begin
+  PreLoop;
+  if IntroText <> '' then
+    FIntro := IntroText;
+  if FIntro <> '' then
+    WriteToOutput(FIntro + #10);
+  Stop := False;
+  while not Stop do
+  begin
+    if Length(FCmdQueue) > 0 then
+    begin
+      Line := FCmdQueue[0];
+      FCmdQueue := System.Copy(FCmdQueue, 1,
+        Length(FCmdQueue) - 1);
+    end
+    else
+    begin
+      WriteToOutput(FPrompt);
+      if not ReadLoopLine(Line) then
+        Line := 'EOF';
+    end;
+    Line := PreCmd(Line);
+    Stop := OneCmd(Line);
+    Stop := PostCmd(Stop, Line);
+  end;
+  PostLoop;
+end;
+
+function TCmd.DoEOF(const Arg: string): Boolean;
+begin
+  Result := True;
+end;
+
+procedure TCmd.Columnize(const List: TStringArrayT;
+  DisplayWidth: Integer);
+var
+  Size, NRows, NCols, TotWidth, ColWidth: Integer;
+  ColWidths: array of Integer;
+  Texts: TStringArrayT;
+  I, K, Row, Col, Idx2, TryRows: Integer;
+  Line: string;
+begin
+  Size := Length(List);
+  if Size = 0 then
+  begin
+    WriteToOutput('<empty>' + #10);
+    Exit;
+  end;
+  if Size = 1 then
+  begin
+    WriteToOutput(List[0] + #10);
+    Exit;
+  end;
+  ColWidths := nil;
+  NRows := Size;
+  NCols := 1;
+  for TryRows := 1 to Size - 1 do
+  begin
+    NRows := TryRows;
+    NCols := (Size + NRows - 1) div NRows;
+    SetLength(ColWidths, NCols);
+    TotWidth := -2;
+    for Col := 0 to NCols - 1 do
+    begin
+      ColWidth := 0;
+      for Row := 0 to NRows - 1 do
+      begin
+        Idx2 := Row + NRows * Col;
+        if Idx2 >= Size then
+          Break;
+        if Length(List[Idx2]) > ColWidth then
+          ColWidth := Length(List[Idx2]);
+      end;
+      ColWidths[Col] := ColWidth;
+      Inc(TotWidth, ColWidth + 2);
+      if TotWidth > DisplayWidth then
+        Break;
+    end;
+    if TotWidth <= DisplayWidth then
+      Break;
+    if NRows = Size - 1 then
+    begin
+      NRows := Size;
+      NCols := 1;
+      SetLength(ColWidths, 1);
+      ColWidths[0] := 0;
+    end;
+  end;
+  for Row := 0 to NRows - 1 do
+  begin
+    SetLength(Texts, 0);
+    for Col := 0 to NCols - 1 do
+    begin
+      Idx2 := Row + NRows * Col;
+      if Idx2 >= Size then
+        SetLength(Texts, Length(Texts) + 1)
+      else
+      begin
+        SetLength(Texts, Length(Texts) + 1);
+        Texts[High(Texts)] := List[Idx2];
+      end;
+    end;
+    while (Length(Texts) > 0) and
+      (Texts[High(Texts)] = '') do
+      SetLength(Texts, Length(Texts) - 1);
+    for K := 0 to High(Texts) do
+    begin
+      while Length(Texts[K]) < ColWidths[K] do
+        Texts[K] := Texts[K] + ' ';
+    end;
+    Line := '';
+    for K := 0 to High(Texts) do
+    begin
+      if K > 0 then
+        Line := Line + '  ';
+      Line := Line + Texts[K];
+    end;
+    WriteToOutput(Line + #10);
+  end;
+end;
+
+procedure TCmd.PrintTopics(const Header: string;
+  const Cmds: TStringArrayT);
+var
+  I: Integer;
+begin
+  if Length(Cmds) = 0 then
+    Exit;
+  WriteToOutput(Header + #10);
+  if Ruler <> '' then
+  begin
+    for I := 1 to Length(Header) do
+      WriteToOutput(Ruler);
+    WriteToOutput(#10);
+  end;
+  Columnize(Cmds, 79);
+  WriteToOutput(#10);
+end;
+
+procedure SortStrings(var A: TStringArrayT);
+var
+  I, J: Integer;
+  Tmp: string;
+begin
+  for I := 1 to High(A) do
+  begin
+    Tmp := A[I];
+    J := I - 1;
+    while (J >= 0) and (A[J] > Tmp) do
+    begin
+      A[J + 1] := A[J];
+      Dec(J);
+    end;
+    A[J + 1] := Tmp;
+  end;
+end;
+
+function TCmd.DoHelp(const Arg: string): Boolean;
+var
+  Idx: Integer;
+  DocCmds, UndocCmds, Topics: TStringArrayT;
+  Names: TStringArrayT;
+  I, J: Integer;
+  CmdName, PrevName: string;
+  InTopics: Boolean;
+begin
+  Result := False;
+  if Arg <> '' then
+  begin
+    if FindTopic(Arg, Idx) then
+    begin
+      WriteToOutput(FTopics[Idx].Text);
+      Exit;
+    end;
+    if FindCommand(Arg, Idx) then
+    begin
+      if FCommands[Idx].Doc <> '' then
+      begin
+        WriteToOutput(FCommands[Idx].Doc + #10);
+        Exit;
+      end;
+    end;
+    WriteToOutput(Format(NoHelp + #10, [Arg]));
+    Exit;
+  end;
+  Names := GetNames;
+  SortStrings(Names);
+  DocCmds := nil;
+  UndocCmds := nil;
+  Topics := nil;
+  PrevName := '';
+  for I := 0 to High(Names) do
+  begin
+    CmdName := Names[I];
+    if CmdName = PrevName then
+      Continue;
+    PrevName := CmdName;
+    InTopics := FindTopic(CmdName, Idx);
+    if InTopics then
+    begin
+      SetLength(DocCmds, Length(DocCmds) + 1);
+      DocCmds[High(DocCmds)] := CmdName;
+    end
+    else if FindCommand(CmdName, Idx) and
+      (FCommands[Idx].Doc <> '') then
+    begin
+      SetLength(DocCmds, Length(DocCmds) + 1);
+      DocCmds[High(DocCmds)] := CmdName;
+    end
+    else
+    begin
+      SetLength(UndocCmds, Length(UndocCmds) + 1);
+      UndocCmds[High(UndocCmds)] := CmdName;
+    end;
+  end;
+  for I := 0 to High(FTopics) do
+  begin
+    J := 0;
+    while (J <= High(DocCmds)) and
+      (DocCmds[J] <> FTopics[I].Name) do
+      Inc(J);
+    if J > High(DocCmds) then
+    begin
+      SetLength(Topics, Length(Topics) + 1);
+      Topics[High(Topics)] := FTopics[I].Name;
+    end;
+  end;
+  SortStrings(Topics);
+  WriteToOutput(DocLeader + #10);
+  PrintTopics(DocHeader, DocCmds);
+  PrintTopics(MiscHeader, Topics);
+  PrintTopics(UndocHeader, UndocCmds);
+end;
+
+function TCmd.GetNames: TStringArrayT;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to High(FCommands) do
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := FCommands[I].Name;
+  end;
+end;
+
+function TCmd.CompleteNames(
+  const Text: string): TStringArrayT;
+var
+  Names: TStringArrayT;
+  I: Integer;
+begin
+  Names := GetNames;
+  SortStrings(Names);
+  Result := nil;
+  for I := 0 to High(Names) do
+    if Copy(Names[I], 1, Length(Text)) = Text then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Names[I];
+    end;
+end;
+
+function TCmd.CompleteDefault(const Text, Line: string;
+  BegIdx, EndIdx: Integer): TStringArrayT;
+begin
+  Result := nil;
+end;
+
+function TCmd.Complete(const Text, Line: string;
+  BegIdx, EndIdx: Integer): TStringArrayT;
+var
+  Stripped: string;
+  CmdName, Arg, Rest: string;
+  Idx: Integer;
+begin
+  Stripped := TrimWs(Line);
+  if BegIdx > 0 then
+  begin
+    if not ParseLine(Stripped, CmdName, Arg, Rest) or
+      (CmdName = '') then
+      Exit(CompleteDefault(Text, Line, BegIdx, EndIdx));
+    if FindCompleter(CmdName, Idx) then
+      Exit(FCompleters[Idx].Func(Self, Text, Line,
+        BegIdx, EndIdx));
+    Exit(CompleteDefault(Text, Line, BegIdx, EndIdx));
+  end;
+  Result := CompleteNames(Text);
+end;
+
+end.
