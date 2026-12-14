@@ -50,6 +50,11 @@ type
   EMpOSError = class(Exception);
   EMpEmptyError = class(Exception);
   EMpFullError = class(Exception);
+  EMpPoolTaskError = class(Exception)
+  public
+    ErrorClass: string;
+    ErrorMessageText: string;
+  end;
 
 type
   TProcessTargetMethod = procedure(
@@ -59,6 +64,14 @@ type
   TMpProcessArray = array of TMpProcess;
   TMpQueue = class;
   TMpSimpleQueue = class;
+  TMpPool = class;
+
+  TPoolTaskMethod = procedure(const Args: TStringArray;
+    out Result: string) of object;
+  TPoolFuncEntry = record
+    Name: string;
+    Method: TPoolTaskMethod;
+  end;
 
   TMpProcess = class
   private
@@ -120,6 +133,7 @@ type
       Daemon: Boolean = False): TMpProcess;
     function NewQueue(Maxsize: Integer = 0): TMpQueue;
     function NewSimpleQueue: TMpSimpleQueue;
+    function NewPool(Processes: Integer = 0): TMpPool;
   end;
 
   TMpConnection = class
@@ -146,15 +160,33 @@ type
     function Recv: TPickleValue;
   end;
 
+  TMpFileLock = class
+  private
+    FPath: string;
+    FFd: Longint;
+    FOwnerPid: Longint;
+    procedure EnsureFd;
+  public
+    constructor CreateNew(const Suffix: string);
+    destructor Destroy; override;
+    procedure Acquire;
+    function TryAcquire(TimeoutMs: Int64): Boolean;
+    procedure Release;
+  end;
+
   TMpSimpleQueue = class
   private
     FReader: TMpConnection;
     FWriter: TMpConnection;
+    FReadLock: TMpFileLock;
+    FWriteLock: TMpFileLock;
   public
     constructor Create;
     destructor Destroy; override;
     procedure Put(const Value: TPickleValue);
     function Get: TPickleValue;
+    function TryGet(TimeoutMs: Int64;
+      out Value: TPickleValue): Boolean;
     function Empty: Boolean;
     procedure Close;
   end;
@@ -167,8 +199,8 @@ type
     FBufferSentinel: array of Boolean;
     FBufferHead: Integer;
     FCrit: TObject;
-    FWriteLock: TObject;
-    FReadLock: TObject;
+    FWriteLock: TMpFileLock;
+    FReadLock: TMpFileLock;
     FFeeder: TObject;
     FOpid: Int64;
     FClosed: Boolean;
@@ -205,6 +237,62 @@ type
     class procedure FlushAll;
   end;
 
+  TMpAsyncResult = class
+  private
+    FPool: TMpPool;
+    FIndex: Int64;
+    FReady: Boolean;
+    FSuccess: Boolean;
+    FPayload: string;
+    FErrorClass: string;
+    FErrorText: string;
+  public
+    constructor CreateForPool(Pool: TMpPool;
+      Index: Int64);
+    function Get(TimeoutMs: Int64 = -1): string;
+    function Wait(TimeoutMs: Int64 = -1): Boolean;
+    function Ready: Boolean;
+    function Successful: Boolean;
+    property ErrorClass: string read FErrorClass;
+    property ErrorText: string read FErrorText;
+  end;
+
+  TMpPool = class
+  private
+    FTaskQ: TMpQueue;
+    FResultQ: TMpSimpleQueue;
+    FWorkers: array of TMpProcess;
+    FFuncs: array of TPoolFuncEntry;
+    FPending: array of TMpAsyncResult;
+    FAllResults: array of TMpAsyncResult;
+    FNextIndex: Int64;
+    FClosed: Boolean;
+    FTerminated: Boolean;
+    FProcessCount: Integer;
+    procedure WorkerLoop(const Args: TStringArray);
+    procedure EnsureWorkers;
+    function FindFunc(const Name: string;
+      out Method: TPoolTaskMethod): Boolean;
+    function CollectOne(TimeoutMs: Int64): Boolean;
+    procedure CheckOpen;
+  public
+    constructor CreatePool(Processes: Integer = 0);
+    destructor Destroy; override;
+    procedure RegisterFunc(const Name: string;
+      Method: TPoolTaskMethod);
+    function ApplyAsync(const FuncName: string;
+      const Args: TStringArray): TMpAsyncResult;
+    function Apply(const FuncName: string;
+      const Args: TStringArray): string;
+    function Map(const FuncName: string;
+      const ArgsList: array of TStringArray): TStringArray;
+    procedure Close;
+    procedure Terminate;
+    procedure Join;
+    function GetWorkerCount: Integer;
+    property WorkerCount: Integer read GetWorkerCount;
+  end;
+
 function MpGetAllStartMethods: TStringArray;
 function MpGetContext(const Method: string = ''): TMpContext;
 function MpGetStartMethod(AllowNone: Boolean): string;
@@ -220,7 +308,7 @@ procedure MpFreezeSupport;
 implementation
 
 uses
-  Os, StringX, SyncObjs;
+  Os, StringX, SyncObjs, BigNum;
 
 function c_fork: Longint; cdecl; external 'c' name 'fork';
 function c__exit(status: Longint): Longint;
@@ -252,6 +340,13 @@ type
     Revents: Smallint;
   end;
 
+function c_flock(fd: Longint; operation: Longint): Longint;
+  cdecl; external 'c' name 'flock';
+function c_open(path: PChar; flags: Longint;
+  mode: Longint): Longint;
+  cdecl; external 'c' name 'open';
+function c_unlink(path: PChar): Longint;
+  cdecl; external 'c' name 'unlink';
 function c_poll(fds: Pointer; nfds: Longint;
   timeout: Longint): Longint;
   cdecl; external 'c' name 'poll';
@@ -919,6 +1014,87 @@ begin
   Result := TMpSimpleQueue.Create;
 end;
 
+var
+  MpLockCounter: Integer = 0;
+
+constructor TMpFileLock.CreateNew(const Suffix: string);
+begin
+  inherited Create;
+  Inc(MpLockCounter);
+  FPath := '/tmp/mpq_' + IntToStr(c_getpid) + '_' +
+    IntToStr(MpLockCounter) + '_' + Suffix + '.lock';
+  FFd := -1;
+  FOwnerPid := 0;
+end;
+
+destructor TMpFileLock.Destroy;
+begin
+  if FFd >= 0 then
+  begin
+    c_close(FFd);
+    FFd := -1;
+  end;
+  if FOwnerPid = c_getpid then
+    c_unlink(PChar(FPath));
+  inherited Destroy;
+end;
+
+procedure TMpFileLock.EnsureFd;
+var
+  PidNow: Longint;
+begin
+  PidNow := c_getpid;
+  if (FFd >= 0) and (FOwnerPid = PidNow) then
+    Exit;
+  if FFd >= 0 then
+  begin
+    c_close(FFd);
+    FFd := -1;
+  end;
+{$IFDEF DARWIN}
+  FFd := c_open(PChar(FPath), 514, 384);
+{$ELSE}
+  FFd := c_open(PChar(FPath), 66, 384);
+{$ENDIF}
+  FOwnerPid := PidNow;
+  if FFd < 0 then
+    raise EMpOSError.Create('cannot open queue lock file');
+end;
+
+procedure TMpFileLock.Acquire;
+begin
+  EnsureFd;
+  while c_flock(FFd, 2) <> 0 do
+    Sleep(1);
+end;
+
+function TMpFileLock.TryAcquire(TimeoutMs: Int64): Boolean;
+var
+  Deadline: UInt64;
+begin
+  EnsureFd;
+  if TimeoutMs < 0 then
+  begin
+    Acquire;
+    Exit(True);
+  end;
+  Deadline := GetTickCount64 + UInt64(TimeoutMs);
+  while True do
+  begin
+    if c_flock(FFd, 6) = 0 then
+      Exit(True);
+    if GetTickCount64 >= Deadline then
+      Exit(False);
+    Sleep(1);
+  end;
+end;
+
+procedure TMpFileLock.Release;
+begin
+  if (FFd >= 0) and (FOwnerPid = c_getpid) then
+    c_flock(FFd, 8);
+end;
+
 constructor TMpSimpleQueue.Create;
 var
   R, W: TMpConnection;
@@ -927,12 +1103,16 @@ begin
   MpPipe(False, R, W);
   FReader := R;
   FWriter := W;
+  FReadLock := TMpFileLock.CreateNew('sr');
+  FWriteLock := TMpFileLock.CreateNew('sw');
 end;
 
 destructor TMpSimpleQueue.Destroy;
 begin
   FReader.Free;
   FWriter.Free;
+  FReadLock.Free;
+  FWriteLock.Free;
   inherited Destroy;
 end;
 
@@ -943,14 +1123,24 @@ begin
   if FWriter.FClosed then
     raise EMpOSError.Create('handle is closed');
   Data := PickleDumps(Value, 4);
-  FWriter.SendBytes(Data);
+  FWriteLock.Acquire;
+  try
+    FWriter.SendBytes(Data);
+  finally
+    FWriteLock.Release;
+  end;
 end;
 
 function TMpSimpleQueue.Get: TPickleValue;
 var
   Data: TByteArray;
 begin
-  Data := FReader.RecvBytes;
+  FReadLock.Acquire;
+  try
+    Data := FReader.RecvBytes;
+  finally
+    FReadLock.Release;
+  end;
   Result := PickleLoads(Data);
 end;
 
@@ -975,13 +1165,13 @@ type
 procedure TQueueFeeder.Execute;
 var
   Crit: TCriticalSection;
-  WLock: TCriticalSection;
+  WLock: TMpFileLock;
   Val: TPickleValue;
   IsSentinel: Boolean;
   Data: TByteArray;
 begin
   Crit := TCriticalSection(Q.FCrit);
-  WLock := TCriticalSection(Q.FWriteLock);
+  WLock := Q.FWriteLock;
   while True do
   begin
     Crit.Acquire;
@@ -1063,8 +1253,8 @@ begin
   FBufferSentinel := nil;
   FBufferHead := 0;
   FCrit := TCriticalSection.Create;
-  FWriteLock := TCriticalSection.Create;
-  FReadLock := TCriticalSection.Create;
+  FWriteLock := TMpFileLock.CreateNew('w');
+  FReadLock := TMpFileLock.CreateNew('r');
   FFeeder := nil;
   FOpid := c_getpid;
   FClosed := False;
@@ -1255,7 +1445,7 @@ end;
 function TMpQueue.Get(Block: Boolean = True;
   TimeoutMs: Int64 = -1): TPickleValue;
 var
-  RLock: TCriticalSection;
+  RLock: TMpFileLock;
   Deadline: UInt64;
   Data: TByteArray;
   RemainingMs: Int64;
@@ -1264,7 +1454,7 @@ begin
   if FClosed then
     raise EMpValueError.Create(
       ClosedMessage('is closed'));
-  RLock := TCriticalSection(FReadLock);
+  RLock := FReadLock;
   if Block and (TimeoutMs < 0) then
   begin
     RLock.Acquire;
@@ -1281,18 +1471,13 @@ begin
     Deadline := GetTickCount64 + UInt64(TimeoutMs)
   else
     Deadline := GetTickCount64;
-  GotLock := False;
-  while True do
-  begin
-    if RLock.TryEnter then
-    begin
-      GotLock := True;
-      Break;
-    end;
-    if GetTickCount64 >= Deadline then
-      Break;
-    Sleep(1);
-  end;
+  if Block then
+    RemainingMs := Int64(Deadline - GetTickCount64)
+  else
+    RemainingMs := 0;
+  if RemainingMs < 0 then
+    RemainingMs := 0;
+  GotLock := RLock.TryAcquire(RemainingMs);
   if not GotLock then
     raise EMpEmptyError.Create('');
   try
@@ -1426,5 +1611,430 @@ begin
     Q.FFeeder := nil;
   end;
 end;
+
+{ ---- pool ---- }
+
+function TMpSimpleQueue.TryGet(TimeoutMs: Int64;
+  out Value: TPickleValue): Boolean;
+var
+  Data: TByteArray;
+  Deadline: UInt64;
+begin
+  Value := PickleNone;
+  Result := False;
+  if TimeoutMs < 0 then
+  begin
+    if not FReader.Poll(-1.0) then
+      Exit;
+  end
+  else
+  begin
+    Deadline := GetTickCount64 + UInt64(TimeoutMs);
+    while not FReader.Poll(0.0) do
+    begin
+      if GetTickCount64 >= Deadline then
+        Exit;
+      Sleep(1);
+    end;
+  end;
+  Data := FReader.RecvBytes;
+  Value := PickleLoads(Data);
+  Result := True;
+end;
+
+function TMpContext.NewPool(
+  Processes: Integer = 0): TMpPool;
+begin
+  Result := TMpPool.CreatePool(Processes);
+end;
+
+constructor TMpAsyncResult.CreateForPool(Pool: TMpPool;
+  Index: Int64);
+begin
+  inherited Create;
+  FPool := Pool;
+  FIndex := Index;
+  FReady := False;
+  FSuccess := False;
+  FPayload := '';
+  FErrorClass := '';
+  FErrorText := '';
+end;
+
+function TMpAsyncResult.Ready: Boolean;
+begin
+  Result := FReady;
+end;
+
+function TMpAsyncResult.Successful: Boolean;
+begin
+  if not FReady then
+    raise EMpValueError.Create('Result is not ready.');
+  Result := FSuccess;
+end;
+
+function TMpAsyncResult.Wait(TimeoutMs: Int64 = -1): Boolean;
+var
+  Deadline: UInt64;
+  RemainingMs: Int64;
+begin
+  if FReady then
+    Exit(True);
+  if TimeoutMs >= 0 then
+    Deadline := GetTickCount64 + UInt64(TimeoutMs);
+  while not FReady do
+  begin
+    if TimeoutMs < 0 then
+      RemainingMs := -1
+    else
+    begin
+      if GetTickCount64 >= Deadline then
+        Exit(False);
+      RemainingMs := Int64(Deadline - GetTickCount64);
+    end;
+    FPool.CollectOne(RemainingMs);
+  end;
+  Result := True;
+end;
+
+function TMpAsyncResult.Get(TimeoutMs: Int64 = -1): string;
+var
+  E: EMpPoolTaskError;
+  Deadline: UInt64;
+  RemainingMs: Int64;
+begin
+  if not FReady then
+  begin
+    if TimeoutMs >= 0 then
+      Deadline := GetTickCount64 + UInt64(TimeoutMs);
+    while not FReady do
+    begin
+      if TimeoutMs < 0 then
+        RemainingMs := -1
+      else
+      begin
+        if GetTickCount64 >= Deadline then
+          raise EMpTimeoutError.Create('');
+        RemainingMs := Int64(Deadline - GetTickCount64);
+      end;
+      if not FPool.CollectOne(RemainingMs) then
+      begin
+        if (TimeoutMs >= 0) and
+          (GetTickCount64 >= Deadline) then
+          raise EMpTimeoutError.Create('');
+        Sleep(1);
+      end;
+    end;
+  end;
+  if not FSuccess then
+  begin
+    E := EMpPoolTaskError.Create(FErrorText);
+    E.ErrorClass := FErrorClass;
+    E.ErrorMessageText := FErrorText;
+    raise E;
+  end;
+  Result := FPayload;
+end;
+
+constructor TMpPool.CreatePool(Processes: Integer = 0);
+begin
+  inherited Create;
+  FTaskQ := nil;
+  FResultQ := nil;
+  FWorkers := nil;
+  FFuncs := nil;
+  FPending := nil;
+  FAllResults := nil;
+  FNextIndex := 0;
+  FClosed := False;
+  FTerminated := False;
+  FProcessCount := Processes;
+  FTaskQ := TMpQueue.Create(0);
+  FResultQ := TMpSimpleQueue.Create;
+  { Workers fork lazily on first ApplyAsync so that
+    RegisterFunc calls made after construction are
+    visible in the forked children. }
+end;
+
+procedure TMpPool.EnsureWorkers;
+var
+  N, I: Integer;
+begin
+  if System.Length(FWorkers) > 0 then
+    Exit;
+  if FProcessCount <= 0 then
+    N := OsCpuCount
+  else
+    N := FProcessCount;
+  for I := 0 to N - 1 do
+  begin
+    SetLength(FWorkers, System.Length(FWorkers) + 1);
+    FWorkers[High(FWorkers)] :=
+      TMpProcess.Create(@Self.WorkerLoop);
+    FWorkers[High(FWorkers)].Start;
+  end;
+end;
+
+destructor TMpPool.Destroy;
+var
+  I: Integer;
+begin
+  if not FTerminated then
+  begin
+    try
+      Terminate;
+    except
+      on E: Exception do
+        ;
+    end;
+  end;
+  try
+    Join;
+  except
+    on E: Exception do
+      ;
+  end;
+  for I := 0 to High(FWorkers) do
+    FWorkers[I].Free;
+  for I := 0 to High(FAllResults) do
+    FAllResults[I].Free;
+  FTaskQ.Free;
+  FResultQ.Free;
+  inherited Destroy;
+end;
+
+function TMpPool.GetWorkerCount: Integer;
+begin
+  Result := System.Length(FWorkers);
+end;
+
+procedure TMpPool.RegisterFunc(const Name: string;
+  Method: TPoolTaskMethod);
+var
+  I: Integer;
+begin
+  for I := 0 to High(FFuncs) do
+    if FFuncs[I].Name = Name then
+    begin
+      FFuncs[I].Method := Method;
+      Exit;
+    end;
+  SetLength(FFuncs, System.Length(FFuncs) + 1);
+  FFuncs[High(FFuncs)].Name := Name;
+  FFuncs[High(FFuncs)].Method := Method;
+end;
+
+function TMpPool.FindFunc(const Name: string;
+  out Method: TPoolTaskMethod): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  Method := nil;
+  for I := 0 to High(FFuncs) do
+    if FFuncs[I].Name = Name then
+    begin
+      Method := FFuncs[I].Method;
+      Exit(True);
+    end;
+end;
+
+procedure TMpPool.CheckOpen;
+begin
+  if FClosed or FTerminated then
+    raise EMpValueError.Create('Pool not running');
+end;
+
+function StrListFromPickle(const V: TPickleValue): TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, System.Length(V.Items));
+  for I := 0 to High(V.Items) do
+    Result[I] := V.Items[I].StringValue;
+end;
+
+function PickleInt64Of(const V: TPickleValue): Int64;
+var
+  R: Int64;
+begin
+  if BigTryToInt64(V.IntValue, R) then
+    Result := R
+  else
+    Result := 0;
+end;
+
+procedure TMpPool.WorkerLoop(const Args: TStringArray);
+var
+  Task, ArgList, ResTuple: TPickleValue;
+  FuncName, Payload, ErrClass: string;
+  Method: TPoolTaskMethod;
+  Idx: Int64;
+  Ok: Boolean;
+  CallArgs: TStringArray;
+begin
+  while True do
+  begin
+    Task := FTaskQ.Get(True, -1);
+    FuncName := Task.Items[1].StringValue;
+    if FuncName = '__mp_terminate__' then
+      Break;
+    Idx := PickleInt64Of(Task.Items[0]);
+    CallArgs := StrListFromPickle(Task.Items[2]);
+    Payload := '';
+    ErrClass := '';
+    Ok := False;
+    if FindFunc(FuncName, Method) then
+    begin
+      try
+        Method(CallArgs, Payload);
+        Ok := True;
+      except
+        on E: Exception do
+        begin
+          ErrClass := E.ClassName;
+          Payload := E.Message;
+        end;
+      end;
+    end
+    else
+    begin
+      ErrClass := 'ValueError';
+      Payload := 'unknown pool function: ' + FuncName;
+    end;
+    ResTuple := PickleTuple;
+    PickleListAppend(ResTuple, PickleInt(Idx));
+    PickleListAppend(ResTuple, PickleBool(Ok));
+    PickleListAppend(ResTuple, PickleStr(Payload));
+    PickleListAppend(ResTuple, PickleStr(ErrClass));
+    FResultQ.Put(ResTuple);
+  end;
+end;
+
+function TMpPool.CollectOne(TimeoutMs: Int64): Boolean;
+var
+  V: TPickleValue;
+  Idx, I, W: Integer;
+  Ar: TMpAsyncResult;
+  Ok: Boolean;
+begin
+  Result := False;
+  if not FResultQ.TryGet(TimeoutMs, V) then
+    Exit;
+  Idx := Integer(PickleInt64Of(V.Items[0]));
+  Ok := V.Items[1].BoolValue;
+  Ar := nil;
+  W := 0;
+  for I := 0 to High(FPending) do
+  begin
+    if (FPending[I].FIndex = Idx) and (Ar = nil) then
+      Ar := FPending[I]
+    else
+    begin
+      FPending[W] := FPending[I];
+      Inc(W);
+    end;
+  end;
+  SetLength(FPending, W);
+  if Ar <> nil then
+  begin
+    Ar.FReady := True;
+    Ar.FSuccess := Ok;
+    Ar.FPayload := V.Items[2].StringValue;
+    Ar.FErrorClass := V.Items[3].StringValue;
+    Ar.FErrorText := V.Items[2].StringValue;
+  end;
+  Result := Ar <> nil;
+end;
+
+function TMpPool.ApplyAsync(const FuncName: string;
+  const Args: TStringArray): TMpAsyncResult;
+var
+  Task, ArgList: TPickleValue;
+  Method: TPoolTaskMethod;
+  I: Integer;
+begin
+  CheckOpen;
+  if not FindFunc(FuncName, Method) then
+    raise EMpValueError.Create(
+      'unknown pool function: ' + FuncName);
+  EnsureWorkers;
+  Task := PickleTuple;
+  PickleListAppend(Task, PickleInt(FNextIndex));
+  PickleListAppend(Task, PickleStr(FuncName));
+  ArgList := PickleList;
+  for I := 0 to High(Args) do
+    PickleListAppend(ArgList, PickleStr(Args[I]));
+  PickleListAppend(Task, ArgList);
+  Result := TMpAsyncResult.CreateForPool(Self, FNextIndex);
+  Inc(FNextIndex);
+  SetLength(FPending, System.Length(FPending) + 1);
+  FPending[High(FPending)] := Result;
+  SetLength(FAllResults, System.Length(FAllResults) + 1);
+  FAllResults[High(FAllResults)] := Result;
+  FTaskQ.Put(Task);
+end;
+
+function TMpPool.Apply(const FuncName: string;
+  const Args: TStringArray): string;
+begin
+  Result := ApplyAsync(FuncName, Args).Get(-1);
+end;
+
+function TMpPool.Map(const FuncName: string;
+  const ArgsList: array of TStringArray): TStringArray;
+var
+  Results: array of TMpAsyncResult;
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Results, System.Length(ArgsList));
+  for I := 0 to High(ArgsList) do
+    Results[I] := ApplyAsync(FuncName, ArgsList[I]);
+  SetLength(Result, System.Length(ArgsList));
+  for I := 0 to High(ArgsList) do
+    Result[I] := Results[I].Get(-1);
+end;
+
+procedure TMpPool.Close;
+var
+  Task: TPickleValue;
+  I: Integer;
+begin
+  if FClosed or FTerminated then
+    Exit;
+  FClosed := True;
+  for I := 0 to High(FWorkers) do
+  begin
+    Task := PickleTuple;
+    PickleListAppend(Task, PickleInt(-1));
+    PickleListAppend(Task, PickleStr('__mp_terminate__'));
+    PickleListAppend(Task, PickleList);
+    FTaskQ.Put(Task);
+  end;
+end;
+
+procedure TMpPool.Terminate;
+var
+  I: Integer;
+begin
+  if FTerminated then
+    Exit;
+  FTerminated := True;
+  for I := 0 to High(FWorkers) do
+    FWorkers[I].Terminate;
+end;
+
+procedure TMpPool.Join;
+var
+  I: Integer;
+begin
+  if (not FClosed) and (not FTerminated) then
+    raise EMpValueError.Create('Pool is still running');
+  for I := 0 to High(FWorkers) do
+    FWorkers[I].Join;
+end;
+
 
 end.

@@ -15,6 +15,9 @@ var I: Integer;
 var Ctx: TMpContext;
 var RConn, WConn: TMpConnection;
 var Proc, Proc2: TMpProcess;
+var Pool: TMpPool;
+var AsyncRes: TMpAsyncResult;
+var MapRes: TStringArray;
 var Q: TMpQueue;
 var SQ: TMpSimpleQueue;
 var PVal: TPickleValue;
@@ -163,8 +166,23 @@ begin
     Result := '<pickle>';
   end;
 end;
-function ErrCat(E: Exception): string;
+function MapClassName(const CN: string): string;
 begin
+  if CN = 'ETestValueError' then
+    Result := 'ValueError'
+  else
+    Result := CN;
+end;
+function ErrCat(E: Exception): string;
+var PE: EMpPoolTaskError;
+begin
+  if E is EMpPoolTaskError then
+  begin
+    PE := EMpPoolTaskError(E);
+    Result := MapClassName(PE.ErrorClass) + ' ' +
+      PE.ErrorMessageText;
+    Exit;
+  end;
   if E is EMpTimeoutError then Result := 'TimeoutError ' + E.Message
   else if E is EMpProcessError then Result := 'ProcessError ' + E.Message
   else if E is EMpValueError then Result := 'ValueError ' + E.Message
@@ -222,6 +240,58 @@ begin
   if Name = 'Q' then Result := Proc2 else Result := Proc;
 end;
 
+type
+  ETestValueError = class(Exception);
+  TPoolTargets = class
+    procedure Double_(const Args: TStringArray;
+      out Result: string);
+    procedure Upper_(const Args: TStringArray;
+      out Result: string);
+    procedure Fail_(const Args: TStringArray;
+      out Result: string);
+    procedure Sleepy_(const Args: TStringArray;
+      out Result: string);
+  end;
+procedure TPoolTargets.Double_(const Args: TStringArray;
+  out Result: string);
+begin
+  Result := IntToStr(StrToInt64Def(Args[0], 0) * 2);
+end;
+procedure TPoolTargets.Upper_(const Args: TStringArray;
+  out Result: string);
+begin
+  Result := UpperCase(Args[0]);
+end;
+procedure TPoolTargets.Fail_(const Args: TStringArray;
+  out Result: string);
+begin
+  raise ETestValueError.Create('bad');
+end;
+procedure TPoolTargets.Sleepy_(const Args: TStringArray;
+  out Result: string);
+begin
+  Sleep(500);
+  Result := 'slept';
+end;
+var PoolTargets: TPoolTargets;
+function StrListRepr2(const A: TStringArray): string;
+var J: Integer;
+begin
+  Result := '[';
+  for J := 0 to High(A) do
+  begin
+    if J > 0 then Result := Result + ', ';
+    Result := Result + PythonReprStr(A[J]);
+  end;
+  Result := Result + ']';
+end;
+procedure RegisterAll;
+begin
+  Pool.RegisterFunc('double', @PoolTargets.Double_);
+  Pool.RegisterFunc('upper', @PoolTargets.Upper_);
+  Pool.RegisterFunc('fail', @PoolTargets.Fail_);
+  Pool.RegisterFunc('sleepy', @PoolTargets.Sleepy_);
+end;
 begin
   PassCount := 0;
   FailCount := 0;
@@ -1018,6 +1088,201 @@ begin
   if Q <> nil then Q.Free;
   if SQ <> nil then SQ.Free;
   Targets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  PoolTargets := TPoolTargets.Create;
+  Pool := nil; AsyncRes := nil;
+  try
+    Pool := Ctx.NewPool(2);
+    RegisterAll;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('apply ' + PythonReprStr(Pool.Apply('double', ['21'])));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('apply ' + PythonReprStr(Pool.Apply('upper', ['aBc'])));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AsyncRes := Pool.ApplyAsync('double', ['5']);
+    AddLog('get ' + PythonReprStr(AsyncRes.Get(5000)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('ready ' + BoolStr(AsyncRes.Ready) + ' successful ' + BoolStr(AsyncRes.Successful));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    MapRes := Pool.Map('double', [['1'], ['2'], ['3']]);
+    AddLog('map ' + StrListRepr2(MapRes));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Join;
+    AddLog('join ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'apply ''42''' + Chr(10) + 'apply ''ABC''' + Chr(10) + 'get ''10''' + Chr(10) + 'ready True successful True' + Chr(10) + 'map [''2'', ''4'', ''6'']' + Chr(10) + 'close ok' + Chr(10) + 'join ok');
+  if Pool <> nil then Pool.Free;
+  PoolTargets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  PoolTargets := TPoolTargets.Create;
+  Pool := nil; AsyncRes := nil;
+  try
+    Pool := Ctx.NewPool(2);
+    RegisterAll;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('apply ' + PythonReprStr(Pool.Apply('fail', ['x'])));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Join;
+    AddLog('join ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'ERR ValueError bad' + Chr(10) + 'close ok' + Chr(10) + 'join ok');
+  if Pool <> nil then Pool.Free;
+  PoolTargets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  PoolTargets := TPoolTargets.Create;
+  Pool := nil; AsyncRes := nil;
+  try
+    Pool := Ctx.NewPool(1);
+    RegisterAll;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AsyncRes := Pool.ApplyAsync('sleepy', ['x']);
+    AddLog('get ' + PythonReprStr(AsyncRes.Get(50)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('get ' + PythonReprStr(AsyncRes.Get(5000)));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('ready ' + BoolStr(AsyncRes.Ready) + ' successful ' + BoolStr(AsyncRes.Successful));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Join;
+    AddLog('join ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'ERR TimeoutError ' + Chr(10) + 'get ''slept''' + Chr(10) + 'ready True successful True' + Chr(10) + 'close ok' + Chr(10) + 'join ok');
+  if Pool <> nil then Pool.Free;
+  PoolTargets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  PoolTargets := TPoolTargets.Create;
+  Pool := nil; AsyncRes := nil;
+  try
+    Pool := Ctx.NewPool(2);
+    RegisterAll;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('apply ' + PythonReprStr(Pool.Apply('double', ['3'])));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('apply ' + PythonReprStr(Pool.Apply('double', ['4'])));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Join;
+    AddLog('join ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'apply ''6''' + Chr(10) + 'close ok' + Chr(10) + 'ERR ValueError Pool not running' + Chr(10) + 'join ok');
+  if Pool <> nil then Pool.Free;
+  PoolTargets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  PoolTargets := TPoolTargets.Create;
+  Pool := nil; AsyncRes := nil;
+  try
+    Pool := Ctx.NewPool(2);
+    RegisterAll;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Join;
+    AddLog('join ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Terminate;
+    AddLog('terminate ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Join;
+    AddLog('join ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'ERR ValueError Pool is still running' + Chr(10) + 'terminate ok' + Chr(10) + 'join ok');
+  if Pool <> nil then Pool.Free;
+  PoolTargets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  PoolTargets := TPoolTargets.Create;
+  Pool := nil; AsyncRes := nil;
+  try
+    Pool := Ctx.NewPool(1);
+    RegisterAll;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AsyncRes := Pool.ApplyAsync('sleepy', ['x']);
+    AddLog('submit ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Terminate;
+    AddLog('terminate ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Pool.Join;
+    AddLog('join ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'submit ok' + Chr(10) + 'terminate ok' + Chr(10) + 'join ok');
+  if Pool <> nil then Pool.Free;
+  PoolTargets.Free;
   Ctx.Free;
   { Manual: Kill() sends SIGKILL; exitcode is -9. }
   Acc := '';
