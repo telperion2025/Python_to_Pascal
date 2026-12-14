@@ -85,8 +85,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install FPC and run Secrets test
         run: |
-          choco install fp-compiler -y --no-progress
-          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+          Invoke-WebRequest -Uri 'https://sourceforge.net/projects/freepascal/files/Windows/3.2.2/fpc-3.2.2.i386-win32.exe/download' -OutFile fpc-setup.exe
+          Start-Process -Wait -FilePath .\fpc-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
+          $fpc = Get-ChildItem -Path C:\fpc -Recurse -Filter fpc.exe | Select-Object -First 1 -ExpandProperty FullName
+          Write-Host "fpc at $fpc"
           cd units/fpc/Secrets
-          fpc -vew -B -Fu../*/ test_Secrets.pas
+          & $fpc -vew -B -Fu../*/ test_Secrets.pas
           .\test_Secrets.exe

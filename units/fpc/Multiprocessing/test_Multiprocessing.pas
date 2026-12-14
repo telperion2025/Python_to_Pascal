@@ -563,10 +563,10 @@ begin
   except on E: Exception do AddLog('ERR ' + ErrCat(E));
   end;
   try
-    AddLog(Format('cpu %d', [MpCpuCount]));
+    AddLog('cpu>=1 ' + BoolStr(MpCpuCount >= 1));
   except on E: Exception do AddLog('ERR ' + ErrCat(E));
   end;
-  Chk(Acc, 'current name=''MainProcess'' daemon=False pidself=True authlen=32 main=True' + Chr(10) + 'cpu 16');
+  Chk(Acc, 'current name=''MainProcess'' daemon=False pidself=True authlen=32 main=True' + Chr(10) + 'cpu>=1 True');
   if Proc <> nil then Proc.Free;
   if Proc2 <> nil then Proc2.Free;
   if RConn <> nil then RConn.Free;

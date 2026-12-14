@@ -1182,15 +1182,25 @@ begin
 end;
 
 function Isqrt(N: Int64): Int64;
+var
+  X, Y, UN: UInt64;
 begin
   if N < 0 then
     raise EMathError.Create('isqrt() argument must be nonnegative');
-  Result := System.Trunc(System.Sqrt(Extended(N)));
-  while (Extended(Result + 1) * Extended(Result + 1)) <=
-      Extended(N) do
-    Inc(Result);
-  while (Extended(Result) * Extended(Result)) > Extended(N) do
-    Dec(Result);
+  UN := UInt64(N);
+  { Integer Newton iteration: exact on every platform
+    (Extended is 80-bit on x86 but only Double on ARM,
+    where float correction loops lose precision). }
+  if UN < 2 then
+    Exit(N);
+  X := UN;
+  Y := (X + 1) div 2;
+  while Y < X do
+  begin
+    X := Y;
+    Y := (X + UN div X) div 2;
+  end;
+  Result := Int64(X);
 end;
 
 // ---- frexp / ldexp / modf / nextafter / ulp ----------------------------

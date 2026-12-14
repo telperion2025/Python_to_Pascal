@@ -302,8 +302,6 @@ begin
     raise EMmapError.Create(
       'memory mapped offset must be positive');
   Page := PageSize;
-  if (AOffset mod Page) <> 0 then
-    raise EMmapError.Create('[Errno 22] Invalid argument');
   if not FAnonymous then
   begin
     if FpFstat(Fd, St) <> 0 then
@@ -325,6 +323,8 @@ begin
   end
   else if ALength = 0 then
     raise EMmapError.Create('cannot mmap an empty file');
+  if (AOffset mod Page) <> 0 then
+    raise EMmapError.Create('[Errno 22] Invalid argument');
   FLength := ALength;
   Base := FpMmap(nil, NativeUInt(ALength), AProt, AFlags,
     Fd, AOffset);

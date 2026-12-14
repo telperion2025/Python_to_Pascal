@@ -14,14 +14,21 @@ uses
 var
   PassCount, FailCount: Integer;
 
+var
+  StepN: Integer = 0;
+
 procedure Check(Cond: Boolean; const What: string);
 begin
+  Inc(StepN);
+  WriteLn('STEP ', StepN, ' ', What);
+  Flush(Output);
   if Cond then
     Inc(PassCount)
   else
   begin
     Inc(FailCount);
     WriteLn('FAIL: ', What);
+    Flush(Output);
   end;
 end;
 

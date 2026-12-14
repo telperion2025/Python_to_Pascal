@@ -344,6 +344,20 @@ begin
 end;
 
 function EnsureBackend: Boolean;
+{$IFDEF DARWIN}
+  { Absolute paths only: loading the dyld-cache system
+    libssl by leaf name aborts in some runner contexts
+    ('loading libcrypto in an unsafe way'). }
+const
+  SslNames: array[0..2] of string = (
+    '/opt/local/lib/libssl.dylib',
+    '/opt/local/lib/libssl.3.dylib',
+    '/usr/local/lib/libssl.dylib');
+  CryptoNames: array[0..2] of string = (
+    '/opt/local/lib/libcrypto.dylib',
+    '/opt/local/lib/libcrypto.3.dylib',
+    '/usr/local/lib/libcrypto.dylib');
+{$ELSE}
 const
   SslNames: array[0..5] of string = (
     'libssl.so.3', 'libssl.so',
@@ -353,6 +367,7 @@ const
     'libcrypto.so.3', 'libcrypto.so',
     '/opt/local/lib/libcrypto.dylib', 'libcrypto.dylib',
     '/usr/lib/libcrypto.dylib', 'libcrypto.so.1.1');
+{$ENDIF}
 begin
   if FBackendTried then
     Exit(FBackendOk);

@@ -366,7 +366,7 @@ begin
   CleanWorkdir;
   Acc := '';
   try
-    AddLog(Format('ids pid=%d ppid=%d uid=%d euid=%d gid=%d egid=%d cpu=%d', [BoolI(OsGetpid > 0), BoolI(OsGetppid > 0), OsGetuid, OsGeteuid, OsGetgid, OsGetegid, OsCpuCount]));
+    AddLog(Format('ids pid=%d ppid=%d uidok=%d gidok=%d cpuok=%d', [BoolI(OsGetpid > 0), BoolI(OsGetppid > 0), BoolI(OsGetuid = OsGeteuid), BoolI(OsGetgid = OsGetegid), BoolI(OsCpuCount >= 1)]));
   except on E: Exception do ErrLog(E);
   end;
   try
@@ -377,7 +377,7 @@ begin
     AddLog('times user>=0=' + BoolDigit(OsTimes.User >= 0) + ' elapsed>0=' + BoolDigit(OsTimes.Elapsed > 0));
   except on E: Exception do ErrLog(E);
   end;
-  Chk(Acc, 'ids pid=1 ppid=1 uid=501 euid=501 gid=20 egid=20 cpu=16' + Chr(10) + 'urandom 16' + Chr(10) + 'times user>=0=1 elapsed>0=1');
+  Chk(Acc, 'ids pid=1 ppid=1 uidok=1 gidok=1 cpuok=1' + Chr(10) + 'urandom 16' + Chr(10) + 'times user>=0=1 elapsed>0=1');
   CleanWorkdir;
   Acc := '';
   try

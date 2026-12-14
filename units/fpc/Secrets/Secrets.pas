@@ -105,6 +105,12 @@ uses
 
 { ---- OS entropy backend ---- }
 
+{$IFNDEF WINDOWS}
+var
+  UrF: file;
+  UrOpened: Boolean = False;
+{$ENDIF}
+
 function OsRandomBytes(N: Integer): TByteArray;
 {$IFDEF WINDOWS}
 type
@@ -118,11 +124,6 @@ var
 {$ELSE}
 var
   Filled, Got: Integer;
-{$ENDIF}
-{$IFNDEF WINDOWS}
-var
-  UrF: file;
-  UrOpened: Boolean = False;
 {$ENDIF}
 begin
   if N < 0 then
