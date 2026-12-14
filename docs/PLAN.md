@@ -747,6 +747,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   seams, get_environ, demo_app; validate and socket
   server classes deferred), 23/23 scenario tests
   plain + checked; differential clean.
+  **Ssl done 2026-12-14** (131st unit overall; see
+  NOTICE.md): CPython 3.12 ssl configuration subset
+  (constants, SSLContext attribute/validation
+  semantics, create_default_context, hostname/IP
+  matching; no TLS handshake backend), 13/13 scenario
+  tests plain + checked; differential clean.
 
 ## Roadmap priorities (2026-12-11 review)
 

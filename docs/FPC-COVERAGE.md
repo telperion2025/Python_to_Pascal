@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 117 | partial repo port; documented gaps remain |
+| subset | 118 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 5 | portable core possible; OS/external backend needed |
+| needs backend | 4 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -185,7 +185,7 @@ Total inventoried public module names: **212**.
 | `sre_compile` | out of scope | — | not currently targeted | curated scope |
 | `sre_constants` | out of scope | — | not currently targeted | curated scope |
 | `sre_parse` | out of scope | — | not currently targeted | curated scope |
-| `ssl` | needs backend | — | backend required | curated backend |
+| `ssl` | subset | Ssl | SSLContext configuration semantics + constants (no TLS handshake backend) per NOTICE | units/fpc + per-unit NOTICE/header |
 | `stat` | subset | Stat | mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE | units/fpc + per-unit NOTICE/header |
 | `statistics` | subset | Statistics | incl. NormalDist; scope per NOTICE | units/fpc + per-unit NOTICE/header |
 | `string` | subset | StringX | constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE | units/fpc + per-unit NOTICE/header |
