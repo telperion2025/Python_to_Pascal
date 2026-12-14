@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 119 | partial repo port; documented gaps remain |
+| subset | 120 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 3 | portable core possible; OS/external backend needed |
+| needs backend | 2 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -124,7 +124,7 @@ Total inventoried public module names: **212**.
 | `modulefinder` | out of scope | — | not currently targeted | curated scope |
 | `msilib` | out of scope | — | not currently targeted | curated scope |
 | `msvcrt` | out of scope | — | not currently targeted | curated scope |
-| `multiprocessing` | needs backend | Threads | threads are not process parallelism | curated backend |
+| `multiprocessing` | subset | Multiprocessing | fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `netrc` | subset | Netrc | lexer + machine/default/macdef + security check; numeric-uid owner messages | units/fpc + per-unit NOTICE/header |
 | `nis` | out of scope | — | not currently targeted | curated scope |
 | `nntplib` | subset | Nntplib | NNTP client core over stream seam (CAPABILITIES/GROUP/STAT/ARTICLE/OVER/POST); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |

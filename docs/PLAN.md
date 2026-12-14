@@ -759,6 +759,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   Future semantics over injected clock/poll seams; no
   coroutines/tasks/IO registration), 16/16 scenario
   tests plain + checked; differential clean.
+  **Multiprocessing done 2026-12-14** (133rd unit
+  overall; see NOTICE.md): CPython 3.12 multiprocessing
+  fork subset (context rules, Process over fork(2),
+  Pipe/Connection framing with Pickle payloads;
+  spawn/forkserver/Pool/Queue deferred), 15/15
+  scenario tests plain + checked; differential clean.
 
 ## Roadmap priorities (2026-12-11 review)
 
