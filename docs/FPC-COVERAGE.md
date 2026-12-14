@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 115 | partial repo port; documented gaps remain |
+| subset | 116 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 7 | portable core possible; OS/external backend needed |
+| needs backend | 6 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -101,7 +101,7 @@ Total inventoried public module names: **212**.
 | `html` | subset | Html | escape/unescape full table; byte-counted candidate limit | units/fpc + per-unit NOTICE/header |
 | `http` | subset | Http | HTTPStatus/HTTPMethod + cookies + HTTPResponse parsing core over TStream; no HTTPConnection/server/cookiejar per NOTICE | units/fpc + per-unit NOTICE/header |
 | `idlelib` | out of scope | — | not currently targeted | curated scope |
-| `imaplib` | needs backend | — | backend required | curated backend |
+| `imaplib` | subset | Imaplib | IMAP4rev1 client core over stream seam (tagged/untagged/literal responses, APPEND/AUTHENTICATE/FETCH); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `imghdr` | out of scope | — | not currently targeted | curated scope |
 | `importlib` | subset | Importlib | find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE | units/fpc + per-unit NOTICE/header |
 | `inspect` | subset | Inspect | Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |

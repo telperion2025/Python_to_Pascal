@@ -734,6 +734,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   POST/IHAVE), 17/17 scenario tests plain + checked;
   differential clean. Socket/TLS backends remain
   outstanding.
+  **Imaplib done 2026-12-14** (129th unit overall; see
+  NOTICE.md): CPython 3.12 imaplib IMAP4rev1 core over
+  a stream seam (tagged/untagged/literal response
+  machinery, APPEND/AUTHENTICATE incl. CRAM-MD5,
+  FETCH/literals, quota/acl/annotation), 29/29
+  scenario tests plain + checked; differential clean.
+  Socket/TLS backends remain outstanding.
 
 ## Roadmap priorities (2026-12-11 review)
 
