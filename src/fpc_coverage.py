@@ -63,6 +63,7 @@ REPO_MODULES = {
     "ssl": ("Ssl", "subset", "SSLContext configuration semantics + constants (no TLS handshake backend) per NOTICE"),
     "asyncio": ("Asyncio", "subset", "event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE"),
     "multiprocessing": ("Multiprocessing", "subset", "fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE"),
+    "curses": ("Curses", "subset", "terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE"),
     "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),
@@ -197,7 +198,7 @@ OUT_OF_SCOPE = {
     "py_compile", "pyclbr", "pydoc", "pydoc_data", "pyexpat", "readline",
     "resource", "rlcompleter", "runpy", "site", "sndhdr", "spwd", "sre_compile",
     "sre_constants", "sre_parse", "sunau", "symtable", "sys", "syslog",
-    "tabnanny", "termios", "test", "this", "token", "tokenize", "trace",
+    "tabnanny", "termios", "test", "this", "tkinter", "token", "tokenize", "trace",
     "tracemalloc", "tty", "turtle", "turtledemo", "uu", "venv", "webbrowser",
     "winreg", "winsound", "xdrlib",
 }

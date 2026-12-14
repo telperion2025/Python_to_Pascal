@@ -765,6 +765,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   Pipe/Connection framing with Pickle payloads;
   spawn/forkserver/Pool/Queue deferred), 15/15
   scenario tests plain + checked; differential clean.
+  **Curses done 2026-12-14** (134th unit overall; see
+  NOTICE.md): CPython 3.12 curses terminfo/tparm subset
+  (compiled-entry parser, tigetstr/num/flag by code,
+  tparm engine, ncurses constants; no terminal/window
+  backend), 8/8 scenario tests plain + checked;
+  differential clean. tkinter reclassified out of
+  scope (GUI/Tcl backend, no portable core); coverage
+  now reads missing 0, needs backend 0.
 
 ## Roadmap priorities (2026-12-11 review)
 

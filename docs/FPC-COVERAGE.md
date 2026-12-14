@@ -16,11 +16,11 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 120 | partial repo port; documented gaps remain |
+| subset | 121 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 2 | portable core possible; OS/external backend needed |
-| out of scope | 76 | not currently targeted |
+| needs backend | 0 | portable core possible; OS/external backend needed |
+| out of scope | 77 | not currently targeted |
 
 Total inventoried public module names: **212**.
 
@@ -65,7 +65,7 @@ Total inventoried public module names: **212**.
 | `crypt` | out of scope | — | not currently targeted | curated scope |
 | `csv` | subset | Csv | in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations | units/fpc + per-unit NOTICE/header |
 | `ctypes` | RTL already | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
-| `curses` | needs backend | — | backend required | curated backend |
+| `curses` | subset | Curses | terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `dataclasses` | subset | Dataclasses | explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE | units/fpc + per-unit NOTICE/header |
 | `datetime` | subset | DateTimeX | naive + fixed-offset; no tz database/DST; documented ISO/strftime scope | units/fpc + per-unit NOTICE/header |
 | `dbm` | subset | Dbm | dbm.dumb format + whichdb/open dispatch; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
@@ -207,7 +207,7 @@ Total inventoried public module names: **212**.
 | `threading` | subset | Threading | Thread/Lock/RLock/Event/Condition/Semaphore/Barrier/Timer/local over FPC threads; method-pointer targets, cthreads-first per NOTICE | units/fpc + per-unit NOTICE/header |
 | `time` | RTL already | SysUtils/DateUtils + Time | time primitives shipped; no unified Python time API match | curated FPC RTL/FCL |
 | `timeit` | subset | TimeIt | Timer/repeat/autorange with injectable clock; callable statements only; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `tkinter` | needs backend | — | backend required | curated backend |
+| `tkinter` | out of scope | — | not currently targeted | curated scope |
 | `token` | out of scope | — | not currently targeted | curated scope |
 | `tokenize` | out of scope | — | not currently targeted | curated scope |
 | `tomllib` | subset | TomlLib | TOML 1.0 core subset; datetimes as canonical text; Int64 | units/fpc + per-unit NOTICE/header |
