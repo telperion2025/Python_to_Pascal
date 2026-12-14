@@ -92,4 +92,7 @@ jobs:
           cd units/fpc/Secrets
           $dirs = Get-ChildItem -Path .. -Directory | ForEach-Object { "-Fu../$($_.Name)" }
           & $fpc -vew -B @dirs test_Secrets.pas
-          .\test_Secrets.exe
+          .\test_Secrets.exe > test_out.txt 2>&1
+          $rc = $LASTEXITCODE
+          Get-Content test_out.txt
+          exit $rc
