@@ -727,6 +727,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   stream seam (USER/PASS/STAT/LIST/RETR/APOP/CAPA),
   12/12 scenario tests plain + checked; differential
   clean. Socket/TLS backends remain outstanding.
+  **Nntplib done 2026-12-14** (128th unit overall; see
+  NOTICE.md): CPython 3.12 nntplib NNTP core over a
+  stream seam (CAPABILITIES/MODE READER/AUTHINFO,
+  GROUP/STAT/ARTICLE, OVER/XOVER overview parsing,
+  POST/IHAVE), 17/17 scenario tests plain + checked;
+  differential clean. Socket/TLS backends remain
+  outstanding.
 
 ## Roadmap priorities (2026-12-11 review)
 

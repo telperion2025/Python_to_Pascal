@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 114 | partial repo port; documented gaps remain |
+| subset | 115 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 8 | portable core possible; OS/external backend needed |
+| needs backend | 7 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -127,7 +127,7 @@ Total inventoried public module names: **212**.
 | `multiprocessing` | needs backend | Threads | threads are not process parallelism | curated backend |
 | `netrc` | subset | Netrc | lexer + machine/default/macdef + security check; numeric-uid owner messages | units/fpc + per-unit NOTICE/header |
 | `nis` | out of scope | — | not currently targeted | curated scope |
-| `nntplib` | needs backend | — | backend required | curated backend |
+| `nntplib` | subset | Nntplib | NNTP client core over stream seam (CAPABILITIES/GROUP/STAT/ARTICLE/OVER/POST); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `nt` | out of scope | — | not currently targeted | curated scope |
 | `ntpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
 | `nturl2path` | subset | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |

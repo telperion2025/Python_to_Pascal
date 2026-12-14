@@ -69,6 +69,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/NetX/NetX \
     units/fpc/NetX/NetXSockets \
     units/fpc/Netrc/Netrc \
+    units/fpc/Nntplib/Nntplib \
     units/fpc/NtUrl2Path/NtUrl2Path \
     units/fpc/Numbers/Numbers \
     units/fpc/OnnxRuntime/OnnxRuntime \
@@ -204,6 +205,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/NDArray \
     -Fu./units/fpc/NetX \
     -Fu./units/fpc/Netrc \
+    -Fu./units/fpc/Nntplib \
     -Fu./units/fpc/NtUrl2Path \
     -Fu./units/fpc/Numbers \
     -Fu./units/fpc/OnnxRuntime \
