@@ -61,3 +61,32 @@ jobs:
           key: toml-test-96fd088448ec0f4d9f061c730ed7854399c46faf
       - name: Run official toml-test suite (TOML 1.0.0 list)
         run: python3 src/run_toml_test.py
+
+  fpc-reference-macos:
+    name: FPC reference suite (units/fpc) macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FPC
+        run: brew install fpc
+      - name: Build and run all FPC unit tests
+        run: sh .github/scripts/run_fpc_suite.sh units/fpc
+      - name: Build and run extras unit tests
+        env:
+          FPC_DEP_FLAGS: "-Fu../../fpc/*/"
+        run: sh .github/scripts/run_fpc_suite.sh units/extras
+      - name: Build and run examples
+        run: sh examples/run_examples.sh
+
+  secrets-windows:
+    name: Secrets Windows backend test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FPC and run Secrets test
+        run: |
+          choco install fp-compiler -y --no-progress
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path","User")
+          cd units/fpc/Secrets
+          fpc -vew -B -Fu../*/ test_Secrets.pas
+          .\test_Secrets.exe

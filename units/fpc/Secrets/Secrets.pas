@@ -117,8 +117,12 @@ var
   hModule: Pointer;
 {$ELSE}
 var
-  F: file;
   Filled, Got: Integer;
+{$ENDIF}
+{$IFNDEF WINDOWS}
+var
+  UrF: file;
+  UrOpened: Boolean = False;
 {$ENDIF}
 begin
   if N < 0 then
@@ -137,30 +141,33 @@ begin
     Gen := TBCryptGenRandom(GetProcAddress(Lib, 'BCryptGenRandom'));
     if not Assigned(Gen) then
       raise ESecretsError.Create('BCryptGenRandom not found');
-    Status := Gen(nil, @Result[0], LongWord(N), 0);
+    { BCRYPT_USE_SYSTEM_PREFERRED_RNG ($00000002): with a
+      nil algorithm handle the flag is required on modern
+      Windows; flags=0 fails. }
+    Status := Gen(nil, @Result[0], LongWord(N), $00000002);
     if Status <> 0 then
       raise ESecretsError.Create('BCryptGenRandom failed');
   finally
     FreeLibrary(Lib);
   end;
 {$ELSE}
-  AssignFile(F, '/dev/urandom');
-  {$I-}
-  Reset(F, 1);
-  {$I+}
-  if IOResult <> 0 then
-    raise ESecretsError.Create('failed to open OS entropy source');
-  try
-    Filled := 0;
-    while Filled < N do
-    begin
-      BlockRead(F, Result[Filled], N - Filled, Got);
-      if Got <= 0 then
-        raise ESecretsError.Create('failed to read OS entropy source');
-      Filled := Filled + Got;
-    end;
-  finally
-    CloseFile(F);
+  if not UrOpened then
+  begin
+    AssignFile(UrF, '/dev/urandom');
+    {$I-}
+    Reset(UrF, 1);
+    {$I+}
+    if IOResult <> 0 then
+      raise ESecretsError.Create('failed to open OS entropy source');
+    UrOpened := True;
+  end;
+  Filled := 0;
+  while Filled < N do
+  begin
+    BlockRead(UrF, Result[Filled], N - Filled, Got);
+    if Got <= 0 then
+      raise ESecretsError.Create('failed to read OS entropy source');
+    Filled := Filled + Got;
   end;
 {$ENDIF}
 end;

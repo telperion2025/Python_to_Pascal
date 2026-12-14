@@ -428,7 +428,11 @@ begin
   try
     while True do
     begin
+{$IFDEF LINUX}
+      Ent := FpReaddir(Dir^);
+{$ELSE}
       Ent := FpReaddir(Dir);
+{$ENDIF}
       if Ent = nil then
         Break;
       Name := StrPas(@Ent^.d_name[0]);
@@ -438,7 +442,11 @@ begin
       Result[High(Result)] := Name;
     end;
   finally
+{$IFDEF LINUX}
+    FpClosedir(Dir^);
+{$ELSE}
     FpClosedir(Dir);
+{$ENDIF}
   end;
 end;
 
@@ -455,7 +463,11 @@ begin
   try
     while True do
     begin
+{$IFDEF LINUX}
+      Ent := FpReaddir(Dir^);
+{$ELSE}
       Ent := FpReaddir(Dir);
+{$ENDIF}
       if Ent = nil then
         Break;
       Name := StrPas(@Ent^.d_name[0]);
@@ -474,7 +486,11 @@ begin
       Result[High(Result)].Ino := Ent^.d_fileno;
     end;
   finally
+{$IFDEF LINUX}
+    FpClosedir(Dir^);
+{$ELSE}
     FpClosedir(Dir);
+{$ENDIF}
   end;
 end;
 

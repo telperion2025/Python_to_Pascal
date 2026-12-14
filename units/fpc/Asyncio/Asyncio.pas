@@ -491,7 +491,7 @@ begin
   FRunningFlag := False;
   FClosed := False;
   FDebug := False;
-  FThreadId := nil;
+  FThreadId := TThreadID(0);
   FTimerCancelledCount := 0;
   FClockResolution := 0.000001;
   FTimeFunc := nil;
@@ -558,7 +558,7 @@ end;
 
 procedure TAsyncLoop.CheckThread;
 begin
-  if FThreadId = nil then
+  if FThreadId = TThreadID(0) then
     Exit;
   if GetCurrentThreadID <> FThreadId then
     raise EAsyncRuntimeError.Create(
@@ -940,7 +940,7 @@ begin
   finally
     FStopping := False;
     FRunningFlag := False;
-    FThreadId := nil;
+    FThreadId := TThreadID(0);
     FGlobalRunningLoop := nil;
   end;
 end;
