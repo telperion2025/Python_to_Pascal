@@ -12,11 +12,13 @@ var Acc: string;
 var PassCount, FailCount: Integer;
 var FW: TFileWrapper;
 var Cli: TWsgiHandler;
+var Val: TWsgiValidator;
 var CliOK: Boolean;
 var InStream: TStringStream;
 var OutStream: TStringStream;
 var ErrStream: TStringStream;
 var BaseEnv: TWsgiEnviron;
+var InStreamSeed: string;
 var Env1, Env2: TWsgiEnviron;
 var Hdr: THeaders;
 var Res: TWsgiResult;
@@ -37,9 +39,37 @@ type
       SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
     procedure AppExcInfo(Env: TWsgiEnviron;
       SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppExcInfoVal(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
     procedure AppDoubleStart(Env: TWsgiEnviron;
       SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
     procedure AppEnviron(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppOk(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppBadStatus(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppStatusWarn(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppStatusHeader(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppNoCt(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppCt204(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppRead(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppReadline(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppCloseInput(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppErrorsWrite(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppBadHeaderName(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppBadHeaderValue(Env: TWsgiEnviron;
+      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+    procedure AppNoStart(Env: TWsgiEnviron;
       SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
     procedure AppFileWrap(Env: TWsgiEnviron;
       SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
@@ -356,6 +386,161 @@ begin
   ErrStream.Free;
 end;
 
+procedure SetLines(out Result: TWsgiResult;
+  const Lines: TStringArray);
+begin
+  Result.KindFile := False;
+  Result.FileWrap := nil;
+  Result.Lines := Lines;
+end;
+procedure TApps.AppOk(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+begin
+  SR('200 OK', PairsOf(['Content-Type'], ['text/plain']), False);
+  SetLines(Result, ['ok']);
+end;
+procedure TApps.AppBadStatus(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+begin
+  SR('20 OK', PairsOf(['Content-Type'], ['text/plain']), False);
+  SetLines(Result, ['x']);
+end;
+procedure TApps.AppStatusWarn(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+begin
+  SR('200', PairsOf(['Content-Type'], ['text/plain']), False);
+  SetLines(Result, ['x']);
+end;
+procedure TApps.AppStatusHeader(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+begin
+  SR('200 OK', PairsOf(['Status', 'Content-Type'],
+    ['200 OK', 'text/plain']), False);
+  SetLines(Result, ['x']);
+end;
+procedure TApps.AppNoCt(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+begin
+  SR('200 OK', PairsOf(['X-A'], ['1']), False);
+  SetLines(Result, ['x']);
+end;
+procedure TApps.AppCt204(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+begin
+  SR('204 No Content', PairsOf(['Content-Type'],
+    ['text/plain']), False);
+  SetLines(Result, ['']);
+end;
+procedure TApps.AppRead(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+var Stream: TStream; Buf: array[0..4] of Byte; N: Integer; S: string;
+begin
+  Stream := Env.GetStream('wsgi.input');
+  N := Integer(Stream.Read(Buf[0], 5));
+  SetLength(S, N);
+  if N > 0 then Move(Buf[0], S[1], N);
+  SR('200 OK', PairsOf(['Content-Type'], ['text/plain']), False);
+  SetLines(Result, [S]);
+end;
+procedure TApps.AppReadline(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+var Stream: TStream; Line: string;
+begin
+  Stream := Env.GetStream('wsgi.input');
+  Line := (Stream as TInputWrapper).Readline(-1);
+  SR('200 OK', PairsOf(['Content-Type'], ['text/plain']), False);
+  SetLines(Result, [Line]);
+end;
+procedure TApps.AppCloseInput(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+var Stream: TStream;
+begin
+  Stream := Env.GetStream('wsgi.input');
+  (Stream as TInputWrapper).CloseIt;
+  SR('200 OK', PairsOf(['Content-Type'], ['text/plain']), False);
+  SetLines(Result, ['x']);
+end;
+procedure TApps.AppErrorsWrite(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+var Stream: TStream;
+begin
+  Stream := Env.GetStream('wsgi.errors');
+  (Stream as TErrorWrapper).WriteString('log-line' + #10);
+  SR('200 OK', PairsOf(['Content-Type'], ['text/plain']), False);
+  SetLines(Result, ['ok']);
+end;
+procedure TApps.AppBadHeaderName(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+begin
+  SR('200 OK', PairsOf(['Bad Name', 'Content-Type'],
+    ['x', 'text/plain']), False);
+  SetLines(Result, ['x']);
+end;
+procedure TApps.AppBadHeaderValue(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+begin
+  SR('200 OK', PairsOf(['X-A', 'Content-Type'],
+    ['a' + Chr(1) + 'b', 'text/plain']), False);
+  SetLines(Result, ['x']);
+end;
+procedure TApps.AppExcInfoVal(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+begin
+  try
+    raise Exception.Create('inner');
+  except
+    on E: Exception do
+      SR('500 Error', PairsOf(['Content-Type'],
+        ['text/plain']), True);
+  end;
+  SetLines(Result, ['errpage']);
+end;
+procedure TApps.AppNoStart(Env: TWsgiEnviron;
+  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
+begin
+  SetLines(Result, ['x']);
+end;
+
+function AppOfVal(const Name: string): TWsgiAppMethod;
+begin
+  if Name = 'bad_status' then Result := @Apps.AppBadStatus
+  else if Name = 'status_warn' then Result := @Apps.AppStatusWarn
+  else if Name = 'status_header' then Result := @Apps.AppStatusHeader
+  else if Name = 'no_ct' then Result := @Apps.AppNoCt
+  else if Name = 'ct204' then Result := @Apps.AppCt204
+  else if Name = 'read' then Result := @Apps.AppRead
+  else if Name = 'readline' then Result := @Apps.AppReadline
+  else if Name = 'close_input' then Result := @Apps.AppCloseInput
+  else if Name = 'errors_write' then Result := @Apps.AppErrorsWrite
+  else if Name = 'bad_header_name' then Result := @Apps.AppBadHeaderName
+  else if Name = 'bad_header_value' then Result := @Apps.AppBadHeaderValue
+  else if Name = 'exc_info' then Result := @Apps.AppExcInfoVal
+  else if Name = 'no_start' then Result := @Apps.AppNoStart
+  else Result := @Apps.AppOk;
+end;
+procedure RunCaseVal(const AppName, Unused: string);
+var J: Integer;
+begin
+  InStream := TStringStream.Create(InStreamSeed);
+  OutStream := TStringStream.Create('');
+  ErrStream := TStringStream.Create('');
+  Cli := TWsgiHandler.Create(InStream, OutStream, ErrStream,
+    BaseEnv, False, False, True);
+  Cli.OsEnviron := TWsgiEnviron.Create;
+  Cli.ServerSoftware := 'WSGIServer/0.2 TestVal/1.0';
+  Cli.ClockNow := 1700000000;
+  Val := TWsgiValidator.CreateValidator(AppOfVal(AppName));
+  Cli.Run(@Val.LintApp);
+  AddLog('run ok');
+  for J := 0 to High(Val.WarningsList) do
+    AddLog('warn ' + Val.WarningsList[J]);
+  AddLog('sent ' + HexOf(StrBytesOf(OutStream.DataString)));
+  Val.Free;
+  Cli.Free;
+  InStream.Free;
+  OutStream.Free;
+  ErrStream.Free;
+end;
 function AppMethodOf(const Name: string): TWsgiAppMethod;
 begin
   if Name = 'simple' then Result := @Apps.AppSimple
@@ -746,6 +931,246 @@ begin
   Apps.Free;
   Hdr.Free; Hdr := nil;
 
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('ok', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a6f6b');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('bad_status', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('status_warn', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'warn The status string (''200'') should be a three-digit integer followed by a single space and a status explanation' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('status_header', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('no_ct', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('ct204', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  InStreamSeed := 'hello-world';
+  try
+    RunCaseVal('read', 'hello-world');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a68656c6c6f');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  InStreamSeed := 'line1' + Chr(10) + 'rest';
+  try
+    RunCaseVal('readline', 'line1' + Chr(10) + 'rest');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a6c696e65310a');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('close_input', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('errors_write', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a6f6b');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('bad_header_name', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('bad_header_value', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('exc_info', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e3020353030204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a65727270616765');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  try
+    RunCaseVal('no_start', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  BaseEnv.DeleteKey('SERVER_PORT');
+  try
+    RunCaseVal('ok', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  BaseEnv.SetStr('REQUEST_METHOD', 'FETCH');
+  try
+    RunCaseVal('ok', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'warn Unknown REQUEST_METHOD: ''FETCH''' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a6f6b');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  BaseEnv.SetStr('HTTP_CONTENT_LENGTH', '5');
+  try
+    RunCaseVal('ok', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  BaseEnv.SetStr('SCRIPT_NAME', 'abc');
+  try
+    RunCaseVal('ok', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  BaseEnv.SetStr('SCRIPT_NAME', '/');
+  try
+    RunCaseVal('ok', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  BaseEnv.SetStr('CONTENT_LENGTH', 'abc');
+  try
+    RunCaseVal('ok', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
+  Acc := '';
+  Apps := TApps.Create;
+  BaseEnv := TWsgiEnviron.Create;
+  SetupTestingDefaults(BaseEnv);
+  BaseEnv.SetInt('X_NUM', 5);
+  try
+    RunCaseVal('ok', '');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
+  BaseEnv.Free;
+  Apps.Free;
   { Manual: FileWrapper chunking at small block size. }
   Acc := '';
   FW := TFileWrapper.Create(TStringStream.Create('abcdefghij'), 4);

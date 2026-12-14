@@ -9,8 +9,12 @@ unit Wsgiref;
     entries with typed string/int/tuple/stream values);
     environ['wsgi.file_wrapper'] is stored as the int
     marker 1 when enabled (CPython stores the class).
-  - wsgiref.validate (validator middleware) is not
-    ported. WSGIServer/make_server (socket listening)
+  - wsgiref.validate is ported as TWsgiValidator over
+    the same environ/result model (iterator close
+    checking and lazy per-item iteration checks are
+    eager adaptations; environ type checks collapse
+    to kind checks). WSGIServer/make_server (socket
+    listening)
     and CGIHandler/IISCGIHandler (process stdio) are not
     ported; ServerHandler is modelled by TWsgiHandler
     with LogRequest callback, OriginServer and a
@@ -170,6 +174,7 @@ type
     KindFile: Boolean;
     Lines: TStringArray;
     FileWrap: TFileWrapper;
+    NoContentLength: Boolean;
   end;
 
   TWsgiAppMethod = procedure(Env: TWsgiEnviron;
@@ -278,6 +283,67 @@ function GetEnvironForRequest(BaseEnv: TWsgiEnviron;
   ClientAddr, RemoteHost: string;
   const HeaderPairs: TWsgiHeaderPairs): TWsgiEnviron;
 function WsgiServerSoftwareDefault: string;
+
+{ ---- wsgiref.validate subset (spliced into Wsgiref) ---- }
+
+type
+  TInputWrapper = class(TStream)
+  private
+    FInner: TStream;
+  public
+    constructor CreateInner(Inner: TStream);
+    function Read(var Buffer; Count: Longint): Longint; override;
+    function Write(const Buffer; Count: Longint): Longint; override;
+    function Seek(const Offset: Int64;
+      Origin: TSeekOrigin): Int64; override;
+    function Readline(MaxSize: Integer = -1): string;
+    function Readlines(MaxSize: Integer = -1): TStringArray;
+    procedure CloseIt;
+  end;
+
+  TErrorWrapper = class(TStream)
+  private
+    FInner: TStream;
+  public
+    constructor CreateInner(Inner: TStream);
+    function Read(var Buffer; Count: Longint): Longint; override;
+    function Write(const Buffer; Count: Longint): Longint; override;
+    function Seek(const Offset: Int64;
+      Origin: TSeekOrigin): Int64; override;
+    procedure WriteString(const S: string);
+    procedure FlushIt;
+    procedure CloseIt;
+  end;
+
+  TWsgiValidator = class
+  private
+    FInnerApp: TWsgiAppMethod;
+    FWarnings: TStringArray;
+    FRealSR: TWsgiStartResponseMethod;
+    FRealWrite: TWsgiWriteMethod;
+    FSRStarted: Boolean;
+    procedure AddWarning(const Msg: string);
+    function StartResponseWrapper(const Status: string;
+      const Headers: TWsgiHeaderPairs;
+      HasExcInfo: Boolean): TWsgiWriteMethod;
+    procedure WriteChecked(const Data: string);
+  public
+    constructor CreateValidator(App: TWsgiAppMethod);
+    property WarningsList: TStringArray read FWarnings;
+    procedure LintApp(Env: TWsgiEnviron;
+      StartResponse: TWsgiStartResponseMethod;
+      out Result: TWsgiResult);
+  end;
+
+function WsgiCheckStringType(const Value,
+  Title: string): string;
+procedure WsgiCheckEnviron(Env: TWsgiEnviron;
+  var Warnings: TStringArray);
+procedure WsgiCheckStatus(const Status: string;
+  var Warnings: TStringArray);
+procedure WsgiCheckHeaders(const Headers: TWsgiHeaderPairs);
+procedure WsgiCheckContentType(const Status: string;
+  const Headers: TWsgiHeaderPairs);
 
 implementation
 
@@ -1497,6 +1563,8 @@ procedure TWsgiHandler.SetContentLength;
 begin
   if not FResultSet then
     Exit;
+  if FResult.NoContentLength then
+    Exit;
   if FResult.KindFile then
     Exit;
   if System.Length(FResult.Lines) = 1 then
@@ -1742,6 +1810,7 @@ function TWsgiHandler.ErrorOutput: TWsgiResult;
 begin
   StartResponse(FErrorStatus, FErrorHeaders, True);
   Result.KindFile := False;
+  Result.NoContentLength := False;
   Result.FileWrap := nil;
   Result.Lines := nil;
   SetLength(Result.Lines, 1);
@@ -1761,6 +1830,10 @@ end;
 
 procedure TWsgiHandler.Run(App: TWsgiAppMethod);
 begin
+  FResult.KindFile := False;
+  FResult.Lines := nil;
+  FResult.FileWrap := nil;
+  FResult.NoContentLength := False;
   FResultSet := False;
   try
     SetupEnviron;
@@ -1821,6 +1894,7 @@ begin
     'text/plain; charset=utf-8');
   StartResponse('200 OK', Pairs, False);
   Result.KindFile := False;
+  Result.NoContentLength := False;
   Result.FileWrap := nil;
   Result.Lines := nil;
   SetLength(Result.Lines, 1);
@@ -1895,6 +1969,510 @@ begin
     else
       Result.SetStr('HTTP_' + K, V);
   end;
+end;
+
+function WsgiAssertW(Cond: Boolean;
+  const Msg: string): Boolean;
+begin
+  if not Cond then
+    raise EWsgiAssertError.Create(Msg);
+  Result := True;
+end;
+
+function WsgiCheckStringType(const Value,
+  Title: string): string;
+begin
+  Result := Value;
+end;
+
+function EnvIndexOf(Env: TWsgiEnviron;
+  const Key: string): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to Env.Count - 1 do
+    if Env.KeyAt(I) = Key then
+      Exit(I);
+end;
+
+function WsgiParseIntStrict(const S: string;
+  out V: Int64): Boolean;
+var
+  T: string;
+  I: Integer;
+  Neg: Boolean;
+  Acc: UInt64;
+begin
+  Result := False;
+  V := 0;
+  T := S;
+  I := 1;
+  while (I <= System.Length(T)) and (T[I] = ' ') do
+    Inc(I);
+  Neg := False;
+  if (I <= System.Length(T)) and
+    ((T[I] = '-') or (T[I] = '+')) then
+  begin
+    Neg := T[I] = '-';
+    Inc(I);
+  end;
+  if I > System.Length(T) then
+    Exit;
+  Acc := 0;
+  while I <= System.Length(T) do
+  begin
+    if T[I] = '_' then
+    begin
+      Inc(I);
+      Continue;
+    end;
+    if (T[I] < '0') or (T[I] > '9') then
+      Exit;
+    Acc := Acc * 10 + UInt64(Ord(T[I]) - 48);
+    Inc(I);
+  end;
+  if Neg then
+    V := -Int64(Acc)
+  else
+    V := Int64(Acc);
+  Result := True;
+end;
+
+procedure WsgiRaiseIntError(const S: string);
+begin
+  raise EWsgiValueError.Create(Format(
+    'invalid literal for int() with base 10: %s',
+    [PythonReprStr(S)]));
+end;
+
+function WsgiEnvKindName(Kind: TWsgiEnvKind): string;
+begin
+  case Kind of
+    ewStr: Result := '<class ''str''>';
+    ewInt: Result := '<class ''int''>';
+    ewTuple2: Result := '<class ''tuple''>';
+    ewStream: Result := '<class ''stream''>';
+    ewBool: Result := '<class ''bool''>';
+  else
+    Result := '<class ''str''>';
+  end;
+end;
+
+procedure WsgiCheckEnviron(Env: TWsgiEnviron;
+  var Warnings: TStringArray);
+const
+  RequiredKeys: array[0..8] of string = (
+    'REQUEST_METHOD', 'SERVER_NAME', 'SERVER_PORT',
+    'wsgi.version', 'wsgi.input', 'wsgi.errors',
+    'wsgi.multithread', 'wsgi.multiprocess',
+    'wsgi.run_once');
+var
+  I: Integer;
+  Key, V: string;
+  IV: Int64;
+  Stream: TStream;
+begin
+  for I := 0 to High(RequiredKeys) do
+  begin
+    Key := RequiredKeys[I];
+    WsgiAssertW(Env.Contains(Key), Format(
+      'Environment missing required key: %s',
+      [PythonReprStr(Key)]));
+  end;
+  WsgiAssertW(not Env.Contains('HTTP_CONTENT_TYPE'),
+    'Environment should not have the key: HTTP_CONTENT_TYPE '
+    + '(use CONTENT_TYPE instead)');
+  WsgiAssertW(not Env.Contains('HTTP_CONTENT_LENGTH'),
+    'Environment should not have the key: HTTP_CONTENT_LENGTH '
+    + '(use CONTENT_LENGTH instead)');
+  if not Env.Contains('QUERY_STRING') then
+  begin
+    SetLength(Warnings, System.Length(Warnings) + 1);
+    Warnings[High(Warnings)] :=
+      'QUERY_STRING is not in the WSGI environment; the cgi ' +
+      'module will use sys.argv when this variable is missing, ' +
+      'so application errors are more likely';
+  end;
+  for I := 0 to Env.Count - 1 do
+  begin
+    Key := Env.KeyAt(I);
+    if Pos('.', Key) > 0 then
+      Continue;
+    WsgiAssertW(Env.KindAt(I) = ewStr, Format(
+      'Environmental variable %s is not a string: %s (value: %s)',
+      [Key, WsgiEnvKindName(Env.KindAt(I)),
+        Env.EntryRepr(Key)]));
+  end;
+  WsgiAssertW(Env.KindAt(EnvIndexOf(Env, 'wsgi.version')) =
+      ewTuple2, Format(
+      'wsgi.version should be a tuple (%s)',
+      [Env.EntryRepr('wsgi.version')]));
+  V := Env.GetRequiredStr('wsgi.url_scheme');
+  WsgiAssertW((V = 'http') or (V = 'https'), Format(
+    'wsgi.url_scheme unknown: %s', [PythonReprStr(V)]));
+  Stream := Env.GetStream('wsgi.input');
+  WsgiAssertW(Stream <> nil,
+    'wsgi.input (None) doesn''t have the attribute read');
+  Stream := Env.GetStream('wsgi.errors');
+  WsgiAssertW(Stream <> nil,
+    'wsgi.errors (None) doesn''t have the attribute flush');
+  V := Env.GetStrDef('REQUEST_METHOD', '');
+  if (V <> 'GET') and (V <> 'HEAD') and (V <> 'POST') and
+    (V <> 'OPTIONS') and (V <> 'PATCH') and
+    (V <> 'PUT') and (V <> 'DELETE') and
+    (V <> 'TRACE') then
+  begin
+    SetLength(Warnings, System.Length(Warnings) + 1);
+    Warnings[High(Warnings)] := Format(
+      'Unknown REQUEST_METHOD: %s', [PythonReprStr(V)]);
+  end;
+  if Env.GetStr('SCRIPT_NAME', V) and (V <> '') then
+    WsgiAssertW(V[1] = '/', Format(
+      'SCRIPT_NAME doesn''t start with /: %s',
+      [PythonReprStr(V)]));
+  if Env.GetStr('PATH_INFO', V) and (V <> '') then
+    WsgiAssertW(V[1] = '/', Format(
+      'PATH_INFO doesn''t start with /: %s',
+      [PythonReprStr(V)]));
+  if Env.GetStr('CONTENT_LENGTH', V) and (V <> '') then
+  begin
+    if not WsgiParseIntStrict(V, IV) then
+      WsgiRaiseIntError(V);
+    WsgiAssertW(IV >= 0, Format(
+      'Invalid CONTENT_LENGTH: %s', [PythonReprStr(V)]));
+  end;
+  if not Env.GetStr('SCRIPT_NAME', V) or (V = '') then
+    WsgiAssertW(Env.Contains('PATH_INFO'),
+      'One of SCRIPT_NAME or PATH_INFO are required (PATH_INFO ' +
+      'should at least be ''/'' if SCRIPT_NAME is empty)');
+  if Env.GetStr('SCRIPT_NAME', V) then
+    WsgiAssertW(V <> '/', 'SCRIPT_NAME cannot be ''/''; it ' +
+      'should instead be '''', and PATH_INFO should be ''/''');
+end;
+
+function WsgiSplitFirstWord(const Status: string): string;
+var
+  Pos2: Integer;
+begin
+  Pos2 := 1;
+  while (Pos2 <= System.Length(Status)) and
+    (Status[Pos2] > ' ') do
+    Inc(Pos2);
+  if Pos2 > System.Length(Status) then
+    Result := Status
+  else
+    Result := Copy(Status, 1, Pos2 - 1);
+end;
+
+procedure WsgiCheckStatus(const Status: string;
+  var Warnings: TStringArray);
+var
+  CodeStr: string;
+  CodeInt: Integer;
+  CI64: Int64;
+begin
+  CodeStr := WsgiSplitFirstWord(Status);
+  WsgiAssertW(System.Length(CodeStr) = 3, Format(
+    'Status codes must be three characters: %s',
+    [PythonReprStr(CodeStr)]));
+  if not WsgiParseIntStrict(CodeStr, CI64) then
+    WsgiRaiseIntError(CodeStr);
+  CodeInt := Integer(CI64);
+  WsgiAssertW(CodeInt >= 100, Format(
+    'Status code is invalid: %d', [CodeInt]));
+  if (System.Length(Status) < 4) or (Status[4] <> ' ') then
+  begin
+    SetLength(Warnings, System.Length(Warnings) + 1);
+    Warnings[High(Warnings)] := Format(
+      'The status string (%s) should be a three-digit integer ' +
+      'followed by a single space and a status explanation',
+      [PythonReprStr(Status)]);
+  end;
+end;
+
+function WsgiHeaderNameOk(const Name: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if Name = '' then
+    Exit;
+  if not (((Name[1] >= 'A') and (Name[1] <= 'Z')) or
+    ((Name[1] >= 'a') and (Name[1] <= 'z'))) then
+    Exit;
+  for I := 2 to System.Length(Name) do
+    if not (((Name[I] >= 'A') and (Name[I] <= 'Z')) or
+      ((Name[I] >= 'a') and (Name[I] <= 'z')) or
+      ((Name[I] >= '0') and (Name[I] <= '9')) or
+      (Name[I] = '-') or (Name[I] = '_')) then
+      Exit;
+  Result := True;
+end;
+
+function WsgiHeadersRepr(const Headers: TWsgiHeaderPairs): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(Headers) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + '(' + PythonReprStr(Headers[I].Name) +
+      ', ' + PythonReprStr(Headers[I].Value) + ')';
+  end;
+  Result := Result + ']';
+end;
+
+procedure WsgiCheckHeaders(const Headers: TWsgiHeaderPairs);
+var
+  I, J: Integer;
+  Name, Value, BadChar: string;
+begin
+  for I := 0 to High(Headers) do
+  begin
+    Name := Headers[I].Name;
+    Value := Headers[I].Value;
+    WsgiAssertW(LowerAsciiW(Name) <> 'status', Format(
+      'The Status header cannot be used; it conflicts with CGI ' +
+      'script, and HTTP status is not given through headers ' +
+      '(value: %s).', [PythonReprStr(Value)]));
+    WsgiAssertW((Pos(#10, Name) = 0) and (Pos(':', Name) = 0),
+      Format('Header names may not contain '':'' or ''\n'': %s',
+        [PythonReprStr(Name)]));
+    WsgiAssertW(WsgiHeaderNameOk(Name), Format(
+      'Bad header name: %s', [PythonReprStr(Name)]));
+    WsgiAssertW(not ((System.Length(Name) > 0) and
+      ((Name[System.Length(Name)] = '-') or
+        (Name[System.Length(Name)] = '_'))), Format(
+      'Names may not end in ''-'' or ''_'': %s',
+      [PythonReprStr(Name)]));
+    BadChar := '';
+    for J := 1 to System.Length(Value) do
+      if (Byte(Value[J]) < 32) and (Byte(Value[J]) <> 9) then
+      begin
+        BadChar := Value[J];
+        Break;
+      end;
+    if BadChar <> '' then
+      WsgiAssertW(False, Format(
+        'Bad header value: %s (bad char: %s)',
+        [PythonReprStr(Value), PythonReprStr(BadChar)]));
+  end;
+end;
+
+procedure WsgiCheckContentType(const Status: string;
+  const Headers: TWsgiHeaderPairs);
+var
+  CodeStr: string;
+  CodeInt, I: Integer;
+  CI: Int64;
+begin
+  CodeStr := WsgiSplitFirstWord(Status);
+  if not WsgiParseIntStrict(CodeStr, CI) then
+    WsgiRaiseIntError(CodeStr);
+  CodeInt := Integer(CI);
+  for I := 0 to High(Headers) do
+    if LowerAsciiW(Headers[I].Name) = 'content-type' then
+    begin
+      if (CodeInt <> 204) and (CodeInt <> 304) then
+        Exit;
+      WsgiAssertW(False, Format(
+        'Content-Type header found in a %d response, which ' +
+        'must not return content.', [CodeInt]));
+    end;
+  if (CodeInt <> 204) and (CodeInt <> 304) then
+    WsgiAssertW(False, Format(
+      'No Content-Type header found in headers (%s)',
+      [WsgiHeadersRepr(Headers)]));
+end;
+
+{ ---- stream wrappers ---- }
+
+constructor TInputWrapper.CreateInner(Inner: TStream);
+begin
+  inherited Create;
+  FInner := Inner;
+end;
+
+function TInputWrapper.Read(var Buffer;
+  Count: Longint): Longint;
+begin
+  Result := FInner.Read(Buffer, Count);
+end;
+
+function TInputWrapper.Write(const Buffer;
+  Count: Longint): Longint;
+begin
+  Result := 0;
+  raise EWsgiAssertError.Create(
+    'input is not writable');
+end;
+
+function TInputWrapper.Seek(const Offset: Int64;
+  Origin: TSeekOrigin): Int64;
+begin
+  Result := 0;
+  raise EWsgiAssertError.Create(
+    'input does not support seek');
+end;
+
+function TInputWrapper.Readline(MaxSize: Integer = -1): string;
+var
+  Ch: array[0..0] of Byte;
+  N: Integer;
+begin
+  Result := '';
+  while True do
+  begin
+    if (MaxSize >= 0) and
+      (System.Length(Result) >= MaxSize) then
+      Break;
+    N := Integer(FInner.Read(Ch[0], 1));
+    if N <= 0 then
+      Break;
+    Result := Result + Chr(Ch[0]);
+    if Ch[0] = 10 then
+      Break;
+  end;
+end;
+
+function TInputWrapper.Readlines(
+  MaxSize: Integer = -1): TStringArray;
+var
+  Line: string;
+  Total: Integer;
+begin
+  Result := nil;
+  Total := 0;
+  while True do
+  begin
+    Line := Readline(MaxSize);
+    if Line = '' then
+      Break;
+    SetLength(Result, System.Length(Result) + 1);
+    Result[High(Result)] := Line;
+    Inc(Total, System.Length(Line));
+    if (MaxSize >= 0) and (Total >= MaxSize) then
+      Break;
+  end;
+end;
+
+procedure TInputWrapper.CloseIt;
+begin
+  raise EWsgiAssertError.Create(
+    'input.close() must not be called');
+end;
+
+constructor TErrorWrapper.CreateInner(Inner: TStream);
+begin
+  inherited Create;
+  FInner := Inner;
+end;
+
+function TErrorWrapper.Read(var Buffer;
+  Count: Longint): Longint;
+begin
+  Result := 0;
+  raise EWsgiAssertError.Create(
+    'errors is not readable');
+end;
+
+function TErrorWrapper.Write(const Buffer;
+  Count: Longint): Longint;
+begin
+  Result := FInner.Write(Buffer, Count);
+end;
+
+function TErrorWrapper.Seek(const Offset: Int64;
+  Origin: TSeekOrigin): Int64;
+begin
+  Result := 0;
+  raise EWsgiAssertError.Create(
+    'errors does not support seek');
+end;
+
+procedure TErrorWrapper.WriteString(const S: string);
+var
+  B: TByteArray;
+  I: Integer;
+begin
+  SetLength(B, System.Length(S));
+  for I := 1 to System.Length(S) do
+    B[I - 1] := Byte(S[I]);
+  if System.Length(B) > 0 then
+    FInner.Write(B[0], System.Length(B));
+end;
+
+procedure TErrorWrapper.FlushIt;
+begin
+end;
+
+procedure TErrorWrapper.CloseIt;
+begin
+  raise EWsgiAssertError.Create(
+    'errors.close() must not be called');
+end;
+
+{ ---- validator ---- }
+
+constructor TWsgiValidator.CreateValidator(
+  App: TWsgiAppMethod);
+begin
+  inherited Create;
+  FInnerApp := App;
+  FWarnings := nil;
+  FSRStarted := False;
+end;
+
+procedure TWsgiValidator.AddWarning(const Msg: string);
+begin
+  SetLength(FWarnings, System.Length(FWarnings) + 1);
+  FWarnings[High(FWarnings)] := Msg;
+end;
+
+procedure TWsgiValidator.WriteChecked(const Data: string);
+begin
+  FRealWrite(Data);
+end;
+
+function TWsgiValidator.StartResponseWrapper(
+  const Status: string;
+  const Headers: TWsgiHeaderPairs;
+  HasExcInfo: Boolean): TWsgiWriteMethod;
+begin
+  WsgiCheckStatus(Status, FWarnings);
+  WsgiCheckHeaders(Headers);
+  WsgiCheckContentType(Status, Headers);
+  FSRStarted := True;
+  FRealWrite := FRealSR(Status, Headers, HasExcInfo);
+  Result := @Self.WriteChecked;
+end;
+
+procedure TWsgiValidator.LintApp(Env: TWsgiEnviron;
+  StartResponse: TWsgiStartResponseMethod;
+  out Result: TWsgiResult);
+var
+  InStream, ErrStream: TStream;
+begin
+  WsgiCheckEnviron(Env, FWarnings);
+  InStream := Env.GetStream('wsgi.input');
+  ErrStream := Env.GetStream('wsgi.errors');
+  Env.SetStream('wsgi.input',
+    TInputWrapper.CreateInner(InStream), True);
+  Env.SetStream('wsgi.errors',
+    TErrorWrapper.CreateInner(ErrStream), True);
+  FSRStarted := False;
+  FRealSR := StartResponse;
+  FInnerApp(Env, @Self.StartResponseWrapper, Result);
+  Result.NoContentLength := True;
+  if (not Result.KindFile) and
+    (System.Length(Result.Lines) > 0) and
+    (not FSRStarted) then
+    raise EWsgiAssertError.Create(
+      'The application returns and we started iterating over ' +
+      'its body, but start_response has not yet been called');
 end;
 
 end.

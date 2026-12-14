@@ -744,9 +744,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   **Wsgiref done 2026-12-14** (130th unit overall; see
   NOTICE.md): CPython 3.12 wsgiref subset (Headers,
   util helpers, BaseHandler/SimpleHandler over stream
-  seams, get_environ, demo_app; validate and socket
-  server classes deferred), 23/23 scenario tests
-  plain + checked; differential clean.
+  seams, get_environ, demo_app; socket server classes
+  deferred), 23/23 scenario tests plain + checked;
+  differential clean. Depth pass same day: validate
+  middleware (44/44 tests plain + checked).
   **Ssl done 2026-12-14** (131st unit overall; see
   NOTICE.md): CPython 3.12 ssl configuration subset
   (constants, SSLContext attribute/validation
