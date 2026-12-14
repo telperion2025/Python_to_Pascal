@@ -51,6 +51,7 @@ begin
   begin
     Inc(FailCount);
     WriteLn('FAIL: ', What);
+    Flush(Output);
   end;
 end;
 
@@ -139,6 +140,7 @@ end;
 function TestFinish: Integer;
 begin
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
+  Flush(Output);
   Result := FailCount;
 end;
 
