@@ -117,10 +117,9 @@ type
   TBCryptGenRandom = function(Alg: Pointer; Buf: Pointer;
     BufLen: LongWord; Flags: LongWord): LongWord; cdecl;
 var
-  Lib: Pointer;
+  Lib: TLibHandle;
   Gen: TBCryptGenRandom;
   Status: LongWord;
-  hModule: Pointer;
 {$ELSE}
 var
   Filled, Got: Integer;
@@ -136,7 +135,7 @@ begin
   { BCryptGenRandom from bcrypt.dll (untested on this build host;
     the Unix path below is the tested one). }
   Lib := LoadLibrary('bcrypt.dll');
-  if Lib = nil then
+  if Lib = 0 then
     raise ESecretsError.Create('failed to load bcrypt.dll');
   try
     Gen := TBCryptGenRandom(GetProcAddress(Lib, 'BCryptGenRandom'));
