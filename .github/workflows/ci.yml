@@ -84,6 +84,29 @@ jobs:
       - name: Build and run examples
         run: sh examples/run_examples.sh
 
+  fpc-reference-windows:
+    name: FPC reference suite (units/fpc) Windows
+    runs-on: windows-latest
+    steps:
+      - name: Keep LF line endings (shell scripts and goldens)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install FPC
+        shell: pwsh
+        run: |
+          curl.exe -L --fail -o fpc-setup.exe 'https://downloads.freepascal.org/fpc/dist/3.2.4/i386-win32/fpc-3.2.4.i386-win32.exe'
+          Start-Process -Wait -FilePath .\fpc-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
+          $fpc = Get-ChildItem -Path C:\fpc -Recurse -Filter fpc.exe | Select-Object -First 1 -ExpandProperty FullName
+          Write-Host "fpc at $fpc"
+          Split-Path $fpc | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Build and run all FPC unit tests
+        shell: bash
+        run: |
+          fpc -iV
+          # Explicit -Fu list: do not rely on wildcard expansion of -Fu../*/ on Windows.
+          export FPC_DEP_FLAGS="$(for d in units/fpc/*/; do printf -- '-Fu../%s ' "$(basename "$d")"; done)"
+          sh .github/scripts/run_fpc_suite.sh units/fpc
+
   secrets-windows:
     name: Secrets Windows backend test
     runs-on: windows-latest
