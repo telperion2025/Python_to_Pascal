@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 118 | partial repo port; documented gaps remain |
+| subset | 119 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 4 | portable core possible; OS/external backend needed |
+| needs backend | 3 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -34,7 +34,7 @@ Total inventoried public module names: **212**.
 | `argparse` | subset | ArgParse | positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations | units/fpc + per-unit NOTICE/header |
 | `array` | subset | ArrayX | b/B/h/H/i/I/l/L/q/Q/f/d; u omitted; LP64 l/L=q/Q; aliasing/dynamic-typing adaptations | units/fpc + per-unit NOTICE/header |
 | `ast` | subset | Ast | lexer + recursive-descent parser subset to TJsonValue trees + ast.dump; match/type-params syntax gap per NOTICE | units/fpc + per-unit NOTICE/header |
-| `asyncio` | needs backend | — | backend required | curated backend |
+| `asyncio` | subset | Asyncio | event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `atexit` | RTL already | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
 | `audioop` | out of scope | — | not currently targeted | curated scope |
 | `base64` | subset | Base64 | b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers | units/fpc + per-unit NOTICE/header |
