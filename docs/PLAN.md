@@ -752,8 +752,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 ssl configuration subset
   (constants, SSLContext attribute/validation
   semantics, create_default_context, hostname/IP
-  matching; no TLS handshake backend), 13/13 scenario
-  tests plain + checked; differential clean.
+  matching), 13/13 scenario tests plain + checked;
+  differential clean. Depth pass same day: OpenSSL
+  dynamic backend (WrapFd/TSSLStream handshake+IO,
+  LoadCertChain/VerifyLocations/Ciphers/ALPN;
+  14/14 tests plain + checked, TLS differential
+  clean).
   **Asyncio done 2026-12-14** (132nd unit overall; see
   NOTICE.md): CPython 3.12 asyncio scheduling-core
   subset (BaseEventLoop _run_once/call_soon/call_later,
