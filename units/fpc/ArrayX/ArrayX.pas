@@ -474,24 +474,41 @@ begin
   end
   else
   begin
-    try
-      S := Single(V);
-    except
-      on EOverflow do
-      begin
-        if V < 0 then
-          Bits32 := $FF800000
-        else
-          Bits32 := $7F800000;
-        Move(Bits32, S, SizeOf(S));
-      end;
-      on ERangeError do
-      begin
-        if V < 0 then
-          Bits32 := $FF800000
-        else
-          Bits32 := $7F800000;
-        Move(Bits32, S, SizeOf(S));
+    { Manual overflow threshold (FLT_MAX + half ulp, the
+      IEEE round-to-nearest overflow point): converting
+      huge doubles with Single() faults on aarch64 FPC,
+      so inf results are produced without conversion. }
+    if V >= 3.4028235677973366e38 then
+    begin
+      Bits32 := $7F800000;
+      Move(Bits32, S, SizeOf(S));
+    end
+    else if V <= -3.4028235677973366e38 then
+    begin
+      Bits32 := $FF800000;
+      Move(Bits32, S, SizeOf(S));
+    end
+    else
+    begin
+      try
+        S := Single(V);
+      except
+        on EOverflow do
+        begin
+          if V < 0 then
+            Bits32 := $FF800000
+          else
+            Bits32 := $7F800000;
+          Move(Bits32, S, SizeOf(S));
+        end;
+        on ERangeError do
+        begin
+          if V < 0 then
+            Bits32 := $FF800000
+          else
+            Bits32 := $7F800000;
+          Move(Bits32, S, SizeOf(S));
+        end;
       end;
     end;
     Move(S, U, SizeOf(S));
