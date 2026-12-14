@@ -15,13 +15,21 @@ unit Multiprocessing;
     object graph by memory copy, not pickle).
   - Connection.Send/Recv carry Pickle TPickleValue
     payloads (CPython arbitrary picklable objects).
-  - Listener/Client (socket connections), Pool, Queue,
-    Manager, sharedctypes, reduction registration and
-    spawn/forkserver bootstrapping are not ported.
+  - Listener/Client (socket connections), Pool,
+    Manager, JoinableQueue, sharedctypes, reduction
+    registration and spawn/forkserver bootstrapping
+    are not ported. Queue/SimpleQueue are ported with
+    an in-process feeder thread and semaphore accounting
+    (counts diverge after fork; multi-producer frame
+    interleaving across processes is not locked).
   - Daemonic-process exit termination (atexit) and
     child-error traceback formatting are simplified:
     a failing target writes one line to stderr and the
     child exits with status 1.
+  - Child exit flushes queue feeders (sentinel +
+    join) before _exit, mirroring CPython's
+    _exit_function; parent process exit does not run
+    an equivalent atexit flush.
   - freeze_support is a no-op (POSIX). }
 
 {$mode objfpc}{$H+}
@@ -40,6 +48,8 @@ type
   EMpAssertionError = class(Exception);
   EMpEOFError = class(Exception);
   EMpOSError = class(Exception);
+  EMpEmptyError = class(Exception);
+  EMpFullError = class(Exception);
 
 type
   TProcessTargetMethod = procedure(
@@ -47,6 +57,8 @@ type
 
   TMpProcess = class;
   TMpProcessArray = array of TMpProcess;
+  TMpQueue = class;
+  TMpSimpleQueue = class;
 
   TMpProcess = class
   private
@@ -106,6 +118,8 @@ type
       const Name: string = '';
       const Args: TStringArray = nil;
       Daemon: Boolean = False): TMpProcess;
+    function NewQueue(Maxsize: Integer = 0): TMpQueue;
+    function NewSimpleQueue: TMpSimpleQueue;
   end;
 
   TMpConnection = class
@@ -132,6 +146,65 @@ type
     function Recv: TPickleValue;
   end;
 
+  TMpSimpleQueue = class
+  private
+    FReader: TMpConnection;
+    FWriter: TMpConnection;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Put(const Value: TPickleValue);
+    function Get: TPickleValue;
+    function Empty: Boolean;
+    procedure Close;
+  end;
+
+  TMpQueue = class
+  private
+    FReader: TMpConnection;
+    FWriter: TMpConnection;
+    FBuffer: array of TPickleValue;
+    FBufferSentinel: array of Boolean;
+    FBufferHead: Integer;
+    FCrit: TObject;
+    FWriteLock: TObject;
+    FReadLock: TObject;
+    FFeeder: TObject;
+    FOpid: Int64;
+    FClosed: Boolean;
+    FMaxsize: Int64;
+    FSemCount: Int64;
+    FJoinCancelled: Boolean;
+    FFeederError: string;
+    class var FRegistry: array of TMpQueue;
+    function ClosedMessage(const Suffix: string): string;
+    procedure EnsureFeeder;
+    procedure Enqueue(const Value: TPickleValue;
+      Sentinel: Boolean);
+    function Dequeue(out Value: TPickleValue;
+      out Sentinel: Boolean): Boolean;
+    procedure SemAcquire(Block: Boolean;
+      TimeoutMs: Int64);
+    procedure SemRelease;
+  public
+    constructor Create(Maxsize: Integer = 0);
+    destructor Destroy; override;
+    property FeederError: string read FFeederError;
+    procedure Put(const Value: TPickleValue;
+      Block: Boolean = True; TimeoutMs: Int64 = -1);
+    procedure PutNowait(const Value: TPickleValue);
+    function Get(Block: Boolean = True;
+      TimeoutMs: Int64 = -1): TPickleValue;
+    function GetNowait: TPickleValue;
+    function Qsize: Integer;
+    function Empty: Boolean;
+    function Full: Boolean;
+    procedure Close;
+    procedure JoinThread;
+    procedure CancelJoinThread;
+    class procedure FlushAll;
+  end;
+
 function MpGetAllStartMethods: TStringArray;
 function MpGetContext(const Method: string = ''): TMpContext;
 function MpGetStartMethod(AllowNone: Boolean): string;
@@ -147,7 +220,7 @@ procedure MpFreezeSupport;
 implementation
 
 uses
-  Os, StringX;
+  Os, StringX, SyncObjs;
 
 function c_fork: Longint; cdecl; external 'c' name 'fork';
 function c__exit(status: Longint): Longint;
@@ -355,9 +428,11 @@ begin
       B := StrToBytesM(Msg);
       if System.Length(B) > 0 then
         c_write(2, @B[0], System.Length(B));
+      TMpQueue.FlushAll;
       c__exit(1);
     end;
   end;
+  TMpQueue.FlushAll;
   c__exit(0);
 end;
 
@@ -829,6 +904,527 @@ end;
 
 procedure MpFreezeSupport;
 begin
+end;
+
+{ ---- queues ---- }
+
+function TMpContext.NewQueue(
+  Maxsize: Integer = 0): TMpQueue;
+begin
+  Result := TMpQueue.Create(Maxsize);
+end;
+
+function TMpContext.NewSimpleQueue: TMpSimpleQueue;
+begin
+  Result := TMpSimpleQueue.Create;
+end;
+
+constructor TMpSimpleQueue.Create;
+var
+  R, W: TMpConnection;
+begin
+  inherited Create;
+  MpPipe(False, R, W);
+  FReader := R;
+  FWriter := W;
+end;
+
+destructor TMpSimpleQueue.Destroy;
+begin
+  FReader.Free;
+  FWriter.Free;
+  inherited Destroy;
+end;
+
+procedure TMpSimpleQueue.Put(const Value: TPickleValue);
+var
+  Data: TByteArray;
+begin
+  if FWriter.FClosed then
+    raise EMpOSError.Create('handle is closed');
+  Data := PickleDumps(Value, 4);
+  FWriter.SendBytes(Data);
+end;
+
+function TMpSimpleQueue.Get: TPickleValue;
+var
+  Data: TByteArray;
+begin
+  Data := FReader.RecvBytes;
+  Result := PickleLoads(Data);
+end;
+
+function TMpSimpleQueue.Empty: Boolean;
+begin
+  Result := not FReader.Poll(0.0);
+end;
+
+procedure TMpSimpleQueue.Close;
+begin
+  FReader.Close;
+  FWriter.Close;
+end;
+
+type
+  TQueueFeeder = class(TThread)
+  public
+    Q: TMpQueue;
+    procedure Execute; override;
+  end;
+
+procedure TQueueFeeder.Execute;
+var
+  Crit: TCriticalSection;
+  WLock: TCriticalSection;
+  Val: TPickleValue;
+  IsSentinel: Boolean;
+  Data: TByteArray;
+begin
+  Crit := TCriticalSection(Q.FCrit);
+  WLock := TCriticalSection(Q.FWriteLock);
+  while True do
+  begin
+    Crit.Acquire;
+    if not Q.Dequeue(Val, IsSentinel) then
+    begin
+      Crit.Release;
+      Sleep(1);
+      Continue;
+    end;
+    Crit.Release;
+    if IsSentinel then
+    begin
+      Q.FReader.Close;
+      Q.FWriter.Close;
+      Break;
+    end;
+    try
+      Data := PickleDumps(Val, 4);
+      WLock.Acquire;
+      try
+        Q.FWriter.SendBytes(Data);
+      finally
+        WLock.Release;
+      end;
+    except
+      on E: Exception do
+      begin
+        Q.FFeederError := E.ClassName + ': ' +
+          E.Message;
+        Break;
+      end;
+    end;
+  end;
+end;
+
+function LowerHexPtr(V: PtrUInt): string; forward;
+
+function TMpQueue.ClosedMessage(
+  const Suffix: string): string;
+begin
+  Result := 'Queue <multiprocessing.queues.Queue object at 0x' +
+    LowerHexPtr(PtrUInt(Self)) + '> ' + Suffix;
+end;
+
+function LowerHexPtr(V: PtrUInt): string;
+const
+  HD: string = '0123456789abcdef';
+var
+  Tmp: string;
+  Started: Boolean;
+  I: Integer;
+  D: Integer;
+begin
+  if V = 0 then
+    Exit('0');
+  Tmp := '';
+  Started := False;
+  for I := 15 downto 0 do
+  begin
+    D := Integer((V shr (I * 4)) and 15);
+    if (D <> 0) or Started then
+    begin
+      Tmp := Tmp + HD[D + 1];
+      Started := True;
+    end;
+  end;
+  Result := Tmp;
+end;
+
+constructor TMpQueue.Create(Maxsize: Integer = 0);
+var
+  R, W: TMpConnection;
+begin
+  inherited Create;
+  MpPipe(False, R, W);
+  FReader := R;
+  FWriter := W;
+  FBuffer := nil;
+  FBufferSentinel := nil;
+  FBufferHead := 0;
+  FCrit := TCriticalSection.Create;
+  FWriteLock := TCriticalSection.Create;
+  FReadLock := TCriticalSection.Create;
+  FFeeder := nil;
+  FOpid := c_getpid;
+  FClosed := False;
+  if Maxsize <= 0 then
+    FMaxsize := 0
+  else
+    FMaxsize := Maxsize;
+  FSemCount := 0;
+  FJoinCancelled := False;
+  FFeederError := '';
+  SetLength(FRegistry, System.Length(FRegistry) + 1);
+  FRegistry[High(FRegistry)] := Self;
+end;
+
+destructor TMpQueue.Destroy;
+var
+  Feeder: TQueueFeeder;
+  I, W: Integer;
+begin
+  W := 0;
+  for I := 0 to High(FRegistry) do
+    if FRegistry[I] <> Self then
+    begin
+      FRegistry[W] := FRegistry[I];
+      Inc(W);
+    end;
+  SetLength(FRegistry, W);
+  if FFeeder <> nil then
+  begin
+    Enqueue(PickleNone, True);
+    Feeder := TQueueFeeder(FFeeder);
+    Feeder.WaitFor;
+    Feeder.Free;
+    FFeeder := nil;
+  end;
+  FReader.Free;
+  FWriter.Free;
+  FCrit.Free;
+  FWriteLock.Free;
+  FReadLock.Free;
+  inherited Destroy;
+end;
+
+procedure TMpQueue.EnsureFeeder;
+var
+  PidNow: Int64;
+begin
+  PidNow := c_getpid;
+  if PidNow <> FOpid then
+  begin
+    FBuffer := nil;
+    FBufferSentinel := nil;
+    FBufferHead := 0;
+    FFeeder := nil;
+    FJoinCancelled := False;
+    FClosed := False;
+    FSemCount := 0;
+    FOpid := PidNow;
+  end;
+  if FFeeder = nil then
+  begin
+    FFeeder := TQueueFeeder.Create(True);
+    TQueueFeeder(FFeeder).Q := Self;
+    TQueueFeeder(FFeeder).Start;
+  end;
+end;
+
+procedure TMpQueue.Enqueue(const Value: TPickleValue;
+  Sentinel: Boolean);
+var
+  N: Integer;
+begin
+  N := System.Length(FBuffer);
+  SetLength(FBuffer, N + 1);
+  SetLength(FBufferSentinel, N + 1);
+  FBuffer[N] := Value;
+  FBufferSentinel[N] := Sentinel;
+end;
+
+function TMpQueue.Dequeue(out Value: TPickleValue;
+  out Sentinel: Boolean): Boolean;
+begin
+  Result := False;
+  Value := PickleNone;
+  Sentinel := False;
+  if FBufferHead >= System.Length(FBuffer) then
+    Exit;
+  Value := FBuffer[FBufferHead];
+  Sentinel := FBufferSentinel[FBufferHead];
+  Inc(FBufferHead);
+  if FBufferHead >= System.Length(FBuffer) then
+  begin
+    SetLength(FBuffer, 0);
+    SetLength(FBufferSentinel, 0);
+    FBufferHead := 0;
+  end;
+  Result := True;
+end;
+
+procedure TMpQueue.SemAcquire(Block: Boolean;
+  TimeoutMs: Int64);
+var
+  Crit: TCriticalSection;
+  Deadline: UInt64;
+  Got: Boolean;
+begin
+  if FMaxsize <= 0 then
+    Exit;
+  Crit := TCriticalSection(FCrit);
+  if not Block then
+  begin
+    Crit.Acquire;
+    try
+      if FSemCount < FMaxsize then
+      begin
+        Inc(FSemCount);
+        Exit;
+      end;
+    finally
+      Crit.Release;
+    end;
+    raise EMpFullError.Create('');
+  end;
+  if TimeoutMs >= 0 then
+    Deadline := GetTickCount64 + UInt64(TimeoutMs)
+  else
+    Deadline := 0;
+  while True do
+  begin
+    Got := False;
+    Crit.Acquire;
+    try
+      if FSemCount < FMaxsize then
+      begin
+        Inc(FSemCount);
+        Got := True;
+      end;
+    finally
+      Crit.Release;
+    end;
+    if Got then
+      Exit;
+    if (TimeoutMs >= 0) and
+      (GetTickCount64 >= Deadline) then
+      raise EMpFullError.Create('');
+    Sleep(1);
+  end;
+end;
+
+procedure TMpQueue.SemRelease;
+var
+  Crit: TCriticalSection;
+begin
+  Crit := TCriticalSection(FCrit);
+  Crit.Acquire;
+  try
+    if FSemCount > 0 then
+      Dec(FSemCount);
+  finally
+    Crit.Release;
+  end;
+end;
+
+procedure TMpQueue.Put(const Value: TPickleValue;
+  Block: Boolean = True; TimeoutMs: Int64 = -1);
+var
+  Crit: TCriticalSection;
+begin
+  if FClosed then
+    raise EMpValueError.Create(
+      ClosedMessage('is closed'));
+  SemAcquire(Block, TimeoutMs);
+  Crit := TCriticalSection(FCrit);
+  Crit.Acquire;
+  try
+    EnsureFeeder;
+    Enqueue(Value, False);
+  finally
+    Crit.Release;
+  end;
+end;
+
+procedure TMpQueue.PutNowait(const Value: TPickleValue);
+begin
+  Put(Value, False, 0);
+end;
+
+function TMpQueue.Get(Block: Boolean = True;
+  TimeoutMs: Int64 = -1): TPickleValue;
+var
+  RLock: TCriticalSection;
+  Deadline: UInt64;
+  Data: TByteArray;
+  RemainingMs: Int64;
+  GotLock: Boolean;
+begin
+  if FClosed then
+    raise EMpValueError.Create(
+      ClosedMessage('is closed'));
+  RLock := TCriticalSection(FReadLock);
+  if Block and (TimeoutMs < 0) then
+  begin
+    RLock.Acquire;
+    try
+      Data := FReader.RecvBytes;
+    finally
+      RLock.Release;
+    end;
+    SemRelease;
+    Result := PickleLoads(Data);
+    Exit;
+  end;
+  if Block then
+    Deadline := GetTickCount64 + UInt64(TimeoutMs)
+  else
+    Deadline := GetTickCount64;
+  GotLock := False;
+  while True do
+  begin
+    if RLock.TryEnter then
+    begin
+      GotLock := True;
+      Break;
+    end;
+    if GetTickCount64 >= Deadline then
+      Break;
+    Sleep(1);
+  end;
+  if not GotLock then
+    raise EMpEmptyError.Create('');
+  try
+    while True do
+    begin
+      if Block then
+      begin
+        if GetTickCount64 >= Deadline then
+          raise EMpEmptyError.Create('');
+        RemainingMs := Int64(Deadline - GetTickCount64);
+        if FReader.Poll(RemainingMs / 1000.0) then
+          Break;
+      end
+      else
+      begin
+        if not FReader.Poll(0.0) then
+          raise EMpEmptyError.Create('');
+        Break;
+      end;
+    end;
+    Data := FReader.RecvBytes;
+  finally
+    RLock.Release;
+  end;
+  SemRelease;
+  Result := PickleLoads(Data);
+end;
+
+function TMpQueue.GetNowait: TPickleValue;
+begin
+  Result := Get(False, 0);
+end;
+
+function TMpQueue.Qsize: Integer;
+var
+  Crit: TCriticalSection;
+begin
+  Crit := TCriticalSection(FCrit);
+  Crit.Acquire;
+  try
+    Result := Integer(FSemCount);
+  finally
+    Crit.Release;
+  end;
+end;
+
+function TMpQueue.Empty: Boolean;
+begin
+  Result := not FReader.Poll(0.0);
+end;
+
+function TMpQueue.Full: Boolean;
+var
+  Crit: TCriticalSection;
+begin
+  if FMaxsize <= 0 then
+    Exit(False);
+  Crit := TCriticalSection(FCrit);
+  Crit.Acquire;
+  try
+    Result := FSemCount >= FMaxsize;
+  finally
+    Crit.Release;
+  end;
+end;
+
+procedure TMpQueue.Close;
+var
+  Crit: TCriticalSection;
+begin
+  if FClosed then
+    Exit;
+  FClosed := True;
+  Crit := TCriticalSection(FCrit);
+  Crit.Acquire;
+  try
+    Enqueue(PickleNone, True);
+  finally
+    Crit.Release;
+  end;
+end;
+
+procedure TMpQueue.JoinThread;
+var
+  Feeder: TQueueFeeder;
+begin
+  if not FClosed then
+    raise EMpAssertionError.Create(
+      ClosedMessage('not closed'));
+  if FJoinCancelled then
+    Exit;
+  if FFeeder <> nil then
+  begin
+    Feeder := TQueueFeeder(FFeeder);
+    Feeder.WaitFor;
+    Feeder.Free;
+    FFeeder := nil;
+  end;
+end;
+
+procedure TMpQueue.CancelJoinThread;
+begin
+  FJoinCancelled := True;
+end;
+
+class procedure TMpQueue.FlushAll;
+var
+  I: Integer;
+  Q: TMpQueue;
+  Feeder: TQueueFeeder;
+  Crit: TCriticalSection;
+  PidNow: Int64;
+begin
+  PidNow := c_getpid;
+  for I := 0 to High(FRegistry) do
+  begin
+    Q := FRegistry[I];
+    if (Q = nil) or (Q.FOpid <> PidNow) or
+      (Q.FFeeder = nil) then
+      Continue;
+    Crit := TCriticalSection(Q.FCrit);
+    Crit.Acquire;
+    try
+      Q.Enqueue(PickleNone, True);
+    finally
+      Crit.Release;
+    end;
+    Feeder := TQueueFeeder(Q.FFeeder);
+    Feeder.WaitFor;
+    Feeder.Free;
+    Q.FFeeder := nil;
+  end;
 end;
 
 end.

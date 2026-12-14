@@ -6,7 +6,7 @@ program test_Multiprocessing;
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, PyTypes, StringX, Json, BigNum, Pickle,
+uses cthreads, SysUtils, Classes, PyTypes, StringX, Json, BigNum, Pickle,
   Multiprocessing;
 var Acc: string;
 var PassCount, FailCount: Integer;
@@ -15,15 +15,21 @@ var I: Integer;
 var Ctx: TMpContext;
 var RConn, WConn: TMpConnection;
 var Proc, Proc2: TMpProcess;
+var Q: TMpQueue;
+var SQ: TMpSimpleQueue;
 var PVal: TPickleValue;
 type
   TTargets = class
     Conn: TMpConnection;
+    Q: TMpQueue;
+    SQ: TMpSimpleQueue;
     procedure TargetSend(const Args: TStringArray);
     procedure TargetEcho(const Args: TStringArray);
     procedure TargetList(const Args: TStringArray);
     procedure TargetSleep(const Args: TStringArray);
     procedure TargetDaemonChild(const Args: TStringArray);
+    procedure TargetQueuePut(const Args: TStringArray);
+    procedure TargetSimplePut(const Args: TStringArray);
   end;
 var Targets: TTargets;
 function StrBytesOf(const S: string): TByteArray;
@@ -103,6 +109,14 @@ begin
   P2.Join;
   C2.Free;
 end;
+procedure TTargets.TargetQueuePut(const Args: TStringArray);
+begin
+  Q.Put(PickleStr(Args[0]));
+end;
+procedure TTargets.TargetSimplePut(const Args: TStringArray);
+begin
+  SQ.Put(PickleStr(Args[0]));
+end;
 function PickleReprOf(const V: TPickleValue): string;
 var J: Integer;
 begin
@@ -158,6 +172,8 @@ begin
   else if E is EMpAssertionError then Result := 'AssertionError ' + E.Message
   else if E is EMpEOFError then Result := 'EOFError ' + E.Message
   else if E is EMpOSError then Result := 'OSError ' + E.Message
+  else if E is EMpEmptyError then Result := 'Empty ' + E.Message
+  else if E is EMpFullError then Result := 'Full ' + E.Message
   else Result := 'Other ' + E.ClassName + ' ' + E.Message;
 end;
 procedure AddLog(const S: string);
@@ -685,6 +701,324 @@ begin
   Targets.Free;
   Ctx.Free;
 
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  Targets := TTargets.Create;
+  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
+  try
+    SQ := Ctx.NewSimpleQueue;
+    Targets.SQ := SQ;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('sqempty ' + BoolStr(SQ.Empty));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    SQ.Put(PickleStr('a'));
+    AddLog('sqput ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('sqempty ' + BoolStr(SQ.Empty));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := SQ.Get;
+    AddLog('sqget ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('sqempty ' + BoolStr(SQ.Empty));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    SQ.Close;
+    AddLog('sqclose ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    SQ.Put(PickleStr('x'));
+    AddLog('sqput ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'sqempty True' + Chr(10) + 'sqput ok' + Chr(10) + 'sqempty False' + Chr(10) + 'sqget ''a''' + Chr(10) + 'sqempty True' + Chr(10) + 'sqclose ok' + Chr(10) + 'ERR OSError handle is closed');
+  if Proc <> nil then Proc.Free;
+  if Q <> nil then Q.Free;
+  if SQ <> nil then SQ.Free;
+  Targets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  Targets := TTargets.Create;
+  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
+  try
+    SQ := Ctx.NewSimpleQueue;
+    Targets.SQ := SQ;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Proc := Ctx.NewProcess(@Targets.TargetSimplePut, 'SQWorker', ['from-child']);
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Proc.Start;
+    AddLog('started ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := SQ.Get;
+    AddLog('sqget ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Proc.Join;
+    AddLog('joined ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('info name=' + PythonReprStr(Proc.Name) + ' exit=' + ExitRepr(Proc));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'started ok' + Chr(10) + 'sqget ''from-child''' + Chr(10) + 'joined ok' + Chr(10) + 'info name=''SQWorker'' exit=0');
+  if Proc <> nil then Proc.Free;
+  if Q <> nil then Q.Free;
+  if SQ <> nil then SQ.Free;
+  Targets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  Targets := TTargets.Create;
+  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
+  try
+    Q := Ctx.NewQueue(0);
+    Targets.Q := Q;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Proc := Ctx.NewProcess(@Targets.TargetQueuePut, 'QWorker', ['from-child']);
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Proc.Start;
+    AddLog('started ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.Get(True, 5000);
+    AddLog('get ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Proc.Join;
+    AddLog('joined ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.JoinThread;
+    AddLog('jointhread ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'started ok' + Chr(10) + 'get ''from-child''' + Chr(10) + 'joined ok' + Chr(10) + 'close ok' + Chr(10) + 'jointhread ok');
+  if Proc <> nil then Proc.Free;
+  if Q <> nil then Q.Free;
+  if SQ <> nil then SQ.Free;
+  Targets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  Targets := TTargets.Create;
+  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
+  try
+    Q := Ctx.NewQueue(0);
+    Targets.Q := Q;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.Get(True, 200);
+    AddLog('get ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.GetNowait;
+    AddLog('getnowait ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.PutNowait(PickleStr('x'));
+    AddLog('putnowait ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.Get(True, 5000);
+    AddLog('get ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    AddLog('empty ' + BoolStr(Q.Empty));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'ERR Empty ' + Chr(10) + 'ERR Empty ' + Chr(10) + 'putnowait ok' + Chr(10) + 'get ''x''' + Chr(10) + 'empty True');
+  if Proc <> nil then Proc.Free;
+  if Q <> nil then Q.Free;
+  if SQ <> nil then SQ.Free;
+  Targets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  Targets := TTargets.Create;
+  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
+  try
+    Q := Ctx.NewQueue(0);
+    Targets.Q := Q;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.Put(PickleStr('one'));
+    AddLog('put ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.Put(PickleStr('two'));
+    AddLog('put ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.Put(PickleStr('three'));
+    AddLog('put ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.Get;
+    AddLog('get ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.Get;
+    AddLog('get ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.Get;
+    AddLog('get ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.JoinThread;
+    AddLog('jointhread ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'put ok' + Chr(10) + 'put ok' + Chr(10) + 'put ok' + Chr(10) + 'get ''one''' + Chr(10) + 'get ''two''' + Chr(10) + 'get ''three''' + Chr(10) + 'close ok' + Chr(10) + 'jointhread ok');
+  if Proc <> nil then Proc.Free;
+  if Q <> nil then Q.Free;
+  if SQ <> nil then SQ.Free;
+  Targets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  Targets := TTargets.Create;
+  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
+  try
+    Q := Ctx.NewQueue(2);
+    Targets.Q := Q;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.PutNowait(PickleStr('a'));
+    AddLog('putnowait ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.PutNowait(PickleStr('b'));
+    AddLog('putnowait ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.PutNowait(PickleStr('c'));
+    AddLog('putnowait ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.GetNowait;
+    AddLog('getnowait ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.PutNowait(PickleStr('c'));
+    AddLog('putnowait ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.Get;
+    AddLog('get ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.Get;
+    AddLog('get ' + PickleReprOf(PVal));
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.JoinThread;
+    AddLog('jointhread ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'putnowait ok' + Chr(10) + 'putnowait ok' + Chr(10) + 'ERR Full ' + Chr(10) + 'ERR Empty ' + Chr(10) + 'ERR Full ' + Chr(10) + 'get ''a''' + Chr(10) + 'get ''b''' + Chr(10) + 'close ok' + Chr(10) + 'jointhread ok');
+  if Proc <> nil then Proc.Free;
+  if Q <> nil then Q.Free;
+  if SQ <> nil then SQ.Free;
+  Targets.Free;
+  Ctx.Free;
+  Acc := '';
+  Ctx := MpGetContext('fork');
+  Targets := TTargets.Create;
+  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
+  try
+    Q := Ctx.NewQueue(0);
+    Targets.Q := Q;
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.Put(PickleStr('a'));
+    AddLog('put ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    Q.Close;
+    AddLog('close ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  try
+    PVal := Q.Get;
+    AddLog('getclosed ok');
+  except on E: Exception do AddLog('ERR ValueError closed-queue');
+  end;
+  try
+    Q.JoinThread;
+    AddLog('jointhread ok');
+  except on E: Exception do AddLog('ERR ' + ErrCat(E));
+  end;
+  Chk(Acc, 'put ok' + Chr(10) + 'close ok' + Chr(10) + 'ERR ValueError closed-queue' + Chr(10) + 'jointhread ok');
+  if Proc <> nil then Proc.Free;
+  if Q <> nil then Q.Free;
+  if SQ <> nil then SQ.Free;
+  Targets.Free;
+  Ctx.Free;
   { Manual: Kill() sends SIGKILL; exitcode is -9. }
   Acc := '';
   Ctx := MpGetContext('fork');

@@ -763,8 +763,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   overall; see NOTICE.md): CPython 3.12 multiprocessing
   fork subset (context rules, Process over fork(2),
   Pipe/Connection framing with Pickle payloads;
-  spawn/forkserver/Pool/Queue deferred), 15/15
-  scenario tests plain + checked; differential clean.
+  spawn/forkserver/Pool deferred), 15/15 scenario
+  tests plain + checked; differential clean. Depth
+  pass same day: Queue/SimpleQueue feeder-thread
+  queues (22/22 tests plain + checked).
   **Curses done 2026-12-14** (134th unit overall; see
   NOTICE.md): CPython 3.12 curses terminfo/tparm subset
   (compiled-entry parser, tigetstr/num/flag by code,
