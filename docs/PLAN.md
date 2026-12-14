@@ -757,8 +757,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   NOTICE.md): CPython 3.12 asyncio scheduling-core
   subset (BaseEventLoop _run_once/call_soon/call_later,
   Future semantics over injected clock/poll seams; no
-  coroutines/tasks/IO registration), 16/16 scenario
-  tests plain + checked; differential clean.
+  coroutines/tasks), 16/16 scenario tests plain +
+  checked; differential clean. Depth pass same day:
+  add_reader/add_writer IO registration with libc
+  poll backend (20/20 tests plain + checked).
   **Multiprocessing done 2026-12-14** (133rd unit
   overall; see NOTICE.md): CPython 3.12 multiprocessing
   fork subset (context rules, Process over fork(2),

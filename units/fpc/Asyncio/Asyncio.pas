@@ -9,12 +9,14 @@ unit Asyncio;
     Pascal coroutine machinery in the core. Callbacks
     are objfpc method pointers taking TStringArray
     args; Future result payloads are strings.
-  - No IO registration (selector backend): the loop
-    polls through an injected TPollMethod (the role of
-    _selector.select); _process_events is a no-op and
-    call_soon_threadsafe has no wakeup backend (the
-    poller is responsible for waking). The default
-    poller does nothing.
+  - IO registration (add_reader/add_writer) works over
+    raw fds with _process_events transliterated; the
+    poll step is an injected TPollIoMethod (the role of
+    _selector.select) with a libc poll(2) default
+    backend. There is no self-pipe: with no fds and no
+    timeout the default poller sleeps briefly instead
+    of blocking, and call_soon_threadsafe has no wakeup
+    backend (the poller is responsible for waking).
   - Time comes from an injected TAsyncTimeMethod or,
     by default, GetTickCount64 milliseconds (CPython
     uses time.monotonic).
@@ -60,8 +62,11 @@ type
     const Args: TStringArray) of object;
   TDoneCallbackMethod = procedure(Fut: TFuture) of object;
   TAsyncTimeMethod = function: Double of object;
-  TAsyncPollMethod = procedure(Timeout: Double;
-    HasTimeout: Boolean) of object;
+  TAsyncFdArray = array of Longint;
+  TPollIoMethod = procedure(Timeout: Double;
+    HasTimeout: Boolean;
+    const ReadFds, WriteFds: TAsyncFdArray;
+    out ReadyRead, ReadyWrite: TAsyncFdArray) of object;
   TAsyncExceptionHandlerMethod = procedure(
     const Message: string; E: Exception) of object;
 
@@ -74,12 +79,19 @@ type
     FFutureRef: TFuture;
     FIsDoneCallback: Boolean;
     FCancelled: Boolean;
+    FIsIo: Boolean;
+    FRegistered: Boolean;
+    FInReady: Boolean;
+    FRunning: Boolean;
   public
     constructor CreateNormal(ALoop: TAsyncLoop;
       Callback: TAsyncCallbackMethod;
       const Args: TStringArray);
     constructor CreateDone(ALoop: TAsyncLoop;
       Callback: TDoneCallbackMethod; Fut: TFuture);
+    constructor CreateIo(ALoop: TAsyncLoop;
+      Callback: TAsyncCallbackMethod;
+      const Args: TStringArray);
     procedure Cancel; virtual;
     function Cancelled: Boolean;
     procedure RunHandle;
@@ -142,7 +154,10 @@ type
     FTimerCancelledCount: Int64;
     FClockResolution: Double;
     FTimeFunc: TAsyncTimeMethod;
-    FPoll: TAsyncPollMethod;
+    FPollIo: TPollIoMethod;
+    FIoFds: TAsyncFdArray;
+    FIoReaders: array of TAsyncHandle;
+    FIoWriters: array of TAsyncHandle;
     FExceptionHandler: TAsyncExceptionHandlerMethod;
     FLastExceptionInfo: string;
     FLastExceptionMessage: string;
@@ -165,6 +180,14 @@ type
       E: Exception);
     function CallSoonDoneInternal(Callback: TDoneCallbackMethod;
       Fut: TFuture): TAsyncHandle;
+    function IoIndex(Fd: Longint): Integer;
+    procedure IoEnsure(Fd: Longint);
+    procedure ProcessEvents(const ReadyRead,
+      ReadyWrite: TAsyncFdArray);
+    procedure DefaultPollIo(Timeout: Double;
+      HasTimeout: Boolean;
+      const ReadFds, WriteFds: TAsyncFdArray;
+      out ReadyRead, ReadyWrite: TAsyncFdArray);
   public
     constructor Create;
     destructor Destroy; override;
@@ -173,8 +196,8 @@ type
       read FClockResolution write FClockResolution;
     property TimeFunc: TAsyncTimeMethod
       read FTimeFunc write FTimeFunc;
-    property PollFunc: TAsyncPollMethod
-      read FPoll write FPoll;
+    property PollIoFunc: TPollIoMethod
+      read FPollIo write FPollIo;
     property ExceptionHandler: TAsyncExceptionHandlerMethod
       read FExceptionHandler write FExceptionHandler;
     property LastExceptionInfo: string
@@ -209,6 +232,14 @@ type
     procedure Stop;
     procedure Close;
     procedure NoteTimerCancelled;
+    function AddReader(Fd: Longint;
+      Callback: TAsyncCallbackMethod;
+      const Args: TStringArray): TAsyncHandle;
+    function AddWriter(Fd: Longint;
+      Callback: TAsyncCallbackMethod;
+      const Args: TStringArray): TAsyncHandle;
+    function RemoveReader(Fd: Longint): Boolean;
+    function RemoveWriter(Fd: Longint): Boolean;
   end;
 
 implementation
@@ -227,6 +258,10 @@ begin
   FFutureRef := nil;
   FIsDoneCallback := False;
   FCancelled := False;
+  FIsIo := False;
+  FRegistered := False;
+  FInReady := False;
+  FRunning := False;
 end;
 
 constructor TAsyncHandle.CreateDone(ALoop: TAsyncLoop;
@@ -240,6 +275,24 @@ begin
   FFutureRef := Fut;
   FIsDoneCallback := True;
   FCancelled := False;
+end;
+
+constructor TAsyncHandle.CreateIo(ALoop: TAsyncLoop;
+  Callback: TAsyncCallbackMethod;
+  const Args: TStringArray);
+begin
+  inherited Create;
+  FLoop := ALoop;
+  FCallback := Callback;
+  FArgs := Args;
+  FDoneCallback := nil;
+  FFutureRef := nil;
+  FIsDoneCallback := False;
+  FCancelled := False;
+  FIsIo := True;
+  FRegistered := True;
+  FInReady := False;
+  FRunning := False;
 end;
 
 procedure TAsyncHandle.Cancel;
@@ -442,7 +495,10 @@ begin
   FTimerCancelledCount := 0;
   FClockResolution := 0.000001;
   FTimeFunc := nil;
-  FPoll := nil;
+  FPollIo := nil;
+  FIoFds := nil;
+  FIoReaders := nil;
+  FIoWriters := nil;
   FExceptionHandler := nil;
   FLastExceptionInfo := '';
   FLastExceptionMessage := '';
@@ -527,12 +583,14 @@ begin
   N := System.Length(FReady);
   SetLength(FReady, N + 1);
   FReady[N] := H;
+  H.FInReady := True;
 end;
 
 function TAsyncLoop.ReadyPopLeft: TAsyncHandle;
 begin
   Result := FReady[FReadyHead];
   FReady[FReadyHead] := nil;
+  Result.FInReady := False;
   Inc(FReadyHead);
   if FReadyHead >= System.Length(FReady) then
   begin
@@ -750,6 +808,7 @@ var
   RH: TAsyncHandle;
   Kept: array of TAsyncTimerHandle;
   NK: Integer;
+  ReadFds, WriteFds, ReadyRead, ReadyWrite: TAsyncFdArray;
 begin
   SchedCount := System.Length(FScheduled);
   if (SchedCount > AsyncMinScheduledTimerHandles) and
@@ -802,8 +861,30 @@ begin
       Timeout := AsyncMaximumSelectTimeout;
     HasTimeout := True;
   end;
-  if TMethod(FPoll).Code <> nil then
-    FPoll(Timeout, HasTimeout);
+  ReadFds := nil;
+  WriteFds := nil;
+  for I := 0 to High(FIoFds) do
+  begin
+    if FIoReaders[I] <> nil then
+    begin
+      SetLength(ReadFds, System.Length(ReadFds) + 1);
+      ReadFds[High(ReadFds)] := FIoFds[I];
+    end;
+    if FIoWriters[I] <> nil then
+    begin
+      SetLength(WriteFds, System.Length(WriteFds) + 1);
+      WriteFds[High(WriteFds)] := FIoFds[I];
+    end;
+  end;
+  ReadyRead := nil;
+  ReadyWrite := nil;
+  if TMethod(FPollIo).Code <> nil then
+    FPollIo(Timeout, HasTimeout, ReadFds, WriteFds,
+      ReadyRead, ReadyWrite)
+  else
+    DefaultPollIo(Timeout, HasTimeout, ReadFds, WriteFds,
+      ReadyRead, ReadyWrite);
+  ProcessEvents(ReadyRead, ReadyWrite);
   EndTime := Time + FClockResolution;
   while System.Length(FScheduled) > 0 do
   begin
@@ -820,9 +901,11 @@ begin
     RH := ReadyPopLeft;
     if RH.Cancelled then
     begin
-      RH.Free;
+      if not (RH.FIsIo and RH.FRegistered) then
+        RH.Free;
       Continue;
     end;
+    RH.FRunning := True;
     try
       RH.RunHandle;
     except
@@ -830,7 +913,13 @@ begin
         CallExceptionHandler(
           'Exception in callback <handle>', E);
     end;
-    RH.Free;
+    RH.FRunning := False;
+    if RH.FIsIo and RH.FRegistered then
+    begin
+      { still registered: owned by the io registry }
+    end
+    else
+      RH.Free;
   end;
 end;
 
@@ -889,6 +978,9 @@ end;
 procedure TAsyncLoop.Close;
 var
   I: Integer;
+  IoHandles: array of TAsyncHandle;
+  IoInReady: array of Boolean;
+  NH: Integer;
 begin
   if FRunningFlag then
     raise EAsyncRuntimeError.Create(
@@ -896,14 +988,300 @@ begin
   if FClosed then
     Exit;
   FClosed := True;
+  IoHandles := nil;
+  IoInReady := nil;
+  NH := 0;
+  for I := 0 to High(FIoFds) do
+  begin
+    if FIoReaders[I] <> nil then
+    begin
+      SetLength(IoHandles, NH + 1);
+      SetLength(IoInReady, NH + 1);
+      IoHandles[NH] := FIoReaders[I];
+      IoInReady[NH] := FIoReaders[I].FInReady;
+      Inc(NH);
+    end;
+    if FIoWriters[I] <> nil then
+    begin
+      SetLength(IoHandles, NH + 1);
+      SetLength(IoInReady, NH + 1);
+      IoHandles[NH] := FIoWriters[I];
+      IoInReady[NH] := FIoWriters[I].FInReady;
+      Inc(NH);
+    end;
+  end;
+  FIoFds := nil;
+  FIoReaders := nil;
+  FIoWriters := nil;
   for I := FReadyHead to High(FReady) do
     FReady[I].Free;
   FReady := nil;
   FReadyHead := 0;
+  for I := 0 to NH - 1 do
+    if not IoInReady[I] then
+      IoHandles[I].Free;
   for I := 0 to High(FScheduled) do
     FScheduled[I].Free;
   FScheduled := nil;
   FTimerCancelledCount := 0;
+end;
+
+{ ---- io registration ---- }
+
+function TAsyncLoop.IoIndex(Fd: Longint): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  for I := 0 to High(FIoFds) do
+    if FIoFds[I] = Fd then
+      Exit(I);
+end;
+
+procedure TAsyncLoop.IoEnsure(Fd: Longint);
+var
+  N: Integer;
+begin
+  if IoIndex(Fd) >= 0 then
+    Exit;
+  N := System.Length(FIoFds);
+  SetLength(FIoFds, N + 1);
+  SetLength(FIoReaders, N + 1);
+  SetLength(FIoWriters, N + 1);
+  FIoFds[N] := Fd;
+  FIoReaders[N] := nil;
+  FIoWriters[N] := nil;
+end;
+
+procedure IoCompact(Loop: TAsyncLoop; Idx: Integer);
+var
+  I, N: Integer;
+begin
+  N := System.Length(Loop.FIoFds);
+  for I := Idx to N - 2 do
+  begin
+    Loop.FIoFds[I] := Loop.FIoFds[I + 1];
+    Loop.FIoReaders[I] := Loop.FIoReaders[I + 1];
+    Loop.FIoWriters[I] := Loop.FIoWriters[I + 1];
+  end;
+  SetLength(Loop.FIoFds, N - 1);
+  SetLength(Loop.FIoReaders, N - 1);
+  SetLength(Loop.FIoWriters, N - 1);
+end;
+
+function TAsyncLoop.AddReader(Fd: Longint;
+  Callback: TAsyncCallbackMethod;
+  const Args: TStringArray): TAsyncHandle;
+var
+  Idx: Integer;
+  Old: TAsyncHandle;
+begin
+  CheckClosed;
+  IoEnsure(Fd);
+  Idx := IoIndex(Fd);
+  Old := FIoReaders[Idx];
+  Result := TAsyncHandle.CreateIo(Self, Callback, Args);
+  FIoReaders[Idx] := Result;
+  if Old <> nil then
+  begin
+    Old.Cancel;
+    Old.FRegistered := False;
+    if (not Old.FInReady) and (not Old.FRunning) then
+      Old.Free;
+  end;
+end;
+
+function TAsyncLoop.AddWriter(Fd: Longint;
+  Callback: TAsyncCallbackMethod;
+  const Args: TStringArray): TAsyncHandle;
+var
+  Idx: Integer;
+  Old: TAsyncHandle;
+begin
+  CheckClosed;
+  IoEnsure(Fd);
+  Idx := IoIndex(Fd);
+  Old := FIoWriters[Idx];
+  Result := TAsyncHandle.CreateIo(Self, Callback, Args);
+  FIoWriters[Idx] := Result;
+  if Old <> nil then
+  begin
+    Old.Cancel;
+    Old.FRegistered := False;
+    if (not Old.FInReady) and (not Old.FRunning) then
+      Old.Free;
+  end;
+end;
+
+function TAsyncLoop.RemoveReader(Fd: Longint): Boolean;
+var
+  Idx: Integer;
+  H: TAsyncHandle;
+begin
+  Result := False;
+  if FClosed then
+    Exit;
+  Idx := IoIndex(Fd);
+  if Idx < 0 then
+    Exit;
+  H := FIoReaders[Idx];
+  if H = nil then
+    Exit;
+  FIoReaders[Idx] := nil;
+  H.Cancel;
+  H.FRegistered := False;
+  if (not H.FInReady) and (not H.FRunning) then
+    H.Free;
+  Result := True;
+  if FIoWriters[Idx] = nil then
+    IoCompact(Self, Idx);
+end;
+
+function TAsyncLoop.RemoveWriter(Fd: Longint): Boolean;
+var
+  Idx: Integer;
+  H: TAsyncHandle;
+begin
+  Result := False;
+  if FClosed then
+    Exit;
+  Idx := IoIndex(Fd);
+  if Idx < 0 then
+    Exit;
+  H := FIoWriters[Idx];
+  if H = nil then
+    Exit;
+  FIoWriters[Idx] := nil;
+  H.Cancel;
+  H.FRegistered := False;
+  if (not H.FInReady) and (not H.FRunning) then
+    H.Free;
+  Result := True;
+  if FIoReaders[Idx] = nil then
+    IoCompact(Self, Idx);
+end;
+
+procedure TAsyncLoop.ProcessEvents(const ReadyRead,
+  ReadyWrite: TAsyncFdArray);
+var
+  I, Idx: Integer;
+  H: TAsyncHandle;
+begin
+  for I := 0 to High(ReadyRead) do
+  begin
+    Idx := IoIndex(ReadyRead[I]);
+    if Idx < 0 then
+      Continue;
+    H := FIoReaders[Idx];
+    if H = nil then
+      Continue;
+    if H.Cancelled then
+      RemoveReader(ReadyRead[I])
+    else
+      ReadyAppend(H);
+  end;
+  for I := 0 to High(ReadyWrite) do
+  begin
+    Idx := IoIndex(ReadyWrite[I]);
+    if Idx < 0 then
+      Continue;
+    H := FIoWriters[Idx];
+    if H = nil then
+      Continue;
+    if H.Cancelled then
+      RemoveWriter(ReadyWrite[I])
+    else
+      ReadyAppend(H);
+  end;
+end;
+
+type
+  TPollFdW = record
+    Fd: Longint;
+    Events: Smallint;
+    Revents: Smallint;
+  end;
+
+function c_pollW(fds: Pointer; nfds: Longint;
+  timeout: Longint): Longint;
+  cdecl; external 'c' name 'poll';
+
+procedure TAsyncLoop.DefaultPollIo(Timeout: Double;
+  HasTimeout: Boolean;
+  const ReadFds, WriteFds: TAsyncFdArray;
+  out ReadyRead, ReadyWrite: TAsyncFdArray);
+var
+  PollFds: array of TPollFdW;
+  MergedFds: TAsyncFdArray;
+  I, J, Ms, R, NF: Integer;
+  Found: Boolean;
+begin
+  ReadyRead := nil;
+  ReadyWrite := nil;
+  PollFds := nil;
+  MergedFds := nil;
+  for I := 0 to High(ReadFds) do
+  begin
+    NF := System.Length(PollFds);
+    SetLength(PollFds, NF + 1);
+    SetLength(MergedFds, NF + 1);
+    PollFds[NF].Fd := ReadFds[I];
+    PollFds[NF].Events := 1;
+    PollFds[NF].Revents := 0;
+    MergedFds[NF] := ReadFds[I];
+  end;
+  for I := 0 to High(WriteFds) do
+  begin
+    Found := False;
+    for J := 0 to High(MergedFds) do
+      if MergedFds[J] = WriteFds[I] then
+      begin
+        PollFds[J].Events := PollFds[J].Events or 4;
+        Found := True;
+        Break;
+      end;
+    if not Found then
+    begin
+      NF := System.Length(PollFds);
+      SetLength(PollFds, NF + 1);
+      SetLength(MergedFds, NF + 1);
+      PollFds[NF].Fd := WriteFds[I];
+      PollFds[NF].Events := 4;
+      PollFds[NF].Revents := 0;
+      MergedFds[NF] := WriteFds[I];
+    end;
+  end;
+  if not HasTimeout then
+    Ms := -1
+  else
+    Ms := Longint(Trunc(Timeout * 1000.0 + 0.5));
+  if (System.Length(PollFds) = 0) and (Ms < 0) then
+  begin
+    Sleep(1);
+    Exit;
+  end;
+  if System.Length(PollFds) = 0 then
+  begin
+    R := Integer(c_pollW(nil, 0, Ms));
+    Exit;
+  end;
+  R := Integer(c_pollW(@PollFds[0], System.Length(PollFds),
+    Ms));
+  if R <= 0 then
+    Exit;
+  for I := 0 to High(PollFds) do
+  begin
+    if (PollFds[I].Revents and 1) <> 0 then
+    begin
+      SetLength(ReadyRead, System.Length(ReadyRead) + 1);
+      ReadyRead[High(ReadyRead)] := PollFds[I].Fd;
+    end;
+    if (PollFds[I].Revents and 4) <> 0 then
+    begin
+      SetLength(ReadyWrite, System.Length(ReadyWrite) + 1);
+      ReadyWrite[High(ReadyWrite)] := PollFds[I].Fd;
+    end;
+  end;
 end;
 
 end.
