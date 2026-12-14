@@ -16,10 +16,10 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 1 | repo port documents complete in-scope API |
-| subset | 116 | partial repo port; documented gaps remain |
+| subset | 117 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
-| needs backend | 6 | portable core possible; OS/external backend needed |
+| needs backend | 5 | portable core possible; OS/external backend needed |
 | out of scope | 76 | not currently targeted |
 
 Total inventoried public module names: **212**.
@@ -231,7 +231,7 @@ Total inventoried public module names: **212**.
 | `webbrowser` | out of scope | — | not currently targeted | curated scope |
 | `winreg` | out of scope | — | not currently targeted | curated scope |
 | `winsound` | out of scope | — | not currently targeted | curated scope |
-| `wsgiref` | needs backend | — | backend required | curated backend |
+| `wsgiref` | subset | Wsgiref | Headers/util/handlers over stream seams (WSGI environ, start_response/write machinery, get_environ); no socket server/validate per NOTICE | units/fpc + per-unit NOTICE/header |
 | `xdrlib` | out of scope | — | not currently targeted | curated scope |
 | `xml` | subset | ElemTree | ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite | units/fpc + per-unit NOTICE/header |
 | `xmlrpc` | subset | XmlRpc | xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE | units/fpc + per-unit NOTICE/header |

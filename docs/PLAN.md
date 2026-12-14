@@ -741,6 +741,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   FETCH/literals, quota/acl/annotation), 29/29
   scenario tests plain + checked; differential clean.
   Socket/TLS backends remain outstanding.
+  **Wsgiref done 2026-12-14** (130th unit overall; see
+  NOTICE.md): CPython 3.12 wsgiref subset (Headers,
+  util helpers, BaseHandler/SimpleHandler over stream
+  seams, get_environ, demo_app; validate and socket
+  server classes deferred), 23/23 scenario tests
+  plain + checked; differential clean.
 
 ## Roadmap priorities (2026-12-11 review)
 

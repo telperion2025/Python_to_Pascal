@@ -59,6 +59,7 @@ REPO_MODULES = {
     "poplib": ("Poplib", "subset", "POP3 client core over stream seam (USER/PASS/STAT/LIST/RETR/APOP/CAPA); no socket/TLS backend per NOTICE"),
     "nntplib": ("Nntplib", "subset", "NNTP client core over stream seam (CAPABILITIES/GROUP/STAT/ARTICLE/OVER/POST); no socket/TLS backend per NOTICE"),
     "imaplib": ("Imaplib", "subset", "IMAP4rev1 client core over stream seam (tagged/untagged/literal responses, APPEND/AUTHENTICATE/FETCH); no socket/TLS backend per NOTICE"),
+    "wsgiref": ("Wsgiref", "subset", "Headers/util/handlers over stream seams (WSGI environ, start_response/write machinery, get_environ); no socket server/validate per NOTICE"),
     "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),
