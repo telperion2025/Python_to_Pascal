@@ -10,7 +10,7 @@ program test_Subprocess;
 {$MINFPCONSTPREC 64}
 
 uses
-  cthreads, SysUtils, PyTypes, TestKit, Subprocess;
+  {$IFDEF UNIX}cthreads,{$ENDIF} SysUtils, PyTypes, TestKit, Subprocess;
 
 function SA(const V: array of string): TStringArray;
 var

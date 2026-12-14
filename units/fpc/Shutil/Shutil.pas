@@ -137,6 +137,17 @@ begin
   if Result then
   begin
     Size := SR.Size;
+    { CPython's Windows st_mode: S_IFDIR|0o777 or S_IFREG|0o666,
+      minus the write bits when the read-only attribute is set. }
+    if (SR.Attr and faDirectory) <> 0 then
+      Mode := $4000 or $1FF
+    else
+      Mode := $8000 or $1B6;
+    if (SR.Attr and faReadOnly) <> 0 then
+      Mode := Mode and not UInt64($92);
+    Mtime := Trunc((FileDateToDateTime(SR.Time) + GetLocalTimeOffset /
+      MinsPerDay - UnixDateDelta) * SecsPerDay);
+    Atime := Mtime;
     FindClose(SR);
   end;
 end;
@@ -305,7 +316,9 @@ procedure CopyStat(const Src, Dst: string; FollowSymlinks: Boolean = True);
 var
   Mode, Size, Dev, Ino: UInt64;
   A, M: Int64;
+  {$IFNDEF WINDOWS}
   U: utimbuf;
+  {$ENDIF}
 begin
   CopyMode(Src, Dst, FollowSymlinks);
   if not StatInfo(Src, FollowSymlinks, Mode, Size, A, M, Dev, Ino) then
@@ -316,8 +329,9 @@ begin
   if BaseUnix.FpUtime(PChar(Dst), @U) <> 0 then
     raise EShutilError.Create(ErrMsg(Dst));
   {$ELSE}
-  FileSetDate(Dst, DateTimeToFileDate(
-    UnixToDateTime(Int64(M))));
+  { M is UTC epoch seconds; FileSetDate takes local time. }
+  FileSetDate(Dst, DateTimeToFileDate(UnixDateDelta + M / SecsPerDay
+    - GetLocalTimeOffset / MinsPerDay));
   {$ENDIF}
 end;
 

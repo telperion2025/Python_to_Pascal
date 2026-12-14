@@ -970,9 +970,9 @@ procedure TTarFile.AddFile(const RealPath: string;
     Info: TTarInfo;
     Data: TByteArray;
     FS: TFileStream;
+    IsDir: Boolean;
     {$IFDEF UNIX}
     St: BaseUnix.Stat;
-    IsDir: Boolean;
     {$ENDIF}
   begin
     Info := TTarInfo.Create(AArc);

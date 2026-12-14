@@ -84,6 +84,41 @@ jobs:
       - name: Build and run examples
         run: sh examples/run_examples.sh
 
+  fpc-reference-windows:
+    name: FPC reference suite (units/fpc) Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Keep LF line endings (shell scripts and goldens)
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install FPC 3.2.4 with the x86_64-win64 cross compiler
+        shell: pwsh
+        run: |
+          $base = 'https://downloads.freepascal.org/fpc/dist/3.2.4/i386-win32/'
+          curl.exe -L --fail -o fpc-setup.exe "$($base)fpc-3.2.4.i386-win32.exe"
+          Start-Process -Wait -FilePath .\fpc-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
+          $index = curl.exe -sL $base
+          $cross = [regex]::Matches($index, 'href="([^"]*x86_64-win64[^"]*\.exe)"') | ForEach-Object { $_.Groups[1].Value } | Select-Object -First 1
+          if (-not $cross) { Write-Host $index; throw 'x86_64-win64 cross installer not found in index' }
+          $cross = Split-Path $cross -Leaf
+          Write-Host "cross installer: $cross"
+          curl.exe -L --fail -o fpc-cross.exe "$base$cross"
+          Start-Process -Wait -FilePath .\fpc-cross.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
+          $fpc = Get-ChildItem -Path C:\fpc -Recurse -Filter fpc.exe | Select-Object -First 1 -ExpandProperty FullName
+          Write-Host "fpc at $fpc"
+          Split-Path $fpc | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Build and run all FPC unit tests (win64)
+        shell: bash
+        env:
+          FPC_EXTRA_FLAGS: "-Px86_64"
+          FPC_SKIP_FILE: ".github/scripts/windows_skip.txt"
+        run: |
+          fpc -Px86_64 -iV -iTP -iTO
+          export FPC_SKIP_FILE="$PWD/$FPC_SKIP_FILE"
+          # Explicit -Fu list: do not rely on wildcard expansion of -Fu../*/ on Windows.
+          export FPC_DEP_FLAGS="$(for d in units/fpc/*/; do printf -- '-Fu../%s ' "$(basename "$d")"; done)"
+          sh .github/scripts/run_fpc_suite.sh units/fpc
+
   secrets-windows:
     name: Secrets Windows backend test
     runs-on: windows-latest

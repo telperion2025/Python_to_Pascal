@@ -685,28 +685,12 @@ end;
 
 { ---- _getdate ---- }
 
-type
-  TTimespecH = record
-    Sec: Int64;
-    Nsec: Int64;
-  end;
-
-function libc_clock_gettime_h(Clk: Integer;
-  TS: Pointer): Integer; cdecl;
-  external 'c' name 'clock_gettime';
-
 function HttpNowUnix: Int64;
-var
-  TS: TTimespecH;
 begin
-{$ifdef darwin}
-  if libc_clock_gettime_h(6, @TS) <> 0 then
-{$else}
-  if libc_clock_gettime_h(1, @TS) <> 0 then
-{$endif}
-    Result := 0
-  else
-    Result := TS.Sec;
+  { Wall-clock Unix time, as CPython's time.time() in http.cookies._getdate. }
+  { GetLocalTimeOffset is UTC minus local time, in minutes (FPC 3.2.2). }
+  Result := Trunc((Now + GetLocalTimeOffset / MinsPerDay - UnixDateDelta)
+    * SecsPerDay);
 end;
 
 procedure CivilFromDays(Days: Int64;

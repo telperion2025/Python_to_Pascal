@@ -234,7 +234,9 @@ begin
   Lib := HostLib;
   try
     SepC := Lib.Sep;
-    DirOnly := (Length(Pattern) > 1) and (Pattern[Length(Pattern)] = SepC);
+    { On Windows '/' is the alternate separator (ntpath.altsep). }
+    DirOnly := (Length(Pattern) > 1) and ((Pattern[Length(Pattern)] = SepC)
+      or ((SepC = '\') and (Pattern[Length(Pattern)] = '/')));
     Pat := Pattern;
     if DirOnly then
       Pat := Copy(Pat, 1, Length(Pat) - 1);
@@ -244,7 +246,8 @@ begin
     Comps := nil;
     Start := 1;
     for I := 1 to Length(Pat) + 1 do
-      if (I > Length(Pat)) or (Pat[I] = SepC) then
+      if (I > Length(Pat)) or (Pat[I] = SepC) or
+        ((SepC = '\') and (Pat[I] = '/')) then
       begin
         SetLength(Comps, Length(Comps) + 1);
         Comps[High(Comps)] := Copy(Pat, Start, I - Start);

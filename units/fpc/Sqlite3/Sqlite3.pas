@@ -288,6 +288,15 @@ begin
 end;
 
 procedure LoadLib;
+
+  function Need(const Sym: string): Pointer;
+  begin
+    Result := GetProcAddress(LibHandle, Sym);
+    if Result = nil then
+      raise ESqliteError.Create('libsqlite3 is missing ' + Sym +
+        ' (SQLite 3.37 or newer is required)');
+  end;
+
 var
   Names: array[0..3] of string;
   I: Integer;
@@ -313,63 +322,63 @@ begin
   if not Found then
     raise ESqliteError.Create(
       'libsqlite3 shared library not found');
-  fnOpen := TSqlite3Open(GetProcAddress(LibHandle, 'sqlite3_open'));
-  fnClose := TSqlite3Close(GetProcAddress(LibHandle, 'sqlite3_close'));
-  fnCloseV2 := TSqlite3Close(GetProcAddress(LibHandle, 'sqlite3_close_v2'));
+  fnOpen := TSqlite3Open(Need('sqlite3_open'));
+  fnClose := TSqlite3Close(Need('sqlite3_close'));
+  fnCloseV2 := TSqlite3Close(Need('sqlite3_close_v2'));
   fnPrepareV2 := TSqlite3PrepareV2(
-    GetProcAddress(LibHandle, 'sqlite3_prepare_v2'));
-  fnStep := TSqlite3Step(GetProcAddress(LibHandle, 'sqlite3_step'));
-  fnReset := TSqlite3Reset(GetProcAddress(LibHandle, 'sqlite3_reset'));
+    Need('sqlite3_prepare_v2'));
+  fnStep := TSqlite3Step(Need('sqlite3_step'));
+  fnReset := TSqlite3Reset(Need('sqlite3_reset'));
   fnClearBindings := TSqlite3ClearBindings(
-    GetProcAddress(LibHandle, 'sqlite3_clear_bindings'));
+    Need('sqlite3_clear_bindings'));
   fnFinalize := TSqlite3Finalize(
-    GetProcAddress(LibHandle, 'sqlite3_finalize'));
+    Need('sqlite3_finalize'));
   fnBindInt64 := TSqlite3BindInt64(
-    GetProcAddress(LibHandle, 'sqlite3_bind_int64'));
+    Need('sqlite3_bind_int64'));
   fnBindDouble := TSqlite3BindDouble(
-    GetProcAddress(LibHandle, 'sqlite3_bind_double'));
+    Need('sqlite3_bind_double'));
   fnBindText := TSqlite3BindText(
-    GetProcAddress(LibHandle, 'sqlite3_bind_text'));
+    Need('sqlite3_bind_text'));
   fnBindBlob := TSqlite3BindBlob(
-    GetProcAddress(LibHandle, 'sqlite3_bind_blob'));
+    Need('sqlite3_bind_blob'));
   fnBindNull := TSqlite3BindNull(
-    GetProcAddress(LibHandle, 'sqlite3_bind_null'));
+    Need('sqlite3_bind_null'));
   fnColumnCount := TSqlite3ColumnCount(
-    GetProcAddress(LibHandle, 'sqlite3_column_count'));
+    Need('sqlite3_column_count'));
   fnColumnType := TSqlite3ColumnType(
-    GetProcAddress(LibHandle, 'sqlite3_column_type'));
+    Need('sqlite3_column_type'));
   fnColumnInt64 := TSqlite3ColumnInt64(
-    GetProcAddress(LibHandle, 'sqlite3_column_int64'));
+    Need('sqlite3_column_int64'));
   fnColumnDouble := TSqlite3ColumnDouble(
-    GetProcAddress(LibHandle, 'sqlite3_column_double'));
+    Need('sqlite3_column_double'));
   fnColumnText := TSqlite3ColumnText(
-    GetProcAddress(LibHandle, 'sqlite3_column_text'));
+    Need('sqlite3_column_text'));
   fnColumnBlob := TSqlite3ColumnBlob(
-    GetProcAddress(LibHandle, 'sqlite3_column_blob'));
+    Need('sqlite3_column_blob'));
   fnColumnBytes := TSqlite3ColumnBytes(
-    GetProcAddress(LibHandle, 'sqlite3_column_bytes'));
+    Need('sqlite3_column_bytes'));
   fnColumnName := TSqlite3ColumnName(
-    GetProcAddress(LibHandle, 'sqlite3_column_name'));
+    Need('sqlite3_column_name'));
   fnBindParameterCount := TSqlite3BindParameterCount(
-    GetProcAddress(LibHandle, 'sqlite3_bind_parameter_count'));
+    Need('sqlite3_bind_parameter_count'));
   fnBindParameterIndex := TSqlite3BindParameterIndex(
-    GetProcAddress(LibHandle, 'sqlite3_bind_parameter_index'));
+    Need('sqlite3_bind_parameter_index'));
   fnBindParameterName := TSqlite3BindParameterName(
-    GetProcAddress(LibHandle, 'sqlite3_bind_parameter_name'));
-  fnErrmsg := TSqlite3Errmsg(GetProcAddress(LibHandle, 'sqlite3_errmsg'));
+    Need('sqlite3_bind_parameter_name'));
+  fnErrmsg := TSqlite3Errmsg(Need('sqlite3_errmsg'));
   fnChanges64 := TSqlite3Changes64(
-    GetProcAddress(LibHandle, 'sqlite3_changes64'));
+    Need('sqlite3_changes64'));
   fnTotalChanges64 := TSqlite3TotalChanges64(
-    GetProcAddress(LibHandle, 'sqlite3_total_changes64'));
+    Need('sqlite3_total_changes64'));
   fnLastInsertRowid := TSqlite3LastInsertRowid(
-    GetProcAddress(LibHandle, 'sqlite3_last_insert_rowid'));
-  fnExec := TSqlite3Exec(GetProcAddress(LibHandle, 'sqlite3_exec'));
+    Need('sqlite3_last_insert_rowid'));
+  fnExec := TSqlite3Exec(Need('sqlite3_exec'));
   fnBusyTimeout := TSqlite3BusyTimeout(
-    GetProcAddress(LibHandle, 'sqlite3_busy_timeout'));
+    Need('sqlite3_busy_timeout'));
   fnGetAutocommit := TSqlite3GetAutocommit(
-    GetProcAddress(LibHandle, 'sqlite3_get_autocommit'));
+    Need('sqlite3_get_autocommit'));
   fnLibVersion := TSqlite3LibVersion(
-    GetProcAddress(LibHandle, 'sqlite3_libversion'));
+    Need('sqlite3_libversion'));
   if (fnOpen = nil) or (fnPrepareV2 = nil) or (fnStep = nil) then
     raise ESqliteError.Create('libsqlite3 missing core symbols');
 end;

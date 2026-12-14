@@ -17,8 +17,10 @@ var
   EMsg, EClass: string;
   Caught: Boolean;
   DU: TDiskUsage;
+  {$IFDEF UNIX}
   St: BaseUnix.Stat;
   U: utimbuf;
+  {$ENDIF}
 
 procedure ResetCatch;
 begin

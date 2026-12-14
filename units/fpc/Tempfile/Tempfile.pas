@@ -214,8 +214,7 @@ begin
     {$ELSE}
     if not DirectoryExists(Result) then
     begin
-      SysUtils.MkDir(Result);
-      if DirectoryExists(Result) then
+      if SysUtils.CreateDir(Result) then
         Exit;
     end;
     {$ENDIF}

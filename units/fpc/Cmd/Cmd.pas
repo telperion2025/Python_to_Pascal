@@ -143,8 +143,10 @@ type
 
 implementation
 
+{$IFDEF UNIX}
 uses
   BaseUnix;
+{$ENDIF}
 
 type
   TFdStream = class(TStream)
@@ -159,6 +161,20 @@ type
     function GetSize: Int64; override;
   end;
 
+{$IFNDEF UNIX}
+{ Map POSIX standard descriptors onto the Windows console handles. }
+function FdToHandle(Fd: Integer): THandle;
+begin
+  case Fd of
+    0: Result := StdInputHandle;
+    1: Result := StdOutputHandle;
+    2: Result := StdErrorHandle;
+  else
+    Result := THandle(Fd);
+  end;
+end;
+{$ENDIF}
+
 constructor TFdStream.CreateFd(AFd: Integer);
 begin
   inherited Create;
@@ -167,12 +183,20 @@ end;
 
 function TFdStream.Read(var Buffer; Count: LongInt): LongInt;
 begin
+{$IFDEF UNIX}
   Result := FpRead(FFd, Buffer, NativeUInt(Count));
+{$ELSE}
+  Result := FileRead(FdToHandle(FFd), Buffer, Count);
+{$ENDIF}
 end;
 
 function TFdStream.Write(const Buffer; Count: LongInt): LongInt;
 begin
+{$IFDEF UNIX}
   Result := FpWrite(FFd, Buffer, NativeUInt(Count));
+{$ELSE}
+  Result := FileWrite(FdToHandle(FFd), Buffer, Count);
+{$ENDIF}
 end;
 
 function TFdStream.Seek(const Offset: Int64;

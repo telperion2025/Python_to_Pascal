@@ -85,10 +85,10 @@ type
 
 implementation
 
+{$IFDEF UNIX}
 uses
-  {$IFDEF UNIX}
-  BaseUnix, UnixType
-  {$ENDIF};
+  BaseUnix, UnixType;
+{$ENDIF}
 
 { ---- helpers ---- }
 

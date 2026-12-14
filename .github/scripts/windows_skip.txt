@@ -1,0 +1,35 @@
+# Units skipped by the Windows CI job (run_fpc_suite.sh FPC_SKIP_FILE).
+# Each one is POSIX-only today: it calls BaseUnix/libc directly and has no
+# Windows backend yet. Removing a line here is the to-do list for Windows
+# support; everything not listed must build and pass on Windows.
+Os              # posix module subset over BaseUnix (fd I/O, ids, fs ops)
+Stat            # FpStat/FpLstat records; Windows needs GetFileAttributesEx
+Mmap            # mmap(2); Windows needs CreateFileMapping
+Selectors       # poll/select over BaseUnix; Windows needs WSAPoll
+SocketServer    # fork/BaseUnix socket server
+Signal          # libc signal(); Windows has only a small signal subset
+Multiprocessing # fork(2)-based processes
+Getpass         # termios echo control; Windows needs SetConsoleMode
+Mailbox         # BaseUnix file locking and stat
+FileInput       # BaseUnix file ops for inplace mode
+GenericPath     # BaseUnix stat
+Platform        # uname(2)
+Dbm             # BaseUnix stat and libc umask
+Asyncio         # libc poll() for IO registration
+Imaplib         # libc localtime; test sets TZ via setenv/tzset
+NetX            # NetXSockets uses BaseUnix around the Sockets unit
+Sysconfig       # depends on Platform (uname)
+HarnessX        # depends on NetX
+Ssl             # libc close/getenv/inet_pton/signal; test uses socketpair; no Windows OpenSSL provisioning
+OnnxRuntime     # CI provisions ONNX Runtime for Linux/macOS only
+
+# Known Windows bugs (port is Windows-aware but not yet correct):
+PathLib         # joins with '/' where CPython WindowsPath uses '\'; rglob finds nothing
+Sqlite3         # access violation on the CI runner's sqlite3.dll; not yet diagnosed
+FileCmp         # dircmp report mixes '/' and '\' separators on Windows
+Netrc           # default-file probe parses a wrong file on Windows ("bad toplevel token")
+Shutil          # error-message goldens are POSIX-shaped (Windows repr doubles backslashes, WinError text)
+Subprocess      # tests run /bin/echo etc.; need Windows command goldens
+Tempfile        # missing-dir error message differs on Windows
+ZipApp          # archive byte goldens assume POSIX file attributes
+ZipImport       # archive byte goldens assume POSIX file attributes

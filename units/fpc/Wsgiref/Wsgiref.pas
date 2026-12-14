@@ -1416,16 +1416,32 @@ end;
 type
   PPCW = ^PChar;
 
+{$IFDEF UNIX}
 var
   libc_environ_varW: PPChar; external 'c' name 'environ';
+{$ENDIF}
 
 function ReadEnviron: TWsgiEnviron;
 var
+{$IFDEF UNIX}
   PP: PPChar;
+{$ELSE}
+  I: Integer;
+{$ENDIF}
   S: string;
   Eq: Integer;
 begin
   Result := TWsgiEnviron.Create;
+{$IFNDEF UNIX}
+  for I := 1 to GetEnvironmentVariableCount do
+  begin
+    S := GetEnvironmentString(I);
+    Eq := Pos('=', S);
+    if Eq > 1 then
+      Result.SetStr(Copy(S, 1, Eq - 1), Copy(S, Eq + 1,
+        System.Length(S) - Eq));
+  end;
+{$ELSE}
   PP := libc_environ_varW;
   while (PP <> nil) and (PP^ <> nil) do
   begin
@@ -1436,6 +1452,7 @@ begin
         System.Length(S) - Eq));
     Inc(PP);
   end;
+{$ENDIF}
 end;
 
 { ---- TFileWrapper ---- }

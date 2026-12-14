@@ -194,9 +194,11 @@ implementation
 uses
   Codecs, HashLib, Email;
 
+{$IFDEF UNIX}
 function libc_gethostname_h(Name: PChar;
   Len: Integer): Integer; cdecl;
   external 'c' name 'gethostname';
+{$ENDIF}
 
 { ---- byte/string helpers ---- }
 
@@ -490,10 +492,14 @@ begin
     FLocalHostname := LocalHostname
   else
   begin
+    {$IFDEF UNIX}
     if libc_gethostname_h(@Buf[0], System.Length(Buf)) = 0 then
       HN := StrPas(@Buf[0])
     else
       HN := '';
+    {$ELSE}
+    HN := GetEnvironmentVariable('COMPUTERNAME');
+    {$ENDIF}
     if Pos('.', HN) > 0 then
       FLocalHostname := HN
     else

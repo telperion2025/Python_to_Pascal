@@ -173,7 +173,7 @@ function WarnExplicit(const Msg: string;
 implementation
 
 uses
-  PyTypes, Re, BaseUnix;
+  PyTypes, Re{$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 function CategoryDisplayName(Category: TClass): string;
 begin
@@ -496,7 +496,11 @@ begin
   Off := 1;
   while Off <= Length(S) do
   begin
+    {$IFDEF UNIX}
     N := FpWrite(2, S[Off], Length(S) - Off + 1);
+    {$ELSE}
+    N := FileWrite(StdErrorHandle, S[Off], Length(S) - Off + 1);
+    {$ENDIF}
     if N <= 0 then
       Break;
     Inc(Off, N);
