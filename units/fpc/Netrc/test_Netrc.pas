@@ -19,12 +19,14 @@ var
   E1: TStringArray;
   PE: ENetrcParseError;
 
+{$IFDEF UNIX}
 function libc_setenv(Name, Value: string;
   Overwrite: Integer): Integer; cdecl;
   external 'c' name 'setenv';
 
 function libc_unsetenv(Name: string): Integer; cdecl;
   external 'c' name 'unsetenv';
+{$ENDIF}
 
 procedure ResetCatch;
 begin
@@ -225,6 +227,7 @@ begin
   CheckStr('bad toplevel token ''x'' (None, line 2)', EMsg,
     'from text error golden');
 
+  {$IFDEF UNIX}
   { security check on default ~/.netrc (probed) }
   OldHome := GetEnvironmentVariable('HOME');
   HomeDir := IncludeTrailingPathDelimiter(Scratch) + 'home';
@@ -262,6 +265,7 @@ begin
     libc_setenv('HOME', OldHome, 1)
   else
     libc_unsetenv('HOME');
+  {$ENDIF}
 
   if TestFinish <> 0 then
     Halt(1);

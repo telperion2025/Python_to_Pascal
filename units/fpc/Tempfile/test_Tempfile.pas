@@ -38,7 +38,7 @@ var
 begin
   Result := P;
   for I := Length(P) downto 1 do
-    if P[I] = '/' then
+    if (P[I] = '/') {$IFDEF WINDOWS}or (P[I] = '\'){$ENDIF} then
     begin
       Result := System.Copy(P, I + 1, Length(P) - I);
       Exit;

@@ -317,7 +317,11 @@ begin
     if P.Running then
     begin
       {$IFDEF UNIX}
+      {$IFDEF UNIX}
       BaseUnix.FpKill(P.ProcessID, 15);
+      {$ELSE}
+      P.Terminate(15);
+      {$ENDIF}
       {$ELSE}
       P.Terminate(0);
       {$ENDIF}
@@ -365,7 +369,11 @@ begin
       NowMs := GetTickCount64;
       if NowMs >= Deadline then
       begin
+        {$IFDEF UNIX}
         BaseUnix.FpKill(P.ProcessID, 9);
+        {$ELSE}
+        P.Terminate(9);
+        {$ENDIF}
         P.WaitOnExit(5000);
         Break;
       end;
@@ -425,7 +433,11 @@ begin
       NowMs := GetTickCount64;
       if NowMs >= Deadline then
       begin
+        {$IFDEF UNIX}
         BaseUnix.FpKill(P.ProcessID, 9);
+        {$ELSE}
+        P.Terminate(9);
+        {$ENDIF}
         P.WaitOnExit(5000);
         if Assigned(FOutThread) then
           FOutThread.WaitFor;
@@ -516,7 +528,11 @@ begin
   {$IFDEF UNIX}
   { SIGTERM, sent directly (see header: TProcess.Terminate
     breaks WaitOnExit on FPC 3.2.2). }
+  {$IFDEF UNIX}
   BaseUnix.FpKill(TProcess(FProc).ProcessID, 15);
+  {$ELSE}
+  TProcess(FProc).Terminate(15);
+  {$ENDIF}
   {$ELSE}
   TProcess(FProc).Terminate(0);
   {$ENDIF}
@@ -524,7 +540,11 @@ end;
 
 procedure TPopen.Kill;
 begin
+  {$IFDEF UNIX}
   BaseUnix.FpKill(TProcess(FProc).ProcessID, 9);
+  {$ELSE}
+  TProcess(FProc).Terminate(9);
+  {$ENDIF}
 end;
 
 function RunCmd(const Cmd: TStringArray; const Input: string = '';

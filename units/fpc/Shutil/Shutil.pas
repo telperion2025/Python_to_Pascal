@@ -137,6 +137,17 @@ begin
   if Result then
   begin
     Size := SR.Size;
+    { CPython's Windows st_mode: S_IFDIR|0o777 or S_IFREG|0o666,
+      minus the write bits when the read-only attribute is set. }
+    if (SR.Attr and faDirectory) <> 0 then
+      Mode := $4000 or $1FF
+    else
+      Mode := $8000 or $1B6;
+    if (SR.Attr and faReadOnly) <> 0 then
+      Mode := Mode and not UInt64($92);
+    Mtime := Trunc((FileDateToDateTime(SR.Time) + GetLocalTimeOffset /
+      MinsPerDay - UnixDateDelta) * SecsPerDay);
+    Atime := Mtime;
     FindClose(SR);
   end;
 end;

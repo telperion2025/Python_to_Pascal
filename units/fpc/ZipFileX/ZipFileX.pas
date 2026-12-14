@@ -996,6 +996,30 @@ begin
       Exit;
     end;
   end;
+  {$ELSE}
+  if FileAge(RealPath, DT) then
+  begin
+    DecodeDateTime(DT, YW, MoW, DW, HW, MiW, SW, MSecTmp);
+    Info.Year := YW;
+    Info.Month := MoW;
+    Info.Day := DW;
+    Info.Hour := HW;
+    Info.Minute := MiW;
+    Info.Second := SW;
+  end;
+  if DirectoryExists(RealPath) then
+  begin
+    { S_IFDIR|0o777 in the high word plus the MS-DOS directory bit. }
+    Info.ExternalAttr := (UInt32($41FF) shl 16) or $10;
+    if (Length(Arc) = 0) or (Arc[Length(Arc)] <> '/') then
+      Info.Filename := Arc + '/';
+    Info.CompressType := ZIP_STORED;
+    WriteEntryData(Info, nil);
+    SetLength(FEntries, Length(FEntries) + 1);
+    FEntries[High(FEntries)] := Info;
+    Exit;
+  end;
+  Info.ExternalAttr := UInt32($81B6) shl 16;
   {$ENDIF}
   Info.CompressType := FCompression;
   FS := TFileStream.Create(RealPath, fmOpenRead or fmShareDenyNone);
