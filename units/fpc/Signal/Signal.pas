@@ -282,6 +282,10 @@ begin
     SIG_IO: Name := 'SIGIO';
     SIG_PWR: Name := 'SIGPWR';
 {$endif}
+{$ifndef darwin}
+    SIG_RTMIN: Name := 'SIGRTMIN';
+    SIG_RTMAX: Name := 'SIGRTMAX';
+{$endif}
   else
     Name := '';
     Result := False;
