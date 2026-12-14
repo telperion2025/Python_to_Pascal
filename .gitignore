@@ -3,8 +3,7 @@
 *.exe
 *.a
 lib/
-!units/fpc/OnnxRuntime/lib/
-!units/fpc/OnnxRuntime/lib/**
+units/fpc/OnnxRuntime/lib/
 # test runner binaries only - sources are test_*.pas and must be tracked
 test_*
 !test_*.pas

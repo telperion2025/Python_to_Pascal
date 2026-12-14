@@ -54,7 +54,7 @@ begin
   FailCount := 0;
   ExeDir := ExtractFilePath(ParamStr(0));
 
-  Check(LoadOnnxRuntime, 'load vendored runtime golden');
+  Check(LoadOnnxRuntime, 'load downloaded runtime golden');
   Check(OnnxRuntimeLoaded, 'loaded flag golden');
   CheckStr('1.20.0', OnnxRuntimeVersion, 'runtime version golden');
 

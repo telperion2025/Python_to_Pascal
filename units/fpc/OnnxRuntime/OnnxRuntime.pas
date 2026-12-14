@@ -1,14 +1,19 @@
 unit OnnxRuntime;
 
 { OnnxRuntime - Pascal binding for the ONNX Runtime C API
-  (vendored binary, version 1.20.0).
+  (native library version 1.20.0, loaded dynamically).
 
-  The native library is vendored in lib/linux-x86_64/ and
-  lib/darwin-x86_64/ (MIT-licensed, see lib/LICENSE.txt)
-  and loaded dynamically through the OrtGetApiBase entry
-  point (ORT_API_VERSION 20). ortapi.inc holds the OrtApi
-  function-pointer table layout for 1.20.0 generated from
-  onnxruntime_c_api.h.
+  The native library is NOT vendored in git: download the
+  pinned official 1.20.0 release tarball for your platform
+  (onnxruntime-linux-x64 / onnxruntime-osx-x86_64 /
+  onnxruntime-osx-arm64), verify its SHA-256 (see
+  NOTICE.md), and place libonnxruntime.so.1.20.0 /
+  libonnxruntime.1.20.0.dylib under lib/<platform>/ (or
+  point ORT_LIB_PATH at it). CI does exactly this.
+  MIT-licensed (see LICENSE.txt). Loaded dynamically
+  through the OrtGetApiBase entry point (ORT_API_VERSION
+  20). ortapi.inc holds the OrtApi function-pointer table
+  layout for 1.20.0 generated from onnxruntime_c_api.h.
 
   API subset: environment/session-options/session
   lifecycle (from file or memory), CPU tensor creation
@@ -21,9 +26,8 @@ unit OnnxRuntime;
   - Library lookup order in LoadOnnxRuntime: explicit
     path, ORT_LIB_PATH env var (file or directory),
     <exe-dir>/lib/<platform>/, ./lib/<platform>/, then the
-    system loader search. Only linux-x86_64 and
-    darwin-x86_64 binaries are vendored; other targets
-    must supply ORT_LIB_PATH.
+    system loader search. Without a downloaded library
+    the binding raises EOnnxError at load time.
   - The OrtEnv is a process singleton with wrapper-side
     refcounting (CreateEnv returns the same instance).
   - Input tensors own a copy of their backing bytes for
