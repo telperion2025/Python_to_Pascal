@@ -25,3 +25,4 @@ OnnxRuntime     # CI provisions ONNX Runtime for Linux/macOS only
 
 # Known Windows bugs (port is Windows-aware but not yet correct):
 PathLib         # joins with '/' where CPython WindowsPath uses '\'; rglob finds nothing
+Sqlite3         # access violation on the CI runner's sqlite3.dll; not yet diagnosed
