@@ -305,7 +305,9 @@ procedure CopyStat(const Src, Dst: string; FollowSymlinks: Boolean = True);
 var
   Mode, Size, Dev, Ino: UInt64;
   A, M: Int64;
+  {$IFNDEF WINDOWS}
   U: utimbuf;
+  {$ENDIF}
 begin
   CopyMode(Src, Dst, FollowSymlinks);
   if not StatInfo(Src, FollowSymlinks, Mode, Size, A, M, Dev, Ino) then
@@ -316,8 +318,9 @@ begin
   if BaseUnix.FpUtime(PChar(Dst), @U) <> 0 then
     raise EShutilError.Create(ErrMsg(Dst));
   {$ELSE}
-  FileSetDate(Dst, DateTimeToFileDate(
-    UnixToDateTime(Int64(M))));
+  { M is UTC epoch seconds; FileSetDate takes local time. }
+  FileSetDate(Dst, DateTimeToFileDate(UnixDateDelta + M / SecsPerDay
+    - GetLocalTimeOffset / MinsPerDay));
   {$ENDIF}
 end;
 

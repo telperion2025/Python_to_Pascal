@@ -71,6 +71,22 @@ function RepeatStmt(Stmt: TStmtProc;
 
 implementation
 
+{$IFDEF WINDOWS}
+function QueryPerformanceCounter(out Count: Int64): LongBool;
+  stdcall; external 'kernel32.dll';
+function QueryPerformanceFrequency(out Freq: Int64): LongBool;
+  stdcall; external 'kernel32.dll';
+
+function DefaultTimer: Double;
+var
+  C, F: Int64;
+begin
+  if not QueryPerformanceFrequency(F) or (F = 0) or
+    not QueryPerformanceCounter(C) then
+    Exit(0);
+  Result := C / F;
+end;
+{$ELSE}
 type
   TTimespec = record
     Sec: Int64;
@@ -93,6 +109,7 @@ begin
     Exit(0);
   Result := Double(TS.Sec) + Double(TS.Nsec) * 1.0E-9;
 end;
+{$ENDIF}
 
 constructor TTimer.Create(Stmt: TStmtProc;
   Setup: TStmtProc; TimerFunc: TTimerFunc);

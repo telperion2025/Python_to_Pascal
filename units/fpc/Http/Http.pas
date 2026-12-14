@@ -688,7 +688,9 @@ end;
 function HttpNowUnix: Int64;
 begin
   { Wall-clock Unix time, as CPython's time.time() in http.cookies._getdate. }
-  Result := Trunc((LocalTimeToUniversal(Now) - UnixDateDelta) * SecsPerDay);
+  { GetLocalTimeOffset is UTC minus local time, in minutes (FPC 3.2.2). }
+  Result := Trunc((Now + GetLocalTimeOffset / MinsPerDay - UnixDateDelta)
+    * SecsPerDay);
 end;
 
 procedure CivilFromDays(Days: Int64;

@@ -116,8 +116,10 @@ function CheckOutputCmd(const Cmd: TStringArray;
 
 implementation
 
+{$IFDEF UNIX}
 uses
-  {$IFDEF UNIX}BaseUnix{$ENDIF};
+  BaseUnix;
+{$ENDIF}
 
 function CmdRepr(const Cmd: TStringArray): string;
 var
