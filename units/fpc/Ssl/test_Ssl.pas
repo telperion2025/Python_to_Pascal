@@ -6,7 +6,7 @@ program test_Ssl;
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses cthreads, SysUtils, Classes, PyTypes, StringX, Ssl;
+uses {$IFDEF UNIX}cthreads,{$ENDIF} SysUtils, Classes, PyTypes, StringX, Ssl;
 var Acc: string;
 var PassCount, FailCount: Integer;
 var Ctx: TSSLContext;

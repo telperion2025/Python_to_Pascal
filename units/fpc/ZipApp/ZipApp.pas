@@ -67,7 +67,7 @@ function GetInterpreterEx(const Archive: string;
 implementation
 
 uses
-  ZipFileX, BaseUnix;
+  ZipFileX{$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 function StatFileMode(const Path: string): Cardinal; forward;
 function StringToBytes(const S: string): TByteArray; forward;
@@ -310,8 +310,10 @@ begin
       SrcStream.Free;
     end;
     if (Interpreter <> '') and (TargetPath <> '') then
+      {$IFDEF UNIX}
       FpChmod(TargetPath,
         Integer(StatFileMode(TargetPath)) or $49);
+      {$ENDIF}
     Exit(True);
   end;
   HasMain := FileExists(Source + '/__main__.py');
@@ -387,18 +389,24 @@ begin
   if Length(Data) > 0 then
     TargetStream.Write(Data[0], Length(Data));
   if (Interpreter <> '') and (TargetPath <> '') then
+    {$IFDEF UNIX}
     FpChmod(TargetPath,
       Integer(StatFileMode(TargetPath)) or $49);
+    {$ENDIF}
   Result := True;
 end;
 
 function StatFileMode(const Path: string): Cardinal;
+{$IFDEF UNIX}
 var
   St: Stat;
+{$ENDIF}
 begin
   Result := $1B6;
+  {$IFDEF UNIX}
   if FpStat(Path, St) = 0 then
     Result := St.st_mode;
+  {$ENDIF}
 end;
 
 function StringToBytes(const S: string): TByteArray;

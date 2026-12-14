@@ -10,10 +10,15 @@
 # e.g. FPC_EXTRA_FLAGS="-Cr -Co -Sew" for the checked/warnings-as-errors CI job.
 # FPC_DEP_FLAGS (optional) adds extra -Fu search paths, e.g. for units/extras
 # depending on units/fpc: FPC_DEP_FLAGS="-Fu../../fpc/*/"
+# FPC_SKIP_FILE (optional) names a file of units to skip, one per line as
+# "Name  # reason"; blank lines and lines starting with # are ignored. Used by
+# the Windows job for units that have no Windows backend yet.
 
 set -u
 FPC_EXTRA_FLAGS="${FPC_EXTRA_FLAGS:-}"
 FPC_DEP_FLAGS="${FPC_DEP_FLAGS:-}"
+FPC_SKIP_FILE="${FPC_SKIP_FILE:-}"
+SKIPPED=0
 ROOT="${1:-units/fpc}"
 FAIL=0
 BUILT=0
@@ -21,6 +26,14 @@ BUILT=0
 for dir in "$ROOT"/*/; do
     [ -d "$dir" ] || continue
     name=$(basename "$dir")
+    if [ -n "$FPC_SKIP_FILE" ]; then
+        reason=$(sed -n "s/^${name}[[:space:]]*#[[:space:]]*//p" "$FPC_SKIP_FILE" | head -n 1)
+        if grep -q "^${name}\([[:space:]]\|\$\)" "$FPC_SKIP_FILE"; then
+            echo "SKIP $name (${reason:-listed in $FPC_SKIP_FILE})"
+            SKIPPED=$((SKIPPED + 1))
+            continue
+        fi
+    fi
     testfile="$dir/test_${name}.pas"
     if [ ! -f "$testfile" ]; then
         echo "SKIP $name (no test_${name}.pas)"
@@ -43,5 +56,5 @@ for dir in "$ROOT"/*/; do
     fi
 done
 
-echo "FPC suite: $BUILT test runner(s) passed, FAIL flag = $FAIL"
+echo "FPC suite: $BUILT test runner(s) passed, $SKIPPED skipped, FAIL flag = $FAIL"
 exit $FAIL

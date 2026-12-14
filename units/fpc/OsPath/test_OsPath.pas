@@ -9,7 +9,7 @@ program test_OsPath;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, OsPath;
+  SysUtils, OsPath{$IFDEF WINDOWS}, Windows{$ENDIF};
 
 {$IFDEF UNIX}
 function setenv(name, value: PChar; overwrite: Integer): Integer; cdecl; external 'c';
@@ -20,7 +20,7 @@ end;
 {$ELSE}
 procedure SetEnv(const Name, Value: string);
 begin
-  SetEnvironmentVariable(Name, Value);
+  Windows.SetEnvironmentVariable(PChar(Name), PChar(Value));
 end;
 {$ENDIF}
 

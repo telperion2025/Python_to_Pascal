@@ -6,7 +6,7 @@ program test_Multiprocessing;
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses cthreads, SysUtils, Classes, PyTypes, StringX, Json, BigNum, Pickle,
+uses {$IFDEF UNIX}cthreads,{$ENDIF} SysUtils, Classes, PyTypes, StringX, Json, BigNum, Pickle,
   Multiprocessing;
 var Acc: string;
 var PassCount, FailCount: Integer;

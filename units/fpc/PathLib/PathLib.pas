@@ -1168,8 +1168,7 @@ begin
   if BaseUnix.FpMkDir(S, $1FF) <> 0 then
     raise EPathLibError.Create(ErrnoMessage(S));
   {$ELSE}
-  SysUtils.MkDir(S);
-  if not PathExists(P) then
+  if not SysUtils.CreateDir(S) then
     raise EPathLibError.Create(ErrnoMessage(S));
   {$ENDIF}
 end;
@@ -1183,8 +1182,7 @@ begin
   if BaseUnix.FpRmDir(S) <> 0 then
     raise EPathLibError.Create(ErrnoMessage(S));
   {$ELSE}
-  SysUtils.RmDir(S);
-  if PathExists(P) then
+  if not SysUtils.RemoveDir(S) then
     raise EPathLibError.Create(ErrnoMessage(S));
   {$ENDIF}
 end;

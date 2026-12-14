@@ -9,7 +9,7 @@ program test_Futures;
 {$MINFPCONSTPREC 64}
 
 uses
-  cthreads, SysUtils, Classes, PyTypes, TestKit, Futures;
+  {$IFDEF UNIX}cthreads,{$ENDIF} SysUtils, Classes, PyTypes, TestKit, Futures;
 
 function DoubleTask(const A: TFutValue): TFutValue;
 begin

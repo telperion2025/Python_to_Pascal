@@ -10,7 +10,7 @@ program test_SocketServer;
 {$MINFPCONSTPREC 64}
 
 uses
-  cthreads, SysUtils, Classes, Sockets, BaseUnix, SocketServer;
+  {$IFDEF UNIX}cthreads,{$ENDIF} SysUtils, Classes, Sockets, BaseUnix, SocketServer;
 
 type
   TEchoHandler = class(TStreamRequestHandler)

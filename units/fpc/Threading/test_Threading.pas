@@ -5,7 +5,7 @@ program test_Threading;
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses cthreads, SysUtils, Classes, SyncObjs, PyTypes, StringX, Futures, Threading;
+uses {$IFDEF UNIX}cthreads,{$ENDIF} SysUtils, Classes, SyncObjs, PyTypes, StringX, Futures, Threading;
 var
   DbgF: Text;
   Acc: string;

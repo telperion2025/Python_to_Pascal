@@ -8,8 +8,8 @@ program test_Netrc;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Netrc, Tempfile,
-  BaseUnix;
+  SysUtils, Classes, PyTypes, TestKit, Netrc, Tempfile
+  {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 var
   N: TNetrc;
