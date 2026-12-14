@@ -110,12 +110,19 @@ var
   UrF: file;
   UrOpened: Boolean = False;
 {$ENDIF}
-
-function OsRandomBytes(N: Integer): TByteArray;
 {$IFDEF WINDOWS}
 type
   TBCryptGenRandom = function(Alg: Pointer; Buf: Pointer;
-    BufLen: LongWord; Flags: LongWord): LongWord; cdecl;
+    BufLen: LongWord; Flags: LongWord): LongWord; stdcall;
+var
+  BCLib: TLibHandle = 0;
+  BCResolved: Boolean = False;
+  BCResolveFailed: Boolean = False;
+  BCGen: TBCryptGenRandom = nil;
+{$ENDIF}
+
+function OsRandomBytes(N: Integer): TByteArray;
+{$IFDEF WINDOWS}
 var
   Lib: TLibHandle;
   Gen: TBCryptGenRandom;
@@ -132,24 +139,33 @@ begin
   if N = 0 then
     Exit;
 {$IFDEF WINDOWS}
-  { BCryptGenRandom from bcrypt.dll (untested on this build host;
-    the Unix path below is the tested one). }
-  Lib := LoadLibrary('bcrypt.dll');
-  if Lib = 0 then
-    raise ESecretsError.Create('failed to load bcrypt.dll');
-  try
-    Gen := TBCryptGenRandom(GetProcAddress(Lib, 'BCryptGenRandom'));
-    if not Assigned(Gen) then
-      raise ESecretsError.Create('BCryptGenRandom not found');
-    { BCRYPT_USE_SYSTEM_PREFERRED_RNG ($00000002): with a
-      nil algorithm handle the flag is required on modern
-      Windows; flags=0 fails. }
-    Status := Gen(nil, @Result[0], LongWord(N), $00000002);
-    if Status <> 0 then
-      raise ESecretsError.Create('BCryptGenRandom failed');
-  finally
-    FreeLibrary(Lib);
+  { BCryptGenRandom from bcrypt.dll, loaded once and
+    cached. The API is stdcall (matters on 32-bit). }
+  if not BCResolved then
+  begin
+    BCResolved := True;
+    BCLib := LoadLibrary('bcrypt.dll');
+    if BCLib = 0 then
+      BCResolveFailed := True
+    else
+    begin
+      BCGen := TBCryptGenRandom(
+        GetProcAddress(BCLib, 'BCryptGenRandom'));
+      if not Assigned(BCGen) then
+        BCResolveFailed := True;
+    end;
   end;
+  if BCResolveFailed then
+    raise ESecretsError.Create(
+      'failed to load bcrypt.dll');
+  Lib := BCLib;
+  Gen := BCGen;
+  { BCRYPT_USE_SYSTEM_PREFERRED_RNG ($00000002): with a
+    nil algorithm handle the flag is required on modern
+    Windows; flags=0 fails. }
+  Status := Gen(nil, @Result[0], LongWord(N), $00000002);
+  if Status <> 0 then
+    raise ESecretsError.Create('BCryptGenRandom failed');
 {$ELSE}
   if not UrOpened then
   begin
