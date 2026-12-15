@@ -154,8 +154,9 @@ type
     LogId: PChar; OutPtr: PPointer): TOrtStatus; cdecl;
   TFnCreateSessionOptions = function(
     OutOpts: PPointer): TOrtStatus; cdecl;
+  { model_path is ORTCHAR_T*: wchar_t (UTF-16) on Windows, char elsewhere }
   TFnCreateSession = function(Env: Pointer;
-    ModelPath: PChar; Opts: Pointer;
+    ModelPath: {$IFDEF WINDOWS}PWideChar{$ELSE}PChar{$ENDIF}; Opts: Pointer;
     OutSession: PPointer): TOrtStatus; cdecl;
   TFnCreateSessionFromArray = function(Env: Pointer;
     Data: Pointer; Len: NativeUInt; Opts: Pointer;
@@ -696,6 +697,9 @@ class function TOnnxSession.CreateFromFile(
 var
   H: Pointer;
   OptsRaw: Pointer;
+  {$IFDEF WINDOWS}
+  WPath: UnicodeString;
+  {$ENDIF}
 begin
   EnsureLoaded;
   if Opts <> nil then
@@ -703,8 +707,14 @@ begin
   else
     OptsRaw := nil;
   H := nil;
+  {$IFDEF WINDOWS}
+  WPath := UTF8Decode(Path);
+  CheckStatus(TFnCreateSession(GApi^.CreateSession)(
+    Env.RawEnv, PWideChar(WPath), OptsRaw, @H));
+  {$ELSE}
   CheckStatus(TFnCreateSession(GApi^.CreateSession)(
     Env.RawEnv, PChar(Path), OptsRaw, @H));
+  {$ENDIF}
   Result := TOnnxSession.CreateOwned(H);
 end;
 

@@ -48,7 +48,9 @@ var
   FS: TFileStream;
 begin
   Result := nil;
-  FS := TFileStream.Create(Path, fmOpenRead);
+  { share like CPython's open() on Windows: the mailbox may still hold
+    the file open (Unix ignores share modes) }
+  FS := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
   try
     SetLength(Result, FS.Size);
     if FS.Size > 0 then

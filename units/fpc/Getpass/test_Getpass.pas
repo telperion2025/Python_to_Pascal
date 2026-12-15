@@ -96,7 +96,7 @@ const
 begin
   for I := 0 to 3 do
   begin
-    OldEnv[I] := GetEnvironmentVariable(EnvNames[I]);
+    OldEnv[I] := SysUtils.GetEnvironmentVariable(EnvNames[I]);
     OldSet[I] := OldEnv[I] <> '';
   end;
 
