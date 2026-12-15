@@ -12,12 +12,11 @@ Multiprocessing # fork(2)-based processes
 Getpass         # termios echo control; Windows needs SetConsoleMode
 Mailbox         # BaseUnix file locking and stat
 FileInput       # BaseUnix file ops for inplace mode
-Platform        # uname(2)
 Dbm             # BaseUnix stat and libc umask
 Asyncio         # libc poll() for IO registration
 Imaplib         # libc localtime; test sets TZ via setenv/tzset
 NetX            # NetXSockets uses BaseUnix around the Sockets unit
-Sysconfig       # depends on Platform (uname)
+Sysconfig       # POSIX install schemes only; Windows needs the nt scheme
 HarnessX        # depends on NetX
 Ssl             # libc close/getenv/inet_pton/signal; test uses socketpair; no Windows OpenSSL provisioning
 OnnxRuntime     # CI provisions ONNX Runtime for Linux/macOS only
