@@ -451,12 +451,14 @@ begin
   CheckInt(2, Length(Names), 'iterdir count golden');
   Names := PathGlob(P1, '*.txt');
   CheckInt(1, Length(Names), 'glob count golden');
-  CheckStr(RootDir + '/sub/file.txt', Names[0], 'glob path golden');
+  CheckStr(RootDir + DirectorySeparator + 'sub' + DirectorySeparator +
+    'file.txt', Names[0], 'glob path golden');
   Names := PathRGlob(P1, '*.txt');
   CheckInt(1, Length(Names), 'rglob count golden');
   P2 := PathRename(P1, 'renamed');
   Check(PathIsDir(P2), 'rename dir golden');
-  CheckStr(RootDir + '/renamed', PathStr(P2), 'rename target golden');
+  CheckStr(RootDir + DirectorySeparator + 'renamed', PathStr(P2),
+    'rename target golden');
   PathUnlink(PathJoin(P2, 'file.txt'));
   Check(not PathExists(PathJoin(P2, 'file.txt')), 'unlink golden');
   PathMkDir(PathJoin(P2, 'empty'));
