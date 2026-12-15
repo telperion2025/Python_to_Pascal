@@ -239,6 +239,7 @@ type
     Ms: Integer): Integer; cdecl;
   TSqlite3GetAutocommit = function(Db: Pointer): Integer; cdecl;
   TSqlite3LibVersion = function(): PChar; cdecl;
+  TSqlite3Initialize = function(): Integer; cdecl;
 
 var
   LibHandle: TLibHandle;
@@ -299,12 +300,13 @@ procedure LoadLib;
 
 var
   Names: array[0..3] of string;
-  I: Integer;
+  I, Code: Integer;
   Found: Boolean;
 begin
+  { LibTried is set only after every symbol has loaded: a failed load
+    raises again on the next call instead of leaving nil pointers. }
   if LibTried then
     Exit;
-  LibTried := True;
   Names[0] := 'libsqlite3.so.0';
   Names[1] := 'libsqlite3.so';
   Names[2] := 'libsqlite3.dylib';
@@ -381,6 +383,14 @@ begin
     Need('sqlite3_libversion'));
   if (fnOpen = nil) or (fnPrepareV2 = nil) or (fnStep = nil) then
     raise ESqliteError.Create('libsqlite3 missing core symbols');
+  { As CPython's _sqlite module does at import. Required for builds with
+    SQLITE_OMIT_AUTOINIT (e.g. the copy bundled with AWS CLI on Windows),
+    where sqlite3_open otherwise calls through an uninitialised mutex
+    table; a harmless no-op everywhere else. }
+  Code := TSqlite3Initialize(Need('sqlite3_initialize'))();
+  if Code <> SQLITE_OK then
+    raise ESqliteError.CreateFmt('sqlite3_initialize failed (%d)', [Code]);
+  LibTried := True;
 end;
 
 function DbErrMsg(Db: Pointer): string;
