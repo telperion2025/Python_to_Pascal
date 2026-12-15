@@ -26,6 +26,15 @@ case "${OS}/${ARCH}" in
     INNER_LIB="onnxruntime-linux-x64-${VERSION}/lib/libonnxruntime.so.${VERSION}"
     INSTALL_NAME=libonnxruntime.so
     ;;
+  Linux/aarch64)
+    # Digest recorded from the official GitHub release download over HTTPS
+    # on a GitHub ubuntu-24.04-arm runner (2026-12-15).
+    SUBDIR=linux-aarch64
+    ASSET="onnxruntime-linux-aarch64-${VERSION}.tgz"
+    SHA256=b4d7c6e2c45f8edabe5d28e9bc59ec8d5a4a4af36660cda16e94b2ad85f2a52a
+    INNER_LIB="onnxruntime-linux-aarch64-${VERSION}/lib/libonnxruntime.so.${VERSION}"
+    INSTALL_NAME=libonnxruntime.so
+    ;;
   Darwin/arm64)
     SUBDIR=darwin-aarch64
     ASSET="onnxruntime-osx-arm64-${VERSION}.tgz"
