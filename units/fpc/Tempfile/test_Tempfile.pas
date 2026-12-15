@@ -112,6 +112,22 @@ begin
   Check(Pos('[Errno 2] No such file or directory:', EMsg) = 1,
     'mkstemp missing dir msg prefix golden');
 
+  { mkdtemp in a missing directory: CPython 3.12 raises the same
+    FileNotFoundError at once (it only retries FileExistsError). }
+  ResetCatch;
+  try
+    P1 := Mkdtemp('', 'tmp', Scratch + '/no_such_dir');
+  except
+    on E: Exception do
+    begin
+      Caught := True;
+      EMsg := E.Message;
+    end;
+  end;
+  Check(Caught, 'mkdtemp missing dir raises golden');
+  Check(Pos('[Errno 2] No such file or directory:', EMsg) = 1,
+    'mkdtemp missing dir msg prefix golden');
+
   { NamedTemporaryFile: write/read, delete-on-close default }
   NT := TNamedTemporaryFile.Create('.log', 'nt_', Scratch);
   NT.WriteText('hello-tf');
