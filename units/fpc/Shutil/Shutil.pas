@@ -66,7 +66,8 @@ implementation
 
 uses
   Classes, StrUtils
-  {$IFDEF UNIX}, BaseUnix{$ENDIF};
+  {$IFDEF UNIX}, BaseUnix{$ENDIF}
+  {$IFDEF WINDOWS}, Windows{$ENDIF};
 
 function ReprPath(const S: string): string;
 var
@@ -91,6 +92,85 @@ begin
   end;
   Result := Result + '''';
 end;
+
+{$IFDEF WINDOWS}
+{ Win32 calls used directly; declared here so the code does not depend on
+  how a given FPC Windows unit declares them (var or pointer params). }
+const
+  SH_FILE_READ_ATTRIBUTES = $80;
+  SH_FILE_FLAG_BACKUP_SEMANTICS = $02000000;
+  SH_FILE_FLAG_OPEN_REPARSE_POINT = $00200000;
+  SH_FILE_ATTRIBUTE_REPARSE_POINT = $400;
+  SH_IO_REPARSE_TAG_SYMLINK = $A000000C;
+  SH_INVALID_FILE_ATTRIBUTES = DWORD($FFFFFFFF);
+  SH_ERROR_PATH_NOT_FOUND = 3;
+  SH_ERROR_ALREADY_EXISTS = 183;
+  SH_ERROR_DIRECTORY = 267;
+
+function SH_GetFileInformationByHandle(H: THandle;
+  out Info: BY_HANDLE_FILE_INFORMATION): LongBool;
+  stdcall; external 'kernel32.dll' name 'GetFileInformationByHandle';
+function SH_FindFirstFileW(FileName: PWideChar;
+  out FD: WIN32_FIND_DATAW): THandle;
+  stdcall; external 'kernel32.dll' name 'FindFirstFileW';
+function SH_GetFileAttributesW(FileName: PWideChar): DWORD;
+  stdcall; external 'kernel32.dll' name 'GetFileAttributesW';
+function SH_ReadFile(H: THandle; Buf: Pointer; ToRead: DWORD;
+  out Done: DWORD; Ovl: Pointer): LongBool;
+  stdcall; external 'kernel32.dll' name 'ReadFile';
+function SH_WriteFile(H: THandle; Buf: Pointer; ToWrite: DWORD;
+  out Done: DWORD; Ovl: Pointer): LongBool;
+  stdcall; external 'kernel32.dll' name 'WriteFile';
+function SH_GetDiskFreeSpaceExW(Dir: PWideChar;
+  out FreeToCaller, Total, TotalFree: QWord): LongBool;
+  stdcall; external 'kernel32.dll' name 'GetDiskFreeSpaceExW';
+
+{ CPython strips trailing dots, CR and LF from FormatMessage text. }
+function WinErrorText(Code: DWORD): string;
+begin
+  Result := SysErrorMessage(Code);
+  while (Length(Result) > 0) and
+    (Result[Length(Result)] in ['.', #13, #10, ' ']) do
+    SetLength(Result, Length(Result) - 1);
+end;
+
+{ OSError raised from a Win32 call: [WinError n] text: 'path' }
+function WinErrMsg(Code: DWORD; const Path: string): string;
+begin
+  Result := Format('[WinError %d] %s: %s',
+    [Code, WinErrorText(Code), ReprPath(Path)]);
+end;
+
+{ The C runtime's open() maps Win32 errors to errno (_dosmaperr); this is
+  what CPython's open(), and so shutil.copyfile, reports on Windows. }
+function CrtErrMsg(Code: DWORD; const Path: string): string;
+var
+  N: Integer;
+  T: string;
+begin
+  case Code of
+    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_INVALID_DRIVE,
+    ERROR_BAD_NETPATH, ERROR_BAD_PATHNAME, ERROR_FILENAME_EXCED_RANGE:
+      begin N := 2; T := 'No such file or directory'; end;
+    ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION,
+    ERROR_WRITE_PROTECT:
+      begin N := 13; T := 'Permission denied'; end;
+    ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS:
+      begin N := 17; T := 'File exists'; end;
+    ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL:
+      begin N := 28; T := 'No space left on device'; end;
+  else
+    begin N := 22; T := 'Invalid argument'; end;
+  end;
+  Result := Format('[Errno %d] %s: %s', [N, T, ReprPath(Path)]);
+end;
+
+function FileTimeToUnix(const FT: TFileTime): Int64;
+begin
+  Result := ((Int64(FT.dwHighDateTime) shl 32) or
+    Int64(FT.dwLowDateTime) - 116444736000000000) div 10000000;
+end;
+{$ENDIF}
 
 function ErrMsg(const Path: string): string;
 var
@@ -129,26 +209,68 @@ begin
   Result := True;
 end;
 {$ELSE}
+{ As CPython's os.stat/os.lstat on Windows: GetFileInformationByHandle on
+  a handle opened with FILE_FLAG_BACKUP_SEMANTICS (directories too);
+  st_dev/st_ino from the volume serial and file index, so samefile works;
+  lstat opens a symlink itself (FILE_FLAG_OPEN_REPARSE_POINT) and reports
+  S_IFLNK. }
 var
-  SR: TSearchRec;
+  H, FH: THandle;
+  Info: BY_HANDLE_FILE_INFORMATION;
+  FD: WIN32_FIND_DATAW;
+  Attr, Flags: DWORD;
+  IsLink: Boolean;
 begin
   Mode := 0; Size := 0; Atime := 0; Mtime := 0; Dev := 0; Ino := 0;
-  Result := FindFirst(S, faAnyFile, SR) = 0;
-  if Result then
+  Result := False;
+  IsLink := False;
+  if not Follow then
   begin
-    Size := SR.Size;
-    { CPython's Windows st_mode: S_IFDIR|0o777 or S_IFREG|0o666,
-      minus the write bits when the read-only attribute is set. }
-    if (SR.Attr and faDirectory) <> 0 then
-      Mode := $4000 or $1FF
+    Attr := SH_GetFileAttributesW(PWideChar(UnicodeString(S)));
+    if Attr = SH_INVALID_FILE_ATTRIBUTES then
+      Exit;
+    if (Attr and SH_FILE_ATTRIBUTE_REPARSE_POINT) <> 0 then
+    begin
+      FH := SH_FindFirstFileW(PWideChar(UnicodeString(S)), FD);
+      if FH <> INVALID_HANDLE_VALUE then
+      begin
+        Windows.FindClose(FH);
+        IsLink := FD.dwReserved0 = SH_IO_REPARSE_TAG_SYMLINK;
+      end;
+    end;
+  end;
+  Flags := SH_FILE_FLAG_BACKUP_SEMANTICS;
+  if IsLink then
+    Flags := Flags or SH_FILE_FLAG_OPEN_REPARSE_POINT;
+  H := CreateFileW(PWideChar(UnicodeString(S)), SH_FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
+    OPEN_EXISTING, Flags, 0);
+  if H = INVALID_HANDLE_VALUE then
+    Exit;
+  try
+    if not SH_GetFileInformationByHandle(H, Info) then
+      Exit;
+    { CPython attributes_to_mode }
+    if (Info.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+      Mode := $4000 or $49
     else
-      Mode := $8000 or $1B6;
-    if (SR.Attr and faReadOnly) <> 0 then
-      Mode := Mode and not UInt64($92);
-    Mtime := Trunc((FileDateToDateTime(SR.Time) + GetLocalTimeOffset /
-      MinsPerDay - UnixDateDelta) * SecsPerDay);
-    Atime := Mtime;
-    FindClose(SR);
+      Mode := $8000;
+    if (Info.dwFileAttributes and FILE_ATTRIBUTE_READONLY) <> 0 then
+      Mode := Mode or $124
+    else
+      Mode := Mode or $1B6;
+    if IsLink then
+      Mode := (Mode and not UInt64($F000)) or $A000;
+    Size := (UInt64(Info.nFileSizeHigh) shl 32) or
+      UInt64(Info.nFileSizeLow);
+    Dev := Info.dwVolumeSerialNumber;
+    Ino := (UInt64(Info.nFileIndexHigh) shl 32) or
+      UInt64(Info.nFileIndexLow);
+    Atime := FileTimeToUnix(Info.ftLastAccessTime);
+    Mtime := FileTimeToUnix(Info.ftLastWriteTime);
+    Result := True;
+  finally
+    CloseHandle(H);
   end;
 end;
 {$ENDIF}
@@ -225,26 +347,39 @@ begin
   end;
 end;
 {$ELSE}
+{ Win32 handles so the error is the one from the failing open, reported
+  as CPython's open() does on Windows (C-runtime errno, CrtErrMsg).
+  Opening a directory for writing fails with ERROR_ACCESS_DENIED, which is
+  CPython's [Errno 13] for copyfile onto a directory. }
 procedure CopyFileBytes(const Src, Dst: string);
 var
-  InS, OutS: TFileStream;
+  InH, OutH: THandle;
   Buf: array[0..65535] of Byte;
-  N: Integer;
+  N, W: DWORD;
 begin
-  InS := TFileStream.Create(Src, fmOpenRead or fmShareDenyNone);
+  InH := CreateFileW(PWideChar(UnicodeString(Src)), GENERIC_READ,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
+    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
+  if InH = INVALID_HANDLE_VALUE then
+    raise EShutilError.Create(CrtErrMsg(GetLastError, Src));
   try
-    OutS := TFileStream.Create(Dst, fmCreate);
+    OutH := CreateFileW(PWideChar(UnicodeString(Dst)), GENERIC_WRITE, 0,
+      nil, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, 0);
+    if OutH = INVALID_HANDLE_VALUE then
+      raise EShutilError.Create(CrtErrMsg(GetLastError, Dst));
     try
       repeat
-        N := InS.Read(Buf, SizeOf(Buf));
+        if not SH_ReadFile(InH, @Buf[0], SizeOf(Buf), N, nil) then
+          raise EShutilError.Create(CrtErrMsg(GetLastError, Src));
         if N > 0 then
-          OutS.WriteBuffer(Buf, N);
+          if not SH_WriteFile(OutH, @Buf[0], N, W, nil) or (W <> N) then
+            raise EShutilError.Create(CrtErrMsg(GetLastError, Dst));
       until N = 0;
     finally
-      OutS.Free;
+      CloseHandle(OutH);
     end;
   finally
-    InS.Free;
+    CloseHandle(InH);
   end;
 end;
 {$ENDIF}
@@ -382,16 +517,30 @@ var
   end;
 
 begin
+  { CPython copytree: os.scandir(src), then os.makedirs(dst). On Windows
+    those report Win32 errors ([WinError 3/267/183]). }
   if not StatInfo(Src, True, Mode, Size, A, M, Dev, Ino) then
+    {$IFDEF WINDOWS}
+    raise EShutilError.Create(WinErrMsg(SH_ERROR_PATH_NOT_FOUND, Src));
+    {$ELSE}
     raise EShutilError.Create(ErrMsg(Src));
+    {$ENDIF}
   if (Mode and $F000) <> $4000 then
+    {$IFDEF WINDOWS}
+    raise EShutilError.Create(WinErrMsg(SH_ERROR_DIRECTORY, Src));
+    {$ELSE}
     raise EShutilError.Create(Format(
       '[Errno 20] Not a directory: %s', [ReprPath(Src)]));
+    {$ENDIF}
   if DirectoryExists(Dst) then
   begin
     if not DirsExistOk then
+      {$IFDEF WINDOWS}
+      raise EShutilError.Create(WinErrMsg(SH_ERROR_ALREADY_EXISTS, Dst));
+      {$ELSE}
       raise EShutilError.Create(Format(
         '[Errno 17] File exists: %s', [ReprPath(Dst)]));
+      {$ENDIF}
   end
   else
   begin
@@ -464,15 +613,24 @@ begin
     raise EShutilError.Create(Format(
       '[Errno None] None: %s', [ReprPath(Path)]));
   end;
+  { CPython rmtree scans with os.scandir: Win32 errors on Windows. }
   if not StatInfo(Path, True, Mode, Size, A, M, Dev, Ino) then
   begin
+    {$IFDEF WINDOWS}
+    Fail(WinErrMsg(SH_ERROR_PATH_NOT_FOUND, Path));
+    {$ELSE}
     Fail(Format('[Errno 2] No such file or directory: %s',
       [ReprPath(Path)]));
+    {$ENDIF}
     Exit;
   end;
   if (Mode and $F000) <> $4000 then
   begin
+    {$IFDEF WINDOWS}
+    Fail(WinErrMsg(SH_ERROR_DIRECTORY, Path));
+    {$ELSE}
     Fail(Format('[Errno 20] Not a directory: %s', [ReprPath(Path)]));
+    {$ENDIF}
     Exit;
   end;
   Names := PathIterDir(PathCreate(Path));
@@ -552,7 +710,7 @@ begin
   end;
   SearchPath := PathEnv;
   if SearchPath = '' then
-    SearchPath := GetEnvironmentVariable('PATH');
+    SearchPath := SysUtils.GetEnvironmentVariable('PATH');
   Parts := SplitString(SearchPath, ':');
   for I := 0 to High(Parts) do
   begin
@@ -603,8 +761,11 @@ var
   BSize, FrSize, Blocks, BFree, BAvail, Mode, Size, Dev, Ino: UInt64;
   Atime, Mtime: Int64;
 {$ELSE}
+{$IFDEF WINDOWS}
 var
-  Dummy: Integer;
+  FreeToCaller, Total, TotalFree: QWord;
+  Err: DWORD;
+{$ENDIF}
 {$ENDIF}
 begin
   {$IFDEF UNIX}
@@ -639,7 +800,23 @@ begin
   Result.Free := Int64(BAvail * FrSize);
   Result.Used := Int64((Blocks - BFree) * FrSize);
   {$ELSE}
+  {$IFDEF WINDOWS}
+  { CPython nt._getdiskusage: GetDiskFreeSpaceExW; free is the space
+    available to the caller and used = total - free. The error carries
+    no filename ([WinError 3] ...). }
+  if not SH_GetDiskFreeSpaceExW(PWideChar(UnicodeString(Path)),
+    FreeToCaller, Total, TotalFree) then
+  begin
+    Err := GetLastError;
+    raise EShutilError.Create(Format('[WinError %d] %s',
+      [Err, WinErrorText(Err)]));
+  end;
+  Result.Total := Int64(Total);
+  Result.Free := Int64(FreeToCaller);
+  Result.Used := Int64(Total - FreeToCaller);
+  {$ELSE}
   raise EShutilError.Create('disk_usage is not supported on this platform');
+  {$ENDIF}
   {$ENDIF}
 end;
 

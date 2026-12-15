@@ -67,6 +67,32 @@ begin
     end;
 end;
 
+{ repr() of a path as CPython prints it in OSError messages. }
+function R(const Path: string): string;
+begin
+  Result := '''' + StringReplace(Path, '\', '\\', [rfReplaceAll]) + '''';
+end;
+
+{ Expected message prefixes per platform. On Windows they were taken from
+  CPython 3.12.10 running the same calls on a GitHub Windows runner:
+  copyfile goes through open() (C-runtime errno), copytree/rmtree through
+  os.scandir/os.makedirs (Win32 errors), disk_usage through
+  nt._getdiskusage (no filename). }
+const
+{$IFDEF WINDOWS}
+  MsgCopyToDir = '[Errno 13] Permission denied: ';
+  MsgTreeExists = '[WinError 183] Cannot create a file when that file ' +
+    'already exists: ';
+  MsgNotADir = '[WinError 267] The directory name is invalid: ';
+  MsgRmMissing = '[WinError 3] The system cannot find the path specified: ';
+{$ELSE}
+  MsgCopyToDir = '[Errno 21] Is a directory: ';
+  MsgTreeExists = '[Errno 17] File exists: ';
+  MsgNotADir = '[Errno 20] Not a directory: ';
+  MsgRmMissing = '[Errno 2] No such file or directory: ';
+{$ENDIF}
+  MsgNoEnt = '[Errno 2] No such file or directory: ';
+
 begin
   Scratch := IncludeTrailingPathDelimiter(GetTempDir) +
     'fpc_shutil_test';
@@ -98,8 +124,7 @@ begin
     end;
   end;
   Check(Caught, 'copyfile to dir raises golden');
-  CheckStr(Format('[Errno 21] Is a directory: ''%s''', [Scratch]), EMsg,
-    'copyfile to dir msg golden');
+  CheckStr(MsgCopyToDir + R(Scratch), EMsg, 'copyfile to dir msg golden');
 
   { copy into an existing directory keeps the basename }
   ForceDirectories(Scratch + '/destdir');
@@ -120,8 +145,8 @@ begin
     end;
   end;
   Check(Caught and (EClass = 'ESameFileError'), 'samefile raises golden');
-  CheckStr(Format('''%s'' and ''%s'' are the same file',
-    [SrcFile, SrcFile]), EMsg, 'samefile msg golden');
+  CheckStr(R(SrcFile) + ' and ' + R(SrcFile) + ' are the same file', EMsg,
+    'samefile msg golden');
 
   { missing source }
   ResetCatch;
@@ -135,8 +160,8 @@ begin
     end;
   end;
   Check(Caught, 'copyfile missing raises golden');
-  CheckStr(Format('[Errno 2] No such file or directory: ''%s''',
-    [Scratch + '/missing.txt']), EMsg, 'copyfile missing msg golden');
+  CheckStr(MsgNoEnt + R(Scratch + '/missing.txt'), EMsg,
+    'copyfile missing msg golden');
 
   { missing destination directory }
   ResetCatch;
@@ -150,8 +175,7 @@ begin
     end;
   end;
   Check(Caught, 'copyfile dst-missing-dir raises golden');
-  CheckStr(Format('[Errno 2] No such file or directory: ''%s''',
-    [Scratch + '/no_dir/out.txt']), EMsg,
+  CheckStr(MsgNoEnt + R(Scratch + '/no_dir/out.txt'), EMsg,
     'copyfile dst-missing-dir msg golden');
 
   {$IFNDEF WINDOWS}
@@ -183,8 +207,8 @@ begin
     end;
   end;
   Check(Caught, 'copytree exists raises golden');
-  CheckStr(Format('[Errno 17] File exists: ''%s''',
-    [Scratch + '/tree_copy']), EMsg, 'copytree exists msg golden');
+  CheckStr(MsgTreeExists + R(Scratch + '/tree_copy'), EMsg,
+    'copytree exists msg golden');
   ResetCatch;
   try
     CopyTree(SrcFile, Scratch + '/tree_from_file');
@@ -195,8 +219,7 @@ begin
       EMsg := E.Message;
     end;
   end;
-  CheckStr(Format('[Errno 20] Not a directory: ''%s''', [SrcFile]), EMsg,
-    'copytree not-a-dir msg golden');
+  CheckStr(MsgNotADir + R(SrcFile), EMsg, 'copytree not-a-dir msg golden');
 
   { copytree with ignore callable }
   CopyTreeIgnore(SrcDir, Scratch + '/tree_ign', False,
@@ -228,8 +251,7 @@ begin
       EMsg := E.Message;
     end;
   end;
-  CheckStr(Format('[Errno 20] Not a directory: ''%s''', [SrcFile]), EMsg,
-    'rmtree file msg golden');
+  CheckStr(MsgNotADir + R(SrcFile), EMsg, 'rmtree file msg golden');
   ResetCatch;
   try
     RmTree(Scratch + '/no_such_dir');
@@ -240,8 +262,8 @@ begin
       EMsg := E.Message;
     end;
   end;
-  CheckStr(Format('[Errno 2] No such file or directory: ''%s''',
-    [Scratch + '/no_such_dir']), EMsg, 'rmtree missing msg golden');
+  CheckStr(MsgRmMissing + R(Scratch + '/no_such_dir'), EMsg,
+    'rmtree missing msg golden');
   ResetCatch;
   try
     RmTree(Scratch + '/no_such_dir', True);
@@ -266,10 +288,13 @@ begin
     [Scratch + '/src/link_a.txt']), EMsg, 'rmtree symlink msg golden');
   {$ENDIF}
 
-  { rmtree a whole tree incl. dangling symlink }
+  {$IFNDEF WINDOWS}
+  { rmtree a whole tree incl. dangling symlink (tree_links is created by
+    the symlink section above, which needs POSIX symlinks) }
   RmTree(Scratch + '/tree_links', False);
   Check(not DirectoryExists(Scratch + '/tree_links'),
     'rmtree tree golden');
+  {$ENDIF}
 
   { move to a new name and into a directory }
   Move(Scratch + '/copy.txt', Scratch + '/moved.txt');
@@ -309,8 +334,13 @@ begin
     end;
   end;
   Check(Caught, 'disk missing raises golden');
-  CheckStr(Format('[Errno 2] No such file or directory: ''%s''',
-    [Scratch + '/no_such_dir']), EMsg, 'disk missing msg golden');
+  {$IFDEF WINDOWS}
+  CheckStr('[WinError 3] The system cannot find the path specified', EMsg,
+    'disk missing msg golden');
+  {$ELSE}
+  CheckStr(MsgNoEnt + R(Scratch + '/no_such_dir'), EMsg,
+    'disk missing msg golden');
+  {$ENDIF}
 
   { SameFile }
   Check(SameFile(SrcFile, SrcFile), 'samefile self golden');
