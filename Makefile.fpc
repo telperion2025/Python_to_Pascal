@@ -77,7 +77,6 @@ units=units/fpc/Abc/Abc \
     units/fpc/NtUrl2Path/NtUrl2Path \
     units/fpc/Numbers/Numbers \
     units/fpc/OnnxRuntime/OnnxRuntime \
-    units/fpc/Operator/PyOperator \
     units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
     units/fpc/PPrint/PPrint \
@@ -87,6 +86,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Platform/Platform \
     units/fpc/PlistLib/PlistLib \
     units/fpc/Poplib/Poplib \
+    units/fpc/PyOperator/PyOperator \
     units/fpc/PyTypes/PyTypes \
     units/fpc/Quopri/Quopri \
     units/fpc/RandomX/RandomX \
@@ -219,7 +219,6 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/NtUrl2Path \
     -Fu./units/fpc/Numbers \
     -Fu./units/fpc/OnnxRuntime \
-    -Fu./units/fpc/Operator \
     -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
     -Fu./units/fpc/PPrint \
@@ -229,6 +228,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Platform \
     -Fu./units/fpc/PlistLib \
     -Fu./units/fpc/Poplib \
+    -Fu./units/fpc/PyOperator \
     -Fu./units/fpc/PyTypes \
     -Fu./units/fpc/Quopri \
     -Fu./units/fpc/RandomX \

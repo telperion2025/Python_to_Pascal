@@ -33,16 +33,19 @@ unit PyOperator;
     for immutables is implementation-defined); empty
     containers cannot be identity-keyed and compare
     non-identical.
-  - On x86_64 the unit initialization masks FP exceptions
-    (MXCSR) so inf/nan arithmetic follows IEEE/Python
-    semantics instead of raising FPC EInvalidOp/EOverflow;
-    other targets rely on the FPC default. A side effect
-    is process-wide once this unit is initialized.
+  - The unit initialization masks FP exceptions so inf/nan
+    arithmetic follows IEEE/Python semantics instead of
+    raising FPC EInvalidOp/EOverflow: MXCSR directly on
+    x86_64, Math.SetExceptionMask elsewhere (FPC on
+    Apple-silicon macOS traps by default: comparing a NaN
+    died with EXC_BAD_INSTRUCTION). A side effect is
+    process-wide once this unit is initialized.
   - countOf/indexOf on strings and dicts follow
     PySequence_Count/Index (element/key-wise equality),
     as in CPython's operator module. }
 
-{$mode objfpc}{$H+}{$asmmode intel}
+{$mode objfpc}{$H+}
+{$ifdef cpux86_64}{$asmmode intel}{$endif}
 {$MINFPCONSTPREC 64}
 
 interface
@@ -1532,6 +1535,9 @@ end;
 initialization
 {$ifdef cpux86_64}
   MaskFPExceptions;
+{$else}
+  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide,
+    exOverflow, exUnderflow, exPrecision]);
 {$endif}
 
 end.

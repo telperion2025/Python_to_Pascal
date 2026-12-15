@@ -15,6 +15,7 @@ var
   Caught: Boolean;
   EMsg, EClass: string;
   Lst, Dct: TJsonValue;
+  ArgA, ArgB: TJsonValue; { see docs/STYLE.md, AArch64 temporaries }
 
 procedure Check(Cond: Boolean; const What: string);
 begin
@@ -128,28 +129,37 @@ begin
   Check(not OpTruth(JsonArray([])), 'truth empty list golden');
   Check(OpTruth(JsonString('x')), 'truth str golden');
   Check(OpTruth(NanVal), 'truth nan golden');
-  Check(OpEq(JsonInt(2), JsonNumber(2.0)), 'eq int float golden');
-  Check(OpEq(JsonArray([JsonInt(1), JsonNumber(2.0)]),
-    JsonArray([JsonNumber(1.0), JsonInt(2)])), 'eq list cross golden');
-  Check(OpLt(JsonInt(1), JsonNumber(2.5)), 'lt mixed golden');
-  Check(OpGe(JsonString('b'), JsonString('a')), 'ge str golden');
+  ArgA := JsonInt(2); ArgB := JsonNumber(2.0);
+  Check(OpEq(ArgA, ArgB), 'eq int float golden');
+  ArgA := JsonArray([JsonInt(1), JsonNumber(2.0)]); ArgB := JsonArray([JsonNumber(1.0), JsonInt(2)]);
+  Check(OpEq(ArgA, ArgB), 'eq list cross golden');
+  ArgA := JsonInt(1); ArgB := JsonNumber(2.5);
+  Check(OpLt(ArgA, ArgB), 'lt mixed golden');
+  ArgA := JsonString('b'); ArgB := JsonString('a');
+  Check(OpGe(ArgA, ArgB), 'ge str golden');
   ResetCatch;
-  try OpLt(JsonString('a'), JsonInt(1));
+  try ArgA := JsonString('a'); ArgB := JsonInt(1);
+    OpLt(ArgA, ArgB);
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
   ExpectErr('lt str int', '''<'' not supported between instances of ''str'' and ''int''');
   ResetCatch;
-  try OpLt(JsonObject([], []), JsonObject([], []));
+  try ArgA := JsonObject([], []); ArgB := JsonObject([], []);
+    OpLt(ArgA, ArgB);
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
   ExpectErr('lt dicts', '''<'' not supported between instances of ''dict'' and ''dict''');
 
   { contains / index / countOf / indexOf / length_hint }
-  Check(OpContains(JsonArray([JsonInt(1), JsonInt(2)]), JsonInt(2)),
+  ArgA := JsonArray([JsonInt(1), JsonInt(2)]); ArgB := JsonInt(2);
+  Check(OpContains(ArgA, ArgB),
     'contains list golden');
-  Check(OpContains(JsonObject(SA(['a']), [JsonInt(1)]), JsonString('a')),
+  ArgA := JsonObject(SA(['a']), [JsonInt(1)]); ArgB := JsonString('a');
+  Check(OpContains(ArgA, ArgB),
     'contains dict golden');
-  Check(OpContains(JsonString(''), JsonString('')), 'contains empty golden');
+  ArgA := JsonString(''); ArgB := JsonString('');
+  Check(OpContains(ArgA, ArgB), 'contains empty golden');
   ResetCatch;
-  try OpContains(JsonString('hello'), JsonInt(1));
+  try ArgA := JsonString('hello'); ArgB := JsonInt(1);
+    OpContains(ArgA, ArgB);
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
   ExpectErr('contains str int',
     '''in <string>'' requires string as left operand, not int');
@@ -159,12 +169,13 @@ begin
   try OpIndex(JsonNumber(2.5));
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
   ExpectErr('index float', '''float'' object cannot be interpreted as an integer');
-  Check(OpCountOf(JsonArray([JsonInt(1), JsonInt(2), JsonInt(2)]),
-    JsonInt(2)) = 2, 'countOf golden');
-  Check(OpIndexOf(JsonArray([JsonInt(1), JsonInt(2), JsonInt(3)]),
-    JsonInt(3)) = 2, 'indexOf golden');
+  ArgA := JsonArray([JsonInt(1), JsonInt(2), JsonInt(2)]); ArgB := JsonInt(2);
+  Check(OpCountOf(ArgA, ArgB) = 2, 'countOf golden');
+  ArgA := JsonArray([JsonInt(1), JsonInt(2), JsonInt(3)]); ArgB := JsonInt(3);
+  Check(OpIndexOf(ArgA, ArgB) = 2, 'indexOf golden');
   ResetCatch;
-  try OpIndexOf(JsonArray([JsonInt(1)]), JsonInt(9));
+  try ArgA := JsonArray([JsonInt(1)]); ArgB := JsonInt(9);
+    OpIndexOf(ArgA, ArgB);
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
   ExpectErr('indexOf missing', 'sequence.index(x): x not in sequence');
   Check(OpLengthHint(JsonString('abcd')) = 4, 'length_hint str golden');
@@ -172,38 +183,54 @@ begin
   Check(OpLengthHint(JsonInt(5), 42) = 42, 'length_hint default golden');
 
   { arithmetic }
-  CheckStr('[1,2]', Dump(OpAdd(JsonArray([JsonInt(1)]),
-    JsonArray([JsonInt(2)]))), 'add lists golden');
-  CheckStr('"ababab"', Dump(OpMul(JsonString('ab'), JsonInt(3))),
+  { Two TJsonValue function results passed straight into one call share
+    a temporary under FPC 3.2.2 on AArch64 (Linux: [1]+[2] gives [1,1];
+    macOS: access violation). Build them in locals first. See
+    docs/STYLE.md, "AArch64: managed-record temporaries". }
+  Lst := JsonArray([JsonInt(1)]);
+  Dct := JsonArray([JsonInt(2)]);
+  CheckStr('[1,2]', Dump(OpAdd(Lst, Dct)), 'add lists golden');
+  ArgA := JsonString('ab'); ArgB := JsonInt(3);
+  CheckStr('"ababab"', Dump(OpMul(ArgA, ArgB)),
     'mul str repeat golden');
-  CheckStr('""', Dump(OpMul(JsonInt(-1), JsonString('ab'))),
+  ArgA := JsonInt(-1); ArgB := JsonString('ab');
+  CheckStr('""', Dump(OpMul(ArgA, ArgB)),
     'mul neg repeat golden');
-  CheckStr('0.5', Dump(OpTrueDiv(JsonInt(1), JsonInt(2))),
+  ArgA := JsonInt(1); ArgB := JsonInt(2);
+  CheckStr('0.5', Dump(OpTrueDiv(ArgA, ArgB)),
     'truediv golden');
-  CheckStr('-4', Dump(OpFloorDiv(JsonInt(-7), JsonInt(2))),
+  ArgA := JsonInt(-7); ArgB := JsonInt(2);
+  CheckStr('-4', Dump(OpFloorDiv(ArgA, ArgB)),
     'floordiv golden');
-  CheckStr('1', Dump(OpMod(JsonInt(-7), JsonInt(2))), 'mod golden');
-  CheckStr('0.5', Dump(OpPow(JsonInt(2), JsonInt(-1))), 'pow neg golden');
+  ArgA := JsonInt(-7); ArgB := JsonInt(2);
+  CheckStr('1', Dump(OpMod(ArgA, ArgB)), 'mod golden');
+  ArgA := JsonInt(2); ArgB := JsonInt(-1);
+  CheckStr('0.5', Dump(OpPow(ArgA, ArgB)), 'pow neg golden');
   CheckStr('-3', Dump(OpNeg(JsonInt(3))), 'neg golden');
   CheckStr('3', Dump(OpAbs(JsonInt(-3))), 'abs golden');
   ResetCatch;
-  try OpTrueDiv(JsonInt(1), JsonInt(0));
+  try ArgA := JsonInt(1); ArgB := JsonInt(0);
+    OpTrueDiv(ArgA, ArgB);
   except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
   CheckStr('EOperatorZeroDivisionError', EClass, 'truediv zero class golden');
   ExpectErr('truediv zero', 'division by zero');
   ResetCatch;
-  try OpAdd(JsonString('a'), JsonInt(1));
+  try ArgA := JsonString('a'); ArgB := JsonInt(1);
+    OpAdd(ArgA, ArgB);
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
   ExpectErr('add str int', 'can only concatenate str (not "int") to str');
   ResetCatch;
-  try OpPow(JsonInt(0), JsonInt(-1));
+  try ArgA := JsonInt(0); ArgB := JsonInt(-1);
+    OpPow(ArgA, ArgB);
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
   ExpectErr('pow zero neg', '0.0 cannot be raised to a negative power');
 
   { is_ }
-  Check(OpIs(JsonNull, JsonNull), 'is none golden');
-  Check(OpIsNot(JsonArray([JsonInt(1)]), JsonArray([JsonInt(1)])),
-    'is_not distinct lists golden');
+  ArgA := JsonNull; ArgB := JsonNull;
+  Check(OpIs(ArgA, ArgB), 'is none golden');
+  Lst := JsonArray([JsonInt(1)]);
+  Dct := JsonArray([JsonInt(1)]);
+  Check(OpIsNot(Lst, Dct), 'is_not distinct lists golden');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

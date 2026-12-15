@@ -27,6 +27,26 @@ found via ColorSys HLS goldens). Note a bare literal in a comparison
 Warning-free + `-Cr -Co`. No OS-specific units in
 interface/core data plane; backend units declare backend APIs separately.
 
+### AArch64: managed-record temporaries
+
+FPC 3.2.2 on AArch64 (Apple-silicon macOS, Linux arm64) can give two
+parameters of one call the same temporary when both arguments are function
+results of a managed record type (a record holding a string or dynamic
+array, e.g. `TJsonValue`). A six-line program using no repo code shows it
+(2026-12-15): `Show(Mk(1), Mk(2))` prints `1 1 SAME` on ubuntu-24.04-arm and
+`1 2 distinct` on x86_64. In the PyOperator test, Linux arm64 computed
+`[1]+[2]` as `[1,1]`, and macOS crashed with an access violation (the shared
+temporary is finalized twice). Not every such call misbehaves and the exact
+trigger is not pinned down, so treat the pattern as unsafe on AArch64.
+x86_64 is unaffected. Build such arguments in local
+variables first:
+
+```pascal
+A := JsonArray([JsonInt(1)]);
+B := JsonArray([JsonInt(2)]);
+R := OpAdd(A, B);            { not OpAdd(JsonArray(..), JsonArray(..)) }
+```
+
 No short-string APIs in new FPC units. FPC can use Unicode/AnsiString,
 classes, generics, exceptions, overloads, operators, defaults, dynamic
 arrays, procedural types. `RTTI` only where justified. Use FPC `SysUtils`,
