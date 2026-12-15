@@ -26,21 +26,9 @@ jobs:
           $fpc = Get-ChildItem -Path C:\fpc -Recurse -Filter fpc.exe | Select-Object -First 1 -ExpandProperty FullName
           Write-Host "fpc at $fpc"
           Split-Path $fpc | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-      - name: Where is sqlite3.dll
-        shell: pwsh
-        run: |
-          Get-Command sqlite3.dll -All -ErrorAction SilentlyContinue | Format-List Source, Version
-          where.exe sqlite3.dll
-      - name: Probe AWS CLI sqlite3.dll and the official one
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: CPython 3.12 shutil messages on Windows
         shell: bash
-        run: |
-          cd diag
-          fpc -Px86_64 -B -gw -gl sqlprobe.pas | tail -2
-          echo "=== AWS CLI copy"
-          ./sqlprobe.exe "C:\Program Files\Amazon\AWSCLIV2\sqlite3.dll" 2>&1 | head -60 || true
-          echo "=== official sqlite.org build"
-          curl -sL -o page.html https://www.sqlite.org/download.html
-          Z=$(grep -oE "[0-9]{4}/sqlite-dll-win-x64-[0-9]+\.zip" page.html | head -1)
-          echo "zip: $Z"
-          curl -sL --fail -o dll.zip "https://www.sqlite.org/$Z" && unzip -o -q dll.zip -d official && ls official
-          ./sqlprobe.exe "$PWD/official/sqlite3.dll" 2>&1 | head -60 || true
+        run: python diag/shutil_probe.py
