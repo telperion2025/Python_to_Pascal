@@ -6,7 +6,8 @@ unit GenericPath;
   Transliterated from CPython 3.12 Lib/genericpath.py:
   exists/isfile/isdir/islink, getsize/getmtime/getatime/
   getctime, commonprefix, samestat/samefile/sameopenfile,
-  and the ALLOW_MISSING singleton, all over BaseUnix
+  and the ALLOW_MISSING singleton, over BaseUnix on Unix and
+  the Win32 file API on Windows (as CPython's os.stat there)
   stat/lstat/fstat.
 
   Documented gaps and adaptations:
@@ -63,6 +64,7 @@ function AllowMissingRepr: string;
 
 implementation
 
+{$IFDEF UNIX}
 uses
   BaseUnix, UnixType;
 
@@ -103,6 +105,200 @@ begin
   Rec.Ctime := St.st_ctime;
 end;
 
+function LstatIsLink(const Path: string): Boolean;
+var
+  St: Stat;
+begin
+  Result := (FpLstat(Path, St) = 0) and
+    ((St.st_mode and S_IFMT) = S_IFLNK);
+end;
+
+function SameOpenFiles(Fd1, Fd2: Integer): Boolean;
+var
+  S1, S2: Stat;
+begin
+  if FpFstat(Fd1, S1) <> 0 then
+    raise EGenericPathOSError.Create(Format(
+      '[Errno %d] %s', [GetLastOSError,
+      SysErrorMessage(GetLastOSError)]));
+  if FpFstat(Fd2, S2) <> 0 then
+    raise EGenericPathOSError.Create(Format(
+      '[Errno %d] %s', [GetLastOSError,
+      SysErrorMessage(GetLastOSError)]));
+  Result := (S1.st_ino = S2.st_ino) and (S1.st_dev = S2.st_dev);
+end;
+{$ENDIF}
+
+{$IFDEF WINDOWS}
+{ Windows backend following CPython's os.stat on Windows
+  (Modules/posixmodule.c win32_xstat_impl): attributes, size and times
+  from GetFileInformationByHandle; st_ino/st_dev from the file index and
+  volume serial number, which is what makes samefile work. }
+uses
+  Windows;
+
+const
+  S_IFMT = $F000;
+  S_IFDIR = $4000;
+  S_IFREG = $8000;
+  S_IFLNK = $A000;
+  GP_FILE_READ_ATTRIBUTES = $80;
+  GP_FILE_FLAG_BACKUP_SEMANTICS = $02000000;
+  GP_FILE_ATTRIBUTE_REPARSE_POINT = $400;
+  GP_IO_REPARSE_TAG_SYMLINK = $A000000C;
+  GP_INVALID_FILE_ATTRIBUTES = DWORD($FFFFFFFF);
+  { 100 ns intervals between 1601-01-01 and 1970-01-01 }
+  FILETIME_UNIX_EPOCH = 116444736000000000;
+
+{ Declared here so the code does not depend on how a given FPC Windows
+  unit declares these (pointer or var parameters). }
+function GP_GetFileInformationByHandle(H: THandle;
+  out Info: BY_HANDLE_FILE_INFORMATION): LongBool;
+  stdcall; external 'kernel32.dll' name 'GetFileInformationByHandle';
+function GP_FindFirstFileW(FileName: PWideChar;
+  out FD: WIN32_FIND_DATAW): THandle;
+  stdcall; external 'kernel32.dll' name 'FindFirstFileW';
+function GP_GetFileAttributesW(FileName: PWideChar): DWORD;
+  stdcall; external 'kernel32.dll' name 'GetFileAttributesW';
+
+var
+  GAllowMissing: TAllowMissing = nil;
+
+{ CPython strips trailing dots, CR and LF from FormatMessage text. }
+function WinErrorText(Code: DWORD): string;
+begin
+  Result := SysErrorMessage(Code);
+  while (Length(Result) > 0) and
+    (Result[Length(Result)] in ['.', #13, #10, ' ']) do
+    SetLength(Result, Length(Result) - 1);
+end;
+
+{ repr() of a plain path: single quotes, backslashes and quotes escaped. }
+function ReprPath(const Path: string): string;
+begin
+  Result := '''' + StringReplace(StringReplace(Path, '\', '\\',
+    [rfReplaceAll]), '''', '\''', [rfReplaceAll]) + '''';
+end;
+
+function FileTimeToUnix(const FT: TFileTime): Int64;
+var
+  Q: Int64;
+begin
+  Q := (Int64(FT.dwHighDateTime) shl 32) or Int64(FT.dwLowDateTime);
+  Result := (Q - FILETIME_UNIX_EPOCH) div 10000000;
+end;
+
+{ CPython attributes_to_mode }
+function AttrToMode(Attr: DWORD): Cardinal;
+begin
+  if (Attr and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+    Result := S_IFDIR or $49
+  else
+    Result := S_IFREG;
+  if (Attr and FILE_ATTRIBUTE_READONLY) <> 0 then
+    Result := Result or $124
+  else
+    Result := Result or $1B6;
+end;
+
+function HandleToStat(H: THandle; out Rec: TStatRec): Boolean;
+var
+  Info: BY_HANDLE_FILE_INFORMATION;
+begin
+  Result := GP_GetFileInformationByHandle(H, Info);
+  if not Result then
+    Exit;
+  Rec.Ino := (Int64(Info.nFileIndexHigh) shl 32) or
+    Int64(Info.nFileIndexLow);
+  Rec.Dev := Info.dwVolumeSerialNumber;
+  Rec.Mode := AttrToMode(Info.dwFileAttributes);
+  Rec.Size := (Int64(Info.nFileSizeHigh) shl 32) or
+    Int64(Info.nFileSizeLow);
+  Rec.Atime := FileTimeToUnix(Info.ftLastAccessTime);
+  Rec.Mtime := FileTimeToUnix(Info.ftLastWriteTime);
+  Rec.Ctime := FileTimeToUnix(Info.ftCreationTime);
+end;
+
+{ stat (follows symlinks): open the target itself; directories need
+  FILE_FLAG_BACKUP_SEMANTICS. }
+function WinStat(const Path: string; out Rec: TStatRec;
+  out Err: DWORD): Boolean;
+var
+  H: THandle;
+begin
+  Err := 0;
+  H := CreateFileW(PWideChar(UnicodeString(Path)), GP_FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
+    OPEN_EXISTING, GP_FILE_FLAG_BACKUP_SEMANTICS, 0);
+  if H = INVALID_HANDLE_VALUE then
+  begin
+    Err := GetLastError;
+    Exit(False);
+  end;
+  try
+    Result := HandleToStat(H, Rec);
+    if not Result then
+      Err := GetLastError;
+  finally
+    CloseHandle(H);
+  end;
+end;
+
+function StatPath(const Path: string): TStatRec;
+var
+  Err: DWORD;
+begin
+  if not WinStat(Path, Result, Err) then
+    raise EGenericPathOSError.Create(Format('[WinError %d] %s: %s',
+      [Err, WinErrorText(Err), ReprPath(Path)]));
+end;
+
+function TryStat(const Path: string;
+  out Rec: TStatRec): Boolean;
+var
+  Err: DWORD;
+begin
+  Result := WinStat(Path, Rec, Err);
+end;
+
+{ lstat's S_IFLNK on Windows: a reparse point tagged as a symlink.
+  GetFileAttributesW and FindFirstFileW do not follow the link, so a
+  dangling link is still reported. }
+function LstatIsLink(const Path: string): Boolean;
+var
+  Attr: DWORD;
+  FD: WIN32_FIND_DATAW;
+  H: THandle;
+begin
+  Result := False;
+  Attr := GP_GetFileAttributesW(PWideChar(UnicodeString(Path)));
+  if (Attr = GP_INVALID_FILE_ATTRIBUTES) or
+    ((Attr and GP_FILE_ATTRIBUTE_REPARSE_POINT) = 0) then
+    Exit;
+  H := GP_FindFirstFileW(PWideChar(UnicodeString(Path)), FD);
+  if H = INVALID_HANDLE_VALUE then
+    Exit;
+  Windows.FindClose(H);
+  Result := FD.dwReserved0 = GP_IO_REPARSE_TAG_SYMLINK;
+end;
+
+{ Descriptors on Windows are file handles (SysUtils.FileOpen). }
+function SameOpenFiles(Fd1, Fd2: Integer): Boolean;
+var
+  S1, S2: TStatRec;
+  Err: DWORD;
+begin
+  if not HandleToStat(THandle(Fd1), S1) or
+    not HandleToStat(THandle(Fd2), S2) then
+  begin
+    Err := GetLastError;
+    raise EGenericPathOSError.Create(Format('[WinError %d] %s',
+      [Err, WinErrorText(Err)]));
+  end;
+  Result := (S1.Ino = S2.Ino) and (S1.Dev = S2.Dev);
+end;
+{$ENDIF}
+
 function GenericExists(const Path: string): Boolean;
 var
   Rec: TStatRec;
@@ -127,11 +323,8 @@ begin
 end;
 
 function GenericIsLink(const Path: string): Boolean;
-var
-  St: Stat;
 begin
-  Result := (FpLstat(Path, St) = 0) and
-    ((St.st_mode and S_IFMT) = S_IFLNK);
+  Result := LstatIsLink(Path);
 end;
 
 function GenericGetSize(const Filename: string): Int64;
@@ -188,18 +381,8 @@ begin
 end;
 
 function GenericSameOpenFile(Fd1, Fd2: Integer): Boolean;
-var
-  S1, S2: Stat;
 begin
-  if FpFstat(Fd1, S1) <> 0 then
-    raise EGenericPathOSError.Create(Format(
-      '[Errno %d] %s', [GetLastOSError,
-      SysErrorMessage(GetLastOSError)]));
-  if FpFstat(Fd2, S2) <> 0 then
-    raise EGenericPathOSError.Create(Format(
-      '[Errno %d] %s', [GetLastOSError,
-      SysErrorMessage(GetLastOSError)]));
-  Result := (S1.st_ino = S2.st_ino) and (S1.st_dev = S2.st_dev);
+  Result := SameOpenFiles(Fd1, Fd2);
 end;
 
 function AllowMissing: TAllowMissing;
