@@ -1,0 +1,11 @@
+import os, platform, socket, sys
+print('version', sys.version)
+print('uname', platform.uname())
+print('system', repr(platform.system()), 'release', repr(platform.release()), 'version', repr(platform.version()))
+print('machine', repr(platform.machine()), 'node', repr(platform.node()), 'processor', repr(platform.processor()))
+print('win32_ver', platform.win32_ver(), 'edition', platform.win32_edition(), 'is_iot', platform.win32_is_iot())
+print('platform()', platform.platform())
+print('getwindowsversion', sys.getwindowsversion())
+print('gethostname', socket.gethostname(), 'COMPUTERNAME', os.environ.get('COMPUTERNAME'))
+print('PROCESSOR_IDENTIFIER', os.environ.get('PROCESSOR_IDENTIFIER'), 'ARCH', os.environ.get('PROCESSOR_ARCHITECTURE'))
+print('architecture', platform.architecture())

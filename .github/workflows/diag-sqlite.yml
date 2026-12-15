@@ -31,4 +31,4 @@ jobs:
           python-version: '3.12'
       - name: CPython 3.12 shutil messages on Windows
         shell: bash
-        run: python diag/shutil_probe.py
+        run: python diag/platform_probe.py
