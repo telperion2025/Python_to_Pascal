@@ -49,6 +49,20 @@ begin
   end;
 end;
 
+function WriteRawScratch(const Name, Bytes: string): string;
+var
+  FS: TFileStream;
+begin
+  Result := IncludeTrailingPathDelimiter(Scratch) + Name;
+  FS := TFileStream.Create(Result, fmCreate);
+  try
+    if Length(Bytes) > 0 then
+      FS.WriteBuffer(Bytes[1], Length(Bytes));
+  finally
+    FS.Free;
+  end;
+end;
+
 procedure CheckAuth(const Host, ExpLogin, ExpAccount,
   ExpPassword: string; const What: string);
 var
@@ -143,6 +157,17 @@ begin
     'macdef init' + #10 + 'open host' + #10 +
     'send hello' + #10 + #10,
     N.ToNetrcText, 'macro repr golden');
+  N.Free;
+
+  { CRLF file, as saved on Windows: CPython's text mode reads it the same
+    (written as raw bytes so the line endings are exact on every OS). }
+  N := TNetrc.CreateFromFile(WriteRawScratch('maccrlf',
+    'macdef init'#13#10'open host'#13#10#13#10 +
+    'machine m login u password p'#13#10));
+  Check(N.MacroCount = 1, 'crlf macro count golden');
+  E1 := N.MacroLinesAt(0);
+  CheckStrArray(['open host' + #10], E1, 'crlf macro lines golden');
+  CheckAuth('m', 'u', '', 'p', 'crlf machine after macro');
   N.Free;
 
   { macro unterminated (probed) }
