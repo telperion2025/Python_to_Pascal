@@ -22,221 +22,272 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | needs backend | 0 | portable core possible; OS/external backend needed |
 | out of scope | 77 | not currently targeted |
 
+| Maturity (repo ports) | Count | Meaning |
+| --- | ---: | --- |
+| solid | 30 | commonly used API present; broad CPython-recorded tests incl. error paths; passes on Linux, macOS and Windows |
+| usable | 73 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+
+Status says how much of a module exists; Maturity says how far a
+caller can rely on what exists. Each port's NOTICE.md entry has the detail.
+
 Total inventoried public module names: **212**.
 
 ## Modules
 
-| Python module | Status | FPC / Pascal unit(s) | Notes | Basis |
-| --- | --- | --- | --- | --- |
-| `abc` | subset | Abc | virtual subclass registries + cache token; abstractness compile-time; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `aifc` | out of scope | — | not currently targeted | curated scope |
-| `antigravity` | out of scope | — | not currently targeted | curated scope |
-| `argparse` | subset | ArgParse | positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations | units/fpc + per-unit NOTICE/header |
-| `array` | subset | ArrayX | b/B/h/H/i/I/l/L/q/Q/f/d; u omitted; LP64 l/L=q/Q; aliasing/dynamic-typing adaptations | units/fpc + per-unit NOTICE/header |
-| `ast` | subset | Ast | lexer + recursive-descent parser subset to TJsonValue trees + ast.dump; match/type-params syntax gap per NOTICE | units/fpc + per-unit NOTICE/header |
-| `asyncio` | subset | Asyncio | event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE | units/fpc + per-unit NOTICE/header |
-| `atexit` | RTL already | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
-| `audioop` | out of scope | — | not currently targeted | curated scope |
-| `base64` | subset | Base64 | b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers | units/fpc + per-unit NOTICE/header |
-| `bdb` | out of scope | — | not currently targeted | curated scope |
-| `binascii` | subset | Base64 | only base64-related binascii paths; no full binascii suite | units/fpc + per-unit NOTICE/header |
-| `bisect` | subset | Bisect | Double arrays; documented probe behavior; key= status per NOTICE | units/fpc + per-unit NOTICE/header |
-| `builtins` | out of scope | — | not currently targeted | curated scope |
-| `bz2` | RTL already | BZip2 | FPC BZip2 streams; no Python bz2 API match | curated FPC RTL/FCL |
-| `cProfile` | out of scope | — | not currently targeted | curated scope |
-| `calendar` | subset | Calendar | isleap/weekday/monthrange + Calendar/TextCalendar; no HTML/locale | units/fpc + per-unit NOTICE/header |
-| `cgi` | out of scope | — | not currently targeted | curated scope |
-| `cgitb` | out of scope | — | not currently targeted | curated scope |
-| `chunk` | out of scope | — | not currently targeted | curated scope |
-| `cmath` | subset | CMath | finite core transliterated; no inf/nan special tables | units/fpc + per-unit NOTICE/header |
-| `cmd` | subset | Cmd | command loop/parseline/help/columnize over injected streams; explicit registration; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `code` | subset | Code | compile_command classification + interactive interpreter/console over injected runner per NOTICE | units/fpc + per-unit NOTICE/header |
-| `codecs` | subset | Codecs | registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib; incremental buffering; namereplace/bz2/uu/quopri gaps per NOTICE | units/fpc + per-unit NOTICE/header |
-| `codeop` | out of scope | — | not currently targeted | curated scope |
-| `collections` | subset | CollectionsX | deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
-| `colorsys` | full | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
-| `compileall` | out of scope | — | not currently targeted | curated scope |
-| `concurrent` | subset | Futures | ThreadPoolExecutor/Future/wait/as_completed; no ProcessPoolExecutor | units/fpc + per-unit NOTICE/header |
-| `configparser` | subset | ConfigParserX | parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `contextlib` | subset | ContextLib | ExitStack/closing/suppress/nullcontext; no generator CMs/async/redirects; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `contextvars` | subset | ContextVars | ContextVar tokens + copy/run over explicit contexts; single-context model; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `copy` | subset | Copy | shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `copyreg` | subset | CopyReg | reduction dispatch table + extension registry; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `crypt` | out of scope | — | not currently targeted | curated scope |
-| `csv` | subset | Csv | in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations | units/fpc + per-unit NOTICE/header |
-| `ctypes` | RTL already | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
-| `curses` | subset | Curses | terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE | units/fpc + per-unit NOTICE/header |
-| `dataclasses` | subset | Dataclasses | explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE | units/fpc + per-unit NOTICE/header |
-| `datetime` | subset | DateTimeX | naive + fixed-offset; no tz database/DST; documented ISO/strftime scope | units/fpc + per-unit NOTICE/header |
-| `dbm` | subset | Dbm | dbm.dumb format + whichdb/open dispatch; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
-| `decimal` | subset | DecimalX | documented context arithmetic subset | units/fpc + per-unit NOTICE/header |
-| `difflib` | subset | DiffLib | SequenceMatcher + unified_diff + get_close_matches; no Differ/HtmlDiff | units/fpc + per-unit NOTICE/header |
-| `dis` | out of scope | — | not currently targeted | curated scope |
-| `doctest` | out of scope | — | not currently targeted | curated scope |
-| `email` | subset | Email | headers/addresses/dates/RFC2047/RFC2231-continuations/multipart/transfer-decode/building per NOTICE; defect collection gaps | units/fpc + per-unit NOTICE/header |
-| `encodings` | subset | Encodings | 48 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc/iso2022/gb/big5/hz/johab) per NOTICE | units/fpc + per-unit NOTICE/header |
-| `ensurepip` | out of scope | — | not currently targeted | curated scope |
-| `enum` | subset | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `errno` | out of scope | — | not currently targeted | curated scope |
-| `faulthandler` | out of scope | — | not currently targeted | curated scope |
-| `fcntl` | out of scope | — | not currently targeted | curated scope |
-| `filecmp` | subset | FileCmp | stat-signature cmp + cache + dircmp phases/reports; eager phases, second-resolution mtimes | units/fpc + per-unit NOTICE/header |
-| `fileinput` | subset | FileInput | lazy iteration state machine + inplace + module state; hooks via GzipX; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `fnmatch` | subset | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
-| `fractions` | subset | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
-| `ftplib` | subset | Ftplib | FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
-| `functools` | subset | FunctUtils | reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred | units/fpc + per-unit NOTICE/header |
-| `gc` | subset | Gc | thresholds/flags/collect counters; no-op collector model; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `genericpath` | subset | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `getopt` | RTL already | GetOpts | FPC GetOpts; Python getopt short/long option API not fully matched | curated FPC RTL/FCL |
-| `getpass` | subset | Getpass | getuser cascade + getpwuid; tty echo-off prompt with stdin fallback; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `gettext` | RTL already | gettext | FPC shipped unit name match; API parity not claimed | PPu scan |
-| `glob` | subset | Glob | host glob with root_dir/recursive/hidden; no dir_fd | units/fpc + per-unit NOTICE/header |
-| `graphlib` | subset | GraphLib | TopologicalSorter string-node subset; materialized static_order | units/fpc + per-unit NOTICE/header |
-| `grp` | out of scope | — | not currently targeted | curated scope |
-| `gzip` | subset | GzipX | compress/decompress + GzipFile; mtime=0 byte-identical via libz | units/fpc + per-unit NOTICE/header |
-| `hashlib` | subset | HashLib | MD5/SHA family/SHA3/SHAKE cores; no BLAKE2/OpenSSL-only digests | units/fpc + per-unit NOTICE/header |
-| `heapq` | subset | Heap | Double heapq + merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `hmac` | subset | HashLib | HMAC + compare_digest over THashState | units/fpc + per-unit NOTICE/header |
-| `html` | subset | Html | escape/unescape full table; byte-counted candidate limit | units/fpc + per-unit NOTICE/header |
-| `http` | subset | Http | HTTPStatus/HTTPMethod + cookies + HTTPResponse parsing core over TStream; no HTTPConnection/server/cookiejar per NOTICE | units/fpc + per-unit NOTICE/header |
-| `idlelib` | out of scope | — | not currently targeted | curated scope |
-| `imaplib` | subset | Imaplib | IMAP4rev1 client core over stream seam (tagged/untagged/literal responses, APPEND/AUTHENTICATE/FETCH); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
-| `imghdr` | out of scope | — | not currently targeted | curated scope |
-| `importlib` | subset | Importlib | find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE | units/fpc + per-unit NOTICE/header |
-| `inspect` | subset | Inspect | Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
-| `io` | subset | StreamX | byte streams; not full Python IO hierarchy | units/fpc + per-unit NOTICE/header |
-| `ipaddress` | subset | IpAddress | address+network subset; materialized iteration; no hosts() | units/fpc + per-unit NOTICE/header |
-| `itertools` | subset | IterUtils | eager materialised; infinite/lazy forms bounded | units/fpc + per-unit NOTICE/header |
-| `json` | subset | Json | parse/dump core; documented gaps | units/fpc + per-unit NOTICE/header |
-| `keyword` | out of scope | — | not currently targeted | curated scope |
-| `lib2to3` | out of scope | — | not currently targeted | curated scope |
-| `linecache` | out of scope | — | not currently targeted | curated scope |
-| `locale` | subset | Locale | C/POSIX setlocale/getlocale/preferred encoding; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `logging` | subset | Logging | core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info) | units/fpc + per-unit NOTICE/header |
-| `lzma` | subset | Lzma | XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `mailbox` | subset | Mailbox | mbox/MMDF over _singlefileMailbox; raw header-line messages; no Maildir/MH/Babyl; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `mailcap` | out of scope | — | not currently targeted | curated scope |
-| `marshal` | out of scope | — | not currently targeted | curated scope |
-| `math` | subset | MathX | full scope with documented BigNum/overload deviations | units/fpc + per-unit NOTICE/header |
-| `mimetypes` | subset | Mimetypes | CPython 3.12 tables + guess/add/read; no Windows registry; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `mmap` | subset | Mmap | file/anonymous/raw mappings over FpMmap; Linux mremap resize; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `modulefinder` | out of scope | — | not currently targeted | curated scope |
-| `msilib` | out of scope | — | not currently targeted | curated scope |
-| `msvcrt` | out of scope | — | not currently targeted | curated scope |
-| `multiprocessing` | subset | Multiprocessing | fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE | units/fpc + per-unit NOTICE/header |
-| `netrc` | subset | Netrc | lexer + machine/default/macdef + security check; numeric-uid owner messages | units/fpc + per-unit NOTICE/header |
-| `nis` | out of scope | — | not currently targeted | curated scope |
-| `nntplib` | subset | Nntplib | NNTP client core over stream seam (CAPABILITIES/GROUP/STAT/ARTICLE/OVER/POST); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
-| `nt` | out of scope | — | not currently targeted | curated scope |
-| `ntpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
-| `nturl2path` | subset | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `numbers` | subset | Numbers | numeric tower classes + Abc registration + value checks; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `opcode` | out of scope | — | not currently targeted | curated scope |
-| `operator` | subset | PyOperator | getters/comparisons/arithmetic over TJsonValue; no methodcaller/bitwise; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `optparse` | RTL already | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
-| `os` | subset | Os | posix subset: environ/cwd/mkdir/link/scandir/access/fd-I/O/ids/urandom/times per NOTICE; no fork/exec/walk | units/fpc + per-unit NOTICE/header |
-| `ossaudiodev` | out of scope | — | not currently targeted | curated scope |
-| `pathlib` | subset | PathLib | pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects | units/fpc + per-unit NOTICE/header |
-| `pdb` | out of scope | — | not currently targeted | curated scope |
-| `pickle` | subset | Pickle | protocols 0-5 primitive types both directions; tree values, REDUCE subset; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `pickletools` | subset | PickleTools | genops/dis/optimize with generated opcode table; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `pipes` | out of scope | — | not currently targeted | curated scope |
-| `pkgutil` | out of scope | — | not currently targeted | curated scope |
-| `platform` | subset | Platform | uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `plistlib` | subset | PlistLib | XML + binary both directions; Int64 ints; tree values; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `poplib` | subset | Poplib | POP3 client core over stream seam (USER/PASS/STAT/LIST/RETR/APOP/CAPA); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
-| `posix` | out of scope | — | not currently targeted | curated scope |
-| `posixpath` | subset | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
-| `pprint` | subset | PPrint | pformat over TJsonValue; no bytes/tuples/sets/dataclasses | units/fpc + per-unit NOTICE/header |
-| `profile` | out of scope | — | not currently targeted | curated scope |
-| `pstats` | out of scope | — | not currently targeted | curated scope |
-| `pty` | out of scope | — | not currently targeted | curated scope |
-| `pwd` | out of scope | — | not currently targeted | curated scope |
-| `py_compile` | out of scope | — | not currently targeted | curated scope |
-| `pyclbr` | out of scope | — | not currently targeted | curated scope |
-| `pydoc` | out of scope | — | not currently targeted | curated scope |
-| `pydoc_data` | out of scope | — | not currently targeted | curated scope |
-| `pyexpat` | out of scope | — | not currently targeted | curated scope |
-| `queue` | RTL already | Contnrs/SyncObjs | Contnrs.TQueue + SyncObjs; no verified blocking/priority/lifo queue API | curated FPC RTL/FCL |
-| `quopri` | subset | Quopri | b2a_qp/a2b_qp transliteration over TByteArray; no istext=False | units/fpc + per-unit NOTICE/header |
-| `random` | subset | RandomX | MT19937; no OS seeding/arbitrary bigints; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `re` | subset | Re | parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \N names) | units/fpc + per-unit NOTICE/header |
-| `readline` | out of scope | — | not currently targeted | curated scope |
-| `reprlib` | subset | ReprLib | truncating Repr over TJsonValue incl. indent joining; no tuple/set kinds; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `resource` | out of scope | — | not currently targeted | curated scope |
-| `rlcompleter` | out of scope | — | not currently targeted | curated scope |
-| `runpy` | out of scope | — | not currently targeted | curated scope |
-| `sched` | subset | Sched | heap scheduler with injectable clock/delay; Pointer-arg actions; single-threaded | units/fpc + per-unit NOTICE/header |
-| `secrets` | subset | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
-| `select` | subset | Selectors | poll backend shared with selectors; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `selectors` | subset | Selectors | PollSelector + select()/poll over FpPoll; fd-based; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `shelve` | subset | Dbm | Shelf over dumb dbm + Pickle values, writeback cache; no BsdDbShelf per NOTICE | units/fpc + per-unit NOTICE/header |
-| `shlex` | subset | Shlex | string split/quote/join + string lexer; no streams/punctuation | units/fpc + per-unit NOTICE/header |
-| `shutil` | subset | Shutil | copy/move/copytree/rmtree/which/disk_usage; no make_archive/chown | units/fpc + per-unit NOTICE/header |
-| `signal` | subset | Signal | signal constants/Signals enum + disposition registry over libc signal(); deferred PollSignals invocation, no setitimer per NOTICE | units/fpc + per-unit NOTICE/header |
-| `site` | out of scope | — | not currently targeted | curated scope |
-| `smtplib` | subset | Smtplib | SMTP client core over stream seam (EHLO/AUTH/sendmail); no socket/TLS/LMTP backend per NOTICE | units/fpc + per-unit NOTICE/header |
-| `sndhdr` | out of scope | — | not currently targeted | curated scope |
-| `socket` | subset | NetX + NetXSockets | Python-shaped API + real TCP/IPv4; no UDP/TLS; DNS + full socket deferred | units/fpc + per-unit NOTICE/header |
-| `socketserver` | subset | SocketServer | TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `spwd` | out of scope | — | not currently targeted | curated scope |
-| `sqlite3` | subset | Sqlite3 | DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `sre_compile` | out of scope | — | not currently targeted | curated scope |
-| `sre_constants` | out of scope | — | not currently targeted | curated scope |
-| `sre_parse` | out of scope | — | not currently targeted | curated scope |
-| `ssl` | subset | Ssl | SSLContext configuration semantics + constants (no TLS handshake backend) per NOTICE | units/fpc + per-unit NOTICE/header |
-| `stat` | subset | Stat | mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE | units/fpc + per-unit NOTICE/header |
-| `statistics` | subset | Statistics | incl. NormalDist; scope per NOTICE | units/fpc + per-unit NOTICE/header |
-| `string` | subset | StringX | constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE | units/fpc + per-unit NOTICE/header |
-| `stringprep` | subset | Stringprep | RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `struct` | subset | Struct | binary pack/unpack; documented boundaries | units/fpc + per-unit NOTICE/header |
-| `subprocess` | subset | Subprocess | TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE | units/fpc + per-unit NOTICE/header |
-| `sunau` | out of scope | — | not currently targeted | curated scope |
-| `symtable` | out of scope | — | not currently targeted | curated scope |
-| `sys` | out of scope | — | not currently targeted | curated scope |
-| `sysconfig` | subset | Sysconfig | get_platform/paths/config vars core; prefix from env or exe dir; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `syslog` | out of scope | — | not currently targeted | curated scope |
-| `tabnanny` | out of scope | — | not currently targeted | curated scope |
-| `tarfile` | subset | TarFileX | USTAR/PAX/GNU + transparent gzip; in-memory model; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `telnetlib` | subset | TelnetX | telnet protocol + VT100 subset; event model; transports behind NetX | units/fpc + per-unit NOTICE/header |
-| `tempfile` | subset | Tempfile | mkstemp/mkdtemp/gettempdir + NamedTemporaryFile/TemporaryDirectory over OS entropy | units/fpc + per-unit NOTICE/header |
-| `termios` | out of scope | — | not currently targeted | curated scope |
-| `textwrap` | subset | TextWrap | wrap/fill/shorten/dedent/indent; ASCII-only gaps | units/fpc + per-unit NOTICE/header |
-| `this` | out of scope | — | not currently targeted | curated scope |
-| `threading` | subset | Threading | Thread/Lock/RLock/Event/Condition/Semaphore/Barrier/Timer/local over FPC threads; method-pointer targets, cthreads-first per NOTICE | units/fpc + per-unit NOTICE/header |
-| `time` | RTL already | SysUtils/DateUtils + Time | time primitives shipped; no unified Python time API match | curated FPC RTL/FCL |
-| `timeit` | subset | TimeIt | Timer/repeat/autorange with injectable clock; callable statements only; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `tkinter` | out of scope | — | not currently targeted | curated scope |
-| `token` | out of scope | — | not currently targeted | curated scope |
-| `tokenize` | out of scope | — | not currently targeted | curated scope |
-| `tomllib` | subset | TomlLib | TOML 1.0 core subset; datetimes as canonical text; Int64 | units/fpc + per-unit NOTICE/header |
-| `trace` | out of scope | — | not currently targeted | curated scope |
-| `traceback` | subset | Traceback | format_exception/only/tb/stack over explicit frame records; no capture; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `tracemalloc` | out of scope | — | not currently targeted | curated scope |
-| `tty` | out of scope | — | not currently targeted | curated scope |
-| `turtle` | out of scope | — | not currently targeted | curated scope |
-| `turtledemo` | out of scope | — | not currently targeted | curated scope |
-| `types` | RTL already | types | FPC shipped unit name match; API parity not claimed | PPu scan |
-| `typing` | subset | Typing | type-expression data model with CPython reprs/origins/args; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `unicodedata` | RTL already | unicodedata | FPC shipped unit name match; API parity not claimed | PPu scan |
-| `unittest` | RTL already | FPCUnit | test framework; not Python unittest API | curated FPC RTL/FCL |
-| `urllib` | subset | UrlParser | urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred | units/fpc + per-unit NOTICE/header |
-| `uu` | out of scope | — | not currently targeted | curated scope |
-| `uuid` | RTL already | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |
-| `venv` | out of scope | — | not currently targeted | curated scope |
-| `warnings` | subset | Warnings | filter registry + actions + catch recording; explicit call-site params; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `wave` | subset | WaveX | RIFF chunk read/write incl. extensible PCM; little-endian hosts | units/fpc + per-unit NOTICE/header |
-| `weakref` | subset | Weakref | explicit-death model: refs/callbacks/proxies/finalize/WeakKeyDictionary/WeakSet per NOTICE | units/fpc + per-unit NOTICE/header |
-| `webbrowser` | out of scope | — | not currently targeted | curated scope |
-| `winreg` | out of scope | — | not currently targeted | curated scope |
-| `winsound` | out of scope | — | not currently targeted | curated scope |
-| `wsgiref` | subset | Wsgiref | Headers/util/handlers over stream seams (WSGI environ, start_response/write machinery, get_environ); no socket server/validate per NOTICE | units/fpc + per-unit NOTICE/header |
-| `xdrlib` | out of scope | — | not currently targeted | curated scope |
-| `xml` | subset | ElemTree | ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite | units/fpc + per-unit NOTICE/header |
-| `xmlrpc` | subset | XmlRpc | xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE | units/fpc + per-unit NOTICE/header |
-| `zipapp` | subset | ZipApp | create_archive/get_interpreter over ZipFileX; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `zipfile` | subset | ZipFileX | stored/deflated read/write, zip64 reading; no bzip2/lzma | units/fpc + per-unit NOTICE/header |
-| `zipimport` | subset | ZipImport | zipimporter find_spec/get_source/get_data; no code execution; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `zlib` | RTL already | zlib | FPC shipped unit name match; API parity not claimed | PPu scan |
-| `zoneinfo` | subset | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend | units/fpc + per-unit NOTICE/header |
+| Python module | Status | Maturity | FPC / Pascal unit(s) | Notes | Basis |
+| --- | --- | --- | --- | --- | --- |
+| `abc` | subset | usable | Abc | virtual subclass registries + cache token; abstractness compile-time; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `aifc` | out of scope | — | — | not currently targeted | curated scope |
+| `antigravity` | out of scope | — | — | not currently targeted | curated scope |
+| `argparse` | subset | solid | ArgParse | positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations | units/fpc + per-unit NOTICE/header |
+| `array` | subset | usable | ArrayX | b/B/h/H/i/I/l/L/q/Q/f/d; u omitted; LP64 l/L=q/Q; aliasing/dynamic-typing adaptations | units/fpc + per-unit NOTICE/header |
+| `ast` | subset | usable | Ast | lexer + recursive-descent parser subset to TJsonValue trees + ast.dump; match/type-params syntax gap per NOTICE | units/fpc + per-unit NOTICE/header |
+| `asyncio` | subset | experimental | Asyncio | event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `atexit` | RTL already | — | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
+| `audioop` | out of scope | — | — | not currently targeted | curated scope |
+| `base64` | subset | solid | Base64 | b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers | units/fpc + per-unit NOTICE/header |
+| `bdb` | out of scope | — | — | not currently targeted | curated scope |
+| `binascii` | subset | usable | Base64 | only base64-related binascii paths; no full binascii suite | units/fpc + per-unit NOTICE/header |
+| `bisect` | subset | usable | Bisect | Double arrays; documented probe behavior; key= status per NOTICE | units/fpc + per-unit NOTICE/header |
+| `builtins` | out of scope | — | — | not currently targeted | curated scope |
+| `bz2` | RTL already | — | BZip2 | FPC BZip2 streams; no Python bz2 API match | curated FPC RTL/FCL |
+| `cProfile` | out of scope | — | — | not currently targeted | curated scope |
+| `calendar` | subset | usable | Calendar | isleap/weekday/monthrange + Calendar/TextCalendar; no HTML/locale | units/fpc + per-unit NOTICE/header |
+| `cgi` | out of scope | — | — | not currently targeted | curated scope |
+| `cgitb` | out of scope | — | — | not currently targeted | curated scope |
+| `chunk` | out of scope | — | — | not currently targeted | curated scope |
+| `cmath` | subset | usable | CMath | finite core transliterated; no inf/nan special tables | units/fpc + per-unit NOTICE/header |
+| `cmd` | subset | usable | Cmd | command loop/parseline/help/columnize over injected streams; explicit registration; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `code` | subset | usable | Code | compile_command classification + interactive interpreter/console over injected runner per NOTICE | units/fpc + per-unit NOTICE/header |
+| `codecs` | subset | usable | Codecs | registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib; incremental buffering; namereplace/bz2/uu/quopri gaps per NOTICE | units/fpc + per-unit NOTICE/header |
+| `codeop` | out of scope | — | — | not currently targeted | curated scope |
+| `collections` | subset | solid | CollectionsX | deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
+| `colorsys` | full | solid | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
+| `compileall` | out of scope | — | — | not currently targeted | curated scope |
+| `concurrent` | subset | usable | Futures | ThreadPoolExecutor/Future/wait/as_completed; no ProcessPoolExecutor | units/fpc + per-unit NOTICE/header |
+| `configparser` | subset | solid | ConfigParserX | parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `contextlib` | subset | usable | ContextLib | ExitStack/closing/suppress/nullcontext; no generator CMs/async/redirects; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `contextvars` | subset | usable | ContextVars | ContextVar tokens + copy/run over explicit contexts; single-context model; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `copy` | subset | usable | Copy | shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `copyreg` | subset | usable | CopyReg | reduction dispatch table + extension registry; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `crypt` | out of scope | — | — | not currently targeted | curated scope |
+| `csv` | subset | usable | Csv | in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations | units/fpc + per-unit NOTICE/header |
+| `ctypes` | RTL already | — | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
+| `curses` | subset | experimental | Curses | terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `dataclasses` | subset | usable | Dataclasses | explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE | units/fpc + per-unit NOTICE/header |
+| `datetime` | subset | usable | DateTimeX | naive + fixed-offset; no tz database/DST; documented ISO/strftime scope | units/fpc + per-unit NOTICE/header |
+| `dbm` | subset | usable | Dbm | dbm.dumb format + whichdb/open dispatch; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
+| `decimal` | subset | usable | DecimalX | documented context arithmetic subset | units/fpc + per-unit NOTICE/header |
+| `difflib` | subset | usable | DiffLib | SequenceMatcher + unified_diff + get_close_matches; no Differ/HtmlDiff | units/fpc + per-unit NOTICE/header |
+| `dis` | out of scope | — | — | not currently targeted | curated scope |
+| `doctest` | out of scope | — | — | not currently targeted | curated scope |
+| `email` | subset | usable | Email | headers/addresses/dates/RFC2047/RFC2231-continuations/multipart/transfer-decode/building per NOTICE; defect collection gaps | units/fpc + per-unit NOTICE/header |
+| `encodings` | subset | usable | Encodings | 48 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc/iso2022/gb/big5/hz/johab) per NOTICE | units/fpc + per-unit NOTICE/header |
+| `ensurepip` | out of scope | — | — | not currently targeted | curated scope |
+| `enum` | subset | usable | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `errno` | out of scope | — | — | not currently targeted | curated scope |
+| `faulthandler` | out of scope | — | — | not currently targeted | curated scope |
+| `fcntl` | out of scope | — | — | not currently targeted | curated scope |
+| `filecmp` | subset | usable | FileCmp | stat-signature cmp + cache + dircmp phases/reports; eager phases, second-resolution mtimes | units/fpc + per-unit NOTICE/header |
+| `fileinput` | subset | usable | FileInput | lazy iteration state machine + inplace + module state; hooks via GzipX; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `fnmatch` | subset | solid | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
+| `fractions` | subset | solid | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
+| `ftplib` | subset | experimental | Ftplib | FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `functools` | subset | usable | FunctUtils | reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred | units/fpc + per-unit NOTICE/header |
+| `gc` | subset | experimental | Gc | thresholds/flags/collect counters; no-op collector model; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `genericpath` | subset | solid | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `getopt` | RTL already | — | GetOpts | FPC GetOpts; Python getopt short/long option API not fully matched | curated FPC RTL/FCL |
+| `getpass` | subset | usable | Getpass | getuser cascade + getpwuid; tty echo-off prompt with stdin fallback; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `gettext` | RTL already | — | gettext | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
+| `glob` | subset | usable | Glob | host glob with root_dir/recursive/hidden; no dir_fd | units/fpc + per-unit NOTICE/header |
+| `graphlib` | subset | usable | GraphLib | TopologicalSorter string-node subset; materialized static_order | units/fpc + per-unit NOTICE/header |
+| `grp` | out of scope | — | — | not currently targeted | curated scope |
+| `gzip` | subset | usable | GzipX | compress/decompress + GzipFile; mtime=0 byte-identical via libz | units/fpc + per-unit NOTICE/header |
+| `hashlib` | subset | solid | HashLib | MD5/SHA family/SHA3/SHAKE cores; no BLAKE2/OpenSSL-only digests | units/fpc + per-unit NOTICE/header |
+| `heapq` | subset | usable | Heap | Double heapq + merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `hmac` | subset | solid | HashLib | HMAC + compare_digest over THashState | units/fpc + per-unit NOTICE/header |
+| `html` | subset | solid | Html | escape/unescape full table; byte-counted candidate limit | units/fpc + per-unit NOTICE/header |
+| `http` | subset | usable | Http | HTTPStatus/HTTPMethod + cookies + HTTPResponse parsing core over TStream; no HTTPConnection/server/cookiejar per NOTICE | units/fpc + per-unit NOTICE/header |
+| `idlelib` | out of scope | — | — | not currently targeted | curated scope |
+| `imaplib` | subset | experimental | Imaplib | IMAP4rev1 client core over stream seam (tagged/untagged/literal responses, APPEND/AUTHENTICATE/FETCH); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `imghdr` | out of scope | — | — | not currently targeted | curated scope |
+| `importlib` | subset | experimental | Importlib | find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE | units/fpc + per-unit NOTICE/header |
+| `inspect` | subset | usable | Inspect | Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
+| `io` | subset | experimental | StreamX | byte streams; not full Python IO hierarchy | units/fpc + per-unit NOTICE/header |
+| `ipaddress` | subset | usable | IpAddress | address+network subset; materialized iteration; no hosts() | units/fpc + per-unit NOTICE/header |
+| `itertools` | subset | usable | IterUtils | eager materialised; infinite/lazy forms bounded | units/fpc + per-unit NOTICE/header |
+| `json` | subset | solid | Json | parse/dump core; documented gaps | units/fpc + per-unit NOTICE/header |
+| `keyword` | out of scope | — | — | not currently targeted | curated scope |
+| `lib2to3` | out of scope | — | — | not currently targeted | curated scope |
+| `linecache` | out of scope | — | — | not currently targeted | curated scope |
+| `locale` | subset | experimental | Locale | C/POSIX setlocale/getlocale/preferred encoding; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `logging` | subset | usable | Logging | core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info) | units/fpc + per-unit NOTICE/header |
+| `lzma` | subset | solid | Lzma | XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `mailbox` | subset | usable | Mailbox | mbox/MMDF over _singlefileMailbox; raw header-line messages; no Maildir/MH/Babyl; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `mailcap` | out of scope | — | — | not currently targeted | curated scope |
+| `marshal` | out of scope | — | — | not currently targeted | curated scope |
+| `math` | subset | solid | MathX | full scope with documented BigNum/overload deviations | units/fpc + per-unit NOTICE/header |
+| `mimetypes` | subset | solid | Mimetypes | CPython 3.12 tables + guess/add/read; no Windows registry; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `mmap` | subset | usable | Mmap | file/anonymous/raw mappings over FpMmap; Linux mremap resize; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `modulefinder` | out of scope | — | — | not currently targeted | curated scope |
+| `msilib` | out of scope | — | — | not currently targeted | curated scope |
+| `msvcrt` | out of scope | — | — | not currently targeted | curated scope |
+| `multiprocessing` | subset | experimental | Multiprocessing | fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `netrc` | subset | solid | Netrc | lexer + machine/default/macdef + security check; numeric-uid owner messages | units/fpc + per-unit NOTICE/header |
+| `nis` | out of scope | — | — | not currently targeted | curated scope |
+| `nntplib` | subset | experimental | Nntplib | NNTP client core over stream seam (CAPABILITIES/GROUP/STAT/ARTICLE/OVER/POST); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `nt` | out of scope | — | — | not currently targeted | curated scope |
+| `ntpath` | subset | solid | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
+| `nturl2path` | subset | solid | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `numbers` | subset | usable | Numbers | numeric tower classes + Abc registration + value checks; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `opcode` | out of scope | — | — | not currently targeted | curated scope |
+| `operator` | subset | usable | PyOperator | getters/comparisons/arithmetic over TJsonValue; no methodcaller/bitwise; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `optparse` | RTL already | — | CustApp/GetOpts | short/long option scanning; no Python optparse OptionParser match | curated FPC RTL/FCL |
+| `os` | subset | usable | Os | posix subset: environ/cwd/mkdir/link/scandir/access/fd-I/O/ids/urandom/times per NOTICE; no fork/exec/walk | units/fpc + per-unit NOTICE/header |
+| `ossaudiodev` | out of scope | — | — | not currently targeted | curated scope |
+| `pathlib` | subset | usable | PathLib | pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects | units/fpc + per-unit NOTICE/header |
+| `pdb` | out of scope | — | — | not currently targeted | curated scope |
+| `pickle` | subset | usable | Pickle | protocols 0-5 primitive types both directions; tree values, REDUCE subset; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `pickletools` | subset | usable | PickleTools | genops/dis/optimize with generated opcode table; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `pipes` | out of scope | — | — | not currently targeted | curated scope |
+| `pkgutil` | out of scope | — | — | not currently targeted | curated scope |
+| `platform` | subset | usable | Platform | uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `plistlib` | subset | solid | PlistLib | XML + binary both directions; Int64 ints; tree values; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `poplib` | subset | experimental | Poplib | POP3 client core over stream seam (USER/PASS/STAT/LIST/RETR/APOP/CAPA); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `posix` | out of scope | — | — | not currently targeted | curated scope |
+| `posixpath` | subset | solid | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
+| `pprint` | subset | usable | PPrint | pformat over TJsonValue; no bytes/tuples/sets/dataclasses | units/fpc + per-unit NOTICE/header |
+| `profile` | out of scope | — | — | not currently targeted | curated scope |
+| `pstats` | out of scope | — | — | not currently targeted | curated scope |
+| `pty` | out of scope | — | — | not currently targeted | curated scope |
+| `pwd` | out of scope | — | — | not currently targeted | curated scope |
+| `py_compile` | out of scope | — | — | not currently targeted | curated scope |
+| `pyclbr` | out of scope | — | — | not currently targeted | curated scope |
+| `pydoc` | out of scope | — | — | not currently targeted | curated scope |
+| `pydoc_data` | out of scope | — | — | not currently targeted | curated scope |
+| `pyexpat` | out of scope | — | — | not currently targeted | curated scope |
+| `queue` | RTL already | — | Contnrs/SyncObjs | Contnrs.TQueue + SyncObjs; no verified blocking/priority/lifo queue API | curated FPC RTL/FCL |
+| `quopri` | subset | solid | Quopri | b2a_qp/a2b_qp transliteration over TByteArray; no istext=False | units/fpc + per-unit NOTICE/header |
+| `random` | subset | usable | RandomX | MT19937; no OS seeding/arbitrary bigints; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `re` | subset | solid | Re | parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \N names) | units/fpc + per-unit NOTICE/header |
+| `readline` | out of scope | — | — | not currently targeted | curated scope |
+| `reprlib` | subset | usable | ReprLib | truncating Repr over TJsonValue incl. indent joining; no tuple/set kinds; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `resource` | out of scope | — | — | not currently targeted | curated scope |
+| `rlcompleter` | out of scope | — | — | not currently targeted | curated scope |
+| `runpy` | out of scope | — | — | not currently targeted | curated scope |
+| `sched` | subset | usable | Sched | heap scheduler with injectable clock/delay; Pointer-arg actions; single-threaded | units/fpc + per-unit NOTICE/header |
+| `secrets` | subset | solid | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
+| `select` | subset | usable | Selectors | poll backend shared with selectors; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `selectors` | subset | usable | Selectors | PollSelector + select()/poll over FpPoll; fd-based; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `shelve` | subset | usable | Dbm | Shelf over dumb dbm + Pickle values, writeback cache; no BsdDbShelf per NOTICE | units/fpc + per-unit NOTICE/header |
+| `shlex` | subset | usable | Shlex | string split/quote/join + string lexer; no streams/punctuation | units/fpc + per-unit NOTICE/header |
+| `shutil` | subset | usable | Shutil | copy/move/copytree/rmtree/which/disk_usage; no make_archive/chown | units/fpc + per-unit NOTICE/header |
+| `signal` | subset | usable | Signal | signal constants/Signals enum + disposition registry over libc signal(); deferred PollSignals invocation, no setitimer per NOTICE | units/fpc + per-unit NOTICE/header |
+| `site` | out of scope | — | — | not currently targeted | curated scope |
+| `smtplib` | subset | experimental | Smtplib | SMTP client core over stream seam (EHLO/AUTH/sendmail); no socket/TLS/LMTP backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `sndhdr` | out of scope | — | — | not currently targeted | curated scope |
+| `socket` | subset | experimental | NetX + NetXSockets | Python-shaped API + real TCP/IPv4; no UDP/TLS; DNS + full socket deferred | units/fpc + per-unit NOTICE/header |
+| `socketserver` | subset | experimental | SocketServer | TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `spwd` | out of scope | — | — | not currently targeted | curated scope |
+| `sqlite3` | subset | usable | Sqlite3 | DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `sre_compile` | out of scope | — | — | not currently targeted | curated scope |
+| `sre_constants` | out of scope | — | — | not currently targeted | curated scope |
+| `sre_parse` | out of scope | — | — | not currently targeted | curated scope |
+| `ssl` | subset | experimental | Ssl | SSLContext configuration semantics + constants (no TLS handshake backend) per NOTICE | units/fpc + per-unit NOTICE/header |
+| `stat` | subset | solid | Stat | mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE | units/fpc + per-unit NOTICE/header |
+| `statistics` | subset | solid | Statistics | incl. NormalDist; scope per NOTICE | units/fpc + per-unit NOTICE/header |
+| `string` | subset | solid | StringX | constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE | units/fpc + per-unit NOTICE/header |
+| `stringprep` | subset | solid | Stringprep | RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `struct` | subset | solid | Struct | binary pack/unpack; documented boundaries | units/fpc + per-unit NOTICE/header |
+| `subprocess` | subset | usable | Subprocess | TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE | units/fpc + per-unit NOTICE/header |
+| `sunau` | out of scope | — | — | not currently targeted | curated scope |
+| `symtable` | out of scope | — | — | not currently targeted | curated scope |
+| `sys` | out of scope | — | — | not currently targeted | curated scope |
+| `sysconfig` | subset | usable | Sysconfig | get_platform/paths/config vars core; prefix from env or exe dir; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `syslog` | out of scope | — | — | not currently targeted | curated scope |
+| `tabnanny` | out of scope | — | — | not currently targeted | curated scope |
+| `tarfile` | subset | usable | TarFileX | USTAR/PAX/GNU + transparent gzip; in-memory model; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `telnetlib` | subset | experimental | TelnetX | telnet protocol + VT100 subset; event model; transports behind NetX | units/fpc + per-unit NOTICE/header |
+| `tempfile` | subset | usable | Tempfile | mkstemp/mkdtemp/gettempdir + NamedTemporaryFile/TemporaryDirectory over OS entropy | units/fpc + per-unit NOTICE/header |
+| `termios` | out of scope | — | — | not currently targeted | curated scope |
+| `textwrap` | subset | usable | TextWrap | wrap/fill/shorten/dedent/indent; ASCII-only gaps | units/fpc + per-unit NOTICE/header |
+| `this` | out of scope | — | — | not currently targeted | curated scope |
+| `threading` | subset | usable | Threading | Thread/Lock/RLock/Event/Condition/Semaphore/Barrier/Timer/local over FPC threads; method-pointer targets, cthreads-first per NOTICE | units/fpc + per-unit NOTICE/header |
+| `time` | RTL already | — | SysUtils/DateUtils + Time | time primitives shipped; no unified Python time API match | curated FPC RTL/FCL |
+| `timeit` | subset | usable | TimeIt | Timer/repeat/autorange with injectable clock; callable statements only; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `tkinter` | out of scope | — | — | not currently targeted | curated scope |
+| `token` | out of scope | — | — | not currently targeted | curated scope |
+| `tokenize` | out of scope | — | — | not currently targeted | curated scope |
+| `tomllib` | subset | solid | TomlLib | TOML 1.0 core subset; datetimes as canonical text; Int64 | units/fpc + per-unit NOTICE/header |
+| `trace` | out of scope | — | — | not currently targeted | curated scope |
+| `traceback` | subset | experimental | Traceback | format_exception/only/tb/stack over explicit frame records; no capture; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `tracemalloc` | out of scope | — | — | not currently targeted | curated scope |
+| `tty` | out of scope | — | — | not currently targeted | curated scope |
+| `turtle` | out of scope | — | — | not currently targeted | curated scope |
+| `turtledemo` | out of scope | — | — | not currently targeted | curated scope |
+| `types` | RTL already | — | types | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
+| `typing` | subset | usable | Typing | type-expression data model with CPython reprs/origins/args; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `unicodedata` | RTL already | — | unicodedata | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
+| `unittest` | RTL already | — | FPCUnit | test framework; not Python unittest API | curated FPC RTL/FCL |
+| `urllib` | subset | solid | UrlParser | urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred | units/fpc + per-unit NOTICE/header |
+| `uu` | out of scope | — | — | not currently targeted | curated scope |
+| `uuid` | RTL already | — | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |
+| `venv` | out of scope | — | — | not currently targeted | curated scope |
+| `warnings` | subset | usable | Warnings | filter registry + actions + catch recording; explicit call-site params; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `wave` | subset | usable | WaveX | RIFF chunk read/write incl. extensible PCM; little-endian hosts | units/fpc + per-unit NOTICE/header |
+| `weakref` | subset | experimental | Weakref | explicit-death model: refs/callbacks/proxies/finalize/WeakKeyDictionary/WeakSet per NOTICE | units/fpc + per-unit NOTICE/header |
+| `webbrowser` | out of scope | — | — | not currently targeted | curated scope |
+| `winreg` | out of scope | — | — | not currently targeted | curated scope |
+| `winsound` | out of scope | — | — | not currently targeted | curated scope |
+| `wsgiref` | subset | usable | Wsgiref | Headers/util/handlers over stream seams (WSGI environ, start_response/write machinery, get_environ); no socket server/validate per NOTICE | units/fpc + per-unit NOTICE/header |
+| `xdrlib` | out of scope | — | — | not currently targeted | curated scope |
+| `xml` | subset | usable | ElemTree | ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite | units/fpc + per-unit NOTICE/header |
+| `xmlrpc` | subset | experimental | XmlRpc | xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE | units/fpc + per-unit NOTICE/header |
+| `zipapp` | subset | usable | ZipApp | create_archive/get_interpreter over ZipFileX; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `zipfile` | subset | usable | ZipFileX | stored/deflated read/write, zip64 reading; no bzip2/lzma | units/fpc + per-unit NOTICE/header |
+| `zipimport` | subset | experimental | ZipImport | zipimporter find_spec/get_source/get_data; no code execution; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `zlib` | RTL already | — | zlib | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
+| `zoneinfo` | subset | usable | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend | units/fpc + per-unit NOTICE/header |
+
+## Why experimental
+
+| Python module | Reason |
+| --- | --- |
+| `asyncio` | event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows |
+| `curses` | terminfo engine only: no terminal or window backend |
+| `ftplib` | protocol core over stream seams; no socket/TLS transport wired in |
+| `gc` | counters/thresholds over a no-op collector model |
+| `imaplib` | protocol core over stream seams; no socket/TLS transport wired in |
+| `importlib` | finds and reads modules; cannot execute Python |
+| `io` | byte streams only, not the io class hierarchy; tests not CPython-recorded |
+| `locale` | C/POSIX locale only |
+| `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |
+| `nntplib` | protocol core over stream seams; no socket/TLS transport wired in |
+| `poplib` | protocol core over stream seams; no socket/TLS transport wired in |
+| `smtplib` | protocol core over stream seams; no socket/TLS transport wired in |
+| `socket` | TCP/IPv4 only (NetX); no UDP/DNS/TLS; tests not CPython-recorded |
+| `socketserver` | 11 checks; POSIX only |
+| `ssl` | SSLContext configuration only; no TLS handshake; not on Windows |
+| `telnetlib` | own protocol/VT100 model; tests not CPython-recorded |
+| `traceback` | formats explicit frame records; cannot capture a live stack |
+| `weakref` | explicit-death model (Pascal has no tracing GC) |
+| `xmlrpc` | marshalling + ServerProxy over a transport seam; no HTTP transport |
+| `zipimport` | finds and reads modules in zips; cannot execute Python |
+
+## Support units
+
+Repo units that are not ports of a stdlib module.
+
+| Unit | Maturity | Role |
+| --- | --- | --- |
+| PyTypes | internal | shared value model (TJsonValue), errors, Windows stat/error helpers |
+| TestKit | internal | test assertions used by every runner |
+| BigNum | usable | arbitrary-precision integers behind int/Fraction/Pickle |
+| FormatX | usable | string builder + %-formatting subset |
+| HashMap | usable | insertion-ordered hash map behind CollectionsX |
+| NDArray | usable | NumPy-shaped float64 N-d arrays (own design, not NumPy) |
+| Tables | usable | column table / group-by core (own design, not pandas) |
+| OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
+| MachineX | experimental | simulated MicroPython machine HAL |
+| HarnessX | experimental | telnet harness session layer |
