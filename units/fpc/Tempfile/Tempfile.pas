@@ -158,9 +158,9 @@ var
   Candidates: array[0..5] of string;
   I: Integer;
 begin
-  Candidates[0] := GetEnvironmentVariable('TMPDIR');
-  Candidates[1] := GetEnvironmentVariable('TEMP');
-  Candidates[2] := GetEnvironmentVariable('TMP');
+  Candidates[0] := SysUtils.GetEnvironmentVariable('TMPDIR');
+  Candidates[1] := SysUtils.GetEnvironmentVariable('TEMP');
+  Candidates[2] := SysUtils.GetEnvironmentVariable('TMP');
   Candidates[3] := '/tmp';
   Candidates[4] := '/var/tmp';
   Candidates[5] := '/usr/tmp';
