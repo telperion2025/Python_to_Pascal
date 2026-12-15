@@ -187,7 +187,17 @@ begin
     else
       Sig.ModeType := S_IFREG;
     Sig.Size := SR.Size;
-    Sig.Mtime := Round((SR.Time - 25569.0) * 86400.0);
+    {$IFDEF WINDOWS}
+    { Whole seconds since the Unix epoch from the real FILETIME, as the
+      Unix branch uses st_mtime. (SR.Time is a packed DOS date with
+      2-second resolution, not a TDateTime.) }
+    Sig.Mtime := ((Int64(SR.FindData.ftLastWriteTime.dwHighDateTime) shl 32)
+      or Int64(SR.FindData.ftLastWriteTime.dwLowDateTime)
+      - 116444736000000000) div 10000000;
+    {$ELSE}
+    Sig.Mtime := Trunc((FileDateToDateTime(SR.Time) - UnixDateDelta) *
+      SecsPerDay);
+    {$ENDIF}
     Result := True;
   finally
     FindClose(SR);
