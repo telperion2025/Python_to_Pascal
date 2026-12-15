@@ -42,7 +42,8 @@ unit PyOperator;
     PySequence_Count/Index (element/key-wise equality),
     as in CPython's operator module. }
 
-{$mode objfpc}{$H+}{$asmmode intel}
+{$mode objfpc}{$H+}
+{$ifdef cpux86_64}{$asmmode intel}{$endif}
 {$MINFPCONSTPREC 64}
 
 interface
