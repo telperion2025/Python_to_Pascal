@@ -9,9 +9,7 @@ SocketServer    # fork/BaseUnix socket server
 Signal          # libc signal(); Windows has only a small signal subset
 Multiprocessing # fork(2)-based processes
 Asyncio         # libc poll() for IO registration
-NetX            # NetXSockets uses BaseUnix around the Sockets unit
 Sysconfig       # POSIX install schemes only; Windows needs the nt scheme
-HarnessX        # depends on NetX
 Ssl             # libc close/getenv/inet_pton/signal; test uses socketpair; no Windows OpenSSL provisioning
 OnnxRuntime     # CI provisions ONNX Runtime for Linux/macOS only
 
