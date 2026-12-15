@@ -27,7 +27,6 @@ OnnxRuntime     # CI provisions ONNX Runtime for Linux/macOS only
 PathLib         # joins with '/' where CPython WindowsPath uses '\'; rglob finds nothing
 Sqlite3         # access violation on the CI runner's sqlite3.dll; not yet diagnosed
 FileCmp         # dircmp report mixes '/' and '\' separators on Windows
-Netrc           # default-file probe parses a wrong file on Windows ("bad toplevel token")
 Shutil          # error-message goldens are POSIX-shaped (Windows repr doubles backslashes, WinError text)
 Subprocess      # tests run /bin/echo etc.; need Windows command goldens
 Tempfile        # missing-dir error message differs on Windows

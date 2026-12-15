@@ -92,6 +92,32 @@ uses
 
 { ---- helpers ---- }
 
+{ CPython's netrc opens the file in text mode, whose universal newlines
+  turn CRLF and lone CR into LF. Without this a .netrc saved on Windows
+  never ends a macdef block (its blank line is #13#10, not #10). }
+function UniversalNewlines(const S: string): string;
+var
+  I, J: Integer;
+begin
+  SetLength(Result, Length(S));
+  J := 0;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    Inc(J);
+    if S[I] = #13 then
+    begin
+      Result[J] := #10;
+      if (I < Length(S)) and (S[I + 1] = #10) then
+        Inc(I);
+    end
+    else
+      Result[J] := S[I];
+    Inc(I);
+  end;
+  SetLength(Result, J);
+end;
+
 function ReadWholeFile(const FileName: string): string;
 var
   FS: TFileStream;
@@ -112,6 +138,7 @@ begin
   SetLength(Result, Length(Bytes));
   if Length(Bytes) > 0 then
     Move(Bytes[0], Result[1], Length(Bytes));
+  Result := UniversalNewlines(Result);
 end;
 
 function PyReprStr(const S: string): string;
