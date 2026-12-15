@@ -146,8 +146,8 @@ begin
     'Only in ' + B + ' : [''only_b.txt'']' + #10 +
     'Identical files : [''diff.txt'', ''same.txt'']' + #10 +
     'Common subdirectories : [''sub'']' + #10 + #10 +
-    'diff ' + A + '/sub ' + B + '/sub' + #10 +
-    'Only in ' + A + '/sub : [''only.txt'']' + #10 +
+    'diff ' + A + PathDelim + 'sub ' + B + PathDelim + 'sub' + #10 +
+    'Only in ' + A + PathDelim + 'sub : [''only.txt'']' + #10 +
     'Identical files : [''inner.txt'']' + #10,
     DC.ReportFullClosureText, 'full closure golden');
   DC.Free;
