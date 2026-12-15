@@ -1,0 +1,18 @@
+parsed name: demo
+compact: {"name": "demo", "values": [0.1, 1.5, 1e+308], "nested": {"ok": true, "nothing": null}}
+pretty:
+{
+  "name": "demo",
+  "values": [
+    0.1,
+    1.5,
+    1e+308
+  ],
+  "nested": {
+    "ok": true,
+    "nothing": null
+  }
+}
+DBL_MAX dump: 1.7976931348623157e+308
+min subnormal dump: 5e-324
+roundtrip 0.1 bits equal: TRUE
