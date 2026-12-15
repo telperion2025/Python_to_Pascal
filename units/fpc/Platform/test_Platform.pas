@@ -53,9 +53,24 @@ begin
 
   CheckStr('64bit', PlatformArchitecture, 'architecture golden');
   PS := PlatformString;
+{$ifdef windows}
+  { CPython 3.12 on Windows: platform() = system-release-version-csd and
+    win32_ver() = (release, version, csd, ptype); uname().system is
+    'Windows', version 'major.minor.build'. }
+  CheckStr('Windows', U.System, 'uname system windows golden');
+  Check(Length(U.Version) - Length(StringReplace(U.Version, '.', '',
+    [rfReplaceAll])) = 2, 'uname version dotted triple golden');
+  CheckStr('Windows-' + U.Release + '-' + U.Version + '-' + Win32Ver[2],
+    PS, 'platform string windows golden');
+  CheckStr(U.Release, Win32Ver[0], 'win32_ver release golden');
+  CheckStr(U.Version, Win32Ver[1], 'win32_ver version golden');
+  Check(Pos('SP', Win32Ver[2]) = 1, 'win32_ver csd golden');
+  Check(Win32Ver[3] <> '', 'win32_ver ptype golden');
+{$else}
   Check(Pos(U.Machine, PS) > 0, 'platform string machine golden');
   Check(Pos(PlatformArchitecture, PS) > 0,
     'platform string arch golden');
+{$endif}
 {$ifdef darwin}
   Check(Pos('macOS-', PS) = 1, 'platform string macos golden');
   Check(MacVer <> '', 'mac_ver nonempty golden');
