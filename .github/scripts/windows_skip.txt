@@ -12,7 +12,6 @@ Multiprocessing # fork(2)-based processes
 Getpass         # termios echo control; Windows needs SetConsoleMode
 Mailbox         # BaseUnix file locking and stat
 FileInput       # BaseUnix file ops for inplace mode
-GenericPath     # BaseUnix stat
 Platform        # uname(2)
 Dbm             # BaseUnix stat and libc umask
 Asyncio         # libc poll() for IO registration
@@ -23,11 +22,6 @@ HarnessX        # depends on NetX
 Ssl             # libc close/getenv/inet_pton/signal; test uses socketpair; no Windows OpenSSL provisioning
 OnnxRuntime     # CI provisions ONNX Runtime for Linux/macOS only
 
-# Known Windows bugs (port is Windows-aware but not yet correct):
-PathLib         # joins with '/' where CPython WindowsPath uses '\'; rglob finds nothing
-Sqlite3         # access violation on the CI runner's sqlite3.dll; not yet diagnosed
-FileCmp         # dircmp report mixes '/' and '\' separators on Windows
-Netrc           # default-file probe parses a wrong file on Windows ("bad toplevel token")
 Shutil          # error-message goldens are POSIX-shaped (Windows repr doubles backslashes, WinError text)
 Subprocess      # tests run /bin/echo etc.; need Windows command goldens
 ZipApp          # archive byte goldens assume POSIX file attributes
