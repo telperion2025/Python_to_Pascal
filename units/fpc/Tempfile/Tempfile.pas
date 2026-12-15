@@ -71,7 +71,49 @@ implementation
 
 uses
   Secrets, Shutil
-  {$IFDEF UNIX}, BaseUnix{$ENDIF};
+  {$IFDEF UNIX}, BaseUnix{$ENDIF}
+  {$IFDEF WINDOWS}, Windows{$ENDIF};
+
+{$IFDEF WINDOWS}
+{ CPython maps Win32 errors to errno (PC/errmap.h) for the C-runtime calls
+  tempfile makes; only the codes tempfile can meet are listed. }
+function WinErrToErrno(Err: DWORD): Integer;
+begin
+  case Err of
+    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_INVALID_DRIVE,
+    ERROR_BAD_NETPATH, ERROR_BAD_PATHNAME, ERROR_FILENAME_EXCED_RANGE:
+      Result := 2;   { ENOENT }
+    ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION,
+    ERROR_WRITE_PROTECT:
+      Result := 13;  { EACCES }
+    ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS:
+      Result := 17;  { EEXIST }
+    ERROR_DISK_FULL, ERROR_HANDLE_DISK_FULL:
+      Result := 28;  { ENOSPC }
+  else
+    Result := 22;    { EINVAL }
+  end;
+end;
+
+function ErrnoText(N: Integer): string;
+begin
+  case N of
+    2: Result := 'No such file or directory';
+    13: Result := 'Permission denied';
+    17: Result := 'File exists';
+    28: Result := 'No space left on device';
+  else
+    Result := 'Invalid argument';
+  end;
+end;
+
+{ tempfile retries a PermissionError on Windows when the directory exists
+  and is writable, because the name may belong to an existing directory. }
+function RetryOnWindows(Errno: Integer; const Dir: string): Boolean;
+begin
+  Result := (Errno = 17) or ((Errno = 13) and DirectoryExists(Dir));
+end;
+{$ENDIF}
 
 const
   NameChars: string = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -103,7 +145,7 @@ begin
   try
     FS := TFileStream.Create(Probe, fmCreate);
     FS.Free;
-    DeleteFile(Probe);
+    SysUtils.DeleteFile(Probe);
     Result := True;
   except
     on E: Exception do
@@ -148,6 +190,10 @@ procedure Mkstemp(const Suffix: string; const Prefix: string;
 var
   TryCount: Integer;
   Base: string;
+  {$IFDEF WINDOWS}
+  H: THandle;
+  Err: Integer;
+  {$ENDIF}
 begin
   Base := IncludeTrailingPathDelimiter(EffectiveDir(Dir));
   for TryCount := 1 to 10000 do
@@ -163,21 +209,22 @@ begin
         '[Errno %d] %s: %s', [BaseUnix.FpGetErrno,
         SysErrorMessage(BaseUnix.FpGetErrno), PathName]));
     {$ELSE}
-    { Windows fallback: create-or-fail via TFileStream on a fresh name
-      is racy; SysUtils has no O_EXCL create. Accept the tiny race on
-      Windows (documented) - the name space is 36^8. }
-    if not FileExists(PathName) then
+    { CREATE_NEW is the Win32 form of O_CREAT|O_EXCL, which CPython's
+      os.open uses here: creation fails if the name exists, with no race. }
+    H := CreateFileW(PWideChar(UnicodeString(PathName)),
+      GENERIC_READ or GENERIC_WRITE,
+      FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+      nil, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
+    if H <> INVALID_HANDLE_VALUE then
     begin
-      try
-        with TFileStream.Create(PathName, fmCreate) do
-          Free;
-        Fd := 0;
-        Exit;
-      except
-        on E: Exception do
-          Fd := -1;
-      end;
+      CloseHandle(H);
+      Fd := 0;
+      Exit;
     end;
+    Err := WinErrToErrno(GetLastError);
+    if not RetryOnWindows(Err, Base) then
+      raise ETempfileError.Create(Format('[Errno %d] %s: %s',
+        [Err, ErrnoText(Err), PathName]));
     {$ENDIF}
   end;
   raise ETempfileError.Create('No usable temporary file name found');
@@ -199,6 +246,9 @@ function Mkdtemp(const Suffix: string = ''; const Prefix: string = 'tmp';
 var
   TryCount: Integer;
   Base: string;
+  {$IFDEF WINDOWS}
+  Err: Integer;
+  {$ENDIF}
 begin
   Base := IncludeTrailingPathDelimiter(EffectiveDir(Dir));
   for TryCount := 1 to 10000 do
@@ -212,11 +262,12 @@ begin
         '[Errno %d] %s: %s', [BaseUnix.FpGetErrno,
         SysErrorMessage(BaseUnix.FpGetErrno), Result]));
     {$ELSE}
-    if not DirectoryExists(Result) then
-    begin
-      if SysUtils.CreateDir(Result) then
-        Exit;
-    end;
+    if CreateDirectoryW(PWideChar(UnicodeString(Result)), nil) then
+      Exit;
+    Err := WinErrToErrno(GetLastError);
+    if not RetryOnWindows(Err, Base) then
+      raise ETempfileError.Create(Format('[Errno %d] %s: %s',
+        [Err, ErrnoText(Err), Result]));
     {$ENDIF}
   end;
   raise ETempfileError.Create('No usable temporary directory name found');
@@ -255,7 +306,7 @@ begin
     FStream := nil;
   end;
   if FDeleteOnClose then
-    DeleteFile(FName);
+    SysUtils.DeleteFile(FName);
 end;
 
 procedure TNamedTemporaryFile.WriteBytes(const Data: TByteArray);
@@ -332,7 +383,7 @@ begin
   BaseUnix.FpClose(Fd);
   BaseUnix.FpUnlink(PChar(PathName));
   {$ELSE}
-  DeleteFile(PathName);
+  SysUtils.DeleteFile(PathName);
   {$ENDIF}
 end;
 
