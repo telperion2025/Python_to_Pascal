@@ -189,8 +189,10 @@ begin
   except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
   Check(Caught, 'missing raises golden');
   CheckStr('EFileInputOSError', EClass, 'missing class golden');
-  CheckStr('[Errno 2] No such file or directory: ''' + Scratch +
-    '/nope.txt''', EMsg, 'missing msg golden');
+  { CPython shows repr(path): backslashes doubled on Windows }
+  CheckStr('[Errno 2] No such file or directory: ''' +
+    StringReplace(Scratch + '/nope.txt', '\', '\\', [rfReplaceAll]) +
+    '''', EMsg, 'missing msg golden');
   FI.Close;
   FI.Free;
 

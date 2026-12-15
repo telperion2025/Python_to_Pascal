@@ -22,8 +22,12 @@ unit Getpass;
   - GetPassFromStreams is the testable core (input/output
     streams explicit); GetPass uses /dev/tty when available
     and otherwise stdin/stderr like CPython.
-  - Windows console behaviour (win_getpass) is not ported;
-    this is a Unix port. }
+  - On Windows the behaviour is CPython's there: getuser() reads
+    the same environment cascade and then fails as CPython 3.12
+    does when the pwd module is missing ("No module named
+    'pwd'"); getpass() is win_getpass, reading the console with
+    the C runtime's _getwch (no echo; Enter ends, Ctrl+C
+    interrupts, Backspace deletes) and _putwch. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -44,6 +48,7 @@ function GetPassFromStreams(const Prompt: string;
 
 implementation
 
+{$IFDEF UNIX}
 uses
   BaseUnix, UnixType;
 
@@ -64,6 +69,12 @@ function libc_getenv(Name: PChar): PChar; cdecl;
 const
   ECHO_FLAG = 8;
   TCSAFLUSH = 2;
+{$ELSE}
+{ The C runtime's console I/O, as CPython's msvcrt.getwch/putwch. }
+function crt_getwch: WideChar; cdecl; external 'msvcrt.dll' name '_getwch';
+function crt_putwch(C: WideChar): WideChar; cdecl;
+  external 'msvcrt.dll' name '_putwch';
+{$ENDIF}
 
 function ReadLineFromStream(Stream: TStream;
   out HadAny: Boolean): string;
@@ -124,6 +135,7 @@ begin
 end;
 
 function GetUser: string;
+{$IFDEF UNIX}
 const
   EnvNames: array[0..3] of string =
     ('LOGNAME', 'USER', 'LNAME', 'USERNAME');
@@ -155,7 +167,27 @@ begin
   end;
   raise EGetpassError.Create('getpwuid() failed');
 end;
+{$ELSE}
+const
+  EnvNames: array[0..3] of string =
+    ('LOGNAME', 'USER', 'LNAME', 'USERNAME');
+var
+  I: Integer;
+  V: string;
+begin
+  { Windows reads the live environment through SysUtils }
+  for I := 0 to 3 do
+  begin
+    V := GetEnvironmentVariable(EnvNames[I]);
+    if V <> '' then
+      Exit(V);
+  end;
+  { CPython 3.12 then imports pwd, which Windows does not have }
+  raise EGetpassError.Create('No module named ''pwd''');
+end;
+{$ENDIF}
 
+{$IFDEF UNIX}
 function ReadLineFromFd(Fd: Integer;
   out HadAny: Boolean): string;
 var
@@ -231,5 +263,37 @@ begin
   if not HadAny then
     raise EGetpassError.Create('EOF');
 end;
+{$ELSE}
+{ CPython win_getpass }
+function GetPass(const Prompt: string): string;
+var
+  W: UnicodeString;
+  C: WideChar;
+  I: Integer;
+begin
+  W := UTF8Decode(Prompt);
+  for I := 1 to Length(W) do
+    crt_putwch(W[I]);
+  W := '';
+  while True do
+  begin
+    C := crt_getwch;
+    if (C = #13) or (C = #10) then
+      Break;
+    if C = #3 then
+      raise EGetpassError.Create('KeyboardInterrupt');
+    if C = #8 then
+    begin
+      if Length(W) > 0 then
+        SetLength(W, Length(W) - 1);
+    end
+    else
+      W := W + C;
+  end;
+  crt_putwch(#13);
+  crt_putwch(#10);
+  Result := UTF8Encode(W);
+end;
+{$ENDIF}
 
 end.

@@ -144,16 +144,47 @@ function HookCompressed: TCompressedHook;
 implementation
 
 uses
-  BaseUnix, UnixType, GzipX;
+  {$IFDEF UNIX}BaseUnix, UnixType,{$ENDIF} GzipX;
 
 var
   FIState: TFileInput = nil;
 
+{$IFDEF UNIX}
 function libc_rename(OldPath, NewPath: PChar): Integer; cdecl;
   external 'c' name 'rename';
+{$ELSE}
+{ Windows: descriptors are SysUtils file handles; stdin is the console
+  handle. Open flags keep their POSIX names for the shared call sites. }
+const
+  O_RDONLY = 0;
+  O_WRONLY = 1;
+  O_CREAT = $100;
+  O_TRUNC = $200;
 
-function libc_unlink(Path: PChar): Integer; cdecl;
-  external 'c' name 'unlink';
+function FdHandle(Fd: Integer): THandle;
+begin
+  if Fd = 0 then
+    Result := StdInputHandle
+  else
+    Result := THandle(Fd);
+end;
+
+{ repr() of a plain path, as CPython prints it in OSError messages. }
+function ReprPathW(const Path: string): string;
+begin
+  Result := '''' + StringReplace(Path, '\', '\\', [rfReplaceAll]) + '''';
+end;
+
+{ CPython's open() on Windows reports the C runtime's errno. }
+function OpenErrorText(const Path: string): string;
+var
+  N: Integer;
+begin
+  N := PyWinErrToErrno(GetLastOSError);
+  Result := Format('[Errno %d] %s: %s',
+    [N, PyErrnoText(N), ReprPathW(Path)]);
+end;
+{$ENDIF}
 
 { ---- raw fd stream (no OFD lock; fileno support) ---- }
 
@@ -183,18 +214,26 @@ end;
 destructor TFdStream.Destroy;
 begin
   if FOwnFd and (FFd >= 0) then
-    FpClose(FFd);
+    {$IFDEF UNIX}FpClose(FFd){$ELSE}FileClose(FdHandle(FFd)){$ENDIF};
   inherited Destroy;
 end;
 
 function TFdStream.Read(var Buffer; Count: LongInt): LongInt;
 begin
+  {$IFDEF UNIX}
   Result := FpRead(FFd, Buffer, NativeUInt(Count));
+  {$ELSE}
+  Result := FileRead(FdHandle(FFd), Buffer, Count);
+  {$ENDIF}
 end;
 
 function TFdStream.Write(const Buffer; Count: LongInt): LongInt;
 begin
+  {$IFDEF UNIX}
   Result := FpWrite(FFd, Buffer, NativeUInt(Count));
+  {$ELSE}
+  Result := FileWrite(FdHandle(FFd), Buffer, Count);
+  {$ENDIF}
 end;
 
 function TFdStream.Seek(const Offset: Int64;
@@ -208,10 +247,15 @@ begin
   else
     Whence := 2;
   end;
+  {$IFDEF UNIX}
   Result := FpLseek(FFd, Offset, Whence);
+  {$ELSE}
+  Result := FileSeek(FdHandle(FFd), Offset, Whence);
+  {$ENDIF}
 end;
 
 function TFdStream.GetSize: Int64;
+{$IFDEF UNIX}
 var
   St: Stat;
 begin
@@ -220,8 +264,22 @@ begin
   else
     Result := St.st_size;
 end;
+{$ELSE}
+var
+  H: THandle;
+  Cur: Int64;
+begin
+  H := FdHandle(FFd);
+  Cur := FileSeek(H, Int64(0), 1);
+  Result := FileSeek(H, Int64(0), 2);
+  FileSeek(H, Cur, 0);
+  if Result < 0 then
+    Result := 0;
+end;
+{$ENDIF}
 
 function OpenFd(const Path: string; Flags, Mode: Integer): Integer;
+{$IFDEF UNIX}
 begin
   Result := FpOpen(Path, Flags, Mode);
   if Result < 0 then
@@ -229,6 +287,21 @@ begin
       '[Errno %d] %s: ''%s''',
       [GetLastOSError, SysErrorMessage(GetLastOSError), Path]));
 end;
+{$ELSE}
+var
+  H: THandle;
+begin
+  if (Flags and O_CREAT) <> 0 then
+    H := FileCreate(Path)
+  else if (Flags and O_WRONLY) <> 0 then
+    H := FileOpen(Path, fmOpenWrite or fmShareDenyNone)
+  else
+    H := FileOpen(Path, fmOpenRead or fmShareDenyNone);
+  if H = THandle(-1) then
+    raise EFileInputOSError.Create(OpenErrorText(Path));
+  Result := Integer(H);
+end;
+{$ENDIF}
 
 { ---- buffered line reader over a TStream ---- }
 
@@ -495,7 +568,9 @@ function TFileInput.OpenNextFile: Boolean;
 var
   Name, BackupName: string;
   Fd: Integer;
+  {$IFDEF UNIX}
   St: Stat;
+  {$ENDIF}
   Perm: Integer;
 begin
   Result := False;
@@ -538,14 +613,24 @@ begin
       FBackupFileName := BackupName;
       if FileExists(BackupName) then
         DeleteFile(BackupName);
+      {$IFDEF UNIX}
       if libc_rename(PChar(Name), PChar(BackupName)) <> 0 then
         raise EFileInputOSError.Create(Format(
           '[Errno %d] %s: ''%s'' -> ''%s''',
           [GetLastOSError, SysErrorMessage(GetLastOSError),
            Name, BackupName]));
+      {$ELSE}
+      { os.rename on Windows reports the Win32 error }
+      if not RenameFile(Name, BackupName) then
+        raise EFileInputOSError.Create(Format(
+          '[WinError %d] %s: %s -> %s',
+          [GetLastOSError, PyWinErrorText(GetLastOSError),
+           ReprPathW(Name), ReprPathW(BackupName)]));
+      {$ENDIF}
       FStream := OpenPlainFdStream(BackupName);
       FOwnsStream := True;
       Perm := $1B6;
+      {$IFDEF UNIX}
       if FpFstat(TFdStream(FStream).FileDescriptor, St) = 0 then
         Perm := Integer(St.st_mode) and $FFF;
       Fd := FpOpen(Name, O_WRONLY or O_CREAT or O_TRUNC, Perm);
@@ -553,9 +638,14 @@ begin
         raise EFileInputOSError.Create(Format(
           '[Errno %d] %s: ''%s''',
           [GetLastOSError, SysErrorMessage(GetLastOSError), Name]));
+      {$ELSE}
+      Fd := OpenFd(Name, O_WRONLY or O_CREAT or O_TRUNC, Perm);
+      {$ENDIF}
       FOutput := TFdStream.CreateFd(Fd, True);
       FOutputActive := True;
+      {$IFDEF UNIX}
       FpChmod(Name, Perm);
+      {$ENDIF}
     end
     else
     begin

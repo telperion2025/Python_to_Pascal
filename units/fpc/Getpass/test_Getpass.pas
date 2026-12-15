@@ -10,8 +10,10 @@ program test_Getpass;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Getpass, BaseUnix;
+  SysUtils, Classes, PyTypes, TestKit, Getpass
+  {$IFDEF UNIX}, BaseUnix{$ENDIF}{$IFDEF WINDOWS}, Windows{$ENDIF};
 
+{$IFDEF UNIX}
 function libc_setenv(Name, Value: PChar;
   Overwrite: Integer): Integer; cdecl;
   external 'c' name 'setenv';
@@ -31,6 +33,17 @@ procedure UnsetEnv(const Name: string);
 begin
   libc_unsetenv(PChar(Name));
 end;
+{$ELSE}
+procedure SetEnv(const Name, Value: string);
+begin
+  Windows.SetEnvironmentVariable(PChar(Name), PChar(Value));
+end;
+
+procedure UnsetEnv(const Name: string);
+begin
+  Windows.SetEnvironmentVariable(PChar(Name), nil);
+end;
+{$ENDIF}
 
 var
   Caught: Boolean;
@@ -98,6 +111,7 @@ begin
   for I := 0 to 3 do
     UnsetEnv(EnvNames[I]);
 
+  {$IFDEF UNIX}
   { password database fallback (probed on this machine) }
   Uid := Integer(FpGetuid);
   Pw := libc_getpwuid_test(UInt32(Uid));
@@ -107,6 +121,21 @@ begin
     ExpectedUser := '';
   Check(ExpectedUser <> '', 'passwd entry exists golden');
   CheckStr(ExpectedUser, GetUser, 'getuser passwd golden');
+  {$ELSE}
+  { no pwd module on Windows: CPython 3.12 fails the import }
+  ResetCatch;
+  try
+    GetUser;
+  except
+    on E: Exception do
+    begin
+      Caught := True;
+      EMsg := E.Message;
+    end;
+  end;
+  Check(Caught, 'getuser no pwd raises golden');
+  CheckStr('No module named ''pwd''', EMsg, 'getuser no pwd msg golden');
+  {$ENDIF}
 
   for I := 0 to 3 do
     if OldSet[I] then

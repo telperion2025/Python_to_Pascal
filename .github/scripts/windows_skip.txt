@@ -8,9 +8,6 @@ Selectors       # poll/select over BaseUnix; Windows needs WSAPoll
 SocketServer    # fork/BaseUnix socket server
 Signal          # libc signal(); Windows has only a small signal subset
 Multiprocessing # fork(2)-based processes
-Getpass         # termios echo control; Windows needs SetConsoleMode
-Mailbox         # BaseUnix file locking and stat
-FileInput       # BaseUnix file ops for inplace mode
 Asyncio         # libc poll() for IO registration
 NetX            # NetXSockets uses BaseUnix around the Sockets unit
 Sysconfig       # POSIX install schemes only; Windows needs the nt scheme
