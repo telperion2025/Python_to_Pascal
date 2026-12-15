@@ -8,7 +8,7 @@ unit OnnxRuntime;
   (onnxruntime-linux-x64 / onnxruntime-osx-x86_64 /
   onnxruntime-osx-arm64), verify its SHA-256 (see
   NOTICE.md), and place libonnxruntime.so.1.20.0 /
-  libonnxruntime.1.20.0.dylib under lib/<platform>/ (or
+  libonnxruntime.1.20.0.dylib / onnxruntime.dll under lib/<platform>/ (or
   point ORT_LIB_PATH at it). CI does exactly this.
   MIT-licensed (see LICENSE.txt). Loaded dynamically
   through the OrtGetApiBase entry point (ORT_API_VERSION
@@ -226,6 +226,9 @@ begin
 {$ifdef linux}
   Result := 'linux';
 {$endif}
+{$ifdef windows}
+  Result := 'windows';
+{$endif}
 {$ifdef cpux86_64}
   Result := Result + '-x86_64';
 {$endif}
@@ -236,8 +239,10 @@ end;
 
 function LibFileName: string;
 begin
-{$ifdef darwin}
+{$if defined(darwin)}
   Result := 'libonnxruntime.dylib';
+{$elseif defined(windows)}
+  Result := 'onnxruntime.dll';
 {$else}
   Result := 'libonnxruntime.so';
 {$endif}
