@@ -172,8 +172,13 @@ begin
   Check(OpLengthHint(JsonInt(5), 42) = 42, 'length_hint default golden');
 
   { arithmetic }
-  CheckStr('[1,2]', Dump(OpAdd(JsonArray([JsonInt(1)]),
-    JsonArray([JsonInt(2)]))), 'add lists golden');
+  { Two TJsonValue function results passed straight into one call share
+    a temporary under FPC 3.2.2 on AArch64 (Linux: [1]+[2] gives [1,1];
+    macOS: access violation). Build them in locals first. See
+    docs/STYLE.md, "AArch64: managed-record temporaries". }
+  Lst := JsonArray([JsonInt(1)]);
+  Dct := JsonArray([JsonInt(2)]);
+  CheckStr('[1,2]', Dump(OpAdd(Lst, Dct)), 'add lists golden');
   CheckStr('"ababab"', Dump(OpMul(JsonString('ab'), JsonInt(3))),
     'mul str repeat golden');
   CheckStr('""', Dump(OpMul(JsonInt(-1), JsonString('ab'))),
@@ -202,8 +207,9 @@ begin
 
   { is_ }
   Check(OpIs(JsonNull, JsonNull), 'is none golden');
-  Check(OpIsNot(JsonArray([JsonInt(1)]), JsonArray([JsonInt(1)])),
-    'is_not distinct lists golden');
+  Lst := JsonArray([JsonInt(1)]);
+  Dct := JsonArray([JsonInt(1)]);
+  Check(OpIsNot(Lst, Dct), 'is_not distinct lists golden');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
