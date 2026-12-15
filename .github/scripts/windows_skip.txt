@@ -12,7 +12,6 @@ Multiprocessing # fork(2)-based processes
 Getpass         # termios echo control; Windows needs SetConsoleMode
 Mailbox         # BaseUnix file locking and stat
 FileInput       # BaseUnix file ops for inplace mode
-GenericPath     # BaseUnix stat
 Platform        # uname(2)
 Dbm             # BaseUnix stat and libc umask
 Asyncio         # libc poll() for IO registration
