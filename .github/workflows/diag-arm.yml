@@ -1,0 +1,24 @@
+name: diag-arm
+on:
+  push:
+    branches: [diag-arm]
+jobs:
+  arm:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record onnxruntime linux-aarch64 digest
+        run: |
+          curl -fsSL -o ort.tgz https://github.com/microsoft/onnxruntime/releases/download/v1.20.0/onnxruntime-linux-aarch64-1.20.0.tgz
+          sha256sum ort.tgz; ls -l ort.tgz; tar -tzf ort.tgz | grep "lib/" ; rm ort.tgz
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq fpc libsqlite3-0 liblzma5 >/dev/null; fpc -iV; fpc -iTP
+      - name: Full suite (no ONNX yet)
+        run: |
+          echo "OnnxRuntime  # trial" > /tmp/skip.txt
+          FPC_SKIP_FILE=/tmp/skip.txt sh .github/scripts/run_fpc_suite.sh units/fpc 2>&1 | grep -E "^(== |RUN FAIL|COMPILE FAIL|FAIL|FPC suite|SKIP)|passed" | grep -v " 0 failed" | grep -v "^== " || true
+      - name: Extras + examples
+        env:
+          FPC_DEP_FLAGS: "-Fu../../fpc/*/"
+        run: |
+          sh .github/scripts/run_fpc_suite.sh units/extras 2>&1 | tail -3 || true
+          sh examples/run_examples.sh 2>&1 | tail -5 || true
