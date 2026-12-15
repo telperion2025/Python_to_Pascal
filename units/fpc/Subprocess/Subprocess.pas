@@ -287,9 +287,16 @@ begin
     begin
       P.Free;
       FProc := nil;
+      {$IFDEF WINDOWS}
+      { CPython on Windows: CreateProcess fails with ERROR_FILE_NOT_FOUND
+        and the OSError carries no filename. }
+      raise ESubprocessError.Create(
+        '[WinError 2] The system cannot find the file specified');
+      {$ELSE}
       raise ESubprocessError.Create(Format(
         '[Errno 2] No such file or directory: ''%s''',
         [Cmd[0]]));
+      {$ENDIF}
     end;
   end;
   FOutThread := nil;
