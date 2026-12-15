@@ -24,5 +24,3 @@ OnnxRuntime     # CI provisions ONNX Runtime for Linux/macOS only
 
 Shutil          # error-message goldens are POSIX-shaped (Windows repr doubles backslashes, WinError text)
 Tempfile        # missing-dir error message differs on Windows
-ZipApp          # archive byte goldens assume POSIX file attributes
-ZipImport       # archive byte goldens assume POSIX file attributes

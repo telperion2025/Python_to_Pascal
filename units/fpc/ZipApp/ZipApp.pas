@@ -309,11 +309,12 @@ begin
     finally
       SrcStream.Free;
     end;
+    {$IFDEF UNIX}
+    { executable bit for a shebang archive; no such bit on Windows }
     if (Interpreter <> '') and (TargetPath <> '') then
-      {$IFDEF UNIX}
       FpChmod(TargetPath,
         Integer(StatFileMode(TargetPath)) or $49);
-      {$ENDIF}
+    {$ENDIF}
     Exit(True);
   end;
   HasMain := FileExists(Source + '/__main__.py');
@@ -388,11 +389,12 @@ begin
   end;
   if Length(Data) > 0 then
     TargetStream.Write(Data[0], Length(Data));
+  {$IFDEF UNIX}
+  { executable bit for a shebang archive; no such bit on Windows }
   if (Interpreter <> '') and (TargetPath <> '') then
-    {$IFDEF UNIX}
     FpChmod(TargetPath,
       Integer(StatFileMode(TargetPath)) or $49);
-    {$ENDIF}
+  {$ENDIF}
   Result := True;
 end;
 
