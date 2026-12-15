@@ -5,7 +5,7 @@ unit OnnxRuntime;
 
   The native library is NOT vendored in git: download the
   pinned official 1.20.0 release tarball for your platform
-  (onnxruntime-linux-x64 / onnxruntime-osx-x86_64 /
+  (onnxruntime-linux-x64 / onnxruntime-linux-aarch64 / onnxruntime-osx-x86_64 /
   onnxruntime-osx-arm64), verify its SHA-256 (see
   NOTICE.md), and place libonnxruntime.so.1.20.0 /
   libonnxruntime.1.20.0.dylib / onnxruntime.dll under lib/<platform>/ (or
