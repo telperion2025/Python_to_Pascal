@@ -22,5 +22,3 @@ HarnessX        # depends on NetX
 Ssl             # libc close/getenv/inet_pton/signal; test uses socketpair; no Windows OpenSSL provisioning
 OnnxRuntime     # CI provisions ONNX Runtime for Linux/macOS only
 
-ZipApp          # archive byte goldens assume POSIX file attributes
-ZipImport       # archive byte goldens assume POSIX file attributes
