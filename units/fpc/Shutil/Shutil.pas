@@ -685,6 +685,108 @@ begin
 end;
 
 function Which(const Cmd: string; PathEnv: string = ''): string;
+{$IFDEF WINDOWS}
+{ CPython 3.12 shutil.which on Windows: PATH split on ';', the current
+  directory searched first, and every PATHEXT extension tried; the bare
+  name is tried first only if it already ends in a PATHEXT extension
+  (gh-109590), otherwise last. 'Executable' means it exists and is not a
+  directory (os.access X_OK checks only existence on Windows). }
+const
+  DefaultPathExt = '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC';
+var
+  SearchPath, PathExt, Dir, Key, Candidate, Ext: string;
+  Dirs, Exts, Files, Seen: TStringArray;
+  I, J, K: Integer;
+  Mode, Size, Dev, Ino: UInt64;
+  A, M: Int64;
+  HasExt, Dup: Boolean;
+
+  function IsRunnable(const P: string): Boolean;
+  begin
+    Result := StatInfo(P, True, Mode, Size, A, M, Dev, Ino) and
+      ((Mode and $F000) <> $4000);
+  end;
+
+  function JoinWin(const D, F: string): string;
+  begin
+    if (D <> '') and (D[Length(D)] in ['\', '/', ':']) then
+      Result := D + F
+    else if D = '' then
+      Result := F
+    else
+      Result := D + '\' + F;
+  end;
+
+begin
+  Result := '';
+  if (Pos('/', Cmd) > 0) or (Pos('\', Cmd) > 0) then
+  begin
+    if IsRunnable(Cmd) then
+      Exit(Cmd);
+    Exit('');
+  end;
+  PathExt := SysUtils.GetEnvironmentVariable('PATHEXT');
+  if PathExt = '' then
+    PathExt := DefaultPathExt;
+  Exts := nil;
+  for Ext in SplitString(PathExt, ';') do
+    if Ext <> '' then
+    begin
+      SetLength(Exts, Length(Exts) + 1);
+      Exts[High(Exts)] := Ext;
+    end;
+  HasExt := False;
+  for Ext in Exts do
+    if UpperCase(ExtractFileExt(Cmd)) = UpperCase(Ext) then
+      HasExt := True;
+  Files := nil;
+  if HasExt then
+  begin
+    SetLength(Files, 1);
+    Files[0] := Cmd;
+  end;
+  for Ext in Exts do
+  begin
+    SetLength(Files, Length(Files) + 1);
+    Files[High(Files)] := Cmd + Ext;
+  end;
+  if not HasExt then
+  begin
+    SetLength(Files, Length(Files) + 1);
+    Files[High(Files)] := Cmd;
+  end;
+  SearchPath := PathEnv;
+  if SearchPath = '' then
+    SearchPath := SysUtils.GetEnvironmentVariable('PATH');
+  Dirs := nil;
+  SetLength(Dirs, 1);
+  Dirs[0] := '.';
+  for Dir in SplitString(SearchPath, ';') do
+  begin
+    SetLength(Dirs, Length(Dirs) + 1);
+    Dirs[High(Dirs)] := Dir;
+  end;
+  Seen := nil;
+  for I := 0 to High(Dirs) do
+  begin
+    Key := LowerCase(StringReplace(Dirs[I], '/', '\', [rfReplaceAll]));
+    Dup := False;
+    for K := 0 to High(Seen) do
+      if Seen[K] = Key then
+        Dup := True;
+    if Dup then
+      Continue;
+    SetLength(Seen, Length(Seen) + 1);
+    Seen[High(Seen)] := Key;
+    for J := 0 to High(Files) do
+    begin
+      Candidate := JoinWin(Dirs[I], Files[J]);
+      if IsRunnable(Candidate) then
+        Exit(Candidate);
+    end;
+  end;
+end;
+{$ELSE}
 var
   SearchPath, Dir: string;
   Parts: TStringArray;
@@ -730,6 +832,7 @@ begin
     end;
   end;
 end;
+{$ENDIF}
 
 {$IFDEF UNIX}
 function libc_statvfs(Path: PChar; Buf: Pointer): Integer;
