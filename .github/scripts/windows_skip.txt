@@ -3,7 +3,6 @@
 # Windows backend yet. Removing a line here is the to-do list for Windows
 # support; everything not listed must build and pass on Windows.
 Os              # posix module subset over BaseUnix (fd I/O, ids, fs ops)
-Stat            # FpStat/FpLstat records; Windows needs GetFileAttributesEx
 Mmap            # mmap(2); Windows needs CreateFileMapping
 Selectors       # poll/select over BaseUnix; Windows needs WSAPoll
 SocketServer    # fork/BaseUnix socket server
@@ -12,9 +11,7 @@ Multiprocessing # fork(2)-based processes
 Getpass         # termios echo control; Windows needs SetConsoleMode
 Mailbox         # BaseUnix file locking and stat
 FileInput       # BaseUnix file ops for inplace mode
-Dbm             # BaseUnix stat and libc umask
 Asyncio         # libc poll() for IO registration
-Imaplib         # libc localtime; test sets TZ via setenv/tzset
 NetX            # NetXSockets uses BaseUnix around the Sockets unit
 Sysconfig       # POSIX install schemes only; Windows needs the nt scheme
 HarnessX        # depends on NetX

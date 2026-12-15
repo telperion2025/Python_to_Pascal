@@ -22,8 +22,8 @@ unit Imaplib;
     already-quoted-string form (plus empty = None);
     epoch/tuple/datetime forms are available through
     Time2InternaldateParts for callers to preformat.
-    Internaldate2Tuple uses libc localtime for the
-    final conversion (known month abbreviations only;
+    Internaldate2Tuple uses the C runtime's localtime
+    (libc; msvcrt on Windows) for the final conversion (known month abbreviations only;
     an unknown abbreviation yields no result where
     CPython raises KeyError).
   - authenticate takes an objfpc method-pointer
@@ -636,8 +636,15 @@ type
   end;
   PTmRec = ^TTmRec;
 
+{ The C runtime's localtime, as CPython's time.localtime uses: libc on
+  Unix, the MSVC runtime's 64-bit form on Windows (same struct tm). }
+{$IFDEF WINDOWS}
+function c_localtimeI(timer: PInt64): PTmRec;
+  cdecl; external 'msvcrt.dll' name '_localtime64';
+{$ELSE}
 function c_localtimeI(timer: PInt64): PTmRec;
   cdecl; external 'c' name 'localtime';
+{$ENDIF}
 
 function Internaldate2Tuple(const Resp: string;
   out Parts: TImapDateParts): Boolean;
