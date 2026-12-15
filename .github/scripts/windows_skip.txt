@@ -23,7 +23,6 @@ HarnessX        # depends on NetX
 Ssl             # libc close/getenv/inet_pton/signal; test uses socketpair; no Windows OpenSSL provisioning
 OnnxRuntime     # CI provisions ONNX Runtime for Linux/macOS only
 
-FileCmp         # dircmp report mixes '/' and '\' separators on Windows
 Shutil          # error-message goldens are POSIX-shaped (Windows repr doubles backslashes, WinError text)
 Subprocess      # tests run /bin/echo etc.; need Windows command goldens
 Tempfile        # missing-dir error message differs on Windows
