@@ -6,9 +6,9 @@ unit GenericPath;
   Transliterated from CPython 3.12 Lib/genericpath.py:
   exists/isfile/isdir/islink, getsize/getmtime/getatime/
   getctime, commonprefix, samestat/samefile/sameopenfile,
-  and the ALLOW_MISSING singleton, over BaseUnix on Unix and
-  the Win32 file API on Windows (as CPython's os.stat there)
-  stat/lstat/fstat.
+  and the ALLOW_MISSING singleton. On Unix this sits on BaseUnix
+  stat/lstat/fstat; on Windows on the Win32 file API, as CPython's
+  os.stat does there.
 
   Documented gaps and adaptations:
   - Times are whole Unix seconds (Int64); CPython returns
