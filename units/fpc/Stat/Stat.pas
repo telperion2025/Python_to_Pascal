@@ -15,7 +15,13 @@ unit Stat;
   - Errors raise EStatOSError with CPython's
     '[Errno n] message: path' rendering (errno via
     FpGetErrNo, message via libc strerror).
-  - Text is byte strings (UTF-8 assumed for str). }
+  - Text is byte strings (UTF-8 assumed for str).
+  - On Windows StatFile follows CPython 3.12 there (via
+    PyTypes.PyWinStat): st_mode from the file attributes (S_IFLNK
+    for lstat of a symlink), st_ino/st_dev from the file index and
+    volume serial, st_nlink, st_uid = st_gid = 0, st_ctime = the
+    creation time, *_ns at 100 ns resolution, and errors as
+    '[WinError n] message: path'. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -145,10 +151,12 @@ function StatIsLnkR(const V: TStatResult): Boolean;
 implementation
 
 uses
-  BaseUnix, StringX;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF} StringX;
 
+{$IFDEF UNIX}
 function libc_strerror_h(ErrNum: Integer): PChar; cdecl;
   external 'c' name 'strerror';
+{$ENDIF}
 
 function StatSImode(Mode: Integer): Integer;
 begin
@@ -291,6 +299,30 @@ end;
 
 function StatFile(const Path: string;
   FollowLinks: Boolean = True): TStatResult;
+{$IFDEF WINDOWS}
+var
+  W: TPyWinStat;
+  Err: Cardinal;
+begin
+  if not PyWinStat(Path, FollowLinks, W, Err) then
+    raise EStatOSError.Create(Format('[WinError %d] %s: %s',
+      [Err, PyWinErrorText(Err), PythonReprStr(Path)]));
+  Result.Mode := W.Mode;
+  Result.Ino := Int64(W.Ino);
+  Result.Dev := Int64(W.Dev);
+  Result.Nlink := W.Nlink;
+  Result.Uid := 0;
+  Result.Gid := 0;
+  Result.Size := Int64(W.Size);
+  Result.AtimeNs := W.AtimeNs;
+  Result.MtimeNs := W.MtimeNs;
+  Result.CtimeNs := W.CtimeNs;
+  Result.Atime := W.AtimeNs div 1000000000;
+  Result.Mtime := W.MtimeNs div 1000000000;
+  Result.Ctime := W.CtimeNs div 1000000000;
+  Result.Flags := 0;
+end;
+{$ELSE}
 var
   St: TStat;
   Rc: Integer;
@@ -323,6 +355,7 @@ begin
   Result.CtimeNs := Result.Ctime * 1000000000;
   Result.Flags := 0;
 end;
+{$ENDIF}
 
 function StatTuple(const V: TStatResult): TInt64Array;
 begin

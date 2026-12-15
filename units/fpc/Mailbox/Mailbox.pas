@@ -167,6 +167,7 @@ type
 
 implementation
 
+{$IFDEF UNIX}
 uses
   BaseUnix, UnixType;
 
@@ -181,6 +182,139 @@ function libc_fsync(Fd: Integer): Integer; cdecl;
 
 function libc_gethostname(Name: PChar; Len: NativeUInt): Integer;
   cdecl; external 'c' name 'gethostname';
+{$ELSE}
+{ Windows: the descriptor-level routines the Unix code calls, mapped to
+  their Win32/SysUtils equivalents as CPython's mailbox behaves there.
+  Descriptors are file handles. }
+uses
+  Windows;
+
+const
+  O_RDONLY = 0;
+  O_WRONLY = 1;
+  O_RDWR = 2;
+  O_CREAT = $100;
+  O_TRUNC = $200;
+  O_EXCL = $400;
+  MB_ComputerNameDnsHostname = 1;
+
+function MB_CreateHardLinkW(NewName, Existing: PWideChar;
+  Sa: Pointer): LongBool;
+  stdcall; external 'kernel32.dll' name 'CreateHardLinkW';
+function MB_GetComputerNameExA(NameType: Integer; Buf: PChar;
+  var Size: Cardinal): LongBool;
+  stdcall; external 'kernel32.dll' name 'GetComputerNameExA';
+
+{ CPython's mailbox has no fcntl/lockf on Windows and relies on dot
+  locking alone, so the lockf step always succeeds. }
+function libc_lockf(Fd, Cmd: Integer): Integer;
+begin
+  Result := 0;
+end;
+
+{ os.link on Windows is CreateHardLinkW (fails if the target exists). }
+function libc_link(OldPath, NewPath: PChar): Integer;
+begin
+  if MB_CreateHardLinkW(PWideChar(UnicodeString(StrPas(NewPath))),
+    PWideChar(UnicodeString(StrPas(OldPath))), nil) then
+    Result := 0
+  else
+    Result := -1;
+end;
+
+function libc_fsync(Fd: Integer): Integer;
+begin
+  if FlushFileBuffers(THandle(Fd)) then
+    Result := 0
+  else
+    Result := -1;
+end;
+
+{ socket.gethostname: the DNS host name. }
+function libc_gethostname(Name: PChar; Len: NativeUInt): Integer;
+var
+  N: Cardinal;
+begin
+  N := Len;
+  if MB_GetComputerNameExA(MB_ComputerNameDnsHostname, Name, N) then
+    Result := 0
+  else
+    Result := -1;
+end;
+
+function FpGetpid: Integer;
+begin
+  Result := Integer(GetProcessID);
+end;
+
+function FpOpen(const Path: string; Flags, Mode: Integer): Integer;
+var
+  Access, Disp: Cardinal;
+  H: THandle;
+begin
+  if (Flags and 3) = O_RDWR then
+    Access := GENERIC_READ or GENERIC_WRITE
+  else if (Flags and 3) = O_WRONLY then
+    Access := GENERIC_WRITE
+  else
+    Access := GENERIC_READ;
+  if (Flags and O_CREAT) <> 0 then
+  begin
+    if (Flags and O_EXCL) <> 0 then
+      Disp := CREATE_NEW
+    else if (Flags and O_TRUNC) <> 0 then
+      Disp := CREATE_ALWAYS
+    else
+      Disp := OPEN_ALWAYS;
+  end
+  else if (Flags and O_TRUNC) <> 0 then
+    Disp := TRUNCATE_EXISTING
+  else
+    Disp := OPEN_EXISTING;
+  H := CreateFileW(PWideChar(UnicodeString(Path)), Access,
+    FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, Disp,
+    FILE_ATTRIBUTE_NORMAL, 0);
+  if H = INVALID_HANDLE_VALUE then
+    Result := -1
+  else
+    Result := Integer(H);
+end;
+
+function FpClose(Fd: Integer): Integer;
+begin
+  FileClose(THandle(Fd));
+  Result := 0;
+end;
+
+function FpRead(Fd: Integer; var Buf; Count: NativeUInt): Integer;
+begin
+  Result := FileRead(THandle(Fd), Buf, Count);
+end;
+
+function FpWrite(Fd: Integer; const Buf; Count: NativeUInt): Integer;
+begin
+  Result := FileWrite(THandle(Fd), Buf, Count);
+end;
+
+function FpLseek(Fd: Integer; Offset: Int64; Whence: Integer): Int64;
+begin
+  Result := FileSeek(THandle(Fd), Offset, Whence);
+end;
+
+function FpFtruncate(Fd: Integer; Size: Int64): Integer;
+begin
+  if FileTruncate(THandle(Fd), Size) then
+    Result := 0
+  else
+    Result := -1;
+end;
+
+procedure FpTime(out T: Int64);
+begin
+  T := Trunc((Now + GetLocalTimeOffset / MinsPerDay - UnixDateDelta) *
+    SecsPerDay);
+end;
+{$ENDIF}
 
 { ---- small helpers ---- }
 
@@ -349,6 +483,7 @@ begin
 end;
 
 function TFdStream.GetSize: Int64;
+{$IFDEF UNIX}
 var
   St: Stat;
 begin
@@ -356,6 +491,17 @@ begin
     Raise EMailboxError.Create('fstat failed');
   Result := St.st_size;
 end;
+{$ELSE}
+var
+  Cur: Int64;
+begin
+  Cur := FileSeek(THandle(FFd), Int64(0), 1);
+  Result := FileSeek(THandle(FFd), Int64(0), 2);
+  FileSeek(THandle(FFd), Cur, 0);
+  if Result < 0 then
+    raise EMailboxError.Create('fstat failed');
+end;
+{$ENDIF}
 
 function OpenFdStream(const Path: string;
   Flags: Integer; Mode: Integer): TFdStream;
@@ -364,8 +510,15 @@ var
 begin
   Fd := FpOpen(Path, Flags, Mode);
   if Fd < 0 then
+    {$IFDEF UNIX}
     raise EMailboxError.Create(Format('[Errno %d] %s',
       [GetLastOSError, SysErrorMessage(GetLastOSError)]));
+    {$ELSE}
+    { CPython's os.open on Windows reports the C runtime's errno }
+    raise EMailboxError.Create(Format('[Errno %d] %s',
+      [PyWinErrToErrno(GetLastOSError),
+       PyErrnoText(PyWinErrToErrno(GetLastOSError))]));
+    {$ENDIF}
   Result := TFdStream.CreateFd(Fd, Path);
 end;
 
@@ -453,7 +606,7 @@ begin
   Result := P;
   if (Length(P) >= 1) and (P[1] = '~') then
   begin
-    Home := GetEnvironmentVariable('HOME');
+    Home := SysUtils.GetEnvironmentVariable('HOME');
     if Home = '' then
       Exit;
     if Length(P) = 1 then
@@ -1717,11 +1870,11 @@ begin
     end;
     if libc_link(PChar(TmpPath), PChar(LockPath)) = 0 then
     begin
-      DeleteFile(TmpPath);
+      SysUtils.DeleteFile(TmpPath);
     end
     else
     begin
-      DeleteFile(TmpPath);
+      SysUtils.DeleteFile(TmpPath);
       libc_lockf(Fd, 3);  { F_ULOCK }
       raise EExternalClashError.Create(Format(
         'dot lock unavailable: %s', [FPath]));
@@ -1733,7 +1886,7 @@ procedure TMboxMailbox.UnlockFileInternal;
 begin
   libc_lockf(TFdStream(FStream).FileDescriptor, 3);  { F_ULOCK }
   if FileExists(FPath + '.lock') then
-    DeleteFile(FPath + '.lock');
+    SysUtils.DeleteFile(FPath + '.lock');
 end;
 
 procedure TMboxMailbox.Lock;
@@ -1766,7 +1919,9 @@ var
   Remaining: Integer;
   Buf: array[0..4095] of Byte;
   N: Integer;
+  {$IFDEF UNIX}
   St: Stat;
+  {$ENDIF}
   NewPath: string;
 begin
   CheckOpen;
@@ -1818,19 +1973,29 @@ begin
     FFileLength := NewFile.Position;
   except
     NewFile.Free;
-    DeleteFile(NewPath);
+    SysUtils.DeleteFile(NewPath);
     raise;
   end;
   libc_fsync(TFdStream(NewFile).FileDescriptor);
   NewFile.Free;
   FStream.Free;
+  {$IFDEF UNIX}
   if FpStat(FPath, St) = 0 then
     FpChmod(NewPath, St.st_mode and $0FFF);
   if FpRename(NewPath, FPath) <> 0 then
   begin
-    DeleteFile(FPath);
+    SysUtils.DeleteFile(FPath);
     FpRename(NewPath, FPath);
   end;
+  {$ELSE}
+  { os.rename cannot replace an existing file on Windows; CPython's
+    mailbox then removes the old file and renames again }
+  if not RenameFile(NewPath, FPath) then
+  begin
+    SysUtils.DeleteFile(FPath);
+    RenameFile(NewPath, FPath);
+  end;
+  {$ENDIF}
   FStream := OpenFdStream(FPath, O_RDWR, $1B6);
   FTocKeys := NewKeys;
   FTocStarts := NewStarts;

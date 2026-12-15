@@ -3,7 +3,8 @@ unit NetXSockets;
 { NetXSockets - real TCP transport for NetX (Field B, Mac-Pi Phase 1).
 
   This is the first real-wire backend behind the NetX transport seam:
-  TNetTransport is implemented with FPC's Sockets/BaseUnix units, so
+  TNetTransport is implemented with FPC's Sockets unit (plus BaseUnix on
+  Unix and a few ws2_32 calls on Windows), so
   NetX's address validation, lifecycle checks and error wording stay in
   the portable core while bytes travel over the OS TCP stack.
 
@@ -38,7 +39,7 @@ unit NetXSockets;
 interface
 
 uses
-  SysUtils, Sockets, BaseUnix, StreamX, NetX;
+  SysUtils, Sockets, {$IFDEF UNIX}BaseUnix{$ELSE}ctypes{$ENDIF}, StreamX, NetX;
 
 type
   ENetSocketsError = class(ENetError);
@@ -54,6 +55,7 @@ function NetSocketsCreate: TNetSocket;
 
 implementation
 
+{$IFDEF UNIX}
 { ---- libc resolver (Unix) ---- }
 
 type
@@ -68,6 +70,51 @@ type
 
 function gethostbyname(Name: PChar): PHostEnt; cdecl;
   external 'c' name 'gethostbyname';
+{$ELSE}
+{ ---- Winsock (Windows) ----
+  FPC's Sockets unit covers socket/bind/listen/connect/accept/send/recv
+  over Winsock and calls WSAStartup itself. The rest is declared here
+  from ws2_32.dll rather than through the WinSock2 unit, whose type names
+  clash with Sockets'. }
+
+type
+  PHostEnt = ^THostEnt;
+  THostEnt = record         { Winsock hostent: 16-bit type and length }
+    h_name: PChar;
+    h_aliases: ^PChar;
+    h_addrtype: SmallInt;
+    h_length: SmallInt;
+    h_addr_list: ^PChar;
+  end;
+  TWsFdSet = record
+    fd_count: Cardinal;
+    fd_array: array[0..63] of PtrUInt;
+  end;
+  TWsTimeVal = record
+    tv_sec, tv_usec: LongInt;
+  end;
+
+const
+  WSA_FIONBIO = LongInt($8004667E);
+  WSAEWOULDBLOCK = 10035;
+  { a non-blocking connect/accept/recv that would block reports
+    WSAEWOULDBLOCK on Windows where POSIX uses EINPROGRESS/EAGAIN }
+  ESysEAGAIN = WSAEWOULDBLOCK;
+  ESysEINPROGRESS = WSAEWOULDBLOCK;
+
+function gethostbyname(Name: PChar): PHostEnt; stdcall;
+  external 'ws2_32.dll' name 'gethostbyname';
+function ws_ioctlsocket(S: PtrUInt; Cmd: LongInt;
+  var Arg: Cardinal): Integer; stdcall;
+  external 'ws2_32.dll' name 'ioctlsocket';
+function ws_select(Nfds: Integer; ReadFds, WriteFds, ExceptFds: Pointer;
+  Timeout: Pointer): Integer; stdcall;
+  external 'ws2_32.dll' name 'select';
+function ws_closesocket(S: PtrUInt): Integer; stdcall;
+  external 'ws2_32.dll' name 'closesocket';
+function ws_WSAGetLastError: Integer; stdcall;
+  external 'ws2_32.dll' name 'WSAGetLastError';
+{$ENDIF}
 
 var
   SocketsTransport: TNetTransport;
@@ -76,7 +123,11 @@ var
 
 function SockErr: Integer;
 begin
+  {$IFDEF UNIX}
   Result := fpGetErrno;
+  {$ELSE}
+  Result := ws_WSAGetLastError;
+  {$ENDIF}
 end;
 
 function ErrText: string;
@@ -90,14 +141,23 @@ begin
 end;
 
 procedure SetNonBlocking(Fd: cint);
+{$IFDEF UNIX}
 begin
   fpFcntl(Fd, F_SetFl, fpFcntl(Fd, F_GetFl, 0) or O_NONBLOCK);
 end;
+{$ELSE}
+var
+  On: Cardinal;
+begin
+  On := 1;
+  ws_ioctlsocket(PtrUInt(Fd), WSA_FIONBIO, On);
+end;
+{$ENDIF}
 
 procedure CloseFd(Fd: cint);
 begin
   if Fd >= 0 then
-    fpClose(Fd);
+    {$IFDEF UNIX}fpClose(Fd){$ELSE}ws_closesocket(PtrUInt(Fd)){$ENDIF};
 end;
 
 { Returns the IPv4 address in host byte order. }
@@ -197,6 +257,7 @@ begin
   end;
 end;
 
+{$IFDEF UNIX}
 function WaitWritable(Fd: cint; TimeoutMs: Integer): Boolean;
 var
   Fds: TFDSet;
@@ -220,6 +281,35 @@ begin
   TV.tv_usec := 0;
   Result := fpSelect(Fd + 1, @Fds, nil, nil, @TV) > 0;
 end;
+{$ELSE}
+{ A refused non-blocking connect is reported in the exception set on
+  Windows (it never becomes writable), so watch both; SO_ERROR then
+  tells refused from connected. }
+function WaitWritable(Fd: cint; TimeoutMs: Integer): Boolean;
+var
+  W, E: TWsFdSet;
+  TV: TWsTimeVal;
+begin
+  W.fd_count := 1;
+  W.fd_array[0] := PtrUInt(Fd);
+  E := W;
+  TV.tv_sec := TimeoutMs div 1000;
+  TV.tv_usec := (TimeoutMs mod 1000) * 1000;
+  Result := ws_select(0, nil, @W, @E, @TV) > 0;
+end;
+
+function WaitReadable(Fd: cint): Boolean;
+var
+  R: TWsFdSet;
+  TV: TWsTimeVal;
+begin
+  R.fd_count := 1;
+  R.fd_array[0] := PtrUInt(Fd);
+  TV.tv_sec := 0;
+  TV.tv_usec := 0;
+  Result := ws_select(0, @R, nil, nil, @TV) > 0;
+end;
+{$ENDIF}
 
 { ---- Transport callbacks ---- }
 

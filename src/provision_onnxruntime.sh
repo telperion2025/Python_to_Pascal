@@ -40,6 +40,16 @@ case "${OS}/${ARCH}" in
     INNER_LIB="onnxruntime-osx-x86_64-${VERSION}/lib/libonnxruntime.${VERSION}.dylib"
     INSTALL_NAME=libonnxruntime.dylib
     ;;
+  MINGW*/x86_64|MSYS*/x86_64|CYGWIN*/x86_64)
+    # Windows under Git Bash/MSYS. The release is a zip; the digest was
+    # recorded from the official GitHub release download over HTTPS on a
+    # GitHub Windows runner (2026-12-15), as for the other platforms.
+    SUBDIR=windows-x86_64
+    ASSET="onnxruntime-win-x64-${VERSION}.zip"
+    SHA256=b372de85cedd9387a0d4386b982265e8420e5bcc2f29394317e76525b832942e
+    INNER_LIB="onnxruntime-win-x64-${VERSION}/lib/onnxruntime.dll"
+    INSTALL_NAME=onnxruntime.dll
+    ;;
   *)
     echo "provision_onnxruntime: unsupported platform ${OS}/${ARCH}" >&2
     echo "Download onnxruntime ${VERSION} for your platform manually," >&2
@@ -67,7 +77,10 @@ if [ "${ACTUAL}" != "${SHA256}" ]; then
 fi
 echo "provision_onnxruntime: SHA-256 verified"
 
-tar -xzf "${TMPDIR_WORK}/${ASSET}" -C "${TMPDIR_WORK}"
+case "${ASSET}" in
+  *.zip) unzip -q "${TMPDIR_WORK}/${ASSET}" -d "${TMPDIR_WORK}" ;;
+  *) tar -xzf "${TMPDIR_WORK}/${ASSET}" -C "${TMPDIR_WORK}" ;;
+esac
 SRC="${TMPDIR_WORK}/${INNER_LIB}"
 if [ ! -f "${SRC}" ]; then
   echo "provision_onnxruntime: ${INNER_LIB} not found in tarball" >&2

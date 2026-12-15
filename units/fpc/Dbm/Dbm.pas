@@ -136,7 +136,7 @@ function ShelfOpen(const Filename: string;
 implementation
 
 uses
-  BaseUnix, StringX;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF} StringX;
 
 const
   DBM_BLOCKSIZE = 512;
@@ -307,6 +307,7 @@ begin
   end;
 end;
 
+{$IFDEF UNIX}
 procedure ChmodRaise(const Path: string; Mode: Integer);
 begin
   if FpChmod(PChar(Path), Mode) <> 0 then
@@ -325,6 +326,31 @@ begin
   libc_umask_h(Um);
   Result := Mode and (not Um);
 end;
+{$ELSE}
+{ CPython's os.chmod on Windows only sets or clears the read-only
+  attribute: read-only when the owner-write bit (0o200) is clear. }
+procedure ChmodRaise(const Path: string; Mode: Integer);
+var
+  Attr: LongInt;
+begin
+  Attr := FileGetAttr(Path);
+  if Attr = -1 then
+    raise EDbmOSError.Create(OSErrorText(2,
+      'No such file or directory', Path));
+  if (Mode and $80) = 0 then
+    Attr := Attr or faReadOnly
+  else
+    Attr := Attr and not faReadOnly;
+  if FileSetAttr(Path, Attr) <> 0 then
+    raise EDbmOSError.Create(OSErrorText(13, 'Permission denied', Path));
+end;
+
+{ The MSVC runtime's umask starts at 0, so the mode is used as given. }
+function AdjustedMode(Mode: Integer): Integer;
+begin
+  Result := Mode;
+end;
+{$ENDIF}
 
 { ---- whichdb ---- }
 
