@@ -27,7 +27,17 @@ Notes:
 - `sqlite_demo` loads `libsqlite3` dynamically at runtime.
 - `web_demo` binds an ephemeral loopback port (port 0), so it is safe
   to run anywhere and never collides with a fixed port.
-- Binaries from `run_examples.sh` go to `examples/build/` (gitignored).
+- `run_examples.sh` compares each demo's output with
+  `examples/<demo>.expected`, so a demo that runs but prints something
+  different fails CI. Loopback port numbers are replaced with `PORT`
+  before comparing. After an intended change, refresh a file with:
+
+  ```sh
+  examples/build/torch_demo | sed -E 's/127\.0\.0\.1:[0-9]+/127.0.0.1:PORT/g' \
+    > examples/torch_demo.expected
+  ```
+- Binaries, compiler logs and outputs from `run_examples.sh` go to
+  `examples/build/` (gitignored).
 
 ## Demos
 

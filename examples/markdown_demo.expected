@@ -1,0 +1,11 @@
+<h1>Report</h1>
+<p>Generated with <strong>MarkdownX</strong>. Items:</p>
+<ul>
+<li>parse blocks</li>
+<li>render "inline <em>emphasis</em> and <code>code</code>"</li>
+<li>emit HTML</li>
+</ul>
+<blockquote>
+<p>quoted note</p>
+</blockquote>
+<p><a href="https://example.com">project page</a></p>

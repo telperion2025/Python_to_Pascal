@@ -1,0 +1,11 @@
+app = demo
+replicas = 3
+--- canonical dump ---
+app: demo
+replicas: 3
+features:
+- fast
+- exact
+limits:
+  ratio: 1.5
+  enabled: true
