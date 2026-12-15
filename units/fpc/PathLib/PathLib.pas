@@ -1120,20 +1120,26 @@ var
   Rec: Boolean;
   Raw: TStringArray;
   I: Integer;
-  Base: string;
+  Base, S: string;
+  Sep: Char;
 begin
   Rec := Pos('**', Pattern) > 0;
   Raw := Glob.Glob(Pattern, PathStr(P), Rec, False);
   Base := PathStr(P);
+  Sep := PurePathSep(P.Pure);
   Result := nil;
   for I := 0 to High(Raw) do
   begin
-    SetLength(Result, Length(Result) + 1);
     if (Raw[I] = Base) or
+      (Copy(Raw[I], 1, Length(Base) + 1) = Base + Sep) or
       (Copy(Raw[I], 1, Length(Base) + 1) = Base + '/') then
-      Result[High(Result)] := Raw[I]
+      S := Raw[I]
     else
-      Result[High(Result)] := Base + '/' + Raw[I];
+      S := Base + Sep + Raw[I];
+    { Re-parse with the host flavour, as CPython yields Path objects:
+      on Windows a pattern such as 'sub/*.txt' gives 'sub\file.txt'. }
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := PathStr(PathCreate(S));
   end;
 end;
 
