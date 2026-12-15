@@ -8,7 +8,42 @@ program test_GenericPath;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, BaseUnix, GenericPath, Tempfile;
+  SysUtils, Classes, GenericPath, Tempfile
+  {$IFDEF UNIX}, BaseUnix{$ENDIF};
+
+{$IFDEF WINDOWS}
+const
+  SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE = 2;
+
+function CreateSymbolicLinkW(LinkName, Target: PWideChar;
+  Flags: Cardinal): ByteBool; stdcall;
+  external 'kernel32.dll' name 'CreateSymbolicLinkW';
+{$ENDIF}
+
+{ Create a symlink; False where the OS does not allow it (Windows without
+  developer mode or admin), so the link checks are skipped as CPython's
+  tests skip them when support.can_symlink() is false. }
+function MakeSymlink(const Target, Link: string): Boolean;
+begin
+  {$IFDEF UNIX}
+  Result := FpSymLink(PChar(Target), PChar(Link)) = 0;
+  {$ELSE}
+  Result := CreateSymbolicLinkW(PWideChar(UnicodeString(Link)),
+    PWideChar(UnicodeString(Target)),
+    SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+  {$ENDIF}
+end;
+
+{ Expected message for a missing file, as CPython words it. }
+function MissingMsg(const Path: string): string;
+begin
+  {$IFDEF WINDOWS}
+  Result := '[WinError 2] The system cannot find the file specified: ''' +
+    StringReplace(Path, '\', '\\', [rfReplaceAll]) + '''';
+  {$ELSE}
+  Result := '[Errno 2] No such file or directory: ''' + Path + '''';
+  {$ENDIF}
+end;
 
 var
   PassCount, FailCount: Integer;
@@ -17,6 +52,7 @@ var
   Scratch, F, Sub, LinkP, Dangling: string;
   Rec1, Rec2: TStatRec;
   Fd1, Fd2: Integer;
+  CanLink: Boolean;
 
 procedure Check(Cond: Boolean; const What: string);
 begin
@@ -60,20 +96,36 @@ begin
   Dangling := Scratch + '/dangling';
   WriteTextFile(F, 'hello');
   ForceDirectories(Sub);
-  FpSymLink(PChar(F), PChar(LinkP));
-  FpSymLink(PChar(Scratch + '/gone'), PChar(Dangling));
+  { links left by an earlier run would make creation fail }
+  SysUtils.DeleteFile(LinkP);
+  SysUtils.DeleteFile(Dangling);
+  CanLink := MakeSymlink(F, LinkP) and
+    MakeSymlink(Scratch + '/gone', Dangling);
+  {$IFDEF UNIX}
+  Check(CanLink, 'symlink create golden');
+  {$ELSE}
+  if not CanLink then
+    WriteLn('note: symlinks not permitted here; link checks skipped');
+  {$ENDIF}
 
   Check(GenericExists(F), 'exists file golden');
-  Check(not GenericExists(Dangling), 'exists dangling golden');
+  if CanLink then
+    Check(not GenericExists(Dangling), 'exists dangling golden');
   Check(not GenericExists(Scratch + '/nope'), 'exists missing golden');
   Check(GenericIsFile(F), 'isfile file golden');
   Check(not GenericIsFile(Sub), 'isfile dir golden');
-  Check(GenericIsFile(LinkP), 'isfile link golden');
-  Check(not GenericIsDir(LinkP), 'isdir link-to-file golden');
-  Check(not GenericIsDir(Dangling), 'isdir dangling golden');
+  if CanLink then
+  begin
+    Check(GenericIsFile(LinkP), 'isfile link golden');
+    Check(not GenericIsDir(LinkP), 'isdir link-to-file golden');
+    Check(not GenericIsDir(Dangling), 'isdir dangling golden');
+  end;
   Check(GenericIsDir(Sub), 'isdir dir golden');
-  Check(GenericIsLink(LinkP), 'islink link golden');
-  Check(GenericIsLink(Dangling), 'islink dangling golden');
+  if CanLink then
+  begin
+    Check(GenericIsLink(LinkP), 'islink link golden');
+    Check(GenericIsLink(Dangling), 'islink dangling golden');
+  end;
   Check(not GenericIsLink(F), 'islink file golden');
   Check(GenericGetSize(F) = 5, 'getsize golden');
   Check(GenericGetMtime(F) > 0, 'getmtime positive golden');
@@ -85,8 +137,7 @@ begin
   except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
   Check(Caught, 'getsize missing raises golden');
   CheckStr('EGenericPathOSError', EClass, 'getsize missing class golden');
-  CheckStr('[Errno 2] No such file or directory: ''' +
-    Scratch + '/nope''', EMsg, 'getsize missing msg golden');
+  CheckStr(MissingMsg(Scratch + '/nope'), EMsg, 'getsize missing msg golden');
 
   CheckStr('', GenericCommonPrefix([]), 'commonprefix empty golden');
   CheckStr('/usr/home/',
@@ -100,21 +151,39 @@ begin
   Rec2 := StatPath(F);
   Check(GenericSameStat(Rec1, Rec2), 'samestat same golden');
   Check(GenericSameFile(F, F), 'samefile same golden');
-  Check(GenericSameFile(F, LinkP), 'samefile link golden');
+  if CanLink then
+    Check(GenericSameFile(F, LinkP), 'samefile link golden');
   Check(not GenericSameFile(F, Sub), 'samefile diff golden');
+  { Two independent opens of the same file (through the link if there
+    is one). Descriptors on Windows are handles from FileOpen. }
+  {$IFDEF UNIX}
   Fd1 := FpOpen(PChar(F), O_RDONLY, $1B6);
-  Fd2 := FpOpen(PChar(LinkP), O_RDONLY, $1B6);
+  if CanLink then
+    Fd2 := FpOpen(PChar(LinkP), O_RDONLY, $1B6)
+  else
+    Fd2 := FpOpen(PChar(F), O_RDONLY, $1B6);
+  {$ELSE}
+  Fd1 := Integer(FileOpen(F, fmOpenRead or fmShareDenyNone));
+  if CanLink then
+    Fd2 := Integer(FileOpen(LinkP, fmOpenRead or fmShareDenyNone))
+  else
+    Fd2 := Integer(FileOpen(F, fmOpenRead or fmShareDenyNone));
+  {$ENDIF}
   Check(Fd1 >= 0, 'fd1 open golden');
   Check(Fd2 >= 0, 'fd2 open golden');
   Check(GenericSameOpenFile(Fd1, Fd2), 'sameopenfile golden');
+  {$IFDEF UNIX}
   FpClose(Fd1);
   FpClose(Fd2);
+  {$ELSE}
+  FileClose(THandle(Fd1));
+  FileClose(THandle(Fd2));
+  {$ENDIF}
   Caught := False; EMsg := '';
   try GenericSameFile(F, Scratch + '/nope');
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
   Check(Caught, 'samefile missing raises golden');
-  CheckStr('[Errno 2] No such file or directory: ''' +
-    Scratch + '/nope''', EMsg, 'samefile missing msg golden');
+  CheckStr(MissingMsg(Scratch + '/nope'), EMsg, 'samefile missing msg golden');
 
   Check(AllowMissing = AllowMissing, 'allow_missing singleton golden');
   CheckStr('os.path.ALLOW_MISSING', AllowMissingRepr,
