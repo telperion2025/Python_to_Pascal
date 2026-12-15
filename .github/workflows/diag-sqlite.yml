@@ -31,10 +31,16 @@ jobs:
         run: |
           Get-Command sqlite3.dll -All -ErrorAction SilentlyContinue | Format-List Source, Version
           where.exe sqlite3.dll
-      - name: Build test_Sqlite3 with line info and run it
+      - name: Probe AWS CLI sqlite3.dll and the official one
         shell: bash
         run: |
-          cd units/fpc/Sqlite3
-          DEPS="$(for d in ../*/; do printf -- '-Fu%s ' "$d"; done)"
-          fpc -Px86_64 -B -gw -gl -O- $DEPS test_Sqlite3.pas | tail -5
-          ./test_Sqlite3.exe 2>&1 | tail -40 || true
+          cd diag
+          fpc -Px86_64 -B -gw -gl sqlprobe.pas | tail -2
+          echo "=== AWS CLI copy"
+          ./sqlprobe.exe "C:\Program Files\Amazon\AWSCLIV2\sqlite3.dll" 2>&1 | head -60 || true
+          echo "=== official sqlite.org build"
+          curl -sL -o page.html https://www.sqlite.org/download.html
+          Z=$(grep -oE "[0-9]{4}/sqlite-dll-win-x64-[0-9]+\.zip" page.html | head -1)
+          echo "zip: $Z"
+          curl -sL --fail -o dll.zip "https://www.sqlite.org/$Z" && unzip -o -q dll.zip -d official && ls official
+          ./sqlprobe.exe "$PWD/official/sqlite3.dll" 2>&1 | head -60 || true
