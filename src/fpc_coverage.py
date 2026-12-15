@@ -154,7 +154,86 @@ REPO_MODULES = {
     "zipimport": ("ZipImport", "subset", "zipimporter find_spec/get_source/get_data; no code execution; see NOTICE"),
 }
 
+# Maturity: how far a caller can rely on a repo port today. Independent of
+# Status (which says how much of the module's API exists). Criteria:
+#   solid        commonly used API present; broad tests against recorded
+#                CPython 3.12 output incl. error paths; runs in all CI jobs
+#                (Linux, checked build, macOS, Windows).
+#   usable       what exists matches CPython and is tested, but there are
+#                API gaps or adaptations a caller will meet (value-model
+#                stand-ins, explicit registration, missing common functions),
+#                thinner tests, or no Windows backend yet.
+#   experimental a model, core or binding without the piece most callers
+#                need (transport, backend, execution), or very thin tests;
+#                API may still change.
+# Keys are CPython module names (same keys as REPO_MODULES).
+MATURITIES = ["solid", "usable", "experimental"]
+MATURITY = {}
+for _label, _mods in {
+    "solid": """argparse base64 collections colorsys configparser fnmatch fractions
+        genericpath hashlib hmac html json lzma math mimetypes netrc ntpath
+        nturl2path plistlib posixpath quopri re secrets stat statistics string
+        stringprep struct tomllib urllib""",
+    "usable": """abc array ast binascii bisect calendar cmath cmd code codecs concurrent
+        contextlib contextvars copy copyreg csv dataclasses datetime dbm decimal
+        difflib email encodings enum filecmp fileinput functools getpass glob
+        graphlib gzip heapq html.parser http inspect ipaddress itertools logging
+        mailbox mmap numbers operator os pathlib pickle pickletools platform
+        pprint random reprlib sched select selectors shelve shlex shutil signal
+        sqlite3 subprocess sysconfig tarfile tempfile textwrap threading timeit
+        typing warnings wave wsgiref xml zipapp zipfile zoneinfo""",
+    "experimental": """asyncio curses ftplib gc imaplib importlib io locale
+        multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib
+        traceback weakref xmlrpc zipimport""",
+}.items():
+    for _m in _mods.split():
+        MATURITY[_m] = _label
+
+# Why each experimental module is experimental (shown in the doc).
+EXPERIMENTAL_WHY = {
+    "asyncio": "event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows",
+    "curses": "terminfo engine only: no terminal or window backend",
+    "ftplib": "protocol core over stream seams; no socket/TLS transport wired in",
+    "smtplib": "protocol core over stream seams; no socket/TLS transport wired in",
+    "poplib": "protocol core over stream seams; no socket/TLS transport wired in",
+    "nntplib": "protocol core over stream seams; no socket/TLS transport wired in",
+    "imaplib": "protocol core over stream seams; no socket/TLS transport wired in",
+    "xmlrpc": "marshalling + ServerProxy over a transport seam; no HTTP transport",
+    "ssl": "SSLContext configuration only; no TLS handshake; not on Windows",
+    "socket": "TCP/IPv4 only (NetX); no UDP/DNS/TLS; tests not CPython-recorded",
+    "socketserver": "11 checks; POSIX only",
+    "telnetlib": "own protocol/VT100 model; tests not CPython-recorded",
+    "io": "byte streams only, not the io class hierarchy; tests not CPython-recorded",
+    "multiprocessing": "fork context only: no spawn/Pool/Queue; not on Windows",
+    "gc": "counters/thresholds over a no-op collector model",
+    "weakref": "explicit-death model (Pascal has no tracing GC)",
+    "traceback": "formats explicit frame records; cannot capture a live stack",
+    "importlib": "finds and reads modules; cannot execute Python",
+    "zipimport": "finds and reads modules in zips; cannot execute Python",
+    "locale": "C/POSIX locale only",
+}
+
+# Repo units that are not ports of a stdlib module.
+SUPPORT_UNITS = [
+    ("PyTypes", "internal", "shared value model (TJsonValue), errors, Windows stat/error helpers"),
+    ("TestKit", "internal", "test assertions used by every runner"),
+    ("BigNum", "usable", "arbitrary-precision integers behind int/Fraction/Pickle"),
+    ("FormatX", "usable", "string builder + %-formatting subset"),
+    ("HashMap", "usable", "insertion-ordered hash map behind CollectionsX"),
+    ("NDArray", "usable", "NumPy-shaped float64 N-d arrays (own design, not NumPy)"),
+    ("Tables", "usable", "column table / group-by core (own design, not pandas)"),
+    ("OnnxRuntime", "experimental", "binding to ONNX Runtime 1.20 C API; 17 checks"),
+    ("MachineX", "experimental", "simulated MicroPython machine HAL"),
+    ("HarnessX", "experimental", "telnet harness session layer"),
+]
+
 FPC_RTL_MODULES = {
+    # These four were found by the shipped-unit .ppu scan; curated here so the
+    # inventory does not change when regenerated on a machine without FPC.
+    "gettext": ("gettext", "FPC shipped unit name match; API parity not claimed"),
+    "types": ("types", "FPC shipped unit name match; API parity not claimed"),
+    "unicodedata": ("unicodedata", "FPC shipped unit name match; API parity not claimed"),
+    "zlib": ("zlib", "FPC shipped unit name match; API parity not claimed"),
     "atexit": ("SysUtils", "AddExitProc; no Python atexit register/unregister API match"),
     "ctypes": ("DynLibs", "FPC native FFI + DynLibs; no Python ctypes API match"),
     "bz2": ("BZip2", "FPC BZip2 streams; no Python bz2 API match"),
@@ -311,22 +390,59 @@ def render() -> str:
     ]
     for status in STATUSES:
         lines.append(f"| {status} | {counts.get(status, 0)} | {MEANINGS[status]} |")
+    mcounts = {m: sum(1 for k in REPO_MODULES if MATURITY.get(k) == m) for m in MATURITIES}
     lines += [
+        "",
+        "| Maturity (repo ports) | Count | Meaning |",
+        "| --- | ---: | --- |",
+        f"| solid | {mcounts['solid']} | commonly used API present; broad CPython-recorded tests incl. error paths; passes on Linux, macOS and Windows |",
+        f"| usable | {mcounts['usable']} | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |",
+        f"| experimental | {mcounts['experimental']} | model/core/binding without the piece most callers need, or very thin tests; API may change |",
+        "",
+        "Status says how much of a module exists; Maturity says how far a",
+        "caller can rely on what exists. Each port's NOTICE.md entry has the detail.",
         "",
         f"Total inventoried public module names: **{len(rows)}**.",
         "",
         "## Modules",
         "",
-        "| Python module | Status | FPC / Pascal unit(s) | Notes | Basis |",
-        "| --- | --- | --- | --- | --- |",
+        "| Python module | Status | Maturity | FPC / Pascal unit(s) | Notes | Basis |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     for module, status, unit, notes, evidence in rows:
         safe_notes = notes.replace("|", "\\|")
-        lines.append(f"| `{module}` | {status} | {unit} | {safe_notes} | {evidence} |")
+        maturity = MATURITY.get(module, "—") if module in REPO_MODULES else "—"
+        lines.append(f"| `{module}` | {status} | {maturity} | {unit} | {safe_notes} | {evidence} |")
+    lines += [
+        "",
+        "## Why experimental",
+        "",
+        "| Python module | Reason |",
+        "| --- | --- |",
+    ]
+    for module in sorted(EXPERIMENTAL_WHY):
+        lines.append(f"| `{module}` | {EXPERIMENTAL_WHY[module]} |")
+    lines += [
+        "",
+        "## Support units",
+        "",
+        "Repo units that are not ports of a stdlib module.",
+        "",
+        "| Unit | Maturity | Role |",
+        "| --- | --- | --- |",
+    ]
+    for unit, maturity, role in SUPPORT_UNITS:
+        lines.append(f"| {unit} | {maturity} | {role} |")
     return "\n".join(lines) + "\n"
 
 
 def main() -> int:
+    missing = sorted(set(REPO_MODULES) - set(MATURITY))
+    stray = sorted(set(MATURITY) - set(REPO_MODULES))
+    unexplained = sorted(m for m, v in MATURITY.items() if v == "experimental" and m not in EXPERIMENTAL_WHY)
+    if missing or stray or unexplained:
+        print("maturity table out of step:", "missing", missing, "stray", stray, "unexplained", unexplained)
+        return 1
     OUT.write_text(render())
     print("wrote", OUT.relative_to(ROOT))
     return 0

@@ -8,7 +8,25 @@ program test_Stat;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, BaseUnix, PyTypes, Stat;
+  SysUtils, Classes, PyTypes, Stat{$IFDEF UNIX}, BaseUnix{$ENDIF};
+
+{$IFDEF WINDOWS}
+function CreateSymbolicLinkW(LinkName, Target: PWideChar;
+  Flags: Cardinal): ByteBool; stdcall;
+  external 'kernel32.dll' name 'CreateSymbolicLinkW';
+{$ENDIF}
+
+{ False where symlinks are not allowed (Windows without developer mode or
+  admin): the link checks are then skipped, as CPython's tests do. }
+function MakeSymlink(const Target, Link: string): Boolean;
+begin
+  {$IFDEF UNIX}
+  Result := FpSymlink(PChar(Target), PChar(Link)) = 0;
+  {$ELSE}
+  Result := CreateSymbolicLinkW(PWideChar(UnicodeString(Link)),
+    PWideChar(UnicodeString(Target)), 2 { ALLOW_UNPRIVILEGED_CREATE });
+  {$ENDIF}
+end;
 
 var
   PassCount, FailCount: Integer;
@@ -111,24 +129,42 @@ begin
     fmCreate or fmShareDenyNone);
   FS.Write(PChar('hello')[0], 5);
   FS.Free;
+  {$IFDEF UNIX}
   FpChmod(PChar('stattest_file'), $1A0);
+  {$ENDIF}
   V := StatFile('stattest_file');
   Check(V.Size = 5, 'real size');
   Check(StatIsRegR(V), 'real isreg');
+  {$IFDEF UNIX}
   CheckStr('-rw-r-----', StatFileMode(Integer(V.Mode)),
     'real filemode');
   Check(V.Uid = FpGetuid, 'real uid');
+  {$ELSE}
+  { CPython on Windows: S_IFREG|0o666 for a writable file, uid 0 }
+  CheckStr('-rw-rw-rw-', StatFileMode(Integer(V.Mode)),
+    'real filemode');
+  Check(V.Uid = 0, 'real uid');
+  Check(V.Nlink = 1, 'real nlink');
+  {$ENDIF}
   Check(V.Mtime > 0, 'real mtime positive');
   V2 := StatFile('stattest_file', False);
   Check(V2.Ino = V.Ino, 'lstat same ino');
 
   { symlink }
-  FpSymlink(PChar('stattest_file'), PChar('stattest_link'));
-  V := StatFile('stattest_link', True);
-  Check(StatIsRegR(V), 'link follow isreg');
-  V2 := StatFile('stattest_link', False);
-  Check(StatIsLnkR(V2), 'link nofollow islnk');
-  Check(not StatIsRegR(V2), 'link nofollow not reg');
+  if MakeSymlink('stattest_file', 'stattest_link') then
+  begin
+    V := StatFile('stattest_link', True);
+    Check(StatIsRegR(V), 'link follow isreg');
+    V2 := StatFile('stattest_link', False);
+    Check(StatIsLnkR(V2), 'link nofollow islnk');
+    Check(not StatIsRegR(V2), 'link nofollow not reg');
+  end
+  else
+  {$IFDEF UNIX}
+    Check(False, 'symlink create');
+  {$ELSE}
+    WriteLn('note: symlinks not permitted here; link checks skipped');
+  {$ENDIF}
 
   { missing file error }
   Caught := False;
@@ -142,9 +178,14 @@ begin
     end;
   end;
   Check(Caught, 'missing raises');
+  {$IFDEF WINDOWS}
+  CheckStr('[WinError 2] The system cannot find the file specified: ' +
+    '''stattest_missing_xyz''', EMsg, 'missing message');
+  {$ELSE}
   CheckStr(
     '[Errno 2] No such file or directory: ''stattest_missing_xyz''',
     EMsg, 'missing message');
+  {$ENDIF}
 
   SysUtils.DeleteFile('stattest_link');
   SysUtils.DeleteFile('stattest_file');

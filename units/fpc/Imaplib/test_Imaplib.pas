@@ -8,10 +8,17 @@ program test_Imaplib;
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 uses SysUtils, Classes, PyTypes, StringX, Imaplib;
+{ Pin the C runtime's time zone (the one Imaplib's localtime reads). }
+{$IFDEF WINDOWS}
+function c_putenv(s: PChar): Longint;
+  cdecl; external 'msvcrt.dll' name '_putenv';
+procedure c_tzset; cdecl; external 'msvcrt.dll' name '_tzset';
+{$ELSE}
 function c_setenv(name, value: PChar;
   overwrite: Longint): Longint;
   cdecl; external 'c' name 'setenv';
 procedure c_tzset; cdecl; external 'c' name 'tzset';
+{$ENDIF}
 var Acc: string;
 var PassCount, FailCount: Integer;
 var Cli: TIMAP4Client;
@@ -208,7 +215,11 @@ begin
 end;
 
 begin
+  {$IFDEF WINDOWS}
+  c_putenv('TZ=UTC0');
+  {$ELSE}
   c_setenv('TZ', 'UTC0', 1);
+  {$ENDIF}
   c_tzset;
   PassCount := 0;
   FailCount := 0;

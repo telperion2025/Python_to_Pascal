@@ -107,6 +107,9 @@ jobs:
           $fpc = Get-ChildItem -Path C:\fpc -Recurse -Filter fpc.exe | Select-Object -First 1 -ExpandProperty FullName
           Write-Host "fpc at $fpc"
           Split-Path $fpc | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Provision ONNX Runtime 1.20.0 (pinned, SHA-256 verified)
+        shell: bash
+        run: sh src/provision_onnxruntime.sh
       - name: Build and run all FPC unit tests (win64)
         shell: bash
         env:

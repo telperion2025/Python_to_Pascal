@@ -8,7 +8,7 @@ unit OnnxRuntime;
   (onnxruntime-linux-x64 / onnxruntime-osx-x86_64 /
   onnxruntime-osx-arm64), verify its SHA-256 (see
   NOTICE.md), and place libonnxruntime.so.1.20.0 /
-  libonnxruntime.1.20.0.dylib under lib/<platform>/ (or
+  libonnxruntime.1.20.0.dylib / onnxruntime.dll under lib/<platform>/ (or
   point ORT_LIB_PATH at it). CI does exactly this.
   MIT-licensed (see LICENSE.txt). Loaded dynamically
   through the OrtGetApiBase entry point (ORT_API_VERSION
@@ -154,8 +154,9 @@ type
     LogId: PChar; OutPtr: PPointer): TOrtStatus; cdecl;
   TFnCreateSessionOptions = function(
     OutOpts: PPointer): TOrtStatus; cdecl;
+  { model_path is ORTCHAR_T*: wchar_t (UTF-16) on Windows, char elsewhere }
   TFnCreateSession = function(Env: Pointer;
-    ModelPath: PChar; Opts: Pointer;
+    ModelPath: {$IFDEF WINDOWS}PWideChar{$ELSE}PChar{$ENDIF}; Opts: Pointer;
     OutSession: PPointer): TOrtStatus; cdecl;
   TFnCreateSessionFromArray = function(Env: Pointer;
     Data: Pointer; Len: NativeUInt; Opts: Pointer;
@@ -226,6 +227,9 @@ begin
 {$ifdef linux}
   Result := 'linux';
 {$endif}
+{$ifdef windows}
+  Result := 'windows';
+{$endif}
 {$ifdef cpux86_64}
   Result := Result + '-x86_64';
 {$endif}
@@ -236,8 +240,10 @@ end;
 
 function LibFileName: string;
 begin
-{$ifdef darwin}
+{$if defined(darwin)}
   Result := 'libonnxruntime.dylib';
+{$elseif defined(windows)}
+  Result := 'onnxruntime.dll';
 {$else}
   Result := 'libonnxruntime.so';
 {$endif}
@@ -691,6 +697,9 @@ class function TOnnxSession.CreateFromFile(
 var
   H: Pointer;
   OptsRaw: Pointer;
+  {$IFDEF WINDOWS}
+  WPath: UnicodeString;
+  {$ENDIF}
 begin
   EnsureLoaded;
   if Opts <> nil then
@@ -698,8 +707,14 @@ begin
   else
     OptsRaw := nil;
   H := nil;
+  {$IFDEF WINDOWS}
+  WPath := UTF8Decode(Path);
+  CheckStatus(TFnCreateSession(GApi^.CreateSession)(
+    Env.RawEnv, PWideChar(WPath), OptsRaw, @H));
+  {$ELSE}
   CheckStatus(TFnCreateSession(GApi^.CreateSession)(
     Env.RawEnv, PChar(Path), OptsRaw, @H));
+  {$ENDIF}
   Result := TOnnxSession.CreateOwned(H);
 end;
 
