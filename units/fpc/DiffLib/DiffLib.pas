@@ -1,21 +1,38 @@
 unit DiffLib;
 
-{ DiffLib - Free Pascal port of Python's difflib module (core subset).
+{ DiffLib - Free Pascal port of Python's difflib module.
 
-  Translated from CPython Lib/difflib.py (3.12 branch, SHA 40533a4):
-  SequenceMatcher (find_longest_match with junk extension, matching
-  blocks, opcodes, grouped opcodes, ratio/quick_ratio/
-  real_quick_ratio), get_close_matches, unified_diff, and the
-  IS_CHARACTER_JUNK helper.
+  Translated from CPython Lib/difflib.py (3.12 branch tip, matching
+  CPython 3.12.13): SequenceMatcher (chain_b with junk and popular
+  purging, find_longest_match with junk extension, matching blocks,
+  opcodes, grouped opcodes, ratio/quick_ratio/real_quick_ratio),
+  get_close_matches, Differ (fancy_replace synch-point search,
+  intraline '?' guides with _keep_original_ws), ndiff, restore,
+  unified_diff, context_diff, diff_bytes, IS_LINE_JUNK,
+  IS_CHARACTER_JUNK, _mdiff and HtmlDiff (make_table, make_file,
+  tab expansion, line wrapping, context mode, next/previous anchors).
 
   FPC adaptations (documented in NOTICE):
-    - Sequences are TStringArray of elements. Char mode converts a
-      string to 1-byte elements (bytes semantics; multibyte UTF-8
-      sequences compare byte-wise).
+    - Sequences are TStringArray of elements. A str in character
+      mode (CreateStr, the character comparisons of Differ and
+      get_close_matches) is split into UTF-8 code points, as Python
+      iterates a str.
     - isjunk is a function pointer `function(const S: string): Boolean`
-      (nil = no junk). Autojunk heuristic ported (>=200 elements).
-    - Differ/ndiff/context_diff/diff_bytes/HtmlDiff are NOT ported
-      (documented gaps). unified_diff materialises lines into an array.
+      (nil = None).
+    - Generators (compare, ndiff, restore, unified_diff,
+      context_diff) are materialised into arrays; _mdiff builds its
+      rows eagerly with the same control flow.
+    - find_longest_match's ahi/bhi None are -1.
+    - HtmlDiff wrapcolumn None is 0; _default_prefix is the class
+      variable THtmlDiff.DefaultPrefix. make_file's charset round
+      trip (encode with xmlcharrefreplace, decode) knows utf-8, ascii
+      and latin-1; other names raise EDiffLibLookupError.
+    - diff_bytes takes the line-diff function and passes bytes
+      through unchanged (the ASCII/surrogateescape round trip is the
+      identity on Pascal byte strings). _check_types' TypeErrors
+      cannot arise with typed arrays.
+    - \s in IS_LINE_JUNK and str.isspace()/rstrip() use Python's
+      whitespace set.
 
   See NOTICE.md. }
 
@@ -25,10 +42,12 @@ unit DiffLib;
 interface
 
 uses
-  SysUtils, PyTypes;
+  SysUtils, PyTypes, Json;
 
 type
   EDiffLibError = class(EArgumentException);
+  { LookupError (unknown charset in HtmlDiff.make_file) }
+  EDiffLibLookupError = class(EArgumentException);
 
   TJunkFunc = function(const S: string): Boolean;
 
@@ -73,7 +92,10 @@ type
       IsJunk: TJunkFunc = nil; Autojunk: Boolean = True); reintroduce; overload;
     procedure SetSeq1(const A: TStringArray);
     procedure SetSeq2(const B: TStringArray);
-    function FindLongestMatch(Alo, Ahi, Blo, Bhi: Integer): TMatchRec;
+    procedure SetSeqs(const A, B: TStringArray);
+    { ahi/bhi None is -1 }
+    function FindLongestMatch(Alo: Integer = 0; Ahi: Integer = -1;
+      Blo: Integer = 0; Bhi: Integer = -1): TMatchRec;
     function GetMatchingBlocks: TMatchArray;
     function GetOpCodes: TOpCodeArray;
     function GetGroupedOpCodes(N: Integer = 3): TGroupedOpCodes;
@@ -82,6 +104,9 @@ type
     function RealQuickRatio: Double;
     property Seq1: TStringArray read FA;
     property Seq2: TStringArray read FB;
+    { bjunk / bpopular, in sorted order }
+    property BJunk: TStringArray read FBJunk;
+    property BPopular: TStringArray read FBPopular;
   end;
 
 function IsCharJunk(const S: string): Boolean;
@@ -92,6 +117,79 @@ function UnifiedDiff(const A, B: array of string;
   const FromFile: string = ''; const ToFile: string = '';
   const FromFileDate: string = ''; const ToFileDate: string = '';
   N: Integer = 3; const Lineterm: string = #10): TStringArray;
+
+{ ---- Differ / ndiff / restore ---------------------------------------- }
+
+type
+  TDiffer = class
+  private
+    FOut: TStringArray;
+    procedure Emit(const S: string);
+    procedure Dump(const Tag: string; const X: TStringArray; Lo, Hi: Integer);
+    procedure PlainReplace(const A: TStringArray; Alo, Ahi: Integer;
+      const B: TStringArray; Blo, Bhi: Integer);
+    procedure FancyReplace(const A: TStringArray; Alo, Ahi: Integer;
+      const B: TStringArray; Blo, Bhi: Integer);
+    procedure FancyHelper(const A: TStringArray; Alo, Ahi: Integer;
+      const B: TStringArray; Blo, Bhi: Integer);
+    procedure QFormat(const ALine, BLine: string; const ATags, BTags: string);
+  public
+    LineJunk: TJunkFunc;
+    CharJunk: TJunkFunc;
+    constructor Create(ALineJunk: TJunkFunc = nil; ACharJunk: TJunkFunc = nil);
+    function Compare(const A, B: array of string): TStringArray;
+  end;
+
+function IsLineJunk(const Line: string): Boolean;
+{ ndiff(a, b): linejunk None, charjunk IS_CHARACTER_JUNK. }
+function NDiff(const A, B: array of string): TStringArray; overload;
+function NDiff(const A, B: array of string;
+  LineJunk, CharJunk: TJunkFunc): TStringArray; overload;
+function Restore(const Delta: array of string; Which: Integer): TStringArray;
+
+function ContextDiff(const A, B: array of string;
+  const FromFile: string = ''; const ToFile: string = '';
+  const FromFileDate: string = ''; const ToFileDate: string = '';
+  N: Integer = 3; const Lineterm: string = #10): TStringArray;
+
+type
+  TLineDiffFunc = function(const A, B: array of string;
+    const FromFile, ToFile, FromFileDate, ToFileDate: string;
+    N: Integer; const Lineterm: string): TStringArray;
+
+{ diff_bytes: Pascal strings already hold bytes, so the ASCII/
+  surrogateescape round trip is the identity. }
+function DiffBytes(DFunc: TLineDiffFunc; const A, B: array of string;
+  const FromFile: string = ''; const ToFile: string = '';
+  const FromFileDate: string = ''; const ToFileDate: string = '';
+  N: Integer = 3; const Lineterm: string = #10): TStringArray;
+
+{ ---- HtmlDiff --------------------------------------------------------- }
+
+type
+  THtmlDiff = class
+  private
+    FTabSize: Integer;
+    FWrapColumn: Integer;
+    FLineJunk: TJunkFunc;
+    FCharJunk: TJunkFunc;
+    FPrefix: array[0..1] of string;
+    procedure MakePrefix;
+  public
+    { HtmlDiff._default_prefix (shared by every instance) }
+    class var DefaultPrefix: Integer;
+    { wrapcolumn None is 0. charjunk IS_CHARACTER_JUNK by default. }
+    constructor Create(ATabSize: Integer = 8; AWrapColumn: Integer = 0); overload;
+    constructor Create(ATabSize, AWrapColumn: Integer;
+      ALineJunk, ACharJunk: TJunkFunc); overload;
+    function MakeFile(const FromLines, ToLines: array of string;
+      const FromDesc: string = ''; const ToDesc: string = '';
+      Context: Boolean = False; NumLines: Integer = 5;
+      const Charset: string = 'utf-8'): string;
+    function MakeTable(const FromLines, ToLines: array of string;
+      const FromDesc: string = ''; const ToDesc: string = '';
+      Context: Boolean = False; NumLines: Integer = 5): string;
+  end;
 
 implementation
 
@@ -111,9 +209,12 @@ type
 function FilterKeep(const Keys: TStringArray;
   var IdxLists: TIntArrayArray; const Keep: array of Boolean): TStringArray; forward;
 
+{ ch in " \t": a substring test, as in Python ('' is junk too). }
 function IsCharJunk(const S: string): Boolean;
 begin
-  Result := (Length(S) = 1) and ((S[1] = ' ') or (S[1] = #9));
+  Result := Pos(S, ' '#9) > 0;
+  if S = '' then
+    Result := True;
 end;
 
 function StrsToArray(const A: array of string): TStringArray;
@@ -126,14 +227,40 @@ begin
     Result[I] := A[I];
 end;
 
+{ A str as a sequence of characters: one element per UTF-8 code
+  point, as Python iterates a str. }
+function Utf8Len(B: Byte): Integer;
+begin
+  if B < $80 then
+    Result := 1
+  else if (B and $E0) = $C0 then
+    Result := 2
+  else if (B and $F0) = $E0 then
+    Result := 3
+  else if (B and $F8) = $F0 then
+    Result := 4
+  else
+    Result := 1;
+end;
+
 function CharsOf(const S: string): TStringArray;
 var
-  I: Integer;
+  I, N, K: Integer;
 begin
   Result := nil;
   SetLength(Result, Length(S));
-  for I := 1 to Length(S) do
-    Result[I - 1] := S[I];
+  I := 1;
+  K := 0;
+  while I <= Length(S) do
+  begin
+    N := Utf8Len(Ord(S[I]));
+    if I + N - 1 > Length(S) then
+      N := Length(S) - I + 1;
+    Result[K] := Copy(S, I, N);
+    Inc(K);
+    Inc(I, N);
+  end;
+  SetLength(Result, K);
 end;
 
 function ContainsStr(const A: array of string; const S: string): Boolean;
@@ -184,6 +311,12 @@ begin
   FA := Copy(A);
   FMatchingReady := False;
   FOpCodesReady := False;
+end;
+
+procedure TSequenceMatcher.SetSeqs(const A, B: TStringArray);
+begin
+  SetSeq1(A);
+  SetSeq2(B);
 end;
 
 procedure TSequenceMatcher.SetSeq2(const B: TStringArray);
@@ -787,7 +920,8 @@ begin
   if not (N > 0) then
     raise EDiffLibError.CreateFmt('n must be > 0: %d', [N]);
   if not ((Cutoff >= 0.0) and (Cutoff <= 1.0)) then
-    raise EDiffLibError.Create('cutoff must be in [0.0, 1.0]: ' + FloatToStr(Cutoff));
+    raise EDiffLibError.Create('cutoff must be in [0.0, 1.0]: ' +
+      PythonFloatRepr(Cutoff));
   Results := nil;
   M := TSequenceMatcher.CreateStr('', Word);
   try
@@ -904,6 +1038,1423 @@ begin
   finally
     M.Free;
   end;
+end;
+
+
+{ ---- helpers for str semantics --------------------------------------- }
+
+function JoinChars(const C: TStringArray; Lo, Hi: Integer): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  if Lo < 0 then
+    Lo := 0;
+  if Hi > Length(C) then
+    Hi := Length(C);
+  for I := Lo to Hi - 1 do
+    Result := Result + C[I];
+end;
+
+function CodePointOf(const Ch: string): LongWord;
+var
+  N, K: Integer;
+begin
+  if Ch = '' then
+    Exit(0);
+  N := Length(Ch);
+  case N of
+    1: Exit(Ord(Ch[1]));
+    2: Result := Ord(Ch[1]) and $1F;
+    3: Result := Ord(Ch[1]) and $0F;
+  else
+    Result := Ord(Ch[1]) and $07;
+  end;
+  for K := 2 to N do
+    Result := (Result shl 6) or (Ord(Ch[K]) and $3F);
+end;
+
+{ str.isspace() for one character }
+function IsSpaceChar(const Ch: string): Boolean;
+var
+  CP: LongWord;
+begin
+  CP := CodePointOf(Ch);
+  case CP of
+    $09..$0D, $1C..$20, $85, $A0, $1680, $2000..$200A, $2028, $2029,
+    $202F, $205F, $3000:
+      Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+{ str.rstrip() }
+function PyRStrip(const S: string): string;
+var
+  C: TStringArray;
+  E: Integer;
+begin
+  C := CharsOf(S);
+  E := Length(C);
+  while (E > 0) and IsSpaceChar(C[E - 1]) do
+    Dec(E);
+  Result := JoinChars(C, 0, E);
+end;
+
+function StrsOf(const A: array of string): TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(A));
+  for I := 0 to High(A) do
+    Result[I] := A[I];
+end;
+
+procedure AppendStr(var A: TStringArray; const S: string);
+begin
+  SetLength(A, Length(A) + 1);
+  A[High(A)] := S;
+end;
+
+{ ---- IS_LINE_JUNK ----------------------------------------------------- }
+
+{ re.compile(r"\s*(?:#\s*)?$").match(line) is not None }
+function IsLineJunk(const Line: string): Boolean;
+var
+  C: TStringArray;
+  I, N: Integer;
+begin
+  C := CharsOf(Line);
+  N := Length(C);
+  I := 0;
+  while (I < N) and IsSpaceChar(C[I]) do
+    Inc(I);
+  if (I < N) and (C[I] = '#') then
+  begin
+    Inc(I);
+    while (I < N) and IsSpaceChar(C[I]) do
+      Inc(I);
+  end;
+  { $ also matches before a final newline; \s* has taken it. }
+  Result := (I = N) or ((I = N - 1) and (C[I] = #10));
+end;
+
+{ ---- Differ ----------------------------------------------------------- }
+
+{ _keep_original_ws }
+function KeepOriginalWs(const S, TagS: string): string;
+var
+  SC, TC: TStringArray;
+  I: Integer;
+begin
+  SC := CharsOf(S);
+  TC := CharsOf(TagS);
+  Result := '';
+  for I := 0 to MinInt(Length(SC), Length(TC)) - 1 do
+    if (TC[I] = ' ') and IsSpaceChar(SC[I]) then
+      Result := Result + SC[I]
+    else
+      Result := Result + TC[I];
+end;
+
+constructor TDiffer.Create(ALineJunk, ACharJunk: TJunkFunc);
+begin
+  inherited Create;
+  LineJunk := ALineJunk;
+  CharJunk := ACharJunk;
+end;
+
+procedure TDiffer.Emit(const S: string);
+begin
+  AppendStr(FOut, S);
+end;
+
+function TDiffer.Compare(const A, B: array of string): TStringArray;
+var
+  AA, BB: TStringArray;
+  Cruncher: TSequenceMatcher;
+  Ops: TOpCodeArray;
+  K: Integer;
+begin
+  FOut := nil;
+  AA := StrsOf(A);
+  BB := StrsOf(B);
+  Cruncher := TSequenceMatcher.Create(AA, BB, LineJunk);
+  try
+    Ops := Cruncher.GetOpCodes;
+  finally
+    Cruncher.Free;
+  end;
+  for K := 0 to High(Ops) do
+    with Ops[K] do
+      if Tag = 'replace' then
+        FancyReplace(AA, I1, I2, BB, J1, J2)
+      else if Tag = 'delete' then
+        Dump('-', AA, I1, I2)
+      else if Tag = 'insert' then
+        Dump('+', BB, J1, J2)
+      else if Tag = 'equal' then
+        Dump(' ', AA, I1, I2)
+      else
+        raise EDiffLibError.CreateFmt('unknown tag %s', [Tag]);
+  Result := FOut;
+  FOut := nil;
+end;
+
+procedure TDiffer.Dump(const Tag: string; const X: TStringArray; Lo, Hi: Integer);
+var
+  I: Integer;
+begin
+  for I := Lo to Hi - 1 do
+    Emit(Tag + ' ' + X[I]);
+end;
+
+procedure TDiffer.PlainReplace(const A: TStringArray; Alo, Ahi: Integer;
+  const B: TStringArray; Blo, Bhi: Integer);
+begin
+  Assert((Alo < Ahi) and (Blo < Bhi));
+  { dump the shorter block first -- reduces the burden on short-term
+    memory if the blocks are of very different sizes }
+  if Bhi - Blo < Ahi - Alo then
+  begin
+    Dump('+', B, Blo, Bhi);
+    Dump('-', A, Alo, Ahi);
+  end
+  else
+  begin
+    Dump('-', A, Alo, Ahi);
+    Dump('+', B, Blo, Bhi);
+  end;
+end;
+
+procedure TDiffer.FancyReplace(const A: TStringArray; Alo, Ahi: Integer;
+  const B: TStringArray; Blo, Bhi: Integer);
+var
+  BestRatio, Cutoff, R: Double;
+  Cruncher: TSequenceMatcher;
+  HasEq: Boolean;
+  EqI, EqJ, BestI, BestJ, I, J, K, La, Lb: Integer;
+  Bj, Ai, AElt, BElt, ATags, BTags: string;
+  Ops: TOpCodeArray;
+begin
+  { don't synch up unless the lines have a similarity score of at
+    least cutoff; best_ratio tracks the best score seen so far }
+  BestRatio := 0.74;
+  Cutoff := 0.75;
+  BestI := 0;
+  BestJ := 0;
+  Cruncher := TSequenceMatcher.Create(nil, nil, CharJunk);
+  try
+    HasEq := False;  { 1st indices of equal lines (if any) }
+    EqI := 0;
+    EqJ := 0;
+
+    { search for the pair that matches best without being identical
+      (identical lines must be junk lines, & we don't want to synch up
+      on junk -- unless we have to) }
+    for J := Blo to Bhi - 1 do
+    begin
+      Bj := B[J];
+      Cruncher.SetSeq2(CharsOf(Bj));
+      for I := Alo to Ahi - 1 do
+      begin
+        Ai := A[I];
+        if Ai = Bj then
+        begin
+          if not HasEq then
+          begin
+            HasEq := True;
+            EqI := I;
+            EqJ := J;
+          end;
+          Continue;
+        end;
+        Cruncher.SetSeq1(CharsOf(Ai));
+        { computing similarity is expensive, so use the quick upper
+          bounds first -- have seen this speed up messy compares by a
+          factor of 3 }
+        if (Cruncher.RealQuickRatio > BestRatio) and
+          (Cruncher.QuickRatio > BestRatio) then
+        begin
+          R := Cruncher.Ratio;
+          if R > BestRatio then
+          begin
+            BestRatio := R;
+            BestI := I;
+            BestJ := J;
+          end;
+        end;
+      end;
+    end;
+    if BestRatio < Cutoff then
+    begin
+      { no non-identical "pretty close" pair }
+      if not HasEq then
+      begin
+        { no identical pair either -- treat it as a straight replace }
+        PlainReplace(A, Alo, Ahi, B, Blo, Bhi);
+        Exit;
+      end;
+      { no close pair, but an identical pair -- synch up on that }
+      BestI := EqI;
+      BestJ := EqJ;
+      BestRatio := 1.0;
+    end
+    else
+      { there's a close pair, so forget the identical pair (if any) }
+      HasEq := False;
+
+    { a[best_i] very similar to b[best_j]; eqi is None iff they're
+      not identical }
+
+    { pump out diffs from before the synch point }
+    FancyHelper(A, Alo, BestI, B, Blo, BestJ);
+
+    { do intraline marking on the synch pair }
+    AElt := A[BestI];
+    BElt := B[BestJ];
+    if not HasEq then
+    begin
+      { pump out a '-', '?', '+', '?' quad for the synched lines }
+      ATags := '';
+      BTags := '';
+      Cruncher.SetSeqs(CharsOf(AElt), CharsOf(BElt));
+      Ops := Cruncher.GetOpCodes;
+      for K := 0 to High(Ops) do
+        with Ops[K] do
+        begin
+          La := I2 - I1;
+          Lb := J2 - J1;
+          if Tag = 'replace' then
+          begin
+            ATags := ATags + StringOfChar('^', La);
+            BTags := BTags + StringOfChar('^', Lb);
+          end
+          else if Tag = 'delete' then
+            ATags := ATags + StringOfChar('-', La)
+          else if Tag = 'insert' then
+            BTags := BTags + StringOfChar('+', Lb)
+          else if Tag = 'equal' then
+          begin
+            ATags := ATags + StringOfChar(' ', La);
+            BTags := BTags + StringOfChar(' ', Lb);
+          end
+          else
+            raise EDiffLibError.CreateFmt('unknown tag %s', [Tag]);
+        end;
+      QFormat(AElt, BElt, ATags, BTags);
+    end
+    else
+      { the synch pair is identical }
+      Emit('  ' + AElt);
+
+    { pump out diffs from after the synch point }
+    FancyHelper(A, BestI + 1, Ahi, B, BestJ + 1, Bhi);
+  finally
+    Cruncher.Free;
+  end;
+end;
+
+procedure TDiffer.FancyHelper(const A: TStringArray; Alo, Ahi: Integer;
+  const B: TStringArray; Blo, Bhi: Integer);
+begin
+  if Alo < Ahi then
+  begin
+    if Blo < Bhi then
+      FancyReplace(A, Alo, Ahi, B, Blo, Bhi)
+    else
+      Dump('-', A, Alo, Ahi);
+  end
+  else if Blo < Bhi then
+    Dump('+', B, Blo, Bhi);
+end;
+
+procedure TDiffer.QFormat(const ALine, BLine: string; const ATags, BTags: string);
+var
+  AT, BT: string;
+begin
+  AT := PyRStrip(KeepOriginalWs(ALine, ATags));
+  BT := PyRStrip(KeepOriginalWs(BLine, BTags));
+  Emit('- ' + ALine);
+  if AT <> '' then
+    Emit('? ' + AT + #10);
+  Emit('+ ' + BLine);
+  if BT <> '' then
+    Emit('? ' + BT + #10);
+end;
+
+function NDiff(const A, B: array of string): TStringArray;
+begin
+  Result := NDiff(A, B, nil, @IsCharJunk);
+end;
+
+function NDiff(const A, B: array of string;
+  LineJunk, CharJunk: TJunkFunc): TStringArray;
+var
+  D: TDiffer;
+begin
+  D := TDiffer.Create(LineJunk, CharJunk);
+  try
+    Result := D.Compare(A, B);
+  finally
+    D.Free;
+  end;
+end;
+
+function Restore(const Delta: array of string; Which: Integer): TStringArray;
+var
+  Tag, P: string;
+  I: Integer;
+begin
+  case Which of
+    1: Tag := '- ';
+    2: Tag := '+ ';
+  else
+    raise EDiffLibError.CreateFmt(
+      'unknown delta choice (must be 1 or 2): %d', [Which]);
+  end;
+  Result := nil;
+  for I := 0 to High(Delta) do
+  begin
+    P := Copy(Delta[I], 1, 2);
+    if (P = '  ') or (P = Tag) then
+      AppendStr(Result, Copy(Delta[I], 3, High(Integer)));
+  end;
+end;
+
+{ ---- context_diff / diff_bytes --------------------------------------- }
+
+function FormatRangeContext(Start, Stop: Integer): string;
+var
+  Beginning, Len: Integer;
+begin
+  Beginning := Start + 1;  { lines start numbering with one }
+  Len := Stop - Start;
+  if Len = 0 then
+    Dec(Beginning);  { empty ranges begin at line just before the range }
+  if Len <= 1 then
+    Result := IntToStr(Beginning)
+  else
+    Result := IntToStr(Beginning) + ',' + IntToStr(Beginning + Len - 1);
+end;
+
+function ContextPrefix(const Tag: string): string;
+begin
+  if Tag = 'insert' then
+    Result := '+ '
+  else if Tag = 'delete' then
+    Result := '- '
+  else if Tag = 'replace' then
+    Result := '! '
+  else
+    Result := '  ';
+end;
+
+function ContextDiff(const A, B: array of string;
+  const FromFile, ToFile, FromFileDate, ToFileDate: string;
+  N: Integer; const Lineterm: string): TStringArray;
+var
+  M: TSequenceMatcher;
+  Groups: TGroupedOpCodes;
+  G: TOpCodeArray;
+  GI, OI, I: Integer;
+  Started, Any: Boolean;
+  FromDate, ToDate: string;
+begin
+  Result := nil;
+  M := TSequenceMatcher.Create(StrsOf(A), StrsOf(B));
+  try
+    Groups := M.GetGroupedOpCodes(N);
+  finally
+    M.Free;
+  end;
+  Started := False;
+  for GI := 0 to High(Groups) do
+  begin
+    G := Groups[GI];
+    if not Started then
+    begin
+      Started := True;
+      FromDate := '';
+      ToDate := '';
+      if FromFileDate <> '' then
+        FromDate := #9 + FromFileDate;
+      if ToFileDate <> '' then
+        ToDate := #9 + ToFileDate;
+      AppendStr(Result, '*** ' + FromFile + FromDate + Lineterm);
+      AppendStr(Result, '--- ' + ToFile + ToDate + Lineterm);
+    end;
+    AppendStr(Result, '***************' + Lineterm);
+    AppendStr(Result, '*** ' + FormatRangeContext(G[0].I1, G[High(G)].I2) +
+      ' ****' + Lineterm);
+    Any := False;
+    for OI := 0 to High(G) do
+      if (G[OI].Tag = 'replace') or (G[OI].Tag = 'delete') then
+        Any := True;
+    if Any then
+      for OI := 0 to High(G) do
+        if G[OI].Tag <> 'insert' then
+          for I := G[OI].I1 to G[OI].I2 - 1 do
+            AppendStr(Result, ContextPrefix(G[OI].Tag) + A[I]);
+    AppendStr(Result, '--- ' + FormatRangeContext(G[0].J1, G[High(G)].J2) +
+      ' ----' + Lineterm);
+    Any := False;
+    for OI := 0 to High(G) do
+      if (G[OI].Tag = 'replace') or (G[OI].Tag = 'insert') then
+        Any := True;
+    if Any then
+      for OI := 0 to High(G) do
+        if G[OI].Tag <> 'delete' then
+          for I := G[OI].J1 to G[OI].J2 - 1 do
+            AppendStr(Result, ContextPrefix(G[OI].Tag) + B[I]);
+  end;
+end;
+
+function DiffBytes(DFunc: TLineDiffFunc; const A, B: array of string;
+  const FromFile, ToFile, FromFileDate, ToFileDate: string;
+  N: Integer; const Lineterm: string): TStringArray;
+begin
+  Result := DFunc(A, B, FromFile, ToFile, FromFileDate, ToFileDate, N,
+    Lineterm);
+end;
+
+{ ---- _mdiff ----------------------------------------------------------- }
+
+type
+  { One side of a row: None, (linenum, text), or (str, text) where the
+    str is '' (blank filler) or '>' (wrapped continuation). }
+  TMSide = record
+    Has: Boolean;
+    IsNum: Boolean;
+    Num: Integer;
+    NumStr: string;
+    Text: string;
+  end;
+  { found_diff: None (context separator), False or True }
+  TMFlag = (mfNone, mfFalse, mfTrue);
+  TMRow = record
+    FromS, ToS: TMSide;
+    Flag: TMFlag;
+  end;
+  TMRows = array of TMRow;
+
+function MNone: TMSide;
+begin
+  Result.Has := False;
+  Result.IsNum := False;
+  Result.Num := 0;
+  Result.NumStr := '';
+  Result.Text := '';
+end;
+
+function MNum(N: Integer; const Text: string): TMSide;
+begin
+  Result := MNone;
+  Result.Has := True;
+  Result.IsNum := True;
+  Result.Num := N;
+  Result.Text := Text;
+end;
+
+function MStr(const NumStr, Text: string): TMSide;
+begin
+  Result := MNone;
+  Result.Has := True;
+  Result.NumStr := NumStr;
+  Result.Text := Text;
+end;
+
+function MRow(const F, T: TMSide; Flag: TMFlag): TMRow;
+begin
+  Result.FromS := F;
+  Result.ToS := T;
+  Result.Flag := Flag;
+end;
+
+procedure AddRow(var Rows: TMRows; const R: TMRow);
+begin
+  SetLength(Rows, Length(Rows) + 1);
+  Rows[High(Rows)] := R;
+end;
+
+function MDiff(const FromLines, ToLines: array of string; HasContext: Boolean;
+  Context: Integer; LineJunk, CharJunk: TJunkFunc): TMRows;
+var
+  DiffLines: TStringArray;
+  DiffPos: Integer;
+  NumLines: array[0..1] of Integer;
+  Lines: TStringArray;
+  LineRows, PairRows: TMRows;
+
+  function NextDiffLine: string;
+  begin
+    if DiffPos < Length(DiffLines) then
+    begin
+      Result := DiffLines[DiffPos];
+      Inc(DiffPos);
+    end
+    else
+      Result := 'X';
+  end;
+
+  function PopLine(var L: TStringArray): string;
+  begin
+    Result := L[0];
+    Delete(L, 0, 1);
+  end;
+
+  { _make_line }
+  function MakeLine(var L: TStringArray; const FormatKey: string;
+    Side: Integer): TMSide;
+  var
+    Text, Markers, Key: string;
+    TC, MC: TStringArray;
+    Keys: array of string;
+    Begins, Ends: array of Integer;
+    I, J, K: Integer;
+  begin
+    Inc(NumLines[Side]);
+    if FormatKey = '' then
+      Exit(MNum(NumLines[Side], Copy(PopLine(L), 3, High(Integer))));
+    if FormatKey = '?' then
+    begin
+      Text := PopLine(L);
+      Markers := PopLine(L);
+      { find intraline changes (store change type and indices) }
+      MC := CharsOf(Markers);
+      Keys := nil;
+      Begins := nil;
+      Ends := nil;
+      I := 0;
+      while I < Length(MC) do
+        if (MC[I] = '+') or (MC[I] = '-') or (MC[I] = '^') then
+        begin
+          J := I;
+          while (J < Length(MC)) and (MC[J] = MC[I]) do
+            Inc(J);
+          SetLength(Keys, Length(Keys) + 1);
+          Keys[High(Keys)] := MC[I];
+          SetLength(Begins, Length(Begins) + 1);
+          Begins[High(Begins)] := I;
+          SetLength(Ends, Length(Ends) + 1);
+          Ends[High(Ends)] := J;
+          I := J;
+        end
+        else
+          Inc(I);
+      { process each tuple inserting our special marks that won't be
+        noticed by an xml/html escaper. }
+      for K := High(Keys) downto 0 do
+      begin
+        TC := CharsOf(Text);
+        Key := Keys[K];
+        Text := JoinChars(TC, 0, Begins[K]) + #0 + Key +
+          JoinChars(TC, Begins[K], Ends[K]) + #1 +
+          JoinChars(TC, Ends[K], Length(TC));
+      end;
+      TC := CharsOf(Text);
+      Text := JoinChars(TC, 2, Length(TC));
+    end
+    else
+    begin
+      { handle the case where the line is all added or all deleted }
+      TC := CharsOf(PopLine(L));
+      Text := JoinChars(TC, 2, Length(TC));
+      { if line of text is just a newline, insert a space so there is
+        something for the user to highlight and see. }
+      if Text = '' then
+        Text := ' ';
+      { insert marks that won't be noticed by an xml/html escaper. }
+      Text := #0 + FormatKey + Text + #1;
+    end;
+    Result := MNum(NumLines[Side], Text);
+  end;
+
+  { _line_iterator }
+  procedure LineIterator;
+  var
+    S: string;
+    I, NumBlanksPending, NumBlanksToYield: Integer;
+    FromLine, ToLine: TMSide;
+    Copied: TStringArray;
+
+    function StartsWith(const P: string): Boolean;
+    begin
+      Result := Copy(S, 1, Length(P)) = P;
+    end;
+
+  begin
+    Lines := nil;
+    NumBlanksPending := 0;
+    NumBlanksToYield := 0;
+    while True do
+    begin
+      { Load up next 4 lines so we can look ahead, create strings
+        which are a concatenation of the first character of each of
+        the 4 lines so we can do some very readable comparisons. }
+      while Length(Lines) < 4 do
+        AppendStr(Lines, NextDiffLine);
+      S := '';
+      for I := 0 to High(Lines) do
+        S := S + Lines[I][1];
+      if StartsWith('X') then
+        { When no more lines, pump out any remaining blank lines so
+          the corresponding add/delete lines get a matching blank line
+          so all line pairs get yielded at the next level. }
+        NumBlanksToYield := NumBlanksPending
+      else if StartsWith('-?+?') then
+      begin
+        { simple intraline change }
+        FromLine := MakeLine(Lines, '?', 0);
+        AddRow(LineRows, MRow(FromLine, MakeLine(Lines, '?', 1), mfTrue));
+        Continue;
+      end
+      else if StartsWith('--++') then
+      begin
+        { in delete block, add block coming: we do NOT want to get
+          caught up on blank lines yet, just process the delete line }
+        Dec(NumBlanksPending);
+        AddRow(LineRows, MRow(MakeLine(Lines, '-', 0), MNone, mfTrue));
+        Continue;
+      end
+      else if StartsWith('--?+') or StartsWith('--+') or StartsWith('- ') then
+      begin
+        { in delete block and see an intraline change or unchanged
+          line coming: yield the delete line and then blanks }
+        FromLine := MakeLine(Lines, '-', 0);
+        ToLine := MNone;
+        NumBlanksToYield := NumBlanksPending - 1;
+        NumBlanksPending := 0;
+      end
+      else if StartsWith('-+?') then
+      begin
+        { intraline change }
+        FromLine := MakeLine(Lines, '', 0);
+        AddRow(LineRows, MRow(FromLine, MakeLine(Lines, '?', 1), mfTrue));
+        Continue;
+      end
+      else if StartsWith('-?+') then
+      begin
+        { intraline change }
+        FromLine := MakeLine(Lines, '?', 0);
+        AddRow(LineRows, MRow(FromLine, MakeLine(Lines, '', 1), mfTrue));
+        Continue;
+      end
+      else if StartsWith('-') then
+      begin
+        { delete FROM line }
+        Dec(NumBlanksPending);
+        AddRow(LineRows, MRow(MakeLine(Lines, '-', 0), MNone, mfTrue));
+        Continue;
+      end
+      else if StartsWith('+--') then
+      begin
+        { in add block, delete block coming: we do NOT want to get
+          caught up on blank lines yet, just process the add line }
+        Inc(NumBlanksPending);
+        AddRow(LineRows, MRow(MNone, MakeLine(Lines, '+', 1), mfTrue));
+        Continue;
+      end
+      else if StartsWith('+ ') or StartsWith('+-') then
+      begin
+        { will be leaving an add block: yield blanks then add line }
+        FromLine := MNone;
+        ToLine := MakeLine(Lines, '+', 1);
+        NumBlanksToYield := NumBlanksPending + 1;
+        NumBlanksPending := 0;
+      end
+      else if StartsWith('+') then
+      begin
+        { inside an add block, yield the add line }
+        Inc(NumBlanksPending);
+        AddRow(LineRows, MRow(MNone, MakeLine(Lines, '+', 1), mfTrue));
+        Continue;
+      end
+      else if StartsWith(' ') then
+      begin
+        { unchanged text, yield it to both sides }
+        Copied := Copy(Lines);
+        FromLine := MakeLine(Copied, '', 0);
+        AddRow(LineRows, MRow(FromLine, MakeLine(Lines, '', 1), mfFalse));
+        Continue;
+      end;
+      { Catch up on the blank lines so when we yield the next from/to
+        pair, they are lined up. }
+      while NumBlanksToYield < 0 do
+      begin
+        Inc(NumBlanksToYield);
+        AddRow(LineRows, MRow(MNone, MStr('', #10), mfTrue));
+      end;
+      while NumBlanksToYield > 0 do
+      begin
+        Dec(NumBlanksToYield);
+        AddRow(LineRows, MRow(MStr('', #10), MNone, mfTrue));
+      end;
+      if StartsWith('X') then
+        Exit
+      else
+        AddRow(LineRows, MRow(FromLine, ToLine, mfTrue));
+    end;
+  end;
+
+  { _line_pair_iterator }
+  procedure LinePairIterator;
+  var
+    Pos, FromN, ToN: Integer;
+    FromQ, ToQ: array of TMSide;
+    FromD, ToD: array of Boolean;
+    R: TMRow;
+    FS, TS: TMSide;
+    FD, TD: Boolean;
+  begin
+    Pos := 0;
+    FromQ := nil;
+    ToQ := nil;
+    FromD := nil;
+    ToD := nil;
+    while True do
+    begin
+      { Collecting lines of text until we have a from/to pair }
+      while (Length(FromQ) = 0) or (Length(ToQ) = 0) do
+      begin
+        if Pos >= Length(LineRows) then
+          Exit;
+        R := LineRows[Pos];
+        Inc(Pos);
+        if R.FromS.Has then
+        begin
+          FromN := Length(FromQ);
+          SetLength(FromQ, FromN + 1);
+          SetLength(FromD, FromN + 1);
+          FromQ[FromN] := R.FromS;
+          FromD[FromN] := R.Flag = mfTrue;
+        end;
+        if R.ToS.Has then
+        begin
+          ToN := Length(ToQ);
+          SetLength(ToQ, ToN + 1);
+          SetLength(ToD, ToN + 1);
+          ToQ[ToN] := R.ToS;
+          ToD[ToN] := R.Flag = mfTrue;
+        end;
+      end;
+      { Once we have a pair, remove them from the collection and yield
+        it }
+      FS := FromQ[0];
+      FD := FromD[0];
+      Delete(FromQ, 0, 1);
+      Delete(FromD, 0, 1);
+      TS := ToQ[0];
+      TD := ToD[0];
+      Delete(ToQ, 0, 1);
+      Delete(ToD, 0, 1);
+      if FD or TD then
+        AddRow(PairRows, MRow(FS, TS, mfTrue))
+      else
+        AddRow(PairRows, MRow(FS, TS, mfFalse));
+    end;
+  end;
+
+var
+  Pos, Index, I, LinesToWrite, Ctx: Integer;
+  ContextLines: TMRows;
+  FoundDiff: Boolean;
+  R: TMRow;
+begin
+  Result := nil;
+  DiffLines := NDiff(FromLines, ToLines, LineJunk, CharJunk);
+  DiffPos := 0;
+  NumLines[0] := 0;
+  NumLines[1] := 0;
+  LineRows := nil;
+  PairRows := nil;
+  LineIterator;
+  LinePairIterator;
+  if not HasContext then
+    Exit(PairRows);
+  { Handle case where user wants context differencing. }
+  Ctx := Context + 1;
+  Pos := 0;
+  while True do
+  begin
+    { Store lines up until we find a difference, note use of a
+      circular queue because we only need to keep around what we need
+      for context. }
+    Index := 0;
+    ContextLines := nil;
+    SetLength(ContextLines, Ctx);
+    FoundDiff := False;
+    while not FoundDiff do
+    begin
+      if Pos >= Length(PairRows) then
+        Exit;
+      R := PairRows[Pos];
+      Inc(Pos);
+      FoundDiff := R.Flag = mfTrue;
+      I := Index mod Ctx;
+      ContextLines[I] := R;
+      Inc(Index);
+    end;
+    { Yield lines that we have collected so far, but first yield the
+      user's separator. }
+    if Index > Ctx then
+    begin
+      AddRow(Result, MRow(MNone, MNone, mfNone));
+      LinesToWrite := Ctx;
+    end
+    else
+    begin
+      LinesToWrite := Index;
+      Index := 0;
+    end;
+    while LinesToWrite <> 0 do
+    begin
+      I := Index mod Ctx;
+      Inc(Index);
+      AddRow(Result, ContextLines[I]);
+      Dec(LinesToWrite);
+    end;
+    { Now yield the context lines after the change }
+    LinesToWrite := Ctx - 1;
+    while LinesToWrite <> 0 do
+    begin
+      if Pos >= Length(PairRows) then
+        Exit;
+      R := PairRows[Pos];
+      Inc(Pos);
+      { If another change within the context, extend the context }
+      if R.Flag = mfTrue then
+        LinesToWrite := Ctx - 1
+      else
+        Dec(LinesToWrite);
+      AddRow(Result, R);
+    end;
+  end;
+end;
+
+{ ---- HtmlDiff --------------------------------------------------------- }
+
+const
+  HtmlFileTemplate =
+    #10 +
+    '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"' + #10 +
+    '          "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">' + #10 +
+    #10 +
+    '<html>' + #10 +
+    #10 +
+    '<head>' + #10 +
+    '    <meta http-equiv="Content-Type"' + #10 +
+    '          content="text/html; charset=%(charset)s" />' + #10 +
+    '    <title></title>' + #10 +
+    '    <style type="text/css">%(styles)s' + #10 +
+    '    </style>' + #10 +
+    '</head>' + #10 +
+    #10 +
+    '<body>' + #10 +
+    '    %(table)s%(legend)s' + #10 +
+    '</body>' + #10 +
+    #10 +
+    '</html>';
+  HtmlStyles =
+    #10 +
+    '        table.diff {font-family: Menlo, Consolas, Monaco, Liberation Mono, Lucida Console, monospace; border:medium}' + #10 +
+    '        .diff_header {background-color:#e0e0e0}' + #10 +
+    '        td.diff_header {text-align:right}' + #10 +
+    '        .diff_next {background-color:#c0c0c0}' + #10 +
+    '        .diff_add {background-color:#aaffaa}' + #10 +
+    '        .diff_chg {background-color:#ffff77}' + #10 +
+    '        .diff_sub {background-color:#ffaaaa}';
+  HtmlTableTemplate =
+    #10 +
+    '    <table class="diff" id="difflib_chg_%(prefix)s_top"' + #10 +
+    '           cellspacing="0" cellpadding="0" rules="groups" >' + #10 +
+    '        <colgroup></colgroup> <colgroup></colgroup> <colgroup></colgroup>' + #10 +
+    '        <colgroup></colgroup> <colgroup></colgroup> <colgroup></colgroup>' + #10 +
+    '        %(header_row)s' + #10 +
+    '        <tbody>' + #10 +
+    '%(data_rows)s        </tbody>' + #10 +
+    '    </table>';
+  HtmlLegend =
+    #10 +
+    '    <table class="diff" summary="Legends">' + #10 +
+    '        <tr> <th colspan="2"> Legends </th> </tr>' + #10 +
+    '        <tr> <td> <table border="" summary="Colors">' + #10 +
+    '                      <tr><th> Colors </th> </tr>' + #10 +
+    '                      <tr><td class="diff_add">&nbsp;Added&nbsp;</td></tr>' + #10 +
+    '                      <tr><td class="diff_chg">Changed</td> </tr>' + #10 +
+    '                      <tr><td class="diff_sub">Deleted</td> </tr>' + #10 +
+    '                  </table></td>' + #10 +
+    '             <td> <table border="" summary="Links">' + #10 +
+    '                      <tr><th colspan="2"> Links </th> </tr>' + #10 +
+    '                      <tr><td>(f)irst change</td> </tr>' + #10 +
+    '                      <tr><td>(n)ext change</td> </tr>' + #10 +
+    '                      <tr><td>(t)op</td> </tr>' + #10 +
+    '                  </table></td> </tr>' + #10 +
+    '    </table>';
+
+{ '%(name)s' substitution over a template that has no other '%'. }
+function NamedSubst(const Template: string; const Names, Values: array of string): string;
+var
+  I, J, K: Integer;
+  Name: string;
+  Found: Boolean;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(Template) do
+  begin
+    if (Template[I] = '%') and (I < Length(Template)) and
+      (Template[I + 1] = '(') then
+    begin
+      J := I + 2;
+      while (J <= Length(Template)) and (Template[J] <> ')') do
+        Inc(J);
+      Name := Copy(Template, I + 2, J - I - 2);
+      Found := False;
+      for K := 0 to High(Names) do
+        if Names[K] = Name then
+        begin
+          Result := Result + Values[K];
+          Found := True;
+          Break;
+        end;
+      if not Found then
+        raise EDiffLibError.Create('template key ' + Name);
+      I := J + 2;  { skip ")s" }
+    end
+    else
+    begin
+      Result := Result + Template[I];
+      Inc(I);
+    end;
+  end;
+end;
+
+{ s.encode(charset, 'xmlcharrefreplace').decode(charset) for the
+  charsets this port knows; S is UTF-8 and so is the result. }
+function XmlCharRefRoundTrip(const S, Charset: string): string;
+var
+  Norm: string;
+  Limit: LongWord;
+  C: TStringArray;
+  I: Integer;
+  CP: LongWord;
+begin
+  Norm := LowerCase(StringReplace(Charset, '_', '-', [rfReplaceAll]));
+  if (Norm = 'utf-8') or (Norm = 'utf8') or (Norm = 'u8') then
+    Exit(S)
+  else if (Norm = 'ascii') or (Norm = 'us-ascii') or (Norm = '646') then
+    Limit := $7F
+  else if (Norm = 'latin-1') or (Norm = 'latin1') or (Norm = 'latin') or
+    (Norm = 'iso-8859-1') or (Norm = 'iso8859-1') or (Norm = '8859') or
+    (Norm = 'l1') then
+    Limit := $FF
+  else
+    raise EDiffLibLookupError.Create('unknown encoding: ' + Charset);
+  C := CharsOf(S);
+  Result := '';
+  for I := 0 to High(C) do
+  begin
+    CP := CodePointOf(C[I]);
+    if CP <= Limit then
+      Result := Result + C[I]
+    else
+      Result := Result + '&#' + IntToStr(CP) + ';';
+  end;
+end;
+
+constructor THtmlDiff.Create(ATabSize, AWrapColumn: Integer);
+begin
+  Create(ATabSize, AWrapColumn, nil, @IsCharJunk);
+end;
+
+constructor THtmlDiff.Create(ATabSize, AWrapColumn: Integer;
+  ALineJunk, ACharJunk: TJunkFunc);
+begin
+  inherited Create;
+  FTabSize := ATabSize;
+  FWrapColumn := AWrapColumn;
+  FLineJunk := ALineJunk;
+  FCharJunk := ACharJunk;
+end;
+
+function THtmlDiff.MakeFile(const FromLines, ToLines: array of string;
+  const FromDesc, ToDesc: string; Context: Boolean; NumLines: Integer;
+  const Charset: string): string;
+begin
+  Result := XmlCharRefRoundTrip(NamedSubst(HtmlFileTemplate,
+    ['styles', 'legend', 'table', 'charset'],
+    [HtmlStyles, HtmlLegend,
+     MakeTable(FromLines, ToLines, FromDesc, ToDesc, Context, NumLines),
+     Charset]), Charset);
+end;
+
+{ str.expandtabs(tabsize) }
+function ExpandTabs(const S: string; TabSize: Integer): string;
+var
+  C: TStringArray;
+  I, Col, Incr: Integer;
+begin
+  C := CharsOf(S);
+  Result := '';
+  Col := 0;
+  for I := 0 to High(C) do
+    if C[I] = #9 then
+    begin
+      if TabSize > 0 then
+      begin
+        Incr := TabSize - (Col mod TabSize);
+        Result := Result + StringOfChar(' ', Incr);
+        Inc(Col, Incr);
+      end;
+    end
+    else
+    begin
+      Result := Result + C[I];
+      if (C[I] = #10) or (C[I] = #13) then
+        Col := 0
+      else
+        Inc(Col);
+    end;
+end;
+
+{ _tab_newline_replace's expand_tabs }
+function TabNewlineReplace(const Line: string; TabSize: Integer): string;
+var
+  E: Integer;
+begin
+  { hide real spaces }
+  Result := StringReplace(Line, ' ', #0, [rfReplaceAll]);
+  { expand tabs into spaces }
+  Result := ExpandTabs(Result, TabSize);
+  { replace spaces from expanded tabs back into tab characters (we'll
+    replace them with markup after we do differencing) }
+  Result := StringReplace(Result, ' ', #9, [rfReplaceAll]);
+  Result := StringReplace(Result, #0, ' ', [rfReplaceAll]);
+  E := Length(Result);
+  while (E > 0) and (Result[E] = #10) do
+    Dec(E);
+  SetLength(Result, E);
+end;
+
+procedure THtmlDiff.MakePrefix;
+begin
+  { Generate a unique anchor prefix so multiple tables can exist on
+    the same HTML page without conflicts. }
+  FPrefix[0] := Format('from%d_', [THtmlDiff.DefaultPrefix]);
+  FPrefix[1] := Format('to%d_', [THtmlDiff.DefaultPrefix]);
+  Inc(THtmlDiff.DefaultPrefix);
+end;
+
+{ _split_line }
+procedure SplitLine(var List: TMRows; const Side: TMSide; Max: Integer;
+  ForTo: Boolean);
+var
+  C: TStringArray;
+  Size, I, N, NulCount: Integer;
+  Mark, Line1, Line2: string;
+  R: TMRow;
+
+  procedure Add(const S: TMSide);
+  begin
+    R := MRow(MNone, MNone, mfNone);
+    R.FromS := S;
+    AddRow(List, R);
+  end;
+
+begin
+  { if blank line or context separator, just add it to the output
+    list }
+  if (not Side.IsNum) and (Side.NumStr = '') then
+  begin
+    Add(Side);
+    Exit;
+  end;
+  { if line text doesn't need wrapping, just add it to the output
+    list }
+  C := CharsOf(Side.Text);
+  Size := Length(C);
+  NulCount := 0;
+  for I := 0 to High(C) do
+    if C[I] = #0 then
+      Inc(NulCount);
+  if (Size <= Max) or ((Size - NulCount * 3) <= Max) then
+  begin
+    Add(Side);
+    Exit;
+  end;
+  { scan text looking for the wrap point, keeping track if the wrap
+    point is inside markers }
+  I := 0;
+  N := 0;
+  Mark := '';
+  while (N < Max) and (I < Size) do
+    if C[I] = #0 then
+    begin
+      Inc(I);
+      Mark := C[I];
+      Inc(I);
+    end
+    else if C[I] = #1 then
+    begin
+      Inc(I);
+      Mark := '';
+    end
+    else
+    begin
+      Inc(I);
+      Inc(N);
+    end;
+  { wrap point is inside text, break it up into separate lines }
+  Line1 := JoinChars(C, 0, I);
+  Line2 := JoinChars(C, I, Size);
+  { if wrap point is inside markers, place end marker at end of first
+    line and start marker at beginning of second line because each
+    line will have its own table tag markup around it. }
+  if Mark <> '' then
+  begin
+    Line1 := Line1 + #1;
+    Line2 := #0 + Mark + Line2;
+  end;
+  { tack on first line onto the output list }
+  if Side.IsNum then
+    Add(MNum(Side.Num, Line1))
+  else
+    Add(MStr(Side.NumStr, Line1));
+  { use this routine again to wrap the remaining text }
+  SplitLine(List, MStr('>', Line2), Max, ForTo);
+end;
+
+{ _line_wrapper }
+function LineWrapper(const Diffs: TMRows; WrapColumn: Integer): TMRows;
+var
+  K, FI, TI: Integer;
+  FromList, ToList: TMRows;
+  F, T: TMSide;
+begin
+  Result := nil;
+  for K := 0 to High(Diffs) do
+  begin
+    { check for context separators and pass them through }
+    if Diffs[K].Flag = mfNone then
+    begin
+      AddRow(Result, Diffs[K]);
+      Continue;
+    end;
+    { for each from/to line split it at the wrap column to form list
+      of text lines. }
+    FromList := nil;
+    ToList := nil;
+    SplitLine(FromList, Diffs[K].FromS, WrapColumn, False);
+    SplitLine(ToList, Diffs[K].ToS, WrapColumn, True);
+    { yield from/to line in pairs inserting blank lines as necessary
+      when one side has more wrapped lines }
+    FI := 0;
+    TI := 0;
+    while (FI < Length(FromList)) or (TI < Length(ToList)) do
+    begin
+      if FI < Length(FromList) then
+      begin
+        F := FromList[FI].FromS;
+        Inc(FI);
+      end
+      else
+        F := MStr('', ' ');
+      if TI < Length(ToList) then
+      begin
+        T := ToList[TI].FromS;
+        Inc(TI);
+      end
+      else
+        T := MStr('', ' ');
+      AddRow(Result, MRow(F, T, Diffs[K].Flag));
+    end;
+  end;
+end;
+
+{ _format_line }
+function FormatLine(const Prefix: string; const Side: TMSide): string;
+var
+  Id, LineNum, Text: string;
+begin
+  if Side.IsNum then
+  begin
+    LineNum := IntToStr(Side.Num);
+    Id := Format(' id="%s%s"', [Prefix, LineNum]);
+  end
+  else
+  begin
+    { '%d' % linenum raises TypeError for the '' and '>' markers }
+    LineNum := Side.NumStr;
+    Id := '';
+  end;
+  { replace those things that would get confused with HTML symbols }
+  Text := StringReplace(Side.Text, '&', '&amp;', [rfReplaceAll]);
+  Text := StringReplace(Text, '>', '&gt;', [rfReplaceAll]);
+  Text := StringReplace(Text, '<', '&lt;', [rfReplaceAll]);
+  { make space non-breakable so they don't get compressed or line
+    wrapped }
+  Text := PyRStrip(StringReplace(Text, ' ', '&nbsp;', [rfReplaceAll]));
+  Result := Format(
+    '<td class="diff_header"%s>%s</td><td nowrap="nowrap">%s</td>',
+    [Id, LineNum, Text]);
+end;
+
+function THtmlDiff.MakeTable(const FromLines, ToLines: array of string;
+  const FromDesc, ToDesc: string; Context: Boolean; NumLines: Integer): string;
+var
+  FL, TL: TStringArray;
+  Diffs: TMRows;
+  FromList, ToList, NextId, NextHref: TStringArray;
+  FlagList: array of TMFlag;
+  I, J, NumChg, Last, N: Integer;
+  InChange, HasRow: Boolean;
+  ToPrefix, HeaderRow, DataRows, Table: string;
+  HasFrom: array of Boolean;
+begin
+  { make unique anchor prefixes so that multiple tables may exist on
+    the same page without conflict. }
+  MakePrefix;
+
+  { change tabs to spaces before it gets more difficult after we
+    insert markup }
+  FL := nil;
+  SetLength(FL, Length(FromLines));
+  for I := 0 to High(FromLines) do
+    FL[I] := TabNewlineReplace(FromLines[I], FTabSize);
+  TL := nil;
+  SetLength(TL, Length(ToLines));
+  for I := 0 to High(ToLines) do
+    TL[I] := TabNewlineReplace(ToLines[I], FTabSize);
+
+  { create diffs iterator which generates side by side from/to data }
+  Diffs := MDiff(FL, TL, Context, NumLines, FLineJunk, FCharJunk);
+
+  { set up iterator to wrap lines that exceed desired width }
+  if FWrapColumn <> 0 then
+    Diffs := LineWrapper(Diffs, FWrapColumn);
+
+  { collect up from/to lines and flags into lists (also format the
+    lines) }
+  N := Length(Diffs);
+  FromList := nil;
+  ToList := nil;
+  FlagList := nil;
+  HasFrom := nil;
+  SetLength(FromList, N);
+  SetLength(ToList, N);
+  SetLength(FlagList, N);
+  SetLength(HasFrom, N);
+  for I := 0 to N - 1 do
+  begin
+    { a context separator (None, None, None) formats to None }
+    HasFrom[I] := Diffs[I].FromS.Has and Diffs[I].ToS.Has;
+    if HasFrom[I] then
+    begin
+      FromList[I] := FormatLine(FPrefix[0], Diffs[I].FromS);
+      ToList[I] := FormatLine(FPrefix[1], Diffs[I].ToS);
+    end;
+    FlagList[I] := Diffs[I].Flag;
+  end;
+
+  { _convert_flags: makes list of "next" links }
+  ToPrefix := FPrefix[1];
+  NextId := nil;
+  NextHref := nil;
+  SetLength(NextId, N);
+  SetLength(NextHref, N);
+  NumChg := 0;
+  InChange := False;
+  Last := 0;
+  for I := 0 to N - 1 do
+    if FlagList[I] = mfTrue then
+    begin
+      if not InChange then
+      begin
+        InChange := True;
+        Last := I;
+        { at the beginning of a change, drop an anchor a few lines
+          (the context lines) before the change for the previous
+          link }
+        J := MaxInt(0, I - NumLines);
+        NextId[J] := Format(' id="difflib_chg_%s_%d"', [ToPrefix, NumChg]);
+        { at the beginning of a change, drop a link to the next
+          change }
+        Inc(NumChg);
+        NextHref[Last] := Format('<a href="#difflib_chg_%s_%d">n</a>',
+          [ToPrefix, NumChg]);
+      end;
+    end
+    else
+      InChange := False;
+  { check for cases where there is no content to avoid exceptions }
+  if N = 0 then
+  begin
+    N := 1;
+    SetLength(FlagList, 1);
+    FlagList[0] := mfFalse;
+    SetLength(NextId, 1);
+    SetLength(NextHref, 1);
+    SetLength(FromList, 1);
+    SetLength(ToList, 1);
+    SetLength(HasFrom, 1);
+    HasFrom[0] := True;
+    NextId[0] := '';
+    NextHref[0] := '';
+    Last := 0;
+    if Context then
+    begin
+      FromList[0] := '<td></td><td>&nbsp;No Differences Found&nbsp;</td>';
+      ToList[0] := FromList[0];
+    end
+    else
+    begin
+      FromList[0] := '<td></td><td>&nbsp;Empty File&nbsp;</td>';
+      ToList[0] := FromList[0];
+    end;
+  end;
+  { if not a change on first line, drop a link }
+  if FlagList[0] <> mfTrue then
+    NextHref[0] := Format('<a href="#difflib_chg_%s_0">f</a>', [ToPrefix]);
+  { redo the last link to link to the top }
+  NextHref[Last] := Format('<a href="#difflib_chg_%s_top">t</a>', [ToPrefix]);
+
+  DataRows := '';
+  for I := 0 to N - 1 do
+  begin
+    HasRow := FlagList[I] <> mfNone;
+    if not HasRow then
+    begin
+      { mdiff yields None on separator lines skip the bogus ones
+        generated for the first line }
+      if I > 0 then
+        DataRows := DataRows + '        </tbody>        '#10'        <tbody>'#10;
+    end
+    else
+      DataRows := DataRows + Format(
+        '            <tr><td class="diff_next"%s>%s</td>%s' +
+        '<td class="diff_next">%s</td>%s</tr>'#10,
+        [NextId[I], NextHref[I], FromList[I], NextHref[I], ToList[I]]);
+  end;
+  if (FromDesc <> '') or (ToDesc <> '') then
+    HeaderRow := Format('<thead><tr>%s%s%s%s</tr></thead>', [
+      '<th class="diff_next"><br /></th>',
+      Format('<th colspan="2" class="diff_header">%s</th>', [FromDesc]),
+      '<th class="diff_next"><br /></th>',
+      Format('<th colspan="2" class="diff_header">%s</th>', [ToDesc])])
+  else
+    HeaderRow := '';
+
+  Table := NamedSubst(HtmlTableTemplate, ['data_rows', 'header_row', 'prefix'],
+    [DataRows, HeaderRow, FPrefix[1]]);
+
+  Table := StringReplace(Table, #0'+', '<span class="diff_add">', [rfReplaceAll]);
+  Table := StringReplace(Table, #0'-', '<span class="diff_sub">', [rfReplaceAll]);
+  Table := StringReplace(Table, #0'^', '<span class="diff_chg">', [rfReplaceAll]);
+  Table := StringReplace(Table, #1, '</span>', [rfReplaceAll]);
+  Result := StringReplace(Table, #9, '&nbsp;', [rfReplaceAll]);
 end;
 
 end.
