@@ -124,14 +124,15 @@ These cost real time in December 2026. `HANDOVER.md` section 5 holds the older t
 | Windows file sharing | Reading a file another handle has open fails on Windows | Open with `fmOpenRead or fmShareDenyNone` |
 | Wide-char C APIs on Windows | ONNX Runtime's `ORTCHAR_T` is UTF-16 on Windows; an 8-bit path arrives garbled | Pass `PWideChar` on Windows |
 | Old FPC RTL | `LocalTimeToUniversal` is missing in FPC 3.2.2 | Use `GetLocalTimeOffset` |
+| `Move` over managed records | Moving records that hold strings or dynamic arrays skips reference counting and corrupts the heap (Pickle's set dedupe crashed under fuzzing) | Assign element by element |
 
 ## Open work and pending decisions
 
-The next coding task is deepening Pickle's tests; the rest is ordered roughly by value.
+Pickle's test deepening is done (2026-12-16); the rest is ordered roughly by value.
 
 **Coding**
 
-- [ ] Pickle: add CPython-recorded tests for shared and recursive structures (memo), unpicklable objects, and the `UnpicklingError` messages for malformed or truncated input.
+- [x] Pickle: add CPython-recorded tests for shared and recursive structures (memo), unpicklable objects, and the `UnpicklingError` messages for malformed or truncated input.
 - [ ] Promote more ports from usable to solid by closing the gaps the coverage doc names; relabel in `src/fpc_coverage.py`.
 - [ ] Wire a real socket transport (NetX) under the experimental protocol clients: ftplib, smtplib, poplib, nntplib, imaplib, xmlrpc.
 - [ ] Windows backends for the 9 skipped units: Os, Mmap, Selectors, SocketServer, Signal, Multiprocessing, Asyncio, Sysconfig (nt scheme), Ssl.

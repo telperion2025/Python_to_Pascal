@@ -148,7 +148,7 @@ Total inventoried public module names: **212**.
 | `ossaudiodev` | out of scope | — | — | not currently targeted | curated scope |
 | `pathlib` | subset | usable | PathLib | pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects | units/fpc + per-unit NOTICE/header |
 | `pdb` | out of scope | — | — | not currently targeted | curated scope |
-| `pickle` | subset | usable | Pickle | protocols 0-5 primitive types both directions; tree values, REDUCE subset; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `pickle` | subset | usable | Pickle | protocols 0-5 primitive types both directions; tree values, REDUCE subset; C-accelerator error messages; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `pickletools` | subset | usable | PickleTools | genops/dis/optimize with generated opcode table; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `pipes` | out of scope | — | — | not currently targeted | curated scope |
 | `pkgutil` | out of scope | — | — | not currently targeted | curated scope |
