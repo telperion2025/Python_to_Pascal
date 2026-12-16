@@ -34,7 +34,7 @@ REPO_MODULES = {
     "fnmatch": ("FnMatch", "subset", "fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath"),
     "glob": ("Glob", "subset", "host glob with root_dir/recursive/hidden; no dir_fd"),
     "graphlib": ("GraphLib", "subset", "TopologicalSorter string-node subset; materialized static_order"),
-    "shlex": ("Shlex", "subset", "string split/quote/join + string lexer; no streams/punctuation"),
+    "shlex": ("Shlex", "full", "whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE"),
     "base64": ("Base64", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
     "binascii": ("Binascii", "full", "all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE"),
     "codecs": ("Codecs", "subset", "registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib; incremental buffering; namereplace/bz2/uu/quopri gaps per NOTICE"),
@@ -172,14 +172,14 @@ MATURITY = {}
 for _label, _mods in {
     "solid": """argparse base64 binascii cmath collections colorsys configparser fnmatch fractions
         genericpath hashlib hmac html json lzma math mimetypes netrc ntpath
-        nturl2path plistlib posixpath quopri re secrets stat statistics string
+        nturl2path plistlib posixpath quopri re secrets shlex stat statistics string
         stringprep struct tomllib urllib""",
     "usable": """abc array ast bisect calendar cmd code codecs concurrent
         contextlib contextvars copy copyreg csv dataclasses datetime dbm decimal
         difflib email encodings enum filecmp fileinput functools getpass glob
         graphlib gzip heapq html.parser http inspect ipaddress itertools logging
         mailbox mmap numbers operator os pathlib pickle pickletools platform
-        pprint random reprlib sched select selectors shelve shlex shutil signal
+        pprint random reprlib sched select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile textwrap threading timeit
         typing warnings wave wsgiref xml zipapp zipfile zoneinfo""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale

@@ -107,11 +107,11 @@ harness) and MicroPython-style electronics work.
 | 2 | os.path (posixpath/ntpath) | OsPath | Subset (pure path functions both flavours + host queries; see NOTICE) |
 | 2 | fnmatch | FnMatch | Subset (translate byte-exact + direct matcher; see NOTICE) |
 | 2 | glob | Glob | Subset (host glob + escape; no dir_fd; see NOTICE) |
-| 2 | shlex | Shlex | Subset (split/quote/join + string lexer; see NOTICE) |
+| 2 | shlex | Shlex | Done (full shlex class + split/quote/join; see NOTICE) |
 | 2 | tomllib | TomlLib | Subset (TOML 1.0 core; datetimes as text; see NOTICE) |
 | 2 | difflib | DiffLib | Subset (SequenceMatcher + unified_diff + close matches; no Differ/HtmlDiff) |
 | 3 | calendar | Calendar | Subset (core math + Calendar/TextCalendar; no HTML/locale) |
-| 3 | cmath | CMath | Subset (finite core; no inf/nan tables; see NOTICE) |
+| 3 | cmath | CMath | Done (full module incl. special-value tables; see NOTICE) |
 | 3 | zoneinfo | ZoneInfo | Subset (TZif + PEP 495 lookup + POSIX footer rules; see NOTICE) |
 | 2 | logging | Logging | Subset (core loggers/handlers/formatters; see NOTICE) |
 | 2 | re | Re | Subset (parser+compiler+VM full pipeline; see NOTICE) |
@@ -806,6 +806,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   3.12.13-recorded goldens (src/cmath_goldens.py, includes
   every cmath_testcases.txt argument); cmath promoted from
   usable to solid.
+  **Shlex depth pass 2026-12-16**: the whole shlex class
+  transliterated (input streams, push_token/push_source/
+  pop_source, sourcehook with relative-path inclusion,
+  punctuation_chars lookahead, eof/state/lineno attributes,
+  error_leader, debug levels 1-3, Latin-1 posix wordchars);
+  4161 CPython 3.12.13 transcript goldens (src/shlex_goldens.py:
+  scripts of lexer operations, recorded with debug output) plus
+  a real-file sourcehook test; shlex promoted from usable to
+  solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
