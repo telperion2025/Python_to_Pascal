@@ -109,7 +109,7 @@ harness) and MicroPython-style electronics work.
 | 2 | glob | Glob | Subset (host glob + escape; no dir_fd; see NOTICE) |
 | 2 | shlex | Shlex | Done (full shlex class + split/quote/join; see NOTICE) |
 | 2 | tomllib | TomlLib | Subset (TOML 1.0 core; datetimes as text; see NOTICE) |
-| 2 | difflib | DiffLib | Subset (SequenceMatcher + unified_diff + close matches; no Differ/HtmlDiff) |
+| 2 | difflib | DiffLib | Done (whole module incl. Differ/ndiff/context_diff/HtmlDiff; see NOTICE) |
 | 3 | calendar | Calendar | Subset (whole module incl. HTMLCalendar; no Locale*Calendar/main(); see NOTICE) |
 | 3 | cmath | CMath | Done (full module incl. special-value tables; see NOTICE) |
 | 3 | zoneinfo | ZoneInfo | Subset (TZif + PEP 495 lookup + POSIX footer rules; see NOTICE) |
@@ -824,6 +824,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   goldens (src/calendar_goldens.py) plus a pr* output test;
   calendar promoted from usable to solid (locale calendars and
   main() remain documented gaps).
+  **DiffLib depth pass 2026-12-16**: the rest of Lib/difflib.py
+  transliterated (Differ with fancy_replace and '?' guides,
+  ndiff, restore, context_diff, diff_bytes, IS_LINE_JUNK, _mdiff
+  and HtmlDiff make_table/make_file with wrapping, context and
+  anchors); character mode now splits str into code points;
+  1302 CPython 3.12.13-recorded goldens (src/difflib_goldens.py);
+  1339/1339 tests; difflib promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

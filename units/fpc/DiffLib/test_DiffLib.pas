@@ -2,13 +2,15 @@ program test_DiffLib;
 
 { Console test runner for DiffLib. Goldens from real CPython 3.12
   difflib on 2026-12-10 (differential: 987 cases, 0 mismatches;
-  includes docstring examples). Exits 0 on success, 1 on failure. }
+  includes docstring examples); since 2026-12-16 also the goldens of
+  difflib_goldens.inc, recorded from CPython 3.12.13 by
+  src/difflib_goldens.py. Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, DiffLib;
+  SysUtils, DiffLib, Json;
 
 var
   PassCount, FailCount: Integer;
@@ -27,6 +29,231 @@ end;
 function Near(A, B: Double): Boolean;
 begin
   Result := Abs(A - B) < 1e-12;
+end;
+
+{ ---- CPython goldens (src/difflib_goldens.py) ---------------------- }
+
+{$I difflib_goldens.inc}
+
+{ json.dumps of a UTF-8 string (ensure_ascii: \uXXXX, surrogate pairs) }
+function JStr(const S: string): string;
+var
+  I, N, K: Integer;
+  CP: LongWord;
+  B: Byte;
+begin
+  Result := '"';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    B := Ord(S[I]);
+    if B < $80 then
+    begin
+      case Chr(B) of
+        '"': Result := Result + '\"';
+        '\': Result := Result + '\\';
+        #10: Result := Result + '\n';
+        #13: Result := Result + '\r';
+        #9: Result := Result + '\t';
+        #8: Result := Result + '\b';
+        #12: Result := Result + '\f';
+      else
+        if B < 32 then
+          Result := Result + '\u' + LowerCase(IntToHex(B, 4))
+        else
+          Result := Result + Chr(B);
+      end;
+      Inc(I);
+      Continue;
+    end;
+    if (B and $E0) = $C0 then begin N := 2; CP := B and $1F; end
+    else if (B and $F0) = $E0 then begin N := 3; CP := B and $0F; end
+    else begin N := 4; CP := B and $07; end;
+    for K := I + 1 to I + N - 1 do
+      CP := (CP shl 6) or (Ord(S[K]) and $3F);
+    Inc(I, N);
+    if CP >= $10000 then
+    begin
+      Dec(CP, $10000);
+      Result := Result + '\u' + LowerCase(IntToHex($D800 + (CP shr 10), 4)) +
+        '\u' + LowerCase(IntToHex($DC00 + (CP and $3FF), 4));
+    end
+    else
+      Result := Result + '\u' + LowerCase(IntToHex(CP, 4));
+  end;
+  Result := Result + '"';
+end;
+
+function JStrs(const A: array of string): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + JStr(A[I]);
+  end;
+  Result := Result + ']';
+end;
+
+function JBool(B: Boolean): string;
+begin
+  if B then Result := 'true' else Result := 'false';
+end;
+
+function HexField(const F: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to (Length(F) - 1) div 2 do
+    Result := Result + Chr(StrToInt('$' + Copy(F, 2 * I, 2)));
+end;
+
+function ListField(const F: string): TStringArray;
+var
+  I: Integer;
+begin
+  if F = '-' then
+    Exit(nil);
+  Result := F.Split([',']);
+  for I := 0 to High(Result) do
+    Result[I] := HexField(Result[I]);
+end;
+
+function JunkField(const F: string): TJunkFunc;
+begin
+  if F = 'L' then
+    Result := @IsLineJunk
+  else if F = 'C' then
+    Result := @IsCharJunk
+  else
+    Result := nil;
+end;
+
+function RunDiffCase(const CaseStr: string): string;
+var
+  F: TStringArray;
+  Op, S: string;
+  H: THtmlDiff;
+  SM: TSequenceMatcher;
+  Ops: TOpCodeArray;
+  Blocks: TMatchArray;
+  I: Integer;
+  A, B: TStringArray;
+begin
+  F := CaseStr.Split(['|']);
+  Op := F[0];
+  THtmlDiff.DefaultPrefix := 0;
+  try
+    if Op = 'ndiff' then
+      Result := JStrs(NDiff(ListField(F[1]), ListField(F[2]),
+        JunkField(F[3]), JunkField(F[4])))
+    else if Op = 'restore' then
+      Result := JStrs(Restore(ListField(F[1]), StrToInt(F[2])))
+    else if Op = 'unified' then
+      Result := JStrs(UnifiedDiff(ListField(F[1]), ListField(F[2]),
+        HexField(F[3]), HexField(F[4]), HexField(F[5]), HexField(F[6]),
+        StrToInt(F[7]), HexField(F[8])))
+    else if Op = 'context' then
+      Result := JStrs(ContextDiff(ListField(F[1]), ListField(F[2]),
+        HexField(F[3]), HexField(F[4]), HexField(F[5]), HexField(F[6]),
+        StrToInt(F[7]), HexField(F[8])))
+    else if (Op = 'table') or (Op = 'file') then
+    begin
+      H := THtmlDiff.Create(StrToInt(F[1]), StrToInt(F[2]), JunkField(F[3]),
+        JunkField(F[4]));
+      try
+        if Op = 'table' then
+          Result := JStr(H.MakeTable(ListField(F[5]), ListField(F[6]),
+            HexField(F[7]), HexField(F[8]), F[9] = '1', StrToInt(F[10])))
+        else
+          Result := JStr(H.MakeFile(ListField(F[5]), ListField(F[6]),
+            HexField(F[7]), HexField(F[8]), F[9] = '1', StrToInt(F[10]),
+            HexField(F[11])));
+      finally
+        H.Free;
+      end;
+    end
+    else if Op = 'table2' then
+    begin
+      H := THtmlDiff.Create;
+      try
+        A := ListField(F[1]);
+        B := ListField(F[2]);
+        S := H.MakeTable(A, B);
+        Result := JStr(S + '|' + H.MakeTable(B, A, '', '', True));
+      finally
+        H.Free;
+      end;
+    end
+    else if Op = 'sm' then
+    begin
+      SM := TSequenceMatcher.CreateStr(HexField(F[1]), HexField(F[2]),
+        JunkField(F[3]), F[4] = '1');
+      try
+        Result := '[' + PythonFloatRepr(SM.Ratio) + ',' +
+          PythonFloatRepr(SM.QuickRatio) + ',' +
+          PythonFloatRepr(SM.RealQuickRatio) + ',[';
+        Ops := SM.GetOpCodes;
+        for I := 0 to High(Ops) do
+        begin
+          if I > 0 then
+            Result := Result + ',';
+          Result := Result + Format('[%s,%d,%d,%d,%d]', [JStr(Ops[I].Tag),
+            Ops[I].I1, Ops[I].I2, Ops[I].J1, Ops[I].J2]);
+        end;
+        Result := Result + '],[';
+        Blocks := SM.GetMatchingBlocks;
+        for I := 0 to High(Blocks) do
+        begin
+          if I > 0 then
+            Result := Result + ',';
+          Result := Result + Format('[%d,%d,%d]', [Blocks[I].A, Blocks[I].B,
+            Blocks[I].Size]);
+        end;
+        Result := Result + ']]';
+      finally
+        SM.Free;
+      end;
+    end
+    else if Op = 'close' then
+      Result := JStrs(GetCloseMatches(HexField(F[1]), ListField(F[2]),
+        StrToInt(F[3]), StrToInt(F[4]) / 100))
+    else if Op = 'linejunk' then
+      Result := JBool(IsLineJunk(HexField(F[1])))
+    else if Op = 'charjunk' then
+      Result := JBool(IsCharJunk(HexField(F[1])))
+    else
+      raise Exception.Create('bad op ' + Op);
+  except
+    on E: EDiffLibLookupError do
+      Result := 'E:LookupError:' + E.Message;
+    on E: EDiffLibError do
+      Result := 'E:ValueError:' + E.Message;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Shown: Integer;
+  Got: string;
+begin
+  Shown := 0;
+  for I := 0 to DiffLibCaseCount - 1 do
+  begin
+    Got := RunDiffCase(DiffLibCases[I]);
+    Check(Got = DiffLibExpected[I], Format('golden %d', [I]));
+    if (Got <> DiffLibExpected[I]) and (Shown < 10) then
+    begin
+      Inc(Shown);
+      WriteLn('  case: ', Copy(DiffLibCases[I], 1, 300));
+      WriteLn('  want: ', Copy(DiffLibExpected[I], 1, 600));
+      WriteLn('  got:  ', Copy(Got, 1, 600));
+    end;
+  end;
 end;
 
 var
@@ -140,6 +367,8 @@ begin
     on E: EDiffLibError do
       Check(True, 'close n=0 raises');
   end;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

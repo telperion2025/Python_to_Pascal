@@ -73,7 +73,7 @@ REPO_MODULES = {
     "cmath": ("CMath", "full", "all functions + constants incl. inf/nan special tables and errno rules; portable fdlibm libm; see NOTICE"),
     "colorsys": ("ColorSys", "full", "all six conversions + constants; out-param tuple returns"),
     "calendar": ("Calendar", "subset", "whole module incl. HTMLCalendar, year layouts, module state and errors; no Locale*Calendar/main(); see NOTICE"),
-    "difflib": ("DiffLib", "subset", "SequenceMatcher + unified_diff + get_close_matches; no Differ/HtmlDiff"),
+    "difflib": ("DiffLib", "full", "SequenceMatcher, get_close_matches, Differ/ndiff/restore, unified/context_diff, diff_bytes, HtmlDiff; see NOTICE"),
     "fractions": ("Fractions", "subset", "BigNum-backed rationals; details per NOTICE"),
     "functools": ("FunctUtils", "subset", "reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred"),
     "heapq": ("Heap", "subset", "Double heapq + merge/nlargest/nsmallest; see NOTICE"),
@@ -170,13 +170,13 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse base64 binascii calendar cmath collections colorsys configparser fnmatch fractions
+    "solid": """argparse base64 binascii calendar cmath collections colorsys configparser difflib fnmatch fractions
         genericpath hashlib hmac html json lzma math mimetypes netrc ntpath
         nturl2path plistlib posixpath quopri re secrets shlex stat statistics string
         stringprep struct tomllib urllib""",
     "usable": """abc array ast bisect cmd code codecs concurrent
         contextlib contextvars copy copyreg csv dataclasses datetime dbm decimal
-        difflib email encodings enum filecmp fileinput functools getpass glob
+        email encodings enum filecmp fileinput functools getpass glob
         graphlib gzip heapq html.parser http inspect ipaddress itertools logging
         mailbox mmap numbers operator os pathlib pickle pickletools platform
         pprint random reprlib sched select selectors shelve shutil signal
