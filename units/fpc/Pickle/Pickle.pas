@@ -27,15 +27,30 @@ unit Pickle;
     globals CPython emits for the supported types
     (_codecs.encode, builtins.bytes/bytearray/set/
     frozenset/getattr, datetime.datetime/timezone/
-    timedelta). Other globals, NEWOBJ/INST/OBJ/BUILD and
-    persistent IDs raise EPickleError.
+    timedelta). Globals are inert references: nothing is
+    imported or called. Other REDUCE targets, NEWOBJ/
+    NEWOBJ_EX/INST/OBJ and persistent IDs raise
+    EUnpicklingError after CPython's own stack and type
+    checks; BUILD follows the default __setstate__ and
+    raises for globals.
+  - Self-referencing structures (a memoized container
+    modified after being fetched by GET/DUP) cannot be
+    represented in the tree model and raise
+    EUnpicklingError; this is conservative for some
+    handcrafted alias patterns CPython accepts.
   - Out-of-band buffers (protocol 5 NEXT_BUFFER) are not
     supported; READONLY_BUFFER converts bytearray to bytes.
   - STRING/BINSTRING payloads decode as strict ASCII
     (CPython's default Unpickler encoding), not bytes.
-  - CPython ValueError/TypeError/EOFError conditions from
-    the unpickler raise EPickleError with CPython's
-    message text where probed. }
+  - Unpickler errors follow the C accelerator
+    (Modules/_pickle.c, what pickle.loads runs) with its
+    exact message texts. CPython's non-pickle exceptions
+    map to EPickle* subclasses (EPickleEOFError,
+    EPickleValueError, EPickleTypeError, ...);
+    PickleErrorName gives the CPython class name. Text
+    integers follow LP64 strtol; MemoryError for huge
+    lengths becomes "pickle data was truncated"; globals
+    report type name 'type'. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -46,7 +61,21 @@ uses
   SysUtils, Classes, PyTypes, BigNum;
 
 type
+  { PickleError and its CPython subclasses; the non-pickle
+    CPython exceptions the C unpickler raises (EOFError,
+    ValueError, ...) are mapped to EPickle* subclasses so
+    one handler for EPickleError still catches them all. }
   EPickleError = class(Exception);
+  EPicklingError = class(EPickleError);
+  EUnpicklingError = class(EPickleError);
+  EPickleEOFError = class(EPickleError);
+  EPickleValueError = class(EPickleError);
+  EPickleUnicodeDecodeError = class(EPickleValueError);
+  EPickleUnicodeEncodeError = class(EPickleValueError);
+  EPickleTypeError = class(EPickleError);
+  EPickleAttributeError = class(EPickleError);
+  EPickleIndexError = class(EPickleError);
+  EPickleOverflowError = class(EPickleError);
 
   TPickleKind = (pkNone, pkBool, pkInt, pkFloat, pkStr,
     pkBytes, pkByteArray, pkList, pkTuple, pkDict, pkSet,
@@ -107,6 +136,12 @@ function PickleLoads(const Data: TByteArray): TPickleValue;
 procedure PickleDumpToFile(const V: TPickleValue;
   const FileName: string; Protocol: Integer = 4);
 function PickleLoadFromFile(const FileName: string): TPickleValue;
+
+{ Pascal-ergonomic additions: the Python type name of a
+  value (as CPython error messages spell it) and the
+  CPython exception name for a Pickle exception. }
+function PickleTypeName(const V: TPickleValue): string;
+function PickleErrorName(E: Exception): string;
 
 implementation
 
@@ -739,170 +774,6 @@ begin
   end;
 end;
 
-function RawUnicodeEscapeDecode(const Data: TByteArray): string;
-var
-  I, CP, Digits, K: Integer;
-  C: Char;
-begin
-  Result := '';
-  I := 0;
-  while I < Length(Data) do
-  begin
-    if Data[I] <> Byte('\') then
-    begin
-      if Data[I] < $80 then
-        Result := Result + Char(Data[I])
-      else
-        Result := Result + EncodeCpUtf8(Data[I]);
-      Inc(I);
-      Continue;
-    end;
-    Inc(I);
-    if I >= Length(Data) then
-    begin
-      Result := Result + '\';
-      Break;
-    end;
-    C := Char(Data[I]);
-    Inc(I);
-    case C of
-      'n': Result := Result + #10;
-      'r': Result := Result + #13;
-      't': Result := Result + #9;
-      'a': Result := Result + #7;
-      'b': Result := Result + #8;
-      'f': Result := Result + #12;
-      'v': Result := Result + #11;
-      '\': Result := Result + '\';
-      '''': Result := Result + '''';
-      '"': Result := Result + '"';
-      'x', 'u', 'U':
-      begin
-        if C = 'x' then
-          Digits := 2
-        else if C = 'u' then
-          Digits := 4
-        else
-          Digits := 8;
-        CP := 0;
-        for K := 0 to Digits - 1 do
-        begin
-          if I >= Length(Data) then
-            raise EPickleError.Create(
-              'truncated unicode escape in pickle');
-          C := Char(Data[I]);
-          Inc(I);
-          if C in ['0'..'9'] then
-            CP := CP * 16 + (Ord(C) - Ord('0'))
-          else if C in ['a'..'f'] then
-            CP := CP * 16 + (Ord(C) - Ord('a') + 10)
-          else if C in ['A'..'F'] then
-            CP := CP * 16 + (Ord(C) - Ord('A') + 10)
-          else
-            raise EPickleError.Create(
-              'invalid unicode escape in pickle');
-        end;
-        Result := Result + EncodeCpUtf8(CP);
-      end;
-    else
-      if (C >= '0') and (C <= '7') then
-      begin
-        CP := Ord(C) - Ord('0');
-        K := 1;
-        while (K < 3) and (I < Length(Data)) and
-          (Char(Data[I]) >= '0') and (Char(Data[I]) <= '7') do
-        begin
-          CP := CP * 8 + (Ord(Char(Data[I])) - Ord('0'));
-          Inc(I);
-          Inc(K);
-        end;
-        Result := Result + EncodeCpUtf8(CP);
-      end
-      else
-        Result := Result + Char(C);
-    end;
-  end;
-end;
-
-function EscapeDecodeBytes(const Data: TByteArray): TByteArray;
-var
-  I, CP, K: Integer;
-  C: Char;
-begin
-  Result := nil;
-  I := 0;
-  while I < Length(Data) do
-  begin
-    if Data[I] <> Byte('\') then
-    begin
-      AppendByte(Result, Data[I]);
-      Inc(I);
-      Continue;
-    end;
-    Inc(I);
-    if I >= Length(Data) then
-    begin
-      AppendByte(Result, Byte('\'));
-      Break;
-    end;
-    C := Char(Data[I]);
-    Inc(I);
-    case C of
-      'n': AppendByte(Result, 10);
-      'r': AppendByte(Result, 13);
-      't': AppendByte(Result, 9);
-      'a': AppendByte(Result, 7);
-      'b': AppendByte(Result, 8);
-      'f': AppendByte(Result, 12);
-      'v': AppendByte(Result, 11);
-      '\': AppendByte(Result, Byte('\'));
-      '''': AppendByte(Result, Byte(''''));
-      '"': AppendByte(Result, Byte('"'));
-      'x':
-      begin
-        CP := 0;
-        for K := 0 to 1 do
-        begin
-          if I >= Length(Data) then
-            raise EPickleError.Create(
-              'truncated escape in pickle STRING');
-          C := Char(Data[I]);
-          Inc(I);
-          if C in ['0'..'9'] then
-            CP := CP * 16 + (Ord(C) - Ord('0'))
-          else if C in ['a'..'f'] then
-            CP := CP * 16 + (Ord(C) - Ord('a') + 10)
-          else if C in ['A'..'F'] then
-            CP := CP * 16 + (Ord(C) - Ord('A') + 10)
-          else
-            raise EPickleError.Create(
-              'invalid escape in pickle STRING');
-        end;
-        AppendByte(Result, Byte(CP and $FF));
-      end;
-    else
-      if (C >= '0') and (C <= '7') then
-      begin
-        CP := Ord(C) - Ord('0');
-        K := 1;
-        while (K < 3) and (I < Length(Data)) and
-          (Char(Data[I]) >= '0') and (Char(Data[I]) <= '7') do
-        begin
-          CP := CP * 8 + (Ord(Char(Data[I])) - Ord('0'));
-          Inc(I);
-          Inc(K);
-        end;
-        AppendByte(Result, Byte(CP and $FF));
-      end
-      else
-      begin
-        AppendByte(Result, Byte('\'));
-        AppendByte(Result, Byte(C));
-      end;
-    end;
-  end;
-end;
-
 function Latin1StringOf(const Data: TByteArray): string;
 var
   I: Integer;
@@ -912,113 +783,54 @@ begin
     Result := Result + EncodeCpUtf8(Data[I]);
 end;
 
+{ str.encode('latin1') with CPython's UnicodeEncodeError
+  text: runs of unencodable characters are reported as one
+  range, positions count code points. }
 function Latin1BytesOf(const S: string): TByteArray;
 var
-  I, CP, Len: Integer;
+  I, CP, Len, Index, StartIdx, EndIdx: Integer;
+  FirstCp: Integer;
 begin
   Result := nil;
   I := 1;
+  Index := 0;
   while I <= Length(S) do
   begin
     CP := DecodeUtf8Cp(S, I, Len);
     Inc(I, Len);
     if CP > 255 then
-      raise EPickleError.Create(
-        'latin1 codec can''t encode character');
-    AppendByte(Result, Byte(CP));
-  end;
-end;
-
-function FloatFromText(const Raw: string): Double;
-var
-  T: string;
-  Neg: Boolean;
-begin
-  T := Raw;
-  while (Length(T) > 0) and (T[1] in [' ', #9, #10, #13]) do
-    Delete(T, 1, 1);
-  while (Length(T) > 0) and (T[Length(T)] in [' ', #9, #10, #13]) do
-    Delete(T, Length(T), 1);
-  if (LowerCase(T) = 'inf') or (LowerCase(T) = 'infinity') or
-    (LowerCase(T) = '+inf') or (LowerCase(T) = '+infinity') then
-    Exit(MathX.Inf);
-  if (LowerCase(T) = '-inf') or
-    (LowerCase(T) = '-infinity') then
-    Exit(-MathX.Inf);
-  if (LowerCase(T) = 'nan') or (LowerCase(T) = '+nan') or
-    (LowerCase(T) = '-nan') then
-    Exit(MathX.NaN);
-  T := StringReplace(T, '_', '', [rfReplaceAll]);
-  Neg := False;
-  if (Length(T) > 0) and (T[1] = '+') then
-    Delete(T, 1, 1)
-  else if (Length(T) > 0) and (T[1] = '-') then
-  begin
-    Neg := True;
-    Delete(T, 1, 1);
-  end;
-  if (Length(T) > 1) and (T[1] = '.') then
-    T := '0' + T;
-  if (Length(T) > 0) and (T[Length(T)] = '.') then
-    T := T + '0';
-  if Neg then
-    T := '-' + T;
-  try
-    Result := JsonParse(T).NumberValue;
-  except
-    on E: Exception do
-      raise EPickleError.Create(Format(
-        'could not convert string to float: ''%s''', [Raw]));
-  end;
-end;
-
-function IntFromText(const Raw: string;
-  out V: TBigNum): Boolean;
-var
-  T: string;
-  I: Integer;
-  Negative: Boolean;
-  HexMode: Boolean;
-begin
-  Result := False;
-  V := BigZero;
-  T := Raw;
-  while (Length(T) > 0) and (T[1] in [' ', #9, #10, #13]) do
-    Delete(T, 1, 1);
-  while (Length(T) > 0) and (T[Length(T)] in [' ', #9, #10, #13]) do
-    Delete(T, Length(T), 1);
-  Negative := False;
-  if (Length(T) > 0) and (T[1] = '-') then
-  begin
-    Negative := True;
-    Delete(T, 1, 1);
-  end
-  else if (Length(T) > 0) and (T[1] = '+') then
-    Delete(T, 1, 1);
-  HexMode := (Length(T) >= 2) and (T[1] = '0') and
-    ((T[2] = 'x') or (T[2] = 'X'));
-  if HexMode then
-    Delete(T, 1, 2);
-  T := StringReplace(T, '_', '', [rfReplaceAll]);
-  if T = '' then
-    Exit;
-  for I := 1 to Length(T) do
-  begin
-    if HexMode then
     begin
-      if not (T[I] in ['0'..'9', 'a'..'f', 'A'..'F']) then
-        Exit;
-    end
-    else if not (T[I] in ['0'..'9']) then
-      Exit;
+      StartIdx := Index;
+      FirstCp := CP;
+      EndIdx := Index + 1;
+      while I <= Length(S) do
+      begin
+        CP := DecodeUtf8Cp(S, I, Len);
+        if CP <= 255 then
+          Break;
+        Inc(I, Len);
+        Inc(EndIdx);
+      end;
+      if EndIdx - StartIdx = 1 then
+      begin
+        if FirstCp > $FFFF then
+          raise EPickleUnicodeEncodeError.Create(Format(
+            '''latin-1'' codec can''t encode character ''\U%s'' in ' +
+            'position %d: ordinal not in range(256)',
+            [HexLower(FirstCp, 8), StartIdx]))
+        else
+          raise EPickleUnicodeEncodeError.Create(Format(
+            '''latin-1'' codec can''t encode character ''\u%s'' in ' +
+            'position %d: ordinal not in range(256)',
+            [HexLower(FirstCp, 4), StartIdx]));
+      end;
+      raise EPickleUnicodeEncodeError.Create(Format(
+        '''latin-1'' codec can''t encode characters in position ' +
+        '%d-%d: ordinal not in range(256)', [StartIdx, EndIdx - 1]));
+    end;
+    AppendByte(Result, Byte(CP));
+    Inc(Index);
   end;
-  if HexMode then
-    V := BigFromStringBase(T, 16)
-  else
-    V := BigFromStringBase(T, 10);
-  if Negative then
-    V.Negative := True;
-  Result := True;
 end;
 
 function PickleTupleOf(const Item: TPickleValue): TPickleValue;
@@ -1094,7 +906,7 @@ begin
   if Protocol < 0 then
     Protocol := 5;
   if Protocol > 5 then
-    raise EPickleError.Create(
+    raise EPickleValueError.Create(
       'pickle protocol must be <= 5');
   FProto := Protocol;
   FBin := Protocol >= 1;
@@ -1724,6 +1536,16 @@ begin
   end;
 end;
 
+function IsAsciiText(const S: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to Length(S) do
+    if Ord(S[I]) >= $80 then
+      Exit(False);
+  Result := True;
+end;
+
 procedure TPickler.SaveGlobalFunc(const ModuleName,
   Name: string);
 var
@@ -1793,6 +1615,19 @@ begin
   end
   else
   begin
+    { save_global: protocols 0-2 write identifiers as
+      ASCII and refuse anything else. }
+    if FProto < 3 then
+    begin
+      if not IsAsciiText(ModuleName) then
+        raise EPicklingError.Create(Format(
+          'can''t pickle module identifier ''%s'' using ' +
+          'pickle protocol %d', [ModuleName, FProto]));
+      if not IsAsciiText(Name) then
+        raise EPicklingError.Create(Format(
+          'can''t pickle global identifier ''%s'' using ' +
+          'pickle protocol %d', [Name, FProto]));
+    end;
     WriteByte(Byte($63));
     if (ModuleName = 'builtins') and (FProto < 3) then
       WriteText('__builtin__' + #10 + Name + #10)
@@ -1922,7 +1757,7 @@ begin
     pkTZOffset: SaveTZ(V.DTOffsetMicros);
     pkGlobal: SaveGlobalFunc(V.GlobalModule, V.GlobalName);
   else
-    raise EPickleError.Create('unsupported pickle value kind');
+    raise EPicklingError.Create('unsupported pickle value kind');
   end;
 end;
 
@@ -1959,6 +1794,835 @@ begin
   end;
 end;
 
+{ ---- CPython-compatible error helpers (unpickler) ---- }
+
+{ The unpickler's error behaviour follows CPython's C
+  accelerator (Modules/_pickle.c, 3.12), which is what
+  pickle.loads() runs; the pure-Python _Unpickler surfaces
+  bare IndexError/KeyError for the same malformed input. }
+
+function PickleTypeName(const V: TPickleValue): string;
+begin
+  case V.Kind of
+    pkNone: Result := 'NoneType';
+    pkBool: Result := 'bool';
+    pkInt: Result := 'int';
+    pkFloat: Result := 'float';
+    pkStr: Result := 'str';
+    pkBytes: Result := 'bytes';
+    pkByteArray: Result := 'bytearray';
+    pkList: Result := 'list';
+    pkTuple: Result := 'tuple';
+    pkDict: Result := 'dict';
+    pkSet: Result := 'set';
+    pkFrozenSet: Result := 'frozenset';
+    pkDateTime: Result := 'datetime.datetime';
+    pkTimedelta: Result := 'datetime.timedelta';
+    pkTZOffset: Result := 'datetime.timezone';
+  else
+    Result := 'type';
+  end;
+end;
+
+function PickleErrorName(E: Exception): string;
+begin
+  if E is EUnpicklingError then
+    Result := 'UnpicklingError'
+  else if E is EPicklingError then
+    Result := 'PicklingError'
+  else if E is EPickleEOFError then
+    Result := 'EOFError'
+  else if E is EPickleUnicodeDecodeError then
+    Result := 'UnicodeDecodeError'
+  else if E is EPickleUnicodeEncodeError then
+    Result := 'UnicodeEncodeError'
+  else if E is EPickleValueError then
+    Result := 'ValueError'
+  else if E is EPickleTypeError then
+    Result := 'TypeError'
+  else if E is EPickleAttributeError then
+    Result := 'AttributeError'
+  else if E is EPickleIndexError then
+    Result := 'IndexError'
+  else if E is EPickleOverflowError then
+    Result := 'OverflowError'
+  else if E is EPickleError then
+    Result := 'PickleError'
+  else
+    Result := E.ClassName;
+end;
+
+function FindUnhashable(const V: TPickleValue;
+  out TypeName: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  TypeName := '';
+  case V.Kind of
+    pkList, pkDict, pkSet, pkByteArray:
+    begin
+      TypeName := PickleTypeName(V);
+      Result := True;
+    end;
+    pkTuple:
+      for I := 0 to High(V.Items) do
+        if FindUnhashable(V.Items[I], TypeName) then
+          Exit(True);
+  end;
+end;
+
+procedure CheckHashable(const V: TPickleValue);
+var
+  N: string;
+begin
+  if FindUnhashable(V, N) then
+    raise EPickleTypeError.Create(Format(
+      'unhashable type: ''%s''', [N]));
+end;
+
+function IsMutableKind(K: TPickleKind): Boolean;
+begin
+  Result := K in [pkList, pkDict, pkSet, pkByteArray];
+end;
+
+function PyIsSpace(C: Char): Boolean;
+begin
+  Result := C in [' ', #9, #10, #11, #12, #13];
+end;
+
+function PyDigitValue(C: Char): Integer;
+begin
+  if C in ['0'..'9'] then
+    Result := Ord(C) - Ord('0')
+  else if C in ['a'..'z'] then
+    Result := Ord(C) - Ord('a') + 10
+  else if C in ['A'..'Z'] then
+    Result := Ord(C) - Ord('A') + 10
+  else
+    Result := 37;
+end;
+
+{ C string view of an input line: everything up to the
+  first NUL byte, as _pickle.c's char* parsers see it. }
+function CStrOfBytes(const Data: TByteArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 0;
+  while (I < Length(Data)) and (Data[I] <> 0) do
+    Inc(I);
+  SetLength(Result, I);
+  if I > 0 then
+    Move(Data[0], Result[1], I);
+end;
+
+function TruncCodepoints(const S: string; MaxCp: Integer): string;
+var
+  I, Count, Len: Integer;
+begin
+  I := 1;
+  Count := 0;
+  while (I <= Length(S)) and (Count < MaxCp) do
+  begin
+    DecodeUtf8Cp(S, I, Len);
+    Inc(I, Len);
+    Inc(Count);
+  end;
+  Result := Copy(S, 1, I - 1);
+end;
+
+{ repr() of a str held as UTF-8 (ASCII, C0/C1 controls,
+  U+00A0 and U+00AD escaped as CPython does; other
+  non-ASCII characters are kept as printable). }
+function PyStrRepr(const S: string): string;
+var
+  Q: Char;
+  I, CP, Len: Integer;
+begin
+  if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
+    Q := '"'
+  else
+    Q := '''';
+  Result := Q;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    CP := DecodeUtf8Cp(S, I, Len);
+    if (Len = 1) and (Ord(S[I]) >= $80) then
+      Result := Result + '\x' + HexLower(Ord(S[I]), 2)
+    else if CP = Ord('\') then
+      Result := Result + '\\'
+    else if CP = Ord(Q) then
+      Result := Result + '\' + Q
+    else if CP = 9 then
+      Result := Result + '\t'
+    else if CP = 10 then
+      Result := Result + '\n'
+    else if CP = 13 then
+      Result := Result + '\r'
+    else if (CP < 32) or (CP = 127) or
+      ((CP >= $80) and (CP <= $A0)) or (CP = $AD) then
+      Result := Result + '\x' + HexLower(CP, 2)
+    else
+      Result := Result + Copy(S, I, Len);
+    Inc(I, Len);
+  end;
+  Result := Result + Q;
+end;
+
+procedure RaiseDecodeError(const Encoding: string;
+  const Data: TByteArray; StartPos, EndPos: Integer;
+  const Reason: string);
+begin
+  if EndPos - StartPos = 1 then
+    raise EPickleUnicodeDecodeError.Create(Format(
+      '''%s'' codec can''t decode byte 0x%s in position %d: %s',
+      [Encoding, HexLower(Data[StartPos], 2), StartPos, Reason]))
+  else
+    raise EPickleUnicodeDecodeError.Create(Format(
+      '''%s'' codec can''t decode bytes in position %d-%d: %s',
+      [Encoding, StartPos, EndPos - 1, Reason]));
+end;
+
+procedure CheckAscii(const Data: TByteArray);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Data) do
+    if Data[I] >= $80 then
+      RaiseDecodeError('ascii', Data, I, I + 1,
+        'ordinal not in range(128)');
+end;
+
+function IsContByte(B: Integer): Boolean;
+begin
+  Result := (B and $C0) = $80;
+end;
+
+{ Transliterates the error classification of CPython's
+  stringlib utf8_decode + unicode_decode_utf8; with
+  SurrogatePass, encoded surrogates (ED A0..BF xx) are
+  accepted as the surrogatepass handler does. }
+function Utf8NextError(const Data: TByteArray; From: Integer;
+  SurrogatePass: Boolean; out StartPos, EndPos: Integer;
+  out Msg: string): Boolean;
+var
+  I, N, Kind, Ch, Ch2, Ch3, Ch4: Integer;
+begin
+  Result := False;
+  StartPos := 0;
+  EndPos := 0;
+  Msg := '';
+  I := From;
+  N := Length(Data);
+  while I < N do
+  begin
+    Ch := Data[I];
+    if Ch < $80 then
+    begin
+      Inc(I);
+      Continue;
+    end;
+    Kind := 0;
+    if Ch < $E0 then
+    begin
+      if Ch < $C2 then
+        Kind := 1
+      else if N - I < 2 then
+        Kind := 5
+      else if not IsContByte(Data[I + 1]) then
+        Kind := 2;
+      if Kind = 0 then
+      begin
+        Inc(I, 2);
+        Continue;
+      end;
+    end
+    else if Ch < $F0 then
+    begin
+      if N - I < 3 then
+      begin
+        if N - I < 2 then
+          Kind := 5
+        else
+        begin
+          Ch2 := Data[I + 1];
+          if (not IsContByte(Ch2)) or
+            ((Ch2 < $A0) and (Ch = $E0)) or
+            ((Ch2 >= $A0) and (Ch = $ED)) then
+            Kind := 2
+          else
+            Kind := 5;
+        end;
+      end
+      else
+      begin
+        Ch2 := Data[I + 1];
+        Ch3 := Data[I + 2];
+        if not IsContByte(Ch2) then
+          Kind := 2
+        else if (Ch = $E0) and (Ch2 < $A0) then
+          Kind := 2
+        else if (Ch = $ED) and (Ch2 >= $A0) then
+          Kind := 2
+        else if not IsContByte(Ch3) then
+          Kind := 3;
+        if Kind = 0 then
+        begin
+          Inc(I, 3);
+          Continue;
+        end;
+      end;
+    end
+    else if Ch < $F5 then
+    begin
+      if N - I < 4 then
+      begin
+        if N - I < 2 then
+          Kind := 5
+        else
+        begin
+          Ch2 := Data[I + 1];
+          if (not IsContByte(Ch2)) or
+            ((Ch2 < $90) and (Ch = $F0)) or
+            ((Ch2 >= $90) and (Ch = $F4)) then
+            Kind := 2
+          else if N - I < 3 then
+            Kind := 5
+          else if not IsContByte(Data[I + 2]) then
+            Kind := 3
+          else
+            Kind := 5;
+        end;
+      end
+      else
+      begin
+        Ch2 := Data[I + 1];
+        Ch3 := Data[I + 2];
+        Ch4 := Data[I + 3];
+        if not IsContByte(Ch2) then
+          Kind := 2
+        else if (Ch = $F0) and (Ch2 < $90) then
+          Kind := 2
+        else if (Ch = $F4) and (Ch2 >= $90) then
+          Kind := 2
+        else if not IsContByte(Ch3) then
+          Kind := 3
+        else if not IsContByte(Ch4) then
+          Kind := 4;
+        if Kind = 0 then
+        begin
+          Inc(I, 4);
+          Continue;
+        end;
+      end;
+    end
+    else
+      Kind := 1;
+    case Kind of
+      1:
+      begin
+        Msg := 'invalid start byte';
+        EndPos := I + 1;
+      end;
+      5:
+      begin
+        Msg := 'unexpected end of data';
+        EndPos := N;
+      end;
+    else
+      begin
+        Msg := 'invalid continuation byte';
+        EndPos := I + Kind - 1;
+      end;
+    end;
+    if SurrogatePass and (I + 3 <= N) and
+      ((Data[I] and $F0) = $E0) and IsContByte(Data[I + 1]) and
+      IsContByte(Data[I + 2]) then
+    begin
+      Ch := ((Data[I] and $0F) shl 12) or
+        ((Data[I + 1] and $3F) shl 6) or (Data[I + 2] and $3F);
+      if (Ch >= $D800) and (Ch <= $DFFF) then
+      begin
+        Inc(I, 3);
+        Continue;
+      end;
+    end;
+    StartPos := I;
+    Exit(True);
+  end;
+end;
+
+procedure CheckUtf8(const Data: TByteArray; SurrogatePass: Boolean);
+var
+  StartPos, EndPos: Integer;
+  Msg: string;
+begin
+  if Utf8NextError(Data, 0, SurrogatePass, StartPos, EndPos, Msg) then
+    RaiseDecodeError('utf-8', Data, StartPos, EndPos, Msg);
+end;
+
+{ PyUnicode_FromFormat's %s: UTF-8 with errors='replace'. }
+function Utf8Replace(const S: string): string;
+var
+  Data: TByteArray;
+  From, StartPos, EndPos: Integer;
+  Msg: string;
+begin
+  Data := TextBytes(S);
+  Result := '';
+  From := 0;
+  while Utf8NextError(Data, From, False, StartPos, EndPos, Msg) do
+  begin
+    Result := Result + Copy(S, From + 1, StartPos - From) +
+      #$EF#$BF#$BD;
+    From := EndPos;
+  end;
+  Result := Result + Copy(S, From + 1, Length(S) - From);
+end;
+
+{ PyUnicode_DecodeRawUnicodeEscape (3.12): only \uXXXX
+  and \UXXXXXXXX are escapes; any other backslash pair is
+  kept literally; bytes >= 0x80 are Latin-1 code points. }
+function RawUnicodeEscapeDecodeC(const Data: TByteArray): string;
+var
+  I, N, Count, StartPos, D: Integer;
+  C: Byte;
+  Ch: Int64;
+  Msg: string;
+begin
+  Result := '';
+  I := 0;
+  N := Length(Data);
+  while I < N do
+  begin
+    C := Data[I];
+    Inc(I);
+    if (C <> Ord('\')) or (I >= N) then
+    begin
+      Result := Result + EncodeCpUtf8(C);
+      Continue;
+    end;
+    StartPos := I - 1;
+    C := Data[I];
+    Inc(I);
+    if C = Ord('u') then
+    begin
+      Count := 4;
+      Msg := 'truncated \uXXXX escape';
+    end
+    else if C = Ord('U') then
+    begin
+      Count := 8;
+      Msg := 'truncated \UXXXXXXXX escape';
+    end
+    else
+    begin
+      Result := Result + '\' + EncodeCpUtf8(C);
+      Continue;
+    end;
+    Ch := 0;
+    while Count > 0 do
+    begin
+      if I >= N then
+        RaiseDecodeError('rawunicodeescape', Data, StartPos, I, Msg);
+      D := PyDigitValue(Char(Data[I]));
+      if D >= 16 then
+        RaiseDecodeError('rawunicodeescape', Data, StartPos, I, Msg);
+      Ch := Ch * 16 + D;
+      Inc(I);
+      Dec(Count);
+    end;
+    if Ch > $10FFFF then
+      RaiseDecodeError('rawunicodeescape', Data, StartPos, I,
+        '\Uxxxxxxxx out of range');
+    Result := Result + EncodeCpUtf8(Integer(Ch));
+  end;
+end;
+
+{ _PyBytes_DecodeEscape2 with errors=strict. }
+function DecodeEscapeC(const Data: TByteArray): TByteArray;
+var
+  I, N, C, D1, D2: Integer;
+begin
+  Result := nil;
+  I := 0;
+  N := Length(Data);
+  while I < N do
+  begin
+    if Data[I] <> Ord('\') then
+    begin
+      AppendByte(Result, Data[I]);
+      Inc(I);
+      Continue;
+    end;
+    Inc(I);
+    if I = N then
+      raise EPickleValueError.Create('Trailing \ in string');
+    C := Data[I];
+    Inc(I);
+    case Chr(C) of
+      #10: ;
+      '\': AppendByte(Result, Ord('\'));
+      '''': AppendByte(Result, Ord(''''));
+      '"': AppendByte(Result, Ord('"'));
+      'b': AppendByte(Result, 8);
+      'f': AppendByte(Result, 12);
+      't': AppendByte(Result, 9);
+      'n': AppendByte(Result, 10);
+      'r': AppendByte(Result, 13);
+      'v': AppendByte(Result, 11);
+      'a': AppendByte(Result, 7);
+      '0'..'7':
+      begin
+        C := C - Ord('0');
+        if (I < N) and (Data[I] >= Ord('0')) and (Data[I] <= Ord('7')) then
+        begin
+          C := (C shl 3) + Data[I] - Ord('0');
+          Inc(I);
+          if (I < N) and (Data[I] >= Ord('0')) and
+            (Data[I] <= Ord('7')) then
+          begin
+            C := (C shl 3) + Data[I] - Ord('0');
+            Inc(I);
+          end;
+        end;
+        AppendByte(Result, Byte(C and $FF));
+      end;
+      'x':
+      begin
+        if I + 1 < N then
+        begin
+          D1 := PyDigitValue(Char(Data[I]));
+          D2 := PyDigitValue(Char(Data[I + 1]));
+          if (D1 < 16) and (D2 < 16) then
+          begin
+            AppendByte(Result, Byte((D1 shl 4) + D2));
+            Inc(I, 2);
+            Continue;
+          end;
+        end;
+        raise EPickleValueError.Create(Format(
+          'invalid \x escape at position %d', [I - 2]));
+      end;
+    else
+      begin
+        AppendByte(Result, Ord('\'));
+        Dec(I);
+      end;
+    end;
+  end;
+end;
+
+{ PyLong_FromString(str, NULL, base) for base 0 or 10 over
+  a C string, raising CPython's ValueError text. }
+function PyLongFromString(const S: string; Base: Integer): TBigNum;
+var
+  P, Start: Integer;
+  Neg, ErrIfNonzero, Bad: Boolean;
+  Prev: Char;
+  Clean: string;
+
+  function Ch(I: Integer): Char;
+  begin
+    if (I >= 1) and (I <= Length(S)) then
+      Result := S[I]
+    else
+      Result := #0;
+  end;
+
+begin
+  Result := BigZero;
+  P := 1;
+  Neg := False;
+  ErrIfNonzero := False;
+  while (Ch(P) <> #0) and PyIsSpace(Ch(P)) do
+    Inc(P);
+  if Ch(P) = '+' then
+    Inc(P)
+  else if Ch(P) = '-' then
+  begin
+    Inc(P);
+    Neg := True;
+  end;
+  if Base = 0 then
+  begin
+    if Ch(P) <> '0' then
+      Base := 10
+    else if Ch(P + 1) in ['x', 'X'] then
+      Base := 16
+    else if Ch(P + 1) in ['o', 'O'] then
+      Base := 8
+    else if Ch(P + 1) in ['b', 'B'] then
+      Base := 2
+    else
+    begin
+      ErrIfNonzero := True;
+      Base := 10;
+    end;
+  end;
+  if (Ch(P) = '0') and (((Base = 16) and (Ch(P + 1) in ['x', 'X'])) or
+    ((Base = 8) and (Ch(P + 1) in ['o', 'O'])) or
+    ((Base = 2) and (Ch(P + 1) in ['b', 'B']))) then
+  begin
+    Inc(P, 2);
+    if Ch(P) = '_' then
+      Inc(P);
+  end;
+  Bad := False;
+  Start := P;
+  Clean := '';
+  Prev := #0;
+  if Ch(P) = '_' then
+    Bad := True
+  else
+  begin
+    while (PyDigitValue(Ch(P)) < Base) or (Ch(P) = '_') do
+    begin
+      if Ch(P) = '_' then
+      begin
+        if Prev = '_' then
+        begin
+          Bad := True;
+          Break;
+        end;
+      end
+      else
+        Clean := Clean + LowerCase(Ch(P));
+      Prev := Ch(P);
+      Inc(P);
+    end;
+    if not Bad then
+    begin
+      if (Prev = '_') or (P = Start) then
+        Bad := True
+      else
+      begin
+        while (Ch(P) <> #0) and PyIsSpace(Ch(P)) do
+          Inc(P);
+        if Ch(P) <> #0 then
+          Bad := True;
+      end;
+    end;
+  end;
+  if not Bad then
+  begin
+    Result := BigFromStringBase(Clean, Base);
+    if ErrIfNonzero then
+    begin
+      Base := 0;
+      if not BigIsZero(Result) then
+        Bad := True;
+    end;
+  end;
+  if Bad then
+  begin
+    { the message holds the literal as a str: PyUnicode
+      decoding of its first 200 bytes can fail first }
+    CheckUtf8(TextBytes(Copy(S, 1, 200)), False);
+    raise EPickleValueError.Create(Format(
+      'invalid literal for int() with base %d: %s',
+      [Base, TruncCodepoints(PyStrRepr(Copy(S, 1, 200)), 200)]));
+  end;
+  if Neg and not BigIsZero(Result) then
+    Result := BigNeg(Result);
+end;
+
+{ strtol(s, &end, 0) as on LP64 C libraries (glibc, macOS):
+  EndPos is the 1-based index of the first unparsed
+  character, 1 when nothing was converted. }
+function CStrtol(const S: string; out EndPos: Integer;
+  out Overflow: Boolean): Int64;
+var
+  P, Base, D, Start: Integer;
+  Neg: Boolean;
+  Acc, Lim: UInt64;
+begin
+  Result := 0;
+  Overflow := False;
+  P := 1;
+  while (P <= Length(S)) and PyIsSpace(S[P]) do
+    Inc(P);
+  Neg := False;
+  if (P <= Length(S)) and (S[P] in ['+', '-']) then
+  begin
+    Neg := S[P] = '-';
+    Inc(P);
+  end;
+  Base := 10;
+  if (P <= Length(S)) and (S[P] = '0') then
+  begin
+    if (P + 2 <= Length(S)) and (S[P + 1] in ['x', 'X']) and
+      (PyDigitValue(S[P + 2]) < 16) then
+    begin
+      Base := 16;
+      Inc(P, 2);
+    end
+    else
+      Base := 8;
+  end;
+  Start := P;
+  Acc := 0;
+  if Neg then
+    Lim := UInt64(High(Int64)) + 1
+  else
+    Lim := UInt64(High(Int64));
+  while (P <= Length(S)) and (PyDigitValue(S[P]) < Base) do
+  begin
+    D := PyDigitValue(S[P]);
+    if not Overflow then
+    begin
+      if Acc > (Lim - UInt64(D)) div UInt64(Base) then
+        Overflow := True
+      else
+        Acc := Acc * UInt64(Base) + UInt64(D);
+    end;
+    Inc(P);
+  end;
+  if P = Start then
+  begin
+    EndPos := 1;
+    Exit;
+  end;
+  EndPos := P;
+  if Overflow then
+    Exit;
+  if Neg then
+  begin
+    if Acc = UInt64(High(Int64)) + 1 then
+      Result := Low(Int64)
+    else
+      Result := -Int64(Acc);
+  end
+  else
+    Result := Int64(Acc);
+end;
+
+function CaseMatch(const S: string; P: Integer;
+  const Word: string): Boolean;
+begin
+  Result := LowerCase(Copy(S, P, Length(Word))) = Word;
+end;
+
+{ PyOS_string_to_double(s, &endptr, OverflowError): the
+  dtoa grammar (no leading whitespace, no underscores),
+  then inf/infinity/nan. }
+function PyOSStringToDouble(const S: string;
+  out EndPos: Integer): Double;
+var
+  P, IntStart, IntEnd, FracStart, FracEnd, Q: Integer;
+  Neg: Boolean;
+  IntPart, FracPart, ExpPart, Num: string;
+  Bits: UInt64;
+  Overflowed: Boolean;
+begin
+  Result := 0.0;
+  P := 1;
+  Neg := False;
+  if (P <= Length(S)) and (S[P] in ['+', '-']) then
+  begin
+    Neg := S[P] = '-';
+    Inc(P);
+  end;
+  IntStart := P;
+  while (P <= Length(S)) and (S[P] in ['0'..'9']) do
+    Inc(P);
+  IntEnd := P;
+  FracStart := P;
+  FracEnd := P;
+  if (P <= Length(S)) and (S[P] = '.') then
+  begin
+    Inc(P);
+    FracStart := P;
+    while (P <= Length(S)) and (S[P] in ['0'..'9']) do
+      Inc(P);
+    FracEnd := P;
+  end;
+  if (IntEnd = IntStart) and (FracEnd = FracStart) then
+  begin
+    { not a number: try inf/nan }
+    P := 1;
+    Neg := False;
+    if (P <= Length(S)) and (S[P] in ['+', '-']) then
+    begin
+      Neg := S[P] = '-';
+      Inc(P);
+    end;
+    if CaseMatch(S, P, 'inf') then
+    begin
+      Inc(P, 3);
+      if CaseMatch(S, P, 'inity') then
+        Inc(P, 5);
+      EndPos := P;
+      if Neg then
+        Exit(-MathX.Inf)
+      else
+        Exit(MathX.Inf);
+    end;
+    if CaseMatch(S, P, 'nan') then
+    begin
+      EndPos := P + 3;
+      if Neg then
+        Bits := QWord($FFF8000000000000)
+      else
+        Bits := QWord($7FF8000000000000);
+      Exit(DoubleOfBits(Bits));
+    end;
+    EndPos := 1;
+    raise EPickleValueError.Create(Format(
+      'could not convert string to float: ''%s''',
+      [Utf8Replace(Copy(S, 1, 200))]));
+  end;
+  ExpPart := '';
+  if (P <= Length(S)) and (S[P] in ['e', 'E']) then
+  begin
+    Q := P + 1;
+    if (Q <= Length(S)) and (S[Q] in ['+', '-']) then
+      Inc(Q);
+    if (Q <= Length(S)) and (S[Q] in ['0'..'9']) then
+    begin
+      while (Q <= Length(S)) and (S[Q] in ['0'..'9']) do
+        Inc(Q);
+      ExpPart := 'e' + Copy(S, P + 1, Q - P - 1);
+      P := Q;
+    end;
+  end;
+  EndPos := P;
+  IntPart := Copy(S, IntStart, IntEnd - IntStart);
+  while (Length(IntPart) > 1) and (IntPart[1] = '0') do
+    Delete(IntPart, 1, 1);
+  if IntPart = '' then
+    IntPart := '0';
+  FracPart := Copy(S, FracStart, FracEnd - FracStart);
+  Num := IntPart;
+  if FracPart <> '' then
+    Num := Num + '.' + FracPart;
+  Num := Num + ExpPart;
+  if Neg then
+    Num := '-' + Num;
+  Overflowed := False;
+  try
+    Result := JsonParse(Num).NumberValue;
+    if (FloatBitsOf(Result) and QWord($7FFFFFFFFFFFFFFF)) =
+      QWord($7FF0000000000000) then
+      Overflowed := True;
+  except
+    on Exception do
+      Overflowed := True;
+  end;
+  if Overflowed then
+    raise EPickleOverflowError.Create(Format(
+      'value too large to convert to float: ''%s''',
+      [Utf8Replace(Copy(S, 1, 200))]));
+end;
+
+const
+  SelfRefMessage = 'cannot load a self-referencing structure: ' +
+    'a memoized container was modified after being fetched ' +
+    '(the Pascal value model is a tree)';
+
 { ---- unpickler ---- }
 
 type
@@ -1976,11 +2640,6 @@ begin
   FValue := V;
 end;
 
-function PyReprText(const S: string): string;
-begin
-  Result := '''' + S + '''';
-end;
-
 type
   TStackArray = array of TPickleValue;
   TMetaArray = array of TStackArray;
@@ -1991,7 +2650,6 @@ type
   private
     FData: TByteArray;
     FPos: Int64;
-    FFrameEnd: Int64;
     FProto: Integer;
     FStack: TStackArray;
     FStackIds: TIdArray;
@@ -2001,22 +2659,31 @@ type
     FMemoVals: TStackArray;
     FMemoNodeIds: TIdArray;
     FNextId: Int64;
-    function ReadRaw(N: Integer): TByteArray;
-    function ReadBytes(N: Int64): TByteArray;
+    FAliased: array of Boolean;
+    function ReadRaw(N: Int64): TByteArray;
     function ReadByte: Integer;
+    function ReadUIntLE(N: Integer): UInt64;
     function ReadLineRaw: TByteArray;
+    procedure Underflow;
     procedure Push(const V: TPickleValue;
       NodeId: Int64 = 0);
     function Pop: TPickleValue;
-    function PopMark: TStackArray;
+    function Marker: TStackArray;
     procedure MemoPut(Idx: Int64; const V: TPickleValue;
       NodeId: Int64 = 0);
-    function MemoGet(Idx: Int64): TPickleValue;
     function MemoGetWithId(Idx: Int64;
       out NodeId: Int64): TPickleValue;
+    procedure PushMemo(Idx: Int64);
+    procedure PutTop(Idx: Int64);
     function NewNodeId: Int64;
+    procedure MarkAliased(NodeId: Int64; Kind: TPickleKind);
+    procedure CheckNotAliased(StackIndex: Integer);
     procedure SyncMemoForSlot(StackIndex: Integer);
     function MemoCount: Integer;
+    procedure DoAppend(const Items: TStackArray);
+    procedure DoSetItems(const Items: TStackArray);
+    procedure DoAddItems(const Items: TStackArray);
+    function ReadGlobalName(Ascii: Boolean): string;
     function LoadNext: Boolean;
     procedure DoReduce;
     function DecodeDateState(const Data: TByteArray;
@@ -2031,7 +2698,6 @@ begin
   inherited Create;
   FData := Data;
   FPos := 0;
-  FFrameEnd := -1;
   FProto := 0;
   FStack := nil;
   FStackIds := nil;
@@ -2040,90 +2706,71 @@ begin
   FMemoKeys := nil;
   FMemoVals := nil;
   FMemoNodeIds := nil;
+  FAliased := nil;
   FNextId := 1;
 end;
 
-function TUnpickler.ReadRaw(N: Integer): TByteArray;
+{ _Unpickler_Read over an in-memory buffer. }
+function TUnpickler.ReadRaw(N: Int64): TByteArray;
 begin
   Result := nil;
-  if (N < 0) or (FPos + N > Length(FData)) then
-    raise EPickleError.Create('Ran out of input');
-  SetLength(Result, N);
-  if N > 0 then
-    Move(FData[FPos], Result[0], N);
-  FPos := FPos + N;
-end;
-
-function TUnpickler.ReadBytes(N: Int64): TByteArray;
-begin
-  if N < 0 then
-    raise EPickleError.Create('negative count');
-  if FFrameEnd >= 0 then
+  if N > Int64(Length(FData)) - FPos then
   begin
-    if FPos >= FFrameEnd then
-    begin
-      FFrameEnd := -1;
-      Exit(ReadRaw(Integer(N)));
-    end;
-    if FPos + N > FFrameEnd then
-      raise EPickleError.Create(
-        'pickle exhausted before end of frame');
+    if FPos > High(Int64) - N then
+      raise EUnpicklingError.Create(
+        'read would overflow (invalid bytecode)');
+    raise EUnpicklingError.Create('pickle data was truncated');
   end;
-  Exit(ReadRaw(Integer(N)));
+  SetLength(Result, Integer(N));
+  if N > 0 then
+    Move(FData[FPos], Result[0], Integer(N));
+  FPos := FPos + N;
 end;
 
 function TUnpickler.ReadByte: Integer;
 var
   B: TByteArray;
 begin
-  B := ReadBytes(1);
+  B := ReadRaw(1);
   Result := B[0];
 end;
 
+function TUnpickler.ReadUIntLE(N: Integer): UInt64;
+var
+  B: TByteArray;
+  I: Integer;
+begin
+  B := ReadRaw(N);
+  Result := 0;
+  for I := N - 1 downto 0 do
+    Result := (Result shl 8) or B[I];
+end;
+
+{ _Unpickler_Readline: the line including its LF; running
+  off the end of the input is a truncation. }
 function TUnpickler.ReadLineRaw: TByteArray;
 var
-  Start, I, Limit: Int64;
+  I: Int64;
 begin
   Result := nil;
-  if FFrameEnd >= 0 then
-  begin
-    if FPos >= FFrameEnd then
-    begin
-      FFrameEnd := -1;
-    end
-    else
-    begin
-      Limit := FFrameEnd;
-      if Limit > Length(FData) then
-        Limit := Length(FData);
-      Start := FPos;
-      I := Start;
-      while (I < Limit) and (FData[I] <> 10) do
-        Inc(I);
-      if I >= Limit then
-      begin
-        if FFrameEnd > Length(FData) then
-          raise EPickleError.Create('Ran out of input');
-        raise EPickleError.Create(
-          'pickle exhausted before end of frame');
-      end;
-      SetLength(Result, Integer(I - Start + 1));
-      Move(FData[Start], Result[0], Integer(I - Start + 1));
-      FPos := I + 1;
-      Exit;
-    end;
-  end;
-  if FPos >= Length(FData) then
-    raise EPickleError.Create('Ran out of input');
-  Start := FPos;
-  I := Start;
+  I := FPos;
   while (I < Length(FData)) and (FData[I] <> 10) do
     Inc(I);
-  if I < Length(FData) then
-    Inc(I);
-  SetLength(Result, Integer(I - Start));
-  Move(FData[Start], Result[0], Integer(I - Start));
-  FPos := I;
+  if I >= Length(FData) then
+    raise EUnpicklingError.Create('pickle data was truncated');
+  SetLength(Result, Integer(I - FPos + 1));
+  Move(FData[FPos], Result[0], Integer(I - FPos + 1));
+  FPos := I + 1;
+end;
+
+{ Pdata_stack_underflow: FStack holds the items above the
+  current MARK (CPython's fence), FMeta the saved levels. }
+procedure TUnpickler.Underflow;
+begin
+  if Length(FMeta) > 0 then
+    raise EUnpicklingError.Create('unexpected MARK found')
+  else
+    raise EUnpicklingError.Create('unpickling stack underflow');
 end;
 
 procedure TUnpickler.Push(const V: TPickleValue;
@@ -2139,6 +2786,28 @@ function TUnpickler.NewNodeId: Int64;
 begin
   Result := FNextId;
   Inc(FNextId);
+end;
+
+procedure TUnpickler.MarkAliased(NodeId: Int64; Kind: TPickleKind);
+begin
+  if (NodeId <= 0) or not IsMutableKind(Kind) then
+    Exit;
+  if NodeId >= Length(FAliased) then
+    SetLength(FAliased, NodeId + 16);
+  FAliased[NodeId] := True;
+end;
+
+{ A container fetched by GET/DUP while still being built is
+  only ever modified afterwards by streams describing a
+  self-referencing structure; a tree cannot hold it. }
+procedure TUnpickler.CheckNotAliased(StackIndex: Integer);
+var
+  NodeId: Int64;
+begin
+  NodeId := FStackIds[StackIndex];
+  if (NodeId > 0) and (NodeId < Length(FAliased)) and
+    FAliased[NodeId] then
+    raise EUnpicklingError.Create(SelfRefMessage);
 end;
 
 procedure TUnpickler.SyncMemoForSlot(StackIndex: Integer);
@@ -2159,16 +2828,18 @@ end;
 function TUnpickler.Pop: TPickleValue;
 begin
   if Length(FStack) = 0 then
-    raise EPickleError.Create('stack underflow in pickle');
+    Underflow;
   Result := FStack[High(FStack)];
   SetLength(FStack, Length(FStack) - 1);
   SetLength(FStackIds, Length(FStackIds) - 1);
 end;
 
-function TUnpickler.PopMark: TStackArray;
+{ marker(): pops the innermost MARK and returns the items
+  pushed since it. }
+function TUnpickler.Marker: TStackArray;
 begin
   if Length(FMeta) = 0 then
-    raise EPickleError.Create('mark not found in pickle');
+    raise EUnpicklingError.Create('could not find MARK');
   Result := FStack;
   FStack := FMeta[High(FMeta)];
   FStackIds := FMetaIds[High(FMetaIds)];
@@ -2209,25 +2880,191 @@ begin
       NodeId := FMemoNodeIds[I];
       Exit(FMemoVals[I]);
     end;
-  raise EPickleError.Create(Format(
+  raise EUnpicklingError.Create(Format(
     'Memo value not found at index %d', [Idx]));
 end;
 
-function TUnpickler.MemoGet(Idx: Int64): TPickleValue;
+procedure TUnpickler.PushMemo(Idx: Int64);
 var
-  I: Integer;
+  V: TPickleValue;
+  NodeId: Int64;
 begin
-  Result := BlankPickle;
-  for I := 0 to High(FMemoKeys) do
-    if FMemoKeys[I] = Idx then
-      Exit(FMemoVals[I]);
-  raise EPickleError.Create(Format(
-    'Memo value not found at index %d', [Idx]));
+  V := MemoGetWithId(Idx, NodeId);
+  MarkAliased(NodeId, V.Kind);
+  Push(V, NodeId);
+end;
+
+procedure TUnpickler.PutTop(Idx: Int64);
+begin
+  MemoPut(Idx, FStack[High(FStack)], FStackIds[High(FStackIds)]);
 end;
 
 function TUnpickler.MemoCount: Integer;
 begin
   Result := Length(FMemoKeys);
+end;
+
+function ByteValueOf(const V: TPickleValue): Byte;
+var
+  I64: Int64;
+begin
+  if V.Kind = pkBool then
+    Exit(Ord(V.BoolValue));
+  if V.Kind <> pkInt then
+    raise EPickleTypeError.Create(Format(
+      '''%s'' object cannot be interpreted as an integer',
+      [PickleTypeName(V)]));
+  if (not BigTryToInt64(V.IntValue, I64)) or (I64 < 0) or
+    (I64 > 255) then
+    raise EPickleValueError.Create('byte must be in range(0, 256)');
+  Result := Byte(I64);
+end;
+
+{ do_append: list.extend for lists, bytearray.extend for
+  bytearrays, AttributeError for objects without append. }
+procedure TUnpickler.DoAppend(const Items: TStackArray);
+var
+  Slot, I: Integer;
+  B: Byte;
+begin
+  Slot := High(FStack);
+  case FStack[Slot].Kind of
+    pkList:
+    begin
+      CheckNotAliased(Slot);
+      for I := 0 to High(Items) do
+        PickleListAppend(FStack[Slot], Items[I]);
+    end;
+    pkByteArray:
+    begin
+      CheckNotAliased(Slot);
+      for I := 0 to High(Items) do
+      begin
+        B := ByteValueOf(Items[I]);
+        AppendByte(FStack[Slot].DataValue, B);
+      end;
+    end;
+  else
+    raise EPickleAttributeError.Create(Format(
+      '''%s'' object has no attribute ''append''',
+      [PickleTypeName(FStack[Slot])]));
+  end;
+  SyncMemoForSlot(Slot);
+end;
+
+function IndexOfKey(const K: TPickleValue; Len: Integer;
+  const Container: string; out Idx: Integer): Boolean;
+var
+  I64: Int64;
+begin
+  Result := False;
+  Idx := 0;
+  if K.Kind = pkBool then
+    I64 := Ord(K.BoolValue)
+  else if K.Kind = pkInt then
+  begin
+    if not BigTryToInt64(K.IntValue, I64) then
+      raise EPickleIndexError.Create(
+        'cannot fit ''int'' into an index-sized integer');
+  end
+  else
+    raise EPickleTypeError.Create(Format(
+      '%s indices must be integers or slices, not %s',
+      [Container, PickleTypeName(K)]));
+  if I64 < 0 then
+    I64 := I64 + Len;
+  if (I64 < 0) or (I64 >= Len) then
+    Exit;
+  Idx := Integer(I64);
+  Result := True;
+end;
+
+{ do_setitems: PyObject_SetItem on the target. }
+procedure TUnpickler.DoSetItems(const Items: TStackArray);
+var
+  Slot, I, Idx: Integer;
+  B: Byte;
+begin
+  Slot := High(FStack);
+  I := 0;
+  while I + 1 <= High(Items) do
+  begin
+    case FStack[Slot].Kind of
+      pkDict:
+      begin
+        CheckHashable(Items[I]);
+        CheckNotAliased(Slot);
+        PickleDictSet(FStack[Slot], Items[I], Items[I + 1]);
+      end;
+      pkList:
+      begin
+        CheckNotAliased(Slot);
+        if not IndexOfKey(Items[I], Length(FStack[Slot].Items),
+          'list', Idx) then
+          raise EPickleIndexError.Create(
+            'list assignment index out of range');
+        FStack[Slot].Items[Idx] := Items[I + 1];
+      end;
+      pkByteArray:
+      begin
+        CheckNotAliased(Slot);
+        if not IndexOfKey(Items[I], Length(FStack[Slot].DataValue),
+          'bytearray', Idx) then
+          raise EPickleIndexError.Create(
+            'bytearray index out of range');
+        B := ByteValueOf(Items[I + 1]);
+        FStack[Slot].DataValue[Idx] := B;
+      end;
+    else
+      raise EPickleTypeError.Create(Format(
+        '''%s'' object does not support item assignment',
+        [PickleTypeName(FStack[Slot])]));
+    end;
+    Inc(I, 2);
+  end;
+  SyncMemoForSlot(Slot);
+end;
+
+{ load_additems: set update for sets, AttributeError for
+  objects without add (frozenset included). }
+procedure TUnpickler.DoAddItems(const Items: TStackArray);
+var
+  Slot, I, J: Integer;
+  Found: Boolean;
+begin
+  Slot := High(FStack);
+  if FStack[Slot].Kind <> pkSet then
+    raise EPickleAttributeError.Create(Format(
+      '''%s'' object has no attribute ''add''',
+      [PickleTypeName(FStack[Slot])]));
+  for I := 0 to High(Items) do
+    CheckHashable(Items[I]);
+  CheckNotAliased(Slot);
+  for I := 0 to High(Items) do
+  begin
+    Found := False;
+    for J := 0 to High(FStack[Slot].Items) do
+      if PickleEqual(Items[I], FStack[Slot].Items[J]) then
+        Found := True;
+    if not Found then
+      PickleListAppend(FStack[Slot], Items[I]);
+  end;
+  SyncMemoForSlot(Slot);
+end;
+
+function TUnpickler.ReadGlobalName(Ascii: Boolean): string;
+var
+  Line, Data: TByteArray;
+begin
+  Line := ReadLineRaw;
+  if Length(Line) < 2 then
+    raise EUnpicklingError.Create('pickle data was truncated');
+  Data := Copy(Line, 0, Length(Line) - 1);
+  if Ascii then
+    CheckAscii(Data)
+  else
+    CheckUtf8(Data, False);
+  Result := BytesToText(Data);
 end;
 
 function TUnpickler.DecodeDateState(const Data: TByteArray;
@@ -2260,21 +3097,26 @@ var
   BData: TByteArray;
   I, J2: Integer;
   Dup: Boolean;
+  Uniq: TStackArray;
 begin
+  { load_reduce: pop args and callable, then
+    PyObject_CallObject's own checks; the result replaces
+    the callable slot below. }
   Args := Pop;
-  if Length(FStack) = 0 then
-    raise EPickleError.Create('stack underflow in pickle');
-  Func := FStack[High(FStack)];
+  Func := Pop;
+  if Args.Kind <> pkTuple then
+    raise EPickleTypeError.Create('argument list must be a tuple');
   if Func.Kind <> pkGlobal then
-    raise EPickleError.Create(
-      'REDUCE supports only known globals in this port');
+    raise EPickleTypeError.Create(Format(
+      '''%s'' object is not callable', [PickleTypeName(Func)]));
+  Push(Func, NewNodeId);
   Key := Func.GlobalModule + '.' + Func.GlobalName;
   if Key = '_codecs.encode' then
   begin
     if (Args.Kind <> pkTuple) or (Length(Args.Items) <> 2) then
-      raise EPickleError.Create('invalid _codecs.encode arguments');
+      raise EUnpicklingError.Create('invalid _codecs.encode arguments');
     if Args.Items[1].StringValue <> 'latin1' then
-      raise EPickleError.Create(
+      raise EUnpicklingError.Create(
         'unsupported _codecs.encode encoding');
     FStack[High(FStack)] :=
       PickleBytes(Latin1BytesOf(Args.Items[0].StringValue));
@@ -2294,7 +3136,7 @@ begin
     begin
       Total := BigToInt64(Args.Items[0].IntValue);
       if Total < 0 then
-        raise EPickleError.Create('negative count');
+        raise EUnpicklingError.Create('negative count');
       SetLength(FStack[High(FStack)].DataValue,
         Integer(Total));
       if Total > 0 then
@@ -2303,7 +3145,7 @@ begin
       FStack[High(FStack)].Kind := pkBytes;
     end
     else
-      raise EPickleError.Create(
+      raise EUnpicklingError.Create(
         'unsupported bytes() argument in pickle');
     Exit;
   end;
@@ -2318,7 +3160,7 @@ begin
       FStack[High(FStack)] :=
         PickleByteArray(Args.Items[0].DataValue)
     else
-      raise EPickleError.Create(
+      raise EUnpicklingError.Create(
         'unsupported bytearray() argument in pickle');
     Exit;
   end;
@@ -2330,7 +3172,7 @@ begin
     begin
       if (Args.Items[0].Kind <> pkList) and
         (Args.Items[0].Kind <> pkTuple) then
-        raise EPickleError.Create(
+        raise EUnpicklingError.Create(
           'unsupported set() argument in pickle');
       Arg0.Items := Copy(Args.Items[0].Items);
     end;
@@ -2338,21 +3180,25 @@ begin
       Arg0.Kind := pkSet
     else
       Arg0.Kind := pkFrozenSet;
-    for I := High(Arg0.Items) downto 1 do
+    { set(iterable): unhashable members raise, duplicates
+      collapse to the first occurrence. (Rebuilt by copying:
+      a raw Move of managed TPickleValue records corrupted
+      the heap.) }
+    Uniq := nil;
+    for I := 0 to High(Arg0.Items) do
     begin
+      CheckHashable(Arg0.Items[I]);
       Dup := False;
-      for J2 := 0 to I - 1 do
-        if PickleEqual(Arg0.Items[I], Arg0.Items[J2]) then
+      for J2 := 0 to High(Uniq) do
+        if PickleEqual(Arg0.Items[I], Uniq[J2]) then
           Dup := True;
-      if Dup then
+      if not Dup then
       begin
-        if I < High(Arg0.Items) then
-          Move(Arg0.Items[I + 1], Arg0.Items[I],
-            (Length(Arg0.Items) - I - 1) *
-            SizeOf(TPickleValue));
-        SetLength(Arg0.Items, Length(Arg0.Items) - 1);
+        SetLength(Uniq, Length(Uniq) + 1);
+        Uniq[High(Uniq)] := Arg0.Items[I];
       end;
     end;
+    Arg0.Items := Uniq;
     FStack[High(FStack)] := Arg0;
     Exit;
   end;
@@ -2361,7 +3207,7 @@ begin
     if (Length(Args.Items) <> 2) or
       (Args.Items[0].Kind <> pkGlobal) or
       (Args.Items[1].Kind <> pkStr) then
-      raise EPickleError.Create(
+      raise EUnpicklingError.Create(
         'unsupported getattr() in pickle');
     FStack[High(FStack)] := PickleGlobal(
       Args.Items[0].GlobalModule,
@@ -2372,7 +3218,7 @@ begin
   if Key = 'datetime.timedelta' then
   begin
     if Length(Args.Items) <> 3 then
-      raise EPickleError.Create(
+      raise EUnpicklingError.Create(
         'invalid timedelta() arguments in pickle');
     Days := BigToInt64(Args.Items[0].IntValue);
     Secs := BigToInt64(Args.Items[1].IntValue);
@@ -2385,11 +3231,11 @@ begin
   begin
     if (Length(Args.Items) < 1) or
       (Args.Items[0].Kind <> pkTimedelta) then
-      raise EPickleError.Create(
+      raise EUnpicklingError.Create(
         'invalid timezone() arguments in pickle');
     Total := Args.Items[0].TDTotalMicros;
     if (Total <= -86400000000) or (Total >= 86400000000) then
-      raise EPickleError.Create(
+      raise EUnpicklingError.Create(
         'UTC offset must be between -timedelta(hours=24) ' +
         'and timedelta(hours=24)');
     Arg0 := BlankPickle;
@@ -2401,16 +3247,16 @@ begin
   if Key = 'datetime.datetime' then
   begin
     if Length(Args.Items) = 0 then
-      raise EPickleError.Create(
+      raise EUnpicklingError.Create(
         'invalid datetime() arguments in pickle');
     BData := Args.Items[0].DataValue;
     if not DecodeDateState(BData, Arg0) then
-      raise EPickleError.Create(
+      raise EUnpicklingError.Create(
         'invalid datetime state in pickle');
     if Length(Args.Items) >= 2 then
     begin
       if Args.Items[1].Kind <> pkTZOffset then
-        raise EPickleError.Create(
+        raise EUnpicklingError.Create(
           'unsupported tzinfo in datetime pickle');
       Arg0.DTHasTZ := True;
       Arg0.DTOffsetMicros :=
@@ -2419,26 +3265,30 @@ begin
     FStack[High(FStack)] := Arg0;
     Exit;
   end;
-  raise EPickleError.Create(Format(
+  raise EUnpicklingError.Create(Format(
     'unsupported REDUCE for global %s', [Key]));
 end;
 
 function TUnpickler.LoadNext: Boolean;
 var
-  Op, N: Integer;
+  Op, N, I: Integer;
   Data, Line: TByteArray;
-  V, KeyVal: TPickleValue;
+  V, KeyVal, Cls: TPickleValue;
   Items: TStackArray;
-  I, J: Int64;
-  Text: string;
+  Text, ModName, Name: string;
   BigV: TBigNum;
-  Bits: UInt64;
-  FrameSize: UInt64;
-  Found: Boolean;
-  MemoNodeTmp: Int64;
+  Size: UInt64;
+  X, Idx: Int64;
+  EndPos: Integer;
+  Ovf: Boolean;
+  EndCh: Char;
+  D: Double;
 begin
   Result := True;
-  Op := ReadByte;
+  if FPos >= Length(FData) then
+    raise EPickleEOFError.Create('Ran out of input');
+  Op := FData[FPos];
+  Inc(FPos);
   case Op of
     Ord('.'):
     begin
@@ -2456,239 +3306,222 @@ begin
     end;
     Ord('0'):
     begin
-      if Length(FStack) > 0 then
-        Pop
+      if (Length(FMeta) > 0) and (Length(FStack) = 0) then
+        Marker
       else
-        PopMark;
+        Pop;
     end;
-    Ord('1'): PopMark;
-    Ord('2'): Push(FStack[High(FStack)],
-      FStackIds[High(FStackIds)]);
+    Ord('1'): Marker;
+    Ord('2'):
+    begin
+      if Length(FStack) = 0 then
+        Underflow;
+      MarkAliased(FStackIds[High(FStackIds)], FStack[High(FStack)].Kind);
+      Push(FStack[High(FStack)], FStackIds[High(FStackIds)]);
+    end;
     Ord('N'): Push(PickleNone);
     Ord($88): Push(PickleBool(True));
     Ord($89): Push(PickleBool(False));
     Ord('I'):
     begin
       Line := ReadLineRaw;
-      Text := BytesToText(Line);
-      if Text = '01' + #10 then
-        Push(PickleBool(True))
-      else if Text = '00' + #10 then
-        Push(PickleBool(False))
-      else if IntFromText(Text, BigV) then
-        Push(PickleBigInt(BigV))
+      if Length(Line) < 2 then
+        raise EUnpicklingError.Create('pickle data was truncated');
+      Text := CStrOfBytes(Line);
+      X := CStrtol(Text, EndPos, Ovf);
+      if EndPos > Length(Text) then
+        EndCh := #0
       else
-        raise EPickleError.Create(Format(
-          'invalid literal for int() with base 10: %s',
-          [PyReprText(Text)]));
+        EndCh := Text[EndPos];
+      if Ovf or ((EndCh <> #10) and (EndCh <> #0)) then
+      begin
+        try
+          BigV := PyLongFromString(Text, 0);
+        except
+          on EPickleValueError do
+            raise EPickleValueError.Create(
+              'could not convert string to int');
+        end;
+        Push(PickleBigInt(BigV));
+      end
+      else if (Length(Line) = 3) and ((X = 0) or (X = 1)) then
+        Push(PickleBool(X = 1))
+      else
+        Push(PickleInt(X));
     end;
     Ord('J'):
-    begin
-      Data := ReadBytes(4);
-      Push(PickleInt(Int64(Int32(
-        UInt32(Data[0]) or (UInt32(Data[1]) shl 8) or
-        (UInt32(Data[2]) shl 16) or
-        (UInt32(Data[3]) shl 24)))));
-    end;
+      Push(PickleInt(Int64(Int32(UInt32(ReadUIntLE(4))))));
     Ord('K'): Push(PickleInt(ReadByte));
-    Ord('M'):
-    begin
-      Data := ReadBytes(2);
-      Push(PickleInt(Data[0] or (Data[1] shl 8)));
-    end;
+    Ord('M'): Push(PickleInt(Int64(ReadUIntLE(2))));
     Ord('L'):
     begin
       Line := ReadLineRaw;
-      Text := BytesToText(Copy(Line, 0, Length(Line) - 1));
-      if (Length(Text) > 0) and (Text[Length(Text)] = 'L') then
-        Delete(Text, Length(Text), 1);
-      if not IntFromText(Text, BigV) then
-        raise EPickleError.Create(
-          'invalid literal for int() with base 10');
-      Push(PickleBigInt(BigV));
+      if Length(Line) < 2 then
+        raise EUnpicklingError.Create('pickle data was truncated');
+      if Line[Length(Line) - 2] = Ord('L') then
+        Line[Length(Line) - 2] := 0;
+      Push(PickleBigInt(PyLongFromString(CStrOfBytes(Line), 0)));
     end;
-    Ord($8A):
+    Ord($8A), Ord($8B):
     begin
-      N := ReadByte;
-      Push(PickleBigInt(DecodeLong(ReadBytes(N))));
-    end;
-    Ord($8B):
-    begin
-      Data := ReadBytes(4);
-      N := Int32(UInt32(Data[0]) or (UInt32(Data[1]) shl 8) or
-        (UInt32(Data[2]) shl 16) or
-        (UInt32(Data[3]) shl 24));
-      if N < 0 then
-        raise EPickleError.Create(
-          'LONG pickle has negative byte count');
-      Push(PickleBigInt(DecodeLong(ReadBytes(N))));
+      if Op = $8A then
+        N := ReadByte
+      else
+      begin
+        N := Int32(UInt32(ReadUIntLE(4)));
+        if N < 0 then
+          raise EUnpicklingError.Create(
+            'LONG pickle has negative byte count');
+      end;
+      if N = 0 then
+        Push(PickleInt(0))
+      else
+        Push(PickleBigInt(DecodeLong(ReadRaw(N))));
     end;
     Ord('F'):
     begin
       Line := ReadLineRaw;
-      Text := BytesToText(Copy(Line, 0, Length(Line) - 1));
-      Push(PickleFloat(FloatFromText(Text)));
+      if Length(Line) < 2 then
+        raise EUnpicklingError.Create('pickle data was truncated');
+      Text := CStrOfBytes(Line);
+      D := PyOSStringToDouble(Text, EndPos);
+      if EndPos > Length(Text) then
+        EndCh := #0
+      else
+        EndCh := Text[EndPos];
+      if (EndCh <> #10) and (EndCh <> #0) then
+        raise EPickleValueError.Create(
+          'could not convert string to float');
+      Push(PickleFloat(D));
     end;
     Ord('G'):
     begin
-      Data := ReadBytes(8);
-      Bits := 0;
+      Data := ReadRaw(8);
+      Size := 0;
       for I := 0 to 7 do
-        Bits := (Bits shl 8) or Data[I];
-      Push(PickleFloat(DoubleOfBits(Bits)));
+        Size := (Size shl 8) or Data[I];
+      Push(PickleFloat(DoubleOfBits(Size)));
     end;
     Ord('S'):
     begin
       Line := ReadLineRaw;
-      if Length(Line) < 3 then
-        raise EPickleError.Create(
-          'the STRING opcode argument must be quoted');
       Data := Copy(Line, 0, Length(Line) - 1);
-      if (Length(Data) < 2) or (Data[0] <> Data[High(Data)]) or
-        ((Data[0] <> Byte('"')) and (Data[0] <> Byte(''''))) then
-        raise EPickleError.Create(
+      if (Length(Data) >= 2) and (Data[0] = Data[High(Data)]) and
+        ((Data[0] = Ord('''')) or (Data[0] = Ord('"'))) then
+        Data := Copy(Data, 1, Length(Data) - 2)
+      else
+        raise EUnpicklingError.Create(
           'the STRING opcode argument must be quoted');
-      Data := Copy(Data, 1, Length(Data) - 2);
-      Data := EscapeDecodeBytes(Data);
-      for I := 0 to High(Data) do
-        if Data[I] >= $80 then
-          raise EPickleError.Create(Format(
-            '''ascii'' codec can''t decode byte 0x%s in ' +
-            'position %d: ordinal not in range(128)',
-            [HexLower(Data[I], 2), I]));
+      Data := DecodeEscapeC(Data);
+      CheckAscii(Data);
       Push(PickleStr(BytesToText(Data)));
     end;
-    Ord('T'):
+    Ord('T'), Ord('U'):
     begin
-      Data := ReadBytes(4);
-      N := Int32(UInt32(Data[0]) or (UInt32(Data[1]) shl 8) or
-        (UInt32(Data[2]) shl 16) or
-        (UInt32(Data[3]) shl 24));
-      if N < 0 then
-        raise EPickleError.Create(
-          'BINSTRING pickle has negative byte count');
-      Data := ReadBytes(N);
-      for I := 0 to High(Data) do
-        if Data[I] >= $80 then
-          raise EPickleError.Create(
-            'ordinal not in range(128)');
-      Push(PickleStr(BytesToText(Data)));
-    end;
-    Ord('U'):
-    begin
-      N := ReadByte;
-      Data := ReadBytes(N);
-      for I := 0 to High(Data) do
-        if Data[I] >= $80 then
-          raise EPickleError.Create(
-            'ordinal not in range(128)');
+      if Op = Ord('T') then
+        Size := ReadUIntLE(4)
+      else
+        Size := ReadUIntLE(1);
+      Data := ReadRaw(Int64(Size));
+      CheckAscii(Data);
       Push(PickleStr(BytesToText(Data)));
     end;
     Ord('V'):
     begin
       Line := ReadLineRaw;
       Data := Copy(Line, 0, Length(Line) - 1);
-      Push(PickleStr(RawUnicodeEscapeDecode(Data)));
+      Push(PickleStr(RawUnicodeEscapeDecodeC(Data)));
     end;
-    Ord('X'):
+    Ord('X'), Ord($8C), Ord($8D):
     begin
-      Data := ReadBytes(4);
-      N := UInt32(Data[0]) or (UInt32(Data[1]) shl 8) or
-        (UInt32(Data[2]) shl 16) or
-        (UInt32(Data[3]) shl 24);
-      Push(PickleStr(BytesToText(ReadBytes(N))));
+      if Op = Ord('X') then
+        Size := ReadUIntLE(4)
+      else if Op = $8C then
+        Size := ReadUIntLE(1)
+      else
+        Size := ReadUIntLE(8);
+      if Size > UInt64(High(Int64)) then
+        raise EPickleOverflowError.Create(
+          'BINUNICODE exceeds system''s maximum size of ' +
+          '9223372036854775807 bytes');
+      Data := ReadRaw(Int64(Size));
+      CheckUtf8(Data, True);
+      Push(PickleStr(BytesToText(Data)));
     end;
-    Ord($8C):
+    Ord('B'), Ord('C'), Ord($8E), Ord($96):
     begin
-      N := ReadByte;
-      Push(PickleStr(BytesToText(ReadBytes(N))));
-    end;
-    Ord($8D):
-    begin
-      Data := ReadBytes(8);
-      Bits := 0;
-      for I := 0 to 7 do
-        Bits := Bits or (UInt64(Data[I]) shl (I * 8));
-      if Bits > UInt64(Length(FData)) then
-        raise EPickleError.Create('Ran out of input');
-      Push(PickleStr(BytesToText(ReadBytes(Integer(Bits)))));
-    end;
-    Ord('B'):
-    begin
-      Data := ReadBytes(4);
-      N := UInt32(Data[0]) or (UInt32(Data[1]) shl 8) or
-        (UInt32(Data[2]) shl 16) or
-        (UInt32(Data[3]) shl 24);
-      Push(PickleBytes(ReadBytes(N)));
-    end;
-    Ord('C'):
-    begin
-      N := ReadByte;
-      Push(PickleBytes(ReadBytes(N)));
-    end;
-    Ord($8E):
-    begin
-      Data := ReadBytes(8);
-      Bits := 0;
-      for I := 0 to 7 do
-        Bits := Bits or (UInt64(Data[I]) shl (I * 8));
-      Push(PickleBytes(ReadBytes(Integer(Bits))));
-    end;
-    Ord($96):
-    begin
-      Data := ReadBytes(8);
-      Bits := 0;
-      for I := 0 to 7 do
-        Bits := Bits or (UInt64(Data[I]) shl (I * 8));
-      Push(PickleByteArray(ReadBytes(Integer(Bits))));
+      if Op = Ord('B') then
+        Size := ReadUIntLE(4)
+      else if Op = Ord('C') then
+        Size := ReadUIntLE(1)
+      else
+        Size := ReadUIntLE(8);
+      if Size > UInt64(High(Int64)) then
+      begin
+        if Op = $96 then
+          raise EPickleOverflowError.Create(
+            'BYTEARRAY8 exceeds system''s maximum size of ' +
+            '9223372036854775807 bytes');
+        raise EPickleOverflowError.Create(
+          'BINBYTES exceeds system''s maximum size of ' +
+          '9223372036854775807 bytes');
+      end;
+      { _Unpickler_ReadInto: CPython allocates the object
+        before reading, so an enormous count can fail with
+        MemoryError first (the port checks the input length
+        instead), and even a zero-length read fails when no
+        input is left. }
+      if (Int64(Size) > Int64(Length(FData)) - FPos) or
+        (FPos >= Length(FData)) then
+        raise EUnpicklingError.Create('pickle data was truncated');
+      Data := ReadRaw(Int64(Size));
+      if Op = $96 then
+        Push(PickleByteArray(Data), NewNodeId)
+      else
+        Push(PickleBytes(Data));
     end;
     Ord($97):
-      raise EPickleError.Create(
+      raise EUnpicklingError.Create(
         'pickle stream refers to out-of-band data but no ' +
         '*buffers* argument was given');
     Ord($98):
     begin
       if Length(FStack) = 0 then
-        raise EPickleError.Create('stack underflow in pickle');
-      if FStack[High(FStack)].Kind = pkByteArray then
-        FStack[High(FStack)].Kind := pkBytes;
+        Underflow;
+      case FStack[High(FStack)].Kind of
+        pkByteArray:
+        begin
+          FStack[High(FStack)].Kind := pkBytes;
+          FStackIds[High(FStackIds)] := 0;
+        end;
+        pkBytes: ;
+      else
+        raise EPickleTypeError.Create(Format(
+          'memoryview: a bytes-like object is required, not ''%s''',
+          [PickleTypeName(FStack[High(FStack)])]));
+      end;
     end;
     Ord('t'):
     begin
-      Items := PopMark;
+      Items := Marker;
       V := PickleTuple;
       V.Items := Items;
       Push(V, NewNodeId);
     end;
-    Ord(')'):
-      Push(PickleTuple, NewNodeId);
-    Ord($85):
+    Ord(')'), Ord($85), Ord($86), Ord($87):
     begin
+      if Op = Ord(')') then
+        N := 0
+      else
+        N := Op - $84;
+      if Length(FStack) < N then
+        Underflow;
       V := PickleTuple;
-      SetLength(V.Items, 1);
-      V.Items[0] := FStack[High(FStack)];
-      FStack[High(FStack)] := V;
-      FStackIds[High(FStackIds)] := NewNodeId;
-    end;
-    Ord($86):
-    begin
-      V := PickleTuple;
-      SetLength(V.Items, 2);
-      V.Items[0] := FStack[High(FStack) - 1];
-      V.Items[1] := FStack[High(FStack)];
-      SetLength(FStack, Length(FStack) - 2);
-      SetLength(FStackIds, Length(FStackIds) - 2);
-      Push(V, NewNodeId);
-    end;
-    Ord($87):
-    begin
-      V := PickleTuple;
-      SetLength(V.Items, 3);
-      V.Items[0] := FStack[High(FStack) - 2];
-      V.Items[1] := FStack[High(FStack) - 1];
-      V.Items[2] := FStack[High(FStack)];
-      SetLength(FStack, Length(FStack) - 3);
-      SetLength(FStackIds, Length(FStackIds) - 3);
+      SetLength(V.Items, N);
+      for I := 0 to N - 1 do
+        V.Items[I] := FStack[Length(FStack) - N + I];
+      SetLength(FStack, Length(FStack) - N);
+      SetLength(FStackIds, Length(FStackIds) - N);
       Push(V, NewNodeId);
     end;
     Ord(']'): Push(PickleList, NewNodeId);
@@ -2696,217 +3529,272 @@ begin
     Ord($8F): Push(PickleSet, NewNodeId);
     Ord('l'):
     begin
-      Items := PopMark;
+      Items := Marker;
       V := PickleList;
       V.Items := Items;
       Push(V, NewNodeId);
     end;
     Ord('d'):
     begin
-      Items := PopMark;
-      V := PickleDict;
-      V := V;
+      Items := Marker;
       if (Length(Items) mod 2) <> 0 then
-        raise EPickleError.Create(
-          'DICT requires an even number of items');
+        raise EUnpicklingError.Create('odd number of items for DICT');
+      V := PickleDict;
       for I := 0 to (Length(Items) div 2) - 1 do
+      begin
+        CheckHashable(Items[I * 2]);
         PickleDictSet(V, Items[I * 2], Items[I * 2 + 1]);
+      end;
       Push(V, NewNodeId);
     end;
     Ord($91):
     begin
-      Items := PopMark;
+      Items := Marker;
       V := PickleFrozenSet;
-      V.Items := Items;
+      for I := 0 to High(Items) do
+      begin
+        CheckHashable(Items[I]);
+        Ovf := False;
+        for N := 0 to High(V.Items) do
+          if PickleEqual(Items[I], V.Items[N]) then
+            Ovf := True;
+        if not Ovf then
+          PickleListAppend(V, Items[I]);
+      end;
       Push(V, NewNodeId);
     end;
     Ord('a'):
     begin
-      V := Pop;
-      if FStack[High(FStack)].Kind <> pkList then
-        raise EPickleError.Create(
-          'APPEND requires a list on the stack');
-      PickleListAppend(FStack[High(FStack)], V);
-      SyncMemoForSlot(High(FStack));
+      if Length(FStack) < 2 then
+        Underflow;
+      SetLength(Items, 1);
+      Items[0] := Pop;
+      DoAppend(Items);
     end;
     Ord('e'):
     begin
-      Items := PopMark;
-      if FStack[High(FStack)].Kind <> pkList then
-        raise EPickleError.Create(
-          'APPENDS requires a list on the stack');
-      for I := 0 to High(Items) do
-        PickleListAppend(FStack[High(FStack)], Items[I]);
-      SyncMemoForSlot(High(FStack));
+      Items := Marker;
+      if Length(FStack) = 0 then
+        Underflow;
+      if Length(Items) > 0 then
+        DoAppend(Items);
     end;
     Ord('s'):
     begin
-      V := Pop;
-      KeyVal := Pop;
-      if FStack[High(FStack)].Kind <> pkDict then
-        raise EPickleError.Create(
-          'SETITEM requires a dict on the stack');
-      PickleDictSet(FStack[High(FStack)], KeyVal, V);
-      SyncMemoForSlot(High(FStack));
+      if Length(FStack) < 3 then
+        Underflow;
+      SetLength(Items, 2);
+      Items[1] := Pop;
+      Items[0] := Pop;
+      DoSetItems(Items);
     end;
     Ord('u'):
     begin
-      Items := PopMark;
-      if FStack[High(FStack)].Kind <> pkDict then
-        raise EPickleError.Create(
-          'SETITEMS requires a dict on the stack');
-      if (Length(Items) mod 2) <> 0 then
-        raise EPickleError.Create(
-          'SETITEMS requires an even number of items');
-      for I := 0 to (Length(Items) div 2) - 1 do
-        PickleDictSet(FStack[High(FStack)],
-          Items[I * 2], Items[I * 2 + 1]);
-      SyncMemoForSlot(High(FStack));
+      Items := Marker;
+      if Length(FStack) = 0 then
+        Underflow;
+      if Length(Items) > 0 then
+      begin
+        if (Length(Items) mod 2) <> 0 then
+          raise EUnpicklingError.Create(
+            'odd number of items for SETITEMS');
+        DoSetItems(Items);
+      end;
     end;
     Ord($90):
     begin
-      Items := PopMark;
-      if (FStack[High(FStack)].Kind <> pkSet) and
-        (FStack[High(FStack)].Kind <> pkFrozenSet) then
-        raise EPickleError.Create(
-          'ADDITEMS requires a set on the stack');
-      for I := 0 to High(Items) do
+      Items := Marker;
+      if Length(FStack) = 0 then
+        Underflow;
+      if Length(Items) > 0 then
+        DoAddItems(Items);
+    end;
+    Ord('g'), Ord('p'):
+    begin
+      Line := ReadLineRaw;
+      if Length(Line) < 2 then
+        raise EUnpicklingError.Create('pickle data was truncated');
+      if (Op = Ord('p')) and (Length(FStack) = 0) then
+        Underflow;
+      BigV := PyLongFromString(CStrOfBytes(Line), 10);
+      if not BigTryToInt64(BigV, Idx) then
+        raise EPickleOverflowError.Create(
+          'Python int too large to convert to C ssize_t');
+      if Op = Ord('g') then
+        PushMemo(Idx)
+      else
       begin
-        Found := False;
-        for J := 0 to High(FStack[High(FStack)].Items) do
-          if PickleEqual(Items[I],
-            FStack[High(FStack)].Items[J]) then
-            Found := True;
-        if not Found then
-          PickleListAppend(FStack[High(FStack)], Items[I]);
+        if Idx < 0 then
+          raise EPickleValueError.Create('negative PUT argument');
+        PutTop(Idx);
       end;
-      SyncMemoForSlot(High(FStack));
     end;
-    Ord('g'):
+    Ord('h'): PushMemo(ReadByte);
+    Ord('j'): PushMemo(Int64(ReadUIntLE(4)));
+    Ord('q'), Ord('r'):
     begin
-      Line := ReadLineRaw;
-      Text := BytesToText(Copy(Line, 0, Length(Line) - 1));
-      if not IntFromText(Text, BigV) then
-        raise EPickleError.Create('invalid GET argument');
-      Push(MemoGetWithId(BigToInt64(BigV), MemoNodeTmp),
-        MemoNodeTmp);
-    end;
-    Ord('h'):
-      Push(MemoGetWithId(ReadByte, MemoNodeTmp),
-        MemoNodeTmp);
-    Ord('j'):
-    begin
-      Data := ReadBytes(4);
-      N := UInt32(Data[0]) or (UInt32(Data[1]) shl 8) or
-        (UInt32(Data[2]) shl 16) or
-        (UInt32(Data[3]) shl 24);
-      Push(MemoGetWithId(N, MemoNodeTmp), MemoNodeTmp);
-    end;
-    Ord('p'):
-    begin
-      Line := ReadLineRaw;
-      Text := BytesToText(Copy(Line, 0, Length(Line) - 1));
-      if not IntFromText(Text, BigV) then
-        raise EPickleError.Create('invalid PUT argument');
-      if BigSign(BigV) < 0 then
-        raise EPickleError.Create('negative PUT argument');
-      MemoPut(BigToInt64(BigV), FStack[High(FStack)], FStackIds[High(FStackIds)]);
-    end;
-    Ord('q'):
-      MemoPut(ReadByte, FStack[High(FStack)], FStackIds[High(FStackIds)]);
-    Ord('r'):
-    begin
-      Data := ReadBytes(4);
-      N := UInt32(Data[0]) or (UInt32(Data[1]) shl 8) or
-        (UInt32(Data[2]) shl 16) or
-        (UInt32(Data[3]) shl 24);
-      MemoPut(N, FStack[High(FStack)], FStackIds[High(FStackIds)]);
+      if Op = Ord('q') then
+        Idx := ReadByte
+      else
+        Idx := Int64(ReadUIntLE(4));
+      if Length(FStack) = 0 then
+        Underflow;
+      PutTop(Idx);
     end;
     Ord($94):
-      MemoPut(MemoCount, FStack[High(FStack)], FStackIds[High(FStackIds)]);
+    begin
+      if Length(FStack) = 0 then
+        Underflow;
+      PutTop(MemoCount);
+    end;
     Ord('R'):
       DoReduce;
     Ord('c'):
     begin
-      Line := ReadLineRaw;
-      Text := BytesToText(Copy(Line, 0, Length(Line) - 1));
-      Line := ReadLineRaw;
-      if (FProto < 3) and (Text = '__builtin__') then
-        Text := 'builtins';
-      V := PickleGlobal(Text,
-        BytesToText(Copy(Line, 0, Length(Line) - 1)));
-      Push(V);
+      ModName := ReadGlobalName(False);
+      Name := ReadGlobalName(False);
+      if (FProto < 3) and (ModName = '__builtin__') then
+        ModName := 'builtins';
+      Push(PickleGlobal(ModName, Name));
     end;
     Ord($93):
     begin
       V := Pop;
       KeyVal := Pop;
       if (V.Kind <> pkStr) or (KeyVal.Kind <> pkStr) then
-        raise EPickleError.Create('STACK_GLOBAL requires str');
+        raise EUnpicklingError.Create('STACK_GLOBAL requires str');
       Push(PickleGlobal(KeyVal.StringValue, V.StringValue));
     end;
     Ord($82), Ord($83), Ord($84):
     begin
       if Op = $82 then
-        N := ReadByte
+        X := ReadByte
       else if Op = $83 then
-      begin
-        Data := ReadBytes(2);
-        N := Data[0] or (Data[1] shl 8);
-      end
+        X := Int64(ReadUIntLE(2))
       else
-      begin
-        Data := ReadBytes(4);
-        N := Int32(UInt32(Data[0]) or
-          (UInt32(Data[1]) shl 8) or
-          (UInt32(Data[2]) shl 16) or
-          (UInt32(Data[3]) shl 24));
-      end;
-      if N <= 0 then
-        raise EPickleError.Create('EXT specifies code <= 0');
-      raise EPickleError.Create(Format(
-        'unregistered extension code %d', [N]));
+        X := Int32(UInt32(ReadUIntLE(4)));
+      if X <= 0 then
+        raise EUnpicklingError.Create('EXT specifies code <= 0');
+      raise EPickleValueError.Create(Format(
+        'unregistered extension code %d', [X]));
     end;
     Ord($80):
     begin
       N := ReadByte;
-      if (N < 0) or (N > 5) then
-        raise EPickleError.Create(Format(
+      if N > 5 then
+        raise EPickleValueError.Create(Format(
           'unsupported pickle protocol: %d', [N]));
       FProto := N;
     end;
     Ord($95):
     begin
-      Data := ReadBytes(8);
-      FrameSize := UInt64(Data[0]) or
-        (UInt64(Data[1]) shl 8) or
-        (UInt64(Data[2]) shl 16) or
-        (UInt64(Data[3]) shl 24) or
-        (UInt64(Data[4]) shl 32) or
-        (UInt64(Data[5]) shl 40) or
-        (UInt64(Data[6]) shl 48) or
-        (UInt64(Data[7]) shl 56);
-      if (FFrameEnd >= 0) and (FPos < FFrameEnd) then
-        raise EPickleError.Create(
-          'beginning of a new frame before end of current frame');
-      FFrameEnd := FPos + Int64(FrameSize);
+      { load_frame: the frame must be fully present; its
+        contents are then read as ordinary opcodes. }
+      Size := ReadUIntLE(8);
+      if Size > UInt64(High(Int64)) then
+        raise EPickleOverflowError.Create(
+          'FRAME length exceeds system''s maximum of ' +
+          '9223372036854775807 bytes');
+      ReadRaw(Int64(Size));
+      FPos := FPos - Int64(Size);
     end;
     Ord('P'), Ord('Q'):
-      raise EPickleError.Create(
-        'unsupported persistent id encountered');
+      raise EUnpicklingError.Create(
+        'A load persistent id instruction was encountered, ' +
+        'but no persistent_load function was specified.');
     Ord('b'):
-      raise EPickleError.Create(
-        'unsupported pickle opcode: BUILD');
-    Ord('i'), Ord('o'):
-      raise EPickleError.Create(Format(
-        'unsupported pickle opcode: %s', [Chr(Op)]));
+    begin
+      { load_build with the default __setstate__: none of the
+        value-model types has __setstate__ or a __dict__. }
+      if Length(FStack) < 2 then
+        Underflow;
+      V := Pop;
+      Cls := FStack[High(FStack)];
+      if Cls.Kind = pkGlobal then
+        raise EUnpicklingError.Create(Format(
+          'BUILD of %s.%s is not supported by this port',
+          [Cls.GlobalModule, Cls.GlobalName]));
+      KeyVal := PickleNone;
+      Ovf := False;
+      if (V.Kind = pkTuple) and (Length(V.Items) = 2) then
+      begin
+        KeyVal := V.Items[1];
+        V := V.Items[0];
+        Ovf := True;
+      end;
+      if V.Kind <> pkNone then
+      begin
+        if V.Kind <> pkDict then
+          raise EUnpicklingError.Create('state is not a dictionary');
+        raise EPickleAttributeError.Create(Format(
+          '''%s'' object has no attribute ''__dict__''',
+          [PickleTypeName(Cls)]));
+      end;
+      if Ovf then
+      begin
+        if KeyVal.Kind <> pkDict then
+          raise EUnpicklingError.Create(
+            'slot state is not a dictionary');
+        if Length(KeyVal.Keys) > 0 then
+        begin
+          if KeyVal.Keys[0].Kind <> pkStr then
+            raise EPickleTypeError.Create(Format(
+              'attribute name must be string, not ''%s''',
+              [PickleTypeName(KeyVal.Keys[0])]));
+          raise EPickleAttributeError.Create(Format(
+            '''%s'' object has no attribute ''%s''',
+            [PickleTypeName(Cls), KeyVal.Keys[0].StringValue]));
+        end;
+      end;
+    end;
+    Ord('o'):
+    begin
+      Items := Marker;
+      if Length(Items) < 1 then
+        Underflow;
+      Cls := Items[0];
+      if Cls.Kind <> pkGlobal then
+        raise EPickleTypeError.Create(Format(
+          '''%s'' object is not callable', [PickleTypeName(Cls)]));
+      raise EUnpicklingError.Create(Format(
+        'OBJ instantiation of %s.%s is not supported by this port',
+        [Cls.GlobalModule, Cls.GlobalName]));
+    end;
+    Ord('i'):
+    begin
+      Marker;
+      ModName := ReadGlobalName(True);
+      Name := ReadGlobalName(True);
+      raise EUnpicklingError.Create(Format(
+        'INST instantiation of %s.%s is not supported by this port',
+        [ModName, Name]));
+    end;
     Ord($81), Ord($92):
-      raise EPickleError.Create(Format(
-        'unsupported pickle opcode: %s',
-        [Chr(Op)]));
+    begin
+      if Op = $92 then
+        Pop;
+      Pop;
+      Cls := Pop;
+      if Op = $81 then
+        Text := 'NEWOBJ'
+      else
+        Text := 'NEWOBJ_EX';
+      if Cls.Kind <> pkGlobal then
+        raise EUnpicklingError.Create(Format(
+          '%s class argument must be a type, not %s',
+          [Text, PickleTypeName(Cls)]));
+      raise EUnpicklingError.Create(Format(
+        '%s of %s.%s is not supported by this port',
+        [Text, Cls.GlobalModule, Cls.GlobalName]));
+    end;
   else
-    raise EPickleError.Create(Format(
-      'unsupported pickle opcode: %s', [Chr(Op)]));
+    if (Op >= $20) and (Op <= $7E) and (Op <> Ord('''')) and
+      (Op <> Ord('\')) then
+      raise EUnpicklingError.Create(Format(
+        'invalid load key, ''%s''.', [Chr(Op)]))
+    else
+      raise EUnpicklingError.Create(Format(
+        'invalid load key, ''\x%s''.', [HexLower(Op, 2)]));
   end;
 end;
 

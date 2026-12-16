@@ -444,6 +444,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   primitive type subset (protocols 0-5, byte-identical dumps
   modulo shared-subobject memoization), 829/829 tests plain
   + checked.
+  Depth pass 2026-12-16: unpickler errors transliterated
+  from Modules/_pickle.c with CPython-recorded goldens for
+  malformed/truncated input, shared and recursive
+  structures, unpicklable objects and global references
+  (src/pickle_error_goldens.py), 2453/2453 tests plain +
+  checked.
   **Getpass done 2026-12-12** (79th unit overall; see
   NOTICE.md): CPython 3.12 getpass subset (getuser cascade
   + getpwuid, tty echo-off prompt with stdin fallback),

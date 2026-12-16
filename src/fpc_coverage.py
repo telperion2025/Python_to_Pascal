@@ -121,7 +121,7 @@ REPO_MODULES = {
     "lzma": ("Lzma", "subset", "XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE"),
     "sched": ("Sched", "subset", "heap scheduler with injectable clock/delay; Pointer-arg actions; single-threaded"),
     "mmap": ("Mmap", "subset", "file/anonymous/raw mappings over FpMmap; Linux mremap resize; see NOTICE"),
-    "pickle": ("Pickle", "subset", "protocols 0-5 primitive types both directions; tree values, REDUCE subset; see NOTICE"),
+    "pickle": ("Pickle", "subset", "protocols 0-5 primitive types both directions; tree values, REDUCE subset; C-accelerator error messages; see NOTICE"),
     "getpass": ("Getpass", "subset", "getuser cascade + getpwuid; tty echo-off prompt with stdin fallback; see NOTICE"),
     "mailbox": ("Mailbox", "subset", "mbox/MMDF over _singlefileMailbox; raw header-line messages; no Maildir/MH/Babyl; see NOTICE"),
     "copy": ("Copy", "subset", "shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE"),

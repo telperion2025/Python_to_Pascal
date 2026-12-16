@@ -528,6 +528,216 @@ begin
   end;
 end;
 
+
+{$I pickle_goldens.inc}
+
+{ ---- CPython-recorded error and structure goldens ---- }
+
+function LoadOutcome(const Data: TByteArray; out ErrName,
+  ErrMsg: string; out V: TPickleValue): Boolean;
+begin
+  ErrName := '';
+  ErrMsg := '';
+  V := PickleNone;
+  try
+    V := PickleLoads(Data);
+    Result := True;
+  except
+    on E: Exception do
+    begin
+      ErrName := PickleErrorName(E);
+      ErrMsg := E.Message;
+      Result := False;
+    end;
+  end;
+end;
+
+procedure CheckMalformed;
+var
+  I: Integer;
+  Ok: Boolean;
+  GotName, GotMsg: string;
+  V: TPickleValue;
+begin
+  for I := 0 to MalformedCount - 1 do
+    with MalformedCases[I] do
+    begin
+      Ok := LoadOutcome(BytesFromHex(Hex), GotName, GotMsg, V);
+      if ValueHex <> '' then
+      begin
+        Check(Ok, Name + ' loads like CPython (got ' + GotName +
+          ': ' + GotMsg + ')');
+        if Ok then
+          Check(PickleEqual(PickleLoads(BytesFromHex(ValueHex)), V),
+            Name + ' value golden');
+      end
+      else
+      begin
+        CheckStr(ErrName, GotName, Name + ' error class golden');
+        CheckStr(ErrMsg, GotMsg, Name + ' error message golden');
+      end;
+    end;
+end;
+
+{ Every proper prefix of every golden stream: CPython raises
+  EOFError when the cut falls where an opcode is expected and
+  UnpicklingError('pickle data was truncated') inside one. }
+procedure CheckTruncations;
+var
+  P, I, N, Bad: Integer;
+  Data: TByteArray;
+  EofSet, GotName, GotMsg, ExpName, ExpMsg, First: string;
+  V: TPickleValue;
+begin
+  for P := 0 to 5 do
+    for I := 0 to CaseCount - 1 do
+    begin
+      Data := BytesFromHex(HexFor(P, I));
+      EofSet := ',' + TruncEof[P * CaseCount + I] + ',';
+      Bad := 0;
+      First := '';
+      for N := 0 to Length(Data) - 1 do
+      begin
+        if Pos(',' + IntToStr(N) + ',', EofSet) > 0 then
+        begin
+          ExpName := 'EOFError';
+          ExpMsg := 'Ran out of input';
+        end
+        else
+        begin
+          ExpName := 'UnpicklingError';
+          ExpMsg := 'pickle data was truncated';
+        end;
+        if LoadOutcome(Copy(Data, 0, N), GotName, GotMsg, V) or
+          (GotName <> ExpName) or (GotMsg <> ExpMsg) then
+        begin
+          Inc(Bad);
+          if First = '' then
+            First := Format(' (first: %d bytes -> %s: %s)',
+              [N, GotName, GotMsg]);
+        end;
+      end;
+      Check(Bad = 0, Format('%s proto %d: %d truncated prefixes ' +
+        'raise CPython''s error%s', [CaseName(I), P, Length(Data), First]));
+    end;
+end;
+
+procedure CheckShared;
+var
+  I: Integer;
+  Ok: Boolean;
+  GotName, GotMsg: string;
+  V: TPickleValue;
+begin
+  for I := 0 to SharedCount - 1 do
+    with SharedCases[I] do
+    begin
+      Ok := LoadOutcome(BytesFromHex(Hex), GotName, GotMsg, V);
+      Check(Ok, Format('%s proto %d loads (got %s: %s)',
+        [Name, Proto, GotName, GotMsg]));
+      if not Ok then
+        Continue;
+      Check(PickleEqual(PickleLoads(BytesFromHex(UnsharedHex)), V),
+        Format('%s proto %d equals its unshared copy', [Name, Proto]));
+      Check(PickleEqual(PickleLoads(PickleDumps(V, Proto)), V),
+        Format('%s proto %d re-dump roundtrip', [Name, Proto]));
+    end;
+end;
+
+{ Port deviation (documented): CPython rebuilds these cycles;
+  the tree value model refuses them with EUnpicklingError
+  instead of returning a silently truncated copy. }
+procedure CheckRecursive;
+var
+  I: Integer;
+  GotName, GotMsg: string;
+  V: TPickleValue;
+begin
+  for I := 0 to RecursiveCount - 1 do
+    with RecursiveCases[I] do
+    begin
+      Check(not LoadOutcome(BytesFromHex(Hex), GotName, GotMsg, V),
+        Format('%s proto %d is refused', [Name, Proto]));
+      CheckStr('UnpicklingError', GotName,
+        Format('%s proto %d error class', [Name, Proto]));
+      Check(Pos('cannot load a self-referencing structure', GotMsg) = 1,
+        Format('%s proto %d self-reference message (got %s)',
+        [Name, Proto, GotMsg]));
+    end;
+end;
+
+{ Port deviation (documented): objects outside the value
+  model are refused with EUnpicklingError; nothing is
+  imported or called (one stream reduces to os.system). }
+procedure CheckForeign;
+var
+  I: Integer;
+  GotName, GotMsg: string;
+  V: TPickleValue;
+begin
+  for I := 0 to ForeignCount - 1 do
+    with ForeignCases[I] do
+    begin
+      Check(not LoadOutcome(BytesFromHex(Hex), GotName, GotMsg, V),
+        Format('%s proto %d is refused', [Name, Proto]));
+      CheckStr('UnpicklingError', GotName,
+        Format('%s proto %d error class (%s)', [Name, Proto, GotMsg]));
+      Check(Pos('not supported by this port', GotMsg) +
+        Pos('unsupported REDUCE', GotMsg) > 0,
+        Format('%s proto %d names the unsupported construct (%s)',
+        [Name, Proto, GotMsg]));
+    end;
+end;
+
+procedure CheckGlobalRefs;
+var
+  I: Integer;
+  Ok: Boolean;
+  GotName, GotMsg: string;
+  V: TPickleValue;
+begin
+  for I := 0 to GlobalRefCount - 1 do
+    with GlobalRefCases[I] do
+    begin
+      Ok := LoadOutcome(BytesFromHex(Hex), GotName, GotMsg, V);
+      Check(Ok and (V.Kind = pkGlobal),
+        Format('%s proto %d loads as a global reference (%s: %s)',
+        [Name, Proto, GotName, GotMsg]));
+      CheckStr(Module + '.' + GlobalName,
+        V.GlobalModule + '.' + V.GlobalName,
+        Format('%s proto %d global name', [Name, Proto]));
+    end;
+end;
+
+procedure CheckGlobalDumps;
+var
+  I: Integer;
+  Got, GotName, GotMsg: string;
+begin
+  for I := 0 to GlobalCount - 1 do
+    with GlobalCases[I] do
+    begin
+      Got := '';
+      GotName := '';
+      GotMsg := '';
+      try
+        Got := HexOf(PickleDumps(PickleGlobal(Module, Name), Proto));
+      except
+        on E: Exception do
+        begin
+          GotName := PickleErrorName(E);
+          GotMsg := E.Message;
+        end;
+      end;
+      CheckStr(Hex, Got, Format('global %s.%s dumps proto %d golden',
+        [Module, Name, Proto]));
+      CheckStr(ErrName, GotName, Format('global %s.%s proto %d ' +
+        'error class golden', [Module, Name, Proto]));
+      CheckStr(ErrMsg, GotMsg, Format('global %s.%s proto %d ' +
+        'error message golden', [Module, Name, Proto]));
+    end;
+end;
+
 var
   I, P: Integer;
   V, Back: TPickleValue;
@@ -555,15 +765,20 @@ begin
   ResetCatch;
   try PickleLoads(BytesFromHex('80044e'));
   except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  CheckStr('EPickleError', EClass, 'truncated class golden');
+    begin Caught := True; EMsg := Ex.Message; EClass := PickleErrorName(Ex); end; end;
+  { CPython raises EOFError here (pickle.loads(bytes.fromhex(
+    '80044e'))); the class name was recorded wrongly before. }
+  CheckStr('EOFError', EClass, 'truncated class golden');
   CheckStr('Ran out of input', EMsg, 'truncated msg golden');
 
   ResetCatch;
   try PickleLoads(BytesFromHex('ff2e'));
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  CheckStr('unsupported pickle opcode: ' + Chr(255),
+  { CPython 3.12: pickle.loads(b'\xff.') raises
+    UnpicklingError("invalid load key, '\xff'."); the earlier
+    expected text was not CPython's. }
+  CheckStr('invalid load key, ''\xff''.',
     EMsg, 'bad opcode msg golden');
 
   ResetCatch;
@@ -592,6 +807,14 @@ begin
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
   CheckStr('Ran out of input', EMsg, 'empty input msg golden');
+
+  CheckMalformed;
+  CheckTruncations;
+  CheckShared;
+  CheckRecursive;
+  CheckForeign;
+  CheckGlobalRefs;
+  CheckGlobalDumps;
 
   if TestFinish <> 0 then
     Halt(1);
