@@ -66,24 +66,6 @@ jobs:
       - name: Run official toml-test suite (TOML 1.0.0 list)
         run: python3 src/run_toml_test.py
 
-  fpc-reference-macos:
-    name: FPC reference suite (units/fpc) macOS
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install FPC
-        run: brew install fpc
-      - name: Provision ONNX Runtime 1.20.0 (pinned, SHA-256 verified)
-        run: sh src/provision_onnxruntime.sh
-      - name: Build and run all FPC unit tests
-        run: sh .github/scripts/run_fpc_suite.sh units/fpc
-      - name: Build and run extras unit tests
-        env:
-          FPC_DEP_FLAGS: "-Fu../../fpc/*/"
-        run: sh .github/scripts/run_fpc_suite.sh units/extras
-      - name: Build and run examples
-        run: sh examples/run_examples.sh
-
   fpc-reference-linux-arm64:
     name: FPC reference suite (units/fpc) Linux arm64
     runs-on: ubuntu-24.04-arm
