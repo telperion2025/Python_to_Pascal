@@ -110,7 +110,7 @@ harness) and MicroPython-style electronics work.
 | 2 | shlex | Shlex | Done (full shlex class + split/quote/join; see NOTICE) |
 | 2 | tomllib | TomlLib | Subset (TOML 1.0 core; datetimes as text; see NOTICE) |
 | 2 | difflib | DiffLib | Subset (SequenceMatcher + unified_diff + close matches; no Differ/HtmlDiff) |
-| 3 | calendar | Calendar | Subset (core math + Calendar/TextCalendar; no HTML/locale) |
+| 3 | calendar | Calendar | Subset (whole module incl. HTMLCalendar; no Locale*Calendar/main(); see NOTICE) |
 | 3 | cmath | CMath | Done (full module incl. special-value tables; see NOTICE) |
 | 3 | zoneinfo | ZoneInfo | Subset (TZif + PEP 495 lookup + POSIX footer rules; see NOTICE) |
 | 2 | logging | Logging | Subset (core loggers/handlers/formatters; see NOTICE) |
@@ -815,6 +815,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   scripts of lexer operations, recorded with debug output) plus
   a real-file sourcehook test; shlex promoted from usable to
   solid.
+  **Calendar depth pass 2026-12-16**: Lib/calendar.py
+  re-transliterated (HTMLCalendar incl. formatyearpage, the
+  yeardates/days2/dayscalendar layouts, module-level state and
+  pr* functions, IllegalMonthError/IllegalWeekdayError,
+  datetime's errors for out-of-range dates, negative-year
+  leapdays); 2803/2803 tests from 2778 CPython 3.12.13-recorded
+  goldens (src/calendar_goldens.py) plus a pr* output test;
+  calendar promoted from usable to solid (locale calendars and
+  main() remain documented gaps).
 
 ## Roadmap priorities (2026-12-11 review)
 
