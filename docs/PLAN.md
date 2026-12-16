@@ -790,6 +790,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   differential clean. tkinter reclassified out of
   scope (GUI/Tcl backend, no portable core); coverage
   now reads missing 0, needs backend 0.
+  **Binascii done 2026-12-16** (135th unit overall; see
+  NOTICE.md): full CPython 3.12 binascii transliterated
+  from Modules/binascii.c + Python/pystrhex.c (uu, base64
+  with strict_mode, qp, hex with sep/bytes_per_sep,
+  crc_hqx, crc32); 5629/5629 tests plain + checked from
+  CPython 3.12.13-recorded goldens
+  (src/binascii_goldens.py); binascii promoted from
+  usable to solid (first "usable to solid" pass).
 
 ## Roadmap priorities (2026-12-11 review)
 

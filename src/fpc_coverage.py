@@ -36,7 +36,7 @@ REPO_MODULES = {
     "graphlib": ("GraphLib", "subset", "TopologicalSorter string-node subset; materialized static_order"),
     "shlex": ("Shlex", "subset", "string split/quote/join + string lexer; no streams/punctuation"),
     "base64": ("Base64", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
-    "binascii": ("Base64", "subset", "only base64-related binascii paths; no full binascii suite"),
+    "binascii": ("Binascii", "full", "all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE"),
     "codecs": ("Codecs", "subset", "registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib; incremental buffering; namereplace/bz2/uu/quopri gaps per NOTICE"),
     "encodings": ("Encodings", "subset", "48 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc/iso2022/gb/big5/hz/johab) per NOTICE"),
     "ast": ("Ast", "subset", "lexer + recursive-descent parser subset to TJsonValue trees + ast.dump; match/type-params syntax gap per NOTICE"),
@@ -170,11 +170,11 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse base64 collections colorsys configparser fnmatch fractions
+    "solid": """argparse base64 binascii collections colorsys configparser fnmatch fractions
         genericpath hashlib hmac html json lzma math mimetypes netrc ntpath
         nturl2path plistlib posixpath quopri re secrets stat statistics string
         stringprep struct tomllib urllib""",
-    "usable": """abc array ast binascii bisect calendar cmath cmd code codecs concurrent
+    "usable": """abc array ast bisect calendar cmath cmd code codecs concurrent
         contextlib contextvars copy copyreg csv dataclasses datetime dbm decimal
         difflib email encodings enum filecmp fileinput functools getpass glob
         graphlib gzip heapq html.parser http inspect ipaddress itertools logging
