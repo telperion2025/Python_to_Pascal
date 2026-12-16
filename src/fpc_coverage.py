@@ -158,7 +158,7 @@ REPO_MODULES = {
 # Status (which says how much of the module's API exists). Criteria:
 #   solid        commonly used API present; broad tests against recorded
 #                CPython 3.12 output incl. error paths; runs in all CI jobs
-#                (Linux, checked build, macOS, Windows).
+#                (Linux x64 + arm64, checked build, Windows).
 #   usable       what exists matches CPython and is tested, but there are
 #                API gaps or adaptations a caller will meet (value-model
 #                stand-ins, explicit registration, missing common functions),
@@ -395,7 +395,7 @@ def render() -> str:
         "",
         "| Maturity (repo ports) | Count | Meaning |",
         "| --- | ---: | --- |",
-        f"| solid | {mcounts['solid']} | commonly used API present; broad CPython-recorded tests incl. error paths; passes on Linux, macOS and Windows |",
+        f"| solid | {mcounts['solid']} | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |",
         f"| usable | {mcounts['usable']} | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |",
         f"| experimental | {mcounts['experimental']} | model/core/binding without the piece most callers need, or very thin tests; API may change |",
         "",
