@@ -1,5 +1,9 @@
 # Handover — for the next programmer
 
+> **Newer:** `docs/PROJECT-HANDOVER.md` (16 Dec 2026) has the current state,
+> CI rules (pull requests only, six required checks) and open work. Counts
+> below are older.
+
 Welcome. This file is the operational handover for the Python_to_Pascal
 project: what state the repo is in, how to build and test everything,
 the traps that will bite you (several already bit us, repeatedly), and
