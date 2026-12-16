@@ -798,6 +798,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   CPython 3.12.13-recorded goldens
   (src/binascii_goldens.py); binascii promoted from
   usable to solid (first "usable to solid" pass).
+  **CMath depth pass 2026-12-16**: cmathmodule.c
+  re-transliterated in full (7x7 special-value tables,
+  errno -> ValueError/OverflowError rules, log with base,
+  isclose checks, constants) over a portable fdlibm libm
+  (fdlibm.inc); 8059/8059 tests plain + checked from CPython
+  3.12.13-recorded goldens (src/cmath_goldens.py, includes
+  every cmath_testcases.txt argument); cmath promoted from
+  usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
