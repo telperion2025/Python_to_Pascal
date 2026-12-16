@@ -72,7 +72,7 @@ REPO_MODULES = {
     "pprint": ("PPrint", "subset", "pformat over TJsonValue; no bytes/tuples/sets/dataclasses"),
     "cmath": ("CMath", "full", "all functions + constants incl. inf/nan special tables and errno rules; portable fdlibm libm; see NOTICE"),
     "colorsys": ("ColorSys", "full", "all six conversions + constants; out-param tuple returns"),
-    "calendar": ("Calendar", "subset", "isleap/weekday/monthrange + Calendar/TextCalendar; no HTML/locale"),
+    "calendar": ("Calendar", "subset", "whole module incl. HTMLCalendar, year layouts, module state and errors; no Locale*Calendar/main(); see NOTICE"),
     "difflib": ("DiffLib", "subset", "SequenceMatcher + unified_diff + get_close_matches; no Differ/HtmlDiff"),
     "fractions": ("Fractions", "subset", "BigNum-backed rationals; details per NOTICE"),
     "functools": ("FunctUtils", "subset", "reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred"),
@@ -170,11 +170,11 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse base64 binascii cmath collections colorsys configparser fnmatch fractions
+    "solid": """argparse base64 binascii calendar cmath collections colorsys configparser fnmatch fractions
         genericpath hashlib hmac html json lzma math mimetypes netrc ntpath
         nturl2path plistlib posixpath quopri re secrets shlex stat statistics string
         stringprep struct tomllib urllib""",
-    "usable": """abc array ast bisect calendar cmd code codecs concurrent
+    "usable": """abc array ast bisect cmd code codecs concurrent
         contextlib contextvars copy copyreg csv dataclasses datetime dbm decimal
         difflib email encodings enum filecmp fileinput functools getpass glob
         graphlib gzip heapq html.parser http inspect ipaddress itertools logging

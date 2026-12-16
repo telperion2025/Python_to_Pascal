@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 33 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 70 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 34 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 69 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -53,7 +53,7 @@ Total inventoried public module names: **212**.
 | `builtins` | out of scope | — | — | not currently targeted | curated scope |
 | `bz2` | RTL already | — | BZip2 | FPC BZip2 streams; no Python bz2 API match | curated FPC RTL/FCL |
 | `cProfile` | out of scope | — | — | not currently targeted | curated scope |
-| `calendar` | subset | usable | Calendar | isleap/weekday/monthrange + Calendar/TextCalendar; no HTML/locale | units/fpc + per-unit NOTICE/header |
+| `calendar` | subset | solid | Calendar | whole module incl. HTMLCalendar, year layouts, module state and errors; no Locale*Calendar/main(); see NOTICE | units/fpc + per-unit NOTICE/header |
 | `cgi` | out of scope | — | — | not currently targeted | curated scope |
 | `cgitb` | out of scope | — | — | not currently targeted | curated scope |
 | `chunk` | out of scope | — | — | not currently targeted | curated scope |
