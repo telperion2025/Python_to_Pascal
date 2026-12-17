@@ -110,7 +110,7 @@ REPO_MODULES = {
     "statistics": ("Statistics", "subset", "incl. NormalDist; scope per NOTICE"),
     "struct": ("Struct", "subset", "binary pack/unpack; documented boundaries"),
     "telnetlib": ("TelnetX", "subset", "telnet protocol + VT100 subset; event model; transports behind NetX"),
-    "textwrap": ("TextWrap", "subset", "wrap/fill/shorten/dedent/indent; ASCII-only gaps"),
+    "textwrap": ("TextWrap", "full", "TextWrapper wrap/fill + wrap/fill/shorten/dedent/indent on code points with Unicode 15 classes; see NOTICE"),
     "tomllib": ("TomlLib", "subset", "TOML 1.0 core subset; datetimes as canonical text; Int64"),
     "zoneinfo": ("ZoneInfo", "subset", "TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend"),
     "mimetypes": ("Mimetypes", "subset", "CPython 3.12 tables + guess/add/read; no Windows registry; see NOTICE"),
@@ -173,14 +173,14 @@ for _label, _mods in {
     "solid": """argparse base64 binascii calendar cmath collections colorsys configparser difflib fnmatch fractions
         genericpath hashlib hmac html json lzma math mimetypes netrc ntpath
         nturl2path plistlib posixpath quopri re secrets shlex stat statistics string
-        stringprep struct tomllib urllib""",
+        stringprep struct textwrap tomllib urllib""",
     "usable": """abc array ast bisect cmd code codecs concurrent
         contextlib contextvars copy copyreg csv dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput functools getpass glob
         graphlib gzip heapq html.parser http inspect ipaddress itertools logging
         mailbox mmap numbers operator os pathlib pickle pickletools platform
         pprint random reprlib sched select selectors shelve shutil signal
-        sqlite3 subprocess sysconfig tarfile tempfile textwrap threading timeit
+        sqlite3 subprocess sysconfig tarfile tempfile threading timeit
         typing warnings wave wsgiref xml zipapp zipfile zoneinfo""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
         multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib

@@ -831,6 +831,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   anchors); character mode now splits str into code points;
   1302 CPython 3.12.13-recorded goldens (src/difflib_goldens.py);
   1339/1339 tests; difflib promoted from usable to solid.
+  **TextWrap depth pass 2026-12-17**: the unit now works on code
+  points; \w, \d and str.isspace come from Unicode 15.0.0 range
+  tables (src/textwrap_ucd.py, checked against re); wordsep_re and
+  sentence endings are matched step by step as in CPython;
+  TextWrapperSplitChunks exposes _split_chunks, ShortenWith takes a
+  full TextWrapper, TextWrapNoMaxLines stands for max_lines=None;
+  2580 CPython 3.12.13-recorded goldens (src/textwrap_goldens.py);
+  2633/2633 tests; textwrap promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
