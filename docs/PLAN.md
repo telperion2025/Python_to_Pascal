@@ -844,6 +844,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   (comparator for key=); NaN-safe float compares; 3004 CPython
   3.12.13-recorded goldens (src/heapq_goldens.py) over floats and
   str; 3071/3071 tests; heapq promoted from usable to solid.
+  **GraphLib depth pass 2026-12-17**: generic TTopologicalSorterG<T>
+  (hash/eq/repr functions, hash-table lookup) for any node type, with
+  string and int specializations; exact CPython str repr in error
+  messages; 2702 CPython 3.12.13-recorded goldens
+  (src/graphlib_goldens.py); 2748/2748 tests; graphlib promoted from
+  usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
