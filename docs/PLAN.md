@@ -81,7 +81,7 @@ seams.
 | 2 | itertools | IterUtils | Subset (eager bounded/materialised + documented gaps) |
 | 2 | argparse | ArgParse | Subset (FPC core + ergonomic output; see NOTICE documented gaps) |
 | 2 | base64 | Base64 | Partial (b64/b32/b32hex/b16; no a85/b85, no legacy uu/xx, no file helpers) |
-| 2 | functools | FunctUtils | Partial (reduce/partial/cmp_to_key/LRU; other hooks deferred) |
+| 2 | functools | FunctUtils | Partial (reduce/partial/lru_cache/cmp_to_key/total_ordering/singledispatch/update_wrapper; no cached_property/partialmethod) |
 | 2 | json | Json | Partial (parse/dump core) |
 | 2 | csv | Csv | Subset (DictReader/Writer + Sniffer subset; documented gaps) |
 | 2 | struct | Struct | Full (binary pack/unpack) |
@@ -860,6 +860,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   list/dict/str built-ins); float floordiv/mod fixed (exact fmod);
   6110 CPython 3.12.13-recorded goldens (src/operator_goldens.py);
   6165/6165 tests; operator promoted from usable to solid.
+  **FunctUtils depth pass 2026-12-17**: value-model veneer with
+  partial (*args/**keywords, flattening), lru_cache/cache (C key
+  rules, typed, cache_info/cache_clear), cmp_to_key, total_ordering,
+  singledispatch and update_wrapper; reduce message corrected to
+  'empty iterable'; 10,844 CPython 3.12.13-recorded goldens
+  (src/functools_goldens.py); 10,882/10,882 tests; functools
+  promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

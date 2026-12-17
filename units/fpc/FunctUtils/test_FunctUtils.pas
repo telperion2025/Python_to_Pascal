@@ -2,13 +2,20 @@ program test_FunctUtils;
 
 { Console test runner for the FunctUtils unit.
   Golden values were generated from real CPython 3.12 (Lib/functools.py)
-  on 2026-12-06. Exits 0 on success, 1 on failure. }
+  on 2026-12-06. Since 2026-12-17 functools_goldens.inc
+  (src/functools_goldens.py, recorded from CPython 3.12.13) drives
+  the value-model veneer: reduce, partial, lru_cache, cmp_to_key,
+  total_ordering, singledispatch and update_wrapper, including their
+  error paths; TestGoldens checks them all. Exits 0 on success, 1 on
+  failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, MathX, FunctUtils;
+  SysUtils, MathX, Json, PyOperator, FunctUtils;
+
+{$I functools_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -85,6 +92,567 @@ function CountingSquare(const X: Double): Double;
 begin
   Inc(SquareCalls);
   Result := X * X;
+end;
+
+{ --- CPython-recorded goldens (functools_goldens.inc) --- }
+
+var
+  CallLog: TJsonValueArray;
+
+function ExcName(E: Exception): string;
+begin
+  if (E is EFunctTypeError) or (E is EOperatorTypeError) then
+    Result := 'TypeError'
+  else if (E is EFunctValueError) or (E is EOperatorValueError) then
+    Result := 'ValueError'
+  else if (E is EFunctAttributeError) or (E is EOperatorAttributeError) then
+    Result := 'AttributeError'
+  else
+    Result := E.ClassName;
+end;
+
+function ErrText(E: Exception): string;
+begin
+  Result := 'E:' + ExcName(E) + ':' + E.Message;
+end;
+
+function Dump(const V: TJsonValue): string;
+begin
+  Result := JsonDump(V, -1, True);
+end;
+
+function KwToJson(const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := JsonObject(Kw.Names, Kw.Values);
+end;
+
+function JsonToKw(const V: TJsonValue): TPyKwArgs;
+begin
+  Result := MakeKw(V.Keys, V.Values);
+end;
+
+{ echo(*args, **kw) -> [list(args), kw] }
+function Echo(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+var
+  A, K: TJsonValue;
+begin
+  A := JsonArray(Args);
+  K := KwToJson(Kw);
+  Result := JsonArray([A, K]);
+end;
+
+function LoggingEcho(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := Echo(Args, Kw);
+  SetLength(CallLog, Length(CallLog) + 1);
+  CallLog[High(CallLog)] := Result;
+end;
+
+function RAdd(const A, B: TJsonValue): TJsonValue;
+begin
+  Result := OpAdd(A, B);
+end;
+
+function RSub(const A, B: TJsonValue): TJsonValue;
+begin
+  Result := OpSub(A, B);
+end;
+
+function RMul(const A, B: TJsonValue): TJsonValue;
+begin
+  Result := OpMul(A, B);
+end;
+
+function RConcat(const A, B: TJsonValue): TJsonValue;
+begin
+  Result := OpConcat(A, B);
+end;
+
+function ROr(const A, B: TJsonValue): TJsonValue;
+begin
+  Result := OpOr(A, B);
+end;
+
+function RunReduce(const F: TStringArray): string;
+var
+  Fn: TPyBinary;
+  Items, Init, R: TJsonValue;
+begin
+  case F[1] of
+    'add': Fn := @RAdd;
+    'sub': Fn := @RSub;
+    'mul': Fn := @RMul;
+    'concat': Fn := @RConcat;
+  else
+    Fn := @ROr;
+  end;
+  Items := JsonParse(F[2]);
+  if Length(F) > 3 then
+  begin
+    Init := JsonParse(F[3]);
+    R := ReduceVInit(Fn, Items.Items, Init);
+  end
+  else
+    R := ReduceV(Fn, Items.Items);
+  Result := Dump(R);
+end;
+
+function RunPartial(const F: TStringArray): string;
+var
+  P, Q: TPartial;
+  A, K, Args, Keys, R: TJsonValue;
+  I: Integer;
+begin
+  A := JsonParse(F[1]);
+  K := JsonParse(F[2]);
+  P := TPartial.Create(@Echo, A.Items, JsonToKw(K));
+  try
+    if F[3] <> '-' then
+    begin
+      A := JsonParse(F[3]);
+      K := JsonParse(F[4]);
+      Q := TPartial.CreateFrom(P, A.Items, JsonToKw(K));
+      P.Free;
+      P := Q;
+    end;
+    A := JsonParse(F[5]);
+    K := JsonParse(F[6]);
+    R := P.Call(A.Items, JsonToKw(K));
+    Args := JsonArray([]);
+    SetLength(Args.Items, P.ArgCount);
+    for I := 0 to P.ArgCount - 1 do
+      Args.Items[I] := P.Args[I];
+    Keys := KwToJson(P.Keywords);
+    Result := Dump(JsonArray([Args, Keys, R]));
+  finally
+    P.Free;
+  end;
+end;
+
+function RunLRU(const F: TStringArray): string;
+var
+  C: TLRUCacheV;
+  Script, Step, Outs, Log, R, Args, Kw: TJsonValue;
+  Info: TPyCacheInfo;
+  MaxV: TJsonValue;
+  I: Integer;
+  Typed: Boolean;
+  Hits, Misses, MaxJ, Curr: TJsonValue;
+begin
+  CallLog := nil;
+  MaxV := JsonParse(F[1]);
+  Typed := F[2] = 'true';
+  if MaxV.Kind = jkNull then
+    C := TLRUCacheV.CreateUnbounded(@LoggingEcho, Typed)
+  else
+    C := TLRUCacheV.Create(@LoggingEcho, MaxV.IntValue, Typed);
+  try
+    Script := JsonParse(F[3]);
+    Outs := JsonArray([]);
+    SetLength(Outs.Items, Length(Script.Items));
+    for I := 0 to High(Script.Items) do
+    begin
+      Step := Script.Items[I];
+      case Step.Items[0].StringValue of
+        'c':
+          begin
+            Args := Step.Items[1];
+            Kw := Step.Items[2];
+            try
+              R := C.Call(Args.Items, JsonToKw(Kw));
+            except
+              on E: Exception do
+                R := JsonString(ErrText(E));
+            end;
+          end;
+        'x':
+          begin
+            C.CacheClear;
+            R := JsonNull;
+          end;
+      else
+        begin
+          Info := C.CacheInfo;
+          Hits := JsonInt(Info.Hits);
+          Misses := JsonInt(Info.Misses);
+          if Info.MaxSize < 0 then
+            MaxJ := JsonNull
+          else
+            MaxJ := JsonInt(Info.MaxSize);
+          Curr := JsonInt(Info.CurrSize);
+          R := JsonArray([Hits, Misses, MaxJ, Curr]);
+        end;
+      end;
+      Outs.Items[I] := R;
+    end;
+    Log := JsonArray(CallLog);
+    Result := Dump(JsonArray([Outs, Log]));
+  finally
+    C.Free;
+  end;
+end;
+
+function NumOf(const V: TJsonValue): Double;
+begin
+  if V.Kind = jkBool then
+    Result := Ord(V.BoolValue)
+  else if V.IsInt then
+    Result := V.IntValue
+  else
+    Result := V.NumberValue;
+end;
+
+function Sign(X: Double): Integer;
+begin
+  Result := Ord(X > 0) - Ord(X < 0);
+end;
+
+function PyMod3(const V: TJsonValue): Int64;
+begin
+  Result := V.IntValue mod 3;
+  if Result < 0 then
+    Inc(Result, 3);
+end;
+
+function CpLen(const S: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 1 to Length(S) do
+    if (Ord(S[I]) and $C0) <> $80 then
+      Inc(Result);
+end;
+
+function CmpNum(const A, B: TJsonValue): Integer;
+begin
+  Result := Sign(NumOf(A) - NumOf(B));
+end;
+
+function CmpRev(const A, B: TJsonValue): Integer;
+begin
+  Result := Sign(NumOf(B) - NumOf(A));
+end;
+
+function CmpMod3(const A, B: TJsonValue): Integer;
+begin
+  Result := PyMod3(A) - PyMod3(B);
+end;
+
+function CmpLen(const A, B: TJsonValue): Integer;
+begin
+  Result := CpLen(A.StringValue) - CpLen(B.StringValue);
+end;
+
+function CmpFirst(const A, B: TJsonValue): Integer;
+begin
+  Result := Sign(NumOf(A.Items[0]) - NumOf(B.Items[0]));
+end;
+
+function CmpZero(const A, B: TJsonValue): Integer;
+begin
+  Result := 0;
+end;
+
+function RunCmpToKey(const F: TStringArray): string;
+var
+  Cmp: TPyCompare;
+  Items: TJsonValue;
+  Sorted: TJsonValueArray;
+begin
+  case F[1] of
+    'num': Cmp := @CmpNum;
+    'rev': Cmp := @CmpRev;
+    'mod3': Cmp := @CmpMod3;
+    'len': Cmp := @CmpLen;
+    'first': Cmp := @CmpFirst;
+  else
+    Cmp := @CmpZero;
+  end;
+  Items := JsonParse(F[2]);
+  SortWithComparatorV(Items.Items, Cmp, Sorted);
+  Result := Dump(JsonArray(Sorted));
+end;
+
+{ total_ordering's test class: the comparisons order by OKey (int
+  mod 3, str length) and return NotImplemented across str/int;
+  equality is value equality. }
+function OKey(const V: TJsonValue): Int64;
+begin
+  if V.Kind = jkString then
+    Result := CpLen(V.StringValue)
+  else
+    Result := PyMod3(V);
+end;
+
+function Mixed(const A, B: TJsonValue): Boolean;
+begin
+  Result := (A.Kind = jkString) <> (B.Kind = jkString);
+end;
+
+function OrdOf(B: Boolean): TOrderResult;
+begin
+  if B then
+    Result := orTrue
+  else
+    Result := orFalse;
+end;
+
+function OLt(const A, B: TJsonValue): TOrderResult;
+begin
+  if Mixed(A, B) then Exit(orNotImplemented);
+  Result := OrdOf(OKey(A) < OKey(B));
+end;
+
+function OLe(const A, B: TJsonValue): TOrderResult;
+begin
+  if Mixed(A, B) then Exit(orNotImplemented);
+  Result := OrdOf(OKey(A) <= OKey(B));
+end;
+
+function OGt(const A, B: TJsonValue): TOrderResult;
+begin
+  if Mixed(A, B) then Exit(orNotImplemented);
+  Result := OrdOf(OKey(A) > OKey(B));
+end;
+
+function OGe(const A, B: TJsonValue): TOrderResult;
+begin
+  if Mixed(A, B) then Exit(orNotImplemented);
+  Result := OrdOf(OKey(A) >= OKey(B));
+end;
+
+function OEq(const A, B: TJsonValue): Boolean;
+begin
+  if Mixed(A, B) then
+    Result := False
+  else if A.Kind = jkString then
+    Result := A.StringValue = B.StringValue
+  else
+    Result := A.IntValue = B.IntValue;
+end;
+
+function RunTotalOrdering(const F: TStringArray): string;
+var
+  Mask: Integer;
+  T: TTotalOrdering;
+  Fns: array[0..3] of TRichCompare;
+  Op: TOrderOp;
+  R: TOrderResult;
+  A, B: TJsonValue;
+begin
+  Mask := StrToInt(F[1]);
+  Fns[0] := nil; Fns[1] := nil; Fns[2] := nil; Fns[3] := nil;
+  if Mask and 1 <> 0 then Fns[0] := @OLt;
+  if Mask and 2 <> 0 then Fns[1] := @OLe;
+  if Mask and 4 <> 0 then Fns[2] := @OGt;
+  if Mask and 8 <> 0 then Fns[3] := @OGe;
+  case F[2] of
+    'lt': Op := ooLt;
+    'le': Op := ooLe;
+    'gt': Op := ooGt;
+  else
+    Op := ooGe;
+  end;
+  A := JsonParse(F[3]);
+  B := JsonParse(F[4]);
+  T := TTotalOrdering.Create(Fns[0], Fns[1], Fns[2], Fns[3], @OEq);
+  try
+    R := T.Compare(Op, A, B);
+  finally
+    T.Free;
+  end;
+  case R of
+    orTrue: Result := 'T';
+    orFalse: Result := 'F';
+  else
+    Result := 'N';
+  end;
+end;
+
+function Tagged(const Tag: string;
+  const Args: array of TJsonValue): TJsonValue;
+var
+  T, N, L: TJsonValue;
+begin
+  T := JsonString(Tag);
+  N := JsonString(PyTypeName(Args[0]));
+  L := JsonInt(Length(Args));
+  Result := JsonArray([T, N, L]);
+end;
+
+function ImplDefault(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := Tagged('default', Args);
+end;
+
+function ImplObject(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := Tagged('object', Args);
+end;
+
+function ImplNone(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := Tagged('NoneType', Args);
+end;
+
+function ImplBool(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := Tagged('bool', Args);
+end;
+
+function ImplInt(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := Tagged('int', Args);
+end;
+
+function ImplFloat(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := Tagged('float', Args);
+end;
+
+function ImplStr(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := Tagged('str', Args);
+end;
+
+function ImplList(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := Tagged('list', Args);
+end;
+
+function ImplDict(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Result := Tagged('dict', Args);
+end;
+
+function ImplFor(const T: string): TPyCallable;
+begin
+  case T of
+    'object': Result := @ImplObject;
+    'NoneType': Result := @ImplNone;
+    'bool': Result := @ImplBool;
+    'int': Result := @ImplInt;
+    'float': Result := @ImplFloat;
+    'str': Result := @ImplStr;
+    'list': Result := @ImplList;
+  else
+    Result := @ImplDict;
+  end;
+end;
+
+function RunSingleDispatch(const F: TStringArray): string;
+var
+  SD: TSingleDispatch;
+  Types, Args: TJsonValue;
+  I: Integer;
+begin
+  SD := TSingleDispatch.Create('fun', @ImplDefault);
+  try
+    Types := JsonParse(F[1]);
+    for I := 0 to High(Types.Items) do
+      SD.Register(Types.Items[I].StringValue,
+        ImplFor(Types.Items[I].StringValue));
+    Args := JsonParse(F[2]);
+    Result := Dump(SD.Call(Args.Items, NoKw));
+  finally
+    SD.Free;
+  end;
+end;
+
+function StrList(const V: TJsonValue): TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(V.Items));
+  for I := 0 to High(V.Items) do
+    Result[I] := V.Items[I].StringValue;
+end;
+
+function RunUpdateWrapper(const F: TStringArray): string;
+var
+  Wrapper, Wrapped, Assigned, Updated: TJsonValue;
+  AssignedNames, UpdatedNames: TStringArray;
+begin
+  Wrapper := JsonParse(F[1]);
+  Wrapped := JsonParse(F[2]);
+  Assigned := JsonParse(F[3]);
+  Updated := JsonParse(F[4]);
+  try
+    if Assigned.Kind = jkNull then
+      UpdateWrapper(Wrapper, Wrapped)
+    else
+    begin
+      AssignedNames := StrList(Assigned);
+      UpdatedNames := StrList(Updated);
+      UpdateWrapperWith(Wrapper, Wrapped, AssignedNames, UpdatedNames);
+    end;
+    Result := Dump(Wrapper);
+  except
+    { a missing attribute on the wrapper: CPython's message is the
+      object model's, so only the class is compared }
+    on E: EFunctAttributeError do
+      if Copy(E.Message, 1, 1) = #39 then
+        Result := ErrText(E)
+      else
+        Result := 'E:AttributeError';
+  end;
+end;
+
+function RunFunctoolsCase(const C: string): string;
+var
+  F: TStringArray;
+begin
+  F := C.Split(['`']);
+  try
+    case F[0] of
+      'r': Result := RunReduce(F);
+      'p': Result := RunPartial(F);
+      'l': Result := RunLRU(F);
+      'k': Result := RunCmpToKey(F);
+      't': Result := RunTotalOrdering(F);
+      's': Result := RunSingleDispatch(F);
+      'w': Result := RunUpdateWrapper(F);
+    else
+      Result := 'unknown case kind ' + F[0];
+    end;
+  except
+    on E: Exception do
+      Result := ErrText(E);
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to FunctoolsCaseCount - 1 do
+  begin
+    Got := RunFunctoolsCase(FunctoolsCases[I]);
+    if Got <> FunctoolsExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 25 then
+        WriteLn('golden ', I, ': ', Copy(FunctoolsCases[I], 1, 200),
+          LineEnding, '  got      ', Copy(Got, 1, 300), LineEnding,
+          '  expected ', Copy(FunctoolsExpected[I], 1, 300));
+    end;
+    Check(Got = FunctoolsExpected[I], 'functools golden ' + IntToStr(I));
+  end;
 end;
 
 var
@@ -182,7 +750,7 @@ begin
   except
     on E: EFunctError do
       Check(E.Message =
-        'reduce() of empty sequence with no initial value',
+        'reduce() of empty iterable with no initial value',
         'reduce empty raises');
   end;
   try
@@ -216,6 +784,8 @@ begin
     on E: EFunctError do
       Check(True, 'lru nil func raises');
   end;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

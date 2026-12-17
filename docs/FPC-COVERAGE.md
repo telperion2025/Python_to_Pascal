@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 40 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 63 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 41 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 62 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -94,7 +94,7 @@ Total inventoried public module names: **212**.
 | `fnmatch` | subset | solid | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | subset | solid | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | subset | experimental | Ftplib | FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
-| `functools` | subset | usable | FunctUtils | reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred | units/fpc + per-unit NOTICE/header |
+| `functools` | subset | solid | FunctUtils | reduce, partial, lru_cache/cache (typed, cache_info), cmp_to_key, total_ordering, singledispatch, update_wrapper over TJsonValue; no cached_property/partialmethod/singledispatchmethod; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `gc` | subset | experimental | Gc | thresholds/flags/collect counters; no-op collector model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `genericpath` | subset | solid | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `getopt` | RTL already | — | GetOpts | FPC GetOpts; Python getopt short/long option API not fully matched | curated FPC RTL/FCL |

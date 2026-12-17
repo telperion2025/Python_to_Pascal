@@ -75,7 +75,7 @@ REPO_MODULES = {
     "calendar": ("Calendar", "subset", "whole module incl. HTMLCalendar, year layouts, module state and errors; no Locale*Calendar/main(); see NOTICE"),
     "difflib": ("DiffLib", "full", "SequenceMatcher, get_close_matches, Differ/ndiff/restore, unified/context_diff, diff_bytes, HtmlDiff; see NOTICE"),
     "fractions": ("Fractions", "subset", "BigNum-backed rationals; details per NOTICE"),
-    "functools": ("FunctUtils", "subset", "reduce; binary partial; stable cmp_to_key; unary Double LRU; other hooks deferred"),
+    "functools": ("FunctUtils", "subset", "reduce, partial, lru_cache/cache (typed, cache_info), cmp_to_key, total_ordering, singledispatch, update_wrapper over TJsonValue; no cached_property/partialmethod/singledispatchmethod; see NOTICE"),
     "heapq": ("Heap", "full", "Double core + generic veneer (any type, comparator for key=) incl. merge/nlargest/nsmallest; see NOTICE"),
     "hashlib": ("HashLib", "subset", "MD5/SHA family/SHA3/SHAKE cores; no BLAKE2/OpenSSL-only digests"),
     "secrets": ("Secrets", "subset", "SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib"),
@@ -171,12 +171,12 @@ MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath collections colorsys configparser difflib fnmatch fractions
-        genericpath graphlib hashlib heapq hmac html json lzma math mimetypes netrc ntpath
+        genericpath graphlib hashlib heapq functools hmac html json lzma math mimetypes netrc ntpath
         nturl2path operator plistlib posixpath quopri re secrets shlex stat statistics string
         stringprep struct textwrap tomllib urllib""",
     "usable": """abc array ast cmd code codecs concurrent
         contextlib contextvars copy copyreg csv dataclasses datetime dbm decimal
-        email encodings enum filecmp fileinput functools getpass glob
+        email encodings enum filecmp fileinput getpass glob
         gzip html.parser http inspect ipaddress itertools logging
         mailbox mmap numbers os pathlib pickle pickletools platform
         pprint random reprlib sched select selectors shelve shutil signal

@@ -8,6 +8,21 @@ unit FunctUtils;
   attribution and the change summary (PSF-2.0; full license text in
   LICENSE-PSF.txt).
 
+  Depth pass 2026-12-17: an FPC veneer over the value model (TJsonValue,
+  callables as function pointers) ports the rest of functools: reduce
+  (ReduceV/ReduceVInit), partial with *args/**keywords and flattening
+  (TPartial), lru_cache/cache with the C key rules, typed=, cache_info
+  and cache_clear (TLRUCacheV, CacheV), cmp_to_key over values
+  (SortWithComparatorV), total_ordering (TTotalOrdering, the derived
+  formulas of Lib/functools.py), singledispatch (TSingleDispatch, MRO
+  bool -> int -> object) and update_wrapper/WRAPPER_ASSIGNMENTS/
+  WRAPPER_UPDATES over attribute dicts. Still not ported:
+  cached_property, partialmethod, singledispatchmethod and
+  singledispatch's abstract-base-class dispatch (no descriptors or
+  class hierarchy in the value model). The reduce messages now say
+  'empty iterable', as CPython 3.12 does (the v0.1 text and its test
+  said 'empty sequence', which is the pre-3.12 wording).
+
   v0.1 scope / adaptations:
     - partial becomes an explicit record (TPartialBinary): func with
       the first argument preset, the second supplied at call time
@@ -31,7 +46,8 @@ unit FunctUtils;
       (Reduce(A, Func) vs Python reduce(func, iterable)).
     - Errors map to EFunctError with CPython 3.12 messages.
 
-  Layers: this unit is entirely portable core. The FPC veneer is deferred.
+  Layers: the Double routines are portable core; the value-model
+  routines after the "FPC veneer" marker are FPC-only.
   Down-port seams:
     - open-array parameters -> pointer+count parameters
     - default parameter values -> explicit overloads
@@ -44,10 +60,15 @@ unit FunctUtils;
 interface
 
 uses
-  SysUtils, HashMap, PyTypes;
+  SysUtils, HashMap, PyTypes, Json;
 
 type
   EFunctError = class(EArgumentException);
+  { CPython's exception classes, for the value-model routines. }
+  EFunctTypeError = class(EFunctError);
+  EFunctValueError = class(EFunctError);
+  EFunctAttributeError = class(EFunctError);
+  TJsonValueArray = array of TJsonValue;
   TDoubleArray = PyTypes.TDoubleArray;
   TUnaryFunc = function(const X: Double): Boolean;
   TBinaryFunc = function(const A, B: Double): Double;
@@ -107,6 +128,176 @@ function LRUCacheSize(const C: TLRUCache): Integer;
 function LRUCacheMaxSize(const C: TLRUCache): Integer;
 function LRUCacheIsUnbounded(const C: TLRUCache): Boolean;
 
+{ ==== FPC veneer over the value model (depth pass 2026-12-17) ====
+  The Double routines above stay as they are. The routines below
+  port the rest of functools for any Python value, modelled as
+  TJsonValue (None, bool, int, float, str, list, dict with str
+  keys), with callables as plain function pointers. }
+type
+  { Keyword arguments in call order (a Python dict of str keys). }
+  TPyKwArgs = record
+    Names: TStringArray;
+    Values: array of TJsonValue;
+  end;
+
+  TPyCallable = function(const Args: array of TJsonValue;
+    const Kw: TPyKwArgs): TJsonValue;
+  TPyBinary = function(const A, B: TJsonValue): TJsonValue;
+  TPyCompare = function(const A, B: TJsonValue): Integer;
+
+function NoKw: TPyKwArgs;
+function MakeKw(const Names: array of string;
+  const Values: array of TJsonValue): TPyKwArgs;
+{ The dict merge of A then B: A's keys in order with B's values where B has them,
+  then B's new keys. }
+function MergeKw(const A, B: TPyKwArgs): TPyKwArgs;
+
+{ reduce(function, iterable[, initial]) over values. }
+function ReduceV(Func: TPyBinary; const Items: array of TJsonValue): TJsonValue;
+function ReduceVInit(Func: TPyBinary; const Items: array of TJsonValue;
+  const Initial: TJsonValue): TJsonValue;
+
+type
+  { functools.partial (Modules/_functoolsmodule.c partial_new and
+    partial_call): a partial of a partial is flattened. }
+  TPartial = class
+  private
+    FFunc: TPyCallable;
+    FArgs: array of TJsonValue;
+    FKeywords: TPyKwArgs;
+    function GetArg(I: Integer): TJsonValue;
+    function GetArgCount: Integer;
+  public
+    constructor Create(AFunc: TPyCallable; const AArgs: array of TJsonValue;
+      const AKeywords: TPyKwArgs);
+    constructor CreateFrom(P: TPartial; const AArgs: array of TJsonValue;
+      const AKeywords: TPyKwArgs);
+    function Call(const CallArgs: array of TJsonValue;
+      const CallKw: TPyKwArgs): TJsonValue;
+    property Func: TPyCallable read FFunc;
+    property ArgCount: Integer read GetArgCount;
+    property Args[I: Integer]: TJsonValue read GetArg;
+    property Keywords: TPyKwArgs read FKeywords;
+  end;
+
+  { functools.lru_cache / functools.cache over a TPyCallable, with
+    the C implementation's key rules (_functoolsmodule.c
+    lru_cache_make_key): untyped one-argument int/str calls use the
+    bare value as key, everything else the argument tuple, so f(1)
+    and f(1.0) are different entries while f(1.0) and f(True) share
+    one. Unhashable arguments (list, dict) raise EFunctTypeError
+    'unhashable type: ...'. NaN arguments are not supported (CPython
+    compares them by identity). }
+  TPyCacheInfo = record
+    Hits, Misses: Int64;
+    MaxSize: Int64;       { -1 = None (unbounded) }
+    CurrSize: Int64;
+  end;
+
+  TLRUCacheV = class
+  private
+    type
+      TEntry = record
+        Key: string;
+        Result: TJsonValue;
+        Prev, Next: Integer;  { recency list, -1 = end }
+        Used: Boolean;
+      end;
+    var
+      FFunc: TPyCallable;
+      FMaxSize: Int64;      { -1 = unbounded }
+      FTyped: Boolean;
+      FEntries: array of TEntry;
+      FFree: array of Integer;
+      FSlots: array of Integer;
+      FHead, FTail: Integer; { LRU first, MRU last }
+      FCount: Integer;
+      FHits, FMisses: Int64;
+    function MakeKey(const Args: array of TJsonValue;
+      const Kw: TPyKwArgs): string;
+    function Find(const Key: string): Integer;
+    procedure Rehash;
+    procedure Unlink(I: Integer);
+    procedure AppendMRU(I: Integer);
+    procedure Insert(const Key: string; const R: TJsonValue);
+    procedure RemoveKey(I: Integer);
+  public
+    { MaxSize < 0 means 0, as in CPython; use CreateUnbounded for None. }
+    constructor Create(AFunc: TPyCallable; MaxSize: Int64 = 128;
+      Typed: Boolean = False);
+    constructor CreateUnbounded(AFunc: TPyCallable; Typed: Boolean = False);
+    function Call(const Args: array of TJsonValue;
+      const Kw: TPyKwArgs): TJsonValue;
+    function CacheInfo: TPyCacheInfo;
+    procedure CacheClear;
+    function Typed: Boolean;
+  end;
+
+{ functools.cache(func) = lru_cache(maxsize=None)(func). }
+function CacheV(AFunc: TPyCallable): TLRUCacheV;
+
+{ cmp_to_key for value lists: a stable sort by a comparator
+  (negative = A first), as list.sort(key=cmp_to_key(cmp)). }
+procedure SortWithComparatorV(const Items: array of TJsonValue;
+  Cmp: TPyCompare; out Sorted: TJsonValueArray);
+
+type
+  { functools.total_ordering. A comparison returns False, True or
+    NotImplemented. }
+  TOrderResult = (orFalse, orTrue, orNotImplemented);
+  TOrderOp = (ooLt, ooLe, ooGt, ooGe);
+  TRichCompare = function(const A, B: TJsonValue): TOrderResult;
+  TValueEqual = function(const A, B: TJsonValue): Boolean;
+
+  TTotalOrdering = class
+  private
+    FOps: array[TOrderOp] of TRichCompare;
+    FDefined: array[TOrderOp] of Boolean;
+    FRoot: TOrderOp;
+    FEq: TValueEqual;
+    function Root(const A, B: TJsonValue): TOrderResult;
+  public
+    { Ops holds the comparisons the class defines (nil = not defined);
+      Eq is the class's ==. Raises EFunctValueError when none is
+      defined. }
+    constructor Create(LtFn, LeFn, GtFn, GeFn: TRichCompare;
+      Eq: TValueEqual);
+    function Compare(Op: TOrderOp; const A, B: TJsonValue): TOrderResult;
+    property RootOp: TOrderOp read FRoot;
+  end;
+
+  { functools.singledispatch over the value model's types: dispatch
+    follows the MRO (bool -> int -> object; every other type ->
+    object). }
+  TSingleDispatch = class
+  private
+    FName: string;
+    FTypes: TStringArray;
+    FFuncs: array of TPyCallable;
+  public
+    constructor Create(const FuncName: string; Default: TPyCallable);
+    { TypeName is one of object, NoneType, bool, int, float, str,
+      list, dict. }
+    procedure Register(const TypeName: string; Fn: TPyCallable);
+    function DispatchFor(const TypeName: string): TPyCallable;
+    function Call(const Args: array of TJsonValue;
+      const Kw: TPyKwArgs): TJsonValue;
+  end;
+
+{ The Python type name of a value (NoneType, bool, int, float, str,
+  list, dict). }
+function PyTypeName(const V: TJsonValue): string;
+
+{ functools.update_wrapper on attribute dicts (a function's
+  __dict__-like view of __module__, __name__, ...): copies each
+  assigned attribute Wrapped has, updates each updated attribute (a
+  dict) from Wrapped's (missing -> empty dict), then sets __wrapped__. }
+function WrapperAssignments: TStringArray;
+function WrapperUpdates: TStringArray;
+procedure UpdateWrapper(var Wrapper: TJsonValue; const Wrapped: TJsonValue);
+procedure UpdateWrapperWith(var Wrapper: TJsonValue;
+  const Wrapped: TJsonValue; const Assigned, Updated: TStringArray);
+
 implementation
 
 // ---- Reduce ---------------------------------------------------------------
@@ -119,7 +310,7 @@ begin
     raise EFunctError.Create('reduce func must not be nil');
   if Length(A) = 0 then
     raise EFunctError.Create(
-      'reduce() of empty sequence with no initial value');
+      'reduce() of empty iterable with no initial value');
   Result := A[0];
   for I := 1 to High(A) do
     Result := Func(Result, A[I]);
@@ -352,6 +543,733 @@ end;
 function LRUCacheIsUnbounded(const C: TLRUCache): Boolean;
 begin
   Result := C.Unbounded;
+end;
+
+
+// ==== FPC veneer over the value model (depth pass 2026-12-17) ====
+
+function NoKw: TPyKwArgs;
+begin
+  Result.Names := nil;
+  Result.Values := nil;
+end;
+
+function MakeKw(const Names: array of string;
+  const Values: array of TJsonValue): TPyKwArgs;
+var
+  I: Integer;
+begin
+  Result := NoKw;
+  SetLength(Result.Names, Length(Names));
+  SetLength(Result.Values, Length(Names));
+  for I := 0 to High(Names) do
+  begin
+    Result.Names[I] := Names[I];
+    Result.Values[I] := Values[I];
+  end;
+end;
+
+function MergeKw(const A, B: TPyKwArgs): TPyKwArgs;
+var
+  I, J: Integer;
+  Found: Boolean;
+begin
+  Result := NoKw;
+  Result.Names := Copy(A.Names, 0, Length(A.Names));
+  Result.Values := Copy(A.Values, 0, Length(A.Values));
+  for I := 0 to High(B.Names) do
+  begin
+    Found := False;
+    for J := 0 to High(Result.Names) do
+      if Result.Names[J] = B.Names[I] then
+      begin
+        Result.Values[J] := B.Values[I];
+        Found := True;
+        Break;
+      end;
+    if not Found then
+    begin
+      SetLength(Result.Names, Length(Result.Names) + 1);
+      SetLength(Result.Values, Length(Result.Values) + 1);
+      Result.Names[High(Result.Names)] := B.Names[I];
+      Result.Values[High(Result.Values)] := B.Values[I];
+    end;
+  end;
+end;
+
+function PyTypeName(const V: TJsonValue): string;
+begin
+  case V.Kind of
+    jkNull: Result := 'NoneType';
+    jkBool: Result := 'bool';
+    jkNumber:
+      if V.IsInt then
+        Result := 'int'
+      else
+        Result := 'float';
+    jkString: Result := 'str';
+    jkArray: Result := 'list';
+    jkObject: Result := 'dict';
+  else
+    Result := 'object';
+  end;
+end;
+
+// ---- reduce ----
+
+function ReduceV(Func: TPyBinary; const Items: array of TJsonValue): TJsonValue;
+var
+  I: Integer;
+begin
+  if not Assigned(Func) then
+    raise EFunctError.Create('reduce func must not be nil');
+  if Length(Items) = 0 then
+    raise EFunctTypeError.Create(
+      'reduce() of empty iterable with no initial value');
+  Result := Items[0];
+  for I := 1 to High(Items) do
+    Result := Func(Result, Items[I]);
+end;
+
+function ReduceVInit(Func: TPyBinary; const Items: array of TJsonValue;
+  const Initial: TJsonValue): TJsonValue;
+var
+  I: Integer;
+begin
+  if not Assigned(Func) then
+    raise EFunctError.Create('reduce func must not be nil');
+  Result := Initial;
+  for I := 0 to High(Items) do
+    Result := Func(Result, Items[I]);
+end;
+
+// ---- partial ----
+
+constructor TPartial.Create(AFunc: TPyCallable;
+  const AArgs: array of TJsonValue; const AKeywords: TPyKwArgs);
+var
+  I: Integer;
+begin
+  inherited Create;
+  if not Assigned(AFunc) then
+    raise EFunctTypeError.Create('the first argument must be callable');
+  FFunc := AFunc;
+  SetLength(FArgs, Length(AArgs));
+  for I := 0 to High(AArgs) do
+    FArgs[I] := AArgs[I];
+  FKeywords := MergeKw(NoKw, AKeywords);
+end;
+
+constructor TPartial.CreateFrom(P: TPartial;
+  const AArgs: array of TJsonValue; const AKeywords: TPyKwArgs);
+var
+  I, N: Integer;
+begin
+  inherited Create;
+  FFunc := P.FFunc;
+  N := Length(P.FArgs);
+  SetLength(FArgs, N + Length(AArgs));
+  for I := 0 to N - 1 do
+    FArgs[I] := P.FArgs[I];
+  for I := 0 to High(AArgs) do
+    FArgs[N + I] := AArgs[I];
+  FKeywords := MergeKw(P.FKeywords, AKeywords);
+end;
+
+function TPartial.GetArg(I: Integer): TJsonValue;
+begin
+  Result := FArgs[I];
+end;
+
+function TPartial.GetArgCount: Integer;
+begin
+  Result := Length(FArgs);
+end;
+
+function TPartial.Call(const CallArgs: array of TJsonValue;
+  const CallKw: TPyKwArgs): TJsonValue;
+var
+  All: array of TJsonValue = nil;
+  I, N: Integer;
+begin
+  N := Length(FArgs);
+  SetLength(All, N + Length(CallArgs));
+  for I := 0 to N - 1 do
+    All[I] := FArgs[I];
+  for I := 0 to High(CallArgs) do
+    All[N + I] := CallArgs[I];
+  Result := FFunc(All, MergeKw(FKeywords, CallKw));
+end;
+
+// ---- lru_cache ----
+
+{ An element of a cache key, equal exactly when the Python values
+  compare equal (1 == 1.0 == True, 0.0 == -0.0). }
+function KeyPart(const V: TJsonValue): string;
+var
+  D: Double;
+begin
+  case V.Kind of
+    jkNull: Result := 'N';
+    jkBool: Result := 'n' + IntToStr(Ord(V.BoolValue));
+    jkNumber:
+      if V.IsInt then
+        Result := 'n' + IntToStr(V.IntValue)
+      else
+      begin
+        D := V.NumberValue;
+        if (D = Int(D)) and (D >= -9223372036854775808.0) and
+          (D < 9223372036854775808.0) then
+          Result := 'n' + IntToStr(Trunc(D))
+        else
+          Result := 'f' + IntToHex(PInt64(@D)^, 16);  { exact bits }
+      end;
+    jkString: Result := 's' + IntToStr(Length(V.StringValue)) + ':' +
+      V.StringValue;
+  else
+    raise EFunctTypeError.Create(Format('unhashable type: ''%s''',
+      [PyTypeName(V)]));
+  end;
+end;
+
+function KeyHash(const S: string): LongWord;
+var
+  I: Integer;
+begin
+  Result := 2166136261;
+  {$PUSH}{$Q-}{$R-}
+  for I := 1 to Length(S) do
+  begin
+    Result := Result xor Ord(S[I]);
+    Result := Result * 16777619;
+  end;
+  {$POP}
+end;
+
+constructor TLRUCacheV.Create(AFunc: TPyCallable; MaxSize: Int64;
+  Typed: Boolean);
+var
+  I: Integer;
+begin
+  inherited Create;
+  if not Assigned(AFunc) then
+    raise EFunctTypeError.Create('Expected first argument to be an ' +
+      'integer, a callable, or None');
+  FFunc := AFunc;
+  if MaxSize < 0 then
+    MaxSize := 0;
+  FMaxSize := MaxSize;
+  FTyped := Typed;
+  FHead := -1;
+  FTail := -1;
+  SetLength(FSlots, 16);
+  for I := 0 to High(FSlots) do
+    FSlots[I] := -1;
+end;
+
+constructor TLRUCacheV.CreateUnbounded(AFunc: TPyCallable; Typed: Boolean);
+begin
+  Create(AFunc, 0, Typed);
+  FMaxSize := -1;
+end;
+
+function CacheV(AFunc: TPyCallable): TLRUCacheV;
+begin
+  Result := TLRUCacheV.CreateUnbounded(AFunc, False);
+end;
+
+function TLRUCacheV.Typed: Boolean;
+begin
+  Result := FTyped;
+end;
+
+{ lru_cache_make_key: the bare argument for an untyped call with one
+  exact int or str argument and no keywords, else the tuple args +
+  (kwd_mark,) + keyword items [+ argument types]. }
+function TLRUCacheV.MakeKey(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): string;
+var
+  I: Integer;
+begin
+  if (not FTyped) and (Length(Kw.Names) = 0) and (Length(Args) = 1) and
+    ((Args[0].Kind = jkString) or
+     ((Args[0].Kind = jkNumber) and Args[0].IsInt)) then
+    Exit('B' + KeyPart(Args[0]));
+  Result := 'T';
+  for I := 0 to High(Args) do
+    Result := Result + '|' + KeyPart(Args[I]);
+  if Length(Kw.Names) > 0 then
+  begin
+    Result := Result + '|M';
+    for I := 0 to High(Kw.Names) do
+      Result := Result + '|s' + IntToStr(Length(Kw.Names[I])) + ':' +
+        Kw.Names[I] + '|' + KeyPart(Kw.Values[I]);
+  end;
+  if FTyped then
+  begin
+    for I := 0 to High(Args) do
+      Result := Result + '|t' + PyTypeName(Args[I]);
+    for I := 0 to High(Kw.Values) do
+      Result := Result + '|t' + PyTypeName(Kw.Values[I]);
+  end;
+end;
+
+function TLRUCacheV.Find(const Key: string): Integer;
+var
+  Mask, Slot: LongWord;
+begin
+  Mask := LongWord(Length(FSlots) - 1);
+  Slot := KeyHash(Key) and Mask;
+  while FSlots[Slot] <> -1 do
+  begin
+    if (FSlots[Slot] >= 0) and (FEntries[FSlots[Slot]].Key = Key) then
+      Exit(FSlots[Slot]);
+    Slot := (Slot + 1) and Mask;
+  end;
+  Result := -1;
+end;
+
+procedure TLRUCacheV.Rehash;
+var
+  I: Integer;
+  Mask, Slot: LongWord;
+begin
+  while 2 * (FCount + 1) > Length(FSlots) do
+    SetLength(FSlots, 2 * Length(FSlots));
+  for I := 0 to High(FSlots) do
+    FSlots[I] := -1;
+  Mask := LongWord(Length(FSlots) - 1);
+  for I := 0 to High(FEntries) do
+    if FEntries[I].Used then
+    begin
+      Slot := KeyHash(FEntries[I].Key) and Mask;
+      while FSlots[Slot] <> -1 do
+        Slot := (Slot + 1) and Mask;
+      FSlots[Slot] := I;
+    end;
+end;
+
+procedure TLRUCacheV.Unlink(I: Integer);
+begin
+  if FEntries[I].Prev >= 0 then
+    FEntries[FEntries[I].Prev].Next := FEntries[I].Next
+  else
+    FHead := FEntries[I].Next;
+  if FEntries[I].Next >= 0 then
+    FEntries[FEntries[I].Next].Prev := FEntries[I].Prev
+  else
+    FTail := FEntries[I].Prev;
+end;
+
+procedure TLRUCacheV.AppendMRU(I: Integer);
+begin
+  FEntries[I].Prev := FTail;
+  FEntries[I].Next := -1;
+  if FTail >= 0 then
+    FEntries[FTail].Next := I
+  else
+    FHead := I;
+  FTail := I;
+end;
+
+procedure TLRUCacheV.Insert(const Key: string; const R: TJsonValue);
+var
+  I: Integer;
+  Mask, Slot: LongWord;
+begin
+  if Length(FFree) > 0 then
+  begin
+    I := FFree[High(FFree)];
+    SetLength(FFree, Length(FFree) - 1);
+  end
+  else
+  begin
+    SetLength(FEntries, Length(FEntries) + 1);
+    I := High(FEntries);
+  end;
+  FEntries[I].Key := Key;
+  FEntries[I].Result := R;
+  FEntries[I].Used := True;
+  AppendMRU(I);
+  Inc(FCount);
+  if 2 * (FCount + 1) > Length(FSlots) then
+    Rehash
+  else
+  begin
+    Mask := LongWord(Length(FSlots) - 1);
+    Slot := KeyHash(Key) and Mask;
+    while FSlots[Slot] >= 0 do
+      Slot := (Slot + 1) and Mask;
+    FSlots[Slot] := I;
+  end;
+end;
+
+procedure TLRUCacheV.RemoveKey(I: Integer);
+begin
+  Unlink(I);
+  FEntries[I].Used := False;
+  FEntries[I].Key := '';
+  FEntries[I].Result := JsonNull;
+  SetLength(FFree, Length(FFree) + 1);
+  FFree[High(FFree)] := I;
+  Dec(FCount);
+  Rehash;
+end;
+
+function TLRUCacheV.Call(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+var
+  Key: string;
+  I: Integer;
+begin
+  if FMaxSize = 0 then
+  begin
+    { uncached_lru_cache_wrapper }
+    Inc(FMisses);
+    Exit(FFunc(Args, Kw));
+  end;
+  Key := MakeKey(Args, Kw);
+  I := Find(Key);
+  if I >= 0 then
+  begin
+    if FMaxSize > 0 then
+    begin
+      Unlink(I);
+      AppendMRU(I);
+    end;
+    Inc(FHits);
+    Exit(FEntries[I].Result);
+  end;
+  Inc(FMisses);
+  Result := FFunc(Args, Kw);
+  if Find(Key) >= 0 then
+    Exit;  { added meanwhile by a reentrant call }
+  if (FMaxSize > 0) and (FCount >= FMaxSize) then
+    RemoveKey(FHead);  { evict the least recently used entry }
+  Insert(Key, Result);
+end;
+
+function TLRUCacheV.CacheInfo: TPyCacheInfo;
+begin
+  Result.Hits := FHits;
+  Result.Misses := FMisses;
+  Result.MaxSize := FMaxSize;
+  Result.CurrSize := FCount;
+end;
+
+procedure TLRUCacheV.CacheClear;
+var
+  I: Integer;
+begin
+  FEntries := nil;
+  FFree := nil;
+  for I := 0 to High(FSlots) do
+    FSlots[I] := -1;
+  FHead := -1;
+  FTail := -1;
+  FCount := 0;
+  FHits := 0;
+  FMisses := 0;
+end;
+
+// ---- cmp_to_key ----
+
+procedure SortWithComparatorV(const Items: array of TJsonValue;
+  Cmp: TPyCompare; out Sorted: TJsonValueArray);
+var
+  Tmp: TJsonValueArray = nil;
+
+  procedure MergeSort(Lo, Hi: Integer);
+  var
+    Mid, I, J, K: Integer;
+  begin
+    if Hi - Lo < 2 then
+      Exit;
+    Mid := (Lo + Hi) div 2;
+    MergeSort(Lo, Mid);
+    MergeSort(Mid, Hi);
+    I := Lo;
+    J := Mid;
+    K := Lo;
+    while (I < Mid) and (J < Hi) do
+    begin
+      { take from the right only when strictly smaller: stable }
+      if Cmp(Sorted[J], Sorted[I]) < 0 then
+      begin
+        Tmp[K] := Sorted[J];
+        Inc(J);
+      end
+      else
+      begin
+        Tmp[K] := Sorted[I];
+        Inc(I);
+      end;
+      Inc(K);
+    end;
+    while I < Mid do
+    begin
+      Tmp[K] := Sorted[I];
+      Inc(I);
+      Inc(K);
+    end;
+    while J < Hi do
+    begin
+      Tmp[K] := Sorted[J];
+      Inc(J);
+      Inc(K);
+    end;
+    for K := Lo to Hi - 1 do
+      Sorted[K] := Tmp[K];
+  end;
+
+var
+  I: Integer;
+begin
+  if not Assigned(Cmp) then
+    raise EFunctError.Create('comparator must not be nil');
+  Sorted := nil;
+  SetLength(Sorted, Length(Items));
+  SetLength(Tmp, Length(Items));
+  for I := 0 to High(Items) do
+    Sorted[I] := Items[I];
+  MergeSort(0, Length(Sorted));
+end;
+
+// ---- total_ordering ----
+
+constructor TTotalOrdering.Create(LtFn, LeFn, GtFn, GeFn: TRichCompare;
+  Eq: TValueEqual);
+var
+  Op: TOrderOp;
+begin
+  inherited Create;
+  FOps[ooLt] := LtFn;
+  FOps[ooLe] := LeFn;
+  FOps[ooGt] := GtFn;
+  FOps[ooGe] := GeFn;
+  FEq := Eq;
+  for Op := Low(TOrderOp) to High(TOrderOp) do
+    FDefined[Op] := Assigned(FOps[Op]);
+  { root = max(roots) by name: '__lt__' > '__le__' > '__gt__' > '__ge__' }
+  if FDefined[ooLt] then
+    FRoot := ooLt
+  else if FDefined[ooLe] then
+    FRoot := ooLe
+  else if FDefined[ooGt] then
+    FRoot := ooGt
+  else if FDefined[ooGe] then
+    FRoot := ooGe
+  else
+    raise EFunctValueError.Create(
+      'must define at least one ordering operation: < > <= >=');
+end;
+
+function TTotalOrdering.Root(const A, B: TJsonValue): TOrderResult;
+begin
+  Result := FOps[FRoot](A, B);
+end;
+
+function BoolRes(B: Boolean): TOrderResult;
+begin
+  if B then
+    Result := orTrue
+  else
+    Result := orFalse;
+end;
+
+function TTotalOrdering.Compare(Op: TOrderOp;
+  const A, B: TJsonValue): TOrderResult;
+var
+  R: TOrderResult;
+  T: Boolean;
+begin
+  if FDefined[Op] then
+    Exit(FOps[Op](A, B));
+  R := Root(A, B);
+  if R = orNotImplemented then
+    Exit(R);
+  T := R = orTrue;
+  case FRoot of
+    ooLt:
+      case Op of
+        ooGt: Result := BoolRes((not T) and not FEq(A, B));  { _gt_from_lt }
+        ooLe: Result := BoolRes(T or FEq(A, B));             { _le_from_lt }
+      else
+        Result := BoolRes(not T);                            { _ge_from_lt }
+      end;
+    ooLe:
+      case Op of
+        ooGe: Result := BoolRes((not T) or FEq(A, B));       { _ge_from_le }
+        ooLt: Result := BoolRes(T and not FEq(A, B));        { _lt_from_le }
+      else
+        Result := BoolRes(not T);                            { _gt_from_le }
+      end;
+    ooGt:
+      case Op of
+        ooLt: Result := BoolRes((not T) and not FEq(A, B));  { _lt_from_gt }
+        ooGe: Result := BoolRes(T or FEq(A, B));             { _ge_from_gt }
+      else
+        Result := BoolRes(not T);                            { _le_from_gt }
+      end;
+  else
+    case Op of
+      ooLe: Result := BoolRes((not T) or FEq(A, B));         { _le_from_ge }
+      ooGt: Result := BoolRes(T and not FEq(A, B));          { _gt_from_ge }
+    else
+      Result := BoolRes(not T);                              { _lt_from_ge }
+    end;
+  end;
+end;
+
+// ---- singledispatch ----
+
+constructor TSingleDispatch.Create(const FuncName: string;
+  Default: TPyCallable);
+begin
+  inherited Create;
+  FName := FuncName;
+  Register('object', Default);
+end;
+
+procedure TSingleDispatch.Register(const TypeName: string; Fn: TPyCallable);
+var
+  I: Integer;
+begin
+  for I := 0 to High(FTypes) do
+    if FTypes[I] = TypeName then
+    begin
+      FFuncs[I] := Fn;
+      Exit;
+    end;
+  SetLength(FTypes, Length(FTypes) + 1);
+  SetLength(FFuncs, Length(FFuncs) + 1);
+  FTypes[High(FTypes)] := TypeName;
+  FFuncs[High(FFuncs)] := Fn;
+end;
+
+function TSingleDispatch.DispatchFor(const TypeName: string): TPyCallable;
+
+  function Lookup(const T: string; out Fn: TPyCallable): Boolean;
+  var
+    I: Integer;
+  begin
+    for I := 0 to High(FTypes) do
+      if FTypes[I] = T then
+      begin
+        Fn := FFuncs[I];
+        Exit(True);
+      end;
+    Fn := nil;
+    Result := False;
+  end;
+
+begin
+  if Lookup(TypeName, Result) then
+    Exit;
+  if (TypeName = 'bool') and Lookup('int', Result) then
+    Exit;
+  Lookup('object', Result);
+end;
+
+function TSingleDispatch.Call(const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  if Length(Args) = 0 then
+    raise EFunctTypeError.Create(FName +
+      ' requires at least 1 positional argument');
+  Result := DispatchFor(PyTypeName(Args[0]))(Args, Kw);
+end;
+
+// ---- update_wrapper ----
+
+function WrapperAssignments: TStringArray;
+begin
+  Result := nil;
+  SetLength(Result, 6);
+  Result[0] := '__module__';
+  Result[1] := '__name__';
+  Result[2] := '__qualname__';
+  Result[3] := '__doc__';
+  Result[4] := '__annotations__';
+  Result[5] := '__type_params__';
+end;
+
+function WrapperUpdates: TStringArray;
+begin
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := '__dict__';
+end;
+
+function AttrIndex(const D: TJsonValue; const Name: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(D.Keys) do
+    if D.Keys[I] = Name then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure SetAttr(var D: TJsonValue; const Name: string;
+  const V: TJsonValue);
+var
+  I: Integer;
+begin
+  I := AttrIndex(D, Name);
+  if I < 0 then
+  begin
+    SetLength(D.Keys, Length(D.Keys) + 1);
+    SetLength(D.Values, Length(D.Values) + 1);
+    I := High(D.Keys);
+    D.Keys[I] := Name;
+  end;
+  D.Values[I] := V;
+end;
+
+procedure UpdateWrapper(var Wrapper: TJsonValue; const Wrapped: TJsonValue);
+begin
+  UpdateWrapperWith(Wrapper, Wrapped, WrapperAssignments, WrapperUpdates);
+end;
+
+procedure UpdateWrapperWith(var Wrapper: TJsonValue;
+  const Wrapped: TJsonValue; const Assigned, Updated: TStringArray);
+var
+  I, J, K, W: Integer;
+  Src, Dst: TJsonValue;
+begin
+  for I := 0 to High(Assigned) do
+  begin
+    J := AttrIndex(Wrapped, Assigned[I]);
+    if J >= 0 then
+      SetAttr(Wrapper, Assigned[I], Wrapped.Values[J]);
+  end;
+  for I := 0 to High(Updated) do
+  begin
+    W := AttrIndex(Wrapper, Updated[I]);
+    if W < 0 then
+      raise EFunctAttributeError.Create(Format(
+        'object has no attribute ''%s''', [Updated[I]]));
+    Dst := Wrapper.Values[W];
+    if Dst.Kind <> jkObject then
+      raise EFunctAttributeError.Create(Format(
+        '''%s'' object has no attribute ''update''', [PyTypeName(Dst)]));
+    J := AttrIndex(Wrapped, Updated[I]);
+    if J >= 0 then
+    begin
+      Src := Wrapped.Values[J];
+      if Src.Kind in [jkNull, jkBool, jkNumber] then
+        raise EFunctTypeError.Create(Format(
+          '''%s'' object is not iterable', [PyTypeName(Src)]));
+      if Src.Kind <> jkObject then
+        raise EFunctTypeError.Create(
+          'update_wrapper: the updated attribute must be a dict');
+      for K := 0 to High(Src.Keys) do
+        SetAttr(Dst, Src.Keys[K], Src.Values[K]);
+    end;
+    Wrapper.Values[W] := Dst;
+  end;
+  SetAttr(Wrapper, '__wrapped__', Wrapped);
 end;
 
 end.
