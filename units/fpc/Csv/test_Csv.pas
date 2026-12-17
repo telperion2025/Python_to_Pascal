@@ -2,13 +2,21 @@ program test_Csv;
 
 { Console test runner for the Csv unit.
   Golden values were generated from real CPython 3.12 (Lib/csv.py +
-  _csv) on 2026-12-06. Exits 0 on success, 1 on failure. }
+  _csv) on 2026-12-06. Since 2026-12-17 csv_goldens.inc
+  (src/csv_goldens.py, recorded from CPython 3.12.13) drives the
+  reader (file and list-of-lines input), the writer over None/bool/
+  int/float/str values, DictReader/DictWriter, dialect validation
+  and the Sniffer across random dialects, including their error
+  paths; TestGoldens checks them all. Exits 0 on success, 1 on
+  failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Csv;
+  SysUtils, Json, Csv;
+
+{$I csv_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -35,6 +43,194 @@ begin
     for I := 0 to High(Expected) do
       if Rows[R][I] <> Expected[I] then
         Result := False;
+end;
+
+
+{ --- CPython-recorded goldens (csv_goldens.inc) --- }
+
+function ExcName(E: Exception): string;
+begin
+  if E is ECsvValueError then Result := 'ValueError'
+  else if E is ECsvTypeError then Result := 'TypeError'
+  else if E is ECsvError then Result := 'Error'
+  else Result := E.ClassName;
+end;
+
+function GDump(const V: TJsonValue): string;
+begin
+  Result := JsonDump(V, -1, True);
+end;
+
+function DialectOf(const J: TJsonValue; HasBase: Boolean = False): TDialect;
+var
+  I: Integer;
+  K: string;
+  V: TJsonValue;
+  QuotingGiven, QuoteNone: Boolean;
+begin
+  Result := ExcelDialect;
+  QuotingGiven := False;
+  QuoteNone := False;
+  for I := 0 to High(J.Keys) do
+  begin
+    K := J.Keys[I];
+    V := J.Values[I];
+    case K of
+      'delimiter': Result.Delimiter := V.StringValue[1];
+      'quotechar':
+        if V.Kind = jkNull then
+        begin
+          Result.QuoteChar := #0;
+          QuoteNone := True;
+        end
+        else
+          Result.QuoteChar := V.StringValue[1];
+      'escapechar':
+        if V.Kind = jkNull then
+          Result.EscapeChar := #0
+        else
+          Result.EscapeChar := V.StringValue[1];
+      'doublequote': Result.DoubleQuote := V.BoolValue;
+      'skipinitialspace': Result.SkipInitialSpace := V.BoolValue;
+      'strict': Result.Strict := V.BoolValue;
+      'quoting':
+        begin
+          Result.Quoting := V.IntValue;
+          QuotingGiven := True;
+        end;
+      'lineterminator': Result.Lineterminator := V.StringValue;
+    end;
+  end;
+  { quotechar=None without quoting= means QUOTE_NONE (dialect_new),
+    unless a base dialect supplies quoting (DictReader/DictWriter
+    pass dialect='excel') }
+  if QuoteNone and not QuotingGiven and not HasBase then
+    Result.Quoting := QUOTE_NONE;
+end;
+
+function StrRowsJson(const Rows: TStringsArray): TJsonValue;
+var
+  R, I: Integer;
+  Row: array of TJsonValue = nil;
+begin
+  Result := JsonArray([]);
+  SetLength(Result.Items, Length(Rows));
+  for R := 0 to High(Rows) do
+  begin
+    SetLength(Row, Length(Rows[R]));
+    for I := 0 to High(Rows[R]) do
+      Row[I] := JsonString(Rows[R][I]);
+    Result.Items[R] := JsonArray(Row);
+  end;
+end;
+
+function RunCsvCase(const C: string): string;
+var
+  F: TStringArray;
+  D, SD: TDialect;
+  Rows: TStringsArray;
+  Lines: TStringArray;
+  L, Names, Vals: TJsonValue;
+  NameArr: TStringArray;
+  I: Integer;
+  Out: array of TJsonValue = nil;
+  Q: TJsonValue;
+begin
+  F := C.Split(['`']);
+  try
+    case F[0] of
+      'r':
+        begin
+          D := DialectOf(JsonParse(F[1]));
+          Result := GDump(JsonArray(ParseCsvValues(
+            JsonParse(F[2]).StringValue, D)));
+        end;
+      'l':
+        begin
+          D := DialectOf(JsonParse(F[1]));
+          L := JsonParse(F[2]);
+          Lines := nil;
+          SetLength(Lines, Length(L.Items));
+          for I := 0 to High(L.Items) do
+            Lines[I] := L.Items[I].StringValue;
+          ParseCsvLines(Lines, D, Rows);
+          Result := GDump(StrRowsJson(Rows));
+        end;
+      'w':
+        begin
+          D := DialectOf(JsonParse(F[1]));
+          Result := GDump(JsonString(FormatCsvValues(
+            JsonParse(F[2]).Items, D)));
+        end;
+      'd':
+        begin
+          D := DialectOf(JsonParse(F[1]), True);
+          Names := JsonParse(F[2]);
+          NameArr := nil;
+          SetLength(NameArr, Length(Names.Items));
+          for I := 0 to High(Names.Items) do
+            NameArr[I] := Names.Items[I].StringValue;
+          Vals := JsonParse(F[4]);
+          Result := GDump(JsonArray(ParseCsvDictValues(
+            JsonParse(F[5]).StringValue, D, NameArr, Names.Kind = jkNull,
+            F[3], Vals)));
+        end;
+      'D':
+        begin
+          D := DialectOf(JsonParse(F[1]), True);
+          Names := JsonParse(F[2]);
+          NameArr := nil;
+          SetLength(NameArr, Length(Names.Items));
+          for I := 0 to High(Names.Items) do
+            NameArr[I] := Names.Items[I].StringValue;
+          Vals := JsonParse(F[3]);
+          Result := GDump(JsonString(FormatCsvDictValues(NameArr,
+            JsonParse(F[6]).Items, D, Vals, F[4], F[5] = 'true')));
+        end;
+      's':
+        begin
+          SD := SniffCsvDialect(JsonParse(F[1]).StringValue, F[2]);
+          SetLength(Out, 4);
+          Out[0] := JsonString(SD.Delimiter);
+          if SD.QuoteChar = #0 then
+            Q := JsonNull
+          else
+            Q := JsonString(SD.QuoteChar);
+          Out[1] := Q;
+          Out[2] := JsonBool(SD.DoubleQuote);
+          Out[3] := JsonBool(SD.SkipInitialSpace);
+          Result := GDump(JsonArray(Out));
+        end;
+      'h':
+        Result := GDump(JsonBool(SniffHasHeader(JsonParse(F[1]).StringValue)));
+    else
+      Result := 'unknown case kind ' + F[0];
+    end;
+  except
+    on E: Exception do
+      Result := 'E:' + ExcName(E) + ':' + E.Message;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to CsvCaseCount - 1 do
+  begin
+    Got := RunCsvCase(CsvCases[I]);
+    if Got <> CsvExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 30 then
+        WriteLn('golden ', I, ': ', Copy(CsvCases[I], 1, 220), LineEnding,
+          '  got      ', Copy(Got, 1, 300), LineEnding,
+          '  expected ', Copy(CsvExpected[I], 1, 300));
+    end;
+    Check(Got = CsvExpected[I], 'csv golden ' + IntToStr(I));
+  end;
 end;
 
 var
@@ -190,7 +386,9 @@ begin
         'eof in quote strict raises');
   end;
   try
-    ParseCsv('a,b' + #13 + 'c,d' + #13, ExcelDialect, Rows);
+    { csv.reader(['a,b\rc,d\r']): one line holding a lone CR (a file
+      opened with newline='' would split it into two rows instead) }
+    ParseCsvLines(['a,b' + #13 + 'c,d' + #13], ExcelDialect, Rows);
     Check(False, 'lone CR raises (no exception)');
   except
     on E: ECsvError do
@@ -306,6 +504,43 @@ begin
     'has_header strings golden');
   Check(SniffHasHeader('a,b,c' + #10),
     'has_header single row golden');
+
+  TestGoldens;
+
+  // === Registry: list_dialects, validation, emptying (CPython 3.12.13) ===
+
+  Names := ListDialects;
+  Check((Length(Names) = 3) and (Names[0] = 'excel') and
+    (Names[1] = 'excel-tab') and (Names[2] = 'unix'),
+    'list_dialects golden');
+  D := ExcelDialect;
+  D.Delimiter := ';';
+  RegisterDialect('excel', D);
+  Names := ListDialects;
+  Check((Length(Names) = 3) and (Names[0] = 'excel') and
+    (GetDialect('excel').Delimiter = ';'),
+    're-register keeps position golden');
+  D := ExcelDialect;
+  D.Quoting := 99;
+  try
+    RegisterDialect('x', D);
+    Check(False, 'register bad quoting raises (no exception)');
+  except
+    on E: ECsvTypeError do
+      Check(E.Message = 'bad "quoting" value',
+        'register bad quoting raises');
+  end;
+  UnregisterDialect('excel');
+  UnregisterDialect('excel-tab');
+  UnregisterDialect('unix');
+  Check(Length(ListDialects) = 0, 'unregister all leaves empty golden');
+  try
+    UnregisterDialect('nope');
+    Check(False, 'unregister unknown raises (no exception)');
+  except
+    on E: ECsvError do
+      Check(E.Message = 'unknown dialect', 'unregister unknown raises');
+  end;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
