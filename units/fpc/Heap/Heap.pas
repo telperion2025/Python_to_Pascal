@@ -32,6 +32,13 @@ unit Heap;
       HeappushG / HeappopG / HeappushpopG / HeapreplaceG for any element
       type with a comparator (specialize at call site). The layer gloss
       "entirely portable core" below predates it; generics are FPC-only.
+    - Depth pass 2026-12-17: the veneer adds HeapifyMaxG/HeappopMaxG/
+      HeapreplaceMaxG and NSmallestG/NLargestG/MergeG; the comparator
+      stands in for key= (compare key(A) with key(B)). Double compares
+      follow Python's quiet float semantics (a NaN operand compares
+      False and never traps). nsmallest/nlargest/merge on data with
+      NaN keys are not covered: CPython's result there depends on its
+      sorted()/min() shortcut paths, which are not ported.
 
   Layers: this unit is entirely portable core. The FPC veneer is deferred.
   Down-port seams:
@@ -107,13 +114,106 @@ generic function HeappushpopG<T>(var H: specialize THeapArray<T>;
 generic function HeapreplaceG<T>(var H: specialize THeapArray<T>;
   const Item: T; Cmp: specialize THeapCompare<T>): T;
 
+{ Max-heap variants of the generic veneer (CPython _heapify_max /
+  _heappop_max / _heapreplace_max). }
+generic procedure HeapifyMaxG<T>(var H: specialize THeapArray<T>;
+  Cmp: specialize THeapCompare<T>);
+generic function HeappopMaxG<T>(var H: specialize THeapArray<T>;
+  Cmp: specialize THeapCompare<T>): T;
+generic function HeapreplaceMaxG<T>(var H: specialize THeapArray<T>;
+  const Item: T; Cmp: specialize THeapCompare<T>): T;
+
+{ nsmallest / nlargest / merge for any element type. The comparator
+  plays the part of key= (compare key(A) with key(B)); ties keep
+  CPython's order (first seen wins, earlier input first). }
+type
+  generic THeapArrays<T> = array of specialize THeapArray<T>;
+
+generic procedure NSmallestG<T>(N: Integer;
+  const Data: specialize THeapArray<T>;
+  out Res: specialize THeapArray<T>; Cmp: specialize THeapCompare<T>);
+generic procedure NLargestG<T>(N: Integer;
+  const Data: specialize THeapArray<T>;
+  out Res: specialize THeapArray<T>; Cmp: specialize THeapCompare<T>);
+generic procedure MergeG<T>(const Inputs: specialize THeapArrays<T>;
+  out Merged: specialize THeapArray<T>; Reverse: Boolean;
+  Cmp: specialize THeapCompare<T>);
+
 { Sift helpers for the generic veneer (mirror core SiftDown/SiftUp). }
 generic procedure HeapSiftDownG<T>(var H: specialize THeapArray<T>;
   StartPos, Pos: Integer; Cmp: specialize THeapCompare<T>);
 generic procedure HeapSiftUpG<T>(var H: specialize THeapArray<T>;
   Pos: Integer; Cmp: specialize THeapCompare<T>);
 
+{ Internal helpers of the generic veneer. They are in the interface
+  only because FPC 3.2.2 specializes generic bodies in the caller's
+  unit, which cannot see implementation-section symbols. }
+type
+  { (elem, order) / (key, order, elem) tuples; Src is merge's input index. }
+  generic THeapEntryG<T> = record
+    Elem: T;
+    Order: Integer;
+    Src: Integer;
+  end;
+  generic THeapEntryArrayG<T> = array of specialize THeapEntryG<T>;
+
+generic procedure HeapSiftDownMaxG<T>(var H: specialize THeapArray<T>;
+  StartPos, Pos: Integer; Cmp: specialize THeapCompare<T>);
+generic procedure HeapSiftUpMaxG<T>(var H: specialize THeapArray<T>;
+  Pos: Integer; Cmp: specialize THeapCompare<T>);
+generic function EntryLessG<T>(constref L, R: specialize THeapEntryG<T>;
+  Cmp: specialize THeapCompare<T>): Boolean;
+generic procedure SiftDownEntG<T>(
+  var E: specialize THeapEntryArrayG<T>;
+  StartPos, Pos: Integer; MaxHeap: Boolean;
+  Cmp: specialize THeapCompare<T>);
+generic procedure SiftUpEntG<T>(
+  var E: specialize THeapEntryArrayG<T>;
+  Pos: Integer; MaxHeap: Boolean; Cmp: specialize THeapCompare<T>);
+generic procedure HeapifyEntG<T>(
+  var E: specialize THeapEntryArrayG<T>;
+  MaxHeap: Boolean; Cmp: specialize THeapCompare<T>);
+generic function PopEntG<T>(
+  var E: specialize THeapEntryArrayG<T>;
+  MaxHeap: Boolean; Cmp: specialize THeapCompare<T>): specialize THeapEntryG<T>;
+generic function MakeEntG<T>(constref Value: T;
+  Order, Src: Integer): specialize THeapEntryG<T>;
+generic procedure ExtremeNG<T>(N: Integer;
+  const Data: specialize THeapArray<T>;
+  out Res: specialize THeapArray<T>; Cmp: specialize THeapCompare<T>;
+  Largest: Boolean);
+
 implementation
+
+// ---- Python float comparison --------------------------------------
+{ Python's float < and == are quiet: a NaN operand gives False and
+  never raises. FPC's Double compare can trap on NaN (invalid
+  operation), so NaN is tested on the bits first. }
+
+function IsNaNBits(const D: Double): Boolean; inline;
+var
+  Q: QWord;
+begin
+  Move(D, Q, SizeOf(Q));
+  Result := ((Q and QWord($7FF0000000000000)) = QWord($7FF0000000000000)) and
+    ((Q and QWord($000FFFFFFFFFFFFF)) <> 0);
+end;
+
+function PyLess(const A, B: Double): Boolean; inline;
+begin
+  if IsNaNBits(A) or IsNaNBits(B) then
+    Result := False
+  else
+    Result := A < B;
+end;
+
+function PyEqual(const A, B: Double): Boolean; inline;
+begin
+  if IsNaNBits(A) or IsNaNBits(B) then
+    Result := False
+  else
+    Result := A = B;
+end;
 
 // ---- Private helpers: plain Double heaps (heapq.py _siftdown/_siftup) ----
 
@@ -127,7 +227,7 @@ begin
   begin
     ParentPos := (Pos - 1) shr 1;
     Parent := Heap[ParentPos];
-    if NewItem < Parent then
+    if PyLess(NewItem, Parent) then
     begin
       Heap[Pos] := Parent;
       Pos := ParentPos;
@@ -150,7 +250,7 @@ begin
   while ChildPos < EndPos do
   begin
     RightPos := ChildPos + 1;
-    if (RightPos < EndPos) and not (Heap[ChildPos] < Heap[RightPos]) then
+    if (RightPos < EndPos) and not PyLess(Heap[ChildPos], Heap[RightPos]) then
       ChildPos := RightPos;
     Heap[Pos] := Heap[ChildPos];
     Pos := ChildPos;
@@ -170,7 +270,7 @@ begin
   begin
     ParentPos := (Pos - 1) shr 1;
     Parent := Heap[ParentPos];
-    if Parent < NewItem then
+    if PyLess(Parent, NewItem) then
     begin
       Heap[Pos] := Parent;
       Pos := ParentPos;
@@ -193,7 +293,7 @@ begin
   while ChildPos < EndPos do
   begin
     RightPos := ChildPos + 1;
-    if (RightPos < EndPos) and not (Heap[RightPos] < Heap[ChildPos]) then
+    if (RightPos < EndPos) and not PyLess(Heap[RightPos], Heap[ChildPos]) then
       ChildPos := RightPos;
     Heap[Pos] := Heap[ChildPos];
     Pos := ChildPos;
@@ -216,8 +316,8 @@ type
 
 function EntryLess(const L, R: THeapEntry): Boolean;
 begin
-  if L.KeyVal <> R.KeyVal then
-    Result := L.KeyVal < R.KeyVal
+  if not PyEqual(L.KeyVal, R.KeyVal) then
+    Result := PyLess(L.KeyVal, R.KeyVal)
   else
     Result := L.Order < R.Order;
 end;
@@ -347,7 +447,7 @@ end;
 function Heappushpop(var Heap: TDoubleArray; Item: Double): Double;
 begin
   Result := Item;
-  if (Length(Heap) > 0) and (Heap[0] < Item) then
+  if (Length(Heap) > 0) and PyLess(Heap[0], Item) then
   begin
     Result := Heap[0];
     Heap[0] := Item;
@@ -438,7 +538,7 @@ begin
       KV := Key(Data[I])
     else
       KV := Data[I];
-    if (not Largest and (KV < TopKey)) or (Largest and (TopKey < KV)) then
+    if (not Largest and PyLess(KV, TopKey)) or (Largest and PyLess(TopKey, KV)) then
     begin
       E[0] := Decorate(Data[I], OrdCounter, 0, Key);
       SiftUpDec(E, 0, MaxHeap);
@@ -633,6 +733,316 @@ begin
   Result := H[0];
   H[0] := Item;
   specialize HeapSiftUpG<T>(H, 0, Cmp);
+end;
+
+generic procedure HeapSiftDownMaxG<T>(var H: specialize THeapArray<T>;
+  StartPos, Pos: Integer; Cmp: specialize THeapCompare<T>);
+var
+  ParentPos: Integer;
+  Parent, NewItem: T;
+begin
+  NewItem := H[Pos];
+  while Pos > StartPos do
+  begin
+    ParentPos := (Pos - 1) shr 1;
+    Parent := H[ParentPos];
+    if Cmp(Parent, NewItem) < 0 then
+    begin
+      H[Pos] := Parent;
+      Pos := ParentPos;
+    end
+    else
+      Break;
+  end;
+  H[Pos] := NewItem;
+end;
+
+generic procedure HeapSiftUpMaxG<T>(var H: specialize THeapArray<T>;
+  Pos: Integer; Cmp: specialize THeapCompare<T>);
+var
+  EndPos, StartPos, ChildPos, RightPos: Integer;
+  NewItem: T;
+begin
+  EndPos := Length(H);
+  StartPos := Pos;
+  NewItem := H[Pos];
+  ChildPos := 2 * Pos + 1;
+  while ChildPos < EndPos do
+  begin
+    RightPos := ChildPos + 1;
+    if (RightPos < EndPos) and not (Cmp(H[RightPos], H[ChildPos]) < 0) then
+      ChildPos := RightPos;
+    H[Pos] := H[ChildPos];
+    Pos := ChildPos;
+    ChildPos := 2 * Pos + 1;
+  end;
+  H[Pos] := NewItem;
+  specialize HeapSiftDownMaxG<T>(H, StartPos, Pos, Cmp);
+end;
+
+generic procedure HeapifyMaxG<T>(var H: specialize THeapArray<T>;
+  Cmp: specialize THeapCompare<T>);
+var
+  I: Integer;
+begin
+  for I := (Length(H) div 2) - 1 downto 0 do
+    specialize HeapSiftUpMaxG<T>(H, I, Cmp);
+end;
+
+generic function HeappopMaxG<T>(var H: specialize THeapArray<T>;
+  Cmp: specialize THeapCompare<T>): T;
+var
+  LastElt: T;
+begin
+  if Length(H) = 0 then
+    raise EHeapError.Create('index out of range');
+  LastElt := H[High(H)];
+  SetLength(H, Length(H) - 1);
+  if Length(H) > 0 then
+  begin
+    Result := H[0];
+    H[0] := LastElt;
+    specialize HeapSiftUpMaxG<T>(H, 0, Cmp);
+  end
+  else
+    Result := LastElt;
+end;
+
+generic function HeapreplaceMaxG<T>(var H: specialize THeapArray<T>;
+  const Item: T; Cmp: specialize THeapCompare<T>): T;
+begin
+  if Length(H) = 0 then
+    raise EHeapError.Create('index out of range');
+  Result := H[0];
+  H[0] := Item;
+  specialize HeapSiftUpMaxG<T>(H, 0, Cmp);
+end;
+
+{ Tuple comparison (elem, order) < (elem', order'). }
+generic function EntryLessG<T>(constref L, R: specialize THeapEntryG<T>;
+  Cmp: specialize THeapCompare<T>): Boolean;
+var
+  C: Integer;
+begin
+  C := Cmp(L.Elem, R.Elem);
+  if C <> 0 then
+    Result := C < 0
+  else
+    Result := L.Order < R.Order;
+end;
+
+generic procedure SiftDownEntG<T>(
+  var E: specialize THeapEntryArrayG<T>;
+  StartPos, Pos: Integer; MaxHeap: Boolean;
+  Cmp: specialize THeapCompare<T>);
+var
+  ParentPos: Integer;
+  Parent, NewItem: specialize THeapEntryG<T>;
+  ShouldMove: Boolean;
+begin
+  NewItem := E[Pos];
+  while Pos > StartPos do
+  begin
+    ParentPos := (Pos - 1) shr 1;
+    Parent := E[ParentPos];
+    if MaxHeap then
+      ShouldMove := specialize EntryLessG<T>(Parent, NewItem, Cmp)
+    else
+      ShouldMove := specialize EntryLessG<T>(NewItem, Parent, Cmp);
+    if not ShouldMove then
+      Break;
+    E[Pos] := Parent;
+    Pos := ParentPos;
+  end;
+  E[Pos] := NewItem;
+end;
+
+generic procedure SiftUpEntG<T>(
+  var E: specialize THeapEntryArrayG<T>;
+  Pos: Integer; MaxHeap: Boolean; Cmp: specialize THeapCompare<T>);
+var
+  EndPos, StartPos, ChildPos, RightPos: Integer;
+  NewItem: specialize THeapEntryG<T>;
+  TakeRight: Boolean;
+begin
+  EndPos := Length(E);
+  StartPos := Pos;
+  NewItem := E[Pos];
+  ChildPos := 2 * Pos + 1;
+  while ChildPos < EndPos do
+  begin
+    RightPos := ChildPos + 1;
+    if RightPos < EndPos then
+    begin
+      if MaxHeap then
+        TakeRight := not specialize EntryLessG<T>(E[RightPos], E[ChildPos], Cmp)
+      else
+        TakeRight := not specialize EntryLessG<T>(E[ChildPos], E[RightPos], Cmp);
+      if TakeRight then
+        ChildPos := RightPos;
+    end;
+    E[Pos] := E[ChildPos];
+    Pos := ChildPos;
+    ChildPos := 2 * Pos + 1;
+  end;
+  E[Pos] := NewItem;
+  specialize SiftDownEntG<T>(E, StartPos, Pos, MaxHeap, Cmp);
+end;
+
+generic procedure HeapifyEntG<T>(
+  var E: specialize THeapEntryArrayG<T>;
+  MaxHeap: Boolean; Cmp: specialize THeapCompare<T>);
+var
+  I: Integer;
+begin
+  for I := (Length(E) div 2) - 1 downto 0 do
+    specialize SiftUpEntG<T>(E, I, MaxHeap, Cmp);
+end;
+
+{ Pop the root entry (heappop / _heappop_max on the decorated list). }
+generic function PopEntG<T>(
+  var E: specialize THeapEntryArrayG<T>;
+  MaxHeap: Boolean; Cmp: specialize THeapCompare<T>): specialize THeapEntryG<T>;
+begin
+  Result := E[0];
+  E[0] := E[High(E)];
+  SetLength(E, Length(E) - 1);
+  if Length(E) > 0 then
+    specialize SiftUpEntG<T>(E, 0, MaxHeap, Cmp);
+end;
+
+generic function MakeEntG<T>(constref Value: T;
+  Order, Src: Integer): specialize THeapEntryG<T>;
+begin
+  Result := Default(specialize THeapEntryG<T>);
+  Result.Elem := Value;
+  Result.Order := Order;
+  Result.Src := Src;
+end;
+
+generic procedure ExtremeNG<T>(N: Integer;
+  const Data: specialize THeapArray<T>;
+  out Res: specialize THeapArray<T>; Cmp: specialize THeapCompare<T>;
+  Largest: Boolean);
+var
+  E: specialize THeapEntryArrayG<T> = nil;
+  MaxHeap: Boolean;
+  Take, I, OrdCounter, C: Integer;
+  Top: T;
+begin
+  Res := nil;
+  if N <= 0 then
+    Exit;
+  Take := N;
+  if Take > Length(Data) then
+    Take := Length(Data);
+  if Take = 0 then
+    Exit;
+  MaxHeap := not Largest;
+  SetLength(E, Take);
+  for I := 0 to Take - 1 do
+    if Largest then
+      E[I] := specialize MakeEntG<T>(Data[I], -I, 0)
+    else
+      E[I] := specialize MakeEntG<T>(Data[I], I, 0);
+  specialize HeapifyEntG<T>(E, MaxHeap, Cmp);
+  Top := E[0].Elem;
+  if Largest then
+    OrdCounter := -Take
+  else
+    OrdCounter := Take;
+  for I := Take to High(Data) do
+  begin
+    if Largest then
+      C := Cmp(Top, Data[I])
+    else
+      C := Cmp(Data[I], Top);
+    if C < 0 then
+    begin
+      E[0] := specialize MakeEntG<T>(Data[I], OrdCounter, 0);
+      specialize SiftUpEntG<T>(E, 0, MaxHeap, Cmp);
+      Top := E[0].Elem;
+      if Largest then
+        Dec(OrdCounter)
+      else
+        Inc(OrdCounter);
+    end;
+  end;
+  { result.sort() / sort(reverse=True): pop into reverse slots. }
+  SetLength(Res, Length(E));
+  for I := High(Res) downto 0 do
+    Res[I] := specialize PopEntG<T>(E, MaxHeap, Cmp).Elem;
+end;
+
+generic procedure NSmallestG<T>(N: Integer;
+  const Data: specialize THeapArray<T>;
+  out Res: specialize THeapArray<T>; Cmp: specialize THeapCompare<T>);
+begin
+  specialize ExtremeNG<T>(N, Data, Res, Cmp, False);
+end;
+
+generic procedure NLargestG<T>(N: Integer;
+  const Data: specialize THeapArray<T>;
+  out Res: specialize THeapArray<T>; Cmp: specialize THeapCompare<T>);
+begin
+  specialize ExtremeNG<T>(N, Data, Res, Cmp, True);
+end;
+
+generic procedure MergeG<T>(const Inputs: specialize THeapArrays<T>;
+  out Merged: specialize THeapArray<T>; Reverse: Boolean;
+  Cmp: specialize THeapCompare<T>);
+var
+  E: specialize THeapEntryArrayG<T> = nil;
+  Cursors: array of Integer = nil;
+  Total, OutPos, I, Idx, Ord: Integer;
+begin
+  Merged := nil;
+  Total := 0;
+  for I := 0 to High(Inputs) do
+    Inc(Total, Length(Inputs[I]));
+  if Total = 0 then
+    Exit;
+  SetLength(Merged, Total);
+  SetLength(Cursors, Length(Inputs));
+  for I := 0 to High(Inputs) do
+    if Length(Inputs[I]) > 0 then
+    begin
+      SetLength(E, Length(E) + 1);
+      if Reverse then
+        E[High(E)] := specialize MakeEntG<T>(Inputs[I][0], -I, I)
+      else
+        E[High(E)] := specialize MakeEntG<T>(Inputs[I][0], I, I);
+    end;
+  specialize HeapifyEntG<T>(E, Reverse, Cmp);
+  OutPos := 0;
+  while Length(E) > 1 do
+  begin
+    Idx := E[0].Src;
+    Merged[OutPos] := E[0].Elem;
+    Inc(OutPos);
+    Inc(Cursors[Idx]);
+    if Cursors[Idx] >= Length(Inputs[Idx]) then
+      specialize PopEntG<T>(E, Reverse, Cmp)
+    else
+    begin
+      Ord := E[0].Order;
+      E[0] := specialize MakeEntG<T>(Inputs[Idx][Cursors[Idx]], Ord, Idx);
+      specialize SiftUpEntG<T>(E, 0, Reverse, Cmp);
+    end;
+  end;
+  if Length(E) = 1 then
+  begin
+    Idx := E[0].Src;
+    Merged[OutPos] := E[0].Elem;
+    Inc(OutPos);
+    Inc(Cursors[Idx]);
+    while Cursors[Idx] < Length(Inputs[Idx]) do
+    begin
+      Merged[OutPos] := Inputs[Idx][Cursors[Idx]];
+      Inc(OutPos);
+      Inc(Cursors[Idx]);
+    end;
+  end;
 end;
 
 end.

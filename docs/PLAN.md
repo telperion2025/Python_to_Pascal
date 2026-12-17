@@ -839,6 +839,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   full TextWrapper, TextWrapNoMaxLines stands for max_lines=None;
   2580 CPython 3.12.13-recorded goldens (src/textwrap_goldens.py);
   2633/2633 tests; textwrap promoted from usable to solid.
+  **Heap depth pass 2026-12-17**: generic NSmallestG/NLargestG/
+  MergeG and max-heap ops complete heapq for any element type
+  (comparator for key=); NaN-safe float compares; 3004 CPython
+  3.12.13-recorded goldens (src/heapq_goldens.py) over floats and
+  str; 3071/3071 tests; heapq promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
