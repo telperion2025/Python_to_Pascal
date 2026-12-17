@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 42 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 61 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 43 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 60 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -169,7 +169,7 @@ Total inventoried public module names: **212**.
 | `pyexpat` | out of scope | — | — | not currently targeted | curated scope |
 | `queue` | RTL already | — | Contnrs/SyncObjs | Contnrs.TQueue + SyncObjs; no verified blocking/priority/lifo queue API | curated FPC RTL/FCL |
 | `quopri` | subset | solid | Quopri | b2a_qp/a2b_qp transliteration over TByteArray; no istext=False | units/fpc + per-unit NOTICE/header |
-| `random` | subset | usable | RandomX | MT19937; no OS seeding/arbitrary bigints; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `random` | subset | solid | RandomX | MT19937 bit-identical streams; int/str/bytes/float seeds; any-size getrandbits; generic sequences; no OS seeding/SystemRandom; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `re` | subset | solid | Re | parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \N names) | units/fpc + per-unit NOTICE/header |
 | `readline` | out of scope | — | — | not currently targeted | curated scope |
 | `reprlib` | subset | usable | ReprLib | truncating Repr over TJsonValue incl. indent joining; no tuple/set kinds; see NOTICE | units/fpc + per-unit NOTICE/header |

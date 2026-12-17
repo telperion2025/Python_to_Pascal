@@ -24,8 +24,22 @@ unit RandomX;
       caller-supplied hash); SeedByWords is the init_by_array seam a
       future OS-entropy veneer (SeedNone/SystemRandom - not ported,
       portable core only) would use.
-    - GetRandBits is limited to 64 bits (CPython returns arbitrary
-      precision ints; a BigNum-backed version follows the BigNum unit).
+    - GetRandBits returns a UInt64 and is limited to 64 bits;
+      GetRandBitsWords/GetRandBitsDec give getrandbits(k) for any k
+      (words least significant first, or decimal text).
+    - Depth pass 2026-12-17: seed(str/bytes) versions 2 and 1
+      (SeedStr/SeedBytes: sha512 extension or the old string hash),
+      seed(float) through CPython's float hash (SeedFloat,
+      PyHashDouble), and TRandomSeq<T> for choice/shuffle/sample/
+      sample(counts=)/choices(weights=, cum_weights=) over any element
+      type, on index-level routines (SampleIndices, ChoicesIndices,
+      ...) that consume the stream exactly as CPython does. Errors
+      now raise ERandomValueError/IndexError/TypeError/
+      ZeroDivisionError subclasses of ERandomError. Fixes: choices()
+      on an empty population and expovariate(0) draw before raising,
+      as CPython does; randrange(a, b, 1) uses the two-argument
+      message; randrange widths no longer trap under -Co; the
+      expovariate(0) message is 'float division by zero'.
     - sample(counts=...) validates each count >= 0 (CPython checks only
       the total; negative individual counts are pathological there).
     - Error mapping: CPython ValueError/IndexError/TypeError from the
@@ -49,6 +63,12 @@ uses
 
 type
   ERandomError = class(EArgumentException);
+  { CPython's exception classes (all ERandomError, so existing
+    handlers still catch them). }
+  ERandomValueError = class(ERandomError);
+  ERandomIndexError = class(ERandomError);
+  ERandomTypeError = class(ERandomError);
+  ERandomZeroDivisionError = class(ERandomError);
   TDoubleArray = PyTypes.TDoubleArray;
   TByteArray = PyTypes.TByteArray;
 
@@ -125,10 +145,70 @@ function Paretovariate(var State: TRandomState; Alpha: Double): Double;
 function Weibullvariate(var State: TRandomState;
   Alpha, Beta: Double): Double;
 
+{ ==== Depth pass 2026-12-17 ==== }
+type
+  TUInt32Array = array of UInt32;
+  TIndexArray = array of Integer;
+
+{ random.seed(str or bytes, version=2): int.from_bytes(a +
+  sha512(a).digest()); version=1 is the old string hash. S is UTF-8
+  (encoded as str.encode() does); for version 1 the str's code
+  points are used, and bytes are decoded as latin-1. }
+procedure SeedStr(var State: TRandomState; const S: string;
+  Version: Integer = 2);
+procedure SeedBytes(var State: TRandomState; const B: TByteArray;
+  Version: Integer = 2);
+{ random.seed(float): seeds with (size_t)hash(x). NaN raises
+  ERandomValueError (CPython hashes NaN by identity). }
+procedure SeedFloat(var State: TRandomState; X: Double);
+{ CPython's hash() of a float (_Py_HashDouble). }
+function PyHashDouble(X: Double): Int64;
+{ getrandbits(k) for any k >= 0: the 32-bit words of the result,
+  least significant first (empty for k = 0), and its decimal text. }
+function GetRandBitsWords(var State: TRandomState; K: Integer): TUInt32Array;
+function GetRandBitsDec(var State: TRandomState; K: Integer): string;
+
+{ The index-level forms of the sequence functions: the indices into a
+  population of N items that choice/sample/choices pick, consuming
+  the generator exactly as CPython does. }
+function SampleIndices(var State: TRandomState; N, K: Integer): TIndexArray;
+function SampleCountsIndices(var State: TRandomState;
+  const Counts: array of Int64; K: Integer): TIndexArray;
+function ChoicesIndices(var State: TRandomState; N, K: Integer): TIndexArray;
+function ChoicesCumWeightsIndices(var State: TRandomState;
+  const CumWeights: array of Double; K: Integer): TIndexArray;
+function ChoicesWeightsIndices(var State: TRandomState;
+  const Weights: array of Double; K: Integer): TIndexArray;
+
+type
+  { choice/shuffle/sample/choices over any element type. }
+  generic TRandomSeq<T> = class
+  public
+    type
+      TArr = array of T;
+    class function Choice(var State: TRandomState;
+      const A: array of T): T; static;
+    class procedure Shuffle(var State: TRandomState;
+      var A: array of T); static;
+    class function Sample(var State: TRandomState;
+      const Population: array of T; K: Integer): TArr; static;
+    class function SampleCounts(var State: TRandomState;
+      const Population: array of T; const Counts: array of Int64;
+      K: Integer): TArr; static;
+    class function Choices(var State: TRandomState;
+      const Population: array of T; K: Integer): TArr; static;
+    class function ChoicesWeights(var State: TRandomState;
+      const Population: array of T; const Weights: array of Double;
+      K: Integer): TArr; static;
+    class function ChoicesCumWeights(var State: TRandomState;
+      const Population: array of T; const CumWeights: array of Double;
+      K: Integer): TArr; static;
+  end;
+
 implementation
 
 uses
-  Bisect, MathX;
+  Bisect, MathX, HashLib;
 
 // ---- Private MT19937 core (_randommodule.c) --------------------------
 
@@ -304,7 +384,7 @@ procedure SeedByWords(var State: TRandomState;
   const Words: array of UInt32);
 begin
   if Length(Words) = 0 then
-    raise ERandomError.Create('seed words must not be empty');
+    raise ERandomValueError.Create('seed words must not be empty');
   InitByArray(State, Words);
   State.HasGaussNext := False;
   State.GaussNext := 0.0;
@@ -331,7 +411,7 @@ var
   Lo, Hi: UInt32;
 begin
   if K < 0 then
-    raise ERandomError.Create('number of bits must be non-negative');
+    raise ERandomValueError.Create('number of bits must be non-negative');
   if K = 0 then
   begin
     Result := 0;
@@ -358,7 +438,7 @@ var
 begin
   Bytes := nil;
   if N < 0 then
-    raise ERandomError.Create('number of bits must be non-negative');
+    raise ERandomValueError.Create('number of bits must be non-negative');
   if N = 0 then
     Exit;
   SetLength(Bytes, N);
@@ -389,7 +469,7 @@ end;
 procedure SetState(var State: TRandomState; const Saved: TRandomState);
 begin
   if (Saved.Index < 0) or (Saved.Index > MTN) then
-    raise ERandomError.Create('invalid state');
+    raise ERandomValueError.Create('invalid state');
   State := Saved;
 end;
 
@@ -400,7 +480,7 @@ var
   K: Integer;
 begin
   if N = 0 then
-    raise ERandomError.Create('randbelow argument must be positive');
+    raise ERandomValueError.Create('randbelow argument must be positive');
   K := BitLength64(N);
   Result := GetRandBits(State, K);
   while Result >= N do
@@ -410,7 +490,7 @@ end;
 function RandRange(var State: TRandomState; Stop: Int64): Int64;
 begin
   if Stop <= 0 then
-    raise ERandomError.Create('empty range for randrange()');
+    raise ERandomValueError.Create('empty range for randrange()');
   Result := Int64(RandBelow(State, UInt64(Stop)));
 end;
 
@@ -419,10 +499,10 @@ var
   Width: UInt64;
 begin
   if Stop <= Start then
-    raise ERandomError.Create(Format(
+    raise ERandomValueError.Create(Format(
       'empty range in randrange(%d, %d)', [Start, Stop]));
-  Width := UInt64(Stop) - UInt64(Start);
-  {$push}{$OVERFLOWCHECKS OFF}
+  {$push}{$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
+  Width := UInt64(Stop) - UInt64(Start);  { exact: Stop > Start }
   Result := Int64(UInt64(Start) + RandBelow(State, Width));
   {$pop}
 end;
@@ -433,23 +513,31 @@ var
   Width, StepAbs, N: UInt64;
 begin
   if Step = 0 then
-    raise ERandomError.Create('zero step for randrange()');
+    raise ERandomValueError.Create('zero step for randrange()');
+  { the widths below are exact as UInt64 (modular subtraction of an
+    ordered pair), so overflow checks stay off for them }
+  {$push}{$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
   if Step > 0 then
   begin
     if Stop <= Start then
-      raise ERandomError.Create(Format(
-        'empty range in randrange(%d, %d, %d)', [Start, Stop, Step]));
+      if Step = 1 then
+        raise ERandomValueError.Create(Format(
+          'empty range in randrange(%d, %d)', [Start, Stop]))
+      else
+        raise ERandomValueError.Create(Format(
+          'empty range in randrange(%d, %d, %d)', [Start, Stop, Step]));
     Width := UInt64(Stop) - UInt64(Start);
     StepAbs := UInt64(Step);
   end
   else
   begin
     if Stop >= Start then
-      raise ERandomError.Create(Format(
+      raise ERandomValueError.Create(Format(
         'empty range in randrange(%d, %d, %d)', [Start, Stop, Step]));
     Width := UInt64(Start) - UInt64(Stop);
     StepAbs := Magnitude(Step);
   end;
+  {$pop}
   N := Width div StepAbs;
   if (Width mod StepAbs) <> 0 then
     Inc(N);
@@ -472,7 +560,7 @@ function Choice(var State: TRandomState;
   const A: array of Double): Double;
 begin
   if Length(A) = 0 then
-    raise ERandomError.Create('Cannot choose from an empty sequence');
+    raise ERandomIndexError.Create('Cannot choose from an empty sequence');
   Result := A[Integer(RandBelow(State, UInt64(Length(A))))];
 end;
 
@@ -502,7 +590,7 @@ begin
   Result := nil;
   N := Length(Population);
   if (K < 0) or (K > N) then
-    raise ERandomError.Create(
+    raise ERandomValueError.Create(
       'Sample larger than population or is negative');
   SetLength(Result, K);
   SetSize := 21;
@@ -566,19 +654,19 @@ var
   J: Integer;
 begin
   if Length(Counts) <> Length(Population) then
-    raise ERandomError.Create(
+    raise ERandomValueError.Create(
       'The number of counts does not match the population');
   Total := 0;
   SetLength(Cum, Length(Counts));
   for I := 0 to High(Counts) do
   begin
     if Counts[I] < 0 then
-      raise ERandomError.Create('Counts must be non-negative');
+      raise ERandomValueError.Create('Counts must be non-negative');
     Total := Total + Counts[I];
     Cum[I] := Total;
   end;
   if Total < 0 then
-    raise ERandomError.Create('Counts must be non-negative');
+    raise ERandomValueError.Create('Counts must be non-negative');
   { Expanded-pool sampling is observably identical to CPython's
     sample(range(total)) + bisect mapping for non-negative counts:
     same pool algorithm, same _randbelow stream. }
@@ -623,16 +711,16 @@ var
 begin
   Result := nil;
   if Length(CumWeights) <> Length(Population) then
-    raise ERandomError.Create(
+    raise ERandomValueError.Create(
       'The number of weights does not match the population');
   if Length(Population) = 0 then
-    raise ERandomError.Create('index out of range');
+    raise ERandomIndexError.Create('list index out of range');
   Total := CumWeights[High(CumWeights)];
   if (not MathX.IsNaN(Total)) and (Total <= 0.0) then
-    raise ERandomError.Create(
+    raise ERandomValueError.Create(
       'Total of weights must be greater than zero');
   if not MathX.IsFinite(Total) then
-    raise ERandomError.Create('Total of weights must be finite');
+    raise ERandomValueError.Create('Total of weights must be finite');
   SetLength(Result, K);
   for I := 0 to K - 1 do
   begin
@@ -770,7 +858,12 @@ end;
 function Expovariate(var State: TRandomState; Lambd: Double): Double;
 begin
   if (not MathX.IsNaN(Lambd)) and (Lambd = 0.0) then
-    raise ERandomError.Create('division by zero');
+  begin
+    { -log(1.0 - random()) / lambd: the draw happens before the
+      division raises }
+    Random(State);
+    raise ERandomZeroDivisionError.Create('float division by zero');
+  end;
   Result := -MathX.Log(1.0 - Random(State)) / Lambd;
 end;
 
@@ -821,7 +914,7 @@ var
 begin
   if ((not MathX.IsNaN(Alpha)) and (Alpha <= 0.0)) or
       ((not MathX.IsNaN(Beta)) and (Beta <= 0.0)) then
-    raise ERandomError.Create(
+    raise ERandomValueError.Create(
       'gammavariate: alpha and beta must be > 0.0');
   if Alpha > 1.0 then
   begin
@@ -900,9 +993,9 @@ var
   SetupComplete: Boolean;
 begin
   if N < 0 then
-    raise ERandomError.Create('n must be non-negative');
+    raise ERandomValueError.Create('n must be non-negative');
   if MathX.IsNaN(P) then
-    raise ERandomError.Create(
+    raise ERandomValueError.Create(
       'p must be in the range 0.0 <= p <= 1.0');
   if (P <= 0.0) or (P >= 1.0) then
   begin
@@ -916,7 +1009,7 @@ begin
       Result := N;
       Exit;
     end;
-    raise ERandomError.Create(
+    raise ERandomValueError.Create(
       'p must be in the range 0.0 <= p <= 1.0');
   end;
   if N = 1 then
@@ -1008,6 +1101,534 @@ var
 begin
   U := 1.0 - Random(State);
   Result := Alpha * MathX.Pow(-MathX.Log(U), 1.0 / Beta);
+end;
+
+// ==== Depth pass 2026-12-17 ===============================================
+
+procedure SeedFromBigEndian(var State: TRandomState; const B: TByteArray);
+var
+  Key: array of UInt32 = nil;
+  I, N, W: Integer;
+begin
+  { int.from_bytes(B) big-endian, then random_seed's 32-bit chunks,
+    least significant first; leading zero bytes do not count }
+  N := Length(B);
+  W := 0;
+  SetLength(Key, (N + 3) div 4);
+  for I := 0 to N - 1 do
+    Key[(N - 1 - I) div 4] := Key[(N - 1 - I) div 4] or
+      (UInt32(B[I]) shl (8 * ((N - 1 - I) mod 4)));
+  W := Length(Key);
+  while (W > 1) and (Key[W - 1] = 0) do
+    Dec(W);
+  if W = 0 then
+  begin
+    SetLength(Key, 1);
+    Key[0] := 0;
+    W := 1;
+  end;
+  SetLength(Key, W);
+  InitByArray(State, Key);
+  State.HasGaussNext := False;
+  State.GaussNext := 0.0;
+end;
+
+procedure SeedV2(var State: TRandomState; const B: TByteArray);
+var
+  H: THashState;
+  D, All: TByteArray;
+  I: Integer;
+begin
+  H := Sha512(B);
+  try
+    D := H.Digest;
+  finally
+    H.Free;
+  end;
+  All := nil;
+  SetLength(All, Length(B) + Length(D));
+  for I := 0 to High(B) do
+    All[I] := B[I];
+  for I := 0 to High(D) do
+    All[Length(B) + I] := D[I];
+  SeedFromBigEndian(State, All);
+end;
+
+{ version 1: x = ord(a[0]) << 7; x = ((1000003 * x) ^ c) & 2**64-1
+  for each code point; x ^= len(a) }
+procedure SeedV1(var State: TRandomState; const Cps: array of UInt32);
+var
+  X: UInt64;
+  I: Integer;
+begin
+  X := 0;
+  {$PUSH}{$Q-}{$R-}
+  if Length(Cps) > 0 then
+    X := UInt64(Cps[0]) shl 7;
+  for I := 0 to High(Cps) do
+    X := (UInt64(1000003) * X) xor Cps[I];
+  X := X xor UInt64(Length(Cps));
+  {$POP}
+  SeedFromUInt64(State, X);
+end;
+
+function Utf8CodePoints(const S: string): TUInt32Array;
+var
+  I, N, Need: Integer;
+  C: Byte;
+  Cp: UInt32;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  N := 0;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    C := Byte(S[I]);
+    if C < $80 then
+    begin
+      Cp := C;
+      Need := 0;
+    end
+    else if C >= $F0 then
+    begin
+      Cp := C and $07;
+      Need := 3;
+    end
+    else if C >= $E0 then
+    begin
+      Cp := C and $0F;
+      Need := 2;
+    end
+    else
+    begin
+      Cp := C and $1F;
+      Need := 1;
+    end;
+    Inc(I);
+    while (Need > 0) and (I <= Length(S)) do
+    begin
+      Cp := (Cp shl 6) or (Byte(S[I]) and $3F);
+      Inc(I);
+      Dec(Need);
+    end;
+    Result[N] := Cp;
+    Inc(N);
+  end;
+  SetLength(Result, N);
+end;
+
+procedure SeedStr(var State: TRandomState; const S: string;
+  Version: Integer = 2);
+var
+  B: TByteArray = nil;
+  I: Integer;
+begin
+  if Version = 1 then
+  begin
+    SeedV1(State, Utf8CodePoints(S));
+    Exit;
+  end;
+  if Version <> 2 then
+    raise ERandomTypeError.Create('The only supported seed types are: None,' +
+      LineEnding + 'int, float, str, bytes, and bytearray.');
+  SetLength(B, Length(S));
+  for I := 1 to Length(S) do
+    B[I - 1] := Byte(S[I]);
+  SeedV2(State, B);
+end;
+
+procedure SeedBytes(var State: TRandomState; const B: TByteArray;
+  Version: Integer = 2);
+var
+  Cps: TUInt32Array = nil;
+  I: Integer;
+begin
+  if Version = 1 then
+  begin
+    SetLength(Cps, Length(B));
+    for I := 0 to High(B) do
+      Cps[I] := B[I];
+    SeedV1(State, Cps);
+    Exit;
+  end;
+  if Version <> 2 then
+    raise ERandomTypeError.Create('The only supported seed types are: None,' +
+      LineEnding + 'int, float, str, bytes, and bytearray.');
+  SeedV2(State, B);
+end;
+
+function PyHashDouble(X: Double): Int64;
+const
+  HashBits = 61;
+  Modulus = (UInt64(1) shl 61) - 1;
+var
+  M: Double;
+  E: Integer;
+  Sign: Int64;
+  H, Y: UInt64;
+begin
+  if MathX.IsNaN(X) then
+    raise ERandomValueError.Create('NaN has no reproducible hash');
+  if MathX.IsInf(X) then
+  begin
+    if X > 0 then
+      Exit(314159)
+    else
+      Exit(-314159);
+  end;
+  MathX.Frexp(X, M, E);
+  Sign := 1;
+  if M < 0 then
+  begin
+    Sign := -1;
+    M := -M;
+  end;
+  H := 0;
+  {$PUSH}{$Q-}{$R-}
+  while M <> 0 do
+  begin
+    H := ((H shl 28) and Modulus) or (H shr (HashBits - 28));
+    M := M * 268435456.0;
+    E := E - 28;
+    Y := Trunc(M);
+    M := M - Y;
+    H := H + Y;
+    if H >= Modulus then
+      H := H - Modulus;
+  end;
+  if E >= 0 then
+    E := E mod HashBits
+  else
+    E := HashBits - 1 - ((-1 - E) mod HashBits);
+  H := ((H shl E) and Modulus) or (H shr (HashBits - E));
+  H := UInt64(Int64(H) * Sign);
+  if H = High(UInt64) then
+    H := UInt64(-2);
+  Result := Int64(H);
+  {$POP}
+end;
+
+procedure SeedFloat(var State: TRandomState; X: Double);
+begin
+  { (size_t)hash: a negative hash wraps to 2**64 + hash }
+  SeedFromUInt64(State, UInt64(PyHashDouble(X)));
+end;
+
+function GetRandBitsWords(var State: TRandomState; K: Integer): TUInt32Array;
+var
+  I, Words: Integer;
+  R: UInt32;
+begin
+  Result := nil;
+  if K < 0 then
+    raise ERandomValueError.Create('number of bits must be non-negative');
+  if K = 0 then
+    Exit;
+  if K <= 32 then
+  begin
+    SetLength(Result, 1);
+    Result[0] := GenRandUInt32(State) shr (32 - K);
+    Exit;
+  end;
+  Words := (K - 1) div 32 + 1;
+  SetLength(Result, Words);
+  for I := 0 to Words - 1 do
+  begin
+    R := GenRandUInt32(State);
+    if K < 32 then
+      R := R shr (32 - K);
+    Result[I] := R;
+    K := K - 32;
+  end;
+end;
+
+function GetRandBitsDec(var State: TRandomState; K: Integer): string;
+var
+  W: TUInt32Array;
+  I, J: Integer;
+  Rem, Cur: UInt64;
+  AllZero: Boolean;
+begin
+  W := GetRandBitsWords(State, K);
+  if Length(W) = 0 then
+    Exit('0');
+  Result := '';
+  repeat
+    Rem := 0;
+    AllZero := True;
+    for I := High(W) downto 0 do
+    begin
+      Cur := (Rem shl 32) or W[I];
+      W[I] := UInt32(Cur div 10);
+      Rem := Cur mod 10;
+      if W[I] <> 0 then
+        AllZero := False;
+    end;
+    J := Integer(Rem);
+    Result := Chr(Ord('0') + J) + Result;
+  until AllZero;
+end;
+
+function SampleIndices(var State: TRandomState; N, K: Integer): TIndexArray;
+var
+  SetSize, I, J, P, T: Integer;
+  Pool: TIndexArray = nil;
+  Selected: array of Boolean = nil;
+begin
+  Result := nil;
+  if (K < 0) or (K > N) then
+    raise ERandomValueError.Create(
+      'Sample larger than population or is negative');
+  SetLength(Result, K);
+  SetSize := 21;
+  if K > 5 then
+  begin
+    { 4 ** ceil(log(k * 3, 4)) }
+    P := 1;
+    T := K * 3;
+    while P < T do
+      P := P * 4;
+    SetSize := SetSize + P;
+  end;
+  if N <= SetSize then
+  begin
+    SetLength(Pool, N);
+    for I := 0 to N - 1 do
+      Pool[I] := I;
+    for I := 0 to K - 1 do
+    begin
+      J := Integer(RandBelow(State, UInt64(N - I)));
+      Result[I] := Pool[J];
+      Pool[J] := Pool[N - I - 1];
+    end;
+  end
+  else
+  begin
+    SetLength(Selected, N);
+    for I := 0 to K - 1 do
+    begin
+      J := Integer(RandBelow(State, UInt64(N)));
+      while Selected[J] do
+        J := Integer(RandBelow(State, UInt64(N)));
+      Selected[J] := True;
+      Result[I] := J;
+    end;
+  end;
+end;
+
+function SampleCountsIndices(var State: TRandomState;
+  const Counts: array of Int64; K: Integer): TIndexArray;
+var
+  Cum: array of Int64 = nil;
+  Sel: TIndexArray;
+  I: Integer;
+  Total: Int64;
+  Lo, Hi, Mid: Integer;
+begin
+  Total := 0;
+  SetLength(Cum, Length(Counts));
+  for I := 0 to High(Counts) do
+  begin
+    if Counts[I] < 0 then
+      raise ERandomValueError.Create('Counts must be non-negative');
+    Total := Total + Counts[I];
+    Cum[I] := Total;
+  end;
+  if Total > High(Integer) then
+    raise ERandomValueError.Create('Counts total too large');
+  { selections = self.sample(range(total), k=k) }
+  Sel := SampleIndices(State, Integer(Total), K);
+  Result := nil;
+  SetLength(Result, Length(Sel));
+  { bisect(cum_counts[:-1], s) }
+  for I := 0 to High(Sel) do
+  begin
+    Lo := 0;
+    Hi := High(Cum);
+    while Lo < Hi do
+    begin
+      Mid := (Lo + Hi) div 2;
+      if Sel[I] < Cum[Mid] then
+        Hi := Mid
+      else
+        Lo := Mid + 1;
+    end;
+    Result[I] := Lo;
+  end;
+end;
+
+function ChoicesIndices(var State: TRandomState; N, K: Integer): TIndexArray;
+var
+  I: Integer;
+  Nf: Double;
+begin
+  Result := nil;
+  if K <= 0 then
+    Exit;
+  if N = 0 then
+  begin
+    { population[floor(random() * 0.0)]: the draw happens first }
+    RandomX.Random(State);
+    raise ERandomIndexError.Create('list index out of range');
+  end;
+  SetLength(Result, K);
+  Nf := N;
+  for I := 0 to K - 1 do
+    Result[I] := Trunc(Random(State) * Nf);  { floor of a non-negative }
+end;
+
+function ChoicesCumWeightsIndices(var State: TRandomState;
+  const CumWeights: array of Double; K: Integer): TIndexArray;
+var
+  Total, X: Double;
+  I, Lo, Hi, Mid: Integer;
+begin
+  Result := nil;
+  if Length(CumWeights) = 0 then
+    raise ERandomIndexError.Create('list index out of range');
+  Total := CumWeights[High(CumWeights)];
+  if (not MathX.IsNaN(Total)) and (Total <= 0.0) then
+    raise ERandomValueError.Create(
+      'Total of weights must be greater than zero');
+  if not MathX.IsFinite(Total) then
+    raise ERandomValueError.Create('Total of weights must be finite');
+  if K <= 0 then
+    Exit;
+  SetLength(Result, K);
+  for I := 0 to K - 1 do
+  begin
+    { bisect_right(cum_weights, random() * total, 0, n - 1) }
+    X := Random(State) * Total;
+    Lo := 0;
+    Hi := High(CumWeights);
+    while Lo < Hi do
+    begin
+      Mid := (Lo + Hi) div 2;
+      if X < CumWeights[Mid] then
+        Hi := Mid
+      else
+        Lo := Mid + 1;
+    end;
+    Result[I] := Lo;
+  end;
+end;
+
+function ChoicesWeightsIndices(var State: TRandomState;
+  const Weights: array of Double; K: Integer): TIndexArray;
+var
+  Cum: TDoubleArray = nil;
+  Acc: Double;
+  I: Integer;
+begin
+  SetLength(Cum, Length(Weights));
+  Acc := 0.0;
+  for I := 0 to High(Weights) do
+  begin
+    Acc := Acc + Weights[I];
+    Cum[I] := Acc;
+  end;
+  Result := ChoicesCumWeightsIndices(State, Cum, K);
+end;
+
+class function TRandomSeq.Choice(var State: TRandomState;
+  const A: array of T): T;
+begin
+  if Length(A) = 0 then
+    raise ERandomIndexError.Create('Cannot choose from an empty sequence');
+  Result := A[Integer(RandBelow(State, UInt64(Length(A))))];
+end;
+
+class procedure TRandomSeq.Shuffle(var State: TRandomState;
+  var A: array of T);
+var
+  I, J: Integer;
+  Tmp: T;
+begin
+  for I := High(A) downto 1 do
+  begin
+    J := Integer(RandBelow(State, UInt64(I + 1)));
+    Tmp := A[I];
+    A[I] := A[J];
+    A[J] := Tmp;
+  end;
+end;
+
+class function TRandomSeq.Sample(var State: TRandomState;
+  const Population: array of T; K: Integer): TArr;
+var
+  Idx: TIndexArray;
+  I: Integer;
+begin
+  Idx := SampleIndices(State, Length(Population), K);
+  Result := nil;
+  SetLength(Result, Length(Idx));
+  for I := 0 to High(Idx) do
+    Result[I] := Population[Idx[I]];
+end;
+
+class function TRandomSeq.SampleCounts(var State: TRandomState;
+  const Population: array of T; const Counts: array of Int64;
+  K: Integer): TArr;
+var
+  Idx: TIndexArray;
+  I: Integer;
+begin
+  if Length(Counts) <> Length(Population) then
+    raise ERandomValueError.Create(
+      'The number of counts does not match the population');
+  Idx := SampleCountsIndices(State, Counts, K);
+  Result := nil;
+  SetLength(Result, Length(Idx));
+  for I := 0 to High(Idx) do
+    Result[I] := Population[Idx[I]];
+end;
+
+class function TRandomSeq.Choices(var State: TRandomState;
+  const Population: array of T; K: Integer): TArr;
+var
+  Idx: TIndexArray;
+  I: Integer;
+begin
+  Idx := ChoicesIndices(State, Length(Population), K);
+  Result := nil;
+  SetLength(Result, Length(Idx));
+  for I := 0 to High(Idx) do
+    Result[I] := Population[Idx[I]];
+end;
+
+class function TRandomSeq.ChoicesWeights(var State: TRandomState;
+  const Population: array of T; const Weights: array of Double;
+  K: Integer): TArr;
+var
+  Idx: TIndexArray;
+  I: Integer;
+begin
+  if Length(Weights) <> Length(Population) then
+    raise ERandomValueError.Create(
+      'The number of weights does not match the population');
+  Idx := ChoicesWeightsIndices(State, Weights, K);
+  Result := nil;
+  SetLength(Result, Length(Idx));
+  for I := 0 to High(Idx) do
+    Result[I] := Population[Idx[I]];
+end;
+
+class function TRandomSeq.ChoicesCumWeights(var State: TRandomState;
+  const Population: array of T; const CumWeights: array of Double;
+  K: Integer): TArr;
+var
+  Idx: TIndexArray;
+  I: Integer;
+begin
+  if Length(CumWeights) <> Length(Population) then
+    raise ERandomValueError.Create(
+      'The number of weights does not match the population');
+  Idx := ChoicesCumWeightsIndices(State, CumWeights, K);
+  Result := nil;
+  SetLength(Result, Length(Idx));
+  for I := 0 to High(Idx) do
+    Result[I] := Population[Idx[I]];
 end;
 
 end.
