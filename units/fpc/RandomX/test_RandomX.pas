@@ -262,14 +262,18 @@ begin
 end;
 
 var
-  UlpAccepted: Integer = 0;
+  LibmAccepted: Integer = 0;
 
-{ Distributions that go through libm exp/log/pow/cos/acos in CPython:
-  CPython does not promise these are bit-identical across platforms
-  (they follow the C library), and MathX's exp/pow differ from glibc
-  by 1 ulp in rare cases. Their float results may differ by at most
-  1 ulp; every other result, and every int/str/list, must match
-  exactly. }
+{ Distributions that go through libm exp/log/pow/cos/acos/lgamma in
+  CPython: CPython does not promise these are bit-identical across
+  platforms (they follow the C library). MathX matches glibc to the
+  last bit or within 1 ulp where FPC evaluates in 80-bit Extended
+  (Linux x86-64), but on targets where Extended is Double (Windows
+  x64, AArch64) exp/log/pow differ by a few ulps, and pow with a large
+  exponent (gammavariate with alpha 0.01 is pow(p, 100)) magnifies
+  that to tens of ulps. Their float results must therefore agree to a
+  relative 1e-12; every other result, every int/str/list and every
+  error, and so the whole stream, must match exactly. }
 function LibmOp(const Name: string): Boolean;
 begin
   Result := (Name = 'normalvariate') or (Name = 'gauss') or
@@ -279,13 +283,14 @@ begin
     (Name = 'weibullvariate');
 end;
 
-function WithinOneUlp(A, B: Double): Boolean;
+function WithinLibmTolerance(A, B: Double): Boolean;
 var
-  IA, IB: Int64;
+  M: Double;
 begin
-  Move(A, IA, 8);
-  Move(B, IB, 8);
-  Result := (A = B) or ((IA xor IB) >= 0) and (Abs(IA - IB) <= 1);
+  M := System.Abs(A);
+  if System.Abs(B) > M then
+    M := System.Abs(B);
+  Result := (A = B) or (System.Abs(A - B) <= 1e-12 * M);
 end;
 
 function NearMatch(const C, Got, Expected: string): Boolean;
@@ -309,7 +314,7 @@ begin
       if not (LibmOp(Ops.Items[I].Items[0].StringValue) and
         (G.Items[I].Kind = jkNumber) and (E.Items[I].Kind = jkNumber) and
         not G.Items[I].IsInt and not E.Items[I].IsInt and
-        WithinOneUlp(G.Items[I].NumberValue, E.Items[I].NumberValue)) then
+        WithinLibmTolerance(G.Items[I].NumberValue, E.Items[I].NumberValue)) then
         Exit(False);
     end;
 end;
@@ -326,7 +331,7 @@ begin
     if (Got <> RandomExpected[I]) and
       NearMatch(RandomCases[I], Got, RandomExpected[I]) then
     begin
-      Inc(UlpAccepted);
+      Inc(LibmAccepted);
       Got := RandomExpected[I];
     end;
     if Got <> RandomExpected[I] then
@@ -339,8 +344,8 @@ begin
     end;
     Check(Got = RandomExpected[I], 'random golden ' + IntToStr(I));
   end;
-  WriteLn('random goldens: ', UlpAccepted,
-    ' case(s) matched with a 1-ulp libm difference');
+  WriteLn('random goldens: ', LibmAccepted,
+    ' case(s) matched within the libm tolerance (relative 1e-12)');
 end;
 
 var
