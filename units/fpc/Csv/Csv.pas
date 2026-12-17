@@ -9,26 +9,36 @@ unit Csv;
   attribution and the change summary (PSF-2.0; full license text in
   LICENSE-PSF.txt).
 
-  v0.1 scope / adaptations:
-    - In-memory strings instead of file objects/iterables: ParseCsv
-      takes the whole input, FormatCsv returns the whole output.
-      Rows are arrays of strings (all fields are strings, where
-      Python would also accept numbers when writing).
-    - Sniffer is ported as a subset (SniffCsvDialect /
-      SniffHasHeader): quote+delimiter pattern guessing and the
-      delimiter consistency algorithm follow CPython Lib/csv.py,
-      with documented adaptations (candidate delimiters are the
-      preferred set plus punctuation present in the sample rather
-      than every ASCII char; has_header numeric detection is
-      float-only, not complex(); an empty sample returns False
-      instead of raising StopIteration).
-    - DictReader restval/restkey: missing values read as '' (Python
-      None), extra fields come back in the parallel Extras output.
-    - QUOTE_NONNUMERIC quotes every field (all fields are strings
-      here, matching CPython's treatment of str values).
-    - csv.Error maps to ECsvError with CPython 3.12 messages.
+  Depth pass (solid): the reader is a line-by-line transliteration
+  of _csv.c parse_process_char / Reader_iternext, the writer of
+  join_append_data / join_append / csv_writerow, and the Sniffer of
+  Lib/csv.py (_guess_quote_and_delimiter, _guess_delimiter,
+  has_header). Checked against CPython 3.12 goldens
+  (src/csv_goldens.py).
 
-  Layers: this unit is entirely portable core. The FPC veneer is deferred.
+  Adaptations:
+    - In-memory strings instead of file objects: ParseCsv takes the
+      whole input as a file opened with newline='' would deliver it;
+      ParseCsvLines takes an explicit iterable of lines. FormatCsv
+      returns the whole output.
+    - Dialect characters are single ASCII chars; #0 stands for None
+      (no quotechar / escapechar).
+    - The string API (ParseCsv/FormatCsv) keeps every field a
+      string. QUOTE_NONNUMERIC conversion to float, QUOTE_NOTNULL and
+      QUOTE_STRINGS None handling live in the value API
+      (ParseCsvValues / FormatCsvValues, fields as TJsonValue).
+    - DictReader: the caller names RestKey (Python's default is
+      None, which has no JSON object key). The older string
+      ParseCsvDict returns extra fields in the parallel Extras
+      output.
+    - SniffHasHeader on an empty sample raises ECsvError where
+      Python raises StopIteration.
+    - csv.Error maps to ECsvError; ValueError and TypeError to its
+      subclasses ECsvValueError and ECsvTypeError, with CPython 3.12
+      messages.
+
+  Layers: this unit is portable core (it depends on Json and Re).
+  The FPC veneer is deferred.
   Down-port seams:
     - open-array parameters -> pointer+count parameters
     - default parameter values -> explicit overloads
@@ -41,10 +51,14 @@ unit Csv;
 interface
 
 uses
-  SysUtils, PyTypes;
+  SysUtils, PyTypes, Json;
 
 type
   ECsvError = class(EArgumentException);
+  { CPython ValueError / TypeError raised by csv (subclasses, so
+    existing ECsvError handlers still catch them). }
+  ECsvValueError = class(ECsvError);
+  ECsvTypeError = class(ECsvError);
   TStringArray = PyTypes.TStringArray;
   TStringsArray = array of TStringArray;
 
@@ -75,6 +89,8 @@ function UnixDialect: TDialect;
 procedure RegisterDialect(const Name: string; D: TDialect);
 function GetDialect(const Name: string): TDialect;
 procedure UnregisterDialect(const Name: string);
+{ csv.list_dialects(): names in registration order }
+function ListDialects: TStringArray;
 
 function GetFieldSizeLimit: Int64;
 procedure SetFieldSizeLimit(V: Int64);
@@ -103,12 +119,109 @@ function SniffCsvDialect(const Sample: string;
 function SniffCsvDialectDefault(const Sample: string): TDialect;
 function SniffHasHeader(const Sample: string): Boolean;
 
+{ ==== Depth pass 2026-12-17 ====
+  The reader and writer are now transliterations of _csv.c
+  (parse_process_char / Reader_iternext, join_append / csv_writerow)
+  over the input split into lines as io.StringIO(newline='') does.
+  The value-model routines read and write None/bool/int/float/str
+  fields (TJsonValue), with QUOTE_NONNUMERIC/QUOTE_STRINGS/
+  QUOTE_NOTNULL behaving as in CPython. }
+type
+  TJsonValueArray = array of TJsonValue;
+
+  TCsvRawField = record
+    Text: string;
+    Numeric: Boolean;   { QUOTE_NONNUMERIC: convert with float() }
+    Unquoted: Boolean;
+  end;
+  TCsvRawFieldArray = array of TCsvRawField;
+
+  TCsvParseState = (cpStartRecord, cpStartField, cpEscapedChar, cpInField,
+    cpInQuotedField, cpEscapeInQuotedField, cpQuoteInQuotedField,
+    cpEatCrnl, cpAfterEscapedCrnl);
+
+  { csv.reader over an in-memory text. }
+  TCsvReader = class
+  private
+    FDialect: TDialect;
+    FLines: TStringArray;
+    FNext: Integer;
+    FLineNum: Int64;
+    FState: TCsvParseState;
+    FFields: TCsvRawFieldArray;
+    FField: string;
+    FFieldLen: Int64;
+    FNumericField: Boolean;
+    FFieldQuoted: Boolean;
+    procedure SaveField;
+    procedure AddChar(const C: string);
+    procedure ProcessChar(const C: string; IsEol: Boolean);
+  public
+    constructor Create(const Input: string; const D: TDialect);
+    { csv.reader over an iterable of lines, exactly as given }
+    constructor CreateLines(const Lines: array of string; const D: TDialect);
+    function NextRaw(out Fields: TCsvRawFieldArray): Boolean;
+    { next(reader) with str fields (no float conversion) }
+    function Next(out Row: TStringArray): Boolean;
+    { next(reader) with QUOTE_NONNUMERIC fields as floats }
+    function NextValues(out Row: TJsonValueArray): Boolean;
+    property LineNum: Int64 read FLineNum;
+  end;
+
+  TCsvFieldKind = (cfNone, cfStr, cfNumber);
+  TCsvField = record
+    Kind: TCsvFieldKind;
+    Text: string;       { str(value) }
+  end;
+
+const
+  QUOTE_NOTNULL = 5;
+
+{ io.StringIO(text, newline='') lines. }
+function SplitCsvLines(const Input: string): TStringArray;
+{ csv.reader(list_of_lines): each string is one line as the reader
+  sees it (a lone '\r' inside one is an error, as in CPython). }
+procedure ParseCsvLines(const Lines: array of string; const D: TDialect;
+  out Rows: TStringsArray);
+{ csv.reader rows as JSON arrays of str (floats for QUOTE_NONNUMERIC
+  unquoted fields; ValueError when float() rejects one). }
+function ParseCsvValues(const Input: string;
+  const D: TDialect): TJsonValueArray;
+{ writer.writerow over None/bool/int/float/str values. }
+function FormatCsvRowValues(const Row: array of TJsonValue;
+  const D: TDialect): string;
+function FormatCsvValues(const Rows: array of TJsonValue;
+  const D: TDialect): string;
+{ The Dialect constructor's option checks: TypeError 'bad "quoting"
+  value' / 'quotechar must be set if quoting enabled'. }
+procedure ValidateDialect(const D: TDialect);
+{ DictReader: rows as dicts; FieldNames used unless UseHeader (then
+  the first row). Long rows put the rest under RestKey (Python's
+  default None key has no str form, so the caller names it); short
+  rows fill RestVal. Blank rows are skipped. }
+function ParseCsvDictValues(const Input: string; const D: TDialect;
+  const FieldNames: TStringArray; UseHeader: Boolean;
+  const RestKey: string; const RestVal: TJsonValue): TJsonValueArray;
+{ DictWriter.writerows (+ writeheader): ExtrasAction 'raise' or
+  'ignore'. }
+function FormatCsvDictValues(const FieldNames: TStringArray;
+  const Rows: array of TJsonValue; const D: TDialect;
+  const RestVal: TJsonValue; const ExtrasAction: string;
+  WriteHeader: Boolean): string;
+{ float(str) as PyNumber_Float does on a str, and repr(str). }
+function PyFloatFromStr(const S: string): Double;
+function PyStrRepr(const S: string): string;
+
 implementation
+
+uses
+  StrUtils, MathX, Re;
 
 // ---- Dialect registry ------------------------------------------------------
 
 var
   RegistryNames: TStringArray = nil;
+  RegistryReady: Boolean = False;
   RegistryDialects: array of TDialect = nil;
   FieldSizeLimitValue: Int64 = 131072;
 
@@ -152,8 +265,11 @@ end;
 
 procedure EnsureRegistered;
 begin
-  if Length(RegistryNames) > 0 then
+  { once only: unregistering every dialect leaves the registry empty,
+    as in CPython }
+  if RegistryReady then
     Exit;
+  RegistryReady := True;
   AppendDialect('excel', ExcelDialect);
   AppendDialect('excel-tab', ExcelTabDialect);
   AppendDialect('unix', UnixDialect);
@@ -163,6 +279,7 @@ procedure RegisterDialect(const Name: string; D: TDialect);
 var
   I: Integer;
 begin
+  ValidateDialect(D);  { register_dialect builds the Dialect first }
   EnsureRegistered;
   for I := 0 to High(RegistryNames) do
     if RegistryNames[I] = Name then
@@ -210,6 +327,17 @@ begin
   raise ECsvError.Create('unknown dialect');
 end;
 
+function ListDialects: TStringArray;
+var
+  I: Integer;
+begin
+  EnsureRegistered;
+  Result := nil;
+  SetLength(Result, Length(RegistryNames));
+  for I := 0 to High(RegistryNames) do
+    Result[I] := RegistryNames[I];
+end;
+
 function GetFieldSizeLimit: Int64;
 begin
   Result := FieldSizeLimitValue;
@@ -222,201 +350,369 @@ begin
   FieldSizeLimitValue := V;
 end;
 
-// ---- Reader (state machine mirroring _csv.c) --------------------------------
+// ---- Reader: transliteration of _csv.c parse_process_char / Reader_iternext
 
-type
-  TParseState = (psStart, psField, psQuoted, psQuoteInQuoted,
-    psEscapeField, psEscapeQuoted);
+
+{ io.StringIO(text, newline='') line splitting: a line ends after
+  '\n', after '\r\n', or after a '\r' not followed by '\n'. }
+function SplitCsvLines(const Input: string): TStringArray;
+var
+  I, Start, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  Start := 1;
+  I := 1;
+  while I <= Length(Input) do
+  begin
+    if (Input[I] = #10) or (Input[I] = #13) then
+    begin
+      if (Input[I] = #13) and (I < Length(Input)) and (Input[I + 1] = #10) then
+        Inc(I);
+      SetLength(Result, N + 1);
+      Result[N] := Copy(Input, Start, I - Start + 1);
+      Inc(N);
+      Start := I + 1;
+    end;
+    Inc(I);
+  end;
+  if Start <= Length(Input) then
+  begin
+    SetLength(Result, N + 1);
+    Result[N] := Copy(Input, Start, MaxInt);
+  end;
+end;
+
+constructor TCsvReader.Create(const Input: string; const D: TDialect);
+begin
+  inherited Create;
+  ValidateDialect(D);  { csv.reader builds its Dialect first }
+  FDialect := D;
+  FLines := SplitCsvLines(Input);
+  FNext := 0;
+  FLineNum := 0;
+end;
+
+constructor TCsvReader.CreateLines(const Lines: array of string;
+  const D: TDialect);
+var
+  I: Integer;
+begin
+  inherited Create;
+  ValidateDialect(D);
+  FDialect := D;
+  FLines := nil;
+  SetLength(FLines, Length(Lines));
+  for I := 0 to High(Lines) do
+    FLines[I] := Lines[I];
+  FNext := 0;
+  FLineNum := 0;
+end;
+
+procedure TCsvReader.SaveField;
+var
+  N: Integer;
+begin
+  N := Length(FFields);
+  SetLength(FFields, N + 1);
+  FFields[N].Text := FField;
+  FFields[N].Numeric := FNumericField;
+  FFields[N].Unquoted := not FFieldQuoted;
+  FField := '';
+  FFieldLen := 0;
+  FNumericField := False;
+  FFieldQuoted := False;
+end;
+
+procedure TCsvReader.AddChar(const C: string);
+begin
+  if FFieldLen >= FieldSizeLimitValue then
+    raise ECsvError.Create(Format('field larger than field limit (%d)',
+      [FieldSizeLimitValue]));
+  FField := FField + C;
+  Inc(FFieldLen);
+end;
+
+{ One code point C (a UTF-8 sequence) or the end-of-line marker. }
+procedure TCsvReader.ProcessChar(const C: string; IsEol: Boolean);
+var
+  Ch: Char;
+  IsCrLf: Boolean;
+begin
+  if IsEol then
+    Ch := #0
+  else
+    Ch := C[1];
+  IsCrLf := (not IsEol) and ((C = #10) or (C = #13));
+  case FState of
+    cpStartRecord, cpStartField:
+      begin
+        if FState = cpStartRecord then
+        begin
+          if IsEol then
+            Exit;  { empty line - return [] }
+          if IsCrLf then
+          begin
+            FState := cpEatCrnl;
+            Exit;
+          end;
+          FState := cpStartField;
+        end;
+        if IsCrLf or IsEol then
+        begin
+          SaveField;
+          if IsEol then
+            FState := cpStartRecord
+          else
+            FState := cpEatCrnl;
+        end
+        else if (FDialect.QuoteChar <> #0) and (C = FDialect.QuoteChar) and
+          (FDialect.Quoting <> QUOTE_NONE) then
+        begin
+          FFieldQuoted := True;
+          FState := cpInQuotedField;
+        end
+        else if (FDialect.EscapeChar <> #0) and (C = FDialect.EscapeChar) then
+        begin
+          if FDialect.Quoting = QUOTE_NONNUMERIC then
+            FNumericField := True;
+          FState := cpEscapedChar;
+        end
+        else if (C = ' ') and FDialect.SkipInitialSpace then
+          { ignore spaces at start of field }
+        else if C = FDialect.Delimiter then
+          SaveField
+        else
+        begin
+          if FDialect.Quoting = QUOTE_NONNUMERIC then
+            FNumericField := True;
+          AddChar(C);
+          FState := cpInField;
+        end;
+      end;
+    cpEscapedChar:
+      begin
+        if IsCrLf then
+        begin
+          AddChar(C);
+          FState := cpAfterEscapedCrnl;
+          Exit;
+        end;
+        if IsEol then
+          AddChar(#10)
+        else
+          AddChar(C);
+        FState := cpInField;
+      end;
+    cpAfterEscapedCrnl, cpInField:
+      begin
+        if (FState = cpAfterEscapedCrnl) and IsEol then
+          Exit;
+        { the fall-through keeps AFTER_ESCAPED_CRNL until a transition
+          below changes it, exactly as in _csv.c }
+        if IsCrLf or IsEol then
+        begin
+          SaveField;
+          if IsEol then
+            FState := cpStartRecord
+          else
+            FState := cpEatCrnl;
+        end
+        else if (FDialect.EscapeChar <> #0) and (C = FDialect.EscapeChar) then
+          FState := cpEscapedChar
+        else if C = FDialect.Delimiter then
+        begin
+          SaveField;
+          FState := cpStartField;
+        end
+        else
+          AddChar(C);
+      end;
+    cpInQuotedField:
+      begin
+        if IsEol then
+          { a quoted field continues on the next line }
+        else if (FDialect.EscapeChar <> #0) and (C = FDialect.EscapeChar) then
+          FState := cpEscapeInQuotedField
+        else if (FDialect.QuoteChar <> #0) and (C = FDialect.QuoteChar) and
+          (FDialect.Quoting <> QUOTE_NONE) then
+        begin
+          if FDialect.DoubleQuote then
+            FState := cpQuoteInQuotedField
+          else
+            FState := cpInField;
+        end
+        else
+          AddChar(C);
+      end;
+    cpEscapeInQuotedField:
+      begin
+        if IsEol then
+          AddChar(#10)
+        else
+          AddChar(C);
+        FState := cpInQuotedField;
+      end;
+    cpQuoteInQuotedField:
+      begin
+        if (FDialect.Quoting <> QUOTE_NONE) and (not IsEol) and
+          (FDialect.QuoteChar <> #0) and (C = FDialect.QuoteChar) then
+        begin
+          AddChar(C);
+          FState := cpInQuotedField;
+        end
+        else if (not IsEol) and (C = FDialect.Delimiter) then
+        begin
+          SaveField;
+          FState := cpStartField;
+        end
+        else if IsCrLf or IsEol then
+        begin
+          SaveField;
+          if IsEol then
+            FState := cpStartRecord
+          else
+            FState := cpEatCrnl;
+        end
+        else if not FDialect.Strict then
+        begin
+          AddChar(C);
+          FState := cpInField;
+        end
+        else
+          raise ECsvError.Create(Format('''%s'' expected after ''%s''',
+            [FDialect.Delimiter, FDialect.QuoteChar]));
+      end;
+    cpEatCrnl:
+      begin
+        if IsCrLf then
+          { stay }
+        else if IsEol then
+          FState := cpStartRecord
+        else
+          raise ECsvError.Create('new-line character seen in unquoted ' +
+            'field - do you need to open the file with newline=''''?');
+      end;
+  end;
+  if Ch = #0 then ;
+end;
+
+function TCsvReader.NextRaw(out Fields: TCsvRawFieldArray): Boolean;
+var
+  Line, C: string;
+  I, N, K: Integer;
+begin
+  { parse_reset }
+  FFields := nil;
+  FField := '';
+  FFieldLen := 0;
+  FState := cpStartRecord;
+  FNumericField := False;
+  FFieldQuoted := False;
+  Fields := nil;
+  repeat
+    if FNext > High(FLines) then
+    begin
+      { end of input }
+      if (FFieldLen <> 0) or (FState = cpInQuotedField) then
+      begin
+        if FDialect.Strict then
+          raise ECsvError.Create('unexpected end of data');
+        SaveField;
+        Break;
+      end;
+      Exit(False);
+    end;
+    Line := FLines[FNext];
+    Inc(FNext);
+    Inc(FLineNum);
+    I := 1;
+    N := Length(Line);
+    while I <= N do
+    begin
+      { one UTF-8 code point }
+      K := 1;
+      if Ord(Line[I]) >= $F0 then K := 4
+      else if Ord(Line[I]) >= $E0 then K := 3
+      else if Ord(Line[I]) >= $C0 then K := 2;
+      C := Copy(Line, I, K);
+      ProcessChar(C, False);
+      Inc(I, K);
+    end;
+    ProcessChar('', True);
+  until FState = cpStartRecord;
+  Fields := FFields;
+  FFields := nil;
+  Result := True;
+end;
+
+function TCsvReader.Next(out Row: TStringArray): Boolean;
+var
+  F: TCsvRawFieldArray;
+  I: Integer;
+begin
+  Row := nil;
+  Result := NextRaw(F);
+  if not Result then
+    Exit;
+  SetLength(Row, Length(F));
+  for I := 0 to High(F) do
+    Row[I] := F[I].Text;
+end;
+
+function TCsvReader.NextValues(out Row: TJsonValueArray): Boolean;
+var
+  F: TCsvRawFieldArray;
+  I: Integer;
+begin
+  Row := nil;
+  Result := NextRaw(F);
+  if not Result then
+    Exit;
+  SetLength(Row, Length(F));
+  for I := 0 to High(F) do
+    if F[I].Numeric then
+      Row[I] := JsonNumber(PyFloatFromStr(F[I].Text))  { PyNumber_Float }
+    else
+      Row[I] := JsonString(F[I].Text);
+end;
 
 procedure ParseCsv(const Input: string; const D: TDialect;
   out Rows: TStringsArray);
 var
-  Row: TStringArray = nil;
-  Field: string;
-  State: TParseState;
-  FieldStarted: Boolean;
-  I, L: Integer;
-  C: Char;
-  HonourQuote: Boolean;
-
-  procedure EndField;
-  begin
-    SetLength(Row, Length(Row) + 1);
-    Row[High(Row)] := Field;
-    Field := '';
-    FieldStarted := False;
-    State := psStart;
-  end;
-
-  procedure EndRowEmit;
-  begin
-    if (State = psStart) and (Length(Row) = 0) and
-        (Field = '') and (not FieldStarted) then
-    begin
-      { blank line: a row with zero fields }
-      SetLength(Rows, Length(Rows) + 1);
-      Rows[High(Rows)] := nil;
-      Row := nil;
-      Exit;
-    end;
-    EndField;
-    SetLength(Rows, Length(Rows) + 1);
-    Rows[High(Rows)] := Row;
-    Row := nil;
-  end;
-
-  procedure AppendCh(Ch: Char);
-  begin
-    Field := Field + Ch;
-    FieldStarted := True;
-    if Int64(Length(Field)) > FieldSizeLimitValue then
-      raise ECsvError.Create(
-        Format('field larger than field limit (%d)',
-          [FieldSizeLimitValue]));
-  end;
-
+  R: TCsvReader;
+  Row: TStringArray;
 begin
   Rows := nil;
-  Row := nil;
-  Field := '';
-  State := psStart;
-  FieldStarted := False;
-  HonourQuote := (D.QuoteChar <> #0) and (D.Quoting <> QUOTE_NONE);
-  L := Length(Input);
-  I := 1;
-  while I <= L do
-  begin
-    C := Input[I];
-    case State of
-      psStart:
-        begin
-          if D.SkipInitialSpace and (C = ' ') then
-          begin
-            { skip leading space }
-          end
-          else if (D.EscapeChar <> #0) and (C = D.EscapeChar) then
-          begin
-            FieldStarted := True;
-            State := psEscapeField;
-          end
-          else if HonourQuote and (C = D.QuoteChar) then
-          begin
-            FieldStarted := True;
-            State := psQuoted;
-          end
-          else if C = D.Delimiter then
-            EndField
-          else if C = #13 then
-          begin
-            if (I < L) and (Input[I + 1] = #10) then
-            begin
-              Inc(I);
-              EndRowEmit;
-            end
-            else
-              raise ECsvError.Create(
-                'new-line character seen in unquoted field - do you need to open the file with newline=''''?');
-          end
-          else if C = #10 then
-            EndRowEmit
-          else
-          begin
-            AppendCh(C);
-            State := psField;
-          end;
-        end;
-      psField:
-        begin
-          if (D.EscapeChar <> #0) and (C = D.EscapeChar) then
-          begin
-            FieldStarted := True;
-            State := psEscapeField;
-          end
-          else if C = D.Delimiter then
-            EndField
-          else if C = #13 then
-          begin
-            if (I < L) and (Input[I + 1] = #10) then
-            begin
-              Inc(I);
-              EndRowEmit;
-            end
-            else
-              raise ECsvError.Create(
-                'new-line character seen in unquoted field - do you need to open the file with newline=''''?');
-          end
-          else if C = #10 then
-            EndRowEmit
-          else
-            AppendCh(C);
-        end;
-      psQuoted:
-        begin
-          if (D.EscapeChar <> #0) and (C = D.EscapeChar) then
-            State := psEscapeQuoted
-          else if HonourQuote and (C = D.QuoteChar) then
-            State := psQuoteInQuoted
-          else
-            AppendCh(C);
-        end;
-      psQuoteInQuoted:
-        begin
-          if D.DoubleQuote and HonourQuote and (C = D.QuoteChar) then
-          begin
-            AppendCh(C);
-            State := psQuoted;
-          end
-          else if C = D.Delimiter then
-            EndField
-          else if C = #13 then
-          begin
-            if (I < L) and (Input[I + 1] = #10) then
-            begin
-              Inc(I);
-              EndRowEmit;
-            end
-            else
-              raise ECsvError.Create(
-                'new-line character seen in unquoted field - do you need to open the file with newline=''''?');
-          end
-          else if C = #10 then
-            EndRowEmit
-          else if D.Strict then
-            raise ECsvError.Create(Format(
-              '''%s'' expected after ''%s''', [D.Delimiter, D.QuoteChar]))
-          else
-          begin
-            AppendCh(C);
-            State := psField;
-          end;
-        end;
-      psEscapeField:
-        begin
-          AppendCh(C);
-          State := psField;
-        end;
-      psEscapeQuoted:
-        begin
-          AppendCh(C);
-          State := psQuoted;
-        end;
+  R := TCsvReader.Create(Input, D);
+  try
+    while R.Next(Row) do
+    begin
+      SetLength(Rows, Length(Rows) + 1);
+      Rows[High(Rows)] := Row;
     end;
-    Inc(I);
+  finally
+    R.Free;
   end;
-  { EOF handling }
-  if State = psQuoted then
-  begin
-    if D.Strict then
-      raise ECsvError.Create('unexpected end of data');
-  end
-  else if State = psEscapeQuoted then
-  begin
-    if D.Strict then
-      raise ECsvError.Create('unexpected end of data');
+end;
+
+procedure ParseCsvLines(const Lines: array of string; const D: TDialect;
+  out Rows: TStringsArray);
+var
+  R: TCsvReader;
+  Row: TStringArray;
+begin
+  Rows := nil;
+  R := TCsvReader.CreateLines(Lines, D);
+  try
+    while R.Next(Row) do
+    begin
+      SetLength(Rows, Length(Rows) + 1);
+      Rows[High(Rows)] := Row;
+    end;
+  finally
+    R.Free;
   end;
-  if (Length(Row) > 0) or FieldStarted or (Field <> '') or
-      (State <> psStart) then
-    EndRowEmit;
 end;
 
 procedure ParseCsvNamed(const Input: string; const DialectName: string;
@@ -425,99 +721,382 @@ begin
   ParseCsv(Input, GetDialect(DialectName), Rows);
 end;
 
-// ---- Writer -------------------------------------------------------------------
-
-function ContainsAnyChar(const S: string; const Chars: string): Boolean;
+function ParseCsvValues(const Input: string;
+  const D: TDialect): TJsonValueArray;
 var
-  I: Integer;
+  R: TCsvReader;
+  Row: TJsonValueArray;
 begin
-  Result := False;
-  for I := 1 to Length(S) do
-    if Pos(S[I], Chars) > 0 then
+  Result := nil;
+  R := TCsvReader.Create(Input, D);
+  try
+    while R.NextValues(Row) do
     begin
-      Result := True;
-      Exit;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := JsonArray(Row);
     end;
+  finally
+    R.Free;
+  end;
 end;
 
-procedure AppendEscapedNone(var OutStr: string; const S: string;
-  const D: TDialect; const SpecialChars: string);
+// ---- float(str), as PyNumber_Float on a str does ---------------------------
+
+function IsPyFloatSpace(const S: string; I: Integer; out Len: Integer): Boolean;
+var
+  B: Byte;
+begin
+  B := Ord(S[I]);
+  Len := 1;
+  if B in [9..13, 28..32] then
+    Exit(True);
+  Result := False;
+  if (B = $C2) and (I < Length(S)) and (Ord(S[I + 1]) in [$85, $A0]) then
+  begin
+    Len := 2;
+    Exit(True);
+  end;
+  if (B = $E1) and (Copy(S, I, 3) = #$E1#$9A#$80) then
+  begin
+    Len := 3;
+    Exit(True);
+  end;
+  if (B = $E2) and (I + 2 <= Length(S)) then
+  begin
+    Len := 3;
+    if (Ord(S[I + 1]) = $80) and
+      ((Ord(S[I + 2]) in [$80..$8A, $A8, $A9, $AF])) then
+      Exit(True);
+    if (Ord(S[I + 1]) = $81) and (Ord(S[I + 2]) = $9F) then
+      Exit(True);
+  end;
+  if (B = $E3) and (Copy(S, I, 3) = #$E3#$80#$80) then
+  begin
+    Len := 3;
+    Exit(True);
+  end;
+  Len := 1;
+end;
+
+function PyStrRepr(const S: string): string;
 var
   I: Integer;
+  Q: Char;
+  B: Byte;
 begin
+  if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
+    Q := '"'
+  else
+    Q := '''';
+  Result := Q;
   for I := 1 to Length(S) do
   begin
-    if Pos(S[I], SpecialChars) > 0 then
-    begin
-      if D.EscapeChar = #0 then
-        raise ECsvError.Create('need to escape, but no escapechar set');
-      OutStr := OutStr + D.EscapeChar;
-    end;
-    OutStr := OutStr + S[I];
+    B := Ord(S[I]);
+    if S[I] = Q then
+      Result := Result + '\' + Q
+    else if S[I] = '\' then
+      Result := Result + '\\'
+    else if B = 10 then
+      Result := Result + '\n'
+    else if B = 13 then
+      Result := Result + '\r'
+    else if B = 9 then
+      Result := Result + '\t'
+    else if (B < 32) or (B = 127) then
+      Result := Result + '\x' + LowerCase(IntToHex(B, 2))
+    else
+      Result := Result + S[I];
   end;
+  Result := Result + Q;
+end;
+
+function PyFloatFromStr(const S: string): Double;
+var
+  I, J, L, SpaceLen: Integer;
+  T, Low, Digits: string;
+  Neg, SawDigit, PrevDigit, Ok: Boolean;
+
+  procedure Fail;
+  begin
+    raise ECsvValueError.Create('could not convert string to float: ' +
+      PyStrRepr(S));
+  end;
+
+  { digitpart: digit (["_"] digit)*; appends the digits to Digits }
+  function DigitPart(var P: Integer): Boolean;
+  begin
+    Result := False;
+    if (P > Length(T)) or not (T[P] in ['0'..'9']) then
+      Exit;
+    while P <= Length(T) do
+    begin
+      if T[P] in ['0'..'9'] then
+      begin
+        Digits := Digits + T[P];
+        Inc(P);
+      end
+      else if (T[P] = '_') and (P < Length(T)) and (T[P + 1] in ['0'..'9']) then
+        Inc(P)
+      else
+        Break;
+    end;
+    Result := True;
+  end;
+
+begin
+  { strip leading and trailing whitespace }
+  I := 1;
+  L := Length(S);
+  while (I <= L) and IsPyFloatSpace(S, I, SpaceLen) do
+    Inc(I, SpaceLen);
+  J := L;
+  while J >= I do
+  begin
+    { find the start of the last code point }
+    L := J;
+    while (L > I) and ((Ord(S[L]) and $C0) = $80) do
+      Dec(L);
+    if IsPyFloatSpace(S, L, SpaceLen) and (L + SpaceLen - 1 = J) then
+      J := L - 1
+    else
+      Break;
+  end;
+  T := Copy(S, I, J - I + 1);
+  if T = '' then
+    Fail;
+  Low := LowerCase(T);
+  Neg := False;
+  I := 1;
+  if (Low[1] = '+') or (Low[1] = '-') then
+  begin
+    Neg := Low[1] = '-';
+    I := 2;
+  end;
+  Low := Copy(Low, I, MaxInt);
+  if (Low = 'inf') or (Low = 'infinity') then
+  begin
+    if Neg then
+      Exit(-MathX.Inf)
+    else
+      Exit(MathX.Inf);
+  end;
+  if Low = 'nan' then
+  begin
+    if Neg then
+      Exit(-MathX.NaN)
+    else
+      Exit(MathX.NaN);
+  end;
+  { [digitpart] ["." [digitpart]] [e [sign] digitpart] }
+  Digits := '';
+  J := I;
+  SawDigit := DigitPart(J);
+  if (J <= Length(T)) and (T[J] = '.') then
+  begin
+    Digits := Digits + '.';
+    Inc(J);
+    PrevDigit := DigitPart(J);
+    SawDigit := SawDigit or PrevDigit;
+  end;
+  if not SawDigit then
+    Fail;
+  if (J <= Length(T)) and (T[J] in ['e', 'E']) then
+  begin
+    Digits := Digits + 'e';
+    Inc(J);
+    if (J <= Length(T)) and (T[J] in ['+', '-']) then
+    begin
+      if T[J] = '-' then
+        Digits := Digits + '-';
+      Inc(J);
+    end;
+    Ok := DigitPart(J);
+    if not Ok then
+      Fail;
+  end;
+  if J <= Length(T) then
+    Fail;
+  if Digits[1] = '.' then
+    Digits := '0' + Digits;
+  I := Pos('.', Digits);
+  if (I > 0) and ((I = Length(Digits)) or not (Digits[I + 1] in ['0'..'9'])) then
+    Insert('0', Digits, I + 1);
+  Result := PythonFloatParse(Digits);
+  if Neg then
+    Result := -Result;
+end;
+
+// ---- Writer: transliteration of _csv.c join_append / csv_writerow ----------
+
+function CsvStrField(const S: string): TCsvField;
+begin
+  Result.Kind := cfStr;
+  Result.Text := S;
+end;
+
+function CsvValueField(const V: TJsonValue): TCsvField;
+begin
+  case V.Kind of
+    jkNull:
+      begin
+        Result.Kind := cfNone;
+        Result.Text := '';
+      end;
+    jkString: Result := CsvStrField(V.StringValue);
+    jkBool:
+      begin
+        Result.Kind := cfNumber;  { bool is an int: PyNumber_Check }
+        if V.BoolValue then
+          Result.Text := 'True'
+        else
+          Result.Text := 'False';
+      end;
+    jkNumber:
+      begin
+        Result.Kind := cfNumber;
+        if V.IsInt then
+          Result.Text := IntToStr(V.IntValue)
+        else
+          Result.Text := PythonFloatRepr(V.NumberValue);
+      end;
+  else
+    raise ECsvTypeError.Create(
+      'only None, bool, int, float and str fields can be written');
+  end;
+end;
+
+function InLineterminator(const D: TDialect; const C: string): Boolean;
+begin
+  Result := (C <> '') and (Pos(C, D.Lineterminator) > 0);
+end;
+
+{ join_append_data: the field's text (with quotes when Quoted ends
+  up set) appended to Rec. }
+procedure JoinAppendData(const D: TDialect; var Rec: string;
+  NumFields: Integer; const Field: string; var Quoted: Boolean);
+var
+  Body, C: string;
+  I, K: Integer;
+  WantEscape, Special: Boolean;
+begin
+  if NumFields > 0 then
+    Rec := Rec + D.Delimiter;
+  Body := '';
+  I := 1;
+  while I <= Length(Field) do
+  begin
+    K := 1;
+    if Ord(Field[I]) >= $F0 then K := 4
+    else if Ord(Field[I]) >= $E0 then K := 3
+    else if Ord(Field[I]) >= $C0 then K := 2;
+    C := Copy(Field, I, K);
+    Inc(I, K);
+    WantEscape := False;
+    Special := (C = D.Delimiter) or
+      ((D.EscapeChar <> #0) and (C = D.EscapeChar)) or
+      ((D.QuoteChar <> #0) and (C = D.QuoteChar)) or
+      (C = #10) or (C = #13) or InLineterminator(D, C);
+    if Special then
+    begin
+      if D.Quoting = QUOTE_NONE then
+        WantEscape := True
+      else
+      begin
+        if (D.QuoteChar <> #0) and (C = D.QuoteChar) then
+        begin
+          if D.DoubleQuote then
+            Body := Body + D.QuoteChar
+          else
+            WantEscape := True;
+        end
+        else if (D.EscapeChar <> #0) and (C = D.EscapeChar) then
+          WantEscape := True;
+        if not WantEscape then
+          Quoted := True;
+      end;
+      if WantEscape then
+      begin
+        if D.EscapeChar = #0 then
+          raise ECsvError.Create('need to escape, but no escapechar set');
+        Body := Body + D.EscapeChar;
+      end;
+    end;
+    Body := Body + C;
+  end;
+  if Quoted then
+    Rec := Rec + D.QuoteChar + Body + D.QuoteChar
+  else
+    Rec := Rec + Body;
+end;
+
+procedure JoinAppend(const D: TDialect; var Rec: string;
+  var NumFields: Integer; const F: TCsvField; Quoted: Boolean);
+begin
+  if (F.Text = '') and (D.Delimiter = ' ') and D.SkipInitialSpace then
+  begin
+    if (D.Quoting = QUOTE_NONE) or ((F.Kind = cfNone) and
+      ((D.Quoting = QUOTE_STRINGS) or (D.Quoting = QUOTE_NOTNULL))) then
+      raise ECsvError.Create('empty field must be quoted if delimiter is ' +
+        'a space and skipinitialspace is true');
+    Quoted := True;
+  end;
+  JoinAppendData(D, Rec, NumFields, F.Text, Quoted);
+  Inc(NumFields);
+end;
+
+
+function CsvWriteRowFields(const Fields: array of TCsvField;
+  const D: TDialect): string;
+var
+  Rec: string;
+  NumFields, I: Integer;
+  Quoted, NullField: Boolean;
+  Empty: TCsvField;
+begin
+  Rec := '';
+  NumFields := 0;
+  NullField := False;
+  for I := 0 to High(Fields) do
+  begin
+    case D.Quoting of
+      QUOTE_NONNUMERIC: Quoted := Fields[I].Kind <> cfNumber;
+      QUOTE_ALL: Quoted := True;
+      QUOTE_STRINGS: Quoted := Fields[I].Kind = cfStr;
+      QUOTE_NOTNULL: Quoted := not (Fields[I].Kind = cfNone);
+    else
+      Quoted := False;
+    end;
+    NullField := (Fields[I].Kind = cfNone);
+    JoinAppend(D, Rec, NumFields, Fields[I], Quoted);
+  end;
+  if (NumFields > 0) and (Rec = '') then
+  begin
+    if (D.Quoting = QUOTE_NONE) or (NullField and
+      ((D.Quoting = QUOTE_STRINGS) or (D.Quoting = QUOTE_NOTNULL))) then
+      raise ECsvError.Create('single empty field record must be quoted');
+    Dec(NumFields);
+    Empty.Kind := cfNone;
+    Empty.Text := '';
+    JoinAppend(D, Rec, NumFields, Empty, True);
+  end;
+  Result := Rec + D.Lineterminator;
 end;
 
 function FormatCsv(const Rows: TStringsArray;
   const D: TDialect): string;
 var
-  R, FIdx, I: Integer;
-  S: string;
-  SpecialChars: string;
-  NeedsQuote, QuoteIt: Boolean;
-  OutStr: string;
+  R, I: Integer;
+  F: array of TCsvField = nil;
 begin
+  ValidateDialect(D);
   Result := '';
-  OutStr := '';
-  SpecialChars := D.Delimiter + D.QuoteChar + D.Lineterminator;
   for R := 0 to High(Rows) do
   begin
-    for FIdx := 0 to High(Rows[R]) do
-    begin
-      if FIdx > 0 then
-        OutStr := OutStr + D.Delimiter;
-      S := Rows[R][FIdx];
-      NeedsQuote := ContainsAnyChar(S, SpecialChars);
-      QuoteIt := False;
-      case D.Quoting of
-        QUOTE_MINIMAL: QuoteIt := NeedsQuote;
-        QUOTE_ALL, QUOTE_STRINGS, QUOTE_NONNUMERIC: QuoteIt := True;
-        QUOTE_NONE: QuoteIt := False;
-        else
-          QuoteIt := NeedsQuote;
-      end;
-      if D.Quoting = QUOTE_NONE then
-      begin
-        if NeedsQuote then
-          AppendEscapedNone(OutStr, S, D, SpecialChars)
-        else
-          OutStr := OutStr + S;
-      end
-      else if QuoteIt then
-      begin
-        OutStr := OutStr + D.QuoteChar;
-        for I := 1 to Length(S) do
-        begin
-          if (D.QuoteChar <> #0) and (S[I] = D.QuoteChar) then
-          begin
-            if D.DoubleQuote then
-              OutStr := OutStr + D.QuoteChar + D.QuoteChar
-            else if D.EscapeChar <> #0 then
-              OutStr := OutStr + D.EscapeChar + S[I]
-            else
-              raise ECsvError.Create(
-                'need to escape, but no escapechar set');
-          end
-          else
-            OutStr := OutStr + S[I];
-        end;
-        OutStr := OutStr + D.QuoteChar;
-      end
-      else
-        OutStr := OutStr + S;
-    end;
-    OutStr := OutStr + D.Lineterminator;
+    SetLength(F, Length(Rows[R]));
+    for I := 0 to High(Rows[R]) do
+      F[I] := CsvStrField(Rows[R][I]);
+    Result := Result + CsvWriteRowFields(F, D);
   end;
-  Result := OutStr;
 end;
 
 function FormatCsvNamed(const Rows: TStringsArray;
@@ -526,42 +1105,77 @@ begin
   Result := FormatCsv(Rows, GetDialect(DialectName));
 end;
 
-// ---- Dict reader / writer ----------------------------------------------------------
+function FormatCsvRowValues(const Row: array of TJsonValue;
+  const D: TDialect): string;
+var
+  F: array of TCsvField = nil;
+  I: Integer;
+begin
+  SetLength(F, Length(Row));
+  for I := 0 to High(Row) do
+    F[I] := CsvValueField(Row[I]);
+  Result := CsvWriteRowFields(F, D);
+end;
+
+function FormatCsvValues(const Rows: array of TJsonValue;
+  const D: TDialect): string;
+var
+  R: Integer;
+begin
+  ValidateDialect(D);
+  Result := '';
+  for R := 0 to High(Rows) do
+    Result := Result + FormatCsvRowValues(Rows[R].Items, D);
+end;
+
+procedure ValidateDialect(const D: TDialect);
+begin
+  if (D.Quoting < QUOTE_MINIMAL) or (D.Quoting > QUOTE_NOTNULL) then
+    raise ECsvTypeError.Create('bad "quoting" value');
+  if (D.Quoting <> QUOTE_NONE) and (D.QuoteChar = #0) then
+    raise ECsvTypeError.Create('quotechar must be set if quoting enabled');
+end;
+
+// ---- Dict reader / writer (Lib/csv.py DictReader / DictWriter) ------------
 
 procedure ParseCsvDict(const Input: string; const D: TDialect;
   out FieldNames: TStringArray; out Rows: TStringsArray;
   out Extras: TStringsArray);
 var
-  AllRows: TStringsArray;
-  R, I: Integer;
+  R: TCsvReader;
   Row: TStringArray;
+  I, N: Integer;
 begin
-  ParseCsv(Input, D, AllRows);
   FieldNames := nil;
   Rows := nil;
   Extras := nil;
-  if Length(AllRows) = 0 then
-    Exit;
-  FieldNames := AllRows[0];
-  SetLength(Rows, Length(AllRows) - 1);
-  SetLength(Extras, Length(AllRows) - 1);
-  for R := 1 to High(AllRows) do
-  begin
-    Row := AllRows[R];
-    SetLength(Rows[R - 1], Length(FieldNames));
-    for I := 0 to High(FieldNames) do
-      if I <= High(Row) then
-        Rows[R - 1][I] := Row[I]
-      else
-        Rows[R - 1][I] := '';
-    if Length(Row) > Length(FieldNames) then
+  R := TCsvReader.Create(Input, D);
+  try
+    if not R.Next(FieldNames) then
+      Exit;
+    while R.Next(Row) do
     begin
-      SetLength(Extras[R - 1], Length(Row) - Length(FieldNames));
-      for I := Length(FieldNames) to High(Row) do
-        Extras[R - 1][I - Length(FieldNames)] := Row[I];
-    end
-    else
-      Extras[R - 1] := nil;
+      if Length(Row) = 0 then
+        Continue;  { DictReader skips blank rows }
+      N := Length(Rows);
+      SetLength(Rows, N + 1);
+      SetLength(Extras, N + 1);
+      SetLength(Rows[N], Length(FieldNames));
+      for I := 0 to High(FieldNames) do
+        if I <= High(Row) then
+          Rows[N][I] := Row[I]
+        else
+          Rows[N][I] := '';
+      Extras[N] := nil;
+      if Length(Row) > Length(FieldNames) then
+      begin
+        SetLength(Extras[N], Length(Row) - Length(FieldNames));
+        for I := Length(FieldNames) to High(Row) do
+          Extras[N][I - Length(FieldNames)] := Row[I];
+      end;
+    end;
+  finally
+    R.Free;
   end;
 end;
 
@@ -569,503 +1183,512 @@ function FormatCsvDict(const FieldNames: TStringArray;
   const Rows: TStringsArray; const D: TDialect;
   WriteHeader: Boolean): string;
 var
-  AllRows: TStringsArray = nil;
   R, I: Integer;
   Row: TStringArray;
 begin
+  Result := '';
+  if WriteHeader then
+    Result := FormatCsv([FieldNames], D);
+  for R := 0 to High(Rows) do
+  begin
+    if Length(Rows[R]) > Length(FieldNames) then
+      raise ECsvValueError.Create('dict contains fields not in fieldnames');
+    Row := Copy(Rows[R], 0, Length(Rows[R]));
+    SetLength(Row, Length(FieldNames));
+    for I := Length(Rows[R]) to High(FieldNames) do
+      Row[I] := '';
+    Result := Result + FormatCsv([Row], D);
+  end;
+end;
+
+function ObjIndex(const Obj: TJsonValue; const Key: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Obj.Keys) do
+    if Obj.Keys[I] = Key then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure ObjSet(var Obj: TJsonValue; const Key: string; const V: TJsonValue);
+var
+  I: Integer;
+begin
+  I := ObjIndex(Obj, Key);
+  if I < 0 then
+  begin
+    I := Length(Obj.Keys);
+    SetLength(Obj.Keys, I + 1);
+    SetLength(Obj.Values, I + 1);
+    Obj.Keys[I] := Key;
+  end;
+  Obj.Values[I] := V;
+end;
+
+function ParseCsvDictValues(const Input: string; const D: TDialect;
+  const FieldNames: TStringArray; UseHeader: Boolean;
+  const RestKey: string; const RestVal: TJsonValue): TJsonValueArray;
+var
+  R: TCsvReader;
+  Names: TStringArray;
+  Row: TJsonValueArray;
+  Raw: TStringArray;
+  Obj, Extra: TJsonValue;
+  I, LF, LR: Integer;
+begin
+  Result := nil;
+  R := TCsvReader.Create(Input, D);
+  try
+    Names := FieldNames;
+    if UseHeader then
+    begin
+      if not R.Next(Raw) then
+        Exit;
+      Names := Raw;
+    end;
+    while R.NextValues(Row) do
+    begin
+      if Length(Row) = 0 then
+        Continue;
+      { dict(zip(fieldnames, row)) }
+      Obj := JsonObject(nil, []);
+      for I := 0 to High(Names) do
+        if I <= High(Row) then
+          ObjSet(Obj, Names[I], Row[I]);
+      LF := Length(Names);
+      LR := Length(Row);
+      if LF < LR then
+      begin
+        Extra := JsonArray(Copy(Row, LF, LR - LF));
+        ObjSet(Obj, RestKey, Extra);
+      end
+      else if LF > LR then
+        for I := LR to LF - 1 do
+          ObjSet(Obj, Names[I], RestVal);
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Obj;
+    end;
+  finally
+    R.Free;
+  end;
+end;
+
+function FormatCsvDictValues(const FieldNames: TStringArray;
+  const Rows: array of TJsonValue; const D: TDialect;
+  const RestVal: TJsonValue; const ExtrasAction: string;
+  WriteHeader: Boolean): string;
+var
+  Action, Wrong: string;
+  R, I, J: Integer;
+  Vals: TJsonValueArray = nil;
+  Header: TJsonValueArray = nil;
+  Found: Boolean;
+begin
+  Action := LowerCase(ExtrasAction);
+  if (Action <> 'raise') and (Action <> 'ignore') then
+    raise ECsvValueError.Create(Format(
+      'extrasaction (%s) must be ''raise'' or ''ignore''', [Action]));
+  ValidateDialect(D);  { DictWriter.__init__ builds the writer next }
+  Result := '';
   if WriteHeader then
   begin
-    SetLength(AllRows, Length(Rows) + 1);
-    AllRows[0] := FieldNames;
-    for R := 0 to High(Rows) do
-      AllRows[R + 1] := Rows[R];
+    SetLength(Header, Length(FieldNames));
+    for I := 0 to High(FieldNames) do
+      Header[I] := JsonString(FieldNames[I]);
+    Result := FormatCsvRowValues(Header, D);
+  end;
+  for R := 0 to High(Rows) do
+  begin
+    if Action = 'raise' then
+    begin
+      Wrong := '';
+      for I := 0 to High(Rows[R].Keys) do
+      begin
+        Found := False;
+        for J := 0 to High(FieldNames) do
+          if FieldNames[J] = Rows[R].Keys[I] then
+            Found := True;
+        if not Found then
+        begin
+          if Wrong <> '' then
+            Wrong := Wrong + ', ';
+          Wrong := Wrong + PyStrRepr(Rows[R].Keys[I]);
+        end;
+      end;
+      if Wrong <> '' then
+        raise ECsvValueError.Create(
+          'dict contains fields not in fieldnames: ' + Wrong);
+    end;
+    SetLength(Vals, Length(FieldNames));
+    for I := 0 to High(FieldNames) do
+    begin
+      J := ObjIndex(Rows[R], FieldNames[I]);
+      if J >= 0 then
+        Vals[I] := Rows[R].Values[J]
+      else
+        Vals[I] := RestVal;
+    end;
+    Result := Result + FormatCsvRowValues(Vals, D);
+  end;
+end;
+
+
+// ---- Sniffer: transliteration of Lib/csv.py Sniffer -------------------------
+
+type
+  TCharCount = record
+    Key: string;
+    Count: Integer;
+  end;
+  TCharCounts = array of TCharCount;
+
+procedure BumpCount(var A: TCharCounts; const Key: string);
+var
+  I: Integer;
+begin
+  for I := 0 to High(A) do
+    if A[I].Key = Key then
+    begin
+      Inc(A[I].Count);
+      Exit;
+    end;
+  SetLength(A, Length(A) + 1);
+  A[High(A)].Key := Key;
+  A[High(A)].Count := 1;
+end;
+
+{ max(d, key=d.get): the first key with the largest count }
+function MaxKey(const A: TCharCounts): string;
+var
+  I, Best: Integer;
+begin
+  Best := 0;
+  for I := 1 to High(A) do
+    if A[I].Count > A[Best].Count then
+      Best := I;
+  Result := A[Best].Key;
+end;
+
+function CountOf(const A: TCharCounts; const Key: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(A) do
+    if A[I].Key = Key then
+      Exit(A[I].Count);
+  Result := 0;
+end;
+
+function GroupIdx(P: TRePattern; const Name: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 1 to High(P.IndexGroup) do
+    if P.IndexGroup[I] = Name then
+      Exit(I);
+  Result := -1;
+end;
+
+{ _guess_quote_and_delimiter }
+procedure GuessQuoteAndDelimiter(const Data, Delimiters: string;
+  HasDelimiters: Boolean; out QuoteChar: string; out DoubleQuote: Boolean;
+  out Delim: string; out SkipInitialSpace: Boolean);
+const
+  Patterns: array[0..3] of string = (
+    '(?P<delim>[^\w\n"''])(?P<space> ?)(?P<quote>["'']).*?(?P=quote)(?P=delim)',
+    '(?:^|\n)(?P<quote>["'']).*?(?P=quote)(?P<delim>[^\w\n"''])(?P<space> ?)',
+    '(?P<delim>[^\w\n"''])(?P<space> ?)(?P<quote>["'']).*?(?P=quote)(?:$|\n)',
+    '(?:^|\n)(?P<quote>["'']).*?(?P=quote)(?:$|\n)');
+var
+  I, J, QIdx, DIdx, SIdx, Spaces: Integer;
+  P, DQ: TRePattern;
+  Matches: TReStringMatches;
+  Quotes, Delims: TCharCounts;
+  Key, D: string;
+  M: TReMatch;
+begin
+  QuoteChar := '';
+  DoubleQuote := False;
+  Delim := '';
+  SkipInitialSpace := False;
+  Matches := nil;
+  P := nil;
+  for I := 0 to High(Patterns) do
+  begin
+    P := ReCompile(Patterns[I], RE_DOTALL or RE_MULTILINE);
+    Matches := P.FindAllGroups(Data);
+    if Length(Matches) > 0 then
+      Break;
+  end;
+  if Length(Matches) = 0 then
+    Exit;  { ('', False, None, 0) }
+  Quotes := nil;
+  Delims := nil;
+  Spaces := 0;
+  QIdx := GroupIdx(P, 'quote');
+  DIdx := GroupIdx(P, 'delim');
+  SIdx := GroupIdx(P, 'space');
+  for J := 0 to High(Matches) do
+  begin
+    Key := Matches[J][QIdx - 1];
+    if Key <> '' then
+      BumpCount(Quotes, Key);
+    if DIdx < 0 then
+      Continue;
+    Key := Matches[J][DIdx - 1];
+    if (Key <> '') and ((not HasDelimiters) or (Pos(Key, Delimiters) > 0)) then
+      BumpCount(Delims, Key);
+    if SIdx < 0 then
+      Continue;
+    if Matches[J][SIdx - 1] <> '' then
+      Inc(Spaces);
+  end;
+  QuoteChar := MaxKey(Quotes);
+  if Length(Delims) > 0 then
+  begin
+    Delim := MaxKey(Delims);
+    SkipInitialSpace := CountOf(Delims, Delim) = Spaces;
+    if Delim = #10 then
+      Delim := '';
   end
   else
   begin
-    SetLength(AllRows, Length(Rows));
-    for R := 0 to High(Rows) do
-      AllRows[R] := Rows[R];
+    Delim := '';
+    SkipInitialSpace := False;
   end;
-  for R := 0 to High(AllRows) do
-  begin
-    if Length(AllRows[R]) > Length(FieldNames) then
-      raise ECsvError.Create(
-        'dict contains fields not in fieldnames');
-    if Length(AllRows[R]) < Length(FieldNames) then
-    begin
-      Row := AllRows[R];
-      SetLength(Row, Length(FieldNames));
-      for I := 0 to High(FieldNames) do
-        if I > High(AllRows[R]) then
-          Row[I] := '';
-      AllRows[R] := Row;
-    end;
-  end;
-  Result := FormatCsv(AllRows, D);
+  { an extra quote between delimiters means a doubled-quote format }
+  D := ReEscape(Delim);
+  DQ := ReCompile('((' + D + ')|^)\W*' + QuoteChar + '[^' + D + '\n]*' +
+    QuoteChar + '[^' + D + '\n]*' + QuoteChar + '\W*((' + D + ')|$)',
+    RE_MULTILINE);
+  M := DQ.Search(Data);
+  DoubleQuote := M <> nil;
+  M.Free;
 end;
 
-
-// ---- Sniffer subset ---------------------------------------------------------
+function CountSub(const S, Sub: string): Integer;
+var
+  P, K: Integer;
+begin
+  Result := 0;
+  P := 1;
+  repeat
+    K := PosEx(Sub, S, P);
+    if K = 0 then
+      Break;
+    Inc(Result);
+    P := K + Length(Sub);
+  until False;
+end;
 
 type
-  TCharArray = array of Char;
-  TIntArray = PyTypes.TIntArray;
-
-  TQuoteMatch = record
-    Quote: Char;
-    PreDelim: Char;
-    PostDelim: Char;
-    SpaceBefore: Boolean;
-    SpaceAfterPost: Boolean;
-    HasDouble: Boolean;
+  TFreqPair = record
+    Freq, Count: Integer;
   end;
-  TQuoteMatches = array of TQuoteMatch;
-
-function NormalizeNewlines(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  I := 1;
-  while I <= Length(S) do
-  begin
-    if S[I] = #13 then
-    begin
-      Result := Result + #10;
-      if (I < Length(S)) and (S[I + 1] = #10) then
-        Inc(I);
-    end
-    else
-      Result := Result + S[I];
-    Inc(I);
+  TFreqPairs = array of TFreqPair;
+  TModeEntry = record
+    Ch: Integer;
+    Freq, Count: Integer;
   end;
-end;
 
-function SplitSampleLines(const S: string): TStringArray;
+{ _guess_delimiter }
+procedure GuessDelimiter(const Sample, Delimiters: string;
+  HasDelimiters: Boolean; out Delim: string; out SkipInitialSpace: Boolean);
+const
+  Preferred: array[0..4] of Char = (',', #9, ';', ' ', ':');
 var
-  Start, I: Integer;
-  Line: string;
-begin
-  Result := nil;
-  Start := 1;
-  for I := 1 to Length(S) + 1 do
+  Raw, Data: TStringArray;
+  CharFreq: array[0..126] of TFreqPairs;
+  Modes: array of TModeEntry = nil;
+  Delims: array of TModeEntry = nil;
+  I, J, K, C, Freq, ChunkLength, Iteration, StartI, EndI, Best: Integer;
+  Total, Consistency, Threshold: Double;
+  Found: Boolean;
+  Sum: Integer;
+  Pair: TFreqPair;
+  Items: TFreqPairs;
+  Tmp: TModeEntry;
+
+  procedure SetMode(Ch, F, N: Integer);
+  var
+    Q: Integer;
   begin
-    if (I > Length(S)) or (S[I] = #10) then
-    begin
-      Line := Copy(S, Start, I - Start);
-      if Line <> '' then
+    for Q := 0 to High(Modes) do
+      if Modes[Q].Ch = Ch then
       begin
-        SetLength(Result, Length(Result) + 1);
-        Result[High(Result)] := Line;
+        Modes[Q].Freq := F;
+        Modes[Q].Count := N;
+        Exit;
       end;
-      Start := I + 1;
+    SetLength(Modes, Length(Modes) + 1);
+    Modes[High(Modes)].Ch := Ch;
+    Modes[High(Modes)].Freq := F;
+    Modes[High(Modes)].Count := N;
+  end;
+
+  function SkipFor(const D: string): Boolean;
+  begin
+    Result := CountSub(Data[0], D) = CountSub(Data[0], D + ' ');
+  end;
+
+  function LessEntry(const A, B: TModeEntry): Boolean;
+  begin
+    { (v, k) ordering: (freq, count) then the character }
+    if A.Freq <> B.Freq then Exit(A.Freq < B.Freq);
+    if A.Count <> B.Count then Exit(A.Count < B.Count);
+    Result := A.Ch < B.Ch;
+  end;
+
+begin
+  Delim := '';
+  SkipInitialSpace := False;
+  { list(filter(None, data.split('\n'))) }
+  Raw := Sample.Split([#10]);
+  Data := nil;
+  for I := 0 to High(Raw) do
+    if Raw[I] <> '' then
+    begin
+      SetLength(Data, Length(Data) + 1);
+      Data[High(Data)] := Raw[I];
     end;
-  end;
-end;
-
-function CountCharIn(const Line: string; C: Char): Integer;
-var
-  I: Integer;
-begin
-  Result := 0;
-  for I := 1 to Length(Line) do
-    if Line[I] = C then
-      Inc(Result);
-end;
-
-function CountSubstrIn(const Line, Sub: string): Integer;
-var
-  I: Integer;
-begin
-  Result := 0;
-  I := 1;
-  while I + Length(Sub) - 1 <= Length(Line) do
+  ChunkLength := Length(Data);
+  if ChunkLength > 10 then
+    ChunkLength := 10;
+  Iteration := 0;
+  for C := 0 to 126 do
+    CharFreq[C] := nil;
+  StartI := 0;
+  EndI := ChunkLength;
+  while StartI < Length(Data) do
   begin
-    if Copy(Line, I, Length(Sub)) = Sub then
+    Inc(Iteration);
+    for I := StartI to EndI - 1 do
     begin
-      Inc(Result);
-      Inc(I, Length(Sub));
-    end
-    else
-      Inc(I);
-  end;
-end;
-
-function CharInList(C: Char; const List: TCharArray): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 0 to High(List) do
-    if List[I] = C then
-      Result := True;
-end;
-
-function BuildCandidates(const Delimiters, Sample: string): TCharArray;
-var
-  I: Integer;
-  C: Char;
-  IsWord: Boolean;
-begin
-  Result := nil;
-  if Delimiters <> '' then
-  begin
-    for I := 1 to Length(Delimiters) do
-    begin
-      C := Delimiters[I];
-      if not CharInList(C, Result) then
+      if I > High(Data) then
+        Break;
+      for C := 0 to 126 do
       begin
-        SetLength(Result, Length(Result) + 1);
-        Result[High(Result)] := C;
-      end;
-    end;
-    Exit;
-  end;
-  SetLength(Result, 5);
-  Result[0] := ',';
-  Result[1] := #9;
-  Result[2] := ';';
-  Result[3] := ' ';
-  Result[4] := ':';
-  for I := 1 to Length(Sample) do
-  begin
-    C := Sample[I];
-    IsWord := ((C >= '0') and (C <= '9')) or
-      ((C >= 'A') and (C <= 'Z')) or ((C >= 'a') and (C <= 'z')) or
-      (C = '_') or (C = '"') or (C = '''') or (C = #10) or (C = #13);
-    if (not IsWord) and (not CharInList(C, Result)) then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := C;
-    end;
-  end;
-end;
-
-procedure ScanQuoteMatches(const Line: string;
-  const Candidates: TCharArray; var Matches: TQuoteMatches);
-var
-  I, J: Integer;
-  Q, PreDelim, PostDelim: Char;
-  SpaceBefore, SpaceAfterPost, HasDouble, Closed: Boolean;
-begin
-  for I := 1 to Length(Line) do
-  begin
-    Q := Line[I];
-    if (Q <> '"') and (Q <> '''') then
-      Continue;
-    PreDelim := #0;
-    SpaceBefore := False;
-    if I > 1 then
-    begin
-      if CharInList(Line[I - 1], Candidates) then
-        PreDelim := Line[I - 1]
-      else if Line[I - 1] = ' ' then
-      begin
-        if I = 2 then
-          SpaceBefore := True
-        else if CharInList(Line[I - 2], Candidates) then
-        begin
-          SpaceBefore := True;
-          PreDelim := Line[I - 2];
-        end
-        else
-          Continue;
-      end
-      else
-        Continue;
-    end;
-    { find closing quote (doubled quotes stay inside the body) }
-    HasDouble := False;
-    Closed := False;
-    J := I + 1;
-    while J <= Length(Line) do
-    begin
-      if Line[J] = Q then
-      begin
-        if (J < Length(Line)) and (Line[J + 1] = Q) then
-        begin
-          HasDouble := True;
-          J := J + 2;
-        end
-        else
-        begin
-          Closed := True;
-          Break;
-        end;
-      end
-      else
-        Inc(J);
-    end;
-    if not Closed then
-      Continue;
-    PostDelim := #0;
-    SpaceAfterPost := False;
-    if J < Length(Line) then
-    begin
-      if CharInList(Line[J + 1], Candidates) then
-      begin
-        PostDelim := Line[J + 1];
-        if (J + 2 <= Length(Line)) and (Line[J + 2] = ' ') then
-          SpaceAfterPost := True;
-      end
-      else
-        Continue;
-    end;
-    if (PreDelim <> #0) and (PostDelim <> #0) and
-        (PreDelim <> PostDelim) then
-      Continue;
-    SetLength(Matches, Length(Matches) + 1);
-    Matches[High(Matches)].Quote := Q;
-    Matches[High(Matches)].PreDelim := PreDelim;
-    Matches[High(Matches)].PostDelim := PostDelim;
-    Matches[High(Matches)].SpaceBefore := SpaceBefore;
-    Matches[High(Matches)].SpaceAfterPost := SpaceAfterPost;
-    Matches[High(Matches)].HasDouble := HasDouble;
-  end;
-end;
-
-function GuessQuoteAndDelimiter(const Lines: TStringArray;
-  const Candidates: TCharArray; out QuoteChar: Char;
-  out DoubleQuote: Boolean; out Delim: Char;
-  out SkipInitSpace: Boolean): Boolean;
-var
-  Matches: TQuoteMatches = nil;
-  QuoteSeen: array[0..1] of Char;
-  I, M, Cnt, BestCount, Spaces: Integer;
-  Involved: Boolean;
-begin
-  QuoteChar := #0;
-  DoubleQuote := False;
-  Delim := #0;
-  SkipInitSpace := False;
-  for I := 0 to High(Lines) do
-    ScanQuoteMatches(Lines[I], Candidates, Matches);
-  if Length(Matches) = 0 then
-    Exit(False);
-  QuoteSeen[0] := '"';
-  QuoteSeen[1] := '''';
-  QuoteChar := QuoteSeen[0];
-  BestCount := -1;
-  for I := 0 to 1 do
-  begin
-    Cnt := 0;
-    for M := 0 to High(Matches) do
-      if Matches[M].Quote = QuoteSeen[I] then
-        Inc(Cnt);
-    if Cnt > BestCount then
-    begin
-      BestCount := Cnt;
-      QuoteChar := QuoteSeen[I];
-    end;
-  end;
-  if BestCount <= 0 then
-    Exit(False);
-  Delim := #0;
-  BestCount := -1;
-  for I := 0 to High(Candidates) do
-  begin
-    Cnt := 0;
-    for M := 0 to High(Matches) do
-      if Matches[M].Quote = QuoteChar then
-      begin
-        if (Matches[M].PostDelim = Candidates[I]) or
-            ((Matches[M].PostDelim = #0) and
-            (Matches[M].PreDelim = Candidates[I])) then
-          Inc(Cnt);
-      end;
-    if Cnt > BestCount then
-    begin
-      BestCount := Cnt;
-      Delim := Candidates[I];
-    end;
-  end;
-  if BestCount <= 0 then
-  begin
-    Delim := #0;
-    Result := True;
-    Exit;
-  end;
-  Spaces := 0;
-  Cnt := 0;
-  for M := 0 to High(Matches) do
-    if Matches[M].Quote = QuoteChar then
-    begin
-      Involved := (Matches[M].PostDelim = Delim) or
-        ((Matches[M].PostDelim = #0) and
-        (Matches[M].PreDelim = Delim));
-      if Involved then
-      begin
-        Inc(Cnt);
-        if ((Matches[M].PreDelim = Delim) and
-            Matches[M].SpaceBefore) or
-            ((Matches[M].PostDelim = Delim) and
-            Matches[M].SpaceAfterPost) then
-          Inc(Spaces);
-        if Matches[M].HasDouble then
-          DoubleQuote := True;
-      end;
-    end;
-  SkipInitSpace := Spaces = Cnt;
-  Result := True;
-end;
-
-function ComputeSkipInitialSpace(const FirstLine: string;
-  D: Char): Boolean;
-begin
-  Result := CountCharIn(FirstLine, D) =
-    CountSubstrIn(FirstLine, D + ' ');
-end;
-
-function GuessDelimiter(const Lines: TStringArray;
-  const Candidates: TCharArray; out Delim: Char;
-  out SkipInitSpace: Boolean): Boolean;
-var
-  Meta: array of TIntArray = nil;
-  ModeFreqArr, ModeAdjArr: TIntArray;
-  FoundList: TCharArray = nil;
-  ChunkSize, Processed, StartIdx, EndIdx, LI, CI, Freq, F, Items, ModeF,
-    ModeMeta, Pct, I, J: Integer;
-  PrefFound: Boolean;
-begin
-  Delim := #0;
-  SkipInitSpace := False;
-  Result := False;
-  if Length(Lines) = 0 then
-    Exit;
-  ChunkSize := 10;
-  if Length(Lines) < ChunkSize then
-    ChunkSize := Length(Lines);
-  SetLength(Meta, Length(Candidates));
-  for CI := 0 to High(Candidates) do
-    Meta[CI] := nil;
-  SetLength(ModeFreqArr, Length(Candidates));
-  SetLength(ModeAdjArr, Length(Candidates));
-  StartIdx := 0;
-  Processed := 0;
-  while StartIdx < Length(Lines) do
-  begin
-    EndIdx := StartIdx + ChunkSize;
-    if EndIdx > Length(Lines) then
-      EndIdx := Length(Lines);
-    for LI := StartIdx to EndIdx - 1 do
-      for CI := 0 to High(Candidates) do
-      begin
-        Freq := CountCharIn(Lines[LI], Candidates[CI]);
-        if Freq >= Length(Meta[CI]) then
-          SetLength(Meta[CI], Freq + 1);
-        Meta[CI][Freq] := Meta[CI][Freq] + 1;
-      end;
-    Processed := EndIdx;
-    for CI := 0 to High(Candidates) do
-    begin
-      ModeFreqArr[CI] := 0;
-      ModeAdjArr[CI] := 0;
-      Items := 0;
-      ModeF := 0;
-      ModeMeta := -1;
-      for F := 0 to High(Meta[CI]) do
-        if Meta[CI][F] > 0 then
-        begin
-          Inc(Items);
-          if Meta[CI][F] > ModeMeta then
+        Freq := CountSub(Data[I], Chr(C));
+        Found := False;
+        for K := 0 to High(CharFreq[C]) do
+          if CharFreq[C][K].Freq = Freq then
           begin
-            ModeMeta := Meta[CI][F];
-            ModeF := F;
+            Inc(CharFreq[C][K].Count);
+            Found := True;
+            Break;
           end;
+        if not Found then
+        begin
+          SetLength(CharFreq[C], Length(CharFreq[C]) + 1);
+          CharFreq[C][High(CharFreq[C])].Freq := Freq;
+          CharFreq[C][High(CharFreq[C])].Count := 1;
         end;
-      if (Items = 1) and (ModeF = 0) then
-        Continue;
-      ModeFreqArr[CI] := ModeF;
-      if Items > 1 then
-        ModeAdjArr[CI] := ModeMeta - (Processed - ModeMeta)
-      else
-        ModeAdjArr[CI] := ModeMeta;
-    end;
-    if Length(FoundList) = 0 then
-    begin
-      Pct := 100;
-      while (Pct >= 90) and (Length(FoundList) = 0) do
-      begin
-        for CI := 0 to High(Candidates) do
-          if (ModeFreqArr[CI] > 0) and (ModeAdjArr[CI] > 0) and
-              (ModeAdjArr[CI] * 100 >= Pct * Processed) then
-          begin
-            SetLength(FoundList, Length(FoundList) + 1);
-            FoundList[High(FoundList)] := Candidates[CI];
-          end;
-        Dec(Pct);
       end;
     end;
-    if Length(FoundList) = 1 then
+    for C := 0 to 126 do
     begin
-      Delim := FoundList[0];
-      SkipInitSpace := ComputeSkipInitialSpace(Lines[0], Delim);
-      Result := True;
+      Items := CharFreq[C];
+      if Length(Items) = 0 then
+        Continue;
+      if (Length(Items) = 1) and (Items[0].Freq = 0) then
+        Continue;
+      if Length(Items) > 1 then
+      begin
+        { max(items, key=count): the first largest; minus the rest }
+        Best := 0;
+        for K := 1 to High(Items) do
+          if Items[K].Count > Items[Best].Count then
+            Best := K;
+        Pair := Items[Best];
+        Sum := 0;
+        for K := 0 to High(Items) do
+          if K <> Best then
+            Sum := Sum + Items[K].Count;
+        SetMode(C, Pair.Freq, Pair.Count - Sum);
+      end
+      else
+        SetMode(C, Items[0].Freq, Items[0].Count);
+    end;
+    Total := Iteration * ChunkLength;
+    if Total > Length(Data) then
+      Total := Length(Data);
+    Consistency := 1.0;
+    Threshold := 0.9;
+    while (Length(Delims) = 0) and (Consistency >= Threshold) do
+    begin
+      for K := 0 to High(Modes) do
+        if (Modes[K].Freq > 0) and (Modes[K].Count > 0) then
+          if (Modes[K].Count / Total >= Consistency) and
+            ((not HasDelimiters) or (Pos(Chr(Modes[K].Ch), Delimiters) > 0)) then
+          begin
+            Found := False;
+            for J := 0 to High(Delims) do
+              if Delims[J].Ch = Modes[K].Ch then
+              begin
+                Delims[J] := Modes[K];
+                Found := True;
+              end;
+            if not Found then
+            begin
+              SetLength(Delims, Length(Delims) + 1);
+              Delims[High(Delims)] := Modes[K];
+            end;
+          end;
+      Consistency := Consistency - 0.01;
+    end;
+    if Length(Delims) = 1 then
+    begin
+      Delim := Chr(Delims[0].Ch);
+      SkipInitialSpace := SkipFor(Delim);
       Exit;
     end;
-    StartIdx := EndIdx;
+    StartI := EndI;
+    EndI := EndI + ChunkLength;
   end;
-  if Length(FoundList) = 0 then
-    Exit(False);
-  { preferred order fallback: comma, tab, semicolon, space, colon }
-  Delim := FoundList[High(FoundList)];
-  PrefFound := False;
-  I := 0;
-  while (I <= 4) and not PrefFound do
-  begin
-    case I of
-      0: F := Ord(',');
-      1: F := Ord(#9);
-      2: F := Ord(';');
-      3: F := Ord(' ');
-      else F := Ord(':');
-    end;
-    for J := 0 to High(FoundList) do
-      if Ord(FoundList[J]) = F then
-      begin
-        Delim := FoundList[J];
-        PrefFound := True;
-        Break;
-      end;
-    Inc(I);
-  end;
-  SkipInitSpace := ComputeSkipInitialSpace(Lines[0], Delim);
-  Result := True;
+  if Length(Delims) = 0 then
+    Exit;  { ('', 0) }
+  if Length(Delims) > 1 then
+    for I := 0 to High(Preferred) do
+      for J := 0 to High(Delims) do
+        if Chr(Delims[J].Ch) = Preferred[I] then
+        begin
+          Delim := Preferred[I];
+          SkipInitialSpace := SkipFor(Delim);
+          Exit;
+        end;
+  { items.sort(); items[-1] }
+  Tmp := Delims[0];
+  for J := 1 to High(Delims) do
+    if LessEntry(Tmp, Delims[J]) then
+      Tmp := Delims[J];
+  Delim := Chr(Tmp.Ch);
+  SkipInitialSpace := SkipFor(Delim);
 end;
 
 function SniffCsvDialect(const Sample: string;
   const Delimiters: string): TDialect;
 var
-  Lines: TStringArray = nil;
-  Candidates: TCharArray = nil;
-  Normalized: string;
-  QuoteChar, Delim: Char;
-  DoubleQuote, SkipInitSpace, FoundQuote: Boolean;
+  QuoteChar, Delim: string;
+  DoubleQuote, Skip, Has: Boolean;
 begin
-  Normalized := NormalizeNewlines(Sample);
-  Lines := SplitSampleLines(Normalized);
-  Candidates := BuildCandidates(Delimiters, Normalized);
-  QuoteChar := #0;
-  DoubleQuote := False;
-  Delim := #0;
-  SkipInitSpace := False;
-  FoundQuote := GuessQuoteAndDelimiter(Lines, Candidates, QuoteChar,
-    DoubleQuote, Delim, SkipInitSpace);
-  if not FoundQuote then
-    DoubleQuote := False;
-  if Delim = #0 then
-  begin
-    if not GuessDelimiter(Lines, Candidates, Delim, SkipInitSpace) then
-      raise ECsvError.Create('Could not determine delimiter');
-  end;
+  Has := Delimiters <> '';
+  GuessQuoteAndDelimiter(Sample, Delimiters, Has, QuoteChar, DoubleQuote,
+    Delim, Skip);
+  if Delim = '' then
+    GuessDelimiter(Sample, Delimiters, Has, Delim, Skip);
+  if Delim = '' then
+    raise ECsvError.Create('Could not determine delimiter');
   Result := ExcelDialect;
-  Result.Delimiter := Delim;
-  if QuoteChar <> #0 then
-    Result.QuoteChar := QuoteChar
-  else
-    Result.QuoteChar := '"';
+  Result.Lineterminator := #13#10;
+  Result.Quoting := QUOTE_MINIMAL;
   Result.DoubleQuote := DoubleQuote;
-  Result.SkipInitialSpace := SkipInitSpace;
+  Result.Delimiter := Delim[1];
+  if QuoteChar = '' then
+    Result.QuoteChar := '"'
+  else
+    Result.QuoteChar := QuoteChar[1];
+  Result.SkipInitialSpace := Skip;
 end;
 
 function SniffCsvDialectDefault(const Sample: string): TDialect;
@@ -1073,131 +1696,253 @@ begin
   Result := SniffCsvDialect(Sample, '');
 end;
 
-function IsNumericText(const S: string): Boolean;
+{ complex(s) accepts s (Objects/complexobject.c complex_from_string_inner) }
+function PyComplexParses(const S: string): Boolean;
 var
   T: string;
-  I, Len, Digits: Integer;
+  P: Integer;
+
+  function SkipSpace(var Q: Integer; const U: string): Boolean;
+  var
+    L: Integer;
+  begin
+    while (Q <= Length(U)) and IsPyFloatSpace(U, Q, L) do
+      Inc(Q, L);
+    Result := True;
+  end;
+
+  { a float literal at Q (sign optional); advances Q }
+  function FloatAt(var Q: Integer; const U: string; AllowSign: Boolean): Boolean;
+  var
+    Start, R: Integer;
+    Low: string;
+    Digit: Boolean;
+
+    function DigitRun: Boolean;
+    begin
+      Result := False;
+      if (R > Length(U)) or not (U[R] in ['0'..'9']) then
+        Exit;
+      while R <= Length(U) do
+        if U[R] in ['0'..'9'] then
+          Inc(R)
+        else if (U[R] = '_') and (R < Length(U)) and (U[R + 1] in ['0'..'9']) then
+          Inc(R)
+        else
+          Break;
+      Result := True;
+    end;
+
+  begin
+    Result := False;
+    Start := Q;
+    R := Q;
+    if AllowSign and (R <= Length(U)) and (U[R] in ['+', '-']) then
+      Inc(R);
+    Low := LowerCase(Copy(U, R, 8));
+    if Copy(Low, 1, 8) = 'infinity' then
+    begin
+      Q := R + 8;
+      Exit(True);
+    end;
+    if (Copy(Low, 1, 3) = 'inf') or (Copy(Low, 1, 3) = 'nan') then
+    begin
+      Q := R + 3;
+      Exit(True);
+    end;
+    Digit := DigitRun;
+    if (R <= Length(U)) and (U[R] = '.') then
+    begin
+      Inc(R);
+      Digit := DigitRun or Digit;
+    end;
+    if not Digit then
+      Exit;
+    if (R <= Length(U)) and (U[R] in ['e', 'E']) then
+    begin
+      Q := R;
+      Inc(R);
+      if (R <= Length(U)) and (U[R] in ['+', '-']) then
+        Inc(R);
+      if not DigitRun then
+        R := Q;  { the exponent is not part of the number }
+    end;
+    Q := R;
+    Result := Q > Start;
+  end;
+
+  function Parse(const U: string): Boolean;
+  var
+    Q, Save: Integer;
+  begin
+    Q := 1;
+    SkipSpace(Q, U);
+    if Q > Length(U) then
+      Exit(False);
+    { real [ (+|-) imag j ] | imag j | [+|-] j }
+    Save := Q;
+    if FloatAt(Q, U, True) then
+    begin
+      if (Q <= Length(U)) and (U[Q] in ['j', 'J']) then
+        Inc(Q)  { pure imaginary }
+      else if (Q <= Length(U)) and (U[Q] in ['+', '-']) then
+      begin
+        { real followed by an imaginary part }
+        Save := Q;
+        Inc(Q);
+        if (Q <= Length(U)) and (U[Q] in ['j', 'J']) then
+          Inc(Q)
+        else
+        begin
+          Q := Save;
+          if not FloatAt(Q, U, True) then
+            Exit(False);
+          if (Q > Length(U)) or not (U[Q] in ['j', 'J']) then
+            Exit(False);
+          Inc(Q);
+        end;
+      end;
+    end
+    else
+    begin
+      Q := Save;
+      if (Q <= Length(U)) and (U[Q] in ['+', '-']) then
+        Inc(Q);
+      if (Q > Length(U)) or not (U[Q] in ['j', 'J']) then
+        Exit(False);
+      Inc(Q);
+    end;
+    SkipSpace(Q, U);
+    Result := Q > Length(U);
+  end;
+
 begin
   T := S;
-  while (Length(T) > 0) and (T[1] = ' ') do
-    Delete(T, 1, 1);
-  while (Length(T) > 0) and (T[Length(T)] = ' ') do
-    Delete(T, Length(T), 1);
-  if T = '' then
-    Exit(False);
-  I := 1;
-  Len := Length(T);
-  if (I <= Len) and ((T[I] = '+') or (T[I] = '-')) then
-    Inc(I);
-  if (UpperCase(Copy(T, I, 3)) = 'INF') or
-      (UpperCase(Copy(T, I, 8)) = 'INFINITY') or
-      (UpperCase(Copy(T, I, 3)) = 'NAN') then
+  P := 1;
+  SkipSpace(P, T);
+  T := Copy(T, P, MaxInt);
+  if (T <> '') and (T[1] = '(') then
   begin
-    Result := (I + 3 = Len + 1) or (I + 8 = Len + 1);
-    Exit;
-  end;
-  Digits := 0;
-  while (I <= Len) and (T[I] >= '0') and (T[I] <= '9') do
-  begin
-    Inc(I);
-    Inc(Digits);
-  end;
-  if (I <= Len) and (T[I] = '.') then
-  begin
-    Inc(I);
-    while (I <= Len) and (T[I] >= '0') and (T[I] <= '9') do
-    begin
-      Inc(I);
-      Inc(Digits);
-    end;
-  end;
-  if Digits = 0 then
-    Exit(False);
-  if (I <= Len) and ((T[I] = 'e') or (T[I] = 'E')) then
-  begin
-    Inc(I);
-    if (I <= Len) and ((T[I] = '+') or (T[I] = '-')) then
-      Inc(I);
-    Digits := 0;
-    while (I <= Len) and (T[I] >= '0') and (T[I] <= '9') do
-    begin
-      Inc(I);
-      Inc(Digits);
-    end;
-    if Digits = 0 then
+    { a parenthesised form: strip the parens and surrounding space }
+    P := Length(T);
+    while (P > 0) and (T[P] in [#9..#13, ' ']) do
+      Dec(P);
+    if (P = 0) or (T[P] <> ')') then
       Exit(False);
+    T := Copy(T, 2, P - 2);
   end;
-  Result := I > Len;
+  Result := Parse(T);
 end;
 
 function SniffHasHeader(const Sample: string): Boolean;
 var
   D: TDialect;
-  Rows: TStringsArray = nil;
-  Cols, R, C, Checked, Vote: Integer;
-  Kinds: TIntArray = nil;
-  Lens: TIntArray = nil;
-  ThisKind, ThisLen: Integer;
-begin
-  D := SniffCsvDialectDefault(Sample);
-  ParseCsv(Sample, D, Rows);
-  if Length(Rows) = 0 then
-    Exit(False);
-  Cols := Length(Rows[0]);
-  if Cols = 0 then
-    Exit(False);
-  SetLength(Kinds, Cols);
-  SetLength(Lens, Cols);
-  Checked := 0;
-  for R := 1 to High(Rows) do
+  Lines: TStringArray;
+  R: TCsvReader;
+  Header, Row: TStringArray;
+  Columns, Checked, I, Col, Vote: Integer;
+  { columnTypes[col]: -2 = None, -1 = complex, >= 0 a length;
+    Alive marks keys still in the dict }
+  ColType: array of Integer = nil;
+  Alive: array of Boolean = nil;
+  ThisType: Integer;
+
+  function CpLength(const S: string): Integer;
+  var
+    Q: Integer;
   begin
-    Inc(Checked);
-    if Checked > 20 then
-      Break;
-    if Length(Rows[R]) <> Cols then
-      Continue;
-    for C := 0 to Cols - 1 do
+    Result := 0;
+    for Q := 1 to Length(S) do
+      if (Ord(S[Q]) and $C0) <> $80 then
+        Inc(Result);
+  end;
+
+begin
+  D := SniffCsvDialect(Sample, '');
+  { reader(StringIO(sample), dialect): StringIO splits on '\n' only }
+  Lines := nil;
+  I := 1;
+  Col := 1;
+  while I <= Length(Sample) do
+  begin
+    if Sample[I] = #10 then
     begin
-      if Kinds[C] = 3 then
-        Continue;
-      if IsNumericText(Rows[R][C]) then
-      begin
-        ThisKind := 1;
-        ThisLen := 0;
-      end
-      else
-      begin
-        ThisKind := 2;
-        ThisLen := Length(Rows[R][C]);
-      end;
-      if Kinds[C] = 0 then
-      begin
-        Kinds[C] := ThisKind;
-        Lens[C] := ThisLen;
-      end
-      else if (Kinds[C] <> ThisKind) or
-          ((Kinds[C] = 2) and (Lens[C] <> ThisLen)) then
-        Kinds[C] := 3;
+      SetLength(Lines, Length(Lines) + 1);
+      Lines[High(Lines)] := Copy(Sample, Col, I - Col + 1);
+      Col := I + 1;
     end;
+    Inc(I);
+  end;
+  if Col <= Length(Sample) then
+  begin
+    SetLength(Lines, Length(Lines) + 1);
+    Lines[High(Lines)] := Copy(Sample, Col, MaxInt);
+  end;
+  R := TCsvReader.CreateLines(Lines, D);
+  try
+    if not R.Next(Header) then
+      raise ECsvError.Create('has_header: the sample has no rows');
+    Columns := Length(Header);
+    SetLength(ColType, Columns);
+    SetLength(Alive, Columns);
+    for I := 0 to Columns - 1 do
+    begin
+      ColType[I] := -2;
+      Alive[I] := True;
+    end;
+    Checked := 0;
+    while R.Next(Row) do
+    begin
+      if Checked > 20 then
+        Break;
+      Inc(Checked);
+      if Length(Row) <> Columns then
+        Continue;
+      for Col := 0 to Columns - 1 do
+      begin
+        if not Alive[Col] then
+          Continue;
+        if PyComplexParses(Row[Col]) then
+          ThisType := -1
+        else
+          ThisType := CpLength(Row[Col]);
+        if ThisType <> ColType[Col] then
+        begin
+          if ColType[Col] = -2 then
+            ColType[Col] := ThisType
+          else
+            Alive[Col] := False;
+        end;
+      end;
+    end;
+  finally
+    R.Free;
   end;
   Vote := 0;
-  for C := 0 to Cols - 1 do
+  for Col := 0 to Columns - 1 do
   begin
-    if Kinds[C] = 3 then
+    if not Alive[Col] then
       Continue;
-    if Kinds[C] = 2 then
+    if ColType[Col] >= 0 then
     begin
-      if Length(Rows[0][C]) <> Lens[C] then
+      if CpLength(Header[Col]) <> ColType[Col] then
         Inc(Vote)
       else
         Dec(Vote);
     end
-    else if (Kinds[C] = 1) and IsNumericText(Rows[0][C]) then
-      Dec(Vote)
+    else if ColType[Col] = -1 then
+    begin
+      if PyComplexParses(Header[Col]) then
+        Dec(Vote)
+      else
+        Inc(Vote);
+    end
     else
+      { colType None: None(header[col]) raises TypeError }
       Inc(Vote);
   end;
   Result := Vote > 0;
 end;
+
 
 end.

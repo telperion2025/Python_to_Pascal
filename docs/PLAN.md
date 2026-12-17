@@ -879,6 +879,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   order before errors and randrange under -Co; 2000 CPython
   3.12.13-recorded seeded-stream goldens (src/random_goldens.py);
   2114/2114 tests; random promoted from usable to solid.
+  **Csv depth pass 2026-12-17**: reader, writer and Sniffer
+  re-transliterated from _csv.c and Lib/csv.py; dialect validation;
+  TCsvReader and ParseCsvLines; a TJsonValue value API with
+  QUOTE_NONNUMERIC/STRINGS/NOTNULL and DictReader/DictWriter
+  (restkey/restval, extrasaction); 4200 CPython 3.12.13-recorded
+  goldens (src/csv_goldens.py); 4261/4261 tests; csv promoted from
+  usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
