@@ -873,6 +873,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   collapse_addresses; Add128 no longer traps on carry under -Co;
   5961 CPython 3.12.13-recorded goldens (src/ipaddress_goldens.py);
   6484/6484 tests; ipaddress promoted from usable to solid.
+  **RandomX depth pass 2026-12-17**: str/bytes (versions 2 and 1)
+  and float seeding, any-size getrandbits, generic TRandomSeq<T>
+  sequence functions, CPython exception classes; fixes to draw
+  order before errors and randrange under -Co; 2000 CPython
+  3.12.13-recorded seeded-stream goldens (src/random_goldens.py);
+  2114/2114 tests; random promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

@@ -4,13 +4,19 @@ program test_RandomX;
   Golden values were generated from real CPython 3.12
   (Modules/_randommodule.c + Lib/random.py) on 2026-12-06. Seeded
   sequences are bit-identical to CPython's Mersenne Twister stream.
-  Exits 0 on success, 1 on failure. }
+  Since 2026-12-17 random_goldens.inc (src/random_goldens.py,
+  recorded from CPython 3.12.13) drives int/str/bytes/float seeding
+  and every generator, sequence and distribution function over
+  seeded streams, including their error paths; TestGoldens checks
+  them all. Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, MathX, RandomX;
+  SysUtils, MathX, PyTypes, Json, RandomX;
+
+{$I random_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -51,6 +57,295 @@ begin
         Ok := False;
   Check(Ok, What + Format(' (length %d, expected %d)',
     [Length(Actual), Length(Expected)]));
+end;
+
+
+{ --- CPython-recorded goldens (random_goldens.inc) --- }
+
+type
+  TJsonSeq = specialize TRandomSeq<TJsonValue>;
+
+function ExcName(E: Exception): string;
+begin
+  if E is ERandomIndexError then Result := 'IndexError'
+  else if E is ERandomTypeError then Result := 'TypeError'
+  else if E is ERandomZeroDivisionError then Result := 'ZeroDivisionError'
+  else if E is ERandomValueError then Result := 'ValueError'
+  else Result := E.ClassName;
+end;
+
+function HexOf(const B: TByteArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(B) do
+    Result := Result + LowerCase(IntToHex(B[I], 2));
+end;
+
+function BytesOfHex(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(S, 2 * I + 1, 2));
+end;
+
+function Num(const V: TJsonValue): Double;
+begin
+  if V.IsInt then
+    Result := V.IntValue
+  else
+    Result := V.NumberValue;
+end;
+
+function Floats(const V: TJsonValue): TDoubleArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(V.Items));
+  for I := 0 to High(V.Items) do
+    Result[I] := Num(V.Items[I]);
+end;
+
+function Ints(const V: TJsonValue): TInt64Array;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(V.Items));
+  for I := 0 to High(V.Items) do
+    Result[I] := V.Items[I].IntValue;
+end;
+
+function ArrJson(const A: TJsonSeq.TArr): TJsonValue;
+begin
+  Result := JsonArray(A);
+end;
+
+procedure SeedFrom(var S: TRandomState; const Tag: string);
+var
+  Kind, Body: string;
+  P: TJsonValue;
+begin
+  Kind := Copy(Tag, 1, 1);
+  Body := Copy(Tag, 3, MaxInt);
+  case Kind of
+    'i': SeedInt(S, StrToInt64(Body));
+    's': SeedStr(S, JsonParse(Body).StringValue, 2);
+    'S': SeedStr(S, JsonParse(Body).StringValue, 1);
+    'b': SeedBytes(S, BytesOfHex(Body), 2);
+    'B': SeedBytes(S, BytesOfHex(Body), 1);
+  else
+    if Body = 'inf' then
+      SeedFloat(S, MathX.Inf)
+    else if Body = '-inf' then
+      SeedFloat(S, -MathX.Inf)
+    else
+    begin
+      P := JsonParse(Body);
+      SeedFloat(S, Num(P));
+    end;
+  end;
+end;
+
+function RunOp(var S: TRandomState; const Op: TJsonValue): TJsonValue;
+var
+  Name: string;
+  A: array of TJsonValue;
+  N: Integer;
+  B: TByteArray;
+  Seq: TJsonSeq.TArr;
+  W: TDoubleArray;
+  C: TInt64Array;
+begin
+  Name := Op.Items[0].StringValue;
+  A := Copy(Op.Items, 1, Length(Op.Items) - 1);
+  N := Length(A);
+  case Name of
+    'random': Result := JsonNumber(RandomX.Random(S));
+    'getrandbits': Result := JsonString(GetRandBitsDec(S, A[0].IntValue));
+    'randbytes':
+      begin
+        RandBytes(S, A[0].IntValue, B);
+        Result := JsonString(HexOf(B));
+      end;
+    'randrange':
+      if N = 1 then
+        Result := JsonInt(RandRange(S, A[0].IntValue))
+      else if N = 2 then
+        Result := JsonInt(RandRange(S, A[0].IntValue, A[1].IntValue))
+      else
+        Result := JsonInt(RandRange(S, A[0].IntValue, A[1].IntValue,
+          A[2].IntValue));
+    'randint': Result := JsonInt(RandInt(S, A[0].IntValue, A[1].IntValue));
+    'choice': Result := TJsonSeq.Choice(S, A[0].Items);
+    'shuffle':
+      begin
+        Seq := Copy(A[0].Items, 0, Length(A[0].Items));
+        TJsonSeq.Shuffle(S, Seq);
+        Result := ArrJson(Seq);
+      end;
+    'sample':
+      Result := ArrJson(TJsonSeq.Sample(S, A[0].Items, A[1].IntValue));
+    'sample_counts':
+      begin
+        C := Ints(A[1]);
+        Result := ArrJson(TJsonSeq.SampleCounts(S, A[0].Items, C,
+          A[2].IntValue));
+      end;
+    'choices':
+      Result := ArrJson(TJsonSeq.Choices(S, A[0].Items, A[1].IntValue));
+    'choices_w':
+      begin
+        W := Floats(A[1]);
+        Result := ArrJson(TJsonSeq.ChoicesWeights(S, A[0].Items, W,
+          A[2].IntValue));
+      end;
+    'choices_cw':
+      begin
+        W := Floats(A[1]);
+        Result := ArrJson(TJsonSeq.ChoicesCumWeights(S, A[0].Items, W,
+          A[2].IntValue));
+      end;
+    'uniform': Result := JsonNumber(Uniform(S, Num(A[0]), Num(A[1])));
+    'triangular':
+      if N = 2 then
+        Result := JsonNumber(Triangular(S, Num(A[0]), Num(A[1])))
+      else
+        Result := JsonNumber(Triangular(S, Num(A[0]), Num(A[1]), Num(A[2])));
+    'normalvariate':
+      Result := JsonNumber(Normalvariate(S, Num(A[0]), Num(A[1])));
+    'gauss': Result := JsonNumber(Gauss(S, Num(A[0]), Num(A[1])));
+    'lognormvariate':
+      Result := JsonNumber(Lognormvariate(S, Num(A[0]), Num(A[1])));
+    'expovariate': Result := JsonNumber(Expovariate(S, Num(A[0])));
+    'vonmisesvariate':
+      Result := JsonNumber(Vonmisesvariate(S, Num(A[0]), Num(A[1])));
+    'gammavariate':
+      Result := JsonNumber(Gammavariate(S, Num(A[0]), Num(A[1])));
+    'betavariate':
+      Result := JsonNumber(Betavariate(S, Num(A[0]), Num(A[1])));
+    'binomialvariate':
+      Result := JsonInt(Binomialvariate(S, A[0].IntValue, Num(A[1])));
+    'paretovariate': Result := JsonNumber(Paretovariate(S, Num(A[0])));
+    'weibullvariate':
+      Result := JsonNumber(Weibullvariate(S, Num(A[0]), Num(A[1])));
+  else
+    raise Exception.Create('unknown op ' + Name);
+  end;
+end;
+
+function RunRandomCase(const C: string): string;
+var
+  P: Integer;
+  S: TRandomState;
+  Ops, Outs: TJsonValue;
+  I: Integer;
+begin
+  P := Pos('`', C);
+  SeedFrom(S, Copy(C, 1, P - 1));
+  Ops := JsonParse(Copy(C, P + 1, MaxInt));
+  Outs := JsonArray([]);
+  SetLength(Outs.Items, Length(Ops.Items));
+  for I := 0 to High(Ops.Items) do
+    try
+      Outs.Items[I] := RunOp(S, Ops.Items[I]);
+    except
+      on E: Exception do
+        Outs.Items[I] := JsonString('E:' + ExcName(E) + ':' + E.Message);
+    end;
+  Result := JsonDump(Outs, -1, True);
+end;
+
+var
+  LibmAccepted: Integer = 0;
+
+{ Distributions that go through libm exp/log/pow/cos/acos/lgamma in
+  CPython: CPython does not promise these are bit-identical across
+  platforms (they follow the C library). MathX matches glibc to the
+  last bit or within 1 ulp where FPC evaluates in 80-bit Extended
+  (Linux x86-64), but on targets where Extended is Double (Windows
+  x64, AArch64) exp/log/pow differ by a few ulps, and pow with a large
+  exponent (gammavariate with alpha 0.01 is pow(p, 100)) magnifies
+  that to tens of ulps. Their float results must therefore agree to a
+  relative 1e-12; every other result, every int/str/list and every
+  error, and so the whole stream, must match exactly. }
+function LibmOp(const Name: string): Boolean;
+begin
+  Result := (Name = 'normalvariate') or (Name = 'gauss') or
+    (Name = 'lognormvariate') or (Name = 'expovariate') or
+    (Name = 'vonmisesvariate') or (Name = 'gammavariate') or
+    (Name = 'betavariate') or (Name = 'paretovariate') or
+    (Name = 'weibullvariate');
+end;
+
+function WithinLibmTolerance(A, B: Double): Boolean;
+var
+  M: Double;
+begin
+  M := System.Abs(A);
+  if System.Abs(B) > M then
+    M := System.Abs(B);
+  Result := (A = B) or (System.Abs(A - B) <= 1e-12 * M);
+end;
+
+function NearMatch(const C, Got, Expected: string): Boolean;
+var
+  Ops, G, E: TJsonValue;
+  I: Integer;
+begin
+  try
+    Ops := JsonParse(Copy(C, Pos('`', C) + 1, MaxInt));
+    G := JsonParse(Got);
+    E := JsonParse(Expected);
+  except
+    Exit(False);
+  end;
+  Result := Length(G.Items) = Length(E.Items);
+  if not Result then
+    Exit;
+  for I := 0 to High(E.Items) do
+    if JsonDump(G.Items[I], -1, True) <> JsonDump(E.Items[I], -1, True) then
+    begin
+      if not (LibmOp(Ops.Items[I].Items[0].StringValue) and
+        (G.Items[I].Kind = jkNumber) and (E.Items[I].Kind = jkNumber) and
+        not G.Items[I].IsInt and not E.Items[I].IsInt and
+        WithinLibmTolerance(G.Items[I].NumberValue, E.Items[I].NumberValue)) then
+        Exit(False);
+    end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to RandomCaseCount - 1 do
+  begin
+    Got := RunRandomCase(RandomCases[I]);
+    if (Got <> RandomExpected[I]) and
+      NearMatch(RandomCases[I], Got, RandomExpected[I]) then
+    begin
+      Inc(LibmAccepted);
+      Got := RandomExpected[I];
+    end;
+    if Got <> RandomExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 25 then
+        WriteLn('golden ', I, ': ', Copy(RandomCases[I], 1, 200), LineEnding,
+          '  got      ', Copy(Got, 1, 400), LineEnding,
+          '  expected ', Copy(RandomExpected[I], 1, 400));
+    end;
+    Check(Got = RandomExpected[I], 'random golden ' + IntToStr(I));
+  end;
+  WriteLn('random goldens: ', LibmAccepted,
+    ' case(s) matched within the libm tolerance (relative 1e-12)');
 end;
 
 var
@@ -353,7 +648,7 @@ begin
     Check(False, 'expovariate lambd=0 raises (no exception)');
   except
     on E: ERandomError do
-      Check(E.Message = 'division by zero',
+      Check(E.Message = 'float division by zero',
         'expovariate lambd=0 raises');
   end;
   try
@@ -365,6 +660,8 @@ begin
     on E: ERandomError do
       Check(E.Message = 'invalid state', 'setstate invalid index raises');
   end;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
