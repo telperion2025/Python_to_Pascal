@@ -1,42 +1,47 @@
 unit TextWrap;
 
-{ TextWrap - Free Pascal port of Python's textwrap module (M11).
+{ TextWrap - Free Pascal port of Python's textwrap module.
 
-  Translated from CPython Lib/textwrap.py (3.12 branch), per the
-  Python_to_Pascal doctrine: translate the source as closely as the
-  language allows; documented behaviour fills gaps. See NOTICE.md for
-  attribution and the change summary (PSF-2.0; full license text in
-  LICENSE-PSF.txt).
+  Translated from CPython Lib/textwrap.py (3.12 branch tip, matching
+  CPython 3.12.13), per the Python_to_Pascal doctrine: translate the
+  source as closely as the language allows; documented behaviour
+  fills gaps. See NOTICE.md for attribution and the change summary
+  (PSF-2.0; full license text in LICENSE-PSF.txt).
 
   Public API mirrors CPython: the TextWrapper record (wrap/fill), the
-  Wrap/Fill/Shorten convenience functions, and Dedent/Indent.  Python
+  Wrap/Fill/Shorten convenience functions, and Dedent/Indent. Python
   default arguments are split into explicit routines (WrapDefault,
-  Wrap with width, TextWrapperInit + field assignment) so the portable
-  core needs no default parameters for down-porting.
+  Wrap with width, TextWrapperInit + field assignment).
 
-  v0.1 scope / documented adaptations:
-    - The word-splitting regexes (_split's wordsep_re / wordsep_simple_re)
-      are transliterated to hand-written ASCII scanners that reproduce
-      the same chunks for ASCII input: whitespace runs, em-dashes
-      between word characters, hyphenated-word breaks, and the
-      sentence-ending pattern.  Unicode \w classes, non-breaking and
-      other Unicode spaces are out of scope (ASCII only).  This is the
-      single place where a direct regex translation does not map, so it
-      is documented here and in NOTICE.md.
-    - str.expandtabs column tracking resets at CR/LF as CPython does;
+  Text is UTF-8; like Python, the module works on code points: every
+  length, width, slice and column is counted in code points, and the
+  text is decoded once at entry and encoded again on the way out.
+
+  Documented adaptations:
+    - wordsep_re, wordsep_simple_re and sentence_end_re are matched
+      by a hand-written matcher that follows the regular expressions
+      step by step (alternatives in order, the lazy word quantifier,
+      the look-behinds and look-aheads), and re.split's way of
+      collecting pieces. Their character classes are re's: \w (word)
+      and \d (decimal digit) come from Unicode 15.0.0 range tables
+      generated from CPython 3.12.13 (textwrap_ucd.inc,
+      src/textwrap_ucd.py); textwrap's own whitespace class is the
+      ASCII set '\t\n\x0b\x0c\r ', as in CPython.
+    - str.strip/lstrip/rstrip/split()/isspace use Python's Unicode
+      whitespace (same tables); str.splitlines in Indent uses
+      Python's line boundaries (LF, CR, CRLF, VT, FF, FS, GS, RS,
+      NEL, LS, PS); str.expandtabs resets its column at CR/LF and
       tab sizes <= 0 remove tabs.
-    - str.splitlines(True) in Indent supports the ASCII line boundaries
-      CR, LF, CRLF, VT, FF and 0x1C..0x1E; Unicode separators are out of
-      scope.
-    - Python object state (`self`) becomes a record passed by value for
-      the read-only wrap path; public setup is TextWrapperInit then field
-      assignment (or TextWrapperInitFull).
-    - ValueErrors become ETextWrapError at the same guard points.
-
-  Layers: this unit is entirely portable core. Down-port seams:
-    - exceptions -> error codes (raise sites are marked)
-    - dynamic arrays (TStringArray) -> caller buffers + count
-    - procedural-type Indent predicate -> explicit routine or error code }
+    - Python object state (`self`) becomes a record; public setup is
+      TextWrapperInit then field assignment (or TextWrapperInitFull).
+      max_lines None is TextWrapNoMaxLines (-1); a negative max_lines
+      other than None behaves like 0 in CPython, so pass 0.
+    - break_on_hyphens is tested with `is True` in CPython; a Pascal
+      Boolean has no other true values.
+    - The Indent predicate is a function pointer (nil = None, which
+      prefixes lines that are not all whitespace).
+    - ValueErrors become ETextWrapError at the same guard points,
+      with CPython's messages. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -45,6 +50,9 @@ interface
 
 uses
   SysUtils, PyTypes;
+
+const
+  TextWrapNoMaxLines = -1;
 
 type
   ETextWrapError = class(EArgumentException);
@@ -62,7 +70,7 @@ type
     DropWhitespace: Boolean;
     BreakOnHyphens: Boolean;
     TabSize: Integer;
-    MaxLines: Integer;          { -1 means Python's None }
+    MaxLines: Integer;          { TextWrapNoMaxLines means Python's None }
     Placeholder: string;
   end;
 
@@ -79,6 +87,9 @@ function TextWrapperWrap(const W: TTextWrapper;
   const Text: string): TStringArray;
 function TextWrapperFill(const W: TTextWrapper;
   const Text: string): string;
+{ _split_chunks: the chunks wrap() works on (exposed for tests) }
+function TextWrapperSplitChunks(const W: TTextWrapper;
+  const Text: string): TStringArray;
 
 { ---- Convenience interface ---- }
 function Wrap(const Text: string; Width: Integer): TStringArray;
@@ -88,6 +99,9 @@ function FillDefault(const Text: string): string;
 function Shorten(const Text: string; Width: Integer): string;
 function ShortenPlaceholder(const Text: string; Width: Integer;
   const Placeholder: string): string;
+{ shorten(text, width, **kwargs): the wrapper's other settings apply;
+  max_lines is forced to 1. }
+function ShortenWith(const W: TTextWrapper; const Text: string): string;
 
 { ---- Loosely related functionality ---- }
 function Dedent(const Text: string): string;
@@ -97,569 +111,224 @@ function IndentIf(const Text, Prefix: string;
 
 implementation
 
-{ ---- ASCII character classes used by the CPython regexes ---- }
+{$I textwrap_ucd.inc}
 
-function IsWsChar(C: Char): Boolean; inline;
-begin
-  Result := (C = ' ') or (C = #9) or (C = #10) or (C = #11) or
-    (C = #12) or (C = #13);
-end;
+type
+  TCP = array of LongWord;   { a str: one element per code point }
+  TCPList = array of TCP;
 
-function IsDigitChar(C: Char): Boolean; inline;
-begin
-  Result := (C >= '0') and (C <= '9');
-end;
+{ ---- code points ------------------------------------------------------ }
 
-function IsWordChar(C: Char): Boolean; inline;
-begin
-  Result := ((C >= 'a') and (C <= 'z')) or ((C >= 'A') and (C <= 'Z')) or
-    ((C >= '0') and (C <= '9')) or (C = '_');
-end;
-
-{ [^\d\W] in CPython: a word character that is not a digit. }
-function IsLetterChar(C: Char): Boolean; inline;
-begin
-  Result := IsWordChar(C) and not IsDigitChar(C);
-end;
-
-{ [\w!"'&.,?] in CPython. }
-function IsWordPunctChar(C: Char): Boolean; inline;
-begin
-  Result := IsWordChar(C) or (C = '!') or (C = '"') or (C = #39) or
-    (C = '&') or (C = '.') or (C = ',') or (C = '?');
-end;
-
-function ChAt(const S: string; I: Integer): Char; inline;
-begin
-  if (I >= 1) and (I <= Length(S)) then
-    Result := S[I]
-  else
-    Result := #0;
-end;
-
-{ ---- Small dynamic-array helpers (Python list operations) ---- }
-
-procedure AddChunk(var A: TStringArray; const S: string);
-begin
-  SetLength(A, Length(A) + 1);
-  A[High(A)] := S;
-end;
-
-function PopChunk(var A: TStringArray): string;
-begin
-  Result := A[High(A)];
-  SetLength(A, Length(A) - 1);
-end;
-
-function JoinStrings(const A: TStringArray; const Sep: string): string;
+function Decode(const S: string): TCP;
 var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(A) do
-  begin
-    if I > 0 then
-      Result := Result + Sep;
-    Result := Result + A[I];
-  end;
-end;
-
-function SumLengths(const A: TStringArray): Integer;
-var
-  I: Integer;
-begin
-  Result := 0;
-  for I := 0 to High(A) do
-    Inc(Result, Length(A[I]));
-end;
-
-{ ---- str helpers (ASCII whitespace semantics) ---- }
-
-function StripText(const S: string): string;
-var
-  L, R: Integer;
-begin
-  L := 1;
-  R := Length(S);
-  while (L <= R) and IsWsChar(S[L]) do
-    Inc(L);
-  while (R >= L) and IsWsChar(S[R]) do
-    Dec(R);
-  Result := Copy(S, L, R - L + 1);
-end;
-
-function LStripText(const S: string): string;
-var
-  L: Integer;
-begin
-  L := 1;
-  while (L <= Length(S)) and IsWsChar(S[L]) do
-    Inc(L);
-  Result := Copy(S, L, Length(S) - L + 1);
-end;
-
-function RStripText(const S: string): string;
-var
-  R: Integer;
-begin
-  R := Length(S);
-  while (R >= 1) and IsWsChar(S[R]) do
-    Dec(R);
-  Result := Copy(S, 1, R);
-end;
-
-{ str.expandtabs: tab stops every TabSize columns; CR/LF reset the
-  column; TabSize <= 0 removes tabs. }
-function ExpandTabsText(const S: string; TabSize: Integer): string;
-var
-  I, Col, N: Integer;
-  C: Char;
-begin
-  Result := '';
-  Col := 0;
-  for I := 1 to Length(S) do
-  begin
-    C := S[I];
-    if (C = #10) or (C = #13) then
-    begin
-      Result := Result + C;
-      Col := 0;
-    end
-    else if C = #9 then
-    begin
-      if TabSize > 0 then
-        N := TabSize - (Col mod TabSize)
-      else
-        N := 0;
-      while N > 0 do
-      begin
-        Result := Result + ' ';
-        Inc(Col);
-        Dec(N);
-      end;
-    end
-    else
-    begin
-      Result := Result + C;
-      Inc(Col);
-    end;
-  end;
-end;
-
-{ str.splitlines(True) for the ASCII line boundaries. }
-function SplitLinesKeepEnds(const S: string): TStringArray;
-var
-  I, Start: Integer;
-  C: Char;
+  I, N, K, Len: Integer;
+  B: Byte;
+  CP: LongWord;
 begin
   Result := nil;
-  Start := 1;
+  SetLength(Result, Length(S));
+  Len := 0;
   I := 1;
   while I <= Length(S) do
   begin
-    C := S[I];
-    if C = #13 then
+    B := Ord(S[I]);
+    if B < $80 then
     begin
-      if (I < Length(S)) and (S[I + 1] = #10) then
-      begin
-        AddChunk(Result, Copy(S, Start, I - Start + 2));
-        I := I + 2;
-        Start := I;
-      end
-      else
-      begin
-        AddChunk(Result, Copy(S, Start, I - Start + 1));
-        I := I + 1;
-        Start := I;
-      end;
+      N := 1;
+      CP := B;
     end
-    else if (C = #10) or (C = #11) or (C = #12) or
-      (C = #28) or (C = #29) or (C = #30) then
+    else if (B and $E0) = $C0 then
     begin
-      AddChunk(Result, Copy(S, Start, I - Start + 1));
-      I := I + 1;
-      Start := I;
+      N := 2;
+      CP := B and $1F;
+    end
+    else if (B and $F0) = $E0 then
+    begin
+      N := 3;
+      CP := B and $0F;
+    end
+    else if (B and $F8) = $F0 then
+    begin
+      N := 4;
+      CP := B and $07;
     end
     else
-      Inc(I);
+    begin
+      N := 1;
+      CP := B;
+    end;
+    if I + N - 1 > Length(S) then
+    begin
+      N := 1;
+      CP := B;
+    end
+    else
+      for K := I + 1 to I + N - 1 do
+        CP := (CP shl 6) or (Ord(S[K]) and $3F);
+    Result[Len] := CP;
+    Inc(Len);
+    Inc(I, N);
   end;
-  if Start <= Length(S) then
-    AddChunk(Result, Copy(S, Start, Length(S) - Start + 1));
+  SetLength(Result, Len);
 end;
 
-{ ---- _munge_whitespace ---- }
-
-function MungeWhitespace(const Text: string; const W: TTextWrapper): string;
+function Encode(const C: TCP): string;
 var
   I: Integer;
+  CP: LongWord;
 begin
-  Result := Text;
-  if W.ExpandTabs then
-    Result := ExpandTabsText(Result, W.TabSize);
-  if W.ReplaceWhitespace then
-    for I := 1 to Length(Result) do
-      if IsWsChar(Result[I]) then
-        Result[I] := ' ';
+  Result := '';
+  for I := 0 to High(C) do
+  begin
+    CP := C[I];
+    if CP < $80 then
+      Result := Result + Chr(CP)
+    else if CP < $800 then
+      Result := Result + Chr($C0 or (CP shr 6)) + Chr($80 or (CP and $3F))
+    else if CP < $10000 then
+      Result := Result + Chr($E0 or (CP shr 12)) +
+        Chr($80 or ((CP shr 6) and $3F)) + Chr($80 or (CP and $3F))
+    else
+      Result := Result + Chr($F0 or (CP shr 18)) +
+        Chr($80 or ((CP shr 12) and $3F)) +
+        Chr($80 or ((CP shr 6) and $3F)) + Chr($80 or (CP and $3F));
+  end;
 end;
 
-{ ---- _split (wordsep_re transliteration) ---- }
+function MinInt(A, B: Integer): Integer;
+begin
+  if A < B then Result := A else Result := B;
+end;
 
-function DashRunLen(const S: string; I: Integer): Integer;
+function MaxInt2(A, B: Integer): Integer;
+begin
+  if A > B then Result := A else Result := B;
+end;
+
+type
+  PLongWordArr = ^LongWord;
+
+function InRanges(CP: LongWord; R: PLongWordArr; Count: Integer): Boolean;
 var
-  K: Integer;
+  Lo, Hi, Mid: Integer;
 begin
-  K := I;
-  while (K <= Length(S)) and (S[K] = '-') do
-    Inc(K);
-  Result := K - I;
-end;
-
-{ Tail lookahead of the hyphenated-word alternative:
-    (?= [letter] -? [letter] ) starting at position J. }
-function HyphenLookahead(const S: string; J: Integer): Boolean;
-begin
+  { R points at the flattened [Count, 2] table }
+  Lo := 0;
+  Hi := Count - 1;
+  while Lo <= Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if CP < R[2 * Mid] then
+      Hi := Mid - 1
+    else if CP > R[2 * Mid + 1] then
+      Lo := Mid + 1
+    else
+      Exit(True);
+  end;
   Result := False;
-  if not IsLetterChar(ChAt(S, J)) then
-    Exit;
-  if IsLetterChar(ChAt(S, J + 1)) then
-    Result := True
-  else if (ChAt(S, J + 1) = '-') and IsLetterChar(ChAt(S, J + 2)) then
-    Result := True;
 end;
 
-{ wordsep_re: whitespace | em-dash between words | word, possibly
-  hyphenated.  Produces the same capture chunks as CPython for ASCII. }
-function SplitHyphens(const S: string): TStringArray;
-var
-  I, J, N, Run: Integer;
-  Matched: Boolean;
+{ re \w }
+function IsWord(CP: LongWord): Boolean;
 begin
-  Result := nil;
-  N := Length(S);
-  I := 1;
-  while I <= N do
-  begin
-    if IsWsChar(S[I]) then
-    begin
-      J := I;
-      while (J <= N) and IsWsChar(S[J]) do
-        Inc(J);
-      AddChunk(Result, Copy(S, I, J - I));
-      I := J;
-      Continue;
-    end;
-
-    { em-dash alternative: (?<=[\w!"'&.,?]) 2+ hyphens (?=\w) }
-    if (S[I] = '-') and (I > 1) and IsWordPunctChar(S[I - 1]) then
-    begin
-      Run := DashRunLen(S, I);
-      if (Run >= 2) and IsWordChar(ChAt(S, I + Run)) then
-      begin
-        AddChunk(Result, Copy(S, I, Run));
-        I := I + Run;
-        Continue;
-      end;
-    end;
-
-    { word alternative: non-greedy word then one of three tails }
-    J := I + 1;
-    Matched := False;
-    while J <= N + 1 do
-    begin
-      { tail A: hyphenated word break }
-      if (J <= N) and (S[J] = '-') then
-      begin
-        { lookbehind: two letters then a hyphen }
-        if (J >= 3) and IsLetterChar(S[J - 2]) and
-          IsLetterChar(S[J - 1]) and HyphenLookahead(S, J + 1) then
-          Matched := True
-        { (?<=[letter]-[letter]-) }
-        else if (J >= 4) and IsLetterChar(S[J - 3]) and
-          (S[J - 2] = '-') and IsLetterChar(S[J - 1]) and
-          HyphenLookahead(S, J + 1) then
-          Matched := True;
-        if Matched then
-        begin
-          AddChunk(Result, Copy(S, I, J - I + 1));
-          I := J + 1;
-          Break;
-        end;
-      end;
-
-      { tail B: end of word (?=[ws]|\Z) }
-      if (J > N) or IsWsChar(S[J]) then
-      begin
-        AddChunk(Result, Copy(S, I, J - I));
-        I := J;
-        Break;
-      end;
-
-      { tail C: em-dash follows (?<=[word_punct])(?=2+ hyphens \w) }
-      if (J > I) and IsWordPunctChar(S[J - 1]) then
-      begin
-        Run := DashRunLen(S, J);
-        if (Run >= 2) and IsWordChar(ChAt(S, J + Run)) then
-        begin
-          AddChunk(Result, Copy(S, I, J - I));
-          I := J;
-          Break;
-        end;
-      end;
-
-      Inc(J);
-    end;
-  end;
+  Result := InRanges(CP, @UcdWordRanges[0, 0], UcdWordRangeCount);
 end;
 
-{ wordsep_simple_re: split on runs of recognized whitespace. }
-function SplitSimple(const S: string): TStringArray;
-var
-  I, J, N: Integer;
+{ re \d }
+function IsDigit(CP: LongWord): Boolean;
 begin
-  Result := nil;
-  N := Length(S);
-  I := 1;
-  while I <= N do
-  begin
-    J := I;
-    if IsWsChar(S[I]) then
-    begin
-      while (J <= N) and IsWsChar(S[J]) do
-        Inc(J);
-    end
-    else
-    begin
-      while (J <= N) and not IsWsChar(S[J]) do
-        Inc(J);
-    end;
-    AddChunk(Result, Copy(S, I, J - I));
-    I := J;
-  end;
+  Result := InRanges(CP, @UcdDigitRanges[0, 0], UcdDigitRangeCount);
 end;
 
-function SplitText(const S: string; const W: TTextWrapper): TStringArray;
+{ str.isspace() for one character }
+function IsSpace(CP: LongWord): Boolean;
 begin
-  if W.BreakOnHyphens then
-    Result := SplitHyphens(S)
-  else
-    Result := SplitSimple(S);
+  Result := InRanges(CP, @UcdSpaceRanges[0, 0], UcdSpaceRangeCount);
 end;
 
-{ ---- _fix_sentence_endings ---- }
-
-{ sentence_end_re.search(chunk): [a-z][.!?]["']?\Z }
-function EndsSentence(const Chunk: string): Boolean;
-var
-  L: Integer;
+{ textwrap's whitespace class: '\t\n\x0b\x0c\r ' }
+function IsWs(CP: LongWord): Boolean;
 begin
-  Result := False;
-  L := Length(Chunk);
-  if L < 2 then
-    Exit;
-  if (Chunk[L] = '"') or (Chunk[L] = #39) then
-    Dec(L);
-  if L < 2 then
-    Exit;
-  if (Chunk[L] = '.') or (Chunk[L] = '!') or (Chunk[L] = '?') then
-    Result := (Chunk[L - 1] >= 'a') and (Chunk[L - 1] <= 'z');
+  Result := (CP = 32) or ((CP >= 9) and (CP <= 13));
 end;
 
-procedure FixSentenceEndings(var Chunks: TStringArray);
+{ word_punct = [\w!"\'&.,?] }
+function IsWordPunct(CP: LongWord): Boolean;
+begin
+  Result := IsWord(CP) or (CP = Ord('!')) or (CP = Ord('"')) or
+    (CP = Ord('''')) or (CP = Ord('&')) or (CP = Ord('.')) or
+    (CP = Ord(',')) or (CP = Ord('?'));
+end;
+
+{ letter = [^\d\W] }
+function IsLetter(CP: LongWord): Boolean;
+begin
+  Result := IsWord(CP) and not IsDigit(CP);
+end;
+
+function Slice(const C: TCP; Lo, Hi: Integer): TCP;
+begin
+  if Lo < 0 then
+    Lo := 0;
+  if Hi > Length(C) then
+    Hi := Length(C);
+  if Hi <= Lo then
+    Exit(nil);
+  Result := Copy(C, Lo, Hi - Lo);
+end;
+
+function Concat2(const A, B: TCP): TCP;
+begin
+  Result := Concat(A, B);
+end;
+
+function JoinCP(const L: TCPList): TCP;
 var
   I: Integer;
 begin
-  I := 0;
-  while I < Length(Chunks) - 1 do
-  begin
-    if (Chunks[I + 1] = ' ') and EndsSentence(Chunks[I]) then
-    begin
-      Chunks[I + 1] := '  ';
-      I := I + 2;
-    end
-    else
-      Inc(I);
-  end;
+  Result := nil;
+  for I := 0 to High(L) do
+    Result := Concat(Result, L[I]);
 end;
 
-{ ---- _handle_long_word ---- }
-
-{ Index of the last '-' in S[1..Stop], or 0.  Mirrors rfind('-',0,Stop). }
-function LastHyphenInPrefix(const S: string; Stop: Integer): Integer;
+function SameCP(const A, B: TCP): Boolean;
 var
   I: Integer;
 begin
-  Result := 0;
-  if Stop > Length(S) then
-    Stop := Length(S);
-  for I := Stop downto 1 do
-    if S[I] = '-' then
-      Exit(I);
+  Result := Length(A) = Length(B);
+  if Result then
+    for I := 0 to High(A) do
+      if A[I] <> B[I] then
+        Exit(False);
 end;
 
-procedure HandleLongWord(var Chunks: TStringArray; var CurLine: TStringArray;
-  CurLen, Width: Integer; const W: TTextWrapper);
+{ str.strip() == '' }
+function AllSpace(const C: TCP): Boolean;
 var
-  SpaceLeft, EndPos, HyphenPos, K: Integer;
-  Chunk: string;
-  HasNonHyphen: Boolean;
+  I: Integer;
 begin
-  if Width < 1 then
-    SpaceLeft := 1
-  else
-    SpaceLeft := Width - CurLen;
-
-  if W.BreakLongWords then
-  begin
-    EndPos := SpaceLeft;
-    Chunk := Chunks[High(Chunks)];
-    if W.BreakOnHyphens and (Length(Chunk) > SpaceLeft) then
-    begin
-      HyphenPos := LastHyphenInPrefix(Chunk, SpaceLeft);
-      if HyphenPos > 1 then
-      begin
-        HasNonHyphen := False;
-        for K := 1 to HyphenPos - 1 do
-          if Chunk[K] <> '-' then
-          begin
-            HasNonHyphen := True;
-            Break;
-          end;
-        if HasNonHyphen then
-          EndPos := HyphenPos;
-      end;
-    end;
-    AddChunk(CurLine, Copy(Chunk, 1, EndPos));
-    Chunks[High(Chunks)] := Copy(Chunk, EndPos + 1,
-      Length(Chunk) - EndPos);
-  end
-  else if Length(CurLine) = 0 then
-    AddChunk(CurLine, PopChunk(Chunks));
+  for I := 0 to High(C) do
+    if not IsSpace(C[I]) then
+      Exit(False);
+  Result := True;
 end;
 
-{ ---- _wrap_chunks ---- }
-
-function WrapChunks(const W: TTextWrapper;
-  var Chunks: TStringArray): TStringArray;
+function StripCP(const C: TCP; Left, Right: Boolean): TCP;
 var
-  Lines, CurLine: TStringArray;
-  CurLen, LineWidth, I: Integer;
-  Indent, Chunk, PrevLine: string;
-  Found: Boolean;
-begin    { raise sites marked }
-  Result := nil;
-  Lines := nil;
-  if W.Width <= 0 then
-    raise ETextWrapError.Create('invalid width (must be > 0)');
-  if W.MaxLines >= 0 then
-  begin
-    if W.MaxLines > 1 then
-      Indent := W.SubsequentIndent
-    else
-      Indent := W.InitialIndent;
-    if Length(Indent) + Length(LStripText(W.Placeholder)) > W.Width then
-      raise ETextWrapError.Create('placeholder too large for max width');
-  end;
-
-  { Arrange in reverse order so items can be popped from the end. }
-  for I := 0 to (Length(Chunks) div 2) - 1 do
-  begin
-    Chunk := Chunks[I];
-    Chunks[I] := Chunks[High(Chunks) - I];
-    Chunks[High(Chunks) - I] := Chunk;
-  end;
-
-  while Length(Chunks) > 0 do
-  begin
-    CurLine := nil;
-    CurLen := 0;
-
-    if Length(Lines) > 0 then
-      Indent := W.SubsequentIndent
-    else
-      Indent := W.InitialIndent;
-
-    LineWidth := W.Width - Length(Indent);
-
-    { First chunk on line is whitespace: drop it unless this is the
-      very beginning of the text. }
-    if W.DropWhitespace and (StripText(Chunks[High(Chunks)]) = '') and
-      (Length(Lines) > 0) then
-      SetLength(Chunks, Length(Chunks) - 1);
-
-    while Length(Chunks) > 0 do
-    begin
-      Chunk := Chunks[High(Chunks)];
-      if CurLen + Length(Chunk) <= LineWidth then
-      begin
-        AddChunk(CurLine, PopChunk(Chunks));
-        Inc(CurLen, Length(Chunk));
-      end
-      else
-        Break;
-    end;
-
-    { The line is full and the next chunk is too big for any line. }
-    if (Length(Chunks) > 0) and (Length(Chunks[High(Chunks)]) > LineWidth) then
-    begin
-      HandleLongWord(Chunks, CurLine, CurLen, LineWidth, W);
-      CurLen := SumLengths(CurLine);
-    end;
-
-    { Drop a trailing whitespace chunk. }
-    if W.DropWhitespace and (Length(CurLine) > 0) and
-      (StripText(CurLine[High(CurLine)]) = '') then
-    begin
-      Dec(CurLen, Length(CurLine[High(CurLine)]));
-      SetLength(CurLine, Length(CurLine) - 1);
-    end;
-
-    if Length(CurLine) > 0 then
-    begin
-      if (W.MaxLines < 0) or
-        (Length(Lines) + 1 < W.MaxLines) or
-        (((Length(Chunks) = 0) or
-          (W.DropWhitespace and (Length(Chunks) = 1) and
-           (StripText(Chunks[0]) = ''))) and (CurLen <= LineWidth)) then
-        AddChunk(Lines, Indent + JoinStrings(CurLine, ''))
-      else
-      begin
-        Found := False;
-        while Length(CurLine) > 0 do
-        begin
-          if (StripText(CurLine[High(CurLine)]) <> '') and
-            (CurLen + Length(W.Placeholder) <= LineWidth) then
-          begin
-            AddChunk(CurLine, W.Placeholder);
-            AddChunk(Lines, Indent + JoinStrings(CurLine, ''));
-            Found := True;
-            Break;
-          end;
-          Dec(CurLen, Length(CurLine[High(CurLine)]));
-          SetLength(CurLine, Length(CurLine) - 1);
-        end;
-        if not Found then
-        begin
-          if Length(Lines) > 0 then
-          begin
-            PrevLine := RStripText(Lines[High(Lines)]);
-            if Length(PrevLine) + Length(W.Placeholder) <= W.Width then
-            begin
-              Lines[High(Lines)] := PrevLine + W.Placeholder;
-              Found := True;
-            end;
-          end;
-          if not Found then
-            AddChunk(Lines, Indent + LStripText(W.Placeholder));
-        end;
-        Break;
-      end;
-    end;
-  end;
-
-  Result := Lines;
+  Lo, Hi: Integer;
+begin
+  Lo := 0;
+  Hi := Length(C);
+  if Left then
+    while (Lo < Hi) and IsSpace(C[Lo]) do
+      Inc(Lo);
+  if Right then
+    while (Hi > Lo) and IsSpace(C[Hi - 1]) do
+      Dec(Hi);
+  Result := Slice(C, Lo, Hi);
 end;
 
-{ ---- TextWrapper public methods ---- }
+{ ---- TextWrapper ------------------------------------------------------- }
 
 procedure TextWrapperInit(var W: TTextWrapper);
 begin
@@ -673,7 +342,7 @@ begin
   W.DropWhitespace := True;
   W.BreakOnHyphens := True;
   W.TabSize := 8;
-  W.MaxLines := -1;
+  W.MaxLines := TextWrapNoMaxLines;
   W.Placeholder := ' [...]';
 end;
 
@@ -697,24 +366,499 @@ begin
   W.Placeholder := Placeholder;
 end;
 
+{ str.expandtabs(tabsize) }
+function ExpandTabsCP(const C: TCP; TabSize: Integer): TCP;
+var
+  I, Col, Incr, N, K: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(C));
+  N := 0;
+  Col := 0;
+  for I := 0 to High(C) do
+    if C[I] = 9 then
+    begin
+      if TabSize > 0 then
+      begin
+        Incr := TabSize - (Col mod TabSize);
+        if N + Incr > Length(Result) then
+          SetLength(Result, N + Incr + Length(C) - I);
+        for K := 1 to Incr do
+        begin
+          Result[N] := 32;
+          Inc(N);
+        end;
+        Inc(Col, Incr);
+      end;
+    end
+    else
+    begin
+      if N >= Length(Result) then
+        SetLength(Result, N + Length(C) - I);
+      Result[N] := C[I];
+      Inc(N);
+      if (C[I] = 10) or (C[I] = 13) then
+        Col := 0
+      else
+        Inc(Col);
+    end;
+  SetLength(Result, N);
+end;
+
+{ _munge_whitespace }
+function MungeWhitespace(const W: TTextWrapper; const Text: TCP): TCP;
+var
+  I: Integer;
+begin
+  Result := Text;
+  if W.ExpandTabs then
+    Result := ExpandTabsCP(Result, W.TabSize);
+  if W.ReplaceWhitespace then
+  begin
+    Result := Copy(Result);
+    for I := 0 to High(Result) do
+      if IsWs(Result[I]) then
+        Result[I] := 32;
+  end;
+end;
+
+{ One wordsep_re match at P (re tries the alternatives in order);
+  returns the end of the match, or -1. }
+function MatchWordSep(const T: TCP; P: Integer): Integer;
+var
+  N, Q, R: Integer;
+
+  function At(I: Integer): LongWord;
+  begin
+    if (I >= 0) and (I < N) then
+      Result := T[I]
+    else
+      Result := $FFFFFFFF;  { no character }
+  end;
+
+  function Has(I: Integer): Boolean;
+  begin
+    Result := (I >= 0) and (I < N);
+  end;
+
+  function IsLt(I: Integer): Boolean;
+  begin
+    Result := Has(I) and IsLetter(T[I]);
+  end;
+
+  { --+\w at I: the end of the dashes, or -1 }
+  function DashesThenWord(I: Integer): Integer;
+  var
+    J: Integer;
+  begin
+    J := I;
+    while Has(J) and (T[J] = Ord('-')) do
+      Inc(J);
+    { greedy --+ then \w; backing off leaves a '-' next, never \w }
+    if (J - I >= 2) and Has(J) and IsWord(T[J]) then
+      Result := J
+    else
+      Result := -1;
+  end;
+
+begin
+  N := Length(T);
+  { any whitespace: ws+ }
+  if IsWs(At(P)) then
+  begin
+    Q := P;
+    while Has(Q) and IsWs(T[Q]) do
+      Inc(Q);
+    Exit(Q);
+  end;
+  { em-dash between words: (?<=wp) --+ (?=\w) }
+  if Has(P - 1) and IsWordPunct(T[P - 1]) then
+  begin
+    R := DashesThenWord(P);
+    if R >= 0 then
+      Exit(R);
+  end;
+  { word, possibly hyphenated: nws+? followed by one of three }
+  Q := P;
+  while Has(Q) and not IsWs(T[Q]) do
+  begin
+    Inc(Q);  { nws+? has taken T[P..Q-1] }
+    { hyphenated word:
+      -(?: (?<=lt lt-) | (?<=lt-lt-)) (?= lt -? lt) }
+    if Has(Q) and (T[Q] = Ord('-')) and
+      ((IsLt(Q - 2) and IsLt(Q - 1)) or
+       (IsLt(Q - 3) and (At(Q - 2) = Ord('-')) and IsLt(Q - 1))) and
+      IsLt(Q + 1) and
+      (((At(Q + 2) = Ord('-')) and IsLt(Q + 3)) or IsLt(Q + 2)) then
+      Exit(Q + 1);
+    { end of word: (?=ws|\Z) }
+    if (Q = N) or IsWs(T[Q]) then
+      Exit(Q);
+    { em-dash: (?<=wp) (?=--+\w) }
+    if IsWordPunct(T[Q - 1]) and (DashesThenWord(Q) >= 0) then
+      Exit(Q);
+  end;
+  Result := -1;
+end;
+
+{ re.split with one capturing group, then [c for c in chunks if c] }
+function SplitWordSep(const T: TCP; Simple: Boolean): TCPList;
+var
+  P, Start, E, N: Integer;
+
+  procedure Add(const C: TCP);
+  begin
+    if Length(C) > 0 then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := C;
+    end;
+  end;
+
+begin
+  Result := nil;
+  N := Length(T);
+  Start := 0;
+  P := 0;
+  while P < N do
+  begin
+    if Simple then
+    begin
+      { (ws+) }
+      if IsWs(T[P]) then
+      begin
+        E := P;
+        while (E < N) and IsWs(T[E]) do
+          Inc(E);
+      end
+      else
+        E := -1;
+    end
+    else
+      E := MatchWordSep(T, P);
+    if E > P then
+    begin
+      Add(Slice(T, Start, P));
+      Add(Slice(T, P, E));
+      Start := E;
+      P := E;
+    end
+    else
+      Inc(P);
+  end;
+  Add(Slice(T, Start, N));
+end;
+
+{ _split }
+function SplitCP(const W: TTextWrapper; const Text: TCP): TCPList;
+begin
+  Result := SplitWordSep(Text, not W.BreakOnHyphens);
+end;
+
+{ sentence_end_re.search: [a-z][\.\!\?][\"\']?\Z }
+function SentenceEnd(const C: TCP): Boolean;
+var
+  N: Integer;
+
+  function EndsAt(E: Integer): Boolean;
+  begin
+    { [a-z][.!?] ending at E (exclusive) }
+    Result := (E >= 2) and (C[E - 2] >= Ord('a')) and (C[E - 2] <= Ord('z')) and
+      ((C[E - 1] = Ord('.')) or (C[E - 1] = Ord('!')) or (C[E - 1] = Ord('?')));
+  end;
+
+begin
+  N := Length(C);
+  Result := EndsAt(N) or
+    ((N >= 1) and ((C[N - 1] = Ord('"')) or (C[N - 1] = Ord(''''))) and
+     EndsAt(N - 1));
+end;
+
+{ _fix_sentence_endings }
+procedure FixSentenceEndings(var Chunks: TCPList);
+var
+  I: Integer;
+begin
+  I := 0;
+  while I < Length(Chunks) - 1 do
+    if (Length(Chunks[I + 1]) = 1) and (Chunks[I + 1][0] = 32) and
+      SentenceEnd(Chunks[I]) then
+    begin
+      SetLength(Chunks[I + 1], 2);
+      Chunks[I + 1][0] := 32;
+      Chunks[I + 1][1] := 32;
+      Inc(I, 2);
+    end
+    else
+      Inc(I);
+end;
+
+{ _handle_long_word; ReversedChunks's last element is chunks[-1] }
+procedure HandleLongWord(const W: TTextWrapper; var ReversedChunks: TCPList;
+  var CurLine: TCPList; CurLen, Width: Integer);
+var
+  SpaceLeft, EndPos, Hyphen, I: Integer;
+  Chunk: TCP;
+  AnyNonDash: Boolean;
+begin
+  { Figure out when indent is larger than the specified width, and
+    make sure at least one character is stripped off on every pass }
+  if Width < 1 then
+    SpaceLeft := 1
+  else
+    SpaceLeft := Width - CurLen;
+
+  { If we're allowed to break long words, then do so: put as much of
+    the next chunk onto the current line as will fit. }
+  if W.BreakLongWords then
+  begin
+    EndPos := SpaceLeft;
+    Chunk := ReversedChunks[High(ReversedChunks)];
+    if W.BreakOnHyphens and (Length(Chunk) > SpaceLeft) then
+    begin
+      { break after last hyphen, but only if there are non-hyphens
+        before it }
+      Hyphen := -1;
+      for I := MinInt(SpaceLeft, Length(Chunk)) - 1 downto 0 do
+        if Chunk[I] = Ord('-') then
+        begin
+          Hyphen := I;
+          Break;
+        end;
+      if Hyphen > 0 then
+      begin
+        AnyNonDash := False;
+        for I := 0 to Hyphen - 1 do
+          if Chunk[I] <> Ord('-') then
+            AnyNonDash := True;
+        if AnyNonDash then
+          EndPos := Hyphen + 1;
+      end;
+    end;
+    { chunk[:end], chunk[end:] with Python slice semantics }
+    if EndPos < 0 then
+      EndPos := MaxInt2(0, Length(Chunk) + EndPos);
+    SetLength(CurLine, Length(CurLine) + 1);
+    CurLine[High(CurLine)] := Slice(Chunk, 0, EndPos);
+    ReversedChunks[High(ReversedChunks)] := Slice(Chunk, EndPos, Length(Chunk));
+  end
+  { Otherwise, we have to preserve the long word intact. Only add it
+    to the current line if there's nothing already there -- that
+    minimizes how much we violate the width constraint. }
+  else if Length(CurLine) = 0 then
+  begin
+    SetLength(CurLine, 1);
+    CurLine[0] := ReversedChunks[High(ReversedChunks)];
+    SetLength(ReversedChunks, Length(ReversedChunks) - 1);
+  end;
+  { If we're not allowed to break long words, and there's already
+    text on the current line, do nothing. Next time through the main
+    loop of _wrap_chunks(), we'll wind up here again, but cur_len
+    will be zero, so the next line will be entirely devoted to the
+    long word that we can't handle right now. }
+end;
+
+{ _wrap_chunks }
+function WrapChunks(const W: TTextWrapper; const AChunks: TCPList): TCPList;
+var
+  Chunks, CurLine: TCPList;
+  Indent, Placeholder, PrevLine: TCP;
+  CurLen, Width, L, I: Integer;
+  Done: Boolean;
+
+  procedure AddLine(const C: TCP);
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := C;
+  end;
+
+  function Pop(var A: TCPList): TCP;
+  begin
+    Result := A[High(A)];
+    SetLength(A, Length(A) - 1);
+  end;
+
+  function SumLen(const A: TCPList): Integer;
+  var
+    K: Integer;
+  begin
+    Result := 0;
+    for K := 0 to High(A) do
+      Inc(Result, Length(A[K]));
+  end;
+
+begin
+  Result := nil;
+  if W.Width <= 0 then
+    raise ETextWrapError.CreateFmt('invalid width %d (must be > 0)',
+      [W.Width]);
+  Placeholder := Decode(W.Placeholder);
+  if W.MaxLines <> TextWrapNoMaxLines then
+  begin
+    if W.MaxLines > 1 then
+      Indent := Decode(W.SubsequentIndent)
+    else
+      Indent := Decode(W.InitialIndent);
+    if Length(Indent) + Length(StripCP(Placeholder, True, False)) > W.Width then
+      raise ETextWrapError.Create('placeholder too large for max width');
+  end;
+
+  { Arrange in reverse order so items can be efficiently popped from
+    a stack of chucks. }
+  Chunks := nil;
+  SetLength(Chunks, Length(AChunks));
+  for I := 0 to High(AChunks) do
+    Chunks[High(AChunks) - I] := AChunks[I];
+
+  while Length(Chunks) > 0 do
+  begin
+    { Start the list of chunks that will make up the current line.
+      cur_len is just the length of all the chunks in cur_line. }
+    CurLine := nil;
+    CurLen := 0;
+
+    { Figure out which static string will prefix this line. }
+    if Length(Result) > 0 then
+      Indent := Decode(W.SubsequentIndent)
+    else
+      Indent := Decode(W.InitialIndent);
+
+    { Maximum width for this line. }
+    Width := W.Width - Length(Indent);
+
+    { First chunk on line is whitespace -- drop it, unless this is the
+      very beginning of the text (ie. no lines started yet). }
+    if W.DropWhitespace and AllSpace(Chunks[High(Chunks)]) and
+      (Length(Result) > 0) then
+      SetLength(Chunks, Length(Chunks) - 1);
+
+    while Length(Chunks) > 0 do
+    begin
+      L := Length(Chunks[High(Chunks)]);
+      { Can at least squeeze this chunk onto the current line. }
+      if CurLen + L <= Width then
+      begin
+        SetLength(CurLine, Length(CurLine) + 1);
+        CurLine[High(CurLine)] := Pop(Chunks);
+        Inc(CurLen, L);
+      end
+      { Nope, this line is full. }
+      else
+        Break;
+    end;
+
+    { The current line is full, and the next chunk is too big to fit
+      on *any* line (not just this one). }
+    if (Length(Chunks) > 0) and (Length(Chunks[High(Chunks)]) > Width) then
+    begin
+      HandleLongWord(W, Chunks, CurLine, CurLen, Width);
+      CurLen := SumLen(CurLine);
+    end;
+
+    { If the last chunk on this line is all whitespace, drop it. }
+    if W.DropWhitespace and (Length(CurLine) > 0) and
+      AllSpace(CurLine[High(CurLine)]) then
+    begin
+      Dec(CurLen, Length(CurLine[High(CurLine)]));
+      SetLength(CurLine, Length(CurLine) - 1);
+    end;
+
+    if Length(CurLine) > 0 then
+    begin
+      if (W.MaxLines = TextWrapNoMaxLines) or
+        (Length(Result) + 1 < W.MaxLines) or
+        (((Length(Chunks) = 0) or
+          (W.DropWhitespace and (Length(Chunks) = 1) and
+           AllSpace(Chunks[0]))) and (CurLen <= Width)) then
+        { Convert current line back to a string and store it in list
+          of all lines (return value). }
+        AddLine(Concat2(Indent, JoinCP(CurLine)))
+      else
+      begin
+        Done := False;
+        while Length(CurLine) > 0 do
+        begin
+          if (not AllSpace(CurLine[High(CurLine)])) and
+            (CurLen + Length(Placeholder) <= Width) then
+          begin
+            SetLength(CurLine, Length(CurLine) + 1);
+            CurLine[High(CurLine)] := Placeholder;
+            AddLine(Concat2(Indent, JoinCP(CurLine)));
+            Done := True;
+            Break;
+          end;
+          Dec(CurLen, Length(CurLine[High(CurLine)]));
+          SetLength(CurLine, Length(CurLine) - 1);
+        end;
+        if not Done then
+        begin
+          if Length(Result) > 0 then
+          begin
+            PrevLine := StripCP(Result[High(Result)], False, True);
+            if Length(PrevLine) + Length(Placeholder) <= W.Width then
+            begin
+              Result[High(Result)] := Concat2(PrevLine, Placeholder);
+              Break;
+            end;
+          end;
+          AddLine(Concat2(Indent, StripCP(Placeholder, True, False)));
+        end;
+        Break;
+      end;
+    end;
+  end;
+end;
+
+function ToStrings(const L: TCPList): TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(L));
+  for I := 0 to High(L) do
+    Result[I] := Encode(L[I]);
+end;
+
+{ _split_chunks }
+function SplitChunksCP(const W: TTextWrapper; const Text: string): TCPList;
+begin
+  Result := SplitCP(W, MungeWhitespace(W, Decode(Text)));
+end;
+
+function TextWrapperSplitChunks(const W: TTextWrapper;
+  const Text: string): TStringArray;
+begin
+  Result := ToStrings(SplitChunksCP(W, Text));
+end;
+
 function TextWrapperWrap(const W: TTextWrapper;
   const Text: string): TStringArray;
 var
-  Chunks: TStringArray;
+  Chunks: TCPList;
 begin
-  Chunks := SplitText(MungeWhitespace(Text, W), W);
+  Chunks := SplitChunksCP(W, Text);
   if W.FixSentenceEndings then
     FixSentenceEndings(Chunks);
-  Result := WrapChunks(W, Chunks);
+  Result := ToStrings(WrapChunks(W, Chunks));
 end;
 
 function TextWrapperFill(const W: TTextWrapper;
   const Text: string): string;
+var
+  Lines: TStringArray;
+  I: Integer;
 begin
-  Result := JoinStrings(TextWrapperWrap(W, Text), #10);
+  Lines := TextWrapperWrap(W, Text);
+  Result := '';
+  for I := 0 to High(Lines) do
+  begin
+    if I > 0 then
+      Result := Result + #10;
+    Result := Result + Lines[I];
+  end;
 end;
 
-{ ---- Convenience interface ---- }
+{ ---- Convenience interface --------------------------------------------- }
 
 function Wrap(const Text: string; Width: Integer): TStringArray;
 var
@@ -747,29 +891,45 @@ end;
 { ' '.join(text.strip().split()) }
 function CollapseWhitespace(const Text: string): string;
 var
-  S: string;
-  I, J: Integer;
-  First: Boolean;
+  C, Out: TCP;
+  I, N: Integer;
+  InWord, First: Boolean;
 begin
-  S := StripText(Text);
-  Result := '';
+  C := Decode(Text);
+  Out := nil;
+  SetLength(Out, Length(C));
+  N := 0;
+  InWord := False;
   First := True;
-  I := 1;
-  while I <= Length(S) do
-  begin
-    while (I <= Length(S)) and IsWsChar(S[I]) do
-      Inc(I);
-    if I > Length(S) then
-      Break;
-    J := I;
-    while (J <= Length(S)) and not IsWsChar(S[J]) do
-      Inc(J);
-    if not First then
-      Result := Result + ' ';
-    Result := Result + Copy(S, I, J - I);
-    First := False;
-    I := J;
-  end;
+  for I := 0 to High(C) do
+    if IsSpace(C[I]) then
+      InWord := False
+    else
+    begin
+      if not InWord then
+      begin
+        if not First then
+        begin
+          Out[N] := 32;
+          Inc(N);
+        end;
+        First := False;
+        InWord := True;
+      end;
+      Out[N] := C[I];
+      Inc(N);
+    end;
+  SetLength(Out, N);
+  Result := Encode(Out);
+end;
+
+function ShortenWith(const W: TTextWrapper; const Text: string): string;
+var
+  W1: TTextWrapper;
+begin
+  W1 := W;
+  W1.MaxLines := 1;
+  Result := TextWrapperFill(W1, CollapseWhitespace(Text));
 end;
 
 function ShortenPlaceholder(const Text: string; Width: Integer;
@@ -779,168 +939,203 @@ var
 begin
   TextWrapperInit(W);
   W.Width := Width;
-  W.MaxLines := 1;
   W.Placeholder := Placeholder;
-  Result := TextWrapperFill(W, CollapseWhitespace(Text));
+  Result := ShortenWith(W, Text);
 end;
 
 function Shorten(const Text: string; Width: Integer): string;
-begin
-  Result := ShortenPlaceholder(Text, Width, ' [...]');
-end;
-
-{ ---- dedent ---- }
-
-function MinInt(A, B: Integer): Integer; inline;
-begin
-  if A < B then
-    Result := A
-  else
-    Result := B;
-end;
-
-{ Split on LF only: dedent's multiline regexes treat only \n as a line
-  boundary (as CPython does). }
-function SplitOnLF(const S: string): TStringArray;
 var
-  I, P: Integer;
+  W: TTextWrapper;
+begin
+  TextWrapperInit(W);
+  W.Width := Width;
+  Result := ShortenWith(W, Text);
+end;
+
+{ ---- Loosely related functionality ------------------------------------- }
+
+{ The text as lines split on '\n' (re.MULTILINE's ^ and $ positions);
+  joined back with '\n'. }
+function SplitLF(const S: string): TStringArray;
+var
+  I, Start: Integer;
 begin
   Result := nil;
-  I := 1;
-  while True do
+  Start := 1;
+  for I := 1 to Length(S) do
+    if S[I] = #10 then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := Copy(S, Start, Length(S) - Start + 1);
+end;
+
+function JoinLF(const A: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(A) do
   begin
-    if I > Length(S) then
-    begin
-      AddChunk(Result, '');
-      Break;
-    end;
-    P := Pos(#10, S, I);
-    if P = 0 then
-    begin
-      AddChunk(Result, Copy(S, I, Length(S) - I + 1));
-      Break;
-    end;
-    AddChunk(Result, Copy(S, I, P - I));
-    I := P + 1;
+    if I > 0 then
+      Result := Result + #10;
+    Result := Result + A[I];
   end;
 end;
 
-function JoinOnLF(const A: TStringArray): string;
-begin
-  Result := JoinStrings(A, #10);
-end;
-
-{ Is a line entirely spaces/tabs? (^[ \t]+$ with MULTILINE.) }
-function IsBlankSpaceLine(const Line: string): Boolean;
-var
-  I: Integer;
-begin
-  Result := Length(Line) > 0;
-  if not Result then
-    Exit;
-  for I := 1 to Length(Line) do
-    if (Line[I] <> ' ') and (Line[I] <> #9) then
-    begin
-      Result := False;
-      Exit;
-    end;
-end;
-
-{ Leading [ \t]* of a line whose first non-space/tab char exists. }
-function LeadingIndent(const Line: string; out HasContent: Boolean;
-  out Indent: string): Boolean;
-var
-  I: Integer;
-begin
-  I := 1;
-  while (I <= Length(Line)) and ((Line[I] = ' ') or (Line[I] = #9)) do
-    Inc(I);
-  HasContent := I <= Length(Line);
-  Indent := Copy(Line, 1, I - 1);
-  Result := HasContent;
-end;
-
-function StartsWithText(const S, Prefix: string): Boolean;
+function StartsWith(const S, Prefix: string): Boolean;
 begin
   Result := Copy(S, 1, Length(Prefix)) = Prefix;
 end;
 
 function Dedent(const Text: string): string;
 var
-  Lines: TStringArray;
-  I, K: Integer;
-  Margin, ThisIndent: string;
-  HasContent, HasMargin: Boolean;
+  Lines, Indents: TStringArray;
+  I, J, K: Integer;
+  Margin, Ind, T: string;
+  HasMargin, AllBlank: Boolean;
 begin
-  { Step 1: _whitespace_only_re.sub('', text) normalizes blank lines. }
-  Lines := SplitOnLF(Text);
+  { Look for the longest leading string of spaces and tabs common to
+    all lines. }
+  Lines := SplitLF(Text);
+  { _whitespace_only_re.sub('', text): '^[ \t]+$' per line }
   for I := 0 to High(Lines) do
-    if IsBlankSpaceLine(Lines[I]) then
-      Lines[I] := '';
-
-  { Step 2: collect leading indents of non-blank lines. }
-  Margin := '';
-  HasMargin := False;
+    if Lines[I] <> '' then
+    begin
+      AllBlank := True;
+      for J := 1 to Length(Lines[I]) do
+        if not (Lines[I][J] in [' ', #9]) then
+        begin
+          AllBlank := False;
+          Break;
+        end;
+      if AllBlank then
+        Lines[I] := '';
+    end;
+  { _leading_whitespace_re.findall(text): '(^[ \t]*)(?:[^ \t\n])' }
+  Indents := nil;
   for I := 0 to High(Lines) do
   begin
-    LeadingIndent(Lines[I], HasContent, ThisIndent);
-    if not HasContent then
-      Continue;
+    J := 1;
+    while (J <= Length(Lines[I])) and (Lines[I][J] in [' ', #9]) do
+      Inc(J);
+    if J <= Length(Lines[I]) then
+    begin
+      SetLength(Indents, Length(Indents) + 1);
+      Indents[High(Indents)] := Copy(Lines[I], 1, J - 1);
+    end;
+  end;
+  HasMargin := False;
+  Margin := '';
+  for I := 0 to High(Indents) do
+  begin
+    Ind := Indents[I];
     if not HasMargin then
     begin
-      Margin := ThisIndent;
+      Margin := Ind;
       HasMargin := True;
     end
-    else if StartsWithText(ThisIndent, Margin) then
-      { current line deeper: previous margin stays }
-    else if StartsWithText(Margin, ThisIndent) then
-      Margin := ThisIndent
+    { Current line more deeply indented than previous winner: no change
+      (previous winner is still on top). }
+    else if StartsWith(Ind, Margin) then
+    { Current line consistent with and no deeper than previous
+      winner: it's the new winner. }
+    else if StartsWith(Margin, Ind) then
+      Margin := Ind
+    { Find the largest common whitespace between current line and
+      previous winner. }
     else
-    begin
-      for K := 1 to MinInt(Length(Margin), Length(ThisIndent)) do
-        if Margin[K] <> ThisIndent[K] then
+      for K := 1 to MinInt(Length(Margin), Length(Ind)) do
+        if Margin[K] <> Ind[K] then
         begin
           Margin := Copy(Margin, 1, K - 1);
           Break;
         end;
-    end;
   end;
-
-  { Step 3: re.sub(r'(?m)^' + margin, '', text) }
-  if Margin <> '' then
+  if HasMargin and (Margin <> '') then
     for I := 0 to High(Lines) do
-      if StartsWithText(Lines[I], Margin) then
-        Lines[I] := Copy(Lines[I], Length(Margin) + 1,
-          Length(Lines[I]) - Length(Margin));
-
-  Result := JoinOnLF(Lines);
+    begin
+      T := Lines[I];
+      if StartsWith(T, Margin) then
+        Lines[I] := Copy(T, Length(Margin) + 1, Length(T));
+    end;
+  Result := JoinLF(Lines);
 end;
 
-{ ---- indent ---- }
+{ str.splitlines(True) }
+function SplitLinesKeepEnds(const C: TCP): TCPList;
+var
+  I, Start, N: Integer;
+  E: Integer;
 
-function DefaultLinePredicate(const Line: string): Boolean;
+  procedure Add(Lo, Hi: Integer);
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Slice(C, Lo, Hi);
+  end;
+
 begin
-  Result := StripText(Line) <> '';
+  Result := nil;
+  N := Length(C);
+  Start := 0;
+  I := 0;
+  while I < N do
+  begin
+    case C[I] of
+      10, 11, 12, $1C, $1D, $1E, $85, $2028, $2029:
+        E := I + 1;
+      13:
+        if (I + 1 < N) and (C[I + 1] = 10) then
+          E := I + 2
+        else
+          E := I + 1;
+    else
+      E := -1;
+    end;
+    if E >= 0 then
+    begin
+      Add(Start, E);
+      Start := E;
+      I := E;
+    end
+    else
+      Inc(I);
+  end;
+  if Start < N then
+    Add(Start, N);
 end;
 
 function IndentIf(const Text, Prefix: string;
   Predicate: TLinePredicate): string;
 var
-  Lines: TStringArray;
+  Lines: TCPList;
   I: Integer;
+  Line: string;
+  Ok: Boolean;
 begin
+  Lines := SplitLinesKeepEnds(Decode(Text));
   Result := '';
-  Lines := SplitLinesKeepEnds(Text);
   for I := 0 to High(Lines) do
-    if Predicate(Lines[I]) then
-      Result := Result + Prefix + Lines[I]
+  begin
+    Line := Encode(Lines[I]);
+    if Assigned(Predicate) then
+      Ok := Predicate(Line)
     else
-      Result := Result + Lines[I];
+      { line.strip() }
+      Ok := not AllSpace(Lines[I]);
+    if Ok then
+      Result := Result + Prefix + Line
+    else
+      Result := Result + Line;
+  end;
 end;
 
 function Indent(const Text, Prefix: string): string;
 begin
-  Result := IndentIf(Text, Prefix, @DefaultLinePredicate);
+  Result := IndentIf(Text, Prefix, nil);
 end;
 
 end.

@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 5 | repo port documents complete in-scope API |
-| subset | 117 | partial repo port; documented gaps remain |
+| full | 6 | repo port documents complete in-scope API |
+| subset | 116 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 35 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 68 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 36 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 67 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -211,7 +211,7 @@ Total inventoried public module names: **212**.
 | `telnetlib` | subset | experimental | TelnetX | telnet protocol + VT100 subset; event model; transports behind NetX | units/fpc + per-unit NOTICE/header |
 | `tempfile` | subset | usable | Tempfile | mkstemp/mkdtemp/gettempdir + NamedTemporaryFile/TemporaryDirectory over OS entropy | units/fpc + per-unit NOTICE/header |
 | `termios` | out of scope | — | — | not currently targeted | curated scope |
-| `textwrap` | subset | usable | TextWrap | wrap/fill/shorten/dedent/indent; ASCII-only gaps | units/fpc + per-unit NOTICE/header |
+| `textwrap` | full | solid | TextWrap | TextWrapper wrap/fill + wrap/fill/shorten/dedent/indent on code points with Unicode 15 classes; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `this` | out of scope | — | — | not currently targeted | curated scope |
 | `threading` | subset | usable | Threading | Thread/Lock/RLock/Event/Condition/Semaphore/Barrier/Timer/local over FPC threads; method-pointer targets, cthreads-first per NOTICE | units/fpc + per-unit NOTICE/header |
 | `time` | RTL already | — | SysUtils/DateUtils + Time | time primitives shipped; no unified Python time API match | curated FPC RTL/FCL |

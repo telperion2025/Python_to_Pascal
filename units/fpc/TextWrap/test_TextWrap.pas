@@ -2,7 +2,9 @@ program test_TextWrap;
 
 { Console test runner for the TextWrap unit.
   Goldens come from a real CPython 3.12 textwrap reference run on
-  2026-12-10 (see the unit header and NOTICE.md).
+  2026-12-10 (see the unit header and NOTICE.md); since 2026-12-17
+  also the goldens of textwrap_goldens.inc, recorded from CPython
+  3.12.13 by src/textwrap_goldens.py.
   Build: fpc TextWrap.pas, then test.
   Exits 0 on success, 1 on failure. }
 
@@ -78,6 +80,154 @@ end;
 function OnlyB(const Line: string): Boolean;
 begin
   Result := Copy(Line, 1, 1) = 'b';
+end;
+
+{ ---- CPython goldens (src/textwrap_goldens.py) --------------------- }
+
+{$I textwrap_goldens.inc}
+
+{ json.dumps of a UTF-8 string (ensure_ascii: \uXXXX, surrogate pairs) }
+function JStr(const S: string): string;
+var
+  I, N, K: Integer;
+  CP: LongWord;
+  B: Byte;
+begin
+  Result := '"';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    B := Ord(S[I]);
+    if B < $80 then
+    begin
+      case Chr(B) of
+        '"': Result := Result + '\"';
+        '\': Result := Result + '\\';
+        #10: Result := Result + '\n';
+        #13: Result := Result + '\r';
+        #9: Result := Result + '\t';
+        #8: Result := Result + '\b';
+        #12: Result := Result + '\f';
+      else
+        if B < 32 then
+          Result := Result + '\u' + LowerCase(IntToHex(B, 4))
+        else
+          Result := Result + Chr(B);
+      end;
+      Inc(I);
+      Continue;
+    end;
+    if (B and $E0) = $C0 then begin N := 2; CP := B and $1F; end
+    else if (B and $F0) = $E0 then begin N := 3; CP := B and $0F; end
+    else begin N := 4; CP := B and $07; end;
+    for K := I + 1 to I + N - 1 do
+      CP := (CP shl 6) or (Ord(S[K]) and $3F);
+    Inc(I, N);
+    if CP >= $10000 then
+    begin
+      Dec(CP, $10000);
+      Result := Result + '\u' + LowerCase(IntToHex($D800 + (CP shr 10), 4)) +
+        '\u' + LowerCase(IntToHex($DC00 + (CP and $3FF), 4));
+    end
+    else
+      Result := Result + '\u' + LowerCase(IntToHex(CP, 4));
+  end;
+  Result := Result + '"';
+end;
+
+function JStrs(const A: array of string): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + JStr(A[I]);
+  end;
+  Result := Result + ']';
+end;
+
+function HexField(const F: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to (Length(F) - 1) div 2 do
+    Result := Result + Chr(StrToInt('$' + Copy(F, 2 * I, 2)));
+end;
+
+function ConfigField(const F: string): TTextWrapper;
+var
+  P: TStringArray;
+begin
+  P := F.Split([',']);
+  Result := Default(TTextWrapper);
+  TextWrapperInit(Result);
+  Result.Width := StrToInt(P[0]);
+  Result.InitialIndent := HexField(P[1]);
+  Result.SubsequentIndent := HexField(P[2]);
+  Result.ExpandTabs := P[3] = '1';
+  Result.ReplaceWhitespace := P[4] = '1';
+  Result.FixSentenceEndings := P[5] = '1';
+  Result.BreakLongWords := P[6] = '1';
+  Result.DropWhitespace := P[7] = '1';
+  Result.BreakOnHyphens := P[8] = '1';
+  Result.TabSize := StrToInt(P[9]);
+  if P[10] = '-' then
+    Result.MaxLines := TextWrapNoMaxLines
+  else
+    Result.MaxLines := StrToInt(P[10]);
+  Result.Placeholder := HexField(P[11]);
+end;
+
+function RunWrapCase(const CaseStr: string): string;
+var
+  F: TStringArray;
+  Op: string;
+begin
+  F := CaseStr.Split(['|']);
+  Op := F[0];
+  try
+    if Op = 'wrap' then
+      Result := JStrs(TextWrapperWrap(ConfigField(F[1]), HexField(F[2])))
+    else if Op = 'fill' then
+      Result := JStr(TextWrapperFill(ConfigField(F[1]), HexField(F[2])))
+    else if Op = 'chunks' then
+      Result := JStrs(TextWrapperSplitChunks(ConfigField(F[1]), HexField(F[2])))
+    else if Op = 'shorten' then
+      Result := JStr(ShortenWith(ConfigField(F[1]), HexField(F[2])))
+    else if Op = 'dedent' then
+      Result := JStr(Dedent(HexField(F[1])))
+    else if Op = 'indent' then
+      Result := JStr(Indent(HexField(F[1]), HexField(F[2])))
+    else
+      raise Exception.Create('bad op ' + Op);
+  except
+    on E: ETextWrapError do
+      Result := 'E:ValueError:' + E.Message;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Shown: Integer;
+  Got: string;
+begin
+  Shown := 0;
+  for I := 0 to TextWrapCaseCount - 1 do
+  begin
+    Got := RunWrapCase(TextWrapCases[I]);
+    Check(Got = TextWrapExpected[I], Format('golden %d', [I]));
+    if (Got <> TextWrapExpected[I]) and (Shown < 10) then
+    begin
+      Inc(Shown);
+      WriteLn('  case: ', Copy(TextWrapCases[I], 1, 300));
+      WriteLn('  want: ', Copy(TextWrapExpected[I], 1, 400));
+      WriteLn('  got:  ', Copy(Got, 1, 400));
+    end;
+  end;
 end;
 
 var
@@ -307,6 +457,8 @@ begin
       Raised := True;
   end;
   Check(Raised, 'placeholder too large raises');
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
