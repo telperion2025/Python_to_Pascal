@@ -2,14 +2,19 @@ program test_Heap;
 
 { Console test runner for the Heap unit.
   Known-answer golden values were generated from real CPython 3.12
-  (Lib/heapq.py / Modules/_heapqmodule.c) on 2026-12-06. Exits 0 on
-  success, 1 on failure. }
+  (Lib/heapq.py / Modules/_heapqmodule.c) on 2026-12-06. Since
+  2026-12-17 heapq_goldens.inc (src/heapq_goldens.py, recorded from
+  CPython 3.12.13) also drives heap scripts, nsmallest/nlargest and
+  merge over floats (core API) and str (generic veneer), including the
+  IndexError paths; TestGoldens checks them all. Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Heap;
+  SysUtils, Math, PyTypes, Heap, Json;
+
+{$I heapq_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -152,6 +157,368 @@ var
   Inputs: array of TDoubleArray;
   I: Integer;
   ExpectedPops: array[0..7] of Double = (1, 1, 2, 3, 4, 5, 6, 9);
+
+{ --- CPython-recorded goldens (heapq_goldens.inc) --- }
+
+type
+  TStrHeap = specialize THeapArray<string>;
+  TStrHeaps = specialize THeapArrays<string>;
+
+function GJStr(const S: string): string;
+var
+  I, N, K: Integer;
+  CP: LongWord;
+  B: Byte;
+begin
+  Result := '"';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    B := Ord(S[I]);
+    if B < $80 then
+    begin
+      case Chr(B) of
+        '"': Result := Result + '\"';
+        '\': Result := Result + '\\';
+        #10: Result := Result + '\n';
+        #13: Result := Result + '\r';
+        #9: Result := Result + '\t';
+        #8: Result := Result + '\b';
+        #12: Result := Result + '\f';
+      else
+        if B < 32 then
+          Result := Result + '\u' + LowerCase(IntToHex(B, 4))
+        else
+          Result := Result + Chr(B);
+      end;
+      Inc(I);
+      Continue;
+    end;
+    if (B and $E0) = $C0 then begin N := 2; CP := B and $1F; end
+    else if (B and $F0) = $E0 then begin N := 3; CP := B and $0F; end
+    else begin N := 4; CP := B and $07; end;
+    for K := I + 1 to I + N - 1 do
+      CP := (CP shl 6) or (Ord(S[K]) and $3F);
+    Inc(I, N);
+    if CP >= $10000 then
+    begin
+      Dec(CP, $10000);
+      Result := Result + '\u' + LowerCase(IntToHex($D800 + (CP shr 10), 4)) +
+        '\u' + LowerCase(IntToHex($DC00 + (CP and $3FF), 4));
+    end
+    else
+      Result := Result + '\u' + LowerCase(IntToHex(CP, 4));
+  end;
+  Result := Result + '"';
+end;
+
+function GFloat(const F: string): Double;
+var
+  Bits: QWord;
+begin
+  Bits := StrToQWord('$' + F);
+  Move(Bits, Result, SizeOf(Result));
+end;
+
+function GStr(const F: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to (Length(F) - 1) div 2 do
+    Result := Result + Chr(StrToInt('$' + Copy(F, 2 * I, 2)));
+end;
+
+function GFloats(const F: string): TDoubleArray;
+var
+  P: TStringArray;
+  I: Integer;
+begin
+  Result := nil;
+  if F = '-' then
+    Exit;
+  P := F.Split([',']);
+  SetLength(Result, Length(P));
+  for I := 0 to High(P) do
+    Result[I] := GFloat(P[I]);
+end;
+
+function GStrs(const F: string): TStrHeap;
+var
+  P: TStringArray;
+  I: Integer;
+begin
+  Result := nil;
+  if F = '-' then
+    Exit;
+  P := F.Split([',']);
+  SetLength(Result, Length(P));
+  for I := 0 to High(P) do
+    Result[I] := GStr(P[I]);
+end;
+
+function OutFloats(const A: TDoubleArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ' ';
+    Result := Result + PythonFloatRepr(A[I]);
+  end;
+end;
+
+function OutStrs(const A: TStrHeap; const Sep: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + Sep;
+    Result := Result + GJStr(A[I]);
+  end;
+end;
+
+function KeyNeg(const Value: Double): Double;
+begin
+  Result := -Value;
+end;
+
+{ lambda x: x * x - Python float overflow gives inf, no error. }
+function KeySq(const Value: Double): Double;
+var
+  OldMask: TFPUExceptionMask;
+begin
+  OldMask := GetExceptionMask;
+  SetExceptionMask(OldMask + [exOverflow, exUnderflow, exPrecision]);
+  Result := Value * Value;
+  SetExceptionMask(OldMask);
+end;
+
+function KeyZero(const Value: Double): Double;
+begin
+  Result := 0.0;
+end;
+
+function FloatKey(const K: string): TKeyFunction;
+begin
+  if K = 'N' then
+    Result := nil
+  else if K = 'abs' then
+    Result := @AbsKey
+  else if K = 'neg' then
+    Result := @KeyNeg
+  else if K = 'sq' then
+    Result := @KeySq
+  else if K = 'zero' then
+    Result := @KeyZero
+  else
+    raise Exception.Create('unknown key ' + K);
+end;
+
+{ Python str comparison: UTF-8 byte order is code point order. }
+function GCmpStr(constref A, B: string): Integer;
+begin
+  Result := CompareStr(A, B);
+  if Result < 0 then
+    Result := -1
+  else if Result > 0 then
+    Result := 1;
+end;
+
+function CodePoints(const S: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 1 to Length(S) do
+    if (Ord(S[I]) and $C0) <> $80 then
+      Inc(Result);
+end;
+
+{ key=len: compare len(A) with len(B). }
+function GCmpLen(constref A, B: string): Integer;
+begin
+  Result := CodePoints(A) - CodePoints(B);
+end;
+
+function StrCmp(const K: string): specialize THeapCompare<string>;
+begin
+  if K = 'len' then
+    Result := @GCmpLen
+  else
+    Result := @GCmpStr;
+end;
+
+function RunFloatScript(const Init, Script: string): string;
+var
+  H: TDoubleArray;
+  Ops: TStringArray;
+  I: Integer;
+  Op: Char;
+  Tok: string;
+begin
+  H := GFloats(Init);
+  Result := '';
+  if Script <> '' then
+    Ops := Script.Split([','])
+  else
+    Ops := nil;
+  for I := 0 to High(Ops) do
+  begin
+    Op := Ops[I][1];
+    try
+      Tok := '_';
+      case Op of
+        'h': Heapify(H);
+        'u': Heappush(H, GFloat(Copy(Ops[I], 2, MaxInt)));
+        'o': Tok := PythonFloatRepr(Heappop(H));
+        'p': Tok := PythonFloatRepr(Heappushpop(H, GFloat(Copy(Ops[I], 2, MaxInt))));
+        'r': Tok := PythonFloatRepr(Heapreplace(H, GFloat(Copy(Ops[I], 2, MaxInt))));
+        'H': HeapifyMax(H);
+        'O': Tok := PythonFloatRepr(HeappopMax(H));
+        'R': Tok := PythonFloatRepr(HeapreplaceMax(H, GFloat(Copy(Ops[I], 2, MaxInt))));
+      else
+        raise Exception.Create('unknown op ' + Op);
+      end;
+    except
+      on E: EHeapError do
+        Tok := 'E:IndexError:' + E.Message;
+    end;
+    Result := Result + Tok + ' ';
+  end;
+  Result := Result + 'heap=' + StringReplace(OutFloats(H), ' ', ',',
+    [rfReplaceAll]);
+end;
+
+function RunStrScript(const Init, Script: string): string;
+var
+  H: TStrHeap;
+  Ops: TStringArray;
+  I: Integer;
+  Op: Char;
+  Tok: string;
+begin
+  H := GStrs(Init);
+  Result := '';
+  if Script <> '' then
+    Ops := Script.Split([','])
+  else
+    Ops := nil;
+  for I := 0 to High(Ops) do
+  begin
+    Op := Ops[I][1];
+    try
+      Tok := '_';
+      case Op of
+        'h': specialize HeapifyG<string>(H, @GCmpStr);
+        'u': specialize HeappushG<string>(H, GStr(Copy(Ops[I], 2, MaxInt)), @GCmpStr);
+        'o': Tok := GJStr(specialize HeappopG<string>(H, @GCmpStr));
+        'p': Tok := GJStr(specialize HeappushpopG<string>(H,
+               GStr(Copy(Ops[I], 2, MaxInt)), @GCmpStr));
+        'r': Tok := GJStr(specialize HeapreplaceG<string>(H,
+               GStr(Copy(Ops[I], 2, MaxInt)), @GCmpStr));
+        'H': specialize HeapifyMaxG<string>(H, @GCmpStr);
+        'O': Tok := GJStr(specialize HeappopMaxG<string>(H, @GCmpStr));
+        'R': Tok := GJStr(specialize HeapreplaceMaxG<string>(H,
+               GStr(Copy(Ops[I], 2, MaxInt)), @GCmpStr));
+      else
+        raise Exception.Create('unknown op ' + Op);
+      end;
+    except
+      on E: EHeapError do
+        Tok := 'E:IndexError:' + E.Message;
+    end;
+    Result := Result + Tok + ' ';
+  end;
+  Result := Result + 'heap=' + OutStrs(H, ',');
+end;
+
+function RunHeapqCase(const C: string): string;
+var
+  F, Parts: TStringArray;
+  D, R: TDoubleArray;
+  Ins: array of TDoubleArray = nil;
+  SD, SR: TStrHeap;
+  SIns: TStrHeaps = nil;
+  I: Integer;
+begin
+  F := C.Split(['|']);
+  Result := '';
+  case F[0] of
+    'H': Result := RunFloatScript(F[1], F[2]);
+    'h': Result := RunStrScript(F[1], F[2]);
+    'S', 'L':
+      begin
+        D := GFloats(F[3]);
+        if F[0] = 'S' then
+          NSmallest(StrToInt(F[1]), D, R, FloatKey(F[2]))
+        else
+          NLargest(StrToInt(F[1]), D, R, FloatKey(F[2]));
+        Result := OutFloats(R);
+      end;
+    's', 'l':
+      begin
+        SD := GStrs(F[3]);
+        if F[0] = 's' then
+          specialize NSmallestG<string>(StrToInt(F[1]), SD, SR, StrCmp(F[2]))
+        else
+          specialize NLargestG<string>(StrToInt(F[1]), SD, SR, StrCmp(F[2]));
+        Result := OutStrs(SR, ' ');
+      end;
+    'M':
+      begin
+        if F[3] <> '' then
+        begin
+          Parts := F[3].Split(['/']);
+          SetLength(Ins, Length(Parts));
+          for I := 0 to High(Parts) do
+            Ins[I] := GFloats(Parts[I]);
+        end;
+        Merge(Ins, R, F[1] = '1', FloatKey(F[2]));
+        Result := OutFloats(R);
+      end;
+    'm':
+      begin
+        if F[3] <> '' then
+        begin
+          Parts := F[3].Split(['/']);
+          SetLength(SIns, Length(Parts));
+          for I := 0 to High(Parts) do
+            SIns[I] := GStrs(Parts[I]);
+        end;
+        specialize MergeG<string>(SIns, SR, F[1] = '1', StrCmp(F[2]));
+        Result := OutStrs(SR, ' ');
+      end;
+  else
+    raise Exception.Create('unknown case ' + F[0]);
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to HeapqCaseCount - 1 do
+  begin
+    Got := RunHeapqCase(HeapqCases[I]);
+    if Got <> HeapqExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 10 then
+        WriteLn('golden ', I, ': ', Copy(HeapqCases[I], 1, 120), LineEnding,
+          '  got      ', Copy(Got, 1, 300), LineEnding,
+          '  expected ', Copy(HeapqExpected[I], 1, 300));
+    end;
+    Check(Got = HeapqExpected[I], 'heapq golden ' + IntToStr(I));
+  end;
+end;
 
 begin
   PassCount := 0;
@@ -323,6 +690,7 @@ begin
   end;
 
   TestGenerics;
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
