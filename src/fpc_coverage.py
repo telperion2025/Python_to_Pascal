@@ -64,7 +64,7 @@ REPO_MODULES = {
     "asyncio": ("Asyncio", "subset", "event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE"),
     "multiprocessing": ("Multiprocessing", "subset", "fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE"),
     "curses": ("Curses", "subset", "terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE"),
-    "bisect": ("Bisect", "subset", "Double arrays; documented probe behavior; key= status per NOTICE"),
+    "bisect": ("Bisect", "full", "Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "subset", "in-memory strings; DictReader/Writer; Sniffer subset; documented adaptations"),
     "datetime": ("DateTimeX", "subset", "naive + fixed-offset; no tz database/DST; documented ISO/strftime scope"),
@@ -170,11 +170,11 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse base64 binascii calendar cmath collections colorsys configparser difflib fnmatch fractions
+    "solid": """argparse base64 binascii bisect calendar cmath collections colorsys configparser difflib fnmatch fractions
         genericpath graphlib hashlib heapq hmac html json lzma math mimetypes netrc ntpath
         nturl2path plistlib posixpath quopri re secrets shlex stat statistics string
         stringprep struct textwrap tomllib urllib""",
-    "usable": """abc array ast bisect cmd code codecs concurrent
+    "usable": """abc array ast cmd code codecs concurrent
         contextlib contextvars copy copyreg csv dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput functools getpass glob
         gzip html.parser http inspect ipaddress itertools logging
