@@ -3,13 +3,19 @@ program test_GraphLib;
 { Console test runner for GraphLib. Expected values from real
   CPython 3.12 graphlib output on 2026-12-11 (operation sequences
   run under CPython 3.12; orders and error messages transcribed).
-  Exits 0 on success, 1 on failure. }
+  Since 2026-12-17 graphlib_goldens.inc (src/graphlib_goldens.py,
+  recorded from CPython 3.12.13) drives random add/prepare/get_ready/
+  is_active/done/static_order scripts on str and int nodes, including
+  every ValueError and CycleError path, plus repr() of random strings;
+  TestGoldens checks them all. Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
   SysUtils, PyTypes, GraphLib;
+
+{$I graphlib_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -52,6 +58,167 @@ begin
   SetLength(Result, Length(S));
   for I := 0 to High(S) do
     Result[I] := S[I];
+end;
+
+{ --- CPython-recorded goldens (graphlib_goldens.inc) --- }
+
+function HexStr(const F: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to (Length(F) - 1) div 2 do
+    Result := Result + Chr(StrToInt('$' + Copy(F, 2 * I, 2)));
+end;
+
+function ParseStrNode(const F: string): string;
+begin
+  Result := HexStr(F);
+end;
+
+function ParseIntNode(const F: string): Int64;
+begin
+  Result := StrToInt64(F);
+end;
+
+type
+  generic TScriptRunner<T> = class
+  type
+    TSorter = specialize TTopologicalSorterG<T>;
+    TParse = function(const F: string): T;
+    TNodes = array of T;
+  public
+    class function Nodes(const F: string; Parse: TParse): TNodes;
+    class function OutNodes(S: TSorter; const A: array of T): string;
+    class function Run(S: TSorter; const Script: string;
+      Parse: TParse): string;
+  end;
+
+class function TScriptRunner.Nodes(const F: string; Parse: TParse): TNodes;
+var
+  P: TStringArray;
+  I: Integer;
+begin
+  Result := nil;
+  if F = '' then
+    Exit;
+  P := F.Split([',']);
+  SetLength(Result, Length(P));
+  for I := 0 to High(P) do
+    Result[I] := Parse(P[I]);
+end;
+
+class function TScriptRunner.OutNodes(S: TSorter; const A: array of T): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + S.NodeReprOf(A[I]);
+  end;
+  Result := Result + ']';
+end;
+
+class function TScriptRunner.Run(S: TSorter; const Script: string;
+  Parse: TParse): string;
+var
+  Ops: TStringArray;
+  I, Eq: Integer;
+  Op, Tok: string;
+begin
+  Result := '';
+  Ops := Script.Split([';']);
+  for I := 0 to High(Ops) do
+  begin
+    Op := Ops[I];
+    try
+      Tok := '_';
+      case Op[1] of
+        'A':
+          begin
+            Eq := Pos('=', Op);
+            S.Add(Parse(Copy(Op, 2, Eq - 2)),
+              Nodes(Copy(Op, Eq + 1, MaxInt), Parse));
+          end;
+        'P': S.Prepare;
+        'G': Tok := OutNodes(S, S.GetReady);
+        'I': if S.IsActive then Tok := 'T' else Tok := 'F';
+        'D': S.Done(Nodes(Copy(Op, 2, MaxInt), Parse));
+        'S': Tok := OutNodes(S, S.StaticOrder);
+      else
+        raise Exception.Create('unknown op ' + Op);
+      end;
+    except
+      on E: EGraphlibCycleError do
+        Tok := 'E:CycleError:' + E.Message + ':' +
+          OutNodes(S, TSorter.TCycleError(E).Cycle);
+      on E: EGraphlibError do
+        Tok := 'E:ValueError:' + E.Message;
+    end;
+    if I > 0 then
+      Result := Result + ' ';
+    Result := Result + Tok;
+  end;
+end;
+
+type
+  TStrRunner = specialize TScriptRunner<string>;
+  TIntRunner = specialize TScriptRunner<Int64>;
+
+function RunGraphlibCase(const C: string): string;
+var
+  Kind, Body: string;
+  SS: TStrTopologicalSorter;
+  SI: TIntTopologicalSorter;
+begin
+  Kind := Copy(C, 1, 1);
+  Body := Copy(C, 3, MaxInt);
+  if Kind = 'r' then
+    Result := StrNodeRepr(HexStr(Body))
+  else if Kind = 's' then
+  begin
+    SS := TStrTopologicalSorter.Create(@StrNodeHash, @StrNodeEqual,
+      @StrNodeRepr);
+    try
+      Result := TStrRunner.Run(SS, Body, @ParseStrNode);
+    finally
+      SS.Free;
+    end;
+  end
+  else
+  begin
+    SI := TIntTopologicalSorter.Create(@IntNodeHash, @IntNodeEqual,
+      @IntNodeRepr);
+    try
+      Result := TIntRunner.Run(SI, Body, @ParseIntNode);
+    finally
+      SI.Free;
+    end;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to GraphlibCaseCount - 1 do
+  begin
+    Got := RunGraphlibCase(GraphlibCases[I]);
+    if (Got <> GraphlibExpected[I]) then
+    begin
+      Inc(Bad);
+      if Bad <= 10 then
+        WriteLn('golden ', I, ': ', Copy(GraphlibCases[I], 1, 160), LineEnding,
+          '  got      ', Copy(Got, 1, 300), LineEnding,
+          '  expected ', Copy(GraphlibExpected[I], 1, 300));
+    end;
+    Check(Got = GraphlibExpected[I], 'graphlib golden ' + IntToStr(I));
+  end;
 end;
 
 var
@@ -291,6 +458,8 @@ begin
   CheckStr('', JoinArr(G.GetReady), 'partial exhausted golden');
   Check(not G.IsActive, 'partial inactive golden');
   G.Free;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

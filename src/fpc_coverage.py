@@ -33,7 +33,7 @@ REPO_MODULES = {
     "argparse": ("ArgParse", "subset", "positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations"),
     "fnmatch": ("FnMatch", "subset", "fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath"),
     "glob": ("Glob", "subset", "host glob with root_dir/recursive/hidden; no dir_fd"),
-    "graphlib": ("GraphLib", "subset", "TopologicalSorter string-node subset; materialized static_order"),
+    "graphlib": ("GraphLib", "full", "TopologicalSorter for any node type (generic, hash/eq/repr functions) + CycleError; materialized static_order; see NOTICE"),
     "shlex": ("Shlex", "full", "whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE"),
     "base64": ("Base64", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
     "binascii": ("Binascii", "full", "all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE"),
@@ -171,13 +171,13 @@ MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
     "solid": """argparse base64 binascii calendar cmath collections colorsys configparser difflib fnmatch fractions
-        genericpath hashlib heapq hmac html json lzma math mimetypes netrc ntpath
+        genericpath graphlib hashlib heapq hmac html json lzma math mimetypes netrc ntpath
         nturl2path plistlib posixpath quopri re secrets shlex stat statistics string
         stringprep struct textwrap tomllib urllib""",
     "usable": """abc array ast bisect cmd code codecs concurrent
         contextlib contextvars copy copyreg csv dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput functools getpass glob
-        graphlib gzip html.parser http inspect ipaddress itertools logging
+        gzip html.parser http inspect ipaddress itertools logging
         mailbox mmap numbers operator os pathlib pickle pickletools platform
         pprint random reprlib sched select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading timeit
