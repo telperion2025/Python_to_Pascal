@@ -850,6 +850,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   messages; 2702 CPython 3.12.13-recorded goldens
   (src/graphlib_goldens.py); 2748/2748 tests; graphlib promoted from
   usable to solid.
+  **Bisect depth pass 2026-12-17**: generic veneer with lo/hi and
+  key= (T -> K) forms; managed-type insort fix; NaN-safe float
+  compares; 4000 CPython 3.12.13-recorded goldens
+  (src/bisect_goldens.py); 4044/4044 tests; bisect promoted from
+  usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 8 | repo port documents complete in-scope API |
-| subset | 114 | partial repo port; documented gaps remain |
+| full | 9 | repo port documents complete in-scope API |
+| subset | 113 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 38 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 65 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 39 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 64 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -49,7 +49,7 @@ Total inventoried public module names: **212**.
 | `base64` | subset | solid | Base64 | b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers | units/fpc + per-unit NOTICE/header |
 | `bdb` | out of scope | — | — | not currently targeted | curated scope |
 | `binascii` | full | solid | Binascii | all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `bisect` | subset | usable | Bisect | Double arrays; documented probe behavior; key= status per NOTICE | units/fpc + per-unit NOTICE/header |
+| `bisect` | full | solid | Bisect | Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `builtins` | out of scope | — | — | not currently targeted | curated scope |
 | `bz2` | RTL already | — | BZip2 | FPC BZip2 streams; no Python bz2 API match | curated FPC RTL/FCL |
 | `cProfile` | out of scope | — | — | not currently targeted | curated scope |
