@@ -15,9 +15,16 @@ unit IpAddress;
       IpCompare/NetEqual/NetCompare). IPv6 integers are Hi/Lo
       UInt64 pairs (no UInt128 reliance); IPv6 int constructors
       take Hi/Lo instead of an arbitrary-precision int.
-    - Iteration (hosts(), network iteration, subnets/supernet
-      generators) is materialized into arrays; subnets() is
-      capped at 2^20 entries. hosts() is not ported.
+    - NetSubnets materializes subnets() into an array (capped at
+      2^20 entries); since the 2026-12-17 depth pass NetIter,
+      NetHosts and NetSubnetsIter are the lazy forms of __iter__,
+      hosts() and subnets() (records stepped by IpIterNext /
+      NetSubnetsNext, no cap). The same pass added network
+      indexing (NetGetItem), address +/- int (IpAddInt/IpSubInt,
+      Int64 operands), int() (IpToDecimal), v4/v6_int_to_packed,
+      summarize_address_range and collapse_addresses (networks
+      only: pass an address as its host network).
+      get_mixed_type_key is not ported.
     - num_addresses returns a decimal string (NetNumAddresses);
       NetNumAddresses64 raises EIpError past UInt64 range.
     - Strings are UTF-8 bytes; IPv6 scope ids are preserved on
@@ -131,6 +138,65 @@ function IfaceToString(const I: TIpInterface): string;
 function IfaceWithPrefixlen(const I: TIpInterface): string;
 function IfaceWithNetmask(const I: TIpInterface): string;
 function IfaceWithHostmask(const I: TIpInterface): string;
+
+{ ==== Depth pass 2026-12-17 ====
+  Lazy iteration (network __iter__, hosts(), subnets()), indexing,
+  address arithmetic, int(), v4/v6_int_to_packed, collapse_addresses
+  and summarize_address_range. }
+type
+  EIpIndexError = class(Exception);
+
+  { A lazy address range: IpIterNext yields each address in turn. }
+  TIpAddressIterator = record
+    Version: Integer;
+    CurHi, CurLo: UInt64;
+    LastHi, LastLo: UInt64;   { inclusive }
+    Done: Boolean;
+  end;
+
+  { A lazy subnets() generator. }
+  TIpSubnetIterator = record
+    Version: Integer;
+    NewPrefixLen: Integer;
+    CurHi, CurLo: UInt64;
+    LastHi, LastLo: UInt64;   { start of the last subnet, inclusive }
+    StepHi, StepLo: UInt64;
+    Done: Boolean;
+  end;
+
+{ iter(network): every address from network to broadcast. }
+function NetIter(const N: TIpNetwork): TIpAddressIterator;
+{ network.hosts(): IPv4 skips network and broadcast, IPv6 skips the
+  Subnet-Router anycast address; /31 and /127 give every address,
+  /32 and /128 the one address. }
+function NetHosts(const N: TIpNetwork): TIpAddressIterator;
+function IpIterNext(var It: TIpAddressIterator; out A: TIpAddress): Boolean;
+{ network[Index], negative indices counting from the broadcast
+  address; EIpIndexError 'address out of range'. }
+function NetGetItem(const N: TIpNetwork; Index: Int64): TIpAddress;
+{ subnets() without materializing (no 2^20 cap); same errors as
+  NetSubnets. }
+function NetSubnetsIter(const N: TIpNetwork; PrefixlenDiff: Integer = 1;
+  NewPrefix: Integer = -1): TIpSubnetIterator;
+function NetSubnetsNext(var It: TIpSubnetIterator;
+  out Net: TIpNetwork): Boolean;
+
+{ int(address) as a decimal string. }
+function IpToDecimal(const A: TIpAddress): string;
+{ address + Delta and address - Delta, raising EAddressValueError
+  '<n> (< 0) ...' or '<n> (>= 2**32) ...' as the address class
+  constructor does; the scope id is dropped, as in CPython. }
+function IpAddInt(const A: TIpAddress; Delta: Int64): TIpAddress;
+function IpSubInt(const A: TIpAddress; Delta: Int64): TIpAddress;
+{ v4_int_to_packed / v6_int_to_packed. }
+function V4IntToPacked(V: Int64): TByteArray;
+function V6IntToPacked(Hi, Lo: UInt64): TByteArray;
+
+{ summarize_address_range(first, last). }
+function SummarizeAddressRange(const First, Last: TIpAddress): TIpNetworkArray;
+{ collapse_addresses over networks (pass an address as its /32 or
+  /128 host network). }
+function CollapseAddresses(const Nets: array of TIpNetwork): TIpNetworkArray;
 
 implementation
 
@@ -1662,10 +1728,12 @@ end;
 procedure Add128(const Hi, Lo: UInt64; const SHi, SLo: UInt64;
   out OH, OL: UInt64);
 begin
+  {$PUSH}{$Q-}{$R-}  { modular 128-bit addition; callers test the carry }
   OL := Lo + SLo;
   OH := Hi + SHi;
   if OL < Lo then
     Inc(OH);
+  {$POP}
 end;
 
 function NetSubnets(const N: TIpNetwork; PrefixlenDiff: Integer = 1;
@@ -1905,6 +1973,571 @@ function IfaceWithHostmask(const I: TIpInterface): string;
 begin
   Result := Format('%s/%s', [IfaceAddrPlain(I),
     IpToString(NetHostmask(IfaceNetwork(I)))]);
+end;
+
+// ==== Depth pass 2026-12-17 ===============================================
+
+function MaxPrefixOfVersion(Version: Integer): Integer;
+begin
+  if Version = 4 then
+    Result := 32
+  else
+    Result := 128;
+end;
+
+{ Decimal text of a magnitude held as 32-bit limbs, most significant
+  first. }
+function LimbsToDec(Limbs: array of LongWord): string;
+var
+  I: Integer;
+  Rem, Cur: UInt64;
+  AllZero: Boolean;
+begin
+  Result := '';
+  repeat
+    Rem := 0;
+    AllZero := True;
+    for I := 0 to High(Limbs) do
+    begin
+      Cur := (Rem shl 32) or Limbs[I];
+      Limbs[I] := LongWord(Cur div 10);
+      Rem := Cur mod 10;
+      if Limbs[I] <> 0 then
+        AllZero := False;
+    end;
+    Result := Chr(Ord('0') + Rem) + Result;
+  until AllZero;
+end;
+
+function Dec129(Carry: Boolean; Hi, Lo: UInt64): string;
+var
+  L: array[0..4] of LongWord;
+begin
+  L[0] := Ord(Carry);
+  L[1] := LongWord(Hi shr 32);
+  L[2] := LongWord(Hi);
+  L[3] := LongWord(Lo shr 32);
+  L[4] := LongWord(Lo);
+  Result := LimbsToDec(L);
+end;
+
+function IpToDecimal(const A: TIpAddress): string;
+begin
+  Result := Dec129(False, A.Hi, A.Lo);
+end;
+
+{ The address class constructor on a signed 129-bit value
+  (_check_int_address). }
+function AddrFromWide(Version: Integer; Neg, Carry: Boolean;
+  Hi, Lo: UInt64): TIpAddress;
+var
+  Txt: string;
+begin
+  if Neg then
+  begin
+    Txt := '-' + Dec129(False, Hi, Lo);
+    raise EAddressValueError.Create(Format(
+      '%s (< 0) is not permitted as an IPv%d address', [Txt, Version]));
+  end;
+  if Carry or ((Version = 4) and ((Hi <> 0) or (Lo > $FFFFFFFF))) then
+    raise EAddressValueError.Create(Format(
+      '%s (>= 2**%d) is not permitted as an IPv%d address',
+      [Dec129(Carry, Hi, Lo), MaxPrefixOfVersion(Version), Version]));
+  Result := MakeAddr(Version, Hi, Lo);
+end;
+
+{ int(A) + D for a signed D, as sign + 129-bit magnitude. }
+procedure AddSigned(const A: TIpAddress; D: Int64; out Neg, Carry: Boolean;
+  out Hi, Lo: UInt64);
+var
+  M: UInt64;
+begin
+  Neg := False;
+  Carry := False;
+  {$PUSH}{$Q-}{$R-}
+  if D >= 0 then
+  begin
+    Lo := A.Lo + UInt64(D);
+    Hi := A.Hi;
+    if Lo < A.Lo then
+    begin
+      Inc(Hi);
+      if Hi = 0 then
+        Carry := True;
+    end;
+  end
+  else
+  begin
+    M := UInt64(-(D + 1)) + 1;  { |D| without overflowing Low(Int64) }
+    if (A.Hi = 0) and (A.Lo < M) then
+    begin
+      Neg := True;
+      Hi := 0;
+      Lo := M - A.Lo;
+    end
+    else
+    begin
+      Lo := A.Lo - M;
+      Hi := A.Hi;
+      if Lo > A.Lo then
+        Dec(Hi);
+    end;
+  end;
+  {$POP}
+end;
+
+function IpAddInt(const A: TIpAddress; Delta: Int64): TIpAddress;
+var
+  Neg, Carry: Boolean;
+  Hi, Lo: UInt64;
+begin
+  AddSigned(A, Delta, Neg, Carry, Hi, Lo);
+  Result := AddrFromWide(A.Version, Neg, Carry, Hi, Lo);
+end;
+
+function IpSubInt(const A: TIpAddress; Delta: Int64): TIpAddress;
+var
+  Neg, Carry: Boolean;
+  Hi, Lo, M: UInt64;
+begin
+  if Delta <> Low(Int64) then
+    Exit(IpAddInt(A, -Delta));
+  { int(A) + 2**63 }
+  M := UInt64(1) shl 63;
+  Neg := False;
+  Carry := False;
+  {$PUSH}{$Q-}{$R-}
+  Lo := A.Lo + M;
+  Hi := A.Hi;
+  if Lo < A.Lo then
+  begin
+    Inc(Hi);
+    if Hi = 0 then
+      Carry := True;
+  end;
+  {$POP}
+  Result := AddrFromWide(A.Version, Neg, Carry, Hi, Lo);
+end;
+
+function V4IntToPacked(V: Int64): TByteArray;
+begin
+  if (V < 0) or (V > $FFFFFFFF) then
+    raise EIpError.Create('Address negative or too large for IPv4');
+  Result := IpPacked(Ipv4FromUInt32(UInt32(V)));
+end;
+
+function V6IntToPacked(Hi, Lo: UInt64): TByteArray;
+begin
+  Result := IpPacked(Ipv6FromHiLo(Hi, Lo));
+end;
+
+{ ---- iteration ---- }
+
+function RangeIter(Version: Integer; FHi, FLo, LHi, LLo: UInt64):
+  TIpAddressIterator;
+begin
+  Result.Version := Version;
+  Result.CurHi := FHi;
+  Result.CurLo := FLo;
+  Result.LastHi := LHi;
+  Result.LastLo := LLo;
+  Result.Done := Cmp128(FHi, FLo, LHi, LLo) > 0;
+end;
+
+function NetIter(const N: TIpNetwork): TIpAddressIterator;
+var
+  B: TIpAddress;
+begin
+  B := NetBroadcastAddress(N);
+  Result := RangeIter(N.Addr.Version, N.Addr.Hi, N.Addr.Lo, B.Hi, B.Lo);
+end;
+
+function NetHosts(const N: TIpNetwork): TIpAddressIterator;
+var
+  B: TIpAddress;
+  FHi, FLo, LHi, LLo: UInt64;
+  Max: Integer;
+begin
+  Max := MaxPrefixOf(N);
+  if N.PrefixLen >= Max - 1 then
+    Exit(NetIter(N));  { /31 and /127: __iter__; /32 and /128: [addr] }
+  B := NetBroadcastAddress(N);
+  { network + 1 }
+  Add128(N.Addr.Hi, N.Addr.Lo, 0, 1, FHi, FLo);
+  LHi := B.Hi;
+  LLo := B.Lo;
+  if N.Addr.Version = 4 then
+    LLo := LLo - 1;  { broadcast - 1; the prefix is at most 30 here }
+  Result := RangeIter(N.Addr.Version, FHi, FLo, LHi, LLo);
+end;
+
+function IpIterNext(var It: TIpAddressIterator; out A: TIpAddress): Boolean;
+var
+  NHi, NLo: UInt64;
+begin
+  A := MakeAddr(It.Version, 0, 0);
+  if It.Done then
+    Exit(False);
+  A := MakeAddr(It.Version, It.CurHi, It.CurLo);
+  if (It.CurHi = It.LastHi) and (It.CurLo = It.LastLo) then
+    It.Done := True
+  else
+  begin
+    Add128(It.CurHi, It.CurLo, 0, 1, NHi, NLo);
+    It.CurHi := NHi;
+    It.CurLo := NLo;
+  end;
+  Result := True;
+end;
+
+function NetGetItem(const N: TIpNetwork; Index: Int64): TIpAddress;
+var
+  B: TIpAddress;
+  Neg, Carry: Boolean;
+  Hi, Lo: UInt64;
+begin
+  B := NetBroadcastAddress(N);
+  if Index >= 0 then
+  begin
+    { network + n > broadcast }
+    AddSigned(N.Addr, Index, Neg, Carry, Hi, Lo);
+    if Carry or (Cmp128(Hi, Lo, B.Hi, B.Lo) > 0) then
+      raise EIpIndexError.Create('address out of range');
+  end
+  else
+  begin
+    { broadcast + (n + 1) < network }
+    AddSigned(B, Index + 1, Neg, Carry, Hi, Lo);
+    if Neg or (Cmp128(Hi, Lo, N.Addr.Hi, N.Addr.Lo) < 0) then
+      raise EIpIndexError.Create('address out of range');
+  end;
+  Result := MakeAddr(N.Addr.Version, Hi, Lo);
+end;
+
+function NetSubnetsIter(const N: TIpNetwork; PrefixlenDiff: Integer = 1;
+  NewPrefix: Integer = -1): TIpSubnetIterator;
+var
+  Diff, NewPlen, BitPos: Integer;
+  B: TIpAddress;
+  MHi, MLo: UInt64;
+begin
+  Result.Version := N.Addr.Version;
+  Result.Done := False;
+  if N.PrefixLen = MaxPrefixOf(N) then
+  begin
+    { yield self }
+    Result.NewPrefixLen := N.PrefixLen;
+    Result.CurHi := N.Addr.Hi;
+    Result.CurLo := N.Addr.Lo;
+    Result.LastHi := N.Addr.Hi;
+    Result.LastLo := N.Addr.Lo;
+    Result.StepHi := 0;
+    Result.StepLo := 1;
+    Exit;
+  end;
+  Diff := PrefixlenDiff;
+  if NewPrefix >= 0 then
+  begin
+    if NewPrefix < N.PrefixLen then
+      raise EIpError.Create('new prefix must be longer');
+    if PrefixlenDiff <> 1 then
+      raise EIpError.Create('cannot set prefixlen_diff and new_prefix');
+    Diff := NewPrefix - N.PrefixLen;
+  end;
+  if Diff < 0 then
+    raise EIpError.Create('prefix length diff must be > 0');
+  NewPlen := N.PrefixLen + Diff;
+  if NewPlen > MaxPrefixOf(N) then
+    raise EIpError.Create(Format(
+      'prefix length diff %d is invalid for netblock %s',
+      [NewPlen, IpNetworkToString(N)]));
+  Result.NewPrefixLen := NewPlen;
+  BitPos := MaxPrefixOf(N) - NewPlen;
+  Result.StepHi := 0;
+  Result.StepLo := 0;
+  if BitPos >= 64 then
+    Result.StepHi := UInt64(1) shl (BitPos - 64)
+  else
+    Result.StepLo := UInt64(1) shl BitPos;
+  Result.CurHi := N.Addr.Hi;
+  Result.CurLo := N.Addr.Lo;
+  B := NetBroadcastAddress(N);
+  Mask128For(N.Addr.Version, NewPlen, MHi, MLo);
+  Result.LastHi := B.Hi and MHi;
+  Result.LastLo := B.Lo and MLo;
+end;
+
+function NetSubnetsNext(var It: TIpSubnetIterator;
+  out Net: TIpNetwork): Boolean;
+var
+  NHi, NLo: UInt64;
+begin
+  Net.Addr := MakeAddr(It.Version, It.CurHi, It.CurLo);
+  Net.PrefixLen := It.NewPrefixLen;
+  if It.Done then
+    Exit(False);
+  if (It.CurHi = It.LastHi) and (It.CurLo = It.LastLo) then
+    It.Done := True
+  else
+  begin
+    Add128(It.CurHi, It.CurLo, It.StepHi, It.StepLo, NHi, NLo);
+    It.CurHi := NHi;
+    It.CurLo := NLo;
+  end;
+  Result := True;
+end;
+
+{ ---- summarize_address_range / collapse_addresses ---- }
+
+function BitLength128(Hi, Lo: UInt64): Integer;
+begin
+  Result := 0;
+  if Hi <> 0 then
+  begin
+    Result := 64;
+    while Hi <> 0 do
+    begin
+      Inc(Result);
+      Hi := Hi shr 1;
+    end;
+  end
+  else
+    while Lo <> 0 do
+    begin
+      Inc(Result);
+      Lo := Lo shr 1;
+    end;
+end;
+
+function CountRighthandZeroBits(Hi, Lo: UInt64; Bits: Integer): Integer;
+begin
+  if (Hi = 0) and (Lo = 0) then
+    Exit(Bits);
+  Result := 0;
+  if Lo = 0 then
+  begin
+    Result := 64;
+    Lo := Hi;
+  end;
+  while (Lo and 1) = 0 do
+  begin
+    Inc(Result);
+    Lo := Lo shr 1;
+  end;
+  if Result > Bits then
+    Result := Bits;
+end;
+
+procedure AppendNet(var Arr: TIpNetworkArray; const N: TIpNetwork);
+begin
+  SetLength(Arr, Length(Arr) + 1);
+  Arr[High(Arr)] := N;
+end;
+
+function SummarizeAddressRange(const First, Last: TIpAddress): TIpNetworkArray;
+var
+  IpBits, NBits, Z, L: Integer;
+  FHi, FLo, DHi, DLo, NHi, NLo, SHi, SLo: UInt64;
+  Net: TIpNetwork;
+  Wrapped: Boolean;
+begin
+  Result := nil;
+  if First.Version <> Last.Version then
+    raise EIpTypeError.Create(Format('%s and %s are not of the same version',
+      [IpToString(First), IpToString(Last)]));
+  if Cmp128(First.Hi, First.Lo, Last.Hi, Last.Lo) > 0 then
+    raise EIpError.Create('last IP address must be greater than first');
+  IpBits := MaxPrefixOfVersion(First.Version);
+  FHi := First.Hi;
+  FLo := First.Lo;
+  while Cmp128(FHi, FLo, Last.Hi, Last.Lo) <= 0 do
+  begin
+    { (last_int - first_int + 1).bit_length() - 1 }
+    {$PUSH}{$Q-}{$R-}
+    DLo := Last.Lo - FLo;
+    DHi := Last.Hi - FHi;
+    if DLo > Last.Lo then
+      Dec(DHi);
+    Inc(DLo);
+    if DLo = 0 then
+      Inc(DHi);
+    {$POP}
+    if (DHi = 0) and (DLo = 0) then
+      L := 128  { the whole IPv6 space: 2**128 }
+    else
+      L := BitLength128(DHi, DLo) - 1;
+    Z := CountRighthandZeroBits(FHi, FLo, IpBits);
+    NBits := Z;
+    if L < NBits then
+      NBits := L;
+    Net.Addr := MakeAddr(First.Version, FHi, FLo);
+    Net.PrefixLen := IpBits - NBits;
+    AppendNet(Result, Net);
+    SHi := 0;
+    SLo := 0;
+    if NBits >= 128 then
+      Break;  { first_int - 1 == _ALL_ONES after the whole space }
+    if NBits >= 64 then
+      SHi := UInt64(1) shl (NBits - 64)
+    else
+      SLo := UInt64(1) shl NBits;
+    Add128(FHi, FLo, SHi, SLo, NHi, NLo);
+    Wrapped := Cmp128(NHi, NLo, FHi, FLo) <= 0;
+    FHi := NHi;
+    FLo := NLo;
+    { first_int - 1 == ip._ALL_ONES }
+    if Wrapped then
+      Break;
+    if (First.Version = 4) and (FHi = 0) and (FLo = UInt64($100000000)) then
+      Break;
+  end;
+end;
+
+function CollapseInternal(const Addrs: TIpNetworkArray): TIpNetworkArray;
+var
+  ToMerge, Keys, Vals, Sorted: TIpNetworkArray;
+  Net, Sup, Tmp: TIpNetwork;
+  I, J, K: Integer;
+  Found: Boolean;
+  LastB, B: TIpAddress;
+  HaveLast: Boolean;
+begin
+  Result := nil;
+  ToMerge := Copy(Addrs, 0, Length(Addrs));
+  Keys := nil;
+  Vals := nil;
+  while Length(ToMerge) > 0 do
+  begin
+    Net := ToMerge[High(ToMerge)];
+    SetLength(ToMerge, Length(ToMerge) - 1);
+    Sup := NetSupernet(Net);
+    Found := False;
+    for I := 0 to High(Keys) do
+      if NetEqual(Keys[I], Sup) then
+      begin
+        Found := True;
+        if not NetEqual(Vals[I], Net) then
+        begin
+          for J := I to High(Keys) - 1 do
+          begin
+            Keys[J] := Keys[J + 1];
+            Vals[J] := Vals[J + 1];
+          end;
+          SetLength(Keys, Length(Keys) - 1);
+          SetLength(Vals, Length(Vals) - 1);
+          AppendNet(ToMerge, Sup);
+        end;
+        Break;
+      end;
+    if not Found then
+    begin
+      AppendNet(Keys, Sup);
+      AppendNet(Vals, Net);
+    end;
+  end;
+  { sorted(subnets.values()): insertion sort by NetCompare }
+  Sorted := Copy(Vals, 0, Length(Vals));
+  for I := 1 to High(Sorted) do
+  begin
+    Tmp := Sorted[I];
+    K := I - 1;
+    while (K >= 0) and (NetCompare(Tmp, Sorted[K]) < 0) do
+    begin
+      Sorted[K + 1] := Sorted[K];
+      Dec(K);
+    end;
+    Sorted[K + 1] := Tmp;
+  end;
+  HaveLast := False;
+  LastB := MakeAddr(4, 0, 0);
+  for I := 0 to High(Sorted) do
+  begin
+    B := NetBroadcastAddress(Sorted[I]);
+    if HaveLast and (Cmp128(LastB.Hi, LastB.Lo, B.Hi, B.Lo) >= 0) then
+      Continue;
+    AppendNet(Result, Sorted[I]);
+    LastB := B;
+    HaveLast := True;
+  end;
+end;
+
+function CollapseAddresses(const Nets: array of TIpNetwork): TIpNetworkArray;
+var
+  Ips: array of TIpAddress = nil;
+  NetList, Addrs, Part: TIpNetworkArray;
+  I, J, K: Integer;
+  Tmp, First, Last: TIpAddress;
+begin
+  NetList := nil;
+  Addrs := nil;
+  for I := 0 to High(Nets) do
+    if Nets[I].PrefixLen = MaxPrefixOf(Nets[I]) then
+    begin
+      if (Length(Ips) > 0) and
+        (Ips[High(Ips)].Version <> Nets[I].Addr.Version) then
+        raise EIpTypeError.Create(Format(
+          '%s and %s are not of the same version',
+          [IpNetworkToString(Nets[I]), IpToString(Ips[High(Ips)])]));
+      SetLength(Ips, Length(Ips) + 1);
+      Ips[High(Ips)] := MakeAddr(Nets[I].Addr.Version, Nets[I].Addr.Hi,
+        Nets[I].Addr.Lo);
+    end
+    else
+    begin
+      if (Length(NetList) > 0) and
+        (NetList[High(NetList)].Addr.Version <> Nets[I].Addr.Version) then
+        raise EIpTypeError.Create(Format(
+          '%s and %s are not of the same version',
+          [IpNetworkToString(Nets[I]), IpNetworkToString(NetList[High(NetList)])]));
+      AppendNet(NetList, Nets[I]);
+    end;
+  { sorted(set(ips)) }
+  for I := 1 to High(Ips) do
+  begin
+    Tmp := Ips[I];
+    K := I - 1;
+    while (K >= 0) and (IpCompare(Tmp, Ips[K]) < 0) do
+    begin
+      Ips[K + 1] := Ips[K];
+      Dec(K);
+    end;
+    Ips[K + 1] := Tmp;
+  end;
+  J := 0;
+  for I := 0 to High(Ips) do
+    if (J = 0) or not IpEqual(Ips[I], Ips[J - 1]) then
+    begin
+      Ips[J] := Ips[I];
+      Inc(J);
+    end;
+  SetLength(Ips, J);
+  { _find_address_range + summarize_address_range }
+  if Length(Ips) > 0 then
+  begin
+    First := Ips[0];
+    Last := Ips[0];
+    for I := 1 to High(Ips) + 1 do
+      if (I > High(Ips)) or
+        not (((Last.Lo <> High(UInt64)) and (Ips[I].Hi = Last.Hi) and
+              (Ips[I].Lo = Last.Lo + 1)) or
+             ((Last.Lo = High(UInt64)) and (Ips[I].Lo = 0) and
+              (Last.Hi <> High(UInt64)) and (Ips[I].Hi = Last.Hi + 1))) then
+      begin
+        Part := SummarizeAddressRange(First, Last);
+        for K := 0 to High(Part) do
+          AppendNet(Addrs, Part[K]);
+        if I <= High(Ips) then
+        begin
+          First := Ips[I];
+          Last := Ips[I];
+        end;
+      end
+      else
+        Last := Ips[I];
+  end;
+  for I := 0 to High(NetList) do
+    AppendNet(Addrs, NetList[I]);
+  Result := CollapseInternal(Addrs);
 end;
 
 end.

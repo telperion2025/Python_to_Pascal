@@ -1,14 +1,21 @@
 program test_IpAddress;
 
 { Console test runner for IpAddress. Expected values from real
-  CPython 3.12 ipaddress output on 2026-12-11. Exits 0 on success,
-  1 on failure. }
+  CPython 3.12 ipaddress output on 2026-12-11. Since 2026-12-17
+  ipaddress_goldens.inc (src/ipaddress_goldens.py, recorded from
+  CPython 3.12.13) drives iteration, hosts(), indexing, subnets(),
+  address arithmetic, int(), v4/v6_int_to_packed,
+  summarize_address_range and collapse_addresses, including their
+  error paths; TestGoldens checks them all. Exits 0 on success, 1 on
+  failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
   SysUtils, PyTypes, IpAddress;
+
+{$I ipaddress_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -74,6 +81,175 @@ begin
     if I > 0 then
       Result := Result + ',';
     Result := Result + IpNetworkToString(A[I]);
+  end;
+end;
+
+
+{ --- CPython-recorded goldens (ipaddress_goldens.inc) --- }
+
+function ExcName(E: Exception): string;
+begin
+  if E is EAddressValueError then Result := 'AddressValueError'
+  else if E is ENetmaskValueError then Result := 'NetmaskValueError'
+  else if E is EIpError then Result := 'ValueError'
+  else if E is EIpTypeError then Result := 'TypeError'
+  else if E is EIpIndexError then Result := 'IndexError'
+  else Result := E.ClassName;
+end;
+
+{ A JSON list of strings (none here needs escaping). }
+procedure JAdd(var J: string; const S: string);
+begin
+  if J <> '' then
+    J := J + ',';
+  J := J + '"' + S + '"';
+end;
+
+function JList(const Items: string; Tail: string = ''): string;
+begin
+  if (Items <> '') and (Tail <> '') then
+    Tail := ',' + Tail;
+  Result := '[' + Items + Tail + ']';
+end;
+
+function TakeAddrs(var It: TIpAddressIterator; N: Integer): string;
+var
+  A: TIpAddress;
+  J: string;
+  K: Integer;
+begin
+  J := '';
+  K := 0;
+  while IpIterNext(It, A) do
+  begin
+    if K = N then
+      Exit(JList(J, 'false'));
+    JAdd(J, IpToString(A));
+    Inc(K);
+  end;
+  Result := JList(J, 'true');
+end;
+
+function TakeNets(var It: TIpSubnetIterator; N: Integer): string;
+var
+  Net: TIpNetwork;
+  J: string;
+  K: Integer;
+begin
+  J := '';
+  K := 0;
+  while NetSubnetsNext(It, Net) do
+  begin
+    if K = N then
+      Exit(JList(J, 'false'));
+    JAdd(J, IpNetworkToString(Net));
+    Inc(K);
+  end;
+  Result := JList(J, 'true');
+end;
+
+function NetsJson(const A: TIpNetworkArray): string;
+var
+  I: Integer;
+  J: string;
+begin
+  J := '';
+  for I := 0 to High(A) do
+    JAdd(J, IpNetworkToString(A[I]));
+  Result := JList(J);
+end;
+
+function RunIpCase(const C: string): string;
+var
+  F, Parts: TStringArray;
+  N: TIpNetwork;
+  Nets: TIpNetworkArray;
+  It: TIpAddressIterator;
+  SIt: TIpSubnetIterator;
+  A, B: TIpAddress;
+  I: Integer;
+begin
+  F := C.Split(['`']);
+  try
+    case F[0] of
+      'i', 'h':
+        begin
+          N := ParseIpNetworkStr(F[1]);
+          if F[0] = 'i' then
+            It := NetIter(N)
+          else
+            It := NetHosts(N);
+          Result := TakeAddrs(It, 6);
+        end;
+      'g':
+        begin
+          N := ParseIpNetworkStr(F[1]);
+          Result := IpToString(NetGetItem(N, StrToInt64(F[2])));
+        end;
+      'n':
+        begin
+          N := ParseIpNetworkStr(F[1]);
+          SIt := NetSubnetsIter(N, StrToInt(F[2]), StrToInt(F[3]));
+          Result := TakeNets(SIt, 5);
+        end;
+      'a', 's':
+        begin
+          A := ParseIpAddressStr(F[1]);
+          if F[0] = 'a' then
+            B := IpAddInt(A, StrToInt64(F[2]))
+          else
+            B := IpSubInt(A, StrToInt64(F[2]));
+          Result := IpToString(B);
+        end;
+      'd': Result := IpToDecimal(ParseIpAddressStr(F[1]));
+      'p': Result := BytesHex(V4IntToPacked(StrToInt64(F[1])));
+      'q': Result := BytesHex(V6IntToPacked(StrToQWord(F[1]),
+        StrToQWord(F[2])));
+      'r':
+        begin
+          A := ParseIpAddressStr(F[1]);
+          B := ParseIpAddressStr(F[2]);
+          Result := NetsJson(SummarizeAddressRange(A, B));
+        end;
+      'c':
+        begin
+          Nets := nil;
+          if (Length(F) > 1) and (F[1] <> '') then
+            Parts := F[1].Split([','])
+          else
+            Parts := nil;
+          SetLength(Nets, Length(Parts));
+          for I := 0 to High(Parts) do
+            Nets[I] := ParseIpNetworkStr(Parts[I]);
+          Result := NetsJson(CollapseAddresses(Nets));
+        end;
+    else
+      Result := 'unknown case kind ' + F[0];
+    end;
+  except
+    on E: Exception do
+      Result := 'E:' + ExcName(E) + ':' + E.Message;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to IpCaseCount - 1 do
+  begin
+    Got := RunIpCase(IpCases[I]);
+    if Got <> IpExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 25 then
+        WriteLn('golden ', I, ': ', Copy(IpCases[I], 1, 200), LineEnding,
+          '  got      ', Copy(Got, 1, 300), LineEnding,
+          '  expected ', Copy(IpExpected[I], 1, 300));
+    end;
+    Check(Got = IpExpected[I], 'ipaddress golden ' + IntToStr(I));
   end;
 end;
 
@@ -687,6 +863,8 @@ begin
   ResetCatch;
   try ParseIpAddressStr('nope'); except on E: Exception do begin Caught := True; EMsg := E.ClassName + ':' + E.Message; end; end;
   CheckStr('EIpError:''nope'' does not appear to be an IPv4 or IPv6 address', EMsg, 'dispatch addr fail golden');
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

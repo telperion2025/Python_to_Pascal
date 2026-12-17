@@ -867,6 +867,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   'empty iterable'; 10,844 CPython 3.12.13-recorded goldens
   (src/functools_goldens.py); 10,882/10,882 tests; functools
   promoted from usable to solid.
+  **IpAddress depth pass 2026-12-17**: lazy network iteration,
+  hosts() and subnets(); indexing; address +/- int; int();
+  v4/v6_int_to_packed; summarize_address_range and
+  collapse_addresses; Add128 no longer traps on carry under -Co;
+  5961 CPython 3.12.13-recorded goldens (src/ipaddress_goldens.py);
+  6484/6484 tests; ipaddress promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
