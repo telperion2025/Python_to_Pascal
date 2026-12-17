@@ -855,6 +855,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   compares; 4000 CPython 3.12.13-recorded goldens
   (src/bisect_goldens.py); 4044/4044 tests; bisect promoted from
   usable to solid.
+  **PyOperator depth pass 2026-12-17**: bitwise, in-place, concat,
+  delitem, pos/not/invert and methodcaller (method registry with
+  list/dict/str built-ins); float floordiv/mod fixed (exact fmod);
+  6110 CPython 3.12.13-recorded goldens (src/operator_goldens.py);
+  6165/6165 tests; operator promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

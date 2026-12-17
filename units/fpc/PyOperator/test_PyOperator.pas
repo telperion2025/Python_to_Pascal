@@ -1,14 +1,20 @@
 program test_PyOperator;
 
 { Console test runner for PyOperator. Expected values from
-  real CPython 3.12 operator probed 2026-12-12. Exits 0 on
-  success, 1 on failure. }
+  real CPython 3.12 operator probed 2026-12-12. Since 2026-12-17
+  operator_goldens.inc (src/operator_goldens.py, recorded from
+  CPython 3.12.13) also drives the unary, bitwise, concat, delitem
+  and in-place operators and methodcaller over the value pool,
+  including their error paths; TestGoldens checks them all. Exits 0
+  on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
   SysUtils, PyTypes, Json, PyOperator;
+
+{$I operator_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -67,6 +73,164 @@ end;
 procedure ExpectErr(const What, ExpMsg: string);
 begin
   CheckStr(ExpMsg, EMsg, What + ' msg');
+end;
+
+{ --- CPython-recorded goldens (operator_goldens.inc) --- }
+
+function ExcName(E: Exception): string;
+begin
+  if E is EOperatorTypeError then Result := 'TypeError'
+  else if E is EOperatorValueError then Result := 'ValueError'
+  else if E is EOperatorIndexError then Result := 'IndexError'
+  else if E is EOperatorKeyError then Result := 'KeyError'
+  else if E is EOperatorAttributeError then Result := 'AttributeError'
+  else if E is EOperatorZeroDivisionError then Result := 'ZeroDivisionError'
+  else Result := E.ClassName;
+end;
+
+function GKey(const F: string): TItemKey;
+var
+  P: TStringArray;
+  St, Sp, Se: Int64;
+begin
+  case F[1] of
+    'i': Result := IntKeyOf(StrToInt64(Copy(F, 2, MaxInt)));
+    's': Result := StrKeyOf(JsonParse(Copy(F, 2, MaxInt)).StringValue);
+  else
+    begin
+      P := Copy(F, 2, MaxInt).Split([',']);
+      St := 0; Sp := 0; Se := 1;
+      if P[0] <> 'N' then St := StrToInt64(P[0]);
+      if P[1] <> 'N' then Sp := StrToInt64(P[1]);
+      if P[2] <> 'N' then Se := StrToInt64(P[2]);
+      Result := SliceKeyOf(SliceFull(St, Sp, Se, P[0] <> 'N', P[1] <> 'N',
+        P[2] <> 'N'));
+    end;
+  end;
+end;
+
+function RunInplace(const Op: string; var A: TJsonValue;
+  const B: TJsonValue): TJsonValue;
+begin
+  case Op of
+    'iadd': Result := OpIAdd(A, B);
+    'isub': Result := OpISub(A, B);
+    'imul': Result := OpIMul(A, B);
+    'itruediv': Result := OpITrueDiv(A, B);
+    'ifloordiv': Result := OpIFloorDiv(A, B);
+    'imod': Result := OpIMod(A, B);
+    'ipow': Result := OpIPow(A, B);
+    'iand': Result := OpIAnd(A, B);
+    'ior': Result := OpIOr(A, B);
+    'ixor': Result := OpIXor(A, B);
+    'ilshift': Result := OpILShift(A, B);
+    'irshift': Result := OpIRShift(A, B);
+    'imatmul': Result := OpIMatMul(A, B);
+    'iconcat': Result := OpIConcat(A, B);
+  else
+    raise Exception.Create('unknown op ' + Op);
+  end;
+end;
+
+function RunOperatorCase(const C: string): string;
+var
+  F: TStringArray;
+  A, B, R, ArgsV, KwV: TJsonValue;
+  MC: TMethodCaller;
+  KwNames: TStringArray;
+  I: Integer;
+begin
+  F := C.Split(['`']);
+  try
+    case F[0] of
+      'u':
+        begin
+          A := JsonParse(F[2]);
+          case F[1] of
+            'not_': R := JsonBool(OpNot(A));
+            'pos': R := OpPos(A);
+            'invert': R := OpInvert(A);
+          else
+            R := OpInv(A);
+          end;
+          Result := JsonDump(R, -1, True);
+        end;
+      'b':
+        begin
+          A := JsonParse(F[2]);
+          B := JsonParse(F[3]);
+          case F[1] of
+            'and_': R := OpAnd(A, B);
+            'or_': R := OpOr(A, B);
+            'xor': R := OpXor(A, B);
+            'lshift': R := OpLShift(A, B);
+            'rshift': R := OpRShift(A, B);
+            'matmul': R := OpMatMul(A, B);
+            'floordiv': R := OpFloorDiv(A, B);
+            'mod': R := OpMod(A, B);
+          else
+            R := OpConcat(A, B);
+          end;
+          Result := JsonDump(R, -1, True);
+        end;
+      'i':
+        begin
+          A := JsonParse(F[2]);
+          B := JsonParse(F[3]);
+          R := RunInplace(F[1], A, B);
+          Result := JsonDump(R, -1, True) + '`' + JsonDump(A, -1, True);
+        end;
+      'd':
+        begin
+          A := JsonParse(F[1]);
+          OpDelItem(A, GKey(F[2]));
+          Result := 'null`' + JsonDump(A, -1, True);
+        end;
+      'm':
+        begin
+          ArgsV := JsonParse(F[2]);
+          KwV := JsonParse(F[3]);
+          A := JsonParse(F[4]);
+          KwNames := nil;
+          SetLength(KwNames, Length(KwV.Keys));
+          for I := 0 to High(KwV.Keys) do
+            KwNames[I] := KwV.Keys[I];
+          MC := TMethodCaller.CreateKw(F[1], ArgsV.Items, KwNames, KwV.Values);
+          try
+            R := MC.Call(A);
+          finally
+            MC.Free;
+          end;
+          Result := JsonDump(R, -1, True) + '`' + JsonDump(A, -1, True);
+        end;
+    else
+      raise Exception.Create('unknown case ' + F[0]);
+    end;
+  except
+    on E: EOperatorError do
+      Result := 'E:' + ExcName(E) + ':' + E.Message;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to OperatorCaseCount - 1 do
+  begin
+    Got := RunOperatorCase(OperatorCases[I]);
+    if Got <> OperatorExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 25 then
+        WriteLn('golden ', I, ': ', Copy(OperatorCases[I], 1, 160), LineEnding,
+          '  got      ', Copy(Got, 1, 300), LineEnding,
+          '  expected ', Copy(OperatorExpected[I], 1, 300));
+    end;
+    Check(Got = OperatorExpected[I], 'operator golden ' + IntToStr(I));
+  end;
 end;
 
 begin
@@ -231,6 +395,8 @@ begin
   Lst := JsonArray([JsonInt(1)]);
   Dct := JsonArray([JsonInt(1)]);
   Check(OpIsNot(Lst, Dct), 'is_not distinct lists golden');
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
