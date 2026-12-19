@@ -146,7 +146,7 @@ REPO_MODULES = {
     "contextvars": ("ContextVars", "subset", "ContextVar tokens + copy/run over explicit contexts; single-context model; see NOTICE"),
     "gc": ("Gc", "subset", "thresholds/flags/collect counters; no-op collector model; see NOTICE"),
     "locale": ("Locale", "subset", "C/POSIX setlocale/getlocale/preferred encoding; see NOTICE"),
-    "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize over injected streams; explicit registration; see NOTICE"),
+    "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE"),
     "typing": ("Typing", "subset", "type-expression data model with CPython reprs/origins/args; see NOTICE"),
     "sysconfig": ("Sysconfig", "subset", "get_platform/paths/config vars core; prefix from env or exe dir; see NOTICE"),
     "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
@@ -170,11 +170,11 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse base64 binascii bisect calendar cmath collections colorsys configparser csv difflib fnmatch fractions
+    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser csv difflib fnmatch fractions
         genericpath graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap tomllib urllib wave""",
-    "usable": """abc array ast cmd code codecs concurrent
+    "usable": """abc array ast code codecs concurrent
         contextlib contextvars copy copyreg dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput getpass glob
         gzip http inspect itertools logging

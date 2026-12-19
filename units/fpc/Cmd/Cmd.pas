@@ -8,7 +8,12 @@ unit Cmd;
   onecmd/emptyline/default dispatch, help generation
   (do_help with documented/undocumented/misc topics and
   columnize layout), and completion helpers
-  (completenames/complete/completedefault).
+  (completenames/complete/completedefault). parseline uses
+  str.strip() (Unicode whitespace), columnize and the help
+  ruler count codepoints, and a last input line without a
+  newline is read as a line, as readline() does. Checked
+  against 2300 goldens recorded from CPython 3.12.13
+  (src/cmd_goldens.py).
 
   Documented gaps and adaptations:
   - Commands are registered explicitly with
@@ -31,8 +36,9 @@ unit Cmd;
     a trailing prompt with no newline (CPython's
     input() variant prints a newline on EOFError; the
     stream variant does not).
-  - Columnize uses display width 80 fixed (CPython
-    queries the terminal size). }
+  - Columnize is public with displaywidth defaulting to 80
+    as in CPython; help listings use 79 as CPython's
+    print_topics does. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -93,8 +99,6 @@ type
     function IsIdentChar(C: Char): Boolean;
     function ReadLoopLine(out Line: string): Boolean;
     procedure WriteToOutput(const S: string);
-    procedure Columnize(const List: TStringArrayT;
-      DisplayWidth: Integer);
     procedure PrintTopics(const Header: string;
       const Cmds: TStringArrayT);
     function DoHelp(const Arg: string): Boolean;
@@ -132,6 +136,9 @@ type
     function Complete(const Text, Line: string;
       BegIdx, EndIdx: Integer): TStringArrayT;
     function GetNames: TStringArrayT;
+    { columnize(list, displaywidth=80): widths count codepoints }
+    procedure Columnize(const List: TStringArrayT;
+      DisplayWidth: Integer = 80);
     procedure CmdLoop(const IntroText: string = '');
     function DoEOF(const Arg: string): Boolean;
     property Prompt: string read FPrompt write FPrompt;
@@ -357,17 +364,77 @@ begin
   Result := Pos(C, IdentChars) > 0;
 end;
 
+function Utf8Len(B: Byte): Integer;
+begin
+  if B < $80 then
+    Result := 1
+  else if (B >= $C0) and (B <= $DF) then
+    Result := 2
+  else if (B >= $E0) and (B <= $EF) then
+    Result := 3
+  else if (B >= $F0) and (B <= $F7) then
+    Result := 4
+  else
+    Result := 1;
+end;
+
+function CpDecode(const S: string; I: Integer; out L: Integer): Cardinal;
+var
+  K: Integer;
+begin
+  L := Utf8Len(Byte(S[I]));
+  if I + L - 1 > Length(S) then
+    L := Length(S) - I + 1;
+  if L = 1 then
+    Exit(Byte(S[I]));
+  Result := Byte(S[I]) and ($FF shr (L + 1));
+  for K := 1 to L - 1 do
+    Result := (Result shl 6) or (Byte(S[I + K]) and $3F);
+end;
+
+{ len() of a UTF-8 string: codepoints }
+function CpLength(const S: string): Integer;
+var
+  I, L: Integer;
+begin
+  Result := 0;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    CpDecode(S, I, L);
+    Inc(I, L);
+    Inc(Result);
+  end;
+end;
+
+{ str.isspace() }
+function IsPySpaceCp(C: Cardinal): Boolean;
+begin
+  case C of
+    $09..$0D, $1C..$20, $85, $A0, $1680, $2000..$200A, $2028, $2029,
+    $202F, $205F, $3000: Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+{ str.strip(): Unicode whitespace at both ends }
 function TrimWs(const S: string): string;
 var
-  A, B: Integer;
+  A, B, L, P: Integer;
 begin
   A := 1;
-  B := Length(S);
-  while (A <= B) and (S[A] <= ' ') do
-    Inc(A);
-  while (B >= A) and (S[B] <= ' ') do
-    Dec(B);
-  if A > B then
+  while (A <= Length(S)) and IsPySpaceCp(CpDecode(S, A, L)) do
+    Inc(A, L);
+  B := A - 1;  { last byte of the last non-space codepoint }
+  P := A;
+  while P <= Length(S) do
+  begin
+    if not IsPySpaceCp(CpDecode(S, P, L)) then
+      B := P + L - 1;
+    Inc(P, L);
+  end;
+  if B < A then
     Exit('');
   Result := Copy(S, A, B - A + 1);
 end;
@@ -486,7 +553,13 @@ begin
   begin
     N := FInput.Read(B, 1);
     if N = 0 then
-      Exit;
+    begin
+      { readline() returns a last line without its newline; only a
+        read at end of input with nothing gathered is EOF }
+      if (I = 0) and (Line = '') then
+        Exit;
+      Break;
+    end;
     Bytes[I] := B;
     Inc(I);
     if B = 10 then
@@ -584,8 +657,8 @@ begin
         Idx2 := Row + NRows * Col;
         if Idx2 >= Size then
           Break;
-        if Length(List[Idx2]) > ColWidth then
-          ColWidth := Length(List[Idx2]);
+        if CpLength(List[Idx2]) > ColWidth then
+          ColWidth := CpLength(List[Idx2]);
       end;
       ColWidths[Col] := ColWidth;
       Inc(TotWidth, ColWidth + 2);
@@ -621,8 +694,10 @@ begin
       SetLength(Texts, Length(Texts) - 1);
     for K := 0 to High(Texts) do
     begin
-      while Length(Texts[K]) < ColWidths[K] do
-        Texts[K] := Texts[K] + ' ';
+      { str.ljust counts codepoints }
+      if CpLength(Texts[K]) < ColWidths[K] then
+        Texts[K] := Texts[K] + StringOfChar(' ',
+          ColWidths[K] - CpLength(Texts[K]));
     end;
     Line := '';
     for K := 0 to High(Texts) do
@@ -645,7 +720,7 @@ begin
   WriteToOutput(Header + #10);
   if Ruler <> '' then
   begin
-    for I := 1 to Length(Header) do
+    for I := 1 to CpLength(Header) do
       WriteToOutput(Ruler);
     WriteToOutput(#10);
   end;

@@ -8,7 +8,9 @@ program test_Cmd;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, Cmd;
+  SysUtils, Classes, Cmd, Json;
+
+{$I cmd_goldens.inc}
 
 type
   TMyCmd = class(TCmd)
@@ -60,6 +62,187 @@ procedure CheckStr(const Expected, Actual: string; const What: string);
 begin
   Check(Expected = Actual,
     What + Format(' (expected [%s], got [%s])', [Expected, Actual]));
+end;
+
+
+{ ---- CPython 3.12.13 goldens (src/cmd_goldens.py) ---- }
+
+type
+  TGCmd = class(TCmd)
+  private
+    procedure Emit(const Name, Arg: string);
+  public
+    function DoGreet(const Arg: string): Boolean;
+    function DoAdd(const Arg: string): Boolean;
+    function DoQuitG(const Arg: string): Boolean;
+    function DoEOFG(const Arg: string): Boolean;
+    function DoShell(const Arg: string): Boolean;
+    function DoXY(const Arg: string): Boolean;
+    function DoA1(const Arg: string): Boolean;
+    function DoLonger(const Arg: string): Boolean;
+    function DoZ(const Arg: string): Boolean;
+    procedure RegisterPool(const Name, Doc: string);
+  end;
+
+procedure TGCmd.Emit(const Name, Arg: string);
+var
+  S: string;
+begin
+  S := Name + '[' + Arg + ']' + #10;
+  StdOut.Write(S[1], Length(S));
+end;
+
+function TGCmd.DoGreet(const Arg: string): Boolean;
+begin Emit('greet', Arg); Result := Arg = 'stop'; end;
+function TGCmd.DoAdd(const Arg: string): Boolean;
+begin Emit('add', Arg); Result := Arg = 'stop'; end;
+function TGCmd.DoQuitG(const Arg: string): Boolean;
+begin Emit('quit', Arg); Result := True; end;
+function TGCmd.DoEOFG(const Arg: string): Boolean;
+begin Emit('EOF', Arg); Result := True; end;
+function TGCmd.DoShell(const Arg: string): Boolean;
+begin Emit('shell', Arg); Result := Arg = 'stop'; end;
+function TGCmd.DoXY(const Arg: string): Boolean;
+begin Emit('x_y', Arg); Result := Arg = 'stop'; end;
+function TGCmd.DoA1(const Arg: string): Boolean;
+begin Emit('a1', Arg); Result := Arg = 'stop'; end;
+function TGCmd.DoLonger(const Arg: string): Boolean;
+begin Emit('longer_command_name', Arg); Result := Arg = 'stop'; end;
+function TGCmd.DoZ(const Arg: string): Boolean;
+begin Emit('z', Arg); Result := Arg = 'stop'; end;
+
+procedure TGCmd.RegisterPool(const Name, Doc: string);
+begin
+  if Name = 'greet' then RegisterCommand(Name, @DoGreet, Doc)
+  else if Name = 'add' then RegisterCommand(Name, @DoAdd, Doc)
+  else if Name = 'quit' then RegisterCommand(Name, @DoQuitG, Doc)
+  else if Name = 'EOF' then RegisterCommand(Name, @DoEOFG, Doc)
+  else if Name = 'shell' then RegisterCommand(Name, @DoShell, Doc)
+  else if Name = 'x_y' then RegisterCommand(Name, @DoXY, Doc)
+  else if Name = 'a1' then RegisterCommand(Name, @DoA1, Doc)
+  else if Name = 'longer_command_name' then RegisterCommand(Name, @DoLonger, Doc)
+  else if Name = 'z' then RegisterCommand(Name, @DoZ, Doc)
+  else raise Exception.Create('pool name ' + Name);
+end;
+
+function StrOrEmpty(const V: TJsonValue): string;
+begin
+  if V.Kind = jkString then
+    Result := V.StringValue
+  else
+    Result := '';
+end;
+
+function OutText(S: TStringStream): string;
+begin
+  Result := S.DataString;
+end;
+
+function RunCmdCase(const C: TJsonValue): string;
+var
+  K, Doc: string;
+  Inp, Outp: TStringStream;
+  G: TGCmd;
+  Cmds, Docs, Topics, L: TJsonValue;
+  I, J: Integer;
+  List: TStringArrayT;
+  CmdName, Arg, Rest: string;
+begin
+  K := JsonGet(C, 'k').StringValue;
+  Outp := TStringStream.Create('');
+  Inp := TStringStream.Create('');
+  try
+    if K = 'loop' then
+    begin
+      Inp.Free;
+      Inp := TStringStream.Create(JsonGet(C, 'in').StringValue);
+    end;
+    G := TGCmd.Create(Inp, Outp);
+    try
+      if K = 'col' then
+      begin
+        L := JsonGet(C, 'l');
+        List := nil;
+        SetLength(List, Length(L.Items));
+        for I := 0 to High(L.Items) do
+          List[I] := L.Items[I].StringValue;
+        G.Columnize(List, JsonGet(C, 'w').IntValue);
+        Exit(OutText(Outp));
+      end;
+      if K = 'parse' then
+      begin
+        if JsonGet(C, 'sh').BoolValue then
+          G.RegisterPool('shell', '');
+        if G.ParseLine(JsonGet(C, 'line').StringValue, CmdName, Arg, Rest) then
+          Exit(JsonDump(JsonArray([JsonString(CmdName), JsonString(Arg),
+            JsonString(Rest)])))
+        else
+          Exit(JsonDump(JsonArray([JsonNull, JsonNull, JsonString(Rest)])));
+      end;
+      Cmds := JsonGet(C, 'cmds');
+      if K = 'names' then
+      begin
+        for I := 0 to High(Cmds.Items) do
+          G.RegisterPool(Cmds.Items[I].StringValue, '');
+        List := G.CompleteNames(JsonGet(C, 't').StringValue);
+        L := JsonArray([]);
+        SetLength(L.Items, Length(List));
+        for I := 0 to High(List) do
+          L.Items[I] := JsonString(List[I]);
+        Exit(JsonDump(L));
+      end;
+      { loop }
+      Docs := JsonGet(C, 'docs');
+      for I := 0 to High(Cmds.Items) do
+      begin
+        Doc := '';
+        for J := 0 to High(Docs.Keys) do
+          if Docs.Keys[J] = Cmds.Items[I].StringValue then
+            Doc := Docs.Values[J].StringValue;
+        G.RegisterPool(Cmds.Items[I].StringValue, Doc);
+      end;
+      Topics := JsonGet(C, 'topics');
+      for I := 0 to High(Topics.Items) do
+        G.RegisterHelpTopic(Topics.Items[I].Items[0].StringValue,
+          Topics.Items[I].Items[1].StringValue);
+      G.Prompt := JsonGet(C, 'prompt').StringValue;
+      G.Intro := StrOrEmpty(JsonGet(C, 'intro'));
+      G.Ruler := JsonGet(C, 'ruler').StringValue;
+      G.DocLeader := JsonGet(C, 'doc_leader').StringValue;
+      G.DocHeader := JsonGet(C, 'doc_header').StringValue;
+      G.MiscHeader := JsonGet(C, 'misc_header').StringValue;
+      G.UndocHeader := JsonGet(C, 'undoc_header').StringValue;
+      G.NoHelp := JsonGet(C, 'nohelp').StringValue;
+      G.CmdLoop;
+      Result := OutText(Outp);
+    finally
+      G.Free;
+    end;
+  finally
+    Inp.Free;
+    Outp.Free;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to CmdCaseCount - 1 do
+  begin
+    Got := RunCmdCase(JsonParse(CmdCases[I]));
+    if Got <> CmdExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 12 then
+        WriteLn('golden ', I, ': ', Copy(CmdCases[I], 1, 400), LineEnding,
+          '  got      ', Copy(Got, 1, 600), LineEnding,
+          '  expected ', Copy(CmdExpected[I], 1, 600));
+    end;
+    Check(Got = CmdExpected[I], 'cmd golden ' + IntToStr(I));
+  end;
 end;
 
 begin
@@ -154,6 +337,8 @@ begin
   C.Free;
   InS.Free;
   OutS.Free;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
