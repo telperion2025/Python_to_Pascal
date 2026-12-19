@@ -8,7 +8,9 @@ program test_ReprLib;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, ReprLib;
+  SysUtils, PyTypes, Json, Pickle, ReprLib;
+
+{$I reprlib_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -43,6 +45,77 @@ begin
   SetLength(Result, Length(S));
   for I := 0 to High(S) do
     Result[I] := S[I];
+end;
+
+{ ---- CPython 3.12.13 goldens over the full value model
+  (src/reprlib_goldens.py): the value arrives pickled. ---- }
+
+function FromHex(const H: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(H) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(H, 2 * I + 1, 2));
+end;
+
+function RunReprCase(const C: string): string;
+var
+  J, Lim, Ind: TJsonValue;
+  V: TPickleValue;
+  Rp: TRepr;
+begin
+  J := JsonParse(C);
+  V := PickleLoads(FromHex(JsonGet(J, 'p').StringValue));
+  Lim := JsonGet(J, 'c');
+  Rp := TRepr.Create(Lim.Items[0].IntValue, Lim.Items[1].IntValue,
+    Lim.Items[2].IntValue, Lim.Items[3].IntValue, Lim.Items[4].IntValue,
+    Lim.Items[5].IntValue, Lim.Items[6].IntValue, Lim.Items[7].IntValue,
+    Lim.Items[8].IntValue, Lim.Items[9].IntValue, Lim.Items[10].IntValue,
+    JsonGet(J, 'f').StringValue);
+  try
+    Ind := JsonGet(J, 'i');
+    case Ind.Kind of
+      jkString:
+        begin
+          Rp.IndentMode := imText;
+          Rp.IndentText := Ind.StringValue;
+        end;
+      jkNumber: Rp.SetIndentInt(Ind.IntValue);
+    else
+      Rp.IndentMode := imNone;
+    end;
+    try
+      Result := Rp.Repr(V);
+    except
+      on E: EReprError do
+        Result := 'E:ValueError:' + E.Message;
+    end;
+  finally
+    Rp.Free;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to ReprCaseCount - 1 do
+  begin
+    Got := RunReprCase(ReprCases[I]);
+    if Got <> ReprExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 20 then
+        WriteLn('golden ', I, ': ', Copy(ReprCases[I], 1, 300), LineEnding,
+          '  got      ', Copy(Got, 1, 400), LineEnding,
+          '  expected ', Copy(ReprExpected[I], 1, 400));
+    end;
+    Check(Got = ReprExpected[I], 'reprlib golden ' + IntToStr(I));
+  end;
 end;
 
 function RangeList(N: Integer): TJsonValue;
@@ -175,6 +248,8 @@ begin
   CheckStr('[0, 1, 2, 3, 4, 5, ...]', ReprOf(RangeList(20)),
     'repr module golden');
   CheckStr(#39 + 'cafe' + #39, ReprOf(JsonString('cafe')), 'repr module str golden');
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
