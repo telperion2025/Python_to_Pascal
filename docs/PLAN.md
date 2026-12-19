@@ -968,6 +968,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   discards FHCRC unverified, reports zlib.error text, Python bytes repr;
   1500 CPython 3.12.13-recorded goldens (src/gzip_goldens.py);
   1522/1522 tests; gzip promoted from usable to solid.
+  **ZipApp depth pass 2026-12-19**: member order follows
+  sorted(rglob('*')) PurePath component order; 600 CPython
+  3.12.13-recorded goldens (src/zipapp_goldens.py); 621/621 tests;
+  zipapp promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

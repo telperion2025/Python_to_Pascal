@@ -200,6 +200,63 @@ begin
     Result := Source + '.pyz';
 end;
 
+{ sorted(source.rglob('*')): PurePath order compares the list of
+  path components (lowercased on Windows), not the joined string, so
+  'pkg/x' sorts before 'pkg.txt' and 'B' before 'a' on POSIX. }
+function PathLess(const A, B: string): Boolean;
+var
+  X, Y: string;
+  I, J, IA, JA: Integer;
+  CA, CB: string;
+begin
+  {$IFDEF WINDOWS}
+  X := LowerCase(A);
+  Y := LowerCase(B);
+  {$ELSE}
+  X := A;
+  Y := B;
+  {$ENDIF}
+  I := 1;
+  J := 1;
+  while True do
+  begin
+    if I > Length(X) + 1 then
+      Exit(J <= Length(Y) + 1);
+    if J > Length(Y) + 1 then
+      Exit(False);
+    IA := I;
+    while (I <= Length(X)) and (X[I] <> '/') do
+      Inc(I);
+    JA := J;
+    while (J <= Length(Y)) and (Y[J] <> '/') do
+      Inc(J);
+    CA := Copy(X, IA, I - IA);
+    CB := Copy(Y, JA, J - JA);
+    if CA <> CB then
+      Exit(CA < CB);
+    Inc(I);
+    Inc(J);
+  end;
+end;
+
+procedure SortPathOrder(L: TStringList);
+var
+  I, J: Integer;
+  T: string;
+begin
+  for I := 1 to L.Count - 1 do
+  begin
+    T := L[I];
+    J := I - 1;
+    while (J >= 0) and PathLess(T, L[J]) do
+    begin
+      L[J + 1] := L[J];
+      Dec(J);
+    end;
+    L[J + 1] := T;
+  end;
+end;
+
 procedure CollectEntries(const Dir: string;
   const Prefix: string;
   List: TStringList);
@@ -339,9 +396,8 @@ begin
   end;
   Entries := TStringList.Create;
   try
-    Entries.Sorted := True;
-    Entries.Duplicates := dupIgnore;
     CollectEntries(Source, '', Entries);
+    SortPathOrder(Entries);
     MemStream := TMemoryStream.Create;
     try
       if Compressed then
