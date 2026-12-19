@@ -8,7 +8,9 @@ program test_TimeIt;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, TimeIt;
+  SysUtils, Json, TimeIt;
+
+{$I timeit_goldens.inc}
 
 type
   TFakeClock = class
@@ -84,6 +86,165 @@ begin
   for I := 0 to High(V) do
     Clock.Values[I] := V[I];
   Clock.Idx := 0;
+end;
+
+
+{ ---- CPython 3.12.13 goldens (src/timeit_goldens.py): callable
+  stmt/setup over a scripted fake clock ---- }
+
+type
+  EGoldenBoom = class(Exception);
+
+  TGoldenTimeit = class
+    Clock: Double;
+    D: array of Double;
+    K, Calls, Boom: Int64;
+    SetupAdvance: Double;
+    Log: TJsonValue;
+    function Now: Double;
+    procedure Stmt;
+    procedure Setup;
+    procedure OnRange(Number: Int64; TimeTaken: Double);
+    procedure Push(const V: TJsonValue);
+  end;
+
+function TGoldenTimeit.Now: Double;
+begin
+  Result := Clock;
+end;
+
+procedure TGoldenTimeit.Stmt;
+begin
+  Inc(Calls);
+  if (Boom > 0) and (Calls = Boom) then
+    raise EGoldenBoom.Create('boom@' + IntToStr(Boom));
+  Clock := Clock + D[K mod Length(D)];
+  Inc(K);
+end;
+
+procedure TGoldenTimeit.Setup;
+begin
+  Clock := Clock + SetupAdvance;
+end;
+
+procedure TGoldenTimeit.Push(const V: TJsonValue);
+begin
+  SetLength(Log.Items, Length(Log.Items) + 1);
+  Log.Items[High(Log.Items)] := V;
+end;
+
+procedure TGoldenTimeit.OnRange(Number: Int64; TimeTaken: Double);
+begin
+  Push(JsonArray([JsonString('cb'), JsonInt(Number), JsonNumber(TimeTaken)]));
+end;
+
+function NumF(const V: TJsonValue): Double;
+begin
+  if V.IsInt then
+    Result := V.IntValue
+  else
+    Result := V.NumberValue;
+end;
+
+function FloatsJson(const A: TTimeResultArray): TJsonValue;
+var
+  I: Integer;
+begin
+  Result := JsonArray([]);
+  SetLength(Result.Items, Length(A));
+  for I := 0 to High(A) do
+    Result.Items[I] := JsonNumber(A[I]);
+end;
+
+function RunTiCase(const Src: string): string;
+var
+  C, Ops, Op, DA: TJsonValue;
+  G: TGoldenTimeit;
+  T: TTimer;
+  I: Integer;
+  N: Int64;
+  Taken: Double;
+  K: string;
+  SetupP: TStmtProc;
+begin
+  C := JsonParse(Src);
+  G := TGoldenTimeit.Create;
+  try
+    G.Clock := NumF(JsonGet(C, 't0'));
+    DA := JsonGet(C, 'd');
+    SetLength(G.D, Length(DA.Items));
+    for I := 0 to High(DA.Items) do
+      G.D[I] := NumF(DA.Items[I]);
+    G.SetupAdvance := NumF(JsonGet(C, 's'));
+    if JsonGet(C, 'boom').Kind = jkNull then
+      G.Boom := 0
+    else
+      G.Boom := JsonGet(C, 'boom').IntValue;
+    G.Log := JsonArray([]);
+    if JsonGet(C, 'setup').BoolValue then
+      SetupP := @G.Setup
+    else
+      SetupP := nil;
+    T := TTimer.Create(@G.Stmt, SetupP, @G.Now);
+    try
+      Ops := JsonGet(C, 'ops');
+      for I := 0 to High(Ops.Items) do
+      begin
+        Op := Ops.Items[I];
+        K := Op.Items[0].StringValue;
+        try
+          if K = 'timeit' then
+            G.Push(JsonNumber(T.TimeIt(Op.Items[1].IntValue)))
+          else if K = 'repeat' then
+            G.Push(FloatsJson(T.RepeatTimes(Op.Items[1].IntValue,
+              Op.Items[2].IntValue)))
+          else if K = 'autorange' then
+          begin
+            if Op.Items[1].BoolValue then
+              Taken := T.AutoRange(N, @G.OnRange)
+            else
+              Taken := T.AutoRange(N);
+            G.Push(JsonArray([JsonInt(N), JsonNumber(Taken)]));
+          end
+          else if K = 'mtimeit' then
+            G.Push(JsonNumber(TimeitStmt(@G.Stmt, SetupP, @G.Now,
+              Op.Items[1].IntValue)))
+          else
+            G.Push(FloatsJson(RepeatStmt(@G.Stmt, SetupP, @G.Now,
+              Op.Items[1].IntValue, Op.Items[2].IntValue)));
+        except
+          on E: EGoldenBoom do
+            G.Push(JsonString('E:RuntimeError:' + E.Message));
+        end;
+      end;
+    finally
+      T.Free;
+    end;
+    Result := JsonDump(G.Log);
+  finally
+    G.Free;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to TiCaseCount - 1 do
+  begin
+    Got := RunTiCase(TiCases[I]);
+    if Got <> TiExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 10 then
+        WriteLn('golden ', I, ': ', Copy(TiCases[I], 1, 300), LineEnding,
+          '  got      ', Copy(Got, 1, 500), LineEnding,
+          '  expected ', Copy(TiExpected[I], 1, 500));
+    end;
+    Check(Got = TiExpected[I], 'timeit golden ' + IntToStr(I));
+  end;
 end;
 
 begin
@@ -166,6 +327,8 @@ begin
 
   Clock.Free;
   Ctr.Free;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
