@@ -899,6 +899,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   and StringX (surrogate repr); 3635 CPython 3.12.13-recorded goldens
   (src/pickletools_goldens.py); 3650/3650 tests; pickletools promoted
   from usable to solid.
+  **Sched depth pass 2026-12-19**: method (of object) time, delay and
+  action callbacks, the RLock as a recursive critical section, and
+  cancel matching by sequence; 1008 CPython 3.12.13-recorded goldens
+  over scripted clocks with nested enter/cancel/raise actions
+  (src/sched_goldens.py); 1033/1033 tests; sched promoted from usable
+  to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
