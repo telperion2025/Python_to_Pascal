@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 50 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 53 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 51 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 52 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -58,7 +58,7 @@ Total inventoried public module names: **212**.
 | `cgitb` | out of scope | — | — | not currently targeted | curated scope |
 | `chunk` | out of scope | — | — | not currently targeted | curated scope |
 | `cmath` | full | solid | CMath | all functions + constants incl. inf/nan special tables and errno rules; portable fdlibm libm; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `cmd` | subset | usable | Cmd | command loop/parseline/help/columnize over injected streams; explicit registration; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `cmd` | subset | solid | Cmd | command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `code` | subset | usable | Code | compile_command classification + interactive interpreter/console over injected runner per NOTICE | units/fpc + per-unit NOTICE/header |
 | `codecs` | subset | usable | Codecs | registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib; incremental buffering; namereplace/bz2/uu/quopri gaps per NOTICE | units/fpc + per-unit NOTICE/header |
 | `codeop` | out of scope | — | — | not currently targeted | curated scope |

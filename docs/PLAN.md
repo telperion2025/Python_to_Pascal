@@ -925,6 +925,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   OSError, AttributeError for unset comptype); 2200 CPython
   3.12.13-recorded reader/writer goldens (src/wave_goldens.py);
   2244/2244 tests; wave promoted from usable to solid.
+  **Cmd depth pass 2026-12-19**: str.strip() whitespace in parseline,
+  codepoint widths in columnize (public, displaywidth) and the help
+  ruler, last line without newline read as a line; 2300 CPython
+  3.12.13-recorded goldens (src/cmd_goldens.py: transcripts, columnize,
+  parseline, completenames); 2315/2315 tests; cmd promoted from usable
+  to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
