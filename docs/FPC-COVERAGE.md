@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 57 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 46 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 58 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 45 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -103,7 +103,7 @@ Total inventoried public module names: **212**.
 | `glob` | subset | solid | Glob | line-by-line _iglob translation: root_dir/recursive/hidden/escape; 6814 CPython goldens; no dir_fd/bytes | units/fpc + per-unit NOTICE/header |
 | `graphlib` | full | solid | GraphLib | TopologicalSorter for any node type (generic, hash/eq/repr functions) + CycleError; materialized static_order; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `grp` | out of scope | — | — | not currently targeted | curated scope |
-| `gzip` | subset | usable | GzipX | compress/decompress + GzipFile; mtime=0 byte-identical via libz | units/fpc + per-unit NOTICE/header |
+| `gzip` | subset | solid | GzipX | compress/decompress + GzipFile; byte-identical via libz; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `hashlib` | subset | solid | HashLib | MD5/SHA family/SHA3/SHAKE cores; no BLAKE2/OpenSSL-only digests | units/fpc + per-unit NOTICE/header |
 | `heapq` | full | solid | Heap | Double core + generic veneer (any type, comparator for key=) incl. merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `hmac` | subset | solid | HashLib | HMAC + compare_digest over THashState | units/fpc + per-unit NOTICE/header |

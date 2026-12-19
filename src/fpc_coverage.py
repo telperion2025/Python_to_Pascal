@@ -85,7 +85,7 @@ REPO_MODULES = {
     "subprocess": ("Subprocess", "subset", "TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE"),
     "sqlite3": ("Sqlite3", "subset", "DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE"),
     "configparser": ("ConfigParserX", "subset", "parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE"),
-    "gzip": ("GzipX", "subset", "compress/decompress + GzipFile; mtime=0 byte-identical via libz"),
+    "gzip": ("GzipX", "subset", "compress/decompress + GzipFile; byte-identical via libz; 1500 CPython goldens"),
     "zipfile": ("ZipFileX", "subset", "stored/deflated read/write, zip64 reading; no bzip2/lzma"),
     "tarfile": ("TarFileX", "subset", "USTAR/PAX/GNU + transparent gzip; in-memory model; see NOTICE"),
     "xml": ("ElemTree", "subset", "ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite"),
@@ -171,13 +171,13 @@ MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib filecmp fileinput fnmatch fractions
-        genericpath getpass glob graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
+        genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib wave""",
     "usable": """abc array ast code codecs concurrent
         contextlib copy copyreg dataclasses datetime dbm decimal
         email encodings enum
-        gzip http inspect itertools logging
+        http inspect itertools logging
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading

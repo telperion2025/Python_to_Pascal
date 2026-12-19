@@ -964,6 +964,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   '-' entries (one reader per FileInput, as sys.stdin); 800 scripted
   CPython 3.12.13-recorded goldens (src/fileinput_goldens.py);
   849/849 tests; fileinput promoted from usable to solid.
+  **GzipX depth pass 2026-12-19**: decompress strips NUL padding,
+  discards FHCRC unverified, reports zlib.error text, Python bytes repr;
+  1500 CPython 3.12.13-recorded goldens (src/gzip_goldens.py);
+  1522/1522 tests; gzip promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
