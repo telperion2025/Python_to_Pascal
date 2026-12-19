@@ -10,9 +10,9 @@ unit FileCmp;
   matching CPython's printed output.
 
   Deviations and Pascal adaptations (documented):
-  - Stat signatures use whole-second mtimes (CPython uses
-    float mtimes with sub-second resolution), so shallow
-    comparisons may equate files CPython would differ on.
+  - Stat signatures carry st_mtime as CPython's float
+    (seconds + nanoseconds * 1e-9) on Linux and Windows;
+    other UNIX hosts use whole seconds.
   - dircmp computes phases 0-3 eagerly in the constructor
     (CPython computes lazily on attribute access), so a
     missing directory raises from the constructor; phase 4
@@ -120,7 +120,7 @@ type
   TSig = record
     ModeType: Integer;
     Size: Int64;
-    Mtime: Int64;
+    Mtime: Double;  { os.stat().st_mtime: sec + nsec * 1e-9 }
   end;
 
   TSigArray = array of TSig;
@@ -165,6 +165,9 @@ var
 var
   SR: TSearchRec;
   FindRc: Integer;
+  {$IFDEF WINDOWS}
+  Ticks: Int64;
+  {$ENDIF}
 {$ENDIF}
 begin
   Result := False;
@@ -175,7 +178,11 @@ begin
     Exit(False);
   Sig.ModeType := St.st_mode and S_IFMT;
   Sig.Size := St.st_size;
-  Sig.Mtime := St.st_mtime;
+  {$IFDEF LINUX}
+  Sig.Mtime := Double(Int64(St.st_mtime)) + Double(Int64(St.st_mtime_nsec)) * 1e-9;
+  {$ELSE}
+  Sig.Mtime := Int64(St.st_mtime);
+  {$ENDIF}
   Result := True;
   {$ELSE}
   FindRc := FindFirst(Path, faAnyFile, SR);
@@ -188,12 +195,14 @@ begin
       Sig.ModeType := S_IFREG;
     Sig.Size := SR.Size;
     {$IFDEF WINDOWS}
-    { Whole seconds since the Unix epoch from the real FILETIME, as the
-      Unix branch uses st_mtime. (SR.Time is a packed DOS date with
+    { st_mtime from the real FILETIME (100 ns ticks), as CPython:
+      seconds + nanoseconds * 1e-9. (SR.Time is a packed DOS date with
       2-second resolution, not a TDateTime.) }
-    Sig.Mtime := ((Int64(SR.FindData.ftLastWriteTime.dwHighDateTime) shl 32)
-      or Int64(SR.FindData.ftLastWriteTime.dwLowDateTime)
-      - 116444736000000000) div 10000000;
+    Ticks := ((Int64(SR.FindData.ftLastWriteTime.dwHighDateTime) shl 32)
+      or Int64(SR.FindData.ftLastWriteTime.dwLowDateTime))
+      - 116444736000000000;
+    Sig.Mtime := Double(Ticks div 10000000) +
+      Double((Ticks mod 10000000) * 100) * 1e-9;
     {$ELSE}
     Sig.Mtime := Trunc((FileDateToDateTime(SR.Time) - UnixDateDelta) *
       SecsPerDay);

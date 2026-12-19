@@ -952,6 +952,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   '**' semantics, empty-first skip, hidden rules); 6814 CPython
   3.12.13-recorded goldens (src/glob_goldens.py); 6825/6825 tests;
   glob promoted from usable to solid.
+  **FileCmp depth pass 2026-12-19**: stat signatures use CPython's
+  float st_mtime (nanoseconds on Linux, 100 ns on Windows); 600 CPython
+  3.12.13-recorded tree-pair goldens (src/filecmp_goldens.py);
+  634/634 tests; filecmp promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
