@@ -143,7 +143,7 @@ REPO_MODULES = {
     "select": ("Selectors", "subset", "poll backend shared with selectors; see NOTICE"),
     "socketserver": ("SocketServer", "subset", "TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE"),
     "traceback": ("Traceback", "subset", "format_exception/only/tb/stack over explicit frame records; no capture; see NOTICE"),
-    "contextvars": ("ContextVars", "subset", "ContextVar tokens + copy/run over explicit contexts; single-context model; see NOTICE"),
+    "contextvars": ("ContextVars", "subset", "ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE"),
     "gc": ("Gc", "subset", "thresholds/flags/collect counters; no-op collector model; see NOTICE"),
     "locale": ("Locale", "subset", "C/POSIX setlocale/getlocale/preferred encoding; see NOTICE"),
     "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE"),
@@ -170,12 +170,12 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser csv difflib fnmatch fractions
+    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib fnmatch fractions
         genericpath graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap tomllib urllib wave""",
     "usable": """abc array ast code codecs concurrent
-        contextlib contextvars copy copyreg dataclasses datetime dbm decimal
+        contextlib copy copyreg dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput getpass glob
         gzip http inspect itertools logging
         mailbox mmap numbers os pathlib pickle platform

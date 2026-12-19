@@ -4,10 +4,15 @@ unit ContextVars;
   module (subset).
 
   Ported from CPython 3.12 Lib/contextvars.py documented
-  behaviour: ContextVar get/set/reset with tokens
-  (used-once and cross-context ValueError guards),
-  copy_context() snapshots, and Context.run() isolation
+  behaviour (Python/context.c): ContextVar get/set/reset
+  with tokens (used-once RuntimeError, different-ContextVar
+  and different-Context ValueErrors, in CPython's order),
+  Token.var/old_value (Token.MISSING), copy_context()
+  snapshots, Context() and its mapping API (ctx[var],
+  get, in, len, keys/values), and Context.run() isolation
   (recursive entry RuntimeError, restore-on-exception).
+  Checked against 1500 scripted goldens recorded from
+  CPython 3.12.13 (src/contextvars_goldens.py).
 
   Documented gaps and adaptations:
   - A single process-global current context is used
@@ -15,8 +20,10 @@ unit ContextVars;
     single-threaded explicit-context programming).
   - Values are TJsonValue; variable identity is object
     identity.
-  - Token/ContextVar reprs omit the CPython hex address
-    ('<ContextVar name=''v'' default=''dflt''>').
+  - Token/ContextVar/Context reprs omit the CPython hex
+    address ('<ContextVar name=''v'' default=''dflt''>').
+  - Keys/Values return insertion order; CPython's Context is
+    a hash array mapped trie iterated in hash order.
   - Hamcrest-style generators/coroutines are not in
     scope: Run takes an explicit TContextProc callback.
 
@@ -33,6 +40,8 @@ uses
 type
   EContextVarsError = class(Exception);
   EContextVarsLookupError = class(EContextVarsError);
+  { CPython's KeyError (a LookupError) from ctx[var] }
+  EContextVarsKeyError = class(EContextVarsLookupError);
   EContextVarsRuntimeError = class(EContextVarsError);
   EContextVarsValueError = class(EContextVarsError);
 
@@ -41,6 +50,8 @@ type
   TContextToken = class;
 
   TContextProc = procedure(Arg: Pointer) of object;
+  TContextVarArray = array of TContextVar;
+  TJsonValueArrayCV = array of TJsonValue;
 
   TContextVar = class
   private
@@ -72,6 +83,9 @@ type
       const AOldValue: TJsonValue; HadValue: Boolean;
       AContext: TContext);
     function TokenRepr: string;
+    { Token.old_value: HasOldValue is False for Token.MISSING }
+    function HasOldValue: Boolean;
+    function OldValue: TJsonValue;
     property VarRef: TContextVar read FVar;
     property Used: Boolean read FUsed;
   end;
@@ -96,6 +110,14 @@ type
     procedure Run(Proc: TContextProc; Arg: Pointer);
     function LookupValue(V: TContextVar;
       out Val: TJsonValue): Boolean;
+    { the Mapping API: ctx[var] (EContextVarsKeyError), get,
+      in, len, keys, values }
+    function GetItem(V: TContextVar): TJsonValue;
+    function GetOr(V: TContextVar; const Default: TJsonValue): TJsonValue;
+    function Contains(V: TContextVar): Boolean;
+    function Count: Integer;
+    function Keys: TContextVarArray;
+    function Values: TJsonValueArrayCV;
   end;
 
 function CurrentContext: TContext;
@@ -170,10 +192,10 @@ function TContextVar.GetOr(const Fallback: TJsonValue): TJsonValue;
 var
   Val: TJsonValue;
 begin
+  { ContextVar.get(default): an explicit default wins over the
+    variable's own default (context.c contextvar_get) }
   if GetCurrent.LookupValue(Self, Val) then
     Exit(Val);
-  if FHasDefault then
-    Exit(FDefault);
   Result := Fallback;
 end;
 
@@ -197,6 +219,10 @@ begin
   if Token.FUsed then
     raise EContextVarsRuntimeError.Create(Format(
       '%s has already been used once',
+      [Token.TokenRepr]));
+  if Token.FVar <> Self then
+    raise EContextVarsValueError.Create(Format(
+      '%s was created by a different ContextVar',
       [Token.TokenRepr]));
   if Token.FContext <> GetCurrent then
     raise EContextVarsValueError.Create(Format(
@@ -296,6 +322,59 @@ begin
   SetLength(FValues, Length(FValues) - 1);
 end;
 
+function TContext.GetItem(V: TContextVar): TJsonValue;
+begin
+  if not LookupValue(V, Result) then
+    raise EContextVarsKeyError.Create(V.VarRepr);
+end;
+
+function TContext.GetOr(V: TContextVar;
+  const Default: TJsonValue): TJsonValue;
+begin
+  if not LookupValue(V, Result) then
+    Result := Default;
+end;
+
+function TContext.Contains(V: TContextVar): Boolean;
+begin
+  Result := FindEntry(V) >= 0;
+end;
+
+function TContext.Count: Integer;
+begin
+  Result := Length(FValues);
+end;
+
+function TContext.Keys: TContextVarArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FValues));
+  for I := 0 to High(FValues) do
+    Result[I] := FValues[I].VarRef;
+end;
+
+function TContext.Values: TJsonValueArrayCV;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FValues));
+  for I := 0 to High(FValues) do
+    Result[I] := FValues[I].Value;
+end;
+
+function TContextToken.HasOldValue: Boolean;
+begin
+  Result := FHadValue;
+end;
+
+function TContextToken.OldValue: TJsonValue;
+begin
+  Result := FOldValue;
+end;
+
 function TContext.CopyContext: TContext;
 var
   I: Integer;
@@ -312,7 +391,7 @@ var
 begin
   if FEntered then
     raise EContextVarsRuntimeError.Create(
-      'cannot enter context: <Context> is already entered');
+      'cannot enter context: <_contextvars.Context object> is already entered');
   Prev := GetCurrent;
   FEntered := True;
   GCurrent := Self;
