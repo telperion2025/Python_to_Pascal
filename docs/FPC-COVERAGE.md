@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 52 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 51 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 53 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 50 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -215,7 +215,7 @@ Total inventoried public module names: **212**.
 | `this` | out of scope | — | — | not currently targeted | curated scope |
 | `threading` | subset | usable | Threading | Thread/Lock/RLock/Event/Condition/Semaphore/Barrier/Timer/local over FPC threads; method-pointer targets, cthreads-first per NOTICE | units/fpc + per-unit NOTICE/header |
 | `time` | RTL already | — | SysUtils/DateUtils + Time | time primitives shipped; no unified Python time API match | curated FPC RTL/FCL |
-| `timeit` | subset | usable | TimeIt | Timer/repeat/autorange with injectable clock; callable statements only; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `timeit` | subset | solid | TimeIt | Timer/timeit/repeat/autorange with injectable clock; callable statements only, no CLI; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tkinter` | out of scope | — | — | not currently targeted | curated scope |
 | `token` | out of scope | — | — | not currently targeted | curated scope |
 | `tokenize` | out of scope | — | — | not currently targeted | curated scope |
