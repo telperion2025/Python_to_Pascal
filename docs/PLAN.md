@@ -886,6 +886,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   (restkey/restval, extrasaction); 4200 CPython 3.12.13-recorded
   goldens (src/csv_goldens.py); 4261/4261 tests; csv promoted from
   usable to solid.
+  **HtmlParser depth pass 2026-12-19**: re-transliterated from
+  CPython 3.12.13's html/parser.py (HTML5 comment, tag-end and
+  RAWTEXT/RCDATA rules, scripting, _set_support_cdata) with
+  backtracking-exact scanners for its regexes; 2808 CPython
+  3.12.13-recorded event-stream goldens (src/htmlparser_goldens.py);
+  2831/2831 tests; html.parser promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

@@ -99,7 +99,7 @@ REPO_MODULES = {
     "quopri": ("Quopri", "subset", "b2a_qp/a2b_qp transliteration over TByteArray; no istext=False"),
     "string": ("StringX", "subset", "constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE"),
     "html": ("Html", "subset", "escape/unescape full table; byte-counted candidate limit"),
-    "html.parser": ("HtmlParser", "subset", "HTMLParser events + naive tree builder; see NOTICE"),
+    "html.parser": ("HtmlParser", "full", "HTMLParser transliterated from 3.12.13 (RAWTEXT/RCDATA, scripting, CDATA toggle, getpos); naive tree builder; see NOTICE"),
     "ipaddress": ("IpAddress", "subset", "addresses, networks, interfaces; lazy iter/hosts/subnets, indexing, address arithmetic, collapse/summarize; Hi/Lo ints; see NOTICE"),
     "urllib": ("UrlParser", "subset", "urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred"),
     "math": ("MathX", "subset", "full scope with documented BigNum/overload deviations"),
@@ -171,13 +171,13 @@ MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath collections colorsys configparser csv difflib fnmatch fractions
-        genericpath graphlib hashlib heapq functools hmac html ipaddress json lzma math mimetypes netrc ntpath
+        genericpath graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator plistlib posixpath quopri random re secrets shlex stat statistics string
         stringprep struct textwrap tomllib urllib""",
     "usable": """abc array ast cmd code codecs concurrent
         contextlib contextvars copy copyreg dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput getpass glob
-        gzip html.parser http inspect itertools logging
+        gzip http inspect itertools logging
         mailbox mmap numbers os pathlib pickle pickletools platform
         pprint reprlib sched select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading timeit

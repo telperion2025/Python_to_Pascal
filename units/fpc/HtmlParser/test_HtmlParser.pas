@@ -1,14 +1,18 @@
 program test_HtmlParser;
 
 { Console test runner for HtmlParser. Expected event sequences
-  from real CPython 3.12 html.parser (probed 2026-12-11).
+  from real CPython 3.12 html.parser: the hand-written checks were
+  probed 2026-12-11, and htmlparser_goldens.inc is recorded from
+  CPython 3.12.13 by src/htmlparser_goldens.py.
   Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, HtmlParser;
+  SysUtils, Classes, PyTypes, TestKit, Json, HtmlParser;
+
+{$I htmlparser_goldens.inc}
 
 type
   TRecorder = class(THTMLParser)
@@ -118,6 +122,211 @@ begin
   Add('unkdecl:' + Data + PosStr(Self));
 end;
 
+{ ---- CPython 3.12.13 goldens ---- }
+
+type
+  TGoldenRec = class(THTMLParser)
+  public
+    Ev: array of TJsonValue;
+    procedure Push(V: TJsonValue);
+    procedure P(const Kind, Text: string);
+    function AttrsJ(const Names, Values: TStringArray;
+      const Has: array of Boolean): TJsonValue;
+    procedure HandleStartTag(const Tag: string;
+      const AttrNames, AttrValues: TStringArray;
+      const AttrHasValues: array of Boolean); override;
+    procedure HandleStartEndTag(const Tag: string;
+      const AttrNames, AttrValues: TStringArray;
+      const AttrHasValues: array of Boolean); override;
+    procedure HandleEndTag(const Tag: string); override;
+    procedure HandleData(const Data: string); override;
+    procedure HandleComment(const Data: string); override;
+    procedure HandleDecl(const Data: string); override;
+    procedure HandlePi(const Data: string); override;
+    procedure HandleEntityRef(const Name: string); override;
+    procedure HandleCharRef(const Name: string); override;
+    procedure UnknownDecl(const Data: string); override;
+  end;
+
+procedure TGoldenRec.Push(V: TJsonValue);
+begin
+  SetLength(Ev, Length(Ev) + 1);
+  Ev[High(Ev)] := V;
+end;
+
+procedure TGoldenRec.P(const Kind, Text: string);
+begin
+  Push(JsonArray([JsonString(Kind), JsonString(Text),
+    JsonInt(GetPosLine), JsonInt(GetPosCol)]));
+end;
+
+function TGoldenRec.AttrsJ(const Names, Values: TStringArray;
+  const Has: array of Boolean): TJsonValue;
+var
+  I: Integer;
+  V: TJsonValue;
+begin
+  Result := JsonArray([]);
+  SetLength(Result.Items, Length(Names));
+  for I := 0 to High(Names) do
+  begin
+    if Has[I] then
+      V := JsonString(Values[I])
+    else
+      V := JsonNull;
+    Result.Items[I] := JsonArray([JsonString(Names[I]), V]);
+  end;
+end;
+
+
+procedure TGoldenRec.HandleStartTag(const Tag: string;
+  const AttrNames, AttrValues: TStringArray;
+  const AttrHasValues: array of Boolean);
+var
+  T: TJsonValue;
+begin
+  if HasStartTagText then
+    T := JsonString(GetStartTagText)
+  else
+    T := JsonNull;
+  Push(JsonArray([JsonString('start'), JsonString(Tag),
+    AttrsJ(AttrNames, AttrValues, AttrHasValues),
+    JsonInt(GetPosLine), JsonInt(GetPosCol), T]));
+end;
+
+procedure TGoldenRec.HandleStartEndTag(const Tag: string;
+  const AttrNames, AttrValues: TStringArray;
+  const AttrHasValues: array of Boolean);
+var
+  T: TJsonValue;
+begin
+  if HasStartTagText then
+    T := JsonString(GetStartTagText)
+  else
+    T := JsonNull;
+  Push(JsonArray([JsonString('startend'), JsonString(Tag),
+    AttrsJ(AttrNames, AttrValues, AttrHasValues),
+    JsonInt(GetPosLine), JsonInt(GetPosCol), T]));
+end;
+
+procedure TGoldenRec.HandleEndTag(const Tag: string);
+begin
+  P('end', Tag);
+end;
+
+procedure TGoldenRec.HandleData(const Data: string);
+begin
+  P('data', Data);
+end;
+
+procedure TGoldenRec.HandleComment(const Data: string);
+begin
+  P('comment', Data);
+end;
+
+procedure TGoldenRec.HandleDecl(const Data: string);
+begin
+  P('decl', Data);
+end;
+
+procedure TGoldenRec.HandlePi(const Data: string);
+begin
+  P('pi', Data);
+end;
+
+procedure TGoldenRec.HandleEntityRef(const Name: string);
+begin
+  P('entityref', Name);
+end;
+
+procedure TGoldenRec.HandleCharRef(const Name: string);
+begin
+  P('charref', Name);
+end;
+
+procedure TGoldenRec.UnknownDecl(const Data: string);
+begin
+  P('unknown', Data);
+end;
+
+function CpLen(const S: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 1 to Length(S) do
+    if (Ord(S[I]) and $C0) <> $80 then
+      Inc(Result);
+end;
+
+function RunHtmlCase(const C: string): string;
+var
+  J, Chunks: TJsonValue;
+  R: TGoldenRec;
+  I: Integer;
+  Elem, Rest: TJsonValue;
+  RawLeft: string;
+begin
+  J := JsonParse(C);
+  R := TGoldenRec.Create(JsonGet(J, 'c').BoolValue,
+    JsonGet(J, 's').BoolValue);
+  try
+    if JsonGet(J, 'n').BoolValue then
+      R.SetSupportCData(False);
+    try
+      Chunks := JsonGet(J, 'f');
+      for I := 0 to High(Chunks.Items) do
+      begin
+        R.Feed(Chunks.Items[I].StringValue);
+        R.Push(JsonArray([JsonString('fed'), JsonInt(R.GetPosLine),
+          JsonInt(R.GetPosCol)]));
+      end;
+      if JsonGet(J, 'e').BoolValue then
+      begin
+        R.Close;
+        R.Push(JsonArray([JsonString('fed'), JsonInt(R.GetPosLine),
+          JsonInt(R.GetPosCol)]));
+      end;
+    except
+      on E: Exception do
+        R.Push(JsonArray([JsonString('E'), JsonString(E.ClassName),
+          JsonString(E.Message)]));
+    end;
+    if R.CDataElem = '' then
+      Elem := JsonNull
+    else
+      Elem := JsonString(R.CDataElem);
+    RawLeft := R.RawData;
+    Rest := JsonArray([JsonString('last'), JsonString(R.LastTag), Elem,
+      JsonInt(CpLen(RawLeft))]);
+    R.Push(Rest);
+    Result := JsonDump(JsonArray(R.Ev), -1, True, False);
+  finally
+    R.Free;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to HtmlCaseCount - 1 do
+  begin
+    Got := RunHtmlCase(HtmlCases[I]);
+    if Got <> HtmlExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 20 then
+        WriteLn('golden ', I, ': ', Copy(HtmlCases[I], 1, 300), LineEnding,
+          '  got      ', Copy(Got, 1, 600), LineEnding,
+          '  expected ', Copy(HtmlExpected[I], 1, 600));
+    end;
+    Check(Got = HtmlExpected[I], 'html.parser golden ' + IntToStr(I));
+  end;
+end;
+
 var
   Rec: TRecorder;
   Doc: THtmlNode;
@@ -133,6 +342,8 @@ end;
 
 procedure CheckLog(const Expected: array of string;
   const What: string);
+
+
 var
   I: Integer;
   GotJoined, ExpJoined: string;
@@ -270,6 +481,8 @@ begin
   CheckStr('hi', Doc.FindFirst('body').TextContent,
     'tree body text golden');
   Doc.Free;
+
+  TestGoldens;
 
   if TestFinish <> 0 then
     Halt(1);
