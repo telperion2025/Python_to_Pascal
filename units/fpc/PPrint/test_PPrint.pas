@@ -9,7 +9,9 @@ program test_PPrint;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Json, PPrint;
+  SysUtils, PyTypes, Json, Pickle, PPrint;
+
+{$I pprint_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -44,6 +46,67 @@ begin
   O := PpDefaultOptions;
   O.Width := Width;
   Result := PpFormat(JsonParse(JsonText), O);
+end;
+
+
+{ ---- CPython 3.12.13 goldens over the full value model
+  (src/pprint_goldens.py): the value arrives pickled. ---- }
+
+function FromHex(const H: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(H) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(H, 2 * I + 1, 2));
+end;
+
+function RunPpCase(const C: string): string;
+var
+  J, D: TJsonValue;
+  Op: TPPrintOptions;
+begin
+  J := JsonParse(C);
+  Op := PpDefaultOptions;
+  Op.Width := JsonGet(J, 'w').IntValue;
+  Op.Indent := JsonGet(J, 'i').IntValue;
+  D := JsonGet(J, 'd');
+  if D.Kind = jkNull then
+    Op.Depth := 0
+  else
+    Op.Depth := D.IntValue;
+  Op.Compact := JsonGet(J, 'c').BoolValue;
+  Op.SortDicts := JsonGet(J, 's').BoolValue;
+  Op.UnderscoreNumbers := JsonGet(J, 'u').BoolValue;
+  try
+    Result := PpFormatValue(
+      PickleLoads(FromHex(JsonGet(J, 'p').StringValue)), Op);
+  except
+    on E: EPPrintError do
+      Result := 'E:ValueError:' + E.Message;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to PpCaseCount - 1 do
+  begin
+    Got := RunPpCase(PpCases[I]);
+    if Got <> PpExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 12 then
+        WriteLn('golden ', I, ': ', Copy(PpCases[I], 1, 200), LineEnding,
+          '  got      ', Copy(Got, 1, 700), LineEnding,
+          '  expected ', Copy(PpExpected[I], 1, 700));
+    end;
+    Check(Got = PpExpected[I], 'pprint golden ' + IntToStr(I));
+  end;
 end;
 
 begin
@@ -94,6 +157,8 @@ begin
   { saferepr scalar }
   CheckStr('''x''', PpSafeRepr(JsonString('x')), 'saferepr string');
   CheckStr('{''a'': 1}', PpSafeRepr(JsonParse('{"a":1}')), 'saferepr dict');
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

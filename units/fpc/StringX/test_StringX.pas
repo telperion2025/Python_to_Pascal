@@ -435,6 +435,22 @@ begin
   CheckStr('''a\udc80b''', PythonReprStr('a' + #$ED#$B2#$80 + 'b'),
     'repr embedded surrogate');
 
+  { repr escapes exactly what str.isprintable() rejects (CPython 3.12,
+    Unicode 15.0): Zs other than space, Cf, Co, Cn; letters stay }
+  CheckStr('''a\u3000b''', PythonReprStr('a' + #$E3#$80#$80 + 'b'),
+    'repr ideographic space');
+  CheckStr('''\xa0''', PythonReprStr(#$C2#$A0), 'repr no-break space');
+  CheckStr('''\xad''', PythonReprStr(#$C2#$AD), 'repr soft hyphen (Cf)');
+  CheckStr('''\u0378''', PythonReprStr(#$CD#$B8), 'repr unassigned (Cn)');
+  CheckStr('''\ue000''', PythonReprStr(#$EE#$80#$80), 'repr private use');
+  CheckStr('''\u0600''', PythonReprStr(#$D8#$80), 'repr arabic number sign');
+  CheckStr('''\U000e0001''', PythonReprStr(#$F3#$A0#$80#$81),
+    'repr language tag');
+  CheckStr('''' + #$F0#$9F#$98#$80 + '''', PythonReprStr(#$F0#$9F#$98#$80),
+    'repr emoji printable');
+  CheckStr('''' + #$E0#$A4#$85 + '''', PythonReprStr(#$E0#$A4#$85),
+    'repr devanagari printable');
+
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
     Halt(1);

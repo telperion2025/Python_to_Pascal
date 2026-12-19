@@ -69,7 +69,7 @@ REPO_MODULES = {
     "csv": ("Csv", "full", "reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE"),
     "datetime": ("DateTimeX", "subset", "naive + fixed-offset; no tz database/DST; documented ISO/strftime scope"),
     "decimal": ("DecimalX", "subset", "documented context arithmetic subset"),
-    "pprint": ("PPrint", "subset", "pformat over TJsonValue; no bytes/tuples/sets/dataclasses"),
+    "pprint": ("PPrint", "subset", "pformat/saferepr over the full value model (tuple/set/frozenset/bytes/bytearray/underscore_numbers) and TJsonValue; no collections/dataclass kinds; see NOTICE"),
     "cmath": ("CMath", "full", "all functions + constants incl. inf/nan special tables and errno rules; portable fdlibm libm; see NOTICE"),
     "colorsys": ("ColorSys", "full", "all six conversions + constants; out-param tuple returns"),
     "calendar": ("Calendar", "subset", "whole module incl. HTMLCalendar, year layouts, module state and errors; no Locale*Calendar/main(); see NOTICE"),
@@ -172,14 +172,14 @@ MATURITY = {}
 for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath collections colorsys configparser csv difflib fnmatch fractions
         genericpath graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
-        nturl2path operator pickletools plistlib posixpath quopri random re reprlib sched secrets shlex stat statistics string
+        nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap tomllib urllib""",
     "usable": """abc array ast cmd code codecs concurrent
         contextlib contextvars copy copyreg dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput getpass glob
         gzip http inspect itertools logging
         mailbox mmap numbers os pathlib pickle platform
-        pprint select selectors shelve shutil signal
+        select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading timeit
         typing warnings wave wsgiref xml zipapp zipfile zoneinfo""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale

@@ -799,23 +799,28 @@ begin
   end;
 end;
 
+{$I nonprintable.inc}
+
 function FmtIsPrintableCp(Cp: Integer): Boolean;
+{ CPython Py_UNICODE_ISPRINTABLE (str.isprintable), from the
+  generated range table: binary search for a range holding Cp }
+var
+  Lo, Hi, Mid: Integer;
 begin
-  { approximation of CPython Py_UNICODE_ISPRINTABLE }
   if (Cp >= 32) and (Cp < 127) then
     Exit(True);
-  if Cp < $A0 then
-    Exit(False);
-  if (Cp >= $2028) and (Cp <= $2029) then
-    Exit(False);
-  if (Cp >= $200B) and (Cp <= $200F) then
-    Exit(False);
-  if (Cp >= $202A) and (Cp <= $202E) then
-    Exit(False);
-  if (Cp >= $2060) and (Cp <= $2064) then
-    Exit(False);
-  if Cp = $FEFF then
-    Exit(False);
+  Lo := 0;
+  Hi := NonPrintableCount - 1;
+  while Lo <= Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    if Cp < NonPrintableRanges[Mid, 0] then
+      Hi := Mid - 1
+    else if Cp > NonPrintableRanges[Mid, 1] then
+      Lo := Mid + 1
+    else
+      Exit(False);
+  end;
   Result := True;
 end;
 
