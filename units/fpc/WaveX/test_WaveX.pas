@@ -8,7 +8,9 @@ program test_WaveX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, WaveX, Tempfile;
+  SysUtils, Classes, PyTypes, TestKit, WaveX, Tempfile, Json;
+
+{$I wave_goldens.inc}
 
 var
   MS: TMemoryStream;
@@ -96,6 +98,256 @@ begin
   Arr[High(Arr)] := Byte((V shr 8) and $FF);
 end;
 
+
+{ ---- CPython 3.12.13 goldens (src/wave_goldens.py): reader logs over
+  random RIFF layouts and writer logs over scripted call sequences ---- }
+
+function PyExcText(E: Exception): string;
+var
+  N: string;
+begin
+  if E is EWaveEOFError then
+    N := 'EOFError'
+  else if E is EWaveRuntimeError then
+    N := 'RuntimeError'
+  else if E is EWaveValueError then
+    N := 'ValueError'
+  else if E is EWaveOSError then
+    N := 'OSError'
+  else if E is EWaveAttributeError then
+    N := 'AttributeError'
+  else if E is EWaveError then
+    N := 'Error'
+  else
+    N := E.ClassName;
+  Result := 'E:' + N + ':' + E.Message;
+end;
+
+function ParamsJson(const P: TWavParams): TJsonValue;
+begin
+  Result := JsonArray([JsonInt(P.NChannels), JsonInt(P.SampWidth),
+    JsonInt(P.FrameRate), JsonInt(P.NFrames), JsonString(P.CompType),
+    JsonString(P.CompName)]);
+end;
+
+procedure PushLog(var Log: TJsonValue; const V: TJsonValue);
+begin
+  SetLength(Log.Items, Length(Log.Items) + 1);
+  Log.Items[High(Log.Items)] := V;
+end;
+
+function NumArg(const V: TJsonValue): Double;
+begin
+  if V.IsInt then
+    Result := V.IntValue
+  else
+    Result := V.NumberValue;
+end;
+
+function RunReaderCase(const C: TJsonValue): TJsonValue;
+var
+  Data: TByteArray;
+  S: TMemoryStream;
+  Rd: TWavRead;
+  Ops, Op: TJsonValue;
+  I: Integer;
+  K: string;
+begin
+  Result := JsonArray([]);
+  Data := BytesFromHex(JsonGet(C, 'r').StringValue);
+  S := TMemoryStream.Create;
+  try
+    if Length(Data) > 0 then
+      S.Write(Data[0], Length(Data));
+    S.Position := 0;
+    try
+      Rd := TWavRead.Create(S);
+    except
+      on E: Exception do
+      begin
+        PushLog(Result, JsonString(PyExcText(E)));
+        Exit;
+      end;
+    end;
+    try
+      PushLog(Result, ParamsJson(Rd.GetParams));
+      Ops := JsonGet(C, 'ops');
+      for I := 0 to High(Ops.Items) do
+      begin
+        Op := Ops.Items[I];
+        K := Op.Items[0].StringValue;
+        try
+          if K = 'read' then
+            PushLog(Result, JsonString(HexOf(Rd.ReadFrames(Op.Items[1].IntValue))))
+          else if K = 'setpos' then
+          begin
+            Rd.SetPos(Op.Items[1].IntValue);
+            PushLog(Result, JsonNull);
+          end
+          else if K = 'tell' then
+            PushLog(Result, JsonInt(Rd.Tell))
+          else if K = 'rewind' then
+          begin
+            Rd.Rewind;
+            PushLog(Result, JsonNull);
+          end
+          else
+          begin
+            Rd.GetMark(1);
+            PushLog(Result, JsonNull);
+          end;
+        except
+          on E: Exception do
+            PushLog(Result, JsonString(PyExcText(E)));
+        end;
+      end;
+      Rd.Close;
+    finally
+      Rd.Free;
+    end;
+  finally
+    S.Free;
+  end;
+end;
+
+function RunWriterCase(const C: TJsonValue): TJsonValue;
+var
+  S: TMemoryStream;
+  Wr: TWavWrite;
+  Ops, Op: TJsonValue;
+  I: Integer;
+  K, G: string;
+  P: TWavParams;
+  Closed: Boolean;
+begin
+  Result := JsonArray([]);
+  S := TMemoryStream.Create;
+  Wr := TWavWrite.Create(S);
+  Closed := False;
+  try
+    Ops := JsonGet(C, 'w');
+    for I := 0 to High(Ops.Items) do
+    begin
+      Op := Ops.Items[I];
+      K := Op.Items[0].StringValue;
+      try
+        if K = 'nchannels' then
+          Wr.SetNChannels(Op.Items[1].IntValue)
+        else if K = 'sampwidth' then
+          Wr.SetSampWidth(Op.Items[1].IntValue)
+        else if K = 'framerate' then
+          Wr.SetFrameRate(NumArg(Op.Items[1]))
+        else if K = 'nframes' then
+          Wr.SetNFrames(Op.Items[1].IntValue)
+        else if K = 'comptype' then
+          Wr.SetCompType(Op.Items[1].StringValue, Op.Items[2].StringValue)
+        else if K = 'params' then
+        begin
+          P.NChannels := Op.Items[1].IntValue;
+          P.SampWidth := Op.Items[2].IntValue;
+          P.FrameRate := Op.Items[3].IntValue;
+          P.NFrames := Op.Items[4].IntValue;
+          P.CompType := Op.Items[5].StringValue;
+          P.CompName := Op.Items[6].StringValue;
+          Wr.SetParams(P);
+        end
+        else if K = 'get' then
+        begin
+          G := Op.Items[1].StringValue;
+          if G = 'params' then
+            PushLog(Result, ParamsJson(Wr.GetParams))
+          else if G = 'mark' then
+            PushLog(Result, JsonInt(Wr.GetMark(1)))
+          else if G = 'markers' then
+          begin
+            Wr.GetMarkers;
+            PushLog(Result, JsonNull);
+          end
+          else if G = 'setmark' then
+          begin
+            Wr.SetMark(1, 0, 'm');
+            PushLog(Result, JsonNull);
+          end
+          else if G = 'nchannels' then
+            PushLog(Result, JsonInt(Wr.GetNChannels))
+          else if G = 'sampwidth' then
+            PushLog(Result, JsonInt(Wr.GetSampWidth))
+          else if G = 'framerate' then
+            PushLog(Result, JsonInt(Wr.GetFrameRate))
+          else if G = 'nframes' then
+            PushLog(Result, JsonInt(Wr.GetNFrames))
+          else if G = 'comptype' then
+            PushLog(Result, JsonString(Wr.GetCompType))
+          else
+            PushLog(Result, JsonString(Wr.GetCompName));
+          Continue;
+        end
+        else if K = 'frames' then
+          Wr.WriteFrames(BytesFromHex(Op.Items[1].StringValue))
+        else if K = 'raw' then
+          Wr.WriteFramesRaw(BytesFromHex(Op.Items[1].StringValue))
+        else if K = 'tell' then
+        begin
+          PushLog(Result, JsonInt(Wr.Tell));
+          Continue;
+        end
+        else
+        begin
+          Closed := True;
+          Wr.Close;
+        end;
+        PushLog(Result, JsonNull);
+      except
+        on E: Exception do
+          PushLog(Result, JsonString(PyExcText(E)));
+      end;
+      if K = 'close' then
+        Break;
+    end;
+    if not Closed then
+      try
+        Wr.Close;
+        PushLog(Result, JsonNull);
+      except
+        on E: Exception do
+          PushLog(Result, JsonString(PyExcText(E)));
+      end;
+    PushLog(Result, JsonString(HexOf(StreamBytes(S))));
+  finally
+    Wr.Free;
+    S.Free;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  C: TJsonValue;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to WaveCaseCount - 1 do
+  begin
+    C := JsonParse(WaveCases[I]);
+    if Length(C.Keys) > 0 then
+    begin
+      if C.Keys[0] = 'r' then
+        Got := JsonDump(RunReaderCase(C))
+      else
+        Got := JsonDump(RunWriterCase(C));
+    end;
+    if Got <> WaveExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 12 then
+        WriteLn('golden ', I, ': ', Copy(WaveCases[I], 1, 300), LineEnding,
+          '  got      ', Copy(Got, 1, 500), LineEnding,
+          '  expected ', Copy(WaveExpected[I], 1, 500));
+    end;
+    Check(Got = WaveExpected[I], 'wave golden ' + IntToStr(I));
+  end;
+end;
+
 begin
   { CPython-written file: params and frame reads (probed) }
   LoadFromHex('524946463000000057415645666d74201000000001000200' +
@@ -181,7 +433,7 @@ begin
   except on Ex: Exception do
     begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
   Check(Caught, 'empty raises golden');
-  CheckStr('EWaveError', EClass, 'empty class golden');
+  CheckStr('EWaveEOFError', EClass, 'empty class golden (CPython: EOFError)');
   MS.Free;
 
   { unknown format tag 3 }
@@ -214,9 +466,11 @@ begin
   ResetCatch;
   try R := TWavRead.Create(MS);
   except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; end; end;
-  CheckStr('fmt chunk and/or data chunk missing', EMsg,
-    'missing data msg golden');
+    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
+  { the RIFF size (24) cuts the fmt chunk short: CPython 3.12.13 reads
+    it through the RIFF chunk and raises EOFError }
+  CheckStr('EWaveEOFError', EClass, 'missing data class golden');
+  CheckStr('', EMsg, 'missing data msg golden');
   MS.Free;
 
   { WAVE_FORMAT_EXTENSIBLE PCM (probed) }
@@ -248,8 +502,10 @@ begin
     'ext bad subformat msg golden');
   MS.Free;
 
-  { odd LIST chunk skipped with alignment (probed) }
-  LoadFromHex('52494646' + '2e000000' + '57415645' +
+  { odd LIST chunk skipped with alignment (CPython 3.12.13; the RIFF
+    size is the true 54 - with the 46 this test used to carry, CPython
+    stops at the RIFF bound: fmt chunk and/or data chunk missing) }
+  LoadFromHex('52494646' + '36000000' + '57415645' +
     '666d7420' + '10000000' +
     '01000100' + '401f0000' + '401f0000' + '0100' + '0800' +
     '4c495354' + '05000000' + '68656c6c6f' + '00' +
@@ -354,6 +610,8 @@ begin
   R.Close;
   R.Free;
   DeleteFile(ScratchFile);
+
+  TestGoldens;
 
   if TestFinish <> 0 then
     Halt(1);

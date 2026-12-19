@@ -6,13 +6,22 @@ unit WaveX;
   machine incl. WAVE_FORMAT_EXTENSIBLE PCM validation),
   and Wave_write (header emission, writeframesraw/
   writeframes, header patching on close) transliterate the
-  CPython logic and error messages.
+  CPython logic and error messages. Subchunks are read through
+  the RIFF chunk, as in CPython, so the RIFF size bounds them and
+  seeks past it raise RuntimeError. Checked against 2200 goldens
+  recorded from CPython 3.12.13 (src/wave_goldens.py): reader logs
+  over random chunk layouts and writer logs over scripted calls.
 
   Deviations and Pascal adaptations (documented):
   - Classes operate on a TStream (not owned) or a filename
     (owned; the stream is freed on Close), instead of
     CPython's file-or-path duality.
-  - CPython's EOFError conditions raise EWaveError.
+  - CPython's exceptions map to EWaveError (wave.Error) and its
+    subclasses EWaveEOFError (EOFError), EWaveRuntimeError
+    (RuntimeError from _Chunk.seek), EWaveValueError (ValueError,
+    closed chunk), EWaveOSError (OSError, unseekable chunk) and
+    EWaveAttributeError (AttributeError: Wave_write's comptype and
+    compname are unset until setcomptype()/setparams()).
   - Little-endian hosts are assumed (no big-endian sample
     byteswapping on read/write, which only matters on
     big-endian machines; _convert is always None in 3.12).
@@ -21,9 +30,6 @@ unit WaveX;
     EWaveError('file is not seekable') at patch time.
   - RIFF sizes are 32-bit (struct '<L' semantics): outputs
     over 4 GiB wrap, as in CPython.
-  - Wave_write comptype/compname default to '' (CPython
-    leaves the attributes unset, raising AttributeError
-    from getparams() until setcomptype() is called).
   - wave.open() mode dispatch becomes OpenWavReadFile /
     OpenWavWriteFile filename constructors' companions. }
 
@@ -37,6 +43,11 @@ uses
 
 type
   EWaveError = class(Exception);
+  EWaveEOFError = class(EWaveError);
+  EWaveRuntimeError = class(EWaveError);
+  EWaveValueError = class(EWaveError);
+  EWaveOSError = class(EWaveError);
+  EWaveAttributeError = class(EWaveError);
 
   TWavParams = record
     NChannels: Integer;
@@ -62,6 +73,7 @@ type
     FSoundPos: Int64;
     FDataSeekNeeded: Boolean;
     FDataChunk: TObject;
+    FRiffChunk: TObject;
     FfmtRead: Boolean;
     procedure InitFromStream;
     procedure ReadFmtChunk(Chunk: TObject);
@@ -100,6 +112,7 @@ type
     FHeaderWritten: Boolean;
     FCompType: string;
     FCompName: string;
+    FCompSet: Boolean;  { CPython sets _comptype/_compname only in setcomptype }
     FFormLengthPos: Int64;
     FDataLengthPos: Int64;
     FSeekable: Boolean;
@@ -238,15 +251,23 @@ end;
 type
   TChunk = class
   private
+    { the file a _Chunk reads from: a stream, or the enclosing chunk
+      (Wave_read reads its subchunks through the RIFF chunk, so they
+      are bounded by its size and its seek checks) }
     FStream: TStream;
+    FParent: TChunk;
     FClosed: Boolean;
     FChunkName: string;
     FChunkSize: Int64;
     FSizeRead: Int64;
     FOffset: Int64;
     FSeekable: Boolean;
+    function SrcRead(Size: Int64): TByteArray;
+    function SrcTell: Int64;
+    procedure SrcSeek(Pos: Int64; Whence: Integer);
   public
     constructor Create(Stream: TStream);
+    constructor CreateIn(Parent: TChunk);
     function GetName: string;
     function ChunkSize: Int64;
     procedure Close;
@@ -256,32 +277,75 @@ type
     procedure Skip;
   end;
 
-constructor TChunk.Create(Stream: TStream);
+function TChunk.SrcRead(Size: Int64): TByteArray;
 var
-  Buf: array[0..7] of Byte;
   N: Integer;
+begin
+  if FParent <> nil then
+    Exit(FParent.Read(Size));
+  Result := nil;
+  if Size <= 0 then
+    Exit;
+  SetLength(Result, Size);
+  N := FStream.Read(Result[0], Size);
+  SetLength(Result, N);
+end;
+
+function TChunk.SrcTell: Int64;
+begin
+  if FParent <> nil then
+    Result := FParent.Tell
+  else
+    Result := FStream.Position;
+end;
+
+procedure TChunk.SrcSeek(Pos: Int64; Whence: Integer);
+begin
+  if FParent <> nil then
+    FParent.Seek(Pos, Whence)
+  else if Whence = 1 then
+    FStream.Seek(Pos, soCurrent)
+  else
+    FStream.Seek(Pos, soBeginning);
+end;
+
+procedure InitChunk(C: TChunk);
+var
+  B: TByteArray;
+begin
+  C.FClosed := False;
+  B := C.SrcRead(4);
+  if Length(B) < 4 then
+    raise EWaveEOFError.Create('');
+  C.FChunkName := BytesToStr(B);
+  B := C.SrcRead(4);
+  if Length(B) < 4 then
+    raise EWaveEOFError.Create('');
+  C.FChunkSize := Int64(ReadUInt32LEAt(B, 0));
+  C.FSizeRead := 0;
+  try
+    C.FOffset := C.SrcTell;
+    C.FSeekable := True;
+  except
+    C.FSeekable := False;
+    C.FOffset := 0;
+  end;
+end;
+
+constructor TChunk.Create(Stream: TStream);
 begin
   inherited Create;
   FStream := Stream;
-  FClosed := False;
-  N := Stream.Read(Buf, 4);
-  if N < 4 then
-    raise EWaveError.Create('EOF');
-  FChunkName := '';
-  SetLength(FChunkName, 4);
-  Move(Buf[0], FChunkName[1], 4);
-  N := Stream.Read(Buf, 4);
-  if N < 4 then
-    raise EWaveError.Create('EOF');
-  FChunkSize := Int64(ReadUInt32LEAt(Buf, 0));
-  FSizeRead := 0;
-  try
-    FOffset := Stream.Position;
-    FSeekable := True;
-  except
-    FSeekable := False;
-    FOffset := 0;
-  end;
+  FParent := nil;
+  InitChunk(Self);
+end;
+
+constructor TChunk.CreateIn(Parent: TChunk);
+begin
+  inherited Create;
+  FStream := nil;
+  FParent := Parent;
+  InitChunk(Self);
 end;
 
 function TChunk.GetName: string;
@@ -309,51 +373,46 @@ end;
 procedure TChunk.Seek(Pos: Int64; Whence: Integer);
 begin
   if FClosed then
-    raise EWaveError.Create('I/O operation on closed file');
+    raise EWaveValueError.Create('I/O operation on closed file');
   if not FSeekable then
-    raise EWaveError.Create('cannot seek');
+    raise EWaveOSError.Create('cannot seek');
   if Whence = 1 then
     Pos := Pos + FSizeRead
   else if Whence = 2 then
     Pos := Pos + FChunkSize;
   if (Pos < 0) or (Pos > FChunkSize) then
-    raise EWaveError.Create('RuntimeError');
-  FStream.Position := FOffset + Pos;
+    raise EWaveRuntimeError.Create('');
+  SrcSeek(FOffset + Pos, 0);
   FSizeRead := Pos;
 end;
 
 function TChunk.Tell: Int64;
 begin
   if FClosed then
-    raise EWaveError.Create('I/O operation on closed file');
+    raise EWaveValueError.Create('I/O operation on closed file');
   Result := FSizeRead;
 end;
 
 function TChunk.Read(Size: Int64): TByteArray;
 var
-  N, Want: Integer;
-  DummyByte: Byte;
+  Dummy: TByteArray;
 begin
   Result := nil;
   if FClosed then
-    raise EWaveError.Create('I/O operation on closed file');
+    raise EWaveValueError.Create('I/O operation on closed file');
   if FSizeRead >= FChunkSize then
     Exit;
   if Size < 0 then
     Size := FChunkSize - FSizeRead;
   if Size > FChunkSize - FSizeRead then
     Size := FChunkSize - FSizeRead;
-  Want := Integer(Size);
-  SetLength(Result, Want);
-  N := FStream.Read(Result[0], Want);
-  SetLength(Result, N);
-  FSizeRead := FSizeRead + N;
+  Result := SrcRead(Size);
+  FSizeRead := FSizeRead + Length(Result);
   if (FSizeRead = FChunkSize) and ((FChunkSize and 1) <> 0) then
   begin
     { alignment pad byte }
-    DummyByte := 0;
-    N := FStream.Read(DummyByte, 1);
-    FSizeRead := FSizeRead + N;
+    Dummy := SrcRead(1);
+    FSizeRead := FSizeRead + Length(Dummy);
   end;
 end;
 
@@ -363,18 +422,21 @@ var
   Dummy: TByteArray;
 begin
   if FClosed then
-    raise EWaveError.Create('I/O operation on closed file');
+    raise EWaveValueError.Create('I/O operation on closed file');
   if FSeekable then
   begin
     try
       N := FChunkSize - FSizeRead;
       if (FChunkSize and 1) <> 0 then
         Inc(N);
-      FStream.Seek(N, soCurrent);
+      SrcSeek(N, 1);
       FSizeRead := FSizeRead + N;
       Exit;
     except
-      { fall through to read-based skip }
+      { CPython falls back only on OSError; RuntimeError from an
+        enclosing chunk's seek propagates }
+      on EWaveOSError do
+        ;
     end;
   end;
   while FSizeRead < FChunkSize do
@@ -384,7 +446,7 @@ begin
       N := 8192;
     Dummy := Read(N);
     if Length(Dummy) = 0 then
-      raise EWaveError.Create('EOF');
+      raise EWaveEOFError.Create('');
   end;
 end;
 
@@ -428,6 +490,11 @@ begin
     TObject(FDataChunk).Free;
     FDataChunk := nil;
   end;
+  if FRiffChunk <> nil then
+  begin
+    FRiffChunk.Free;
+    FRiffChunk := nil;
+  end;
   if FOwnedStream <> nil then
   begin
     FOwnedStream.Free;
@@ -443,6 +510,7 @@ var
   WaveId: TByteArray;
 begin
   FSoundPos := 0;
+  FRiffChunk := nil;
   Riff := TChunk.Create(FStream);
   try
     if Riff.GetName <> 'RIFF' then
@@ -457,36 +525,42 @@ begin
     begin
       FDataSeekNeeded := True;
       try
-        Chunk := TChunk.Create(FStream);
+        Chunk := TChunk.CreateIn(Riff);
       except
-        Break;
+        on EWaveEOFError do
+          Break;
       end;
-      ChunkName := Chunk.GetName;
-      if ChunkName = 'fmt ' then
-      begin
-        ReadFmtChunk(Chunk);
-        FfmtRead := True;
-      end
-      else if ChunkName = 'data' then
-      begin
-        if not FfmtRead then
+      try
+        ChunkName := Chunk.GetName;
+        if ChunkName = 'fmt ' then
         begin
-          Chunk.Free;
-          raise EWaveError.Create('data chunk before fmt chunk');
+          ReadFmtChunk(Chunk);
+          FfmtRead := True;
+        end
+        else if ChunkName = 'data' then
+        begin
+          if not FfmtRead then
+            raise EWaveError.Create('data chunk before fmt chunk');
+          FDataChunk := Chunk;
+          FNFrames := Chunk.ChunkSize div FFrameSize;
+          FDataSeekNeeded := False;
+          Break;
         end;
-        FDataChunk := Chunk;
-        FNFrames := Chunk.ChunkSize div FFrameSize;
-        FDataSeekNeeded := False;
-        Break;
+        Chunk.Skip;
+      finally
+        if FDataChunk <> Chunk then
+          Chunk.Free;
       end;
-      Chunk.Skip;
-      Chunk.Free;
     end;
     if (not FfmtRead) or (FDataChunk = nil) then
       raise EWaveError.Create(
         'fmt chunk and/or data chunk missing');
-  finally
+    FRiffChunk := Riff;
+  except
+    FDataChunk.Free;
+    FDataChunk := nil;
     Riff.Free;
+    raise;
   end;
 end;
 
@@ -502,7 +576,7 @@ begin
   Ch := TChunk(Chunk);
   Data := Ch.Read(14);
   if Length(Data) < 14 then
-    raise EWaveError.Create('EOF');
+    raise EWaveEOFError.Create('');
   FormatTag := ReadUInt16LEAt(Data, 0);
   FNChannels := Integer(ReadUInt16LEAt(Data, 2));
   FFrameRate := Integer(ReadUInt32LEAt(Data, 4));
@@ -513,16 +587,16 @@ begin
       [FormatTag]));
   Data := Ch.Read(2);
   if Length(Data) < 2 then
-    raise EWaveError.Create('EOF');
+    raise EWaveEOFError.Create('');
   SampBits := ReadUInt16LEAt(Data, 0);
   if FormatTag = WAVE_FORMAT_EXTENSIBLE then
   begin
     Data := Ch.Read(8);
     if Length(Data) < 8 then
-      raise EWaveError.Create('EOF');
+      raise EWaveEOFError.Create('');
     SubFormat := Ch.Read(16);
     if Length(SubFormat) < 16 then
-      raise EWaveError.Create('EOF');
+      raise EWaveEOFError.Create('');
     Message := '';
     for I := 0 to 15 do
       if SubFormat[I] <> KsDataFormatSubTypePcm[I] then
@@ -652,6 +726,7 @@ begin
   FHeaderWritten := False;
   FCompType := '';
   FCompName := '';
+  FCompSet := False;
   FSeekable := True;
 end;
 
@@ -742,15 +817,26 @@ begin
     raise EWaveError.Create('unsupported compression type');
   FCompType := CompType;
   FCompName := CompName;
+  FCompSet := True;
+end;
+
+procedure RaiseUnset(const Attr: string);
+begin
+  raise EWaveAttributeError.Create(
+    '''Wave_write'' object has no attribute ''' + Attr + '''');
 end;
 
 function TWavWrite.GetCompType: string;
 begin
+  if not FCompSet then
+    RaiseUnset('_comptype');
   Result := FCompType;
 end;
 
 function TWavWrite.GetCompName: string;
 begin
+  if not FCompSet then
+    RaiseUnset('_compname');
   Result := FCompName;
 end;
 
@@ -769,6 +855,8 @@ begin
   if (FNChannels = 0) or (FSampWidth = 0) or
     (FFrameRate = 0) then
     raise EWaveError.Create('not all parameters set');
+  if not FCompSet then
+    RaiseUnset('_comptype');
   Result.NChannels := FNChannels;
   Result.SampWidth := FSampWidth;
   Result.FrameRate := FFrameRate;
