@@ -3,6 +3,8 @@ program test_Glob;
 { Console test runner for Glob. Goldens from real CPython 3.12 glob
   (root_dir semantics verified on an identical temp tree, 2026-12-10).
   Results compared as sorted sets (CPython order is scandir order).
+  TestGoldens replays src/glob_goldens.py (CPython 3.12.13) over the
+  same tree on POSIX hosts; the goldens are posix-flavoured.
   Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
@@ -64,6 +66,77 @@ begin
   FS.Free;
 end;
 
+{$I glob_goldens.inc}
+
+function SortedLines(const A: TStringArray): string;
+var
+  B: TStringArray;
+  I, J: Integer;
+  Tmp: string;
+begin
+  B := Copy(A);
+  for I := 1 to High(B) do
+  begin
+    Tmp := B[I];
+    J := I - 1;
+    while (J >= 0) and (B[J] > Tmp) do
+    begin
+      B[J + 1] := B[J];
+      Dec(J);
+    end;
+    B[J + 1] := Tmp;
+  end;
+  Result := '';
+  for I := 0 to High(B) do
+  begin
+    if I > 0 then
+      Result := Result + #10;
+    Result := Result + B[I];
+  end;
+end;
+
+procedure TestGoldens;
+var
+  GRoot, E, Flags, Pat, Got: string;
+  I, T: Integer;
+begin
+  GRoot := IncludeTrailingPathDelimiter(GetTempDir) + 'pytypes_glob_goldens';
+  ForceDirectories(GRoot);
+  for I := 0 to GlobTreeCount - 1 do
+  begin
+    E := GlobTree[I];
+    if E[Length(E)] = '/' then
+      ForceDirectories(GRoot + '/' + E)
+    else
+      Touch(GRoot + '/' + E);
+  end;
+  for I := 0 to GlobCaseCount - 1 do
+  begin
+    T := Pos(#9, GlobCases[I]);
+    Flags := Copy(GlobCases[I], 1, T - 1);
+    Pat := Copy(GlobCases[I], T + 1, Length(GlobCases[I]));
+    if Flags = 'E' then
+      Got := Glob.GlobEscape(Pat)
+    else if Flags[1] = 'A' then
+      Got := StringReplace(SortedLines(Glob.Glob(GRoot + '/' + Pat, '',
+        Flags[2] = 'R')), GRoot, '@', [rfReplaceAll])
+    else
+      Got := SortedLines(Glob.Glob(Pat, GRoot, Flags[1] = 'R',
+        Flags[2] = 'H'));
+    Check(Got = GlobExpected[I], Format('golden %d %s [%s]: expected [%s], got [%s]',
+      [I, Flags, Pat, GlobExpected[I], Got]));
+  end;
+  for I := GlobTreeCount - 1 downto 0 do
+  begin
+    E := GlobTree[I];
+    if E[Length(E)] = '/' then
+      RemoveDir(GRoot + '/' + Copy(E, 1, Length(E) - 1))
+    else
+      DeleteFile(GRoot + '/' + E);
+  end;
+  RemoveDir(GRoot);
+end;
+
 var
   Root: string;
   Sep: Char;
@@ -109,6 +182,10 @@ begin
   RemoveDir(Root + Sep + 'sub' + Sep + 'deep');
   RemoveDir(Root + Sep + 'sub');
   RemoveDir(Root);
+
+  {$IFNDEF WINDOWS}
+  TestGoldens;
+  {$ENDIF}
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

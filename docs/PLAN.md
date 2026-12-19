@@ -947,6 +947,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   match one code point of UTF-8 input; translate()'s chunk scan and
   empty-range deletion index by character; 3000 CPython
   3.12.13-recorded goldens (src/fnmatch_goldens.py); 6255/6255 tests.
+  **Glob translation pass 2026-12-19**: Glob rewritten as a
+  line-by-line translation of glob.py's _iglob family (dironly,
+  '**' semantics, empty-first skip, hidden rules); 6814 CPython
+  3.12.13-recorded goldens (src/glob_goldens.py); 6825/6825 tests;
+  glob promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
