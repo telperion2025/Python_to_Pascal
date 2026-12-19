@@ -84,6 +84,7 @@ begin
 end;
 
 function JoinNames(const Arr: TStringArray): string;
+
 var
   I: Integer;
 begin
@@ -95,6 +96,114 @@ begin
     Result := Result + Arr[I];
   end;
 end;
+
+{$IFDEF UNIX}
+{$I zipapp_goldens.inc}
+
+function ZaSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  if S = '' then
+    Exit;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+procedure ZaDeleteTree(const Dir: string);
+var
+  SR: TSearchRec;
+begin
+  if FindFirst(Dir + '/*', faAnyFile, SR) = 0 then
+  begin
+    repeat
+      if (SR.Name <> '.') and (SR.Name <> '..') then
+      begin
+        if (SR.Attr and faDirectory) <> 0 then
+          ZaDeleteTree(Dir + '/' + SR.Name)
+        else
+          DeleteFile(Dir + '/' + SR.Name);
+      end;
+    until FindNext(SR) <> 0;
+    FindClose(SR);
+  end;
+  RemoveDir(Dir);
+end;
+
+{ CPython 3.12.13 goldens (src/zipapp_goldens.py): create_archive over
+  random source trees, entry points, interpreters and compression;
+  UNIX hosts. }
+procedure TestGoldens;
+var
+  I, J, P: Integer;
+  Root, Src, Target, Got, Main, Interp, Raw, Members: string;
+  Lines, Parts, Names: TStringArray;
+  Z: TZipFile;
+begin
+  Root := IncludeTrailingPathDelimiter(GetTempDir) + 'fpc_zipapp_goldens';
+  for I := 0 to ZaGoldenCount - 1 do
+  begin
+    ZaDeleteTree(Root);
+    Src := Root + '/src';
+    ForceDirectories(Src);
+    Lines := ZaSplit(ZaGoldenSpecs[I], #1);
+    for J := 0 to High(Lines) do
+    begin
+      Parts := ZaSplit(Lines[J], #9);
+      if (Length(Parts) = 1) and (Parts[0][Length(Parts[0])] = '/') then
+        ForceDirectories(Src + '/' + Parts[0])
+      else if Length(Parts) = 1 then
+        WriteTextFile(Src + '/' + Parts[0], '')
+      else
+        WriteTextFile(Src + '/' + Parts[0], Parts[1]);
+    end;
+    Main := ZaGoldenMains[I];
+    if Main = #0 then Main := '';
+    Interp := ZaGoldenInterps[I];
+    if Interp = #0 then Interp := '';
+    Target := Root + '/out.pyz';
+    try
+      CreateArchive(Src, Target, Interp, Main, nil, ZaGoldenComp[I] = 'C');
+      Raw := BytesText(ReadAllBytes(Target));
+      P := Pos('PK'#3#4, Raw);
+      Members := '';
+      Z := TZipFile.CreateFromFile(Target, 'r');
+      try
+        Z.NameList(Names);
+        for J := 0 to High(Names) do
+        begin
+          if J > 0 then
+            Members := Members + #2;
+          Members := Members + Names[J] + '=' +
+            BytesText(Z.ReadBytes(Names[J]));
+        end;
+      finally
+        Z.Close;
+        Z.Free;
+      end;
+      Got := 'OK ' + Copy(Raw, 1, P - 1) + #1 + Members + #1;
+      if GetInterpreterEx(Target, Found) <> '' then
+        Got := Got + GetInterpreter(Target)
+      else if Found then
+        Got := Got
+      else
+        Got := Got + 'None';
+    except
+      on E: EZipAppError do
+        Got := 'ZipAppError ' + E.Message;
+    end;
+    CheckStr(ZaGoldenExpected[I], Got, Format('golden %d', [I]));
+  end;
+  ZaDeleteTree(Root);
+end;
+{$ENDIF}
 
 begin
   PassCount := 0;
@@ -192,6 +301,10 @@ begin
   except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
   Check(Caught, 'get_interp missing raises golden');
   CheckStr('EZipAppOSError', EClass, 'get_interp missing class golden');
+
+  {$IFDEF UNIX}
+  TestGoldens;
+  {$ENDIF}
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

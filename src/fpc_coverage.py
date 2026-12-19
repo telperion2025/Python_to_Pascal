@@ -150,7 +150,7 @@ REPO_MODULES = {
     "typing": ("Typing", "subset", "type-expression data model with CPython reprs/origins/args; see NOTICE"),
     "sysconfig": ("Sysconfig", "subset", "get_platform/paths/config vars core; prefix from env or exe dir; see NOTICE"),
     "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
-    "zipapp": ("ZipApp", "subset", "create_archive/get_interpreter over ZipFileX; see NOTICE"),
+    "zipapp": ("ZipApp", "subset", "create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points"),
     "zipimport": ("ZipImport", "subset", "zipimporter find_spec/get_source/get_data; no code execution; see NOTICE"),
 }
 
@@ -173,7 +173,7 @@ for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
-        stringprep struct textwrap timeit tomllib urllib wave""",
+        stringprep struct textwrap timeit tomllib urllib wave zipapp""",
     "usable": """abc array ast code codecs concurrent
         contextlib copy copyreg dataclasses datetime dbm decimal
         email encodings enum
@@ -181,7 +181,7 @@ for _label, _mods in {
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading
-        typing warnings wsgiref xml zipapp zipfile zoneinfo""",
+        typing warnings wsgiref xml zipfile zoneinfo""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
         multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib
         traceback weakref xmlrpc zipimport""",
