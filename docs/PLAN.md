@@ -960,6 +960,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   universal newlines (lone CR ends a line, as sys.stdin); 1500 CPython
   3.12.13-recorded fallback_getpass goldens (src/getpass_goldens.py);
   1512/1512 tests; getpass promoted from usable to solid.
+  **FileInput depth pass 2026-12-19**: stdin persists across repeated
+  '-' entries (one reader per FileInput, as sys.stdin); 800 scripted
+  CPython 3.12.13-recorded goldens (src/fileinput_goldens.py);
+  849/849 tests; fileinput promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

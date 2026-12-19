@@ -83,6 +83,10 @@ type
     FStdinStream: TStream;
     FStream: TStream;
     FReader: Pointer;
+    { sys.stdin persists across '-' entries: one reader (and, without a
+      caller stream, one fd-0 stream) for the whole FileInput }
+    FStdinReader: Pointer;
+    FStdinFd: TStream;
     FOutput: TStream;
     FFileName: string;
     FHasFileName: Boolean;
@@ -538,6 +542,10 @@ begin
     Close;
   except
   end;
+  TObject(FStdinReader).Free;
+  FStdinReader := nil;
+  FStdinFd.Free;
+  FStdinFd := nil;
   inherited Destroy;
 end;
 
@@ -589,16 +597,19 @@ begin
     FFileName := '<stdin>';
     FHasFileName := True;
     if FStdinStream <> nil then
-    begin
-      FStream := FStdinStream;
-      FOwnsStream := False;
-    end
+      FStream := FStdinStream
     else
     begin
-      FStream := TFdStream.CreateFd(0, False);
-      FOwnsStream := True;
+      if FStdinFd = nil then
+        FStdinFd := TFdStream.CreateFd(0, False);
+      FStream := FStdinFd;
     end;
+    FOwnsStream := False;
     FIsStdin := True;
+    if FStdinReader = nil then
+      FStdinReader := TLineReader.Create2(FStream);
+    FReader := FStdinReader;
+    Exit(True);
   end
   else
   begin
@@ -741,7 +752,8 @@ begin
   FStream := nil;
   if FReader <> nil then
   begin
-    TLineReader(FReader).Free;
+    if FReader <> FStdinReader then
+      TLineReader(FReader).Free;
     FReader := nil;
   end;
   try
