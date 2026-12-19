@@ -26,8 +26,15 @@ unit CopyReg;
     GetExtensionCached helpers (documented additions);
     extension codes resolve to (module, name) pairs.
   - add_extension's int(code) conversion is mirrored by
-    AddExtensionStr (decimal parse with CPython's
-    invalid-literal ValueError text). }
+    AddExtensionStr: ASCII whitespace, sign, digits with
+    single underscores, CPython's invalid-literal ValueError
+    text (Unicode digits and whitespace are not accepted).
+  - ClearExtensionRegistry empties the registry (a
+    Pascal-ergonomic addition; CPython code clears the
+    module dicts directly).
+  The extension registry is checked against 1500 scripted
+  goldens recorded from CPython 3.12.13
+  (src/copyreg_goldens.py). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -64,6 +71,10 @@ procedure AddExtensionStr(const ModuleName, ObjName,
 procedure RemoveExtension(const ModuleName, ObjName: string;
   Code: Int64);
 procedure ClearExtensionCache;
+{ _extension_registry.clear(); _inverted_registry.clear() - a
+  Pascal-ergonomic addition for tests and embedders (CPython code
+  reaches the module dicts directly) }
+procedure ClearExtensionRegistry;
 function ExtensionCount: Integer;
 function ExtensionCodeFor(const ModuleName,
   ObjName: string; out Code: Int64): Boolean;
@@ -207,34 +218,64 @@ end;
 
 procedure AddExtensionStr(const ModuleName, ObjName,
   CodeStr: string);
+{ add_extension's int(code) for a str: surrounding whitespace, an
+  optional sign, decimal digits with single underscores between them
+  (leading zeros allowed); anything else is CPython's ValueError.
+  Values beyond Int64 are clamped - they are out of range either way. }
 var
   Code: Int64;
-  I: Integer;
-  Neg: Boolean;
+  I, A, B: Integer;
+  Neg, PrevDigit: Boolean;
   S: string;
-begin
-  S := CodeStr;
-  Neg := False;
-  Code := 0;
-  I := 1;
-  if (Length(S) > 0) and (S[1] = '-') then
+
+  procedure Invalid;
   begin
-    Neg := True;
-    Inc(I);
-  end
-  else if (Length(S) > 0) and (S[1] = '+') then
-    Inc(I);
-  if I > Length(S) then
     raise ECopyRegValueError.Create(Format(
       'invalid literal for int() with base 10: %s',
       [PythonReprStr(CodeStr)]));
-  while I <= Length(S) do
+  end;
+
+  function IsWs(C: Char): Boolean;
   begin
-    if (S[I] < '0') or (S[I] > '9') then
-      raise ECopyRegValueError.Create(Format(
-        'invalid literal for int() with base 10: %s',
-        [PythonReprStr(CodeStr)]));
-    Code := Code * 10 + (Ord(S[I]) - Ord('0'));
+    Result := (C = ' ') or ((C >= #9) and (C <= #13)) or
+      ((C >= #28) and (C <= #31));
+  end;
+
+begin
+  S := CodeStr;
+  A := 1;
+  B := Length(S);
+  while (A <= B) and IsWs(S[A]) do
+    Inc(A);
+  while (B >= A) and IsWs(S[B]) do
+    Dec(B);
+  Neg := False;
+  Code := 0;
+  I := A;
+  if (I <= B) and ((S[I] = '-') or (S[I] = '+')) then
+  begin
+    Neg := S[I] = '-';
+    Inc(I);
+  end;
+  if I > B then
+    Invalid;
+  PrevDigit := False;
+  while I <= B do
+  begin
+    if S[I] = '_' then
+    begin
+      if (not PrevDigit) or (I = B) then
+        Invalid;
+      PrevDigit := False;
+    end
+    else if (S[I] >= '0') and (S[I] <= '9') then
+    begin
+      if Code < 1000000000000 then
+        Code := Code * 10 + (Ord(S[I]) - Ord('0'));
+      PrevDigit := True;
+    end
+    else
+      Invalid;
     Inc(I);
   end;
   if Neg then
@@ -266,6 +307,11 @@ begin
       SetLength(GCache, Length(GCache) - 1);
       Break;
     end;
+end;
+
+procedure ClearExtensionRegistry;
+begin
+  GExtensions := nil;
 end;
 
 procedure ClearExtensionCache;
