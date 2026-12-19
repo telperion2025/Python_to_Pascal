@@ -137,7 +137,7 @@ REPO_MODULES = {
     "numbers": ("Numbers", "subset", "numeric tower classes + Abc registration + value checks; see NOTICE"),
     "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
     "pickletools": ("PickleTools", "full", "genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE"),
-    "timeit": ("TimeIt", "subset", "Timer/repeat/autorange with injectable clock; callable statements only; see NOTICE"),
+    "timeit": ("TimeIt", "subset", "Timer/timeit/repeat/autorange with injectable clock; callable statements only, no CLI; see NOTICE"),
     "platform": ("Platform", "subset", "uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE"),
     "selectors": ("Selectors", "subset", "PollSelector + select()/poll over FpPoll; fd-based; see NOTICE"),
     "select": ("Selectors", "subset", "poll backend shared with selectors; see NOTICE"),
@@ -173,14 +173,14 @@ for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib fnmatch fractions
         genericpath graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
-        stringprep struct textwrap tomllib urllib wave""",
+        stringprep struct textwrap timeit tomllib urllib wave""",
     "usable": """abc array ast code codecs concurrent
         contextlib copy copyreg dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput getpass glob
         gzip http inspect itertools logging
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal
-        sqlite3 subprocess sysconfig tarfile tempfile threading timeit
+        sqlite3 subprocess sysconfig tarfile tempfile threading
         typing warnings wsgiref xml zipapp zipfile zoneinfo""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
         multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib

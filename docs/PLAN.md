@@ -940,6 +940,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   parse fixed (whitespace, underscores); 1500 scripted CPython
   3.12.13-recorded extension-registry goldens (src/copyreg_goldens.py);
   1529/1529 tests; stays usable (reducers have no object model).
+  **TimeIt goldens 2026-12-19**: 1200 CPython 3.12.13-recorded goldens
+  over a scripted clock (src/timeit_goldens.py; no differences found);
+  1219/1219 tests; timeit promoted from usable to solid.
   **FnMatch code-point pass 2026-12-19**: '?' and class ranges now
   match one code point of UTF-8 input; translate()'s chunk scan and
   empty-range deletion index by character; 3000 CPython

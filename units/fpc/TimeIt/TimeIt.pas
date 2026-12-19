@@ -9,7 +9,11 @@ unit TimeIt;
   readings), repeat(), and autorange() with the
   1, 2, 5 x 10^k sequence and optional callback, plus
   the module-level timeit()/repeat() conveniences. The
-  default timer is CLOCK_MONOTONIC via libc.
+  default timer is CLOCK_MONOTONIC via libc. Checked against
+  1200 goldens recorded from CPython 3.12.13 with callable
+  stmt/setup over a scripted clock (src/timeit_goldens.py):
+  timeit/repeat/autorange results, callback sequences and
+  exceptions from stmt.
 
   Documented gaps and adaptations:
   - Statements are method pointers (TStmtProc), not
