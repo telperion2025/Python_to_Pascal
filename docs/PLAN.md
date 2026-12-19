@@ -936,6 +936,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   API; 1500 scripted CPython 3.12.13-recorded goldens
   (src/contextvars_goldens.py); 1526/1526 tests; contextvars promoted
   from usable to solid.
+  **CopyReg registry pass 2026-12-19**: add_extension's int(code)
+  parse fixed (whitespace, underscores); 1500 scripted CPython
+  3.12.13-recorded extension-registry goldens (src/copyreg_goldens.py);
+  1529/1529 tests; stays usable (reducers have no object model).
 
 ## Roadmap priorities (2026-12-11 review)
 
