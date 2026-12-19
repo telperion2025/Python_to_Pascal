@@ -4,7 +4,8 @@ program test_Getpass;
   CPython 3.12 getpass (probed 2026-12-12). The /dev/tty
   echo-off path is not exercised here (no controlling
   terminal in CI); GetPassFromStreams covers the fallback
-  logic deterministically. Exits 0 on success, 1 on failure. }
+  logic deterministically. Exits 0 on success, 1 on failure.
+  TestGoldens replays src/getpass_goldens.py (CPython 3.12.13). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -87,6 +88,49 @@ procedure FreeStreams;
 begin
   InStream.Free;
   OutStream.Free;
+end;
+
+
+{$I getpass_goldens.inc}
+
+{ CPython 3.12.13 goldens (src/getpass_goldens.py): fallback_getpass
+  over a universal-newlines text stdin, called until EOFError. }
+procedure TestGoldens;
+var
+  I, Mark: Integer;
+  Got, Line: string;
+  Warned, AtEof: Boolean;
+begin
+  for I := 0 to GpGoldenCount - 1 do
+  begin
+    SetInput(GpGoldenInputs[I]);
+    try
+      Got := '';
+      AtEof := False;
+      while not AtEof do
+      begin
+        if Got <> '' then
+          Got := Got + #2;
+        Mark := OutStream.Size;
+        try
+          Line := GetPassFromStreams(GpGoldenPrompts[I], InStream,
+            OutStream, Warned);
+          Got := Got + 'OK ' + Line + #1 +
+            Copy(StreamText(OutStream), Mark + 1, MaxInt);
+        except
+          on E: EGetpassError do
+          begin
+            Got := Got + 'EOF ' + Copy(StreamText(OutStream), Mark + 1, MaxInt);
+            AtEof := True;
+          end;
+        end;
+        OutStream.Position := OutStream.Size;
+      end;
+    finally
+      FreeStreams;
+    end;
+    CheckStr(GpGoldenExpected[I], Got, Format('golden %d', [I]));
+  end;
 end;
 
 const
@@ -178,6 +222,8 @@ begin
     OutStream, Warned);
   CheckStr('a', ResultStr, 'fallback CRLF golden');
   FreeStreams;
+
+  TestGoldens;
 
   if TestFinish <> 0 then
     Halt(1);
