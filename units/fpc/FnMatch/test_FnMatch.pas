@@ -498,6 +498,28 @@ begin
       Format('generated translate %d', [I]));
 end;
 
+
+{$I fnmatch_goldens.inc}
+
+{ CPython 3.12.13 goldens (src/fnmatch_goldens.py): fnmatchcase and
+  translate over UTF-8 names/patterns, matched per code point. }
+procedure TestGoldens;
+var
+  I: Integer;
+  Got: Boolean;
+  T: string;
+begin
+  for I := 0 to FnGoldenCount - 1 do
+  begin
+    Got := FnMatchCase(FnGoldenNames[I], FnGoldenPats[I]);
+    Check(Got = FnGoldenMatch[I], Format('golden %d fnmatchcase([%s], [%s]) expected %s',
+      [I, FnGoldenNames[I], FnGoldenPats[I], BoolToStr(FnGoldenMatch[I], True)]));
+    T := FnMatchTranslate(FnGoldenPats[I]);
+    Check(T = FnGoldenTranslate[I], Format('golden %d translate([%s]) expected [%s], got [%s]',
+      [I, FnGoldenPats[I], FnGoldenTranslate[I], T]));
+  end;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -548,6 +570,8 @@ begin
   Check(FnMatchFilter(['a.txt', 'b.py', 'c.txt'], '*.txt', pfPosix)[1] = 'c.txt',
     'filter second');
   Check(Length(FnMatchFilter(['A.TXT'], '*.txt', pfNt)) = 1, 'filter nt normcase');
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
