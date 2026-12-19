@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 10 | repo port documents complete in-scope API |
-| subset | 112 | partial repo port; documented gaps remain |
+| full | 11 | repo port documents complete in-scope API |
+| subset | 111 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 45 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 58 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 46 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 57 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -149,7 +149,7 @@ Total inventoried public module names: **212**.
 | `pathlib` | subset | usable | PathLib | pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects | units/fpc + per-unit NOTICE/header |
 | `pdb` | out of scope | — | — | not currently targeted | curated scope |
 | `pickle` | subset | usable | Pickle | protocols 0-5 primitive types both directions; tree values, REDUCE subset; C-accelerator error messages; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `pickletools` | subset | usable | PickleTools | genops/dis/optimize with generated opcode table; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `pickletools` | full | solid | PickleTools | genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `pipes` | out of scope | — | — | not currently targeted | curated scope |
 | `pkgutil` | out of scope | — | — | not currently targeted | curated scope |
 | `platform` | subset | usable | Platform | uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE | units/fpc + per-unit NOTICE/header |

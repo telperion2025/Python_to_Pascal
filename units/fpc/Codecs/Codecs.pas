@@ -649,6 +649,24 @@ begin
     OutText := OutText + Utf8OfCp($FFFD);
     Exit;
   end;
+  if (Errors = 'surrogatepass') and (EncName = 'utf-8') then
+  begin
+    { codecs.c PyCodec_SurrogatePassErrors (UTF-8): a three-byte
+      encoded surrogate at the error position is decoded; anything
+      else re-raises the original error }
+    if (ErrPos + 2 <= High(B)) and ((B[ErrPos] and $F0) = $E0) and
+      ((B[ErrPos + 1] and $C0) = $80) and ((B[ErrPos + 2] and $C0) = $80) then
+    begin
+      I := ((B[ErrPos] and $0F) shl 12) or ((B[ErrPos + 1] and $3F) shl 6) or
+        (B[ErrPos + 2] and $3F);
+      if (I >= $D800) and (I <= $DFFF) then
+      begin
+        OutText := OutText + Utf8OfCp(I);
+        Exit(ErrPos + 3);
+      end;
+    end;
+    RaiseDecodeError(EncName, B, ErrPos, ErrEnd, Reason);
+  end;
   if (Errors = 'surrogateescape') or
     (Errors = 'surrogatepass') then
   begin
