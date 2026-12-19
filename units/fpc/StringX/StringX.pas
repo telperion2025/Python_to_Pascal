@@ -880,6 +880,17 @@ begin
       else
         Result := Result + Copy(S, I, L);
     end
+    else if (Byte(S[I]) = $ED) and (I + 2 <= Length(S)) and
+      (Byte(S[I + 1]) >= $A0) and (Byte(S[I + 1]) <= $BF) and
+      ((Byte(S[I + 2]) and $C0) = $80) then
+    begin
+      { a lone surrogate (kept as its 3-byte encoding): repr shows
+        it as \udXXX, as CPython does }
+      Cp := $D000 or ((Byte(S[I + 1]) and $3F) shl 6) or
+        (Byte(S[I + 2]) and $3F);
+      L := 3;
+      Result := Result + FmtEscapeCp(Cp);
+    end
     else
       Result := Result + '\x' + FmtHex2(Byte(S[I]));
     Inc(I, L);

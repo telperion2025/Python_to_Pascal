@@ -426,6 +426,15 @@ begin
   CheckStr('unexpected ''{'' in field name', EMsg, 'parse brace in name msg');
   Fmt.Free;
 
+  { lone surrogates (kept as their 3-byte encoding) repr as \uXXXX,
+    as CPython 3.12.13 does: repr('\ud800'), ascii('\udfff\xe9'),
+    repr('a\udc80b') }
+  CheckStr('''\ud800''', PythonReprStr(#$ED#$A0#$80), 'repr lone surrogate');
+  CheckStr('''\udfff\xe9''', PythonAsciiStr(#$ED#$BF#$BF#$C3#$A9),
+    'ascii lone surrogate');
+  CheckStr('''a\udc80b''', PythonReprStr('a' + #$ED#$B2#$80 + 'b'),
+    'repr embedded surrogate');
+
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
     Halt(1);

@@ -680,6 +680,37 @@ begin
     on E: Exception do Capture(E);
   end;
   Check(Caught and (EMsg = 'Missing "begin" line in input data'), 'uu missing begin');
+  { utf-8 surrogatepass decoding (codecs.c PyCodec_SurrogatePassErrors),
+    CPython 3.12.13: an encoded surrogate decodes, anything else
+    re-raises the original error }
+  CheckText('eda08078', CodecDecodeBytes(SB(#$ED#$A0#$80 + 'x'), 'utf-8',
+    'surrogatepass'), 'dec utf-8 surrogatepass ed a0 80 x');
+  CheckText('ed9fbf', CodecDecodeBytes(SB(#$ED#$9F#$BF), 'utf-8',
+    'surrogatepass'), 'dec utf-8 surrogatepass ed 9f bf');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB(#$FF), 'utf-8', 'surrogatepass');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''utf-8'' codec can''t decode byte 0xff in position 0: invalid start byte',
+    'dec utf-8 surrogatepass invalid start re-raises');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB('a' + #$ED#$A0), 'utf-8', 'surrogatepass');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''utf-8'' codec can''t decode byte 0xed in position 1: invalid continuation byte',
+    'dec utf-8 surrogatepass truncated surrogate re-raises');
+  ResetCatch;
+  try
+    CodecDecodeBytes(SB(#$C3), 'utf-8', 'surrogatepass');
+  except
+    on E: Exception do Capture(E);
+  end;
+  CheckErr('''utf-8'' codec can''t decode byte 0xc3 in position 0: unexpected end of data',
+    'dec utf-8 surrogatepass end of data re-raises');
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

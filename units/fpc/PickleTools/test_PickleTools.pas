@@ -1,14 +1,18 @@
 program test_PickleTools;
 
 { Console test runner for PickleTools. Expected values
-  from real CPython 3.12 pickletools probed 2026-12-12.
+  from real CPython 3.12 pickletools probed 2026-12-12, and
+  pickletools_goldens.inc recorded from CPython 3.12.13 by
+  src/pickletools_goldens.py.
   Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, Json, PickleTools;
+  SysUtils, Classes, PyTypes, Json, Codecs, PickleTools;
+
+{$I pickletools_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -68,6 +72,133 @@ begin
     Result := Result + OpcodeNameOf(Items[I]);
   end;
 end;
+
+function FromHex(const H: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(H) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(H, 2 * I + 1, 2));
+end;
+
+function PyExcName(E: Exception): string;
+begin
+  if E is EPickleToolsIndexError then
+    Result := 'IndexError'
+  else if E is EPickleToolsTypeError then
+    Result := 'TypeError'
+  else if E is ECodecsUnicodeDecodeError then
+    Result := 'UnicodeDecodeError'
+  else if E is EPickleToolsError then
+    Result := 'ValueError'
+  else
+    Result := E.ClassName;
+end;
+
+function Field(const C: string; N: Integer): string;
+var
+  I, K, P: Integer;
+begin
+  P := 1;
+  for I := 1 to N do
+    P := Pos('`', C, P) + 1;
+  K := Pos('`', C, P);
+  if K = 0 then
+    Result := Copy(C, P, MaxInt)
+  else
+    Result := Copy(C, P, K - P);
+end;
+
+function RunPtCase(const C: string): string;
+var
+  Data: TByteArray;
+  It: TGenOpsIterator;
+  Item: TOpItem;
+  Arr: TJsonValue;
+  MS: TStringStream;
+begin
+  case C[1] of
+    'g':
+      begin
+        Data := FromHex(Field(C, 1));
+        Arr := JsonArray([]);
+        It := TGenOpsIterator.Create(Data);
+        try
+          try
+            while It.Next(Item) do
+            begin
+              SetLength(Arr.Items, Length(Arr.Items) + 1);
+              Arr.Items[High(Arr.Items)] := JsonArray([
+                JsonString(OpcodeNameOf(Item)), JsonString(ArgRepr(Item)),
+                JsonInt(Item.Pos)]);
+            end;
+            Result := JsonDump(Arr, -1, False, False);
+          except
+            on E: Exception do
+              Result := JsonDump(Arr, -1, False, False) + #10 + 'E:' +
+                PyExcName(E) + ':' + E.Message;
+          end;
+        finally
+          It.Free;
+        end;
+      end;
+    'd':
+      begin
+        Data := FromHex(Field(C, 3));
+        MS := TStringStream.Create('');
+        try
+          try
+            DisToStream(Data, MS, StrToInt(Field(C, 1)),
+              StrToInt(Field(C, 2)));
+            Result := MS.DataString;
+          except
+            on E: Exception do
+              Result := MS.DataString + #10 + 'E:' + PyExcName(E) + ':' +
+                E.Message;
+          end;
+        finally
+          MS.Free;
+        end;
+      end;
+    'o':
+      begin
+        Data := FromHex(Field(C, 1));
+        try
+          Result := HexOf(Optimize(Data));
+        except
+          on E: Exception do
+            Result := 'E:' + PyExcName(E) + ':' + E.Message;
+        end;
+      end;
+  else
+    Result := '?';
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to PtCaseCount - 1 do
+  begin
+    Got := RunPtCase(PtCases[I]);
+    if Got <> PtExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 40 then
+        WriteLn('golden ', I, ': ', Copy(PtCases[I], 1, 160), LineEnding,
+          '  got      ', Copy(Got, 1, 700), LineEnding,
+          '  expected ', Copy(PtExpected[I], 1, 700));
+    end;
+    Check(Got = PtExpected[I], 'pickletools golden ' + IntToStr(I));
+  end;
+  WriteLn('pickletools goldens: ', Bad, ' mismatches');
+end;
+
 
 begin
   PassCount := 0;
@@ -129,6 +260,8 @@ begin
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
   CheckStr('pickle exhausted before seeing STOP', EMsg,
     'genops empty msg golden');
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

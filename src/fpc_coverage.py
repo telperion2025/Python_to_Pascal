@@ -136,7 +136,7 @@ REPO_MODULES = {
     "copyreg": ("CopyReg", "subset", "reduction dispatch table + extension registry; see NOTICE"),
     "numbers": ("Numbers", "subset", "numeric tower classes + Abc registration + value checks; see NOTICE"),
     "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
-    "pickletools": ("PickleTools", "subset", "genops/dis/optimize with generated opcode table; see NOTICE"),
+    "pickletools": ("PickleTools", "full", "genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE"),
     "timeit": ("TimeIt", "subset", "Timer/repeat/autorange with injectable clock; callable statements only; see NOTICE"),
     "platform": ("Platform", "subset", "uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE"),
     "selectors": ("Selectors", "subset", "PollSelector + select()/poll over FpPoll; fd-based; see NOTICE"),
@@ -172,13 +172,13 @@ MATURITY = {}
 for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath collections colorsys configparser csv difflib fnmatch fractions
         genericpath graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
-        nturl2path operator plistlib posixpath quopri random re secrets shlex stat statistics string
+        nturl2path operator pickletools plistlib posixpath quopri random re secrets shlex stat statistics string
         stringprep struct textwrap tomllib urllib""",
     "usable": """abc array ast cmd code codecs concurrent
         contextlib contextvars copy copyreg dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput getpass glob
         gzip http inspect itertools logging
-        mailbox mmap numbers os pathlib pickle pickletools platform
+        mailbox mmap numbers os pathlib pickle platform
         pprint reprlib sched select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading timeit
         typing warnings wave wsgiref xml zipapp zipfile zoneinfo""",

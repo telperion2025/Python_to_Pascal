@@ -1,34 +1,50 @@
 unit PickleTools;
 
-{ PickleTools - Pascal port of Python's pickletools
-  module (subset).
+{ PickleTools - Pascal port of Python's pickletools module.
 
-  Ported from CPython 3.12 Lib/pickletools.py: genops()
-  (opcode/argument/position triples with the full opcode
-  table and per-kind argument readers), dis()
-  (symbolic disassembly with stack/memo sanity checks and
-  annotations), and optimize() (unused PUT removal with
-  re-framing). The opcode table in opcodes.inc was
-  generated from CPython's pickletools.opcodes (PSF).
+  Ported from CPython 3.12 Lib/pickletools.py: genops() (opcode /
+  argument / position triples with the full opcode table and per-kind
+  argument readers), dis() (symbolic disassembly with stack/memo sanity
+  checks, MARK indentation and annotations) and optimize() (unused PUT
+  removal through pickle._Pickler's put/get encodings and framer).
+  The opcode table in opcodes.inc was generated from CPython's
+  pickletools.opcodes; stacknames.inc (src/pickletools_stacknames.py)
+  holds each opcode's stack_after names (PSF).
 
-  Documented gaps and adaptations:
-  - Arguments are TJsonValue: ints that exceed Int64 are
-    represented by their decimal string; bytes-family
-    arguments are byte strings (dis renders them with a
-    b'' prefix like CPython).
-  - STRING argument decoding mirrors codecs.escape_decode
-    for the standard escapes; invalid \x escapes raise
-    CPython's ValueError text approximately.
-  - UNICODE (raw-unicode-escape) decoding covers the
-    standard escapes including \u/\U; lone surrogates are
-    preserved as CESU-8 bytes.
-  - dis writes through DisToStream (incremental, raising
-    after the offending line as CPython does); the Dis
-    convenience wrapper collects into a string and loses
-    partial output on error.
-  - The 'stack not empty after STOP' diagnostic lists
-    stack entry ids instead of CPython's placeholder
-    objects. }
+  Depth pass 2026-12-19, checked against goldens recorded from CPython
+  3.12.13 (src/pickletools_goldens.py):
+  - genops is lazy (TGenOpsIterator): a malformed pickle raises after
+    the earlier items were delivered, and dis prints every line up to
+    the offending opcode before raising, as CPython does.
+  - dis takes indentlevel and a memo (TDisMemo) that can be shared
+    across calls; its emulated stack holds the StackObject names, so
+    'stack not empty after STOP: [...]' matches CPython, and an empty
+    stack indexed after a MARK was popped raises IndexError.
+  - Argument readers follow CPython: STRING / BINSTRING /
+    SHORT_BINSTRING decode as latin-1 after codecs.escape_decode
+    (Trailing \ and invalid \x escape errors with their positions);
+    GLOBAL/INST names go through escape_decode and strict UTF-8; UNICODE
+    is raw-unicode-escape and BINUNICODE* is UTF-8 with surrogatepass,
+    both through the Codecs unit with CPython's UnicodeDecodeError
+    messages; counted readers accept counts beyond the data; int()
+    errors truncate the repr to 200 characters.
+  - optimize raises 'pickle protocol must be <= 5', emits gNone for a
+    protocol-0 GET of a never-stored key and raises the TypeError the
+    binary pickler raises for it.
+  - Reprs follow CPython: bytes choose their quote, bytearray8 args are
+    bytearray(b'...'), lone surrogates are \udXXX, uint8 is unsigned,
+    and annotation columns count code points.
+
+  Adaptations:
+  - Arguments are TJsonValue: ints beyond Int64 are decimal strings
+    (rendered unquoted); bytes-family arguments are byte strings with
+    ArgIsBytes set; str arguments are UTF-8 with lone surrogates kept
+    as their 3-byte encoding.
+  - Exceptions: ValueError is EPickleToolsError, IndexError
+    EPickleToolsIndexError and TypeError EPickleToolsTypeError;
+    decoding errors are the Codecs unit's ECodecsUnicodeDecodeError.
+  - Pickles are byte arrays (no file objects); dis writes to a TStream
+    (DisToStream) or returns a string (Disassemble). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -52,21 +68,57 @@ type
 
   TOpItemArray = array of TOpItem;
 
+  { genops() as a lazy iterator: Next returns False once STOP has been
+    delivered; a malformed pickle raises from the Next call that reaches
+    it, after the earlier items were delivered, as CPython's generator
+    does. }
+  TGenOpsIterator = class
+  private
+    FCursor: TObject;
+    FDone: Boolean;
+  public
+    constructor Create(const Data: TByteArray);
+    destructor Destroy; override;
+    function Next(out Item: TOpItem): Boolean;
+  end;
+
+  { dis()'s memo argument: survives across Dis calls so that pickles
+    written by one pickler with one memo disassemble in sequence.
+    Values are the names of the emulated stack objects. }
+  TDisMemo = class
+  public
+    Keys: array of Int64;
+    Values: TStringArray;
+    function Find(K: Int64; out V: string): Boolean;
+    procedure Put(K: Int64; const V: string);
+    function Count: Integer;
+  end;
+
+  { IndexError raised where CPython's dis indexes an empty stack }
+  EPickleToolsIndexError = class(EPickleToolsError);
+  { TypeError (optimize() asking the pickler for memo index None) }
+  EPickleToolsTypeError = class(EPickleToolsError);
+
 function GenOps(const Data: TByteArray): TOpItemArray;
 function OpcodeNameOf(const Item: TOpItem): string;
+{ repr(arg) of a genops item ('None' when the opcode has no argument) }
+function ArgRepr(const Item: TOpItem): string;
 function Disassemble(const Data: TByteArray;
-  Annotate: Integer = 0): string;
+  Annotate: Integer = 0; IndentLevel: Integer = 4;
+  Memo: TDisMemo = nil): string;
 procedure DisToStream(const Data: TByteArray;
-  OutStream: TStream; Annotate: Integer = 0);
+  OutStream: TStream; Annotate: Integer = 0; IndentLevel: Integer = 4;
+  Memo: TDisMemo = nil);
 function Optimize(const Data: TByteArray): TByteArray;
 function BytesReprOf(const Data: TByteArray): string;
 
 implementation
 
 uses
-  StringX, BigNum;
+  StrUtils, StringX, BigNum, Codecs;
 
 {$I opcodes.inc}
+{$I stacknames.inc}
 
 function LowerHex2(V: Integer): string; forward;
 function IsHexDigit(C: Char): Boolean; forward;
@@ -77,26 +129,39 @@ function BytesReprOf(const Data: TByteArray): string;
 var
   I: Integer;
   B: Byte;
+  Quote: Char;
+  HasSingle, HasDouble: Boolean;
 begin
-  Result := 'b''';
+  { bytes.__repr__: single quotes unless the data has ' and no " }
+  HasSingle := False;
+  HasDouble := False;
+  for I := 0 to High(Data) do
+    if Data[I] = 39 then
+      HasSingle := True
+    else if Data[I] = 34 then
+      HasDouble := True;
+  if HasSingle and not HasDouble then
+    Quote := '"'
+  else
+    Quote := Chr(39);
+  Result := 'b' + Quote;
   for I := 0 to High(Data) do
   begin
     B := Data[I];
-    case B of
-      92: Result := Result + '\\';
-      39: Result := Result + '\\' + Chr(39);
-      10: Result := Result + '\n';
-      13: Result := Result + '\r';
-      9: Result := Result + '\t';
+    if (B = Ord(Quote)) or (B = 92) then
+      Result := Result + '\' + Chr(B)
+    else if B = 9 then
+      Result := Result + '\t'
+    else if B = 10 then
+      Result := Result + '\n'
+    else if B = 13 then
+      Result := Result + '\r'
+    else if (B >= 32) and (B < 127) then
+      Result := Result + Chr(B)
     else
-      if (B >= 32) and (B < 127) then
-        Result := Result + Chr(B)
-      else
-        Result := Result + '\x' +
-          LowerHex2(B);
-    end;
+      Result := Result + '\x' + LowerHex2(B);
   end;
-  Result := Result + Chr(39);
+  Result := Result + Quote;
 end;
 
 function LowerHex2(V: Integer): string;
@@ -287,11 +352,7 @@ begin
     end;
     Inc(I);
     if I > High(Data) then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := 92;
-      Break;
-    end;
+      PTError('Trailing \ in string');
     B := Data[I];
     case B of
       97: V := 7;
@@ -333,10 +394,12 @@ begin
     else if B = Ord('x') then
     begin
       Inc(I);
+      { bytesobject.c _PyBytes_DecodeEscape: two hex digits or
+        'invalid \x escape at position <backslash index>' }
       if (I + 1 > High(Data)) or
         (not IsHexDigit(Chr(Data[I]))) or
         (not IsHexDigit(Chr(Data[I + 1]))) then
-        PTError('unexpected end of hex escape');
+        PTError(Format('invalid \x escape at position %d', [I - 2]));
       V := HexVal(Chr(Data[I])) * 16 + HexVal(Chr(Data[I + 1]));
       Inc(I, 2);
       SetLength(Result, Length(Result) + 1);
@@ -420,7 +483,11 @@ var
 begin
   if N < 0 then
     PTError(Format('%s byte count < 0: %d', [IsBytesName, N]));
-  Result := C.ReadBytes(Integer(N));
+  { f.read(n) returns what remains when n is larger }
+  if N > C.Remaining then
+    Result := C.ReadBytes(C.Remaining)
+  else
+    Result := C.ReadBytes(Integer(N));
   Got := Length(Result);
   if Got <> N then
     PTError(Format('expected %d bytes in a %s, but only %d remain',
@@ -467,13 +534,13 @@ begin
     else
       PTError(Format(
         'invalid literal for int() with base 10: %s',
-        [BytesReprOf(S)]));
+        [Copy(BytesReprOf(S), 1, 200)]));  { %.200R }
     Inc(I);
   end;
   if (Digits = '') or PrevUnderscore then
     PTError(Format(
       'invalid literal for int() with base 10: %s',
-      [BytesReprOf(S)]));
+      [Copy(BytesReprOf(S), 1, 200)]));  { %.200R }
   Result := BigFromString(Digits);
   if Neg then
     Result := BigNeg(Result);
@@ -540,109 +607,6 @@ begin
   end;
 end;
 
-function RawUnicodeEscapeDecode(const Data: TByteArray): string;
-var
-  I, B, V, Digits: Integer;
-  OutBytes: TByteArray;
-begin
-  OutBytes := nil;
-  I := 0;
-  while I <= High(Data) do
-  begin
-    B := Data[I];
-    if B <> 92 then
-    begin
-      AppendCpBytes(OutBytes, B);
-      Inc(I);
-      Continue;
-    end;
-    Inc(I);
-    if I > High(Data) then
-    begin
-      AppendCpBytes(OutBytes, 92);
-      Break;
-    end;
-    B := Data[I];
-    case B of
-      97: begin AppendCpBytes(OutBytes, 7); Inc(I); end;
-      98: begin AppendCpBytes(OutBytes, 8); Inc(I); end;
-      102: begin AppendCpBytes(OutBytes, 12); Inc(I); end;
-      110: begin AppendCpBytes(OutBytes, 10); Inc(I); end;
-      114: begin AppendCpBytes(OutBytes, 13); Inc(I); end;
-      116: begin AppendCpBytes(OutBytes, 9); Inc(I); end;
-      118: begin AppendCpBytes(OutBytes, 11); Inc(I); end;
-      92: begin AppendCpBytes(OutBytes, 92); Inc(I); end;
-      39: begin AppendCpBytes(OutBytes, 39); Inc(I); end;
-      34: begin AppendCpBytes(OutBytes, 34); Inc(I); end;
-      10: Inc(I);
-    else
-      if (B >= 48) and (B <= 55) then
-      begin
-        V := 0;
-        Digits := 0;
-        while (I <= High(Data)) and (Digits < 3) and
-          (Data[I] >= 48) and (Data[I] <= 55) do
-        begin
-          V := V * 8 + (Data[I] - 48);
-          Inc(I);
-          Inc(Digits);
-        end;
-        AppendCpBytes(OutBytes, V and $FF);
-      end
-      else if B = Ord('x') then
-      begin
-        Inc(I);
-        if (I + 1 > High(Data)) or
-          (not IsHexDigit(Chr(Data[I]))) or
-          (not IsHexDigit(Chr(Data[I + 1]))) then
-          PTError('unexpected end of hex escape');
-        AppendCpBytes(OutBytes, HexVal(Chr(Data[I])) * 16 +
-          HexVal(Chr(Data[I + 1])));
-        Inc(I, 2);
-      end
-      else if B = Ord('u') then
-      begin
-        Inc(I);
-        V := 0;
-        Digits := 0;
-        while Digits < 4 do
-        begin
-          if (I > High(Data)) or
-            (not IsHexDigit(Chr(Data[I]))) then
-            PTError('truncated \uXXXX escape');
-          V := V * 16 + HexVal(Chr(Data[I]));
-          Inc(I);
-          Inc(Digits);
-        end;
-        AppendCpBytes(OutBytes, V);
-      end
-      else if B = Ord('U') then
-      begin
-        Inc(I);
-        V := 0;
-        Digits := 0;
-        while Digits < 8 do
-        begin
-          if (I > High(Data)) or
-            (not IsHexDigit(Chr(Data[I]))) then
-            PTError('truncated \UXXXXXXXX escape');
-          V := V * 16 + HexVal(Chr(Data[I]));
-          Inc(I);
-          Inc(Digits);
-        end;
-        AppendCpBytes(OutBytes, V);
-      end
-      else
-      begin
-        AppendCpBytes(OutBytes, 92);
-        AppendCpBytes(OutBytes, B);
-        Inc(I);
-      end;
-    end;
-  end;
-  Result := BytesToByteString(OutBytes);
-end;
-
 function ParseFloatText(const S: TByteArray): Double;
 var
   T, LC: string;
@@ -684,12 +648,26 @@ begin
       [BytesReprOf(S)]));
 end;
 
+function Latin1ToUtf8(const Data: TByteArray): string;
+var
+  Q: Integer;
+begin
+  Result := '';
+  for Q := 0 to High(Data) do
+    if Data[Q] < $80 then
+      Result := Result + Chr(Data[Q])
+    else
+      Result := Result + Chr($C0 or (Data[Q] shr 6)) +
+        Chr($80 or (Data[Q] and $3F));
+end;
+
 procedure ReadArgInto(C: TCursor; Kind: TPTArgKind;
   var Item: TOpItem);
 var
   Data: TByteArray;
   N: Int64;
   U8: UInt64;
+  Pair1: string;
   I: Integer;
   D: Double;
   Bits: UInt64;
@@ -714,7 +692,7 @@ begin
         if U8 <= UInt64(High(Int64)) then
           Item.Arg := JsonInt(Int64(U8))
         else
-          Item.Arg := JsonString(IntToStr(Int64(U8)));
+          Item.Arg := JsonString(IntToStr(U8));
       end;
     akFloat8:
       begin
@@ -772,31 +750,35 @@ begin
       end;
     akStringNL:
       begin
+        { escape_decode, then .decode('latin-1') }
         Data := ReadLineStringNL(C, True, True);
-        Item.Arg := JsonString(BytesToByteString(Data));
+        Item.Arg := JsonString(Latin1ToUtf8(Data));
       end;
     akStringNLNoEscape:
       begin
-        Data := ReadLineStringNL(C, False, False);
-        Item.Arg := JsonString(BytesToByteString(Data));
+        { read_stringnl(f, stripquotes=False, encoding='utf-8') }
+        Data := ReadLineStringNL(C, True, False);
+        Item.Arg := JsonString(CodecDecodeBytes(Data, 'utf-8', 'strict'));
       end;
     akStringNLPair:
       begin
-        Data := ReadLineStringNL(C, False, False);
-        Item.Arg := JsonString(BytesToByteString(Data) + ' ' +
-          BytesToByteString(ReadLineStringNL(C, False, False)));
+        Data := ReadLineStringNL(C, True, False);
+        Pair1 := CodecDecodeBytes(Data, 'utf-8', 'strict');
+        Data := ReadLineStringNL(C, True, False);
+        Item.Arg := JsonString(Pair1 + ' ' +
+          CodecDecodeBytes(Data, 'utf-8', 'strict'));
       end;
     akString1:
       begin
         N := ReadUint1(C);
         Data := ReadCounted(C, 'string1', N, 'string1');
-        Item.Arg := JsonString(BytesToByteString(Data));
+        Item.Arg := JsonString(Latin1ToUtf8(Data));
       end;
     akString4:
       begin
         N := ReadInt4(C);
         Data := ReadCounted(C, 'string4', N, 'string4');
-        Item.Arg := JsonString(BytesToByteString(Data));
+        Item.Arg := JsonString(Latin1ToUtf8(Data));
       end;
     akBytes1:
       begin
@@ -842,21 +824,24 @@ begin
           PTError('no newline found when trying to read ' +
             'unicodestringnl');
         SetLength(Data, Length(Data) - 1);
-        Item.Arg := JsonString(RawUnicodeEscapeDecode(Data));
+        Item.Arg := JsonString(CodecDecodeBytes(Data,
+          'raw-unicode-escape'));
       end;
     akUnicode1:
       begin
         N := ReadUint1(C);
         Data := ReadCounted(C, 'unicodestring1', N,
           'unicodestring1');
-        Item.Arg := JsonString(BytesToByteString(Data));
+        Item.Arg := JsonString(CodecDecodeBytes(Data, 'utf-8',
+          'surrogatepass'));
       end;
     akUnicode4:
       begin
         N := ReadUint4(C);
         Data := ReadCounted(C, 'unicodestring4', N,
           'unicodestring4');
-        Item.Arg := JsonString(BytesToByteString(Data));
+        Item.Arg := JsonString(CodecDecodeBytes(Data, 'utf-8',
+          'surrogatepass'));
       end;
     akUnicode8:
       begin
@@ -867,7 +852,8 @@ begin
             [Int64(U8)]));
         Data := ReadCounted(C, 'unicodestring8', Int64(U8),
           'unicodestring8');
-        Item.Arg := JsonString(BytesToByteString(Data));
+        Item.Arg := JsonString(CodecDecodeBytes(Data, 'utf-8',
+          'surrogatepass'));
       end;
   end;
 end;
@@ -882,37 +868,99 @@ begin
   Result := -1;
 end;
 
-function GenOps(const Data: TByteArray): TOpItemArray;
+constructor TGenOpsIterator.Create(const Data: TByteArray);
+begin
+  inherited Create;
+  FCursor := TCursor.Create(Data);
+  FDone := False;
+end;
+
+destructor TGenOpsIterator.Destroy;
+begin
+  FCursor.Free;
+  inherited Destroy;
+end;
+
+function TGenOpsIterator.Next(out Item: TOpItem): Boolean;
 var
   C: TCursor;
   B, Idx, P: Integer;
+begin
+  Item := Default(TOpItem);
+  if FDone then
+    Exit(False);
+  C := TCursor(FCursor);
+  P := C.Pos;
+  B := C.ReadByte;
+  if B < 0 then
+  begin
+    FDone := True;
+    PTError('pickle exhausted before seeing STOP');
+  end;
+  Idx := FindOpcodeIdx(Byte(B));
+  if Idx < 0 then
+  begin
+    FDone := True;
+    PTError(Format('at position %d, opcode %s unknown',
+      [P, BytesReprOf(ByteArrayOf(Byte(B)))]));
+  end;
+  Item.InfoIndex := Idx;
+  Item.Pos := P;
+  try
+    ReadArgInto(C, PT_OPCODES[Idx].ArgKind, Item);
+  except
+    FDone := True;
+    raise;
+  end;
+  Item.EndPos := C.Pos;
+  if B = Ord('.') then
+    FDone := True;
+  Result := True;
+end;
+
+function GenOps(const Data: TByteArray): TOpItemArray;
+var
+  It: TGenOpsIterator;
   Item: TOpItem;
 begin
   Result := nil;
-  C := TCursor.Create(Data);
+  It := TGenOpsIterator.Create(Data);
   try
-    while True do
+    while It.Next(Item) do
     begin
-      P := C.Pos;
-      B := C.ReadByte;
-      if B < 0 then
-        PTError('pickle exhausted before seeing STOP');
-      Idx := FindOpcodeIdx(Byte(B));
-      if Idx < 0 then
-        PTError(Format('at position %d, opcode %s unknown',
-          [P, BytesReprOf(ByteArrayOf(Byte(B)))]));
-      Item.InfoIndex := Idx;
-      Item.Pos := P;
-      ReadArgInto(C, PT_OPCODES[Idx].ArgKind, Item);
-      Item.EndPos := C.Pos;
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := Item;
-      if B = Ord('.') then
-        Break;
     end;
   finally
-    C.Free;
+    It.Free;
   end;
+end;
+
+function TDisMemo.Find(K: Int64; out V: string): Boolean;
+var
+  Q: Integer;
+begin
+  V := '';
+  for Q := 0 to High(Keys) do
+    if Keys[Q] = K then
+    begin
+      V := Values[Q];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+procedure TDisMemo.Put(K: Int64; const V: string);
+begin
+  SetLength(Keys, Length(Keys) + 1);
+  SetLength(Values, Length(Values) + 1);
+  Keys[High(Keys)] := K;
+  Values[High(Values)] := V;
+end;
+
+function TDisMemo.Count: Integer;
+begin
+  Result := Length(Keys);
 end;
 
 function OpcodeNameOf(const Item: TOpItem): string;
@@ -937,10 +985,24 @@ begin
     Result := '\x' + LowerHex2(Code);
 end;
 
+function ArgReprOf(const Item: TOpItem): string; forward;
+
+function ArgRepr(const Item: TOpItem): string;
+begin
+  if not Item.HasArg then
+    Exit('None');
+  Result := ArgReprOf(Item);
+end;
+
 function ArgReprOf(const Item: TOpItem): string;
 begin
   if Item.ArgIsBytes then
-    Exit(BytesReprOf(ByteStringToBytes(Item.Arg.StringValue)));
+  begin
+    Result := BytesReprOf(ByteStringToBytes(Item.Arg.StringValue));
+    if PT_OPCODES[Item.InfoIndex].ArgKind = akByteArray8 then
+      Result := 'bytearray(' + Result + ')';
+    Exit;
+  end;
   { Int64-overflow integers are stored as decimal strings;
     render them unquoted like CPython ints. }
   if (Item.Arg.Kind = jkString) and
@@ -957,226 +1019,233 @@ begin
     OutStream.Write(S[1], Length(S));
 end;
 
-procedure DisToStream(const Data: TByteArray;
-  OutStream: TStream; Annotate: Integer);
+function CpLength(const S: string): Integer;
 var
-  Items: TOpItemArray;
-  Stack: array of Int64;
-  MarkStack: array of Int64;
-  MemoKeys, MemoVals: array of Int64;
-  NextId: Int64;
-  MaxProto: Integer;
-  AnnoCol: Integer;
-  I, J, Idx, NumToPop, MemoIdx: Integer;
-  Info: TOpcodeInfo;
-  Line, MarkMsg, ErrMsg, AName: string;
-  AfterIds: array of Int64;
-  IsGet: Boolean;
-  MemoVal: Int64;
+  Q: Integer;
+begin
+  Result := 0;
+  for Q := 1 to Length(S) do
+    if (Ord(S[Q]) and $C0) <> $80 then
+      Inc(Result);
+end;
 
-  function StackTopIsMark: Boolean;
+procedure DisToStream(const Data: TByteArray;
+  OutStream: TStream; Annotate: Integer; IndentLevel: Integer;
+  Memo: TDisMemo);
+const
+  MarkObj = 'mark';  { markobject; no other StackObject has this name }
+var
+  It: TGenOpsIterator;
+  Item: TOpItem;
+  Stack: TStringArray;         { names of the emulated StackObjects }
+  MarkStack: array of Int64;
+  After: TStringArray;
+  OwnMemo: Boolean;
+  MaxProto, AnnoCol, J, NumToPop: Integer;
+  MemoIdx: Int64;
+  Info: TOpcodeInfo;
+  Line, MarkMsg, ErrMsg, AName, IndentChunk, MemoVal: string;
+
+  function Top: string;
   begin
-    Result := (Length(Stack) > 0) and
-      (Stack[High(Stack)] = -1);
+    { stack[-1]; IndexError on an empty list, as in CPython }
+    if Length(Stack) = 0 then
+      raise EPickleToolsIndexError.Create('list index out of range');
+    Result := Stack[High(Stack)];
   end;
 
-  function FindMemo(K: Int64; out V: Int64): Boolean;
+  procedure SplitAfter(const S: string);
+  var
+    P, Q: Integer;
+  begin
+    After := nil;
+    if S = '' then
+      Exit;
+    P := 1;
+    while True do
+    begin
+      Q := PosEx(',', S, P);
+      SetLength(After, Length(After) + 1);
+      if Q = 0 then
+      begin
+        After[High(After)] := Copy(S, P, MaxInt);
+        Break;
+      end;
+      After[High(After)] := Copy(S, P, Q - P);
+      P := Q + 1;
+    end;
+  end;
+
+  function StackRepr: string;
   var
     Q: Integer;
   begin
-    Result := False;
-    V := 0;
-    for Q := 0 to High(MemoKeys) do
-      if MemoKeys[Q] = K then
-      begin
-        V := MemoVals[Q];
-        Exit(True);
-      end;
+    Result := '[';
+    for Q := 0 to High(Stack) do
+    begin
+      if Q > 0 then
+        Result := Result + ', ';
+      Result := Result + Stack[Q];
+    end;
+    Result := Result + ']';
   end;
 
 begin
-  Items := GenOps(Data);
   Stack := nil;
   MarkStack := nil;
-  MemoKeys := nil;
-  MemoVals := nil;
-  NextId := 1;
+  OwnMemo := Memo = nil;
+  if OwnMemo then
+    Memo := TDisMemo.Create;
   MaxProto := -1;
+  IndentChunk := StringOfChar(' ', IndentLevel);
   AnnoCol := Annotate;
-  for Idx := 0 to High(Items) do
-  begin
-    Info := PT_OPCODES[Items[Idx].InfoIndex];
-    AName := Info.Name;
-    if Info.Proto > MaxProto then
-      MaxProto := Info.Proto;
-    { pos prefix }
-    Line := Format('%5d: ', [Items[Idx].Pos]);
-    { "%-4s %s%s" % (code_str, indent*len(markstack), name) }
-    MarkMsg := '';
-    ErrMsg := '';
-    Line := Line + CodeStrOf(Info.Code);
-    while Length(Line) - 7 < 4 do
-      Line := Line + ' ';
-    Line := Line + ' ';
-    for J := 1 to Length(MarkStack) * 4 do
-      Line := Line + ' ';
-    Line := Line + AName;
-    NumToPop := Info.BeforeLen;
-    IsGet := False;
-    AfterIds := nil;
-    { mark handling }
-    if (Info.BeforeMarkIndex >= 0) or
-      ((AName = 'POP') and StackTopIsMark) then
+  It := TGenOpsIterator.Create(Data);
+  try
+    while It.Next(Item) do
     begin
-      if Length(MarkStack) > 0 then
-      begin
-        MarkMsg := Format('(MARK at %d)',
-          [MarkStack[High(MarkStack)]]);
-        SetLength(MarkStack, Length(MarkStack) - 1);
-        while (Length(Stack) > 0) and
-          (Stack[High(Stack)] <> -1) do
-          SetLength(Stack, Length(Stack) - 1);
-        if Length(Stack) > 0 then
-          SetLength(Stack, Length(Stack) - 1);
-        if Info.BeforeMarkIndex >= 0 then
-          NumToPop := Info.BeforeMarkIndex
-        else
-          NumToPop := 0;
-      end
-      else
-      begin
-        ErrMsg := 'no MARK exists on stack';
-        MarkMsg := ErrMsg;
-      end;
-    end;
-    { memo handling }
-    if (AName = 'PUT') or (AName = 'BINPUT') or
-      (AName = 'LONG_BINPUT') or (AName = 'MEMOIZE') then
-    begin
-      if AName = 'MEMOIZE' then
-      begin
-        MemoIdx := Length(MemoKeys);
-        MarkMsg := Format('(as %d)', [MemoIdx]);
-      end
-      else
-        MemoIdx := Integer(Items[Idx].Arg.IntValue);
-      if FindMemo(MemoIdx, MemoVal) then
-      begin
-        if AName = 'MEMOIZE' then
-          ErrMsg := 'memo key None already defined'
-        else
-          ErrMsg := Format('memo key %s already defined',
-            [ArgReprOf(Items[Idx])]);
-      end
-      else if Length(Stack) = 0 then
-        ErrMsg := 'stack is empty -- can''t store into memo'
-      else if StackTopIsMark then
-        ErrMsg := 'can''t store markobject in the memo'
-      else
-      begin
-        SetLength(MemoKeys, Length(MemoKeys) + 1);
-        SetLength(MemoVals, Length(MemoVals) + 1);
-        MemoKeys[High(MemoKeys)] := MemoIdx;
-        MemoVals[High(MemoVals)] := Stack[High(Stack)];
-      end;
-    end
-    else if (AName = 'GET') or (AName = 'BINGET') or
-      (AName = 'LONG_BINGET') then
-    begin
-      IsGet := True;
-      if FindMemo(Items[Idx].Arg.IntValue, MemoVal) then
-      begin
-        SetLength(AfterIds, 1);
-        AfterIds[0] := MemoVal;
-      end
-      else
-        ErrMsg := Format(
-          'memo key %s has never been stored into',
-          [ArgReprOf(Items[Idx])]);
-    end;
-    if Items[Idx].HasArg or (MarkMsg <> '') then
-    begin
-      for J := 1 to 10 - Length(AName) do
+      Info := PT_OPCODES[Item.InfoIndex];
+      AName := Info.Name;
+      WriteStr(OutStream, Format('%5d: ', [Item.Pos]));
+      { "%-4s %s%s" % (repr(code)[1:-1], indentchunk*len(markstack), name) }
+      Line := CodeStrOf(Info.Code);
+      while Length(Line) < 4 do
         Line := Line + ' ';
-      if Items[Idx].HasArg then
+      Line := Line + ' ';
+      for J := 1 to Length(MarkStack) do
+        Line := Line + IndentChunk;
+      Line := Line + AName;
+      if Info.Proto > MaxProto then
+        MaxProto := Info.Proto;
+      SplitAfter(PT_STACK_AFTER[Item.InfoIndex]);
+      NumToPop := Info.BeforeLen;
+      MarkMsg := '';
+      ErrMsg := '';
+      { See whether a MARK should be popped. }
+      if (Info.BeforeMarkIndex >= 0) or
+        ((AName = 'POP') and (Length(Stack) > 0) and
+         (Stack[High(Stack)] = MarkObj)) then
       begin
-        if (AName = 'STRING') or (AName = 'BINSTRING') or
-          (AName = 'SHORT_BINSTRING') then
-          Line := Line + ' ' +
-            PythonAsciiStr(Items[Idx].Arg.StringValue)
-        else
-          Line := Line + ' ' + ArgReprOf(Items[Idx]);
-      end;
-      if MarkMsg <> '' then
-        Line := Line + ' ' + MarkMsg;
-    end;
-    if Annotate <> 0 then
-    begin
-      for J := 1 to AnnoCol - Length(Line) do
-        Line := Line + ' ';
-      AnnoCol := Length(Line);
-      if AnnoCol > 50 then
-        AnnoCol := Annotate;
-      Line := Line + ' ' + Info.Doc;
-    end;
-    WriteStr(OutStream, Line + #10);
-    if ErrMsg <> '' then
-      PTError(ErrMsg);
-    { stack effects }
-    if Length(Stack) < NumToPop then
-      PTError(Format(
-        'tries to pop %d items from stack with only %d items',
-        [NumToPop, Length(Stack)]));
-    if NumToPop > 0 then
-      SetLength(Stack, Length(Stack) - NumToPop);
-    if Info.AfterMark then
-    begin
-      SetLength(MarkStack, Length(MarkStack) + 1);
-      MarkStack[High(MarkStack)] := Items[Idx].Pos;
-    end;
-    if IsGet and (Length(AfterIds) = 1) then
-    begin
-      SetLength(Stack, Length(Stack) + 1);
-      Stack[High(Stack)] := AfterIds[0];
-    end
-    else
-    begin
-      for J := 1 to Info.AfterLen do
-      begin
-        SetLength(Stack, Length(Stack) + 1);
-        if Info.AfterMark and (Info.AfterLen = 1) then
-          Stack[High(Stack)] := -1
+        if Length(MarkStack) > 0 then
+        begin
+          MarkMsg := Format('(MARK at %d)', [MarkStack[High(MarkStack)]]);
+          SetLength(MarkStack, Length(MarkStack) - 1);
+          { Pop everything at and after the topmost markobject. }
+          while Top <> MarkObj do
+            SetLength(Stack, Length(Stack) - 1);
+          SetLength(Stack, Length(Stack) - 1);
+          if Info.BeforeMarkIndex >= 0 then
+            NumToPop := Info.BeforeMarkIndex
+          else
+            NumToPop := 0;
+        end
         else
         begin
-          Stack[High(Stack)] := NextId;
-          Inc(NextId);
+          ErrMsg := 'no MARK exists on stack';
+          MarkMsg := ErrMsg;
         end;
       end;
+      { Check for correct memo usage. }
+      if (AName = 'PUT') or (AName = 'BINPUT') or
+        (AName = 'LONG_BINPUT') or (AName = 'MEMOIZE') then
+      begin
+        if AName = 'MEMOIZE' then
+        begin
+          MemoIdx := Memo.Count;
+          MarkMsg := Format('(as %d)', [MemoIdx]);
+        end
+        else
+          MemoIdx := Item.Arg.IntValue;
+        if Memo.Find(MemoIdx, MemoVal) then
+          ErrMsg := Format('memo key %s already defined', [ArgRepr(Item)])
+        else if Length(Stack) = 0 then
+          ErrMsg := 'stack is empty -- can''t store into memo'
+        else if Stack[High(Stack)] = MarkObj then
+          ErrMsg := 'can''t store markobject in the memo'
+        else
+          Memo.Put(MemoIdx, Stack[High(Stack)]);
+      end
+      else if (AName = 'GET') or (AName = 'BINGET') or
+        (AName = 'LONG_BINGET') then
+      begin
+        if Memo.Find(Item.Arg.IntValue, MemoVal) then
+        begin
+          SetLength(After, 1);  { for better stack emulation }
+          After[0] := MemoVal;
+        end
+        else
+          ErrMsg := Format('memo key %s has never been stored into',
+            [ArgRepr(Item)]);
+      end;
+      if Item.HasArg or (MarkMsg <> '') then
+      begin
+        { make a mild effort to align arguments }
+        for J := 1 to 10 - Length(AName) do
+          Line := Line + ' ';
+        if Item.HasArg then
+        begin
+          if (AName = 'STRING') or (AName = 'BINSTRING') or
+            (AName = 'SHORT_BINSTRING') then
+            Line := Line + ' ' + PythonAsciiStr(Item.Arg.StringValue)
+          else
+            Line := Line + ' ' + ArgReprOf(Item);
+        end;
+        if MarkMsg <> '' then
+          Line := Line + ' ' + MarkMsg;
+      end;
+      if Annotate <> 0 then
+      begin
+        { len(line) counts code points }
+        for J := 1 to AnnoCol - CpLength(Line) do
+          Line := Line + ' ';
+        { make a mild effort to align annotations }
+        AnnoCol := CpLength(Line);
+        if AnnoCol > 50 then
+          AnnoCol := Annotate;
+        Line := Line + ' ' + Info.Doc;
+      end;
+      WriteStr(OutStream, Line + #10);
+      { we delayed complaining until the offending opcode was printed }
+      if ErrMsg <> '' then
+        PTError(ErrMsg);
+      { Emulate the stack effects. }
+      if Length(Stack) < NumToPop then
+        PTError(Format(
+          'tries to pop %d items from stack with only %d items',
+          [NumToPop, Length(Stack)]));
+      if NumToPop > 0 then
+        SetLength(Stack, Length(Stack) - NumToPop);
+      for J := 0 to High(After) do
+        if After[J] = MarkObj then
+        begin
+          SetLength(MarkStack, Length(MarkStack) + 1);
+          MarkStack[High(MarkStack)] := Item.Pos;
+          Break;
+        end;
+      for J := 0 to High(After) do
+      begin
+        SetLength(Stack, Length(Stack) + 1);
+        Stack[High(Stack)] := After[J];
+      end;
     end;
-  end;
-  WriteStr(OutStream, Format(
-    'highest protocol among opcodes = %d' + #10, [MaxProto]));
-  if Length(Stack) > 0 then
-  begin
-    Line := 'stack not empty after STOP: [';
-    for I := 0 to High(Stack) do
-    begin
-      if I > 0 then
-        Line := Line + ', ';
-      Line := Line + IntToStr(Stack[I]);
-    end;
-    PTError(Line + ']');
+    WriteStr(OutStream, Format(
+      'highest protocol among opcodes = %d' + #10, [MaxProto]));
+    if Length(Stack) > 0 then
+      PTError('stack not empty after STOP: ' + StackRepr);
+  finally
+    It.Free;
+    if OwnMemo then
+      Memo.Free;
   end;
 end;
 
 function Disassemble(const Data: TByteArray;
-  Annotate: Integer): string;
+  Annotate: Integer; IndentLevel: Integer; Memo: TDisMemo): string;
 var
   MS: TStringStream;
 begin
   MS := TStringStream.Create('');
   try
-    DisToStream(Data, MS, Annotate);
+    DisToStream(Data, MS, Annotate, IndentLevel, Memo);
     Result := MS.DataString;
   finally
     MS.Free;
@@ -1397,6 +1466,9 @@ begin
       Entries[High(Entries)].EndPos := Items[I].EndPos;
     end;
   end;
+  { pickle._Pickler(out, proto) }
+  if Proto > 5 then
+    PTError('pickle protocol must be <= 5');
   OutStream := TMemoryStream.Create;
   try
     if Length(ProtoHeader) > 0 then
@@ -1428,7 +1500,16 @@ begin
         Chunk := nil;
         for J := 0 to High(NewKeys) do
           if NewKeys[J] = E.Arg then
-            Chunk := PackGetIdx(NewVals[J], Bin);
+          begin
+            if NewVals[J] >= 0 then
+              Chunk := PackGetIdx(NewVals[J], Bin)
+            else if Bin then
+              { pickler.get(None): None < 256 }
+              raise EPickleToolsTypeError.Create(
+                '''<'' not supported between instances of ''NoneType'' and ''int''')
+            else
+              Chunk := ByteStringToBytes('gNone' + #10);
+          end;
       end
       else
       begin

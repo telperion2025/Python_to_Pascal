@@ -892,6 +892,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   backtracking-exact scanners for its regexes; 2808 CPython
   3.12.13-recorded event-stream goldens (src/htmlparser_goldens.py);
   2831/2831 tests; html.parser promoted from usable to solid.
+  **PickleTools depth pass 2026-12-19**: lazy genops, dis with
+  indentlevel/memo and named stack objects, CPython-exact argument
+  readers (escape_decode, raw-unicode-escape, UTF-8 surrogatepass),
+  optimize error paths; fixes to Codecs (utf-8 surrogatepass decode)
+  and StringX (surrogate repr); 3635 CPython 3.12.13-recorded goldens
+  (src/pickletools_goldens.py); 3650/3650 tests; pickletools promoted
+  from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
