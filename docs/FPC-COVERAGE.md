@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 49 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 54 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 50 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 53 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -235,7 +235,7 @@ Total inventoried public module names: **212**.
 | `uuid` | RTL already | — | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |
 | `venv` | out of scope | — | — | not currently targeted | curated scope |
 | `warnings` | subset | usable | Warnings | filter registry + actions + catch recording; explicit call-site params; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `wave` | subset | usable | WaveX | RIFF chunk read/write incl. extensible PCM; little-endian hosts | units/fpc + per-unit NOTICE/header |
+| `wave` | subset | solid | WaveX | Wave_read/Wave_write with nested _Chunk reads, extensible PCM, CPython exception kinds; little-endian hosts only; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `weakref` | subset | experimental | Weakref | explicit-death model: refs/callbacks/proxies/finalize/WeakKeyDictionary/WeakSet per NOTICE | units/fpc + per-unit NOTICE/header |
 | `webbrowser` | out of scope | — | — | not currently targeted | curated scope |
 | `winreg` | out of scope | — | — | not currently targeted | curated scope |

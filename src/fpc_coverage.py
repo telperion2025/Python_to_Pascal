@@ -117,7 +117,7 @@ REPO_MODULES = {
     "netrc": ("Netrc", "subset", "lexer + machine/default/macdef + security check; numeric-uid owner messages"),
     "filecmp": ("FileCmp", "subset", "stat-signature cmp + cache + dircmp phases/reports; eager phases, second-resolution mtimes"),
     "plistlib": ("PlistLib", "subset", "XML + binary both directions; Int64 ints; tree values; see NOTICE"),
-    "wave": ("WaveX", "subset", "RIFF chunk read/write incl. extensible PCM; little-endian hosts"),
+    "wave": ("WaveX", "subset", "Wave_read/Wave_write with nested _Chunk reads, extensible PCM, CPython exception kinds; little-endian hosts only; see NOTICE"),
     "lzma": ("Lzma", "subset", "XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE"),
     "sched": ("Sched", "full", "scheduler with injectable clock/delay (procedures or methods), RLock-equivalent lock; Pointer-arg actions; see NOTICE"),
     "mmap": ("Mmap", "subset", "file/anonymous/raw mappings over FpMmap; Linux mremap resize; see NOTICE"),
@@ -173,7 +173,7 @@ for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath collections colorsys configparser csv difflib fnmatch fractions
         genericpath graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
-        stringprep struct textwrap tomllib urllib""",
+        stringprep struct textwrap tomllib urllib wave""",
     "usable": """abc array ast cmd code codecs concurrent
         contextlib contextvars copy copyreg dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput getpass glob
@@ -181,7 +181,7 @@ for _label, _mods in {
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading timeit
-        typing warnings wave wsgiref xml zipapp zipfile zoneinfo""",
+        typing warnings wsgiref xml zipapp zipfile zoneinfo""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
         multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib
         traceback weakref xmlrpc zipimport""",

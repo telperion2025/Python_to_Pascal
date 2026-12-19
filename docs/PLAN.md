@@ -919,6 +919,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   (generated Unicode 15.0 table); 2025 CPython 3.12.13-recorded goldens
   over pickled values (src/pprint_goldens.py); 2045/2045 tests; pprint
   promoted from usable to solid.
+  **WaveX depth pass 2026-12-19**: subchunks read through the RIFF
+  chunk as in CPython (RIFF size bounds, RuntimeError on seeks past
+  it), CPython exception kinds (EOFError, RuntimeError, ValueError,
+  OSError, AttributeError for unset comptype); 2200 CPython
+  3.12.13-recorded reader/writer goldens (src/wave_goldens.py);
+  2244/2244 tests; wave promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
