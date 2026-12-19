@@ -26,6 +26,8 @@ uses
 type
   EGzipError = class(Exception);
   EBadGzipFile = class(EGzipError);
+  { zlib.error (inflate failures), with zlib's own message text }
+  EZlibError = class(EGzipError);
 
 function GzipCompressBytes(const Data: TByteArray;
   Level: Integer = 9; Mtime: Int64 = -1): TByteArray;
@@ -122,28 +124,42 @@ begin
   Result := Crc32Update(0, Data, 0, Length(Data));
 end;
 
+{ Python bytes repr: double quotes when the data holds ' but no ",
+  lowercase \xNN escapes. }
 function BytesRepr(const B: TByteArray): string;
 var
   I, V: Integer;
+  HasSq, HasDq: Boolean;
+  Q: Char;
 begin
-  Result := 'b' + Chr(39);
+  HasSq := False;
+  HasDq := False;
+  for I := 0 to High(B) do
+  begin
+    if B[I] = 39 then HasSq := True;
+    if B[I] = 34 then HasDq := True;
+  end;
+  if HasSq and not HasDq then Q := '"' else Q := Chr(39);
+  Result := 'b' + Q;
   for I := 0 to High(B) do
   begin
     V := B[I];
-    case V of
-      39: Result := Result + Chr(92) + Chr(39);
-      92: Result := Result + Chr(92) + Chr(92);
-      10: Result := Result + Chr(92) + 'n';
-      13: Result := Result + Chr(92) + 'r';
-      9: Result := Result + Chr(92) + 't';
+    if V = Ord(Q) then
+      Result := Result + Chr(92) + Q
     else
-      if (V >= 32) and (V < 127) then
-        Result := Result + Chr(V)
+      case V of
+        92: Result := Result + Chr(92) + Chr(92);
+        10: Result := Result + Chr(92) + 'n';
+        13: Result := Result + Chr(92) + 'r';
+        9: Result := Result + Chr(92) + 't';
       else
-        Result := Result + Format('\x%.2x', [V]);
-    end;
+        if (V >= 32) and (V < 127) then
+          Result := Result + Chr(V)
+        else
+          Result := Result + LowerCase(Format('\x%.2x', [V]));
+      end;
   end;
-  Result := Result + Chr(39);
+  Result := Result + Q;
 end;
 
 procedure CheckLevel(Level: Integer);
@@ -246,8 +262,14 @@ begin
         Continue;
       end;
       if Ret <> Z_OK then
-        raise EGzipError.Create(Format(
-          'Error %d while decompressing data', [Ret]));
+      begin
+        if Strm.msg <> nil then
+          raise EZlibError.Create(Format(
+            'Error %d while decompressing data: %s', [Ret, StrPas(PChar(Strm.msg))]))
+        else
+          raise EZlibError.Create(Format(
+            'Error %d while decompressing data', [Ret]));
+      end;
       if (Strm.avail_in = 0) and (Produced = 0) then
         Exit(False);
     end;
@@ -331,9 +353,6 @@ var
   Pos, FLG, XLen, I, Consumed: Integer;
   MemberData, OutData: TByteArray;
   StoredCrc, StoredSize, ActualSize: UInt32;
-  HdrStart: Integer;
-  HdrBytes: TByteArray;
-  Stored: UInt32;
 
   procedure NeedBytes(N: Integer);
   begin
@@ -356,7 +375,6 @@ begin
         'Not a gzipped file (%s)', [BytesRepr(
           Copy(Data, Pos, 2))]));
     NeedBytes(10);
-    HdrStart := Pos;
     if Data[Pos + 2] <> 8 then
       raise EBadGzipFile.Create('Unknown compression method');
     FLG := Data[Pos + 3];
@@ -402,17 +420,8 @@ begin
       NeedBytes(2);
       Pos := Pos + 2;
     end;
-    { header CRC (FHCRC) verification is skipped: gzip.py verifies
-      it, but the stored value covers header bytes we track via
-      HdrStart; verify for fidelity }
-    if (FLG and 2) <> 0 then
-    begin
-      HdrBytes := Copy(Data, HdrStart, Pos - 2 - HdrStart);
-      Stored := UInt32(Data[Pos - 2]) or
-        (UInt32(Data[Pos - 1]) shl 8);
-      if UInt32(Crc32Of(HdrBytes) and $FFFF) <> Stored then
-        raise EBadGzipFile.Create('Header CRC mismatch');
-    end;
+    { FHCRC: gzip.decompress reads and discards the 16-bit header
+      CRC (_read_gzip_header), so it is not verified here either. }
     if not InflateRawMember(Data, Pos, Consumed, MemberData) then
       raise EGzipError.Create(
         'Compressed file ended before the end-of-stream marker was reached');
@@ -429,6 +438,9 @@ begin
         'Incorrect length of data produced');
     AppendBytes(Result, MemberData);
     MemberData := nil;
+    { data = do.unused_data[8:].lstrip(b"\x00") }
+    while (Pos < Length(Data)) and (Data[Pos] = 0) do
+      Inc(Pos);
     OutData := nil;
     Consumed := 0;
     I := 0;

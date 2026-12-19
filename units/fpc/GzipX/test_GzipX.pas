@@ -78,6 +78,48 @@ begin
   Caught := False;
 end;
 
+
+{$I gzip_goldens.inc}
+
+function GzUnhex(const H: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(H) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(H, 2 * I + 1, 2));
+end;
+
+{ CPython 3.12.13 goldens (src/gzip_goldens.py): gzip.compress bytes
+  (same zlib; UNIX hosts) and gzip.decompress outcomes. }
+procedure TestGoldens;
+var
+  I: Integer;
+  Got: string;
+begin
+  {$IFDEF UNIX}
+  for I := 0 to GzCompCount - 1 do
+    CheckStr(GzCompExpected[I], HexOf(GzipCompressBytes(
+      GzUnhex(GzCompData[I]), GzCompLevel[I], GzCompMtime[I])),
+      Format('golden compress %d', [I]));
+  {$ENDIF}
+  for I := 0 to GzDecCount - 1 do
+  begin
+    try
+      Got := 'OK ' + HexOf(GzipDecompressBytes(GzUnhex(GzDecData[I])));
+    except
+      on E: EBadGzipFile do
+        Got := 'BadGzipFile ' + E.Message;
+      on E: EZlibError do
+        Got := 'zlib.error ' + E.Message;
+      on E: EGzipError do
+        Got := 'EOFError ' + E.Message;
+    end;
+    CheckStr(GzDecExpected[I], Got, Format('golden decompress %d', [I]));
+  end;
+end;
+
 begin
   { CRC32 known vector }
   CheckInt64($CBF43926, Crc32Of(StrBytes('123456789')),
@@ -189,6 +231,8 @@ begin
   GF.Close;
   GF.Free;
   DeleteFile(TmpPath);
+
+  TestGoldens;
 
   if TestFinish <> 0 then
     Halt(1);
