@@ -956,6 +956,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   float st_mtime (nanoseconds on Linux, 100 ns on Windows); 600 CPython
   3.12.13-recorded tree-pair goldens (src/filecmp_goldens.py);
   634/634 tests; filecmp promoted from usable to solid.
+  **Getpass depth pass 2026-12-19**: stream fallback reads lines with
+  universal newlines (lone CR ends a line, as sys.stdin); 1500 CPython
+  3.12.13-recorded fallback_getpass goldens (src/getpass_goldens.py);
+  1512/1512 tests; getpass promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

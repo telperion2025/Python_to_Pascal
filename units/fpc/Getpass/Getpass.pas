@@ -20,7 +20,8 @@ unit Getpass;
     fallback warning line is written to the prompt stream
     exactly as CPython's fallback_getpass prints it.
   - GetPassFromStreams is the testable core (input/output
-    streams explicit); GetPass uses /dev/tty when available
+    streams explicit; lines read as sys.stdin's universal
+    newlines); GetPass uses /dev/tty when available
     and otherwise stdin/stderr like CPython.
   - On Windows the behaviour is CPython's there: getuser() reads
     the same environment cascade and then fails as CPython 3.12
@@ -76,39 +77,31 @@ function crt_putwch(C: WideChar): WideChar; cdecl;
   external 'msvcrt.dll' name '_putwch';
 {$ENDIF}
 
+{ sys.stdin.readline() in universal-newlines mode: '\n', '\r\n' and a
+  lone '\r' each end a line and read as '\n' (dropped by _raw_input).
+  After a '\r' the next byte is peeked; a non-LF byte is pushed back
+  by seeking one byte (streams that cannot seek lose it). }
 function ReadLineFromStream(Stream: TStream;
   out HadAny: Boolean): string;
 var
   Buf: array[0..0] of Byte;
-  N: Integer;
-  PendingCR: Boolean;
 begin
   Result := '';
   HadAny := False;
-  PendingCR := False;
-  while True do
+  while Stream.Read(Buf, 1) = 1 do
   begin
-    N := Stream.Read(Buf, 1);
-    if N = 0 then
-    begin
-      if PendingCR then
-        Result := Result + #10;
-      Exit;
-    end;
     HadAny := True;
-    if PendingCR then
-    begin
-      PendingCR := False;
-      if Buf[0] = 10 then
-        Exit;
-      Result := Result + #10;
-    end;
     if Buf[0] = 10 then
       Exit;
     if Buf[0] = 13 then
     begin
-      PendingCR := True;
-      Continue;
+      if (Stream.Read(Buf, 1) = 1) and (Buf[0] <> 10) then
+        try
+          Stream.Seek(-1, soCurrent);
+        except
+          on EStreamError do ;
+        end;
+      Exit;
     end;
     Result := Result + Char(Buf[0]);
   end;
