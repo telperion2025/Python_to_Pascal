@@ -15,8 +15,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 11 | repo port documents complete in-scope API |
-| subset | 111 | partial repo port; documented gaps remain |
+| full | 12 | repo port documents complete in-scope API |
+| subset | 110 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 46 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 57 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 47 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 56 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -176,7 +176,7 @@ Total inventoried public module names: **212**.
 | `resource` | out of scope | — | — | not currently targeted | curated scope |
 | `rlcompleter` | out of scope | — | — | not currently targeted | curated scope |
 | `runpy` | out of scope | — | — | not currently targeted | curated scope |
-| `sched` | subset | usable | Sched | heap scheduler with injectable clock/delay; Pointer-arg actions; single-threaded | units/fpc + per-unit NOTICE/header |
+| `sched` | full | solid | Sched | scheduler with injectable clock/delay (procedures or methods), RLock-equivalent lock; Pointer-arg actions; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `secrets` | subset | solid | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
 | `select` | subset | usable | Selectors | poll backend shared with selectors; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `selectors` | subset | usable | Selectors | PollSelector + select()/poll over FpPoll; fd-based; see NOTICE | units/fpc + per-unit NOTICE/header |

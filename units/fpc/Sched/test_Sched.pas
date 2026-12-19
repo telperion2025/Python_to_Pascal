@@ -2,13 +2,17 @@ program test_Sched;
 
 { Console test runner for Sched. Goldens from real
   CPython 3.12 sched with a fake clock (probed
-  2026-12-11). Exits 0 on success, 1 on failure. }
+  2026-12-11), and sched_goldens.inc recorded from CPython
+  3.12.13 by src/sched_goldens.py. Exits 0 on success,
+  1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Sched;
+  SysUtils, Classes, PyTypes, TestKit, Json, Sched;
+
+{$I sched_goldens.inc}
 
 var
   FakeNow: Double;
@@ -19,6 +23,246 @@ var
   AddedFlag: Boolean;
   Caught: Boolean;
   EMsg, EClass: string;
+
+{ ---- CPython 3.12.13 goldens (scripted fake clocks) ---- }
+
+type
+  ESchedBoom = class(Exception);  { the script's RuntimeError }
+
+  TGoldenRun = class
+  public
+    Log: array of TJsonValue;
+    Clock: Double;
+    K: Integer;
+    Factors: TJsonValue;
+    Acts: TJsonValue;
+    S: TScheduler;
+    UseMethods: Boolean;
+    Labels: TStringArray;
+    Events: array of TSchedEvent;
+    procedure Push(V: TJsonValue);
+    function TimeM: Double;
+    procedure DelayM(D: Double);
+    procedure ActionM(Arg: Pointer);
+    function LabelIndex(const L: string): Integer;
+    procedure DoOp(Op: TJsonValue; Top: Boolean);
+  end;
+
+var
+  GoldenRun: TGoldenRun;
+
+function GTime: Double;
+begin
+  Result := GoldenRun.TimeM;
+end;
+
+procedure GDelay(D: Double);
+begin
+  GoldenRun.DelayM(D);
+end;
+
+procedure GAction(Arg: Pointer);
+begin
+  GoldenRun.ActionM(Arg);
+end;
+
+procedure TGoldenRun.Push(V: TJsonValue);
+begin
+  SetLength(Log, Length(Log) + 1);
+  Log[High(Log)] := V;
+end;
+
+function TGoldenRun.TimeM: Double;
+begin
+  Result := Clock;
+end;
+
+procedure TGoldenRun.DelayM(D: Double);
+begin
+  { sched.run calls delayfunc(0) (an int) after each action; every other
+    call passes time - now, a float that is > 0. }
+  if D = 0 then
+    Push(JsonArray([JsonString('delay'), JsonInt(0), JsonNumber(Clock)]))
+  else
+    Push(JsonArray([JsonString('delay'), JsonNumber(D), JsonNumber(Clock)]));
+  Clock := Clock + D * Factors.Items[K mod Length(Factors.Items)].NumberValue;
+  Inc(K);
+end;
+
+function TGoldenRun.LabelIndex(const L: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Labels) do
+    if Labels[I] = L then
+      Exit(I);
+  SetLength(Labels, Length(Labels) + 1);
+  SetLength(Events, Length(Events) + 1);
+  Labels[High(Labels)] := L;
+  Events[High(Events)] := Default(TSchedEvent);
+  Events[High(Events)].Sequence := -1;  { never entered: not in queue }
+  Result := High(Labels);
+end;
+
+procedure TGoldenRun.ActionM(Arg: Pointer);
+var
+  L: string;
+  I, J: Integer;
+  Sub: TJsonValue;
+begin
+  L := Labels[PtrUInt(Arg)];
+  Push(JsonArray([JsonString('act'), JsonString(L), JsonNumber(Clock)]));
+  for I := 0 to High(Acts.Keys) do
+    if Acts.Keys[I] = L then
+    begin
+      Sub := Acts.Values[I];
+      for J := 0 to High(Sub.Items) do
+        DoOp(Sub.Items[J], False);
+    end;
+end;
+
+function NumOf(V: TJsonValue): Double;
+begin
+  if V.IsInt then
+    Result := V.IntValue
+  else
+    Result := V.NumberValue;
+end;
+
+procedure TGoldenRun.DoOp(Op: TJsonValue; Top: Boolean);
+var
+  Kind, Lab: string;
+  Idx, I: Integer;
+  Ev: TSchedEvent;
+  R: Double;
+  Q: TSchedEventArray;
+  Arr: TJsonValue;
+begin
+  Kind := Op.Items[0].StringValue;
+  if (Kind = 'enter') or (Kind = 'enterabs') then
+  begin
+    Lab := Op.Items[3].StringValue;
+    Idx := LabelIndex(Lab);
+    if Kind = 'enter' then
+    begin
+      if UseMethods then
+        Ev := S.Enter(NumOf(Op.Items[1]), Op.Items[2].IntValue, @ActionM,
+          Pointer(PtrInt(Idx)))
+      else
+        Ev := S.Enter(NumOf(Op.Items[1]), Op.Items[2].IntValue, @GAction,
+          Pointer(PtrInt(Idx)));
+    end
+    else if UseMethods then
+      Ev := S.EnterAbs(NumOf(Op.Items[1]), Op.Items[2].IntValue, @ActionM,
+        Pointer(PtrInt(Idx)))
+    else
+      Ev := S.EnterAbs(NumOf(Op.Items[1]), Op.Items[2].IntValue, @GAction,
+        Pointer(PtrInt(Idx)));
+    Events[Idx] := Ev;
+    if Top then
+      Push(JsonArray([JsonString('enter'), JsonString(Lab), JsonNumber(Ev.Time),
+        JsonInt(Ev.Priority), JsonInt(Ev.Sequence)]));
+  end
+  else if Kind = 'cancel' then
+  begin
+    Lab := Op.Items[1].StringValue;
+    Idx := LabelIndex(Lab);
+    if Top then
+      try
+        S.Cancel(Events[Idx]);
+        Push(JsonArray([JsonString('cancel'), JsonString(Lab), JsonNull]));
+      except
+        on E: ESchedError do
+          Push(JsonArray([JsonString('cancel'), JsonString(Lab),
+            JsonString('E:ValueError:' + E.Message)]));
+      end
+    else
+      S.Cancel(Events[Idx]);
+  end
+  else if Kind = 'advance' then
+    Clock := Clock + NumOf(Op.Items[1])
+  else if Kind = 'raise' then
+    raise ESchedBoom.Create('boom-' + Op.Items[1].StringValue)
+  else if Kind = 'run' then
+  begin
+    try
+      R := S.Run(Op.Items[1].BoolValue);
+      if R = 0 then
+        Push(JsonArray([JsonString('run'), JsonNull]))
+      else
+        Push(JsonArray([JsonString('run'), JsonNumber(R)]));
+    except
+      on E: ESchedBoom do
+        Push(JsonArray([JsonString('run'), JsonString('E:RuntimeError:' + E.Message)]));
+      on E: ESchedError do
+        Push(JsonArray([JsonString('run'), JsonString('E:ValueError:' + E.Message)]));
+    end;
+  end
+  else if Kind = 'empty' then
+    Push(JsonArray([JsonString('empty'), JsonBool(S.Empty)]))
+  else if Kind = 'queue' then
+  begin
+    Q := S.QueueList;
+    Arr := JsonArray([]);
+    SetLength(Arr.Items, Length(Q));
+    for I := 0 to High(Q) do
+      Arr.Items[I] := JsonArray([JsonNumber(Q[I].Time), JsonInt(Q[I].Priority),
+        JsonInt(Q[I].Sequence), JsonString(Labels[PtrUInt(Q[I].Arg)])]);
+    Push(JsonArray([JsonString('queue'), Arr]));
+  end;
+end;
+
+function RunSchedCase(const C: string; UseMethods: Boolean): string;
+var
+  J, Ops: TJsonValue;
+  I: Integer;
+begin
+  J := JsonParse(C);
+  GoldenRun := TGoldenRun.Create;
+  try
+    GoldenRun.Clock := NumOf(JsonGet(J, 't0'));
+    GoldenRun.K := 0;
+    GoldenRun.Factors := JsonGet(J, 'f');
+    GoldenRun.Acts := JsonGet(J, 'acts');
+    GoldenRun.UseMethods := UseMethods;
+    if UseMethods then
+      GoldenRun.S := TScheduler.CreateM(@GoldenRun.TimeM, @GoldenRun.DelayM)
+    else
+      GoldenRun.S := TScheduler.Create(@GTime, @GDelay);
+    try
+      Ops := JsonGet(J, 'ops');
+      for I := 0 to High(Ops.Items) do
+        GoldenRun.DoOp(Ops.Items[I], True);
+    finally
+      GoldenRun.S.Free;
+    end;
+    Result := JsonDump(JsonArray(GoldenRun.Log), -1, True);
+  finally
+    GoldenRun.Free;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to SchedCaseCount - 1 do
+  begin
+    { plain procedures for even cases, methods for odd ones }
+    Got := RunSchedCase(SchedCases[I], Odd(I));
+    if Got <> SchedExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 20 then
+        WriteLn('golden ', I, ': ', Copy(SchedCases[I], 1, 300), LineEnding,
+          '  got      ', Copy(Got, 1, 600), LineEnding,
+          '  expected ', Copy(SchedExpected[I], 1, 600));
+    end;
+    Check(Got = SchedExpected[I], 'sched golden ' + IntToStr(I));
+  end;
+end;
 
 function FakeTime: Double;
 begin
@@ -182,6 +426,8 @@ begin
   Check(S.Empty, 'default empty golden');
   Check(S.Run(False) = 0, 'default run golden');
   S.Free;
+
+  TestGoldens;
 
   if TestFinish <> 0 then
     Halt(1);

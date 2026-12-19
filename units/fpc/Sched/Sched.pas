@@ -1,29 +1,33 @@
 unit Sched;
 
 { Sched - Pascal port of Python's sched module.
-  Ported from CPython 3.12 Lib/sched.py: the scheduler
-  class transliterates enterabs/enter/cancel/empty/run
-  and the queue property (events ordered by (time,
-  priority, sequence) via a heap), including the
-  delayfunc(0) "let other threads run" hack, premature
-  delayfunc returns restarting the wait, and exceptions
-  from actions leaving the queue well-defined.
+  Ported from CPython 3.12 Lib/sched.py: the scheduler class
+  transliterates __init__/enterabs/enter/cancel/empty/run and the queue
+  property (events ordered by (time, priority, sequence) via a heap),
+  including the RLock every operation takes (a recursive critical
+  section here, released around actions and delays as in CPython), the
+  delayfunc(0) "let other threads run" hack, premature delayfunc
+  returns restarting the wait, and exceptions from actions or delay
+  functions propagating with the queue left well-defined. Checked
+  against goldens recorded from CPython 3.12.13 with scripted clocks
+  (src/sched_goldens.py).
 
   Documented adaptations:
-  - Actions are plain procedures taking a single Pointer
-    argument (CPython: callable plus argument tuple and
-    kwargs). Pass a record/class pointer for multiple
-    arguments; kwargs are not supported.
-  - Times are Double seconds (CPython allows any consistent
-    comparable numeric type).
-  - The default time function is a millisecond monotonic
-    clock and the default delay function is Sleep; custom
-    time/delay functions are plain procedure pointers.
-  - No internal lock: the port is single-threaded (actions
-    and delay functions may reenter the same scheduler).
-  - CPython's ValueError from cancel() maps to ESchedError
-    with the same message text; run() returns 0 instead of
-    None when the queue drains. }
+  - Actions take a single Pointer argument (CPython: a callable with an
+    argument tuple and kwargs). Pass a record/class pointer for several
+    arguments; kwargs are not supported. Actions, time functions and
+    delay functions can be plain procedures or methods (of object).
+  - Times are Double seconds (CPython accepts any consistently
+    comparable numbers; ints stay ints there).
+  - The default time function is a millisecond monotonic clock and the
+    default delay function is Sleep.
+  - Events are records, so cancel() finds an event by value: by its
+    sequence number, which is unique per scheduler, plus its other
+    fields (a NaN time matches itself, as the identical object does in
+    CPython).
+  - CPython's ValueError from cancel() is ESchedError with the same
+    message; run() returns 0 where CPython returns None (a deadline from
+    run(blocking=False) is always > 0). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -39,12 +43,16 @@ type
   TSchedTimeFunc = function: Double;
   TSchedDelayFunc = procedure(Seconds: Double);
   TSchedAction = procedure(Arg: Pointer);
+  TSchedTimeMethod = function: Double of object;
+  TSchedDelayMethod = procedure(Seconds: Double) of object;
+  TSchedActionMethod = procedure(Arg: Pointer) of object;
 
   TSchedEvent = record
     Time: Double;
     Priority: Integer;
     Sequence: Int64;
-    Action: TSchedAction;
+    Action: TSchedAction;          { nil when ActionMethod is used }
+    ActionMethod: TSchedActionMethod;
     Arg: Pointer;
   end;
 
@@ -55,7 +63,13 @@ type
     FQueue: TSchedEventArray;
     FTimeFunc: TSchedTimeFunc;
     FDelayFunc: TSchedDelayFunc;
+    FTimeMethod: TSchedTimeMethod;
+    FDelayMethod: TSchedDelayMethod;
     FSequence: Int64;
+    FLock: TRTLCriticalSection;
+    function DoEnterAbs(ATime: Double; Priority: Integer;
+      Action: TSchedAction; ActionMethod: TSchedActionMethod;
+      Arg: Pointer): TSchedEvent;
     function EventLess(const A, B: TSchedEvent): Boolean;
     procedure SiftDown(Start: Integer);
     procedure HeapPush(const Ev: TSchedEvent);
@@ -66,10 +80,17 @@ type
   public
     constructor Create(TimeFunc: TSchedTimeFunc = nil;
       DelayFunc: TSchedDelayFunc = nil);
+    constructor CreateM(TimeMethod: TSchedTimeMethod;
+      DelayMethod: TSchedDelayMethod);
+    destructor Destroy; override;
     function EnterAbs(ATime: Double; Priority: Integer;
-      Action: TSchedAction; Arg: Pointer = nil): TSchedEvent;
+      Action: TSchedAction; Arg: Pointer = nil): TSchedEvent; overload;
+    function EnterAbs(ATime: Double; Priority: Integer;
+      Action: TSchedActionMethod; Arg: Pointer = nil): TSchedEvent; overload;
     function Enter(Delay: Double; Priority: Integer;
-      Action: TSchedAction; Arg: Pointer = nil): TSchedEvent;
+      Action: TSchedAction; Arg: Pointer = nil): TSchedEvent; overload;
+    function Enter(Delay: Double; Priority: Integer;
+      Action: TSchedActionMethod; Arg: Pointer = nil): TSchedEvent; overload;
     procedure Cancel(const Ev: TSchedEvent);
     function Empty: Boolean;
     function Run(Blocking: Boolean = True): Double;
@@ -98,12 +119,31 @@ begin
   FQueue := nil;
   FTimeFunc := TimeFunc;
   FDelayFunc := DelayFunc;
+  FTimeMethod := nil;
+  FDelayMethod := nil;
   FSequence := 0;
+  InitCriticalSection(FLock);
+end;
+
+constructor TScheduler.CreateM(TimeMethod: TSchedTimeMethod;
+  DelayMethod: TSchedDelayMethod);
+begin
+  Create(nil, nil);
+  FTimeMethod := TimeMethod;
+  FDelayMethod := DelayMethod;
+end;
+
+destructor TScheduler.Destroy;
+begin
+  DoneCriticalSection(FLock);
+  inherited Destroy;
 end;
 
 function TScheduler.CurrentTime: Double;
 begin
-  if Assigned(FTimeFunc) then
+  if Assigned(FTimeMethod) then
+    Result := FTimeMethod()
+  else if Assigned(FTimeFunc) then
     Result := FTimeFunc()
   else
     Result := DefaultTimeFunc;
@@ -111,7 +151,9 @@ end;
 
 procedure TScheduler.DoDelay(Seconds: Double);
 begin
-  if Assigned(FDelayFunc) then
+  if Assigned(FDelayMethod) then
+    FDelayMethod(Seconds)
+  else if Assigned(FDelayFunc) then
     FDelayFunc(Seconds)
   else
     DefaultDelayFunc(Seconds);
@@ -193,17 +235,37 @@ begin
     SiftDown(I);
 end;
 
+function TScheduler.DoEnterAbs(ATime: Double; Priority: Integer;
+  Action: TSchedAction; ActionMethod: TSchedActionMethod;
+  Arg: Pointer): TSchedEvent;
+begin
+  EnterCriticalSection(FLock);
+  try
+    Result.Time := ATime;
+    Result.Priority := Priority;
+    Result.Sequence := FSequence;
+    Inc(FSequence);
+    Result.Action := Action;
+    Result.ActionMethod := ActionMethod;
+    Result.Arg := Arg;
+    HeapPush(Result);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
 function TScheduler.EnterAbs(ATime: Double;
   Priority: Integer; Action: TSchedAction;
   Arg: Pointer): TSchedEvent;
 begin
-  Result.Time := ATime;
-  Result.Priority := Priority;
-  Result.Sequence := FSequence;
-  Inc(FSequence);
-  Result.Action := Action;
-  Result.Arg := Arg;
-  HeapPush(Result);
+  Result := DoEnterAbs(ATime, Priority, Action, nil, Arg);
+end;
+
+function TScheduler.EnterAbs(ATime: Double;
+  Priority: Integer; Action: TSchedActionMethod;
+  Arg: Pointer): TSchedEvent;
+begin
+  Result := DoEnterAbs(ATime, Priority, nil, Action, Arg);
 end;
 
 function TScheduler.Enter(Delay: Double;
@@ -214,34 +276,57 @@ begin
     Arg);
 end;
 
+function TScheduler.Enter(Delay: Double;
+  Priority: Integer; Action: TSchedActionMethod;
+  Arg: Pointer): TSchedEvent;
+begin
+  Result := EnterAbs(CurrentTime + Delay, Priority, Action,
+    Arg);
+end;
+
 function SameEvent(const A, B: TSchedEvent): Boolean;
 begin
-  Result := (A.Time = B.Time) and
+  { the time is compared bit for bit, so a NaN time matches the event
+    it came from (CPython finds the identical object) }
+  Result := (CompareByte(A.Time, B.Time, SizeOf(Double)) = 0) and
     (A.Priority = B.Priority) and
     (A.Sequence = B.Sequence) and
-    (A.Action = B.Action) and (A.Arg = B.Arg);
+    (A.Action = B.Action) and
+    (TMethod(A.ActionMethod).Code = TMethod(B.ActionMethod).Code) and
+    (TMethod(A.ActionMethod).Data = TMethod(B.ActionMethod).Data) and
+    (A.Arg = B.Arg);
 end;
 
 procedure TScheduler.Cancel(const Ev: TSchedEvent);
 var
   I: Integer;
 begin
-  for I := 0 to High(FQueue) do
-    if SameEvent(FQueue[I], Ev) then
-    begin
-      if I < High(FQueue) then
-        Move(FQueue[I + 1], FQueue[I],
-          (Length(FQueue) - I - 1) * SizeOf(TSchedEvent));
-      SetLength(FQueue, Length(FQueue) - 1);
-      HeapRebuild;
-      Exit;
-    end;
-  raise ESchedError.Create('list.remove(x): x not in list');
+  EnterCriticalSection(FLock);
+  try
+    for I := 0 to High(FQueue) do
+      if SameEvent(FQueue[I], Ev) then
+      begin
+        if I < High(FQueue) then
+          Move(FQueue[I + 1], FQueue[I],
+            (Length(FQueue) - I - 1) * SizeOf(TSchedEvent));
+        SetLength(FQueue, Length(FQueue) - 1);
+        HeapRebuild;
+        Exit;
+      end;
+    raise ESchedError.Create('list.remove(x): x not in list');
+  finally
+    LeaveCriticalSection(FLock);
+  end;
 end;
 
 function TScheduler.Empty: Boolean;
 begin
-  Result := Length(FQueue) = 0;
+  EnterCriticalSection(FLock);
+  try
+    Result := Length(FQueue) = 0;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
 end;
 
 function TScheduler.Run(Blocking: Boolean): Double;
@@ -253,16 +338,21 @@ begin
   Result := 0;
   while True do
   begin
-    if Length(FQueue) = 0 then
-      Break;
-    Ev := FQueue[0];
-    Now := CurrentTime;
-    if Ev.Time > Now then
-      Delayed := True
-    else
-    begin
-      Delayed := False;
-      HeapPop;
+    EnterCriticalSection(FLock);
+    try
+      if Length(FQueue) = 0 then
+        Break;
+      Ev := FQueue[0];
+      Now := CurrentTime;
+      if Ev.Time > Now then
+        Delayed := True
+      else
+      begin
+        Delayed := False;
+        HeapPop;
+      end;
+    finally
+      LeaveCriticalSection(FLock);
     end;
     if Delayed then
     begin
@@ -272,8 +362,11 @@ begin
     end
     else
     begin
-      Ev.Action(Ev.Arg);
-      DoDelay(0);
+      if Assigned(Ev.ActionMethod) then
+        Ev.ActionMethod(Ev.Arg)
+      else
+        Ev.Action(Ev.Arg);
+      DoDelay(0);  { Let other threads run }
     end;
   end;
 end;
@@ -284,7 +377,12 @@ var
   I, J: Integer;
   Tmp: TSchedEvent;
 begin
-  CopyQ := Copy(FQueue);
+  EnterCriticalSection(FLock);
+  try
+    CopyQ := Copy(FQueue);
+  finally
+    LeaveCriticalSection(FLock);
+  end;
   { heap-pop order from the copy = sorted order; do it
     by repeatedly extracting the minimum }
   Result := nil;
