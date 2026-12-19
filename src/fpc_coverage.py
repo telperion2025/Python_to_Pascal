@@ -127,7 +127,7 @@ REPO_MODULES = {
     "copy": ("Copy", "subset", "shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE"),
     "nturl2path": ("NtUrl2Path", "subset", "url2pathname/pathname2url transliteration over UrlParser; see NOTICE"),
     "contextlib": ("ContextLib", "subset", "ExitStack/closing/suppress/nullcontext; no generator CMs/async/redirects; see NOTICE"),
-    "fileinput": ("FileInput", "subset", "lazy iteration state machine + inplace + module state; hooks via GzipX; see NOTICE"),
+    "fileinput": ("FileInput", "subset", "lazy iteration state machine + inplace + module state; hooks via GzipX; 800 scripted CPython goldens"),
     "reprlib": ("ReprLib", "subset", "Repr over the full value model (tuple/set/frozenset/bytes/datetime) and TJsonValue; no array/deque kinds; see NOTICE"),
     "operator": ("PyOperator", "subset", "all operators incl. bitwise/in-place over TJsonValue; methodcaller via a method registry (list/dict/str built-ins); no str %-formatting; see NOTICE"),
     "warnings": ("Warnings", "subset", "filter registry + actions + catch recording; explicit call-site params; see NOTICE"),
@@ -170,13 +170,13 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib filecmp fnmatch fractions
+    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib wave""",
     "usable": """abc array ast code codecs concurrent
         contextlib copy copyreg dataclasses datetime dbm decimal
-        email encodings enum fileinput
+        email encodings enum
         gzip http inspect itertools logging
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal

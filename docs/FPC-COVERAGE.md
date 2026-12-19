@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 56 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 47 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 57 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 46 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -90,7 +90,7 @@ Total inventoried public module names: **212**.
 | `faulthandler` | out of scope | — | — | not currently targeted | curated scope |
 | `fcntl` | out of scope | — | — | not currently targeted | curated scope |
 | `filecmp` | subset | solid | FileCmp | stat-signature cmp (float mtimes) + cache + dircmp phases/reports; 600 CPython tree-pair goldens; eager phases | units/fpc + per-unit NOTICE/header |
-| `fileinput` | subset | usable | FileInput | lazy iteration state machine + inplace + module state; hooks via GzipX; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `fileinput` | subset | solid | FileInput | lazy iteration state machine + inplace + module state; hooks via GzipX; 800 scripted CPython goldens | units/fpc + per-unit NOTICE/header |
 | `fnmatch` | subset | solid | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | subset | solid | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | subset | experimental | Ftplib | FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |

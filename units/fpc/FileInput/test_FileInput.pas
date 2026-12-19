@@ -100,6 +100,124 @@ begin
   CheckStr(Expected, Got, What);
 end;
 
+
+{$IFDEF UNIX}
+{$I fileinput_goldens.inc}
+
+function FiSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function FiBool(B: Boolean): string;
+begin
+  if B then Result := 'True' else Result := 'False';
+end;
+
+{ CPython 3.12.13 goldens (src/fileinput_goldens.py): scripted
+  FileInput sessions over files with mixed newlines, '-' stdin and
+  missing files, run in the case directory. }
+procedure TestGoldens;
+var
+  I, J, K: Integer;
+  Dir, OldDir, Got, Op, R: string;
+  Contents, Files, Ops: TStringArray;
+  StdinMS: TMemoryStream;
+  G: TFileInput;
+  B: TByteArray;
+  FS: TFileStream;
+begin
+  OldDir := GetCurrentDir;
+  Dir := IncludeTrailingPathDelimiter(GetTempDir) + 'pytypes_fileinput_goldens';
+  ForceDirectories(Dir);
+  for I := 0 to FiGoldenCount - 1 do
+  begin
+    SetCurrentDir(Dir);
+    Contents := FiSplit(FiGoldenContents[I], #1);
+    for J := 0 to High(Contents) do
+    begin
+      FS := TFileStream.Create(Format('f%d.txt', [J]), fmCreate);
+      try
+        if Contents[J] <> '' then
+          FS.WriteBuffer(Contents[J][1], Length(Contents[J]));
+      finally
+        FS.Free;
+      end;
+    end;
+    StdinMS := TMemoryStream.Create;
+    if FiGoldenStdin[I] <> '' then
+      StdinMS.WriteBuffer(FiGoldenStdin[I][1], Length(FiGoldenStdin[I]));
+    StdinMS.Position := 0;
+    Files := FiSplit(FiGoldenFiles[I], #1);
+    Ops := FiSplit(FiGoldenOps[I], #1);
+    Got := '';
+    G := TFileInput.Create(Files, False, '', FiGoldenModes[I], nil, StdinMS);
+    try
+      for J := 0 to High(Ops) do
+      begin
+        Op := Ops[J];
+        try
+          if Op = 'readline' then
+          begin
+            if FiGoldenModes[I] = 'rb' then
+            begin
+              B := G.ReadlineBytes;
+              SetLength(R, Length(B));
+              for K := 0 to High(B) do
+                R[K + 1] := Char(B[K]);
+            end
+            else
+              R := G.Readline;
+          end
+          else if Op = 'nextfile' then
+          begin
+            G.NextFile;
+            R := 'None';
+          end
+          else if Op = 'filename' then
+          begin
+            if G.FilenameIsNone then R := 'None' else R := G.Filename;
+          end
+          else if Op = 'lineno' then
+            R := IntToStr(G.Lineno)
+          else if Op = 'filelineno' then
+            R := IntToStr(G.FileLineno)
+          else if Op = 'isfirstline' then
+            R := FiBool(G.IsFirstLine)
+          else
+            R := FiBool(G.IsStdin);
+        except
+          on E: EFileInputOSError do
+            R := 'OSError ' + E.Message;
+        end;
+        if J > 0 then
+          Got := Got + #2;
+        Got := Got + Op + ' ' + R;
+      end;
+      G.Close;
+    finally
+      G.Free;
+      StdinMS.Free;
+    end;
+    for J := 0 to High(Contents) do
+      DeleteFile(Format('f%d.txt', [J]));
+    SetCurrentDir(OldDir);
+    CheckStr(FiGoldenExpected[I], Got, Format('golden %d', [I]));
+  end;
+  RemoveDir(Dir);
+end;
+{$ENDIF}
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -276,6 +394,10 @@ begin
   FI.Close;
   FI.Free;
   MS.Free;
+
+  {$IFDEF UNIX}
+  TestGoldens;
+  {$ENDIF}
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
