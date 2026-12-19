@@ -905,6 +905,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   over scripted clocks with nested enter/cancel/raise actions
   (src/sched_goldens.py); 1033/1033 tests; sched promoted from usable
   to solid.
+  **ReprLib depth pass 2026-12-19**: Repr over the full Python value
+  model (tuple, set, frozenset, bytes, bytearray, big ints, datetime,
+  timedelta, timezone via Pickle's TPickleValue) with CPython 3.12's
+  sorted() (count_run + binarysort over Python < and ==) for
+  _possibly_sorted; 2000 CPython 3.12.13-recorded goldens over pickled
+  values (src/reprlib_goldens.py); 2033/2033 tests; reprlib promoted
+  from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

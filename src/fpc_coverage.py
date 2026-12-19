@@ -128,7 +128,7 @@ REPO_MODULES = {
     "nturl2path": ("NtUrl2Path", "subset", "url2pathname/pathname2url transliteration over UrlParser; see NOTICE"),
     "contextlib": ("ContextLib", "subset", "ExitStack/closing/suppress/nullcontext; no generator CMs/async/redirects; see NOTICE"),
     "fileinput": ("FileInput", "subset", "lazy iteration state machine + inplace + module state; hooks via GzipX; see NOTICE"),
-    "reprlib": ("ReprLib", "subset", "truncating Repr over TJsonValue incl. indent joining; no tuple/set kinds; see NOTICE"),
+    "reprlib": ("ReprLib", "subset", "Repr over the full value model (tuple/set/frozenset/bytes/datetime) and TJsonValue; no array/deque kinds; see NOTICE"),
     "operator": ("PyOperator", "subset", "all operators incl. bitwise/in-place over TJsonValue; methodcaller via a method registry (list/dict/str built-ins); no str %-formatting; see NOTICE"),
     "warnings": ("Warnings", "subset", "filter registry + actions + catch recording; explicit call-site params; see NOTICE"),
     "abc": ("Abc", "subset", "virtual subclass registries + cache token; abstractness compile-time; see NOTICE"),
@@ -172,14 +172,14 @@ MATURITY = {}
 for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath collections colorsys configparser csv difflib fnmatch fractions
         genericpath graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
-        nturl2path operator pickletools plistlib posixpath quopri random re sched secrets shlex stat statistics string
+        nturl2path operator pickletools plistlib posixpath quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap tomllib urllib""",
     "usable": """abc array ast cmd code codecs concurrent
         contextlib contextvars copy copyreg dataclasses datetime dbm decimal
         email encodings enum filecmp fileinput getpass glob
         gzip http inspect itertools logging
         mailbox mmap numbers os pathlib pickle platform
-        pprint reprlib select selectors shelve shutil signal
+        pprint select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading timeit
         typing warnings wave wsgiref xml zipapp zipfile zoneinfo""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
