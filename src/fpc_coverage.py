@@ -32,7 +32,7 @@ REPO_MODULES = {
     "array": ("ArrayX", "subset", "b/B/h/H/i/I/l/L/q/Q/f/d; u omitted; LP64 l/L=q/Q; aliasing/dynamic-typing adaptations"),
     "argparse": ("ArgParse", "subset", "positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations"),
     "fnmatch": ("FnMatch", "subset", "fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath"),
-    "glob": ("Glob", "subset", "host glob with root_dir/recursive/hidden; no dir_fd"),
+    "glob": ("Glob", "subset", "line-by-line _iglob translation: root_dir/recursive/hidden/escape; 6814 CPython goldens; no dir_fd/bytes"),
     "graphlib": ("GraphLib", "full", "TopologicalSorter for any node type (generic, hash/eq/repr functions) + CycleError; materialized static_order; see NOTICE"),
     "shlex": ("Shlex", "full", "whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE"),
     "base64": ("Base64", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
@@ -171,12 +171,12 @@ MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib fnmatch fractions
-        genericpath graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
+        genericpath glob graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib wave""",
     "usable": """abc array ast code codecs concurrent
         contextlib copy copyreg dataclasses datetime dbm decimal
-        email encodings enum filecmp fileinput getpass glob
+        email encodings enum filecmp fileinput getpass
         gzip http inspect itertools logging
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal
