@@ -940,6 +940,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   parse fixed (whitespace, underscores); 1500 scripted CPython
   3.12.13-recorded extension-registry goldens (src/copyreg_goldens.py);
   1529/1529 tests; stays usable (reducers have no object model).
+  **FnMatch code-point pass 2026-12-19**: '?' and class ranges now
+  match one code point of UTF-8 input; translate()'s chunk scan and
+  empty-range deletion index by character; 3000 CPython
+  3.12.13-recorded goldens (src/fnmatch_goldens.py); 6255/6255 tests.
 
 ## Roadmap priorities (2026-12-11 review)
 

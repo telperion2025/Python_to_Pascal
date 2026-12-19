@@ -8,6 +8,8 @@ unit FnMatch;
   but matches with a direct token matcher whose class semantics are
   derived from the same chunk algorithm (no regex engine needed).
   No pattern cache (matching is cheap; caching is CPython-internal).
+  Strings are UTF-8; matching and the class chunk algorithm work per
+  code point, as Python str does (invalid bytes -> U+DC80..U+DCFF).
 
   Implemented: fnmatchcase, fnmatch (per OsPath flavour normcase),
   filter, translate. See NOTICE.md. }
@@ -33,13 +35,16 @@ implementation
 
 type
   TMatchKind = (mkStar, mkAny, mkChar, mkClass, mkFail);
+  { Code points: Python matches str patterns per character, so UTF-8
+    input is decoded (invalid bytes map to U+DC80..U+DCFF, as
+    surrogateescape does for os.fsdecode). }
   TCharRange = record
-    Lo, Hi: Char;
+    Lo, Hi: Cardinal;
   end;
   TCharRangeArray = array of TCharRange;
   TMatchToken = record
     Kind: TMatchKind;
-    Ch: Char;
+    Ch: Cardinal;
     Negated: Boolean;
     Ranges: TCharRangeArray;
   end;
@@ -144,6 +149,63 @@ end;
 { Port of translate()'s bracket handling. B0 = 0-based index of '['.
   Returns closing ']' 0-based index, or -1 when unterminated.
   StuffOut receives the processed class body (before [ ] wrapping). }
+function NextCp(const S: string; var I: Integer): Cardinal; forward;
+
+{ 0-based byte index after skipping Count code points from byte B0
+  (Python indexes str by character, not byte). }
+function CpSkip(const S: string; B0, Count: Integer): Integer;
+var
+  I: Integer;
+begin
+  I := B0 + 1;
+  while (Count > 0) and (I <= Length(S)) do
+  begin
+    NextCp(S, I);
+    Dec(Count);
+  end;
+  Result := I - 1 + Count;
+end;
+
+{ Byte length of the last code point of S (S non-empty). }
+function LastCpLen(const S: string): Integer;
+var
+  I, Prev: Integer;
+begin
+  I := 1;
+  Prev := 1;
+  while I <= Length(S) do
+  begin
+    Prev := I;
+    NextCp(S, I);
+  end;
+  Result := Length(S) + 1 - Prev;
+end;
+
+function FirstCpLen(const S: string): Integer;
+var
+  I: Integer;
+begin
+  I := 1;
+  NextCp(S, I);
+  Result := I - 1;
+end;
+
+function LastCpOf(const S: string): Cardinal;
+var
+  I: Integer;
+begin
+  I := Length(S) + 1 - LastCpLen(S);
+  Result := NextCp(S, I);
+end;
+
+function FirstCpOf(const S: string): Cardinal;
+var
+  I: Integer;
+begin
+  I := 1;
+  Result := NextCp(S, I);
+end;
+
 function ProcessClass(const Pat: string; B0: Integer;
   out EndIdx0: Integer; out StuffOut: string): Boolean;
 var
@@ -181,9 +243,9 @@ begin
   begin
     Chunks := nil;
     if At0(Pat, I0) = '!' then
-      K := I0 + 2
+      K := CpSkip(Pat, I0 + 1, 1)
     else
-      K := I0 + 1;
+      K := CpSkip(Pat, I0, 1);
     II := I0;
     while True do
     begin
@@ -193,7 +255,7 @@ begin
       SetLength(Chunks, Length(Chunks) + 1);
       Chunks[High(Chunks)] := Slice0(Pat, II, K);
       II := K + 1;
-      K := K + 3;
+      K := CpSkip(Pat, K + 1, 2);
     end;
     Chunk := Slice0(Pat, II, J);
     if Chunk <> '' then
@@ -216,10 +278,11 @@ begin
     for KK := High(Chunks) downto 1 do
     begin
       if (Chunks[KK - 1] <> '') and (Chunks[KK] <> '') and
-         (Chunks[KK - 1][Length(Chunks[KK - 1])] > Chunks[KK][1]) then
+         (LastCpOf(Chunks[KK - 1]) > FirstCpOf(Chunks[KK])) then
       begin
-        Chunks[KK - 1] := Copy(Chunks[KK - 1], 1, Length(Chunks[KK - 1]) - 1) +
-          Copy(Chunks[KK], 2, Length(Chunks[KK]));
+        Chunks[KK - 1] := Copy(Chunks[KK - 1], 1,
+          Length(Chunks[KK - 1]) - LastCpLen(Chunks[KK - 1])) +
+          Copy(Chunks[KK], FirstCpLen(Chunks[KK]) + 1, Length(Chunks[KK]));
         { delete Chunks[KK] }
         for M := KK to High(Chunks) - 1 do
           Chunks[M] := Chunks[M + 1];
@@ -343,11 +406,48 @@ begin
   Result := '(?s:' + OutStr + ')\Z';
 end;
 
+{ Decode the code point starting at byte I (1-based) and advance I. }
+function NextCp(const S: string; var I: Integer): Cardinal;
+var
+  B, Need, K: Integer;
+  Cp, MinCp: Cardinal;
+begin
+  B := Ord(S[I]);
+  Inc(I);
+  if B < $80 then
+    Exit(B);
+  if (B and $E0) = $C0 then
+  begin
+    Need := 1; Cp := B and $1F; MinCp := $80;
+  end
+  else if (B and $F0) = $E0 then
+  begin
+    Need := 2; Cp := B and $0F; MinCp := $800;
+  end
+  else if (B and $F8) = $F0 then
+  begin
+    Need := 3; Cp := B and $07; MinCp := $10000;
+  end
+  else
+    Exit($DC00 + Cardinal(B));
+  if I + Need - 1 > Length(S) then
+    Exit($DC00 + Cardinal(B));
+  for K := 0 to Need - 1 do
+    if (Ord(S[I + K]) and $C0) <> $80 then
+      Exit($DC00 + Cardinal(B))
+    else
+      Cp := (Cp shl 6) or Cardinal(Ord(S[I + K]) and $3F);
+  if (Cp < MinCp) or (Cp > $10FFFF) or ((Cp >= $D800) and (Cp <= $DFFF)) then
+    Exit($DC00 + Cardinal(B));
+  Inc(I, Need);
+  Result := Cp;
+end;
+
 { Parse processed Stuff (regex class body content, escapes) into ranges. }
 function BuildRanges(const Body: string): TCharRangeArray;
 var
   I: Integer;
-  C1, C2: Char;
+  C1, C2: Cardinal;
 begin
   Result := nil;
   I := 1;
@@ -359,8 +459,7 @@ begin
       if I > Length(Body) then
         Break;
     end;
-    C1 := Body[I];
-    Inc(I);
+    C1 := NextCp(Body, I);
     if (I <= Length(Body)) and (Body[I] = '-') and (I < Length(Body)) then
     begin
       Inc(I);  { skip '-' }
@@ -368,8 +467,7 @@ begin
         Inc(I);
       if I > Length(Body) then
         Break;
-      C2 := Body[I];
-      Inc(I);
+      C2 := NextCp(Body, I);
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)].Lo := C1;
       Result[High(Result)].Hi := C2;
@@ -401,7 +499,7 @@ begin
     Inc(I);
     Tok.Negated := False;
     Tok.Ranges := nil;
-    Tok.Ch := #0;
+    Tok.Ch := 0;
     if C = '*' then
     begin
       if (Length(Result) = 0) or (Result[High(Result)].Kind <> mkStar) then
@@ -449,7 +547,7 @@ begin
       else
       begin
         Tok.Kind := mkChar;
-        Tok.Ch := '[';
+        Tok.Ch := Ord('[');
         SetLength(Result, Length(Result) + 1);
         Result[High(Result)] := Tok;
       end;
@@ -457,14 +555,16 @@ begin
     else
     begin
       Tok.Kind := mkChar;
-      Tok.Ch := C;
+      { I is C's 1-based position; consume its whole code point }
+      Tok.Ch := NextCp(Pat, I);
+      Dec(I);
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := Tok;
     end;
   end;
 end;
 
-function TokenMatches(const Tok: TMatchToken; C: Char): Boolean;
+function TokenMatches(const Tok: TMatchToken; C: Cardinal): Boolean;
 var
   I: Integer;
   InSet: Boolean;
@@ -492,15 +592,26 @@ begin
   end;
 end;
 
-function MatchTokens(const Toks: TTokenArray; const S: string): Boolean;
+function MatchTokens(const Toks: TTokenArray; const Str: string): Boolean;
 var
-  Ti, Si, StarIdx, StarMatch: Integer;
+  Ti, Si, StarIdx, StarMatch, Bi, N: Integer;
+  S: array of Cardinal;
 begin
+  S := nil;
+  SetLength(S, Length(Str) + 1);
+  N := 0;
+  Bi := 1;
+  while Bi <= Length(Str) do
+  begin
+    Inc(N);
+    S[N] := NextCp(Str, Bi);
+  end;
+  SetLength(S, N + 1);
   Ti := 0;
   Si := 1;
   StarIdx := -1;
   StarMatch := 0;
-  while Si <= Length(S) do
+  while Si <= N do
   begin
     if Ti <= High(Toks) then
     begin
