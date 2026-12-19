@@ -103,6 +103,26 @@ type
 function ReprOf(const V: TJsonValue): string; overload;
 function ReprOf(const V: TPickleValue): string; overload;
 
+{ Python value helpers over TPickleValue, shared with PPrint
+  (Pascal-ergonomic exports of the operations reprlib relies on). }
+type
+  { CPython's TypeError from an unsupported < comparison }
+  EPyCompareError = class(Exception);
+  TPickleValueArray = array of TPickleValue;
+  TPyLessFunc = function(const A, B: TPickleValue): Boolean;
+
+{ builtins.repr }
+function PyValueRepr(const V: TPickleValue): string;
+{ Python == and < (the latter raising EPyCompareError) }
+function PyValueEq(const A, B: TPickleValue): Boolean;
+function PyValueLt(const A, B: TPickleValue): Boolean;
+{ CPython 3.12 listsort (count_run + binarysort) with Less as the
+  comparison; exceptions from Less propagate }
+function PyListSort(const Src: TPickleValueArray;
+  Less: TPyLessFunc): TPickleValueArray;
+{ str(type(x)), e.g. "<class 'int'>" }
+function PyTypeStr(const V: TPickleValue): string;
+
 implementation
 
 uses
@@ -503,9 +523,6 @@ end;
   for fewer than 64 items), so even partial orders such as frozenset
   subsets and comparisons that fail part way give CPython's result. }
 
-type
-  EReprSortType = class(Exception);
-
 function IsNumKind(K: TPickleKind): Boolean;
 begin
   Result := K in [pkBool, pkInt, pkFloat];
@@ -705,12 +722,12 @@ end;
 
 procedure RaiseNoLt(const A, B: TPickleValue);
 begin
-  raise EReprSortType.Create(Format(
+  raise EPyCompareError.Create(Format(
     '''<'' not supported between instances of ''%s'' and ''%s''',
     [PickleTypeName(A), PickleTypeName(B)]));
 end;
 
-{ Python <, raising EReprSortType where CPython raises TypeError. }
+{ Python <, raising EPyCompareError where CPython raises TypeError. }
 function PyLt(const A, B: TPickleValue): Boolean;
 var
   I, N: Integer;
@@ -739,7 +756,7 @@ begin
     pkDateTime:
       begin
         if A.DTHasTZ <> B.DTHasTZ then
-          raise EReprSortType.Create(
+          raise EPyCompareError.Create(
             'can''t compare offset-naive and offset-aware datetimes');
         TA := DtUtcMicros(A);
         TB := DtUtcMicros(B);
@@ -752,13 +769,11 @@ begin
   end;
 end;
 
-type
-  TPickleValueArray = array of TPickleValue;
-
 { CPython 3.12 sorted(): listsort's count_run then binarysort (the
   whole algorithm for fewer than 64 items; for longer inputs the same
   stable result whenever the order is total). }
-function PySorted(const Src: TPickleValueArray): TPickleValueArray;
+function PyListSort(const Src: TPickleValueArray;
+  Less: TPyLessFunc): TPickleValueArray;
 var
   N, RunLen, I, L, R, P: Integer;
   Descending: Boolean;
@@ -770,16 +785,16 @@ begin
     Exit;
   { count_run }
   RunLen := 2;
-  if PyLt(Result[1], Result[0]) then
+  if Less(Result[1], Result[0]) then
   begin
     Descending := True;
-    while (RunLen < N) and PyLt(Result[RunLen], Result[RunLen - 1]) do
+    while (RunLen < N) and Less(Result[RunLen], Result[RunLen - 1]) do
       Inc(RunLen);
   end
   else
   begin
     Descending := False;
-    while (RunLen < N) and not PyLt(Result[RunLen], Result[RunLen - 1]) do
+    while (RunLen < N) and not Less(Result[RunLen], Result[RunLen - 1]) do
       Inc(RunLen);
   end;
   if Descending then
@@ -797,7 +812,7 @@ begin
     Pivot := Result[I];
     repeat
       P := L + ((R - L) shr 1);
-      if PyLt(Pivot, Result[P]) then
+      if Less(Pivot, Result[P]) then
         R := P
       else
         L := P + 1;
@@ -808,13 +823,36 @@ begin
   end;
 end;
 
+function PyValueLt(const A, B: TPickleValue): Boolean;
+begin
+  Result := PyLt(A, B);
+end;
+
+function PyValueEq(const A, B: TPickleValue): Boolean;
+begin
+  Result := PyEq(A, B);
+end;
+
+function PyTypeStr(const V: TPickleValue): string;
+const
+  Names: array[TPickleKind] of string = ('NoneType', 'bool', 'int',
+    'float', 'str', 'bytes', 'bytearray', 'list', 'tuple', 'dict', 'set',
+    'frozenset', 'datetime.datetime', 'datetime.timedelta', '',
+    'datetime.timezone');
+begin
+  if V.Kind = pkGlobal then
+    Result := '<class ''' + PickleTypeName(V) + '''>'
+  else
+    Result := '<class ''' + Names[V.Kind] + '''>';
+end;
+
 { reprlib._possibly_sorted }
 function PossiblySorted(const Src: TPickleValueArray): TPickleValueArray;
 begin
   try
-    Result := PySorted(Src);
+    Result := PyListSort(Src, @PyLt);
   except
-    on EReprSortType do
+    on EPyCompareError do
       Result := System.Copy(Src);
   end;
 end;
@@ -903,10 +941,55 @@ begin
     Result := 'datetime.timezone(' + TimedeltaRepr(OffsetMicros) + ')';
 end;
 
-{ builtins.repr for the kinds repr_instance sees }
+function PyBuiltinRepr(const V: TPickleValue): string; forward;
+
+function JoinReprs(const Items: TPickleValueArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Items) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + PyBuiltinRepr(Items[I]);
+  end;
+end;
+
+{ builtins.repr }
 function PyBuiltinRepr(const V: TPickleValue): string;
+var
+  I: Integer;
 begin
   case V.Kind of
+    pkList: Result := '[' + JoinReprs(V.Items) + ']';
+    pkTuple:
+      if Length(V.Items) = 1 then
+        Result := '(' + JoinReprs(V.Items) + ',)'
+      else
+        Result := '(' + JoinReprs(V.Items) + ')';
+    pkSet:
+      if Length(V.Items) = 0 then
+        Result := 'set()'
+      else
+        Result := '{' + JoinReprs(V.Items) + '}';
+    pkFrozenSet:
+      if Length(V.Items) = 0 then
+        Result := 'frozenset()'
+      else
+        Result := 'frozenset({' + JoinReprs(V.Items) + '})';
+    pkDict:
+      begin
+        Result := '{';
+        for I := 0 to High(V.Keys) do
+        begin
+          if I > 0 then
+            Result := Result + ', ';
+          Result := Result + PyBuiltinRepr(V.Keys[I]) + ': ' +
+            PyBuiltinRepr(V.DictValues[I]);
+        end;
+        Result := Result + '}';
+      end;
     pkNone: Result := 'None';
     pkBool:
       if V.BoolValue then
@@ -1085,6 +1168,11 @@ begin
       Result := S;
     end;
   end;
+end;
+
+function PyValueRepr(const V: TPickleValue): string;
+begin
+  Result := PyBuiltinRepr(V);
 end;
 
 function ReprOf(const V: TPickleValue): string;

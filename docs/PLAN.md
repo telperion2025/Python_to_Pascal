@@ -912,6 +912,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   _possibly_sorted; 2000 CPython 3.12.13-recorded goldens over pickled
   values (src/reprlib_goldens.py); 2033/2033 tests; reprlib promoted
   from usable to solid.
+  **PPrint depth pass 2026-12-19**: pformat/saferepr over the full
+  Python value model (tuple, set, frozenset, bytes, bytearray,
+  underscore_numbers, _safe_key sorting through CPython's listsort);
+  StringX repr now escapes exactly what str.isprintable() rejects
+  (generated Unicode 15.0 table); 2025 CPython 3.12.13-recorded goldens
+  over pickled values (src/pprint_goldens.py); 2045/2045 tests; pprint
+  promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

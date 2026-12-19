@@ -1,26 +1,40 @@
 unit PPrint;
 
-{ PPrint - Free Pascal port of Python's pprint module (subset).
+{ PPrint - Free Pascal port of Python's pprint module.
 
-  Translated from CPython Lib/pprint.py (3.12 branch, SHA 40533a4).
-  FPC adaptation (documented in NOTICE): values are Json.TJsonValue
-  trees (null/bool/int/float/string/array/object) standing in for
-  Python objects; sets/tuples/bytes/dataclasses have no analogue here
-  (arrays always print with [] brackets). Recursion on cyclic objects
-  cannot arise in a value tree.
+  Translated from CPython Lib/pprint.py (3.12). Two value models:
+  - TPickleValue (units/fpc/Pickle), the full Python value model:
+    PpFormatValue/PpSafeReprValue/PpPrintValue transliterate
+    _safe_repr (with underscore_numbers and depth), _format, the
+    _dispatch entries for dict/list/tuple/set/frozenset/str/bytes/
+    bytearray, _format_dict_items, _format_items (compact mode),
+    _pprint_str (str.splitlines(True) and re's \S*\s* chunks over
+    Unicode whitespace) and _wrap_bytes_repr. Other values (None,
+    bool, float, datetime, timedelta, timezone) print with
+    builtins.repr. Dict items and set members are sorted with
+    _safe_key semantics through CPython 3.12's listsort
+    (ReprLib.PyListSort): Python's <, else ordering by type name.
+    The PrettyPrinter ValueErrors (negative indent or depth, zero
+    width) are EPPrintError with CPython's text. Checked against
+    2025 goldens recorded from CPython 3.12.13
+    (src/pprint_goldens.py), the values passed pickled.
+  - TJsonValue (the original API): PpSafeRepr/PpFormat/PpPrint over
+    null/bool/int/float/string/array/object (arrays print as lists).
 
-  Implemented: PpSafeRepr (depth-limited, readability flags),
-  PpFormat (pformat algorithm transliterated: _format, _format_items
-  with compact mode, _format_dict_items, _pprint_str line chunking),
-  Python string repr (PpReprStr). Options: width, indent, depth
-  (0 = unlimited, as CPython depth=None), compact, sort_dicts
-  (sorted by (key, safe-repr) approximation of _safe_tuple).
-
-  Documented gaps: underscore_numbers option, bytes/tuple/set/
-  OrderedDict/defaultdict/Counter/dataclass dispatch, stream output
-  (PpFormat returns a string; PpPrint writes it), unicode
-  nonprintable classification beyond ASCII controls (bytes >= $80
-  pass through as UTF-8). }
+  Documented gaps and adaptations:
+  - Two incomparable values of the same type (for example tuples
+    whose elements compare int with str) are ordered by id() in
+    CPython; a value tree has no ids, so they keep their order.
+  - No OrderedDict/defaultdict/Counter/ChainMap/deque/UserDict/
+    UserList/UserString/SimpleNamespace/mappingproxy/dataclass
+    kinds exist in the value model; recursion markers cannot arise
+    (value trees are acyclic).
+  - depth=None is Depth 0; CPython's depth=0 ValueError is
+    therefore not representable (negative depths raise it).
+  - Output is returned as a string (Pp*Print writes it with WriteLn)
+    instead of going to a stream.
+  - The TJsonValue formatter keeps its documented scope: no
+    underscore_numbers, sort key approximated by (key, safe-repr). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -28,15 +42,18 @@ unit PPrint;
 interface
 
 uses
-  SysUtils, PyTypes, Json;
+  SysUtils, PyTypes, Json, Pickle;
 
 type
+  EPPrintError = class(Exception);
+
   TPPrintOptions = record
     Width: Integer;
     Indent: Integer;
     Depth: Integer;      { 0 = unlimited }
     Compact: Boolean;
     SortDicts: Boolean;
+    UnderscoreNumbers: Boolean;  { value-model formatter only }
   end;
 
 function PpDefaultOptions: TPPrintOptions;
@@ -46,7 +63,18 @@ function PpFormat(const V: TJsonValue; const Opts: TPPrintOptions): string;
 function PpFormatDefault(const V: TJsonValue): string;
 procedure PpPrint(const V: TJsonValue; const Opts: TPPrintOptions);
 
+{ pprint over the full Python value model (Pickle's TPickleValue):
+  pformat, saferepr and pprint. EPPrintError carries CPython's
+  ValueError text for a negative indent or depth and a zero width. }
+function PpFormatValue(const V: TPickleValue;
+  const Opts: TPPrintOptions): string;
+function PpSafeReprValue(const V: TPickleValue): string;
+procedure PpPrintValue(const V: TPickleValue; const Opts: TPPrintOptions);
+
 implementation
+
+uses
+  StringX, BigNum, ReprLib;
 
 type
   TSafeRepr = record
@@ -62,6 +90,7 @@ begin
   Result.Depth := 0;
   Result.Compact := False;
   Result.SortDicts := True;
+  Result.UnderscoreNumbers := False;
 end;
 
 function PpReprStr(const S: string): string;
@@ -594,5 +623,684 @@ procedure PpPrint(const V: TJsonValue; const Opts: TPPrintOptions);
 begin
   WriteLn(PpFormat(V, Opts));
 end;
+
+{ ---- PrettyPrinter over the full Python value model (TPickleValue) ----
+
+  Transliterates pprint.py's _safe_repr, _format, the _dispatch table
+  entries for dict/list/tuple/set/frozenset/str/bytes/bytearray,
+  _format_dict_items, _format_items and _wrap_bytes_repr. Everything
+  else (None, bool, float, datetime, timedelta, timezone) is written
+  with builtins.repr, as in CPython. }
+
+{ codepoint helpers over UTF-8 }
+function U8Len(B: Byte): Integer;
+begin
+  if B < $80 then
+    Result := 1
+  else if (B >= $C0) and (B <= $DF) then
+    Result := 2
+  else if (B >= $E0) and (B <= $EF) then
+    Result := 3
+  else if (B >= $F0) and (B <= $F7) then
+    Result := 4
+  else
+    Result := 1;
+end;
+
+function CpCount(const S: string): Integer;
+var
+  I, L: Integer;
+begin
+  Result := 0;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    L := U8Len(Byte(S[I]));
+    if I + L - 1 > Length(S) then
+      L := Length(S) - I + 1;
+    Inc(I, L);
+    Inc(Result);
+  end;
+end;
+
+function CpAt(const S: string; I: Integer; out L: Integer): Cardinal;
+var
+  K: Integer;
+begin
+  L := U8Len(Byte(S[I]));
+  if I + L - 1 > Length(S) then
+    L := Length(S) - I + 1;
+  if L = 1 then
+    Exit(Byte(S[I]));
+  Result := Byte(S[I]) and ($FF shr (L + 1));
+  for K := 1 to L - 1 do
+    Result := (Result shl 6) or (Byte(S[I + K]) and $3F);
+end;
+
+function IsLineBreak(C: Cardinal): Boolean;
+begin
+  case C of
+    $0A, $0B, $0C, $0D, $1C, $1D, $1E, $85, $2028, $2029: Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+{ str.isspace / re's \s for str patterns }
+function IsPySpace(C: Cardinal): Boolean;
+begin
+  case C of
+    $09..$0D, $1C..$20, $85, $A0, $1680, $2000..$200A, $2028, $2029,
+    $202F, $205F, $3000: Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+{ str.splitlines(True) }
+function SplitLinesKeepU(const S: string): TStringArray;
+var
+  I, Start, L: Integer;
+  C: Cardinal;
+begin
+  Result := nil;
+  I := 1;
+  Start := 1;
+  while I <= Length(S) do
+  begin
+    C := CpAt(S, I, L);
+    if IsLineBreak(C) then
+    begin
+      Inc(I, L);
+      if (C = $0D) and (I <= Length(S)) and (S[I] = #10) then
+        Inc(I);
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I;
+    end
+    else
+      Inc(I, L);
+  end;
+  if Start <= Length(S) then
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Copy(S, Start, Length(S) - Start + 1);
+  end;
+end;
+
+{ re.findall(r'\S*\s*', line) without the final empty match }
+function FindPartsU(const S: string): TStringArray;
+var
+  I, Start, L: Integer;
+begin
+  Result := nil;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    Start := I;
+    while (I <= Length(S)) and not IsPySpace(CpAt(S, I, L)) do
+      Inc(I, L);
+    while (I <= Length(S)) and IsPySpace(CpAt(S, I, L)) do
+      Inc(I, L);
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Copy(S, Start, I - Start);
+  end;
+end;
+
+function Spaces(N: Integer): string;
+begin
+  if N <= 0 then
+    Result := ''
+  else
+    Result := StringOfChar(' ', N);
+end;
+
+{ format(x, "_d"): digit groups joined with underscores }
+function UnderscoreDigits(const S: string): string;
+var
+  Sign, Digits: string;
+  I, K: Integer;
+begin
+  if (S <> '') and (S[1] = '-') then
+  begin
+    Sign := '-';
+    Digits := Copy(S, 2, Length(S) - 1);
+  end
+  else
+  begin
+    Sign := '';
+    Digits := S;
+  end;
+  Result := '';
+  K := 0;
+  for I := Length(Digits) downto 1 do
+  begin
+    if (K > 0) and (K mod 3 = 0) then
+      Result := '_' + Result;
+    Result := Digits[I] + Result;
+    Inc(K);
+  end;
+  Result := Sign + Result;
+end;
+
+{ pprint._safe_key.__lt__: Python's <, else (str(type), id) order.
+  CPython orders two incomparable values of the same type by id(),
+  which a value tree does not have: they keep their order (False). }
+function SafeKeyLt(const A, B: TPickleValue): Boolean;
+var
+  TA, TB: string;
+begin
+  try
+    Result := PyValueLt(A, B);
+  except
+    on EPyCompareError do
+    begin
+      TA := PyTypeStr(A);
+      TB := PyTypeStr(B);
+      if TA <> TB then
+        Result := TA < TB
+      else
+        Result := False;
+    end;
+  end;
+end;
+
+function SafeTupleLt(const A, B: TPickleValue): Boolean;
+begin
+  Result := SafeKeyLt(A.Items[0], B.Items[0]);
+end;
+
+type
+  TValFormatter = class
+  private
+    Opts: TPPrintOptions;
+    Buf: PyTypes.TStringBuilder;
+    procedure W(const S: string);
+    function SortedIdx(const V: TPickleValue): TIntArray;
+    function SortedItems(const Items: TPickleValueArray): TPickleValueArray;
+    procedure FormatV(const V: TPickleValue; Indent, Allowance,
+      Level: Integer);
+    procedure PprintDict(const V: TPickleValue; Indent, Allowance,
+      Level: Integer);
+    procedure FormatDictItems(const V: TPickleValue; const Idx: TIntArray;
+      Indent, Allowance, Level: Integer);
+    procedure FormatItems(const Items: TPickleValueArray; Indent, Allowance,
+      Level: Integer);
+    procedure PprintStr(const S: string; Indent, Allowance, Level: Integer);
+    procedure PprintBytes(const D: TByteArray; Indent, Allowance,
+      Level: Integer);
+  public
+    constructor Create(const AOpts: TPPrintOptions);
+    function SafeReprV(const V: TPickleValue; MaxLevels,
+      Level: Integer): string;
+    function Run(const V: TPickleValue): string;
+  end;
+
+constructor TValFormatter.Create(const AOpts: TPPrintOptions);
+begin
+  inherited Create;
+  Opts := AOpts;
+end;
+
+procedure TValFormatter.W(const S: string);
+begin
+  SBAppend(Buf, S);
+end;
+
+{ dict items sorted with key=_safe_tuple: the (key, value) tuples
+  differ at the key wrapper (no __eq__), so only keys are compared }
+function TValFormatter.SortedIdx(const V: TPickleValue): TIntArray;
+var
+  Keys, Sorted: TPickleValueArray;
+  I: Integer;
+begin
+  Keys := nil;
+  SetLength(Keys, Length(V.Keys));
+  { tag each key with its index through a wrapper tuple }
+  for I := 0 to High(V.Keys) do
+  begin
+    Keys[I] := PickleTuple;
+    PickleListAppend(Keys[I], V.Keys[I]);
+    PickleListAppend(Keys[I], PickleInt(I));
+  end;
+  Sorted := PyListSort(Keys, @SafeTupleLt);
+  Result := nil;
+  SetLength(Result, Length(Sorted));
+  for I := 0 to High(Sorted) do
+    Result[I] := Integer(BigToInt64(Sorted[I].Items[1].IntValue));
+end;
+
+function TValFormatter.SortedItems(
+  const Items: TPickleValueArray): TPickleValueArray;
+begin
+  Result := PyListSort(Items, @SafeKeyLt);
+end;
+
+function TValFormatter.SafeReprV(const V: TPickleValue; MaxLevels,
+  Level: Integer): string;
+var
+  I: Integer;
+  Idx: TIntArray;
+  Fmt: string;
+begin
+  case V.Kind of
+    pkInt:
+      if Opts.UnderscoreNumbers then
+        Result := UnderscoreDigits(BigToString(V.IntValue))
+      else
+        Result := BigToString(V.IntValue);
+    pkDict:
+      begin
+        if Length(V.Keys) = 0 then
+          Exit('{}');
+        if (MaxLevels <> 0) and (Level >= MaxLevels) then
+          Exit('{...}');
+        if Opts.SortDicts then
+          Idx := SortedIdx(V)
+        else
+        begin
+          Idx := nil;
+          SetLength(Idx, Length(V.Keys));
+          for I := 0 to High(Idx) do
+            Idx[I] := I;
+        end;
+        Result := '';
+        for I := 0 to High(Idx) do
+        begin
+          if I > 0 then
+            Result := Result + ', ';
+          Result := Result + SafeReprV(V.Keys[Idx[I]], MaxLevels, Level + 1) +
+            ': ' + SafeReprV(V.DictValues[Idx[I]], MaxLevels, Level + 1);
+        end;
+        Result := '{' + Result + '}';
+      end;
+    pkList, pkTuple:
+      begin
+        if V.Kind = pkList then
+        begin
+          if Length(V.Items) = 0 then
+            Exit('[]');
+          Fmt := '[%s]';
+        end
+        else if Length(V.Items) = 1 then
+          Fmt := '(%s,)'
+        else
+        begin
+          if Length(V.Items) = 0 then
+            Exit('()');
+          Fmt := '(%s)';
+        end;
+        if (MaxLevels <> 0) and (Level >= MaxLevels) then
+          Exit(StringReplace(Fmt, '%s', '...', []));
+        Result := '';
+        for I := 0 to High(V.Items) do
+        begin
+          if I > 0 then
+            Result := Result + ', ';
+          Result := Result + SafeReprV(V.Items[I], MaxLevels, Level + 1);
+        end;
+        Result := StringReplace(Fmt, '%s', Result, []);
+      end;
+  else
+    Result := PyValueRepr(V);
+  end;
+end;
+
+function TValFormatter.Run(const V: TPickleValue): string;
+begin
+  SBInit(Buf);
+  FormatV(V, 0, 0, 0);
+  Result := SBToString(Buf);
+end;
+
+procedure TValFormatter.FormatV(const V: TPickleValue; Indent, Allowance,
+  Level: Integer);
+var
+  Rep: string;
+begin
+  Rep := SafeReprV(V, Opts.Depth, Level);
+  if CpCount(Rep) > Opts.Width - Indent - Allowance then
+    case V.Kind of
+      pkDict:
+        begin
+          PprintDict(V, Indent, Allowance, Level + 1);
+          Exit;
+        end;
+      pkList:
+        begin
+          W('[');
+          FormatItems(V.Items, Indent, Allowance + 1, Level + 1);
+          W(']');
+          Exit;
+        end;
+      pkTuple:
+        begin
+          W('(');
+          if Length(V.Items) = 1 then
+          begin
+            FormatItems(V.Items, Indent, Allowance + 2, Level + 1);
+            W(',)');
+          end
+          else
+          begin
+            FormatItems(V.Items, Indent, Allowance + 1, Level + 1);
+            W(')');
+          end;
+          Exit;
+        end;
+      pkSet, pkFrozenSet:
+        begin
+          if Length(V.Items) = 0 then
+            W(PyValueRepr(V))
+          else if V.Kind = pkSet then
+          begin
+            W('{');
+            FormatItems(SortedItems(V.Items), Indent, Allowance + 1,
+              Level + 1);
+            W('}');
+          end
+          else
+          begin
+            W('frozenset({');
+            FormatItems(SortedItems(V.Items), Indent + 10, Allowance + 2,
+              Level + 1);
+            W('})');
+          end;
+          Exit;
+        end;
+      pkStr:
+        begin
+          PprintStr(V.StringValue, Indent, Allowance, Level + 1);
+          Exit;
+        end;
+      pkBytes:
+        begin
+          PprintBytes(V.DataValue, Indent, Allowance, Level + 1);
+          Exit;
+        end;
+      pkByteArray:
+        begin
+          W('bytearray(');
+          PprintBytes(V.DataValue, Indent + 10, Allowance + 1, Level + 2);
+          W(')');
+          Exit;
+        end;
+    end;
+  W(Rep);
+end;
+
+procedure TValFormatter.PprintDict(const V: TPickleValue; Indent, Allowance,
+  Level: Integer);
+var
+  Idx: TIntArray;
+  I: Integer;
+begin
+  W('{');
+  if Opts.Indent > 1 then
+    W(Spaces(Opts.Indent - 1));
+  if Length(V.Keys) > 0 then
+  begin
+    if Opts.SortDicts then
+      Idx := SortedIdx(V)
+    else
+    begin
+      Idx := nil;
+      SetLength(Idx, Length(V.Keys));
+      for I := 0 to High(Idx) do
+        Idx[I] := I;
+    end;
+    FormatDictItems(V, Idx, Indent, Allowance + 1, Level);
+  end;
+  W('}');
+end;
+
+procedure TValFormatter.FormatDictItems(const V: TPickleValue;
+  const Idx: TIntArray; Indent, Allowance, Level: Integer);
+var
+  DelimNl, Rep: string;
+  I, A: Integer;
+begin
+  Indent := Indent + Opts.Indent;
+  DelimNl := ',' + #10 + Spaces(Indent);
+  for I := 0 to High(Idx) do
+  begin
+    Rep := SafeReprV(V.Keys[Idx[I]], Opts.Depth, Level);
+    W(Rep);
+    W(': ');
+    if I = High(Idx) then
+      A := Allowance
+    else
+      A := 1;
+    FormatV(V.DictValues[Idx[I]], Indent + CpCount(Rep) + 2, A, Level);
+    if I <> High(Idx) then
+      W(DelimNl);
+  end;
+end;
+
+procedure TValFormatter.FormatItems(const Items: TPickleValueArray;
+  Indent, Allowance, Level: Integer);
+var
+  DelimNl, Delim, Rep: string;
+  Width, MaxWidth, I, Wd, A: Integer;
+  Last: Boolean;
+begin
+  Indent := Indent + Opts.Indent;
+  if Opts.Indent > 1 then
+    W(Spaces(Opts.Indent - 1));
+  DelimNl := ',' + #10 + Spaces(Indent);
+  Delim := '';
+  Width := Opts.Width - Indent + 1;
+  MaxWidth := Width;
+  for I := 0 to High(Items) do
+  begin
+    Last := I = High(Items);
+    if Last then
+    begin
+      MaxWidth := MaxWidth - Allowance;
+      Width := Width - Allowance;
+    end;
+    if Opts.Compact then
+    begin
+      Rep := SafeReprV(Items[I], Opts.Depth, Level);
+      Wd := CpCount(Rep) + 2;
+      if Width < Wd then
+      begin
+        Width := MaxWidth;
+        if Delim <> '' then
+          Delim := DelimNl;
+      end;
+      if Width >= Wd then
+      begin
+        Width := Width - Wd;
+        W(Delim);
+        Delim := ', ';
+        W(Rep);
+        Continue;
+      end;
+    end;
+    W(Delim);
+    Delim := DelimNl;
+    if Last then
+      A := Allowance
+    else
+      A := 1;
+    FormatV(Items[I], Indent, A, Level);
+  end;
+end;
+
+procedure TValFormatter.PprintStr(const S: string; Indent, Allowance,
+  Level: Integer);
+var
+  Lines, Parts, Chunks: TStringArray;
+  MaxWidth1, MaxWidth, MaxWidth2, I, J: Integer;
+  Rep, Current, Candidate: string;
+
+  procedure AddChunk(const C: string);
+  begin
+    SetLength(Chunks, Length(Chunks) + 1);
+    Chunks[High(Chunks)] := C;
+  end;
+
+begin
+  if S = '' then
+  begin
+    W(PythonReprStr(S));
+    Exit;
+  end;
+  Chunks := nil;
+  Lines := SplitLinesKeepU(S);
+  if Level = 1 then
+  begin
+    Inc(Indent);
+    Inc(Allowance);
+  end;
+  MaxWidth := Opts.Width - Indent;
+  MaxWidth1 := MaxWidth;
+  Rep := '';
+  for I := 0 to High(Lines) do
+  begin
+    Rep := PythonReprStr(Lines[I]);
+    if I = High(Lines) then
+      MaxWidth1 := MaxWidth1 - Allowance;
+    if CpCount(Rep) <= MaxWidth1 then
+      AddChunk(Rep)
+    else
+    begin
+      Parts := FindPartsU(Lines[I]);
+      MaxWidth2 := MaxWidth;
+      Current := '';
+      for J := 0 to High(Parts) do
+      begin
+        Candidate := Current + Parts[J];
+        if (J = High(Parts)) and (I = High(Lines)) then
+          MaxWidth2 := MaxWidth2 - Allowance;
+        if CpCount(PythonReprStr(Candidate)) > MaxWidth2 then
+        begin
+          if Current <> '' then
+            AddChunk(PythonReprStr(Current));
+          Current := Parts[J];
+        end
+        else
+          Current := Candidate;
+      end;
+      if Current <> '' then
+        AddChunk(PythonReprStr(Current));
+    end;
+  end;
+  if Length(Chunks) = 1 then
+  begin
+    W(Rep);
+    Exit;
+  end;
+  if Level = 1 then
+    W('(');
+  for I := 0 to High(Chunks) do
+  begin
+    if I > 0 then
+      W(#10 + Spaces(Indent));
+    W(Chunks[I]);
+  end;
+  if Level = 1 then
+    W(')');
+end;
+
+procedure TValFormatter.PprintBytes(const D: TByteArray; Indent, Allowance,
+  Level: Integer);
+var
+  Parens: Boolean;
+  Delim: string;
+  Current, Part, Candidate: TByteArray;
+  Width, LastI, I: Integer;
+
+  procedure Emit(const Rep: string);
+  begin
+    W(Delim);
+    W(Rep);
+    if Delim = '' then
+      Delim := #10 + Spaces(Indent);
+  end;
+
+begin
+  if Length(D) <= 4 then
+  begin
+    W(PyValueRepr(PickleBytes(D)));
+    Exit;
+  end;
+  Parens := Level = 1;
+  if Parens then
+  begin
+    Inc(Indent);
+    Inc(Allowance);
+    W('(');
+  end;
+  Delim := '';
+  { _wrap_bytes_repr(object, self._width - indent, allowance) }
+  Width := Opts.Width - Indent;
+  Current := nil;
+  LastI := Length(D) div 4 * 4;
+  I := 0;
+  while I < Length(D) do
+  begin
+    Part := System.Copy(D, I, 4);
+    Candidate := System.Concat(Current, Part);
+    if I = LastI then
+      Width := Width - Allowance;
+    if Length(PyValueRepr(PickleBytes(Candidate))) > Width then
+    begin
+      if Length(Current) > 0 then
+        Emit(PyValueRepr(PickleBytes(Current)));
+      Current := Part;
+    end
+    else
+      Current := Candidate;
+    Inc(I, 4);
+  end;
+  if Length(Current) > 0 then
+    Emit(PyValueRepr(PickleBytes(Current)));
+  if Parens then
+    W(')');
+end;
+
+procedure CheckValueOptions(const Opts: TPPrintOptions);
+begin
+  if Opts.Indent < 0 then
+    raise EPPrintError.Create('indent must be >= 0');
+  if Opts.Depth < 0 then
+    raise EPPrintError.Create('depth must be > 0');
+  if Opts.Width = 0 then
+    raise EPPrintError.Create('width must be != 0');
+end;
+
+function PpFormatValue(const V: TPickleValue;
+  const Opts: TPPrintOptions): string;
+var
+  F: TValFormatter;
+begin
+  CheckValueOptions(Opts);
+  F := TValFormatter.Create(Opts);
+  try
+    Result := F.Run(V);
+  finally
+    F.Free;
+  end;
+end;
+
+function PpSafeReprValue(const V: TPickleValue): string;
+var
+  F: TValFormatter;
+begin
+  F := TValFormatter.Create(PpDefaultOptions);
+  try
+    Result := F.SafeReprV(V, 0, 0);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure PpPrintValue(const V: TPickleValue; const Opts: TPPrintOptions);
+begin
+  WriteLn(PpFormatValue(V, Opts));
+end;
+
 
 end.
