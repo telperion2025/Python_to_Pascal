@@ -3,12 +3,16 @@ program test_FileCmp;
 { Console test runner for FileCmp. Goldens from real
   CPython 3.12 filecmp (probed 2026-12-11) on an identical
   directory scenario (same names, contents, sizes and
-  mtimes). Exits 0 on success, 1 on failure. }
+  mtimes). Exits 0 on success, 1 on failure.
+  TestGoldens replays src/filecmp_goldens.py (CPython 3.12.13): 600
+  random left/right tree pairs, report_full_closure() text and
+  cmp(shallow True/False); UNIX hosts (mtimes set with utime). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}
   SysUtils, Classes, PyTypes, TestKit, FileCmp, Tempfile,
   DateUtils;
 
@@ -54,6 +58,145 @@ procedure CheckCmp(const F1, F2: string; Shallow: Boolean;
 begin
   CheckBool(Expected, Cmp(F1, F2, Shallow), What);
 end;
+
+
+{$IFDEF UNIX}
+{$I filecmp_goldens.inc}
+
+procedure GWriteFile(const Path, Content: string; Mtime: Int64);
+var
+  FS: TFileStream;
+  T: TUTimBuf;
+begin
+  ForceDirectories(ExtractFileDir(Path));
+  FS := TFileStream.Create(Path, fmCreate);
+  try
+    if Content <> '' then
+      FS.WriteBuffer(Content[1], Length(Content));
+  finally
+    FS.Free;
+  end;
+  T.actime := Mtime;
+  T.modtime := Mtime;
+  FpUtime(Path, @T);
+end;
+
+procedure GDeleteTree(const Dir: string);
+var
+  SR: TSearchRec;
+begin
+  if FindFirst(Dir + '/*', faAnyFile, SR) = 0 then
+  begin
+    repeat
+      if (SR.Name <> '.') and (SR.Name <> '..') then
+      begin
+        if (SR.Attr and faDirectory) <> 0 then
+          GDeleteTree(Dir + '/' + SR.Name)
+        else
+          DeleteFile(Dir + '/' + SR.Name);
+      end;
+    until FindNext(SR) <> 0;
+    FindClose(SR);
+  end;
+  RemoveDir(Dir);
+end;
+
+function GSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function GOptList(const S: string): TStringArray;
+begin
+  if S = '' then
+    Result := nil
+  else
+    Result := GSplit(S, ',');
+end;
+
+procedure TestGoldens;
+var
+  GRoot, L, R, Side, Got, Opt0, Opt1, N: string;
+  Lines, Parts, Opts, Ign, Hide: TStringArray;
+  I, J: Integer;
+  G: TDircmp;
+  St1, St2: Stat;
+begin
+  GRoot := IncludeTrailingPathDelimiter(GetTempDir) + 'pytypes_filecmp_goldens';
+  for I := 0 to FcGoldenCount - 1 do
+  begin
+    GDeleteTree(GRoot);
+    ForceDirectories(GRoot + '/l');
+    ForceDirectories(GRoot + '/r');
+    Lines := GSplit(FcGoldenSpecs[I], #10);
+    for J := 0 to High(Lines) do
+    begin
+      if Lines[J] = '' then
+        Continue;
+      if Lines[J][1] = 'L' then Side := '/l/' else Side := '/r/';
+      Parts := GSplit(Copy(Lines[J], 2, Length(Lines[J])), #9);
+      if Length(Parts) = 1 then
+        ForceDirectories(GRoot + Side + Parts[0])
+      else
+        GWriteFile(GRoot + Side + Parts[0],
+          FcContents[StrToInt(Parts[2])], StrToInt64(Parts[1]));
+    end;
+    Opts := GSplit(FcGoldenOpts[I], '|');
+    Opt0 := Opts[0];
+    Opt1 := Opts[1];
+    ClearCache;
+    L := GRoot + '/l';
+    R := GRoot + '/r';
+    if (Opt0 = '-') and (Opt1 = '-') then
+      G := TDircmp.Create(L, R)
+    else
+    begin
+      if Opt0 = '-' then Ign := DefaultIgnoresList else Ign := GOptList(Opt0);
+      if Opt1 = '-' then
+      begin
+        SetLength(Hide, 2);
+        Hide[0] := '.';
+        Hide[1] := '..';
+      end
+      else
+        Hide := GOptList(Opt1);
+      G := TDircmp.CreateWith(L, R, Ign, Hide);
+    end;
+    try
+      Got := StringReplace(G.ReportFullClosureText, GRoot, '@', [rfReplaceAll]);
+    finally
+      G.Free;
+    end;
+    { cmp over top-level names that are regular files on both sides }
+    for J := 0 to High(Lines) do
+    begin
+      if (Lines[J] = '') or (Lines[J][1] <> 'L') then
+        Continue;
+      Parts := GSplit(Copy(Lines[J], 2, Length(Lines[J])), #9);
+      N := Parts[0];
+      if (Pos('/', N) > 0) then
+        Continue;
+      if (FpStat(L + '/' + N, St1) = 0) and (FpStat(R + '/' + N, St2) = 0) and
+         FpS_ISREG(St1.st_mode) and FpS_ISREG(St2.st_mode) then
+        Got := Got + #10 + Format('cmp %s %d %d', [N,
+          Ord(Cmp(L + '/' + N, R + '/' + N)),
+          Ord(Cmp(L + '/' + N, R + '/' + N, False))]);
+    end;
+    CheckStr(FcGoldenExpected[I], Got, Format('golden %d', [I]));
+  end;
+  GDeleteTree(GRoot);
+end;
+{$ENDIF}
 
 begin
   EpochSec := 1700000000;
@@ -173,6 +316,10 @@ begin
     begin Caught := True; EClass := Ex.ClassName; end; end;
   Check(Caught, 'dircmp missing raises golden');
   CheckStr('EFileCmpError', EClass, 'dircmp missing class');
+
+  {$IFDEF UNIX}
+  TestGoldens;
+  {$ENDIF}
 
   if TestFinish <> 0 then
     Halt(1);

@@ -115,7 +115,7 @@ REPO_MODULES = {
     "zoneinfo": ("ZoneInfo", "subset", "TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend"),
     "mimetypes": ("Mimetypes", "subset", "CPython 3.12 tables + guess/add/read; no Windows registry; see NOTICE"),
     "netrc": ("Netrc", "subset", "lexer + machine/default/macdef + security check; numeric-uid owner messages"),
-    "filecmp": ("FileCmp", "subset", "stat-signature cmp + cache + dircmp phases/reports; eager phases, second-resolution mtimes"),
+    "filecmp": ("FileCmp", "subset", "stat-signature cmp (float mtimes) + cache + dircmp phases/reports; 600 CPython tree-pair goldens; eager phases"),
     "plistlib": ("PlistLib", "subset", "XML + binary both directions; Int64 ints; tree values; see NOTICE"),
     "wave": ("WaveX", "subset", "Wave_read/Wave_write with nested _Chunk reads, extensible PCM, CPython exception kinds; little-endian hosts only; see NOTICE"),
     "lzma": ("Lzma", "subset", "XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE"),
@@ -170,13 +170,13 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib fnmatch fractions
+    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib filecmp fnmatch fractions
         genericpath glob graphlib hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib wave""",
     "usable": """abc array ast code codecs concurrent
         contextlib copy copyreg dataclasses datetime dbm decimal
-        email encodings enum filecmp fileinput getpass
+        email encodings enum fileinput getpass
         gzip http inspect itertools logging
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal
