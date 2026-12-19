@@ -931,6 +931,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   3.12.13-recorded goldens (src/cmd_goldens.py: transcripts, columnize,
   parseline, completenames); 2315/2315 tests; cmd promoted from usable
   to solid.
+  **ContextVars depth pass 2026-12-19**: get(default) precedence,
+  reset() different-ContextVar check, Token.old_value, Context mapping
+  API; 1500 scripted CPython 3.12.13-recorded goldens
+  (src/contextvars_goldens.py); 1526/1526 tests; contextvars promoted
+  from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
