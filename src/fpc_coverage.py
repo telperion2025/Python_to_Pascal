@@ -121,7 +121,7 @@ REPO_MODULES = {
     "lzma": ("Lzma", "subset", "XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE"),
     "sched": ("Sched", "full", "scheduler with injectable clock/delay (procedures or methods), RLock-equivalent lock; Pointer-arg actions; see NOTICE"),
     "mmap": ("Mmap", "subset", "file/anonymous/raw mappings over FpMmap; Linux mremap resize; see NOTICE"),
-    "pickle": ("Pickle", "subset", "protocols 0-5 primitive types both directions; tree values, REDUCE subset; C-accelerator error messages; see NOTICE"),
+    "pickle": ("Pickle", "subset", "protocols 0-5 primitive types both directions, byte-identical to the C pickler; tree values, REDUCE subset; 1536 CPython dump goldens; see NOTICE"),
     "getpass": ("Getpass", "subset", "getuser cascade + getpwuid; tty echo-off prompt with universal-newline stdin fallback; 1500 CPython goldens; win_getpass via _getwch"),
     "mailbox": ("Mailbox", "subset", "mbox/MMDF over _singlefileMailbox; raw header-line messages; no Maildir/MH/Babyl; see NOTICE"),
     "copy": ("Copy", "subset", "shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE"),
@@ -172,13 +172,13 @@ MATURITY = {}
 for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd collections colorsys configparser contextlib contextvars csv difflib enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
-        nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
+        nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib warnings wave zipapp""",
     "usable": """abc ast code codecs concurrent
         copy copyreg dataclasses datetime dbm decimal
         email encodings
         http inspect logging
-        mailbox mmap numbers os pathlib pickle platform
+        mailbox mmap numbers os pathlib platform
         select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading
         typing wsgiref xml zipfile zoneinfo""",

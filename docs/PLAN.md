@@ -1001,6 +1001,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   indices, setitem's index message, numeric index/count/remove; 2000
   CPython 3.12.13-recorded scripts (src/array_goldens.py); 9089/9089 tests;
   array promoted from usable to solid.
+  **Pickle depth pass 2026-12-20**: C-pickler batching (final one-item and
+  empty full-batch cases), identity-faithful memo sharing (bytearray,
+  datetime, timedelta and reduce payloads are fresh objects), and a clean
+  error for timedeltas past the Int64-microsecond range; 1536 CPython
+  3.12.13-recorded dumps (src/pickle_tree_goldens.py); 7063/7063 tests;
+  pickle promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

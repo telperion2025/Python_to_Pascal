@@ -19,10 +19,18 @@ unit Pickle;
   Documented deviations:
   - Values are trees: shared subobjects dump as copies
     (memo indices may differ from CPython's identity-based
-    memo when the same object appears twice; scalar values
-    are memoized by value, matching CPython's interning
-    for small ints/strings). Cyclic structures cannot be
-    represented.
+    memo when the same container appears twice). str and
+    bytes leaves, globals and timezone.utc are memoized by
+    value, which matches CPython when equal values are the
+    same object (literals, interned or reused objects);
+    bytearray, datetime, timedelta, other timezones and the
+    payloads the pickler builds for __reduce__ (bytearray
+    and datetime state bytes, latin-1 strings longer than
+    one character) are new objects per occurrence, as in
+    CPython. Cyclic structures cannot be represented.
+  - timedelta values are held as Int64 microseconds, so
+    only about +-106751 days are representable (CPython:
+    +-999999999); larger values raise EPickleOverflowError.
   - REDUCE reconstruction is supported only for the
     globals CPython emits for the supported types
     (_codecs.encode, builtins.bytes/bytearray/set/
@@ -99,6 +107,10 @@ type
     TDTotalMicros: Int64;
     GlobalModule: string;
     GlobalName: string;
+    { Internal to the pickler: the value stands for a newly
+      created CPython object (a __reduce__ payload), so it is
+      never shared through the memo by value. }
+    Fresh: Boolean;
   end;
 
 function PickleNone: TPickleValue;
@@ -258,6 +270,7 @@ begin
   Result.TDTotalMicros := 0;
   Result.GlobalModule := '';
   Result.GlobalName := '';
+  Result.Fresh := False;
 end;
 
 function PickleNone: TPickleValue;
@@ -385,7 +398,16 @@ function PickleTimedelta(Days, Seconds, Micros: Int64):
   TPickleValue;
 var
   Total, D2, S2, U2: Int64;
+  Approx: Extended;
 begin
+  { the value is held as Int64 microseconds (about +-106751 days);
+    CPython's own range is +-999999999 days }
+  Approx := Extended(Days) * 86400000000.0 + Extended(Seconds) * 1000000.0 +
+    Extended(Micros);
+  if (Approx >= 9223372036854775807.0) or
+    (Approx < -9223372036854775808.0) then
+    raise EPickleOverflowError.Create(
+      'timedelta out of the supported range (Int64 microseconds)');
   Total := Days * Int64(86400000000) + Seconds * 1000000 +
     Micros;
   Result := BlankPickle;
@@ -872,6 +894,8 @@ type
       out Idx: Integer): Boolean;
     function ScalarMemoKey(const V: TPickleValue;
       out Key: string): Boolean;
+    function SharesByValue(const V: TPickleValue): Boolean;
+    function MemoKeyFor(const V: TPickleValue): string;
     procedure SaveValue(const V: TPickleValue);
     procedure SaveLong(const V: TBigNum);
     procedure SaveFloat(V: Double);
@@ -1108,6 +1132,33 @@ begin
     Result := False;
 end;
 
+{ CPython's memo is keyed by object identity. The tree model
+  shares by value exactly the objects that are shared in CPython:
+  str and bytes leaves (one object per distinct value, as interned
+  or reused objects are), globals, and the timezone.utc singleton.
+  bytearray, datetime, timedelta and other timezone values are
+  distinct objects per occurrence, as are reduce payloads the
+  pickler builds itself (Fresh). }
+function TPickler.SharesByValue(const V: TPickleValue): Boolean;
+begin
+  if V.Fresh then
+    Exit(False);
+  case V.Kind of
+    pkStr, pkBytes, pkGlobal:
+      Result := True;
+    pkTZOffset:
+      Result := V.DTOffsetMicros = 0;
+  else
+    Result := False;
+  end;
+end;
+
+function TPickler.MemoKeyFor(const V: TPickleValue): string;
+begin
+  if not (SharesByValue(V) and ScalarMemoKey(V, Result)) then
+    Result := 'F' + IntToStr(FMemoCount);
+end;
+
 procedure TPickler.SaveLong(const V: TBigNum);
 var
   Enc: TByteArray;
@@ -1216,7 +1267,6 @@ procedure TPickler.SaveStr(const V: TPickleValue);
 var
   Encoded: TByteArray;
   Header: TByteArray;
-  Key: string;
 begin
   Encoded := TextBytes(V.StringValue);
   if FBin then
@@ -1251,14 +1301,12 @@ begin
     WriteText(Proto0EscapeStr(V.StringValue));
     WriteByte(10);
   end;
-  ScalarMemoKey(V, Key);
-  MemoizeKey(Key);
+  MemoizeKey(MemoKeyFor(V));
 end;
 
 procedure TPickler.SaveBytes(const V: TPickleValue);
 var
   Header: TByteArray;
-  Key: string;
   Arg1, Arg2, Args: TPickleValue;
 begin
   if FProto < 3 then
@@ -1266,17 +1314,19 @@ begin
     if Length(V.DataValue) = 0 then
     begin
       Args := PickleTuple;
-      SaveReduceGlobal('builtins', 'bytes', Args, '');
+      SaveReduceGlobal('builtins', 'bytes', Args, MemoKeyFor(V));
     end
     else
     begin
+      { PyUnicode_DecodeLatin1 makes a new str unless it is one
+        of the one-character singletons; 'latin1' is interned }
       Arg1 := PickleStr(Latin1StringOf(V.DataValue));
+      Arg1.Fresh := Length(V.DataValue) > 1;
       Arg2 := PickleStr('latin1');
       Args := PickleTuple;
       PickleListAppend(Args, Arg1);
       PickleListAppend(Args, Arg2);
-      ScalarMemoKey(V, Key);
-      SaveReduceGlobal('_codecs', 'encode', Args, Key);
+      SaveReduceGlobal('_codecs', 'encode', Args, MemoKeyFor(V));
     end;
     Exit;
   end;
@@ -1303,24 +1353,25 @@ begin
     WriteData(Header);
     WriteData(V.DataValue);
   end;
-  ScalarMemoKey(V, Key);
-  MemoizeKey(Key);
+  MemoizeKey(MemoKeyFor(V));
 end;
 
 procedure TPickler.SaveByteArray(const V: TPickleValue);
 var
   Header: TByteArray;
-  Key: string;
-  Args: TPickleValue;
+  Args, Inner: TPickleValue;
 begin
   if FProto < 5 then
   begin
     Args := PickleTuple;
     if Length(V.DataValue) > 0 then
-      PickleListAppend(Args,
-        PickleBytes(V.DataValue));
-    ScalarMemoKey(V, Key);
-    SaveReduceGlobal('builtins', 'bytearray', Args, Key);
+    begin
+      { save_bytearray: PyBytes_FromObject makes a new bytes }
+      Inner := PickleBytes(V.DataValue);
+      Inner.Fresh := True;
+      PickleListAppend(Args, Inner);
+    end;
+    SaveReduceGlobal('builtins', 'bytearray', Args, MemoKeyFor(V));
     Exit;
   end;
   Header := nil;
@@ -1333,8 +1384,7 @@ begin
     WriteData(Header);
     WriteData(V.DataValue);
   end;
-  ScalarMemoKey(V, Key);
-  MemoizeKey(Key);
+  MemoizeKey(MemoKeyFor(V));
 end;
 
 procedure TPickler.SaveTuple(const V: TPickleValue);
@@ -1373,8 +1423,10 @@ end;
 procedure TPickler.BatchAppends(
   const Items: array of TPickleValue; Count: Integer);
 var
-  I, J, BatchEnd, N: Integer;
+  I, J, BatchEnd: Integer;
 begin
+  if Count = 0 then
+    Exit;
   if not FBin then
   begin
     for I := 0 to Count - 1 do
@@ -1384,29 +1436,26 @@ begin
     end;
     Exit;
   end;
-  I := 0;
-  while I < Count do
+  { batch_list_exact (Modules/_pickle.c, what pickle.dumps runs):
+    a one-item list uses APPEND; otherwise every batch, the last
+    one included, is MARK ... APPENDS }
+  if Count = 1 then
   begin
+    SaveValue(Items[0]);
+    WriteByte(Byte($61));
+    Exit;
+  end;
+  I := 0;
+  repeat
     BatchEnd := I + 1000;
     if BatchEnd > Count then
       BatchEnd := Count;
-    N := BatchEnd - I;
-    if N > 1 then
-    begin
-      WriteByte(Byte($28));
-      for J := I to BatchEnd - 1 do
-        SaveValue(Items[J]);
-      WriteByte(Byte($65));
-    end
-    else if N = 1 then
-    begin
-      SaveValue(Items[I]);
-      WriteByte(Byte($61));
-    end;
+    WriteByte(Byte($28));
+    for J := I to BatchEnd - 1 do
+      SaveValue(Items[J]);
+    WriteByte(Byte($65));
     I := BatchEnd;
-    if N < 1000 then
-      Break;
-  end;
+  until I >= Count;
 end;
 
 procedure TPickler.SaveList(const V: TPickleValue);
@@ -1429,6 +1478,8 @@ procedure TPickler.BatchSetItems(const V: TPickleValue);
 var
   I, J, BatchEnd, N: Integer;
 begin
+  if Length(V.Keys) = 0 then
+    Exit;
   if not FBin then
   begin
     for I := 0 to High(V.Keys) do
@@ -1439,33 +1490,31 @@ begin
     end;
     Exit;
   end;
-  I := 0;
-  while I < Length(V.Keys) do
+  { batch_dict_exact: a one-item dict uses SETITEM; otherwise
+    MARK ... SETITEMS batches repeat while the last batch was
+    full, so a multiple of 1000 items ends with an empty batch }
+  if Length(V.Keys) = 1 then
   begin
+    SaveValue(V.Keys[0]);
+    SaveValue(V.DictValues[0]);
+    WriteByte(Byte($73));
+    Exit;
+  end;
+  I := 0;
+  repeat
     BatchEnd := I + 1000;
     if BatchEnd > Length(V.Keys) then
       BatchEnd := Length(V.Keys);
     N := BatchEnd - I;
-    if N > 1 then
+    WriteByte(Byte($28));
+    for J := I to BatchEnd - 1 do
     begin
-      WriteByte(Byte($28));
-      for J := I to BatchEnd - 1 do
-      begin
-        SaveValue(V.Keys[J]);
-        SaveValue(V.DictValues[J]);
-      end;
-      WriteByte(Byte($75));
-    end
-    else if N = 1 then
-    begin
-      SaveValue(V.Keys[I]);
-      SaveValue(V.DictValues[I]);
-      WriteByte(Byte($73));
+      SaveValue(V.Keys[J]);
+      SaveValue(V.DictValues[J]);
     end;
+    WriteByte(Byte($75));
     I := BatchEnd;
-    if N < 1000 then
-      Break;
-  end;
+  until N < 1000;
 end;
 
 procedure TPickler.SaveDict(const V: TPickleValue);
@@ -1516,24 +1565,22 @@ begin
   WriteByte(Byte($8F));
   Key := 'C' + IntToStr(FMemoCount);
   MemoizeKey(Key);
+  { save_set: MARK ... ADDITEMS batches repeat while the last
+    batch was full (a multiple of 1000 ends with an empty batch) }
+  if Length(V.Items) = 0 then
+    Exit;
   I := 0;
-  while I < Length(V.Items) do
-  begin
+  repeat
     BatchEnd := I + 1000;
     if BatchEnd > Length(V.Items) then
       BatchEnd := Length(V.Items);
     N := BatchEnd - I;
-    if N > 0 then
-    begin
-      WriteByte(Byte($28));
-      for J := I to BatchEnd - 1 do
-        SaveValue(V.Items[J]);
-      WriteByte(Byte($90));
-    end;
+    WriteByte(Byte($28));
+    for J := I to BatchEnd - 1 do
+      SaveValue(V.Items[J]);
+    WriteByte(Byte($90));
     I := BatchEnd;
-    if N < 1000 then
-      Break;
-  end;
+  until N < 1000;
 end;
 
 function IsAsciiText(const S: string): Boolean;
@@ -1670,15 +1717,13 @@ procedure TPickler.SaveTimedelta(const V: TPickleValue);
 var
   Args: TPickleValue;
   D2, S2, U2: Int64;
-  Key: string;
 begin
   NormalizeTimedeltaMicros(V.TDTotalMicros, D2, S2, U2);
   Args := PickleTuple;
   PickleListAppend(Args, PickleInt(D2));
   PickleListAppend(Args, PickleInt(S2));
   PickleListAppend(Args, PickleInt(U2));
-  ScalarMemoKey(V, Key);
-  SaveReduceGlobal('datetime', 'timedelta', Args, Key);
+  SaveReduceGlobal('datetime', 'timedelta', Args, MemoKeyFor(V));
 end;
 
 procedure TPickler.SaveTZ(const OffsetMicros: Int64);
@@ -1688,9 +1733,14 @@ begin
   TD := BlankPickle;
   TD.Kind := pkTimedelta;
   TD.TDTotalMicros := OffsetMicros;
+  TD.Fresh := True;
   Args := PickleTupleOf(TD);
-  SaveReduceGlobal('datetime', 'timezone', Args,
-    'Z' + IntToStr(OffsetMicros));
+  { only timezone.utc is a shared singleton }
+  if OffsetMicros = 0 then
+    SaveReduceGlobal('datetime', 'timezone', Args, 'Z0')
+  else
+    SaveReduceGlobal('datetime', 'timezone', Args,
+      'F' + IntToStr(FMemoCount));
 end;
 
 procedure TPickler.SaveDateTime(const V: TPickleValue);
@@ -1699,9 +1749,11 @@ var
   StateVal, Args, ArgTZ: TPickleValue;
   Key: string;
 begin
-  ScalarMemoKey(V, Key);
+  Key := MemoKeyFor(V);
   State := DateTimeState(V);
+  { the state bytes of datetime.__reduce_ex__ are a new object }
   StateVal := PickleBytes(State);
+  StateVal.Fresh := True;
   Args := PickleTuple;
   PickleListAppend(Args, StateVal);
   if V.DTHasTZ then
@@ -1720,7 +1772,7 @@ var
   Idx: Integer;
 begin
   CommitFrame(False);
-  if ScalarMemoKey(V, Key) then
+  if SharesByValue(V) and ScalarMemoKey(V, Key) then
   begin
     if MemoLookup(Key, Idx) then
     begin
