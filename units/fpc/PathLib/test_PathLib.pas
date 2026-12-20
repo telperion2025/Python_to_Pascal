@@ -1,483 +1,782 @@
 program test_PathLib;
 
-{ Console test runner for PathLib. Pure-path expected values from
-  real CPython 3.12 pathlib output on 2026-12-11; concrete-path
-  checks are filesystem property checks in a scratch directory.
-  Exits 0 on success, 1 on failure. }
+{ Console test runner for PathLib.
+
+  TestGoldens replays the scripted sessions recorded from CPython
+  3.12.13 by src/pathlib_goldens.py (pathlib_goldens.inc). Pure-path
+  cases ('P') run on every host; file-system cases ('U') build a tree
+  in /tmp/plgold, run there as the working directory, and run on POSIX
+  hosts only. PLCASE=<n> runs one case. TestHost then checks the host
+  flavour structurally (Path is WindowsPath on Windows). Exits 0 on
+  success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, TestKit, PathLib
+  SysUtils, Classes, PyTypes, TestKit, PathLib
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
-var
-  EMsg: string;
-  Caught: Boolean;
-  RootDir: string;
-  P1, P2: TPath;
-  Names: TStringArray;
-  I: Integer;
+{$I pathlib_goldens.inc}
 
-procedure ResetCatch;
-begin
-  EMsg := '';
-  Caught := False;
-end;
+const
+  NONE = #6;
+  ROOT = '/tmp/plgold';
 
-function StrToBytes(const S: string): TByteArray;
 var
-  I: Integer;
+  P: TPurePath;
+  HomeDir: string;
+
+{$IFDEF UNIX}
+function c_setenv(Name, Value: PChar; Overwrite: LongInt): LongInt; cdecl;
+  external 'c' name 'setenv';
+function c_unsetenv(Name: PChar): LongInt; cdecl;
+  external 'c' name 'unsetenv';
+function c_getenv(Name: PChar): PChar; cdecl; external 'c' name 'getenv';
+function c_umask(Mask: LongWord): LongWord; cdecl; external 'c' name 'umask';
+{$ENDIF}
+
+function TSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start, N: Integer;
 begin
   Result := nil;
-  SetLength(Result, Length(S));
-  for I := 0 to High(Result) do
-    Result[I] := Byte(Ord(S[I + 1]));
+  N := 0;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := Copy(S, Start, I - Start);
+      Inc(N);
+      Start := I + 1;
+    end;
 end;
 
-function Join31(const A: TStringArray): string;
+function Rel(const S: string): string;
+begin
+  Result := StringReplace(S, ROOT, '<root>', [rfReplaceAll]);
+end;
+
+function Unroot(const S: string): string;
+begin
+  Result := StringReplace(S, '<root>', ROOT, [rfReplaceAll]);
+end;
+
+function PyBool(B: Boolean): string;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+function StrListRepr(const A: TStringArray): string;
 var
   I: Integer;
 begin
-  Result := '';
+  Result := '[';
   for I := 0 to High(A) do
   begin
     if I > 0 then
-      Result := Result + Chr(31);
-    Result := Result + A[I];
+      Result := Result + ', ';
+    Result := Result + PathPyRepr(A[I]);
   end;
+  Result := Result + ']';
 end;
 
-function JoinParents(const A: TPurePathArray): TStringArray;
+function TupleRepr(const A: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '(';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + PathPyRepr(A[I]);
+  end;
+  if Length(A) = 1 then
+    Result := Result + ',';
+  Result := Result + ')';
+end;
+
+{ UTF-8 field -> the bytes of its latin-1 encoding }
+function Latin1Bytes(const S: string): TByteArray;
+var
+  I, N: Integer;
+  B: Byte;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  N := 0;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    B := Ord(S[I]);
+    if (B >= $C2) and (B <= $C3) and (I < Length(S)) then
+    begin
+      Result[N] := ((B and $1F) shl 6) or (Ord(S[I + 1]) and $3F);
+      Inc(I, 2);
+    end
+    else
+    begin
+      Result[N] := B;
+      Inc(I);
+    end;
+    Inc(N);
+  end;
+  SetLength(Result, N);
+end;
+
+function BytesRepr(const B: TByteArray): string;
+var
+  I: Integer;
+  HasSingle, HasDouble: Boolean;
+  Q: Char;
+begin
+  HasSingle := False;
+  HasDouble := False;
+  for I := 0 to High(B) do
+  begin
+    if B[I] = Ord('''') then HasSingle := True;
+    if B[I] = Ord('"') then HasDouble := True;
+  end;
+  if HasSingle and not HasDouble then
+    Q := '"'
+  else
+    Q := '''';
+  Result := 'b' + Q;
+  for I := 0 to High(B) do
+    case B[I] of
+      92: Result := Result + '\\';
+      9: Result := Result + '\t';
+      10: Result := Result + '\n';
+      13: Result := Result + '\r';
+      32..91, 93..126:
+        if Chr(B[I]) = Q then
+          Result := Result + '\' + Q
+        else
+          Result := Result + Chr(B[I]);
+    else
+      Result := Result + '\x' + LowerCase(IntToHex(B[I], 2));
+    end;
+  Result := Result + Q;
+end;
+
+function Octal(V: LongWord): string;
+begin
+  Result := '';
+  repeat
+    Result := Chr(Ord('0') + (V and 7)) + Result;
+    V := V shr 3;
+  until V = 0;
+end;
+
+function CaseArg(const S: string): TPathCase;
+begin
+  if S = NONE then
+    Result := pcDefault
+  else if S = '1' then
+    Result := pcSensitive
+  else
+    Result := pcInsensitive;
+end;
+
+{ ---- pure ops ---- }
+
+function ArgsFrom(const A: TStringArray; From: Integer): TStringArray;
 var
   I: Integer;
 begin
   Result := nil;
-  SetLength(Result, Length(A));
-  for I := 0 to High(A) do
-    Result[I] := PurePathToString(A[I]);
-end;
-
-procedure RemoveTree(const S: string);
-var
-  SR: TSearchRec;
-  Found: Integer;
-  Sub: string;
-begin
-  Found := FindFirst(S + '/*', faAnyFile, SR);
-  while Found = 0 do
+  for I := From to High(A) do
   begin
-    if (SR.Name <> '.') and (SR.Name <> '..') then
-    begin
-      Sub := S + '/' + SR.Name;
-      if DirectoryExists(Sub) then
-        RemoveTree(Sub)
-      else
-        DeleteFile(Sub);
-    end;
-    Found := FindNext(SR);
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := A[I];
   end;
-  FindClose(SR);
-  RemoveDir(S);
+end;
+
+function KindOf(const S: string): TPurePathKind;
+begin
+  if S = 'nt' then
+    Result := pkWindows
+  else
+    Result := pkPosix;
+end;
+
+function PureOp(const A: TStringArray): string;
+var
+  K: string;
+  Q: TPurePath;
+  Par: TPurePathArray;
+  Names: TStringArray;
+  I: Integer;
+begin
+  K := A[0];
+  if K = 'new' then
+  begin
+    P := PurePathNew(KindOf(A[1]), ArgsFrom(A, 2));
+    Exit(PurePathRepr(P));
+  end;
+  if K = 'str' then Exit(PathPyRepr(PurePathToString(P)));
+  if K = 'parts' then Exit(TupleRepr(PurePathParts(P)));
+  if K = 'drive' then Exit(PathPyRepr(PurePathDrive(P)));
+  if K = 'root' then Exit(PathPyRepr(PurePathRoot(P)));
+  if K = 'anchor' then Exit(PathPyRepr(PurePathAnchor(P)));
+  if K = 'name' then Exit(PathPyRepr(PurePathName(P)));
+  if K = 'suffix' then Exit(PathPyRepr(PurePathSuffix(P)));
+  if K = 'stem' then Exit(PathPyRepr(PurePathStem(P)));
+  if K = 'suffixes' then Exit(StrListRepr(PurePathSuffixes(P)));
+  if K = 'parent' then Exit(PurePathRepr(PurePathParent(P)));
+  if K = 'parents' then
+  begin
+    Par := PurePathParents(P);
+    Names := nil;
+    SetLength(Names, Length(Par));
+    for I := 0 to High(Par) do
+      Names[I] := PurePathToString(Par[I]);
+    Exit(StrListRepr(Names));
+  end;
+  if K = 'parents_idx' then
+    Exit(PurePathRepr(PurePathParentsItem(P, StrToInt(A[1]))));
+  if K = 'is_absolute' then Exit(PyBool(PurePathIsAbsolute(P)));
+  if K = 'is_reserved' then Exit(PyBool(PurePathIsReserved(P)));
+  if K = 'as_posix' then Exit(PathPyRepr(PurePathAsPosix(P)));
+  if K = 'as_uri' then Exit(PathPyRepr(PurePathAsUri(P)));
+  if K = 'joinpath' then
+    Exit(PurePathRepr(PurePathJoinMany(P, ArgsFrom(A, 1))));
+  if K = 'rjoin' then Exit(PurePathRepr(PurePathRJoin(A[1], P)));
+  if K = 'with_name' then Exit(PurePathRepr(PurePathWithName(P, A[1])));
+  if K = 'with_stem' then Exit(PurePathRepr(PurePathWithStem(P, A[1])));
+  if K = 'with_suffix' then Exit(PurePathRepr(PurePathWithSuffix(P, A[1])));
+  if K = 'relative_to' then
+    Exit(PurePathRepr(PurePathRelativeTo(P, A[1], A[2] = '1')));
+  if K = 'is_relative_to' then Exit(PyBool(PurePathIsRelativeTo(P, A[1])));
+  if K = 'match' then Exit(PyBool(PurePathMatch(P, A[1], CaseArg(A[2]))));
+  if K = 'cmp' then
+  begin
+    Q := PurePathNew(P.Kind, ArgsFrom(A, 1));
+    Exit('(' + PyBool(PurePathEqual(P, Q)) + ', ' +
+      PyBool(PurePathLess(P, Q)) + ', ' +
+      PyBool(PurePathLessEqual(P, Q)) + ', ' +
+      PyBool(PurePathGreater(P, Q)) + ', ' +
+      PyBool(PurePathGreaterEqual(P, Q)) + ', ' +
+      PyBool(PurePathNormCase(P) = PurePathNormCase(Q)) + ')');
+  end;
+  if K = 'cmp_other' then
+  begin
+    if P.Kind = pkPosix then
+      Q := PurePathNew(pkWindows, ArgsFrom(A, 1))
+    else
+      Q := PurePathNew(pkPosix, ArgsFrom(A, 1));
+    Exit(PyBool(PurePathEqual(P, Q)));
+  end;
+  raise Exception.Create('unknown pure op ' + K);
+end;
+
+{ ---- file-system ops (POSIX) ---- }
+
+{$IFDEF UNIX}
+procedure SortPaths(var A: TPathArray);
+var
+  I, J: Integer;
+  T: TPath;
+begin
+  for I := 1 to High(A) do
+  begin
+    T := A[I];
+    J := I - 1;
+    while (J >= 0) and PurePathLess(T.Pure, A[J].Pure) do
+    begin
+      A[J + 1] := A[J];
+      Dec(J);
+    end;
+    A[J + 1] := T;
+  end;
+end;
+
+procedure SortStrs(var A: TStringArray);
+var
+  I, J: Integer;
+  T: string;
+begin
+  for I := 1 to High(A) do
+  begin
+    T := A[I];
+    J := I - 1;
+    while (J >= 0) and (CompareStr(A[J], T) > 0) do
+    begin
+      A[J + 1] := A[J];
+      Dec(J);
+    end;
+    A[J + 1] := T;
+  end;
+end;
+
+function PathListRepr(A: TPathArray): string;
+var
+  I: Integer;
+begin
+  SortPaths(A);
+  Result := '[';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + PathRepr(A[I]);
+  end;
+  Result := Result + ']';
+end;
+
+procedure SortHook(Data: Pointer; const DirPath: TPath;
+  var DirNames: TStringArray);
+begin
+  SortStrs(DirNames);
+end;
+
+function WalkRepr(const E: TWalkEntries; TopDown: Boolean): string;
+var
+  Items: TStringArray;
+  I: Integer;
+  D, F: TStringArray;
+begin
+  Items := nil;
+  SetLength(Items, Length(E));
+  for I := 0 to High(E) do
+  begin
+    D := Copy(E[I].DirNames, 0, Length(E[I].DirNames));
+    F := Copy(E[I].FileNames, 0, Length(E[I].FileNames));
+    SortStrs(D);
+    SortStrs(F);
+    Items[I] := #0 + PathStr(E[I].DirPath) + #0 + '(' +
+      PathPyRepr(PathStr(E[I].DirPath)) + ', ' + StrListRepr(D) + ', ' +
+      StrListRepr(F) + ')';
+  end;
+  if not TopDown then
+    SortStrs(Items);
+  Result := '[';
+  for I := 0 to High(Items) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + Copy(Items[I], Pos(#0, Copy(Items[I], 2, MaxInt)) + 2,
+      MaxInt);
+  end;
+  Result := Result + ']';
+end;
+
+function StatRepr(const St: TStatResult): string;
+begin
+  if (St.Mode and $F000) = $4000 then
+    Result := '(''0o' + Octal(St.Mode) + ''', -1, -1)'
+  else
+    Result := '(''0o' + Octal(St.Mode) + ''', ' + IntToStr(St.Size) + ', ' +
+      IntToStr(St.NLink) + ')';
+end;
+
+procedure ListDir(const Dir, Prefix: string; var Out_: TStringArray);
+var
+  Names, Dirs: TStringArray;
+  D: pDir;
+  E: pDirent;
+  N, Full: string;
+  St: Stat;
+  I: Integer;
+begin
+  Names := nil;
+  D := FpOpendir(Dir);
+  if D = nil then
+    Exit;
+  repeat
+    E := FpReaddir(D^);
+    if E <> nil then
+    begin
+      N := StrPas(PChar(@E^.d_name[0]));
+      if (N <> '.') and (N <> '..') then
+      begin
+        SetLength(Names, Length(Names) + 1);
+        Names[High(Names)] := N;
+      end;
+    end;
+  until E = nil;
+  FpClosedir(D^);
+  SortStrs(Names);
+  Dirs := nil;
+  for I := 0 to High(Names) do
+  begin
+    Full := Prefix + Names[I];
+    FpLstat(Dir + '/' + Names[I], St);
+    if fpS_ISLNK(St.st_mode) then
+    begin
+      SetLength(Out_, Length(Out_) + 1);
+      Out_[High(Out_)] := Full + ' l ' + FpReadLink(Dir + '/' + Names[I]);
+    end
+    else if fpS_ISDIR(St.st_mode) then
+    begin
+      SetLength(Out_, Length(Out_) + 1);
+      Out_[High(Out_)] := Full + ' d ' + Octal(St.st_mode and $FFF);
+      SetLength(Dirs, Length(Dirs) + 1);
+      Dirs[High(Dirs)] := Names[I];
+    end
+    else if not fpS_ISREG(St.st_mode) then
+    begin
+      SetLength(Out_, Length(Out_) + 1);
+      Out_[High(Out_)] := Full + ' p ' + Octal(St.st_mode and $FFF);
+    end
+    else
+    begin
+      SetLength(Out_, Length(Out_) + 1);
+      Out_[High(Out_)] := Full + ' f ' + Octal(St.st_mode and $FFF) + ' ' +
+        IntToStr(St.st_size);
+    end;
+  end;
+  for I := 0 to High(Dirs) do
+    ListDir(Dir + '/' + Dirs[I], Prefix + Dirs[I] + '/', Out_);
+end;
+
+procedure RemoveTree(const Dir: string);
+var
+  D: pDir;
+  E: pDirent;
+  N, Full: string;
+  St: Stat;
+begin
+  D := FpOpendir(Dir);
+  if D <> nil then
+  begin
+    repeat
+      E := FpReaddir(D^);
+      if E <> nil then
+      begin
+        N := StrPas(PChar(@E^.d_name[0]));
+        if (N = '.') or (N = '..') then
+          Continue;
+        Full := Dir + '/' + N;
+        if (FpLstat(Full, St) = 0) and fpS_ISDIR(St.st_mode) then
+        begin
+          FpChmod(Full, &755);
+          RemoveTree(Full);
+        end
+        else
+          FpUnlink(Full);
+      end;
+    until E = nil;
+    FpClosedir(D^);
+  end;
+  FpRmdir(Dir);
+end;
+
+function UserName(Uid: LongWord): string;
+begin
+  if Uid = FpGetuid then
+    Result := 'me'
+  else
+    Result := '?';
+end;
+
+function FsOp(const A0: TStringArray): string;
+var
+  A: TStringArray;
+  K: string;
+  I: Integer;
+  X: TPath;
+  B: TByteArray;
+  Listing: TStringArray;
+  Fd: LongInt;
+begin
+  K := A0[0];
+  A := nil;
+  SetLength(A, Length(A0) - 1);
+  for I := 1 to High(A0) do
+    A[I - 1] := Unroot(A0[I]);
+  if K = 'mkfile' then
+  begin
+    B := Latin1Bytes(A[1]);
+    Fd := FpOpen(A[0], O_WRONLY or O_CREAT or O_TRUNC, &644);
+    if Length(B) > 0 then
+      FpWrite(Fd, B[0], Length(B));
+    FpClose(Fd);
+    FpChmod(A[0], StrToInt('&' + A[2]));
+    Exit('ok');
+  end;
+  if K = 'mkdirs' then
+  begin
+    ForceDirectories(A[0]);
+    Exit('ok');
+  end;
+  if K = 'symlink' then
+  begin
+    FpSymlink(PChar(A[0]), PChar(A[1]));
+    Exit('ok');
+  end;
+  if K = 'mkfifo' then
+  begin
+    FpMkfifo(A[0], &666);
+    Exit('ok');
+  end;
+  if K = 'setenv' then
+  begin
+    if A[1] = NONE then
+      c_unsetenv(PChar(A[0]))
+    else
+      c_setenv(PChar(A[0]), PChar(A[1]), 1);
+    Exit('ok');
+  end;
+  if K = 'listing' then
+  begin
+    Listing := nil;
+    ListDir('.', '', Listing);
+    Exit(StrListRepr(Listing));
+  end;
+  if K = 'cwd' then Exit(Rel(PathRepr(PathCurrentDir)));
+  if K = 'home' then Exit(Rel(PathRepr(PathHome)));
+  X := PathCreate(A[0]);
+  if K = 'exists' then
+  begin
+    if Length(A) > 1 then
+      Exit(PyBool(PathExists(X, A[1] = '1')));
+    Exit(PyBool(PathExists(X)));
+  end;
+  if K = 'is_dir' then Exit(PyBool(PathIsDir(X)));
+  if K = 'is_file' then Exit(PyBool(PathIsFile(X)));
+  if K = 'is_symlink' then Exit(PyBool(PathIsSymlink(X)));
+  if K = 'is_mount' then Exit(PyBool(PathIsMount(X)));
+  if K = 'is_junction' then Exit(PyBool(PathIsJunction(X)));
+  if K = 'is_fifo' then Exit(PyBool(PathIsFifo(X)));
+  if K = 'is_socket' then Exit(PyBool(PathIsSocket(X)));
+  if K = 'is_block_device' then Exit(PyBool(PathIsBlockDevice(X)));
+  if K = 'is_char_device' then Exit(PyBool(PathIsCharDevice(X)));
+  if K = 'stat' then
+  begin
+    if Length(A) > 1 then
+      Exit(StatRepr(PathStat(X, A[1] = '1')));
+    Exit(StatRepr(PathStat(X)));
+  end;
+  if K = 'lstat' then Exit(StatRepr(PathLStat(X)));
+  if K = 'samefile' then Exit(PyBool(PathSameFile(X, A[1])));
+  if K = 'read_text' then Exit(PathPyRepr(PathReadText(X)));
+  if K = 'read_bytes' then Exit(BytesRepr(PathReadBytes(X)));
+  if K = 'open_read' then Exit(BytesRepr(PathReadBytes(X)));
+  if K = 'write_text' then Exit(IntToStr(PathWriteText(X, A[1])));
+  if K = 'write_bytes' then
+    Exit(IntToStr(PathWriteBytes(X, Latin1Bytes(A[1]))));
+  if K = 'iterdir' then Exit(Rel(PathListRepr(PathIterDir(X))));
+  if K = 'glob' then
+    Exit(Rel(PathListRepr(PathGlob(X, A[1], CaseArg(A[2])))));
+  if K = 'rglob' then
+    Exit(Rel(PathListRepr(PathRGlob(X, A[1], CaseArg(A[2])))));
+  if K = 'walk' then
+  begin
+    if A[1] = '1' then
+      Exit(Rel(WalkRepr(PathWalk(X, True, A[2] = '1', @SortHook), True)))
+    else
+      Exit(Rel(WalkRepr(PathWalk(X, False, A[2] = '1'), False)));
+  end;
+  if K = 'absolute' then Exit(Rel(PathRepr(PathAbsolute(X))));
+  if K = 'resolve' then Exit(Rel(PathRepr(PathResolve(X, A[1] = '1'))));
+  if K = 'readlink' then Exit(Rel(PathRepr(PathReadLink(X))));
+  if K = 'owner' then
+  begin
+    PathOwner(X);
+    Exit(PathPyRepr(UserName(PathStat(X).Uid)));
+  end;
+  if K = 'group' then
+  begin
+    PathGroup(X);
+    if PathStat(X).Gid = FpGetgid then
+      Exit(PathPyRepr('me'));
+    Exit(PathPyRepr('?'));
+  end;
+  if K = 'touch' then
+  begin
+    PathTouch(X, A[1] = '1');
+    Exit('ok');
+  end;
+  if K = 'mkdir' then
+  begin
+    PathMkDir(X, A[1] = '1', A[2] = '1');
+    Exit('ok');
+  end;
+  if K = 'chmod' then
+  begin
+    PathChmod(X, StrToInt('&' + A[1]), A[2] = '1');
+    Exit('ok');
+  end;
+  if K = 'lchmod' then
+  begin
+    PathLChmod(X, StrToInt('&' + A[1]));
+    Exit('ok');
+  end;
+  if K = 'unlink' then
+  begin
+    PathUnlink(X, A[1] = '1');
+    Exit('ok');
+  end;
+  if K = 'rmdir' then
+  begin
+    PathRmDir(X);
+    Exit('ok');
+  end;
+  if K = 'rename' then Exit(Rel(PathRepr(PathRename(X, A[1]))));
+  if K = 'replace' then Exit(Rel(PathRepr(PathReplace(X, A[1]))));
+  if K = 'symlink_to' then
+  begin
+    PathSymlinkTo(X, A[1], A[2] = '1');
+    Exit('ok');
+  end;
+  if K = 'hardlink_to' then
+  begin
+    PathHardlinkTo(X, A[1]);
+    Exit('ok');
+  end;
+  if K = 'expanduser' then Exit(Rel(PathRepr(PathExpandUser(X))));
+  raise Exception.Create('unknown fs op ' + K);
+end;
+{$ENDIF}
+
+function Run(const A: TStringArray; Fs: Boolean): string;
+begin
+  try
+    if A[0] = 'reset' then
+      Exit('ok');
+    {$IFDEF UNIX}
+    if Fs then
+      Exit(FsOp(A));
+    {$ENDIF}
+    Result := PureOp(A);
+  except
+    on E: EPathLibError do
+      Result := 'ERR ' + E.PyName + ' ' + Rel(E.Message);
+    on E: Exception do
+    begin
+      WriteLn('UNEXPECTED ', E.ClassName, ' in op [', String.Join(' ', A),
+        ']');
+      Flush(Output);
+      raise;
+    end;
+  end;
+end;
+
+procedure TestGoldens;
+var
+  C, J, Ran: Integer;
+  Ops, Exp, Got: TStringArray;
+  Fs: Boolean;
+  Here: string;
+begin
+  Ran := 0;
+  Here := GetCurrentDir;
+  {$IFDEF UNIX}
+  c_umask(&022);
+  {$ENDIF}
+  for C := 0 to PlGoldenCount - 1 do
+  begin
+    if (GetEnvironmentVariable('PLCASE') <> '') and
+      (IntToStr(C) <> GetEnvironmentVariable('PLCASE')) then
+      Continue;
+    Ops := TSplit(PlGoldenOps[C], #2);
+    Fs := TSplit(Ops[0], #1)[1] = 'U';
+    {$IFNDEF UNIX}
+    if Fs then
+      Continue;
+    {$ENDIF}
+    Inc(Ran);
+    Exp := TSplit(PlGoldenExpected[C], #2);
+    Got := nil;
+    SetLength(Got, Length(Ops));
+    {$IFDEF UNIX}
+    if Fs then
+    begin
+      RemoveTree(ROOT);
+      FpMkdir(ROOT, &755);
+      SetCurrentDir(ROOT);
+      if HomeDir <> '' then
+        c_setenv('HOME', PChar(HomeDir), 1);
+    end;
+    {$ENDIF}
+    for J := 0 to High(Ops) do
+      Got[J] := Run(TSplit(Ops[J], #1), Fs);
+    {$IFDEF UNIX}
+    if Fs then
+      SetCurrentDir(Here);
+    {$ENDIF}
+    for J := 0 to High(Ops) do
+      if (J > High(Exp)) or (Got[J] <> Exp[J]) then
+      begin
+        if J <= High(Exp) then
+          CheckStr(Exp[J], Got[J], Format('golden %d op %d [%s]',
+            [C, J, StringReplace(Ops[J], #1, ' ', [rfReplaceAll])]))
+        else
+          Check(False, Format('golden %d op %d: no expected value', [C, J]));
+        Break;
+      end
+      else
+        Check(True, '');
+  end;
+  {$IFDEF UNIX}
+  RemoveTree(ROOT);
+  if HomeDir <> '' then
+    c_setenv('HOME', PChar(HomeDir), 1);
+  {$ENDIF}
+  WriteLn('golden cases run: ', Ran);
+end;
+
+procedure TestHost;
+var
+  Tmp, Sub: TPath;
+  Names: TPathArray;
+  B: TByteArray;
+  Base: string;
+begin
+  Base := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'pl_host_' +
+    IntToStr(GetProcessID);
+  Tmp := PathCreate(Base);
+  {$IFDEF WINDOWS}
+  CheckStr('WindowsPath', Copy(PathRepr(Tmp), 1, 11), 'host flavour');
+  {$ELSE}
+  CheckStr('PosixPath', Copy(PathRepr(Tmp), 1, 9), 'host flavour');
+  {$ENDIF}
+  Check(PurePathIsAbsolute(Tmp.Pure), 'host tmp absolute');
+  PathMkDir(Tmp, True, True);
+  Check(PathIsDir(Tmp), 'host mkdir');
+  Sub := PathJoin(Tmp, 'a.txt');
+  CheckInt(5, PathWriteText(Sub, 'hello'), 'host write_text');
+  CheckStr('hello', PathReadText(Sub), 'host read_text');
+  Check(PathIsFile(Sub), 'host is_file');
+  Check(not PathIsSymlink(Sub), 'host is_symlink');
+  CheckInt64(5, PathStatSize(Sub), 'host size');
+  B := PathReadBytes(Sub);
+  CheckInt(5, Length(B), 'host read_bytes');
+  Names := PathGlob(Tmp, '*.txt');
+  CheckInt(1, Length(Names), 'host glob');
+  CheckStr('a.txt', PurePathName(Names[0].Pure), 'host glob name');
+  Names := PathIterDir(Tmp);
+  CheckInt(1, Length(Names), 'host iterdir');
+  Check(PathSameFile(Sub, PathStr(Sub)), 'host samefile');
+  Check(PurePathIsAbsolute(PathResolve(Sub).Pure), 'host resolve');
+  Check(PurePathIsAbsolute(PathCurrentDir.Pure), 'host cwd');
+  PathRename(Sub, PathStr(PathJoin(Tmp, 'b.txt')));
+  Check(not PathExists(Sub), 'host rename source gone');
+  Check(PathExists(PathJoin(Tmp, 'b.txt')), 'host rename target');
+  PathUnlink(PathJoin(Tmp, 'b.txt'));
+  PathUnlink(PathJoin(Tmp, 'b.txt'), True);
+  PathTouch(Sub);
+  Check(PathExists(Sub), 'host touch');
+  PathUnlink(Sub);
+  PathRmDir(Tmp);
+  Check(not PathExists(Tmp), 'host rmdir');
 end;
 
 begin
-  RootDir := IncludeTrailingPathDelimiter(GetTempDir) +
-    'pathlibtest_scratch';
-  if DirectoryExists(RootDir) then
-    RemoveTree(RootDir);
-  ForceDirectories(RootDir);
-
-  CheckStr('/a/b/c/../d', PurePathToString(PurePosixPath('/a//b/./c/../d')), 'posix str 0 golden');
-  CheckStr('/' + Chr(31) + 'a' + Chr(31) + 'b' + Chr(31) + 'c' + Chr(31) + '..' + Chr(31) + 'd', Join31(PurePathParts(PurePosixPath('/a//b/./c/../d'))), 'posix parts 0 golden');
-  CheckStr('/', PurePathAnchor(PurePosixPath('/a//b/./c/../d')), 'posix anchor 0 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('/a//b/./c/../d')), 'posix drive 0 golden');
-  CheckStr('/', PurePathRoot(PurePosixPath('/a//b/./c/../d')), 'posix root 0 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('/a//b/./c/../d'))) = True, 'posix isabs 0 golden');
-  CheckStr('d', PurePathName(PurePosixPath('/a//b/./c/../d')), 'posix name 0 golden');
-  CheckStr('d', PurePathStem(PurePosixPath('/a//b/./c/../d')), 'posix stem 0 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('/a//b/./c/../d')), 'posix suffix 0 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('/a//b/./c/../d'))), 'posix suffixes 0 golden');
-  CheckStr('/a/b/c/..', PurePathToString(PurePathParent(PurePosixPath('/a//b/./c/../d'))), 'posix parent 0 golden');
-  CheckStr('/a/b/c/..' + Chr(31) + '/a/b/c' + Chr(31) + '/a/b' + Chr(31) + '/a' + Chr(31) + '/', Join31(JoinParents(PurePathParents(PurePosixPath('/a//b/./c/../d')))), 'posix parents 0 golden');
-  CheckStr('a/b', PurePathToString(PurePosixPath('a/b/')), 'posix str 1 golden');
-  CheckStr('a' + Chr(31) + 'b', Join31(PurePathParts(PurePosixPath('a/b/'))), 'posix parts 1 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('a/b/')), 'posix anchor 1 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('a/b/')), 'posix drive 1 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('a/b/')), 'posix root 1 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('a/b/'))) = False, 'posix isabs 1 golden');
-  CheckStr('b', PurePathName(PurePosixPath('a/b/')), 'posix name 1 golden');
-  CheckStr('b', PurePathStem(PurePosixPath('a/b/')), 'posix stem 1 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('a/b/')), 'posix suffix 1 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('a/b/'))), 'posix suffixes 1 golden');
-  CheckStr('a', PurePathToString(PurePathParent(PurePosixPath('a/b/'))), 'posix parent 1 golden');
-  CheckStr('a' + Chr(31) + '.', Join31(JoinParents(PurePathParents(PurePosixPath('a/b/')))), 'posix parents 1 golden');
-  CheckStr('.', PurePathToString(PurePosixPath('')), 'posix str 2 golden');
-  CheckStr('', Join31(PurePathParts(PurePosixPath(''))), 'posix parts 2 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('')), 'posix anchor 2 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('')), 'posix drive 2 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('')), 'posix root 2 golden');
-  Check((PurePathIsAbsolute(PurePosixPath(''))) = False, 'posix isabs 2 golden');
-  CheckStr('', PurePathName(PurePosixPath('')), 'posix name 2 golden');
-  CheckStr('', PurePathStem(PurePosixPath('')), 'posix stem 2 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('')), 'posix suffix 2 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath(''))), 'posix suffixes 2 golden');
-  CheckStr('.', PurePathToString(PurePathParent(PurePosixPath(''))), 'posix parent 2 golden');
-  CheckStr('', Join31(JoinParents(PurePathParents(PurePosixPath('')))), 'posix parents 2 golden');
-  CheckStr('.', PurePathToString(PurePosixPath('.')), 'posix str 3 golden');
-  CheckStr('', Join31(PurePathParts(PurePosixPath('.'))), 'posix parts 3 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('.')), 'posix anchor 3 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('.')), 'posix drive 3 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('.')), 'posix root 3 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('.'))) = False, 'posix isabs 3 golden');
-  CheckStr('', PurePathName(PurePosixPath('.')), 'posix name 3 golden');
-  CheckStr('', PurePathStem(PurePosixPath('.')), 'posix stem 3 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('.')), 'posix suffix 3 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('.'))), 'posix suffixes 3 golden');
-  CheckStr('.', PurePathToString(PurePathParent(PurePosixPath('.'))), 'posix parent 3 golden');
-  CheckStr('', Join31(JoinParents(PurePathParents(PurePosixPath('.')))), 'posix parents 3 golden');
-  CheckStr('//foo/bar', PurePathToString(PurePosixPath('//foo/bar')), 'posix str 4 golden');
-  CheckStr('//' + Chr(31) + 'foo' + Chr(31) + 'bar', Join31(PurePathParts(PurePosixPath('//foo/bar'))), 'posix parts 4 golden');
-  CheckStr('//', PurePathAnchor(PurePosixPath('//foo/bar')), 'posix anchor 4 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('//foo/bar')), 'posix drive 4 golden');
-  CheckStr('//', PurePathRoot(PurePosixPath('//foo/bar')), 'posix root 4 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('//foo/bar'))) = True, 'posix isabs 4 golden');
-  CheckStr('bar', PurePathName(PurePosixPath('//foo/bar')), 'posix name 4 golden');
-  CheckStr('bar', PurePathStem(PurePosixPath('//foo/bar')), 'posix stem 4 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('//foo/bar')), 'posix suffix 4 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('//foo/bar'))), 'posix suffixes 4 golden');
-  CheckStr('//foo', PurePathToString(PurePathParent(PurePosixPath('//foo/bar'))), 'posix parent 4 golden');
-  CheckStr('//foo' + Chr(31) + '//', Join31(JoinParents(PurePathParents(PurePosixPath('//foo/bar')))), 'posix parents 4 golden');
-  CheckStr('/foo', PurePathToString(PurePosixPath('///foo')), 'posix str 5 golden');
-  CheckStr('/' + Chr(31) + 'foo', Join31(PurePathParts(PurePosixPath('///foo'))), 'posix parts 5 golden');
-  CheckStr('/', PurePathAnchor(PurePosixPath('///foo')), 'posix anchor 5 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('///foo')), 'posix drive 5 golden');
-  CheckStr('/', PurePathRoot(PurePosixPath('///foo')), 'posix root 5 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('///foo'))) = True, 'posix isabs 5 golden');
-  CheckStr('foo', PurePathName(PurePosixPath('///foo')), 'posix name 5 golden');
-  CheckStr('foo', PurePathStem(PurePosixPath('///foo')), 'posix stem 5 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('///foo')), 'posix suffix 5 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('///foo'))), 'posix suffixes 5 golden');
-  CheckStr('/', PurePathToString(PurePathParent(PurePosixPath('///foo'))), 'posix parent 5 golden');
-  CheckStr('/', Join31(JoinParents(PurePathParents(PurePosixPath('///foo')))), 'posix parents 5 golden');
-  CheckStr('/', PurePathToString(PurePosixPath('/')), 'posix str 6 golden');
-  CheckStr('/', Join31(PurePathParts(PurePosixPath('/'))), 'posix parts 6 golden');
-  CheckStr('/', PurePathAnchor(PurePosixPath('/')), 'posix anchor 6 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('/')), 'posix drive 6 golden');
-  CheckStr('/', PurePathRoot(PurePosixPath('/')), 'posix root 6 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('/'))) = True, 'posix isabs 6 golden');
-  CheckStr('', PurePathName(PurePosixPath('/')), 'posix name 6 golden');
-  CheckStr('', PurePathStem(PurePosixPath('/')), 'posix stem 6 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('/')), 'posix suffix 6 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('/'))), 'posix suffixes 6 golden');
-  CheckStr('/', PurePathToString(PurePathParent(PurePosixPath('/'))), 'posix parent 6 golden');
-  CheckStr('', Join31(JoinParents(PurePathParents(PurePosixPath('/')))), 'posix parents 6 golden');
-  CheckStr('a/b.tar.gz', PurePathToString(PurePosixPath('a/b.tar.gz')), 'posix str 7 golden');
-  CheckStr('a' + Chr(31) + 'b.tar.gz', Join31(PurePathParts(PurePosixPath('a/b.tar.gz'))), 'posix parts 7 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('a/b.tar.gz')), 'posix anchor 7 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('a/b.tar.gz')), 'posix drive 7 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('a/b.tar.gz')), 'posix root 7 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('a/b.tar.gz'))) = False, 'posix isabs 7 golden');
-  CheckStr('b.tar.gz', PurePathName(PurePosixPath('a/b.tar.gz')), 'posix name 7 golden');
-  CheckStr('b.tar', PurePathStem(PurePosixPath('a/b.tar.gz')), 'posix stem 7 golden');
-  CheckStr('.gz', PurePathSuffix(PurePosixPath('a/b.tar.gz')), 'posix suffix 7 golden');
-  CheckStr('.tar' + Chr(31) + '.gz', Join31(PurePathSuffixes(PurePosixPath('a/b.tar.gz'))), 'posix suffixes 7 golden');
-  CheckStr('a', PurePathToString(PurePathParent(PurePosixPath('a/b.tar.gz'))), 'posix parent 7 golden');
-  CheckStr('a' + Chr(31) + '.', Join31(JoinParents(PurePathParents(PurePosixPath('a/b.tar.gz')))), 'posix parents 7 golden');
-  CheckStr('.gitignore', PurePathToString(PurePosixPath('.gitignore')), 'posix str 8 golden');
-  CheckStr('.gitignore', Join31(PurePathParts(PurePosixPath('.gitignore'))), 'posix parts 8 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('.gitignore')), 'posix anchor 8 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('.gitignore')), 'posix drive 8 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('.gitignore')), 'posix root 8 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('.gitignore'))) = False, 'posix isabs 8 golden');
-  CheckStr('.gitignore', PurePathName(PurePosixPath('.gitignore')), 'posix name 8 golden');
-  CheckStr('.gitignore', PurePathStem(PurePosixPath('.gitignore')), 'posix stem 8 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('.gitignore')), 'posix suffix 8 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('.gitignore'))), 'posix suffixes 8 golden');
-  CheckStr('.', PurePathToString(PurePathParent(PurePosixPath('.gitignore'))), 'posix parent 8 golden');
-  CheckStr('.', Join31(JoinParents(PurePathParents(PurePosixPath('.gitignore')))), 'posix parents 8 golden');
-  CheckStr('foo.', PurePathToString(PurePosixPath('foo.')), 'posix str 9 golden');
-  CheckStr('foo.', Join31(PurePathParts(PurePosixPath('foo.'))), 'posix parts 9 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('foo.')), 'posix anchor 9 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('foo.')), 'posix drive 9 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('foo.')), 'posix root 9 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('foo.'))) = False, 'posix isabs 9 golden');
-  CheckStr('foo.', PurePathName(PurePosixPath('foo.')), 'posix name 9 golden');
-  CheckStr('foo.', PurePathStem(PurePosixPath('foo.')), 'posix stem 9 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('foo.')), 'posix suffix 9 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('foo.'))), 'posix suffixes 9 golden');
-  CheckStr('.', PurePathToString(PurePathParent(PurePosixPath('foo.'))), 'posix parent 9 golden');
-  CheckStr('.', Join31(JoinParents(PurePathParents(PurePosixPath('foo.')))), 'posix parents 9 golden');
-  CheckStr('foo', PurePathToString(PurePosixPath('foo')), 'posix str 10 golden');
-  CheckStr('foo', Join31(PurePathParts(PurePosixPath('foo'))), 'posix parts 10 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('foo')), 'posix anchor 10 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('foo')), 'posix drive 10 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('foo')), 'posix root 10 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('foo'))) = False, 'posix isabs 10 golden');
-  CheckStr('foo', PurePathName(PurePosixPath('foo')), 'posix name 10 golden');
-  CheckStr('foo', PurePathStem(PurePosixPath('foo')), 'posix stem 10 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('foo')), 'posix suffix 10 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('foo'))), 'posix suffixes 10 golden');
-  CheckStr('.', PurePathToString(PurePathParent(PurePosixPath('foo'))), 'posix parent 10 golden');
-  CheckStr('.', Join31(JoinParents(PurePathParents(PurePosixPath('foo')))), 'posix parents 10 golden');
-  CheckStr('..foo', PurePathToString(PurePosixPath('..foo')), 'posix str 11 golden');
-  CheckStr('..foo', Join31(PurePathParts(PurePosixPath('..foo'))), 'posix parts 11 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('..foo')), 'posix anchor 11 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('..foo')), 'posix drive 11 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('..foo')), 'posix root 11 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('..foo'))) = False, 'posix isabs 11 golden');
-  CheckStr('..foo', PurePathName(PurePosixPath('..foo')), 'posix name 11 golden');
-  CheckStr('.', PurePathStem(PurePosixPath('..foo')), 'posix stem 11 golden');
-  CheckStr('.foo', PurePathSuffix(PurePosixPath('..foo')), 'posix suffix 11 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('..foo'))), 'posix suffixes 11 golden');
-  CheckStr('.', PurePathToString(PurePathParent(PurePosixPath('..foo'))), 'posix parent 11 golden');
-  CheckStr('.', Join31(JoinParents(PurePathParents(PurePosixPath('..foo')))), 'posix parents 11 golden');
-  CheckStr('a.b/c.d.e', PurePathToString(PurePosixPath('a.b/c.d.e')), 'posix str 12 golden');
-  CheckStr('a.b' + Chr(31) + 'c.d.e', Join31(PurePathParts(PurePosixPath('a.b/c.d.e'))), 'posix parts 12 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('a.b/c.d.e')), 'posix anchor 12 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('a.b/c.d.e')), 'posix drive 12 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('a.b/c.d.e')), 'posix root 12 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('a.b/c.d.e'))) = False, 'posix isabs 12 golden');
-  CheckStr('c.d.e', PurePathName(PurePosixPath('a.b/c.d.e')), 'posix name 12 golden');
-  CheckStr('c.d', PurePathStem(PurePosixPath('a.b/c.d.e')), 'posix stem 12 golden');
-  CheckStr('.e', PurePathSuffix(PurePosixPath('a.b/c.d.e')), 'posix suffix 12 golden');
-  CheckStr('.d' + Chr(31) + '.e', Join31(PurePathSuffixes(PurePosixPath('a.b/c.d.e'))), 'posix suffixes 12 golden');
-  CheckStr('a.b', PurePathToString(PurePathParent(PurePosixPath('a.b/c.d.e'))), 'posix parent 12 golden');
-  CheckStr('a.b' + Chr(31) + '.', Join31(JoinParents(PurePathParents(PurePosixPath('a.b/c.d.e')))), 'posix parents 12 golden');
-  CheckStr('../a', PurePathToString(PurePosixPath('../a')), 'posix str 13 golden');
-  CheckStr('..' + Chr(31) + 'a', Join31(PurePathParts(PurePosixPath('../a'))), 'posix parts 13 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('../a')), 'posix anchor 13 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('../a')), 'posix drive 13 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('../a')), 'posix root 13 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('../a'))) = False, 'posix isabs 13 golden');
-  CheckStr('a', PurePathName(PurePosixPath('../a')), 'posix name 13 golden');
-  CheckStr('a', PurePathStem(PurePosixPath('../a')), 'posix stem 13 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('../a')), 'posix suffix 13 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('../a'))), 'posix suffixes 13 golden');
-  CheckStr('..', PurePathToString(PurePathParent(PurePosixPath('../a'))), 'posix parent 13 golden');
-  CheckStr('..' + Chr(31) + '.', Join31(JoinParents(PurePathParents(PurePosixPath('../a')))), 'posix parents 13 golden');
-  CheckStr('a/../../b', PurePathToString(PurePosixPath('a/../../b')), 'posix str 14 golden');
-  CheckStr('a' + Chr(31) + '..' + Chr(31) + '..' + Chr(31) + 'b', Join31(PurePathParts(PurePosixPath('a/../../b'))), 'posix parts 14 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('a/../../b')), 'posix anchor 14 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('a/../../b')), 'posix drive 14 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('a/../../b')), 'posix root 14 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('a/../../b'))) = False, 'posix isabs 14 golden');
-  CheckStr('b', PurePathName(PurePosixPath('a/../../b')), 'posix name 14 golden');
-  CheckStr('b', PurePathStem(PurePosixPath('a/../../b')), 'posix stem 14 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('a/../../b')), 'posix suffix 14 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('a/../../b'))), 'posix suffixes 14 golden');
-  CheckStr('a/../..', PurePathToString(PurePathParent(PurePosixPath('a/../../b'))), 'posix parent 14 golden');
-  CheckStr('a/../..' + Chr(31) + 'a/..' + Chr(31) + 'a' + Chr(31) + '.', Join31(JoinParents(PurePathParents(PurePosixPath('a/../../b')))), 'posix parents 14 golden');
-  CheckStr('x', PurePathToString(PurePosixPath('x')), 'posix str 15 golden');
-  CheckStr('x', Join31(PurePathParts(PurePosixPath('x'))), 'posix parts 15 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('x')), 'posix anchor 15 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('x')), 'posix drive 15 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('x')), 'posix root 15 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('x'))) = False, 'posix isabs 15 golden');
-  CheckStr('x', PurePathName(PurePosixPath('x')), 'posix name 15 golden');
-  CheckStr('x', PurePathStem(PurePosixPath('x')), 'posix stem 15 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('x')), 'posix suffix 15 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('x'))), 'posix suffixes 15 golden');
-  CheckStr('.', PurePathToString(PurePathParent(PurePosixPath('x'))), 'posix parent 15 golden');
-  CheckStr('.', Join31(JoinParents(PurePathParents(PurePosixPath('x')))), 'posix parents 15 golden');
-  CheckStr('/a', PurePathToString(PurePosixPath('/a')), 'posix str 16 golden');
-  CheckStr('/' + Chr(31) + 'a', Join31(PurePathParts(PurePosixPath('/a'))), 'posix parts 16 golden');
-  CheckStr('/', PurePathAnchor(PurePosixPath('/a')), 'posix anchor 16 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('/a')), 'posix drive 16 golden');
-  CheckStr('/', PurePathRoot(PurePosixPath('/a')), 'posix root 16 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('/a'))) = True, 'posix isabs 16 golden');
-  CheckStr('a', PurePathName(PurePosixPath('/a')), 'posix name 16 golden');
-  CheckStr('a', PurePathStem(PurePosixPath('/a')), 'posix stem 16 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('/a')), 'posix suffix 16 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('/a'))), 'posix suffixes 16 golden');
-  CheckStr('/', PurePathToString(PurePathParent(PurePosixPath('/a'))), 'posix parent 16 golden');
-  CheckStr('/', Join31(JoinParents(PurePathParents(PurePosixPath('/a')))), 'posix parents 16 golden');
-  CheckStr('a', PurePathToString(PurePosixPath('a/')), 'posix str 17 golden');
-  CheckStr('a', Join31(PurePathParts(PurePosixPath('a/'))), 'posix parts 17 golden');
-  CheckStr('', PurePathAnchor(PurePosixPath('a/')), 'posix anchor 17 golden');
-  CheckStr('', PurePathDrive(PurePosixPath('a/')), 'posix drive 17 golden');
-  CheckStr('', PurePathRoot(PurePosixPath('a/')), 'posix root 17 golden');
-  Check((PurePathIsAbsolute(PurePosixPath('a/'))) = False, 'posix isabs 17 golden');
-  CheckStr('a', PurePathName(PurePosixPath('a/')), 'posix name 17 golden');
-  CheckStr('a', PurePathStem(PurePosixPath('a/')), 'posix stem 17 golden');
-  CheckStr('', PurePathSuffix(PurePosixPath('a/')), 'posix suffix 17 golden');
-  CheckStr('', Join31(PurePathSuffixes(PurePosixPath('a/'))), 'posix suffixes 17 golden');
-  CheckStr('.', PurePathToString(PurePathParent(PurePosixPath('a/'))), 'posix parent 17 golden');
-  CheckStr('.', Join31(JoinParents(PurePathParents(PurePosixPath('a/')))), 'posix parents 17 golden');
-  CheckStr('c:' + Chr(92) + 'a' + Chr(92) + 'b', PurePathToString(PureWindowsPath('c:' + Chr(92) + 'a' + Chr(92) + 'b')), 'win str 0 golden');
-  CheckStr('c:' + Chr(92) + Chr(31) + 'a' + Chr(31) + 'b', Join31(PurePathParts(PureWindowsPath('c:' + Chr(92) + 'a' + Chr(92) + 'b'))), 'win parts 0 golden');
-  CheckStr('c:' + Chr(92), PurePathAnchor(PureWindowsPath('c:' + Chr(92) + 'a' + Chr(92) + 'b')), 'win anchor 0 golden');
-  CheckStr('c:', PurePathDrive(PureWindowsPath('c:' + Chr(92) + 'a' + Chr(92) + 'b')), 'win drive 0 golden');
-  CheckStr(Chr(92), PurePathRoot(PureWindowsPath('c:' + Chr(92) + 'a' + Chr(92) + 'b')), 'win root 0 golden');
-  Check((PurePathIsAbsolute(PureWindowsPath('c:' + Chr(92) + 'a' + Chr(92) + 'b'))) = True, 'win isabs 0 golden');
-  CheckStr('c:/a/b', PurePathAsPosix(PureWindowsPath('c:' + Chr(92) + 'a' + Chr(92) + 'b')), 'win asposix 0 golden');
-  CheckStr('c:a' + Chr(92) + 'b', PurePathToString(PureWindowsPath('c:a/b')), 'win str 1 golden');
-  CheckStr('c:' + Chr(31) + 'a' + Chr(31) + 'b', Join31(PurePathParts(PureWindowsPath('c:a/b'))), 'win parts 1 golden');
-  CheckStr('c:', PurePathAnchor(PureWindowsPath('c:a/b')), 'win anchor 1 golden');
-  CheckStr('c:', PurePathDrive(PureWindowsPath('c:a/b')), 'win drive 1 golden');
-  CheckStr('', PurePathRoot(PureWindowsPath('c:a/b')), 'win root 1 golden');
-  Check((PurePathIsAbsolute(PureWindowsPath('c:a/b'))) = False, 'win isabs 1 golden');
-  CheckStr('c:a/b', PurePathAsPosix(PureWindowsPath('c:a/b')), 'win asposix 1 golden');
-  CheckStr(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x' + Chr(92) + 'y', PurePathToString(PureWindowsPath('//share/x/y')), 'win str 2 golden');
-  CheckStr(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x' + Chr(92) + Chr(31) + 'y', Join31(PurePathParts(PureWindowsPath('//share/x/y'))), 'win parts 2 golden');
-  CheckStr(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x' + Chr(92), PurePathAnchor(PureWindowsPath('//share/x/y')), 'win anchor 2 golden');
-  CheckStr(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x', PurePathDrive(PureWindowsPath('//share/x/y')), 'win drive 2 golden');
-  CheckStr(Chr(92), PurePathRoot(PureWindowsPath('//share/x/y')), 'win root 2 golden');
-  Check((PurePathIsAbsolute(PureWindowsPath('//share/x/y'))) = True, 'win isabs 2 golden');
-  CheckStr('//share/x/y', PurePathAsPosix(PureWindowsPath('//share/x/y')), 'win asposix 2 golden');
-  CheckStr(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x' + Chr(92), PurePathToString(PureWindowsPath(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x')), 'win str 3 golden');
-  CheckStr(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x' + Chr(92), Join31(PurePathParts(PureWindowsPath(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x'))), 'win parts 3 golden');
-  CheckStr(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x' + Chr(92), PurePathAnchor(PureWindowsPath(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x')), 'win anchor 3 golden');
-  CheckStr(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x', PurePathDrive(PureWindowsPath(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x')), 'win drive 3 golden');
-  CheckStr(Chr(92), PurePathRoot(PureWindowsPath(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x')), 'win root 3 golden');
-  Check((PurePathIsAbsolute(PureWindowsPath(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x'))) = True, 'win isabs 3 golden');
-  CheckStr('//share/x/', PurePathAsPosix(PureWindowsPath(Chr(92) + Chr(92) + 'share' + Chr(92) + 'x')), 'win asposix 3 golden');
-  CheckStr(Chr(92) + 'a', PurePathToString(PureWindowsPath(Chr(92) + 'a')), 'win str 4 golden');
-  CheckStr(Chr(92) + Chr(31) + 'a', Join31(PurePathParts(PureWindowsPath(Chr(92) + 'a'))), 'win parts 4 golden');
-  CheckStr(Chr(92), PurePathAnchor(PureWindowsPath(Chr(92) + 'a')), 'win anchor 4 golden');
-  CheckStr('', PurePathDrive(PureWindowsPath(Chr(92) + 'a')), 'win drive 4 golden');
-  CheckStr(Chr(92), PurePathRoot(PureWindowsPath(Chr(92) + 'a')), 'win root 4 golden');
-  Check((PurePathIsAbsolute(PureWindowsPath(Chr(92) + 'a'))) = False, 'win isabs 4 golden');
-  CheckStr('/a', PurePathAsPosix(PureWindowsPath(Chr(92) + 'a')), 'win asposix 4 golden');
-  CheckStr('a' + Chr(92) + 'b' + Chr(92) + 'c', PurePathToString(PureWindowsPath('a//b' + Chr(92) + Chr(92) + 'c')), 'win str 5 golden');
-  CheckStr('a' + Chr(31) + 'b' + Chr(31) + 'c', Join31(PurePathParts(PureWindowsPath('a//b' + Chr(92) + Chr(92) + 'c'))), 'win parts 5 golden');
-  CheckStr('', PurePathAnchor(PureWindowsPath('a//b' + Chr(92) + Chr(92) + 'c')), 'win anchor 5 golden');
-  CheckStr('', PurePathDrive(PureWindowsPath('a//b' + Chr(92) + Chr(92) + 'c')), 'win drive 5 golden');
-  CheckStr('', PurePathRoot(PureWindowsPath('a//b' + Chr(92) + Chr(92) + 'c')), 'win root 5 golden');
-  Check((PurePathIsAbsolute(PureWindowsPath('a//b' + Chr(92) + Chr(92) + 'c'))) = False, 'win isabs 5 golden');
-  CheckStr('a/b/c', PurePathAsPosix(PureWindowsPath('a//b' + Chr(92) + Chr(92) + 'c')), 'win asposix 5 golden');
-  CheckStr('C:' + Chr(92), PurePathToString(PureWindowsPath('C:' + Chr(92))), 'win str 6 golden');
-  CheckStr('C:' + Chr(92), Join31(PurePathParts(PureWindowsPath('C:' + Chr(92)))), 'win parts 6 golden');
-  CheckStr('C:' + Chr(92), PurePathAnchor(PureWindowsPath('C:' + Chr(92))), 'win anchor 6 golden');
-  CheckStr('C:', PurePathDrive(PureWindowsPath('C:' + Chr(92))), 'win drive 6 golden');
-  CheckStr(Chr(92), PurePathRoot(PureWindowsPath('C:' + Chr(92))), 'win root 6 golden');
-  Check((PurePathIsAbsolute(PureWindowsPath('C:' + Chr(92)))) = True, 'win isabs 6 golden');
-  CheckStr('C:/', PurePathAsPosix(PureWindowsPath('C:' + Chr(92))), 'win asposix 6 golden');
-  CheckStr('c:', PurePathToString(PureWindowsPath('c:')), 'win str 7 golden');
-  CheckStr('c:', Join31(PurePathParts(PureWindowsPath('c:'))), 'win parts 7 golden');
-  CheckStr('c:', PurePathAnchor(PureWindowsPath('c:')), 'win anchor 7 golden');
-  CheckStr('c:', PurePathDrive(PureWindowsPath('c:')), 'win drive 7 golden');
-  CheckStr('', PurePathRoot(PureWindowsPath('c:')), 'win root 7 golden');
-  Check((PurePathIsAbsolute(PureWindowsPath('c:'))) = False, 'win isabs 7 golden');
-  CheckStr('c:', PurePathAsPosix(PureWindowsPath('c:')), 'win asposix 7 golden');
-  CheckStr(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share' + Chr(92), PurePathToString(PureWindowsPath(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share')), 'win str 8 golden');
-  CheckStr(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share' + Chr(92), Join31(PurePathParts(PureWindowsPath(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share'))), 'win parts 8 golden');
-  CheckStr(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share' + Chr(92), PurePathAnchor(PureWindowsPath(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share')), 'win anchor 8 golden');
-  CheckStr(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share', PurePathDrive(PureWindowsPath(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share')), 'win drive 8 golden');
-  CheckStr(Chr(92), PurePathRoot(PureWindowsPath(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share')), 'win root 8 golden');
-  Check((PurePathIsAbsolute(PureWindowsPath(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share'))) = True, 'win isabs 8 golden');
-  CheckStr('//srv/share/', PurePathAsPosix(PureWindowsPath(Chr(92) + Chr(92) + 'srv' + Chr(92) + 'share')), 'win asposix 8 golden');
-  CheckStr('x' + Chr(92) + 'y.txt', PurePathToString(PureWindowsPath('x' + Chr(92) + 'y.txt')), 'win str 9 golden');
-  CheckStr('x' + Chr(31) + 'y.txt', Join31(PurePathParts(PureWindowsPath('x' + Chr(92) + 'y.txt'))), 'win parts 9 golden');
-  CheckStr('', PurePathAnchor(PureWindowsPath('x' + Chr(92) + 'y.txt')), 'win anchor 9 golden');
-  CheckStr('', PurePathDrive(PureWindowsPath('x' + Chr(92) + 'y.txt')), 'win drive 9 golden');
-  CheckStr('', PurePathRoot(PureWindowsPath('x' + Chr(92) + 'y.txt')), 'win root 9 golden');
-  Check((PurePathIsAbsolute(PureWindowsPath('x' + Chr(92) + 'y.txt'))) = False, 'win isabs 9 golden');
-  CheckStr('x/y.txt', PurePathAsPosix(PureWindowsPath('x' + Chr(92) + 'y.txt')), 'win asposix 9 golden');
-  CheckStr('/a/c.txt', PurePathToString(PurePathWithName(PurePosixPath('/a/b.txt'), 'c.txt')), 'with_name golden');
-  CheckStr('/a/x.txt', PurePathToString(PurePathWithStem(PurePosixPath('/a/b.txt'), 'x')), 'with_stem golden');
-  CheckStr('/a/b.md', PurePathToString(PurePathWithSuffix(PurePosixPath('/a/b.txt'), '.md')), 'with_suffix golden');
-  CheckStr('/a/b', PurePathToString(PurePathWithSuffix(PurePosixPath('/a/b.txt'), '')), 'with_suffix empty golden');
-  ResetCatch;
-  try PurePathWithName(PurePosixPath('/'), 'x'); except on E: Exception do begin Caught := True; EMsg := E.ClassName + ':' + E.Message; end; end;
-  Check(Caught, 'with_name empty path raises golden');
-  CheckStr('EPathLibError:PurePosixPath(''/'') has an empty name', EMsg, 'with_name empty path msg golden');
-  ResetCatch;
-  try PurePathWithName(PurePosixPath('/a/b'), ''); except on E: Exception do begin Caught := True; EMsg := E.ClassName + ':' + E.Message; end; end;
-  Check(Caught, 'with_name empty name raises golden');
-  CheckStr('EPathLibError:Invalid name ''''', EMsg, 'with_name empty name msg golden');
-  ResetCatch;
-  try PurePathWithName(PurePosixPath('/a/b'), 'x/y'); except on E: Exception do begin Caught := True; EMsg := E.ClassName + ':' + E.Message; end; end;
-  Check(Caught, 'with_name slash raises golden');
-  CheckStr('EPathLibError:Invalid name ''x/y''', EMsg, 'with_name slash msg golden');
-  ResetCatch;
-  try PurePathWithSuffix(PurePosixPath('/a/b.txt'), 'txt'); except on E: Exception do begin Caught := True; EMsg := E.ClassName + ':' + E.Message; end; end;
-  Check(Caught, 'with_suffix nodot raises golden');
-  CheckStr('EPathLibError:Invalid suffix ''txt''', EMsg, 'with_suffix nodot msg golden');
-  ResetCatch;
-  try PurePathWithSuffix(PurePosixPath('/a/b.txt'), '.x/y'); except on E: Exception do begin Caught := True; EMsg := E.ClassName + ':' + E.Message; end; end;
-  Check(Caught, 'with_suffix slash raises golden');
-  CheckStr('EPathLibError:Invalid suffix ''.x/y''', EMsg, 'with_suffix slash msg golden');
-  CheckStr('/b/c', PurePathToString(PurePathJoin(PurePosixPath('/a'), '/b/c')), 'join abs reset golden');
-  CheckStr('/a/b/c', PurePathToString(PurePathJoin(PurePosixPath('/a/b'), 'c')), 'join rel golden');
-  CheckStr('c:' + Chr(92) + 'a' + Chr(92) + 'b', PurePathToString(PurePathJoin(PureWindowsPath('c:\a'), 'b')), 'join win drive golden');
-  CheckStr('b/c', PurePathToString(PurePathRelativeTo(PurePosixPath('a/b/c'), PurePosixPath('a'))), 'relative 0 golden');
-  ResetCatch;
-  try PurePathRelativeTo(PurePosixPath('a/b'), PurePosixPath('x/y')); except on E: Exception do begin Caught := True; EMsg := E.ClassName + ':' + E.Message; end; end;
-  Check(Caught, 'relative 1 raises golden');
-  CheckStr('EPathLibError:''a/b'' is not in the subpath of ''x/y''', EMsg, 'relative 1 msg golden');
-  CheckStr('a/b', PurePathToString(PurePathRelativeTo(PurePosixPath('/a/b'), PurePosixPath('/'))), 'relative 2 golden');
-  ResetCatch;
-  try PurePathRelativeTo(PurePosixPath('a/b'), PurePosixPath('a/b/c')); except on E: Exception do begin Caught := True; EMsg := E.ClassName + ':' + E.Message; end; end;
-  Check(Caught, 'relative 3 raises golden');
-  CheckStr('EPathLibError:''a/b'' is not in the subpath of ''a/b/c''', EMsg, 'relative 3 msg golden');
-  CheckStr('../a/b/c', PurePathToString(PurePathRelativeTo(PurePosixPath('a/b/c'), PurePosixPath('x'), True)), 'relative 4 golden');
-  CheckStr('c', PurePathToString(PurePathRelativeTo(PurePosixPath('a/b/c'), PurePosixPath('a/b'))), 'relative 5 golden');
-  CheckStr('b', PurePathToString(PurePathRelativeTo(PurePosixPath('/a/b'), PurePosixPath('/a'))), 'relative 6 golden');
-  Check((PurePathIsRelativeTo(PurePosixPath('a/b'), PurePosixPath('a'))) = True, 'is_relative true golden');
-  Check((PurePathIsRelativeTo(PurePosixPath('a/b'), PurePosixPath('x'))) = False, 'is_relative false golden');
-  Check((PurePathMatch(PurePosixPath('a/b.py'), '*.py')) = True, 'match 0 golden');
-  Check((PurePathMatch(PurePosixPath('b.py'), '*.py')) = True, 'match 1 golden');
-  Check((PurePathMatch(PurePosixPath('a/b.py'), 'a/*.py')) = True, 'match 2 golden');
-  Check((PurePathMatch(PurePosixPath('x/a/b.py'), 'a/*.py')) = True, 'match 3 golden');
-  Check((PurePathMatch(PurePosixPath('x/y/b.py'), '**/*.py')) = True, 'match 4 golden');
-  Check((PurePathMatch(PurePosixPath('a/b.py'), 'b.py')) = True, 'match 5 golden');
-  Check((PurePathMatch(PurePosixPath('a/b.py'), 'A.PY')) = False, 'match 6 golden');
-  Check((PurePathMatch(PurePosixPath('a/b.py'), '*.PY')) = False, 'match 7 golden');
-  Check((PurePathMatch(PurePosixPath('/a/b.py'), '/a/*.py')) = True, 'match 8 golden');
-  Check((PurePathMatch(PurePosixPath('a/b/c.py'), 'a/**/c.py')) = True, 'match 9 golden');
-  Check((PurePathMatch(PurePosixPath('a/c.py'), 'a/**/c.py')) = False, 'match 10 golden');
-  Check((PurePathMatch(PurePosixPath('a/b.txt'), '*.py')) = False, 'match 11 golden');
-  Check((PurePathMatch(PureWindowsPath('A.PY'), '*.py')) = True, 'match win case golden');
-  Check((PurePathEqual(PurePosixPath('a//b'), PurePosixPath('a/b'))) = True, 'eq posix same golden');
-  Check((PurePathEqual(PureWindowsPath('A/B'), PureWindowsPath('a/b'))) = True, 'eq win case golden');
-  Check((PurePathEqual(PureWindowsPath('a'), PurePosixPath('a'))) = False, 'eq cross kind golden');
-
-  { concrete paths in the scratch directory }
-  P1 := PathCreate(RootDir + '/sub');
-  PathMkDir(P1, True, False);
-  Check(PathIsDir(P1), 'mkdir parents golden');
-  P2 := PathJoin(P1, 'file.txt');
-  PathWriteText(P2, 'hello');
-  CheckStr('hello', PathReadText(P2), 'write/read text golden');
-  Check(PathIsFile(P2), 'is_file golden');
-  CheckInt(5, Integer(PathStatSize(P2)), 'stat size golden');
-  PathWriteBytes(P2, StrToBytes('xy'));
-  CheckInt(2, Length(PathReadBytes(P2)), 'write bytes len golden');
-  P2 := PathJoin(P1, 'other.log');
-  PathWriteText(P2, 'log');
-  Names := PathIterDir(P1);
-  CheckInt(2, Length(Names), 'iterdir count golden');
-  Names := PathGlob(P1, '*.txt');
-  CheckInt(1, Length(Names), 'glob count golden');
-  CheckStr(RootDir + DirectorySeparator + 'sub' + DirectorySeparator +
-    'file.txt', Names[0], 'glob path golden');
-  Names := PathRGlob(P1, '*.txt');
-  CheckInt(1, Length(Names), 'rglob count golden');
-  P2 := PathRename(P1, 'renamed');
-  Check(PathIsDir(P2), 'rename dir golden');
-  CheckStr(RootDir + DirectorySeparator + 'renamed', PathStr(P2),
-    'rename target golden');
-  PathUnlink(PathJoin(P2, 'file.txt'));
-  Check(not PathExists(PathJoin(P2, 'file.txt')), 'unlink golden');
-  PathMkDir(PathJoin(P2, 'empty'));
-  PathRmDir(PathJoin(P2, 'empty'));
-  Check(not PathExists(PathJoin(P2, 'empty')), 'rmdir golden');
-  Check(PathIsDir(P2), 'rmdir subdir golden');
-  {$IFNDEF WINDOWS}
-  PathWriteText(PathJoin(P2, 'dangle_target.txt'), 'x');
-  Check(BaseUnix.FpSymlink(PChar('dangle_target.txt'),
-    PChar(RootDir + '/renamed/dangle_link')) = 0, 'symlink create golden');
-  PathUnlink(PathJoin(P2, 'dangle_target.txt'));
-  Check(PathIsSymlink(PathJoin(P2, 'dangle_link')), 'dangling is_symlink golden');
-  Check(not PathExists(PathJoin(P2, 'dangle_link')), 'dangling exists false golden');
-  PathUnlink(PathJoin(P2, 'dangle_link'));
-  Check(not PathIsSymlink(PathJoin(P2, 'dangle_link')), 'dangling unlink golden');
+  {$IFDEF UNIX}
+  if c_getenv('HOME') <> nil then
+    HomeDir := StrPas(c_getenv('HOME'))
+  else
+    HomeDir := '';
   {$ENDIF}
-  RemoveTree(RootDir);
-  Check(not DirectoryExists(RootDir), 'cleanup golden');
-
-  if TestFinish <> 0 then
-    Halt(1);
+  P := PurePosixPath('');
+  TestGoldens;
+  TestHost;
+  Halt(TestFinish);
 end.

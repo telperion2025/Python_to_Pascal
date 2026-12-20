@@ -1098,6 +1098,18 @@ required before breadth elsewhere but may be revisited when scheduled.
   alike (50 source-build cases POSIX-only). 16198/16198 checks;
   Sysconfig leaves the Windows skip list; sysconfig promoted from
   usable to solid.
+  **PathLib depth pass 2026-12-20**: PathLib retranslated from
+  pathlib.py in source order (_parse_path with the UNC root fixup,
+  the _Selector glob family, _PathParents, match via
+  _compile_pattern_lines, walk, the full concrete Path surface incl.
+  stat/lstat, samefile, resolve with strict and symlink-loop errors,
+  owner/group, readlink, chmod/lchmod, symlink_to/hardlink_to).
+  1500 CPython 3.12.13 scripted sessions (src/pathlib_goldens.py):
+  1000 pure-path sessions run everywhere, 500 filesystem sessions in
+  a scratch tree on POSIX. 18395/18395 checks as root and as an
+  unprivileged user. OsPath now treats an environment variable set to
+  '' as present (HOME='' expands to '/'), as Python does on POSIX.
+  pathlib promoted from usable to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

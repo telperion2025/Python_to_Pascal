@@ -1,24 +1,55 @@
 unit PathLib;
 
-{ PathLib - Free Pascal port of Python's pathlib module (subset).
+{ PathLib - Free Pascal port of Python's pathlib module.
 
-  Translated from CPython Lib/pathlib/__init__.py documented
-  behavior (3.12 branch, SHA 40533a4): pure flavour paths
-  (PurePosixPath/PureWindowsPath parsing, normalization,
-  parts/anchor/drive/root, name/stem/suffix(es), parent(s),
-  with_name/with_stem/with_suffix, relative_to/is_relative_to,
-  match, as_posix, joinpath) plus a concrete host Path subset
-  (exists/is_file/is_dir/read/write bytes+text, iterdir, glob/
-  rglob via the Glob unit, mkdir/rmdir/unlink/touch/rename/
-  replace, current/home/absolute/resolve/expanduser).
+  Retranslated from CPython 3.12.13 Lib/pathlib.py in source order:
+  the globbing helpers (_make_selector, _compile_pattern,
+  _compile_pattern_lines and the _Selector family), _PathParents,
+  PurePath (_parse_path, _load_parts, _from_parsed_parts,
+  _format_parsed_parts, str/repr/as_posix/as_uri, _str_normcase,
+  _parts_normcase, _lines, equality and ordering, drive/root/anchor,
+  name/suffix/suffixes/stem, with_name/with_stem/with_suffix,
+  relative_to/is_relative_to, parts, joinpath, parent/parents,
+  is_absolute, is_reserved, match), PurePosixPath, PureWindowsPath and
+  Path (stat/lstat, exists, the is_* tests, samefile, read/write
+  bytes and text, iterdir, _make_child_relpath, glob, rglob, walk,
+  cwd, home, absolute, resolve, owner, group, readlink, touch, mkdir,
+  chmod, lchmod, unlink, rmdir, rename, replace, symlink_to,
+  hardlink_to, expanduser).
 
-  Adaptations: records instead of classes; equality/order are
-  explicit functions (PurePathEqual); concrete operations raise
-  EPathLibError with CPython-style "[Errno N] ..." messages on
-  Unix (errno from the failing syscall); glob results are
-  materialized sorted arrays of path strings; resolve() on
-  Windows is lexical only. Symlink creation, hardlinks, chmod,
-  owners/groups and stat-result objects are not ported. }
+  os.path is the OsPath unit (splitroot, splitdrive, join, abspath,
+  expanduser per flavour); fnmatch.translate is FnMatch and the
+  regular expressions run on the Re unit.
+
+  Adaptations:
+  - Paths are value records (TPurePath, TPath) with functions in place
+    of classes and methods; TPurePath keeps the raw argument strings
+    like _raw_paths. Ordering and equality are explicit functions;
+    comparing paths of different flavours raises EPathLibTypeError as
+    the operators do. Hash equality is _str_normcase equality
+    (PurePathNormCase).
+  - Results that Python yields lazily (iterdir, glob, rglob, walk) are
+    materialised arrays; errors that Python raises while iterating
+    are raised by the call. PathWalk takes an optional hook that may
+    change DirNames before a top-down walk descends, as a caller of
+    walk() can.
+  - Text is UTF-8 (read_text/write_text with the default encoding of a
+    UTF-8 locale; write_text returns the number of code points).
+  - case-insensitive comparison and str.splitlines in match() act on
+    ASCII and on '\n' only.
+  - POSIX host: os.stat/lstat/open/mkdir/chmod/utime/unlink/rmdir/
+    rename/symlink/link/readlink over BaseUnix and libc;
+    owner()/group() use getpwuid/getgrgid; realpath and ismount are
+    translated from posixpath. chmod(follow_symlinks=False) is
+    lstat + chmod, raising NotImplementedError for a symlink as
+    glibc's fchmodat(AT_SYMLINK_NOFOLLOW) does under CPython.
+  - Windows host: stat comes from the file attributes (mode built as
+    CPython's attributes_to_mode), symlinks and junctions are not
+    detected (is_symlink/is_junction are False), resolve() is
+    abspath, readlink/symlink_to/hardlink_to/owner/group raise
+    NotImplementedError, and OSError messages carry the Windows
+    error text.
+  - ~user in expanduser follows OsPath (unchanged on POSIX: no pwd). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -29,15 +60,55 @@ uses
   SysUtils, PyTypes;
 
 type
-  EPathLibError = class(EArgumentException);
+  EPathLibError = class(Exception)
+  public
+    function PyName: string; virtual;
+  end;
+  EPathLibValueError = class(EPathLibError)
+  public
+    function PyName: string; override;
+  end;
+  EPathLibIndexError = class(EPathLibError)
+  public
+    function PyName: string; override;
+  end;
+  EPathLibTypeError = class(EPathLibError)
+  public
+    function PyName: string; override;
+  end;
+  EPathLibNotImplementedError = class(EPathLibError)
+  public
+    function PyName: string; override;
+  end;
+  EPathLibRuntimeError = class(EPathLibError)
+  public
+    function PyName: string; override;
+  end;
+  EPathLibKeyError = class(EPathLibError)
+  public
+    function PyName: string; override;
+  end;
+  EPathLibUnicodeDecodeError = class(EPathLibError)
+  public
+    function PyName: string; override;
+  end;
+  EPathLibOSError = class(EPathLibError)
+  public
+    Errno: Integer;
+    WinError: Integer;
+    Filename, Filename2: string;
+    HasFilename, HasFilename2: Boolean;
+    function PyName: string; override;
+  end;
 
   TPurePathKind = (pkPosix, pkWindows);
 
   TPurePath = record
     Kind: TPurePathKind;
+    Raw: TStringArray;   { _raw_paths }
     Drv: string;
     Root: string;
-    Parts: TStringArray;
+    Parts: TStringArray; { _tail }
   end;
 
   TPurePathArray = array of TPurePath;
@@ -46,313 +117,527 @@ type
     Pure: TPurePath;
   end;
 
-function PurePosixPath(const S: string): TPurePath;
-function PureWindowsPath(const S: string): TPurePath;
+  TPathArray = array of TPath;
+
+  { None/True/False for case_sensitive }
+  TPathCase = (pcDefault, pcSensitive, pcInsensitive);
+
+  TStatResult = record
+    Mode: LongWord;
+    Ino, Dev, NLink: QWord;
+    Uid, Gid: LongWord;
+    Size: Int64;
+    ATime, MTime, CTime: Double;
+  end;
+
+  TWalkEntry = record
+    DirPath: TPath;
+    DirNames, FileNames: TStringArray;
+  end;
+  TWalkEntries = array of TWalkEntry;
+
+  { called for each top-down entry before the walk descends; may change
+    DirNames (prune or reorder) }
+  TPathWalkHook = procedure(Data: Pointer; const DirPath: TPath;
+    var DirNames: TStringArray);
+  TPathWalkErrorHook = procedure(Data: Pointer; E: EPathLibOSError);
+
+{ ---- PurePath ---- }
+
+function PurePathNew(Kind: TPurePathKind;
+  const Args: array of string): TPurePath;
+function PurePosixPath(const S: string): TPurePath; overload;
+function PurePosixPath(const Args: array of string): TPurePath; overload;
+function PureWindowsPath(const S: string): TPurePath; overload;
+function PureWindowsPath(const Args: array of string): TPurePath; overload;
+{ PurePath(): the host flavour }
+function PurePathHost(const Args: array of string): TPurePath;
 function PurePathToString(const P: TPurePath): string;
+function PurePathRepr(const P: TPurePath): string;
 function PurePathClassName(const P: TPurePath): string;
 function PurePathSep(const P: TPurePath): Char;
+function PurePathAsPosix(const P: TPurePath): string;
+function PurePathAsUri(const P: TPurePath): string;
 function PurePathDrive(const P: TPurePath): string;
 function PurePathRoot(const P: TPurePath): string;
 function PurePathAnchor(const P: TPurePath): string;
 function PurePathParts(const P: TPurePath): TStringArray;
 function PurePathIsAbsolute(const P: TPurePath): Boolean;
+function PurePathIsReserved(const P: TPurePath): Boolean;
 function PurePathName(const P: TPurePath): string;
 function PurePathStem(const P: TPurePath): string;
 function PurePathSuffix(const P: TPurePath): string;
 function PurePathSuffixes(const P: TPurePath): TStringArray;
 function PurePathParent(const P: TPurePath): TPurePath;
 function PurePathParents(const P: TPurePath): TPurePathArray;
+function PurePathParentsCount(const P: TPurePath): Integer;
+{ parents[Idx]; negative indexes count from the end }
+function PurePathParentsItem(const P: TPurePath; Idx: Integer): TPurePath;
 function PurePathWithName(const P: TPurePath; const Name: string): TPurePath;
 function PurePathWithStem(const P: TPurePath; const Stem: string): TPurePath;
-function PurePathWithSuffix(const P: TPurePath; const Suffix: string): TPurePath;
+function PurePathWithSuffix(const P: TPurePath;
+  const Suffix: string): TPurePath;
 function PurePathJoin(const P: TPurePath; const Other: string): TPurePath;
-function PurePathJoinPath(const P: TPurePath; const Other: TPurePath): TPurePath;
+function PurePathJoinMany(const P: TPurePath;
+  const Others: array of string): TPurePath;
+function PurePathJoinPath(const P: TPurePath;
+  const Other: TPurePath): TPurePath;
+{ key / self }
+function PurePathRJoin(const Key: string; const P: TPurePath): TPurePath;
+function PurePathRelativeTo(const P: TPurePath; const Other: string;
+  WalkUp: Boolean = False): TPurePath; overload;
 function PurePathRelativeTo(const P, Other: TPurePath;
-  WalkUp: Boolean = False): TPurePath;
-function PurePathIsRelativeTo(const P, Other: TPurePath): Boolean;
-function PurePathMatch(const P: TPurePath; const Pattern: string): Boolean;
+  WalkUp: Boolean = False): TPurePath; overload;
+function PurePathIsRelativeTo(const P: TPurePath;
+  const Other: string): Boolean; overload;
+function PurePathIsRelativeTo(const P, Other: TPurePath): Boolean; overload;
+function PurePathMatch(const P: TPurePath; const Pattern: string;
+  CaseSensitive: TPathCase = pcDefault): Boolean;
 function PurePathMatchCS(const P: TPurePath; const Pattern: string;
   CaseSensitive: Boolean): Boolean;
-function PurePathAsPosix(const P: TPurePath): string;
+{ _str_normcase: equal values mean equal paths and equal hashes }
+function PurePathNormCase(const P: TPurePath): string;
 function PurePathEqual(const A, B: TPurePath): Boolean;
+{ <, <=, >, >= (EPathLibTypeError across flavours) }
+function PurePathLess(const A, B: TPurePath): Boolean;
+function PurePathLessEqual(const A, B: TPurePath): Boolean;
+function PurePathGreater(const A, B: TPurePath): Boolean;
+function PurePathGreaterEqual(const A, B: TPurePath): Boolean;
 
-function PathCreate(const S: string): TPath;
+{ ---- Path (the host flavour) ---- }
+
+function PathCreate(const S: string): TPath; overload;
+function PathCreate(const Args: array of string): TPath; overload;
 function PathFromPure(const P: TPurePath): TPath;
 function PathStr(const P: TPath): string;
+function PathRepr(const P: TPath): string;
 function PathJoin(const P: TPath; const Other: string): TPath;
+function PathStat(const P: TPath; FollowSymlinks: Boolean = True): TStatResult;
+function PathLStat(const P: TPath): TStatResult;
+function PathExists(const P: TPath; FollowSymlinks: Boolean = True): Boolean;
+function PathIsDir(const P: TPath): Boolean;
+function PathIsFile(const P: TPath): Boolean;
+function PathIsMount(const P: TPath): Boolean;
+function PathIsSymlink(const P: TPath): Boolean;
+function PathIsJunction(const P: TPath): Boolean;
+function PathIsBlockDevice(const P: TPath): Boolean;
+function PathIsCharDevice(const P: TPath): Boolean;
+function PathIsFifo(const P: TPath): Boolean;
+function PathIsSocket(const P: TPath): Boolean;
+function PathSameFile(const P: TPath; const Other: string): Boolean;
+  overload;
+function PathSameFile(const P, Other: TPath): Boolean; overload;
+function PathStatSize(const P: TPath): Int64;
+function PathReadBytes(const P: TPath): TByteArray;
+function PathReadText(const P: TPath): string;
+function PathWriteBytes(const P: TPath; const Data: TByteArray): Integer;
+function PathWriteText(const P: TPath; const Text: string): Integer;
+function PathIterDir(const P: TPath): TPathArray;
+function PathGlob(const P: TPath; const Pattern: string;
+  CaseSensitive: TPathCase = pcDefault): TPathArray;
+function PathRGlob(const P: TPath; const Pattern: string;
+  CaseSensitive: TPathCase = pcDefault): TPathArray;
+function PathWalk(const P: TPath; TopDown: Boolean = True;
+  FollowSymlinks: Boolean = False; Hook: TPathWalkHook = nil;
+  OnError: TPathWalkErrorHook = nil; Data: Pointer = nil): TWalkEntries;
 function PathCurrentDir: TPath;
 function PathHome: TPath;
 function PathAbsolute(const P: TPath): TPath;
 function PathResolve(const P: TPath; Strict: Boolean = False): TPath;
-function PathExpandUser(const P: TPath): TPath;
-function PathExists(const P: TPath): Boolean;
-function PathIsFile(const P: TPath): Boolean;
-function PathIsDir(const P: TPath): Boolean;
-function PathIsSymlink(const P: TPath): Boolean;
-function PathStatSize(const P: TPath): Int64;
-function PathReadBytes(const P: TPath): TByteArray;
-procedure PathWriteBytes(const P: TPath; const Data: TByteArray);
-function PathReadText(const P: TPath): string;
-procedure PathWriteText(const P: TPath; const Text: string);
-function PathIterDir(const P: TPath): TStringArray;
-function PathGlob(const P: TPath; const Pattern: string): TStringArray;
-function PathRGlob(const P: TPath; const Pattern: string): TStringArray;
+function PathOwner(const P: TPath): string;
+function PathGroup(const P: TPath): string;
+function PathReadLink(const P: TPath): TPath;
+procedure PathTouch(const P: TPath; ExistOk: Boolean = True;
+  Mode: LongWord = $1B6);
 procedure PathMkDir(const P: TPath; Parents: Boolean = False;
-  ExistOk: Boolean = False);
-procedure PathRmDir(const P: TPath);
+  ExistOk: Boolean = False; Mode: LongWord = $1FF);
+procedure PathChmod(const P: TPath; Mode: LongWord;
+  FollowSymlinks: Boolean = True);
+procedure PathLChmod(const P: TPath; Mode: LongWord);
 procedure PathUnlink(const P: TPath; MissingOk: Boolean = False);
-procedure PathTouch(const P: TPath; ExistOk: Boolean = True);
+procedure PathRmDir(const P: TPath);
 function PathRename(const P: TPath; const Target: string): TPath;
 function PathReplace(const P: TPath; const Target: string): TPath;
+procedure PathSymlinkTo(const P: TPath; const Target: string;
+  TargetIsDirectory: Boolean = False);
+procedure PathHardlinkTo(const P: TPath; const Target: string);
+function PathExpandUser(const P: TPath): TPath;
+
+{ Python repr() of a str }
+function PathPyRepr(const S: string): string;
 
 implementation
 
 uses
-  Classes, OsPath, FnMatch, Glob
-  {$IFDEF UNIX}, BaseUnix{$ENDIF};
+  Classes, OsPath, FnMatch, Re
+  {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF}
+  {$IFDEF WINDOWS}, Windows{$ENDIF};
 
-{ ---- helpers ---- }
+const
+  S_IFMT = $F000;
+  S_IFSOCK = $C000;
+  S_IFLNK = $A000;
+  S_IFREG = $8000;
+  S_IFBLK = $6000;
+  S_IFDIR = $4000;
+  S_IFCHR = $2000;
+  S_IFIFO = $1000;
 
-function ReprStr(const S: string): string;
-var
-  I, B: Integer;
+  ENOENT_ = 2;
+  EBADF_ = 9;
+  ENOTDIR_ = 20;
+  ELOOP_ = 40;
+
+{ ---- exceptions ---- }
+
+function EPathLibError.PyName: string;
 begin
-  Result := '''';
+  Result := 'Exception';
+end;
+
+function EPathLibValueError.PyName: string;
+begin
+  Result := 'ValueError';
+end;
+
+function EPathLibIndexError.PyName: string;
+begin
+  Result := 'IndexError';
+end;
+
+function EPathLibTypeError.PyName: string;
+begin
+  Result := 'TypeError';
+end;
+
+function EPathLibNotImplementedError.PyName: string;
+begin
+  Result := 'NotImplementedError';
+end;
+
+function EPathLibRuntimeError.PyName: string;
+begin
+  Result := 'RuntimeError';
+end;
+
+function EPathLibKeyError.PyName: string;
+begin
+  Result := 'KeyError';
+end;
+
+function EPathLibUnicodeDecodeError.PyName: string;
+begin
+  Result := 'UnicodeDecodeError';
+end;
+
+function EPathLibOSError.PyName: string;
+begin
+  case Errno of
+    2: Result := 'FileNotFoundError';
+    17: Result := 'FileExistsError';
+    20: Result := 'NotADirectoryError';
+    21: Result := 'IsADirectoryError';
+    1, 13: Result := 'PermissionError';
+  else
+    Result := 'OSError';
+  end;
+end;
+
+function PathPyRepr(const S: string): string;
+var
+  Q: Char;
+  I: Integer;
+  C: Char;
+begin
+  if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
+    Q := '"'
+  else
+    Q := '''';
+  Result := Q;
   for I := 1 to Length(S) do
   begin
-    B := Byte(Ord(S[I]));
-    case B of
-      39: Result := Result + '\''';
-      92: Result := Result + '\\';
-      10: Result := Result + '\n';
-      13: Result := Result + '\r';
-      9: Result := Result + '\t';
+    C := S[I];
+    case C of
+      '\': Result := Result + '\\';
+      #9: Result := Result + '\t';
+      #10: Result := Result + '\n';
+      #13: Result := Result + '\r';
+      #0..#8, #11, #12, #14..#31, #127:
+        Result := Result + '\x' + LowerCase(IntToHex(Ord(C), 2));
     else
-      if (B < 32) or (B = 127) then
-        Result := Result + Format('\x%.2x', [B])
+      if C = Q then
+        Result := Result + '\' + Q
       else
-        Result := Result + S[I];
+        Result := Result + C;
     end;
   end;
-  Result := Result + '''';
+  Result := Result + Q;
 end;
 
-function LowerAsciiStr(const S: string): string;
-var
-  I: Integer;
-  B: Byte;
-begin
-  Result := S;
-  for I := 1 to Length(Result) do
-  begin
-    B := Byte(Ord(Result[I]));
-    if (B >= Ord('A')) and (B <= Ord('Z')) then
-      Result[I] := Chr(B + 32);
-  end;
-end;
+{ ---- small helpers ---- }
 
-function SplitOnSeps(const S: string; const Seps: string): TStringArray;
-var
-  I, Start: Integer;
+function Flav(Kind: TPurePathKind): TPathLib;
 begin
-  Result := nil;
-  Start := 1;
-  for I := 1 to Length(S) + 1 do
-  begin
-    if (I > Length(S)) or (Pos(S[I], Seps) > 0) then
-    begin
-      if I > Start then
-      begin
-        SetLength(Result, Length(Result) + 1);
-        Result[High(Result)] := Copy(S, Start, I - Start);
-      end;
-      Start := I + 1;
-    end;
-  end;
-end;
-
-function ReplaceCharAll(const S: string; Old, New: Char): string;
-var
-  I: Integer;
-begin
-  Result := S;
-  for I := 1 to Length(Result) do
-    if Result[I] = Old then
-      Result[I] := New;
-end;
-
-function MakePure(Kind: TPurePathKind; const Drv, Root: string;
-  const Parts: TStringArray): TPurePath;
-begin
-  Result.Kind := Kind;
-  Result.Drv := Drv;
-  Result.Root := Root;
-  Result.Parts := Parts;
-end;
-
-function AnchorOf(const P: TPurePath): string;
-begin
-  Result := P.Drv + P.Root;
-end;
-
-function FilterParts(const Raw: TStringArray): TStringArray;
-var
-  I: Integer;
-begin
-  Result := nil;
-  for I := 0 to High(Raw) do
-    if (Raw[I] <> '') and (Raw[I] <> '.') then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Raw[I];
-    end;
-end;
-
-function ParsePosix(const S: string): TPurePath;
-var
-  Anchor, Rest: string;
-begin
-  if (Length(S) >= 2) and (S[1] = '/') and (S[2] = '/') and
-    ((Length(S) = 2) or (S[3] <> '/')) then
-  begin
-    Anchor := '//';
-    Rest := Copy(S, 3, Length(S) - 2);
-  end
-  else if (Length(S) >= 1) and (S[1] = '/') then
-  begin
-    Anchor := '/';
-    Rest := Copy(S, 2, Length(S) - 1);
-  end
+  if Kind = pkWindows then
+    Result := NtPathLib
   else
-  begin
-    Anchor := '';
-    Rest := S;
-  end;
-  Result := MakePure(pkPosix, '', Anchor,
-    FilterParts(SplitOnSeps(Rest, '/')));
+    Result := PosixPathLib;
 end;
 
-function RawSplitKeep(const S: string; Sep: Char): TStringArray;
+function SepOf(Kind: TPurePathKind): Char;
+begin
+  if Kind = pkWindows then
+    Result := '\'
+  else
+    Result := '/';
+end;
+
+function HostKind: TPurePathKind;
+begin
+  {$IFDEF WINDOWS}
+  Result := pkWindows;
+  {$ELSE}
+  Result := pkPosix;
+  {$ENDIF}
+end;
+
+function SplitOn(const S: string; Sep: Char): TStringArray;
 var
-  I, Start: Integer;
+  I, Start, N: Integer;
 begin
   Result := nil;
+  N := 0;
   Start := 1;
   for I := 1 to Length(S) + 1 do
     if (I > Length(S)) or (S[I] = Sep) then
     begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Copy(S, Start, I - Start);
+      SetLength(Result, N + 1);
+      Result[N] := Copy(S, Start, I - Start);
+      Inc(N);
       Start := I + 1;
     end;
 end;
 
-function FindCharFrom(const S: string; Ch: Char; FromPos: Integer): Integer;
+function JoinStr(const A: array of string; const Sep: string): string;
 var
   I: Integer;
 begin
-  for I := FromPos to Length(S) do
-    if S[I] = Ch then
+  Result := '';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + Sep;
+    Result := Result + A[I];
+  end;
+end;
+
+function Slice(const A: TStringArray; Lo, Hi: Integer): TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if Lo < 0 then
+    Lo := 0;
+  if Hi > Length(A) then
+    Hi := Length(A);
+  if Hi <= Lo then
+    Exit;
+  SetLength(Result, Hi - Lo);
+  for I := Lo to Hi - 1 do
+    Result[I - Lo] := A[I];
+end;
+
+function Append(const A: TStringArray; const S: string): TStringArray;
+begin
+  Result := Copy(A, 0, Length(A));
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := S;
+end;
+
+function Concat2(const A, B: TStringArray): TStringArray;
+var
+  I: Integer;
+begin
+  Result := Copy(A, 0, Length(A));
+  SetLength(Result, Length(A) + Length(B));
+  for I := 0 to High(B) do
+    Result[Length(A) + I] := B[I];
+end;
+
+function OneStr(const S: string): TStringArray;
+begin
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := S;
+end;
+
+function StartsWith(const S, Prefix: string): Boolean;
+begin
+  Result := Copy(S, 1, Length(Prefix)) = Prefix;
+end;
+
+function EndsWith(const S, Suffix: string): Boolean;
+begin
+  Result := (Length(S) >= Length(Suffix)) and
+    (Copy(S, Length(S) - Length(Suffix) + 1, Length(Suffix)) = Suffix);
+end;
+
+function RFindDot(const S: string): Integer;
+var
+  I: Integer;
+begin
+  for I := Length(S) downto 1 do
+    if S[I] = '.' then
       Exit(I);
   Result := 0;
 end;
 
-procedure SplitRootWin(const S0: string; out Drv: string;
-  out Root: string; out Tail: string);
-{ Transliteration of ntpath.splitroot (str flavour). }
+function LowerAscii(const S: string): string;
 var
-  S: string;
-  StartPos, Index1, Index2: Integer;
+  I: Integer;
 begin
-  S := ReplaceCharAll(S0, '/', '\');
-  Drv := '';
-  Root := '';
-  Tail := S;
-  if (Length(S) >= 1) and (S[1] = '\') then
-  begin
-    if (Length(S) >= 2) and (S[2] = '\') then
-    begin
-      if (Length(S) >= 7) and
-        (LowerAsciiStr(Copy(S, 1, 7)) = '\?\unc\') then
-        StartPos := 9
-      else
-        StartPos := 3;
-      Index1 := FindCharFrom(S, '\', StartPos);
-      if Index1 = 0 then
-      begin
-        Drv := S;
-        Tail := '';
-        Exit;
-      end;
-      Index2 := FindCharFrom(S, '\', Index1 + 1);
-      if Index2 = 0 then
-      begin
-        Drv := S;
-        Tail := '';
-        Exit;
-      end;
-      Drv := Copy(S, 1, Index2 - 1);
-      Root := Copy(S, Index2, 1);
-      Tail := Copy(S, Index2 + 1, Length(S) - Index2);
-    end
-    else
-    begin
-      Root := Copy(S, 1, 1);
-      Tail := Copy(S, 2, Length(S) - 1);
-    end;
-  end
-  else if (Length(S) >= 2) and (S[2] = ':') and
-    (((S[1] >= 'A') and (S[1] <= 'Z')) or ((S[1] >= 'a') and (S[1] <= 'z'))) then
-  begin
-    Drv := Copy(S, 1, 2);
-    if (Length(S) >= 3) and (S[3] = '\') then
-    begin
-      Root := '\';
-      Tail := Copy(S, 4, Length(S) - 3);
-    end
-    else
-      Tail := Copy(S, 3, Length(S) - 2);
-  end;
+  Result := S;
+  for I := 1 to Length(Result) do
+    if Result[I] in ['A'..'Z'] then
+      Result[I] := Chr(Ord(Result[I]) + 32);
 end;
 
-function ParseWindows(const S0: string): TPurePath;
+function UpperAscii(const S: string): string;
 var
-  S, Drv, Root, Rel: string;
-  DrvParts: TStringArray;
+  I: Integer;
 begin
-  S := ReplaceCharAll(S0, '/', '\');
-  SplitRootWin(S, Drv, Root, Rel);
-  { _parse_path root fixup for UNC drives without root }
-  if (Root = '') and (Length(Drv) >= 1) and (Drv[1] = '\') and
-    (Drv[Length(Drv)] <> '\') then
+  Result := S;
+  for I := 1 to Length(Result) do
+    if Result[I] in ['a'..'z'] then
+      Result[I] := Chr(Ord(Result[I]) - 32);
+end;
+
+{ ---- PurePath core ---- }
+
+{ _is_case_sensitive(flavour) }
+function IsCaseSensitive(Kind: TPurePathKind): Boolean;
+begin
+  Result := Flav(Kind).NormCase('Aa') = 'Aa';
+end;
+
+{ _parse_path }
+procedure ParsePath(Kind: TPurePathKind; Path: string; out Drv, Root: string;
+  out Parsed: TStringArray);
+var
+  Sep: Char;
+  T: TStringTriple;
+  DrvParts, Rel: TStringArray;
+  I, N: Integer;
+begin
+  Drv := '';
+  Root := '';
+  Parsed := nil;
+  if Path = '' then
+    Exit;
+  Sep := SepOf(Kind);
+  if Kind = pkWindows then
+    Path := StringReplace(Path, '/', '\', [rfReplaceAll]);
+  T := Flav(Kind).SplitRoot(Path);
+  Drv := T.Drive;
+  Root := T.Root;
+  if (Root = '') and StartsWith(Drv, Sep) and not EndsWith(Drv, Sep) then
   begin
-    DrvParts := RawSplitKeep(Drv, '\');
-    if (Length(DrvParts) = 4) and (DrvParts[2] <> '?') and
-      (DrvParts[2] <> '.') and (DrvParts[2] <> '') then
-      Root := '\'
+    DrvParts := SplitOn(Drv, Sep);
+    if (Length(DrvParts) = 4) and (DrvParts[2] <> '') and (Pos(DrvParts[2], '?.') = 0) then
+      Root := Sep
     else if Length(DrvParts) = 6 then
-      Root := '\';
+      Root := Sep;
   end;
-  Result := MakePure(pkWindows, Drv, Root,
-    FilterParts(SplitOnSeps(Rel, '\')));
+  Rel := SplitOn(T.Tail, Sep);
+  N := 0;
+  SetLength(Parsed, Length(Rel));
+  for I := 0 to High(Rel) do
+    if (Rel[I] <> '') and (Rel[I] <> '.') then
+    begin
+      Parsed[N] := Rel[I];
+      Inc(N);
+    end;
+  SetLength(Parsed, N);
+end;
+
+{ __init__ + _load_parts }
+function PurePathNew(Kind: TPurePathKind;
+  const Args: array of string): TPurePath;
+var
+  I: Integer;
+  Path: string;
+begin
+  Result.Kind := Kind;
+  Result.Raw := nil;
+  SetLength(Result.Raw, Length(Args));
+  for I := 0 to High(Args) do
+    Result.Raw[I] := Args[I];
+  if Length(Args) = 0 then
+    Path := ''
+  else if Length(Args) = 1 then
+    Path := Args[0]
+  else
+    Path := Flav(Kind).Join(Args);
+  ParsePath(Kind, Path, Result.Drv, Result.Root, Result.Parts);
+end;
+
+{ _format_parsed_parts }
+function FormatParsedParts(Kind: TPurePathKind; const Drv, Root: string;
+  Tail: TStringArray): string;
+begin
+  if (Drv <> '') or (Root <> '') then
+    Exit(Drv + Root + JoinStr(Tail, SepOf(Kind)));
+  if (Length(Tail) > 0) and (Flav(Kind).SplitDrive(Tail[0]).Head <> '') then
+    Tail := Concat2(OneStr('.'), Tail);
+  Result := JoinStr(Tail, SepOf(Kind));
+end;
+
+{ _from_parsed_parts }
+function FromParsedParts(Kind: TPurePathKind; const Drv, Root: string;
+  const Tail: TStringArray): TPurePath;
+begin
+  Result.Kind := Kind;
+  Result.Raw := OneStr(FormatParsedParts(Kind, Drv, Root, Tail));
+  Result.Drv := Drv;
+  Result.Root := Root;
+  Result.Parts := Copy(Tail, 0, Length(Tail));
 end;
 
 function PurePosixPath(const S: string): TPurePath;
 begin
-  Result := ParsePosix(S);
+  Result := PurePathNew(pkPosix, [S]);
+end;
+
+function PurePosixPath(const Args: array of string): TPurePath;
+begin
+  Result := PurePathNew(pkPosix, Args);
 end;
 
 function PureWindowsPath(const S: string): TPurePath;
 begin
-  Result := ParseWindows(S);
+  Result := PurePathNew(pkWindows, [S]);
+end;
+
+function PureWindowsPath(const Args: array of string): TPurePath;
+begin
+  Result := PurePathNew(pkWindows, Args);
+end;
+
+function PurePathHost(const Args: array of string): TPurePath;
+begin
+  Result := PurePathNew(HostKind, Args);
+end;
+
+function PurePathToString(const P: TPurePath): string;
+begin
+  Result := FormatParsedParts(P.Kind, P.Drv, P.Root, P.Parts);
+  if Result = '' then
+    Result := '.';
 end;
 
 function PurePathSep(const P: TPurePath): Char;
 begin
-  if P.Kind = pkWindows then
-    Result := '\'
-  else
-    Result := '/';
+  Result := SepOf(P.Kind);
 end;
 
 function PurePathClassName(const P: TPurePath): string;
@@ -363,47 +648,135 @@ begin
     Result := 'PurePosixPath';
 end;
 
-function JoinPartsStr(const Parts: TStringArray; Sep: Char): string;
+function PurePathAsPosix(const P: TPurePath): string;
+begin
+  Result := StringReplace(PurePathToString(P), SepOf(P.Kind), '/',
+    [rfReplaceAll]);
+end;
+
+function PurePathRepr(const P: TPurePath): string;
+begin
+  Result := PurePathClassName(P) + '(' + PathPyRepr(PurePathAsPosix(P)) + ')';
+end;
+
+{ urllib.parse.quote_from_bytes(path) with the default safe '/' }
+function UrlQuote(const S: string): string;
+const
+  ALWAYS = ['A'..'Z', 'a'..'z', '0'..'9', '_', '.', '-', '~', '/'];
 var
   I: Integer;
 begin
   Result := '';
-  for I := 0 to High(Parts) do
-  begin
-    if I > 0 then
-      Result := Result + Sep;
-    Result := Result + Parts[I];
-  end;
+  for I := 1 to Length(S) do
+    if S[I] in ALWAYS then
+      Result := Result + S[I]
+    else
+      Result := Result + '%' + IntToHex(Ord(S[I]), 2);
 end;
 
-function PurePathToString(const P: TPurePath): string;
-begin
-  if (AnchorOf(P) = '') and (Length(P.Parts) = 0) then
-    Exit('.');
-  Result := AnchorOf(P) + JoinPartsStr(P.Parts, PurePathSep(P));
-  if (P.Kind = pkWindows) and (AnchorOf(P) = '') and
-    (Length(P.Parts) > 0) and (Length(P.Parts[0]) >= 2) and
-    (P.Parts[0][2] = ':') and
-    (((P.Parts[0][1] >= 'A') and (P.Parts[0][1] <= 'Z')) or
-     ((P.Parts[0][1] >= 'a') and (P.Parts[0][1] <= 'z'))) then
-    Result := '.' + PurePathSep(P) + Result;
-end;
-
-function PurePathParts(const P: TPurePath): TStringArray;
+function PurePathAsUri(const P: TPurePath): string;
 var
-  I: Integer;
+  Drive, Prefix, Path: string;
 begin
-  Result := nil;
-  if AnchorOf(P) <> '' then
+  if not PurePathIsAbsolute(P) then
+    raise EPathLibValueError.Create(
+      'relative path can''t be expressed as a file URI');
+  Drive := P.Drv;
+  if (Length(Drive) = 2) and (Drive[2] = ':') then
   begin
-    SetLength(Result, 1);
-    Result[0] := AnchorOf(P);
-  end;
-  for I := 0 to High(P.Parts) do
+    Prefix := 'file:///' + Drive;
+    Path := Copy(PurePathAsPosix(P), 3, MaxInt);
+  end
+  else if Drive <> '' then
   begin
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := P.Parts[I];
+    Prefix := 'file:';
+    Path := PurePathAsPosix(P);
+  end
+  else
+  begin
+    Prefix := 'file://';
+    Path := PurePathToString(P);
   end;
+  Result := Prefix + UrlQuote(Path);
+end;
+
+function PurePathNormCase(const P: TPurePath): string;
+begin
+  if IsCaseSensitive(P.Kind) then
+    Result := PurePathToString(P)
+  else
+    Result := LowerAscii(PurePathToString(P));
+end;
+
+function PartsNormCase(const P: TPurePath): TStringArray;
+begin
+  Result := SplitOn(PurePathNormCase(P), SepOf(P.Kind));
+end;
+
+{ _lines }
+function Lines(const P: TPurePath): string;
+var
+  S: string;
+  I: Integer;
+  Sep: Char;
+begin
+  S := PurePathToString(P);
+  if S = '.' then
+    Exit('');
+  Sep := SepOf(P.Kind);
+  Result := S;
+  for I := 1 to Length(Result) do
+    if Result[I] = Sep then
+      Result[I] := #10
+    else if Result[I] = #10 then
+      Result[I] := Sep;
+end;
+
+function PurePathEqual(const A, B: TPurePath): Boolean;
+begin
+  Result := (A.Kind = B.Kind) and (PurePathNormCase(A) = PurePathNormCase(B));
+end;
+
+function CompareParts(const A, B: TPurePath; const Op: string): Integer;
+var
+  PA, PB: TStringArray;
+  I, C: Integer;
+begin
+  if A.Kind <> B.Kind then
+    raise EPathLibTypeError.Create('''' + Op +
+      ''' not supported between instances of ''' + PurePathClassName(A) +
+      ''' and ''' + PurePathClassName(B) + '''');
+  PA := PartsNormCase(A);
+  PB := PartsNormCase(B);
+  for I := 0 to High(PA) do
+  begin
+    if I > High(PB) then
+      Break;
+    C := CompareStr(PA[I], PB[I]);
+    if C <> 0 then
+      Exit(C);
+  end;
+  Result := Length(PA) - Length(PB);
+end;
+
+function PurePathLess(const A, B: TPurePath): Boolean;
+begin
+  Result := CompareParts(A, B, '<') < 0;
+end;
+
+function PurePathLessEqual(const A, B: TPurePath): Boolean;
+begin
+  Result := CompareParts(A, B, '<=') <= 0;
+end;
+
+function PurePathGreater(const A, B: TPurePath): Boolean;
+begin
+  Result := CompareParts(A, B, '>') > 0;
+end;
+
+function PurePathGreaterEqual(const A, B: TPurePath): Boolean;
+begin
+  Result := CompareParts(A, B, '>=') >= 0;
 end;
 
 function PurePathDrive(const P: TPurePath): string;
@@ -418,390 +791,650 @@ end;
 
 function PurePathAnchor(const P: TPurePath): string;
 begin
-  Result := AnchorOf(P);
-end;
-
-function PurePathIsAbsolute(const P: TPurePath): Boolean;
-begin
-  if P.Kind = pkPosix then
-    Result := AnchorOf(P) <> ''
-  else
-    Result := (PurePathDrive(P) <> '') and (PurePathRoot(P) <> '');
+  Result := P.Drv + P.Root;
 end;
 
 function PurePathName(const P: TPurePath): string;
 begin
   if Length(P.Parts) = 0 then
-    Result := ''
-  else
-    Result := P.Parts[High(P.Parts)];
-end;
-
-function SuffixOfName(const Name: string): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := Length(Name) downto 1 do
-    if Name[I] = '.' then
-    begin
-      if (I > 1) and (I < Length(Name)) then
-        Result := Copy(Name, I, Length(Name) - I + 1);
-      Exit;
-    end;
+    Exit('');
+  Result := P.Parts[High(P.Parts)];
 end;
 
 function PurePathSuffix(const P: TPurePath): string;
-begin
-  Result := SuffixOfName(PurePathName(P));
-end;
-
-function PurePathStem(const P: TPurePath): string;
 var
-  Name, Suf: string;
+  Name: string;
+  I: Integer;
 begin
   Name := PurePathName(P);
-  Suf := SuffixOfName(Name);
-  if Suf = '' then
-    Result := Name
+  I := RFindDot(Name) - 1;   { 0-based like str.rfind }
+  if (0 < I) and (I < Length(Name) - 1) then
+    Result := Copy(Name, I + 1, MaxInt)
   else
-    Result := Copy(Name, 1, Length(Name) - Length(Suf));
+    Result := '';
 end;
 
 function PurePathSuffixes(const P: TPurePath): TStringArray;
 var
-  Name, Stripped: string;
-  I, Start: Integer;
+  Name: string;
+  I: Integer;
+  Pieces: TStringArray;
 begin
   Result := nil;
   Name := PurePathName(P);
-  if (Name = '.') or (Name = '..') then
+  if EndsWith(Name, '.') then
     Exit;
-  Stripped := Name;
-  while (Length(Stripped) > 0) and (Stripped[1] = '.') do
-    Stripped := Copy(Stripped, 2, Length(Stripped) - 1);
-  Start := 1;
-  for I := 1 to Length(Stripped) + 1 do
-  begin
-    if (I > Length(Stripped)) or (Stripped[I] = '.') then
-    begin
-      if Start > 1 then
-      begin
-        SetLength(Result, Length(Result) + 1);
-        Result[High(Result)] := '.' + Copy(Stripped, Start, I - Start);
-      end;
-      Start := I + 1;
-    end;
-  end;
-  if (Length(Result) > 0) and (Result[High(Result)] = '.') then
-    SetLength(Result, Length(Result) - 1);
+  I := 1;
+  while (I <= Length(Name)) and (Name[I] = '.') do
+    Inc(I);
+  Name := Copy(Name, I, MaxInt);
+  Pieces := SplitOn(Name, '.');
+  SetLength(Result, Length(Pieces) - 1);
+  for I := 1 to High(Pieces) do
+    Result[I - 1] := '.' + Pieces[I];
 end;
 
-function PurePathParent(const P: TPurePath): TPurePath;
+function PurePathStem(const P: TPurePath): string;
 var
-  NP: TStringArray;
+  Name: string;
   I: Integer;
 begin
-  if Length(P.Parts) = 0 then
-    Exit(P);
-  SetLength(NP, Length(P.Parts) - 1);
-  for I := 0 to High(NP) do
-    NP[I] := P.Parts[I];
-  Result := MakePure(P.Kind, P.Drv, P.Root, NP);
-end;
-
-function PurePathParents(const P: TPurePath): TPurePathArray;
-var
-  Cur: TPurePath;
-begin
-  Result := nil;
-  Cur := P;
-  while not ((Length(Cur.Parts) = 0) and
-    ((AnchorOf(Cur) <> '') or (PurePathToString(Cur) = '.'))) do
-  begin
-    Cur := PurePathParent(Cur);
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := Cur;
-    if Length(Cur.Parts) = 0 then
-      Break;
-  end;
-end;
-
-{ ---- with_* ---- }
-
-procedure CheckEmptyName(const P: TPurePath);
-begin
-  if PurePathName(P) = '' then
-    raise EPathLibError.Create(Format('%s(%s) has an empty name',
-      [PurePathClassName(P), ReprStr(PurePathToString(P))]));
-end;
-
-function HasSep(const P: TPurePath; const S: string): Boolean;
-begin
-  if P.Kind = pkWindows then
-    Result := (Pos('\', S) > 0) or (Pos('/', S) > 0)
+  Name := PurePathName(P);
+  I := RFindDot(Name) - 1;
+  if (0 < I) and (I < Length(Name) - 1) then
+    Result := Copy(Name, 1, I)
   else
-    Result := Pos('/', S) > 0;
+    Result := Name;
 end;
 
 function PurePathWithName(const P: TPurePath; const Name: string): TPurePath;
 var
-  NP: TStringArray;
-  I: Integer;
+  F: TPathLib;
 begin
-  CheckEmptyName(P);
-  if (Name = '') or HasSep(P, Name) then
-    raise EPathLibError.Create(Format('Invalid name %s', [ReprStr(Name)]));
-  SetLength(NP, Length(P.Parts));
-  for I := 0 to High(NP) do
-    NP[I] := P.Parts[I];
-  NP[High(NP)] := Name;
-  Result := MakePure(P.Kind, P.Drv, P.Root, NP);
+  if PurePathName(P) = '' then
+    raise EPathLibValueError.Create(PurePathRepr(P) + ' has an empty name');
+  F := Flav(P.Kind);
+  if (Name = '') or (Pos(F.Sep, Name) > 0) or
+    ((F.AltSep <> #0) and (Pos(F.AltSep, Name) > 0)) or (Name = '.') then
+    raise EPathLibValueError.Create('Invalid name ' + PathPyRepr(Name));
+  Result := FromParsedParts(P.Kind, P.Drv, P.Root,
+    Append(Slice(P.Parts, 0, Length(P.Parts) - 1), Name));
 end;
 
 function PurePathWithStem(const P: TPurePath; const Stem: string): TPurePath;
 begin
-  if (Stem = '') or HasSep(P, Stem) then
-    raise EPathLibError.Create(Format('Invalid name %s', [ReprStr(Stem)]));
   Result := PurePathWithName(P, Stem + PurePathSuffix(P));
 end;
 
-function PurePathWithSuffix(const P: TPurePath; const Suffix: string): TPurePath;
+function PurePathWithSuffix(const P: TPurePath;
+  const Suffix: string): TPurePath;
 var
-  Name, Stem: string;
+  F: TPathLib;
+  Name, OldSuffix: string;
 begin
-  CheckEmptyName(P);
-  if (Suffix <> '') and ((Suffix[1] <> '.') or HasSep(P, Suffix)) then
-    raise EPathLibError.Create(
-      Format('Invalid suffix %s', [ReprStr(Suffix)]));
-  Stem := PurePathStem(P);
-  Name := Stem + Suffix;
-  Result := PurePathWithName(P, Name);
+  F := Flav(P.Kind);
+  if (Pos(F.Sep, Suffix) > 0) or
+    ((F.AltSep <> #0) and (Pos(F.AltSep, Suffix) > 0)) then
+    raise EPathLibValueError.Create('Invalid suffix ' + PathPyRepr(Suffix));
+  if ((Suffix <> '') and not StartsWith(Suffix, '.')) or (Suffix = '.') then
+    raise EPathLibValueError.Create('Invalid suffix ' + PathPyRepr(Suffix));
+  Name := PurePathName(P);
+  if Name = '' then
+    raise EPathLibValueError.Create(PurePathRepr(P) + ' has an empty name');
+  OldSuffix := PurePathSuffix(P);
+  if OldSuffix = '' then
+    Name := Name + Suffix
+  else
+    Name := Copy(Name, 1, Length(Name) - Length(OldSuffix)) + Suffix;
+  Result := FromParsedParts(P.Kind, P.Drv, P.Root,
+    Append(Slice(P.Parts, 0, Length(P.Parts) - 1), Name));
 end;
 
-function NtJoin(const A, B: string): string;
+{ with_segments(self, *segments) }
+function WithSegments(const P: TPurePath;
+  const Others: array of string): TPurePath;
 var
-  ADrv, ARoot, APath, BDrv, BRoot, BPath: string;
+  Args: TStringArray;
+  I: Integer;
 begin
-  SplitRootWin(A, ADrv, ARoot, APath);
-  SplitRootWin(B, BDrv, BRoot, BPath);
-  if BRoot <> '' then
-  begin
-    if (BDrv <> '') or (ADrv = '') then
-      ADrv := BDrv;
-    ARoot := BRoot;
-    APath := BPath;
-  end
-  else
-  begin
-    if (BDrv <> '') and (LowerAsciiStr(BDrv) <> LowerAsciiStr(ADrv)) then
-    begin
-      ADrv := BDrv;
-      ARoot := BRoot;
-      APath := BPath;
-    end
-    else
-    begin
-      if BDrv <> '' then
-        ADrv := BDrv;
-      if (APath <> '') and (APath[Length(APath)] <> '\') and
-        (APath[Length(APath)] <> '/') then
-        APath := APath + '\';
-      APath := APath + BPath;
-    end;
-  end;
-  if (APath <> '') and (ARoot = '') and (ADrv <> '') and
-    (ADrv[Length(ADrv)] <> ':') and (ADrv[Length(ADrv)] <> '\') and
-    (ADrv[Length(ADrv)] <> '/') then
-    Exit(ADrv + '\' + APath);
-  Result := ADrv + ARoot + APath;
+  Args := Copy(P.Raw, 0, Length(P.Raw));
+  for I := 0 to High(Others) do
+    Args := Append(Args, Others[I]);
+  Result := PurePathNew(P.Kind, Args);
 end;
 
-function PosixJoin(const A, B: string): string;
+function PurePathJoinMany(const P: TPurePath;
+  const Others: array of string): TPurePath;
 begin
-  if (Length(B) >= 1) and (B[1] = '/') then
-    Exit(B);
-  if (A = '') or (A[Length(A)] = '/') then
-    Result := A + B
-  else
-    Result := A + '/' + B;
-end;
-
-function PurePathJoinPath(const P: TPurePath; const Other: TPurePath): TPurePath;
-var
-  Joined: string;
-begin
-  if P.Kind = pkWindows then
-    Joined := NtJoin(PurePathToString(P), PurePathToString(Other))
-  else
-    Joined := PosixJoin(PurePathToString(P), PurePathToString(Other));
-  if P.Kind = pkWindows then
-    Result := ParseWindows(Joined)
-  else
-    Result := ParsePosix(Joined);
+  Result := WithSegments(P, Others);
 end;
 
 function PurePathJoin(const P: TPurePath; const Other: string): TPurePath;
+begin
+  Result := WithSegments(P, [Other]);
+end;
+
+{ joinpath with a path argument: a path of the other flavour joins as
+  its as_posix() string (GH-103631) }
+function PurePathJoinPath(const P: TPurePath;
+  const Other: TPurePath): TPurePath;
+begin
+  if Other.Kind <> P.Kind then
+    Result := WithSegments(P, [PurePathAsPosix(Other)])
+  else
+    Result := WithSegments(P, Other.Raw);
+end;
+
+function PurePathRJoin(const Key: string; const P: TPurePath): TPurePath;
+begin
+  Result := PurePathNew(P.Kind, Concat2(OneStr(Key), P.Raw));
+end;
+
+function PurePathParent(const P: TPurePath): TPurePath;
+begin
+  if Length(P.Parts) = 0 then
+    Exit(P);
+  Result := FromParsedParts(P.Kind, P.Drv, P.Root,
+    Slice(P.Parts, 0, Length(P.Parts) - 1));
+end;
+
+function PurePathParentsCount(const P: TPurePath): Integer;
+begin
+  Result := Length(P.Parts);
+end;
+
+{ _PathParents.__getitem__ }
+function PurePathParentsItem(const P: TPurePath; Idx: Integer): TPurePath;
 var
-  Joined: string;
+  N: Integer;
 begin
-  if P.Kind = pkWindows then
-    Joined := NtJoin(PurePathToString(P), Other)
-  else
-    Joined := PosixJoin(PurePathToString(P), Other);
-  if P.Kind = pkWindows then
-    Result := ParseWindows(Joined)
-  else
-    Result := ParsePosix(Joined);
+  N := Length(P.Parts);
+  if (Idx >= N) or (Idx < -N) then
+    raise EPathLibIndexError.Create(IntToStr(Idx));
+  if Idx < 0 then
+    Idx := Idx + N;
+  Result := FromParsedParts(P.Kind, P.Drv, P.Root,
+    Slice(P.Parts, 0, N - Idx - 1));
 end;
 
-function PartEqualish(const P: TPurePath; const A, B: string): Boolean;
-begin
-  if P.Kind = pkWindows then
-    Result := LowerAsciiStr(A) = LowerAsciiStr(B)
-  else
-    Result := A = B;
-end;
-
-function AnchorCompat(const A, B: TPurePath): Boolean;
-begin
-  if A.Kind = pkWindows then
-    Result := LowerAsciiStr(AnchorOf(A)) = LowerAsciiStr(AnchorOf(B))
-  else
-    Result := AnchorOf(A) = AnchorOf(B);
-end;
-
-function PurePathRelativeTo(const P, Other: TPurePath;
-  WalkUp: Boolean = False): TPurePath;
+function PurePathParents(const P: TPurePath): TPurePathArray;
 var
-  Common, I: Integer;
-  NP: TStringArray;
+  I: Integer;
 begin
-  if (P.Kind <> Other.Kind) or not AnchorCompat(P, Other) then
-    raise EPathLibError.Create(Format('%s is not in the subpath of %s',
-      [ReprStr(PurePathToString(P)), ReprStr(PurePathToString(Other))]));
-  Common := 0;
-  while (Common < Length(P.Parts)) and (Common < Length(Other.Parts)) and
-    PartEqualish(P, P.Parts[Common], Other.Parts[Common]) do
-    Inc(Common);
-  if (not WalkUp) and (Common < Length(Other.Parts)) then
-    raise EPathLibError.Create(Format('%s is not in the subpath of %s',
-      [ReprStr(PurePathToString(P)), ReprStr(PurePathToString(Other))]));
-  NP := nil;
-  for I := Common to High(Other.Parts) do
-  begin
-    SetLength(NP, Length(NP) + 1);
-    NP[High(NP)] := '..';
-  end;
-  for I := Common to High(P.Parts) do
-  begin
-    SetLength(NP, Length(NP) + 1);
-    NP[High(NP)] := P.Parts[I];
-  end;
-  Result := MakePure(P.Kind, '', '', NP);
+  Result := nil;
+  SetLength(Result, Length(P.Parts));
+  for I := 0 to High(Result) do
+    Result[I] := PurePathParentsItem(P, I);
+end;
+
+function PurePathIsAbsolute(const P: TPurePath): Boolean;
+var
+  I: Integer;
+begin
+  if P.Kind = pkWindows then
+    Exit((P.Drv <> '') and (P.Root <> ''));
+  { optimisation in CPython: work with raw paths on POSIX }
+  for I := 0 to High(P.Raw) do
+    if StartsWith(P.Raw[I], '/') then
+      Exit(True);
+  Result := False;
+end;
+
+function PartitionHead(const S: string; C: Char): string;
+var
+  I: Integer;
+begin
+  I := Pos(C, S);
+  if I = 0 then
+    Result := S
+  else
+    Result := Copy(S, 1, I - 1);
+end;
+
+function IsWinReservedName(const N: string): Boolean;
+const
+  BASE: array[0..5] of string = ('CON', 'PRN', 'AUX', 'NUL', 'CONIN$',
+    'CONOUT$');
+  { '\xb9\xb2\xb3' upper-case to themselves; as UTF-8 }
+  DIG: array[0..11] of string = ('1', '2', '3', '4', '5', '6', '7', '8', '9',
+    #$C2#$B9, #$C2#$B2, #$C2#$B3);
+var
+  I: Integer;
+begin
+  for I := 0 to High(BASE) do
+    if N = BASE[I] then
+      Exit(True);
+  for I := 0 to High(DIG) do
+    if (N = 'COM' + DIG[I]) or (N = 'LPT' + DIG[I]) then
+      Exit(True);
+  Result := False;
+end;
+
+function PurePathIsReserved(const P: TPurePath): Boolean;
+var
+  Name: string;
+  I: Integer;
+begin
+  if (P.Kind = pkPosix) or (Length(P.Parts) = 0) then
+    Exit(False);
+  if StartsWith(P.Drv, '\\') then
+    Exit(False);
+  Name := PartitionHead(PartitionHead(P.Parts[High(P.Parts)], '.'), ':');
+  I := Length(Name);
+  while (I >= 1) and (Name[I] = ' ') do
+    Dec(I);
+  Name := Copy(Name, 1, I);
+  Result := IsWinReservedName(UpperAscii(Name));
 end;
 
 function PurePathIsRelativeTo(const P, Other: TPurePath): Boolean;
+var
+  I: Integer;
 begin
-  try
-    PurePathRelativeTo(P, Other, False);
-    Result := True;
-  except
-    on E: EPathLibError do
-      Result := False;
+  if PurePathEqual(Other, P) then
+    Exit(True);
+  for I := 0 to Length(P.Parts) - 1 do
+    if PurePathEqual(PurePathParentsItem(P, I), Other) then
+      Exit(True);
+  Result := False;
+end;
+
+function PurePathIsRelativeTo(const P: TPurePath;
+  const Other: string): Boolean;
+begin
+  Result := PurePathIsRelativeTo(P, PurePathNew(P.Kind, [Other]));
+end;
+
+function PurePathRelativeTo(const P, Other: TPurePath;
+  WalkUp: Boolean): TPurePath;
+var
+  Step, I: Integer;
+  Path: TPurePath;
+  Found: Boolean;
+  Parts: TStringArray;
+begin
+  Found := False;
+  Step := 0;
+  for Step := 0 to Length(Other.Parts) do
+  begin
+    if Step = 0 then
+      Path := Other
+    else
+      Path := PurePathParentsItem(Other, Step - 1);
+    if PurePathIsRelativeTo(P, Path) then
+    begin
+      Found := True;
+      Break;
+    end
+    else if not WalkUp then
+      raise EPathLibValueError.Create(PathPyRepr(PurePathToString(P)) +
+        ' is not in the subpath of ' + PathPyRepr(PurePathToString(Other)))
+    else if PurePathName(Path) = '..' then
+      raise EPathLibValueError.Create('''..'' segment in ' +
+        PathPyRepr(PurePathToString(Other)) + ' cannot be walked');
   end;
+  if not Found then
+    raise EPathLibValueError.Create(PathPyRepr(PurePathToString(P)) +
+      ' and ' + PathPyRepr(PurePathToString(Other)) +
+      ' have different anchors');
+  Parts := nil;
+  for I := 1 to Step do
+    Parts := Append(Parts, '..');
+  Parts := Concat2(Parts, Slice(P.Parts, Length(Path.Parts), Length(P.Parts)));
+  Result := PurePathNew(P.Kind, Parts);
+end;
+
+function PurePathRelativeTo(const P: TPurePath; const Other: string;
+  WalkUp: Boolean): TPurePath;
+begin
+  Result := PurePathRelativeTo(P, PurePathNew(P.Kind, [Other]), WalkUp);
+end;
+
+function PurePathParts(const P: TPurePath): TStringArray;
+begin
+  if (P.Drv <> '') or (P.Root <> '') then
+    Result := Concat2(OneStr(P.Drv + P.Root), P.Parts)
+  else
+    Result := Copy(P.Parts, 0, Length(P.Parts));
+end;
+
+{ ---- pattern helpers ---- }
+
+const
+  FNMATCH_PREFIX = '(?s:';
+  FNMATCH_SUFFIX = ')\Z';
+
+{ fnmatch.translate(pat)[_FNMATCH_SLICE] }
+function TranslateSliced(const Pat: string): string;
+var
+  T: string;
+begin
+  T := FnMatchTranslate(Pat);
+  Result := Copy(T, Length(FNMATCH_PREFIX) + 1,
+    Length(T) - Length(FNMATCH_PREFIX) - Length(FNMATCH_SUFFIX));
+end;
+
+function CaseFlag(CaseSensitive: Boolean): Integer;
+begin
+  if CaseSensitive then
+    Result := RE_NOFLAG
+  else
+    Result := RE_IGNORECASE;
+end;
+
+{ _compile_pattern_lines }
+function CompilePatternLines(const PatternLines: string;
+  CaseSensitive: Boolean): TRePattern;
+var
+  Parts: string;
+  I, Start: Integer;
+  Part: string;
+begin
+  Parts := '^';
+  Start := 1;
+  I := 1;
+  while Start <= Length(PatternLines) do
+  begin
+    I := Start;
+    while (I <= Length(PatternLines)) and (PatternLines[I] <> #10) do
+      Inc(I);
+    Part := Copy(PatternLines, Start, I - Start + 1);  { keeps the #10 }
+    Start := I + 1;
+    if Part = '*'#10 then
+      Part := '.+\n'
+    else if Part = '*' then
+      Part := '.+'
+    else
+      Part := TranslateSliced(Part);
+    Parts := Parts + Part;
+  end;
+  Parts := Parts + '\Z';
+  Result := ReCompile(Parts, RE_MULTILINE or CaseFlag(CaseSensitive));
+end;
+
+function ResolveCase(Kind: TPurePathKind; C: TPathCase): Boolean;
+begin
+  case C of
+    pcSensitive: Result := True;
+    pcInsensitive: Result := False;
+  else
+    Result := IsCaseSensitive(Kind);
+  end;
+end;
+
+function PurePathMatch(const P: TPurePath; const Pattern: string;
+  CaseSensitive: TPathCase): Boolean;
+var
+  PathPattern: TPurePath;
+  Pat: TRePattern;
+  M: TReMatch;
+begin
+  PathPattern := PurePathNew(P.Kind, [Pattern]);
+  Pat := CompilePatternLines(Lines(PathPattern),
+    ResolveCase(P.Kind, CaseSensitive));
+  if (PathPattern.Drv <> '') or (PathPattern.Root <> '') then
+    M := Pat.Match(Lines(P))
+  else if Length(PathPattern.Parts) > 0 then
+    M := Pat.Search(Lines(P))
+  else
+    raise EPathLibValueError.Create('empty pattern');
+  Result := M <> nil;
+  M.Free;
 end;
 
 function PurePathMatchCS(const P: TPurePath; const Pattern: string;
   CaseSensitive: Boolean): Boolean;
-var
-  Pat: TPurePath;
-  PatParts, SelfParts: TStringArray;
-  I, Offset: Integer;
-  A, B: string;
 begin
-  if P.Kind = pkWindows then
-    Pat := ParseWindows(Pattern)
+  if CaseSensitive then
+    Result := PurePathMatch(P, Pattern, pcSensitive)
   else
-    Pat := ParsePosix(Pattern);
-  PatParts := PurePathParts(Pat);
-  if Length(PatParts) = 0 then
-    raise EPathLibError.Create('empty pattern');
-  SelfParts := PurePathParts(P);
-  if Length(PatParts) > Length(SelfParts) then
-    Exit(False);
-  Offset := Length(SelfParts) - Length(PatParts);
-  for I := 0 to High(PatParts) do
-  begin
-    A := SelfParts[Offset + I];
-    B := PatParts[I];
-    if CaseSensitive then
-    begin
-      if not FnMatchCase(A, B) then
-        Exit(False);
-    end
-    else
-    begin
-      if not FnMatchCase(LowerAsciiStr(A), LowerAsciiStr(B)) then
-        Exit(False);
-    end;
+    Result := PurePathMatch(P, Pattern, pcInsensitive);
+end;
+
+{ ---- host layer: os.* ---- }
+
+function ErrnoText(Code: Integer): string;
+begin
+  case Code of
+    1: Result := 'Operation not permitted';
+    2: Result := 'No such file or directory';
+    5: Result := 'Input/output error';
+    9: Result := 'Bad file descriptor';
+    13: Result := 'Permission denied';
+    16: Result := 'Device or resource busy';
+    17: Result := 'File exists';
+    18: Result := 'Invalid cross-device link';
+    20: Result := 'Not a directory';
+    21: Result := 'Is a directory';
+    22: Result := 'Invalid argument';
+    28: Result := 'No space left on device';
+    30: Result := 'Read-only file system';
+    36: Result := 'File name too long';
+    39: Result := 'Directory not empty';
+    40: Result := 'Too many levels of symbolic links';
+    95: Result := 'Operation not supported';
+  else
+    Result := SysErrorMessage(Code);
   end;
-  Result := True;
 end;
 
-function PurePathMatch(const P: TPurePath; const Pattern: string): Boolean;
+function OsErr(Code: Integer; const F: string): EPathLibOSError;
 begin
-  Result := PurePathMatchCS(P, Pattern, P.Kind = pkPosix);
+  Result := EPathLibOSError.Create(Format('[Errno %d] %s: %s',
+    [Code, ErrnoText(Code), PathPyRepr(F)]));
+  Result.Errno := Code;
+  Result.Filename := F;
+  Result.HasFilename := True;
 end;
 
-function PurePathAsPosix(const P: TPurePath): string;
+function OsErr2(Code: Integer; const F, F2: string): EPathLibOSError;
 begin
-  Result := ReplaceCharAll(PurePathToString(P), '\', '/');
+  Result := EPathLibOSError.Create(Format('[Errno %d] %s: %s -> %s',
+    [Code, ErrnoText(Code), PathPyRepr(F), PathPyRepr(F2)]));
+  Result.Errno := Code;
+  Result.Filename := F;
+  Result.Filename2 := F2;
+  Result.HasFilename := True;
+  Result.HasFilename2 := True;
 end;
 
-function PurePathEqual(const A, B: TPurePath): Boolean;
-var
-  I: Integer;
+{$IFDEF WINDOWS}
+{ CPython's winerror_to_errno for the common codes }
+function WinToErrno(W: DWORD): Integer;
 begin
-  if A.Kind <> B.Kind then
-    Exit(False);
-  if A.Kind = pkWindows then
-  begin
-    if LowerAsciiStr(AnchorOf(A)) <> LowerAsciiStr(AnchorOf(B)) then
-      Exit(False);
-  end
-  else if AnchorOf(A) <> AnchorOf(B) then
-    Exit(False);
-  if Length(A.Parts) <> Length(B.Parts) then
-    Exit(False);
-  for I := 0 to High(A.Parts) do
-    if not PartEqualish(A, A.Parts[I], B.Parts[I]) then
-      Exit(False);
-  Result := True;
-end;
-
-{ ---- concrete host paths ---- }
-
-function HostKind: TPurePathKind;
-begin
-  {$IFDEF WINDOWS}
-  Result := pkWindows;
-  {$ELSE}
-  Result := pkPosix;
-  {$ENDIF}
-end;
-
-function PathCreate(const S: string): TPath;
-begin
-  if HostKind = pkWindows then
-    Result.Pure := ParseWindows(S)
+  case W of
+    2, 3, 15, 53, 67, 161, 206: Result := 2;
+    5, 19, 32, 33, 65, 82, 108: Result := 13;
+    80, 183: Result := 17;
+    145: Result := 39;
+    267: Result := 20;
+    17: Result := 18;
   else
-    Result.Pure := ParsePosix(S);
+    Result := 22;
+  end;
 end;
+
+function WinErr(W: DWORD; const F: string): EPathLibOSError;
+begin
+  Result := EPathLibOSError.Create(Format('[WinError %d] %s: %s',
+    [W, Trim(SysErrorMessage(W)), PathPyRepr(F)]));
+  Result.Errno := WinToErrno(W);
+  Result.WinError := W;
+  Result.Filename := F;
+  Result.HasFilename := True;
+end;
+
+function WinErr2(W: DWORD; const F, F2: string): EPathLibOSError;
+begin
+  Result := EPathLibOSError.Create(Format('[WinError %d] %s: %s -> %s',
+    [W, Trim(SysErrorMessage(W)), PathPyRepr(F), PathPyRepr(F2)]));
+  Result.Errno := WinToErrno(W);
+  Result.WinError := W;
+  Result.Filename := F;
+  Result.Filename2 := F2;
+  Result.HasFilename := True;
+  Result.HasFilename2 := True;
+end;
+{$ENDIF}
+
+{$IFDEF UNIX}
+type
+  PPasswdName = ^PChar;
+
+function c_getpwuid(Uid: LongWord): PPasswdName; cdecl;
+  external 'c' name 'getpwuid';
+function c_getgrgid(Gid: LongWord): PPasswdName; cdecl;
+  external 'c' name 'getgrgid';
+{ libc utime: os.utime(path, None).  BaseUnix.FpUtime dereferences a
+  nil buffer on aarch64 (utimensat emulation), so the libc call is
+  used; touch() ignores the errno. }
+function c_utime(Path: PChar; Times: Pointer): LongInt; cdecl;
+  external 'c' name 'utime';
+
+function StatToResult(const St: Stat): TStatResult;
+begin
+  Result.Mode := St.st_mode;
+  Result.Ino := St.st_ino;
+  Result.Dev := St.st_dev;
+  Result.NLink := St.st_nlink;
+  Result.Uid := St.st_uid;
+  Result.Gid := St.st_gid;
+  Result.Size := St.st_size;
+  Result.ATime := St.st_atime + St.st_atime_nsec / 1e9;
+  Result.MTime := St.st_mtime + St.st_mtime_nsec / 1e9;
+  Result.CTime := St.st_ctime + St.st_ctime_nsec / 1e9;
+end;
+{$ENDIF}
+
+{ os.stat(path, follow_symlinks=...) }
+function OsStat(const F: string; Follow: Boolean): TStatResult;
+{$IFDEF UNIX}
+var
+  St: Stat;
+  R: LongInt;
+begin
+  if Follow then
+    R := FpStat(F, St)
+  else
+    R := FpLstat(F, St);
+  if R <> 0 then
+    raise OsErr(fpgeterrno, F);
+  Result := StatToResult(St);
+end;
+{$ELSE}
+var
+  Data: TWin32FileAttributeData;
+  W: UnicodeString;
+  Mode: LongWord;
+begin
+  W := UnicodeString(F);
+  if not GetFileAttributesExW(PWideChar(W), GetFileExInfoStandard, @Data) then
+    raise WinErr(GetLastError, F);
+  Result := Default(TStatResult);
+  { attributes_to_mode }
+  if (Data.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+    Mode := S_IFDIR or $49   { 0o111 }
+  else
+    Mode := S_IFREG;
+  if (Data.dwFileAttributes and FILE_ATTRIBUTE_READONLY) <> 0 then
+    Mode := Mode or $124     { 0o444 }
+  else
+    Mode := Mode or $1B6;    { 0o666 }
+  Result.Mode := Mode;
+  Result.NLink := 1;
+  Result.Size := (Int64(Data.nFileSizeHigh) shl 32) or Data.nFileSizeLow;
+end;
+{$ENDIF}
+
+function IgnoreError(E: EPathLibOSError): Boolean;
+begin
+  Result := (E.Errno in [ENOENT_, ENOTDIR_, EBADF_, ELOOP_]) or
+    (E.WinError = 21) or (E.WinError = 123) or (E.WinError = 1921);
+end;
+
+function OsListDir(const F: string): TStringArray;
+{$IFDEF UNIX}
+var
+  D: pDir;
+  E: pDirent;
+  N: string;
+begin
+  Result := nil;
+  D := FpOpendir(F);
+  if D = nil then
+    raise OsErr(fpgeterrno, F);
+  try
+    repeat
+      E := FpReaddir(D^);
+      if E <> nil then
+      begin
+        N := StrPas(PChar(@E^.d_name[0]));
+        if (N <> '.') and (N <> '..') then
+          Result := Append(Result, N);
+      end;
+    until E = nil;
+  finally
+    FpClosedir(D^);
+  end;
+end;
+{$ELSE}
+var
+  SR: TSearchRec;
+  R: LongInt;
+  Dir: string;
+begin
+  Result := nil;
+  Dir := F;
+  if (Dir = '') then
+    Dir := '.';
+  if not DirectoryExists(Dir) then
+  begin
+    if FileExists(Dir) then
+      raise WinErr(267, F)
+    else
+      raise WinErr(3, F);
+  end;
+  R := FindFirst(IncludeTrailingPathDelimiter(Dir) + '*', faAnyFile, SR);
+  if R = 0 then
+  begin
+    repeat
+      if (SR.Name <> '.') and (SR.Name <> '..') then
+        Result := Append(Result, SR.Name);
+    until FindNext(SR) <> 0;
+    SysUtils.FindClose(SR);
+  end;
+end;
+{$ENDIF}
+
+{ os.scandir entry.is_dir(follow_symlinks) }
+function EntryIsDir(const F: string; Follow: Boolean): Boolean;
+var
+  St: TStatResult;
+begin
+  try
+    St := OsStat(F, Follow);
+    Result := (St.Mode and S_IFMT) = S_IFDIR;
+  except
+    on EPathLibOSError do
+      Result := False;
+  end;
+end;
+
+{ ---- Path ---- }
 
 function PathFromPure(const P: TPurePath): TPath;
 begin
   Result.Pure := P;
+end;
+
+function PathCreate(const S: string): TPath;
+begin
+  Result.Pure := PurePathNew(HostKind, [S]);
+end;
+
+function PathCreate(const Args: array of string): TPath;
+begin
+  Result.Pure := PurePathNew(HostKind, Args);
 end;
 
 function PathStr(const P: TPath): string;
@@ -809,454 +1442,1202 @@ begin
   Result := PurePathToString(P.Pure);
 end;
 
+function PathRepr(const P: TPath): string;
+begin
+  if P.Pure.Kind = pkWindows then
+    Result := 'WindowsPath('
+  else
+    Result := 'PosixPath(';
+  Result := Result + PathPyRepr(PurePathAsPosix(P.Pure)) + ')';
+end;
+
 function PathJoin(const P: TPath; const Other: string): TPath;
 begin
   Result.Pure := PurePathJoin(P.Pure, Other);
 end;
 
-function PathCurrentDir: TPath;
+function PathStat(const P: TPath; FollowSymlinks: Boolean): TStatResult;
 begin
-  if HostKind = pkWindows then
-    Result.Pure := ParseWindows(GetCurrentDir)
-  else
-    Result.Pure := ParsePosix(GetCurrentDir);
+  Result := OsStat(PathStr(P), FollowSymlinks);
 end;
 
-function PathHome: TPath;
-var
-  H: string;
+function PathLStat(const P: TPath): TStatResult;
 begin
-  H := GetEnvironmentVariable('HOME');
-  if H = '' then
-    raise EPathLibError.Create('Could not determine home directory');
-  Result := PathCreate(H);
+  Result := PathStat(P, False);
 end;
 
-function LexicalNorm(const S: string): string;
+function PathExists(const P: TPath; FollowSymlinks: Boolean): Boolean;
 begin
-  if HostKind = pkWindows then
-    Result := OsPath.NtPathLib.NormPath(S)
-  else
-    Result := OsPath.PosixPathLib.NormPath(S);
-end;
-
-function PathAbsolute(const P: TPath): TPath;
-var
-  S: string;
-begin
-  if PurePathIsAbsolute(P.Pure) then
-    Exit(P);
-  if HostKind = pkWindows then
-    S := OsPath.NtPathLib.AbsPath(PathStr(P))
-  else
-    S := OsPath.PosixPathLib.AbsPath(PathStr(P));
-  Result := PathCreate(S);
-end;
-
-function PathExpandUser(const P: TPath): TPath;
-var
-  S: string;
-begin
-  S := PathStr(P);
-  if (Length(S) >= 1) and (S[1] = '~') then
-  begin
-    if (Length(S) = 1) or (S[2] = '/') or (S[2] = '\') then
-      Result := PathCreate(PathStr(PathHome) + Copy(S, 2, Length(S) - 1))
-    else
-      raise EPathLibError.Create(
-        Format('Could not determine home directory for user in %s',
-          [ReprStr(S)]));
-  end
-  else
-    Result := P;
-end;
-
-function ReadLinkText(const S: string): string;
-{$IFNDEF WINDOWS}
-var
-  Buf: array[0..4095] of Byte;
-  N, L: Integer;
-begin
-  Result := '';
-  N := BaseUnix.FpReadlink(PChar(S), PChar(@Buf[0]), SizeOf(Buf));
-  if N < 0 then
-    Exit;
-  L := N;
-  SetLength(Result, L);
-  Move(Buf[0], Result[1], L);
-end;
-{$ELSE}
-begin
-  Result := '';
-end;
-{$ENDIF}
-
-function LongestSymlinkPrefix(const S: string): string;
-var
-  I: Integer;
-  Cand: string;
-begin
-  Result := '';
-  for I := Length(S) downto 2 do
-    if S[I] = '/' then
+  try
+    PathStat(P, FollowSymlinks);
+  except
+    on E: EPathLibOSError do
     begin
-      Cand := Copy(S, 1, I - 1);
-      if Cand = '' then
-        Continue;
-      if PathIsSymlink(PathCreate(Cand)) then
-        Exit(Cand);
+      if not IgnoreError(E) then
+        raise;
+      Exit(False);
     end;
-  if PathIsSymlink(PathCreate(S)) then
-    Result := S;
-end;
-
-function PathResolve(const P: TPath; Strict: Boolean = False): TPath;
-var
-  Iter, Prefix, Target, Rest, LinkDir: string;
-  SepPos, Guard: Integer;
-begin
-  Iter := PathStr(PathAbsolute(P));
-  Guard := 0;
-  while True do
-  begin
-    Prefix := LongestSymlinkPrefix(Iter);
-    if Prefix = '' then
-      Break;
-    Inc(Guard);
-    if Guard > 40 then
-      raise EPathLibError.Create(Format(
-        '[Errno 40] Too many levels of symbolic links: %s', [ReprStr(Iter)]));
-    Target := ReadLinkText(Prefix);
-    if Target = '' then
-      Break;
-    Rest := Copy(Iter, Length(Prefix) + 1, Length(Iter) - Length(Prefix));
-    if (Length(Target) > 0) and (Target[1] = '/') then
-      Iter := Target + Rest
-    else if (Length(Target) > 1) and (Target[2] = ':') then
-      Iter := Target + Rest
-    else
-    begin
-      SepPos := Length(Prefix);
-      while (SepPos > 1) and (Prefix[SepPos] <> '/') and
-        (Prefix[SepPos] <> '\') do
-        Dec(SepPos);
-      LinkDir := Copy(Prefix, 1, SepPos - 1);
-      if LinkDir = '' then
-        LinkDir := '/';
-      Iter := LinkDir + '/' + Target + Rest;
-    end;
-    Iter := LexicalNorm(Iter);
   end;
-  Iter := LexicalNorm(Iter);
-  if Strict and not PathExists(PathCreate(Iter)) then
-    raise EPathLibError.Create(Format(
-      '[Errno 2] No such file or directory: %s', [ReprStr(Iter)]));
-  Result := PathCreate(Iter);
+  Result := True;
 end;
 
-{ ---- filesystem probes ---- }
-
-function StatMode(const S: string; Follow: Boolean): Integer;
-{$IFNDEF WINDOWS}
-var
-  St: BaseUnix.Stat;
-  R: Integer;
+function ModeTest(const P: TPath; Fmt: LongWord; Follow: Boolean): Boolean;
 begin
-  Result := -1;
-  if Follow then
-    R := BaseUnix.FpStat(S, St)
-  else
-    R := BaseUnix.FpLstat(S, St);
-  if R <> 0 then
-    Exit;
-  Result := Integer(St.st_mode);
-end;
-{$ELSE}
-begin
-  Result := -1;
-end;
-{$ENDIF}
-
-function PathExists(const P: TPath): Boolean;
-begin
-  {$IFDEF WINDOWS}
-  Result := FileExists(PathStr(P)) or DirectoryExists(PathStr(P));
-  {$ELSE}
-  Result := StatMode(PathStr(P), True) >= 0;
-  {$ENDIF}
-end;
-
-function PathIsFile(const P: TPath): Boolean;
-var
-  M: Integer;
-begin
-  M := StatMode(PathStr(P), True);
-  if M >= 0 then
-    Exit((M and $F000) = $8000);
-  Result := FileExists(PathStr(P)) and not DirectoryExists(PathStr(P));
+  try
+    Result := (PathStat(P, Follow).Mode and S_IFMT) = Fmt;
+  except
+    on E: EPathLibOSError do
+    begin
+      if not IgnoreError(E) then
+        raise;
+      Result := False;
+    end;
+  end;
 end;
 
 function PathIsDir(const P: TPath): Boolean;
-var
-  M: Integer;
 begin
-  M := StatMode(PathStr(P), True);
-  if M >= 0 then
-    Exit((M and $F000) = $4000);
-  Result := DirectoryExists(PathStr(P));
+  Result := ModeTest(P, S_IFDIR, True);
+end;
+
+function PathIsFile(const P: TPath): Boolean;
+begin
+  Result := ModeTest(P, S_IFREG, True);
 end;
 
 function PathIsSymlink(const P: TPath): Boolean;
-var
-  M: Integer;
 begin
-  M := StatMode(PathStr(P), False);
-  if M >= 0 then
-    Exit((M and $F000) = $A000);
+  Result := ModeTest(P, S_IFLNK, False);
+end;
+
+function PathIsBlockDevice(const P: TPath): Boolean;
+begin
+  Result := ModeTest(P, S_IFBLK, True);
+end;
+
+function PathIsCharDevice(const P: TPath): Boolean;
+begin
+  Result := ModeTest(P, S_IFCHR, True);
+end;
+
+function PathIsFifo(const P: TPath): Boolean;
+begin
+  Result := ModeTest(P, S_IFIFO, True);
+end;
+
+function PathIsSocket(const P: TPath): Boolean;
+begin
+  Result := ModeTest(P, S_IFSOCK, True);
+end;
+
+function PathIsJunction(const P: TPath): Boolean;
+begin
+  { posixpath.isjunction is always False; junctions are not detected on
+    Windows (see the header) }
   Result := False;
 end;
 
-function PathStatSize(const P: TPath): Int64;
+{ posix realpath with strict; Ok=False for an unresolved loop }
+function PosixJoinRealPath(Path, Rest: string; Strict: Boolean;
+  Seen: TStringList; out Ok: Boolean): string; forward;
+
+function PosixRealPath(const FileName: string; Strict: Boolean): string;
 var
-  SR: TSearchRec;
+  Seen: TStringList;
+  Ok: Boolean;
 begin
-  if FindFirst(PathStr(P), faAnyFile, SR) = 0 then
-  begin
-    Result := SR.Size;
-    FindClose(SR);
-  end
-  else
-    Result := -1;
+  Seen := TStringList.Create;
+  try
+    Seen.NameValueSeparator := #1;
+    Seen.CaseSensitive := True;
+    Result := PosixJoinRealPath('', FileName, Strict, Seen, Ok);
+  finally
+    Seen.Free;
+  end;
+  Result := PosixPathLib.AbsPath(Result);
 end;
 
-function ErrnoMessage(const Path: string): string;
+function PosixJoinRealPath(Path, Rest: string; Strict: Boolean;
+  Seen: TStringList; out Ok: Boolean): string;
 var
-  ErrNo: Integer;
+  Name, NewPath, Target: string;
+  P, Idx: Integer;
+  IsLink: Boolean;
+  Pair: TStringPair;
+  St: TStatResult;
 begin
-  {$IFDEF WINDOWS}
-  ErrNo := GetLastOSError;
-  {$ELSE}
-  ErrNo := BaseUnix.FpGetErrno;
-  {$ENDIF}
-  Result := Format('[Errno %d] %s: %s',
-    [ErrNo, SysErrorMessage(ErrNo), ReprStr(Path)]);
+  Ok := True;
+  if PosixPathLib.IsAbs(Rest) then
+  begin
+    Rest := Copy(Rest, 2, MaxInt);
+    Path := '/';
+  end;
+  while Rest <> '' do
+  begin
+    P := Pos('/', Rest);
+    if P = 0 then
+    begin
+      Name := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Name := Copy(Rest, 1, P - 1);
+      Rest := Copy(Rest, P + 1, MaxInt);
+    end;
+    if (Name = '') or (Name = '.') then
+      Continue;
+    if Name = '..' then
+    begin
+      if Path <> '' then
+      begin
+        Pair := PosixPathLib.Split(Path);
+        Path := Pair.Head;
+        if Pair.Tail = '..' then
+          Path := PosixPathLib.Join([Path, '..', '..']);
+      end
+      else
+        Path := '..';
+      Continue;
+    end;
+    NewPath := PosixPathLib.Join([Path, Name]);
+    try
+      St := OsStat(NewPath, False);
+      IsLink := (St.Mode and S_IFMT) = S_IFLNK;
+    except
+      on E: EPathLibOSError do
+      begin
+        if Strict then
+          raise;
+        IsLink := False;
+      end;
+    end;
+    if not IsLink then
+    begin
+      Path := NewPath;
+      Continue;
+    end;
+    Idx := Seen.IndexOfName(NewPath);
+    if Idx >= 0 then
+    begin
+      Path := Seen.ValueFromIndex[Idx];
+      if Path <> #0 then
+        Continue;
+      if Strict then
+        OsStat(NewPath, True)   { raises ELOOP }
+      else
+      begin
+        Ok := False;
+        Exit(PosixPathLib.Join([NewPath, Rest]));
+      end;
+    end;
+    Seen.Add(NewPath + Seen.NameValueSeparator + #0);
+    Target := '';
+    {$IFDEF UNIX}
+    Target := FpReadLink(NewPath);
+    {$ENDIF}
+    Path := PosixJoinRealPath(Path, Target, Strict, Seen, Ok);
+    if not Ok then
+      Exit(PosixPathLib.Join([Path, Rest]));
+    Idx := Seen.IndexOfName(NewPath);
+    Seen[Idx] := NewPath + Seen.NameValueSeparator + Path;
+  end;
+  Result := Path;
 end;
+
+function PathIsMount(const P: TPath): Boolean;
+var
+  S1, S2: TStatResult;
+  F, Parent: string;
+begin
+  F := PathStr(P);
+  if P.Pure.Kind = pkWindows then
+  begin
+    { ntpath.ismount: a drive root or a UNC share root }
+    Result := (P.Pure.Root <> '') and (Length(P.Pure.Parts) = 0);
+    Exit;
+  end;
+  try
+    S1 := OsStat(F, False);
+  except
+    on EPathLibOSError do
+      Exit(False);
+  end;
+  if (S1.Mode and S_IFMT) = S_IFLNK then
+    Exit(False);
+  Parent := PosixRealPath(PosixPathLib.Join([F, '..']), False);
+  try
+    S2 := OsStat(Parent, False);
+  except
+    on EPathLibOSError do
+      Exit(False);
+  end;
+  if S1.Dev <> S2.Dev then
+    Exit(True);
+  Result := S1.Ino = S2.Ino;
+end;
+
+function SameStat(const A, B: TStatResult): Boolean;
+begin
+  Result := (A.Ino = B.Ino) and (A.Dev = B.Dev);
+end;
+
+function PathSameFile(const P, Other: TPath): Boolean;
+var
+  St: TStatResult;
+begin
+  St := PathStat(P);
+  Result := SameStat(St, PathStat(Other));
+end;
+
+function PathSameFile(const P: TPath; const Other: string): Boolean;
+var
+  St: TStatResult;
+begin
+  St := PathStat(P);
+  Result := SameStat(St, PathStat(PathFromPure(PurePathNew(P.Pure.Kind,
+    [Other]))));
+end;
+
+function PathStatSize(const P: TPath): Int64;
+begin
+  Result := PathStat(P).Size;
+end;
+
+{ io.open(path, 'rb') / 'wb' }
+{$IFDEF UNIX}
+function OsOpen(const F: string; Flags: LongInt; Mode: LongWord): LongInt;
+begin
+  Result := FpOpen(F, Flags, Mode);
+  if Result < 0 then
+    raise OsErr(fpgeterrno, F);
+end;
+{$ENDIF}
 
 function PathReadBytes(const P: TPath): TByteArray;
 var
+  F: string;
+{$IFDEF UNIX}
+  Fd: LongInt;
+  St: Stat;
+  Buf: array[0..65535] of Byte;
+  N: TSsize;
+  L: Integer;
+{$ELSE}
   FS: TFileStream;
-  N: Int64;
+{$ENDIF}
 begin
+  F := PathStr(P);
   Result := nil;
-  FS := TFileStream.Create(PathStr(P), fmOpenRead or fmShareDenyNone);
+  {$IFDEF UNIX}
+  Fd := OsOpen(F, O_RDONLY, 0);
   try
-    N := FS.Size;
-    SetLength(Result, N);
-    if N > 0 then
-      FS.ReadBuffer(Result[0], N);
+    if (FpFStat(Fd, St) = 0) and fpS_ISDIR(St.st_mode) then
+      raise OsErr(21, F);
+    repeat
+      N := FpRead(Fd, Buf[0], SizeOf(Buf));
+      if N < 0 then
+        raise OsErr(fpgeterrno, F);
+      if N > 0 then
+      begin
+        L := Length(Result);
+        SetLength(Result, L + N);
+        System.Move(Buf[0], Result[L], N);
+      end;
+    until N = 0;
+  finally
+    FpClose(Fd);
+  end;
+  {$ELSE}
+  if DirectoryExists(F) then
+    raise WinErr2(5, F, '') ;
+  try
+    FS := TFileStream.Create(F, fmOpenRead or fmShareDenyNone);
+  except
+    on E: EFOpenError do
+      raise WinErr(GetLastError, F);
+  end;
+  try
+    SetLength(Result, FS.Size);
+    if FS.Size > 0 then
+      FS.ReadBuffer(Result[0], FS.Size);
   finally
     FS.Free;
   end;
+  {$ENDIF}
 end;
 
-procedure PathWriteBytes(const P: TPath; const Data: TByteArray);
+{ the strict UTF-8 decoder's checks and messages }
+procedure CheckUtf8(const T: string);
 var
-  FS: TFileStream;
+  I, N, K, Need: Integer;
+  B, Lo, Hi: Byte;
+
+  procedure Fail(const Msg: string; EndPos: Integer);
+  begin
+    if EndPos > I then
+      raise EPathLibUnicodeDecodeError.Create(Format(
+        '''utf-8'' codec can''t decode bytes in position %d-%d: %s',
+        [I - 1, EndPos - 1, Msg]))
+    else
+      raise EPathLibUnicodeDecodeError.Create(Format(
+        '''utf-8'' codec can''t decode byte 0x%s in position %d: %s',
+        [LowerCase(IntToHex(Ord(T[I]), 2)), I - 1, Msg]));
+  end;
+
 begin
-  FS := TFileStream.Create(PathStr(P), fmCreate);
-  try
-    if Length(Data) > 0 then
-      FS.WriteBuffer(Data[0], Length(Data));
-  finally
-    FS.Free;
+  N := Length(T);
+  I := 1;
+  while I <= N do
+  begin
+    B := Ord(T[I]);
+    if B < $80 then
+    begin
+      Inc(I);
+      Continue;
+    end;
+    Lo := $80;
+    Hi := $BF;
+    case B of
+      $C2..$DF: Need := 1;
+      $E0: begin Need := 2; Lo := $A0; end;
+      $E1..$EC, $EE, $EF: Need := 2;
+      $ED: begin Need := 2; Hi := $9F; end;
+      $F0: begin Need := 3; Lo := $90; end;
+      $F1..$F3: Need := 3;
+      $F4: begin Need := 3; Hi := $8F; end;
+    else
+      Fail('invalid start byte', I);
+      Need := 0;
+    end;
+    for K := 1 to Need do
+    begin
+      if I + K > N then
+        Fail('unexpected end of data', I + K - 1);
+      B := Ord(T[I + K]);
+      if (K = 1) and ((B < Lo) or (B > Hi)) then
+        Fail('invalid continuation byte', I);
+      if (K > 1) and ((B < $80) or (B > $BF)) then
+        Fail('invalid continuation byte', I);
+    end;
+    Inc(I, Need + 1);
   end;
 end;
 
 function PathReadText(const P: TPath): string;
 var
   B: TByteArray;
-  I: Integer;
+  T: string;
+  I, J: Integer;
 begin
   B := PathReadBytes(P);
-  SetLength(Result, Length(B));
-  for I := 0 to High(B) do
-    Result[I + 1] := Chr(B[I]);
+  T := '';
+  SetLength(T, Length(B));
+  if Length(B) > 0 then
+    System.Move(B[0], T[1], Length(B));
+  CheckUtf8(T);
+  { universal newlines }
+  Result := '';
+  SetLength(Result, Length(T));
+  J := 0;
+  I := 1;
+  while I <= Length(T) do
+  begin
+    Inc(J);
+    if T[I] = #13 then
+    begin
+      Result[J] := #10;
+      if (I < Length(T)) and (T[I + 1] = #10) then
+        Inc(I);
+    end
+    else
+      Result[J] := T[I];
+    Inc(I);
+  end;
+  SetLength(Result, J);
 end;
 
-procedure PathWriteText(const P: TPath; const Text: string);
+function PathWriteBytes(const P: TPath; const Data: TByteArray): Integer;
 var
+  F: string;
+{$IFDEF UNIX}
+  Fd: LongInt;
+  Done: Integer;
+  N: TSsize;
+{$ELSE}
   FS: TFileStream;
+{$ENDIF}
 begin
-  FS := TFileStream.Create(PathStr(P), fmCreate);
+  F := PathStr(P);
+  {$IFDEF UNIX}
+  Fd := OsOpen(F, O_WRONLY or O_CREAT or O_TRUNC, $1B6);
   try
-    if Length(Text) > 0 then
-      FS.WriteBuffer(Text[1], Length(Text));
+    Done := 0;
+    while Done < Length(Data) do
+    begin
+      N := FpWrite(Fd, Data[Done], Length(Data) - Done);
+      if N < 0 then
+        raise OsErr(fpgeterrno, F);
+      Inc(Done, N);
+    end;
+  finally
+    FpClose(Fd);
+  end;
+  {$ELSE}
+  if DirectoryExists(F) then
+    raise WinErr(5, F);
+  try
+    FS := TFileStream.Create(F, fmCreate);
+  except
+    on E: EFCreateError do
+      raise WinErr(GetLastError, F);
+  end;
+  try
+    if Length(Data) > 0 then
+      FS.WriteBuffer(Data[0], Length(Data));
   finally
     FS.Free;
   end;
+  {$ENDIF}
+  Result := Length(Data);
 end;
 
-function PathIterDir(const P: TPath): TStringArray;
+function PathWriteText(const P: TPath; const Text: string): Integer;
 var
-  SR: TSearchRec;
-  Found: Integer;
-begin
-  Result := nil;
-  Found := FindFirst(PathStr(P) + '/*', faAnyFile, SR);
-  while Found = 0 do
-  begin
-    if (SR.Name <> '.') and (SR.Name <> '..') then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := SR.Name;
-    end;
-    Found := FindNext(SR);
-  end;
-  FindClose(SR);
-end;
-
-function PathGlob(const P: TPath; const Pattern: string): TStringArray;
-var
-  Rec: Boolean;
-  Raw: TStringArray;
+  B: TByteArray;
   I: Integer;
-  Base, S: string;
-  Sep: Char;
 begin
-  Rec := Pos('**', Pattern) > 0;
-  Raw := Glob.Glob(Pattern, PathStr(P), Rec, False);
-  Base := PathStr(P);
-  Sep := PurePathSep(P.Pure);
+  B := nil;
+  SetLength(B, Length(Text));
+  if Length(Text) > 0 then
+    System.Move(Text[1], B[0], Length(Text));
+  PathWriteBytes(P, B);
+  { the number of characters written }
+  Result := 0;
+  for I := 1 to Length(Text) do
+    if (Ord(Text[I]) and $C0) <> $80 then
+      Inc(Result);
+end;
+
+{ _make_child_relpath }
+function MakeChildRelPath(const P: TPath; const Name: string): TPath;
+var
+  PathStr_: string;
+begin
+  PathStr_ := PathStr(P);
+  if Length(P.Pure.Parts) > 0 then
+    PathStr_ := PathStr_ + SepOf(P.Pure.Kind) + Name
+  else if PathStr_ <> '.' then
+    PathStr_ := PathStr_ + Name
+  else
+    PathStr_ := Name;
+  Result.Pure.Kind := P.Pure.Kind;
+  Result.Pure.Raw := OneStr(PathStr_);
+  Result.Pure.Drv := P.Pure.Drv;
+  Result.Pure.Root := P.Pure.Root;
+  Result.Pure.Parts := Append(P.Pure.Parts, Name);
+end;
+
+function PathIterDir(const P: TPath): TPathArray;
+var
+  Names: TStringArray;
+  I: Integer;
+begin
+  Names := OsListDir(PathStr(P));
   Result := nil;
-  for I := 0 to High(Raw) do
+  SetLength(Result, Length(Names));
+  for I := 0 to High(Names) do
+    Result[I] := MakeChildRelPath(P, Names[I]);
+end;
+
+{ ---- walk ---- }
+
+type
+  TWalkItem = record
+    IsTuple: Boolean;
+    Path: TPath;
+    Entry: TWalkEntry;
+  end;
+
+function PathWalk(const P: TPath; TopDown: Boolean; FollowSymlinks: Boolean;
+  Hook: TPathWalkHook; OnError: TPathWalkErrorHook;
+  Data: Pointer): TWalkEntries;
+var
+  Stack: array of TWalkItem;
+  Item: TWalkItem;
+  Names, DirNames, FileNames: TStringArray;
+  E: TWalkEntry;
+  I, N: Integer;
+  Ok: Boolean;
+  Path: TPath;
+
+  procedure Push(const It: TWalkItem);
   begin
-    if (Raw[I] = Base) or
-      (Copy(Raw[I], 1, Length(Base) + 1) = Base + Sep) or
-      (Copy(Raw[I], 1, Length(Base) + 1) = Base + '/') then
-      S := Raw[I]
+    SetLength(Stack, Length(Stack) + 1);
+    Stack[High(Stack)] := It;
+  end;
+
+  procedure Yield(const En: TWalkEntry);
+  begin
+    N := Length(Result);
+    SetLength(Result, N + 1);
+    Result[N] := En;
+  end;
+
+begin
+  Result := nil;
+  Stack := nil;
+  Item := Default(TWalkItem);
+  Item.Path := P;
+  Push(Item);
+  while Length(Stack) > 0 do
+  begin
+    Item := Stack[High(Stack)];
+    SetLength(Stack, Length(Stack) - 1);
+    if Item.IsTuple then
+    begin
+      Yield(Item.Entry);
+      Continue;
+    end;
+    Path := Item.Path;
+    Ok := True;
+    Names := nil;
+    try
+      Names := OsListDir(PathStr(Path));
+    except
+      on Er: EPathLibOSError do
+      begin
+        if Assigned(OnError) then
+          OnError(Data, Er);
+        Ok := False;
+      end;
+    end;
+    if not Ok then
+      Continue;
+    DirNames := nil;
+    FileNames := nil;
+    for I := 0 to High(Names) do
+      if EntryIsDir(PathStr(MakeChildRelPath(Path, Names[I])),
+        FollowSymlinks) then
+        DirNames := Append(DirNames, Names[I])
+      else
+        FileNames := Append(FileNames, Names[I]);
+    E.DirPath := Path;
+    E.FileNames := FileNames;
+    if TopDown then
+    begin
+      if Assigned(Hook) then
+        Hook(Data, Path, DirNames);
+      E.DirNames := DirNames;
+      Yield(E);
+    end
     else
-      S := Base + Sep + Raw[I];
-    { Re-parse with the host flavour, as CPython yields Path objects:
-      on Windows a pattern such as 'sub/*.txt' gives 'sub\file.txt'. }
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := PathStr(PathCreate(S));
+    begin
+      E.DirNames := DirNames;
+      Item := Default(TWalkItem);
+      Item.IsTuple := True;
+      Item.Entry := E;
+      Push(Item);
+    end;
+    for I := High(DirNames) downto 0 do
+    begin
+      Item := Default(TWalkItem);
+      Item.Path := MakeChildRelPath(Path, DirNames[I]);
+      Push(Item);
+    end;
   end;
 end;
 
-function PathRGlob(const P: TPath; const Pattern: string): TStringArray;
+{ ---- glob selectors ---- }
+
+type
+  TSelKind = (skTerminating, skParent, skWildcard, skRecursive,
+    skDoubleRecursive);
+
+  TSelector = class
+    Kind: TSelKind;
+    DirOnly: Boolean;
+    Successor: TSelector;
+    Match: TRePattern;
+    destructor Destroy; override;
+    procedure SelectFrom(const ParentPath: TPath; var Out_: TPathArray);
+    procedure Select(const ParentPath: TPath; var Out_: TPathArray);
+  end;
+
+destructor TSelector.Destroy;
 begin
-  Result := PathGlob(P, '**/' + Pattern);
+  Successor.Free;
+  inherited Destroy;
 end;
 
-procedure PathMkDir(const P: TPath; Parents: Boolean = False;
-  ExistOk: Boolean = False);
+procedure AddPath(var A: TPathArray; const P: TPath);
+begin
+  SetLength(A, Length(A) + 1);
+  A[High(A)] := P;
+end;
+
+{ _make_selector }
+function MakeSelector(const PatternParts: TStringArray; Kind: TPurePathKind;
+  CaseSensitive: TPathCase): TSelector;
+var
+  Pat: string;
+  ChildIdx, I: Integer;
+  ChildParts: TStringArray;
+  HasDouble: Boolean;
+begin
+  Pat := PatternParts[0];
+  Result := TSelector.Create;
+  if Pat = '' then
+  begin
+    Result.Kind := skTerminating;
+    Exit;
+  end;
+  try
+    if Pat = '**' then
+    begin
+      ChildIdx := 1;
+      while (ChildIdx < Length(PatternParts)) and
+        (PatternParts[ChildIdx] = '**') do
+        Inc(ChildIdx);
+      ChildParts := Slice(PatternParts, ChildIdx, Length(PatternParts));
+      HasDouble := False;
+      for I := 0 to High(ChildParts) do
+        if ChildParts[I] = '**' then
+          HasDouble := True;
+      if HasDouble then
+        Result.Kind := skDoubleRecursive
+      else
+        Result.Kind := skRecursive;
+    end
+    else
+    begin
+      ChildParts := Slice(PatternParts, 1, Length(PatternParts));
+      if Pat = '..' then
+        Result.Kind := skParent
+      else if Pos('**', Pat) > 0 then
+        raise EPathLibValueError.Create(
+          'Invalid pattern: ''**'' can only be an entire path component')
+      else
+        Result.Kind := skWildcard;
+    end;
+    { _Selector.__init__ }
+    if Length(ChildParts) > 0 then
+    begin
+      Result.Successor := MakeSelector(ChildParts, Kind, CaseSensitive);
+      Result.DirOnly := True;
+    end
+    else
+    begin
+      Result.Successor := TSelector.Create;
+      Result.Successor.Kind := skTerminating;
+      Result.DirOnly := False;
+    end;
+    if Result.Kind = skWildcard then
+      Result.Match := ReCompile(FnMatchTranslate(Pat),
+        CaseFlag(ResolveCase(Kind, CaseSensitive)));
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+{ _Selector.select_from }
+procedure TSelector.SelectFrom(const ParentPath: TPath; var Out_: TPathArray);
+begin
+  if Kind = skTerminating then
+  begin
+    Select(ParentPath, Out_);
+    Exit;
+  end;
+  if not PathIsDir(ParentPath) then
+    Exit;
+  Select(ParentPath, Out_);
+end;
+
+{ _select_from }
+procedure TSelector.Select(const ParentPath: TPath; var Out_: TPathArray);
+var
+  Names: TStringArray;
+  I, J, K: Integer;
+  Ok, Dup: Boolean;
+  M: TReMatch;
+  Child: TPath;
+  Starts: TPathArray;
+  Walked: TWalkEntries;
+  Sub: TPathArray;
+begin
+  case Kind of
+    skTerminating:
+      AddPath(Out_, ParentPath);
+    skParent:
+      Successor.Select(MakeChildRelPath(ParentPath, '..'), Out_);
+    skWildcard:
+      begin
+        Ok := True;
+        Names := nil;
+        try
+          Names := OsListDir(PathStr(ParentPath));
+        except
+          on EPathLibOSError do
+            Ok := False;
+        end;
+        if not Ok then
+          Exit;
+        for I := 0 to High(Names) do
+        begin
+          Child := MakeChildRelPath(ParentPath, Names[I]);
+          if DirOnly and not EntryIsDir(PathStr(Child), True) then
+            Continue;
+          M := Match.Match(Names[I]);
+          if M <> nil then
+          begin
+            M.Free;
+            Successor.Select(Child, Out_);
+          end;
+        end;
+      end;
+    skRecursive, skDoubleRecursive:
+      begin
+        { _iterate_directories }
+        Starts := nil;
+        AddPath(Starts, ParentPath);
+        Walked := PathWalk(ParentPath);
+        for I := 0 to High(Walked) do
+          for J := 0 to High(Walked[I].DirNames) do
+            AddPath(Starts, MakeChildRelPath(Walked[I].DirPath,
+              Walked[I].DirNames[J]));
+        if Kind = skRecursive then
+        begin
+          for I := 0 to High(Starts) do
+            Successor.Select(Starts[I], Out_);
+        end
+        else
+        begin
+          Sub := nil;
+          for I := 0 to High(Starts) do
+            Successor.Select(Starts[I], Sub);
+          for I := 0 to High(Sub) do
+          begin
+            Dup := False;
+            for K := 0 to I - 1 do
+              if PurePathEqual(Sub[K].Pure, Sub[I].Pure) then
+              begin
+                Dup := True;
+                Break;
+              end;
+            if not Dup then
+              AddPath(Out_, Sub[I]);
+          end;
+        end;
+      end;
+  end;
+end;
+
+function RunSelector(const P: TPath; const Parts: TStringArray;
+  CaseSensitive: TPathCase): TPathArray;
+var
+  Sel: TSelector;
+begin
+  Result := nil;
+  Sel := MakeSelector(Parts, P.Pure.Kind, CaseSensitive);
+  try
+    Sel.SelectFrom(P, Result);
+  finally
+    Sel.Free;
+  end;
+end;
+
+function IsSepChar(Kind: TPurePathKind; C: Char): Boolean;
+begin
+  Result := (C = SepOf(Kind)) or ((Kind = pkWindows) and (C = '/'));
+end;
+
+function PathGlob(const P: TPath; const Pattern: string;
+  CaseSensitive: TPathCase): TPathArray;
+var
+  Drv, Root: string;
+  Parts: TStringArray;
+begin
+  if Pattern = '' then
+    raise EPathLibValueError.Create('Unacceptable pattern: ' +
+      PathPyRepr(Pattern));
+  ParsePath(P.Pure.Kind, Pattern, Drv, Root, Parts);
+  if (Drv <> '') or (Root <> '') then
+    raise EPathLibNotImplementedError.Create(
+      'Non-relative patterns are unsupported');
+  if IsSepChar(P.Pure.Kind, Pattern[Length(Pattern)]) then
+    Parts := Append(Parts, '');
+  if Length(Parts) = 0 then
+    Parts := OneStr('');   { pattern_parts[0] of an empty list }
+  Result := RunSelector(P, Parts, CaseSensitive);
+end;
+
+function PathRGlob(const P: TPath; const Pattern: string;
+  CaseSensitive: TPathCase): TPathArray;
+var
+  Drv, Root: string;
+  Parts: TStringArray;
+begin
+  ParsePath(P.Pure.Kind, Pattern, Drv, Root, Parts);
+  if (Drv <> '') or (Root <> '') then
+    raise EPathLibNotImplementedError.Create(
+      'Non-relative patterns are unsupported');
+  if (Pattern <> '') and IsSepChar(P.Pure.Kind, Pattern[Length(Pattern)]) then
+    Parts := Append(Parts, '');
+  Result := RunSelector(P, Concat2(OneStr('**'), Parts), CaseSensitive);
+end;
+
+{ ---- cwd, home, absolute, resolve ---- }
+
+function HostGetCwd: string;
+begin
+  Result := GetCurrentDir;
+end;
+
+function PathAbsolute(const P: TPath): TPath;
+var
+  Cwd: string;
+begin
+  if PurePathIsAbsolute(P.Pure) then
+    Exit(P);
+  if P.Pure.Drv <> '' then
+    Cwd := Flav(P.Pure.Kind).AbsPath(P.Pure.Drv)
+  else
+  begin
+    Cwd := HostGetCwd;
+    if (P.Pure.Root = '') and (Length(P.Pure.Parts) = 0) then
+    begin
+      Result.Pure := PurePathNew(P.Pure.Kind, [Cwd]);
+      Exit;
+    end;
+  end;
+  Result.Pure := PurePathNew(P.Pure.Kind, Concat2(OneStr(Cwd), P.Pure.Raw));
+end;
+
+function PathCurrentDir: TPath;
+var
+  Empty: TPath;
+begin
+  Empty.Pure := PurePathNew(HostKind, []);
+  Result := PathAbsolute(Empty);
+end;
+
+procedure CheckEloop(E: EPathLibOSError);
+begin
+  if (E.Errno = ELOOP_) or (E.WinError = 1921) then
+    raise EPathLibRuntimeError.Create('Symlink loop from ' +
+      PathPyRepr(E.Filename));
+end;
+
+function PathResolve(const P: TPath; Strict: Boolean): TPath;
 var
   S: string;
+begin
+  try
+    if P.Pure.Kind = pkWindows then
+      S := NtPathLib.AbsPath(PathStr(P))
+    else
+      S := PosixRealPath(PathStr(P), Strict);
+  except
+    on E: EPathLibOSError do
+    begin
+      CheckEloop(E);
+      raise;
+    end;
+  end;
+  Result.Pure := PurePathNew(P.Pure.Kind, [S]);
+  if Strict and (P.Pure.Kind = pkWindows) then
+    PathStat(Result);
+  if not Strict then
+    try
+      PathStat(Result);
+    except
+      on E: EPathLibOSError do
+        CheckEloop(E);
+    end;
+end;
+
+function PathOwner(const P: TPath): string;
+{$IFDEF UNIX}
+var
+  R: PPasswdName;
+  Uid: LongWord;
+begin
+  Uid := PathStat(P).Uid;
+  R := c_getpwuid(Uid);
+  if R = nil then
+    raise EPathLibKeyError.Create('''getpwuid(): uid not found: ' +
+      IntToStr(Uid) + '''');
+  Result := StrPas(R^);
+end;
+{$ELSE}
+begin
+  raise EPathLibNotImplementedError.Create(
+    'Path.owner() is unsupported on this system');
+end;
+{$ENDIF}
+
+function PathGroup(const P: TPath): string;
+{$IFDEF UNIX}
+var
+  R: PPasswdName;
+  Gid: LongWord;
+begin
+  Gid := PathStat(P).Gid;
+  R := c_getgrgid(Gid);
+  if R = nil then
+    raise EPathLibKeyError.Create('''getgrgid(): gid not found: ' +
+      IntToStr(Gid) + '''');
+  Result := StrPas(R^);
+end;
+{$ELSE}
+begin
+  raise EPathLibNotImplementedError.Create(
+    'Path.group() is unsupported on this system');
+end;
+{$ENDIF}
+
+function PathReadLink(const P: TPath): TPath;
+{$IFDEF UNIX}
+var
+  F, T: string;
+  St: Stat;
+begin
+  F := PathStr(P);
+  if FpLstat(F, St) <> 0 then
+    raise OsErr(fpgeterrno, F);
+  if not fpS_ISLNK(St.st_mode) then
+    raise OsErr(22, F);
+  T := FpReadLink(F);
+  Result.Pure := PurePathNew(P.Pure.Kind, [T]);
+end;
+{$ELSE}
+begin
+  raise EPathLibNotImplementedError.Create(
+    'os.readlink() not available on this system');
+end;
+{$ENDIF}
+
+procedure PathTouch(const P: TPath; ExistOk: Boolean; Mode: LongWord);
+var
+  F: string;
+{$IFDEF UNIX}
+  Fd, Flags: LongInt;
+{$ELSE}
+  H: THandle;
+{$ENDIF}
+begin
+  F := PathStr(P);
+  {$IFDEF UNIX}
+  if ExistOk then
+    if c_utime(PChar(F), nil) = 0 then
+      Exit;
+  Flags := O_CREAT or O_WRONLY;
+  if not ExistOk then
+    Flags := Flags or O_EXCL;
+  Fd := OsOpen(F, Flags, Mode);
+  FpClose(Fd);
+  {$ELSE}
+  if ExistOk and (FileExists(F) or DirectoryExists(F)) then
+  begin
+    FileSetDate(F, DateTimeToFileDate(Now));
+    Exit;
+  end;
+  if (not ExistOk) and (FileExists(F) or DirectoryExists(F)) then
+    raise WinErr(80, F);
+  H := FileCreate(F);
+  if H = THandle(-1) then
+    raise WinErr(GetLastError, F);
+  FileClose(H);
+  {$ENDIF}
+end;
+
+{ os.mkdir }
+procedure OsMkDir(const F: string; Mode: LongWord);
+begin
+  {$IFDEF UNIX}
+  if FpMkdir(F, Mode) <> 0 then
+    raise OsErr(fpgeterrno, F);
+  {$ELSE}
+  if not CreateDirectoryW(PWideChar(UnicodeString(F)), nil) then
+    raise WinErr(GetLastError, F);
+  {$ENDIF}
+end;
+
+procedure PathMkDir(const P: TPath; Parents: Boolean; ExistOk: Boolean;
+  Mode: LongWord);
+var
   Parent: TPath;
 begin
-  S := PathStr(P);
-  if PathExists(P) then
-  begin
-    if ExistOk and PathIsDir(P) then
-      Exit;
-    raise EPathLibError.Create(Format(
-      '[Errno 17] File exists: %s', [ReprStr(S)]));
+  try
+    OsMkDir(PathStr(P), Mode);
+  except
+    on E: EPathLibOSError do
+    begin
+      if E.Errno = ENOENT_ then
+      begin
+        Parent.Pure := PurePathParent(P.Pure);
+        if (not Parents) or PurePathEqual(Parent.Pure, P.Pure) then
+          raise;
+        PathMkDir(Parent, True, True);
+        PathMkDir(P, False, ExistOk, Mode);
+      end
+      else if (not ExistOk) or not PathIsDir(P) then
+        raise;
+    end;
   end;
-  if Parents then
+end;
+
+procedure PathChmod(const P: TPath; Mode: LongWord; FollowSymlinks: Boolean);
+var
+  F: string;
+  {$IFDEF UNIX}LSt: Stat;{$ENDIF}
+begin
+  F := PathStr(P);
+  {$IFDEF UNIX}
+  if not FollowSymlinks then
   begin
-    Parent := PathFromPure(PurePathParent(P.Pure));
-    if (PurePathToString(Parent.Pure) <> '.') and
-      (PurePathToString(Parent.Pure) <> S) and
-      not PathExists(Parent) then
-      PathMkDir(Parent, True, ExistOk);
+    { os.chmod(follow_symlinks=False) is fchmodat(AT_SYMLINK_NOFOLLOW).
+      glibc (>= 2.32) performs it for anything but a symlink and fails
+      a symlink with EOPNOTSUPP, which CPython reports as
+      NotImplementedError.  Emulated with lstat + chmod: the lstat
+      errno matches the fchmodat path-resolution errno. }
+    if FpLstat(F, LSt) <> 0 then
+      raise OsErr(fpgeterrno, F);
+    if fpS_ISLNK(LSt.st_mode) then
+      raise EPathLibNotImplementedError.Create(
+        'chmod: follow_symlinks unavailable on this platform');
   end;
-  {$IFNDEF WINDOWS}
-  if BaseUnix.FpMkDir(S, $1FF) <> 0 then
-    raise EPathLibError.Create(ErrnoMessage(S));
+  if FpChmod(F, Mode) <> 0 then
+    raise OsErr(fpgeterrno, F);
   {$ELSE}
-  if not SysUtils.CreateDir(S) then
-    raise EPathLibError.Create(ErrnoMessage(S));
+  if not FollowSymlinks then
+    raise EPathLibNotImplementedError.Create(
+      'chmod: follow_symlinks unavailable on this platform');
+  OsStat(F, True);
+  if (Mode and $80) <> 0 then
+    FileSetAttr(F, FileGetAttr(F) and not faReadOnly)
+  else
+    FileSetAttr(F, FileGetAttr(F) or faReadOnly);
   {$ENDIF}
+end;
+
+procedure PathLChmod(const P: TPath; Mode: LongWord);
+begin
+  PathChmod(P, Mode, False);
+end;
+
+procedure PathUnlink(const P: TPath; MissingOk: Boolean);
+var
+  F: string;
+begin
+  F := PathStr(P);
+  try
+    {$IFDEF UNIX}
+    if FpUnlink(F) <> 0 then
+      raise OsErr(fpgeterrno, F);
+    {$ELSE}
+    if DirectoryExists(F) then
+      raise WinErr(5, F);
+    if not DeleteFileW(PWideChar(UnicodeString(F))) then
+      raise WinErr(GetLastError, F);
+    {$ENDIF}
+  except
+    on E: EPathLibOSError do
+      if (E.Errno <> ENOENT_) or not MissingOk then
+        raise;
+  end;
 end;
 
 procedure PathRmDir(const P: TPath);
 var
-  S: string;
+  F: string;
 begin
-  S := PathStr(P);
-  {$IFNDEF WINDOWS}
-  if BaseUnix.FpRmDir(S) <> 0 then
-    raise EPathLibError.Create(ErrnoMessage(S));
+  F := PathStr(P);
+  {$IFDEF UNIX}
+  if FpRmdir(F) <> 0 then
+    raise OsErr(fpgeterrno, F);
   {$ELSE}
-  if not SysUtils.RemoveDir(S) then
-    raise EPathLibError.Create(ErrnoMessage(S));
+  if not RemoveDirectoryW(PWideChar(UnicodeString(F))) then
+    raise WinErr(GetLastError, F);
   {$ENDIF}
 end;
 
-procedure PathUnlink(const P: TPath; MissingOk: Boolean = False);
-var
-  S: string;
+procedure OsRename(const Src, Dst: string; ReplaceExisting: Boolean);
 begin
-  S := PathStr(P);
-  {$IFNDEF WINDOWS}
-  { Existence must be an lstat check: unlink removes the link
-    itself, so a dangling symlink (target gone) is still present
-    and unlinkable, matching CPython Path.unlink. }
-  if StatMode(S, False) < 0 then
-  begin
-    if MissingOk then
-      Exit;
-    raise EPathLibError.Create(Format(
-      '[Errno 2] No such file or directory: %s', [ReprStr(S)]));
-  end;
-  if BaseUnix.FpUnlink(S) <> 0 then
-    raise EPathLibError.Create(ErrnoMessage(S));
+  {$IFDEF UNIX}
+  if FpRename(Src, Dst) <> 0 then
+    raise OsErr2(fpgeterrno, Src, Dst);
   {$ELSE}
-  if not PathExists(P) then
+  if ReplaceExisting then
   begin
-    if MissingOk then
-      Exit;
-    raise EPathLibError.Create(Format(
-      '[Errno 2] No such file or directory: %s', [ReprStr(S)]));
-  end;
-  if not SysUtils.DeleteFile(S) then
-    raise EPathLibError.Create(ErrnoMessage(S));
+    if not MoveFileExW(PWideChar(UnicodeString(Src)),
+      PWideChar(UnicodeString(Dst)), MOVEFILE_REPLACE_EXISTING) then
+      raise WinErr2(GetLastError, Src, Dst);
+  end
+  else if not MoveFileW(PWideChar(UnicodeString(Src)),
+    PWideChar(UnicodeString(Dst))) then
+    raise WinErr2(GetLastError, Src, Dst);
   {$ENDIF}
-end;
-
-procedure PathTouch(const P: TPath; ExistOk: Boolean = True);
-var
-  FS: TFileStream;
-  S: string;
-begin
-  S := PathStr(P);
-  if PathExists(P) then
-  begin
-    if not ExistOk then
-      raise EPathLibError.Create(Format(
-        '[Errno 17] File exists: %s', [ReprStr(S)]));
-    FileSetDate(S, DateTimeToFileDate(Now));
-    Exit;
-  end;
-  FS := TFileStream.Create(S, fmCreate);
-  FS.Free;
 end;
 
 function PathRename(const P: TPath; const Target: string): TPath;
-var
-  Dest: TPath;
 begin
-  Dest := PathCreate(Target);
-  if not PurePathIsAbsolute(Dest.Pure) then
-    Dest := PathJoin(PathFromPure(PurePathParent(P.Pure)), Target);
-  if not RenameFile(PathStr(P), PathStr(Dest)) then
-    raise EPathLibError.Create(ErrnoMessage(PathStr(P)));
-  Result := Dest;
+  OsRename(PathStr(P), Target, False);
+  Result.Pure := PurePathNew(P.Pure.Kind, [Target]);
 end;
 
 function PathReplace(const P: TPath; const Target: string): TPath;
 begin
-  Result := PathRename(P, Target);
+  OsRename(PathStr(P), Target, True);
+  Result.Pure := PurePathNew(P.Pure.Kind, [Target]);
+end;
+
+procedure PathSymlinkTo(const P: TPath; const Target: string;
+  TargetIsDirectory: Boolean);
+begin
+  {$IFDEF UNIX}
+  if FpSymlink(PChar(Target), PChar(PathStr(P))) <> 0 then
+    raise OsErr2(fpgeterrno, Target, PathStr(P));
+  {$ELSE}
+  raise EPathLibNotImplementedError.Create(
+    'os.symlink() not available on this system');
+  {$ENDIF}
+end;
+
+procedure PathHardlinkTo(const P: TPath; const Target: string);
+begin
+  {$IFDEF UNIX}
+  if FpLink(Target, PathStr(P)) <> 0 then
+    raise OsErr2(fpgeterrno, Target, PathStr(P));
+  {$ELSE}
+  raise EPathLibNotImplementedError.Create(
+    'os.link() not available on this system');
+  {$ENDIF}
+end;
+
+function PathExpandUser(const P: TPath): TPath;
+var
+  HomeDir, Drv, Root: string;
+  Tail: TStringArray;
+begin
+  if (P.Pure.Drv = '') and (P.Pure.Root = '') and
+    (Length(P.Pure.Parts) > 0) and StartsWith(P.Pure.Parts[0], '~') then
+  begin
+    HomeDir := Flav(P.Pure.Kind).ExpandUser(P.Pure.Parts[0]);
+    if StartsWith(HomeDir, '~') then
+      raise EPathLibRuntimeError.Create('Could not determine home directory.');
+    ParsePath(P.Pure.Kind, HomeDir, Drv, Root, Tail);
+    Result.Pure := FromParsedParts(P.Pure.Kind, Drv, Root,
+      Concat2(Tail, Slice(P.Pure.Parts, 1, Length(P.Pure.Parts))));
+    Exit;
+  end;
+  Result := P;
+end;
+
+function PathHome: TPath;
+begin
+  Result := PathExpandUser(PathCreate('~'));
 end;
 
 end.
