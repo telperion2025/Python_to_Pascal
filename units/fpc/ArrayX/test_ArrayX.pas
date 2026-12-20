@@ -2,14 +2,15 @@ program test_ArrayX;
 
 { Console test runner for the ArrayX unit.
   Golden values were generated from real CPython 3.12 (Modules/
-  arraymodule.c) on 2026-12-06, on this LP64 platform. Exits 0 on
+  arraymodule.c) on 2026-12-06, on this LP64 platform, plus 2000
+  recorded cases in array_goldens.inc (src/array_goldens.py). Exits 0 on
   success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, MathX, ArrayX;
+  SysUtils, MathX, Json, PyTypes, ArrayX;
 
 var
   PassCount, FailCount: Integer;
@@ -74,6 +75,241 @@ var
   A, B: TArrayX;
   D: TDoubleArray;
   Bad: TByteArray;
+
+{$I array_goldens.inc}
+
+function ArSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  if S = '' then
+    Exit;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function ArHex(const H: string): Double;
+var
+  Bits: QWord;
+begin
+  Bits := QWord(StrToInt64('$' + H));
+  Move(Bits, Result, SizeOf(Double));
+end;
+
+function ArCode(C: Char): TArrayTypeCode;
+var
+  TC: TArrayTypeCode;
+begin
+  Result := acDouble;
+  for TC := Low(TArrayTypeCode) to High(TArrayTypeCode) do
+    if TypeCodeChar(TC) = C then
+      Result := TC;
+end;
+
+function ArIsUnsigned(TC: TArrayTypeCode): Boolean;
+begin
+  Result := TC in [acUnsignedByte, acUnsignedShort, acUnsignedInt,
+    acUnsignedLong, acUnsignedLongLong];
+end;
+
+{ a decimal value beyond Int64 goes through the UInt64 API }
+function ArBig(const S: string): Boolean;
+begin
+  Result := (Length(S) >= 19) and (S[1] <> '-') and
+    (StrToQWord(S) > QWord(High(Int64)));
+end;
+
+procedure ArAppend(var A: TArrayX; const S: string);
+begin
+  if IsFloatTypeCode(A.TypeCode) then
+    ArrayAppendDouble(A, ArHex(S))
+  else if ArBig(S) then
+    ArrayAppendUInt64(A, StrToQWord(S))
+  else
+    ArrayAppendInt64(A, StrToInt64(S));
+end;
+
+function ArItem(const A: TArrayX; I: Integer): string;
+begin
+  if IsFloatTypeCode(A.TypeCode) then
+    Result := PythonFloatRepr(ArrayGetDouble(A, I))
+  else if ArIsUnsigned(A.TypeCode) then
+    Result := IntToStr(ArrayGetUInt64(A, I))
+  else
+    Result := IntToStr(ArrayGetInt64(A, I));
+end;
+
+function ArState(const A: TArrayX): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to ArrayLength(A) - 1 do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + ArItem(A, I);
+  end;
+end;
+
+function ArBytesHex(const B: TByteArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(B) do
+    Result := Result + LowerCase(IntToHex(B[I], 2));
+end;
+
+function ArHexBytes(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(S, 2 * I + 1, 2));
+end;
+
+function ArRun(var A: TArrayX; const Op: string): string;
+var
+  F: TStringArray;
+  I: Integer;
+  IsF, IsU: Boolean;
+begin
+  F := ArSplit(Op + #1, #1);
+  IsF := IsFloatTypeCode(A.TypeCode);
+  IsU := ArIsUnsigned(A.TypeCode);
+  Result := 'None';
+  if F[0] = 'a' then
+    ArAppend(A, F[1])
+  else if F[0] = 'i' then
+  begin
+    I := StrToInt(F[1]);
+    if IsF then
+      ArrayInsertDouble(A, I, ArHex(F[2]))
+    else if ArBig(F[2]) then
+      ArrayInsertUInt64(A, I, StrToQWord(F[2]))
+    else
+      ArrayInsertInt64(A, I, StrToInt64(F[2]));
+  end
+  else if F[0] = 's' then
+  begin
+    I := StrToInt(F[1]);
+    if IsF then
+      ArraySetDouble(A, I, ArHex(F[2]))
+    else if ArBig(F[2]) then
+      ArraySetUInt64(A, I, StrToQWord(F[2]))
+    else
+      ArraySetInt64(A, I, StrToInt64(F[2]));
+  end
+  else if F[0] = 'p' then
+  begin
+    if F[1] = '' then
+      I := -1
+    else
+      I := StrToInt(F[1]);
+    if IsF then
+      Result := PythonFloatRepr(ArrayPopDouble(A, I))
+    else if IsU then
+      Result := IntToStr(ArrayPopUInt64(A, I))
+    else
+      Result := IntToStr(ArrayPopInt64(A, I));
+  end
+  else if F[0] = 'r' then
+  begin
+    if IsF then
+      ArrayRemoveDouble(A, ArHex(F[1]))
+    else if ArBig(F[1]) then
+      ArrayRemoveUInt64(A, StrToQWord(F[1]))
+    else
+      ArrayRemoveInt64(A, StrToInt64(F[1]));
+  end
+  else if F[0] = 'x' then
+  begin
+    if F[2] = '' then
+    begin
+      if IsF then
+        Result := IntToStr(ArrayIndexDouble(A, ArHex(F[1])))
+      else if ArBig(F[1]) then
+        Result := IntToStr(ArrayIndexUInt64(A, StrToQWord(F[1])))
+      else
+        Result := IntToStr(ArrayIndexInt64(A, StrToInt64(F[1])));
+    end
+    else if IsF then
+      Result := IntToStr(ArrayIndexDoubleRange(A, ArHex(F[1]),
+        StrToInt(F[2]), StrToInt(F[3])))
+    else if ArBig(F[1]) then
+      Result := IntToStr(ArrayIndexUInt64Range(A, StrToQWord(F[1]),
+        StrToInt(F[2]), StrToInt(F[3])))
+    else
+      Result := IntToStr(ArrayIndexInt64Range(A, StrToInt64(F[1]),
+        StrToInt(F[2]), StrToInt(F[3])));
+  end
+  else if F[0] = 'c' then
+  begin
+    if IsF then
+      Result := IntToStr(ArrayCountDouble(A, ArHex(F[1])))
+    else if ArBig(F[1]) then
+      Result := IntToStr(ArrayCountUInt64(A, StrToQWord(F[1])))
+    else
+      Result := IntToStr(ArrayCountInt64(A, StrToInt64(F[1])));
+  end
+  else if F[0] = 'g' then
+    Result := ArItem(A, StrToInt(F[1]))
+  else if F[0] = 'rev' then
+    ArrayReverse(A)
+  else if F[0] = 'bs' then
+    ArrayByteswap(A)
+  else if F[0] = 'tb' then
+    Result := ArBytesHex(ArrayToBytes(A))
+  else if F[0] = 'fb' then
+    ArrayFromBytes(A, ArHexBytes(F[1]))
+  else
+    Result := 'BAD OP ' + F[0];
+end;
+
+procedure TestGoldens;
+var
+  N, J: Integer;
+  A: TArrayX;
+  Init, Ops, Expected: TStringArray;
+  Got: string;
+begin
+  for N := 0 to ArGoldenCount - 1 do
+  begin
+    A := NewArray(ArCode(ArGoldenCodes[N][1]));
+    Init := ArSplit(ArGoldenInit[N], ',');
+    for J := 0 to High(Init) do
+      ArAppend(A, Init[J]);
+    Ops := ArSplit(ArGoldenOps[N], #2);
+    Expected := ArSplit(ArGoldenExpected[N], #2);
+    for J := 0 to High(Ops) do
+    begin
+      try
+        Got := ArRun(A, Ops[J]);
+      except
+        on E: EArrayError do
+          Got := 'ERR ' + E.Message;
+      end;
+      Got := Got + ';' + ArState(A);
+      if Got <> Expected[J] then
+        Check(False, Format('golden %d op %d %s %s (expected [%s], got [%s])',
+          [N, J, ArGoldenCodes[N],
+           StringReplace(Ops[J], #1, ' ', [rfReplaceAll]),
+           Expected[J], Got]))
+      else
+        Check(True, '');
+    end;
+  end;
+end;
 
 begin
   PassCount := 0;
@@ -260,6 +496,8 @@ begin
     on E: EArrayError do
       Check(True, 'setdouble on int array raises');
   end;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

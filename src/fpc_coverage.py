@@ -29,7 +29,7 @@ CPYTHON_312_MODULES = ['abc', 'aifc', 'antigravity', 'argparse', 'array', 'ast',
 # Existing repo ports. Conservative "subset" unless documented complete;
 # per-unit NOTICE.md is authoritative. Keys are CPython module names.
 REPO_MODULES = {
-    "array": ("ArrayX", "subset", "b/B/h/H/i/I/l/L/q/Q/f/d; u omitted; LP64 l/L=q/Q; aliasing/dynamic-typing adaptations"),
+    "array": ("ArrayX", "subset", "b/B/h/H/i/I/l/L/q/Q/f/d with arraymodule.c item conversion; u omitted; LP64 l/L=q/Q; 2000 CPython goldens"),
     "argparse": ("ArgParse", "subset", "positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations"),
     "fnmatch": ("FnMatch", "subset", "fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath"),
     "glob": ("Glob", "subset", "line-by-line _iglob translation: root_dir/recursive/hidden/escape; 6814 CPython goldens; no dir_fd/bytes"),
@@ -170,11 +170,11 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextlib contextvars csv difflib enum filecmp fileinput fnmatch fractions
+    "solid": """argparse array base64 binascii bisect calendar cmath cmd collections colorsys configparser contextlib contextvars csv difflib enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib warnings wave zipapp""",
-    "usable": """abc array ast code codecs concurrent
+    "usable": """abc ast code codecs concurrent
         copy copyreg dataclasses datetime dbm decimal
         email encodings
         http inspect logging
