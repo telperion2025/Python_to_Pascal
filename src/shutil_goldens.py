@@ -174,6 +174,9 @@ def custom_copy(src, dst):
     return shutil.copyfile(src, dst)
 
 
+ARCH_EXT = {'zip': '.zip', 'tar': '.tar', 'gztar': '.tar.gz',
+            'xztar': '.tar.xz'}
+
 COPYFN = {'copy': shutil.copy, 'copy2': shutil.copy2,
           'copyfile': custom_copy}
 
@@ -281,11 +284,20 @@ class Session:
             r = shutil.move(a[0], a[1], copy_function=COPYFN[a[2]])
             return 'None' if r is None else r
         if k == 'mkarch':
-            r = shutil.make_archive(
-                a[0], a[1], root_dir=None if a[2] == NONE else a[2],
-                base_dir=None if a[3] == NONE else a[3],
-                dry_run=a[4] == '1', owner=None if a[5] == NONE else a[5],
-                group=None if a[6] == NONE else a[6])
+            try:
+                r = shutil.make_archive(
+                    a[0], a[1], root_dir=None if a[2] == NONE else a[2],
+                    base_dir=None if a[3] == NONE else a[3],
+                    dry_run=a[4] == '1', owner=None if a[5] == NONE else a[5],
+                    group=None if a[6] == NONE else a[6])
+            except Exception:
+                # A failed make_archive leaves a partial archive whose
+                # members depend on the host's directory order; drop it
+                # so later ops do not depend on that order.
+                ext = ARCH_EXT.get(a[1])
+                if ext and os.path.isfile(a[0] + ext):
+                    os.unlink(a[0] + ext)
+                raise
             if os.path.isabs(r):
                 r = '<abs>' + os.path.relpath(r, ROOT)
             return r

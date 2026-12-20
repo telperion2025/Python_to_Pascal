@@ -560,6 +560,15 @@ begin
     c_setenv(PChar(Name), PChar(Value), 1);
 end;
 
+function SArchExt(const Fmt: string): string;
+begin
+  if Fmt = 'zip' then Result := '.zip'
+  else if Fmt = 'tar' then Result := '.tar'
+  else if Fmt = 'gztar' then Result := '.tar.gz'
+  else if Fmt = 'xztar' then Result := '.tar.xz'
+  else Result := '';
+end;
+
 function TSSession.DoOp(const Op: TStringArray): string;
 var
   K, R, Data: string;
@@ -690,8 +699,17 @@ begin
   end;
   if K = 'mkarch' then
   begin
-    R := MakeArchive(A[0], A[1], A[2], A[2] <> SNONE, A[3], A[3] <> SNONE,
-      A[4] = '1', A[5], A[5] <> SNONE, A[6], A[6] <> SNONE);
+    try
+      R := MakeArchive(A[0], A[1], A[2], A[2] <> SNONE, A[3], A[3] <> SNONE,
+        A[4] = '1', A[5], A[5] <> SNONE, A[6], A[6] <> SNONE);
+    except
+      { as the generator does: a partial archive's members depend on the
+        host's directory order, so drop it }
+      R := SArchExt(A[1]);
+      if (R <> '') and FileExists(A[0] + R) then
+        DeleteFile(A[0] + R);
+      raise;
+    end;
     if PosixPathLib.IsAbs(R) then
       R := '<abs>' + SRelRoot(R);
     Exit(R);

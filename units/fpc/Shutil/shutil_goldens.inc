@@ -4001,9 +4001,12 @@ const
     'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'l b.bin -> . 151361387'#3'd c 750 276675974'#3'd c/sub 755 241558877'#3'l c/sub/caf'#195#169' -> /tmp/shgo' +
     'ld/src/a.txt 74859025'#3'f c/x.log 744 1 1000:8fc94e8070222f016dc297560807a5bf 504768207'#3'f sp ace 744 1 1000:d56449fa1a48aa2cf9e8754e72f01051 952618133'#3'p x.log 744 now'#2'missing'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/missing'''#2#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2#2'ERR ReadError arc.zip is not a compressed or uncompressed tar file'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR ValueError Unknown unpack format ''bo' +
+    'gus'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR ValueError Unknown unpack for' +
+    'mat ''bogus'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.zip'''#2'ERR FileNotFoundError [Errno 2] No such' +
+    ' file or directory: ''arc.zip'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'miss' +
     'ing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ' +
@@ -4020,17 +4023,20 @@ const
     'r directory: ''arc.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/abs.tar.gz'#2'. 5 755 0 now  0 root'#3'./out 5 755 0 now  0 root'#3'./src 5 750 0 159752624  0 root'#3'./src/d2 5 750 0 968545044  0 root'#3'./src/d2/caf'#195#169' 2 777 0 206635129 c 0 r' +
     'oot'#3'./src/d2/x.log 2 777 0 198558618 a.txt 0 root',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR ReadError out/deep' +
+    '/x.zip is not a zip file'#2'missing',
     'ok'#2'ok'#2'ok'#2'<abs>out/abs.zip'#2'out/ now 0 40755 0 00000000'#3'src/ 1990-1-20-8-42-36 0 40700 0 00000000',
     'ok'#2'ok'#2'ok'#2'<abs>out/abs.tar.xz'#2'. 5 755 0 now '#3'./out 5 755 0 now '#3'./src 5 700 0 186976871 '#2'ok'#2'd out 755 now'#3'd src 700 186976871',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar''',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or' +
+    ' directory: ''arc.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR ReadError out/deep/x.zip is not a zip f' +
     'ile'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.zip'''#2'ERR ReadError arc.zip is not a zip file'#2'miss' +
+    'ing',
     'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/abs.tar'#2'. 5 755 0 now '#3'./out 5 755 0 now '#3'./src 5 755 0 777561655 '#3'./src/x.log 0 711 0 82655613 ',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/sub'''#2,
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar.xz''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/abs.tar'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar''' +
     #2'missing',
@@ -4043,15 +4049,14 @@ const
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or direct' +
     'ory: ''/tmp/shgold/out/abs.tar'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/missing'''#2,
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.xz''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'arc.tar.gz'#2'src 5 775 0 883196520 '#3'src/d2 2 777 0 964577636 /tmp/shgold/src/a.txt'#3'src/sp ace 5 700 0 259981787 '#3'src/sp ace/d2 0 750 0 929489651 '#3'src/sp ace/x.log 0 711 100' +
     '0 350402370 '#3'src/x.log 0 2755 0 738734170 ',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'out/ now 0 40755 0 00000000'#3'src/ 1988-8-2-22-31-48 0 40775 0 00000000'#3'src/.hid 1983-7-19-23-53-32 8 100755 0 00000000' +
-    #3'src/d2 1982-5-17-23-52-30 8 100744 0 00000000'#3'src/x.log 1985-10-30-10-24-44 8 102755 0 00000000',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip''',
     'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar.xz'''#2'ERR ValueError Unknown unpack fo' +
     'rmat ''bogus'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2,
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directo' +
     'ry: ''out/arc.tar'''#2'missing',
@@ -4068,53 +4073,64 @@ const
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/abs.tar.xz'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar.xz''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/abs.tar'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar''',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR TypeError _unpack_zipfile() go' +
+    't an unexpected keyword argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>arc.tar'#2'src 5 750 0 400845868  0 root'#3'src/.hid 2 777 0 77243894 a.txt 0 root'#3'src/a.txt 5 755 0 241412451  0 root'#3'src/keep.py 5 75' +
     '5 0 157814146  0 root'#3'src/keep.py/.hid 5 755 0 99289364  0 root'#3'src/keep.py/.hid/a.txt 0 4755 100 28393184  0 root'#3'src/keep.py/.hid/sp ace 0 2755 70000 829384324  0 root'#3'src/keep.py/.hid/sub 0 744 700' +
     '00 45315920  0 root'#3'src/keep.py/a.txt 5 775 0 592072792  0 root'#3'src/keep.py/a.txt/caf'#195#169' 0 700 70000 294312172  0 root'#3'src/keep.py/a.txt/sub 0 775 100 122407380  0 root'#3'src/keep.py/c 6 700 0 now  0 roo' +
     't'#3'src/sub 2 777 0 479907689 sub 0 root'#3'src/x.log 6 744 0 now  0 root',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/' +
     'deep/x.tar'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2#2'ok'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src/sub'''#2,
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2#2'ok'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/missing'''#2#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar.xz'''#2'ERR FileNotFoundError [Errno 2]' +
+    ' No such file or directory: ''out/deep/x.tar.xz'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.zip'''#2'ERR TypeError _unpack_zipfile() got an une' +
+    'xpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR FileNotFoundError [Errno' +
+    ' 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'ERR TypeError _unpack_zip' +
+    'file() got an unexpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'ERR ReadError /tmp' +
+    '/shgold/out/abs.zip is not a zip file'#2'missing',
     'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'out/arc.tar'#2'src 5 775 0 77063458 '#3'src/c 2 777 0 84521489 c'#3'src/sp ace 5 775 0 597233075 '#3'src/sp ace/a.txt 0 750 70000 632966754 '#3'src/sp ace/c 0 744 3 321358324 '#3'src/sp ac' +
     'e/sp ace 0 700 3 78734897 '#2'ERR ReadError out/arc.tar is not a zip file'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR ValueError Unknown unpac' +
+    'k format ''bogus'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar.xz'''#2'ERR TypeError _unpac' +
     'k_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src/sub'''#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.zip'''#2'ERR TypeError _unpack_zipfile() got a' +
+    'n unexpected keyword argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/arc.tar'#2'src 5 700 0 885082142 '#3'src/.hid 5 775 0 130244484 '#3'src/.hid/a.txt 5 755 0 895473398 '#3'src/.hid/a.txt/a.txt 2 777' +
     ' 0 525243882 nope'#3'src/.hid/a.txt/c 2 777 0 545563691 sub'#3'src/.hid/a.txt/caf'#195#169' 0 744 3 402707705 '#3'src/.hid/c 0 744 70000 754960608 '#3'src/a.txt 0 700 0 612502977 '#3'src/b.bin 0 750 3 576667362 '#3'src/d2 5 75' +
     '0 0 25843508 '#3'src/d2/d2 0 711 0 562037694 '#3'src/d2/sp ace 5 775 0 494819804 '#3'src/d2/sp ace/a.txt 6 700 0 now '#3'src/d2/sp ace/b.bin 2 777 0 456531891 /tmp/shgold/src/a.txt'#3'src/sp ace 0 755 3 828197580 ',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR FileNotFoundError [Errno 2] No such file o' +
     'r directory: ''/tmp/shgold/out/abs.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/arc.zip'#2'sub 1996-9-13-20-6-6 8 104755 100 0f86e5d4',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2,
+    'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.gz''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/dee' +
     'p/x.tar'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'src/ 1998-6-1-18-50-38 0 40775 0 00000000'#3'src/c 1988-11-15-0-31-46 8 100775 70000 8d5d307c'#3'src/d2 1994-12-21-2-48-34 8 1007' +
-    '00 70000 6eb9182a'#2'ERR ReadError out/deep/x.zip is not a compressed or uncompressed tar file'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR FileNotFoundError [Errno 2] No such file or' +
+    ' directory: ''out/deep/x.zip'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip''',
     'ok'#2'ok'#2'ok'#2'<abs>out/abs.zip'#2'out/ now 0 40755 0 00000000'#3'src/ 1983-4-26-20-34-24 0 40755 0 00000000',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/arc.tar'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/a' +
     'rc.tar'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR ReadError out/deep/x.zip is not a zip' +
+    ' file'#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or d' +
     'irectory: ''/tmp/shgold/out/abs.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR NotADirectoryError [Errno 20] Not a directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar.gz' +
     ''''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar.gz'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/deep/x.tar.gz'#2'src 5 700 0 293038885 '#3'src/c 0 711 100 580065208 '#3'src/d2 0 750 3 596383907 '#3'src/sp ace 0 744 70000 84054239 '#2'ok'#2'd deep 755 now'#3'd deep/src 700 293038885'#3'f deep/' +
     'src/c 711 1 100:0cb5b2c50e2b8166f34a61a350b142ee 580065208'#3'f deep/src/d2 750 1 8cb547 596383907'#3'f deep/src/sp ace 744 1 70000:a1954c9b37cde7685fae4cc6d1eaf959 84054239',
-    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/sub'''#2#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar.gz'''#2'ERR FileNotFoundError [Errno 2] No ' +
+    'such file or directory: ''out/deep/x.tar.gz'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar''',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'out/ now 0 40755 0 00000000'#2'ERR ReadError out/arc.zip is not a compressed or unco' +
-    'mpressed tar file'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/missing'''#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip'''#2'ERR File' +
+    'NotFoundError [Errno 2] No such file or directory: ''out/arc.zip'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar.xz'''#2'ERR TypeError _unpack_zipfile() go' +
+    't an unexpected keyword argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar''',
     'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'ERR ReadError /tmp/shgold/out/abs.zip' +
     ' is not a zip file'#2'missing',
@@ -4130,12 +4146,14 @@ const
     'eep/x.tar.xz'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'ERR FileNotFoundError [Errno 2] No' +
     ' such file or directory: ''/tmp/shgold/out/abs.zip'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR FileNotFoundErr' +
+    'or [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.xz''',
-    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2,
+    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>arc.tar.xz'#2'. 5 755 0 now '#3'./src 5 775 0 404914041 '#3'./src/.hid 5 750 0 559421690 '#3'./src/.hid/.hid 0 711 3 443142644 '#3'./src/.hid/keep.py 0 750 0 545567429 '#3'./src/ca' +
     'f'#195#169' 2 777 0 906586982 c'#3'./src/sp ace 6 744 0 now '#3'./src/sub 0 700 1000 820788353 ',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/missing'''#2#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar.xz'''#2'ERR ValueError Unk' +
+    'nown unpack format ''bogus'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/abs.tar.xz'#2'src 5 755 0 681542829 '#3'src/sub 5 700 0 150026572 '#3'src/sub/a.txt 0 2755 100 185558375 '#2'ok'#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/abs.tar.xz'#2'src 5 700 0 652166350 '#3'src/caf'#195#169' 6 744 0 now ',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR ValueError Unknown unpack format ''bogus' +
@@ -4149,10 +4167,9 @@ const
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/abs.zip'#2'src/ 1983-8-25-1-21-2 0 40750 0 00000000',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip'''#2'ERR TypeError _unpack_zipfile() got an unexp' +
     'ected keyword argument ''filter'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'out/ now 0 40755 0 00000000'#3'src/ 1998-11-22-23-56-42 0 40750 0 00000000'#3'src/b.bin 2000-9-4-8-52-12 8 100700 1000 5159' +
-    '14eb'#3'src/keep.py 1998-5-30-2-18-28 8 104755 1000 061dcb10'#3'src/x.log/ 1998-11-22-23-56-42 0 40750 0 00000000',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2#2'ERR ReadError /tmp/shgold/out/abs.zip is not a compressed or uncompressed tar file'#2'missin' +
-    'g',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'ERR F' +
+    'ileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar.gz'''#2'ERR FileNotFoundError [Errno 2] No' +
     ' such file or directory: ''/tmp/shgold/out/abs.tar.gz'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directo' +
@@ -4175,7 +4192,8 @@ const
     ' 2] No such file or directory: ''arc.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'ERR FileNotFo' +
     'undError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2#2'ERR ReadError /tmp/shgold/out/abs.zip is not a compressed or uncompressed tar file'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'ERR FileNotFoundErro' +
+    'r [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR NotADirectoryError [Errno 20] Not a directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.gz'''#2'ERR FileNotFoundError [Errno 2] No such f' +
     'ile or directory: ''arc.tar.gz'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/abs.tar.xz'#2'src/sub 0 711 1000 61634590  0 root',
@@ -4187,22 +4205,25 @@ const
     'b 750 765987693'#3'f deep/src/sub/sub 4755 1 1000:48fd695743d41db3769cd3c99a034ac8 172703041'#3'f deep/src/sub/x.log 700 1 100:2f166e43e405e14884a608fac21800fe 734586244',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar.gz'''#2'ERR FileNotFoundE' +
     'rror [Errno 2] No such file or directory: ''out/arc.tar.gz'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src/sub'''#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'out/ now 0 40755 0 00000000',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar.xz'''#2'ERR TypeError _unp' +
+    'ack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR ReadError /tmp/shgold/out/abs.tar is not a zip f' +
     'ile'#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar''',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2#2'ok'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar.gz'''#2'ERR FileNotFoundError [Errno 2] No such file' +
+    ' or directory: ''out/deep/x.tar.gz'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip'''#2'ERR TypeError _unpack_zipfile() got an un' +
+    'expected keyword argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'out/arc.tar.xz'#2'. 5 755 0 now '#3'./out 5 755 0 now '#3'./src 5 755 0 222479919 '#3'./src/sub 6 744 0 now '#2'ok'#2'd deep 755 now'#3'd deep/out 755 now'#3'd deep/src 755 222479919'#3'p deep/src/sub 744 now',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'out/ now 0 40755 0 00000000'#3'src/ 1987-8-17-18-2-18 0 40755 0 00000000'#3'src/c 1991-7-2-16-0-36 8 104755 3 7020fe16'#3's' +
-    'rc/keep.py/ 1997-4-22-22-41-42 0 40775 0 00000000'#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR ReadError out/deep/x.zip is not a ' +
+    'zip file'#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar'''#2'ERR FileNotFoundErr' +
     'or [Errno 2] No such file or directory: ''out/arc.tar'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/sub'''#2,
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar''',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'out/ now 0 40755 0 00000000'#3'src/ 1995-3-4-6-10-28 0 40700 0 00000000'#3'src/a.txt/ 1989-6-' +
-    '13-17-7-16 0 40775 0 00000000'#3'src/c/ 1995-3-10-2-50-58 0 40700 0 00000000'#2'ok'#2'd deep 755 now'#3'd deep/out 755 now'#3'd deep/src 755 now'#3'd deep/src/a.txt 755 now'#3'd deep/src/c 755 now',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'ER' +
+    'R ReadError /tmp/shgold/out/abs.zip is not a zip file'#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'ERR TypeError _unpack_zipfile() got an unexpected keyword arg' +
     'ument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''' +
@@ -4210,12 +4231,13 @@ const
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar'''#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''' +
     '/tmp/shgold/out/abs.tar'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'out/ now 0 40755 0 00000000'#3'src/ 1997-9-21-20-39-40 0 40775 0 00000000'#3'src/d2 1992-12-31-4-25-4 8 100744 100 bbd99411'#2'ok' +
-    #2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR ReadError out/deep/x.zip is not a zip fi' +
+    'le'#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/abs.tar.xz'#2'. 5 755 0 now  0 root'#3'./out 5 755 0 now  0 root'#3'./src 5 750 0 372837331  0 root'#3'./src/c 0 2755 1000 581142968  0 root'#3'./src/sp ace 2 777 0 976364540 c 0 roo' +
     't'#3'./src/sub 0 711 70000 469508423  0 root'#3'./src/x.log 1 2755 0 581142968 ./src/c 0 root'#2'ok'#2'd out 755 now'#3'd src 755 372837331'#3'f src/c 755 2 1000:caf99fe1e0701f70075ef542e0c54d02 581142968'#3'l src/sp ace ' +
     '-> c now'#3'f src/sub 711 1 70000:ee6da45e34f6d4b46208ba309eb33aa6 469508423'#3'f src/x.log 755 2 1000:caf99fe1e0701f70075ef542e0c54d02 581142968',
-    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/sub'''#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.gz'''#2'ERR TypeError _unpack_zipfile() got an une' +
+    'xpected keyword argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar''',
     'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar'''#2'ERR TypeError _unpack_zipfile() got an unexpe' +
@@ -4223,19 +4245,22 @@ const
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR OSError [Errno 40] Too many levels of symbolic links: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar''',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2,
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/missing'''#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/missing'''#2#2'ERR ReadError out/arc.zip is not a compressed or uncompressed tar file'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.zip''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip'''#2'ERR TypeError _unpack_zipfile() got an ' +
+    'unexpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip'''#2'ERR FileNo' +
+    'tFoundError [Errno 2] No such file or directory: ''out/arc.zip'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.gz'''#2'ERR FileNotFoun' +
     'dError [Errno 2] No such file or directory: ''arc.tar.gz'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar.xz'''#2'ERR ' +
     'FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar.xz'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip'''#2'ERR ReadError out/arc.zip is not a zip file'#2'missi' +
     'ng',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'src/ 1981-5-23-6-4-42 0 40755 0 00000000'#3'src/sp ace 1999-3-12-16-53-28 8 100700 1000 6119ea91',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/missing'''#2#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/missing'''#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argume' +
-    'nt ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.' +
+    'tar.xz'''#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/a' +
+    'rc.zip'''#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''a' +
     'rc.tar'''#2'missing',
@@ -4250,30 +4275,34 @@ const
     '[Errno 2] No such file or directory: ''out/deep/x.zip'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR FileNotFoundError [Errno 2] No such' +
     ' file or directory: ''/tmp/shgold/out/abs.tar'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.xz'''#2'ERR FileNotFoundE' +
+    'rror [Errno 2] No such file or directory: ''arc.tar.xz'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'out/arc.zip'#2'src/sub 1980-12-13-8-57-20 8 100700 1000 c87d1f7c'#2'ERR ReadError out/arc.zip is not a compressed or uncompressed tar file'#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR TypeError _unpack_zipfile() g' +
     'ot an unexpected keyword argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argume' +
     'nt ''filter'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2#2'ERR ReadError out/deep/x.zip is not a compressed or uncompressed tar file'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src/sub'''#2,
+    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR FileNotFoundError [Errno 2] No such file or di' +
+    'rectory: ''out/deep/x.zip'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.gz''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or dire' +
     'ctory: ''out/deep/x.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR ValueError Unknown unp' +
     'ack format ''bogus'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'arc.tar.gz'#2'src 5 700 0 152418756 '#3'src/caf'#195#169' 6 744 0 now '#3'src/sp ace 2 777 0 762897486 sub'#2'ok'#2'd src 700 152418756'#3'p src/caf'#195#169' 744 now'#3'l src/sp ace -> sub now',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/missing'''#2,
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'src/ 2000-2-23-8-10-52 0 40700 0 00000000'#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip'''#2'ERR TypeError _unpack_zipfile() got an unexpected key' +
+    'word argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory:' +
     ' ''/tmp/shgold/out/abs.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.gz'''#2'ERR TypeError _unpack_zipfile() got an' +
     ' unexpected keyword argument ''filter'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'out/ now 0 40755 0 00000000'#2'ERR ReadError /tmp/shgold/out/abs.zip is not a compressed or uncompressed tar file'#2'mis' +
-    'sing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'out/ now 0 40755 0 00000000'#3'src/ 1996-2-3-3-43-56 0 40700 0 00000000',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2,
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'out/ now 0 40755 0 00000000'#2'ok'#2'd deep 755 now'#3'd deep/out 755 now',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'ERR FileNotFoundError [Errno ' +
+    '2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar.gz''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError ZIP does not support timestamps before 1980'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.zip'''#2'ERR ReadError /tmp/shgold/out/abs.zip is ' +
+    'not a zip file'#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.gz'''#2'ERR FileNotF' +
     'oundError [Errno 2] No such file or directory: ''arc.tar.gz'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar'''#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''fi' +
@@ -4286,15 +4315,17 @@ const
     'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.gz''',
     'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.zip'''#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar''',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src'''#2,
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.gz''',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR ValueError Unknown unpack f' +
+    'ormat ''bogus'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar.xz''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar.gz'''#2'ERR FileNotFoundError [Errno 2]' +
     ' No such file or directory: ''/tmp/shgold/out/abs.tar.gz'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/a.txt'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file ' +
     'or directory: ''arc.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.zip'''#2'ERR ReadError arc.zip is not a zip file'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such fi' +
+    'le or directory: ''arc.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.zip'''#2'ERR ValueError Unknown unpack forma' +
     't ''bogus'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.zip'''#2'ERR FileNotFoundError [Errno 2] No suc' +
@@ -4307,15 +4338,18 @@ const
     ' an unexpected keyword argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'arc.tar'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar'''#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.zip''',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2#2'ERR ReadError out/deep/x.zip is not a compressed or uncompressed tar file'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.zip'''#2'ERR FileNotFoundError [Errno 2] No such file' +
+    ' or directory: ''out/deep/x.zip'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory:' +
     ' ''out/deep/x.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR ValueError Unknown unpack f' +
     'ormat ''bogus'''#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2#2'ok'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2#2'ok'#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such f' +
+    'ile or directory: ''out/arc.tar'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'ERR FileNot' +
+    'FoundError [Errno 2] No such file or directory: ''out/deep/x.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'out/arc.tar.xz'#2'src 5 755 0 984851305 '#3'src/.hid 0 4755 3 395559750 '#3'src/a.txt 0 4755 70000 836475970 '#2'ERR ReadError out/arc.tar.xz is not a zip file'#2'missing',
-    'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2,
+    'ok'#2'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/sub'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.tar.xz''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''/tmp/shgold/out/abs.tar'''#2'ERR ValueError Unknown unpack format ''bogu' +
     's'''#2'missing',
     'ok'#2'ok'#2'ok'#2'<abs>out/arc.tar.xz'#2'. 5 750 0 140446427 ',
@@ -4324,7 +4358,8 @@ const
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''nope'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/arc.tar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory:' +
     ' ''out/arc.tar'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'out/deep/x.tar.gz'#2'src/sub 2 777 0 704614631 a.txt 0 root'#2'ok'#2'd src 755 now'#3'l src/sub -> a.txt now',
-    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src'''#2#2'ERR TypeError _unpack_zipfile() got an unexpected keyword argument ''filter'''#2'missing',
+    'ok'#2'ok'#2'ok'#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''src/src'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''arc.zip'''#2'ERR TypeError _unpack_zipfile() got an unexpected key' +
+    'word argument ''filter'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ERR ValueError unknown archive format ''bztar'''#2'ERR FileNotFoundError [Errno 2] No such file or directory: ''out/deep/x.tar''',
     'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'ok'#2'<abs>out/arc.tar.gz'#2'. 5 755 0 968250161 '#2'ERR ValueError Unknown unpack format ''bogus'''#2'missing',
     'ok'#2'ok'#2'ok'#2'ERR ReadError Unknown archive format ''f''',
