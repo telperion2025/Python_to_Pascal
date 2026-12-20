@@ -26,7 +26,7 @@ This handover is for a Claude project. Put this doc in the project's knowledge, 
 | Measure | Value | Where it comes from |
 | --- | --- | --- |
 | Stdlib modules inventoried | 212 | `docs/FPC-COVERAGE.md` |
-| Repo ports with a maturity label | 123: 75 solid, 28 usable, 20 experimental | `src/fpc_coverage.py` |
+| Repo ports with a maturity label | 123: 76 solid, 27 usable, 20 experimental | `src/fpc_coverage.py` |
 | FPC RTL already covers | 13 modules | same |
 | Out of scope | 77 modules | same |
 | Units passing on Linux x64 and arm64 | all 129 | CI |
@@ -42,7 +42,7 @@ Maturity labels say how far a caller can rely on a port:
 
 Examples of experimental: the FTP, SMTP, POP, NNTP and IMAP clients are protocol cores with no socket transport wired in; ssl has no handshake; importlib cannot execute Python. The full reasons are in the coverage doc's "Why experimental" table.
 
-Still skipped on Windows: Os, Mmap, Selectors, SocketServer, Signal, Multiprocessing, Asyncio, Sysconfig, Ssl.
+Still skipped on Windows: Os, Selectors, SocketServer, Signal, Multiprocessing, Asyncio, Sysconfig, Ssl.
 
 ## Repository map
 
@@ -135,7 +135,7 @@ Pickle's test deepening is done (2026-12-16); the rest is ordered roughly by val
 - [x] Pickle: add CPython-recorded tests for shared and recursive structures (memo), unpicklable objects, and the `UnpicklingError` messages for malformed or truncated input.
 - [ ] Promote more ports from usable to solid by closing the gaps the coverage doc names; relabel in `src/fpc_coverage.py`.
 - [ ] Wire a real socket transport (NetX) under the experimental protocol clients: ftplib, smtplib, poplib, nntplib, imaplib, xmlrpc.
-- [ ] Windows backends for the 9 skipped units: Os, Mmap, Selectors, SocketServer, Signal, Multiprocessing, Asyncio, Sysconfig (nt scheme), Ssl.
+- [ ] Windows backends for the 8 skipped units: Os, Selectors, SocketServer, Signal, Multiprocessing, Asyncio, Sysconfig (nt scheme), Ssl.
 - [ ] Scan for the AArch64 temporaries pattern in library code, not just tests.
 
 **Housekeeping**

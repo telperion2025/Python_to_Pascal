@@ -1,33 +1,55 @@
 unit Mmap;
 
-{ Mmap - Pascal port of Python's mmap module (subset).
+{ Mmap - Pascal port of Python's mmap module.
 
-  Behaviour follows the CPython 3.12 mmap module (C
-  implementation; semantics and messages probed from real
-  CPython 3.12 on 2026-12-11), backed by the operating
-  system's mmap/munmap/msync syscalls via BaseUnix.
+  Translated from CPython Modules/mmapmodule.c (v3.12.13): the
+  mmap object with both of its backends (the UNIX branch over
+  mmap/munmap/msync/mremap/madvise and the MS_WINDOWS branch over
+  CreateFileMappingW/MapViewOfFile), kept in the C source's order
+  and with its argument checks, messages and error order.
 
-  Scope: file mappings (read/write/copy access), anonymous
-  mappings, raw prot/flags construction, read/readbyte/
-  readline/write, seek/tell, slicing, find, flush (msync),
-  resize (Linux via mremap; other platforms raise like
-  CPython builds without mremap), and close.
+  Python -> Pascal:
+    mmap.mmap(fileno, length, flags, prot, access, offset) (POSIX)
+        -> TMmap.Create(FileNo, Length, Flags, Prot, Access, Offset)
+    mmap.mmap(fileno, length, tagname, access, offset) (Windows)
+        -> TMmap.Create(FileNo, Length, TagName, Access, Offset)
+    mmap.mmap(fileno, length, access=, offset=) (both)
+        -> TMmap.CreateAccess(FileNo, Length, Access, Offset)
+    close, closed, find, rfind, flush, madvise (POSIX), move, read,
+    read_byte, readline, resize, seek, size, tell, write,
+    write_byte -> methods of the same names in PascalCase
+    __enter__/__exit__ -> EnterContext/ExitContext
+    __repr__ -> Repr; len() -> Len
+    m[i] (int) -> GetItem; m[a:b:c] -> GetSlice
+    m[i] = v -> SetItem; m[a:b:c] = data -> SetSlice
+    del m[i], del m[a:b] -> DelItem, DelSlice (always raise)
+    iteration (sq_item, yields length-1 bytes) -> Item
+    the buffer protocol (memoryview(m)) -> GetBuffer/ReleaseBuffer
+    PAGESIZE, ALLOCATIONGRANULARITY -> functions
+    mmap.error (OSError) -> EMmapError
 
-  Documented deviations:
-  - CPython ValueError/TypeError/OSError/OverflowError
-    conditions raise EMmapError with the CPython message
-    text (errno-style '[Errno N] ...' where CPython raises
-    OSError).
-  - Writes beyond the mapping raise EMmapError('data out
-    of range') instead of risking SIGBUS.
-  - Anonymous mappings work on macOS (CPython's macOS
-    build rejects fd=-1 with EBADF; the syscall itself
-    accepts MAP_ANONYMOUS there).
-  - ACCESS_EXECUTE is not defined (absent in POSIX CPython
-    builds); use CreateMapped with PROT_EXEC for execute
-    mappings.
-  - Seek returns the new position (CPython returns None).
-  - Page alignment uses 4096, or 16384 on AArch64. }
+  Adaptations:
+  - fileno is a PtrInt: a POSIX file descriptor, or on Windows a
+    file HANDLE (FileOpen's result) where CPython takes a CRT
+    descriptor and calls _get_osfhandle. -1 (and on Windows 0)
+    asks for anonymous memory, as in CPython.
+  - Errors are exception classes named after the Python ones:
+    EMmapError (OSError, with Errno/WinError; MmapExcName gives
+    the errno subclass name such as PermissionError),
+    EMmapValueError, EMmapTypeError, EMmapIndexError,
+    EMmapOverflowError, EMmapBufferError, EMmapSystemError.
+  - Optional arguments are overloads; a slice bound or step that is
+    None is MmapNone (Low(Int64)), which a caller cannot otherwise
+    pass (CPython clamps such a value to -PY_SSIZE_T_MAX).
+  - Arguments are typed, so CPython's argument TypeErrors and
+    "Python int too large" OverflowErrors have no counterpart.
+  - The Windows tagname '' stands for None.
+  - __sizeof__ (Windows only) and weak references are not ported.
+
+  Pascal additions (no logic beyond the calls they make): the
+  earlier entry points CreateFromFile, CreateFromStream,
+  CreateAnonymous, CreateMapped (POSIX) and AccessCode, and the
+  Memory property (the mapped address). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -38,7 +60,20 @@ uses
   SysUtils, Classes, PyTypes;
 
 type
-  EMmapError = class(Exception);
+  { mmap.error is OSError }
+  EMmapError = class(Exception)
+  public
+    Errno: Integer;
+    WinError: Integer;
+    constructor CreateErrno(AErrno: Integer);
+    constructor CreateWin(AWinError: Integer);
+  end;
+  EMmapValueError = class(Exception);
+  EMmapTypeError = class(Exception);
+  EMmapIndexError = class(Exception);
+  EMmapOverflowError = class(Exception);
+  EMmapBufferError = class(Exception);
+  EMmapSystemError = class(Exception);
 
 const
   ACCESS_DEFAULT = 0;
@@ -46,6 +81,9 @@ const
   ACCESS_WRITE = 2;
   ACCESS_COPY = 3;
 
+  MmapNone = Low(Int64);
+
+{$IFDEF UNIX}
   PROT_READ = 1;
   PROT_WRITE = 2;
   PROT_EXEC = 4;
@@ -53,12 +91,45 @@ const
   MAP_SHARED = 1;
   MAP_PRIVATE = 2;
   {$IFDEF LINUX}
-  MAP_ANONYMOUS = 32;
-  MAP_ANON = 32;
+  MAP_DENYWRITE = $800;
+  MAP_EXECUTABLE = $1000;
+  MAP_ANONYMOUS = $20;
+  MAP_ANON = MAP_ANONYMOUS;
+  MAP_POPULATE = $8000;
+  MAP_STACK = $20000;
+
+  MADV_NORMAL = 0;
+  MADV_RANDOM = 1;
+  MADV_SEQUENTIAL = 2;
+  MADV_WILLNEED = 3;
+  MADV_DONTNEED = 4;
+  MADV_REMOVE = 9;
+  MADV_DONTFORK = 10;
+  MADV_DOFORK = 11;
+  MADV_MERGEABLE = 12;
+  MADV_UNMERGEABLE = 13;
+  MADV_HUGEPAGE = 14;
+  MADV_NOHUGEPAGE = 15;
+  MADV_DONTDUMP = 16;
+  MADV_DODUMP = 17;
+  MADV_HWPOISON = 100;
   {$ELSE}
-  MAP_ANONYMOUS = 4096;
-  MAP_ANON = 4096;
+  MAP_ANONYMOUS = $1000;
+  MAP_ANON = MAP_ANONYMOUS;
+
+  MADV_NORMAL = 0;
+  MADV_RANDOM = 1;
+  MADV_SEQUENTIAL = 2;
+  MADV_WILLNEED = 3;
+  MADV_DONTNEED = 4;
   {$ENDIF}
+{$ELSE}
+  { not in CPython's Windows module; kept for the earlier API }
+  PROT_READ = 1;
+  PROT_WRITE = 2;
+  MAP_SHARED = 1;
+  MAP_PRIVATE = 2;
+{$ENDIF}
 
   SEEK_SET = 0;
   SEEK_CUR = 1;
@@ -67,25 +138,44 @@ const
 type
   TMmap = class
   private
-    FBase: Pointer;
-    FLength: Int64;
+    FData: PByte;
+    FSize: Int64;
     FPos: Int64;
-    FAccess: Integer;
-    FProt: Integer;
-    FFlags: Integer;
     FOffset: Int64;
-    FFd: Integer;
-    FAnonymous: Boolean;
-    FClosed: Boolean;
-    FOwnedStream: TStream;
-    procedure MapInit(Fd: Integer; ALength: Int64;
-      AProt, AFlags: Integer; AOffset: Int64;
-      AAccess: Integer);
-    procedure CheckOpen;
-    procedure CheckWritable;
-    function ClampSlice(Start, Stop: Int64;
-      out S, E: Int64): Boolean;
+    FExports: Int64;
+    FAccess: Integer;
+    {$IFDEF WINDOWS}
+    FMapHandle: THandle;
+    FFileHandle: THandle;
+    FTagName: UnicodeString;
+    FHasTag: Boolean;
+    procedure InitWindows(FileNo: PtrInt; MapSize: Int64;
+      const TagName: UnicodeString; Access: Integer; Offset: Int64);
+    {$ELSE}
+    FFd: LongInt;
+    procedure InitUnix(FileNo: PtrInt; MapSize: Int64;
+      Flags, Prot, Access: Integer; Offset: Int64);
+    {$ENDIF}
+    procedure CheckValid;
+    procedure IsWritable;
+    procedure IsResizeable;
+    function GFind(const Sub: TByteArray; Start, Stop: Int64;
+      Reverse: Boolean): Int64;
   public
+    {$IFDEF WINDOWS}
+    constructor Create(FileNo: PtrInt; Length: Int64;
+      const TagName: UnicodeString = ''; Access: Integer = ACCESS_DEFAULT;
+      Offset: Int64 = 0);
+    {$ELSE}
+    constructor Create(FileNo: PtrInt; Length: Int64;
+      Flags: Integer = MAP_SHARED;
+      Prot: Integer = PROT_WRITE or PROT_READ;
+      Access: Integer = ACCESS_DEFAULT; Offset: Int64 = 0);
+    constructor CreateMapped(Stream: TStream; ALength: Int64;
+      Prot: Integer; Flags: Integer; Offset: Int64 = 0);
+    {$ENDIF}
+    constructor CreateAccess(FileNo: PtrInt; Length: Int64;
+      Access: Integer = ACCESS_DEFAULT; Offset: Int64 = 0);
     constructor CreateFromFile(const FileName: string;
       ALength: Int64 = 0; Access: Integer = ACCESS_READ;
       Offset: Int64 = 0);
@@ -94,264 +184,937 @@ type
       Offset: Int64 = 0);
     constructor CreateAnonymous(ALength: Int64;
       Access: Integer = ACCESS_WRITE);
-    constructor CreateMapped(Stream: TStream;
-      ALength: Int64; Prot: Integer; Flags: Integer;
-      Offset: Int64 = 0);
     destructor Destroy; override;
+
     procedure Close;
     function Closed: Boolean;
-    function Size: Int64;
-    function Tell: Int64;
-    function Seek(Pos: Int64; Whence: Integer = 0): Int64;
-    function Read(Count: Int64 = -1): TByteArray;
+    function Find(const Sub: TByteArray): Int64; overload;
+    function Find(const Sub: TByteArray; Start: Int64): Int64; overload;
+    function Find(const Sub: TByteArray; Start, Stop: Int64): Int64;
+      overload;
+    function RFind(const Sub: TByteArray): Int64; overload;
+    function RFind(const Sub: TByteArray; Start: Int64): Int64; overload;
+    function RFind(const Sub: TByteArray; Start, Stop: Int64): Int64;
+      overload;
+    procedure Flush; overload;
+    procedure Flush(Offset: Int64); overload;
+    procedure Flush(Offset, Size: Int64); overload;
+    {$IFDEF UNIX}
+    procedure Madvise(Option: Integer); overload;
+    procedure Madvise(Option: Integer; Start: Int64); overload;
+    procedure Madvise(Option: Integer; Start, Length: Int64); overload;
+    {$ENDIF}
+    procedure Move(Dest, Src, Cnt: Int64);
+    function Read: TByteArray; overload;
+    function Read(NumBytes: Int64): TByteArray; overload;
     function ReadByte: Integer;
     function ReadLine: TByteArray;
-    function Write(const Data: TByteArray): Int64;
-    function GetSlice(Start: Int64;
-      Stop: Int64 = -1): TByteArray;
-    procedure SetSlice(Start, Stop: Int64;
-      const Data: TByteArray);
-    function Find(const Sub: TByteArray;
-      Start: Int64 = 0; Stop: Int64 = -1): Int64;
-    procedure Flush(Offset: Int64 = 0; Count: Int64 = 0);
     procedure Resize(NewSize: Int64);
+    procedure Seek(Dist: Int64; How: Integer = 0);
+    function Size: Int64;
+    function Tell: Int64;
+    function Write(const Data: TByteArray): Int64;
+    procedure WriteByte(Value: Int64);
+    function EnterContext: TMmap;
+    procedure ExitContext;
+    function Repr: string;
+    function Len: Int64;
+    function Item(I: Int64): TByteArray;
+    function GetItem(I: Int64): Integer;
+    function GetSlice(Start, Stop, Step: Int64): TByteArray;
+    procedure SetItem(I: Int64; Value: Int64);
+    procedure SetSlice(Start, Stop, Step: Int64; const Data: TByteArray);
+    procedure DelItem(I: Int64);
+    procedure DelSlice(Start, Stop, Step: Int64);
+    function GetBuffer: PByte;
+    procedure ReleaseBuffer;
     function AccessCode: Integer;
+    property Memory: PByte read FData;
   end;
+
+function PAGESIZE: Int64;
+function ALLOCATIONGRANULARITY: Int64;
+
+{ Python exception class name of E ('OSError', 'PermissionError',
+  'ValueError', ...) }
+function MmapExcName(E: Exception): string;
 
 implementation
 
 uses
-  BaseUnix, UnixType;
+  {$IFDEF WINDOWS}Windows{$ELSE}BaseUnix, UnixType{$ENDIF};
 
-function libc_msync(Addr: Pointer; Length: NativeUInt;
-  Flags: Integer): Integer; cdecl;
-  external 'c' name 'msync';
+const
+  PY_SSIZE_T_MAX = High(Int64);
+  PY_SSIZE_T_MIN = Low(Int64);
 
-{$IFDEF LINUX}
-function libc_mremap(OldAddress: Pointer;
-  OldSize, NewSize: NativeUInt;
-  Flags: Integer): Pointer; cdecl;
-  external 'c' name 'mremap';
+{$IFDEF WINDOWS}
+const
+  W_NO_ERROR = 0;
+  W_INVALID_FILE_SIZE = DWORD($FFFFFFFF);
+  W_INVALID_SET_FILE_POINTER = DWORD($FFFFFFFF);
+  W_ERROR_ALREADY_EXISTS = 183;
+  W_ERROR_USER_MAPPED_FILE = 1224;
 {$ENDIF}
 
-function PageSize: Int64;
+{$IFDEF UNIX}
+function libc_msync(Addr: Pointer; Length: size_t;
+  Flags: LongInt): LongInt; cdecl; external 'c' name 'msync';
+function libc_madvise(Addr: Pointer; Length: size_t;
+  Advice: LongInt): LongInt; cdecl; external 'c' name 'madvise';
+function libc_getpagesize: LongInt; cdecl;
+  external 'c' name 'getpagesize';
+{$IFDEF LINUX}
+function libc_mremap(OldAddress: Pointer; OldSize, NewSize: size_t;
+  Flags: LongInt): Pointer; cdecl; external 'c' name 'mremap';
+function libc_errno_location: PLongInt; cdecl;
+  external 'c' name '__errno_location';
+{$ELSE}
+function libc_errno_location: PLongInt; cdecl;
+  external 'c' name '__error';
+{$ENDIF}
+
+const
+  MS_SYNC = {$IFDEF LINUX}4{$ELSE}$10{$ENDIF};
+  MREMAP_MAYMOVE = 1;
+
+function LibcErrno: Integer;
 begin
-  {$IFDEF CPUAARCH64}
-  Result := 16384;
+  Result := libc_errno_location^;
+end;
+{$ENDIF}
+
+{ ---- errors ---- }
+
+function ErrnoText(Code: Integer): string;
+begin
+  case Code of
+    1: Result := 'Operation not permitted';
+    2: Result := 'No such file or directory';
+    9: Result := 'Bad file descriptor';
+    12: Result := 'Cannot allocate memory';
+    13: Result := 'Permission denied';
+    16: Result := 'Device or resource busy';
+    19: Result := 'No such device';
+    22: Result := 'Invalid argument';
+    27: Result := 'File too large';
+    28: Result := 'No space left on device';
+  else
+    Result := SysErrorMessage(Code);
+  end;
+end;
+
+constructor EMmapError.CreateErrno(AErrno: Integer);
+begin
+  inherited CreateFmt('[Errno %d] %s', [AErrno, ErrnoText(AErrno)]);
+  Errno := AErrno;
+end;
+
+constructor EMmapError.CreateWin(AWinError: Integer);
+var
+  S: string;
+begin
+  S := SysErrorMessage(AWinError);
+  { CPython drops the trailing CR/LF and dots of FormatMessage }
+  while (S <> '') and (S[Length(S)] in [#13, #10, '.', ' ']) do
+    SetLength(S, Length(S) - 1);
+  inherited CreateFmt('[WinError %d] %s', [AWinError, S]);
+  WinError := AWinError;
+end;
+
+function MmapExcName(E: Exception): string;
+begin
+  if E is EMmapError then
+  begin
+    case EMmapError(E).Errno of
+      1, 13: Exit('PermissionError');
+      2: Exit('FileNotFoundError');
+      17: Exit('FileExistsError');
+      20: Exit('NotADirectoryError');
+      21: Exit('IsADirectoryError');
+    end;
+    Exit('OSError');
+  end;
+  if E is EMmapValueError then Exit('ValueError');
+  if E is EMmapTypeError then Exit('TypeError');
+  if E is EMmapIndexError then Exit('IndexError');
+  if E is EMmapOverflowError then Exit('OverflowError');
+  if E is EMmapBufferError then Exit('BufferError');
+  if E is EMmapSystemError then Exit('SystemError');
+  Result := E.ClassName;
+end;
+
+{ ---- page size ---- }
+
+{$IFDEF WINDOWS}
+function PAGESIZE: Int64;
+var
+  SI: TSystemInfo;
+begin
+  SI := Default(TSystemInfo);
+  GetSystemInfo(SI);
+  Result := SI.dwPageSize;
+end;
+
+function ALLOCATIONGRANULARITY: Int64;
+var
+  SI: TSystemInfo;
+begin
+  SI := Default(TSystemInfo);
+  GetSystemInfo(SI);
+  Result := SI.dwAllocationGranularity;
+end;
+{$ELSE}
+function PAGESIZE: Int64;
+begin
+  Result := libc_getpagesize;
+end;
+
+function ALLOCATIONGRANULARITY: Int64;
+begin
+  Result := libc_getpagesize;
+end;
+{$ENDIF}
+
+{ ---- object lifetime ---- }
+
+destructor TMmap.Destroy;
+begin
+  {$IFDEF WINDOWS}
+  if FData <> nil then
+    UnmapViewOfFile(FData);
+  if FMapHandle <> 0 then
+    CloseHandle(FMapHandle);
+  if FFileHandle <> INVALID_HANDLE_VALUE then
+    CloseHandle(FFileHandle);
   {$ELSE}
-  Result := 4096;
+  if FFd >= 0 then
+    FpClose(FFd);
+  if FData <> nil then
+    FpMunmap(FData, size_t(FSize));
+  {$ENDIF}
+  inherited Destroy;
+end;
+
+procedure TMmap.Close;
+{$IFDEF WINDOWS}
+var
+  MapHandle, FileHandle: THandle;
+  Data: PByte;
+begin
+  if FExports > 0 then
+    raise EMmapBufferError.Create(
+      'cannot close exported pointers exist');
+  MapHandle := FMapHandle;
+  FileHandle := FFileHandle;
+  Data := FData;
+  FMapHandle := 0;
+  FFileHandle := INVALID_HANDLE_VALUE;
+  FData := nil;
+  if Data <> nil then
+    UnmapViewOfFile(Data);
+  if MapHandle <> 0 then
+    CloseHandle(MapHandle);
+  if FileHandle <> INVALID_HANDLE_VALUE then
+    CloseHandle(FileHandle);
+end;
+{$ELSE}
+var
+  Fd: LongInt;
+  Data: PByte;
+begin
+  if FExports > 0 then
+    raise EMmapBufferError.Create(
+      'cannot close exported pointers exist');
+  Fd := FFd;
+  Data := FData;
+  FFd := -1;
+  FData := nil;
+  if 0 <= Fd then
+    FpClose(Fd);
+  if Data <> nil then
+    FpMunmap(Data, size_t(FSize));
+end;
+{$ENDIF}
+
+procedure TMmap.CheckValid;
+begin
+  {$IFDEF WINDOWS}
+  if FMapHandle = 0 then
+  {$ELSE}
+  if FData = nil then
+  {$ENDIF}
+    raise EMmapValueError.Create('mmap closed or invalid');
+end;
+
+{ ---- reading ---- }
+
+function TMmap.ReadByte: Integer;
+begin
+  CheckValid;
+  if FPos >= FSize then
+    raise EMmapValueError.Create('read byte out of range');
+  Result := FData[FPos];
+  Inc(FPos);
+end;
+
+function TMmap.ReadLine: TByteArray;
+var
+  Remaining, I, Eol: Int64;
+begin
+  CheckValid;
+  Result := nil;
+  if FPos < FSize then
+    Remaining := FSize - FPos
+  else
+    Remaining := 0;
+  if Remaining = 0 then
+    Exit;
+  Eol := -1;
+  for I := FPos to FSize - 1 do
+    if FData[I] = 10 then
+    begin
+      Eol := I;
+      Break;
+    end;
+  if Eol < 0 then
+    Eol := FSize
+  else
+    Inc(Eol); { advance past newline }
+  SetLength(Result, Eol - FPos);
+  if Eol > FPos then
+    System.Move(FData[FPos], Result[0], Eol - FPos);
+  FPos := FPos + (Eol - FPos);
+end;
+
+function TMmap.Read: TByteArray;
+begin
+  Result := Read(PY_SSIZE_T_MAX);
+end;
+
+function TMmap.Read(NumBytes: Int64): TByteArray;
+var
+  Remaining: Int64;
+begin
+  CheckValid;
+  { silently 'adjust' out-of-range requests }
+  if FPos < FSize then
+    Remaining := FSize - FPos
+  else
+    Remaining := 0;
+  if (NumBytes < 0) or (NumBytes > Remaining) then
+    NumBytes := Remaining;
+  Result := nil;
+  SetLength(Result, NumBytes);
+  if NumBytes > 0 then
+    System.Move(FData[FPos], Result[0], NumBytes);
+  FPos := FPos + NumBytes;
+end;
+
+{ _PyBytes_Find / _PyBytes_ReverseFind over data[start:end] }
+function TMmap.GFind(const Sub: TByteArray; Start, Stop: Int64;
+  Reverse: Boolean): Int64;
+var
+  N, M, I: Int64;
+begin
+  CheckValid;
+  if Start < 0 then
+    Start := Start + FSize;
+  if Start < 0 then
+    Start := 0
+  else if Start > FSize then
+    Start := FSize;
+  if Stop < 0 then
+    Stop := Stop + FSize;
+  if Stop < 0 then
+    Stop := 0
+  else if Stop > FSize then
+    Stop := FSize;
+  CheckValid;
+  if Stop < Start then
+    Exit(-1);
+  N := Stop - Start;
+  M := Length(Sub);
+  if M > N then
+    Exit(-1);
+  if Reverse then
+  begin
+    for I := N - M downto 0 do
+      if (M = 0) or CompareMem(@FData[Start + I], @Sub[0], M) then
+        Exit(Start + I);
+  end
+  else
+    for I := 0 to N - M do
+      if (M = 0) or CompareMem(@FData[Start + I], @Sub[0], M) then
+        Exit(Start + I);
+  Result := -1;
+end;
+
+function TMmap.Find(const Sub: TByteArray): Int64;
+begin
+  CheckValid;
+  Result := GFind(Sub, FPos, FSize, False);
+end;
+
+function TMmap.Find(const Sub: TByteArray; Start: Int64): Int64;
+begin
+  CheckValid;
+  Result := GFind(Sub, Start, FSize, False);
+end;
+
+function TMmap.Find(const Sub: TByteArray; Start, Stop: Int64): Int64;
+begin
+  Result := GFind(Sub, Start, Stop, False);
+end;
+
+function TMmap.RFind(const Sub: TByteArray): Int64;
+begin
+  CheckValid;
+  Result := GFind(Sub, FPos, FSize, True);
+end;
+
+function TMmap.RFind(const Sub: TByteArray; Start: Int64): Int64;
+begin
+  CheckValid;
+  Result := GFind(Sub, Start, FSize, True);
+end;
+
+function TMmap.RFind(const Sub: TByteArray; Start, Stop: Int64): Int64;
+begin
+  Result := GFind(Sub, Start, Stop, True);
+end;
+
+procedure TMmap.IsWritable;
+begin
+  if FAccess <> ACCESS_READ then
+    Exit;
+  raise EMmapTypeError.Create('mmap can''t modify a readonly memory map.');
+end;
+
+procedure TMmap.IsResizeable;
+begin
+  if FExports > 0 then
+    raise EMmapBufferError.Create(
+      'mmap can''t resize with extant buffers exported.');
+  if (FAccess = ACCESS_WRITE) or (FAccess = ACCESS_DEFAULT) then
+    Exit;
+  raise EMmapTypeError.Create(
+    'mmap can''t resize a readonly or copy-on-write memory map.');
+end;
+
+{ ---- writing ---- }
+
+function TMmap.Write(const Data: TByteArray): Int64;
+begin
+  CheckValid;
+  IsWritable;
+  if (FPos > FSize) or (FSize - FPos < Length(Data)) then
+    raise EMmapValueError.Create('data out of range');
+  CheckValid;
+  if Length(Data) > 0 then
+    System.Move(Data[0], FData[FPos], Length(Data));
+  FPos := FPos + Length(Data);
+  Result := Length(Data);
+end;
+
+procedure TMmap.WriteByte(Value: Int64);
+begin
+  CheckValid;
+  { the "b" format: an unsigned char }
+  if Value < 0 then
+    raise EMmapOverflowError.Create(
+      'unsigned byte integer is less than minimum');
+  if Value > 255 then
+    raise EMmapOverflowError.Create(
+      'unsigned byte integer is greater than maximum');
+  IsWritable;
+  CheckValid;
+  if FPos < FSize then
+  begin
+    FData[FPos] := Byte(Value);
+    Inc(FPos);
+  end
+  else
+    raise EMmapValueError.Create('write byte out of range');
+end;
+
+{ ---- size and resize ---- }
+
+function TMmap.Size: Int64;
+{$IFDEF WINDOWS}
+var
+  Low, High, Error: DWORD;
+begin
+  CheckValid;
+  if FFileHandle <> INVALID_HANDLE_VALUE then
+  begin
+    High := 0;
+    Low := GetFileSize(FFileHandle, @High);
+    if Low = W_INVALID_FILE_SIZE then
+    begin
+      Error := GetLastError;
+      if Error <> W_NO_ERROR then
+        raise EMmapError.CreateWin(Error);
+    end;
+    Result := (Int64(High) shl 32) + Low;
+  end
+  else
+    Result := FSize;
+end;
+{$ELSE}
+var
+  St: BaseUnix.Stat;
+begin
+  CheckValid;
+  St := Default(BaseUnix.Stat);
+  if FpFstat(FFd, St) = -1 then
+    raise EMmapError.CreateErrno(FpGetErrno);
+  Result := St.st_size;
+end;
+{$ENDIF}
+
+procedure TMmap.Resize(NewSize: Int64);
+{$IFDEF WINDOWS}
+var
+  Error, FileResizeError: DWORD;
+  OldData: PByte;
+  Off, MaxSize: Int64;
+  Tag: PWideChar;
+  Lo: LongInt;
+  Hi: LongInt;
+begin
+  CheckValid;
+  IsResizeable;
+  if (NewSize < 0) or (PY_SSIZE_T_MAX - NewSize < FOffset) then
+    raise EMmapValueError.Create('new size out of range');
+  Error := 0;
+  FileResizeError := 0;
+  OldData := FData;
+  Off := FOffset;
+  MaxSize := FOffset + NewSize;
+  if FHasTag then
+    Tag := PWideChar(FTagName)
+  else
+    Tag := nil;
+  { close the file mapping }
+  CloseHandle(FMapHandle);
+  { if the file mapping still exists, it cannot be resized. }
+  if FHasTag then
+  begin
+    FMapHandle := OpenFileMappingW(FILE_MAP_WRITE, False, Tag);
+    if FMapHandle <> 0 then
+      raise EMmapError.CreateWin(W_ERROR_USER_MAPPED_FILE);
+  end
+  else
+    FMapHandle := 0;
+  { if it's not the paging file, unmap the view and resize the file }
+  if FFileHandle <> INVALID_HANDLE_VALUE then
+  begin
+    if not UnmapViewOfFile(FData) then
+      raise EMmapError.CreateWin(GetLastError);
+    FData := nil;
+    { resize the file }
+    Hi := LongInt(MaxSize shr 32);
+    Lo := LongInt(MaxSize and $FFFFFFFF);
+    if ((SetFilePointer(FFileHandle, Lo, @Hi, FILE_BEGIN) =
+      W_INVALID_SET_FILE_POINTER) and (GetLastError <> W_NO_ERROR)) or
+      not SetEndOfFile(FFileHandle) then
+    begin
+      { resizing failed. try to remap the file }
+      FileResizeError := GetLastError;
+      MaxSize := FSize;
+      NewSize := FSize;
+    end;
+  end;
+  { create a new file mapping and map a new view }
+  FMapHandle := CreateFileMappingW(FFileHandle, nil, PAGE_READWRITE,
+    DWORD(MaxSize shr 32), DWORD(MaxSize and $FFFFFFFF), Tag);
+  Error := GetLastError;
+  if Error = W_ERROR_ALREADY_EXISTS then
+  begin
+    CloseHandle(FMapHandle);
+    FMapHandle := 0;
+  end
+  else if FMapHandle <> 0 then
+  begin
+    FData := MapViewOfFile(FMapHandle, FILE_MAP_WRITE,
+      DWORD(Off shr 32), DWORD(Off and $FFFFFFFF), PtrUInt(NewSize));
+    if FData <> nil then
+    begin
+      { copy the old view if using the paging file }
+      if FFileHandle = INVALID_HANDLE_VALUE then
+      begin
+        if FSize < NewSize then
+          System.Move(OldData^, FData^, FSize)
+        else
+          System.Move(OldData^, FData^, NewSize);
+        if not UnmapViewOfFile(OldData) then
+          Error := GetLastError;
+      end;
+      FSize := NewSize;
+    end
+    else
+    begin
+      Error := GetLastError;
+      CloseHandle(FMapHandle);
+      FMapHandle := 0;
+    end;
+  end;
+  if Error <> 0 then
+    raise EMmapError.CreateWin(Error);
+  { the resize itself may have failed although a mapping is back }
+  if FileResizeError <> 0 then
+    raise EMmapError.CreateWin(FileResizeError);
+end;
+{$ELSE}
+{$IFDEF LINUX}
+var
+  NewMap: Pointer;
+{$ENDIF}
+begin
+  CheckValid;
+  IsResizeable;
+  if (NewSize < 0) or (PY_SSIZE_T_MAX - NewSize < FOffset) then
+    raise EMmapValueError.Create('new size out of range');
+  {$IFNDEF LINUX}
+  raise EMmapSystemError.Create('mmap: resizing not available--no mremap()');
+  {$ELSE}
+  if (FFd <> -1) and (FpFtruncate(FFd, FOffset + NewSize) = -1) then
+    raise EMmapError.CreateErrno(FpGetErrno);
+  NewMap := libc_mremap(FData, size_t(FSize), size_t(NewSize),
+    MREMAP_MAYMOVE);
+  if NewMap = Pointer(PtrInt(-1)) then
+    raise EMmapError.CreateErrno(LibcErrno);
+  FData := NewMap;
+  FSize := NewSize;
+  {$ENDIF}
+end;
+{$ENDIF}
+
+function TMmap.Tell: Int64;
+begin
+  CheckValid;
+  Result := FPos;
+end;
+
+procedure TMmap.Flush;
+begin
+  Flush(0, FSize);
+end;
+
+procedure TMmap.Flush(Offset: Int64);
+begin
+  Flush(Offset, FSize);
+end;
+
+procedure TMmap.Flush(Offset, Size: Int64);
+begin
+  CheckValid;
+  if (Size < 0) or (Offset < 0) or (FSize - Offset < Size) then
+    raise EMmapValueError.Create('flush values out of range');
+  if (FAccess = ACCESS_READ) or (FAccess = ACCESS_COPY) then
+    Exit;
+  {$IFDEF WINDOWS}
+  if not FlushViewOfFile(FData + Offset, PtrUInt(Size)) then
+    raise EMmapError.CreateWin(GetLastError);
+  {$ELSE}
+  if libc_msync(FData + Offset, size_t(Size), MS_SYNC) = -1 then
+    raise EMmapError.CreateErrno(LibcErrno);
   {$ENDIF}
 end;
 
-procedure RaiseErrno(const Context: string);
+procedure TMmap.Seek(Dist: Int64; How: Integer);
 var
-  Err: Integer;
+  Where: Int64;
 begin
-  Err := GetLastOSError;
-  raise EMmapError.Create(Format('[Errno %d] %s',
-    [Err, SysErrorMessage(Err)]));
-end;
-
-function StreamFd(Stream: TStream): Integer;
-begin
-  if Stream is TFileStream then
-    Result := TFileStream(Stream).Handle
+  CheckValid;
+  case How of
+    0: { relative to start }
+      Where := Dist;
+    1: { relative to current position }
+      begin
+        if (Dist > 0) and (PY_SSIZE_T_MAX - FPos < Dist) then
+          raise EMmapValueError.Create('seek out of range');
+        Where := FPos + Dist;
+      end;
+    2: { relative to end }
+      begin
+        if (Dist > 0) and (PY_SSIZE_T_MAX - FSize < Dist) then
+          raise EMmapValueError.Create('seek out of range');
+        Where := FSize + Dist;
+      end;
   else
-    raise EMmapError.Create(
-      'mmap requires a file stream (fileno)');
-end;
-
-constructor TMmap.CreateFromFile(const FileName: string;
-  ALength: Int64; Access: Integer; Offset: Int64);
-var
-  Mode: Word;
-  Prot, Flags: Integer;
-begin
-  inherited Create;
-  FBase := nil;
-  FClosed := False;
-  FOwnedStream := nil;
-  if Access = ACCESS_READ then
-  begin
-    Mode := fmOpenRead;
-    Prot := PROT_READ;
-    Flags := MAP_SHARED;
-  end
-  else if Access = ACCESS_COPY then
-  begin
-    Mode := fmOpenReadWrite;
-    Prot := PROT_READ or PROT_WRITE;
-    Flags := MAP_PRIVATE;
-  end
-  else
-  begin
-    Mode := fmOpenReadWrite;
-    Prot := PROT_READ or PROT_WRITE;
-    Flags := MAP_SHARED;
-    if Access = ACCESS_DEFAULT then
-      Access := ACCESS_WRITE;
+    raise EMmapValueError.Create('unknown seek type');
   end;
-  try
-    FOwnedStream := TFileStream.Create(FileName, Mode);
-  except
-    on E: Exception do
-      raise EMmapError.Create(Format(
-        '[Errno 2] %s: ''%s''',
-        [SysErrorMessage(2), FileName]));
-  end;
-  try
-    MapInit(StreamFd(FOwnedStream), ALength, Prot, Flags,
-      Offset, Access);
-  except
-    FOwnedStream.Free;
-    FOwnedStream := nil;
-    raise;
-  end;
+  if (Where > FSize) or (Where < 0) then
+    raise EMmapValueError.Create('seek out of range');
+  FPos := Where;
 end;
 
-constructor TMmap.CreateFromStream(Stream: TStream;
-  ALength: Int64; Access: Integer; Offset: Int64);
-var
-  Prot, Flags: Integer;
+procedure TMmap.Move(Dest, Src, Cnt: Int64);
 begin
-  inherited Create;
-  FBase := nil;
-  FClosed := False;
-  FOwnedStream := nil;
-  if Access = ACCESS_READ then
-  begin
-    Prot := PROT_READ;
-    Flags := MAP_SHARED;
-  end
-  else if Access = ACCESS_COPY then
-  begin
-    Prot := PROT_READ or PROT_WRITE;
-    Flags := MAP_PRIVATE;
-  end
-  else
-  begin
-    Prot := PROT_READ or PROT_WRITE;
-    Flags := MAP_SHARED;
-    if Access = ACCESS_DEFAULT then
-      Access := ACCESS_WRITE;
-  end;
-  MapInit(StreamFd(Stream), ALength, Prot, Flags, Offset,
-    Access);
-end;
-
-constructor TMmap.CreateAnonymous(ALength: Int64;
-  Access: Integer);
-var
-  Prot: Integer;
-begin
-  inherited Create;
-  FBase := nil;
-  FClosed := False;
-  FOwnedStream := nil;
-  if Access = ACCESS_READ then
-    Prot := PROT_READ
-  else
-    Prot := PROT_READ or PROT_WRITE;
-  MapInit(-1, ALength, Prot,
-    MAP_PRIVATE or MAP_ANONYMOUS, 0, Access);
-end;
-
-constructor TMmap.CreateMapped(Stream: TStream;
-  ALength: Int64; Prot: Integer; Flags: Integer;
-  Offset: Int64);
-var
-  Fd, DerivedAccess: Integer;
-begin
-  inherited Create;
-  FBase := nil;
-  FClosed := False;
-  FOwnedStream := nil;
-  if (Stream = nil) or ((Flags and MAP_ANONYMOUS) <> 0) then
-    Fd := -1
-  else
-    Fd := StreamFd(Stream);
-  if (Prot and PROT_WRITE) = 0 then
-    DerivedAccess := ACCESS_READ
-  else if (Flags and MAP_PRIVATE) <> 0 then
-    DerivedAccess := ACCESS_COPY
-  else
-    DerivedAccess := ACCESS_WRITE;
-  MapInit(Fd, ALength, Prot, Flags, Offset, DerivedAccess);
-end;
-
-procedure TMmap.MapInit(Fd: Integer; ALength: Int64;
-  AProt, AFlags: Integer; AOffset: Int64;
-  AAccess: Integer);
-var
-  St: Stat;
-  FileSize, Page, P: Int64;
-  Base: Pointer;
-begin
-  FAccess := AAccess;
-  FProt := AProt;
-  FFlags := AFlags;
-  FOffset := AOffset;
-  FFd := Fd;
-  FAnonymous := (FFlags and MAP_ANONYMOUS) <> 0;
-  FPos := 0;
-  FBase := nil;
-  if ALength < 0 then
-    raise EMmapError.Create(
-      'memory mapped length must be positive');
-  if AOffset < 0 then
-    raise EMmapError.Create(
-      'memory mapped offset must be positive');
-  Page := PageSize;
-  if not FAnonymous then
-  begin
-    if FpFstat(Fd, St) <> 0 then
-      RaiseErrno('fstat');
-    FileSize := St.st_size;
-    if ALength = 0 then
-    begin
-      if FileSize = 0 then
-        raise EMmapError.Create(
-          'cannot mmap an empty file');
-      if AOffset >= FileSize then
-        raise EMmapError.Create(
-          'mmap length is greater than file size');
-      ALength := FileSize - AOffset;
-    end
-    else if ALength > FileSize - AOffset then
-      raise EMmapError.Create(
-        'mmap length is greater than file size');
-  end
-  else if ALength = 0 then
-    raise EMmapError.Create('cannot mmap an empty file');
-  if (AOffset mod Page) <> 0 then
-    raise EMmapError.Create('[Errno 22] Invalid argument');
-  FLength := ALength;
-  Base := FpMmap(nil, NativeUInt(ALength), AProt, AFlags,
-    Fd, AOffset);
-  if Base = Pointer(PtrInt(-1)) then
-    RaiseErrno('mmap');
-  FBase := Base;
-  P := ALength;
-  P := P;
-end;
-
-procedure TMmap.CheckOpen;
-begin
-  if FClosed then
-    raise EMmapError.Create('mmap closed or invalid');
-end;
-
-procedure TMmap.CheckWritable;
-begin
-  if (FAccess = ACCESS_READ) or
-    ((FProt and PROT_WRITE) = 0) then
-    raise EMmapError.Create(
-      'mmap can''t modify a readonly memory map.');
+  CheckValid;
+  IsWritable;
+  { bounds check the values }
+  if (Dest < 0) or (Src < 0) or (Cnt < 0) or
+    (FSize - Dest < Cnt) or (FSize - Src < Cnt) then
+    raise EMmapValueError.Create(
+      'source, destination, or count out of range');
+  CheckValid;
+  if Cnt > 0 then
+    System.Move(FData[Src], FData[Dest], Cnt);
 end;
 
 function TMmap.Closed: Boolean;
 begin
-  Result := FClosed;
+  {$IFDEF WINDOWS}
+  Result := FMapHandle = 0;
+  {$ELSE}
+  Result := FData = nil;
+  {$ENDIF}
+end;
+
+function TMmap.EnterContext: TMmap;
+begin
+  CheckValid;
+  Result := Self;
+end;
+
+procedure TMmap.ExitContext;
+begin
+  Close;
+end;
+
+function TMmap.Repr: string;
+var
+  AccessStr: string;
+begin
+  if Closed then
+    Exit('<mmap.mmap closed=True>');
+  case FAccess of
+    ACCESS_DEFAULT: AccessStr := 'ACCESS_DEFAULT';
+    ACCESS_READ: AccessStr := 'ACCESS_READ';
+    ACCESS_WRITE: AccessStr := 'ACCESS_WRITE';
+  else
+    AccessStr := 'ACCESS_COPY';
+  end;
+  Result := Format('<mmap.mmap closed=False, access=%s, length=%d, ' +
+    'pos=%d, offset=%d>', [AccessStr, FSize, FPos, FOffset]);
+end;
+
+{$IFDEF UNIX}
+procedure TMmap.Madvise(Option: Integer);
+begin
+  CheckValid;
+  Madvise(Option, 0, FSize);
+end;
+
+procedure TMmap.Madvise(Option: Integer; Start: Int64);
+begin
+  CheckValid;
+  Madvise(Option, Start, FSize);
+end;
+
+procedure TMmap.Madvise(Option: Integer; Start, Length: Int64);
+begin
+  CheckValid;
+  if (Start < 0) or (Start >= FSize) then
+    raise EMmapValueError.Create('madvise start out of bounds');
+  if Length < 0 then
+    raise EMmapValueError.Create('madvise length invalid');
+  if PY_SSIZE_T_MAX - Start < Length then
+    raise EMmapOverflowError.Create('madvise length too large');
+  if Start + Length > FSize then
+    Length := FSize - Start;
+  CheckValid;
+  if libc_madvise(FData + Start, size_t(Length), Option) <> 0 then
+    raise EMmapError.CreateErrno(LibcErrno);
+end;
+{$ENDIF}
+
+{ ---- buffer and sequence protocols ---- }
+
+function TMmap.GetBuffer: PByte;
+begin
+  CheckValid;
+  Inc(FExports);
+  Result := FData;
+end;
+
+procedure TMmap.ReleaseBuffer;
+begin
+  Dec(FExports);
+end;
+
+function TMmap.Len: Int64;
+begin
+  CheckValid;
+  Result := FSize;
+end;
+
+function TMmap.Item(I: Int64): TByteArray;
+begin
+  CheckValid;
+  if (I < 0) or (I >= FSize) then
+    raise EMmapIndexError.Create('mmap index out of range');
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := FData[I];
+end;
+
+function TMmap.GetItem(I: Int64): Integer;
+begin
+  CheckValid;
+  if I < 0 then
+    I := I + FSize;
+  if (I < 0) or (I >= FSize) then
+    raise EMmapIndexError.Create('mmap index out of range');
+  CheckValid;
+  Result := FData[I];
+end;
+
+{ PySlice_Unpack: MmapNone stands for None }
+procedure SliceUnpack(var Start, Stop, Step: Int64);
+begin
+  if Step = MmapNone then
+    Step := 1
+  else
+  begin
+    if Step = 0 then
+      raise EMmapValueError.Create('slice step cannot be zero');
+    if Step < -PY_SSIZE_T_MAX then
+      Step := -PY_SSIZE_T_MAX;
+  end;
+  if Start = MmapNone then
+  begin
+    if Step < 0 then
+      Start := PY_SSIZE_T_MAX
+    else
+      Start := 0;
+  end;
+  if Stop = MmapNone then
+  begin
+    if Step < 0 then
+      Stop := PY_SSIZE_T_MIN
+    else
+      Stop := PY_SSIZE_T_MAX;
+  end;
+end;
+
+{ PySlice_AdjustIndices }
+function SliceAdjust(Length: Int64; var Start, Stop: Int64;
+  Step: Int64): Int64;
+begin
+  if Start < 0 then
+  begin
+    Start := Start + Length;
+    if Start < 0 then
+      if Step < 0 then Start := -1 else Start := 0;
+  end
+  else if Start >= Length then
+    if Step < 0 then Start := Length - 1 else Start := Length;
+  if Stop < 0 then
+  begin
+    Stop := Stop + Length;
+    if Stop < 0 then
+      if Step < 0 then Stop := -1 else Stop := 0;
+  end
+  else if Stop >= Length then
+    if Step < 0 then Stop := Length - 1 else Stop := Length;
+  if Step < 0 then
+  begin
+    if Stop < Start then
+      Exit((Start - Stop - 1) div (-Step) + 1);
+  end
+  else if Start < Stop then
+    Exit((Stop - Start - 1) div Step + 1);
+  Result := 0;
+end;
+
+function TMmap.GetSlice(Start, Stop, Step: Int64): TByteArray;
+var
+  SliceLen, Cur, I: Int64;
+begin
+  CheckValid;
+  SliceUnpack(Start, Stop, Step);
+  SliceLen := SliceAdjust(FSize, Start, Stop, Step);
+  CheckValid;
+  Result := nil;
+  if SliceLen <= 0 then
+    Exit;
+  SetLength(Result, SliceLen);
+  if Step = 1 then
+    System.Move(FData[Start], Result[0], SliceLen)
+  else
+  begin
+    Cur := Start;
+    for I := 0 to SliceLen - 1 do
+    begin
+      Result[I] := FData[Cur];
+      Cur := Cur + Step;
+    end;
+  end;
+end;
+
+procedure TMmap.SetItem(I: Int64; Value: Int64);
+begin
+  CheckValid;
+  IsWritable;
+  if I < 0 then
+    I := I + FSize;
+  if (I < 0) or (I >= FSize) then
+    raise EMmapIndexError.Create('mmap index out of range');
+  if (Value < 0) or (Value > 255) then
+    raise EMmapValueError.Create(
+      'mmap item value must be in range(0, 256)');
+  CheckValid;
+  FData[I] := Byte(Value);
+end;
+
+procedure TMmap.SetSlice(Start, Stop, Step: Int64; const Data: TByteArray);
+var
+  SliceLen, Cur, I: Int64;
+begin
+  CheckValid;
+  IsWritable;
+  SliceUnpack(Start, Stop, Step);
+  SliceLen := SliceAdjust(FSize, Start, Stop, Step);
+  if Length(Data) <> SliceLen then
+    raise EMmapIndexError.Create('mmap slice assignment is wrong size');
+  CheckValid;
+  if SliceLen = 0 then
+    Exit;
+  if Step = 1 then
+    System.Move(Data[0], FData[Start], SliceLen)
+  else
+  begin
+    Cur := Start;
+    for I := 0 to SliceLen - 1 do
+    begin
+      FData[Cur] := Data[I];
+      Cur := Cur + Step;
+    end;
+  end;
+end;
+
+procedure TMmap.DelItem(I: Int64);
+begin
+  CheckValid;
+  IsWritable;
+  if I < 0 then
+    I := I + FSize;
+  if (I < 0) or (I >= FSize) then
+    raise EMmapIndexError.Create('mmap index out of range');
+  raise EMmapTypeError.Create('mmap doesn''t support item deletion');
+end;
+
+procedure TMmap.DelSlice(Start, Stop, Step: Int64);
+begin
+  CheckValid;
+  IsWritable;
+  SliceUnpack(Start, Stop, Step);
+  SliceAdjust(FSize, Start, Stop, Step);
+  raise EMmapTypeError.Create('mmap object doesn''t support slice deletion');
 end;
 
 function TMmap.AccessCode: Integer;
@@ -359,257 +1122,313 @@ begin
   Result := FAccess;
 end;
 
-procedure TMmap.Close;
+{ ---- construction ---- }
+
+{$IFDEF UNIX}
+constructor TMmap.Create(FileNo: PtrInt; Length: Int64; Flags: Integer;
+  Prot: Integer; Access: Integer; Offset: Int64);
 begin
-  if FClosed then
-    Exit;
-  FClosed := True;
-  if FBase <> nil then
-  begin
-    FpMunmap(FBase, NativeUInt(FLength));
-    FBase := nil;
-  end;
-  if FOwnedStream <> nil then
-  begin
-    FOwnedStream.Free;
-    FOwnedStream := nil;
-  end;
+  FFd := -1;
+  inherited Create;
+  InitUnix(FileNo, Length, Flags, Prot, Access, Offset);
 end;
 
-destructor TMmap.Destroy;
+constructor TMmap.CreateAccess(FileNo: PtrInt; Length: Int64;
+  Access: Integer; Offset: Int64);
 begin
-  Close;
-  inherited Destroy;
+  FFd := -1;
+  inherited Create;
+  InitUnix(FileNo, Length, MAP_SHARED, PROT_WRITE or PROT_READ, Access,
+    Offset);
 end;
 
-function TMmap.Size: Int64;
-begin
-  CheckOpen;
-  Result := FLength;
-end;
-
-function TMmap.Tell: Int64;
-begin
-  CheckOpen;
-  Result := FPos;
-end;
-
-function TMmap.Seek(Pos: Int64; Whence: Integer): Int64;
+procedure TMmap.InitUnix(FileNo: PtrInt; MapSize: Int64;
+  Flags, Prot, Access: Integer; Offset: Int64);
 var
-  Target: Int64;
+  Status: BaseUnix.Stat;
+  FstatResult: LongInt;
+  Fd: LongInt;
+  Data: Pointer;
 begin
-  CheckOpen;
-  case Whence of
-    SEEK_SET: Target := Pos;
-    SEEK_CUR: Target := FPos + Pos;
-    SEEK_END: Target := FLength + Pos;
-  else
-    raise EMmapError.Create('[Errno 22] Invalid argument');
-  end;
-  if (Target < 0) or (Target > FLength) then
-    raise EMmapError.Create('seek out of range');
-  FPos := Target;
-  Result := Target;
-end;
-
-function TMmap.Read(Count: Int64): TByteArray;
-var
-  Remaining, N: Int64;
-begin
-  CheckOpen;
-  Result := nil;
-  Remaining := FLength - FPos;
-  if Count < 0 then
-    N := Remaining
-  else
-    N := Count;
-  if N > Remaining then
-    N := Remaining;
-  if N <= 0 then
-    Exit;
-  SetLength(Result, Integer(N));
-  Move(PByte(FBase)[FPos], Result[0], Integer(N));
-  FPos := FPos + N;
-end;
-
-function TMmap.ReadByte: Integer;
-begin
-  CheckOpen;
-  if FPos >= FLength then
-    raise EMmapError.Create('read byte out of range');
-  Result := PByte(FBase)[FPos];
-  Inc(FPos);
-end;
-
-function TMmap.ReadLine: TByteArray;
-var
-  EndPos: Int64;
-begin
-  CheckOpen;
-  EndPos := FPos;
-  while (EndPos < FLength) and (PByte(FBase)[EndPos] <> 10) do
-    Inc(EndPos);
-  if EndPos < FLength then
-    Inc(EndPos);
-  Result := nil;
-  if EndPos > FPos then
-  begin
-    SetLength(Result, Integer(EndPos - FPos));
-    Move(PByte(FBase)[FPos], Result[0],
-      Integer(EndPos - FPos));
-    FPos := EndPos;
-  end;
-end;
-
-function TMmap.Write(const Data: TByteArray): Int64;
-begin
-  CheckOpen;
-  CheckWritable;
-  if FPos + Length(Data) > FLength then
-    raise EMmapError.Create('data out of range');
-  if Length(Data) > 0 then
-    Move(Data[0], PByte(FBase)[FPos], Length(Data));
-  FPos := FPos + Length(Data);
-  Result := Length(Data);
-end;
-
-function TMmap.ClampSlice(Start, Stop: Int64;
-  out S, E: Int64): Boolean;
-begin
-  S := Start;
-  if S < 0 then
-    S := S + FLength;
-  E := Stop;
-  if E < 0 then
-    E := E + FLength;
-  if S < 0 then
-    S := 0;
-  if S > FLength then
-    S := FLength;
-  if E < 0 then
-    E := 0;
-  if E > FLength then
-    E := FLength;
-  if E < S then
-    E := S;
-  Result := True;
-end;
-
-function TMmap.GetSlice(Start: Int64;
-  Stop: Int64): TByteArray;
-var
-  S, E: Int64;
-begin
-  CheckOpen;
-  if Stop < 0 then
-    ClampSlice(Start, FLength, S, E)
-  else
-    ClampSlice(Start, Stop, S, E);
-  Result := nil;
-  if E > S then
-  begin
-    SetLength(Result, Integer(E - S));
-    Move(PByte(FBase)[S], Result[0], Integer(E - S));
-  end;
-end;
-
-procedure TMmap.SetSlice(Start, Stop: Int64;
-  const Data: TByteArray);
-var
-  S, E: Int64;
-begin
-  CheckOpen;
-  CheckWritable;
-  ClampSlice(Start, Stop, S, E);
-  if (E - S) <> Length(Data) then
-    raise EMmapError.Create(
-      'mmap slice assignment is wrong size');
-  if Length(Data) > 0 then
-    Move(Data[0], PByte(FBase)[S], Length(Data));
-end;
-
-function TMmap.Find(const Sub: TByteArray;
-  Start: Int64; Stop: Int64): Int64;
-var
-  Last, I: Integer;
-  J: Int64;
-  E: Int64;
-begin
-  CheckOpen;
-  Result := -1;
-  if Start < 0 then
-    Exit;
-  if Length(Sub) = 0 then
-    Exit(Start);
-  if Stop < 0 then
-    E := FLength
-  else
-    E := Stop;
-  if E > FLength then
-    E := FLength;
-  Last := Integer(E - Length(Sub));
-  for I := Integer(Start) to Last do
-  begin
-    J := I;
-    if CompareMem(@PByte(FBase)[J], @Sub[0],
-      Length(Sub)) then
-      Exit(J);
-  end;
-end;
-
-procedure TMmap.Flush(Offset: Int64; Count: Int64);
-var
-  Len: Int64;
-begin
-  CheckOpen;
+  Fd := LongInt(FileNo);
+  FstatResult := -1;
+  if MapSize < 0 then
+    raise EMmapOverflowError.Create('memory mapped length must be positive');
   if Offset < 0 then
-    raise EMmapError.Create('flush values out of range');
-  if Count = 0 then
-    Len := FLength - Offset
+    raise EMmapOverflowError.Create('memory mapped offset must be positive');
+  if (Access <> ACCESS_DEFAULT) and
+    ((Flags <> MAP_SHARED) or (Prot <> (PROT_WRITE or PROT_READ))) then
+    raise EMmapValueError.Create(
+      'mmap can''t specify both access and flags, prot.');
+  case Access of
+    ACCESS_READ:
+      begin
+        Flags := MAP_SHARED;
+        Prot := PROT_READ;
+      end;
+    ACCESS_WRITE:
+      begin
+        Flags := MAP_SHARED;
+        Prot := PROT_READ or PROT_WRITE;
+      end;
+    ACCESS_COPY:
+      begin
+        Flags := MAP_PRIVATE;
+        Prot := PROT_READ or PROT_WRITE;
+      end;
+    ACCESS_DEFAULT:
+      { map prot to access type }
+      if ((Prot and PROT_READ) <> 0) and ((Prot and PROT_WRITE) <> 0) then
+        { ACCESS_DEFAULT }
+      else if (Prot and PROT_WRITE) <> 0 then
+        Access := ACCESS_WRITE
+      else
+        Access := ACCESS_READ;
   else
-    Len := Count;
-  if (Offset > FLength) or (Len < 0) or
-    (Offset + Len > FLength) then
-    raise EMmapError.Create('flush values out of range');
-  if Len = 0 then
-    Exit;
-  libc_msync(Pointer(PByte(FBase) + Offset),
-    NativeUInt(Len), 4);
+    raise EMmapValueError.Create('mmap invalid access parameter.');
+  end;
+
+  Status := Default(BaseUnix.Stat);
+  if Fd <> -1 then
+    FstatResult := FpFstat(Fd, Status);
+
+  if (Fd <> -1) and (FstatResult = 0) and fpS_ISREG(Status.st_mode) then
+  begin
+    if MapSize = 0 then
+    begin
+      if Status.st_size = 0 then
+        raise EMmapValueError.Create('cannot mmap an empty file');
+      if Offset >= Status.st_size then
+        raise EMmapValueError.Create('mmap offset is greater than file size');
+      MapSize := Status.st_size - Offset;
+    end
+    else if (Offset > Status.st_size) or
+      (Status.st_size - Offset < MapSize) then
+      raise EMmapValueError.Create('mmap length is greater than file size');
+  end;
+  FData := nil;
+  FSize := MapSize;
+  FPos := 0;
+  FExports := 0;
+  FOffset := Offset;
+  if Fd = -1 then
+  begin
+    FFd := -1;
+    { Assume the caller wants to map anonymous memory. }
+    Flags := Flags or MAP_ANONYMOUS;
+  end
+  else
+  begin
+    FFd := FpDup(Fd);
+    if FFd = -1 then
+      raise EMmapError.CreateErrno(FpGetErrno);
+  end;
+
+  Data := FpMmap(nil, size_t(MapSize), Prot, Flags, Fd, Offset);
+  if Data = Pointer(PtrInt(-1)) then
+    raise EMmapError.CreateErrno(FpGetErrno);
+  FData := Data;
+  FAccess := Access;
 end;
 
-procedure TMmap.Resize(NewSize: Int64);
-{$IFDEF LINUX}
+constructor TMmap.CreateMapped(Stream: TStream; ALength: Int64;
+  Prot: Integer; Flags: Integer; Offset: Int64);
 var
-  NewBase: Pointer;
-  OldLength: Int64;
-{$ENDIF}
+  Fd: PtrInt;
 begin
-  CheckOpen;
-  if NewSize < 0 then
-    raise EMmapError.Create('resize size must be non-negative');
-  if (FAccess = ACCESS_READ) or (FAccess = ACCESS_COPY) or
-    ((FProt and PROT_WRITE) = 0) then
-    raise EMmapError.Create(
-      'mmap can''t resize a readonly or copy-on-write memory map.');
-  {$IFDEF LINUX}
-  if not FAnonymous then
-  begin
-    if NewSize > FLength then
-      FpFtruncate(FFd, FOffset + NewSize);
+  FFd := -1;
+  if (Stream = nil) or ((Flags and MAP_ANONYMOUS) <> 0) then
+    Fd := -1
+  else if Stream is THandleStream then
+    Fd := THandleStream(Stream).Handle
+  else
+    raise EMmapTypeError.Create('mmap requires a file stream (fileno)');
+  Create(Fd, ALength, Flags, Prot, ACCESS_DEFAULT, Offset);
+end;
+{$ENDIF}
+
+{$IFDEF WINDOWS}
+constructor TMmap.Create(FileNo: PtrInt; Length: Int64;
+  const TagName: UnicodeString; Access: Integer; Offset: Int64);
+begin
+  FFileHandle := INVALID_HANDLE_VALUE;
+  inherited Create;
+  InitWindows(FileNo, Length, TagName, Access, Offset);
+end;
+
+constructor TMmap.CreateAccess(FileNo: PtrInt; Length: Int64;
+  Access: Integer; Offset: Int64);
+begin
+  FFileHandle := INVALID_HANDLE_VALUE;
+  inherited Create;
+  InitWindows(FileNo, Length, '', Access, Offset);
+end;
+
+procedure TMmap.InitWindows(FileNo: PtrInt; MapSize: Int64;
+  const TagName: UnicodeString; Access: Integer; Offset: Int64);
+var
+  TotalSize: Int64;
+  OffHi, OffLo, SizeHi, SizeLo: DWORD;
+  DwErr: DWORD;
+  Fh: THandle;
+  FlProtect, DwDesiredAccess: DWORD;
+  Low, High: DWORD;
+  Tag: PWideChar;
+begin
+  Fh := 0;
+  case Access of
+    ACCESS_READ:
+      begin
+        FlProtect := PAGE_READONLY;
+        DwDesiredAccess := FILE_MAP_READ;
+      end;
+    ACCESS_DEFAULT, ACCESS_WRITE:
+      begin
+        FlProtect := PAGE_READWRITE;
+        DwDesiredAccess := FILE_MAP_WRITE;
+      end;
+    ACCESS_COPY:
+      begin
+        FlProtect := PAGE_WRITECOPY;
+        DwDesiredAccess := FILE_MAP_COPY;
+      end;
+  else
+    raise EMmapValueError.Create('mmap invalid access parameter.');
   end;
-  OldLength := FLength;
-  NewBase := libc_mremap(FBase, NativeUInt(FLength),
-    NativeUInt(NewSize), 1);
-  if NewBase = Pointer(PtrInt(-1)) then
-    RaiseErrno('mremap');
-  FBase := NewBase;
-  FLength := NewSize;
-  if (not FAnonymous) and (NewSize < OldLength) then
-    FpFtruncate(FFd, FOffset + NewSize);
-  {$ELSE}
-  raise EMmapError.Create(
-    'mmap: resizing not available--no mremap()');
-  {$ENDIF}
+  if MapSize < 0 then
+    raise EMmapOverflowError.Create('memory mapped length must be positive');
+  if Offset < 0 then
+    raise EMmapOverflowError.Create('memory mapped offset must be positive');
+
+  { -1 and 0 both mean an anonymous mapping }
+  if (FileNo <> -1) and (FileNo <> 0) then
+  begin
+    Fh := THandle(FileNo);
+    { Win9x appears to need us seeked to zero }
+    SetFilePointer(Fh, 0, nil, FILE_BEGIN);
+  end;
+
+  FData := nil;
+  FFileHandle := INVALID_HANDLE_VALUE;
+  FMapHandle := 0;
+  FHasTag := False;
+  FOffset := Offset;
+
+  if Fh <> 0 then
+  begin
+    { duplicate the handle, so the caller can close it on us }
+    if not DuplicateHandle(GetCurrentProcess, Fh, GetCurrentProcess,
+      @FFileHandle, 0, False, DUPLICATE_SAME_ACCESS) then
+    begin
+      DwErr := GetLastError;
+      FFileHandle := INVALID_HANDLE_VALUE;
+      raise EMmapError.CreateWin(DwErr);
+    end;
+    if MapSize = 0 then
+    begin
+      High := 0;
+      Low := GetFileSize(Fh, @High);
+      if Low = W_INVALID_FILE_SIZE then
+      begin
+        DwErr := GetLastError;
+        if DwErr <> W_NO_ERROR then
+          raise EMmapError.CreateWin(DwErr);
+      end;
+      TotalSize := (Int64(High) shl 32) + Low;
+      if TotalSize = 0 then
+        raise EMmapValueError.Create('cannot mmap an empty file');
+      if Offset >= TotalSize then
+        raise EMmapValueError.Create('mmap offset is greater than file size');
+      FSize := TotalSize - Offset;
+    end
+    else
+    begin
+      FSize := MapSize;
+      TotalSize := Offset + MapSize;
+    end;
+  end
+  else
+  begin
+    FSize := MapSize;
+    TotalSize := Offset + MapSize;
+  end;
+
+  FPos := 0;
+  FExports := 0;
+  if TagName <> '' then
+  begin
+    FTagName := TagName;
+    FHasTag := True;
+    Tag := PWideChar(FTagName);
+  end
+  else
+    Tag := nil;
+
+  FAccess := Access;
+  SizeHi := DWORD(TotalSize shr 32);
+  SizeLo := DWORD(TotalSize and $FFFFFFFF);
+  OffHi := DWORD(Offset shr 32);
+  OffLo := DWORD(Offset and $FFFFFFFF);
+  FMapHandle := CreateFileMappingW(FFileHandle, nil, FlProtect, SizeHi,
+    SizeLo, Tag);
+  if FMapHandle <> 0 then
+  begin
+    FData := MapViewOfFile(FMapHandle, DwDesiredAccess, OffHi, OffLo,
+      PtrUInt(FSize));
+    if FData <> nil then
+      Exit;
+    DwErr := GetLastError;
+    CloseHandle(FMapHandle);
+    FMapHandle := 0;
+  end
+  else
+    DwErr := GetLastError;
+  raise EMmapError.CreateWin(DwErr);
+end;
+{$ENDIF}
+
+{ ---- earlier entry points ---- }
+
+constructor TMmap.CreateFromFile(const FileName: string; ALength: Int64;
+  Access: Integer; Offset: Int64);
+var
+  H: THandle;
+  Err: Integer;
+begin
+  {$IFDEF UNIX}FFd := -1;{$ELSE}FFileHandle := INVALID_HANDLE_VALUE;{$ENDIF}
+  if Access = ACCESS_READ then
+    H := FileOpen(FileName, fmOpenRead or fmShareDenyNone)
+  else
+    H := FileOpen(FileName, fmOpenReadWrite or fmShareDenyNone);
+  if H = THandle(-1) then
+  begin
+    Err := GetLastOSError;
+    {$IFDEF WINDOWS}
+    raise EMmapError.CreateWin(Err);
+    {$ELSE}
+    raise EMmapError.CreateErrno(Err);
+    {$ENDIF}
+  end;
+  try
+    CreateAccess(PtrInt(H), ALength, Access, Offset);
+  finally
+    FileClose(H);
+  end;
+end;
+
+constructor TMmap.CreateFromStream(Stream: TStream; ALength: Int64;
+  Access: Integer; Offset: Int64);
+begin
+  if not (Stream is THandleStream) then
+    raise EMmapTypeError.Create('mmap requires a file stream (fileno)');
+  CreateAccess(PtrInt(THandleStream(Stream).Handle), ALength, Access,
+    Offset);
+end;
+
+constructor TMmap.CreateAnonymous(ALength: Int64; Access: Integer);
+begin
+  {$IFDEF UNIX}FFd := -1;{$ELSE}FFileHandle := INVALID_HANDLE_VALUE;{$ENDIF}
+  CreateAccess(-1, ALength, Access, 0);
 end;
 
 end.
