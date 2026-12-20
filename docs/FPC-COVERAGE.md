@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 76 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 27 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 77 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 26 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -152,7 +152,7 @@ Total inventoried public module names: **212**.
 | `pickletools` | full | solid | PickleTools | genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `pipes` | out of scope | — | — | not currently targeted | curated scope |
 | `pkgutil` | out of scope | — | — | not currently targeted | curated scope |
-| `platform` | subset | usable | Platform | uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `platform` | subset | solid | Platform | platform.py translated: uname/processor, libc_ver, win32_ver/edition, mac_ver, architecture, _sys_version/python_*, platform(), os-release; host sources behind hooks; 1200 CPython goldens; no _wmi | units/fpc + per-unit NOTICE/header |
 | `plistlib` | subset | solid | PlistLib | XML + binary both directions; Int64 ints; tree values; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `poplib` | subset | experimental | Poplib | POP3 client core over stream seam (USER/PASS/STAT/LIST/RETR/APOP/CAPA); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `posix` | out of scope | — | — | not currently targeted | curated scope |
