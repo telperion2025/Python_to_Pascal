@@ -989,6 +989,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   covering suppression, pending-raise replacement, nested stacks and pop_all,
   all matched by the existing transliteration; 3042/3042 tests; contextlib
   promoted from usable to solid.
+  **Itertools depth pass 2026-12-20**: count() float accumulation, islice
+  error order and tee's message fixed to match _itertoolsmodule.c; 3000
+  CPython 3.12.13-recorded cases (src/itertools_goldens.py); 3041/3041
+  tests; itertools promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
