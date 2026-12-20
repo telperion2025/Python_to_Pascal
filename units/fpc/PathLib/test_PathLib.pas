@@ -648,6 +648,13 @@ begin
   except
     on E: EPathLibError do
       Result := 'ERR ' + E.PyName + ' ' + Rel(E.Message);
+    on E: Exception do
+    begin
+      WriteLn('UNEXPECTED ', E.ClassName, ' in op [', String.Join(' ', A),
+        ']');
+      Flush(Output);
+      raise;
+    end;
   end;
 end;
 
