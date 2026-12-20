@@ -246,7 +246,9 @@ begin
     Value := string(Pv)
   else
     Value := '';
-  Result := Value <> '';
+  { Python tests membership ('HOME' in os.environ), so a variable set
+    to the empty string counts as present. }
+  Result := Pv <> nil;
 end;
 {$ELSE}
 begin

@@ -79,7 +79,7 @@ REPO_MODULES = {
     "heapq": ("Heap", "full", "Double core + generic veneer (any type, comparator for key=) incl. merge/nlargest/nsmallest; see NOTICE"),
     "hashlib": ("HashLib", "subset", "MD5/SHA family/SHA3/SHAKE cores; no BLAKE2/OpenSSL-only digests"),
     "secrets": ("Secrets", "subset", "SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib"),
-    "pathlib": ("PathLib", "subset", "pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects"),
+    "pathlib": ("PathLib", "subset", "pathlib.py translated: pure posix/windows paths, match, glob/rglob selectors, walk, stat/lstat and is_* tests, read/write, resolve, owner/group, chmod/lchmod, symlink_to/hardlink_to, expanduser; 1500 CPython goldens; Windows backend has no symlink support"),
     "shutil": ("Shutil", "subset", "shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive + registries, chown, which, get_terminal_size; 1300 CPython goldens; no xattrs"),
     "tempfile": ("Tempfile", "subset", "tempfile translated: mkstemp/mkdtemp/mktemp, gettempdir/prefix, NamedTemporaryFile/TemporaryFile/SpooledTemporaryFile with textio-faithful text layer, TemporaryDirectory(onexc cleanup); 1200 CPython goldens; no buffered layer"),
     "subprocess": ("Subprocess", "subset", "TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE"),
@@ -173,12 +173,12 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        mmap platform shutil sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        mmap pathlib platform shutil sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
         http inspect logging
-        mailbox numbers os pathlib
+        mailbox numbers os
         select selectors signal
         sqlite3 subprocess threading
         typing wsgiref xml""",
