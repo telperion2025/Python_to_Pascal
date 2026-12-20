@@ -1074,7 +1074,7 @@ required before breadth elsewhere but may be revisited when scheduled.
   and Windows CreateFileMappingW/MapViewOfFile), adding rfind, move,
   write_byte, madvise, item/slice assignment with steps, buffer
   exports and repr; 1300 CPython 3.12.13 scripted sessions
-  (src/mmap_goldens.py), identical for root and non-root runs, 447 of
+  (src/mmap_goldens.py), identical for root and non-root runs, 402 of
   them also run on Windows. 13957/13957 checks; Mmap leaves the
   Windows skip list; mmap promoted from usable to solid.
 ## Roadmap priorities (2026-12-11 review)

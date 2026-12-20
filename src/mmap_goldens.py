@@ -22,7 +22,7 @@ The first op of a case, 'reset', carries 'P' when every op in the
 case behaves the same on Windows, by the Windows branch of
 mmapmodule.c: file mappings without flags/prot, offsets 0 or 65536
 (the allocation granularity there), anonymous mappings with length
-> 0 and write access, and no resize, madvise, size() of anonymous
+> 0 and write access, flush only from offset 0, and no resize, madvise, size() of anonymous
 memory, bad descriptors or reads of a file that has a live mapping.
 The Windows test runs only those cases; the rest are 'U' (POSIX).
 Bytes print as hex, or as 'L<length>:<md5>' when longer than 64.
@@ -450,7 +450,8 @@ def rand_op(s, slot, fam):
             args = [str(rng.randint(-1, n + 1)), NONE]
         else:
             args = [str(rng.randint(-1, n + 1)), str(rng.randint(-1, n + 1))]
-        if anon:
+        # msync wants a page-aligned address; FlushViewOfFile does not
+        if anon or args[0] not in (NONE, '0'):
             p = False
         return ('flush', slot) + tuple(args), p
     if k == 'move':

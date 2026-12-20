@@ -374,7 +374,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R71:2df49bcb211f74'#2'mkfile'#1'file1'#1'R37:83c98090eb'#2'new'#1'm0'#1'-1'#1'4096'#1'2'#1#6#1#6#1#6#2'open'#1'f0'#1'file1'#1'rw'#2'new'#1'm1'#1'f0'#1'15'#1#6#1#6#1'3'#1#6#2'open'#1'f1'#1'file1'#1'rw'#2'new'#1'm2'#1'f1'#1'4'#1#6#1#6#1#6#1#6#2'closefd'#1'f1'#2'len'#1'm0'#2'data'#1'm0'#2'size'#1'm0'#2 +
     'repr'#1'm1'#2'tell'#1'm1'#2'read'#1'm1'#1#6#2'repr'#1'm2'#2'closed'#1'm2'#2'size'#1'm2',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'7'#1#6#1#6#1'2'#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R37:f39ec44b0c'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'flush'#1'm0'#1'27'#1#6#2'move'#1'm0'#1'37'#1'13'#1'32'#2'write'#1'm0'#1'76e8b94a550fa1c3'#2'rfind'#1'm0'#1'ff637a'#1#6#1#6#2'readline'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'rfind'#1'm0'#1'62'#1#6#1#6#2'close'#1'm0'#2 +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R37:f39ec44b0c'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'flush'#1'm0'#1'27'#1#6#2'move'#1'm0'#1'37'#1'13'#1'32'#2'write'#1'm0'#1'76e8b94a550fa1c3'#2'rfind'#1'm0'#1'ff637a'#1#6#1#6#2'readline'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'rfind'#1'm0'#1'62'#1#6#1#6#2'close'#1'm0'#2 +
     'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R13:7a6163620000'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'seek'#1'm0'#1'11'#1'0'#2'read'#1'm0'#1'6'#2'tell'#1'm0'#2'readline'#1'm0'#2'write_byte'#1'm0'#1'65'#2'readline'#1'm0'#2'len'#1'm0'#2'read_byte'#1'm0'#2'move'#1'm0'#1'5'#1'5'#1'4'#2'rfind'#1'm0' +
     #1'62'#1#6#1#6#2'data'#1'm0'#2'write'#1'm0'#1'ad'#2'len'#1'm0'#2'size'#1'm0',
@@ -382,12 +382,12 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R109:96'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1'65536',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R84:2ea92f'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'write'#1'm0'#1'ff63ff78'#2'readline'#1'm0'#2'size'#1'm0'#2'data'#1'm0'#2'data'#1'm0'#2'write'#1'm0'#1'b8d039c487150a0bca'#2'len'#1'm0'#2'write_byte'#1'm0'#1'10'#2'read_byte'#1'm0'#2'r' +
     'find'#1'm0'#1'a92f2ea9'#1'63'#1'-74'#2'close'#1'm0'#2'filedata'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R67225:78ff61007a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'11774'#1#6#1#6#1'1'#1'0'#2'repr'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'seek'#1'm0'#1'5174'#1'1'#2'data'#1'm0'#2'tell'#1'm0'#2'write'#1'm0'#1'78007a617863'#2'write_byte'#1'm0'#1'256'#2'seek'#1'm0'#1'1629'#1#6#2'read_byte'#1'm0'#2 +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R67225:78ff61007a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'11774'#1#6#1#6#1'1'#1'0'#2'repr'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'seek'#1'm0'#1'5174'#1'1'#2'data'#1'm0'#2'tell'#1'm0'#2'write'#1'm0'#1'78007a617863'#2'write_byte'#1'm0'#1'256'#2'seek'#1'm0'#1'1629'#1#6#2'read_byte'#1'm0'#2 +
     'tell'#1'm0'#2'readline'#1'm0'#2'size'#1'm0'#2'flush'#1'm0'#1'4689'#1'11577'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R67033:5a2f96cf01'#2'new'#1'm0'#1'-1'#1'4096'#1#6#1#6#1'2'#1#6#2'find'#1'm0'#1#1#6#1#6#2'repr'#1'm0'#2'repr'#1'm0'#2'len'#1'm0'#2'tell'#1'm0'#2'tell'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R50:ff006361797979'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'-1'#1#6#1#6#1#6#1#6,
     'reset'#1'P'#2'mkfile'#1'file0'#1'R107:637978ff0a61'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'0'#1#6#2'closefd'#1'f0'#2'tell'#1'm0'#2'len'#1'm0'#2'read_byte'#1'm0'#2'move'#1'm0'#1'98'#1'106'#1'41'#2'tell'#1'm0'#2'write'#1'm0'#1'ff'#2'len'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R20:d416e6c61a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'len'#1'm0'#2'move'#1'm0'#1'-1'#1'11'#1'-1'#2'flush'#1'm0'#1'11'#1#6#2'find'#1'm0'#1'1a'#1'-2'#1'-4'#2'len'#1'm0'#2'seek'#1'm0'#1'1'#1'0'#2'rfind'#1'm0'#1'796263'#1#6#1#6#2'readline'#1'm0'#2'data'#1'm0'#2'fi' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R20:d416e6c61a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'len'#1'm0'#2'move'#1'm0'#1'-1'#1'11'#1'-1'#2'flush'#1'm0'#1'11'#1#6#2'find'#1'm0'#1'1a'#1'-2'#1'-4'#2'len'#1'm0'#2'seek'#1'm0'#1'1'#1'0'#2'rfind'#1'm0'#1'796263'#1#6#1#6#2'readline'#1'm0'#2'data'#1'm0'#2'fi' +
     'nd'#1'm0'#1'79787961'#1'10'#1'-10'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R105:61ff7962'#2'new'#1'm0'#1'-1'#1'7'#1#6#1#6#1'3'#1#6#2'read_byte'#1'm0'#2'flush'#1'm0'#1'2'#1'1'#2'write'#1'm0'#1'00'#2'move'#1'm0'#1'7'#1'4'#1'2'#2'write_byte'#1'm0'#1'-1'#2'len'#1'm0'#2'tell'#1'm0'#2'repr'#1'm0'#2'size'#1'm0'#2'len'#1'm0'#2'rfind'#1'm0'#1'6262'#1'-8'#1#6#2'tell'#1'm0'#2'close'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R3055:775b167cf845'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1#6#2'readline'#1'm0'#2'repr'#1'm0'#2'repr'#1'm0'#2'tell'#1'm0'#2'len'#1'm0'#2'read_byte'#1'm0'#2'find'#1'm0'#1'62620a'#1'1696'#1'2760'#2'tell'#1'm0'#2'rfind'#1'm0'#1'f845775b16'#1'-2811'#1#6#2'rfind'#1 +
@@ -402,7 +402,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R61:79636379007a62'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'0'#1'65536',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R59:7931aa82c9'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'43'#1#6#1#6#1'3'#1'-1',
     'reset'#1'P'#2'mkfile'#1'file0'#1#2'new'#1'm0'#1'-1'#1'1'#1#6#1#6#1'0'#1#6#2'read_byte'#1'm0'#2'move'#1'm0'#1'1'#1'0'#1'-1'#2'len'#1'm0'#2'move'#1'm0'#1'1'#1'-1'#1'0'#2'write_byte'#1'm0'#1'-1'#2'seek'#1'm0'#1'-1'#1'3'#2'write_byte'#1'm0'#1'119'#2'close'#1'm0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R85:cee39d537a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'52'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'write_byte'#1'm0'#1'256'#2'move'#1'm0'#1'25'#1'32'#1'53'#2'readline'#1'm0'#2'flush'#1'm0'#1'25'#1'39'#2'len'#1'm0'#2'tell'#1'm0'#2'read_byte'#1'm0'#2'readline'#1'm0'#2'rfind'#1'm0'#1'7878' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R85:cee39d537a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'52'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'write_byte'#1'm0'#1'256'#2'move'#1'm0'#1'25'#1'32'#1'53'#2'readline'#1'm0'#2'flush'#1'm0'#1'25'#1'39'#2'len'#1'm0'#2'tell'#1'm0'#2'read_byte'#1'm0'#2'readline'#1'm0'#2'rfind'#1'm0'#1'7878' +
     '7a7962'#1'-49'#1#6#2'flush'#1'm0'#1'4'#1'25'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R111:343f2a0932e4e373'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'-4'#1#6#1#6#1'0'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R92:110b5e1c4c7547'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'82'#1#6#1#6#1'-1'#1'1',
@@ -410,7 +410,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R115:81a66f63e087'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'138'#1#6#1#6#1'2'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R70:600d1cfe12'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'48'#1#6#1#6#1'0'#1#6,
     'reset'#1'P'#2'mkfile'#1'file0'#1'R49:797a6262'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'36'#1#6#1#6#1'3'#1#6#2'repr'#1'm0'#2'readline'#1'm0'#2'read_byte'#1'm0'#2'repr'#1'm0'#2'seek'#1'm0'#1'5'#1'0'#2'read_byte'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R728:7a610a7a00'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1#6#2'flush'#1'm0'#1'314'#1'375'#2'data'#1'm0'#2'rfind'#1'm0'#1'7a007a610a7a'#1'23'#1'226'#2'read'#1'm0'#1#6#2'tell'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R728:7a610a7a00'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1#6#2'flush'#1'm0'#1'314'#1'375'#2'data'#1'm0'#2'rfind'#1'm0'#1'7a007a610a7a'#1'23'#1'226'#2'read'#1'm0'#1#6#2'tell'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R1367:585cce44'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'flush'#1'm0'#1#6#1#6#2'data'#1'm0'#2'write_byte'#1'm0'#1'0'#2'read_byte'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R55:0a0a007900ff7a00'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1'0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R119:fa7eb8ec9546b062'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'4'#1'0',
@@ -421,16 +421,16 @@ const
     'reset'#1'P'#2'mkfile'#1'file0'#1'R1304:0a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'454'#1#6#1#6#1#6#1#6#2'read'#1'm0'#1#6#2'find'#1'm0'#1'0a0a'#1'21'#1#6#2'tell'#1'm0'#2'data'#1'm0'#2'write_byte'#1'm0'#1'193'#2'write_byte'#1'm0'#1'10'#2'write_byte'#1'm0'#1'-1'#2'repr'#1'm0'#2'repr'#1'm0'#2'tell'#1'm0'#2'write_byte'#1 +
     'm0'#1'256'#2'data'#1'm0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R114:6179620a7861'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'4'#1'65536',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R65599:19f6'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'flush'#1'm0'#1'6888'#1'63682'#2'read'#1'm0'#1'23092'#2'write_byte'#1'm0'#1'81'#2'seek'#1'm0'#1'16637'#1'-1'#2'write_byte'#1'm0'#1'-1'#2'data'#1'm0'#2'seek'#1'm0'#1'1908'#1'-1'#2'tell'#1'm0'#2'fi' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R65599:19f6'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'flush'#1'm0'#1'6888'#1'63682'#2'read'#1'm0'#1'23092'#2'write_byte'#1'm0'#1'81'#2'seek'#1'm0'#1'16637'#1'-1'#2'write_byte'#1'm0'#1'-1'#2'data'#1'm0'#2'seek'#1'm0'#1'1908'#1'-1'#2'tell'#1'm0'#2'fi' +
     'nd'#1'm0'#1'f619f619f619'#1'53458'#1#6#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R3693:7e84800bf7118f8b'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'2668'#1#6#1#6#1#6#1#6#2'write_byte'#1'm0'#1'96'#2'readline'#1'm0'#2'size'#1'm0'#2'read'#1'm0'#1'2083'#2'seek'#1'm0'#1'1288'#1'1'#2'readline'#1'm0'#2'repr'#1'm0'#2'read'#1'm0'#1#6#2'move'#1'm0'#1'1245'#1'987'#1'252'#2 +
     'rfind'#1'm0'#1'118f8b7e84'#1'-1329'#1#6#2'write_byte'#1'm0'#1'211'#2'size'#1'm0'#2'write'#1'm0'#1'8b7e8480'#2'move'#1'm0'#1'1307'#1'1022'#1'1380',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R8:620a7a0a0a630063'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'4'#1#6#1#6#1'0'#1'0'#2'size'#1'm0'#2'rfind'#1'm0'#1'0a7862'#1#6#1#6#2'rfind'#1'm0'#1'0a6100'#1#6#1#6#2'write_byte'#1'm0'#1'256'#2'write_byte'#1'm0'#1'0'#2'write_byte'#1'm0'#1'0'#2'read'#1'm0'#1'3'#2'flush'#1'm0'#1'3'#1'0'#2'l' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R8:620a7a0a0a630063'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'4'#1#6#1#6#1'0'#1'0'#2'size'#1'm0'#2'rfind'#1'm0'#1'0a7862'#1#6#1#6#2'rfind'#1'm0'#1'0a6100'#1#6#1#6#2'write_byte'#1'm0'#1'256'#2'write_byte'#1'm0'#1'0'#2'write_byte'#1'm0'#1'0'#2'read'#1'm0'#1'3'#2'flush'#1'm0'#1'3'#1'0'#2'l' +
     'en'#1'm0'#2'move'#1'm0'#1'1'#1'0'#1'-1'#2'flush'#1'm0'#1'1'#1#6#2'size'#1'm0'#2'size'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R38:e2fc'#2'new'#1'm0'#1'-1'#1'5000'#1#6#1#6#1'0'#1#6#2'write_byte'#1'm0'#1'167'#2'len'#1'm0'#2'rfind'#1'm0'#1'7a'#1'-4036'#1#6#2'write_byte'#1'm0'#1'256'#2'len'#1'm0'#2'read'#1'm0'#1'697'#2'seek'#1'm0'#1'-959'#1'2'#2'data'#1'm0'#2'write_byte'#1'm0'#1'-1'#2'read_byte'#1'm0'#2'write'#1'm0'#1'4ed' +
     '6'#2'move'#1'm0'#1'2037'#1'2489'#1'4087'#2'flush'#1'm0'#1#6#1#6#2'move'#1'm0'#1'2554'#1'3279'#1'-1'#2'close'#1'm0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R1127:78'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'move'#1'm0'#1'927'#1'883'#1'1114'#2'read'#1'm0'#1'70'#2'read_byte'#1'm0'#2'move'#1'm0'#1'88'#1'507'#1'590'#2'flush'#1'm0'#1#6#1#6#2'flush'#1'm0'#1'1114'#1#6#2'move'#1'm0'#1'630'#1'111'#1'243'#2'len'#1'm0'#2'write_byte'#1'm0' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R1127:78'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'move'#1'm0'#1'927'#1'883'#1'1114'#2'read'#1'm0'#1'70'#2'read_byte'#1'm0'#2'move'#1'm0'#1'88'#1'507'#1'590'#2'flush'#1'm0'#1#6#1#6#2'flush'#1'm0'#1'1114'#1#6#2'move'#1'm0'#1'630'#1'111'#1'243'#2'len'#1'm0'#2'write_byte'#1'm0' +
     #1'77'#2'find'#1'm0'#1'61'#1#6#1#6#2'size'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R30:616162ffff62ff0a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1'65536',
     'reset'#1'P'#2'mkfile'#1'file0'#1#2'new'#1'm0'#1'-1'#1'1'#1#6#1#6#1#6#1#6#2'read'#1'm0'#1'-2'#2'len'#1'm0'#2'read_byte'#1'm0'#2'tell'#1'm0'#2'data'#1'm0'#2'len'#1'm0'#2'close'#1'm0',
@@ -440,7 +440,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R24:79787aff0a7962'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'3'#1'65536',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R11:0062ff7900796361'#2'new'#1'm0'#1'-1'#1'5000'#1#6#1#6#1'1'#1#6#2'rfind'#1'm0'#1'0000'#1'-1140'#1'4307'#2'data'#1'm0'#2'write'#1'm0'#1'fa06'#2'find'#1'm0'#1'78637a'#1#6#1#6#2'read'#1'm0'#1'1370'#2'find'#1'm0'#1'6278637a000a'#1#6#1#6#2'find'#1'm0'#1'0a'#1'-1362'#1#6#2'close'#1'm0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R36:a92d39'#2'new'#1'm0'#1'-1'#1'100'#1#6#1#6#1'1'#1#6#2'read'#1'm0'#1'76'#2'flush'#1'm0'#1#6#1#6#2'data'#1'm0'#2'tell'#1'm0'#2'tell'#1'm0'#2'readline'#1'm0'#2'tell'#1'm0'#2'move'#1'm0'#1'72'#1'20'#1'44'#2'read'#1'm0'#1'31'#2'repr'#1'm0'#2'tell'#1'm0'#2'size'#1'm0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R3392:24b2ec054cbd'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'rfind'#1'm0'#1'6163627a63'#1'-1043'#1#6#2'move'#1'm0'#1'1360'#1'1715'#1'2069'#2'data'#1'm0'#2'write'#1'm0'#1'fb59ec29'#2'flush'#1'm0'#1'2433'#1'3317'#2'read_byte'#1'm0'#2'tel' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R3392:24b2ec054cbd'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'rfind'#1'm0'#1'6163627a63'#1'-1043'#1#6#2'move'#1'm0'#1'1360'#1'1715'#1'2069'#2'data'#1'm0'#2'write'#1'm0'#1'fb59ec29'#2'flush'#1'm0'#1'2433'#1'3317'#2'read_byte'#1'm0'#2'tel' +
     'l'#1'm0'#2'data'#1'm0'#2'size'#1'm0'#2'read_byte'#1'm0'#2'move'#1'm0'#1'1726'#1'1018'#1'2116'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R68:7e6ad9'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'2'#1#6#1#6#1'2'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R104:0cb0a5dde3294bc9'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'59'#1#6#1#6#1'2'#1'1',
@@ -454,7 +454,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R2904:1c0dc9c82ebb5a'#2'new'#1'm0'#1'-1'#1'100'#1#6#1#6#1#6#1#6#2'move'#1'm0'#1'91'#1'69'#1'94'#2'flush'#1'm0'#1'47'#1#6#2'read_byte'#1'm0'#2'move'#1'm0'#1'1'#1'9'#1'43'#2'close'#1'm0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R84:0a7878'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'133'#1#6#1#6#1'1'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R89:36697d'#2'new'#1'm0'#1'-1'#1'-1'#1#6#1#6#1#6#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R48:6179ff007a63'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'flush'#1'm0'#1'20'#1'22'#2'len'#1'm0'#2'find'#1'm0'#1'00'#1#6#1#6#2'find'#1'm0'#1'620a'#1'-20'#1'26'#2'seek'#1'm0'#1'11'#1'0'#2'write_byte'#1'm0'#1'0'#2'read'#1'm0'#1'5'#2'close'#1'm0'#2'filedata'#1 +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R48:6179ff007a63'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'flush'#1'm0'#1'20'#1'22'#2'len'#1'm0'#2'find'#1'm0'#1'00'#1#6#1#6#2'find'#1'm0'#1'620a'#1'-20'#1'26'#2'seek'#1'm0'#1'11'#1'0'#2'write_byte'#1'm0'#1'0'#2'read'#1'm0'#1'5'#2'close'#1'm0'#2'filedata'#1 +
     'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R63:0a62'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'107'#1#6#1#6#1#6#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R41:be2f0c422b031b'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'32'#1#6#1#6#1'0'#1'0',
@@ -478,7 +478,7 @@ const
     '0'#2'read_byte'#1'm0'#2'close'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R37:ac'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'15'#1#6#1#6#1'1'#1'0'#2'write'#1'm0'#1'627a63ff636161627a0078'#2'move'#1'm0'#1'4'#1'2'#1'2'#2'readline'#1'm0'#2'read'#1'm0'#1'14'#2'move'#1'm0'#1'9'#1'3'#1'6'#2'tell'#1'm0'#2'find'#1'm0'#1'acacacacac'#1'15'#1#6#2'rfind'#1'm0'#1#1#6#1#6#2'seek'#1 +
     'm0'#1'-1'#1'-1'#2'close'#1'm0'#2'filedata'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R18:e97f9ecd1ea50e'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'read'#1'm0'#1'19'#2'seek'#1'm0'#1'-11'#1'2'#2'flush'#1'm0'#1'4'#1'3'#2'write_byte'#1'm0'#1'10'#2'read_byte'#1'm0'#2'len'#1'm0'#2'write_byte'#1'm0'#1'256'#2'close'#1'm0'#2'filedata'#1'f' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R18:e97f9ecd1ea50e'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'read'#1'm0'#1'19'#2'seek'#1'm0'#1'-11'#1'2'#2'flush'#1'm0'#1'4'#1'3'#2'write_byte'#1'm0'#1'10'#2'read_byte'#1'm0'#2'len'#1'm0'#2'write_byte'#1'm0'#1'256'#2'close'#1'm0'#2'filedata'#1'f' +
     'ile0'#2'filesize'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R59:78780a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'-1'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R22:d723e05014'#2'new'#1'm0'#1'-1'#1'5000'#1#6#1#6#1'3'#1#6#2'read_byte'#1'm0'#2'size'#1'm0'#2'readline'#1'm0'#2'find'#1'm0'#1'61'#1#6#1#6#2'move'#1'm0'#1'1404'#1'929'#1'87'#2'write'#1'm0'#1'e47a'#2'rfind'#1'm0'#1#1'-2637'#1'1034'#2'move'#1'm0'#1'4093'#1'1373'#1'2138'#2'rfind'#1'm0'#1'00'#1#6#1#6 +
@@ -487,7 +487,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R17:ff'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'41'#1#6#1#6#1'2'#1#6,
     'reset'#1'P'#2'mkfile'#1'file0'#1'R77:610078'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'repr'#1'm0'#2'read'#1'm0'#1'35'#2'size'#1'm0'#2'size'#1'm0'#2'read_byte'#1'm0'#2'write_byte'#1'm0'#1'184'#2'move'#1'm0'#1'54'#1'-1'#1'43'#2'write'#1'm0'#1#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R97:797a0a6179797a0a'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'5'#1#6#1#6#1'2'#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R82:63ff7962'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'22'#1#6#1#6#1'1'#1#6#2'flush'#1'm0'#1'19'#1#6#2'flush'#1'm0'#1'10'#1'19'#2'find'#1'm0'#1'000a7a'#1'7'#1#6#2'move'#1'm0'#1'21'#1'19'#1'16'#2'flush'#1'm0'#1#6#1#6#2'move'#1'm0'#1'18'#1'14'#1'18'#2'read'#1'm0'#1'19'#2'flush'#1'm0'#1'-1'#1'7'#2'read_byt' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R82:63ff7962'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'22'#1#6#1#6#1'1'#1#6#2'flush'#1'm0'#1'19'#1#6#2'flush'#1'm0'#1'10'#1'19'#2'find'#1'm0'#1'000a7a'#1'7'#1#6#2'move'#1'm0'#1'21'#1'19'#1'16'#2'flush'#1'm0'#1#6#1#6#2'move'#1'm0'#1'18'#1'14'#1'18'#2'read'#1'm0'#1'19'#2'flush'#1'm0'#1'-1'#1'7'#2'read_byt' +
     'e'#1'm0'#2'read'#1'm0'#1'14'#2'data'#1'm0'#2'rfind'#1'm0'#1'637900'#1'20'#1'-3'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R84:000a62'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'3'#1'65536',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R65:907d'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'len'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'write'#1'm0'#1'7d907d907d907d907d907d'#2'read_byte'#1'm0'#2'size'#1'm0'#2'read'#1'm0'#1'6'#2'rfind'#1'm0'#1'907d907d90'#1'-26'#1#6#2'data'#1'm0'#2'readline'#1'm0'#2'read' +
@@ -497,7 +497,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R11:74d181c88910'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'-1'#1'100',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R82:6797f8f312fe'#2'new'#1'm0'#1'-1'#1'64'#1#6#1#6#1'3'#1'0'#2'write'#1'm0'#1'9ba5ef'#2'write_byte'#1'm0'#1'63'#2'data'#1'm0'#2'write'#1'm0'#1'61'#2'repr'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'data'#1'm0'#2'rfind'#1'm0'#1#1'-34'#1'-16'#2'readline'#1'm0'#2'read_byte'#1'm0'#2'size'#1'm0'#2'seek'#1'm0'#1 +
     '-19'#1'3'#2'size'#1'm0'#2'write'#1'm0'#1'617a'#2'close'#1'm0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R43:1dfe695b5491'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'30'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'write'#1'm0'#1'7a7961797a7a79'#2'readline'#1'm0'#2'rfind'#1'm0'#1'7a'#1'6'#1'-15'#2'flush'#1'm0'#1#6#1#6#2'flush'#1'm0'#1'15'#1'29'#2'len'#1'm0'#2'size'#1'm0',
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R43:1dfe695b5491'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'30'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'write'#1'm0'#1'7a7961797a7a79'#2'readline'#1'm0'#2'rfind'#1'm0'#1'7a'#1'6'#1'-15'#2'flush'#1'm0'#1#6#1#6#2'flush'#1'm0'#1'15'#1'29'#2'len'#1'm0'#2'size'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R118:0a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'-1'#1'65536',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R66484:36c8fe3d955ab164'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'6157'#1#6#1#6#1'2'#1#6#2'read_byte'#1'm0'#2'rfind'#1'm0'#1'6279ff79'#1#6#1#6#2'find'#1'm0'#1'fe3d955a'#1'-5030'#1'1064'#2'write'#1'm0'#1#2'seek'#1'm0'#1'-1993'#1'1'#2'tell'#1'm0',
@@ -536,12 +536,12 @@ const
     'e0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R20:92229fae134f27'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'14'#1#6#1#6#1'3'#1#6#2'closefd'#1'f0'#2'read'#1'm0'#1'16'#2'find'#1'm0'#1'0aff610a'#1'-14'#1'17'#2'rfind'#1'm0'#1'0a617aff6378'#1#6#1#6#2'move'#1'm0'#1'4'#1'1'#1'13'#2'seek'#1'm0'#1'0'#1'2'#2'read'#1'm0'#1'17'#2'read_byte'#1'm0' +
     #2'len'#1'm0'#2'move'#1'm0'#1'2'#1'12'#1'4'#2'rfind'#1'm0'#1'22'#1'3'#1#6#2'write_byte'#1'm0'#1'-1',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R103:918d'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'55'#1#6#1#6#1'3'#1#6#2'closefd'#1'f0'#2'rfind'#1'm0'#1'918d'#1#6#1#6#2'read'#1'm0'#1'34'#2'write_byte'#1'm0'#1'69'#2'find'#1'm0'#1'918d918d'#1'-44'#1#6#2'write_byte'#1'm0'#1'-1'#2'len'#1'm0'#2'read_byte'#1'm0'#2'flush'#1'm0'#1'11'#1'31' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R103:918d'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'55'#1#6#1#6#1'3'#1#6#2'closefd'#1'f0'#2'rfind'#1'm0'#1'918d'#1#6#1#6#2'read'#1'm0'#1'34'#2'write_byte'#1'm0'#1'69'#2'find'#1'm0'#1'918d918d'#1'-44'#1#6#2'write_byte'#1'm0'#1'-1'#2'len'#1'm0'#2'read_byte'#1'm0'#2'flush'#1'm0'#1'11'#1'31' +
     #2'data'#1'm0'#2'data'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R120:6161ff7a0a79'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'59'#1#6#1#6#1'0'#1'0'#2'readline'#1'm0'#2'data'#1'm0'#2'read'#1'm0'#1'-1'#2'read_byte'#1'm0'#2'readline'#1'm0'#2'move'#1'm0'#1'25'#1'20'#1'1'#2'rfind'#1'm0'#1'ff61787a7a7a'#1#6#1#6#2'read_byte'#1'm0'#2'data'#1'm0'#2'len'#1 +
     'm0'#2'data'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'repr'#1'm0'#2'rfind'#1'm0'#1'0a79ffff'#1#6#1#6#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R11:00626363'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'5'#1#6#1#6#1'0'#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R4130:e3ed17'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1458'#1#6#1#6#1'3'#1#6#2'closefd'#1'f0'#2'flush'#1'm0'#1'1256'#1'787'#2'flush'#1'm0'#1#6#1#6#2'read_byte'#1'm0'#2'seek'#1'm0'#1'709'#1'3'#2'len'#1'm0'#2'rfind'#1'm0'#1'17e3ed17e3ed'#1'-1200'#1'999'#2'rfind'#1'm0'#1'e3ed'#1'206'#1 +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R4130:e3ed17'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1458'#1#6#1#6#1'3'#1#6#2'closefd'#1'f0'#2'flush'#1'm0'#1'1256'#1'787'#2'flush'#1'm0'#1#6#1#6#2'read_byte'#1'm0'#2'seek'#1'm0'#1'709'#1'3'#2'len'#1'm0'#2'rfind'#1'm0'#1'17e3ed17e3ed'#1'-1200'#1'999'#2'rfind'#1'm0'#1'e3ed'#1'206'#1 +
     '876'#2'flush'#1'm0'#1'425'#1'1036'#2'write_byte'#1'm0'#1'10'#2'data'#1'm0'#2'read'#1'm0'#1'1324'#2'seek'#1'm0'#1'-898'#1'3'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R46:6223fe'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1'65536',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'8'#1#6#1#6#1#6#1#6,
@@ -554,7 +554,7 @@ const
     'reset'#1'P'#2'mkfile'#1'file0'#1'R83:7a0a7961790061'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'write_byte'#1'm0'#1'0'#2'tell'#1'm0'#2'seek'#1'm0'#1'-51'#1'2'#2'data'#1'm0'#2'find'#1'm0'#1'79'#1'-83'#1'-58',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R105:d0b39b2e3909c413'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'13'#1#6#1#6#1'1'#1'-4096',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R105:7a78637979000a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6#2'rfind'#1'm0'#1#1#6#1#6#2'seek'#1'm0'#1'-106'#1'3'#2'size'#1'm0'#2'read_byte'#1'm0'#2'tell'#1'm0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R7:617a62780a620a00'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'write_byte'#1'm0'#1'256'#2'data'#1'm0'#2'move'#1'm0'#1'-1'#1'3'#1'4'#2'rfind'#1'm0'#1#1'0'#1'9'#2'seek'#1'm0'#1'1'#1#6#2'readline'#1'm0'#2'tell'#1'm0'#2'readline'#1'm0'#2'find'#1'm0'#1'620a'#1 +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R7:617a62780a620a00'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'write_byte'#1'm0'#1'256'#2'data'#1'm0'#2'move'#1'm0'#1'-1'#1'3'#1'4'#2'rfind'#1'm0'#1#1'0'#1'9'#2'seek'#1'm0'#1'1'#1#6#2'readline'#1'm0'#2'tell'#1'm0'#2'readline'#1'm0'#2'find'#1'm0'#1'620a'#1 +
     #6#1#6#2'rfind'#1'm0'#1'0a7a630a78ff'#1'1'#1'3'#2'flush'#1'm0'#1'3'#1'3'#2'data'#1'm0'#2'tell'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R38:da2cad'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'18'#1#6#1#6#1'0'#1#6#2'closefd'#1'f0'#2'move'#1'm0'#1'-1'#1'0'#1'2'#2'move'#1'm0'#1'16'#1'6'#1'11'#2'flush'#1'm0'#1#6#1#6#2'readline'#1'm0'#2'seek'#1'm0'#1'0'#1'2'#2'seek'#1'm0'#1'17'#1#6#2'read_byte'#1'm0'#2'find'#1'm0'#1'2c'#1'13'#1#6#2'read'#1'm0'#1'0' +
     #2'seek'#1'm0'#1'-16'#1'2'#2'read'#1'm0'#1'-1',
@@ -567,7 +567,7 @@ const
     #2'len'#1'm0'#2'read_byte'#1'm0'#2'close'#1'm0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R2795:af958ff9c1'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'2808'#1#6#1#6#1'1'#1'-1',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R2:62'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'2'#1#6#1#6#1'2'#1#6#2'write'#1'm0'#1'62'#2'rfind'#1'm0'#1'62'#1'4'#1#6#2'write_byte'#1'm0'#1'256'#2'find'#1'm0'#1'6262'#1#6#1#6#2'close'#1'm0'#2'filedata'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R25:27877cdb'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'2'#1#6#1#6#1'0'#1#6#2'flush'#1'm0'#1'-1'#1#6#2'write_byte'#1'm0'#1'-1'#2'tell'#1'm0'#2'data'#1'm0'#2'len'#1'm0'#2'len'#1'm0'#2'rfind'#1'm0'#1'2787'#1'0'#1'2'#2'write'#1'm0'#1'111c2ddc7745f361a8'#2'write'#1'm0'#1#2'len'#1'm0',
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R25:27877cdb'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'2'#1#6#1#6#1'0'#1#6#2'flush'#1'm0'#1'-1'#1#6#2'write_byte'#1'm0'#1'-1'#2'tell'#1'm0'#2'data'#1'm0'#2'len'#1'm0'#2'len'#1'm0'#2'rfind'#1'm0'#1'2787'#1'0'#1'2'#2'write'#1'm0'#1'111c2ddc7745f361a8'#2'write'#1'm0'#1#2'len'#1'm0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R66190:e171d238a3'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1'-1',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R42:a2eb5033'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'25'#1#6#1#6#1#6#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R2094:5d35'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'2'#1'65536',
@@ -577,7 +577,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'0'#1'65536',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R120:63620078610a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'0'#1'0'#2'closefd'#1'f0'#2'rfind'#1'm0'#1'0a79006300'#1'-44'#1'39'#2'size'#1'm0'#2'rfind'#1'm0'#1'610a636200'#1'122'#1'8'#2'size'#1'm0'#2'find'#1'm0'#1'78610a6362'#1#6#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'32'#1#6#1#6#1'0'#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R105:d2'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'9'#1#6#1#6#1#6#1'0'#2'rfind'#1'm0'#1'610a00ff627a'#1'10'#1#6#2'rfind'#1'm0'#1#1'11'#1#6#2'size'#1'm0'#2'rfind'#1'm0'#1'd2d2d2'#1'11'#1'-4'#2'read_byte'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'move'#1'm0'#1'5'#1'0'#1'9'#2'rfind'#1'm0'#1'0a7863'#1#6#1#6#2're' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R105:d2'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'9'#1#6#1#6#1#6#1'0'#2'rfind'#1'm0'#1'610a00ff627a'#1'10'#1#6#2'rfind'#1'm0'#1#1'11'#1#6#2'size'#1'm0'#2'rfind'#1'm0'#1'd2d2d2'#1'11'#1'-4'#2'read_byte'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'move'#1'm0'#1'5'#1'0'#1'9'#2'rfind'#1'm0'#1'0a7863'#1#6#1#6#2're' +
     'adline'#1'm0'#2'flush'#1'm0'#1'4'#1#6#2'seek'#1'm0'#1'2'#1'0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R46:8f7bff19f3'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'find'#1'm0'#1'f38f7bff19'#1'-47'#1#6#2'size'#1'm0'#2'find'#1'm0'#1'19f3'#1'-16'#1#6#2'write_byte'#1'm0'#1'-1'#2'repr'#1'm0'#2'readline'#1'm0'#2'len'#1'm0'#2'tell'#1'm0'#2'tell'#1'm0'#2'len'#1'm0'#2'size'#1'm0'#2 +
     'write'#1'm0'#1'f38f7bff19f3'#2'read_byte'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
@@ -596,11 +596,11 @@ const
     'reset'#1'P'#2'mkfile'#1'file0'#1'R61:1dfe'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'55'#1#6#1#6#1'3'#1#6#2'repr'#1'm0'#2'read'#1'm0'#1'-2'#2'tell'#1'm0'#2'write'#1'm0'#1'8c08c6'#2'find'#1'm0'#1#1'38'#1'-8'#2'read'#1'm0'#1'38'#2'flush'#1'm0'#1#6#1#6#2'size'#1'm0'#2'size'#1'm0'#2'data'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R59:5eaa5a401241cd41'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'38'#1#6#1#6#1#6#1#6#2'readline'#1'm0'#2'find'#1'm0'#1'7963'#1#6#1#6#2'size'#1'm0'#2'seek'#1'm0'#1'-34'#1'2'#2'read_byte'#1'm0'#2'rfind'#1'm0'#1'5eaa'#1'-3'#1'-30'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R66159:091c9d4e'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'66192'#1#6#1#6#1'4'#1'1',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R98:db19e32d59960e75'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'82'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'readline'#1'm0'#2'readline'#1'm0'#2'flush'#1'm0'#1'77'#1'12'#2'find'#1'm0'#1'79787a78'#1'44'#1'37',
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R98:db19e32d59960e75'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'82'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'readline'#1'm0'#2'readline'#1'm0'#2'flush'#1'm0'#1'77'#1'12'#2'find'#1'm0'#1'79787a78'#1'44'#1'37',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R4475:b4e53fdc393be8'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'3915'#1#6#1#6#1'1'#1#6#2'readline'#1'm0'#2'find'#1'm0'#1'e8b4e53f'#1#6#1#6#2'find'#1'm0'#1'393be8'#1#6#1#6#2'seek'#1'm0'#1'1157'#1#6#2'repr'#1'm0'#2'move'#1'm0'#1'663'#1'1362'#1'1650'#2'seek'#1'm0'#1'-1285'#1'-1'#2'write' +
     '_byte'#1'm0'#1'-1'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R4:d2ceaeed08'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'4'#1#6#1#6#1#6#1#6#2'readline'#1'm0'#2'write'#1'm0'#1'a1375f00ea74'#2'repr'#1'm0'#2'data'#1'm0'#2'find'#1'm0'#1'aeed'#1#6#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R68664:b7cb83a296'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'28730'#1#6#1#6#1'1'#1#6#2'flush'#1'm0'#1'22771'#1'19413'#2'len'#1'm0'#2'rfind'#1'm0'#1'0a797a7a63'#1'-12119'#1#6#2'seek'#1'm0'#1'6829'#1#6#2'read_byte'#1'm0'#2'len'#1'm0'#2'readline'#1'm0'#2'close'#1'm0'#2'filedat' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R68664:b7cb83a296'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'28730'#1#6#1#6#1'1'#1#6#2'flush'#1'm0'#1'22771'#1'19413'#2'len'#1'm0'#2'rfind'#1'm0'#1'0a797a7a63'#1'-12119'#1#6#2'seek'#1'm0'#1'6829'#1#6#2'read_byte'#1'm0'#2'len'#1'm0'#2'readline'#1'm0'#2'close'#1'm0'#2'filedat' +
     'a'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R66864:b312060831f0'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'-5'#1#6#1#6#1'0'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'0'#1#6,
@@ -608,7 +608,7 @@ const
     'reset'#1'P'#2'mkfile'#1'file0'#1'R111:7962'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'67'#1#6#1#6#1'2'#1'0'#2'write_byte'#1'm0'#1'256'#2'read_byte'#1'm0'#2'size'#1'm0'#2'readline'#1'm0'#2'tell'#1'm0'#2'data'#1'm0'#2'read'#1'm0'#1'37'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'39'#1#6#1#6#1#6#1'0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R37:cbe53b7ee3a4ff'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'25'#1#6#1#6#1#6#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R3919:000062'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1'0'#2'seek'#1'm0'#1'-2171'#1'2'#2'repr'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'move'#1'm0'#1'2731'#1'2304'#1'300'#2'flush'#1'm0'#1'712'#1#6#2'read_byte'#1'm0'#2'seek'#1'm0'#1'-220'#1'2'#2'seek'#1'm0'#1'-332'#1'-1'#2'rfind'#1'm0'#1'00' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R3919:000062'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1'0'#2'seek'#1'm0'#1'-2171'#1'2'#2'repr'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'move'#1'm0'#1'2731'#1'2304'#1'300'#2'flush'#1'm0'#1'712'#1#6#2'read_byte'#1'm0'#2'seek'#1'm0'#1'-220'#1'2'#2'seek'#1'm0'#1'-332'#1'-1'#2'rfind'#1'm0'#1'00' +
     #1'2298'#1'-3648'#2'move'#1'm0'#1'1439'#1'3718'#1'2940'#2'write_byte'#1'm0'#1'-1',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R67:40b426bced'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'5'#1#6#1#6#1'3'#1#6#2'write'#1'm0'#1'af3961b0f1'#2'move'#1'm0'#1'1'#1'-1'#1'4'#2'rfind'#1'm0'#1'f1'#1'-8'#1'6'#2'write_byte'#1'm0'#1'-1'#2'find'#1'm0'#1'78ff62636100'#1'4'#1'-1'#2'repr'#1'm0'#2'write'#1'm0'#1'ea'#2'data'#1'm0'#2'writ' +
     'e'#1'm0'#1#2'close'#1'm0'#2'filedata'#1'file0',
@@ -619,7 +619,7 @@ const
     'reset'#1'P'#2'mkfile'#1'file0'#1'R679:d5'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'read_byte'#1'm0'#2'find'#1'm0'#1#1'-31'#1'175'#2'flush'#1'm0'#1#6#1#6#2'move'#1'm0'#1'508'#1'655'#1'325'#2'repr'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'move'#1'm0'#1'47'#1'281'#1'43'#2'write_byte'#1'm0'#1'0'#2'find'#1 +
     'm0'#1'd5d5d5'#1'321'#1#6#2'repr'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R87:aa35a215a575'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'-1'#1#6#1#6#1'1'#1'65536',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R118:7878787a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'113'#1#6#1#6#1'2'#1#6#2'read'#1'm0'#1#6#2'seek'#1'm0'#1'-78'#1'2'#2'rfind'#1'm0'#1'7878787a78'#1#6#1#6#2'flush'#1'm0'#1'47'#1'93'#2'seek'#1'm0'#1'70'#1'3'#2'readline'#1'm0'#2'len'#1'm0'#2'write'#1'm0'#1'78787a7878'#2'data'#1'm0'#2'rea' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R118:7878787a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'113'#1#6#1#6#1'2'#1#6#2'read'#1'm0'#1#6#2'seek'#1'm0'#1'-78'#1'2'#2'rfind'#1'm0'#1'7878787a78'#1#6#1#6#2'flush'#1'm0'#1'47'#1'93'#2'seek'#1'm0'#1'70'#1'3'#2'readline'#1'm0'#2'len'#1'm0'#2'write'#1'm0'#1'78787a7878'#2'data'#1'm0'#2'rea' +
     'd'#1'm0'#1#6,
     'reset'#1'P'#2'mkfile'#1'file0'#1'R69580:78790a00'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'40577'#1#6#1#6#1'1'#1#6#2'read_byte'#1'm0'#2'readline'#1'm0'#2'read_byte'#1'm0'#2'find'#1'm0'#1#1'19175'#1#6#2'size'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R61:7288be4cdf'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'71'#1#6#1#6#1'0'#1#6,
@@ -629,7 +629,7 @@ const
     'reset'#1'P'#2'mkfile'#1'file0'#1'R79:a68f4c47b84f39'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'31'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'tell'#1'm0'#2'read_byte'#1'm0'#2'repr'#1'm0'#2'len'#1'm0'#2'write_byte'#1'm0'#1'0'#2'size'#1'm0'#2'readline'#1'm0'#2'read_byte'#1'm0'#2'read_byte'#1'm0',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1#6,
     'reset'#1'P'#2'mkfile'#1'file0'#1'R13:47f718f8'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1'0'#2'find'#1'm0'#1#1#6#1#6#2'read_byte'#1'm0'#2'find'#1'm0'#1'63'#1#6#1#6#2'write_byte'#1'm0'#1'256'#2'data'#1'm0'#2'data'#1'm0'#2'repr'#1'm0'#2'readline'#1'm0'#2'repr'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R95:000000007a627a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'0'#1#6#2'closefd'#1'f0'#2'write'#1'm0'#1'ffff637a787879'#2'repr'#1'm0'#2'find'#1'm0'#1#1'-45'#1#6#2'flush'#1'm0'#1'44'#1'81'#2'tell'#1'm0'#2'find'#1'm0'#1'007a62'#1#6#1#6#2'size'#1'm0'#2'size'#1'm0'#2'tell'#1'm0' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R95:000000007a627a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'0'#1#6#2'closefd'#1'f0'#2'write'#1'm0'#1'ffff637a787879'#2'repr'#1'm0'#2'find'#1'm0'#1#1'-45'#1#6#2'flush'#1'm0'#1'44'#1'81'#2'tell'#1'm0'#2'find'#1'm0'#1'007a62'#1#6#1#6#2'size'#1'm0'#2'size'#1'm0'#2'tell'#1'm0' +
     #2'read_byte'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R66128:7a7a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'592'#1#6#1#6#1'0'#1'65536'#2'read'#1'm0'#1'89'#2'read_byte'#1'm0'#2'write_byte'#1'm0'#1'127'#2'readline'#1'm0'#2'find'#1'm0'#1'62'#1#6#1#6#2'write'#1'm0'#1'e0482adf32bf22920d'#2'read'#1'm0'#1'461'#2'read_byte'#1'm0'#2'wr' +
     'ite'#1'm0'#1'7a7a7a7a7a7a7a7a7a7a7a'#2'read'#1'm0'#1'220'#2'move'#1'm0'#1'140'#1'219'#1'6'#2'close'#1'm0'#2'filedata'#1'file0',
@@ -640,7 +640,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R2532:091ddc77'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'255'#1#6#1#6#1'0'#1'-4096',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1#6,
     'reset'#1'P'#2'mkfile'#1'file0'#1'R2753:f79ebf'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6#2'len'#1'm0'#2'size'#1'm0'#2'rfind'#1'm0'#1#1#6#1#6#2'read'#1'm0'#1'2339'#2'close'#1'm0'#2'filedata'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R23:a701f4af6d79'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'seek'#1'm0'#1'-3'#1'-1'#2'readline'#1'm0'#2'write'#1'm0'#1#2'rfind'#1'm0'#1#1#6#1#6#2'flush'#1'm0'#1'1'#1'2'#2'len'#1'm0'#2'tell'#1'm0'#2'size'#1'm0'#2'move'#1'm0'#1'1'#1'0'#1'2'#2'repr'#1'm0'#2'move'#1'm' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R23:a701f4af6d79'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'seek'#1'm0'#1'-3'#1'-1'#2'readline'#1'm0'#2'write'#1'm0'#1#2'rfind'#1'm0'#1#1#6#1#6#2'flush'#1'm0'#1'1'#1'2'#2'len'#1'm0'#2'tell'#1'm0'#2'size'#1'm0'#2'move'#1'm0'#1'1'#1'0'#1'2'#2'repr'#1'm0'#2'move'#1'm' +
     '0'#1'1'#1'-1'#1'2'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R109:610079'#2'new'#1'm0'#1'-1'#1'4096'#1#6#1#6#1'3'#1#6#2'flush'#1'm0'#1'1417'#1#6#2'read_byte'#1'm0'#2'data'#1'm0'#2'tell'#1'm0'#2'read'#1'm0'#1'2982'#2'tell'#1'm0'#2'tell'#1'm0'#2'write_byte'#1'm0'#1'0'#2'read'#1'm0'#1'1626'#2'rfind'#1'm0'#1'620a'#1#6#1#6#2'read'#1'm0'#1'1502'#2'len'#1'm0'#2'rea' +
     'd_byte'#1'm0'#2'repr'#1'm0'#2'close'#1'm0',
@@ -648,12 +648,12 @@ const
     'reset'#1'P'#2'mkfile'#1'file0'#1'R28:40b5f831ed1d96'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1'0'#2'closefd'#1'f0'#2'find'#1'm0'#1'b5f831ed1d'#1'4'#1#6#2'readline'#1'm0'#2'data'#1'm0'#2'read_byte'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R39:ff6161'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1'0'#2'size'#1'm0'#2'write'#1'm0'#1'6161ff6161ff6161'#2'flush'#1'm0'#1#6#1#6#2'repr'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R97:627978780a6100'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'142'#1#6#1#6#1#6#1'0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R2136:be4fac82078e'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'287'#1#6#1#6#1'1'#1#6#2'tell'#1'm0'#2'read'#1'm0'#1'11'#2'write'#1'm0'#1'a7'#2'size'#1'm0'#2'flush'#1'm0'#1'175'#1'52'#2'find'#1'm0'#1'620a'#1'-206'#1'-144'#2'read_byte'#1'm0',
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R2136:be4fac82078e'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'287'#1#6#1#6#1'1'#1#6#2'tell'#1'm0'#2'read'#1'm0'#1'11'#2'write'#1'm0'#1'a7'#2'size'#1'm0'#2'flush'#1'm0'#1'175'#1'52'#2'find'#1'm0'#1'620a'#1'-206'#1'-144'#2'read_byte'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R98:4d09'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'-3'#1#6#1#6#1'3'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R97:9f2d80af09'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'61'#1#6#1#6#1'1'#1#6#2'flush'#1'm0'#1#6#1#6#2'seek'#1'm0'#1'18'#1#6#2'seek'#1'm0'#1'-28'#1'3'#2'find'#1'm0'#1'2d80af099f'#1#6#1#6#2'write'#1'm0'#1'34ce25c040f21e12254c'#2'write_byte'#1'm0'#1'95'#2'size'#1'm0'#2'flush'#1'm0'#1 +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R97:9f2d80af09'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'61'#1#6#1#6#1'1'#1#6#2'flush'#1'm0'#1#6#1#6#2'seek'#1'm0'#1'18'#1#6#2'seek'#1'm0'#1'-28'#1'3'#2'find'#1'm0'#1'2d80af099f'#1#6#1#6#2'write'#1'm0'#1'34ce25c040f21e12254c'#2'write_byte'#1'm0'#1'95'#2'size'#1'm0'#2'flush'#1'm0'#1 +
     '13'#1#6#2'move'#1'm0'#1'9'#1'1'#1'44'#2'len'#1'm0'#2'find'#1'm0'#1'2d80af09'#1'57'#1'-16'#2'repr'#1'm0'#2'tell'#1'm0'#2'size'#1'm0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R68:e480'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1#6#2'flush'#1'm0'#1'8'#1'10'#2'read'#1'm0'#1'8'#2'find'#1'm0'#1'80e480'#1#6#1#6#2'move'#1'm0'#1'46'#1'39'#1'53'#2'repr'#1'm0'#2'flush'#1'm0'#1'15'#1'5'#2'flush'#1'm0'#1'33'#1#6#2'read_byte'#1'm0'#2'move'#1'm0'#1'46'#1'60'#1'57'#2'flush'#1'm' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R68:e480'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1#6#2'flush'#1'm0'#1'8'#1'10'#2'read'#1'm0'#1'8'#2'find'#1'm0'#1'80e480'#1#6#1#6#2'move'#1'm0'#1'46'#1'39'#1'53'#2'repr'#1'm0'#2'flush'#1'm0'#1'15'#1'5'#2'flush'#1'm0'#1'33'#1#6#2'read_byte'#1'm0'#2'move'#1'm0'#1'46'#1'60'#1'57'#2'flush'#1'm' +
     '0'#1'11'#1'9'#2'read'#1'm0'#1#6#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R15:f31c'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'0'#1#6#2'closefd'#1'f0'#2'read'#1'm0'#1#6#2'readline'#1'm0'#2'size'#1'm0'#2'tell'#1'm0'#2'len'#1'm0'#2'data'#1'm0'#2'write'#1'm0'#1'59a11c1d96ab6d469259'#2'repr'#1'm0'#2'tell'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R4:ba2251'#2'new'#1'm0'#1'-1'#1'4096'#1#6#1#6#1'0'#1#6#2'write_byte'#1'm0'#1'256'#2'rfind'#1'm0'#1'00000000'#1'-3929'#1'1974'#2'repr'#1'm0'#2'move'#1'm0'#1'3307'#1'847'#1'800'#2'len'#1'm0'#2'seek'#1'm0'#1'1734'#1#6#2'close'#1'm0',
@@ -665,7 +665,7 @@ const
     'reset'#1'P'#2'mkfile'#1'file0'#1'R112:3672c2919cccfc'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'108'#1#6#1#6#1'3'#1#6#2'tell'#1'm0'#2'rfind'#1'm0'#1'919cccfc'#1'1'#1#6#2'write_byte'#1'm0'#1'118'#2'data'#1'm0'#2'move'#1'm0'#1'56'#1'49'#1'98'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R103:ff'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'103'#1#6#1#6#1'0'#1'0'#2'closefd'#1'f0'#2'write'#1'm0'#1'9b9a4d58'#2'repr'#1'm0'#2'write'#1'm0'#1'9b4ca48199ab7e7613'#2'move'#1'm0'#1'102'#1'90'#1'66'#2'read_byte'#1'm0'#2'write'#1'm0'#1'7aff6179630a'#2'close'#1'm0'#2'filed' +
     'ata'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R1641:ff00ff006379'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1594'#1#6#1#6#1'1'#1#6#2'read'#1'm0'#1'549'#2'flush'#1'm0'#1'557'#1'872'#2'data'#1'm0'#2'len'#1'm0'#2'data'#1'm0'#2'read_byte'#1'm0'#2'read'#1'm0'#1#6#2'find'#1'm0'#1'007a'#1#6#1#6#2'seek'#1'm0'#1'-259'#1'2'#2'find'#1'm0'#1'ff00'#1 +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R1641:ff00ff006379'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1594'#1#6#1#6#1'1'#1#6#2'read'#1'm0'#1'549'#2'flush'#1'm0'#1'557'#1'872'#2'data'#1'm0'#2'len'#1'm0'#2'data'#1'm0'#2'read_byte'#1'm0'#2'read'#1'm0'#1#6#2'find'#1'm0'#1'007a'#1#6#1#6#2'seek'#1'm0'#1'-259'#1'2'#2'find'#1'm0'#1'ff00'#1 +
     '209'#1#6#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R33:0a0063627a78'#2'new'#1'm0'#1'-1'#1'5000'#1#6#1#6#1'0'#1#6#2'repr'#1'm0'#2'write'#1'm0'#1'000000000000000000000000'#2'tell'#1'm0'#2'readline'#1'm0'#2'size'#1'm0'#2'move'#1'm0'#1'2819'#1'3564'#1'2795'#2'size'#1'm0'#2'len'#1'm0'#2'tell'#1'm0'#2'len'#1'm0'#2'read_byte'#1'm0'#2'rfi' +
     'nd'#1'm0'#1#1'-1044'#1#6#2'read_byte'#1'm0'#2'write_byte'#1'm0'#1'-1',
@@ -683,9 +683,9 @@ const
     'e'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'34'#1#6#1#6#1'1'#1'-4096',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R73:630a63'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'59'#1#6#1#6#1'0'#1#6#2'len'#1'm0'#2'write'#1'm0'#1'9deea432'#2'read'#1'm0'#1#6#2'len'#1'm0'#2'repr'#1'm0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R50:ecff754132b505'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'50'#1#6#1#6#1#6#1#6#2'write'#1'm0'#1'610062'#2'flush'#1'm0'#1'1'#1'14'#2'read'#1'm0'#1#6#2'repr'#1'm0'#2'write'#1'm0'#1'755f21'#2'find'#1'm0'#1'4132b5'#1'28'#1'-7'#2'seek'#1'm0'#1'35'#1'0'#2'readline'#1'm0'#2'write_byte'#1'm' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R50:ecff754132b505'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'50'#1#6#1#6#1#6#1#6#2'write'#1'm0'#1'610062'#2'flush'#1'm0'#1'1'#1'14'#2'read'#1'm0'#1#6#2'repr'#1'm0'#2'write'#1'm0'#1'755f21'#2'find'#1'm0'#1'4132b5'#1'28'#1'-7'#2'seek'#1'm0'#1'35'#1'0'#2'readline'#1'm0'#2'write_byte'#1'm' +
     '0'#1'0'#2'size'#1'm0'#2'tell'#1'm0'#2'read'#1'm0'#1'14',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R20:9567abe2'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'17'#1#6#1#6#1#6#1#6#2'data'#1'm0'#2'move'#1'm0'#1'0'#1'8'#1'-1'#2'flush'#1'm0'#1'11'#1#6#2'seek'#1'm0'#1'5'#1'0'#2'move'#1'm0'#1'13'#1'17'#1'17'#2'write_byte'#1'm0'#1'10'#2'find'#1'm0'#1'0a7a79'#1'-7'#1#6#2'read_byte'#1'm0'#2'seek'#1'm0'#1'-8'#1'2' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R20:9567abe2'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'17'#1#6#1#6#1#6#1#6#2'data'#1'm0'#2'move'#1'm0'#1'0'#1'8'#1'-1'#2'flush'#1'm0'#1'11'#1#6#2'seek'#1'm0'#1'5'#1'0'#2'move'#1'm0'#1'13'#1'17'#1'17'#2'write_byte'#1'm0'#1'10'#2'find'#1'm0'#1'0a7a79'#1'-7'#1#6#2'read_byte'#1'm0'#2'seek'#1'm0'#1'-8'#1'2' +
     #2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R13:007862'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1#6#2'data'#1'm0'#2'write_byte'#1'm0'#1'-1'#2'read_byte'#1'm0'#2'write'#1'm0'#1'7862'#2'tell'#1'm0'#2'tell'#1'm0'#2'read_byte'#1'm0'#2'write_byte'#1'm0'#1'-1'#2'len'#1'm0'#2'size'#1'm0'#2'tell'#1'm0'#2'size'#1'm0'#2'clo' +
     'se'#1'm0'#2'filedata'#1'file0',
@@ -738,7 +738,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R59:595d0605958d'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'5'#1#6#1#6#1'2'#1'0',
     'reset'#1'P'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6,
     'reset'#1'P'#2'mkfile'#1'file0'#1'R69188:630061'#2'new'#1'm0'#1'-1'#1'5000'#1#6#1#6#1'0'#1#6#2'write'#1'm0'#1'00000000000000000000'#2'rfind'#1'm0'#1'000000000000'#1#6#1#6#2'readline'#1'm0'#2'data'#1'm0'#2'tell'#1'm0'#2'readline'#1'm0'#2'seek'#1'm0'#1'721'#1'3'#2'write_byte'#1'm0'#1'215',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R41:e582c0e4'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'26'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'size'#1'm0'#2'read_byte'#1'm0'#2'tell'#1'm0'#2'flush'#1'm0'#1'1'#1'17'#2'size'#1'm0'#2'flush'#1'm0'#1'17'#1'23'#2'write'#1'm0'#1'c0e4e582c0e4e582c0e4e5'#2'data'#1'm0'#2'tell'#1'm0'#2'wri' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R41:e582c0e4'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'26'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'size'#1'm0'#2'read_byte'#1'm0'#2'tell'#1'm0'#2'flush'#1'm0'#1'1'#1'17'#2'size'#1'm0'#2'flush'#1'm0'#1'17'#1'23'#2'write'#1'm0'#1'c0e4e582c0e4e582c0e4e5'#2'data'#1'm0'#2'tell'#1'm0'#2'wri' +
     'te_byte'#1'm0'#1'165'#2'size'#1'm0'#2'tell'#1'm0'#2'size'#1'm0'#2'write_byte'#1'm0'#1'-1'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R89:f75767'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'48'#1#6#1#6#1'1'#1'4095',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R99:f013d4a395'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1'65536',
@@ -751,28 +751,28 @@ const
     '6'#1#6#2'move'#1'm0'#1'2133'#1'181'#1'3995'#2'data'#1'm0'#2'data'#1'm0'#2'find'#1'm0'#1'000000000000'#1#6#1#6#2'size'#1'm0'#2'close'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R68157:61627861790a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'-1'#1#6#1#6#1'0'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R73:63617a7963627a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'3'#1'65536',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R65:6262790a00'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'repr'#1'm0'#2'seek'#1'm0'#1'-41'#1'-1'#2'read'#1'm0'#1#6#2'read'#1'm0'#1'7'#2'tell'#1'm0'#2'size'#1'm0'#2'rfind'#1'm0'#1'006262790a00'#1#6#1#6#2'write'#1'm0'#1'f8578682f5a6'#2'flush'#1'm0'#1'4' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R65:6262790a00'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'repr'#1'm0'#2'seek'#1'm0'#1'-41'#1'-1'#2'read'#1'm0'#1#6#2'read'#1'm0'#1'7'#2'tell'#1'm0'#2'size'#1'm0'#2'rfind'#1'm0'#1'006262790a00'#1#6#1#6#2'write'#1'm0'#1'f8578682f5a6'#2'flush'#1'm0'#1'4' +
     '6'#1#6#2'rfind'#1'm0'#1'0aff'#1#6#1#6#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'1'#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R84:b119'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'28'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'write'#1'm0'#1'4eb8fd81c46a'#2'flush'#1'm0'#1'4'#1#6#2'read'#1'm0'#1'30'#2'write_byte'#1'm0'#1'54'#2'len'#1'm0'#2'data'#1'm0'#2'read'#1'm0'#1'-2'#2'len'#1'm0'#2'readline'#1'm0'#2'close'#1'm0'#2'file' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R84:b119'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'28'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'write'#1'm0'#1'4eb8fd81c46a'#2'flush'#1'm0'#1'4'#1#6#2'read'#1'm0'#1'30'#2'write_byte'#1'm0'#1'54'#2'len'#1'm0'#2'data'#1'm0'#2'read'#1'm0'#1'-2'#2'len'#1'm0'#2'readline'#1'm0'#2'close'#1'm0'#2'file' +
     'data'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R68:d1fbc57c02'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'23'#1#6#1#6#1'0'#1#6#2'rfind'#1'm0'#1'790a78790061'#1#6#1#6#2'flush'#1'm0'#1'2'#1#6#2'repr'#1'm0'#2'move'#1'm0'#1'13'#1'13'#1'1'#2'seek'#1'm0'#1'-6'#1'2'#2'read_byte'#1'm0',
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R68:d1fbc57c02'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'23'#1#6#1#6#1'0'#1#6#2'rfind'#1'm0'#1'790a78790061'#1#6#1#6#2'flush'#1'm0'#1'2'#1#6#2'repr'#1'm0'#2'move'#1'm0'#1'13'#1'13'#1'1'#2'seek'#1'm0'#1'-6'#1'2'#2'read_byte'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R64:72'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'33'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'seek'#1'm0'#1'21'#1'-1'#2'move'#1'm0'#1'11'#1'20'#1'4'#2'tell'#1'm0'#2'move'#1'm0'#1'14'#1'31'#1'32'#2'move'#1'm0'#1'18'#1'27'#1'2'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'4'#1'0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R2087:cf0225a8ecdb08'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'2111'#1#6#1#6#1#6#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R17:b6'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1'65536',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R70:63'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1'65536',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R66618:ae'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'10429'#1#6#1#6#1'2'#1#6#2'len'#1'm0'#2'size'#1'm0'#2'flush'#1'm0'#1'6795'#1'4648'#2'move'#1'm0'#1'9913'#1'854'#1'7266'#2'move'#1'm0'#1'3761'#1'5198'#1'7593'#2'write_byte'#1'm0'#1'-1'#2'write_byte'#1'm0'#1'56'#2'read'#1'm0'#1#6#2'move'#1 +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R66618:ae'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'10429'#1#6#1#6#1'2'#1#6#2'len'#1'm0'#2'size'#1'm0'#2'flush'#1'm0'#1'6795'#1'4648'#2'move'#1'm0'#1'9913'#1'854'#1'7266'#2'move'#1'm0'#1'3761'#1'5198'#1'7593'#2'write_byte'#1'm0'#1'-1'#2'write_byte'#1'm0'#1'56'#2'read'#1'm0'#1#6#2'move'#1 +
     'm0'#1'3062'#1'6227'#1'6636'#2'rfind'#1'm0'#1'ae'#1'3551'#1'-2700'#2'find'#1'm0'#1'79786262'#1'-8466'#1'6902'#2'len'#1'm0'#2'len'#1'm0'#2'write'#1'm0'#1'26b4'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R60:86'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'50'#1#6#1#6#1#6#1'4095',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R27:d82b33eb'#2'new'#1'm0'#1'-1'#1'64'#1#6#1#6#1'-1'#1#6,
     'reset'#1'P'#2'mkfile'#1'file0'#1'R69:814753295caf'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'6'#1#6#1#6#1'3'#1'0'#2'rfind'#1'm0'#1'814753295c'#1#6#1#6#2'rfind'#1'm0'#1'814753'#1'-5'#1'2'#2'rfind'#1'm0'#1'af'#1'-7'#1#6#2'move'#1'm0'#1'4'#1'-1'#1'7'#2'move'#1'm0'#1'6'#1'4'#1'5'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'f' +
     'ile0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R31:0a616279637a63ff'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'tell'#1'm0'#2'data'#1'm0'#2'write'#1'm0'#1'8ede4b91ce88ed'#2'len'#1'm0'#2'read'#1'm0'#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R52:7abfa96b90'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'42'#1#6#1#6#1'0'#1'0'#2'closefd'#1'f0'#2'find'#1'm0'#1'907abfa9'#1'40'#1#6#2'write_byte'#1'm0'#1'246'#2'flush'#1'm0'#1'39'#1'5'#2'write_byte'#1'm0'#1'184'#2'size'#1'm0'#2'write_byte'#1'm0'#1'61'#2'flush'#1'm0'#1'33'#1'12'#2'dat' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R52:7abfa96b90'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'42'#1#6#1#6#1'0'#1'0'#2'closefd'#1'f0'#2'find'#1'm0'#1'907abfa9'#1'40'#1#6#2'write_byte'#1'm0'#1'246'#2'flush'#1'm0'#1'39'#1'5'#2'write_byte'#1'm0'#1'184'#2'size'#1'm0'#2'write_byte'#1'm0'#1'61'#2'flush'#1'm0'#1'33'#1'12'#2'dat' +
     'a'#1'm0'#2'write_byte'#1'm0'#1'10'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R37:ed'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'72'#1#6#1#6#1#6#1#6,
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R2953:89ca0fdb9e39'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'size'#1'm0'#2'write'#1'm0'#1'13dbe54c676395cb7239'#2'move'#1'm0'#1'572'#1'2478'#1'2622'#2'repr'#1'm0'#2'size'#1'm0'#2'seek'#1'm0'#1'-689'#1'2'#2'flush'#1'm0'#1'412'#1'509'#2'read_' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R2953:89ca0fdb9e39'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'size'#1'm0'#2'write'#1'm0'#1'13dbe54c676395cb7239'#2'move'#1'm0'#1'572'#1'2478'#1'2622'#2'repr'#1'm0'#2'size'#1'm0'#2'seek'#1'm0'#1'-689'#1'2'#2'flush'#1'm0'#1'412'#1'509'#2'read_' +
     'byte'#1'm0'#2'move'#1'm0'#1'2238'#1'1801'#1'2241'#2'write_byte'#1'm0'#1'0'#2'write'#1'm0'#1'e6c197021988563ebe'#2'data'#1'm0'#2'seek'#1'm0'#1'-1780'#1'2'#2'read_byte'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R114:61007a780a00'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'21'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'tell'#1'm0'#2'repr'#1'm0'#2'write'#1'm0'#1'0a0061007a780a00'#2'read'#1'm0'#1'9'#2'tell'#1'm0'#2'find'#1'm0'#1'61'#1#6#1#6#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R114:9e99c35e00'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'111'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'write'#1'm0'#1'3759b7e0f49d'#2'data'#1'm0'#2'write'#1'm0'#1'e4'#2'len'#1'm0'#2'readline'#1'm0'#2'len'#1'm0'#2'rfind'#1'm0'#1'9de4c35e009e'#1'-60'#1'24'#2'find'#1'm0'#1'9e99c3'#1'2' +
@@ -780,7 +780,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'3'#1'-4096',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'0'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R99:61636200'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1'65536',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R93:0a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'52'#1#6#1#6#1'3'#1#6#2'closefd'#1'f0'#2'data'#1'm0'#2'data'#1'm0'#2'write'#1'm0'#1'3819c521eff86acd'#2'data'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'read_byte'#1'm0'#2'tell'#1'm0'#2'flush'#1'm0'#1'34'#1'39'#2'readline'#1'm0'#2'read'#1'm0'#1'38'#2't' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R93:0a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'52'#1#6#1#6#1'3'#1#6#2'closefd'#1'f0'#2'data'#1'm0'#2'data'#1'm0'#2'write'#1'm0'#1'3819c521eff86acd'#2'data'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'read_byte'#1'm0'#2'tell'#1'm0'#2'flush'#1'm0'#1'34'#1'39'#2'readline'#1'm0'#2'read'#1'm0'#1'38'#2't' +
     'ell'#1'm0'#2'tell'#1'm0'#2'size'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R111:7879'#2'new'#1'm0'#1'-1'#1'100'#1#6#1#6#1'2'#1#6#2'read_byte'#1'm0'#2'rfind'#1'm0'#1'0000'#1#6#1#6#2'rfind'#1'm0'#1'000000'#1#6#1#6#2'data'#1'm0'#2'write_byte'#1'm0'#1'256'#2'size'#1'm0'#2'write_byte'#1'm0'#1'-1'#2'close'#1'm0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R66012:c1ce21c2624419'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'49937'#1#6#1#6#1'1'#1'100',
@@ -795,7 +795,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R107:616300ff0a'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R9:40aab2446a'#2'new'#1'm0'#1'-1'#1'7'#1#6#1#6#1'1'#1#6#2'repr'#1'm0'#2'repr'#1'm0'#2'data'#1'm0'#2'data'#1'm0'#2'rfind'#1'm0'#1'0000'#1'1'#1#6#2'tell'#1'm0'#2'move'#1'm0'#1'0'#1'7'#1'8',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R28:bf70c3'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'read_byte'#1'm0'#2'seek'#1'm0'#1'-3'#1'2'#2'write_byte'#1'm0'#1'256'#2'readline'#1'm0'#2'repr'#1'm0'#2'flush'#1'm0'#1'13'#1'25'#2'write_byte'#1'm0'#1'111'#2'tell'#1'm0'#2'move'#1'm0'#1'19'#1'11'#1'4' +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R28:bf70c3'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'read_byte'#1'm0'#2'seek'#1'm0'#1'-3'#1'2'#2'write_byte'#1'm0'#1'256'#2'readline'#1'm0'#2'repr'#1'm0'#2'flush'#1'm0'#1'13'#1'25'#2'write_byte'#1'm0'#1'111'#2'tell'#1'm0'#2'move'#1'm0'#1'19'#1'11'#1'4' +
     #2'read_byte'#1'm0'#2'write_byte'#1'm0'#1'0'#2'write_byte'#1'm0'#1'256'#2'read'#1'm0'#1'24'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R2440:78445b08644cc754'#2'new'#1'm0'#1'-1'#1'64'#1#6#1#6#1#6#1#6#2'tell'#1'm0'#2'size'#1'm0'#2'readline'#1'm0'#2'len'#1'm0'#2'readline'#1'm0'#2'readline'#1'm0'#2'readline'#1'm0'#2'len'#1'm0'#2'find'#1'm0'#1'0a7a7878'#1#6#1#6#2'repr'#1'm0'#2'read'#1'm0'#1'14'#2'flush'#1'm0'#1'-1'#1'44'#2'le' +
     'n'#1'm0'#2'write'#1'm0'#1'f96b0968ee'#2'close'#1'm0',
@@ -826,7 +826,7 @@ const
     'reset'#1'P'#2'mkfile'#1'file0'#1'R111:007aff63ff'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'51'#1#6#1#6#1'0'#1'0'#2'repr'#1'm0'#2'move'#1'm0'#1'17'#1'17'#1'0'#2'repr'#1'm0'#2'write'#1'm0'#1'68c745'#2'len'#1'm0'#2'move'#1'm0'#1'0'#1'30'#1'19'#2'repr'#1'm0'#2'data'#1'm0'#2'move'#1'm0'#1'46'#1'39'#1'-1',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1'0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R69:762a1b68'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'39'#1#6#1#6#1'1'#1#6#2'size'#1'm0'#2'size'#1'm0'#2'write_byte'#1'm0'#1'-1'#2'len'#1'm0'#2'read_byte'#1'm0'#2'read_byte'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R81:61006163'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'47'#1#6#1#6#1'2'#1'0'#2'move'#1'm0'#1'40'#1'16'#1'38'#2'data'#1'm0'#2'find'#1'm0'#1'0a7aff790079'#1'47'#1'21'#2'data'#1'm0'#2'flush'#1'm0'#1'3'#1'4'#2'read'#1'm0'#1'21'#2'read'#1'm0'#1'29'#2'len'#1'm0'#2'rfind'#1'm0'#1'00ff0062'#1'-41'#1'-40'#2 +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R81:61006163'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'47'#1#6#1#6#1'2'#1'0'#2'move'#1'm0'#1'40'#1'16'#1'38'#2'data'#1'm0'#2'find'#1'm0'#1'0a7aff790079'#1'47'#1'21'#2'data'#1'm0'#2'flush'#1'm0'#1'3'#1'4'#2'read'#1'm0'#1'21'#2'read'#1'm0'#1'29'#2'len'#1'm0'#2'rfind'#1'm0'#1'00ff0062'#1'-41'#1'-40'#2 +
     'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R3733:ff7863ffffff'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1'100',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R103:610a7961780a7a7a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'87'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'repr'#1'm0'#2'find'#1'm0'#1#1'-9'#1'21'#2'tell'#1'm0'#2'read'#1'm0'#1'60'#2'read'#1'm0'#1'17'#2'data'#1'm0'#2'read_byte'#1'm0'#2'data'#1'm0'#2'flush'#1'm0'#1#6#1#6#2'move'#1'm0'#1'67'#1'26' +
@@ -857,7 +857,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R73:3d532cfb8fde'#2'new'#1'm0'#1'-1'#1'100'#1#6#1#6#1#6#1#6#2'rfind'#1'm0'#1'00000000'#1'40'#1'14'#2'data'#1'm0'#2'flush'#1'm0'#1'40'#1'71'#2'repr'#1'm0'#2'find'#1'm0'#1'000000'#1'-53'#1#6#2'size'#1'm0'#2'write_byte'#1'm0'#1'199'#2'move'#1'm0'#1'42'#1'86'#1'96'#2'find'#1'm0'#1'6262796300ff'#1 +
     '-8'#1'15'#2'rfind'#1'm0'#1'79'#1#6#1#6#2'move'#1'm0'#1'9'#1'90'#1'40'#2'len'#1'm0'#2'close'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R42:b0'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'5'#1#6#1#6#1'0'#1#6#2'rfind'#1'm0'#1'b0b0b0'#1'-8'#1'-4'#2'size'#1'm0'#2'read_byte'#1'm0'#2'size'#1'm0'#2'move'#1'm0'#1'3'#1'3'#1'0'#2'read_byte'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R1570:235bd65f71d95b'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'39'#1#6#1#6#1'1'#1#6#2'repr'#1'm0'#2'readline'#1'm0'#2'flush'#1'm0'#1'14'#1'27'#2'rfind'#1'm0'#1#1#6#1#6#2'flush'#1'm0'#1'23'#1'2'#2'rfind'#1'm0'#1'7961'#1'-21'#1'34'#2'repr'#1'm0'#2'tell'#1'm0'#2'read_byte'#1'm0',
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R1570:235bd65f71d95b'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'39'#1#6#1#6#1'1'#1#6#2'repr'#1'm0'#2'readline'#1'm0'#2'flush'#1'm0'#1'14'#1'27'#2'rfind'#1'm0'#1#1#6#1#6#2'flush'#1'm0'#1'23'#1'2'#2'rfind'#1'm0'#1'7961'#1'-21'#1'34'#2'repr'#1'm0'#2'tell'#1'm0'#2'read_byte'#1'm0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R66471:007862790a0a63'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'18229'#1#6#1#6#1'1'#1'1',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R27:72a35e791e'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1'1',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R9:1cd337223f'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1#6#1'65536',
@@ -870,7 +870,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'3'#1#6,
     'reset'#1'P'#2'mkfile'#1'file0'#1'R65805:79ff0a0079626178'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'-2'#1#6#1#6#1#6#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R119:12'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1'1',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R68:ee102202543031'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'write'#1'm0'#1'2202543031'#2'data'#1'm0'#2'flush'#1'm0'#1'16'#1'15'#2'readline'#1'm0',
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R68:ee102202543031'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6#2'closefd'#1'f0'#2'write'#1'm0'#1'2202543031'#2'data'#1'm0'#2'flush'#1'm0'#1'16'#1'15'#2'readline'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R67915:61'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'58067'#1#6#1#6#1#6#1#6#2'closefd'#1'f0'#2'readline'#1'm0'#2'move'#1'm0'#1'41126'#1'19469'#1'22549'#2'seek'#1'm0'#1'-20862'#1'2'#2'len'#1'm0'#2'write'#1'm0'#1'00780a7961797a'#2'find'#1'm0'#1'63'#1#6#1#6#2'repr'#1'm0'#2'write'#1'm0' +
     #1'997e378766'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R22:7978'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'12'#1#6#1#6#1'1'#1'0'#2'closefd'#1'f0'#2'tell'#1'm0'#2'write'#1'm0'#1#2'rfind'#1'm0'#1'787a'#1#6#1#6#2'seek'#1'm0'#1'9'#1'1'#2'read_byte'#1'm0',
@@ -889,7 +889,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R76:7aff616200'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R97:ff7a'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'88'#1#6#1#6#1'4'#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1'R46:637a79ff006361'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'38'#1#6#1#6#1#6#1'100',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R3806:7401f83f9aae'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'614'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'read_byte'#1'm0'#2'data'#1'm0'#2'repr'#1'm0'#2'len'#1'm0'#2'repr'#1'm0'#2'flush'#1'm0'#1'470'#1'181'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R3806:7401f83f9aae'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'614'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'read_byte'#1'm0'#2'data'#1'm0'#2'repr'#1'm0'#2'len'#1'm0'#2'repr'#1'm0'#2'flush'#1'm0'#1'470'#1'181'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R95:0a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'0'#1'65536',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R6:0a7a62'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1'65536',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R44:bd41'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'29'#1#6#1#6#1#6#1'1',
@@ -928,7 +928,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1'R102:780a7a6300'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1#6,
     'reset'#1'P'#2'mkfile'#1'file0'#1'R115:7c4089'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'3'#1#6#2'closefd'#1'f0'#2'write_byte'#1'm0'#1'193'#2'rfind'#1'm0'#1'62796161'#1'-61'#1'-100'#2'size'#1'm0'#2'rfind'#1'm0'#1'7c'#1'-86'#1'15'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R21:7a796363'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1#6#2'size'#1'm0'#2'seek'#1'm0'#1'-14'#1'2'#2'read_byte'#1'm0'#2'read_byte'#1'm0'#2'rfind'#1'm0'#1'6363'#1#6#1#6#2'read_byte'#1'm0'#2'size'#1'm0'#2'seek'#1'm0'#1'-13'#1'-1',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R70:796278'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'65'#1#6#1#6#1#6#1'0'#2'closefd'#1'f0'#2'write'#1'm0'#1#2'read_byte'#1'm0'#2'flush'#1'm0'#1'61'#1'8'#2'repr'#1'm0'#2'size'#1'm0'#2'len'#1'm0'#2'tell'#1'm0'#2'read_byte'#1'm0'#2'rfind'#1'm0'#1'7879627879'#1#6#1#6#2'seek'#1'm0'#1'-46'#1'3'#2 +
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R70:796278'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'65'#1#6#1#6#1#6#1'0'#2'closefd'#1'f0'#2'write'#1'm0'#1#2'read_byte'#1'm0'#2'flush'#1'm0'#1'61'#1'8'#2'repr'#1'm0'#2'size'#1'm0'#2'len'#1'm0'#2'tell'#1'm0'#2'read_byte'#1'm0'#2'rfind'#1'm0'#1'7879627879'#1#6#1#6#2'seek'#1'm0'#1'-46'#1'3'#2 +
     'write_byte'#1'm0'#1'0'#2'flush'#1'm0'#1#6#1#6#2'read_byte'#1'm0'#2'rfind'#1'm0'#1#1#6#1#6#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R12:38c489c5f526b2'#2'new'#1'm0'#1'-1'#1'0'#1#6#1#6#1#6#1#6,
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'0'#1'-1',
@@ -936,7 +936,7 @@ const
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'1'#1#6#1#6#1'2'#1'0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R26:5af8'#2'new'#1'm0'#1'-1'#1'4096'#1#6#1#6#1'0'#1#6#2'readline'#1'm0'#2'write'#1'm0'#1'0befd9'#2'rfind'#1'm0'#1'61ff'#1'-1975'#1#6#2'rfind'#1'm0'#1#1#6#1#6#2'write'#1'm0'#1'eef9c01939bccd6e7e'#2'size'#1'm0'#2'size'#1'm0'#2'readline'#1'm0',
     'reset'#1'P'#2'mkfile'#1'file0'#1'R88:d0dd737dded014'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1#6#1'0'#2'write_byte'#1'm0'#1'10'#2'data'#1'm0'#2'readline'#1'm0'#2'move'#1'm0'#1'77'#1'85'#1'63'#2'close'#1'm0'#2'filedata'#1'file0'#2'filesize'#1'file0',
-    'reset'#1'P'#2'mkfile'#1'file0'#1'R60:0a630a7a787a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'23'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'flush'#1'm0'#1'10'#1'4'#2'rfind'#1'm0'#1'787a0a63'#1#6#1#6#2'data'#1'm0'#2'data'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
+    'reset'#1'U'#2'mkfile'#1'file0'#1'R60:0a630a7a787a'#2'open'#1'f0'#1'file0'#1'rw'#2'new'#1'm0'#1'f0'#1'23'#1#6#1#6#1'1'#1#6#2'closefd'#1'f0'#2'flush'#1'm0'#1'10'#1'4'#2'rfind'#1'm0'#1'787a0a63'#1#6#1#6#2'data'#1'm0'#2'data'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'0'#1#6#1#6#1'2'#1'100',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R4686:b5dd06f7b0fd73ef'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'1257'#1#6#1#6#1'3'#1'0'#2'closefd'#1'f0'#2'len'#1'm0'#2'tell'#1'm0'#2'write'#1'm0'#1'62ffff'#2'len'#1'm0'#2'seek'#1'm0'#1'-397'#1'2'#2'readline'#1'm0'#2'close'#1'm0'#2'filedata'#1'file0',
     'reset'#1'U'#2'mkfile'#1'file0'#1'R46:ad035de5'#2'open'#1'f0'#1'file0'#1'r'#2'new'#1'm0'#1'f0'#1'32'#1#6#1#6#1#6#1#6,
