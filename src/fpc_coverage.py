@@ -81,7 +81,7 @@ REPO_MODULES = {
     "secrets": ("Secrets", "subset", "SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib"),
     "pathlib": ("PathLib", "subset", "pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects"),
     "shutil": ("Shutil", "subset", "shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive + registries, chown, which, get_terminal_size; 1300 CPython goldens; no xattrs"),
-    "tempfile": ("Tempfile", "subset", "mkstemp/mkdtemp/gettempdir + NamedTemporaryFile/TemporaryDirectory over OS entropy"),
+    "tempfile": ("Tempfile", "subset", "tempfile translated: mkstemp/mkdtemp/mktemp, gettempdir/prefix, NamedTemporaryFile/TemporaryFile/SpooledTemporaryFile with textio-faithful text layer, TemporaryDirectory(onexc cleanup); 1200 CPython goldens; no buffered layer"),
     "subprocess": ("Subprocess", "subset", "TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE"),
     "sqlite3": ("Sqlite3", "subset", "DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE"),
     "configparser": ("ConfigParserX", "subset", "parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE"),
@@ -173,14 +173,14 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        shutil stringprep struct textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        shutil stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
         http inspect logging
         mailbox mmap numbers os pathlib platform
         select selectors signal
-        sqlite3 subprocess sysconfig tempfile threading
+        sqlite3 subprocess sysconfig threading
         typing wsgiref xml""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
         multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib

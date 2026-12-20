@@ -1060,6 +1060,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   sessions (src/shutil_goldens.py), identical for root and non-root
   runs. 1341/1341 tests; shutil promoted from usable to solid.
   ZipFileX now opens files without share locks, as CPython does.
+  **Tempfile depth pass 2026-12-20**: Tempfile retranslated from
+  tempfile.py (name sequence, gettempdir candidates, mkstemp/mkdtemp/
+  mktemp, _TemporaryFileWrapper, TemporaryFile with O_TMPFILE,
+  SpooledTemporaryFile rollover, TemporaryDirectory with onexc cleanup)
+  plus a text layer translated from textio.c (read_chunk, readline,
+  tell/seek cookies); 1200 CPython 3.12.13 scripted sessions
+  (src/tempfile_goldens.py), identical for root and non-root runs.
+  15290/15290 tests; tempfile promoted from usable to solid. No
+  buffered layer; read1/readinto/detach stay gaps.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
