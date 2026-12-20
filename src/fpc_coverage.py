@@ -148,7 +148,7 @@ REPO_MODULES = {
     "locale": ("Locale", "subset", "C/POSIX setlocale/getlocale/preferred encoding; see NOTICE"),
     "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE"),
     "typing": ("Typing", "subset", "type-expression data model with CPython reprs/origins/args; see NOTICE"),
-    "sysconfig": ("Sysconfig", "subset", "get_platform/paths/config vars core; prefix from env or exe dir; see NOTICE"),
+    "sysconfig": ("Sysconfig", "subset", "sysconfig.py translated: install schemes, get_paths/get_path, config vars with _init_posix/_init_non_posix, get_platform, _parse_makefile, parse_config_h, expand_makefile_vars; interpreter state behind host variables and hooks; 879 CPython goldens; no _osx_support/_aix_support"),
     "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
     "zipapp": ("ZipApp", "subset", "create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points"),
     "zipimport": ("ZipImport", "subset", "zipimporter find_spec/get_source/get_data; no code execution; see NOTICE"),
@@ -173,14 +173,14 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        mmap platform shutil stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        mmap platform shutil sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
         http inspect logging
         mailbox numbers os pathlib
         select selectors signal
-        sqlite3 subprocess sysconfig threading
+        sqlite3 subprocess threading
         typing wsgiref xml""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
         multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib
