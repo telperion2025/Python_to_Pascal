@@ -1242,7 +1242,7 @@ begin
 end;
 {$ELSE}
 begin
-  Result := GetEnvironmentVariable(Name);
+  Result := SysUtils.GetEnvironmentVariable(Name);
   Has := Result <> '';
 end;
 {$ENDIF}
@@ -2965,7 +2965,7 @@ begin
     Dirs := P.Split([HostPath.PathSepStr]);
     {$IFDEF WINDOWS}
     if ((Mode and SH_X_OK) = 0) or
-      (GetEnvironmentVariable('NoDefaultCurrentDirectoryInExePath') = '')
+      (SysUtils.GetEnvironmentVariable('NoDefaultCurrentDirectoryInExePath') = '')
       then
     begin
       SetLength(Dirs, Length(Dirs) + 1);
@@ -2976,7 +2976,7 @@ begin
     {$ENDIF}
   end;
   {$IFDEF WINDOWS}
-  PathExtSource := GetEnvironmentVariable('PATHEXT');
+  PathExtSource := SysUtils.GetEnvironmentVariable('PATHEXT');
   if PathExtSource = '' then
     PathExtSource := '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC';
   Exts := nil;
