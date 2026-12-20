@@ -1396,7 +1396,7 @@ begin
       if (SR.Name <> '.') and (SR.Name <> '..') then
         Result := Append(Result, SR.Name);
     until FindNext(SR) <> 0;
-    FindClose(SR);
+    SysUtils.FindClose(SR);
   end;
 end;
 {$ENDIF}
