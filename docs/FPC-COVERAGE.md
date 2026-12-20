@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 67 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 36 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 69 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 34 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -77,7 +77,7 @@ Total inventoried public module names: **212**.
 | `curses` | subset | experimental | Curses | terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `dataclasses` | subset | usable | Dataclasses | explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE | units/fpc + per-unit NOTICE/header |
 | `datetime` | subset | solid | DateTimeX | naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; glibc C-locale strftime; isocalendar/ctime/combine/aware timestamps/now(); no local-time timestamps; 5000 CPython goldens | units/fpc + per-unit NOTICE/header |
-| `dbm` | subset | usable | Dbm | dbm.dumb format + whichdb/open dispatch; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
+| `dbm` | subset | solid | Dbm | dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
 | `decimal` | subset | usable | DecimalX | documented context arithmetic subset | units/fpc + per-unit NOTICE/header |
 | `difflib` | full | solid | DiffLib | SequenceMatcher, get_close_matches, Differ/ndiff/restore, unified/context_diff, diff_bytes, HtmlDiff; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `dis` | out of scope | — | — | not currently targeted | curated scope |
@@ -180,7 +180,7 @@ Total inventoried public module names: **212**.
 | `secrets` | subset | solid | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
 | `select` | subset | usable | Selectors | poll backend shared with selectors; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `selectors` | subset | usable | Selectors | PollSelector + select()/poll over FpPoll; fd-based; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `shelve` | subset | usable | Dbm | Shelf over dumb dbm + Pickle values, writeback cache; no BsdDbShelf per NOTICE | units/fpc + per-unit NOTICE/header |
+| `shelve` | subset | solid | Dbm | Shelf over dumb dbm + Pickle values, writeback cache; 300 CPython session goldens; no BsdDbShelf per NOTICE | units/fpc + per-unit NOTICE/header |
 | `shlex` | full | solid | Shlex | whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `shutil` | subset | usable | Shutil | copy/move/copytree/rmtree/which/disk_usage; no make_archive/chown | units/fpc + per-unit NOTICE/header |
 | `signal` | subset | usable | Signal | signal constants/Signals enum + disposition registry over libc signal(); deferred PollSignals invocation, no setitimer per NOTICE | units/fpc + per-unit NOTICE/header |

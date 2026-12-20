@@ -1027,6 +1027,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   UTF-16/32, escape codecs, UTF-7, a2b_base64 and b2a_qp translated from
   the C; BOM-aware incremental utf-16/utf-32/utf-8-sig. 4171/4171 tests;
   codecs promoted from usable to solid.
+  **Dbm/shelve depth pass 2026-12-20**: 900 CPython 3.12.13 scripted
+  sessions (src/dbm_goldens.py) over dbm.dumb and shelve.Shelf, checked
+  op by op with .dir/.dat/.bak snapshots; Shelf closed-shelf and
+  writeback-cache behaviour now follows shelve.py. 918/918 tests; dbm and
+  shelve promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
