@@ -10,6 +10,8 @@ program test_Encodings;
 uses
   SysUtils, Classes, PyTypes, Codecs, Encodings;
 
+{$I encodings_goldens.inc}
+
 var
   PassCount, FailCount: Integer;
   Caught: Boolean;
@@ -76,6 +78,138 @@ begin
   Check(GotHex = ExpHex,
     What + Format(' (expected hex [%s], got [%s])',
       [ExpHex, GotHex]));
+end;
+
+function CatBytes(const A, B: TByteArray): TByteArray;
+var
+  I: Integer;
+begin
+  Result := System.Copy(A);
+  SetLength(Result, Length(A) + Length(B));
+  for I := 0 to High(B) do
+    Result[Length(A) + I] := B[I];
+end;
+
+function EnField(const S: string; Index: Integer; Sep: Char): string;
+var
+  I, N, Start: Integer;
+begin
+  N := 0;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      if N = Index then
+        Exit(Copy(S, Start, I - Start));
+      Inc(N);
+      Start := I + 1;
+    end;
+  Result := '';
+end;
+
+function EnUnhex(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(S, 2 * I + 1, 2));
+end;
+
+function EnUnhexText(const S: string): string;
+var
+  B: TByteArray;
+begin
+  B := EnUnhex(S);
+  Result := '';
+  SetLength(Result, Length(B));
+  if Length(B) > 0 then
+    Move(B[0], Result[1], Length(B));
+end;
+
+function EnPartCount(const S: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 1;
+  for I := 1 to Length(S) do
+    if S[I] = ',' then
+      Inc(Result);
+end;
+
+function EnRun(const Op: string): string;
+var
+  Name, Codec, Errors, Data: string;
+  Dec: TIncrementalDecoder;
+  Enc: TIncrementalEncoder;
+  Acc: string;
+  AccB: TByteArray;
+  I: Integer;
+begin
+  Name := EnField(Op, 0, #1);
+  Codec := EnField(Op, 1, #1);
+  if Name = 'lookup' then
+    Exit(LookupCodec(Codec).Name);
+  Errors := EnField(Op, 2, #1);
+  Data := EnField(Op, 3, #1);
+  if Name = 'dec' then
+    Result := Hx(SB(CodecDecodeBytes(EnUnhex(Data), Codec, Errors)))
+  else if Name = 'enc' then
+    Result := Hx(CodecEncodeText(EnUnhexText(Data), Codec, Errors))
+  else if Name = 'idec' then
+  begin
+    Dec := GetIncrementalDecoder(Codec, Errors);
+    try
+      Acc := '';
+      if Data <> '' then
+        for I := 0 to EnPartCount(Data) - 1 do
+          Acc := Acc + Dec.Decode(EnUnhex(EnField(Data, I, ',')), False);
+      Acc := Acc + Dec.Decode(nil, True);
+    finally
+      Dec.Free;
+    end;
+    Result := Hx(SB(Acc));
+  end
+  else if Name = 'ienc' then
+  begin
+    Enc := GetIncrementalEncoder(Codec, Errors);
+    try
+      AccB := nil;
+      if Data <> '' then
+        for I := 0 to EnPartCount(Data) - 1 do
+          AccB := CatBytes(AccB,
+            Enc.Encode(EnUnhexText(EnField(Data, I, ',')), False));
+      AccB := CatBytes(AccB, Enc.Encode('', True));
+    finally
+      Enc.Free;
+    end;
+    Result := Hx(AccB);
+  end
+  else
+    Result := 'unknown op ' + Name;
+end;
+
+procedure TestGoldens;
+var
+  N: Integer;
+  Got: string;
+begin
+  for N := 0 to EnGoldenCount - 1 do
+  begin
+    try
+      Got := EnRun(EnGoldenOps[N]);
+    except
+      on E: Exception do
+        Got := 'ERR ' + E.Message;
+    end;
+    if Got <> EnGoldenExpected[N] then
+      Check(False, Format('golden %d %s (expected [%s], got [%s])',
+        [N, StringReplace(EnGoldenOps[N], #1, ' ', [rfReplaceAll]),
+         EnGoldenExpected[N], Got]))
+    else
+      Check(True, '');
+  end;
 end;
 
 procedure ResetCatch;
@@ -378,6 +512,7 @@ begin
   CheckText('e38182', CodecDecodeBytes(SB('' + Chr(130) + '' + Chr(160) + ''), 'cp932', 'strict'), 'cp932 dec');
   CheckStr('cp932', LookupCodec('ms932').Name, 'alias ms932');
   CheckStr('cp932', LookupCodec('932').Name, 'alias 932');
+  TestGoldens;
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

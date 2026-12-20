@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 69 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 34 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 70 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 33 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -83,7 +83,7 @@ Total inventoried public module names: **212**.
 | `dis` | out of scope | — | — | not currently targeted | curated scope |
 | `doctest` | out of scope | — | — | not currently targeted | curated scope |
 | `email` | subset | usable | Email | headers/addresses/dates/RFC2047/RFC2231-continuations/multipart/transfer-decode/building per NOTICE; defect collection gaps | units/fpc + per-unit NOTICE/header |
-| `encodings` | subset | usable | Encodings | 48 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc/iso2022/gb/big5/hz/johab) per NOTICE | units/fpc + per-unit NOTICE/header |
+| `encodings` | subset | solid | Encodings | all 68 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc_jp/euc_kr/iso2022_jp/gb2312/gbk/big5/hz/johab); 5000 CPython goldens; other CJK codecs per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ensurepip` | out of scope | — | — | not currently targeted | curated scope |
 | `enum` | subset | solid | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag translated from 3.12 enum.py (auto, aliases, Flag _missing_/boundaries/iteration); explicit Define API; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `errno` | out of scope | — | — | not currently targeted | curated scope |

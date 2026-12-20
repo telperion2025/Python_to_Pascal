@@ -93,6 +93,8 @@ type
       const Errors: string): string; virtual; abstract;
     function MakeIncrementalDecoder(
       const Errors: string): TObject; virtual;
+    function MakeIncrementalEncoder(
+      const Errors: string): TObject; virtual;
   end;
 
   TUtf8Codec = class(TTextCodec)
@@ -171,6 +173,14 @@ function ApplyEncodeError(const EncName: string;
   const S: string; const Errors: string;
   Cp: Integer; CpIndex: Integer;
   var OutBytes: TByteArray): Boolean;
+{ unicode_encode_call_errorhandler with the standard handlers for the
+  unencodable run [CollStart, CollEnd) of S (code points Cps): raises
+  for strict and for handlers that refuse the run, otherwise returns
+  the resume position and the replacement as text or bytes }
+function CallEncodeHandler(const EncName, Errors, Reason: string;
+  const S: string; const Cps: TIntArray; CollStart, CollEnd: Integer;
+  out RepText: string; out RepBytes: TByteArray;
+  out IsBytes: Boolean): Integer;
 procedure RaiseEncodeError(const Enc: string;
   Cp: Integer; Pos: Integer;
   const Reason: string);
@@ -598,6 +608,12 @@ begin
 end;
 
 function TTextCodec.MakeIncrementalDecoder(
+  const Errors: string): TObject;
+begin
+  Result := nil;
+end;
+
+function TTextCodec.MakeIncrementalEncoder(
   const Errors: string): TObject;
 begin
   Result := nil;
@@ -1442,11 +1458,20 @@ end;
 function TLatin1Codec.Aliases: TStringArray;
 begin
   Result := nil;
-  SetLength(Result, 4);
+  { the latin_1 entries of encodings/aliases.py }
+  SetLength(Result, 12);
   Result[0] := 'latin1';
   Result[1] := 'iso8859-1';
   Result[2] := 'iso8859';
   Result[3] := 'l1';
+  Result[4] := 'latin';
+  Result[5] := '8859';
+  Result[6] := 'cp819';
+  Result[7] := 'csisolatin1';
+  Result[8] := 'ibm819';
+  Result[9] := 'iso_8859_1';
+  Result[10] := 'iso_8859_1_1987';
+  Result[11] := 'iso_ir_100';
 end;
 
 function TLatin1Codec.EncodeText(const S: string;
@@ -4579,6 +4604,7 @@ function GetIncrementalEncoder(const Encoding: string;
   const Errors: string): TIncrementalEncoder;
 var
   C: TCodec;
+  HookObj: TObject;
 begin
   C := LookupCodec(Encoding);
   if C is TTextCodec then
@@ -4589,6 +4615,9 @@ begin
       Exit(TBomIncEncoder.Create(4, Errors));
     if C.Name = 'utf-8-sig' then
       Exit(TBomIncEncoder.Create(1, Errors));
+    HookObj := TTextCodec(C).MakeIncrementalEncoder(Errors);
+    if HookObj <> nil then
+      Exit(TIncrementalEncoder(HookObj));
     Exit(TStatelessEncoder.Create(TTextCodec(C), Errors));
   end;
   if C is TBytesCodec then
