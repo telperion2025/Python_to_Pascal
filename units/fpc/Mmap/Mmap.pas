@@ -1267,7 +1267,7 @@ end;
 procedure TMmap.InitWindows(FileNo: PtrInt; MapSize: Int64;
   const TagName: UnicodeString; Access: Integer; Offset: Int64);
 var
-  Size: Int64;
+  TotalSize: Int64;
   OffHi, OffLo, SizeHi, SizeLo: DWORD;
   DwErr: DWORD;
   Fh: THandle;
@@ -1334,23 +1334,23 @@ begin
         if DwErr <> W_NO_ERROR then
           raise EMmapError.CreateWin(DwErr);
       end;
-      Size := (Int64(High) shl 32) + Low;
-      if Size = 0 then
+      TotalSize := (Int64(High) shl 32) + Low;
+      if TotalSize = 0 then
         raise EMmapValueError.Create('cannot mmap an empty file');
-      if Offset >= Size then
+      if Offset >= TotalSize then
         raise EMmapValueError.Create('mmap offset is greater than file size');
-      FSize := Size - Offset;
+      FSize := TotalSize - Offset;
     end
     else
     begin
       FSize := MapSize;
-      Size := Offset + MapSize;
+      TotalSize := Offset + MapSize;
     end;
   end
   else
   begin
     FSize := MapSize;
-    Size := Offset + MapSize;
+    TotalSize := Offset + MapSize;
   end;
 
   FPos := 0;
@@ -1365,8 +1365,8 @@ begin
     Tag := nil;
 
   FAccess := Access;
-  SizeHi := DWORD(Size shr 32);
-  SizeLo := DWORD(Size and $FFFFFFFF);
+  SizeHi := DWORD(TotalSize shr 32);
+  SizeLo := DWORD(TotalSize and $FFFFFFFF);
   OffHi := DWORD(Offset shr 32);
   OffLo := DWORD(Offset and $FFFFFFFF);
   FMapHandle := CreateFileMappingW(FFileHandle, nil, FlProtect, SizeHi,
