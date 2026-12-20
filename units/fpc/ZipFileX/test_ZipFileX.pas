@@ -659,7 +659,12 @@ begin
     (Infos[0].Day = 2) and (Infos[0].Hour = 3) and
     (Infos[0].Minute = 4) and (Infos[0].Second = 6),
     'info datetime golden');
+  { ZipInfo.create_system is 0 when sys.platform == 'win32', else 3 }
+  {$IFDEF WINDOWS}
+  CheckInt(0, Infos[0].CreateSystem, 'info create_system golden');
+  {$ELSE}
   CheckInt(3, Infos[0].CreateSystem, 'info create_system golden');
+  {$ENDIF}
   CheckStr('hello world', BytesStr(Z2.ReadBytes('dir/hello.txt')),
     'read deflated golden');
   CheckStr('rawdata', BytesStr(Z2.ReadBytes('stored.txt')),
