@@ -138,7 +138,7 @@ REPO_MODULES = {
     "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
     "pickletools": ("PickleTools", "full", "genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE"),
     "timeit": ("TimeIt", "subset", "Timer/timeit/repeat/autorange with injectable clock; callable statements only, no CLI; see NOTICE"),
-    "platform": ("Platform", "subset", "uname fields/processor/mac_ver/platform string; python_* report FPC toolchain; see NOTICE"),
+    "platform": ("Platform", "subset", "platform.py translated: uname/processor, libc_ver, win32_ver/edition, mac_ver, architecture, _sys_version/python_*, platform(), os-release; host sources behind hooks; 1200 CPython goldens; no _wmi"),
     "selectors": ("Selectors", "subset", "PollSelector + select()/poll over FpPoll; fd-based; see NOTICE"),
     "select": ("Selectors", "subset", "poll backend shared with selectors; see NOTICE"),
     "socketserver": ("SocketServer", "subset", "TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE"),
@@ -173,12 +173,12 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        mmap shutil stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        mmap platform shutil stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
         http inspect logging
-        mailbox numbers os pathlib platform
+        mailbox numbers os pathlib
         select selectors signal
         sqlite3 subprocess sysconfig threading
         typing wsgiref xml""",

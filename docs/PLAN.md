@@ -1077,6 +1077,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   (src/mmap_goldens.py), identical for root and non-root runs, 402 of
   them also run on Windows. 13957/13957 checks; Mmap leaves the
   Windows skip list; mmap promoted from usable to solid.
+  **Platform depth pass 2026-12-20**: Platform retranslated from
+  platform.py (libc_ver's chunked scan, _syscmd_ver, the win32_ver
+  fallbacks and release tables, mac_ver from the plist, uname with
+  its win32/java/OpenVMS paths and lazy processor, _sys_version,
+  platform(), os-release parsing). Every host source sits behind a
+  hook variable, so the 1200 CPython 3.12.13 scripted sessions
+  (src/platform_goldens.py) script the host and run on Linux and
+  Windows alike. 14390/14390 checks; platform promoted from usable
+  to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
