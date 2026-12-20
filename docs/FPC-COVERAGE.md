@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 61 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 42 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 62 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 41 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -116,7 +116,7 @@ Total inventoried public module names: **212**.
 | `inspect` | subset | usable | Inspect | Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
 | `io` | subset | experimental | StreamX | byte streams; not full Python IO hierarchy | units/fpc + per-unit NOTICE/header |
 | `ipaddress` | subset | solid | IpAddress | addresses, networks, interfaces; lazy iter/hosts/subnets, indexing, address arithmetic, collapse/summarize; Hi/Lo ints; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `itertools` | subset | usable | IterUtils | eager materialised; infinite/lazy forms bounded | units/fpc + per-unit NOTICE/header |
+| `itertools` | subset | solid | IterUtils | eager materialised over Double arrays; infinite/lazy forms bounded; 3000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `json` | subset | solid | Json | parse/dump core; documented gaps | units/fpc + per-unit NOTICE/header |
 | `keyword` | out of scope | — | — | not currently targeted | curated scope |
 | `lib2to3` | out of scope | — | — | not currently targeted | curated scope |

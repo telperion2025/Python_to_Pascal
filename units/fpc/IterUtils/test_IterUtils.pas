@@ -2,13 +2,14 @@ program test_IterUtils;
 
 { Console test runner for the IterUtils unit.
   Golden values were generated from real CPython 3.12 (itertools) on
-  2026-12-06. Exits 0 on success, 1 on failure. }
+  2026-12-06, plus 3000 recorded cases in itertools_goldens.inc
+  (src/itertools_goldens.py). Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, MathX, IterUtils;
+  SysUtils, MathX, Json, PyTypes, IterUtils;
 
 var
   PassCount, FailCount: Integer;
@@ -90,6 +91,397 @@ var
   Groups: TGroupArray;
   Pairs: TDoubleArrays;
   Singles: TDoubleArrays;
+
+{$I itertools_goldens.inc}
+
+function ItSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  if S = '' then
+    Exit;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function ItHex(const H: string): Double;
+var
+  Bits: QWord;
+begin
+  Bits := QWord(StrToInt64('$' + H));
+  Move(Bits, Result, SizeOf(Double));
+end;
+
+function ItList(const S: string): TDoubleArray;
+var
+  P: TStringArray;
+  I: Integer;
+begin
+  Result := nil;
+  P := ItSplit(S, ',');
+  SetLength(Result, Length(P));
+  for I := 0 to High(P) do
+    Result[I] := ItHex(P[I]);
+end;
+
+{ a list of lists joined by ';' (an empty string is no lists; an
+  empty list between separators is kept) }
+function ItLists(const S: string): TDoubleArrays;
+var
+  P: TStringArray;
+  I, Start: Integer;
+begin
+  Result := nil;
+  if S = '' then
+    Exit;
+  P := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = ';') then
+    begin
+      SetLength(P, Length(P) + 1);
+      P[High(P)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+  SetLength(Result, Length(P));
+  for I := 0 to High(P) do
+    Result[I] := ItList(P[I]);
+end;
+
+function ItShow(const A: TDoubleArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + PythonFloatRepr(A[I]);
+  end;
+end;
+
+function ItShow2(const R: TDoubleArrays): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(R) do
+  begin
+    if I > 0 then
+      Result := Result + '|';
+    Result := Result + ItShow(R[I]);
+  end;
+end;
+
+function PredPos(const X: Double): Boolean;
+begin
+  Result := X > 0;
+end;
+
+function PredLt2(const X: Double): Boolean;
+begin
+  Result := X < 2;
+end;
+
+function PredInt(const X: Double): Boolean;
+begin
+  Result := X = Int(X);
+end;
+
+function FnAdd(const A, B: Double): Double;
+begin
+  Result := A + B;
+end;
+
+function FnMul(const A, B: Double): Double;
+begin
+  Result := A * B;
+end;
+
+function FnSub(const A, B: Double): Double;
+begin
+  Result := A - B;
+end;
+
+{ Python max(a, b)/min(a, b): the first argument wins ties }
+function FnMax(const A, B: Double): Double;
+begin
+  if B > A then
+    Result := B
+  else
+    Result := A;
+end;
+
+function FnMin(const A, B: Double): Double;
+begin
+  if B < A then
+    Result := B
+  else
+    Result := A;
+end;
+
+{ float(math.floor(x)) }
+function KeyFloor(const X: Double): Double;
+begin
+  Result := System.Int(X);
+  if X < Result then
+    Result := Result - 1.0;
+  if Result = 0 then
+    Result := 0.0;
+end;
+
+function KeyAbs(const X: Double): Double;
+begin
+  Result := Abs(X);
+end;
+
+function CopySignD(X, Y: Double): Double;
+var
+  Bits: QWord;
+begin
+  X := Abs(X);
+  Move(Y, Bits, SizeOf(Bits));
+  if (Bits shr 63) = 1 then
+    Result := -X
+  else
+    Result := X;
+end;
+
+{ Python float floor division x // 2 (floatobject.c _float_div_mod) }
+function KeyHalf(const X: Double): Double;
+const
+  W = 2.0;
+var
+  Md, Dv, FloorDiv: Double;
+begin
+  Md := MathX.Fmod(X, W);
+  Dv := (X - Md) / W;
+  if Md <> 0 then
+  begin
+    if (W < 0) <> (Md < 0) then
+      Dv := Dv - 1.0;
+  end;
+  if Dv <> 0 then
+  begin
+    FloorDiv := System.Int(Dv);
+    if Dv < FloorDiv then
+      FloorDiv := FloorDiv - 1.0;
+    if Dv - FloorDiv > 0.5 then
+      FloorDiv := FloorDiv + 1.0;
+  end
+  else
+    FloorDiv := CopySignD(0.0, X / W);
+  Result := FloorDiv;
+end;
+
+function ItPred(const N: string): TUnaryFunc;
+begin
+  if N = 'pos' then
+    Result := @PredPos
+  else if N = 'lt2' then
+    Result := @PredLt2
+  else
+    Result := @PredInt;
+end;
+
+function ItFunc(const N: string): TBinaryFunc;
+begin
+  if N = 'add' then
+    Result := @FnAdd
+  else if N = 'mul' then
+    Result := @FnMul
+  else if N = 'sub' then
+    Result := @FnSub
+  else if N = 'max' then
+    Result := @FnMax
+  else
+    Result := @FnMin;
+end;
+
+function ItRun(const Op: string): string;
+var
+  F: TStringArray;
+  R: TDoubleArray;
+  RR: TDoubleArrays;
+  G: TGroupArray;
+  I: Integer;
+  Key: TKeyFunc;
+begin
+  F := ItSplit(Op + #1, #1);
+  if F[0] = 'count' then
+  begin
+    CountN(ItHex(F[1]), ItHex(F[2]), StrToInt(F[3]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'cycle' then
+  begin
+    CycleN(ItList(F[1]), StrToInt(F[2]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'repeat' then
+  begin
+    RepeatValue(ItHex(F[1]), StrToInt(F[2]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'acc' then
+  begin
+    Accumulate(ItList(F[1]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'acci' then
+  begin
+    AccumulateInitial(ItList(F[1]), ItHex(F[2]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'accf' then
+  begin
+    AccumulateFunc(ItList(F[1]), ItFunc(F[2]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'accfi' then
+  begin
+    AccumulateFuncInitial(ItList(F[1]), ItFunc(F[2]), ItHex(F[3]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'chain' then
+  begin
+    ChainAll(ItLists(F[1]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'comb' then
+  begin
+    Combinations(ItList(F[1]), StrToInt(F[2]), RR);
+    Result := ItShow2(RR);
+  end
+  else if F[0] = 'cwr' then
+  begin
+    CombinationsWithReplacement(ItList(F[1]), StrToInt(F[2]), RR);
+    Result := ItShow2(RR);
+  end
+  else if F[0] = 'perm' then
+  begin
+    Permutations(ItList(F[1]), StrToInt(F[2]), RR);
+    Result := ItShow2(RR);
+  end
+  else if F[0] = 'permall' then
+  begin
+    Permutations(ItList(F[1]), RR);
+    Result := ItShow2(RR);
+  end
+  else if F[0] = 'product' then
+  begin
+    Product(ItLists(F[1]), RR);
+    Result := ItShow2(RR);
+  end
+  else if F[0] = 'compress' then
+  begin
+    Compress(ItList(F[1]), ItList(F[2]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'dropwhile' then
+  begin
+    DropWhile(ItPred(F[2]), ItList(F[1]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'takewhile' then
+  begin
+    TakeWhile(ItPred(F[2]), ItList(F[1]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'filterfalse' then
+  begin
+    FilterFalse(ItPred(F[2]), ItList(F[1]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'groupby' then
+  begin
+    if F[2] = 'floor' then
+      Key := @KeyFloor
+    else if F[2] = 'abs' then
+      Key := @KeyAbs
+    else if F[2] = 'half' then
+      Key := @KeyHalf
+    else
+      Key := nil;
+    GroupBy(ItList(F[1]), Key, G);
+    Result := '';
+    for I := 0 to High(G) do
+    begin
+      if I > 0 then
+        Result := Result + '|';
+      Result := Result + PythonFloatRepr(G[I].Key) + ':' +
+        ItShow(G[I].Items);
+    end;
+  end
+  else if F[0] = 'islice' then
+  begin
+    Islice(ItList(F[1]), StrToInt(F[2]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'isliceR' then
+  begin
+    IsliceRange(ItList(F[1]), StrToInt(F[2]), StrToInt(F[3]),
+      StrToInt(F[4]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'starmap' then
+  begin
+    Starmap(ItFunc(F[2]), ItLists(F[1]), R);
+    Result := ItShow(R);
+  end
+  else if F[0] = 'tee' then
+  begin
+    Tee(ItList(F[1]), StrToInt(F[2]), RR);
+    Result := ItShow2(RR);
+  end
+  else if F[0] = 'ziplong' then
+  begin
+    ZipLongestAll(ItLists(F[1]), ItHex(F[2]), RR);
+    Result := ItShow2(RR);
+  end
+  else if F[0] = 'pairwise' then
+  begin
+    Pairwise(ItList(F[1]), RR);
+    Result := ItShow2(RR);
+  end
+  else if F[0] = 'batched' then
+  begin
+    Batched(ItList(F[1]), StrToInt(F[2]), RR);
+    Result := ItShow2(RR);
+  end
+  else
+    Result := 'BAD OP ' + F[0];
+end;
+
+procedure TestGoldens;
+var
+  N: Integer;
+  Got: string;
+begin
+  for N := 0 to ItGoldenCount - 1 do
+  begin
+    try
+      Got := ItRun(ItGoldenOps[N]);
+    except
+      on E: EIterError do
+        Got := 'ERR ' + E.Message;
+    end;
+    if Got <> ItGoldenExpected[N] then
+      Check(False, Format('golden %d %s (expected [%s], got [%s])',
+        [N, StringReplace(ItGoldenOps[N], #1, ' ', [rfReplaceAll]),
+         ItGoldenExpected[N], Got]))
+    else
+      Check(True, '');
+  end;
+end;
 
 begin
   PassCount := 0;
@@ -273,6 +665,8 @@ begin
       Check(E.Message = 'n must be at least one',
         'batched n=0 raises');
   end;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
