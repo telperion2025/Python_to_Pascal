@@ -8,6 +8,5 @@ SocketServer    # fork/BaseUnix socket server
 Signal          # libc signal(); Windows has only a small signal subset
 Multiprocessing # fork(2)-based processes
 Asyncio         # libc poll() for IO registration
-Sysconfig       # POSIX install schemes only; Windows needs the nt scheme
 Ssl             # libc close/getenv/inet_pton/signal; test uses socketpair; no Windows OpenSSL provisioning
 

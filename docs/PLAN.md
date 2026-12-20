@@ -1086,6 +1086,18 @@ required before breadth elsewhere but may be revisited when scheduled.
   (src/platform_goldens.py) script the host and run on Linux and
   Windows alike. 14390/14390 checks; platform promoted from usable
   to solid.
+  **Sysconfig depth pass 2026-12-20**: Sysconfig retranslated from
+  sysconfig.py (all install schemes including the user and venv
+  ones and the source-build rewrite, _getuserbase, _PROJECT_BASE,
+  get_paths/_expand_vars/_subst_vars, _init_config_vars with
+  _init_posix and _init_non_posix and the venv re-init,
+  get_platform, _parse_makefile, parse_config_h,
+  expand_makefile_vars). The interpreter state is host variables and
+  hooks with ReloadSysconfig, so the 879 CPython 3.12.13 scripted
+  sessions (src/sysconfig_goldens.py) run on Linux and Windows
+  alike (50 source-build cases POSIX-only). 16198/16198 checks;
+  Sysconfig leaves the Windows skip list; sysconfig promoted from
+  usable to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
