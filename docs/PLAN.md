@@ -1041,7 +1041,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   (src/zoneinfo_goldens.py) over 32 zones embedded as TZif hex, so the
   test no longer depends on host tzdata; ZoneInfo(key) cache,
   clear_cache and no_cache ported; not-found message fixed. 4848/4848
-  tests; zoneinfo promoted from usable to solid.
+  tests; zoneinfo promoted from usable to solid.  **ZipFile depth pass 2026-12-20**: ZipFileX retranslated from
+  zipfile/__init__.py (zip64 writing, ZipCrypto reads, LZMA, streaming
+  ZipExtFile/_ZipWriteFile, mkdir, extract, metadata_encoding); 1174
+  CPython 3.12.13 scripted sessions (src/zipfile_goldens.py) with
+  byte-identical written archives. 1199/1199 tests; zipfile promoted
+  from usable to solid. bzip2, zipfile.Path and PyZipFile stay gaps.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
