@@ -989,6 +989,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   covering suppression, pending-raise replacement, nested stacks and pop_all,
   all matched by the existing transliteration; 3042/3042 tests; contextlib
   promoted from usable to solid.
+  **MathX floor/ceil fix 2026-12-20**: math.floor/ceil wrapped to 32 bits
+  for |x| >= 2^31 (FPC Math.Floor is Integer-typed) and gamma/lgamma missed
+  poles below -2^31; now Floor64/Ceil64 with CPython goldens; 174/174 tests.
 
 ## Roadmap priorities (2026-12-11 review)
 

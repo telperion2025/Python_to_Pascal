@@ -925,7 +925,7 @@ begin
   if X <= 0.0 then
   begin
     { doubles at/below -2^63 are integer-valued by construction }
-    if (X <= -9223372036854775808.0) or (X = Math.Floor(X)) then
+    if (X <= -9223372036854775808.0) or (X = Math.Floor64(X)) then
       DomainError;
   end;
 end;
@@ -1036,7 +1036,7 @@ begin
     raise EMathError.Create('cannot convert float infinity to integer');
   if (X >= 9223372036854775808.0) or (X < -9223372036854775808.0) then
     RangeError;
-  Result := Math.Ceil(X);
+  Result := Math.Ceil64(X);
 end;
 
 function Floor(X: Double): Int64;
@@ -1047,7 +1047,7 @@ begin
     raise EMathError.Create('cannot convert float infinity to integer');
   if (X >= 9223372036854775808.0) or (X < -9223372036854775808.0) then
     RangeError;
-  Result := Math.Floor(X);
+  Result := Math.Floor64(X);
 end;
 
 function Trunc(X: Double): Int64;
