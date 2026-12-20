@@ -754,6 +754,19 @@ begin
     Result[I] := StrToInt('$' + Copy(S, 2 * I + 1, 2));
 end;
 
+{ Pickle holds str values as UTF-8 bytes; copy them unchanged so the
+  Windows ANSI codepage never gets a say. }
+function PkHexToStr(const S: string): string;
+var
+  B: TByteArray;
+begin
+  B := PkHexToBytes(S);
+  Result := '';
+  SetLength(Result, Length(B));
+  if Length(B) > 0 then
+    Move(B[0], Result[1], Length(B));
+end;
+
 function PkBytesToHex(const B: TByteArray): string;
 const
   HexDigits: array[0..15] of Char = '0123456789abcdef';
@@ -811,8 +824,7 @@ begin
         Move(Bits, D, SizeOf(D));
         Result := PickleFloat(D);
       end;
-    's': Result := PickleStr(TEncoding.UTF8.GetAnsiString(
-        TBytes(PkHexToBytes(Body))));
+    's': Result := PickleStr(PkHexToStr(Body));
     'b': Result := PickleBytes(PkHexToBytes(Body));
     'a': Result := PickleByteArray(PkHexToBytes(Body));
     'd':
