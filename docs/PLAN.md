@@ -1047,6 +1047,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   CPython 3.12.13 scripted sessions (src/zipfile_goldens.py) with
   byte-identical written archives. 1199/1199 tests; zipfile promoted
   from usable to solid. bzip2, zipfile.Path and PyZipFile stay gaps.
+  **TarFile depth pass 2026-12-20**: TarFileX retranslated from
+  tarfile.py (TarInfo with every header format and sparse kind, _Stream,
+  the gz/xz openers, extractfile, filters, extract/extractall, add);
+  1510 CPython 3.12.13 scripted sessions (src/tarfile_goldens.py) with
+  byte-identical written archives. 1536/1536 tests; tarfile promoted
+  from usable to solid. bz2 and the command line stay gaps.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
