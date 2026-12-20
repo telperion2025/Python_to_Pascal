@@ -170,22 +170,13 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-<<<<<<< HEAD
-    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextlib contextvars csv difflib filecmp fileinput fnmatch fractions
-=======
-    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib enum filecmp fileinput fnmatch fractions
->>>>>>> origin/main
+    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextlib contextvars csv difflib enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib warnings wave zipapp""",
     "usable": """abc array ast code codecs concurrent
-<<<<<<< HEAD
-         copy copyreg dataclasses datetime dbm decimal
-        email encodings enum
-=======
-        contextlib copy copyreg dataclasses datetime dbm decimal
+        copy copyreg dataclasses datetime dbm decimal
         email encodings
->>>>>>> origin/main
         http inspect itertools logging
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal
