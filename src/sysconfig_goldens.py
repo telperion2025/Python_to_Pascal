@@ -334,7 +334,7 @@ def case_parse(rng):
 
 # none of these exist on a test host (realpath reads the file system)
 POSIX_PREFIXES = ['/opt/py', '/opt/py/venv', '/srv/x/../py', '/opt/usr',
-                  '/']
+                  '/pyroot']
 NT_PREFIXES = ['C:\\Py312', 'C:\\Py312\\venv', 'D:/py/x/..', 'C:\\Base']
 VERSIONS = [('3.12.13 (main, Jul 18 2026, 17:02:19) [GCC 13.2.0]', 3, 12),
             ('3.12.0 (tags/v3.12.0:0fb18b0, Oct  2 2023, 13:03:39) '
