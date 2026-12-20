@@ -742,6 +742,182 @@ var
   I, P: Integer;
   V, Back: TPickleValue;
 
+{$I pickle_tree_goldens.inc}
+
+function PkHexToBytes(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(S, 2 * I + 1, 2));
+end;
+
+function PkBytesToHex(const B: TByteArray): string;
+const
+  HexDigits: array[0..15] of Char = '0123456789abcdef';
+var
+  I: Integer;
+begin
+  Result := '';
+  SetLength(Result, Length(B) * 2);
+  for I := 0 to High(B) do
+  begin
+    Result[2 * I + 1] := HexDigits[B[I] shr 4];
+    Result[2 * I + 2] := HexDigits[B[I] and 15];
+  end;
+end;
+
+function PkSplitInts(const S: string): TInt64Array;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = ',') then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := StrToInt64(Copy(S, Start, I - Start));
+      Start := I + 1;
+    end;
+end;
+
+function PkBuild(const Toks: TStringArray; var P: Integer): TPickleValue;
+var
+  T, Body: string;
+  N, I: Integer;
+  Bits: QWord;
+  D: Double;
+  F: TInt64Array;
+  K, V: TPickleValue;
+begin
+  T := Toks[P];
+  Inc(P);
+  Body := Copy(T, 2, MaxInt);
+  case T[1] of
+    'N': Result := PickleNone;
+    'T': Result := PickleBool(True);
+    'F': Result := PickleBool(False);
+    'i':
+      if (Length(Body) <= 18) then
+        Result := PickleInt(StrToInt64(Body))
+      else
+        Result := PickleBigInt(BigFromString(Body));
+    'f':
+      begin
+        Bits := QWord(StrToInt64('$' + Body));
+        Move(Bits, D, SizeOf(D));
+        Result := PickleFloat(D);
+      end;
+    's': Result := PickleStr(TEncoding.UTF8.GetAnsiString(
+        TBytes(PkHexToBytes(Body))));
+    'b': Result := PickleBytes(PkHexToBytes(Body));
+    'a': Result := PickleByteArray(PkHexToBytes(Body));
+    'd':
+      begin
+        F := PkSplitInts(Body);
+        Result := PickleDateTime(F[0], F[1], F[2], F[3], F[4], F[5], F[6]);
+      end;
+    'z':
+      begin
+        F := PkSplitInts(Body);
+        Result := PickleDateTime(F[0], F[1], F[2], F[3], F[4], F[5], F[6],
+          True, F[7]);
+      end;
+    't':
+      begin
+        F := PkSplitInts(Body);
+        Result := PickleTimedelta(F[0], F[1], F[2]);
+      end;
+    'L', 'U', 'S':
+      begin
+        N := StrToInt(Body);
+        if T[1] = 'L' then
+          Result := PickleList
+        else if T[1] = 'S' then
+          Result := PickleSet
+        else
+          Result := PickleTuple;
+        for I := 1 to N do
+          PickleListAppend(Result, PkBuild(Toks, P));
+      end;
+    'D':
+      begin
+        N := StrToInt(Body);
+        Result := PickleDict;
+        for I := 1 to N do
+        begin
+          K := PkBuild(Toks, P);
+          V := PkBuild(Toks, P);
+          PickleDictSet(Result, K, V);
+        end;
+      end;
+  else
+    raise Exception.Create('bad token ' + T);
+  end;
+end;
+
+procedure CheckTimedeltaRange;
+var
+  Raised: Boolean;
+begin
+  { documented limit: Int64 microseconds (CPython allows
+    +-999999999 days) }
+  Raised := False;
+  try
+    PickleTimedelta(999999999, 0, 0);
+  except
+    on E: EPickleOverflowError do
+      Raised := True;
+  end;
+  Check(Raised, 'timedelta beyond Int64 micros raises EPickleOverflowError');
+  Check(PickleTimedelta(106751, 0, 0).Kind = pkTimedelta,
+    'timedelta(106751) representable');
+end;
+
+procedure CheckGoldens;
+var
+  N, P, Proto: Integer;
+  Toks: TStringArray;
+  V, Back: TPickleValue;
+  Got, Got2: string;
+begin
+  for N := 0 to PkGoldenCount - 1 do
+  begin
+    Toks := PkGoldenTree[N].Split([#1]);
+    P := 0;
+    Proto := StrToInt(PkGoldenProto[N]);
+    try
+      V := PkBuild(Toks, P);
+      Got := PkBytesToHex(PickleDumps(V, Proto));
+    except
+      on E: Exception do
+        Got := 'EXC ' + E.ClassName + ': ' + E.Message;
+    end;
+    if Got = PkGoldenExpected[N] then
+      Check(True, '')
+    else
+      Check(False, Format('golden %d dumps p%d %s: got %s',
+        [N, Proto, Copy(PkGoldenTree[N], 1, 120), Copy(Got, 1, 400)]));
+    { loads(CPython bytes) then dumps again with the same protocol }
+    try
+      Back := PickleLoads(PkHexToBytes(PkGoldenExpected[N]));
+      Check(PickleEqual(Back, V), Format('golden %d loads equal', [N]));
+      Got2 := PkBytesToHex(PickleDumps(Back, Proto));
+    except
+      on E: Exception do
+        Got2 := 'EXC ' + E.ClassName + ': ' + E.Message;
+    end;
+    if Got2 = PkGoldenExpected[N] then
+      Check(True, '')
+    else
+      Check(False, Format('golden %d loads+dumps p%d: got %s',
+        [N, Proto, Copy(Got2, 1, 400)]));
+  end;
+end;
+
 begin
   for I := 0 to CaseCount - 1 do
   begin
@@ -815,6 +991,8 @@ begin
   CheckForeign;
   CheckGlobalRefs;
   CheckGlobalDumps;
+  CheckGoldens;
+  CheckTimedeltaRange;
 
   if TestFinish <> 0 then
     Halt(1);

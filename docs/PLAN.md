@@ -996,6 +996,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   **MathX floor/ceil fix 2026-12-20**: math.floor/ceil wrapped to 32 bits
   for |x| >= 2^31 (FPC Math.Floor is Integer-typed) and gamma/lgamma missed
   poles below -2^31; now Floor64/Ceil64 with CPython goldens; 174/174 tests.
+  **Pickle depth pass 2026-12-20**: C-pickler batching (final one-item and
+  empty full-batch cases), identity-faithful memo sharing (bytearray,
+  datetime, timedelta and reduce payloads are fresh objects), and a clean
+  error for timedeltas past the Int64-microsecond range; 1536 CPython
+  3.12.13-recorded dumps (src/pickle_tree_goldens.py); 7063/7063 tests;
+  pickle promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
