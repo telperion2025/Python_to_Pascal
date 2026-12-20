@@ -101,7 +101,12 @@ function DtRun(const Op: string): string;
 var
   Name, A1, A2: string;
   D: TDateRec;
+  DT: TDateTimeRec;
   Parts: string;
+  IY, IW, ID: Integer;
+  TT: TTimeRec;
+  TzFlag: Boolean;
+  TzUs: Int64;
 begin
   Name := DtField(Op, 0, #1);
   A1 := DtField(Op, 1, #1);
@@ -181,6 +186,47 @@ begin
     Result := DateFormat(DtParseDate(A1), A2)
   else if Name = 'ptime' then
     Result := DateTimeIsoFormat(DateTimeParse(A1, A2))
+  else if Name = 'fromisocal' then
+    Result := DateIsoFormat(DateFromIsoCalendar(StrToInt(A1),
+      StrToInt(A2), StrToInt(DtField(Op, 3, #1))))
+  else if Name = 'isocal' then
+  begin
+    DateIsoCalendar(DtParseDate(A1), IY, IW, ID);
+    Result := Format('%d,%d,%d', [IY, IW, ID]);
+  end
+  else if Name = 'ctime' then
+    Result := DateTimeCtime(DtParseDT(A1))
+  else if Name = 'combine' then
+  begin
+    DT := DtParseDT(A1);
+    if DT.HasTz then
+      Result := DateTimeIsoFormat(DateTimeCombineWithOffset(DT.Date,
+        DT.Time, DT.OffsetSeconds))
+    else
+      Result := DateTimeIsoFormat(DateTimeCombine(DT.Date, DT.Time));
+  end
+  else if Name = 'ts' then
+    Result := PythonFloatRepr(DateTimeTimestamp(DtParseDT(A1)))
+  else if Name = 'fromts' then
+    Result := DateTimeIsoFormat(DateTimeFromTimestamp(DtHexFloat(A1),
+      StrToInt(A2)))
+  else if Name = 'tiso' then
+  begin
+    TT := TimeFromIsoFormat(A1, TzFlag, TzUs);
+    Result := TimeIsoFormat(TT);
+    if TzFlag then
+    begin
+      DT := DateTimeCreate(2000, 1, 1, 0, 0, 0);
+      DT.HasTz := True;
+      DT.OffsetSeconds := Integer(TzUs div 1000000);
+      DT.OffsetMicroseconds := Integer(TzUs mod 1000000);
+      Parts := DateTimeIsoFormat(DT);
+      Result := Result + Copy(Parts, Length('2000-01-01T00:00:00') + 1,
+        MaxInt);
+    end;
+  end
+  else if Name = 'utcfromts' then
+    Result := DateTimeIsoFormat(DateTimeUtcFromTimestamp(DtHexFloat(A1)))
   else
     Result := 'unknown op ' + Name;
 end;
@@ -205,6 +251,48 @@ begin
         [N, StringReplace(DtGoldenOps[N], #1, ' ', [rfReplaceAll]),
          DtGoldenExpected[N], Got]))
     else
+      Check(True, '');
+  end;
+end;
+
+{ ---- clock-backed API with a fixed clock (values from CPython) ---- }
+
+var
+  FakeUtcUs: Int64;
+
+procedure FakeClock(out UtcMicroseconds: Int64;
+  out LocalOffsetSeconds: Integer);
+begin
+  UtcMicroseconds := FakeUtcUs;
+  LocalOffsetSeconds := 7200;
+end;
+
+procedure TestClock;
+var
+  RealNow: TDateTimeRec;
+begin
+  DateTimeClockHook := @FakeClock;
+  FakeUtcUs := 1766223000123456;
+  CheckStr('2025-12-20T09:30:00.123456', DateTimeIsoFormat(DateTimeUtcNow),
+    'utcnow fake clock');
+  CheckStr('2025-12-20T11:30:00.123456', DateTimeIsoFormat(DateTimeNow),
+    'now fake clock');
+  CheckStr('2025-12-20T05:00:00.123456-04:30',
+    DateTimeIsoFormat(DateTimeNowWithOffset(-16200)),
+    'now(tz) fake clock');
+  CheckStr('2025-12-20', DateIsoFormat(DateToday), 'today fake clock');
+  FakeUtcUs := -1;
+  CheckStr('1969-12-31T23:59:59.999999',
+    DateTimeIsoFormat(DateTimeUtcNow), 'utcnow before epoch');
+  DateTimeClockHook := nil;
+  RealNow := DateTimeUtcNow;
+  Check((RealNow.Date.Year >= 2025) and (RealNow.Date.Year <= 9999),
+    'utcnow real clock plausible');
+  try
+    DateTimeTimestamp(DateTimeCreate(2000, 1, 1, 0, 0, 0));
+    Check(False, 'naive timestamp raises (no exception)');
+  except
+    on E: EDateTimeError do
       Check(True, '');
   end;
 end;
@@ -464,6 +552,7 @@ begin
   end;
 
   TestGoldens;
+  TestClock;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

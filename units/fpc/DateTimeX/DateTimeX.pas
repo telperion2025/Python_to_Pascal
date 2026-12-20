@@ -34,6 +34,16 @@ unit DateTimeX;
       regexes (C locale names, %c/%x/%X), IGNORECASE matching and the
       same resolution rules. %Z matches the names time.tzname gives on a
       UTC host ('utc', 'gmt'); host time-zone names are not consulted.
+    - Also ported: isocalendar/fromisocalendar, ctime, combine,
+      time.fromisoformat, timestamp() of aware values, fromtimestamp
+      with a fixed offset, utcfromtimestamp (no DeprecationWarning),
+      now()/now(tz)/utcnow()/date.today(). Naive timestamp() and
+      fromtimestamp() without tz need the host's local-time rules and
+      are not ported (naive timestamp() raises). The clock behind now()
+      is DateTimeClockHook; the default reads SysUtils.Now and
+      GetLocalTimeOffset, so it has millisecond resolution and uses the
+      current local offset. replace() is a record copy with the field
+      changed (re-check with DateTimeCreate if needed).
     - Errors map to EDateTimeError with CPython 3.12 messages; the
       Python exception class (ValueError, OverflowError, TypeError,
       ZeroDivisionError) is not distinguished.
@@ -103,6 +113,11 @@ function TimeCreate(Hour, Minute, Second: Integer;
   Microsecond: Integer = 0): TTimeRec;
 function TimeIsoFormat(const T: TTimeRec): string;
 function TimeToMicroseconds(const T: TTimeRec): Int64;
+{ time.fromisoformat; the overload also returns the fixed offset (in
+  microseconds) when the string carries one. }
+function TimeFromIsoFormat(const S: string): TTimeRec;
+function TimeFromIsoFormat(const S: string; out HasTz: Boolean;
+  out OffsetMicroseconds: Int64): TTimeRec;
 
 { ---- datetime ---- }
 function DateTimeCreate(Year, Month, Day, Hour, Minute,
@@ -121,6 +136,41 @@ function DateTimeFormat(const DT: TDateTimeRec;
   const Fmt: string): string;
 function DateTimeParse(const Input, Fmt: string): TDateTimeRec;
 function DateFormat(const D: TDateRec; const Fmt: string): string;
+
+{ ---- more date/datetime API ---- }
+procedure DateIsoCalendar(const D: TDateRec;
+  out IsoYear, IsoWeek, IsoWeekday: Integer);
+function DateFromIsoCalendar(Year, Week, Day: Integer): TDateRec;
+function DateCtime(const D: TDateRec): string;
+function DateTimeCtime(const DT: TDateTimeRec): string;
+function DateTimeCombine(const D: TDateRec;
+  const T: TTimeRec): TDateTimeRec;
+function DateTimeCombineWithOffset(const D: TDateRec; const T: TTimeRec;
+  OffsetSeconds: Integer): TDateTimeRec;
+{ timestamp() of an aware datetime; a naive one raises (local time is
+  not ported). }
+function DateTimeTimestamp(const DT: TDateTimeRec): Double;
+{ fromtimestamp(ts, timezone(timedelta(seconds=OffsetSeconds))) }
+function DateTimeFromTimestamp(Timestamp: Double;
+  OffsetSeconds: Integer): TDateTimeRec;
+{ utcfromtimestamp(ts): naive UTC }
+function DateTimeUtcFromTimestamp(Timestamp: Double): TDateTimeRec;
+{ Clock-backed: now(), now(timezone(offset)), utcnow(), date.today().
+  The default clock is SysUtils.Now (millisecond resolution); see
+  DateTimeClockHook. }
+function DateTimeNow: TDateTimeRec;
+function DateTimeNowWithOffset(OffsetSeconds: Integer): TDateTimeRec;
+function DateTimeUtcNow: TDateTimeRec;
+function DateToday: TDateRec;
+
+type
+  { Returns the current UTC time in microseconds since 1970-01-01 and
+    the local time's offset from UTC in seconds. }
+  TDateTimeClock = procedure(out UtcMicroseconds: Int64;
+    out LocalOffsetSeconds: Integer);
+
+var
+  DateTimeClockHook: TDateTimeClock = nil;
 
 { ---- timedelta ---- }
 function TimedeltaMake(Days: Int64 = 0; Seconds: Int64 = 0;
@@ -943,6 +993,7 @@ begin
   Result.OffsetMicroseconds := 0;
 end;
 
+
 // ---- ISO parsing (parse_isoformat_date / _time) ----------------------------------
 
 { The C parsers walk NUL-terminated buffers; At() reads byte P
@@ -1339,6 +1390,324 @@ begin
   end;
   Result.Date := DateCreate(Year, Month, Day);
   Result.Time := TimeCreate(Hour, Minute, Second, Microsecond);
+end;
+
+// ---- More date/datetime API ---------------------------------------------------------
+
+{ date.isocalendar() }
+procedure DateIsoCalendar(const D: TDateRec;
+  out IsoYear, IsoWeek, IsoWeekday: Integer);
+var
+  Week1Monday, Today, Week, Day: Integer;
+begin
+  IsoYear := D.Year;
+  Week1Monday := IsoWeek1Monday(IsoYear);
+  Today := YmdToOrd(D.Year, D.Month, D.Day);
+  Week := FloorDivInt64(Today - Week1Monday, 7);
+  Day := Today - Week1Monday - Week * 7;
+  if Week < 0 then
+  begin
+    Dec(IsoYear);
+    Week1Monday := IsoWeek1Monday(IsoYear);
+    Week := FloorDivInt64(Today - Week1Monday, 7);
+    Day := Today - Week1Monday - Week * 7;
+  end
+  else if (Week >= 52) and (Today >= IsoWeek1Monday(IsoYear + 1)) then
+  begin
+    Inc(IsoYear);
+    Week := 0;
+  end;
+  IsoWeek := Week + 1;
+  IsoWeekday := Day + 1;
+end;
+
+{ date.fromisocalendar }
+function DateFromIsoCalendar(Year, Week, Day: Integer): TDateRec;
+var
+  Y, M, D: Integer;
+begin
+  case IsoToYmd(Year, Week, Day, Y, M, D) of
+    -4: raise EDateTimeError.CreateFmt('Year is out of range: %d', [Year]);
+    -2: raise EDateTimeError.CreateFmt('Invalid week: %d', [Week]);
+    -3: raise EDateTimeError.CreateFmt(
+          'Invalid day: %d (range is [1, 7])', [Day]);
+  end;
+  Result := DateCreate(Y, M, D);
+end;
+
+{ format_ctime }
+function FormatCtime(const D: TDateRec; Hours, Minutes,
+  Seconds: Integer): string;
+begin
+  Result := WeekdayNamesShort[DateWeekday(D)] + ' ' +
+    MonthNamesShort[D.Month] + ' ' + SpacePad(D.Day, 2) + ' ' +
+    PadNum(Hours, 2) + ':' + PadNum(Minutes, 2) + ':' +
+    PadNum(Seconds, 2) + ' ' + PadNum(D.Year, 4);
+end;
+
+function DateCtime(const D: TDateRec): string;
+begin
+  Result := FormatCtime(D, 0, 0, 0);
+end;
+
+function DateTimeCtime(const DT: TDateTimeRec): string;
+begin
+  Result := FormatCtime(DT.Date, DT.Time.Hour, DT.Time.Minute,
+    DT.Time.Second);
+end;
+
+function DateTimeCombine(const D: TDateRec;
+  const T: TTimeRec): TDateTimeRec;
+begin
+  Result := DateTimeCreate(D.Year, D.Month, D.Day, T.Hour, T.Minute,
+    T.Second, T.Microsecond);
+end;
+
+function DateTimeCombineWithOffset(const D: TDateRec; const T: TTimeRec;
+  OffsetSeconds: Integer): TDateTimeRec;
+begin
+  Result := DateTimeWithOffset(D.Year, D.Month, D.Day, T.Hour, T.Minute,
+    T.Second, T.Microsecond, OffsetSeconds);
+end;
+
+function UtcEpoch: TDateTimeRec;
+begin
+  Result := DateTimeWithOffset(1970, 1, 1, 0, 0, 0, 0, 0);
+end;
+
+{ datetime_timestamp, aware branch: (self - epoch).total_seconds() }
+function DateTimeTimestamp(const DT: TDateTimeRec): Double;
+begin
+  if not DT.HasTz then
+    raise EDateTimeError.Create('timestamp() of a naive datetime needs ' +
+      'the local time zone, which DateTimeX does not port');
+  Result := TimedeltaTotalSeconds(DateTimeDiff(DT, UtcEpoch));
+end;
+
+{ C round(): half away from zero }
+function CRound(X: Double): Double;
+var
+  T: Double;
+begin
+  T := Int(X);
+  if X - T >= 0.5 then
+    T := T + 1.0
+  else if X - T <= -0.5 then
+    T := T - 1.0;
+  Result := T;
+end;
+
+{ pytime_round_half_even }
+function RoundHalfEvenDouble(X: Double): Double;
+begin
+  Result := CRound(X);
+  if Abs(X - Result) = 0.5 then
+    Result := 2.0 * CRound(X / 2.0);
+end;
+
+{ _PyTime_ObjectToTimeval for a float, _PyTime_ROUND_HALF_EVEN }
+procedure TimestampToTimeval(Timestamp: Double; out Sec: Int64;
+  out Usec: Integer);
+var
+  IntPart, FloatPart: Double;
+begin
+  Sec := 0;
+  Usec := 0;
+  if IsNan(Timestamp) then
+    raise EDateTimeError.Create('Invalid value NaN (not a number)');
+  if IsInfinite(Timestamp) then
+    raise EDateTimeError.Create(
+      'timestamp out of range for platform time_t');
+  IntPart := Int(Timestamp);
+  FloatPart := Timestamp - IntPart;
+  FloatPart := RoundHalfEvenDouble(FloatPart * 1e6);
+  if FloatPart >= 1e6 then
+  begin
+    FloatPart := FloatPart - 1e6;
+    IntPart := IntPart + 1.0;
+  end
+  else if FloatPart < 0 then
+  begin
+    FloatPart := FloatPart + 1e6;
+    IntPart := IntPart - 1.0;
+  end;
+  if not ((-9223372036854775808.0 <= IntPart) and
+      (IntPart < 9223372036854775808.0)) then
+    raise EDateTimeError.Create(
+      'timestamp out of range for platform time_t');
+  Sec := Trunc(IntPart);
+  Usec := Trunc(FloatPart);
+end;
+
+{ gmtime_r: proleptic Gregorian civil date for any day count. The year
+  must fit tm_year (an int), as glibc requires. }
+procedure GmTime(Timet: Int64; out Year: Int64; out Month, Day, Hour,
+  Minute, Second: Integer);
+var
+  Days, Secs, Era, Doe, Yoe, Doy, Mp: Int64;
+begin
+  Days := FloorDivInt64(Timet, 86400);
+  Secs := Timet - Days * 86400;
+  Hour := Integer(Secs div 3600);
+  Minute := Integer((Secs mod 3600) div 60);
+  Second := Integer(Secs mod 60);
+  { days_from_civil inverse (H. Hinnant), epoch 1970-01-01 }
+  Days := Days + 719468;
+  Era := FloorDivInt64(Days, 146097);
+  Doe := Days - Era * 146097;
+  Yoe := (Doe - Doe div 1460 + Doe div 36524 - Doe div 146096) div 365;
+  Year := Yoe + Era * 400;
+  Doy := Doe - (365 * Yoe + Yoe div 4 - Yoe div 100);
+  Mp := (5 * Doy + 2) div 153;
+  Day := Integer(Doy - (153 * Mp + 2) div 5 + 1);
+  if Mp < 10 then
+    Month := Integer(Mp + 3)
+  else
+    Month := Integer(Mp - 9);
+  if Month <= 2 then
+    Inc(Year);
+  if (Year - 1900 < Low(LongInt)) or (Year - 1900 > High(LongInt)) then
+    raise EDateTimeError.Create(
+      '[Errno 75] Value too large for defined data type');
+end;
+
+{ datetime_from_timet_and_us with gmtime }
+function DateTimeFromTimetUs(Timet: Int64; Us: Integer): TDateTimeRec;
+var
+  Year: Int64;
+  Month, Day, Hour, Minute, Second: Integer;
+begin
+  GmTime(Timet, Year, Month, Day, Hour, Minute, Second);
+  if (Year < MinYear) or (Year > MaxYear) then
+    raise EDateTimeError.CreateFmt('year %d is out of range', [Year]);
+  Result := DateTimeCreate(Integer(Year), Month, Day, Hour, Minute,
+    Min(59, Second), Us);
+end;
+
+function DateTimeUtcFromTimestamp(Timestamp: Double): TDateTimeRec;
+var
+  Sec: Int64;
+  Us: Integer;
+begin
+  TimestampToTimeval(Timestamp, Sec, Us);
+  Result := DateTimeFromTimetUs(Sec, Us);
+end;
+
+{ timezone.fromutc on a UTC wall time }
+function FromUtcWithOffset(const Utc: TDateTimeRec;
+  OffsetUsTotal: Int64): TDateTimeRec;
+var
+  Tagged: TDateTimeRec;
+begin
+  Tagged := Utc;
+  Tagged.HasTz := True;
+  SetOffsetUs(Tagged, OffsetUsTotal);
+  Result := DateTimeAddTimedelta(Tagged, NewDelta(0, 0, OffsetUsTotal));
+end;
+
+function DateTimeFromTimestamp(Timestamp: Double;
+  OffsetSeconds: Integer): TDateTimeRec;
+begin
+  TimezoneOffsetSeconds(OffsetSeconds);
+  Result := FromUtcWithOffset(DateTimeUtcFromTimestamp(Timestamp),
+    Int64(OffsetSeconds) * 1000000);
+end;
+
+{ Default clock: SysUtils.Now is local time with millisecond
+  resolution; GetLocalTimeOffset is UTC minus local, in minutes. }
+procedure DefaultClock(out UtcMicroseconds: Int64;
+  out LocalOffsetSeconds: Integer);
+var
+  LocalNow: TDateTime;
+  LocalUs: Int64;
+begin
+  LocalNow := Now;
+  LocalOffsetSeconds := -GetLocalTimeOffset * 60;
+  LocalUs := Round((LocalNow - 25569.0) * 86400000.0) * 1000;
+  UtcMicroseconds := LocalUs - Int64(LocalOffsetSeconds) * 1000000;
+end;
+
+procedure ReadClock(out UtcUs: Int64; out LocalOffset: Integer);
+begin
+  if Assigned(DateTimeClockHook) then
+    DateTimeClockHook(UtcUs, LocalOffset)
+  else
+    DefaultClock(UtcUs, LocalOffset);
+end;
+
+function UtcFromMicros(UtcUs: Int64): TDateTimeRec;
+var
+  Sec: Int64;
+begin
+  Sec := FloorDivInt64(UtcUs, 1000000);
+  Result := DateTimeFromTimetUs(Sec, Integer(UtcUs - Sec * 1000000));
+end;
+
+function DateTimeUtcNow: TDateTimeRec;
+var
+  UtcUs: Int64;
+  LocalOffset: Integer;
+begin
+  ReadClock(UtcUs, LocalOffset);
+  Result := UtcFromMicros(UtcUs);
+end;
+
+function DateTimeNowWithOffset(OffsetSeconds: Integer): TDateTimeRec;
+var
+  UtcUs: Int64;
+  LocalOffset: Integer;
+begin
+  TimezoneOffsetSeconds(OffsetSeconds);
+  ReadClock(UtcUs, LocalOffset);
+  Result := FromUtcWithOffset(UtcFromMicros(UtcUs),
+    Int64(OffsetSeconds) * 1000000);
+end;
+
+function DateTimeNow: TDateTimeRec;
+var
+  UtcUs: Int64;
+  LocalOffset: Integer;
+begin
+  ReadClock(UtcUs, LocalOffset);
+  Result := UtcFromMicros(UtcUs + Int64(LocalOffset) * 1000000);
+end;
+
+function DateToday: TDateRec;
+begin
+  Result := DateTimeNow.Date;
+end;
+
+
+{ time_fromisoformat }
+function TimeFromIsoFormat(const S: string; out HasTz: Boolean;
+  out OffsetMicroseconds: Int64): TTimeRec;
+var
+  P: string;
+  Rv, Hour, Minute, Second, Microsecond, TzOffset, TzUsec: Integer;
+begin
+  P := S;
+  if At(P, 0) = 'T' then
+    Delete(P, 1, 1);
+  Rv := ParseIsoformatTime(P, Hour, Minute, Second, Microsecond, TzOffset,
+    TzUsec);
+  if Rv < 0 then
+    RaiseInvalidIso(S);
+  HasTz := Rv = 1;
+  OffsetMicroseconds := 0;
+  if HasTz and (TzOffset <> 0) then
+  begin
+    OffsetMicroseconds := Int64(TzOffset) * 1000000 + TzUsec;
+    CheckTimezoneOffset(OffsetMicroseconds);
+  end;
+  Result := TimeCreate(Hour, Minute, Second, Microsecond);
+end;
+
+function TimeFromIsoFormat(const S: string): TTimeRec;
+var
+  HasTz: Boolean;
+  Off: Int64;
+begin
+  Result := TimeFromIsoFormat(S, HasTz, Off);
 end;
 
 // ---- strftime ------------------------------------------------------------------------
@@ -1926,15 +2295,10 @@ begin
     end
     else if HasIsoYear and HasIsoWeek then
     begin
-      { date.fromisocalendar }
-      case IsoToYmd(IsoYear, IsoWeek, Weekday + 1, Year, Month, Day) of
-        -4: raise EDateTimeError.CreateFmt('Year is out of range: %d',
-              [IsoYear]);
-        -2: raise EDateTimeError.CreateFmt('Invalid week: %d', [IsoWeek]);
-        -3: raise EDateTimeError.CreateFmt(
-              'Invalid day: %d (range is [1, 7])', [Weekday + 1]);
-      end;
-      TmpDate := DateCreate(Year, Month, Day);
+      TmpDate := DateFromIsoCalendar(IsoYear, IsoWeek, Weekday + 1);
+      Year := TmpDate.Year;
+      Month := TmpDate.Month;
+      Day := TmpDate.Day;
     end;
     if HasJulian and (Julian <= 0) then
     begin

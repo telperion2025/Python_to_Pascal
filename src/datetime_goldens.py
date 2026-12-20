@@ -17,13 +17,15 @@ import random
 import struct
 import sys
 import time as time_module
+import warnings
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 OUT = (Path(__file__).resolve().parents[1] / 'units' / 'fpc' /
        'DateTimeX' / 'datetime_goldens.inc')
 
-ERRORS = (ValueError, OverflowError, TypeError, ZeroDivisionError)
+ERRORS = (ValueError, OverflowError, TypeError, ZeroDivisionError,
+          OSError)
 
 
 def fhex(x):
@@ -367,6 +369,71 @@ def gen_case(rng):
         run(lambda: datetime.strptime(text, fmt).isoformat())
 
 
+# ---- API cases (appended after the first 4000; own RNG stream) ----
+
+def rand_ts(rng):
+    r = rng.random()
+    if r < 0.3:
+        return rng.uniform(-62135596800.0, 253402300799.0)
+    if r < 0.5:
+        return float(rng.randint(-62135596800, 253402300799)) + \
+            rng.choice([0.0, 0.5, 0.25, 1e-6, 5e-7, 1.5e-6, 2.5e-6,
+                        0.9999995, -0.5, 0.0000005])
+    if r < 0.6:
+        return rng.choice([0.0, -0.0, 1e-7, -1e-7, 0.4999995, -1.0,
+                           -62135596800.0, -62135596801.0,
+                           253402300799.0, 253402300800.0,
+                           253402300799.9999995, -62135596800.0000005])
+    if r < 0.7:
+        return rng.uniform(-1e12, 1e12)
+    if r < 0.8:
+        return rng.choice([9.3e18, -9.3e18, 1e19, float('inf'),
+                           float('-inf'), float('nan'), 9.2e18 * 0.5,
+                           1e15, -1e15])
+    return rng.uniform(-2e9, 2e9)
+
+
+def gen_api_case(rng):
+    k = rng.random()
+    if k < 0.15:
+        y = rng.choice([pick_year(rng), 0, 10000, -1])
+        w = rng.choice([rng.randint(1, 52), 53, 0, 54, -1])
+        d = rng.choice([rng.randint(1, 7), 0, 8])
+        return ['fromisocal', str(y), str(w), str(d)], \
+            run(lambda: date.fromisocalendar(y, w, d).isoformat())
+    if k < 0.25:
+        d = rand_date(rng)
+        return ['isocal', '%d,%d,%d' % (d.year, d.month, d.day)], \
+            '%d,%d,%d' % tuple(d.isocalendar())
+    if k < 0.35:
+        dt = rand_dt(rng)
+        return ['ctime', dt_args(dt)], dt.ctime()
+    if k < 0.45:
+        dt = rand_dt(rng)
+        return ['combine', dt_args(dt)], \
+            datetime.combine(dt.date(), dt.timetz()).isoformat()
+    if k < 0.55:
+        dt = rand_dt(rng, aware=True)
+        return ['ts', dt_args(dt)], repr(dt.timestamp())
+    if k < 0.7:
+        s = iso_time_text(rng)
+        if rng.random() < 0.3:
+            s = 'T' + s
+        if rng.random() < 0.25:
+            s = mutate(rng, s)
+        return ['tiso', s], run(lambda: time.fromisoformat(s).isoformat())
+    ts = rand_ts(rng)
+    if k < 0.85:
+        off = rand_offset(rng)
+        return ['fromts', fhex(ts), str(off)], \
+            run(lambda: datetime.fromtimestamp(
+                ts, timezone(timedelta(seconds=off))).isoformat())
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', DeprecationWarning)
+        return ['utcfromts', fhex(ts)], \
+            run(lambda: datetime.utcfromtimestamp(ts).isoformat())
+
+
 def lit(s):
     b = s.encode('utf-8')
     if not b:
@@ -401,6 +468,14 @@ def main():
     seen = set()
     while len(cases) < 4000:
         op, res = gen_case(rng)
+        key = '\x01'.join(op)
+        if key in seen:
+            continue
+        seen.add(key)
+        cases.append((key, res))
+    rng = random.Random(202612202)
+    while len(cases) < 5000:
+        op, res = gen_api_case(rng)
         key = '\x01'.join(op)
         if key in seen:
             continue
