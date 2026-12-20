@@ -2,37 +2,42 @@ unit Enum;
 
 { Enum - Pascal port of Python's enum module (subset).
 
-  Modelled on CPython 3.12 Lib/enum.py documented
-  behaviour: TEnumType with named members (canonical
-  members plus aliases for duplicate values), plain Enum,
-  IntEnum, StrEnum, Flag and IntFlag kinds, auto() value
-  assignment (sequential ints for Enum/IntEnum, powers of
-  two for Flag/IntFlag, lowercased names for StrEnum),
-  lookup by name and by value with CPython error messages,
-  unique() duplicate detection, and flag composition
-  (pseudo-members cached by value, unknown-bit handling:
-  plain Flag rejects unknown bits with CPython's binary
-  diagnostic, IntFlag allows them).
+  Translated from CPython 3.12 Lib/enum.py: _EnumDict.__setitem__
+  (auto() via _generate_next_value_), _proto_member.__set_name__
+  (member creation, aliases, Flag _flag_mask_/_singles_mask_/
+  _all_bits_ bookkeeping and the 3.12 rule that only single-bit
+  Flag members are listed in _member_names_), EnumType.__new__'s
+  choice of _iter_member_by_value_/_iter_member_by_def_,
+  Enum.__new__ (lookup by value, then _missing_), Flag._missing_
+  (STRICT boundary for Flag, KEEP for IntFlag, pseudo-member
+  naming, cached in _value2member_map_), Flag __iter__/
+  __contains__/__or__, unique(), and the per-kind str/repr forms.
 
   Documented gaps and adaptations:
   - There is no metaclass/class-body harvesting: members
-    are defined explicitly with Define/DefineAuto and
-    looked up with ByName/ByValue. Members are TEnumMember
-    objects (singletons per type; aliases return the
-    canonical object).
+    are defined explicitly with Define/DefineAuto (the
+    functional API's (name, value) list, one pair per call)
+    and looked up with ByName/ByValue. Members are
+    TEnumMember objects (aliases return the canonical object).
   - IntEnum/StrEnum members are not Pascal int/string
     subtypes; IntValue/StrValue extract the payload.
-    Composite flags return a JsonArray stand-in nowhere -
-    multi-key results are TEnumMember objects only.
-  - Values are TJsonValue: mixed-type enums are supported
-    (int/float/str/bool/None), int member values are
-    Int64 (CPython arbitrary precision unsupported).
-  - auto() counters: Enum/IntEnum auto takes max-so-far
-    int value + 1 (monotonic); Flag auto takes the next
-    power of two above the max-so-far int value.
-  - Functional API (Enum(...)/IntEnum(...) functional
-    syntax) and __members__ mapping views are represented
-    by Members/MemberNames arrays. }
+  - Values are TJsonValue; int values are Int64 (CPython
+    arbitrary precision unsupported).
+  - auto() for Enum/IntEnum after a mix of int and str values:
+    CPython sorts a copy of the values and, when a comparison
+    fails, falls back over the partially sorted list; here the
+    fallback scans the values in definition order instead.
+    All-int values give max+1 and all-str values give start
+    (1), as in CPython. StrEnum auto lowercases ASCII only.
+  - The class is never closed: Define may follow lookups.
+    A Define whose value matches a cached flag pseudo-member
+    replaces that cache entry instead of becoming its alias.
+  - Iterating a Flag in definition order (_iter_member_by_def_)
+    over a bit with no member, or whose member is a cached
+    pseudo-member, raises AttributeError in CPython; here it
+    raises EEnumError with the same message.
+  - __subclasshook__, mixins, _missing_ overrides, boundary
+    overrides (CONFORM/EJECT) and _order_ are not ported. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -58,6 +63,7 @@ type
     FHasName: Boolean;
     FValue: TJsonValue;
     FEnumType: TEnumType;
+    FSortOrder: Integer; { -1 for flag pseudo-members }
   public
     constructor Create(AType: TEnumType;
       const AName: string; HasName: Boolean;
@@ -79,22 +85,26 @@ type
   private
     FName: string;
     FKind: TEnumKind;
-    FCanonical: TEnumMemberArray;
-    FAllNames: TStringArray;
-    FAllMembers: TEnumMemberArray;
-    FAliases: TStringArray;
-    FAliasTargets: TEnumMemberArray;
-    FPseudo: TEnumMemberArray;
-    FNextAuto: Int64;
-    FNextFlagPow: Int64;
+    FOwned: TEnumMemberArray;         { every member object created }
+    FMemberNames: TStringArray;       { _member_names_ }
+    FMapNames: TStringArray;          { _member_map_ keys }
+    FMapMembers: TEnumMemberArray;    { _member_map_ values }
+    FValKeys: array of TJsonValue;    { _value2member_map_ keys }
+    FValMembers: TEnumMemberArray;    { _value2member_map_ values }
+    FLastValues: array of TJsonValue; { _EnumDict._last_values }
+    FFlagMask: Int64;
+    FSinglesMask: Int64;
+    FAllBits: Int64;
     function ValuesEqual(A, B: TJsonValue): Boolean;
-    function FindCanonicalByValue(
-      const V: TJsonValue): TEnumMember;
-    function AllowedMask: Int64;
-    function FlagInvalidError(V: Int64): string;
-    function CompositeName(V: Int64): string;
-    function GetOrMakePseudo(V: Int64): TEnumMember;
-    procedure NoteDefinedValue(const V: TJsonValue);
+    function ValueIndex(const V: TJsonValue): Integer;
+    function MapIndex(const MemberName: string): Integer;
+    function Own(M: TEnumMember): TEnumMember;
+    procedure SetValueEntry(const V: TJsonValue; M: TEnumMember);
+    function ClassRepr: string;
+    function GenerateNextValue(const MemberName: string): TJsonValue;
+    function Missing(const V: TJsonValue): TEnumMember;
+    function IterByDef: Boolean;
+    function IterMembers(Num: Int64): TEnumMemberArray;
   public
     constructor Create(const AName: string;
       AKind: TEnumKind = enkPlain);
@@ -104,12 +114,16 @@ type
     procedure DefineAuto(const MemberName: string);
     function ByName(const MemberName: string): TEnumMember;
     function ByValue(const V: TJsonValue): TEnumMember;
+    { iteration order (_member_names_) }
     function Members: TEnumMemberArray;
+    { __members__ keys, aliases included }
     function MemberNames: TStringArray;
     function ContainsName(const MemberName: string): Boolean;
     function CheckUnique: Boolean;
     function Combine(A, B: TEnumMember): TEnumMember;
+    { Flag.__iter__: holds nil where CPython yields None }
     function FlagParts(M: TEnumMember): TEnumMemberArray;
+    { Flag.__contains__: Part in Composite }
     function FlagContains(Composite,
       Part: TEnumMember): Boolean;
     function EnumName: string;
@@ -122,22 +136,88 @@ implementation
 uses
   StringX;
 
-function JsonTypeNameOf(const V: TJsonValue): string;
+function BitLength(V: Int64): Integer;
 begin
-  case V.Kind of
-    jkNull: Result := 'NoneType';
-    jkBool: Result := 'bool';
-    jkNumber:
-      if V.IsInt then
-        Result := 'int'
-      else
-        Result := 'float';
-    jkString: Result := 'str';
-    jkArray: Result := 'list';
-    jkObject: Result := 'dict';
-  else
-    Result := 'object';
+  if V < 0 then
+    V := -V;
+  Result := 0;
+  while V > 0 do
+  begin
+    Inc(Result);
+    V := V shr 1;
   end;
+end;
+
+function IsSingleBit(Num: Int64): Boolean;
+begin
+  if Num = 0 then
+    Exit(False);
+  Num := Num and (Num - 1);
+  Result := Num = 0;
+end;
+
+function IsIntValue(const V: TJsonValue): Boolean;
+begin
+  Result := (V.Kind = jkNumber) and V.IsInt;
+end;
+
+{ enum.bin(): binary with a leading sign bit, two's complement
+  for negatives, padded with the sign bit to MaxBits digits }
+function BinPy(Num: Int64; MaxBits: Integer): string;
+var
+  Ceiling, X: Int64;
+  Digits, Sign: string;
+begin
+  Ceiling := Int64(1) shl BitLength(Num);
+  if Num >= 0 then
+    X := Num + Ceiling
+  else
+    X := (not Num) xor (Ceiling - 1 + Ceiling);
+  Digits := '';
+  while X > 0 do
+  begin
+    Digits := Chr(Ord('0') + Integer(X and 1)) + Digits;
+    X := X shr 1;
+  end;
+  if Num >= 0 then
+    Digits[1] := '0';
+  Sign := '0b' + Digits[1];
+  Delete(Digits, 1, 1);
+  while Length(Digits) < MaxBits do
+    Digits := Sign[3] + Digits;
+  Result := Sign + ' ' + Digits;
+end;
+
+constructor TEnumMember.Create(AType: TEnumType;
+  const AName: string; HasName: Boolean;
+  const AValue: TJsonValue);
+begin
+  inherited Create;
+  FEnumType := AType;
+  FName := AName;
+  FHasName := HasName;
+  FValue := AValue;
+  FSortOrder := -1;
+end;
+
+function TEnumMember.Name: string;
+begin
+  Result := FName;
+end;
+
+function TEnumMember.HasName: Boolean;
+begin
+  Result := FHasName;
+end;
+
+function TEnumMember.Value: TJsonValue;
+begin
+  Result := FValue;
+end;
+
+function TEnumMember.EnumType: TEnumType;
+begin
+  Result := FEnumType;
 end;
 
 function TEnumMember.IsFlagComposite: Boolean;
@@ -146,31 +226,79 @@ begin
     (Pos('|', FName) > 0);
 end;
 
+function TEnumMember.IntValue: Int64;
+begin
+  if IsIntValue(FValue) then
+    Exit(FValue.IntValue);
+  if FValue.Kind = jkBool then
+    Exit(Ord(FValue.BoolValue));
+  raise EEnumTypeError.Create(Format(
+    '''%s'' object cannot be interpreted as an integer',
+    [FEnumType.EnumName]));
+end;
+
+function TEnumMember.StrValue: string;
+begin
+  if FValue.Kind = jkString then
+    Exit(FValue.StringValue);
+  raise EEnumTypeError.Create(Format(
+    '''%s'' object cannot be interpreted as a string',
+    [FEnumType.EnumName]));
+end;
+
+function TEnumMember.ToStr: string;
+begin
+  case FEnumType.Kind of
+    enkInt, enkIntFlag:
+      Result := IntToStr(IntValue);
+    enkStr:
+      Result := StrValue;
+    enkFlag:
+      if not FHasName then
+        Result := FEnumType.EnumName + '(' +
+          PythonReprOf(FValue) + ')'
+      else
+        Result := FEnumType.EnumName + '.' + FName;
+  else
+    Result := FEnumType.EnumName + '.' + FName;
+  end;
+end;
+
+function TEnumMember.ToRepr: string;
+begin
+  if FEnumType.IsFlagKind and not FHasName then
+    Result := '<' + FEnumType.EnumName + ': ' +
+      PythonReprOf(FValue) + '>'
+  else
+    Result := '<' + FEnumType.EnumName + '.' + FName +
+      ': ' + PythonReprOf(FValue) + '>';
+end;
+
 constructor TEnumType.Create(const AName: string;
   AKind: TEnumKind);
 begin
   inherited Create;
   FName := AName;
   FKind := AKind;
-  FCanonical := nil;
-  FAllNames := nil;
-  FAllMembers := nil;
-  FAliases := nil;
-  FAliasTargets := nil;
-  FPseudo := nil;
-  FNextAuto := 1;
-  FNextFlagPow := 1;
+  FFlagMask := 0;
+  FSinglesMask := 0;
+  FAllBits := 0;
 end;
 
 destructor TEnumType.Destroy;
 var
   I: Integer;
 begin
-  for I := 0 to High(FCanonical) do
-    FCanonical[I].Free;
-  for I := 0 to High(FPseudo) do
-    FPseudo[I].Free;
+  for I := 0 to High(FOwned) do
+    FOwned[I].Free;
   inherited Destroy;
+end;
+
+function TEnumType.Own(M: TEnumMember): TEnumMember;
+begin
+  SetLength(FOwned, Length(FOwned) + 1);
+  FOwned[High(FOwned)] := M;
+  Result := M;
 end;
 
 function TEnumType.EnumName: string;
@@ -186,6 +314,14 @@ end;
 function TEnumType.IsFlagKind: Boolean;
 begin
   Result := (FKind = enkFlag) or (FKind = enkIntFlag);
+end;
+
+function TEnumType.ClassRepr: string;
+begin
+  if IsFlagKind then
+    Result := '<flag ' + PythonReprStr(FName) + '>'
+  else
+    Result := '<enum ' + PythonReprStr(FName) + '>';
 end;
 
 function TEnumType.ValuesEqual(A, B: TJsonValue): Boolean;
@@ -232,438 +368,448 @@ begin
   end;
 end;
 
-procedure TEnumType.NoteDefinedValue(const V: TJsonValue);
+
+function TEnumType.ValueIndex(const V: TJsonValue): Integer;
 var
-  IV: Int64;
+  I: Integer;
 begin
-  if (V.Kind = jkNumber) and V.IsInt then
+  for I := 0 to High(FValKeys) do
+    if ValuesEqual(FValKeys[I], V) then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure TEnumType.SetValueEntry(const V: TJsonValue;
+  M: TEnumMember);
+var
+  Idx: Integer;
+begin
+  Idx := ValueIndex(V);
+  if Idx >= 0 then
+    FValMembers[Idx] := M
+  else
   begin
-    IV := V.IntValue;
-    if IV >= FNextAuto then
-      FNextAuto := IV + 1;
-    while (FNextFlagPow >= 0) and (FNextFlagPow <= IV) do
-    begin
-      if FNextFlagPow = 0 then
-        Break;
-      if FNextFlagPow > High(Int64) div 2 then
-      begin
-        FNextFlagPow := 0;
-        Break;
-      end;
-      FNextFlagPow := FNextFlagPow * 2;
-    end;
-  end
-  else if V.Kind = jkBool then
-  begin
-    IV := Ord(V.BoolValue);
-    if IV >= FNextAuto then
-      FNextAuto := IV + 1;
+    SetLength(FValKeys, Length(FValKeys) + 1);
+    SetLength(FValMembers, Length(FValMembers) + 1);
+    FValKeys[High(FValKeys)] := V;
+    FValMembers[High(FValMembers)] := M;
   end;
+end;
+
+function TEnumType.MapIndex(const MemberName: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FMapNames) do
+    if FMapNames[I] = MemberName then
+      Exit(I);
+  Result := -1;
+end;
+
+{ _generate_next_value_(name, 1, len(_member_names), _last_values[:])
+  for the kind }
+function TEnumType.GenerateNextValue(
+  const MemberName: string): TJsonValue;
+var
+  I: Integer;
+  AllInt, AllStr: Boolean;
+  MaxV: Int64;
+begin
+  case FKind of
+    enkStr:
+      Exit(JsonString(LowerCase(MemberName)));
+    enkFlag, enkIntFlag:
+      begin
+        if Length(FMapNames) = 0 then
+          Exit(JsonInt(1));
+        MaxV := 0;
+        for I := 0 to High(FLastValues) do
+        begin
+          if not IsIntValue(FLastValues[I]) then
+            raise EEnumTypeError.Create('invalid flag value ' +
+              PythonReprOf(FLastValues[I]));
+          if (I = 0) or (FLastValues[I].IntValue > MaxV) then
+            MaxV := FLastValues[I].IntValue;
+        end;
+        { 2 ** (_high_bit(last_value) + 1) }
+        Exit(JsonInt(Int64(1) shl BitLength(MaxV)));
+      end;
+  end;
+  if Length(FLastValues) = 0 then
+    Exit(JsonInt(1));
+  AllInt := True;
+  AllStr := True;
+  MaxV := 0;
+  for I := 0 to High(FLastValues) do
+  begin
+    if IsIntValue(FLastValues[I]) then
+    begin
+      if AllInt and ((I = 0) or (FLastValues[I].IntValue > MaxV)) then
+        MaxV := FLastValues[I].IntValue;
+      AllStr := False;
+    end
+    else
+    begin
+      AllInt := False;
+      if FLastValues[I].Kind <> jkString then
+        AllStr := False;
+    end;
+  end;
+  { all ints: last + 1 when last is the max; otherwise the
+    deprecated fallback walks the sorted copy from the top,
+    giving max + 1 as well }
+  if AllInt then
+    Exit(JsonInt(MaxV + 1));
+  { all strs: nothing supports + 1, so start }
+  if AllStr then
+    Exit(JsonInt(1));
+  { mixed (the sort fails): adaptation, see the header }
+  for I := High(FLastValues) downto 0 do
+    if IsIntValue(FLastValues[I]) then
+      Exit(JsonInt(FLastValues[I].IntValue + 1));
+  Result := JsonInt(1);
 end;
 
 procedure TEnumType.Define(const MemberName: string;
   const V: TJsonValue);
 var
-  Existing: TEnumMember;
-  I: Integer;
+  Member, Existing: TEnumMember;
+  I, Idx: Integer;
+  IV: Int64;
 begin
-  for I := 0 to High(FAllNames) do
-    if FAllNames[I] = MemberName then
-      raise EEnumValueError.Create(Format(
-        'duplicate member name: %s in %s',
-        [MemberName, FName]));
-  Existing := FindCanonicalByValue(V);
-  SetLength(FAllNames, Length(FAllNames) + 1);
-  SetLength(FAllMembers, Length(FAllMembers) + 1);
-  FAllNames[High(FAllNames)] := MemberName;
-  if Existing <> nil then
+  Idx := MapIndex(MemberName);
+  if Idx >= 0 then
+    raise EEnumTypeError.Create(PythonReprStr(MemberName) +
+      ' already defined as ' + PythonReprOf(FMapMembers[Idx].Value));
+  if (MemberName = '') or (MemberName = 'mro') then
+    raise EEnumValueError.Create('invalid enum member name(s) ' +
+      PythonReprStr(MemberName));
+  if (FKind = enkStr) and (V.Kind <> jkString) then
+    raise EEnumTypeError.Create(PythonReprOf(V) + ' is not a string');
+  SetLength(FLastValues, Length(FLastValues) + 1);
+  FLastValues[High(FLastValues)] := V;
+  Member := Own(TEnumMember.Create(Self, MemberName, True, V));
+  Member.FSortOrder := Length(FMemberNames);
+  if IsFlagKind and IsIntValue(V) then
   begin
-    FAllMembers[High(FAllMembers)] := Existing;
-    SetLength(FAliases, Length(FAliases) + 1);
-    SetLength(FAliasTargets, Length(FAliasTargets) + 1);
-    FAliases[High(FAliases)] := MemberName;
-    FAliasTargets[High(FAliasTargets)] := Existing;
-  end
-  else
-  begin
-    Existing := TEnumMember.Create(Self, MemberName, True, V);
-    FAllMembers[High(FAllMembers)] := Existing;
-    SetLength(FCanonical, Length(FCanonical) + 1);
-    FCanonical[High(FCanonical)] := Existing;
-    NoteDefinedValue(V);
+    IV := V.IntValue;
+    FFlagMask := FFlagMask or IV;
+    if IsSingleBit(IV) then
+      FSinglesMask := FSinglesMask or IV;
+    FAllBits := (Int64(1) shl BitLength(FFlagMask)) - 1;
   end;
+  { an earlier member with the same value makes this an alias }
+  Existing := nil;
+  for I := 0 to High(FMapMembers) do
+    if ValuesEqual(FMapMembers[I].Value, V) then
+    begin
+      Existing := FMapMembers[I];
+      Break;
+    end;
+  if Existing <> nil then
+    Member := Existing
+  else if (not IsFlagKind) or
+    (IsIntValue(V) and IsSingleBit(V.IntValue)) then
+  begin
+    SetLength(FMemberNames, Length(FMemberNames) + 1);
+    FMemberNames[High(FMemberNames)] := MemberName;
+  end;
+  SetLength(FMapNames, Length(FMapNames) + 1);
+  SetLength(FMapMembers, Length(FMapMembers) + 1);
+  FMapNames[High(FMapNames)] := MemberName;
+  FMapMembers[High(FMapMembers)] := Member;
+  { _value2member_map_.setdefault(value, member); a cached
+    pseudo-member is replaced (adaptation, see the header) }
+  Idx := ValueIndex(V);
+  if (Idx < 0) or (FValMembers[Idx].FSortOrder < 0) then
+    SetValueEntry(V, Member);
 end;
 
 procedure TEnumType.DefineAuto(const MemberName: string);
 var
-  V: TJsonValue;
+  Idx: Integer;
 begin
-  case FKind of
-    enkStr:
-      Define(MemberName, JsonString(LowerCase(MemberName)));
-    enkFlag, enkIntFlag:
-      begin
-        if FNextFlagPow = 0 then
-          raise EEnumValueError.Create(
-            'auto() flag value space exhausted in ' + FName);
-        V := JsonInt(FNextFlagPow);
-        Define(MemberName, V);
-        { NoteDefinedValue advances FNextFlagPow }
-      end;
-  else
-    begin
-      V := JsonInt(FNextAuto);
-      Define(MemberName, V);
-      { NoteDefinedValue advances FNextAuto }
-    end;
-  end;
-end;
-
-function TEnumType.FindCanonicalByValue(
-  const V: TJsonValue): TEnumMember;
-var
-  I: Integer;
-begin
-  Result := nil;
-  for I := 0 to High(FCanonical) do
-    if ValuesEqual(FCanonical[I].Value, V) then
-      Exit(FCanonical[I]);
-end;
-
-constructor TEnumMember.Create(AType: TEnumType;
-  const AName: string; HasName: Boolean;
-  const AValue: TJsonValue);
-begin
-  inherited Create;
-  FEnumType := AType;
-  FName := AName;
-  FHasName := HasName;
-  FValue := AValue;
-end;
-
-function TEnumMember.Name: string;
-begin
-  Result := FName;
-end;
-
-function TEnumMember.HasName: Boolean;
-begin
-  Result := FHasName;
-end;
-
-function TEnumMember.Value: TJsonValue;
-begin
-  Result := FValue;
-end;
-
-function TEnumMember.EnumType: TEnumType;
-begin
-  Result := FEnumType;
-end;
-
-function TEnumMember.IntValue: Int64;
-begin
-  if (FValue.Kind = jkNumber) and FValue.IsInt then
-    Exit(FValue.IntValue);
-  if FValue.Kind = jkBool then
-    Exit(Ord(FValue.BoolValue));
-  raise EEnumTypeError.Create(Format(
-    '''%s'' object cannot be interpreted as an integer',
-    [FEnumType.EnumName]));
-end;
-
-function TEnumMember.StrValue: string;
-begin
-  if FValue.Kind = jkString then
-    Exit(FValue.StringValue);
-  raise EEnumTypeError.Create(Format(
-    '''%s'' object cannot be interpreted as a string',
-    [FEnumType.EnumName]));
+  Idx := MapIndex(MemberName);
+  if Idx >= 0 then
+    raise EEnumTypeError.Create(PythonReprStr(MemberName) +
+      ' already defined as ' + PythonReprOf(FMapMembers[Idx].Value));
+  Define(MemberName, GenerateNextValue(MemberName));
 end;
 
 function TEnumType.ByName(const MemberName: string): TEnumMember;
 var
-  I: Integer;
+  Idx: Integer;
 begin
-  for I := 0 to High(FAllNames) do
-    if FAllNames[I] = MemberName then
-      Exit(FAllMembers[I]);
-  raise EEnumKeyError.Create(PythonReprStr(MemberName));
+  Idx := MapIndex(MemberName);
+  if Idx < 0 then
+    raise EEnumKeyError.Create(PythonReprStr(MemberName));
+  Result := FMapMembers[Idx];
 end;
 
-function TEnumType.AllowedMask: Int64;
+{ EnumType.__new__: member_list != sorted(member_list) selects
+  _iter_member_by_def_ }
+function TEnumType.IterByDef: Boolean;
 var
   I: Integer;
+  Prev, Cur: Int64;
 begin
-  Result := 0;
-  for I := 0 to High(FCanonical) do
-    if (FCanonical[I].Value.Kind = jkNumber) and
-      FCanonical[I].Value.IsInt then
-      Result := Result or FCanonical[I].Value.IntValue;
-end;
-
-function BinaryGrouped(V, Width: Int64): string;
-var
-  Digits: string;
-  I, Rem: Integer;
-begin
-  if V = 0 then
-    Digits := '0'
-  else
+  Result := False;
+  Prev := 0;
+  for I := 0 to High(FMemberNames) do
   begin
-    Digits := '';
-    while V > 0 do
+    Cur := ByName(FMemberNames[I]).IntValue;
+    if (I > 0) and (Cur < Prev) then
+      Exit(True);
+    Prev := Cur;
+  end;
+end;
+
+{ _iter_member_(value) }
+function TEnumType.IterMembers(Num: Int64): TEnumMemberArray;
+var
+  B: Int64;
+  Idx, I, J: Integer;
+  T: TEnumMember;
+begin
+  Result := nil;
+  { _iter_member_by_value_: _iter_bits_lsb(value & _flag_mask_) }
+  Num := Num and FFlagMask;
+  while Num <> 0 do
+  begin
+    B := Num and ((not Num) + 1);
+    SetLength(Result, Length(Result) + 1);
+    Idx := ValueIndex(JsonInt(B));
+    if Idx >= 0 then
+      Result[High(Result)] := FValMembers[Idx]
+    else
+      Result[High(Result)] := nil;
+    Num := Num xor B;
+  end;
+  if not IterByDef then
+    Exit;
+  { _iter_member_by_def_: sorted(..., key=_sort_order_) }
+  for I := 0 to High(Result) do
+  begin
+    if Result[I] = nil then
+      raise EEnumError.Create(
+        '''NoneType'' object has no attribute ''_sort_order_''');
+    if Result[I].FSortOrder < 0 then
+      raise EEnumError.Create(PythonReprStr(FName) +
+        ' object has no attribute ''_sort_order_''');
+  end;
+  for I := 1 to High(Result) do
+  begin
+    T := Result[I];
+    J := I - 1;
+    while (J >= 0) and (Result[J].FSortOrder > T.FSortOrder) do
     begin
-      Digits := Chr(Ord('0') + Integer(V and 1)) + Digits;
-      V := V shr 1;
+      Result[J + 1] := Result[J];
+      Dec(J);
     end;
+    Result[J + 1] := T;
   end;
-  while Length(Digits) < Width do
-    Digits := '0' + Digits;
-  Result := '';
-  Rem := Length(Digits) mod 4;
-  I := 1;
-  if Rem > 0 then
-  begin
-    Result := Copy(Digits, 1, Rem);
-    I := Rem + 1;
-  end;
-  while I <= Length(Digits) do
-  begin
-    if Result <> '' then
-      Result := Result + ' ';
-    Result := Result + Copy(Digits, I, 4);
-    Inc(I, 4);
-  end;
-  Result := '0b0 ' + Result;
 end;
 
-function TEnumType.FlagInvalidError(V: Int64): string;
+{ Flag._missing_ (boundary STRICT for Flag, KEEP for IntFlag) }
+function TEnumType.Missing(const V: TJsonValue): TEnumMember;
 var
-  Allowed, Width, X: Int64;
-  Bits: Integer;
+  Value, NegValue, Unknown, Aliases, MemberValue,
+    Combined: Int64;
+  MaxBits, I, J, Idx: Integer;
+  HasNeg, Named, Seen: Boolean;
+  Found, Parts: TEnumMemberArray;
+  PName: string;
+  PM: TEnumMember;
 begin
-  Allowed := AllowedMask;
-  X := V or Allowed;
-  Bits := 0;
-  while X > 0 do
+  if not IsIntValue(V) then
+    raise EEnumValueError.Create(PythonReprOf(V) +
+      ' is not a valid ' + FName);
+  Value := V.IntValue;
+  HasNeg := False;
+  NegValue := 0;
+  if (not ((not FAllBits <= Value) and (Value <= FAllBits))) or
+    ((Value and (FAllBits xor FFlagMask)) <> 0) then
   begin
-    Inc(Bits);
-    X := X shr 1;
-  end;
-  Width := ((Bits + 3) div 4) * 4;
-  if Width = 0 then
-    Width := 4;
-  Result := Format('<flag ''%s''> invalid value %d',
-    [FName, V]) + #10 +
-    '    given ' + BinaryGrouped(V, Width) + #10 +
-    '  allowed ' + BinaryGrouped(Allowed, Width);
-end;
-
-function TEnumType.CompositeName(V: Int64): string;
-var
-  I: Integer;
-  MV: Int64;
-  Named: TEnumMember;
-begin
-  Result := '';
-  for I := 0 to High(FCanonical) do
-  begin
-    if (FCanonical[I].Value.Kind = jkNumber) and
-      FCanonical[I].Value.IsInt then
-    begin
-      MV := FCanonical[I].Value.IntValue;
-      if (MV <> 0) and ((V and MV) = MV) then
-      begin
-        if Result <> '' then
-          Result := Result + '|';
-        Result := Result + FCanonical[I].Name;
-      end;
-    end;
-  end;
-  Named := FindCanonicalByValue(JsonInt(V));
-  if (Named <> nil) and (Result = Named.Name) then
-    Exit(Named.Name);
-  if (Named <> nil) and (Result = '') then
-    Exit(Named.Name);
-end;
-
-function TEnumType.GetOrMakePseudo(V: Int64): TEnumMember;
-var
-  I: Integer;
-  CN: string;
-  Named: TEnumMember;
-begin
-  Named := FindCanonicalByValue(JsonInt(V));
-  if Named <> nil then
-    Exit(Named);
-  for I := 0 to High(FPseudo) do
-  begin
-    if (FPseudo[I].Value.Kind = jkNumber) and
-      FPseudo[I].Value.IsInt and
-      (FPseudo[I].Value.IntValue = V) then
-      Exit(FPseudo[I]);
-  end;
-  CN := CompositeName(V);
-  Result := TEnumMember.Create(Self, CN, CN <> '',
-    JsonInt(V));
-  SetLength(FPseudo, Length(FPseudo) + 1);
-  FPseudo[High(FPseudo)] := Result;
-end;
-
-function TEnumType.ByValue(const V: TJsonValue): TEnumMember;
-var
-  IV: Int64;
-begin
-  if IsFlagKind and (V.Kind = jkNumber) and V.IsInt then
-  begin
-    IV := V.IntValue;
     if FKind = enkFlag then
     begin
-      if IV < 0 then
-        raise EEnumValueError.Create(FlagInvalidError(IV));
-      if (IV and not AllowedMask) <> 0 then
-        raise EEnumValueError.Create(FlagInvalidError(IV));
+      MaxBits := BitLength(Value);
+      if BitLength(FFlagMask) > MaxBits then
+        MaxBits := BitLength(FFlagMask);
+      raise EEnumValueError.Create(ClassRepr + ' invalid value ' +
+        IntToStr(Value) + #10 +
+        '    given ' + BinPy(Value, MaxBits) + #10 +
+        '  allowed ' + BinPy(FFlagMask, MaxBits));
+    end
+    else if Value < 0 then
+    begin
+      { max(all_bits+1, 2**(value.bit_length())) + value }
+      if FAllBits + 1 > (Int64(1) shl BitLength(Value)) then
+        Value := FAllBits + 1 + Value
+      else
+        Value := (Int64(1) shl BitLength(Value)) + Value;
     end;
-    Exit(GetOrMakePseudo(IV));
   end;
-  Result := FindCanonicalByValue(V);
-  if Result = nil then
-    raise EEnumValueError.Create(Format(
-      '%s is not a valid %s',
-      [PythonReprOf(V), FName]));
+  if Value < 0 then
+  begin
+    HasNeg := True;
+    NegValue := Value;
+    Value := FAllBits + 1 + Value;
+  end;
+  Unknown := Value and not FFlagMask;
+  Aliases := Value and not FSinglesMask;
+  MemberValue := Value and FSinglesMask;
+  if (Unknown <> 0) and (FKind <> enkIntFlag) then
+    raise EEnumValueError.Create(FName + '(' + IntToStr(Value) +
+      ') -->  unknown values ' + IntToStr(Unknown) +
+      ' [' + BinPy(Unknown, 0) + ']');
+  PName := '';
+  Named := False;
+  if (MemberValue <> 0) or (Aliases <> 0) then
+  begin
+    Found := nil;
+    Combined := 0;
+    Parts := IterMembers(MemberValue);
+    for I := 0 to High(Parts) do
+    begin
+      if Parts[I] = nil then
+        raise EEnumError.Create(
+          '''NoneType'' object has no attribute ''_value_''');
+      SetLength(Found, Length(Found) + 1);
+      Found[High(Found)] := Parts[I];
+      Combined := Combined or Parts[I].IntValue;
+    end;
+    if Aliases <> 0 then
+    begin
+      Value := MemberValue or Aliases;
+      for I := 0 to High(FMapMembers) do
+      begin
+        PM := FMapMembers[I];
+        Seen := False;
+        for J := 0 to High(Found) do
+          if Found[J] = PM then
+            Seen := True;
+        if (not Seen) and (PM.IntValue <> 0) and
+          ((PM.IntValue and Value) = PM.IntValue) then
+        begin
+          SetLength(Found, Length(Found) + 1);
+          Found[High(Found)] := PM;
+          Combined := Combined or PM.IntValue;
+        end;
+      end;
+    end;
+    Unknown := Value xor Combined;
+    for I := 0 to High(Found) do
+    begin
+      if I > 0 then
+        PName := PName + '|';
+      PName := PName + Found[I].Name;
+    end;
+    Named := Combined <> 0;
+    if Named and (Unknown <> 0) then
+    begin
+      if FKind = enkFlag then
+        raise EEnumValueError.Create(ClassRepr +
+          ': no members with value ' + IntToStr(Unknown));
+      PName := PName + '|' + IntToStr(Unknown);
+    end;
+  end;
+  if not Named then
+    PName := '';
+  { _value2member_map_.setdefault(value, pseudo_member) }
+  Idx := ValueIndex(JsonInt(Value));
+  if Idx >= 0 then
+    Result := FValMembers[Idx]
+  else
+  begin
+    Result := Own(TEnumMember.Create(Self, PName, Named,
+      JsonInt(Value)));
+    SetValueEntry(JsonInt(Value), Result);
+  end;
+  if HasNeg then
+    SetValueEntry(JsonInt(NegValue), Result);
+end;
+
+{ EnumType.__call__ -> Enum.__new__ }
+function TEnumType.ByValue(const V: TJsonValue): TEnumMember;
+var
+  Idx: Integer;
+begin
+  Idx := ValueIndex(V);
+  if Idx >= 0 then
+    Exit(FValMembers[Idx]);
+  if Length(FMapNames) = 0 then
+    raise EEnumTypeError.Create(ClassRepr + ' has no members defined');
+  if IsFlagKind then
+    Exit(Missing(V));
+  raise EEnumValueError.Create(PythonReprOf(V) +
+    ' is not a valid ' + FName);
 end;
 
 function TEnumType.Members: TEnumMemberArray;
+var
+  I: Integer;
 begin
-  Result := System.Copy(FCanonical);
+  Result := nil;
+  SetLength(Result, Length(FMemberNames));
+  for I := 0 to High(FMemberNames) do
+    Result[I] := ByName(FMemberNames[I]);
 end;
 
 function TEnumType.MemberNames: TStringArray;
 begin
-  Result := System.Copy(FAllNames);
+  Result := System.Copy(FMapNames);
 end;
 
 function TEnumType.ContainsName(const MemberName: string): Boolean;
-var
-  I: Integer;
 begin
-  Result := False;
-  for I := 0 to High(FAllNames) do
-    if FAllNames[I] = MemberName then
-      Exit(True);
+  Result := MapIndex(MemberName) >= 0;
 end;
 
+{ unique() }
 function TEnumType.CheckUnique: Boolean;
 var
   Msg: string;
   I: Integer;
 begin
   Result := True;
-  if Length(FAliases) = 0 then
-    Exit;
   Msg := '';
-  for I := 0 to High(FAliases) do
-  begin
-    if I > 0 then
-      Msg := Msg + ', ';
-    Msg := Msg + FAliases[I] + ' -> ' +
-      FAliasTargets[I].Name;
-  end;
-  raise EEnumValueError.Create(Format(
-    'duplicate values found in <enum ''%s''>: %s',
-    [FName, Msg]));
+  for I := 0 to High(FMapNames) do
+    if FMapNames[I] <> FMapMembers[I].Name then
+    begin
+      if Msg <> '' then
+        Msg := Msg + ', ';
+      Msg := Msg + FMapNames[I] + ' -> ' + FMapMembers[I].Name;
+    end;
+  if Msg <> '' then
+    raise EEnumValueError.Create('duplicate values found in ' +
+      ClassRepr + ': ' + Msg);
 end;
 
+{ Flag.__or__ }
 function TEnumType.Combine(A, B: TEnumMember): TEnumMember;
-var
-  V: Int64;
 begin
   if not IsFlagKind then
     raise EEnumTypeError.Create(Format(
       '''%s'' members cannot be combined with |',
       [FName]));
-  V := A.IntValue or B.IntValue;
-  if FKind = enkFlag then
-    if (V and not AllowedMask) <> 0 then
-      raise EEnumValueError.Create(FlagInvalidError(V));
-  Result := GetOrMakePseudo(V);
+  Result := ByValue(JsonInt(A.IntValue or B.IntValue));
 end;
 
+{ Flag.__iter__ }
 function TEnumType.FlagParts(M: TEnumMember): TEnumMemberArray;
-var
-  I: Integer;
-  MV: Int64;
 begin
   Result := nil;
-  if not IsFlagKind then
-    Exit;
-  for I := 0 to High(FCanonical) do
-  begin
-    if (FCanonical[I].Value.Kind = jkNumber) and
-      FCanonical[I].Value.IsInt then
-    begin
-      MV := FCanonical[I].Value.IntValue;
-      if (MV <> 0) and ((M.IntValue and MV) = MV) then
-      begin
-        SetLength(Result, Length(Result) + 1);
-        Result[High(Result)] := FCanonical[I];
-      end;
-    end;
-  end;
+  if IsFlagKind then
+    Result := IterMembers(M.IntValue);
 end;
 
+{ Flag.__contains__ }
 function TEnumType.FlagContains(Composite,
   Part: TEnumMember): Boolean;
 begin
   if not IsFlagKind then
     Exit(False);
-  Result := (Part.IntValue <> 0) and
-    ((Composite.IntValue and Part.IntValue) = Part.IntValue);
-end;
-
-function TEnumMember.ToStr: string;
-begin
-  case FEnumType.Kind of
-    enkInt, enkIntFlag:
-      Result := IntToStr(IntValue);
-    enkStr:
-      Result := StrValue;
-    enkFlag:
-      begin
-        if not FHasName then
-        begin
-          if IntValue = 0 then
-            Result := FEnumType.EnumName + '(0)'
-          else
-            Result := FEnumType.EnumName + '.' +
-              IntToStr(IntValue);
-        end
-        else
-          Result := FEnumType.EnumName + '.' + FName;
-      end;
-  else
-    Result := FEnumType.EnumName + '.' + FName;
-  end;
-end;
-
-function TEnumMember.ToRepr: string;
-var
-  VRep: string;
-begin
-  VRep := PythonReprOf(FValue);
-  if (FEnumType.Kind = enkFlag) or
-    (FEnumType.Kind = enkIntFlag) then
-  begin
-    if FHasName then
-      Result := '<' + FEnumType.EnumName + '.' + FName +
-        ': ' + VRep + '>'
-    else
-      Result := '<' + FEnumType.EnumName + ': ' + VRep + '>';
-  end
-  else
-    Result := '<' + FEnumType.EnumName + '.' + FName +
-      ': ' + VRep + '>';
+  Result := (Part.IntValue and Composite.IntValue) = Part.IntValue;
 end;
 
 end.

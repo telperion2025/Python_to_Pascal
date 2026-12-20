@@ -132,7 +132,7 @@ REPO_MODULES = {
     "operator": ("PyOperator", "subset", "all operators incl. bitwise/in-place over TJsonValue; methodcaller via a method registry (list/dict/str built-ins); no str %-formatting; see NOTICE"),
     "warnings": ("Warnings", "subset", "filter list + _warnings.c registries (versioned) + catch recording; explicit call-site params; 1500 CPython goldens"),
     "abc": ("Abc", "subset", "virtual subclass registries + cache token; abstractness compile-time; see NOTICE"),
-    "enum": ("Enum", "subset", "Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE"),
+    "enum": ("Enum", "subset", "Enum/IntEnum/StrEnum/Flag/IntFlag translated from 3.12 enum.py (auto, aliases, Flag _missing_/boundaries/iteration); explicit Define API; 1500 CPython goldens"),
     "copyreg": ("CopyReg", "subset", "reduction dispatch table + extension registry; see NOTICE"),
     "numbers": ("Numbers", "subset", "numeric tower classes + Abc registration + value checks; see NOTICE"),
     "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
@@ -170,13 +170,13 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib filecmp fileinput fnmatch fractions
+    "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib warnings wave zipapp""",
     "usable": """abc array ast code codecs concurrent
         contextlib copy copyreg dataclasses datetime dbm decimal
-        email encodings enum
+        email encodings
         http inspect itertools logging
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal
