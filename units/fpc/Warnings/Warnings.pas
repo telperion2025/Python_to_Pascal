@@ -18,14 +18,16 @@ unit Warnings;
     Filename, Lineno and ModuleName parameters instead of
     deriving them from the Python call stack (./lineno
     keys and module regex matching use the given values).
-  - Message and module filter patterns are matched with
-    the Re unit (anchored at start, IGNORECASE), as
-    CPython's compiled patterns.
-  - The once-registry is a single process-wide key set on
-    the registry instance (CPython keys registries per
-    module __warningregistry__); ResetFilters does not
-    clear it, mirroring CPython where resetwarnings()
-    only clears the filter list.
+  - Message patterns are matched with the Re unit anchored
+    at the start with IGNORECASE, module patterns without
+    it, as filterwarnings() compiles them.
+  - Registries follow _warnings.c: Warn uses one module
+    registry (__warningregistry__) per TWarnRegistry,
+    WarnExplicit is registry=None; the module registry and
+    the once-registry are cleared whenever the filters have
+    changed since they were filled (_filters_version);
+    'once' and 'module' remember (text, category); equal
+    filters are deduplicated as _add_filter does.
   - Output goes to the registry OutputStream (default:
     raw fd 2). Source lines for formatwarning are read
     from the named file when readable (no linecache
@@ -85,15 +87,21 @@ type
   TWarnRegistry = class
   private
     FFilters: array of TWarnFilter;
-    FRegistry: TStringArray;
+    FRegistry: TStringArray;      { the module __warningregistry__ }
+    FRegistryVersion: Int64;
+    FOnceRegistry: TStringArray;  { warnings.onceregistry }
+    FOnceVersion: Int64;
+    FFiltersVersion: Int64;       { _filters_version }
     FRecording: Boolean;
     FRecords: array of TWarningRecord;
     FOutput: TStream;
     procedure LoadDefaultFilters;
     procedure InsertFilter(const F: TWarnFilter;
       AppendIt: Boolean);
-    function RegistrySeen(const Key: string): Boolean;
-    procedure RegistryAdd(const Key: string);
+    procedure FiltersMutated;
+    function WarnCore(const Msg: string; Category: TClass;
+      const Filename: string; Lineno: Integer;
+      const ModuleName: string; HasReg: Boolean): Boolean;
     procedure WriteOut(const S: string);
     function SourceLine(const Filename: string;
       Lineno: Integer): string;
@@ -285,28 +293,61 @@ begin
   InsertFilter(F, True);
 end;
 
+function SameFilter(const A, B: TWarnFilter): Boolean;
+begin
+  Result := (A.Action = B.Action) and (A.HasMessage = B.HasMessage) and
+    (A.MessagePattern = B.MessagePattern) and (A.Category = B.Category) and
+    (A.HasModule = B.HasModule) and (A.ModulePattern = B.ModulePattern) and
+    (A.Lineno = B.Lineno);
+end;
+
+procedure TWarnRegistry.FiltersMutated;
+begin
+  Inc(FFiltersVersion);
+end;
+
+{ _add_filter: without append, an equal filter is removed and the new
+  one goes first; with append, it is added only if absent. }
 procedure TWarnRegistry.InsertFilter(const F: TWarnFilter;
   AppendIt: Boolean);
 var
-  I: Integer;
+  I, K: Integer;
+  Present: Boolean;
 begin
   if AppendIt then
   begin
-    SetLength(FFilters, Length(FFilters) + 1);
-    FFilters[High(FFilters)] := F;
+    Present := False;
+    for I := 0 to High(FFilters) do
+      if SameFilter(FFilters[I], F) then
+        Present := True;
+    if not Present then
+    begin
+      SetLength(FFilters, Length(FFilters) + 1);
+      FFilters[High(FFilters)] := F;
+    end;
   end
   else
   begin
+    for I := 0 to High(FFilters) do
+      if SameFilter(FFilters[I], F) then
+      begin
+        for K := I to High(FFilters) - 1 do
+          FFilters[K] := FFilters[K + 1];
+        SetLength(FFilters, Length(FFilters) - 1);
+        Break;
+      end;
     SetLength(FFilters, Length(FFilters) + 1);
     for I := High(FFilters) downto 1 do
       FFilters[I] := FFilters[I - 1];
     FFilters[0] := F;
   end;
+  FiltersMutated;
 end;
 
 procedure TWarnRegistry.ResetFilters;
 begin
   FFilters := nil;
+  FiltersMutated;
 end;
 
 procedure TWarnRegistry.SimpleFilter(Action: TWarnAction);
@@ -342,7 +383,7 @@ begin
   if MessagePattern <> '' then
     ReCompile(MessagePattern, RE_IGNORECASE);
   if ModulePattern <> '' then
-    ReCompile(ModulePattern, RE_IGNORECASE);
+    ReCompile(ModulePattern, 0);
   F.Action := Action;
   F.HasMessage := MessagePattern <> '';
   F.MessagePattern := MessagePattern;
@@ -373,6 +414,16 @@ begin
   M.Free;
 end;
 
+{ filterwarnings compiles the module pattern without re.I }
+function ModuleMatchesAtStart(const Pattern, S: string): Boolean;
+var
+  M: TReMatch;
+begin
+  M := ReMatch(Pattern, S, 0);
+  Result := M <> nil;
+  M.Free;
+end;
+
 function TWarnRegistry.MatchAction(const Msg: string;
   Category: TClass; const ModuleName: string;
   Lineno: Integer): TWarnAction;
@@ -390,28 +441,12 @@ begin
     if not IsSubclassOf(Category, F.Category) then
       Continue;
     if F.HasModule and
-      (not RegexMatchesAtStart(F.ModulePattern, ModuleName)) then
+      (not ModuleMatchesAtStart(F.ModulePattern, ModuleName)) then
       Continue;
     if (F.Lineno <> 0) and (F.Lineno <> Lineno) then
       Continue;
     Exit(F.Action);
   end;
-end;
-
-function TWarnRegistry.RegistrySeen(const Key: string): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 0 to High(FRegistry) do
-    if FRegistry[I] = Key then
-      Exit(True);
-end;
-
-procedure TWarnRegistry.RegistryAdd(const Key: string);
-begin
-  SetLength(FRegistry, Length(FRegistry) + 1);
-  FRegistry[High(FRegistry)] := Key;
 end;
 
 function TWarnRegistry.SourceLine(const Filename: string;
@@ -518,81 +553,127 @@ begin
     WriteOut(FormatWarningText(Rec));
 end;
 
+function StrListHas(const L: TStringArray; const Key: string): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(L) do
+    if L[I] = Key then
+      Exit(True);
+end;
+
+procedure StrListAdd(var L: TStringArray; const Key: string);
+begin
+  if StrListHas(L, Key) then
+    Exit;
+  SetLength(L, Length(L) + 1);
+  L[High(L)] := Key;
+end;
+
+{ _warnings.c already_warned(): a registry remembers the filters
+  version it was filled under and is cleared when the filters changed
+  since (this applies to the once-registry too). }
+function AlreadyWarned(var Reg: TStringArray; var RegVersion: Int64;
+  FiltersVersion: Int64; const Key: string; ShouldSet: Boolean): Boolean;
+begin
+  Result := False;
+  if RegVersion <> FiltersVersion then
+  begin
+    Reg := nil;
+    RegVersion := FiltersVersion;
+  end
+  else if StrListHas(Reg, Key) then
+    Exit(True);
+  if ShouldSet then
+    StrListAdd(Reg, Key);
+end;
+
+{ warn_explicit as _warnings.c implements it. HasReg selects the module
+  registry (__warningregistry__); without it (registry=None) there is no
+  per-location memory, 'once' falls back to the once-registry and
+  'module' does not deduplicate. }
+function TWarnRegistry.WarnCore(const Msg: string; Category: TClass;
+  const Filename: string; Lineno: Integer; const ModuleName: string;
+  HasReg: Boolean): Boolean;
+var
+  Action: TWarnAction;
+  Rec: TWarningRecord;
+  Module, CatKey, Key, AltKey: string;
+begin
+  Result := False;
+  if Category = nil then
+    Category := EUserWarning;
+  { module omitted: normalize_module(filename) - '<unknown>' when
+    empty, a trailing lowercase '.py' stripped }
+  Module := ModuleName;
+  if Module = '' then
+  begin
+    Module := Filename;
+    if Module = '' then
+      Module := '<unknown>';
+    if (Length(Module) >= 3) and
+       (Copy(Module, Length(Module) - 2, 3) = '.py') then
+      Module := Copy(Module, 1, Length(Module) - 3);
+  end;
+  CatKey := Category.ClassName;
+  Key := Msg + #0 + CatKey + #0 + IntToStr(Lineno);
+  { update_registry(..., add_zero=0): 'once' and 'module' both use the
+    2-tuple (text, category) key }
+  AltKey := Msg + #0 + CatKey;
+  if HasReg and AlreadyWarned(FRegistry, FRegistryVersion, FFiltersVersion,
+    Key, False) then
+    Exit;
+  Action := MatchAction(Msg, Category, Module, Lineno);
+  if Action = waError then
+    raise TExceptionClass(Category).Create(Msg);
+  if Action = waIgnore then
+    Exit;
+  if Action <> waAlways then
+  begin
+    if HasReg then
+      StrListAdd(FRegistry, Key);
+    case Action of
+      waOnce:
+        if HasReg then
+        begin
+          if AlreadyWarned(FRegistry, FRegistryVersion, FFiltersVersion,
+            AltKey, True) then
+            Exit;
+        end
+        else if AlreadyWarned(FOnceRegistry, FOnceVersion, FFiltersVersion,
+          AltKey, True) then
+          Exit;
+      waModule:
+        if HasReg and AlreadyWarned(FRegistry, FRegistryVersion,
+          FFiltersVersion, AltKey, True) then
+          Exit;
+    end;
+  end;
+  Rec.Message := Msg;
+  Rec.Category := Category;
+  Rec.CategoryName := CategoryDisplayName(Category);
+  Rec.Filename := Filename;
+  Rec.Lineno := Lineno;
+  Rec.ModuleName := Module;
+  ShowWarning(Rec);
+  Result := True;
+end;
+
+{ warn_explicit with the module registry (__warningregistry__). }
 function TWarnRegistry.Warn(const Msg: string;
   Category: TClass; const Filename: string;
   Lineno: Integer; const ModuleName: string): Boolean;
-var
-  Action: TWarnAction;
-  Rec: TWarningRecord;
-  Key: string;
 begin
-  Result := False;
-  if Category = nil then
-    Category := EUserWarning;
-  Action := MatchAction(Msg, Category, ModuleName, Lineno);
-  Rec.Message := Msg;
-  Rec.Category := Category;
-  Rec.CategoryName := CategoryDisplayName(Category);
-  Rec.Filename := Filename;
-  Rec.Lineno := Lineno;
-  Rec.ModuleName := ModuleName;
-  case Action of
-    waIgnore:
-      ;
-    waAlways:
-      begin
-        ShowWarning(Rec);
-        Result := True;
-      end;
-    waDefault, waModule, waOnce:
-      begin
-        case Action of
-          waDefault:
-            Key := Msg + #0 + Rec.CategoryName + #0 +
-              ModuleName + #0 + IntToStr(Lineno);
-          waModule:
-            Key := Msg + #0 + Rec.CategoryName + #0 + ModuleName;
-        else
-          Key := Msg + #0 + Rec.CategoryName;
-        end;
-        if not RegistrySeen(Key) then
-        begin
-          RegistryAdd(Key);
-          ShowWarning(Rec);
-          Result := True;
-        end;
-      end;
-    waError:
-      raise TExceptionClass(Category).Create(Msg);
-  end;
+  Result := WarnCore(Msg, Category, Filename, Lineno, ModuleName, True);
 end;
 
+{ warn_explicit with registry=None. }
 function TWarnRegistry.WarnExplicit(const Msg: string;
   Category: TClass; const Filename: string;
   Lineno: Integer; const ModuleName: string): Boolean;
-var
-  Action: TWarnAction;
-  Rec: TWarningRecord;
 begin
-  Result := False;
-  if Category = nil then
-    Category := EUserWarning;
-  Action := MatchAction(Msg, Category, ModuleName, Lineno);
-  Rec.Message := Msg;
-  Rec.Category := Category;
-  Rec.CategoryName := CategoryDisplayName(Category);
-  Rec.Filename := Filename;
-  Rec.Lineno := Lineno;
-  Rec.ModuleName := ModuleName;
-  case Action of
-    waIgnore:
-      ;
-    waError:
-      raise TExceptionClass(Category).Create(Msg);
-  else
-    ShowWarning(Rec);
-    Result := True;
-  end;
+  Result := WarnCore(Msg, Category, Filename, Lineno, ModuleName, False);
 end;
 
 function TWarnRegistry.FilterCount: Integer;
@@ -629,11 +710,11 @@ function TCatchWarnings.Enter: Pointer;
 begin
   FSavedFilters := System.Copy(FRegistry.FFilters);
   FSavedRecording := FRegistry.FRecording;
+  FRegistry.FiltersMutated;
+  { record=True only redirects output into the log; it does not add
+    an 'always' filter (catch_warnings.__enter__) }
   if FRecord then
-  begin
     FRegistry.FRecording := True;
-    FRegistry.SimpleFilter(waAlways);
-  end;
   Result := Pointer(FRegistry);
 end;
 
@@ -641,6 +722,7 @@ function TCatchWarnings.Exit(const Exc: TContextExcInfo): Boolean;
 begin
   FRegistry.FFilters := FSavedFilters;
   FRegistry.FRecording := FSavedRecording;
+  FRegistry.FiltersMutated;
   Result := False;
 end;
 
