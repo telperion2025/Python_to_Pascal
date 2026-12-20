@@ -112,7 +112,7 @@ REPO_MODULES = {
     "telnetlib": ("TelnetX", "subset", "telnet protocol + VT100 subset; event model; transports behind NetX"),
     "textwrap": ("TextWrap", "full", "TextWrapper wrap/fill + wrap/fill/shorten/dedent/indent on code points with Unicode 15 classes; see NOTICE"),
     "tomllib": ("TomlLib", "subset", "TOML 1.0 core subset; datetimes as canonical text; Int64"),
-    "zoneinfo": ("ZoneInfo", "subset", "TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend"),
+    "zoneinfo": ("ZoneInfo", "subset", "TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; host TZPATH backend (no tzdata package)"),
     "mimetypes": ("Mimetypes", "subset", "CPython 3.12 tables + guess/add/read; no Windows registry; see NOTICE"),
     "netrc": ("Netrc", "subset", "lexer + machine/default/macdef + security check; numeric-uid owner messages"),
     "filecmp": ("FileCmp", "subset", "stat-signature cmp (float mtimes) + cache + dircmp phases/reports; 600 CPython tree-pair goldens; eager phases"),
@@ -173,7 +173,7 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        stringprep struct textwrap timeit tomllib urllib warnings wave zipapp""",
+        stringprep struct textwrap timeit tomllib urllib warnings wave zipapp zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
@@ -181,7 +181,7 @@ for _label, _mods in {
         mailbox mmap numbers os pathlib platform
         select selectors shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading
-        typing wsgiref xml zipfile zoneinfo""",
+        typing wsgiref xml zipfile""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
         multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib
         traceback weakref xmlrpc zipimport""",

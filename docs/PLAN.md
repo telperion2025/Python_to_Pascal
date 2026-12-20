@@ -1037,7 +1037,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   registrations and the alias table); CJK encode error handlers,
   stateful incremental codecs and the iso2022/hz decoders translated
   from the C; 5000 CPython 3.12.13 goldens (src/encodings_goldens.py).
-  5109/5109 tests; encodings promoted from usable to solid.
+  5109/5109 tests; encodings promoted from usable to solid.  **ZoneInfo depth pass 2026-12-20**: 4800 CPython 3.12.13 goldens
+  (src/zoneinfo_goldens.py) over 32 zones embedded as TZif hex, so the
+  test no longer depends on host tzdata; ZoneInfo(key) cache,
+  clear_cache and no_cache ported; not-found message fixed. 4848/4848
+  tests; zoneinfo promoted from usable to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

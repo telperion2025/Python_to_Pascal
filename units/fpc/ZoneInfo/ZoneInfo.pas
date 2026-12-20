@@ -11,8 +11,14 @@ unit ZoneInfo;
   extension for timestamps beyond the last transition.
 
   FPC adaptations (documented in NOTICE):
-    - ZoneInfo values are TZoneInfo records (no instance cache; every
-      Load/Parse returns a fresh value). Python datetime objects are
+    - ZoneInfo values are TZoneInfo records. ZoneInfoLoad is
+      ZoneInfo(key) with its cache: a loaded key is served from the
+      cache until ZoneInfoClearCache/ZoneInfoClearCacheKeys
+      (clear_cache), and ZoneInfoNoCache is no_cache. Records are
+      copied by value, so CPython's weak-reference expiry and 8-entry
+      strong LRU cannot be observed; every loaded key stays cached, as
+      for a program that keeps its zones alive. Python datetime
+      objects are
       DateTimeX.TDateTimeRec plus an explicit Fold parameter
       (DateTimeRec has no fold field).
     - '*Offset'/'*Dst' results are Integer seconds instead of
@@ -114,6 +120,9 @@ function ZoneInfoGetTzPath: TStringArray;
 procedure ZoneInfoResetTzPath(const Paths: array of string);
 function ZoneInfoFromFile(const Path, Key: string): TZoneInfo;
 function ZoneInfoLoad(const Key: string): TZoneInfo;
+function ZoneInfoNoCache(const Key: string): TZoneInfo;
+procedure ZoneInfoClearCache;
+procedure ZoneInfoClearCacheKeys(const OnlyKeys: array of string);
 function ZoneInfoAvailable: TStringArray;
 
 implementation
@@ -1287,6 +1296,23 @@ begin
   Result[3] := '/etc/zoneinfo';
 end;
 
+{ os.path.isabs: posixpath on UNIX; ntpath (3.12) on Windows, where a
+  path is absolute when it starts with a separator or has ':\' at
+  index 1 (after '/' -> '\'). }
+function TzPathIsAbs(const P: string): Boolean;
+{$IFDEF WINDOWS}
+var
+  S: string;
+{$ENDIF}
+begin
+{$IFDEF WINDOWS}
+  S := StringReplace(Copy(P, 1, 3), '/', '\', [rfReplaceAll]);
+  Result := ((Length(S) > 0) and (S[1] = '\')) or (Copy(S, 2, 2) = ':\');
+{$ELSE}
+  Result := (Length(P) > 0) and (P[1] = '/');
+{$ENDIF}
+end;
+
 procedure ZoneInfoResetTzPath(const Paths: array of string);
 var
   I: Integer;
@@ -1294,7 +1320,7 @@ var
 begin
   Msg := '';
   for I := 0 to High(Paths) do
-    if (Length(Paths[I]) = 0) or (Paths[I][1] <> '/') then
+    if not TzPathIsAbs(Paths[I]) then
     begin
       BadName := #10 + '    ' + Paths[I];
       Msg := Msg + BadName;
@@ -1337,7 +1363,29 @@ begin
     Result := Dir + '/' + Key;
 end;
 
-function ZoneInfoLoad(const Key: string): TZoneInfo;
+{ ZoneInfo(key) cache. CPython keeps a weak cache (an instance stays
+  cached while anything references it) plus a strong LRU of 8. A
+  TZoneInfo record is copied by value, so "still referenced" cannot be
+  observed; every loaded key stays cached until ZoneInfoClearCache or
+  ZoneInfoClearCacheKeys, as it would in CPython for a program that
+  keeps its zones alive. }
+var
+  GCacheKeys: TStringArray;
+  GCacheZones: array of TZoneInfo;
+
+function CacheIndex(const Key: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GCacheKeys) do
+    if GCacheKeys[I] = Key then
+      Exit(I);
+  Result := -1;
+end;
+
+{ ZoneInfo.no_cache(key) / _new_instance: always reads the file and
+  leaves the cache alone. }
+function ZoneInfoNoCache(const Key: string): TZoneInfo;
 var
   TzPath: TStringArray;
   I: Integer;
@@ -1354,7 +1402,50 @@ begin
   { CPython's ZoneInfoNotFoundError derives from KeyError, whose
     str() reprs the message argument (hence the quotes). }
   raise EZoneInfoNotFoundError.CreateFmt(
-    'No time zone found with key ''%s''', [Key]);
+    '''No time zone found with key %s''', [Key]);
+end;
+
+{ ZoneInfo(key): the cached instance for key, else a new one that is
+  cached (a failed load caches nothing). }
+function ZoneInfoLoad(const Key: string): TZoneInfo;
+var
+  I: Integer;
+begin
+  I := CacheIndex(Key);
+  if I >= 0 then
+    Exit(GCacheZones[I]);
+  Result := ZoneInfoNoCache(Key);
+  SetLength(GCacheKeys, Length(GCacheKeys) + 1);
+  GCacheKeys[High(GCacheKeys)] := Key;
+  SetLength(GCacheZones, Length(GCacheZones) + 1);
+  GCacheZones[High(GCacheZones)] := Result;
+end;
+
+{ ZoneInfo.clear_cache() }
+procedure ZoneInfoClearCache;
+begin
+  GCacheKeys := nil;
+  GCacheZones := nil;
+end;
+
+{ ZoneInfo.clear_cache(only_keys=...) }
+procedure ZoneInfoClearCacheKeys(const OnlyKeys: array of string);
+var
+  K, I, J: Integer;
+begin
+  for K := 0 to High(OnlyKeys) do
+  begin
+    I := CacheIndex(OnlyKeys[K]);
+    if I < 0 then
+      Continue;
+    for J := I to High(GCacheKeys) - 1 do
+    begin
+      GCacheKeys[J] := GCacheKeys[J + 1];
+      GCacheZones[J] := GCacheZones[J + 1];
+    end;
+    SetLength(GCacheKeys, Length(GCacheKeys) - 1);
+    SetLength(GCacheZones, Length(GCacheZones) - 1);
+  end;
 end;
 
 procedure SortStringsInPlace(var A: TStringArray);

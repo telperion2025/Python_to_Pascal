@@ -7,13 +7,18 @@ program test_ZoneInfo;
   fixtures below are byte strings generated for this test (v2 with
   footer rule; v1-only) and their expected values were produced by
   CPython zoneinfo.from_file on the identical bytes.
-  Exits 0 on success, 1 on failure. }
+  zoneinfo_goldens.inc (src/zoneinfo_goldens.py, CPython 3.12.13):
+  4800 fromtimestamp/local-lookup cases over 24 embedded tzdata zones
+  and 8 synthetic footer-rule zones, so they do not depend on the
+  host's tzdata. Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
   SysUtils, PyTypes, DateTimeX, ZoneInfo;
+
+{$I zoneinfo_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -103,6 +108,162 @@ begin
     (U.Info.Abbrev = Abbr) and (U.UtcTs = ExpUtcTs),
     What + Format(' (got off=%d abbr=%s utc=%d)', [U.Info.UtcOffSec,
       U.Info.Abbrev, U.UtcTs]));
+end;
+
+{ ZoneInfo(key) cache, clear_cache and no_cache. Expected names were
+  printed by CPython 3.12.13 for the same sequence over the same two
+  footer-only TZif files (src/zoneinfo_goldens.py tzif_footer_only of
+  'AAA3' and 'CCC-1'). }
+const
+  CACHE_A_HEX =
+    '545a696632000000000000000000000000000000000000000000000000000000000000000000000100000004ffffd5d0' +
+    '000041414100545a696632000000000000000000000000000000000000000000000000000000000000000000000100' +
+    '000004ffffd5d00000414141000a414141330a';
+  CACHE_B_HEX =
+    '545a69663200000000000000000000000000000000000000000000000000000000000000000000010000000400000e10' +
+    '000043434300545a6966320000000000000000000000000000000000000000000000000000000000000000000001' +
+    '0000000400000e100000434343000a4343432d310a';
+
+procedure TestCache;
+var
+  Dir: string;
+  SavedPath: TStringArray;
+  Raised: Boolean;
+  Msg: string;
+
+  procedure Put(const Hex: string);
+  var
+    F: File;
+    B: string;
+  begin
+    B := HexBytes(Hex);
+    AssignFile(F, Dir + '/Test/Zone');
+    Rewrite(F, 1);
+    BlockWrite(F, B[1], Length(B));
+    CloseFile(F);
+  end;
+
+  function Abbr(const Z: TZoneInfo): string;
+  begin
+    Result := ZoneInfoInfoForLocal(Z, DateTimeCreate(2020, 1, 1, 0, 0, 0, 0),
+      0).Abbrev;
+  end;
+
+begin
+  SavedPath := ZoneInfoGetTzPath;
+  Dir := ExpandFileName(GetTempDir(False)) + 'zi_cache_' +
+    IntToStr(GetProcessID);
+  ForceDirectories(Dir + '/Test');
+  ZoneInfoClearCache;
+  ZoneInfoResetTzPath([Dir]);
+  Put(CACHE_A_HEX);
+  Check(Abbr(ZoneInfoLoad('Test/Zone')) = 'AAA', 'cache first load');
+  Put(CACHE_B_HEX);
+  Check(Abbr(ZoneInfoLoad('Test/Zone')) = 'AAA', 'cache hit after rewrite');
+  Check(Abbr(ZoneInfoNoCache('Test/Zone')) = 'CCC', 'no_cache reads file');
+  Check(Abbr(ZoneInfoLoad('Test/Zone')) = 'AAA', 'no_cache leaves cache');
+  ZoneInfoClearCacheKeys(['Other']);
+  Check(Abbr(ZoneInfoLoad('Test/Zone')) = 'AAA', 'clear other key');
+  ZoneInfoClearCacheKeys(['Test/Zone']);
+  Check(Abbr(ZoneInfoLoad('Test/Zone')) = 'CCC', 'clear only_keys');
+  Put(CACHE_A_HEX);
+  ZoneInfoClearCache;
+  Check(Abbr(ZoneInfoLoad('Test/Zone')) = 'AAA', 'clear_cache');
+  DeleteFile(Dir + '/Test/Zone');
+  Check(Abbr(ZoneInfoLoad('Test/Zone')) = 'AAA', 'cached after delete');
+  ZoneInfoClearCache;
+  Raised := False;
+  Msg := '';
+  try
+    ZoneInfoLoad('Test/Zone');
+  except
+    on E: EZoneInfoNotFoundError do
+    begin
+      Raised := True;
+      Msg := E.Message;
+    end;
+  end;
+  Check(Raised and (Msg = '''No time zone found with key Test/Zone'''),
+    'not found after clear (got ' + Msg + ')');
+  RemoveDir(Dir + '/Test');
+  RemoveDir(Dir);
+  ZoneInfoResetTzPath(SavedPath);
+end;
+
+{ ---- CPython goldens (src/zoneinfo_goldens.py) ---- }
+
+function ZiFields(const S: string): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = #1) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function ZiRun(const Zones: array of TZoneInfo; const Op: string): string;
+var
+  F: TStringArray;
+  Z, I: Integer;
+  R: TZoneLocalResult;
+  U: TZoneUtcResult;
+  Info: TZoneTtInfo;
+begin
+  F := ZiFields(Op);
+  Z := -1;
+  for I := 0 to ZiZoneCount - 1 do
+    if ZiZoneNames[I] = F[1] then
+      Z := I;
+  if F[0] = 'u' then
+  begin
+    { datetime.fromtimestamp(ts, zone) runs fromutc, but the aware
+      result's utcoffset()/dst()/tzname() are looked up again from its
+      wall time and fold, so the golden fields come from that lookup. }
+    R := ZoneInfoUtcToLocal(Zones[Z], StrToInt64(F[2]));
+    Info := ZoneInfoInfoForLocal(Zones[Z], R.Local, R.Fold);
+    Result := Format('%d %d %d %d %d %d %d %d %d %s',
+      [R.Local.Date.Year, R.Local.Date.Month, R.Local.Date.Day,
+       R.Local.Time.Hour, R.Local.Time.Minute, R.Local.Time.Second,
+       R.Fold, Info.UtcOffSec, Info.DstOffSec, Info.Abbrev]);
+  end
+  else
+  begin
+    U := ZoneInfoLocalToUtc(Zones[Z], DateTimeCreate(StrToInt(F[2]),
+      StrToInt(F[3]), StrToInt(F[4]), StrToInt(F[5]), StrToInt(F[6]),
+      StrToInt(F[7]), 0), StrToInt(F[8]));
+    Result := Format('%d %d %s %d', [U.Info.UtcOffSec, U.Info.DstOffSec,
+      U.Info.Abbrev, U.UtcTs]);
+  end;
+end;
+
+procedure TestGoldens;
+var
+  Zones: array of TZoneInfo;
+  I: Integer;
+  Got: string;
+begin
+  Zones := nil;
+  SetLength(Zones, ZiZoneCount);
+  for I := 0 to ZiZoneCount - 1 do
+    Zones[I] := ZoneInfoParseTzif(HexBytes(ZiZoneHex[I]), ZiZoneNames[I]);
+  for I := 0 to ZiGoldenCount - 1 do
+  begin
+    try
+      Got := ZiRun(Zones, ZiGoldenOps[I]);
+    except
+      on E: Exception do
+        Got := 'ERR ' + E.Message;
+    end;
+    Check(Got = ZiGoldenExpected[I], Format('golden %d %s (expected [%s], got [%s])',
+      [I, StringReplace(ZiGoldenOps[I], #1, ' ', [rfReplaceAll]),
+       ZiGoldenExpected[I], Got]));
+  end;
 end;
 
 var
@@ -238,7 +399,7 @@ begin
   except
     on E: EZoneInfoNotFoundError do begin Raised := True; Msg := E.Message; end;
   end;
-  Check(Raised and (Msg = 'No time zone found with key ''No/Such_Zone'''),
+  Check(Raised and (Msg = '''No time zone found with key No/Such_Zone'''),
     'not found golden');
   Raised := False; Msg := '';
   try
@@ -249,6 +410,8 @@ begin
   Check(Raised and (Msg =
     'Paths should be absolute but found the following relative paths:' +
     #10 + '    relative/path'), 'reset tzpath relative golden');
+
+  TestCache;
 
   { system tzdata integration (where present) }
   TzPath := ZoneInfoGetTzPath;
@@ -280,6 +443,8 @@ begin
     end;
     Check(Raised, 'available contains NY, sorted, no posixrules');
   end;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
