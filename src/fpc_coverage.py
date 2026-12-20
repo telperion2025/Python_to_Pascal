@@ -67,7 +67,7 @@ REPO_MODULES = {
     "bisect": ("Bisect", "full", "Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "full", "reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE"),
-    "datetime": ("DateTimeX", "subset", "naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; glibc C-locale strftime; 4000 CPython goldens; no now()/timestamps/replace/combine yet"),
+    "datetime": ("DateTimeX", "subset", "naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; glibc C-locale strftime; isocalendar/ctime/combine/aware timestamps/now(); no local-time timestamps; 5000 CPython goldens"),
     "decimal": ("DecimalX", "subset", "documented context arithmetic subset"),
     "pprint": ("PPrint", "subset", "pformat/saferepr over the full value model (tuple/set/frozenset/bytes/bytearray/underscore_numbers) and TJsonValue; no collections/dataclass kinds; see NOTICE"),
     "cmath": ("CMath", "full", "all functions + constants incl. inf/nan special tables and errno rules; portable fdlibm libm; see NOTICE"),
@@ -170,12 +170,12 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse array base64 binascii bisect calendar cmath cmd collections colorsys configparser contextlib contextvars csv difflib enum filecmp fileinput fnmatch fractions
+    "solid": """argparse array base64 binascii bisect calendar cmath cmd collections colorsys configparser contextlib contextvars csv datetime difflib enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib warnings wave zipapp""",
     "usable": """abc ast code codecs concurrent
-        copy copyreg dataclasses datetime dbm decimal
+        copy copyreg dataclasses dbm decimal
         email encodings
         http inspect logging
         mailbox mmap numbers os pathlib platform

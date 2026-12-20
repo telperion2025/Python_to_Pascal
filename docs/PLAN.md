@@ -1015,6 +1015,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   and _strptime.py over the Re unit; strftime follows glibc's C locale.
   4066/4066 tests. Stays usable until now()/timestamps/replace/combine
   land.
+  **Datetime API pass 2026-12-20**: isocalendar/fromisocalendar, ctime,
+  combine, time.fromisoformat, aware timestamp(), fromtimestamp with a
+  fixed offset (pytime half-even rounding, gmtime), utcfromtimestamp,
+  now()/now(tz)/utcnow()/today() behind a clock hook; 1000 more CPython
+  goldens (5000 total); 5073/5073 tests; datetime promoted from usable
+  to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
