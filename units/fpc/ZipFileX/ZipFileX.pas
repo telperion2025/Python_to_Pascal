@@ -3,23 +3,53 @@ unit ZipFileX;
 { ZipFileX - Free Pascal port of Python's zipfile module
   (subset).
 
-  Translated from CPython Lib/zipfile.py documented behaviour
-  (3.12 branch, SHA 40533a4), probed against real CPython 3.12
-  zipfile on 2026-12-11: archive reading (central directory,
-  zip64 EOCD/extra-field reading, CRC verification, CPython
-  error messages), writing (stored/deflated entries, local +
-  central headers, DOS timestamps, archive comment), and the
-  append mode. Deflate uses the FPC zlib unit; CRC32 comes
-  from GzipX.
+  Translated from CPython 3.12 Lib/zipfile/__init__.py (v3.12.13):
+  ZipInfo (FileHeader, _encodeFilenameFlags, _decodeExtra incl.
+  zip64 and Unicode Path 0x7075 fields, from_file, is_dir, repr),
+  _EndRecData/_EndRecData64 (comment search, prepended data,
+  zip64 records), _strip_extra, _ZipDecrypter (traditional PKWARE
+  encryption), the LZMA method wrappers, _check_compression,
+  _get_compressor/_get_decompressor, _SharedFile, ZipExtFile
+  (buffered read/read1/peek/readline/seek/tell with CRC checking),
+  _ZipWriteFile, and ZipFile (modes r/w/x/a, _RealGetContents,
+  namelist/infolist/printdir/testzip/getinfo/setpassword/comment,
+  read/open for reading and writing, extract/extractall with
+  _sanitize_windows_name, _writecheck, write/writestr/mkdir, close
+  and _write_end_record with zip64 end records).
 
-  Adaptations: archives are handled over a seekable TStream
-  (CreateFromFile / CreateFromStream); there is no streaming
-  read/write API, no encryption, and no bzip2/lzma methods
-  (reading them raises the CPython 'That compression method
-  is not supported' message). Writing never emits zip64
-  records (entries are capped below 4 GiB / 65535 files);
-  reading supports zip64 EOCD and extra fields. Dates for
-  WriteFile come from the file mtime converted as UTC. }
+  Names are PascalCase of the CPython names. Python arguments that
+  take a name or a ZipInfo are split into two methods (Open and
+  OpenInfo, Extract and ExtractInfo, WriteStr and WriteStrInfo,
+  MkDir and MkDirInfo). CPython exceptions map to EZipError
+  subclasses named after them (EBadZipFile, ELargeZipFile,
+  EZipValueError, EZipRuntimeError, EZipNotImplementedError,
+  EZipKeyError, EZipOSError, EZipEOFError); zlib.error is EZipZlibError
+  and lzma.LZMAError surfaces as ELzmaError from the Lzma unit.
+  Error messages are CPython's exception args[0].
+
+  Adaptations (documented in NOTICE):
+    - Bytes (data, comments, extra fields, passwords) are
+      RawByteString strings or TByteArray; file names are UTF-8.
+      Names in archives without the UTF-8 flag are decoded with
+      metadata_encoding (default cp437) through the Codecs and
+      Encodings units.
+    - The file object is a TStream (CreateStream) or a path
+      (Create). Streams are always seekable, so the data
+      descriptor path for unseekable output is not reachable.
+    - ZIP_BZIP2 behaves as in a CPython build without the bz2
+      module ("Compression requires the (missing) bz2 module").
+      ZIP_LZMA needs liblzma (Lzma unit); without it the missing
+      lzma module message is raised the same way.
+    - warnings.warn calls (duplicate names, too-long comments,
+      overlapped entries with equal offsets, empty Unicode path
+      field) are not emitted; the code paths around them are
+      kept.
+    - The ZipFile owns every TZipInfo in its file list, including
+      ones passed to WriteStrInfo/OpenWriteInfo/MkDirInfo, and
+      frees them in its destructor. TZipExtFile/TZipWriteFile
+      objects must be freed before their ZipFile.
+    - PyZipFile, zipfile.Path and the command-line interface are
+      not ported. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -33,334 +63,1120 @@ type
   EZipError = class(Exception);
   EBadZipFile = class(EZipError);
   ELargeZipFile = class(EZipError);
+  EZipValueError = class(EZipError);
+  EZipRuntimeError = class(EZipError);
+  EZipNotImplementedError = class(EZipError);
+  EZipKeyError = class(EZipError);
+  EZipOSError = class(EZipError);
+  EZipEOFError = class(EZipError);
+  EZipZlibError = class(EZipError);
+  EZipAttributeError = class(EZipError);
 
 const
+  ZIP64_LIMIT = (Int64(1) shl 31) - 1;
+  ZIP_FILECOUNT_LIMIT = (1 shl 16) - 1;
+  ZIP_MAX_COMMENT = (1 shl 16) - 1;
+
   ZIP_STORED = 0;
   ZIP_DEFLATED = 8;
+  ZIP_BZIP2 = 12;
+  ZIP_LZMA = 14;
+
+  DEFAULT_VERSION = 20;
+  ZIP64_VERSION = 45;
+  BZIP2_VERSION = 46;
+  LZMA_VERSION = 63;
+  MAX_EXTRACT_VERSION = 63;
+
+  { compresslevel=None }
+  ZIP_LEVEL_NONE = Low(Integer);
+  { FileHeader(zip64=None) }
+  ZIP64_AUTO = -1;
 
 type
   TZipInfo = class
+  private
+    FCRC: UInt32;
+    FHasCRC: Boolean;
+    function GetCRC: UInt32;
+    procedure SetCRC(Value: UInt32);
   public
+    OrigFilename: string;
     Filename: string;
-    FileSize: Int64;
-    CompressSize: Int64;
-    CRC: UInt32;
     Year, Month, Day, Hour, Minute, Second: Integer;
     CompressType: Integer;
-    ExternalAttr: UInt32;
-    InternalAttr: Integer;
+    CompressLevel: Integer;     { _compresslevel }
+    Comment: string;            { bytes }
+    Extra: string;              { bytes }
     CreateSystem: Integer;
+    CreateVersion: Integer;
+    ExtractVersion: Integer;
+    Reserved: Integer;
     FlagBits: Integer;
+    Volume: Integer;
+    InternalAttr: Integer;
+    ExternalAttr: UInt32;
     HeaderOffset: Int64;
-    Comment: string;
-    constructor Create(const Name: string);
+    CompressSize: Int64;
+    FileSize: Int64;
+    RawTime: Integer;           { _raw_time }
+    EndOffset: Int64;           { _end_offset; -1 = None }
+    constructor Create(const AFilename: string = 'NoName');
+    constructor CreateDT(const AFilename: string;
+      AYear, AMonth, ADay, AHour, AMinute, ASecond: Integer);
+    { ZipInfo.from_file; ArcName '' means None }
+    class function FromFile(const AFilename: string;
+      const ArcName: string = '';
+      StrictTimestamps: Boolean = True): TZipInfo;
+    function Repr: string;
+    function FileHeader(Zip64: Integer = ZIP64_AUTO): string;
+    procedure EncodeFilenameFlags(out Name: string;
+      out Flags: Integer);
+    procedure DecodeExtra(FilenameCrc: UInt32);
+    function IsDir: Boolean;
     function DateTimeArray: TIntArray;
+    { hasattr(zinfo, 'CRC'): a new ZipInfo has no CRC until ZipFile sets
+      one; reading CRC before that raises EZipAttributeError }
+    function HasCRC: Boolean;
+    property CRC: UInt32 read GetCRC write SetCRC;
   end;
 
   TZipInfoArray = array of TZipInfo;
 
+  TZipFile = class;
+
+  { _ZipDecrypter }
+  TZipDecrypter = class
+  private
+    FKey0, FKey1, FKey2: UInt32;
+    procedure UpdateKeys(C: Byte);
+  public
+    constructor Create(const Pwd: string);
+    function Decrypt(const Data: string): string;
+  end;
+
+  { compressor objects returned by _get_compressor }
+  TZipCompressor = class
+  public
+    function Compress(const Data: string): string; virtual; abstract;
+    function Flush: string; virtual; abstract;
+  end;
+
+  { decompressor objects returned by _get_decompressor }
+  TZipDecompressor = class
+  public
+    Eof: Boolean;
+    function Decompress(const Data: string;
+      MaxLength: Int64): string; virtual; abstract;
+    function UnconsumedTail: string; virtual;
+    function FlushOut: string; virtual;
+  end;
+
+  { _SharedFile }
+  TZipSharedFile = class
+  private
+    FZip: TZipFile;
+    FPos: Int64;
+  public
+    constructor Create(AZip: TZipFile; APos: Int64);
+    function Tell: Int64;
+    function Seek(Offset: Int64; Whence: Integer = 0): Int64;
+    function Read(N: Int64 = -1): string;
+    procedure Close;
+  end;
+
+  { ZipExtFile }
+  TZipExtFile = class
+  private
+    FFileObj: TZipSharedFile;
+    FPwd: string;
+    FCloseFileObj: Boolean;
+    FCompressType: Integer;
+    FCompressLeft: Int64;
+    FLeft: Int64;
+    FDecompressor: TZipDecompressor;
+    FEof: Boolean;
+    FReadBuffer: string;
+    FOffset: Int64;
+    FMode: string;
+    FName: string;
+    FExpectedCrc: Int64;        { -1 = None }
+    FRunningCrc: UInt32;
+    FSeekable: Boolean;
+    FOrigCompressStart: Int64;
+    FOrigCompressSize: Int64;
+    FOrigFileSize: Int64;
+    FOrigStartCrc: UInt32;
+    FOrigCrc: Int64;
+    FDecrypter: TZipDecrypter;
+    FClosed: Boolean;
+    FConstructed: Boolean;
+    function InitDecrypter: Integer;
+    procedure UpdateCrc(const NewData: string);
+    function Read1Internal(N: Int64): string;
+    function Read2(N: Int64): string;
+  public
+    const
+      MAX_N = 1 shl 30;   { 1 << 31 - 1 in Python is 1 << 30 }
+      MIN_READ_SIZE = 4096;
+      MAX_SEEK_READ = 1 shl 24;
+    constructor Create(AFileObj: TZipSharedFile; const AMode: string;
+      AInfo: TZipInfo; const APwd: string; ACloseFileObj: Boolean);
+    destructor Destroy; override;
+    function Repr: string;
+    function ReadLine(Limit: Int64 = -1): string;
+    function Peek(N: Int64 = 1): string;
+    function Readable: Boolean;
+    function Read(N: Int64 = -1): string;
+    function Read1(N: Int64): string;
+    procedure Close;
+    function Seekable: Boolean;
+    function Seek(Offset: Int64; Whence: Integer = 0): Int64;
+    function Tell: Int64;
+    property Name: string read FName;
+    property Mode: string read FMode;
+    property Closed: Boolean read FClosed;
+  end;
+
+  { _ZipWriteFile }
+  TZipWriteFile = class
+  private
+    FZInfo: TZipInfo;
+    FZip64: Boolean;
+    FZipFile: TZipFile;
+    FCompressor: TZipCompressor;
+    FFileSize: Int64;
+    FCompressSize: Int64;
+    FCrc: UInt32;
+    FClosed: Boolean;
+  public
+    constructor Create(AZipFile: TZipFile; AZInfo: TZipInfo;
+      AZip64: Boolean);
+    destructor Destroy; override;
+    function Writable: Boolean;
+    function Write(const Data: string): Int64;
+    procedure Close;
+    property Closed: Boolean read FClosed;
+  end;
+
+  TZipNameSlot = record
+    Key: string;
+    Info: TZipInfo;
+    Used: Boolean;
+  end;
+
   TZipFile = class
   private
-    FStream: TStream;
+    FFp: TStream;               { self.fp; nil once closed }
+    FRealFp: TStream;           { the file object readers keep using }
     FOwnStream: Boolean;
+    FFilePassed: Boolean;
+    FFilename: string;
     FMode: Char;
     FCompression: Integer;
-    FLevel: Integer;
-    FEntries: TZipInfoArray;
+    FCompressLevel: Integer;
+    FAllowZip64: Boolean;
+    FDidModify: Boolean;
+    FFileList: TZipInfoArray;
+    FFileCount: Integer;
+    FNameSlots: array of TZipNameSlot;
+    FNameUsed: Integer;
+    FPwd: string;
     FComment: string;
-    FClosed: Boolean;
-    FAppendCentralOffset: Int64;
-    FOpenedOk: Boolean;
-    function FindInfo(const Name: string): TZipInfo;
-    procedure ReadCentral;
-    procedure WriteCentral;
-    procedure WriteEntryData(const Info: TZipInfo;
-      const Data: TByteArray);
+    FStrictTimestamps: Boolean;
+    FMetadataEncoding: string;
+    FStartDir: Int64;
+    FFileRefCnt: Integer;
+    FSeekable: Boolean;
+    FWriting: Boolean;
+    procedure Init(Mode: Char; Compression: Integer;
+      AllowZip64: Boolean; CompressLevel: Integer;
+      StrictTimestamps: Boolean; const MetadataEncoding: string);
+    procedure Start;
+    procedure NameMapPut(const Key: string; Info: TZipInfo);
+    procedure AddToList(Info: TZipInfo);
+    procedure RealGetContents;
+    function OpenToWrite(ZInfo: TZipInfo;
+      ForceZip64: Boolean): TZipWriteFile;
+    function ExtractMember(Member: TZipInfo; const TargetPath: string;
+      const Pwd: string): string;
+    procedure WriteCheck(ZInfo: TZipInfo);
+    procedure WriteEndRecord;
+    procedure FpClose;
+    function GetClosed: Boolean;
+    procedure SetComment(const AComment: string);
   public
-    constructor CreateFromFile(const Filename: string;
-      Mode: Char = 'r'; Compression: Integer = ZIP_DEFLATED);
+    { ZipFile(file, mode, compression, allowZip64, compresslevel,
+      strict_timestamps=, metadata_encoding=) over a path }
+    constructor Create(const AFile: string; Mode: Char = 'r';
+      Compression: Integer = ZIP_STORED; AllowZip64: Boolean = True;
+      CompressLevel: Integer = ZIP_LEVEL_NONE;
+      StrictTimestamps: Boolean = True;
+      const MetadataEncoding: string = '');
+    { the same over a file-like TStream (not freed) }
+    constructor CreateStream(AStream: TStream; Mode: Char = 'r';
+      Compression: Integer = ZIP_STORED; AllowZip64: Boolean = True;
+      CompressLevel: Integer = ZIP_LEVEL_NONE;
+      StrictTimestamps: Boolean = True;
+      const MetadataEncoding: string = '');
+    { earlier ZipFileX entry points }
+    constructor CreateFromFile(const AFilename: string;
+      Mode: Char = 'r'; Compression: Integer = ZIP_STORED);
     constructor CreateFromStream(AStream: TStream;
-      Mode: Char = 'r'; Compression: Integer = ZIP_DEFLATED);
+      Mode: Char = 'r'; Compression: Integer = ZIP_STORED);
     constructor CreateFromBytes(const Data: TByteArray);
     destructor Destroy; override;
+
+    function Repr: string;
     procedure NameList(out Names: TStringArray);
     procedure InfoList(out Infos: TZipInfoArray);
+    function Count: Integer;
+    { True when Info is in the file list (and so owned by the ZipFile);
+      a Pascal addition for callers that build TZipInfo objects }
+    function Owns(Info: TZipInfo): Boolean;
+    function PrintDir: string;
+    function TestZip: string;   { '' = None }
     function GetInfo(const Name: string): TZipInfo;
+    procedure SetPassword(const Pwd: string);
+    function Read(const Name: string;
+      const Pwd: string = ''): TByteArray;
+    function ReadInfo(Info: TZipInfo;
+      const Pwd: string = ''): TByteArray;
     function ReadBytes(const Name: string): TByteArray;
     function ReadBytesInfo(const Info: TZipInfo): TByteArray;
-    function TestZip: string;
-    procedure WriteStr(const ArcName: string;
-      const Data: TByteArray;
-      CompressType: Integer = -1);
-    procedure WriteStrInfo(const Info: TZipInfo;
-      const Data: TByteArray);
+    function Open(const Name: string;
+      const Pwd: string = ''): TZipExtFile;
+    function OpenInfo(ZInfo: TZipInfo; const Pwd: string = '';
+      const NameRepr: string = ''): TZipExtFile;
+    function OpenWrite(const Name: string;
+      ForceZip64: Boolean = False): TZipWriteFile;
+    function OpenWriteInfo(ZInfo: TZipInfo;
+      ForceZip64: Boolean = False): TZipWriteFile;
+    { Path '' means os.getcwd() }
+    function Extract(const Member: string; const Path: string = '';
+      const Pwd: string = ''): string;
+    function ExtractInfo(Member: TZipInfo; const Path: string = '';
+      const Pwd: string = ''): string;
+    procedure ExtractAll(const Path: string = '';
+      const Pwd: string = '');
+    procedure ExtractAllMembers(const Members: array of string;
+      const Path: string = ''; const Pwd: string = '');
+    class function SanitizeWindowsName(const ArcName: string;
+      PathSep: Char): string;
+    procedure Write(const AFilename: string; const ArcName: string = '';
+      CompressType: Integer = -1;
+      CompressLevel: Integer = ZIP_LEVEL_NONE);
     procedure WriteFile(const RealPath: string;
       const ArcName: string = '');
+    procedure WriteStr(const ArcName: string; const Data: TByteArray;
+      CompressType: Integer = -1;
+      CompressLevel: Integer = ZIP_LEVEL_NONE);
+    procedure WriteStrInfo(ZInfo: TZipInfo; const Data: TByteArray;
+      CompressType: Integer = -1;
+      CompressLevel: Integer = ZIP_LEVEL_NONE);
+    procedure MkDir(const DirectoryName: string; Mode: Integer = 511);
+    procedure MkDirInfo(ZInfo: TZipInfo);
     procedure Close;
-    function GetClosed: Boolean;
-    function GetComment: string;
-    procedure SetComment(const S: string);
+
     property Closed: Boolean read GetClosed;
-    property ArchiveComment: string read GetComment
-      write SetComment;
-    property Compression: Integer read FCompression
-      write FCompression;
-    property Level: Integer read FLevel write FLevel;
+    property Comment: string read FComment write SetComment;
+    property ArchiveComment: string read FComment write SetComment;
+    property Mode: Char read FMode;
+    property Filename: string read FFilename;
+    property Compression: Integer read FCompression write FCompression;
+    property CompressLevel: Integer read FCompressLevel
+      write FCompressLevel;
+    property Level: Integer read FCompressLevel write FCompressLevel;
+    property StartDir: Int64 read FStartDir;
   end;
+
+function IsZipFile(const AFilename: string): Boolean;
+function IsZipFileStream(AStream: TStream): Boolean;
+procedure CheckCompression(Compression: Integer);
+function GetCompressor(CompressType: Integer;
+  CompressLevel: Integer = ZIP_LEVEL_NONE): TZipCompressor;
+function GetDecompressor(CompressType: Integer): TZipDecompressor;
+function StripExtra(const Extra: string;
+  const XIds: array of Integer): string;
+function SanitizeFilename(const AFilename: string): string;
 
 implementation
 
 uses
-  zlib, GzipX, DateUtils
+  Math, zlib, DateUtils, Codecs, Encodings, Lzma, OsPath, Stat
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
-{ ---- little-endian helpers over byte arrays ---- }
+const
+  { struct sizes }
+  sizeEndCentDir = 22;
+  sizeCentralDir = 46;
+  sizeFileHeader = 30;
+  sizeEndCentDir64Locator = 20;
+  sizeEndCentDir64 = 56;
 
-function Le16(const B: TByteArray; P: Integer): Integer;
+  stringEndArchive = 'PK'#5#6;
+  stringCentralDir = 'PK'#1#2;
+  stringFileHeader = 'PK'#3#4;
+  stringEndArchive64Locator = 'PK'#6#7;
+  stringEndArchive64 = 'PK'#6#6;
+
+  _MASK_ENCRYPTED = 1 shl 0;
+  _MASK_COMPRESS_OPTION_1 = 1 shl 1;
+  _MASK_USE_DATA_DESCRIPTOR = 1 shl 3;
+  _MASK_COMPRESSED_PATCH = 1 shl 5;
+  _MASK_STRONG_ENCRYPTION = 1 shl 6;
+  _MASK_UTF_FILENAME = 1 shl 11;
+
+  _DD_SIGNATURE = $08074b50;
+
+{ ---- byte helpers ---- }
+
+function P8(V: Integer): string;
 begin
-  Result := Integer(B[P]) or (Integer(B[P + 1]) shl 8);
+  Result := Chr(V and $FF);
 end;
 
-function Le32(const B: TByteArray; P: Integer): UInt32;
+function P16(V: Int64): string;
 begin
-  Result := UInt32(B[P]) or (UInt32(B[P + 1]) shl 8) or
-    (UInt32(B[P + 2]) shl 16) or (UInt32(B[P + 3]) shl 24);
+  Result := Chr(V and $FF) + Chr((V shr 8) and $FF);
 end;
 
-function Le64(const B: TByteArray; P: Integer): UInt64;
+function P32(V: Int64): string;
 begin
-  Result := UInt64(Le32(B, P)) or (UInt64(Le32(B, P + 4)) shl 32);
+  Result := Chr(V and $FF) + Chr((V shr 8) and $FF) +
+    Chr((V shr 16) and $FF) + Chr((V shr 24) and $FF);
 end;
 
-procedure Put16(var B: TByteArray; P: Integer; V: Integer);
+function P64(V: Int64): string;
 begin
-  B[P] := Byte(V and $FF);
-  B[P + 1] := Byte((V shr 8) and $FF);
+  Result := P32(V and $FFFFFFFF) + P32((V shr 32) and $FFFFFFFF);
 end;
 
-procedure Put32(var B: TByteArray; P: Integer; V: UInt32);
+{ little-endian unsigned reads, 1-based position }
+function U16(const S: string; P: Integer): Integer;
 begin
-  B[P] := Byte(V and $FF);
-  B[P + 1] := Byte((V shr 8) and $FF);
-  B[P + 2] := Byte((V shr 16) and $FF);
-  B[P + 3] := Byte((V shr 24) and $FF);
+  Result := Ord(S[P]) or (Ord(S[P + 1]) shl 8);
 end;
 
-procedure Put64(var B: TByteArray; P: Integer; V: UInt64);
+function U32(const S: string; P: Integer): Int64;
 begin
-  Put32(B, P, UInt32(V and $FFFFFFFF));
-  Put32(B, P + 4, UInt32(V shr 32));
+  Result := Int64(Ord(S[P])) or (Int64(Ord(S[P + 1])) shl 8) or
+    (Int64(Ord(S[P + 2])) shl 16) or (Int64(Ord(S[P + 3])) shl 24);
 end;
 
-procedure AppendLe16(var B: TByteArray; V: Integer);
+function U64(const S: string; P: Integer): QWord;
 begin
-  SetLength(B, Length(B) + 2);
-  Put16(B, Length(B) - 2, V);
+  Result := QWord(U32(S, P)) or (QWord(U32(S, P + 4)) shl 32);
 end;
 
-procedure AppendLe32(var B: TByteArray; V: UInt32);
-begin
-  SetLength(B, Length(B) + 4);
-  Put32(B, Length(B) - 4, V);
-end;
-
-procedure AppendBytes(var B: TByteArray; const Src: TByteArray);
-var
-  I: Integer;
-begin
-  SetLength(B, Length(B) + Length(Src));
-  for I := 0 to High(Src) do
-    B[Length(B) - Length(Src) + I] := Src[I];
-end;
-
-procedure AppendStrBytes(var B: TByteArray; const S: string);
-var
-  I: Integer;
-begin
-  SetLength(B, Length(B) + Length(S));
-  for I := 1 to Length(S) do
-    B[Length(B) - Length(S) + I - 1] := Byte(Ord(S[I]));
-end;
-
-function StrFromBytes(const B: TByteArray; Start,
-  Count: Integer): string;
-var
-  I: Integer;
+function BytesToStr(const B: TByteArray): string;
 begin
   Result := '';
-  SetLength(Result, Count);
-  for I := 0 to Count - 1 do
-    Result[I + 1] := Chr(B[Start + I]);
+  SetLength(Result, Length(B));
+  if Length(B) > 0 then
+    Move(B[0], Result[1], Length(B));
 end;
 
-function BytesRepr(const B: TByteArray): string;
-var
-  I, V: Integer;
+function StrToBytes(const S: string): TByteArray;
 begin
-  Result := 'b' + Chr(39);
-  for I := 0 to High(B) do
+  Result := nil;
+  SetLength(Result, Length(S));
+  if Length(S) > 0 then
+    Move(S[1], Result[0], Length(S));
+end;
+
+function Crc32Str(const S: string; Crc: UInt32 = 0): UInt32;
+begin
+  if S = '' then
+    Exit(Crc);
+  Result := UInt32(crc32(Crc, pBytef(@S[1]), Length(S)));
+end;
+
+function StartsWith(const S, Prefix: string): Boolean;
+begin
+  Result := Copy(S, 1, Length(Prefix)) = Prefix;
+end;
+
+function EndsWith(const S, Suffix: string): Boolean;
+begin
+  Result := (Length(S) >= Length(Suffix)) and
+    (Copy(S, Length(S) - Length(Suffix) + 1, Length(Suffix)) = Suffix);
+end;
+
+function Max64(A, B: Int64): Int64;
+begin
+  if A > B then Result := A else Result := B;
+end;
+
+function Min64(A, B: Int64): Int64;
+begin
+  if A < B then Result := A else Result := B;
+end;
+
+{ ---- repr helpers ---- }
+
+function Utf8CodePoint(const S: string; var I: Integer): Integer;
+var
+  C, N, K: Integer;
+begin
+  C := Ord(S[I]);
+  if C < $80 then
   begin
-    V := B[I];
-    case V of
-      39: Result := Result + Chr(92) + Chr(39);
-      92: Result := Result + Chr(92) + Chr(92);
-      10: Result := Result + Chr(92) + 'n';
-      13: Result := Result + Chr(92) + 'r';
-      9: Result := Result + Chr(92) + 't';
+    Inc(I);
+    Exit(C);
+  end;
+  if (C and $E0) = $C0 then
+  begin
+    N := 1;
+    Result := C and $1F;
+  end
+  else if (C and $F0) = $E0 then
+  begin
+    N := 2;
+    Result := C and $0F;
+  end
+  else if (C and $F8) = $F0 then
+  begin
+    N := 3;
+    Result := C and $07;
+  end
+  else
+  begin
+    Inc(I);
+    Exit($DC00 + C);   { surrogateescape-style stand-in }
+  end;
+  if I + N > Length(S) then
+  begin
+    Inc(I);
+    Exit($DC00 + C);
+  end;
+  for K := 1 to N do
+    Result := (Result shl 6) or (Ord(S[I + K]) and $3F);
+  Inc(I, N + 1);
+end;
+
+{ repr() of a str held as UTF-8 }
+function PyStrRepr(const S: string): string;
+var
+  Quote: Char;
+  I, Start, Cp: Integer;
+  Body: string;
+begin
+  if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
+    Quote := '"'
+  else
+    Quote := '''';
+  Body := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    Start := I;
+    Cp := Utf8CodePoint(S, I);
+    if Cp = Ord(Quote) then
+      Body := Body + '\' + Quote
+    else if Cp = Ord('\') then
+      Body := Body + '\\'
+    else if Cp = 9 then
+      Body := Body + '\t'
+    else if Cp = 10 then
+      Body := Body + '\n'
+    else if Cp = 13 then
+      Body := Body + '\r'
+    else if (Cp < 32) or ((Cp >= $7F) and (Cp <= $A0)) or (Cp = $AD) then
+      Body := Body + '\x' + LowerCase(IntToHex(Cp, 2))
+    else if (Cp >= $D800) and (Cp <= $DFFF) then
+      Body := Body + '\u' + LowerCase(IntToHex(Cp, 4))
     else
-      if (V >= 32) and (V < 127) then
-        Result := Result + Chr(V)
-      else
-        Result := Result + Format('\x%.2x', [V]);
+      Body := Body + Copy(S, Start, I - Start);
+  end;
+  Result := Quote + Body + Quote;
+end;
+
+{ repr() of a bytes object }
+function PyBytesRepr(const B: string): string;
+var
+  Quote: Char;
+  I, C: Integer;
+  Body: string;
+begin
+  if (Pos('''', B) > 0) and (Pos('"', B) = 0) then
+    Quote := '"'
+  else
+    Quote := '''';
+  Body := '';
+  for I := 1 to Length(B) do
+  begin
+    C := Ord(B[I]);
+    if C = Ord(Quote) then
+      Body := Body + '\' + Quote
+    else if C = Ord('\') then
+      Body := Body + '\\'
+    else if C = 9 then
+      Body := Body + '\t'
+    else if C = 10 then
+      Body := Body + '\n'
+    else if C = 13 then
+      Body := Body + '\r'
+    else if (C < 32) or (C >= 127) then
+      Body := Body + '\x' + LowerCase(IntToHex(C, 2))
+    else
+      Body := Body + Chr(C);
+  end;
+  Result := 'b' + Quote + Body + Quote;
+end;
+
+{ ---- host path library ---- }
+
+var
+  GHostPathLib: TPathLib = nil;
+
+function HostPath: TPathLib;
+begin
+  if GHostPathLib = nil then
+  begin
+    {$IFDEF WINDOWS}
+    GHostPathLib := NtPathLib;
+    {$ELSE}
+    GHostPathLib := PosixPathLib;
+    {$ENDIF}
+  end;
+  Result := GHostPathLib;
+end;
+
+function OsErrorText(const Path: string; Code: Integer;
+  const Text: string): string;
+begin
+  Result := Format('[Errno %d] %s: %s', [Code, Text, PyStrRepr(Path)]);
+end;
+
+{ ---- module functions ---- }
+
+{ _strip_extra }
+function StripExtra(const Extra: string;
+  const XIds: array of Integer): string;
+var
+  Modified, Hit: Boolean;
+  Buffer: string;
+  Start, I, J, XId, XLen, K: Integer;
+begin
+  Modified := False;
+  Buffer := '';
+  Start := 0;
+  I := 0;
+  while I + 4 <= Length(Extra) do
+  begin
+    XId := U16(Extra, I + 1);
+    XLen := U16(Extra, I + 3);
+    J := I + 4 + XLen;
+    Hit := False;
+    for K := 0 to High(XIds) do
+      if XIds[K] = XId then
+        Hit := True;
+    if Hit then
+    begin
+      if I <> Start then
+        Buffer := Buffer + Copy(Extra, Start + 1, I - Start);
+      Start := J;
+      Modified := True;
+    end;
+    I := J;
+  end;
+  if not Modified then
+    Exit(Extra);
+  if Start <> Length(Extra) then
+    Buffer := Buffer + Copy(Extra, Start + 1, MaxInt);
+  Result := Buffer;
+end;
+
+{ _sanitize_filename }
+function SanitizeFilename(const AFilename: string): string;
+var
+  NullByte: Integer;
+begin
+  Result := AFilename;
+  NullByte := Pos(#0, Result);
+  if NullByte > 0 then
+    Result := Copy(Result, 1, NullByte - 1);
+  {$IFDEF WINDOWS}
+  { os.sep is '\' and os.altsep is '/' }
+  Result := StringReplace(Result, '\', '/', [rfReplaceAll]);
+  {$ENDIF}
+end;
+
+type
+  TEndRec = record
+    Signature: string;
+    DiskNumber: Int64;
+    DiskStart: Int64;
+    EntriesThisDisk: Int64;
+    EntriesTotal: Int64;
+    Size: Int64;
+    Offset: Int64;
+    CommentSize: Int64;
+    Comment: string;
+    Location: Int64;
+  end;
+
+{ read up to N bytes from the current position }
+function StreamRead(S: TStream; N: Int64): string;
+var
+  Got: Integer;
+begin
+  Result := '';
+  if N <= 0 then
+    Exit;
+  if N > S.Size - S.Position then
+    N := S.Size - S.Position;
+  if N <= 0 then
+    Exit;
+  SetLength(Result, N);
+  Got := S.Read(Result[1], N);
+  SetLength(Result, Got);
+end;
+
+procedure StreamWrite(S: TStream; const Data: string);
+begin
+  if Data <> '' then
+    S.WriteBuffer(Data[1], Length(Data));
+end;
+
+{ io seek semantics for in-range targets }
+procedure StreamSeek(S: TStream; Offset: Int64; Whence: Integer);
+var
+  Target: Int64;
+begin
+  case Whence of
+    1: Target := S.Position + Offset;
+    2: Target := S.Size + Offset;
+  else
+    Target := Offset;
+  end;
+  if Target < 0 then
+    raise EZipOSError.Create('[Errno 22] Invalid argument');
+  S.Position := Target;
+end;
+
+procedure UnpackEndRec(const Data: string; out E: TEndRec);
+begin
+  E.Signature := Copy(Data, 1, 4);
+  E.DiskNumber := U16(Data, 5);
+  E.DiskStart := U16(Data, 7);
+  E.EntriesThisDisk := U16(Data, 9);
+  E.EntriesTotal := U16(Data, 11);
+  E.Size := U32(Data, 13);
+  E.Offset := U32(Data, 17);
+  E.CommentSize := U16(Data, 21);
+end;
+
+{ _EndRecData64 }
+procedure EndRecData64(FpIn: TStream; Offset: Int64; var EndRec: TEndRec);
+var
+  Data: string;
+  DiskNo, Disks: Int64;
+  RelOff: QWord;
+  ExtraSz: Int64;
+  Sz: QWord;
+begin
+  Offset := Offset - sizeEndCentDir64Locator;
+  if Offset < 0 then
+    Exit;
+  FpIn.Position := Offset;
+  Data := StreamRead(FpIn, sizeEndCentDir64Locator);
+  if Length(Data) <> sizeEndCentDir64Locator then
+    raise EZipOSError.Create('Unknown I/O error');
+  if Copy(Data, 1, 4) <> stringEndArchive64Locator then
+    Exit;
+  DiskNo := U32(Data, 5);
+  RelOff := U64(Data, 9);
+  Disks := U32(Data, 17);
+  if (DiskNo <> 0) or (Disks > 1) then
+    raise EBadZipFile.Create(
+      'zipfiles that span multiple disks are not supported');
+  Offset := Offset - sizeEndCentDir64;
+  if (Offset < 0) or (RelOff > QWord(Offset)) then
+    raise EBadZipFile.Create(
+      'Corrupt zip64 end of central directory locator');
+  FpIn.Position := Int64(RelOff);
+  ExtraSz := Offset - Int64(RelOff);
+  Data := StreamRead(FpIn, sizeEndCentDir64);
+  if Length(Data) <> sizeEndCentDir64 then
+    raise EZipOSError.Create('Unknown I/O error');
+  if (not StartsWith(Data, stringEndArchive64)) and
+    (Int64(RelOff) <> Offset) then
+  begin
+    FpIn.Position := Offset;
+    ExtraSz := 0;
+    Data := StreamRead(FpIn, sizeEndCentDir64);
+    if Length(Data) <> sizeEndCentDir64 then
+      raise EZipOSError.Create('Unknown I/O error');
+  end;
+  if not StartsWith(Data, stringEndArchive64) then
+    raise EBadZipFile.Create(
+      'Zip64 end of central directory record not found');
+  Sz := U64(Data, 5);
+  if (U64(Data, 49) + U64(Data, 41) <> RelOff) or
+    (Int64(Sz) + 12 <> sizeEndCentDir64 + ExtraSz) then
+    raise EBadZipFile.Create(
+      'Corrupt zip64 end of central directory record');
+  EndRec.Signature := Copy(Data, 1, 4);
+  EndRec.DiskNumber := U32(Data, 17);
+  EndRec.DiskStart := U32(Data, 21);
+  EndRec.EntriesThisDisk := Int64(U64(Data, 25));
+  EndRec.EntriesTotal := Int64(U64(Data, 33));
+  EndRec.Size := Int64(U64(Data, 41));
+  EndRec.Offset := Int64(U64(Data, 49));
+  EndRec.Location := Offset - ExtraSz;
+end;
+
+{ _EndRecData: False when no end record is found }
+function EndRecData(FpIn: TStream; out EndRec: TEndRec): Boolean;
+var
+  FileSize, MaxCommentStart: Int64;
+  Data, RecData: string;
+  Start, I: Integer;
+begin
+  Result := False;
+  FileSize := FpIn.Size;
+  if FileSize >= sizeEndCentDir then
+  begin
+    FpIn.Position := FileSize - sizeEndCentDir;
+    Data := StreamRead(FpIn, sizeEndCentDir);
+    if (Length(Data) = sizeEndCentDir) and
+      (Copy(Data, 1, 4) = stringEndArchive) and
+      (Copy(Data, 21, 2) = #0#0) then
+    begin
+      UnpackEndRec(Data, EndRec);
+      EndRec.Comment := '';
+      EndRec.Location := FileSize - sizeEndCentDir;
+      EndRecData64(FpIn, FileSize - sizeEndCentDir, EndRec);
+      Exit(True);
     end;
   end;
-  Result := Result + Chr(39);
-end;
-
-function QuoteRepr(const S: string): string;
-begin
-  Result := Chr(39) + S + Chr(39);
-end;
-
-{ ---- DOS date/time conversion ---- }
-
-procedure DosSplit(DateWord, TimeWord: Integer;
-  Info: TZipInfo);
-begin
-  Info.Year := ((DateWord shr 9) and $7F) + 1980;
-  Info.Month := (DateWord shr 5) and $F;
-  Info.Day := DateWord and $1F;
-  Info.Hour := (TimeWord shr 11) and $1F;
-  Info.Minute := (TimeWord shr 5) and $3F;
-  Info.Second := (TimeWord and $1F) * 2;
-end;
-
-procedure DosJoin(const Info: TZipInfo;
-  out DateWord, TimeWord: Integer);
-var
-  Y, Mo, D, H, Mi, S: Integer;
-begin
-  Y := Info.Year;
-  Mo := Info.Month;
-  D := Info.Day;
-  H := Info.Hour;
-  Mi := Info.Minute;
-  S := Info.Second;
-  if (Y < 1980) or (Y > 2107) or (Mo < 1) or (Mo > 12) or
-    (D < 1) or (D > 31) or (H < 0) or (H > 23) or
-    (Mi < 0) or (Mi > 59) or (S < 0) or (S > 59) then
-    raise EZipError.Create(Format(
-      'Invalid date_time tuple: (%d, %d, %d, %d, %d, %d)',
-      [Y, Mo, D, H, Mi, S]));
-  DateWord := ((Y - 1980) shl 9) or (Mo shl 5) or D;
-  TimeWord := (H shl 11) or (Mi shl 5) or (S div 2);
-end;
-
-{ ---- deflate helpers ---- }
-
-function DeflateRaw(const Data: TByteArray; Level: Integer): TByteArray;
-var
-  Strm: z_stream;
-  Ret, Produced: Integer;
-  Chunk: array[0..16383] of Byte;
-begin
-  Result := nil;
-  FillChar(Strm, SizeOf(Strm), 0);
-  Ret := deflateInit2_(Strm, Level, Z_DEFLATED, -15, 8,
-    Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(Strm));
-  if Ret <> 0 then
-    raise EZipError.Create(Format('deflateInit failed (%d)', [Ret]));
-  try
-    if Length(Data) > 0 then
+  MaxCommentStart := Max64(FileSize - ZIP_MAX_COMMENT - sizeEndCentDir, 0);
+  FpIn.Position := MaxCommentStart;
+  Data := StreamRead(FpIn, ZIP_MAX_COMMENT + sizeEndCentDir);
+  { data.rfind(stringEndArchive) }
+  Start := -1;
+  for I := Length(Data) - 3 downto 1 do
+    if (Data[I] = 'P') and (Data[I + 1] = 'K') and (Data[I + 2] = #5) and
+      (Data[I + 3] = #6) then
     begin
-      Strm.next_in := @Data[0];
-      Strm.avail_in := Length(Data);
+      Start := I - 1;
+      Break;
     end;
-    repeat
-      Strm.next_out := @Chunk[0];
-      Strm.avail_out := SizeOf(Chunk);
-      Ret := deflate(Strm, Z_FINISH);
-      Produced := SizeOf(Chunk) - Strm.avail_out;
-      if Produced > 0 then
-      begin
-        SetLength(Result, Length(Result) + Produced);
-        Move(Chunk[0], Result[Length(Result) - Produced], Produced);
-      end;
-    until Ret = Z_STREAM_END;
-  finally
-    deflateEnd(Strm);
+  if Start >= 0 then
+  begin
+    RecData := Copy(Data, Start + 1, sizeEndCentDir);
+    if Length(RecData) <> sizeEndCentDir then
+      Exit(False);
+    UnpackEndRec(RecData, EndRec);
+    EndRec.Comment := Copy(Data, Start + sizeEndCentDir + 1,
+      EndRec.CommentSize);
+    EndRec.Location := MaxCommentStart + Start;
+    EndRecData64(FpIn, MaxCommentStart + Start, EndRec);
+    Exit(True);
   end;
 end;
 
-function InflateRaw(const Data: TByteArray): TByteArray;
+function IsZipFileStream(AStream: TStream): Boolean;
 var
-  Strm: z_stream;
-  Ret, Produced: Integer;
-  Chunk: array[0..16383] of Byte;
+  E: TEndRec;
 begin
-  Result := nil;
-  FillChar(Strm, SizeOf(Strm), 0);
-  Ret := inflateInit2_(Strm, -15, zlibVersion, SizeOf(Strm));
-  if Ret <> 0 then
-    raise EZipError.Create(Format('inflateInit failed (%d)', [Ret]));
+  { _check_zipfile; is_zipfile also swallows BadZipFile }
   try
-    if Length(Data) > 0 then
-    begin
-      Strm.next_in := @Data[0];
-      Strm.avail_in := Length(Data);
-    end;
-    while True do
-    begin
-      Strm.next_out := @Chunk[0];
-      Strm.avail_out := SizeOf(Chunk);
-      Ret := inflate(Strm, Z_NO_FLUSH);
-      Produced := SizeOf(Chunk) - Strm.avail_out;
-      if Produced > 0 then
-      begin
-        SetLength(Result, Length(Result) + Produced);
-        Move(Chunk[0], Result[Length(Result) - Produced], Produced);
-      end;
-      if Ret = Z_STREAM_END then
-        Break;
-      if Ret = Z_BUF_ERROR then
-      begin
-        if Strm.avail_in = 0 then
-          raise EZipError.Create('Truncated file header');
-        Continue;
-      end;
-      if Ret <> Z_OK then
-        raise EZipError.Create(Format(
-          'Error %d while decompressing data', [Ret]));
-      if (Strm.avail_in = 0) and (Produced = 0) then
-        raise EZipError.Create('Truncated file header');
-    end;
+    Result := EndRecData(AStream, E);
+  except
+    on EZipOSError do
+      Result := False;
+    on EBadZipFile do
+      Result := False;
+  end;
+end;
+
+function IsZipFile(const AFilename: string): Boolean;
+var
+  FS: TFileStream;
+begin
+  Result := False;
+  if not FileExists(AFilename) then
+    Exit;
+  try
+    FS := TFileStream.Create(AFilename, fmOpenRead or fmShareDenyNone);
+  except
+    Exit(False);
+  end;
+  try
+    Result := IsZipFileStream(FS);
   finally
-    inflateEnd(Strm);
+    FS.Free;
   end;
 end;
 
 { ---- ZipInfo ---- }
 
-constructor TZipInfo.Create(const Name: string);
+constructor TZipInfo.Create(const AFilename: string);
+begin
+  CreateDT(AFilename, 1980, 1, 1, 0, 0, 0);
+end;
+
+constructor TZipInfo.CreateDT(const AFilename: string;
+  AYear, AMonth, ADay, AHour, AMinute, ASecond: Integer);
 begin
   inherited Create;
-  Filename := Name;
-  FileSize := 0;
-  CompressSize := 0;
-  CRC := 0;
-  Year := 1980;
-  Month := 1;
-  Day := 1;
-  Hour := 0;
-  Minute := 0;
-  Second := 0;
+  OrigFilename := AFilename;
+  Filename := SanitizeFilename(AFilename);
+  Year := AYear;
+  Month := AMonth;
+  Day := ADay;
+  Hour := AHour;
+  Minute := AMinute;
+  Second := ASecond;
+  if AYear < 1980 then
+    raise EZipValueError.Create(
+      'ZIP does not support timestamps before 1980');
   CompressType := ZIP_STORED;
-  ExternalAttr := UInt32($180) shl 16; { 0o600 << 16 }
-  InternalAttr := 0;
-  CreateSystem := 3;
-  FlagBits := 0;
-  HeaderOffset := 0;
+  CompressLevel := ZIP_LEVEL_NONE;
   Comment := '';
+  Extra := '';
+  {$IFDEF WINDOWS}
+  CreateSystem := 0;
+  {$ELSE}
+  CreateSystem := 3;
+  {$ENDIF}
+  CreateVersion := DEFAULT_VERSION;
+  ExtractVersion := DEFAULT_VERSION;
+  Reserved := 0;
+  FlagBits := 0;
+  Volume := 0;
+  InternalAttr := 0;
+  ExternalAttr := 0;
+  CompressSize := 0;
+  FileSize := 0;
+  EndOffset := -1;
+  HeaderOffset := 0;
+  FHasCRC := False;
+  RawTime := 0;
+end;
+
+function TZipInfo.GetCRC: UInt32;
+begin
+  if not FHasCRC then
+    raise EZipAttributeError.Create(
+      '''ZipInfo'' object has no attribute ''CRC''');
+  Result := FCRC;
+end;
+
+procedure TZipInfo.SetCRC(Value: UInt32);
+begin
+  FCRC := Value;
+  FHasCRC := True;
+end;
+
+function TZipInfo.HasCRC: Boolean;
+begin
+  Result := FHasCRC;
+end;
+
+function CompressorName(T: Integer; out Name: string): Boolean;
+begin
+  Result := True;
+  case T of
+    0: Name := 'store';
+    1: Name := 'shrink';
+    2, 3, 4, 5: Name := 'reduce';
+    6: Name := 'implode';
+    7: Name := 'tokenize';
+    8: Name := 'deflate';
+    9: Name := 'deflate64';
+    10: Name := 'implode';
+    12: Name := 'bzip2';
+    14: Name := 'lzma';
+    18: Name := 'terse';
+    19: Name := 'lz77';
+    97: Name := 'wavpack';
+    98: Name := 'ppmd';
+  else
+    Result := False;
+  end;
+end;
+
+function CompressorNameOr(T: Integer): string;
+begin
+  if not CompressorName(T, Result) then
+    Result := IntToStr(T);
+end;
+
+function TZipInfo.Repr: string;
+var
+  Hi, Lo: UInt32;
+  IsD: Boolean;
+begin
+  Result := '<ZipInfo filename=' + PyStrRepr(Filename);
+  if CompressType <> ZIP_STORED then
+    Result := Result + ' compress_type=' + CompressorNameOr(CompressType);
+  Hi := ExternalAttr shr 16;
+  Lo := ExternalAttr and $FFFF;
+  if Hi <> 0 then
+    Result := Result + ' filemode=' + PyStrRepr(StatFileMode(Integer(Hi)));
+  if Lo <> 0 then
+    Result := Result + ' external_attr=0x' + LowerCase(IntToHex(Lo, 1));
+  IsD := IsDir;
+  if (not IsD) or (FileSize <> 0) then
+    Result := Result + ' file_size=' + IntToStr(FileSize);
+  if ((not IsD) or (CompressSize <> 0)) and
+    ((CompressType <> ZIP_STORED) or (FileSize <> CompressSize)) then
+    Result := Result + ' compress_size=' + IntToStr(CompressSize);
+  Result := Result + '>';
+end;
+
+function TZipInfo.FileHeader(Zip64: Integer): string;
+var
+  DosDate, DosTime: Integer;
+  ACRC: UInt32;
+  ACompressSize, AFileSize: Int64;
+  AExtra, AName: string;
+  MinVersion, AFlagBits: Integer;
+  UseZip64: Boolean;
+begin
+  DosDate := ((Year - 1980) shl 9) or (Month shl 5) or Day;
+  DosTime := (Hour shl 11) or (Minute shl 5) or (Second div 2);
+  if (FlagBits and _MASK_USE_DATA_DESCRIPTOR) <> 0 then
+  begin
+    ACRC := 0;
+    ACompressSize := 0;
+    AFileSize := 0;
+  end
+  else
+  begin
+    ACRC := CRC;
+    ACompressSize := CompressSize;
+    AFileSize := FileSize;
+  end;
+  AExtra := Extra;
+  MinVersion := 0;
+  if Zip64 = ZIP64_AUTO then
+    UseZip64 := (AFileSize > ZIP64_LIMIT) or (ACompressSize > ZIP64_LIMIT)
+  else
+    UseZip64 := Zip64 <> 0;
+  if UseZip64 then
+  begin
+    AExtra := AExtra + P16(1) + P16(16) + P64(AFileSize) +
+      P64(ACompressSize);
+    AFileSize := $FFFFFFFF;
+    ACompressSize := $FFFFFFFF;
+    MinVersion := ZIP64_VERSION;
+  end;
+  if CompressType = ZIP_BZIP2 then
+    MinVersion := Max(BZIP2_VERSION, MinVersion)
+  else if CompressType = ZIP_LZMA then
+    MinVersion := Max(LZMA_VERSION, MinVersion);
+  ExtractVersion := Max(MinVersion, ExtractVersion);
+  CreateVersion := Max(MinVersion, CreateVersion);
+  EncodeFilenameFlags(AName, AFlagBits);
+  Result := stringFileHeader + P8(ExtractVersion) + P8(Reserved) +
+    P16(AFlagBits) + P16(CompressType) + P16(DosTime) + P16(DosDate) +
+    P32(ACRC) + P32(ACompressSize) + P32(AFileSize) +
+    P16(Length(AName)) + P16(Length(AExtra)) + AName + AExtra;
+end;
+
+procedure TZipInfo.EncodeFilenameFlags(out Name: string;
+  out Flags: Integer);
+var
+  I: Integer;
+begin
+  Name := Filename;
+  Flags := FlagBits;
+  for I := 1 to Length(Filename) do
+    if Ord(Filename[I]) >= $80 then
+    begin
+      Flags := FlagBits or _MASK_UTF_FILENAME;
+      Exit;
+    end;
+end;
+
+procedure TZipInfo.DecodeExtra(FilenameCrc: UInt32);
+var
+  AExtra, Data, Field, UpName: string;
+  Tp, Ln: Integer;
+  UpVersion: Integer;
+  UpNameCrc: UInt32;
+begin
+  AExtra := Extra;
+  while Length(AExtra) >= 4 do
+  begin
+    Tp := U16(AExtra, 1);
+    Ln := U16(AExtra, 3);
+    if Ln + 4 > Length(AExtra) then
+      raise EBadZipFile.CreateFmt('Corrupt extra field %s (size=%d)',
+        [LowerCase(IntToHex(Tp, 4)), Ln]);
+    if Tp = $0001 then
+    begin
+      Data := Copy(AExtra, 5, Ln);
+      Field := '';
+      if (QWord(FileSize) = QWord($FFFFFFFFFFFFFFFF)) or
+        (FileSize = $FFFFFFFF) then
+      begin
+        Field := 'File size';
+        if Length(Data) < 8 then
+          raise EBadZipFile.Create('Corrupt zip64 extra field. ' +
+            Field + ' not found.');
+        FileSize := Int64(U64(Data, 1));
+        Data := Copy(Data, 9, MaxInt);
+      end;
+      if CompressSize = $FFFFFFFF then
+      begin
+        Field := 'Compress size';
+        if Length(Data) < 8 then
+          raise EBadZipFile.Create('Corrupt zip64 extra field. ' +
+            Field + ' not found.');
+        CompressSize := Int64(U64(Data, 1));
+        Data := Copy(Data, 9, MaxInt);
+      end;
+      if HeaderOffset = $FFFFFFFF then
+      begin
+        Field := 'Header offset';
+        if Length(Data) < 8 then
+          raise EBadZipFile.Create('Corrupt zip64 extra field. ' +
+            Field + ' not found.');
+        HeaderOffset := Int64(U64(Data, 1));
+      end;
+    end
+    else if Tp = $7075 then
+    begin
+      Data := Copy(AExtra, 5, Ln);
+      if Length(Data) < 5 then
+        raise EBadZipFile.Create(
+          'Corrupt unicode path extra field (0x7075)');
+      UpVersion := Ord(Data[1]);
+      UpNameCrc := UInt32(U32(Data, 2));
+      if (UpVersion = 1) and (UpNameCrc = FilenameCrc) then
+      begin
+        try
+          UpName := CodecDecodeBytes(StrToBytes(Copy(Data, 6, MaxInt)),
+            'utf-8', 'strict');
+        except
+          on ECodecsUnicodeDecodeError do
+            raise EBadZipFile.Create('Corrupt unicode path extra field ' +
+              '(0x7075): invalid utf-8 bytes');
+        end;
+        if UpName <> '' then
+          Filename := SanitizeFilename(UpName);
+        { else: warnings.warn("Empty unicode path extra field") }
+      end;
+    end;
+    AExtra := Copy(AExtra, Ln + 5, MaxInt);
+  end;
+end;
+
+function TZipInfo.IsDir: Boolean;
+begin
+  if EndsWith(Filename, '/') then
+    Exit(True);
+  {$IFDEF WINDOWS}
+  Result := EndsWith(Filename, '\') or EndsWith(Filename, '/');
+  {$ELSE}
+  Result := False;
+  {$ENDIF}
 end;
 
 function TZipInfo.DateTimeArray: TIntArray;
@@ -375,156 +1191,1269 @@ begin
   Result[5] := Second;
 end;
 
-{ ---- stream helpers ---- }
-
-procedure StreamSeekTo(S: TStream; Pos: Int64);
+class function TZipInfo.FromFile(const AFilename: string;
+  const ArcName: string; StrictTimestamps: Boolean): TZipInfo;
+var
+  IsD: Boolean;
+  StMode: UInt32;
+  StSize: Int64;
+  DT: TDateTime;
+  Y, Mo, D, H, Mi, S, Ms: Word;
+  DateArr: array[0..5] of Integer;
+  Arc: string;
+  {$IFDEF UNIX}
+  St: BaseUnix.Stat;
+  {$ENDIF}
+  {$IFDEF WINDOWS}
+  Attr: LongInt;
+  {$ENDIF}
 begin
-  S.Seek(Pos, soFromBeginning);
+  {$IFDEF UNIX}
+  if BaseUnix.FpStat(AFilename, St) <> 0 then
+    raise EZipOSError.Create(OsErrorText(AFilename, 2,
+      'No such file or directory'));
+  StMode := St.st_mode;
+  StSize := St.st_size;
+  DT := UnixToDateTime(St.st_mtime, False);
+  {$ELSE}
+  Attr := FileGetAttr(AFilename);
+  if Attr = -1 then
+    raise EZipOSError.Create(OsErrorText(AFilename, 2,
+      'No such file or directory'));
+  if (Attr and faDirectory) <> 0 then
+  begin
+    StMode := $41FF;
+    StSize := 0;
+    DT := Now;
+    FileAge(AFilename, DT);
+  end
+  else
+  begin
+    if (Attr and faReadOnly) <> 0 then
+      StMode := $8124
+    else
+      StMode := $81B6;
+    with TFileStream.Create(AFilename, fmOpenRead or fmShareDenyNone) do
+    try
+      StSize := Size;
+    finally
+      Free;
+    end;
+    FileAge(AFilename, DT);
+  end;
+  {$ENDIF}
+  IsD := (StMode and $F000) = $4000;
+  DecodeDateTime(DT, Y, Mo, D, H, Mi, S, Ms);
+  DateArr[0] := Y;
+  DateArr[1] := Mo;
+  DateArr[2] := D;
+  DateArr[3] := H;
+  DateArr[4] := Mi;
+  DateArr[5] := S;
+  if (not StrictTimestamps) and (DateArr[0] < 1980) then
+  begin
+    DateArr[0] := 1980; DateArr[1] := 1; DateArr[2] := 1;
+    DateArr[3] := 0; DateArr[4] := 0; DateArr[5] := 0;
+  end
+  else if (not StrictTimestamps) and (DateArr[0] > 2107) then
+  begin
+    DateArr[0] := 2107; DateArr[1] := 12; DateArr[2] := 31;
+    DateArr[3] := 23; DateArr[4] := 59; DateArr[5] := 59;
+  end;
+  if ArcName = '' then
+    Arc := AFilename
+  else
+    Arc := ArcName;
+  Arc := HostPath.NormPath(HostPath.SplitDrive(Arc).Tail);
+  while (Arc <> '') and ((Arc[1] = HostPath.Sep) or
+    ((HostPath.AltSep <> #0) and (Arc[1] = HostPath.AltSep))) do
+    Delete(Arc, 1, 1);
+  if IsD then
+    Arc := Arc + '/';
+  Result := TZipInfo.CreateDT(Arc, DateArr[0], DateArr[1], DateArr[2],
+    DateArr[3], DateArr[4], DateArr[5]);
+  Result.ExternalAttr := (StMode and $FFFF) shl 16;
+  if IsD then
+  begin
+    Result.FileSize := 0;
+    Result.ExternalAttr := Result.ExternalAttr or $10;
+  end
+  else
+    Result.FileSize := StSize;
 end;
 
-function StreamReadBytes(S: TStream; Count: Integer): TByteArray;
+{ ---- _ZipDecrypter ---- }
+
 var
-  Got: Integer;
+  GCrcTable: array[0..255] of UInt32;
+  GCrcTableReady: Boolean = False;
+
+function GenCrc(Crc: UInt32): UInt32;
+var
+  J: Integer;
 begin
-  Result := nil;
-  SetLength(Result, Count);
-  if Count > 0 then
+  for J := 0 to 7 do
+    if (Crc and 1) <> 0 then
+      Crc := (Crc shr 1) xor $EDB88320
+    else
+      Crc := Crc shr 1;
+  Result := Crc;
+end;
+
+function CrcByte(Ch: Byte; Crc: UInt32): UInt32; inline;
+begin
+  Result := (Crc shr 8) xor GCrcTable[(Crc xor Ch) and $FF];
+end;
+
+constructor TZipDecrypter.Create(const Pwd: string);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FKey0 := 305419896;
+  FKey1 := 591751049;
+  FKey2 := 878082192;
+  if not GCrcTableReady then
   begin
-    Got := S.Read(Result[0], Count);
-    SetLength(Result, Got);
+    for I := 0 to 255 do
+      GCrcTable[I] := GenCrc(I);
+    GCrcTableReady := True;
+  end;
+  for I := 1 to Length(Pwd) do
+    UpdateKeys(Ord(Pwd[I]));
+end;
+
+procedure TZipDecrypter.UpdateKeys(C: Byte);
+begin
+  FKey0 := CrcByte(C, FKey0);
+  FKey1 := UInt32((QWord(FKey1) + (FKey0 and $FF)) and $FFFFFFFF);
+  FKey1 := UInt32((QWord(FKey1) * 134775813 + 1) and $FFFFFFFF);
+  FKey2 := CrcByte(FKey1 shr 24, FKey2);
+end;
+
+function TZipDecrypter.Decrypt(const Data: string): string;
+var
+  I: Integer;
+  K: UInt32;
+  C: Byte;
+begin
+  Result := Data;
+  UniqueString(Result);
+  for I := 1 to Length(Data) do
+  begin
+    { ((k * (k ^ 1)) >> 8) & 0xFF needs only the low 16 bits of k }
+    K := (FKey2 or 2) and $FFFF;
+    C := Ord(Data[I]) xor Byte(((K * (K xor 1)) shr 8) and $FF);
+    UpdateKeys(C);
+    Result[I] := Chr(C);
   end;
 end;
 
-function StreamReadAllBytes(S: TStream): TByteArray;
-var
-  StartPos: Int64;
+{ ---- compressors ---- }
+
+function TZipDecompressor.UnconsumedTail: string;
 begin
-  StartPos := S.Position;
+  Result := '';
+end;
+
+function TZipDecompressor.FlushOut: string;
+begin
+  Result := '';
+end;
+
+type
+  { zlib.compressobj(level, DEFLATED, -15) }
+  TZipDeflateCompressor = class(TZipCompressor)
+  private
+    FStrm: z_stream;
+    function Run(const Data: string; FlushMode: Integer): string;
+  public
+    constructor Create(Level: Integer);
+    destructor Destroy; override;
+    function Compress(const Data: string): string; override;
+    function Flush: string; override;
+  end;
+
+  { zlib.decompressobj(-15) }
+  TZipDeflateDecompressor = class(TZipDecompressor)
+  private
+    FStrm: z_stream;
+    FTail: string;
+    FUnused: string;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    function Decompress(const Data: string;
+      MaxLength: Int64): string; override;
+    function UnconsumedTail: string; override;
+    function FlushOut: string; override;
+  end;
+
+  { zipfile.LZMACompressor }
+  TZipLzmaCompressor = class(TZipCompressor)
+  private
+    FComp: TLzmaCompressor;
+    function InitComp: string;
+  public
+    destructor Destroy; override;
+    function Compress(const Data: string): string; override;
+    function Flush: string; override;
+  end;
+
+  { zipfile.LZMADecompressor }
+  TZipLzmaDecompressor = class(TZipDecompressor)
+  private
+    FDecomp: TLzmaDecompressor;
+    FUnconsumed: string;
+  public
+    destructor Destroy; override;
+    function Decompress(const Data: string;
+      MaxLength: Int64): string; override;
+  end;
+
+procedure RaiseZlib(Err: Integer; const Msg: string; const Strm: z_stream);
+var
+  ZMsg: string;
+begin
+  ZMsg := '';
+  if Err = Z_VERSION_ERROR then
+    ZMsg := 'library version mismatch';
+  if (ZMsg = '') and (Strm.msg <> nil) then
+    ZMsg := StrPas(PChar(Strm.msg));
+  if ZMsg = '' then
+    case Err of
+      Z_BUF_ERROR: ZMsg := 'incomplete or truncated stream';
+      Z_STREAM_ERROR: ZMsg := 'inconsistent stream state';
+      Z_DATA_ERROR: ZMsg := 'invalid input data';
+    end;
+  if ZMsg = '' then
+    raise EZipZlibError.CreateFmt('Error %d %s', [Err, Msg])
+  else
+    raise EZipZlibError.CreateFmt('Error %d %s: %s', [Err, Msg, ZMsg]);
+end;
+
+constructor TZipDeflateCompressor.Create(Level: Integer);
+var
+  Err: Integer;
+begin
+  inherited Create;
+  FillChar(FStrm, SizeOf(FStrm), 0);
+  Err := deflateInit2_(FStrm, Level, Z_DEFLATED, -15, 8,
+    Z_DEFAULT_STRATEGY, zlibVersion, SizeOf(FStrm));
+  if Err = Z_STREAM_ERROR then
+    raise EZipValueError.Create('Invalid initialization option');
+  if Err <> Z_OK then
+    RaiseZlib(Err, 'while creating compression object', FStrm);
+end;
+
+destructor TZipDeflateCompressor.Destroy;
+begin
+  deflateEnd(FStrm);
+  inherited Destroy;
+end;
+
+function TZipDeflateCompressor.Run(const Data: string;
+  FlushMode: Integer): string;
+var
+  Chunk: array[0..65535] of Byte;
+  Err, Produced: Integer;
+begin
+  Result := '';
+  if Data <> '' then
+  begin
+    FStrm.next_in := pBytef(@Data[1]);
+    FStrm.avail_in := Length(Data);
+  end
+  else
+  begin
+    FStrm.next_in := nil;
+    FStrm.avail_in := 0;
+  end;
+  repeat
+    FStrm.next_out := @Chunk[0];
+    FStrm.avail_out := SizeOf(Chunk);
+    Err := deflate(FStrm, FlushMode);
+    if (Err <> Z_OK) and (Err <> Z_BUF_ERROR) and (Err <> Z_STREAM_END) then
+      RaiseZlib(Err, 'while compressing data', FStrm);
+    Produced := SizeOf(Chunk) - FStrm.avail_out;
+    if Produced > 0 then
+    begin
+      SetLength(Result, Length(Result) + Produced);
+      Move(Chunk[0], Result[Length(Result) - Produced + 1], Produced);
+    end;
+  until FStrm.avail_out <> 0;
+end;
+
+function TZipDeflateCompressor.Compress(const Data: string): string;
+begin
+  Result := Run(Data, Z_NO_FLUSH);
+end;
+
+function TZipDeflateCompressor.Flush: string;
+begin
+  Result := Run('', Z_FINISH);
+end;
+
+constructor TZipDeflateDecompressor.Create;
+var
+  Err: Integer;
+begin
+  inherited Create;
+  FillChar(FStrm, SizeOf(FStrm), 0);
+  Err := inflateInit2_(FStrm, -15, zlibVersion, SizeOf(FStrm));
+  if Err <> Z_OK then
+    RaiseZlib(Err, 'while creating decompression object', FStrm);
+  FTail := '';
+  FUnused := '';
+end;
+
+destructor TZipDeflateDecompressor.Destroy;
+begin
+  inflateEnd(FStrm);
+  inherited Destroy;
+end;
+
+{ zlib Decompress.decompress(data, max_length) }
+function TZipDeflateDecompressor.Decompress(const Data: string;
+  MaxLength: Int64): string;
+var
+  Buf: string;
+  Err, Want: Integer;
+  OutLen: Int64;
+  InStr: string;
+begin
+  Result := '';
+  InStr := Data;
+  if InStr <> '' then
+  begin
+    FStrm.next_in := pBytef(@InStr[1]);
+    FStrm.avail_in := Length(InStr);
+  end
+  else
+  begin
+    FStrm.next_in := nil;
+    FStrm.avail_in := 0;
+  end;
+  OutLen := 0;
+  Err := Z_OK;
+  Buf := '';
+  repeat
+    if MaxLength > 0 then
+      Want := Integer(Min64(MaxLength - OutLen, 65536))
+    else
+      Want := 65536;
+    if Want <= 0 then
+      Break;
+    SetLength(Buf, Want);
+    FStrm.next_out := pBytef(@Buf[1]);
+    FStrm.avail_out := Want;
+    Err := inflate(FStrm, Z_SYNC_FLUSH);
+    if (Err <> Z_OK) and (Err <> Z_BUF_ERROR) and (Err <> Z_STREAM_END) then
+      RaiseZlib(Err, 'while decompressing data', FStrm);
+    Want := Want - Integer(FStrm.avail_out);
+    Result := Result + Copy(Buf, 1, Want);
+    OutLen := OutLen + Want;
+    if Err = Z_STREAM_END then
+      Break;
+    if (FStrm.avail_out <> 0) then
+      Break;   { input exhausted }
+  until (MaxLength > 0) and (OutLen >= MaxLength);
+  { save_unconsumed_input }
+  if Err = Z_STREAM_END then
+  begin
+    FUnused := FUnused + Copy(InStr, Length(InStr) -
+      Integer(FStrm.avail_in) + 1, FStrm.avail_in);
+    FTail := '';
+    Eof := True;
+  end
+  else
+    FTail := Copy(InStr, Length(InStr) - Integer(FStrm.avail_in) + 1,
+      FStrm.avail_in);
+end;
+
+function TZipDeflateDecompressor.UnconsumedTail: string;
+begin
+  Result := FTail;
+end;
+
+function TZipDeflateDecompressor.FlushOut: string;
+begin
+  if Eof or (FTail = '') then
+    Exit('');
+  Result := Decompress(FTail, 0);
+end;
+
+function LzmaAvailable: Boolean;
+begin
+  try
+    LzmaLibVersion;
+    Result := True;
+  except
+    on ELzmaError do
+      Result := False;
+  end;
+end;
+
+function Lzma1Filter(Lc, Lp, Pb: Integer; DictSize: UInt32): TLzmaFilter;
+begin
+  FillChar(Result, SizeOf(Result), 0);
+  Result.Id := FILTER_LZMA1;
+  Result.Preset := PRESET_DEFAULT;
+  Result.DictSize := DictSize;
+  Result.Lc := Lc;
+  Result.Lp := Lp;
+  Result.Pb := Pb;
+  Result.Mode := -1;
+  Result.NiceLen := -1;
+  Result.Mf := -1;
+end;
+
+{ lzma._decode_filter_properties(FILTER_LZMA1, props) }
+function DecodeLzma1Props(const Props: string): TLzmaFilter;
+var
+  B, Lc, Lp, Pb: Integer;
+begin
+  if Length(Props) <> 5 then
+    raise ELzmaError.Create('Invalid or unsupported options');
+  B := Ord(Props[1]);
+  if B > (4 * 5 + 4) * 9 + 8 then
+    raise ELzmaError.Create('Invalid or unsupported options');
+  Pb := B div (9 * 5);
+  B := B - Pb * 9 * 5;
+  Lp := B div 9;
+  Lc := B - Lp * 9;
+  if Lc + Lp > 4 then
+    raise ELzmaError.Create('Invalid or unsupported options');
+  Result := Lzma1Filter(Lc, Lp, Pb, UInt32(U32(Props, 2)));
+end;
+
+function TZipLzmaCompressor.InitComp: string;
+var
+  Props: string;
+  Filters: TLzmaFilterArray;
+begin
+  { lzma._encode_filter_properties with id FILTER_LZMA1: the
+    LZMA_PRESET_DEFAULT options lc=3 lp=0 pb=2 dict_size=8 MiB }
+  Props := Chr((2 * 5 + 0) * 9 + 3) + P32(8 * 1024 * 1024);
+  Filters := nil;
+  SetLength(Filters, 1);
+  Filters[0] := DecodeLzma1Props(Props);
+  FComp := TLzmaCompressor.Create(FORMAT_RAW, -1, -1, Filters);
+  Result := P8(9) + P8(4) + P16(Length(Props)) + Props;
+end;
+
+destructor TZipLzmaCompressor.Destroy;
+begin
+  FComp.Free;
+  inherited Destroy;
+end;
+
+function TZipLzmaCompressor.Compress(const Data: string): string;
+var
+  Header: string;
+begin
+  Header := '';
+  if FComp = nil then
+    Header := InitComp;
+  Result := Header + BytesToStr(FComp.Compress(StrToBytes(Data)));
+end;
+
+function TZipLzmaCompressor.Flush: string;
+var
+  Header: string;
+begin
+  Header := '';
+  if FComp = nil then
+    Header := InitComp;
+  Result := Header + BytesToStr(FComp.Flush);
+end;
+
+destructor TZipLzmaDecompressor.Destroy;
+begin
+  FDecomp.Free;
+  inherited Destroy;
+end;
+
+function TZipLzmaDecompressor.Decompress(const Data: string;
+  MaxLength: Int64): string;
+var
+  PSize: Integer;
+  Filters: TLzmaFilterArray;
+  D: string;
+begin
+  D := Data;
+  if FDecomp = nil then
+  begin
+    FUnconsumed := FUnconsumed + D;
+    if Length(FUnconsumed) <= 4 then
+      Exit('');
+    PSize := U16(FUnconsumed, 3);
+    if Length(FUnconsumed) <= 4 + PSize then
+      Exit('');
+    Filters := nil;
+    SetLength(Filters, 1);
+    Filters[0] := DecodeLzma1Props(Copy(FUnconsumed, 5, PSize));
+    FDecomp := TLzmaDecompressor.Create(FORMAT_RAW, 0, Filters);
+    D := Copy(FUnconsumed, 5 + PSize, MaxInt);
+    FUnconsumed := '';
+  end;
+  Result := BytesToStr(FDecomp.Decompress(StrToBytes(D)));
+  Eof := FDecomp.Eof;
+end;
+
+{ _check_compression }
+procedure CheckCompression(Compression: Integer);
+begin
+  if Compression = ZIP_STORED then
+    Exit
+  else if Compression = ZIP_DEFLATED then
+    Exit
+  else if Compression = ZIP_BZIP2 then
+    raise EZipRuntimeError.Create(
+      'Compression requires the (missing) bz2 module')
+  else if Compression = ZIP_LZMA then
+  begin
+    if not LzmaAvailable then
+      raise EZipRuntimeError.Create(
+        'Compression requires the (missing) lzma module');
+  end
+  else
+    raise EZipNotImplementedError.Create(
+      'That compression method is not supported');
+end;
+
+{ _get_compressor }
+function GetCompressor(CompressType: Integer;
+  CompressLevel: Integer): TZipCompressor;
+begin
+  if CompressType = ZIP_DEFLATED then
+  begin
+    if CompressLevel <> ZIP_LEVEL_NONE then
+      Exit(TZipDeflateCompressor.Create(CompressLevel));
+    Exit(TZipDeflateCompressor.Create(Z_DEFAULT_COMPRESSION));
+  end
+  else if CompressType = ZIP_LZMA then
+    Exit(TZipLzmaCompressor.Create);
   Result := nil;
-  SetLength(Result, S.Size - StartPos);
-  if Length(Result) > 0 then
-    S.ReadBuffer(Result[0], Length(Result));
+end;
+
+{ _get_decompressor }
+function GetDecompressor(CompressType: Integer): TZipDecompressor;
+var
+  Descr: string;
+begin
+  CheckCompression(CompressType);
+  if CompressType = ZIP_STORED then
+    Result := nil
+  else if CompressType = ZIP_DEFLATED then
+    Result := TZipDeflateDecompressor.Create
+  else if CompressType = ZIP_LZMA then
+    Result := TZipLzmaDecompressor.Create
+  else
+  begin
+    if CompressorName(CompressType, Descr) then
+      raise EZipNotImplementedError.CreateFmt('compression type %d (%s)',
+        [CompressType, Descr])
+    else
+      raise EZipNotImplementedError.CreateFmt('compression type %d',
+        [CompressType]);
+  end;
+end;
+
+{ ---- _SharedFile ---- }
+
+constructor TZipSharedFile.Create(AZip: TZipFile; APos: Int64);
+begin
+  inherited Create;
+  FZip := AZip;
+  FPos := APos;
+end;
+
+function TZipSharedFile.Tell: Int64;
+begin
+  Result := FPos;
+end;
+
+function TZipSharedFile.Seek(Offset: Int64; Whence: Integer): Int64;
+begin
+  if FZip.FWriting then
+    raise EZipValueError.Create('Can''t reposition in the ZIP file ' +
+      'while there is an open writing handle on it. Close the writing ' +
+      'handle before trying to read.');
+  FZip.FRealFp.Position := FPos;
+  StreamSeek(FZip.FRealFp, Offset, Whence);
+  FPos := FZip.FRealFp.Position;
+  Result := FPos;
+end;
+
+function TZipSharedFile.Read(N: Int64): string;
+begin
+  if FZip.FWriting then
+    raise EZipValueError.Create('Can''t read from the ZIP file while ' +
+      'there is an open writing handle on it. Close the writing handle ' +
+      'before trying to read.');
+  FZip.FRealFp.Position := FPos;
+  if N < 0 then
+    N := FZip.FRealFp.Size;
+  Result := StreamRead(FZip.FRealFp, N);
+  FPos := FZip.FRealFp.Position;
+end;
+
+procedure TZipSharedFile.Close;
+begin
+  if FZip <> nil then
+  begin
+    FZip.FpClose;
+    FZip := nil;
+  end;
+end;
+
+{ ---- ZipExtFile ---- }
+
+constructor TZipExtFile.Create(AFileObj: TZipSharedFile;
+  const AMode: string; AInfo: TZipInfo; const APwd: string;
+  ACloseFileObj: Boolean);
+var
+  CheckByte, H: Integer;
+begin
+  inherited Create;
+  FFileObj := AFileObj;
+  FPwd := APwd;
+  FCloseFileObj := ACloseFileObj;
+  FCompressType := AInfo.CompressType;
+  FCompressLeft := AInfo.CompressSize;
+  FLeft := AInfo.FileSize;
+  FDecompressor := GetDecompressor(FCompressType);
+  FEof := False;
+  FReadBuffer := '';
+  FOffset := 0;
+  FMode := AMode;
+  FName := AInfo.Filename;
+  if AInfo.HasCRC then
+    FExpectedCrc := AInfo.CRC
+  else
+    FExpectedCrc := -1;
+  FRunningCrc := 0;
+  FSeekable := True;
+  FOrigCompressStart := AFileObj.Tell;
+  FOrigCompressSize := AInfo.CompressSize;
+  FOrigFileSize := AInfo.FileSize;
+  FOrigStartCrc := FRunningCrc;
+  FOrigCrc := FExpectedCrc;
+  FDecrypter := nil;
+  if APwd <> '' then
+  begin
+    if (AInfo.FlagBits and _MASK_USE_DATA_DESCRIPTOR) <> 0 then
+      CheckByte := (AInfo.RawTime shr 8) and $FF
+    else
+      CheckByte := (AInfo.CRC shr 24) and $FF;
+    H := InitDecrypter;
+    if H <> CheckByte then
+      raise EZipRuntimeError.Create('Bad password for file ' +
+        PyStrRepr(AInfo.OrigFilename));
+  end;
+  FConstructed := True;
+end;
+
+destructor TZipExtFile.Destroy;
+begin
+  { a failed constructor leaves the shared file to the caller, as
+    ZipFile.open closes zef_file itself }
+  if FConstructed then
+  begin
+    if not FClosed then
+      Close;
+    FFileObj.Free;
+  end;
+  FDecompressor.Free;
+  FDecrypter.Free;
+  inherited Destroy;
+end;
+
+function TZipExtFile.InitDecrypter: Integer;
+var
+  Header: string;
+begin
+  FDecrypter.Free;
+  FDecrypter := TZipDecrypter.Create(FPwd);
+  Header := FFileObj.Read(12);
+  FCompressLeft := FCompressLeft - 12;
+  Header := FDecrypter.Decrypt(Header);
+  if Length(Header) < 12 then
+    raise EZipError.Create('index out of range');
+  Result := Ord(Header[12]);
+end;
+
+function TZipExtFile.Repr: string;
+begin
+  Result := '<zipfile.ZipExtFile';
+  if not FClosed then
+  begin
+    Result := Result + ' name=' + PyStrRepr(FName) + ' mode=' +
+      PyStrRepr(FMode);
+    if FCompressType <> ZIP_STORED then
+      Result := Result + ' compress_type=' +
+        CompressorNameOr(FCompressType);
+  end
+  else
+    Result := Result + ' [closed]';
+  Result := Result + '>';
+end;
+
+function TZipExtFile.ReadLine(Limit: Int64): string;
+var
+  I, N: Int64;
+  ReadAhead, B: string;
+  NReadAhead: Int64;
+begin
+  if Limit < 0 then
+  begin
+    { shortcut: newline already in the buffer }
+    I := 0;
+    for N := FOffset + 1 to Length(FReadBuffer) do
+      if FReadBuffer[N] = #10 then
+      begin
+        I := N;
+        Break;
+      end;
+    if I > 0 then
+    begin
+      Result := Copy(FReadBuffer, FOffset + 1, I - FOffset);
+      FOffset := I;
+      Exit;
+    end;
+  end;
+  { io.BufferedIOBase.readline (IOBase readline over peek/read) }
+  Result := '';
+  while (Limit < 0) or (Length(Result) < Limit) do
+  begin
+    NReadAhead := 1;
+    ReadAhead := Peek(1);
+    if ReadAhead <> '' then
+    begin
+      N := 0;
+      while True do
+      begin
+        if (N >= Length(ReadAhead)) or ((Limit >= 0) and (N >= Limit)) then
+          Break;
+        Inc(N);
+        if ReadAhead[N] = #10 then
+          Break;
+      end;
+      NReadAhead := N;
+    end;
+    B := Read(NReadAhead);
+    if B = '' then
+      Break;
+    Result := Result + B;
+    if Result[Length(Result)] = #10 then
+      Break;
+  end;
+end;
+
+function TZipExtFile.Peek(N: Int64): string;
+var
+  Chunk: string;
+begin
+  if N > Length(FReadBuffer) - FOffset then
+  begin
+    Chunk := Read(N);
+    if Length(Chunk) > FOffset then
+    begin
+      FReadBuffer := Chunk + Copy(FReadBuffer, FOffset + 1, MaxInt);
+      FOffset := 0;
+    end
+    else
+      FOffset := FOffset - Length(Chunk);
+  end;
+  Result := Copy(FReadBuffer, FOffset + 1, 512);
+end;
+
+function TZipExtFile.Readable: Boolean;
+begin
+  if FClosed then
+    raise EZipValueError.Create('I/O operation on closed file.');
+  Result := True;
+end;
+
+function TZipExtFile.Read(N: Int64): string;
+var
+  EndPos: Int64;
+  Data: string;
+begin
+  if FClosed then
+    raise EZipValueError.Create('read from closed file.');
+  if N < 0 then
+  begin
+    Result := Copy(FReadBuffer, FOffset + 1, MaxInt);
+    FReadBuffer := '';
+    FOffset := 0;
+    while not FEof do
+      Result := Result + Read1Internal(MAX_N);
+    Exit;
+  end;
+  EndPos := N + FOffset;
+  if EndPos < Length(FReadBuffer) then
+  begin
+    Result := Copy(FReadBuffer, FOffset + 1, N);
+    FOffset := EndPos;
+    Exit;
+  end;
+  N := EndPos - Length(FReadBuffer);
+  Result := Copy(FReadBuffer, FOffset + 1, MaxInt);
+  FReadBuffer := '';
+  FOffset := 0;
+  while (N > 0) and not FEof do
+  begin
+    Data := Read1Internal(N);
+    if N < Length(Data) then
+    begin
+      FReadBuffer := Data;
+      FOffset := N;
+      Result := Result + Copy(Data, 1, N);
+      Break;
+    end;
+    Result := Result + Data;
+    N := N - Length(Data);
+  end;
+end;
+
+procedure TZipExtFile.UpdateCrc(const NewData: string);
+begin
+  if FExpectedCrc < 0 then
+    Exit;
+  FRunningCrc := Crc32Str(NewData, FRunningCrc);
+  if FEof and (Int64(FRunningCrc) <> FExpectedCrc) then
+    raise EBadZipFile.Create('Bad CRC-32 for file ' + PyStrRepr(FName));
+end;
+
+function TZipExtFile.Read1(N: Int64): string;
+var
+  EndPos: Int64;
+  Data: string;
+begin
+  if N < 0 then
+  begin
+    Result := Copy(FReadBuffer, FOffset + 1, MaxInt);
+    FReadBuffer := '';
+    FOffset := 0;
+    while not FEof do
+    begin
+      Data := Read1Internal(MAX_N);
+      if Data <> '' then
+      begin
+        Result := Result + Data;
+        Break;
+      end;
+    end;
+    Exit;
+  end;
+  EndPos := N + FOffset;
+  if EndPos < Length(FReadBuffer) then
+  begin
+    Result := Copy(FReadBuffer, FOffset + 1, N);
+    FOffset := EndPos;
+    Exit;
+  end;
+  N := EndPos - Length(FReadBuffer);
+  Result := Copy(FReadBuffer, FOffset + 1, MaxInt);
+  FReadBuffer := '';
+  FOffset := 0;
+  if N > 0 then
+    while not FEof do
+    begin
+      Data := Read1Internal(N);
+      if N < Length(Data) then
+      begin
+        FReadBuffer := Data;
+        FOffset := N;
+        Result := Result + Copy(Data, 1, N);
+        Break;
+      end;
+      if Data <> '' then
+      begin
+        Result := Result + Data;
+        Break;
+      end;
+    end;
+end;
+
+{ _read1 }
+function TZipExtFile.Read1Internal(N: Int64): string;
+var
+  Data: string;
+begin
+  if FEof or (N <= 0) then
+    Exit('');
+  if FCompressType = ZIP_DEFLATED then
+  begin
+    Data := FDecompressor.UnconsumedTail;
+    if N > Length(Data) then
+      Data := Data + Read2(N - Length(Data));
+  end
+  else
+    Data := Read2(N);
+  if FCompressType = ZIP_STORED then
+    FEof := FCompressLeft <= 0
+  else if FCompressType = ZIP_DEFLATED then
+  begin
+    N := Max64(N, MIN_READ_SIZE);
+    Data := FDecompressor.Decompress(Data, N);
+    FEof := FDecompressor.Eof or ((FCompressLeft <= 0) and
+      (FDecompressor.UnconsumedTail = ''));
+    if FEof then
+      Data := Data + FDecompressor.FlushOut;
+  end
+  else
+  begin
+    Data := FDecompressor.Decompress(Data, -1);
+    FEof := FDecompressor.Eof or (FCompressLeft <= 0);
+  end;
+  if FLeft < Length(Data) then
+    Data := Copy(Data, 1, Max64(FLeft, 0));
+  FLeft := FLeft - Length(Data);
+  if FLeft <= 0 then
+    FEof := True;
+  UpdateCrc(Data);
+  Result := Data;
+end;
+
+{ _read2 }
+function TZipExtFile.Read2(N: Int64): string;
+begin
+  if FCompressLeft <= 0 then
+    Exit('');
+  N := Max64(N, MIN_READ_SIZE);
+  N := Min64(N, FCompressLeft);
+  Result := FFileObj.Read(N);
+  FCompressLeft := FCompressLeft - Length(Result);
+  if Result = '' then
+    raise EZipEOFError.Create('');
+  if FDecrypter <> nil then
+    Result := FDecrypter.Decrypt(Result);
+end;
+
+procedure TZipExtFile.Close;
+begin
+  if FClosed then
+    Exit;
+  try
+    if FCloseFileObj then
+      FFileObj.Close;
+  finally
+    FClosed := True;
+  end;
+end;
+
+function TZipExtFile.Seekable: Boolean;
+begin
+  if FClosed then
+    raise EZipValueError.Create('I/O operation on closed file.');
+  Result := FSeekable;
+end;
+
+function TZipExtFile.Seek(Offset: Int64; Whence: Integer): Int64;
+var
+  CurrPos, NewPos, ReadOffset, BuffOffset, ReadLen: Int64;
+begin
+  if FClosed then
+    raise EZipValueError.Create('seek on closed file.');
+  CurrPos := Tell;
+  case Whence of
+    0: NewPos := Offset;
+    1: NewPos := CurrPos + Offset;
+    2: NewPos := FOrigFileSize + Offset;
+  else
+    raise EZipValueError.Create('whence must be os.SEEK_SET (0), ' +
+      'os.SEEK_CUR (1), or os.SEEK_END (2)');
+  end;
+  if NewPos > FOrigFileSize then
+    NewPos := FOrigFileSize;
+  if NewPos < 0 then
+    NewPos := 0;
+  ReadOffset := NewPos - CurrPos;
+  BuffOffset := ReadOffset + FOffset;
+  if (BuffOffset >= 0) and (BuffOffset < Length(FReadBuffer)) then
+  begin
+    FOffset := BuffOffset;
+    ReadOffset := 0;
+  end
+  else if (FCompressType = ZIP_STORED) and (FDecrypter = nil) and
+    (ReadOffset <> 0) then
+  begin
+    FExpectedCrc := -1;
+    ReadOffset := ReadOffset - (Length(FReadBuffer) - FOffset);
+    FFileObj.Seek(ReadOffset, 1);
+    FLeft := FLeft - ReadOffset;
+    FCompressLeft := FCompressLeft - ReadOffset;
+    FEof := FLeft <= 0;
+    ReadOffset := 0;
+    FReadBuffer := '';
+    FOffset := 0;
+  end
+  else if ReadOffset < 0 then
+  begin
+    FFileObj.Seek(FOrigCompressStart, 0);
+    FRunningCrc := FOrigStartCrc;
+    FExpectedCrc := FOrigCrc;
+    FCompressLeft := FOrigCompressSize;
+    FLeft := FOrigFileSize;
+    FReadBuffer := '';
+    FOffset := 0;
+    FDecompressor.Free;
+    FDecompressor := GetDecompressor(FCompressType);
+    FEof := False;
+    ReadOffset := NewPos;
+    if FDecrypter <> nil then
+      InitDecrypter;
+  end;
+  while ReadOffset > 0 do
+  begin
+    ReadLen := Min64(MAX_SEEK_READ, ReadOffset);
+    Read(ReadLen);
+    ReadOffset := ReadOffset - ReadLen;
+  end;
+  Result := Tell;
+end;
+
+function TZipExtFile.Tell: Int64;
+begin
+  if FClosed then
+    raise EZipValueError.Create('tell on closed file.');
+  Result := FOrigFileSize - FLeft - Length(FReadBuffer) + FOffset;
+end;
+
+{ ---- _ZipWriteFile ---- }
+
+constructor TZipWriteFile.Create(AZipFile: TZipFile; AZInfo: TZipInfo;
+  AZip64: Boolean);
+begin
+  inherited Create;
+  FZInfo := AZInfo;
+  FZip64 := AZip64;
+  FZipFile := AZipFile;
+  FCompressor := GetCompressor(AZInfo.CompressType, AZInfo.CompressLevel);
+  FFileSize := 0;
+  FCompressSize := 0;
+  FCrc := 0;
+end;
+
+destructor TZipWriteFile.Destroy;
+begin
+  FCompressor.Free;
+  inherited Destroy;
+end;
+
+function TZipWriteFile.Writable: Boolean;
+begin
+  Result := True;
+end;
+
+function TZipWriteFile.Write(const Data: string): Int64;
+var
+  D: string;
+begin
+  if FClosed then
+    raise EZipValueError.Create('I/O operation on closed file.');
+  Result := Length(Data);
+  FFileSize := FFileSize + Result;
+  FCrc := Crc32Str(Data, FCrc);
+  D := Data;
+  if FCompressor <> nil then
+  begin
+    D := FCompressor.Compress(D);
+    FCompressSize := FCompressSize + Length(D);
+  end;
+  StreamWrite(FZipFile.FFp, D);
+end;
+
+procedure TZipWriteFile.Close;
+var
+  Buf: string;
+begin
+  if FClosed then
+    Exit;
+  try
+    FClosed := True;
+    if FCompressor <> nil then
+    begin
+      Buf := FCompressor.Flush;
+      FCompressSize := FCompressSize + Length(Buf);
+      StreamWrite(FZipFile.FFp, Buf);
+      FZInfo.CompressSize := FCompressSize;
+    end
+    else
+      FZInfo.CompressSize := FFileSize;
+    FZInfo.CRC := FCrc;
+    FZInfo.FileSize := FFileSize;
+    if not FZip64 then
+    begin
+      if FFileSize > ZIP64_LIMIT then
+        raise EZipRuntimeError.Create(
+          'File size too large, try using force_zip64');
+      if FCompressSize > ZIP64_LIMIT then
+        raise EZipRuntimeError.Create(
+          'Compressed size too large, try using force_zip64');
+    end;
+    if (FZInfo.FlagBits and _MASK_USE_DATA_DESCRIPTOR) <> 0 then
+    begin
+      if FZip64 then
+        StreamWrite(FZipFile.FFp, P32(_DD_SIGNATURE) + P32(FZInfo.CRC) +
+          P64(FZInfo.CompressSize) + P64(FZInfo.FileSize))
+      else
+        StreamWrite(FZipFile.FFp, P32(_DD_SIGNATURE) + P32(FZInfo.CRC) +
+          P32(FZInfo.CompressSize) + P32(FZInfo.FileSize));
+      FZipFile.FStartDir := FZipFile.FFp.Position;
+    end
+    else
+    begin
+      FZipFile.FStartDir := FZipFile.FFp.Position;
+      FZipFile.FFp.Position := FZInfo.HeaderOffset;
+      StreamWrite(FZipFile.FFp, FZInfo.FileHeader(Ord(FZip64)));
+      FZipFile.FFp.Position := FZipFile.FStartDir;
+    end;
+    FZipFile.AddToList(FZInfo);
+  finally
+    FZipFile.FWriting := False;
+  end;
 end;
 
 { ---- ZipFile ---- }
 
-constructor TZipFile.CreateFromStream(AStream: TStream;
-  Mode: Char = 'r'; Compression: Integer = ZIP_DEFLATED);
+procedure TZipFile.Init(Mode: Char; Compression: Integer;
+  AllowZip64: Boolean; CompressLevel: Integer; StrictTimestamps: Boolean;
+  const MetadataEncoding: string);
 begin
-  inherited Create;
-  FStream := AStream;
-  FOwnStream := False;
-  FMode := Mode;
-  FCompression := Compression;
-  FLevel := -1;
-  FEntries := nil;
-  FComment := '';
-  FClosed := False;
-  FAppendCentralOffset := -1;
   if not (Mode in ['r', 'w', 'x', 'a']) then
-    raise EZipError.Create(
-      'Mode should be ''r'', ''w'', ''x'', or ''a''');
-  case Mode of
-    'r':
-      ReadCentral;
-    'w':
-      begin
-        StreamSeekTo(FStream, 0);
-        FStream.Size := 0;
-      end;
-    'x':
-      begin
-        StreamSeekTo(FStream, 0);
-        if FStream.Size > 0 then
-          raise EZipError.Create(
-            'File exists (x mode on non-empty stream)');
-        FStream.Size := 0;
-      end;
-    'a':
-      begin
-        if FStream.Size = 0 then
-        begin
-          { treat as write }
-        end
-        else
-        begin
-          ReadCentral;
-          if FAppendCentralOffset >= 0 then
-          begin
-            StreamSeekTo(FStream, FAppendCentralOffset);
-            FStream.Size := FAppendCentralOffset;
-          end;
-        end;
-      end;
-  end;
-  FOpenedOk := True;
+    raise EZipValueError.Create(
+      'ZipFile requires mode ''r'', ''w'', ''x'', or ''a''');
+  CheckCompression(Compression);
+  FAllowZip64 := AllowZip64;
+  FDidModify := False;
+  FFileList := nil;
+  FFileCount := 0;
+  FNameSlots := nil;
+  FNameUsed := 0;
+  FCompression := Compression;
+  FCompressLevel := CompressLevel;
+  FMode := Mode;
+  FPwd := '';
+  FComment := '';
+  FStrictTimestamps := StrictTimestamps;
+  FMetadataEncoding := MetadataEncoding;
+  if (FMetadataEncoding <> '') and (Mode <> 'r') then
+    raise EZipValueError.Create(
+      'metadata_encoding is only supported for reading files');
 end;
 
-constructor TZipFile.CreateFromFile(const Filename: string;
-  Mode: Char = 'r'; Compression: Integer = ZIP_DEFLATED);
-var
-  FS: TFileStream;
+procedure TZipFile.Start;
 begin
-  inherited Create;
-  FStream := nil;
-  FOwnStream := True;
-  FMode := Mode;
-  FCompression := Compression;
-  FLevel := -1;
-  FEntries := nil;
-  FComment := '';
-  FClosed := False;
-  FAppendCentralOffset := -1;
-  FOpenedOk := False;
-  if not (Mode in ['r', 'w', 'x', 'a']) then
-    raise EZipError.Create(
-      'Mode should be ''r'', ''w'', ''x'', or ''a''');
-  if Mode = 'x' then
-  begin
-    if FileExists(Filename) then
-      raise EZipError.Create(Format(
-        '[Errno 17] File exists: %s', [QuoteRepr(Filename)]));
-    FS := TFileStream.Create(Filename, fmCreate);
-  end
-  else if Mode = 'r' then
-  begin
-    if not FileExists(Filename) then
-      raise EZipError.Create(Format(
-        '[Errno 2] No such file or directory: %s',
-        [QuoteRepr(Filename)]));
-    FS := TFileStream.Create(Filename,
-      fmOpenRead or fmShareDenyNone);
-  end
-  else if Mode = 'a' then
-  begin
-    if FileExists(Filename) then
-      FS := TFileStream.Create(Filename, fmOpenReadWrite)
-    else
-      FS := TFileStream.Create(Filename, fmCreate);
-  end
-  else
-    FS := TFileStream.Create(Filename, fmCreate);
-  FStream := FS;
+  FRealFp := FFp;
+  FFileRefCnt := 1;
+  FSeekable := True;
+  FWriting := False;
   try
-    case Mode of
-      'r': ReadCentral;
-      'a':
-        if FS.Size > 0 then
+    if FMode = 'r' then
+      RealGetContents
+    else if FMode in ['w', 'x'] then
+    begin
+      FDidModify := True;
+      FStartDir := FFp.Position;
+      FFp.Position := FStartDir;
+    end
+    else if FMode = 'a' then
+    begin
+      try
+        RealGetContents;
+        FFp.Position := FStartDir;
+      except
+        on EBadZipFile do
         begin
-          ReadCentral;
-          if FAppendCentralOffset >= 0 then
-          begin
-            StreamSeekTo(FStream, FAppendCentralOffset);
-            FStream.Size := FAppendCentralOffset;
-          end;
+          FFp.Seek(0, soEnd);
+          FDidModify := True;
+          FStartDir := FFp.Position;
         end;
+      end;
     end;
   except
-    FS.Free;
-    FStream := nil;
+    FFp := nil;
+    if FOwnStream then
+      FreeAndNil(FRealFp);
     raise;
   end;
-  FOpenedOk := True;
+end;
+
+constructor TZipFile.Create(const AFile: string; Mode: Char;
+  Compression: Integer; AllowZip64: Boolean; CompressLevel: Integer;
+  StrictTimestamps: Boolean; const MetadataEncoding: string);
+var
+  Exists: Boolean;
+begin
+  inherited Create;
+  Init(Mode, Compression, AllowZip64, CompressLevel, StrictTimestamps,
+    MetadataEncoding);
+  FFilePassed := False;
+  FFilename := AFile;
+  FOwnStream := True;
+  { modeDict: r->rb, w->w+b, x->x+b, a->r+b (falling back to w+b) }
+  Exists := FileExists(AFile);
+  try
+    case Mode of
+      'r':
+        begin
+          if not Exists then
+            raise EZipOSError.Create(OsErrorText(AFile, 2,
+              'No such file or directory'));
+          FFp := TFileStream.Create(AFile, fmOpenRead or fmShareDenyNone);
+        end;
+      'w':
+        FFp := TFileStream.Create(AFile, fmCreate);
+      'x':
+        begin
+          if Exists or DirectoryExists(AFile) then
+            raise EZipOSError.Create(OsErrorText(AFile, 17,
+              'File exists'));
+          FFp := TFileStream.Create(AFile, fmCreate);
+        end;
+      'a':
+        if Exists then
+          FFp := TFileStream.Create(AFile, fmOpenReadWrite)
+        else
+          FFp := TFileStream.Create(AFile, fmCreate);
+    end;
+  except
+    on E: EZipError do
+      raise;
+    on E: Exception do
+      raise EZipOSError.Create(E.Message);
+  end;
+  Start;
+end;
+
+constructor TZipFile.CreateStream(AStream: TStream; Mode: Char;
+  Compression: Integer; AllowZip64: Boolean; CompressLevel: Integer;
+  StrictTimestamps: Boolean; const MetadataEncoding: string);
+begin
+  inherited Create;
+  Init(Mode, Compression, AllowZip64, CompressLevel, StrictTimestamps,
+    MetadataEncoding);
+  FFilePassed := True;
+  FFilename := '';
+  FOwnStream := False;
+  FFp := AStream;
+  Start;
+end;
+
+constructor TZipFile.CreateFromFile(const AFilename: string; Mode: Char;
+  Compression: Integer);
+begin
+  Create(AFilename, Mode, Compression);
+end;
+
+constructor TZipFile.CreateFromStream(AStream: TStream; Mode: Char;
+  Compression: Integer);
+begin
+  CreateStream(AStream, Mode, Compression);
 end;
 
 constructor TZipFile.CreateFromBytes(const Data: TByteArray);
@@ -536,7 +2465,7 @@ begin
     MS.WriteBuffer(Data[0], Length(Data));
   MS.Position := 0;
   try
-    CreateFromStream(MS, 'r');
+    CreateStream(MS, 'r');
   except
     MS.Free;
     raise;
@@ -544,7 +2473,73 @@ begin
   FOwnStream := True;
 end;
 
+{ stable merge sort of infos by header offset (ByOffset) or by
+  object address }
+procedure SortInfos(var A: TZipInfoArray; ByOffset: Boolean);
+var
+  Tmp: TZipInfoArray;
+
+  function Less(X, Y: TZipInfo): Boolean;
+  begin
+    if ByOffset then
+      Result := X.HeaderOffset < Y.HeaderOffset
+    else
+      Result := PtrUInt(X) < PtrUInt(Y);
+  end;
+
+  procedure MergeSort(Lo, Hi: Integer);
+  var
+    Mid, I, J, K: Integer;
+  begin
+    if Hi - Lo < 1 then
+      Exit;
+    Mid := (Lo + Hi) div 2;
+    MergeSort(Lo, Mid);
+    MergeSort(Mid + 1, Hi);
+    I := Lo;
+    J := Mid + 1;
+    K := Lo;
+    while (I <= Mid) and (J <= Hi) do
+    begin
+      if Less(A[J], A[I]) then
+      begin
+        Tmp[K] := A[J];
+        Inc(J);
+      end
+      else
+      begin
+        Tmp[K] := A[I];
+        Inc(I);
+      end;
+      Inc(K);
+    end;
+    while I <= Mid do
+    begin
+      Tmp[K] := A[I];
+      Inc(I);
+      Inc(K);
+    end;
+    while J <= Hi do
+    begin
+      Tmp[K] := A[J];
+      Inc(J);
+      Inc(K);
+    end;
+    for K := Lo to Hi do
+      A[K] := Tmp[K];
+  end;
+
+begin
+  Tmp := nil;
+  SetLength(Tmp, Length(A));
+  MergeSort(0, High(A));
+end;
+
 destructor TZipFile.Destroy;
+var
+  Sorted: TZipInfoArray;
+  I, J: Integer;
+  Tmp: TZipInfo;
 begin
   try
     Close;
@@ -552,190 +2547,219 @@ begin
     on E: Exception do
       ;
   end;
+  { free each distinct info once }
+  Sorted := Copy(FFileList, 0, FFileCount);
+  SortInfos(Sorted, False);
+  for I := 0 to High(Sorted) do
+    if (I = 0) or (Sorted[I] <> Sorted[I - 1]) then
+      Sorted[I].Free;
+  if FOwnStream and (FRealFp <> nil) then
+    FreeAndNil(FRealFp);
   inherited Destroy;
+end;
+
+function NameHash(const S: string): UInt32;
+var
+  I: Integer;
+begin
+  Result := 2166136261;
+  for I := 1 to Length(S) do
+    Result := UInt32((QWord(Result xor Ord(S[I])) * 16777619) and $FFFFFFFF);
+end;
+
+procedure TZipFile.NameMapPut(const Key: string; Info: TZipInfo);
+var
+  Old: array of TZipNameSlot;
+  I, Mask: Integer;
+  H: UInt32;
+begin
+  if (FNameUsed + 1) * 2 > Length(FNameSlots) then
+  begin
+    Old := FNameSlots;
+    FNameSlots := nil;
+    if Length(Old) = 0 then
+      SetLength(FNameSlots, 64)
+    else
+      SetLength(FNameSlots, Length(Old) * 2);
+    FNameUsed := 0;
+    for I := 0 to High(Old) do
+      if Old[I].Used then
+        NameMapPut(Old[I].Key, Old[I].Info);
+  end;
+  Mask := Length(FNameSlots) - 1;
+  H := NameHash(Key);
+  I := Integer(H and UInt32(Mask));
+  while FNameSlots[I].Used and (FNameSlots[I].Key <> Key) do
+    I := (I + 1) and Mask;
+  if not FNameSlots[I].Used then
+  begin
+    FNameSlots[I].Used := True;
+    FNameSlots[I].Key := Key;
+    Inc(FNameUsed);
+  end;
+  FNameSlots[I].Info := Info;
+end;
+
+procedure TZipFile.AddToList(Info: TZipInfo);
+begin
+  if FFileCount = Length(FFileList) then
+  begin
+    if FFileCount = 0 then
+      SetLength(FFileList, 16)
+    else
+      SetLength(FFileList, FFileCount * 2);
+  end;
+  FFileList[FFileCount] := Info;
+  Inc(FFileCount);
+  NameMapPut(Info.Filename, Info);
 end;
 
 function TZipFile.GetClosed: Boolean;
 begin
-  Result := FClosed;
+  Result := FFp = nil;
 end;
 
-function TZipFile.GetComment: string;
+function TZipFile.Repr: string;
 begin
-  Result := FComment;
+  Result := '<zipfile.ZipFile';
+  if FFp <> nil then
+  begin
+    if FFilePassed then
+      Result := Result + ' file=<' + FFp.ClassName + '>'
+    else if FFilename <> '' then
+      Result := Result + ' filename=' + PyStrRepr(FFilename);
+    Result := Result + ' mode=' + PyStrRepr(FMode);
+  end
+  else
+    Result := Result + ' [closed]';
+  Result := Result + '>';
 end;
 
-procedure TZipFile.SetComment(const S: string);
-begin
-  FComment := S;
-end;
-
-procedure TZipFile.ReadCentral;
-var
-  AllData: TByteArray;
-  Size, EocdPos, I: Integer;
-  TotalEntries, CdSize, CdOffset: Int64;
-  CommentLen: Integer;
-  DiskNo, CdDisk, EntriesDisk: Integer;
-  P: Integer;
-  Sig: UInt32;
-  Info: TZipInfo;
-  NameLen, ExtraLen, CommentLen2, Method, Flags: Integer;
-  CrcV, CompSize, FileSize: UInt32;
-  DateW, TimeW: Integer;
-  ExtAttr, IntAttr: UInt32;
-  LocalOffset: Int64;
-  MadeBy: Integer;
-  Zip64Extra: TByteArray;
-  ExtraPos, ExtraId, ExtraSize: Integer;
-  LFileSize, LCompSize, LLocalOffset: Int64;
-  ZP: Integer;
-begin
-  FStream.Position := 0;
-  AllData := StreamReadAllBytes(FStream);
-  Size := Length(AllData);
-  EocdPos := -1;
-  { scan backwards for EOCD signature }
-  I := Size - 22;
-  while I >= 0 do
-  begin
-    if (AllData[I] = $50) and (AllData[I + 1] = $4B) and
-      (AllData[I + 2] = $05) and (AllData[I + 3] = $06) then
-    begin
-      CommentLen := Le16(AllData, I + 20);
-      if I + 22 + CommentLen = Size then
-      begin
-        EocdPos := I;
-        Break;
-      end;
-    end;
-    Dec(I);
-  end;
-  if EocdPos < 0 then
-    raise EBadZipFile.Create('File is not a zip file');
-  DiskNo := Le16(AllData, EocdPos + 4);
-  CdDisk := Le16(AllData, EocdPos + 6);
-  EntriesDisk := Le16(AllData, EocdPos + 8);
-  TotalEntries := Le16(AllData, EocdPos + 10);
-  CdSize := Le32(AllData, EocdPos + 12);
-  CdOffset := Le32(AllData, EocdPos + 16);
-  CommentLen := Le16(AllData, EocdPos + 20);
-  FComment := StrFromBytes(AllData, EocdPos + 22, CommentLen);
-  if (TotalEntries = $FFFF) or (CdSize = $FFFFFFFF) or
-    (CdOffset = $FFFFFFFF) then
-  begin
-    { zip64: locator is the 20 bytes before EOCD }
-    if EocdPos < 20 then
-      raise EBadZipFile.Create('File is not a zip file');
-    P := EocdPos - 20;
-    if (AllData[P] <> $50) or (AllData[P + 1] <> $4B) or
-      (AllData[P + 2] <> $06) or (AllData[P + 3] <> $07) then
-      raise EBadZipFile.Create('File is not a zip file');
-    CdOffset := Int64(Le64(AllData, P + 8));
-    P := Integer(CdOffset);
-    if (P + 56 > Size) or (AllData[P] <> $50) or
-      (AllData[P + 1] <> $4B) or (AllData[P + 2] <> $06) or
-      (AllData[P + 3] <> $06) then
-      raise EBadZipFile.Create('File is not a zip file');
-    TotalEntries := Int64(Le64(AllData, P + 32));
-    CdSize := Int64(Le64(AllData, P + 40));
-    CdOffset := Int64(Le64(AllData, P + 48));
-  end;
-  FAppendCentralOffset := CdOffset;
-  FEntries := nil;
-  P := Integer(CdOffset);
-  for I := 0 to TotalEntries - 1 do
-  begin
-    if P + 46 > Size then
-      raise EBadZipFile.Create('Bad magic number for file header');
-    Sig := Le32(AllData, P);
-    if Sig <> $02014B50 then
-      raise EBadZipFile.Create('Bad magic number for file header');
-    MadeBy := Le16(AllData, P + 4);
-    Flags := Le16(AllData, P + 8);
-    Method := Le16(AllData, P + 10);
-    TimeW := Le16(AllData, P + 12);
-    DateW := Le16(AllData, P + 14);
-    CrcV := Le32(AllData, P + 16);
-    CompSize := Le32(AllData, P + 20);
-    FileSize := Le32(AllData, P + 24);
-    NameLen := Le16(AllData, P + 28);
-    ExtraLen := Le16(AllData, P + 30);
-    CommentLen2 := Le16(AllData, P + 32);
-    IntAttr := Le16(AllData, P + 36);
-    ExtAttr := Le32(AllData, P + 38);
-    LocalOffset := Le32(AllData, P + 42);
-    if P + 46 + NameLen + ExtraLen + CommentLen2 > Size then
-      raise EBadZipFile.Create('Bad magic number for file header');
-    Info := TZipInfo.Create(
-      StrFromBytes(AllData, P + 46, NameLen));
-    Info.FlagBits := Flags;
-    Info.CompressType := Method;
-    Info.CRC := CrcV;
-    Info.CompressSize := CompSize;
-    Info.FileSize := FileSize;
-    DosSplit(DateW, TimeW, Info);
-    Info.InternalAttr := IntAttr;
-    Info.ExternalAttr := ExtAttr;
-    Info.CreateSystem := (MadeBy shr 8) and $FF;
-    Info.HeaderOffset := LocalOffset;
-    if CommentLen2 > 0 then
-      Info.Comment := StrFromBytes(AllData,
-        P + 46 + NameLen + ExtraLen, CommentLen2);
-    { zip64 extra field overrides sentinel values in order:
-      uncompressed, compressed, offset, disk }
-    LFileSize := FileSize;
-    LCompSize := CompSize;
-    LLocalOffset := LocalOffset;
-    Zip64Extra := nil;
-    ExtraPos := P + 46 + NameLen;
-    while ExtraPos + 4 <= P + 46 + NameLen + ExtraLen do
-    begin
-      ExtraId := Le16(AllData, ExtraPos);
-      ExtraSize := Le16(AllData, ExtraPos + 2);
-      if ExtraId = $0001 then
-      begin
-        Zip64Extra := Copy(AllData, ExtraPos + 4, ExtraSize);
-        Break;
-      end;
-      ExtraPos := ExtraPos + 4 + ExtraSize;
-    end;
-    if Length(Zip64Extra) > 0 then
-    begin
-      ZP := 0;
-      if FileSize = $FFFFFFFF then
-      begin
-        LFileSize := Int64(Le64(Zip64Extra, ZP));
-        ZP := ZP + 8;
-      end;
-      if CompSize = $FFFFFFFF then
-      begin
-        LCompSize := Int64(Le64(Zip64Extra, ZP));
-        ZP := ZP + 8;
-      end;
-      if LocalOffset = $FFFFFFFF then
-      begin
-        LLocalOffset := Int64(Le64(Zip64Extra, ZP));
-        ZP := ZP + 8;
-      end;
-    end;
-    Info.FileSize := LFileSize;
-    Info.CompressSize := LCompSize;
-    Info.HeaderOffset := LLocalOffset;
-    SetLength(FEntries, Length(FEntries) + 1);
-    FEntries[High(FEntries)] := Info;
-    P := P + 46 + NameLen + ExtraLen + CommentLen2;
-  end;
-end;
-
-function TZipFile.FindInfo(const Name: string): TZipInfo;
+function DecodeName(const Raw: string; Utf8: Boolean;
+  const MetadataEncoding: string): string;
 var
   I: Integer;
+  Ascii: Boolean;
 begin
-  Result := nil;
-  for I := 0 to High(FEntries) do
-    if FEntries[I].Filename = Name then
-      Exit(FEntries[I]);
+  { ASCII decodes to itself in utf-8 and cp437 }
+  Ascii := True;
+  for I := 1 to Length(Raw) do
+    if Ord(Raw[I]) >= $80 then
+    begin
+      Ascii := False;
+      Break;
+    end;
+  if Ascii and (Utf8 or (MetadataEncoding = '')) then
+    Exit(Raw);
+  if Utf8 then
+    Result := CodecDecodeBytes(StrToBytes(Raw), 'utf-8', 'strict')
+  else if MetadataEncoding <> '' then
+    Result := CodecDecodeBytes(StrToBytes(Raw), MetadataEncoding,
+      'strict')
+  else
+    Result := CodecDecodeBytes(StrToBytes(Raw), 'cp437', 'strict');
+end;
+
+procedure TZipFile.RealGetContents;
+var
+  EndRec: TEndRec;
+  Found: Boolean;
+  SizeCd, OffsetCd, Concat, Total: Int64;
+  Data, CentDir, RawName: string;
+  P: Integer;
+  X: TZipInfo;
+  OrigFilenameCrc: UInt32;
+  Flags, T, D, NameLen, ExtraLen, CommentLen: Integer;
+  Sorted: TZipInfoArray;
+  I, J: Integer;
+  Tmp: TZipInfo;
+  EndOffset: Int64;
+begin
+  try
+    Found := EndRecData(FFp, EndRec);
+  except
+    on EZipOSError do
+      raise EBadZipFile.Create('File is not a zip file');
+  end;
+  if not Found then
+    raise EBadZipFile.Create('File is not a zip file');
+  SizeCd := EndRec.Size;
+  OffsetCd := EndRec.Offset;
+  FComment := EndRec.Comment;
+  Concat := EndRec.Location - SizeCd - OffsetCd;
+  FStartDir := OffsetCd + Concat;
+  if FStartDir < 0 then
+    raise EBadZipFile.Create('Bad offset for central directory');
+  FFp.Position := FStartDir;
+  Data := StreamRead(FFp, SizeCd);
+  P := 1;
+  Total := 0;
+  while Total < SizeCd do
+  begin
+    CentDir := Copy(Data, P, sizeCentralDir);
+    P := P + Length(CentDir);
+    if Length(CentDir) <> sizeCentralDir then
+      raise EBadZipFile.Create('Truncated central directory');
+    if Copy(CentDir, 1, 4) <> stringCentralDir then
+      raise EBadZipFile.Create('Bad magic number for central directory');
+    NameLen := U16(CentDir, 29);
+    ExtraLen := U16(CentDir, 31);
+    CommentLen := U16(CentDir, 33);
+    RawName := Copy(Data, P, NameLen);
+    P := P + Length(RawName);
+    OrigFilenameCrc := Crc32Str(RawName);
+    Flags := U16(CentDir, 9);
+    X := TZipInfo.Create(DecodeName(RawName,
+      (Flags and _MASK_UTF_FILENAME) <> 0, FMetadataEncoding));
+    try
+      X.Extra := Copy(Data, P, ExtraLen);
+      P := P + Length(X.Extra);
+      X.Comment := Copy(Data, P, CommentLen);
+      P := P + Length(X.Comment);
+      X.HeaderOffset := U32(CentDir, 43);
+      X.CreateVersion := Ord(CentDir[5]);
+      X.CreateSystem := Ord(CentDir[6]);
+      X.ExtractVersion := Ord(CentDir[7]);
+      X.Reserved := Ord(CentDir[8]);
+      X.FlagBits := Flags;
+      X.CompressType := U16(CentDir, 11);
+      T := U16(CentDir, 13);
+      D := U16(CentDir, 15);
+      X.CRC := UInt32(U32(CentDir, 17));
+      X.CompressSize := U32(CentDir, 21);
+      X.FileSize := U32(CentDir, 25);
+      if X.ExtractVersion > MAX_EXTRACT_VERSION then
+        raise EZipNotImplementedError.Create('zip file version ' +
+          FormatFloat('0.0', X.ExtractVersion / 10,
+          DefaultFormatSettings));
+      X.Volume := U16(CentDir, 35);
+      X.InternalAttr := U16(CentDir, 37);
+      X.ExternalAttr := UInt32(U32(CentDir, 39));
+      X.RawTime := T;
+      X.Year := (D shr 9) + 1980;
+      X.Month := (D shr 5) and $F;
+      X.Day := D and $1F;
+      X.Hour := T shr 11;
+      X.Minute := (T shr 5) and $3F;
+      X.Second := (T and $1F) * 2;
+      X.DecodeExtra(OrigFilenameCrc);
+      X.HeaderOffset := X.HeaderOffset + Concat;
+    except
+      X.Free;
+      raise;
+    end;
+    AddToList(X);
+    Total := Total + sizeCentralDir + NameLen + ExtraLen + CommentLen;
+  end;
+  { _end_offset over the entries sorted by header_offset }
+  Sorted := Copy(FFileList, 0, FFileCount);
+  SortInfos(Sorted, True);
+  EndOffset := FStartDir;
+  for I := High(Sorted) downto 0 do
+  begin
+    Sorted[I].EndOffset := EndOffset;
+    EndOffset := Sorted[I].HeaderOffset;
+  end;
 end;
 
 procedure TZipFile.NameList(out Names: TStringArray);
@@ -743,361 +2767,758 @@ var
   I: Integer;
 begin
   Names := nil;
-  SetLength(Names, Length(FEntries));
-  for I := 0 to High(FEntries) do
-    Names[I] := FEntries[I].Filename;
+  SetLength(Names, FFileCount);
+  for I := 0 to FFileCount - 1 do
+    Names[I] := FFileList[I].Filename;
 end;
 
 procedure TZipFile.InfoList(out Infos: TZipInfoArray);
+begin
+  Infos := Copy(FFileList, 0, FFileCount);
+end;
+
+function TZipFile.Count: Integer;
+begin
+  Result := FFileCount;
+end;
+
+function TZipFile.Owns(Info: TZipInfo): Boolean;
 var
   I: Integer;
 begin
-  Infos := nil;
-  SetLength(Infos, Length(FEntries));
-  for I := 0 to High(FEntries) do
-    Infos[I] := FEntries[I];
+  for I := FFileCount - 1 downto 0 do
+    if FFileList[I] = Info then
+      Exit(True);
+  Result := False;
 end;
 
-function TZipFile.GetInfo(const Name: string): TZipInfo;
+function PadRight(const S: string; W: Integer): string;
 begin
-  Result := FindInfo(Name);
-  if Result = nil then
-    raise EZipError.Create(Format(
-      'There is no item named %s in the archive',
-      [QuoteRepr(Name)]));
+  Result := S;
+  while Length(Result) < W do
+    Result := Result + ' ';
 end;
 
-function TZipFile.ReadBytesInfo(const Info: TZipInfo): TByteArray;
+function PadLeft(const S: string; W: Integer): string;
+begin
+  Result := S;
+  while Length(Result) < W do
+    Result := ' ' + Result;
+end;
+
+function TZipFile.PrintDir: string;
 var
-  AllData: TByteArray;
-  P, NameLen, ExtraLen, Flags, Method: Integer;
-  LocalName: string;
-  CompData: TByteArray;
+  I: Integer;
+  Z: TZipInfo;
 begin
-  if FClosed then
-    raise EZipError.Create(
-      'Attempt to use ZIP archive that was already closed');
-  FStream.Position := 0;
-  AllData := StreamReadAllBytes(FStream);
-  P := Integer(Info.HeaderOffset);
-  if (P + 30 > Length(AllData)) or
-    (Le32(AllData, P) <> $04034B50) then
-    raise EBadZipFile.Create('Bad magic number for file header');
-  Flags := Le16(AllData, P + 6);
-  Method := Le16(AllData, P + 8);
-  NameLen := Le16(AllData, P + 26);
-  ExtraLen := Le16(AllData, P + 28);
-  LocalName := StrFromBytes(AllData, P + 30, NameLen);
-  if LocalName <> Info.Filename then
-    raise EBadZipFile.Create(Format(
-      'File name in directory %s and header %s differ.',
-      [QuoteRepr(Info.Filename),
-       BytesRepr(Copy(AllData, P + 30, NameLen))]));
-  if (Flags and 1) <> 0 then
-    raise EZipError.Create(Format(
-      'File %s is encrypted, password required for extraction',
-      [QuoteRepr(Info.Filename)]));
-  if (Method <> ZIP_STORED) and (Method <> ZIP_DEFLATED) then
-    raise EZipError.Create(
-      'That compression method is not supported');
-  P := P + 30 + NameLen + ExtraLen;
-  if P + Info.CompressSize > Length(AllData) then
-    raise EBadZipFile.Create('Truncated file header');
-  CompData := Copy(AllData, P, Integer(Info.CompressSize));
-  if Method = ZIP_STORED then
-    Result := CompData
-  else
-    Result := InflateRaw(CompData);
-  if Crc32Of(Result) <> Info.CRC then
-    raise EBadZipFile.Create(Format(
-      'Bad CRC-32 for file %s', [QuoteRepr(Info.Filename)]));
-end;
-
-function TZipFile.ReadBytes(const Name: string): TByteArray;
-begin
-  Result := ReadBytesInfo(GetInfo(Name));
+  Result := PadRight('File Name', 46) + ' ' + PadLeft('Modified    ', 19) +
+    ' ' + PadLeft('Size', 12) + LineEnding;
+  for I := 0 to FFileCount - 1 do
+  begin
+    Z := FFileList[I];
+    Result := Result + PadRight(Z.Filename, 46) + ' ' +
+      Format('%d-%.2d-%.2d %.2d:%.2d:%.2d', [Z.Year, Z.Month, Z.Day,
+      Z.Hour, Z.Minute, Z.Second]) + ' ' +
+      PadLeft(IntToStr(Z.FileSize), 12) + LineEnding;
+  end;
 end;
 
 function TZipFile.TestZip: string;
 var
   I: Integer;
-  Tmp: TByteArray;
+  F: TZipExtFile;
 begin
-  Result := '';
-  for I := 0 to High(FEntries) do
+  for I := 0 to FFileCount - 1 do
   begin
     try
-      Tmp := ReadBytesInfo(FEntries[I]);
-      Tmp := nil;
+      F := Open(FFileList[I].Filename);
+      try
+        while F.Read(1 shl 20) <> '' do
+          ;
+      finally
+        F.Free;
+      end;
     except
-      on E: Exception do
-        Exit(FEntries[I].Filename);
+      on EBadZipFile do
+        Exit(FFileList[I].Filename);
     end;
+  end;
+  Result := '';
+end;
+
+function TZipFile.GetInfo(const Name: string): TZipInfo;
+var
+  I, Mask: Integer;
+begin
+  Result := nil;
+  if Length(FNameSlots) > 0 then
+  begin
+    Mask := Length(FNameSlots) - 1;
+    I := Integer(NameHash(Name) and UInt32(Mask));
+    while FNameSlots[I].Used do
+    begin
+      if FNameSlots[I].Key = Name then
+        Exit(FNameSlots[I].Info);
+      I := (I + 1) and Mask;
+    end;
+  end;
+  raise EZipKeyError.Create('There is no item named ' + PyStrRepr(Name) +
+    ' in the archive');
+end;
+
+procedure TZipFile.SetPassword(const Pwd: string);
+begin
+  FPwd := Pwd;
+end;
+
+procedure TZipFile.SetComment(const AComment: string);
+begin
+  if Length(AComment) > ZIP_MAX_COMMENT then
+    FComment := Copy(AComment, 1, ZIP_MAX_COMMENT)
+  else
+    FComment := AComment;
+  FDidModify := True;
+end;
+
+function TZipFile.Read(const Name: string; const Pwd: string): TByteArray;
+var
+  F: TZipExtFile;
+begin
+  F := Open(Name, Pwd);
+  try
+    Result := StrToBytes(F.Read);
+  finally
+    F.Free;
   end;
 end;
 
-function HasNonAscii(const S: string): Boolean;
+function TZipFile.ReadInfo(Info: TZipInfo; const Pwd: string): TByteArray;
 var
+  F: TZipExtFile;
+begin
+  F := OpenInfo(Info, Pwd);
+  try
+    Result := StrToBytes(F.Read);
+  finally
+    F.Free;
+  end;
+end;
+
+function TZipFile.ReadBytes(const Name: string): TByteArray;
+begin
+  Result := Read(Name);
+end;
+
+function TZipFile.ReadBytesInfo(const Info: TZipInfo): TByteArray;
+begin
+  Result := ReadInfo(Info);
+end;
+
+function TZipFile.Open(const Name: string; const Pwd: string): TZipExtFile;
+begin
+  if FFp = nil then
+    raise EZipValueError.Create(
+      'Attempt to use ZIP archive that was already closed');
+  Result := OpenInfo(GetInfo(Name), Pwd, PyStrRepr(Name));
+end;
+
+function TZipFile.OpenInfo(ZInfo: TZipInfo; const Pwd: string;
+  const NameRepr: string): TZipExtFile;
+var
+  ZefFile: TZipSharedFile;
+  FHeader, FName, FNameStr, APwd: string;
+  NameR: string;
+begin
+  if FFp = nil then
+    raise EZipValueError.Create(
+      'Attempt to use ZIP archive that was already closed');
+  if FWriting then
+    raise EZipValueError.Create('Can''t read from the ZIP file while ' +
+      'there is an open writing handle on it. Close the writing handle ' +
+      'before trying to read.');
+  if NameRepr = '' then
+    NameR := ZInfo.Repr
+  else
+    NameR := NameRepr;
+  Inc(FFileRefCnt);
+  ZefFile := TZipSharedFile.Create(Self, ZInfo.HeaderOffset);
+  try
+    FHeader := ZefFile.Read(sizeFileHeader);
+    if Length(FHeader) <> sizeFileHeader then
+      raise EBadZipFile.Create('Truncated file header');
+    if Copy(FHeader, 1, 4) <> stringFileHeader then
+      raise EBadZipFile.Create('Bad magic number for file header');
+    FName := ZefFile.Read(U16(FHeader, 27));
+    if U16(FHeader, 29) <> 0 then
+      ZefFile.Seek(U16(FHeader, 29), 1);
+    if (ZInfo.FlagBits and _MASK_COMPRESSED_PATCH) <> 0 then
+      raise EZipNotImplementedError.Create(
+        'compressed patched data (flag bit 5)');
+    if (ZInfo.FlagBits and _MASK_STRONG_ENCRYPTION) <> 0 then
+      raise EZipNotImplementedError.Create('strong encryption (flag bit 6)');
+    FNameStr := DecodeName(FName,
+      (U16(FHeader, 7) and _MASK_UTF_FILENAME) <> 0, FMetadataEncoding);
+    if FNameStr <> ZInfo.OrigFilename then
+      raise EBadZipFile.Create('File name in directory ' +
+        PyStrRepr(ZInfo.OrigFilename) + ' and header ' +
+        PyBytesRepr(FName) + ' differ.');
+    if (ZInfo.EndOffset >= 0) and
+      (ZefFile.Tell + ZInfo.CompressSize > ZInfo.EndOffset) then
+    begin
+      if ZInfo.EndOffset = ZInfo.HeaderOffset then
+        { warnings.warn("Overlapped entries ...") }
+      else
+        raise EBadZipFile.Create('Overlapped entries: ' +
+          PyStrRepr(ZInfo.OrigFilename) + ' (possible zip bomb)');
+    end;
+    APwd := Pwd;
+    if (ZInfo.FlagBits and _MASK_ENCRYPTED) <> 0 then
+    begin
+      if APwd = '' then
+        APwd := FPwd;
+      if APwd = '' then
+        raise EZipRuntimeError.Create('File ' + NameR +
+          ' is encrypted, password required for extraction');
+    end
+    else
+      APwd := '';
+    Result := TZipExtFile.Create(ZefFile, 'r', ZInfo, APwd, True);
+  except
+    ZefFile.Close;
+    ZefFile.Free;
+    raise;
+  end;
+end;
+
+function TZipFile.OpenWrite(const Name: string;
+  ForceZip64: Boolean): TZipWriteFile;
+var
+  ZInfo: TZipInfo;
+begin
+  if FFp = nil then
+    raise EZipValueError.Create(
+      'Attempt to use ZIP archive that was already closed');
+  ZInfo := TZipInfo.Create(Name);
+  ZInfo.CompressType := FCompression;
+  ZInfo.CompressLevel := FCompressLevel;
+  try
+    Result := OpenToWrite(ZInfo, ForceZip64);
+  except
+    ZInfo.Free;
+    raise;
+  end;
+end;
+
+function TZipFile.OpenWriteInfo(ZInfo: TZipInfo;
+  ForceZip64: Boolean): TZipWriteFile;
+begin
+  if FFp = nil then
+    raise EZipValueError.Create(
+      'Attempt to use ZIP archive that was already closed');
+  Result := OpenToWrite(ZInfo, ForceZip64);
+end;
+
+function TZipFile.OpenToWrite(ZInfo: TZipInfo;
+  ForceZip64: Boolean): TZipWriteFile;
+var
+  Zip64: Boolean;
+begin
+  if ForceZip64 and not FAllowZip64 then
+    raise EZipValueError.Create('force_zip64 is True, but allowZip64 ' +
+      'was False when opening the ZIP file.');
+  if FWriting then
+    raise EZipValueError.Create('Can''t write to the ZIP file while ' +
+      'there is another write handle open on it. Close the first handle ' +
+      'before opening another.');
+  ZInfo.CompressSize := 0;
+  ZInfo.CRC := 0;
+  ZInfo.FlagBits := 0;
+  if ZInfo.CompressType = ZIP_LZMA then
+    ZInfo.FlagBits := ZInfo.FlagBits or _MASK_COMPRESS_OPTION_1;
+  if not FSeekable then
+    ZInfo.FlagBits := ZInfo.FlagBits or _MASK_USE_DATA_DESCRIPTOR;
+  if ZInfo.ExternalAttr = 0 then
+    ZInfo.ExternalAttr := UInt32($180) shl 16;
+  Zip64 := ForceZip64 or (ZInfo.FileSize * 1.05 > ZIP64_LIMIT);
+  if (not FAllowZip64) and Zip64 then
+    raise ELargeZipFile.Create('Filesize would require ZIP64 extensions');
+  if FSeekable then
+    FFp.Position := FStartDir;
+  ZInfo.HeaderOffset := FFp.Position;
+  WriteCheck(ZInfo);
+  FDidModify := True;
+  StreamWrite(FFp, ZInfo.FileHeader(Ord(Zip64)));
+  FWriting := True;
+  Result := TZipWriteFile.Create(Self, ZInfo, Zip64);
+end;
+
+function TZipFile.Extract(const Member: string; const Path: string;
+  const Pwd: string): string;
+begin
+  Result := ExtractInfo(GetInfo(Member), Path, Pwd);
+end;
+
+function TZipFile.ExtractInfo(Member: TZipInfo; const Path: string;
+  const Pwd: string): string;
+var
+  P: string;
+begin
+  if Path = '' then
+    P := GetCurrentDir
+  else
+    P := Path;
+  Result := ExtractMember(Member, P, Pwd);
+end;
+
+procedure TZipFile.ExtractAll(const Path: string; const Pwd: string);
+var
+  Names: TStringArray;
+begin
+  NameList(Names);
+  ExtractAllMembers(Names, Path, Pwd);
+end;
+
+procedure TZipFile.ExtractAllMembers(const Members: array of string;
+  const Path: string; const Pwd: string);
+var
+  P: string;
   I: Integer;
 begin
-  Result := False;
-  for I := 1 to Length(S) do
-    if Ord(S[I]) > 127 then
-      Exit(True);
+  if Path = '' then
+    P := GetCurrentDir
+  else
+    P := Path;
+  for I := 0 to High(Members) do
+    ExtractMember(GetInfo(Members[I]), P, Pwd);
 end;
 
-procedure TZipFile.WriteEntryData(const Info: TZipInfo;
-  const Data: TByteArray);
+class function TZipFile.SanitizeWindowsName(const ArcName: string;
+  PathSep: Char): string;
 var
-  CompData: TByteArray;
-  Local: TByteArray;
-  DateW, TimeW: Integer;
-  NameBytes: TByteArray;
-  Lvl: Integer;
+  A, Part: string;
+  I, Beg: Integer;
+  Parts: TStringArray;
 begin
-  if (Info.CompressType <> ZIP_STORED) and
-    (Info.CompressType <> ZIP_DEFLATED) then
-    raise EZipError.Create(
-      'That compression method is not supported');
-  if Length(Data) >= $FFFFFFFF then
-    raise ELargeZipFile.Create(
-      'zip64 support is not available on write');
-  if Info.CompressType = ZIP_DEFLATED then
+  A := ArcName;
+  for I := 1 to Length(A) do
+    if Pos(A[I], ':<>|"?*') > 0 then
+      A[I] := '_';
+  Parts := nil;
+  Beg := 1;
+  for I := 1 to Length(A) + 1 do
+    if (I > Length(A)) or (A[I] = PathSep) then
+    begin
+      Part := Copy(A, Beg, I - Beg);
+      while (Part <> '') and (Part[Length(Part)] in [' ', '.']) do
+        Delete(Part, Length(Part), 1);
+      if Part <> '' then
+      begin
+        SetLength(Parts, Length(Parts) + 1);
+        Parts[High(Parts)] := Part;
+      end;
+      Beg := I + 1;
+    end;
+  Result := '';
+  for I := 0 to High(Parts) do
   begin
-    if FLevel < 0 then
-      Lvl := 6
-    else
-      Lvl := FLevel;
-    CompData := DeflateRaw(Data, Lvl);
+    if I > 0 then
+      Result := Result + PathSep;
+    Result := Result + Parts[I];
+  end;
+end;
+
+function TZipFile.ExtractMember(Member: TZipInfo; const TargetPath: string;
+  const Pwd: string): string;
+var
+  ArcName, Part, Joined, UpperDirs, Target: string;
+  Sep: Char;
+  I, Beg: Integer;
+  Source: TZipExtFile;
+  Dest: TFileStream;
+  Buf: string;
+begin
+  Sep := HostPath.Sep;
+  ArcName := StringReplace(Member.Filename, '/', Sep, [rfReplaceAll]);
+  if HostPath.AltSep <> #0 then
+    ArcName := StringReplace(ArcName, HostPath.AltSep, Sep, [rfReplaceAll]);
+  ArcName := HostPath.SplitDrive(ArcName).Tail;
+  Joined := '';
+  Beg := 1;
+  for I := 1 to Length(ArcName) + 1 do
+    if (I > Length(ArcName)) or (ArcName[I] = Sep) then
+    begin
+      Part := Copy(ArcName, Beg, I - Beg);
+      if (Part <> '') and (Part <> HostPath.CurDirStr) and
+        (Part <> HostPath.ParDirStr) then
+      begin
+        if Joined <> '' then
+          Joined := Joined + Sep;
+        Joined := Joined + Part;
+      end;
+      Beg := I + 1;
+    end;
+  ArcName := Joined;
+  if Sep = '\' then
+    ArcName := SanitizeWindowsName(ArcName, Sep);
+  if (ArcName = '') and not Member.IsDir then
+    raise EZipValueError.Create('Empty filename.');
+  Target := HostPath.NormPath(HostPath.Join([TargetPath, ArcName]));
+  UpperDirs := HostPath.DirName(Target);
+  if (UpperDirs <> '') and not HostPath.Exists(UpperDirs) then
+    if not ForceDirectories(UpperDirs) then
+      raise EZipOSError.Create(OsErrorText(UpperDirs, 13,
+        'Permission denied'));
+  if Member.IsDir then
+  begin
+    if not HostPath.IsDir(Target) then
+      if not CreateDir(Target) then
+        raise EZipOSError.Create(OsErrorText(Target, 17, 'File exists'));
+    Exit(Target);
+  end;
+  Source := OpenInfo(Member, Pwd);
+  try
+    Dest := TFileStream.Create(Target, fmCreate);
+    try
+      repeat
+        Buf := Source.Read(64 * 1024);
+        StreamWrite(Dest, Buf);
+      until Buf = '';
+    finally
+      Dest.Free;
+    end;
+  finally
+    Source.Free;
+  end;
+  Result := Target;
+end;
+
+procedure TZipFile.WriteCheck(ZInfo: TZipInfo);
+var
+  RequiresZip64: string;
+begin
+  { duplicate names: warnings.warn('Duplicate name: ...') }
+  if not (FMode in ['w', 'x', 'a']) then
+    raise EZipValueError.Create('write() requires mode ''w'', ''x'', or ''a''');
+  if FFp = nil then
+    raise EZipValueError.Create(
+      'Attempt to write ZIP archive that was already closed');
+  CheckCompression(ZInfo.CompressType);
+  if not FAllowZip64 then
+  begin
+    RequiresZip64 := '';
+    if FFileCount >= ZIP_FILECOUNT_LIMIT then
+      RequiresZip64 := 'Files count'
+    else if ZInfo.FileSize > ZIP64_LIMIT then
+      RequiresZip64 := 'Filesize'
+    else if ZInfo.HeaderOffset > ZIP64_LIMIT then
+      RequiresZip64 := 'Zipfile size';
+    if RequiresZip64 <> '' then
+      raise ELargeZipFile.Create(RequiresZip64 +
+        ' would require ZIP64 extensions');
+  end;
+end;
+
+procedure TZipFile.Write(const AFilename: string; const ArcName: string;
+  CompressType: Integer; CompressLevel: Integer);
+var
+  ZInfo: TZipInfo;
+  Src: TFileStream;
+  Dest: TZipWriteFile;
+  Buf: string;
+begin
+  if FFp = nil then
+    raise EZipValueError.Create(
+      'Attempt to write to ZIP archive that was already closed');
+  if FWriting then
+    raise EZipValueError.Create(
+      'Can''t write to ZIP archive while an open writing handle exists');
+  ZInfo := TZipInfo.FromFile(AFilename, ArcName, FStrictTimestamps);
+  if ZInfo.IsDir then
+  begin
+    ZInfo.CompressSize := 0;
+    ZInfo.CRC := 0;
+    try
+      MkDirInfo(ZInfo);
+    except
+      if (FFileCount = 0) or (FFileList[FFileCount - 1] <> ZInfo) then
+        ZInfo.Free;
+      raise;
+    end;
   end
   else
-    CompData := Data;
-  DosJoin(Info, DateW, TimeW);
-  Info.CRC := Crc32Of(Data);
-  Info.FileSize := Length(Data);
-  Info.CompressSize := Length(CompData);
-  Info.HeaderOffset := FStream.Position;
-  NameBytes := nil;
-  AppendStrBytes(NameBytes, Info.Filename);
-  { local header }
-  Local := nil;
-  AppendLe32(Local, $04034B50);
-  AppendLe16(Local, 20);
-  AppendLe16(Local, Info.FlagBits);
-  AppendLe16(Local, Info.CompressType);
-  AppendLe16(Local, TimeW);
-  AppendLe16(Local, DateW);
-  AppendLe32(Local, Info.CRC);
-  AppendLe32(Local, UInt32(Length(CompData)));
-  AppendLe32(Local, UInt32(Length(Data)));
-  AppendLe16(Local, Length(Info.Filename));
-  AppendLe16(Local, 0);
-  AppendBytes(Local, NameBytes);
-  FStream.WriteBuffer(Local[0], Length(Local));
-  if Length(CompData) > 0 then
-    FStream.WriteBuffer(CompData[0], Length(CompData));
-end;
-
-procedure TZipFile.WriteStr(const ArcName: string;
-  const Data: TByteArray; CompressType: Integer = -1);
-var
-  Info: TZipInfo;
-  DT: TDateTime;
-  MSecTmp, YW, MoW, DW, HW, MiW, SW: Word;
-begin
-  if FClosed then
-    raise EZipError.Create(
-      'Attempt to write to ZIP archive that was already closed');
-  if FMode = 'r' then
-    raise EZipError.Create(
-      'Attempt to write to a read-only ZIP archive');
-  Info := TZipInfo.Create(ArcName);
-  DT := Now;
-  DecodeDateTime(DT, YW, MoW, DW, HW, MiW, SW, MSecTmp);
-  Info.Year := YW;
-  Info.Month := MoW;
-  Info.Day := DW;
-  Info.Hour := HW;
-  Info.Minute := MiW;
-  Info.Second := SW;
-  if CompressType >= 0 then
-    Info.CompressType := CompressType
-  else
-    Info.CompressType := FCompression;
-  { CPython ZipInfo default uses the 1980 epoch for writestr
-    with a bare name? No: writestr stamps current time. }
-  if HasNonAscii(ArcName) then
-    Info.FlagBits := Info.FlagBits or $800;
-  WriteEntryData(Info, Data);
-  SetLength(FEntries, Length(FEntries) + 1);
-  FEntries[High(FEntries)] := Info;
-end;
-
-procedure TZipFile.WriteStrInfo(const Info: TZipInfo;
-  const Data: TByteArray);
-begin
-  if FClosed then
-    raise EZipError.Create(
-      'Attempt to write to ZIP archive that was already closed');
-  if FMode = 'r' then
-    raise EZipError.Create(
-      'Attempt to write to a read-only ZIP archive');
-  if HasNonAscii(Info.Filename) then
-    Info.FlagBits := Info.FlagBits or $800;
-  WriteEntryData(Info, Data);
-  SetLength(FEntries, Length(FEntries) + 1);
-  FEntries[High(FEntries)] := Info;
-end;
-
-procedure TZipFile.WriteFile(const RealPath: string;
-  const ArcName: string = '');
-var
-  Arc: string;
-  Info: TZipInfo;
-  Data: TByteArray;
-  FS: TFileStream;
-  {$IFDEF UNIX}
-  St: BaseUnix.Stat;
-  {$ENDIF}
-  DT: TDateTime;
-  MSecTmp, YW, MoW, DW, HW, MiW, SW: Word;
-begin
-  if FClosed then
-    raise EZipError.Create(
-      'Attempt to write to ZIP archive that was already closed');
-  if FMode = 'r' then
-    raise EZipError.Create(
-      'Attempt to write to a read-only ZIP archive');
-  Arc := ArcName;
-  if Arc = '' then
-    Arc := ExtractFileName(RealPath);
-  Info := TZipInfo.Create(Arc);
-  {$IFDEF UNIX}
-  if BaseUnix.FpStat(RealPath, St) = 0 then
   begin
-    Info.ExternalAttr := UInt32(St.st_mode) shl 16;
-    DT := UnixToDateTime(St.st_mtime);
-    DecodeDateTime(DT, YW, MoW, DW, HW, MiW, SW, MSecTmp);
-    Info.Year := YW;
-    Info.Month := MoW;
-    Info.Day := DW;
-    Info.Hour := HW;
-    Info.Minute := MiW;
-    Info.Second := SW;
-    if (St.st_mode and $F000) = $4000 then
-    begin
-      if (Length(Arc) = 0) or (Arc[Length(Arc)] <> '/') then
-        Info.Filename := Arc + '/';
-      Info.ExternalAttr := Info.ExternalAttr or $10;
-      Info.CompressType := ZIP_STORED;
-      WriteEntryData(Info, nil);
-      SetLength(FEntries, Length(FEntries) + 1);
-      FEntries[High(FEntries)] := Info;
-      Exit;
+    if CompressType >= 0 then
+      ZInfo.CompressType := CompressType
+    else
+      ZInfo.CompressType := FCompression;
+    if CompressLevel <> ZIP_LEVEL_NONE then
+      ZInfo.CompressLevel := CompressLevel
+    else
+      ZInfo.CompressLevel := FCompressLevel;
+    Src := nil;
+    Dest := nil;
+    try
+      Src := TFileStream.Create(AFilename, fmOpenRead or fmShareDenyNone);
+      Dest := OpenWriteInfo(ZInfo);
+      repeat
+        Buf := StreamRead(Src, 1024 * 8);
+        if Buf <> '' then
+          Dest.Write(Buf);
+      until Buf = '';
+      Dest.Close;
+    except
+      if Dest <> nil then
+      begin
+        FWriting := False;
+        Dest.Free;
+        Dest := nil;
+      end;
+      Src.Free;
+      Src := nil;
+      if (FFileCount = 0) or (FFileList[FFileCount - 1] <> ZInfo) then
+        ZInfo.Free;
+      raise;
     end;
+    Dest.Free;
+    Src.Free;
   end;
-  {$ELSE}
-  if FileAge(RealPath, DT) then
-  begin
-    DecodeDateTime(DT, YW, MoW, DW, HW, MiW, SW, MSecTmp);
-    Info.Year := YW;
-    Info.Month := MoW;
-    Info.Day := DW;
-    Info.Hour := HW;
-    Info.Minute := MiW;
-    Info.Second := SW;
-  end;
-  if DirectoryExists(RealPath) then
-  begin
-    { S_IFDIR|0o777 in the high word plus the MS-DOS directory bit. }
-    Info.ExternalAttr := (UInt32($41FF) shl 16) or $10;
-    if (Length(Arc) = 0) or (Arc[Length(Arc)] <> '/') then
-      Info.Filename := Arc + '/';
-    Info.CompressType := ZIP_STORED;
-    WriteEntryData(Info, nil);
-    SetLength(FEntries, Length(FEntries) + 1);
-    FEntries[High(FEntries)] := Info;
-    Exit;
-  end;
-  Info.ExternalAttr := UInt32($81B6) shl 16;
-  {$ENDIF}
-  Info.CompressType := FCompression;
-  FS := TFileStream.Create(RealPath, fmOpenRead or fmShareDenyNone);
-  try
-    SetLength(Data, FS.Size);
-    if FS.Size > 0 then
-      FS.ReadBuffer(Data[0], FS.Size);
-  finally
-    FS.Free;
-  end;
-  if HasNonAscii(Info.Filename) then
-    Info.FlagBits := Info.FlagBits or $800;
-  WriteEntryData(Info, Data);
-  SetLength(FEntries, Length(FEntries) + 1);
-  FEntries[High(FEntries)] := Info;
 end;
 
-procedure TZipFile.WriteCentral;
-var
-  Central, EOCD: TByteArray;
-  I, DateW, TimeW: Integer;
-  CdStart: Int64;
-  MadeBy: Integer;
+procedure TZipFile.WriteFile(const RealPath: string; const ArcName: string);
 begin
-  CdStart := FStream.Position;
-  Central := nil;
-  for I := 0 to High(FEntries) do
+  Write(RealPath, ArcName);
+end;
+
+procedure TZipFile.WriteStr(const ArcName: string; const Data: TByteArray;
+  CompressType: Integer; CompressLevel: Integer);
+var
+  ZInfo: TZipInfo;
+  Y, Mo, D, H, Mi, S, Ms: Word;
+begin
+  DecodeDateTime(Now, Y, Mo, D, H, Mi, S, Ms);
+  ZInfo := TZipInfo.CreateDT(ArcName, Y, Mo, D, H, Mi, S);
+  ZInfo.CompressType := FCompression;
+  ZInfo.CompressLevel := FCompressLevel;
+  if EndsWith(ZInfo.Filename, '/') then
   begin
-    DosJoin(FEntries[I], DateW, TimeW);
-    MadeBy := (FEntries[I].CreateSystem shl 8) or 20;
-    AppendLe32(Central, $02014B50);
-    AppendLe16(Central, MadeBy);
-    AppendLe16(Central, 20);
-    AppendLe16(Central, FEntries[I].FlagBits);
-    AppendLe16(Central, FEntries[I].CompressType);
-    AppendLe16(Central, TimeW);
-    AppendLe16(Central, DateW);
-    AppendLe32(Central, FEntries[I].CRC);
-    AppendLe32(Central, UInt32(FEntries[I].CompressSize));
-    AppendLe32(Central, UInt32(FEntries[I].FileSize));
-    AppendLe16(Central, Length(FEntries[I].Filename));
-    AppendLe16(Central, 0);
-    AppendLe16(Central, Length(FEntries[I].Comment));
-    AppendLe16(Central, 0);
-    AppendLe16(Central, FEntries[I].InternalAttr);
-    AppendLe32(Central, FEntries[I].ExternalAttr);
-    AppendLe32(Central, UInt32(FEntries[I].HeaderOffset));
-    AppendStrBytes(Central, FEntries[I].Filename);
-    AppendStrBytes(Central, FEntries[I].Comment);
+    ZInfo.ExternalAttr := UInt32($41FD) shl 16;
+    ZInfo.ExternalAttr := ZInfo.ExternalAttr or $10;
+  end
+  else
+    ZInfo.ExternalAttr := UInt32($180) shl 16;
+  try
+    WriteStrInfo(ZInfo, Data, CompressType, CompressLevel);
+  except
+    if (FFileCount = 0) or (FFileList[FFileCount - 1] <> ZInfo) then
+      ZInfo.Free;
+    raise;
   end;
-  if Length(Central) > 0 then
-    FStream.WriteBuffer(Central[0], Length(Central));
-  { EOCD }
-  EOCD := nil;
-  AppendLe32(EOCD, $06054B50);
-  AppendLe16(EOCD, 0);
-  AppendLe16(EOCD, 0);
-  AppendLe16(EOCD, Length(FEntries));
-  AppendLe16(EOCD, Length(FEntries));
-  AppendLe32(EOCD, UInt32(Length(Central)));
-  AppendLe32(EOCD, UInt32(CdStart));
-  AppendLe16(EOCD, Length(FComment));
-  AppendStrBytes(EOCD, FComment);
-  FStream.WriteBuffer(EOCD[0], Length(EOCD));
+end;
+
+procedure TZipFile.WriteStrInfo(ZInfo: TZipInfo; const Data: TByteArray;
+  CompressType: Integer; CompressLevel: Integer);
+var
+  Dest: TZipWriteFile;
+begin
+  if FFp = nil then
+    raise EZipValueError.Create(
+      'Attempt to write to ZIP archive that was already closed');
+  if FWriting then
+    raise EZipValueError.Create(
+      'Can''t write to ZIP archive while an open writing handle exists.');
+  if CompressType >= 0 then
+    ZInfo.CompressType := CompressType;
+  if CompressLevel <> ZIP_LEVEL_NONE then
+    ZInfo.CompressLevel := CompressLevel;
+  ZInfo.FileSize := Length(Data);
+  Dest := OpenWriteInfo(ZInfo);
+  try
+    Dest.Write(BytesToStr(Data));
+    Dest.Close;
+  finally
+    if FWriting then
+      FWriting := False;
+    Dest.Free;
+  end;
+end;
+
+procedure TZipFile.MkDir(const DirectoryName: string; Mode: Integer);
+var
+  Name: string;
+  ZInfo: TZipInfo;
+begin
+  Name := DirectoryName;
+  if not EndsWith(Name, '/') then
+    Name := Name + '/';
+  ZInfo := TZipInfo.Create(Name);
+  ZInfo.CompressSize := 0;
+  ZInfo.CRC := 0;
+  ZInfo.ExternalAttr := UInt32(($4000 or Mode) and $FFFF) shl 16;
+  ZInfo.FileSize := 0;
+  ZInfo.ExternalAttr := ZInfo.ExternalAttr or $10;
+  try
+    MkDirInfo(ZInfo);
+  except
+    if (FFileCount = 0) or (FFileList[FFileCount - 1] <> ZInfo) then
+      ZInfo.Free;
+    raise;
+  end;
+end;
+
+procedure TZipFile.MkDirInfo(ZInfo: TZipInfo);
+begin
+  if not ZInfo.IsDir then
+    raise EZipValueError.Create(
+      'The given ZipInfo does not describe a directory');
+  if FFp = nil then
+    raise EZipValueError.Create(
+      'Attempt to write ZIP archive that was already closed');
+  if FSeekable then
+    FFp.Position := FStartDir;
+  ZInfo.HeaderOffset := FFp.Position;
+  if ZInfo.CompressType = ZIP_LZMA then
+    ZInfo.FlagBits := ZInfo.FlagBits or _MASK_COMPRESS_OPTION_1;
+  WriteCheck(ZInfo);
+  FDidModify := True;
+  AddToList(ZInfo);
+  StreamWrite(FFp, ZInfo.FileHeader(0));
+  FStartDir := FFp.Position;
 end;
 
 procedure TZipFile.Close;
 begin
-  if FClosed then
+  if FFp = nil then
     Exit;
-  FClosed := True;
-  if (FMode in ['w', 'x', 'a']) and FOpenedOk then
-    WriteCentral;
-  if FOwnStream and Assigned(FStream) then
-  begin
-    FStream.Free;
-    FStream := nil;
+  if FWriting then
+    raise EZipValueError.Create('Can''t close the ZIP file while there ' +
+      'is an open writing handle on it. Close the writing handle before ' +
+      'closing the zip.');
+  try
+    if (FMode in ['w', 'x', 'a']) and FDidModify then
+    begin
+      if FSeekable then
+        FFp.Position := FStartDir;
+      WriteEndRecord;
+    end;
+  finally
+    FFp := nil;
+    FpClose;
   end;
 end;
 
+{ _fpclose }
+procedure TZipFile.FpClose;
+begin
+  if FFileRefCnt > 0 then
+    Dec(FFileRefCnt);
+  if (FFileRefCnt = 0) and FOwnStream then
+    FreeAndNil(FRealFp);
+end;
+
+procedure TZipFile.WriteEndRecord;
+var
+  I: Integer;
+  ZInfo: TZipInfo;
+  DosDate, DosTime: Integer;
+  ExtraVals: array of Int64;
+  FileSize, CompressSize, HeaderOffset: Int64;
+  ExtraData, CentDir, AName: string;
+  MinVersion, ExtractVersion, CreateVersion, AFlagBits, K: Integer;
+  Pos2, CentDirCount, CentDirSize, CentDirOffset: Int64;
+  RequiresZip64: string;
+begin
+  for I := 0 to FFileCount - 1 do
+  begin
+    ZInfo := FFileList[I];
+    DosDate := ((ZInfo.Year - 1980) shl 9) or (ZInfo.Month shl 5) or ZInfo.Day;
+    DosTime := (ZInfo.Hour shl 11) or (ZInfo.Minute shl 5) or
+      (ZInfo.Second div 2);
+    ExtraVals := nil;
+    if (ZInfo.FileSize > ZIP64_LIMIT) or
+      (ZInfo.CompressSize > ZIP64_LIMIT) then
+    begin
+      SetLength(ExtraVals, 2);
+      ExtraVals[0] := ZInfo.FileSize;
+      ExtraVals[1] := ZInfo.CompressSize;
+      FileSize := $FFFFFFFF;
+      CompressSize := $FFFFFFFF;
+    end
+    else
+    begin
+      FileSize := ZInfo.FileSize;
+      CompressSize := ZInfo.CompressSize;
+    end;
+    if ZInfo.HeaderOffset > ZIP64_LIMIT then
+    begin
+      SetLength(ExtraVals, Length(ExtraVals) + 1);
+      ExtraVals[High(ExtraVals)] := ZInfo.HeaderOffset;
+      HeaderOffset := $FFFFFFFF;
+    end
+    else
+      HeaderOffset := ZInfo.HeaderOffset;
+    ExtraData := ZInfo.Extra;
+    MinVersion := 0;
+    if Length(ExtraVals) > 0 then
+    begin
+      ExtraData := StripExtra(ExtraData, [1]);
+      CentDir := P16(1) + P16(8 * Length(ExtraVals));
+      for K := 0 to High(ExtraVals) do
+        CentDir := CentDir + P64(ExtraVals[K]);
+      ExtraData := CentDir + ExtraData;
+      MinVersion := ZIP64_VERSION;
+    end;
+    if ZInfo.CompressType = ZIP_BZIP2 then
+      MinVersion := Max(BZIP2_VERSION, MinVersion)
+    else if ZInfo.CompressType = ZIP_LZMA then
+      MinVersion := Max(LZMA_VERSION, MinVersion);
+    ExtractVersion := Max(MinVersion, ZInfo.ExtractVersion);
+    CreateVersion := Max(MinVersion, ZInfo.CreateVersion);
+    ZInfo.EncodeFilenameFlags(AName, AFlagBits);
+    CentDir := stringCentralDir + P8(CreateVersion) +
+      P8(ZInfo.CreateSystem) + P8(ExtractVersion) + P8(ZInfo.Reserved) +
+      P16(AFlagBits) + P16(ZInfo.CompressType) + P16(DosTime) +
+      P16(DosDate) + P32(ZInfo.CRC) + P32(CompressSize) + P32(FileSize) +
+      P16(Length(AName)) + P16(Length(ExtraData)) +
+      P16(Length(ZInfo.Comment)) + P16(0) + P16(ZInfo.InternalAttr) +
+      P32(ZInfo.ExternalAttr) + P32(HeaderOffset);
+    StreamWrite(FFp, CentDir);
+    StreamWrite(FFp, AName);
+    StreamWrite(FFp, ExtraData);
+    StreamWrite(FFp, ZInfo.Comment);
+  end;
+  Pos2 := FFp.Position;
+  CentDirCount := FFileCount;
+  CentDirSize := Pos2 - FStartDir;
+  CentDirOffset := FStartDir;
+  RequiresZip64 := '';
+  if CentDirCount > ZIP_FILECOUNT_LIMIT then
+    RequiresZip64 := 'Files count'
+  else if CentDirOffset > ZIP64_LIMIT then
+    RequiresZip64 := 'Central directory offset'
+  else if CentDirSize > ZIP64_LIMIT then
+    RequiresZip64 := 'Central directory size';
+  if RequiresZip64 <> '' then
+  begin
+    if not FAllowZip64 then
+      raise ELargeZipFile.Create(RequiresZip64 +
+        ' would require ZIP64 extensions');
+    StreamWrite(FFp, stringEndArchive64 + P64(sizeEndCentDir64 - 12) +
+      P16(45) + P16(45) + P32(0) + P32(0) + P64(CentDirCount) +
+      P64(CentDirCount) + P64(CentDirSize) + P64(CentDirOffset));
+    StreamWrite(FFp, stringEndArchive64Locator + P32(0) + P64(Pos2) +
+      P32(1));
+    CentDirCount := Min64(CentDirCount, $FFFF);
+    CentDirSize := Min64(CentDirSize, $FFFFFFFF);
+    CentDirOffset := Min64(CentDirOffset, $FFFFFFFF);
+  end;
+  StreamWrite(FFp, stringEndArchive + P16(0) + P16(0) + P16(CentDirCount) +
+    P16(CentDirCount) + P32(CentDirSize) + P32(CentDirOffset) +
+    P16(Length(FComment)));
+  StreamWrite(FFp, FComment);
+  if FMode = 'a' then
+    FFp.Size := FFp.Position;
+end;
+
+finalization
+  { GHostPathLib is a shared instance owned by OsPath }
 end.

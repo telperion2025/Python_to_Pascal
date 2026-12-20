@@ -86,7 +86,7 @@ REPO_MODULES = {
     "sqlite3": ("Sqlite3", "subset", "DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE"),
     "configparser": ("ConfigParserX", "subset", "parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE"),
     "gzip": ("GzipX", "subset", "compress/decompress + GzipFile; byte-identical via libz; 1500 CPython goldens"),
-    "zipfile": ("ZipFileX", "subset", "stored/deflated read/write, zip64 reading; no bzip2/lzma"),
+    "zipfile": ("ZipFileX", "subset", "ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/lzma, zip64 read+write, ZipCrypto reads, extract; 1174 CPython goldens; no bzip2/Path/PyZipFile"),
     "tarfile": ("TarFileX", "subset", "USTAR/PAX/GNU + transparent gzip; in-memory model; see NOTICE"),
     "xml": ("ElemTree", "subset", "ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite"),
     "concurrent": ("Futures", "subset", "ThreadPoolExecutor/Future/wait/as_completed; no ProcessPoolExecutor"),
@@ -173,7 +173,7 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        stringprep struct textwrap timeit tomllib urllib warnings wave zipapp zoneinfo""",
+        stringprep struct textwrap timeit tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
@@ -181,7 +181,7 @@ for _label, _mods in {
         mailbox mmap numbers os pathlib platform
         select selectors shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading
-        typing wsgiref xml zipfile""",
+        typing wsgiref xml""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
         multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib
         traceback weakref xmlrpc zipimport""",
