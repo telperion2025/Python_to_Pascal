@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 64 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 39 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 65 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 38 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -41,7 +41,7 @@ Total inventoried public module names: **212**.
 | `aifc` | out of scope | — | — | not currently targeted | curated scope |
 | `antigravity` | out of scope | — | — | not currently targeted | curated scope |
 | `argparse` | subset | solid | ArgParse | positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations | units/fpc + per-unit NOTICE/header |
-| `array` | subset | usable | ArrayX | b/B/h/H/i/I/l/L/q/Q/f/d; u omitted; LP64 l/L=q/Q; aliasing/dynamic-typing adaptations | units/fpc + per-unit NOTICE/header |
+| `array` | subset | solid | ArrayX | b/B/h/H/i/I/l/L/q/Q/f/d with arraymodule.c item conversion; u omitted; LP64 l/L=q/Q; 2000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `ast` | subset | usable | Ast | lexer + recursive-descent parser subset to TJsonValue trees + ast.dump; match/type-params syntax gap per NOTICE | units/fpc + per-unit NOTICE/header |
 | `asyncio` | subset | experimental | Asyncio | event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `atexit` | RTL already | — | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
