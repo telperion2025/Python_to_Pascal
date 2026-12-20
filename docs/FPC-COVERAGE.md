@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 72 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 31 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 73 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 30 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -207,7 +207,7 @@ Total inventoried public module names: **212**.
 | `sysconfig` | subset | usable | Sysconfig | get_platform/paths/config vars core; prefix from env or exe dir; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `syslog` | out of scope | — | — | not currently targeted | curated scope |
 | `tabnanny` | out of scope | — | — | not currently targeted | curated scope |
-| `tarfile` | subset | usable | TarFileX | USTAR/PAX/GNU + transparent gzip; in-memory model; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `tarfile` | subset | solid | TarFileX | TarFile/TarInfo/_Stream translated: USTAR/GNU/PAX, sparse, gz/xz/stream modes, filters, extract, add; 1510 CPython goldens; no bz2 | units/fpc + per-unit NOTICE/header |
 | `telnetlib` | subset | experimental | TelnetX | telnet protocol + VT100 subset; event model; transports behind NetX | units/fpc + per-unit NOTICE/header |
 | `tempfile` | subset | usable | Tempfile | mkstemp/mkdtemp/gettempdir + NamedTemporaryFile/TemporaryDirectory over OS entropy | units/fpc + per-unit NOTICE/header |
 | `termios` | out of scope | — | — | not currently targeted | curated scope |
