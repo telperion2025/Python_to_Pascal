@@ -2407,19 +2407,19 @@ begin
           FFp := TFileStream.Create(AFile, fmOpenRead or fmShareDenyNone);
         end;
       'w':
-        FFp := TFileStream.Create(AFile, fmCreate);
+        FFp := TFileStream.Create(AFile, fmCreate or fmShareDenyNone);
       'x':
         begin
           if Exists or DirectoryExists(AFile) then
             raise EZipOSError.Create(OsErrorText(AFile, 17,
               'File exists'));
-          FFp := TFileStream.Create(AFile, fmCreate);
+          FFp := TFileStream.Create(AFile, fmCreate or fmShareDenyNone);
         end;
       'a':
         if Exists then
-          FFp := TFileStream.Create(AFile, fmOpenReadWrite)
+          FFp := TFileStream.Create(AFile, fmOpenReadWrite or fmShareDenyNone)
         else
-          FFp := TFileStream.Create(AFile, fmCreate);
+          FFp := TFileStream.Create(AFile, fmCreate or fmShareDenyNone);
     end;
   except
     on E: EZipError do
@@ -3177,7 +3177,7 @@ begin
   end;
   Source := OpenInfo(Member, Pwd);
   try
-    Dest := TFileStream.Create(Target, fmCreate);
+    Dest := TFileStream.Create(Target, fmCreate or fmShareDenyNone);
     try
       repeat
         Buf := Source.Read(64 * 1024);

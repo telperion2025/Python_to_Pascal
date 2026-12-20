@@ -9,8 +9,810 @@ program test_Shutil;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, PathLib, Shutil
-  {$IFDEF UNIX}, BaseUnix{$ENDIF};
+  SysUtils, Classes, StrUtils, PyTypes, TestKit, PathLib, Shutil, md5,
+  OsPath, TarFileX, ZipFileX
+  {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
+
+{$IFDEF UNIX}
+{$I shutil_goldens.inc}
+{$ENDIF}
+
+{ ---- CPython goldens (src/shutil_goldens.py) ----
+  Each case replays a CPython session op by op in /tmp/shgold (POSIX
+  hosts). SCASE=<n> runs one case; SDEBUG=1 prints the backtrace of
+  every exception an op raises. }
+
+{$IFDEF UNIX}
+const
+  SNONE = #6;
+  SROOT = '/tmp/shgold';
+
+function c_setenv(Name, Value: PChar; Overwrite: LongInt): LongInt; cdecl;
+  external 'c' name 'setenv';
+function c_unsetenv(Name: PChar): LongInt; cdecl;
+  external 'c' name 'unsetenv';
+procedure c_tzset; cdecl; external 'c' name 'tzset';
+function c_lutimes(Path: PChar; Times: Pointer): LongInt; cdecl;
+  external 'c' name 'lutimes';
+function c_isatty(Fd: LongInt): LongInt; cdecl; external 'c' name 'isatty';
+
+function SHex(const S: string): string;
+const
+  Digits: array[0..15] of Char = '0123456789abcdef';
+var
+  I: Integer;
+begin
+  Result := '';
+  SetLength(Result, Length(S) * 2);
+  for I := 1 to Length(S) do
+  begin
+    Result[2 * I - 1] := Digits[Ord(S[I]) shr 4];
+    Result[2 * I] := Digits[Ord(S[I]) and 15];
+  end;
+end;
+
+function SHexDecode(const H: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  SetLength(Result, Length(H) div 2);
+  for I := 1 to Length(H) div 2 do
+    Result[I] := Chr(StrToInt('$' + System.Copy(H, 2 * I - 1, 2)));
+end;
+
+function SUnpack(const S: string): string;
+var
+  P, N, I: Integer;
+  Seed: string;
+begin
+  if (S <> '') and (S[1] = 'R') then
+  begin
+    P := Pos(':', S);
+    N := StrToInt(System.Copy(S, 2, P - 2));
+    Seed := SHexDecode(System.Copy(S, P + 1, MaxInt));
+    Result := '';
+    SetLength(Result, N);
+    for I := 1 to N do
+      Result[I] := Seed[(I - 1) mod Length(Seed) + 1];
+  end
+  else
+    Result := SHexDecode(S);
+end;
+
+function SBlob(const B: string): string;
+begin
+  if Length(B) <= 32 then
+    Result := SHex(B)
+  else
+    Result := IntToStr(Length(B)) + ':' + MD5Print(MD5String(B));
+end;
+
+function SSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := System.Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function SJoin(const A: TStringArray; Sep: Char): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + Sep;
+    Result := Result + A[I];
+  end;
+end;
+
+function SSorted(const A: TStringArray): TStringArray;
+var
+  I, J: Integer;
+  T: string;
+begin
+  Result := System.Copy(A);
+  for I := 1 to High(Result) do
+  begin
+    T := Result[I];
+    J := I - 1;
+    while (J >= 0) and (CompareStr(Result[J], T) > 0) do
+    begin
+      Result[J + 1] := Result[J];
+      Dec(J);
+    end;
+    Result[J + 1] := T;
+  end;
+end;
+
+procedure SAppend(var A: TStringArray; const S: string);
+begin
+  SetLength(A, Length(A) + 1);
+  A[High(A)] := S;
+end;
+
+function SOct(V: LongInt): string;
+begin
+  Result := '';
+  repeat
+    Result := Chr(Ord('0') + (V and 7)) + Result;
+    V := V shr 3;
+  until V = 0;
+end;
+
+function STm(T: Int64): string;
+begin
+  if T < 1500000000 then
+    Result := IntToStr(T)
+  else
+    Result := 'now';
+end;
+
+function SErr(E: Exception): string;
+var
+  Items: TStringArray;
+  I: Integer;
+  One: TShutilErrorItems;
+begin
+  if (E is EShutilError) and EShutilError(E).IsList then
+  begin
+    Items := nil;
+    for I := 0 to High(EShutilError(E).Items) do
+    begin
+      One := nil;
+      SetLength(One, 1);
+      One[0] := EShutilError(E).Items[I];
+      { repr(x): the list repr without its brackets }
+      SAppend(Items, System.Copy(ShutilErrorItemsRepr(One), 2,
+        Length(ShutilErrorItemsRepr(One)) - 2));
+    end;
+    Result := 'ERR Error ' + SJoin(SSorted(Items), #3);
+  end
+  else
+    Result := 'ERR ' + ShutilExcName(E) + ' ' + E.Message;
+end;
+
+function SReadFile(const P: string): string;
+var
+  FS: TFileStream;
+begin
+  Result := '';
+  FS := TFileStream.Create(P, fmOpenRead);
+  try
+    SetLength(Result, FS.Size);
+    if FS.Size > 0 then
+      FS.ReadBuffer(Result[1], FS.Size);
+  finally
+    FS.Free;
+  end;
+end;
+
+function SDirNames(const Dir: string): TStringArray;
+var
+  D: pDir;
+  E: pDirent;
+  N: string;
+begin
+  Result := nil;
+  D := fpOpenDir(Dir);
+  if D = nil then
+    Exit;
+  try
+    repeat
+      E := fpReadDir(D^);
+      if E = nil then
+        Break;
+      N := StrPas(PChar(@E^.d_name[0]));
+      if (N <> '.') and (N <> '..') then
+        SAppend(Result, N);
+    until False;
+  finally
+    fpCloseDir(D^);
+  end;
+end;
+
+procedure SListAll(const Dir: string; var Acc: TStringArray);
+var
+  N, P: string;
+  St: BaseUnix.Stat;
+begin
+  for N in SDirNames(Dir) do
+  begin
+    P := Dir + '/' + N;
+    SAppend(Acc, P);
+    if (fpLstat(P, St) = 0) and fpS_ISDIR(St.st_mode) then
+      SListAll(P, Acc);
+  end;
+end;
+
+function SWalk(const Top: string): string;
+var
+  Paths, Lines: TStringArray;
+  P, Rel: string;
+  St: BaseUnix.Stat;
+  M: LongInt;
+begin
+  if fpLstat(Top, St) <> 0 then
+    Exit('missing');
+  if not fpS_ISDIR(St.st_mode) then
+    Exit('notdir');
+  Paths := nil;
+  SListAll(Top, Paths);
+  Paths := SSorted(Paths);
+  Lines := nil;
+  for P in Paths do
+  begin
+    if fpLstat(P, St) <> 0 then
+      Continue;
+    Rel := System.Copy(P, Length(Top) + 2, MaxInt);
+    M := St.st_mode;
+    if fpS_ISLNK(M) then
+      SAppend(Lines, 'l ' + Rel + ' -> ' + fpReadLink(P) + ' ' +
+        STm(St.st_mtime))
+    else if fpS_ISDIR(M) then
+      SAppend(Lines, 'd ' + Rel + ' ' + SOct(M and &7777) + ' ' +
+        STm(St.st_mtime))
+    else if fpS_ISREG(M) then
+      SAppend(Lines, 'f ' + Rel + ' ' + SOct(M and &7777) + ' ' +
+        IntToStr(St.st_nlink) + ' ' + SBlob(SReadFile(P)) + ' ' +
+        STm(St.st_mtime))
+    else if fpS_ISFIFO(M) then
+      SAppend(Lines, 'p ' + Rel + ' ' + SOct(M and &7777) + ' ' +
+        STm(St.st_mtime))
+    else
+      SAppend(Lines, '? ' + Rel);
+  end;
+  Result := SJoin(Lines, #3);
+end;
+
+procedure SRemoveTree(const P: string);
+var
+  St: BaseUnix.Stat;
+  N: string;
+begin
+  if fpLstat(P, St) <> 0 then
+    Exit;
+  if fpS_ISDIR(St.st_mode) then
+  begin
+    fpChmod(P, &700);
+    for N in SDirNames(P) do
+      SRemoveTree(P + '/' + N);
+    fpRmdir(P);
+  end
+  else
+    fpUnlink(P);
+end;
+
+procedure SSetTime(const P: string; T: Int64);
+var
+  TV: array[0..1] of TTimeVal;
+begin
+  TV[0].tv_sec := T;
+  TV[0].tv_usec := 0;
+  TV[1] := TV[0];
+  c_lutimes(PChar(P), @TV[0]);
+end;
+
+function SRelRoot(const P: string): string;
+begin
+  Result := PosixPathLib.RelPath(P, SROOT);
+end;
+
+function SPyBool(B: Boolean): string;
+begin
+  if B then Result := 'True' else Result := 'False';
+end;
+
+function SArgsText(const A: TShutilArgs; const Filter: string;
+  HasFilter: Boolean): string;
+var
+  Keys, Vals, Parts: TStringArray;
+  I, J: Integer;
+  K, V: string;
+begin
+  Keys := nil;
+  Vals := nil;
+  for I := 0 to High(A) do
+  begin
+    J := 0;
+    while (J <= High(Keys)) and (Keys[J] <> A[I].Name) do
+      Inc(J);
+    if A[I].IsNone then V := 'None' else V := A[I].Value;
+    if J > High(Keys) then
+    begin
+      SAppend(Keys, A[I].Name);
+      SAppend(Vals, V);
+    end
+    else
+      Vals[J] := V;
+  end;
+  if HasFilter then
+  begin
+    SAppend(Keys, 'filter');
+    SAppend(Vals, Filter);
+  end;
+  { sorted by key }
+  for I := 1 to High(Keys) do
+  begin
+    K := Keys[I];
+    V := Vals[I];
+    J := I - 1;
+    while (J >= 0) and (CompareStr(Keys[J], K) > 0) do
+    begin
+      Keys[J + 1] := Keys[J];
+      Vals[J + 1] := Vals[J];
+      Dec(J);
+    end;
+    Keys[J + 1] := K;
+    Vals[J + 1] := V;
+  end;
+  Parts := nil;
+  for I := 0 to High(Keys) do
+    SAppend(Parts, Keys[I] + '=' + Vals[I]);
+  Result := SJoin(Parts, ',');
+end;
+
+function SFakeArchiver(const BaseName, BaseDir: string;
+  const Kw: TShutilArchiveKw): string;
+var
+  Own, Grp, Root, Extras: string;
+  I: Integer;
+  E: TShutilArgs;
+begin
+  if Kw.HasOwner then Own := Kw.Owner else Own := 'None';
+  if Kw.HasGroup then Grp := Kw.Group else Grp := 'None';
+  if Kw.HasRootDir then Root := Kw.RootDir else Root := SNONE;
+  E := nil;
+  for I := 0 to High(Kw.Extra) do
+    if (Kw.Extra[I].Name <> 'dry_run') and (Kw.Extra[I].Name <> 'logger')
+      and (Kw.Extra[I].Name <> 'owner') and (Kw.Extra[I].Name <> 'group')
+      and (Kw.Extra[I].Name <> 'root_dir') then
+    begin
+      SetLength(E, Length(E) + 1);
+      E[High(E)] := Kw.Extra[I];
+    end;
+  Extras := SArgsText(E, '', False);
+  Result := BaseName + '|' + BaseDir + '|' + SRelRoot(GetCurrentDir) + '|' +
+    SPyBool(Kw.DryRun) + '|' + Own + '|' + Grp + '|' + Root + '|' + Extras;
+end;
+
+procedure SFakeUnpacker(const Filename, ExtractDir: string;
+  const Extra: TShutilArgs; const Filter: string; HasFilter: Boolean);
+begin
+  raise EShutilReadError.Create('fake|' + Filename + '|' +
+    SRelRoot(ExtractDir) + '|' + SArgsText(Extra, Filter, HasFilter));
+end;
+
+function SCustomCopy(const Src, Dst: string; FollowSymlinks: Boolean): string;
+begin
+  Result := CopyFile(Src, Dst);
+end;
+
+function SCopyFn(const Name: string): TShutilCopyFunc;
+begin
+  if Name = 'copy' then
+    Result := @Shutil.Copy
+  else if Name = 'copy2' then
+    Result := @Copy2
+  else
+    Result := @SCustomCopy;
+end;
+
+function SParseArgs(const S: string): TShutilArgs;
+var
+  KV: string;
+  P: Integer;
+begin
+  Result := nil;
+  if S = '' then
+    Exit;
+  for KV in SSplit(S, #4) do
+  begin
+    SetLength(Result, Length(Result) + 1);
+    P := Pos('=', KV);
+    Result[High(Result)].Name := System.Copy(KV, 1, P - 1);
+    Result[High(Result)].Value := System.Copy(KV, P + 1, MaxInt);
+    Result[High(Result)].IsNone := Result[High(Result)].Value = SNONE;
+    if Result[High(Result)].IsNone then
+      Result[High(Result)].Value := '';
+  end;
+end;
+
+function SOwner(const S: string): TShutilOwner;
+begin
+  if S = SNONE then
+    Result := OwnerNone
+  else if System.Copy(S, 1, 2) = 'i:' then
+    Result := OwnerId(StrToInt64(System.Copy(S, 3, MaxInt)))
+  else
+    Result := OwnerName(System.Copy(S, 3, MaxInt));
+end;
+
+function SFormatsRepr(const F: TShutilFormatInfos; WithExts: Boolean): string;
+var
+  I, J: Integer;
+  E: string;
+begin
+  Result := '[';
+  for I := 0 to High(F) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + '(' + ShutilPyRepr(F[I].Name) + ', ';
+    if WithExts then
+    begin
+      E := '[';
+      for J := 0 to High(F[I].Extensions) do
+      begin
+        if J > 0 then
+          E := E + ', ';
+        E := E + ShutilPyRepr(F[I].Extensions[J]);
+      end;
+      Result := Result + E + '], ';
+    end;
+    Result := Result + ShutilPyRepr(F[I].Description) + ')';
+  end;
+  Result := Result + ']';
+end;
+
+function SArcList(const Path, Owners: string): string;
+var
+  Lines: TStringArray;
+  Z: TZipFile;
+  Infos: TZipInfoArray;
+  T: TTarFile;
+  Members: TTarInfoArray;
+  I: Integer;
+  S, Me: string;
+begin
+  Lines := nil;
+  Me := PosixPathLib.BaseName(Path);
+  if AnsiEndsStr('.zip', Path) then
+  begin
+    Z := TZipFile.Create(Path);
+    try
+      Z.InfoList(Infos);
+      for I := 0 to High(Infos) do
+      begin
+        if AnsiEndsStr(Me, Infos[I].Filename) then
+          Continue;
+        if Infos[I].Year >= 2017 then
+          S := 'now'
+        else
+          S := Format('%d-%d-%d-%d-%d-%d', [Infos[I].Year, Infos[I].Month,
+            Infos[I].Day, Infos[I].Hour, Infos[I].Minute, Infos[I].Second]);
+        SAppend(Lines, Format('%s %s %d %s %d %s',
+          [Infos[I].Filename, S, Infos[I].CompressType,
+          SOct(LongInt(Infos[I].ExternalAttr shr 16)), Infos[I].FileSize,
+          LowerCase(IntToHex(Int64(Infos[I].CRC), 8))]));
+      end;
+      Z.Close;
+    finally
+      Z.Free;
+    end;
+    Exit(SJoin(SSorted(Lines), #3));
+  end;
+  T := TTarFile.Open(Path);
+  try
+    Members := T.GetMembers;
+    for I := 0 to High(Members) do
+    begin
+      if AnsiEndsStr(Me, Members[I].Name) then
+        Continue;
+      S := Members[I].Name + ' ' + Members[I].TypeFlag + ' ' +
+        SOct(LongInt(Members[I].Mode)) + ' ' + IntToStr(Members[I].Size) +
+        ' ' + STm(Members[I].Mtime) + ' ' + Members[I].LinkName;
+      if Pos('u', Owners) > 0 then
+        S := S + ' ' + IntToStr(Members[I].Uid) + ' ' + Members[I].Uname;
+      if Pos('g', Owners) > 0 then
+        S := S + ' ' + IntToStr(Members[I].Gid) + ' ' + Members[I].Gname;
+      SAppend(Lines, S);
+    end;
+    T.Close;
+  finally
+    T.Free;
+  end;
+  Result := SJoin(Lines, #3);
+end;
+
+type
+  TSSession = class
+    Calls: TStringArray;
+    procedure OnExc(const FuncName, Path: string; E: Exception);
+    function Run(const Op: TStringArray): string;
+    function DoOp(const Op: TStringArray): string;
+  end;
+
+procedure TSSession.OnExc(const FuncName, Path: string; E: Exception);
+begin
+  SAppend(Calls, FuncName + '|' + Path + '|' + SErr(E));
+end;
+
+function TSSession.Run(const Op: TStringArray): string;
+begin
+  try
+    Result := DoOp(Op);
+  except
+    on E: Exception do
+    begin
+      if GetEnvironmentVariable('SDEBUG') <> '' then
+        DumpExceptionBackTrace(Output);
+      Result := SErr(E);
+    end;
+  end;
+end;
+
+procedure SSetEnv(const Name, Value: string);
+begin
+  if Value = SNONE then
+    c_unsetenv(PChar(Name))
+  else
+    c_setenv(PChar(Name), PChar(Value), 1);
+end;
+
+function TSSession.DoOp(const Op: TStringArray): string;
+var
+  K, R, Data: string;
+  A: TStringArray;
+  FS: TFileStream;
+  Src, Dst: TStringStream;
+  Ign: TShutilIgnore;
+  Mode: LongInt;
+  TS: TTerminalSize;
+  U: TDiskUsage;
+  OnE: TShutilOnExc;
+begin
+  K := Op[0];
+  A := System.Copy(Op, 1, MaxInt);
+  if K = 'reset' then
+  begin
+    fpChdir('/');
+    SRemoveTree(SROOT);
+    fpMkdir(SROOT, &777);
+    fpChdir(SROOT);
+    Exit('ok');
+  end;
+  if K = 'mkfile' then
+  begin
+    FS := TFileStream.Create(A[0], fmCreate);
+    try
+      Data := SUnpack(A[1]);
+      if Data <> '' then
+        FS.WriteBuffer(Data[1], Length(Data));
+    finally
+      FS.Free;
+    end;
+    fpChmod(A[0], StrToInt('&' + A[2]));
+    SSetTime(A[0], StrToInt64(A[3]));
+    Exit('ok');
+  end;
+  if K = 'mkdir' then
+  begin
+    fpMkdir(A[0], &777);
+    fpChmod(A[0], StrToInt('&' + A[1]));
+    Exit('ok');
+  end;
+  if K = 'mklink' then
+  begin
+    fpSymlink(PChar(A[1]), PChar(A[0]));
+    Exit('ok');
+  end;
+  if K = 'mkhard' then
+  begin
+    fpLink(A[1], A[0]);
+    Exit('ok');
+  end;
+  if K = 'mkfifo' then
+  begin
+    fpMkfifo(A[0], &666);
+    fpChmod(A[0], StrToInt('&' + A[1]));
+    Exit('ok');
+  end;
+  if K = 'settime' then
+  begin
+    SSetTime(A[0], StrToInt64(A[1]));
+    Exit('ok');
+  end;
+  if K = 'walk' then
+    Exit(SWalk(A[0]));
+  if K = 'copyfileobj' then
+  begin
+    Src := TStringStream.Create(SUnpack(A[0]));
+    Dst := TStringStream.Create('');
+    try
+      CopyFileObj(Src, Dst, StrToInt64(A[1]));
+      Result := SBlob(Dst.DataString);
+    finally
+      Src.Free;
+      Dst.Free;
+    end;
+    Exit;
+  end;
+  if K = 'copyfile' then
+    Exit(CopyFile(A[0], A[1], A[2] = '1'));
+  if K = 'copymode' then
+  begin
+    CopyMode(A[0], A[1], A[2] = '1');
+    Exit('ok');
+  end;
+  if K = 'copystat' then
+  begin
+    CopyStat(A[0], A[1], A[2] = '1');
+    Exit('ok');
+  end;
+  if K = 'copy' then
+    Exit(Shutil.Copy(A[0], A[1], A[2] = '1'));
+  if K = 'copy2' then
+    Exit(Copy2(A[0], A[1], A[2] = '1'));
+  if K = 'copytree' then
+  begin
+    Ign := nil;
+    if A[3] <> SNONE then
+      Ign := IgnorePatterns(SSplit(A[3], #3));
+    try
+      Result := CopyTreeEx(A[0], A[1], A[2] = '1', Ign, SCopyFn(A[4]),
+        A[5] = '1', A[6] = '1');
+    finally
+      Ign.Free;
+    end;
+    Exit;
+  end;
+  if K = 'rmtree' then
+  begin
+    Calls := nil;
+    if A[2] = 'record' then
+      OnE := @OnExc
+    else
+      OnE := nil;
+    RmTreeEx(A[0], A[1] = '1', OnE);
+    R := SJoin(SSorted(Calls), #3);
+    if Calls <> nil then
+      R := 'ok' + #3 + R
+    else
+      R := 'ok';
+    Exit(R);
+  end;
+  if K = 'move' then
+  begin
+    R := Shutil.Move(A[0], A[1], SCopyFn(A[2]));
+    if R = '' then R := 'None';
+    Exit(R);
+  end;
+  if K = 'mkarch' then
+  begin
+    R := MakeArchive(A[0], A[1], A[2], A[2] <> SNONE, A[3], A[3] <> SNONE,
+      A[4] = '1', A[5], A[5] <> SNONE, A[6], A[6] <> SNONE);
+    if PosixPathLib.IsAbs(R) then
+      R := '<abs>' + SRelRoot(R);
+    Exit(R);
+  end;
+  if K = 'arclist' then
+    Exit(SArcList(A[0], A[1]));
+  if K = 'unpack' then
+  begin
+    if A[2] = SNONE then R := '' else R := A[2];
+    UnpackArchive(A[0], A[1], A[1] <> SNONE, R, A[3], A[3] <> SNONE);
+    Exit('ok');
+  end;
+  if K = 'formats' then
+    Exit(SFormatsRepr(GetArchiveFormats, False));
+  if K = 'uformats' then
+    Exit(SFormatsRepr(GetUnpackFormats, True));
+  if K = 'regarch' then
+  begin
+    RegisterArchiveFormat(A[0], @SFakeArchiver, SParseArgs(A[1]), A[2]);
+    Exit('ok');
+  end;
+  if K = 'unregarch' then
+  begin
+    UnregisterArchiveFormat(A[0]);
+    Exit('ok');
+  end;
+  if K = 'regunpack' then
+  begin
+    RegisterUnpackFormat(A[0], SSplit(A[1], #3), @SFakeUnpacker,
+      SParseArgs(A[2]), A[3]);
+    Exit('ok');
+  end;
+  if K = 'unregunpack' then
+  begin
+    UnregisterUnpackFormat(A[0]);
+    Exit('ok');
+  end;
+  if K = 'chown' then
+  begin
+    Chown(A[0], SOwner(A[1]), SOwner(A[2]));
+    Exit('ok');
+  end;
+  if K = 'termsize' then
+  begin
+    SSetEnv('COLUMNS', A[0]);
+    SSetEnv('LINES', A[1]);
+    try
+      TS := GetTerminalSize(StrToInt(A[2]), StrToInt(A[3]));
+    finally
+      c_unsetenv('COLUMNS');
+      c_unsetenv('LINES');
+    end;
+    Exit(IntToStr(TS.Columns) + 'x' + IntToStr(TS.Lines));
+  end;
+  if K = 'which' then
+  begin
+    Mode := StrToInt(A[1]);
+    R := WhichEx(A[0], Mode, A[2], A[2] <> SNONE);
+    if R = '' then R := 'None';
+    Exit(R);
+  end;
+  if K = 'diskusage' then
+  begin
+    U := DiskUsage(A[0]);
+    if (U.Total >= U.Used) and (U.Used >= 0) and (U.Free >= 0) then
+      Exit('ok');
+    Exit('bad');
+  end;
+  raise Exception.Create('unknown op ' + K);
+end;
+
+procedure TestGoldens;
+var
+  C, J: Integer;
+  Ops, Exp, Got: TStringArray;
+  S: TSSession;
+  Cwd: string;
+  Tty: Boolean;
+begin
+  fpUmask(&022);
+  c_setenv('TZ', 'UTC', 1);
+  c_tzset;
+  c_unsetenv('COLUMNS');
+  c_unsetenv('LINES');
+  Tty := c_isatty(1) <> 0;
+  Cwd := GetCurrentDir;
+  for C := 0 to ShGoldenCount - 1 do
+  begin
+    if (GetEnvironmentVariable('SCASE') <> '') and
+      (IntToStr(C) <> GetEnvironmentVariable('SCASE')) then
+      Continue;
+    Ops := SSplit(ShGoldenOps[C], #2);
+    Exp := SSplit(ShGoldenExpected[C], #2);
+    Got := nil;
+    SetLength(Got, Length(Ops));
+    S := TSSession.Create;
+    try
+      for J := 0 to High(Ops) do
+        Got[J] := S.Run(SSplit(Ops[J], #1));
+    finally
+      S.Free;
+    end;
+    { a fresh registry for the next case, as importlib.reload does }
+    ResetShutilRegistries;
+    for J := 0 to High(Ops) do
+      if (J > High(Exp)) or ((Got[J] <> Exp[J]) and not (Tty and
+        (System.Copy(Ops[J], 1, 8) = 'termsize'))) then
+      begin
+        Check(False, Format('golden %d op %d [%s]: expected [%s], got [%s]',
+          [C, J, System.Copy(StringReplace(Ops[J], #1, ' ', [rfReplaceAll]),
+          1, 160), System.Copy(Exp[J], 1, 700), System.Copy(Got[J], 1, 700)]));
+        Break;
+      end
+      else if J = High(Ops) then
+        Check(True, '');
+  end;
+  fpChdir(Cwd);
+  SRemoveTree(SROOT);
+end;
+{$ENDIF}
+
 
 var
   Scratch, SrcDir, SrcFile, DstFile, SubDir: string;
@@ -94,6 +896,9 @@ const
   MsgNoEnt = '[Errno 2] No such file or directory: ';
 
 begin
+  {$IFDEF UNIX}
+  TestGoldens;
+  {$ENDIF}
   Scratch := IncludeTrailingPathDelimiter(GetTempDir) +
     'fpc_shutil_test';
   if DirectoryExists(Scratch) then

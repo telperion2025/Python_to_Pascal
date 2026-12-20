@@ -80,7 +80,7 @@ REPO_MODULES = {
     "hashlib": ("HashLib", "subset", "MD5/SHA family/SHA3/SHAKE cores; no BLAKE2/OpenSSL-only digests"),
     "secrets": ("Secrets", "subset", "SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib"),
     "pathlib": ("PathLib", "subset", "pure posix/windows paths (UNC splitroot) + concrete host ops; no symlink creation/stat objects"),
-    "shutil": ("Shutil", "subset", "copy/move/copytree/rmtree/which/disk_usage; no make_archive/chown"),
+    "shutil": ("Shutil", "subset", "shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive + registries, chown, which, get_terminal_size; 1300 CPython goldens; no xattrs"),
     "tempfile": ("Tempfile", "subset", "mkstemp/mkdtemp/gettempdir + NamedTemporaryFile/TemporaryDirectory over OS entropy"),
     "subprocess": ("Subprocess", "subset", "TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE"),
     "sqlite3": ("Sqlite3", "subset", "DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE"),
@@ -173,13 +173,13 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        stringprep struct textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        shutil stringprep struct textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
         http inspect logging
         mailbox mmap numbers os pathlib platform
-        select selectors shutil signal
+        select selectors signal
         sqlite3 subprocess sysconfig tempfile threading
         typing wsgiref xml""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale

@@ -1053,6 +1053,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   1510 CPython 3.12.13 scripted sessions (src/tarfile_goldens.py) with
   byte-identical written archives. 1536/1536 tests; tarfile promoted
   from usable to solid. bz2 and the command line stay gaps.
+  **Shutil depth pass 2026-12-20**: Shutil retranslated from shutil.py
+  (copytree error lists, rmtree's fd walk with onexc, move fallbacks,
+  make_archive/unpack_archive and their registries over TarFileX and
+  ZipFileX, chown, get_terminal_size); 1300 CPython 3.12.13 scripted
+  sessions (src/shutil_goldens.py), identical for root and non-root
+  runs. 1341/1341 tests; shutil promoted from usable to solid.
+  ZipFileX now opens files without share locks, as CPython does.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
