@@ -76,7 +76,7 @@ Total inventoried public module names: **212**.
 | `ctypes` | RTL already | — | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
 | `curses` | subset | experimental | Curses | terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `dataclasses` | subset | usable | Dataclasses | explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE | units/fpc + per-unit NOTICE/header |
-| `datetime` | subset | usable | DateTimeX | naive + fixed-offset; no tz database/DST; documented ISO/strftime scope | units/fpc + per-unit NOTICE/header |
+| `datetime` | subset | usable | DateTimeX | naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; glibc C-locale strftime; 4000 CPython goldens; no now()/timestamps/replace/combine yet | units/fpc + per-unit NOTICE/header |
 | `dbm` | subset | usable | Dbm | dbm.dumb format + whichdb/open dispatch; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
 | `decimal` | subset | usable | DecimalX | documented context arithmetic subset | units/fpc + per-unit NOTICE/header |
 | `difflib` | full | solid | DiffLib | SequenceMatcher, get_close_matches, Differ/ndiff/restore, unified/context_diff, diff_bytes, HtmlDiff; see NOTICE | units/fpc + per-unit NOTICE/header |

@@ -67,7 +67,7 @@ REPO_MODULES = {
     "bisect": ("Bisect", "full", "Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "full", "reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE"),
-    "datetime": ("DateTimeX", "subset", "naive + fixed-offset; no tz database/DST; documented ISO/strftime scope"),
+    "datetime": ("DateTimeX", "subset", "naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; glibc C-locale strftime; 4000 CPython goldens; no now()/timestamps/replace/combine yet"),
     "decimal": ("DecimalX", "subset", "documented context arithmetic subset"),
     "pprint": ("PPrint", "subset", "pformat/saferepr over the full value model (tuple/set/frozenset/bytes/bytearray/underscore_numbers) and TJsonValue; no collections/dataclass kinds; see NOTICE"),
     "cmath": ("CMath", "full", "all functions + constants incl. inf/nan special tables and errno rules; portable fdlibm libm; see NOTICE"),
