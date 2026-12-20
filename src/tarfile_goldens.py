@@ -1122,7 +1122,10 @@ def case_extract(rng):
             members.append(sane_spec(rng, name='fifo', t=b'6',
                                      mtime=rng.randint(1000, 10 ** 8)))
         else:
-            members.append(sane_spec(rng, name=rng.choice(['/abs', '../esc',
+            # an absolute name inside ROOT: fully_trusted extraction
+            # must not need write access outside it
+            members.append(sane_spec(rng, name=rng.choice([ROOT + '/abs',
+                                                          '../esc',
                                                           'ok/../../esc2']),
                                      data=b'zz'))
     ops = [('rmdest',), ('clear',), open_op('w', rng.choice(['1', '2']))]

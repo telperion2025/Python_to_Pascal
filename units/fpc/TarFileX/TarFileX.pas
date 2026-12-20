@@ -6502,10 +6502,12 @@ begin
       if Info.IsLnk then
         SafePrint('link to ' + Info.LinkName);
     end;
-    Acc := Acc + LineEnding;
+    Acc := Acc + #10;
   end;
 end;
 
+{ print() writes '\n', which a text-mode stdout turns into the host's
+  line ending }
 procedure TTarFile.List(Verbose: Boolean);
 var
   Acc: string;
@@ -6514,7 +6516,7 @@ begin
   try
     ListTo(Verbose, Acc);
   finally
-    System.Write(Acc);
+    System.Write(StringReplace(Acc, #10, LineEnding, [rfReplaceAll]));
   end;
 end;
 
