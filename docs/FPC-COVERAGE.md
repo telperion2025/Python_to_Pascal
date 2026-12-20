@@ -85,7 +85,7 @@ Total inventoried public module names: **212**.
 | `email` | subset | usable | Email | headers/addresses/dates/RFC2047/RFC2231-continuations/multipart/transfer-decode/building per NOTICE; defect collection gaps | units/fpc + per-unit NOTICE/header |
 | `encodings` | subset | usable | Encodings | 48 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc/iso2022/gb/big5/hz/johab) per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ensurepip` | out of scope | — | — | not currently targeted | curated scope |
-| `enum` | subset | usable | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `enum` | subset | solid | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag translated from 3.12 enum.py (auto, aliases, Flag _missing_/boundaries/iteration); explicit Define API; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `errno` | out of scope | — | — | not currently targeted | curated scope |
 | `faulthandler` | out of scope | — | — | not currently targeted | curated scope |
 | `fcntl` | out of scope | — | — | not currently targeted | curated scope |

@@ -1,7 +1,9 @@
 program test_Enum;
 
 { Console test runner for Enum. Expected values from real
-  CPython 3.12 enum probed 2026-12-12. Exits 0 on success,
+  CPython 3.12 enum probed 2026-12-12, plus 1500
+  recorded functional-API cases in enum_goldens.inc
+  (src/enum_goldens.py). Exits 0 on success,
   1 on failure. }
 
 {$mode objfpc}{$H+}
@@ -17,7 +19,6 @@ var
   Color, Auto, Perm, P2, S, IE, Mixed, Fl: TEnumType;
   M: TEnumMember;
   Names: TStringArray;
-  I: Integer;
 
 procedure Check(Cond: Boolean; const What: string);
 begin
@@ -49,6 +50,195 @@ begin
       Result := Result + ',';
     Result := Result + Ms[J].Name + '=' +
       JsonDump(Ms[J].Value, -1, True);
+  end;
+end;
+
+{$I enum_goldens.inc}
+
+function EnSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  if S = '' then
+    Exit;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function EnPyName(M: TEnumMember): string;
+begin
+  if (M = nil) or not M.HasName then
+    Result := 'None'
+  else
+    Result := M.Name;
+end;
+
+function EnShow(M: TEnumMember): string;
+begin
+  Result := EnPyName(M) + '|' + M.ToStr + '|' + M.ToRepr;
+end;
+
+function EnParts(T: TEnumType; M: TEnumMember): string;
+var
+  Ps: TEnumMemberArray;
+  J: Integer;
+begin
+  Ps := T.FlagParts(M);
+  Result := '';
+  for J := 0 to High(Ps) do
+  begin
+    if J > 0 then
+      Result := Result + ',';
+    Result := Result + EnPyName(Ps[J]);
+  end;
+end;
+
+function EnBool(B: Boolean): string;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+function EnPyExc(E: Exception): string;
+begin
+  if E is EEnumValueError then
+    Result := 'ValueError'
+  else if E is EEnumKeyError then
+    Result := 'KeyError'
+  else if E is EEnumTypeError then
+    Result := 'TypeError'
+  else
+    Result := E.ClassName;
+  Result := Result + ': ' + E.Message;
+end;
+
+function EnRunOp(T: TEnumType; const Op: string): string;
+var
+  F, Ns: TStringArray;
+  Ms: TEnumMemberArray;
+  A, B, C: TEnumMember;
+  J: Integer;
+begin
+  F := EnSplit(Op, #1);
+  if F[0] = 'N' then
+    Result := EnShow(T.ByName(F[1]))
+  else if F[0] = 'Vs' then
+    Result := EnShow(T.ByValue(JsonString(F[1])))
+  else if F[0] = 'Vi' then
+    Result := EnShow(T.ByValue(JsonInt(StrToInt64(F[1]))))
+  else if F[0] = 'L' then
+  begin
+    Ms := T.Members;
+    Result := '';
+    for J := 0 to High(Ms) do
+    begin
+      if J > 0 then
+        Result := Result + ',';
+      Result := Result + EnPyName(Ms[J]);
+    end;
+    Result := Result + ';';
+    Ns := T.MemberNames;
+    for J := 0 to High(Ns) do
+    begin
+      if J > 0 then
+        Result := Result + ',';
+      Result := Result + Ns[J];
+    end;
+  end
+  else if F[0] = 'O' then
+  begin
+    A := T.ByName(F[1]);
+    B := T.ByName(F[2]);
+    C := T.Combine(A, B);
+    Result := EnShow(C) + ';' + EnParts(T, C) + ';' +
+      EnBool(T.FlagContains(C, A)) + ';' +
+      EnBool(T.FlagContains(A, C));
+  end
+  else if F[0] = 'P' then
+  begin
+    C := T.ByValue(JsonInt(StrToInt64(F[1])));
+    Result := EnShow(C) + ';' + EnParts(T, C);
+  end
+  else
+    Result := 'BAD OP ' + F[0];
+end;
+
+procedure TestGoldens;
+const
+  KindNames: array[TEnumKind] of string =
+    ('Enum', 'IntEnum', 'StrEnum', 'Flag', 'IntFlag');
+var
+  N, J: Integer;
+  K, KK: TEnumKind;
+  T: TEnumType;
+  Defs, D, Ops, Expected: TStringArray;
+  Got: string;
+  DefFailed: Boolean;
+begin
+  for N := 0 to EnGoldenCount - 1 do
+  begin
+    K := enkPlain;
+    for KK := Low(TEnumKind) to High(TEnumKind) do
+      if KindNames[KK] = EnGoldenKinds[N] then
+        K := KK;
+    Expected := EnSplit(EnGoldenExpected[N], #2);
+    Ops := EnSplit(EnGoldenOps[N], #2);
+    T := TEnumType.Create('E', K);
+    try
+      DefFailed := False;
+      Defs := EnSplit(EnGoldenDefs[N], #2);
+      try
+        for J := 0 to High(Defs) do
+        begin
+          D := EnSplit(Defs[J] + #1, #1);
+          if D[1] = 'auto' then
+            T.DefineAuto(D[0])
+          else if D[1] = 'i' then
+            T.Define(D[0], JsonInt(StrToInt64(D[2])))
+          else
+            T.Define(D[0], JsonString(D[2]));
+        end;
+      except
+        on E: Exception do
+        begin
+          DefFailed := True;
+          CheckStr(Expected[0], 'DEF ' + EnPyExc(E),
+            Format('golden %d def', [N]));
+        end;
+      end;
+      if DefFailed then
+        Continue;
+      if (Length(Expected) > 0) and (Copy(Expected[0], 1, 4) = 'DEF ') then
+      begin
+        CheckStr(Expected[0], '(defined)', Format('golden %d def', [N]));
+        Continue;
+      end;
+      Check(Length(Ops) = Length(Expected),
+        Format('golden %d op count', [N]));
+      for J := 0 to High(Ops) do
+      begin
+        try
+          Got := EnRunOp(T, Ops[J]);
+        except
+          on E: Exception do
+            Got := EnPyExc(E);
+        end;
+        if J <= High(Expected) then
+          CheckStr(Expected[J], Got,
+            Format('golden %d op %d %s', [N, J, Ops[J]]));
+      end;
+    finally
+      T.Free;
+    end;
   end;
 end;
 
@@ -196,6 +386,8 @@ begin
   except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
   CheckStr('''beta'' is not a valid Mixed', EMsg, 'mixed bad msg golden');
   Mixed.Free;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
