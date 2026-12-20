@@ -37,7 +37,7 @@ REPO_MODULES = {
     "shlex": ("Shlex", "full", "whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE"),
     "base64": ("Base64", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
     "binascii": ("Binascii", "full", "all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE"),
-    "codecs": ("Codecs", "subset", "registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib; incremental buffering; namereplace/bz2/uu/quopri gaps per NOTICE"),
+    "codecs": ("Codecs", "subset", "registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib/quopri/uu/bz2; stateful incremental codecs; CPython error-handler semantics; 4000 CPython goldens; namereplace and full \\N names are gaps per NOTICE"),
     "encodings": ("Encodings", "subset", "48 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc/iso2022/gb/big5/hz/johab) per NOTICE"),
     "ast": ("Ast", "subset", "lexer + recursive-descent parser subset to TJsonValue trees + ast.dump; match/type-params syntax gap per NOTICE"),
     "dataclasses": ("Dataclasses", "subset", "explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE"),
@@ -170,11 +170,11 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse array base64 binascii bisect calendar cmath cmd collections colorsys configparser contextlib contextvars csv datetime difflib enum filecmp fileinput fnmatch fractions
+    "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime difflib enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib warnings wave zipapp""",
-    "usable": """abc ast code codecs concurrent
+    "usable": """abc ast code concurrent
         copy copyreg dataclasses dbm decimal
         email encodings
         http inspect logging

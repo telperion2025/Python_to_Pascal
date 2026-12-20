@@ -1021,6 +1021,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   now()/now(tz)/utcnow()/today() behind a clock hook; 1000 more CPython
   goldens (5000 total); 5073/5073 tests; datetime promoted from usable
   to solid.
+  **Codecs depth pass 2026-12-20**: 4000 CPython 3.12.13 goldens
+  (src/codecs_goldens.py) over one-shot and incremental text codecs with
+  every standard error handler plus the bytes codecs; error handlers,
+  UTF-16/32, escape codecs, UTF-7, a2b_base64 and b2a_qp translated from
+  the C; BOM-aware incremental utf-16/utf-32/utf-8-sig. 4171/4171 tests;
+  codecs promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
