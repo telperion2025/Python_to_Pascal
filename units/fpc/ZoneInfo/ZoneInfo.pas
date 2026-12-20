@@ -1296,6 +1296,23 @@ begin
   Result[3] := '/etc/zoneinfo';
 end;
 
+{ os.path.isabs: posixpath on UNIX; ntpath (3.12) on Windows, where a
+  path is absolute when it starts with a separator or has ':\' at
+  index 1 (after '/' -> '\'). }
+function TzPathIsAbs(const P: string): Boolean;
+{$IFDEF WINDOWS}
+var
+  S: string;
+{$ENDIF}
+begin
+{$IFDEF WINDOWS}
+  S := StringReplace(Copy(P, 1, 3), '/', '\', [rfReplaceAll]);
+  Result := ((Length(S) > 0) and (S[1] = '\')) or (Copy(S, 2, 2) = ':\');
+{$ELSE}
+  Result := (Length(P) > 0) and (P[1] = '/');
+{$ENDIF}
+end;
+
 procedure ZoneInfoResetTzPath(const Paths: array of string);
 var
   I: Integer;
@@ -1303,7 +1320,7 @@ var
 begin
   Msg := '';
   for I := 0 to High(Paths) do
-    if (Length(Paths[I]) = 0) or (Paths[I][1] <> '/') then
+    if not TzPathIsAbs(Paths[I]) then
     begin
       BadName := #10 + '    ' + Paths[I];
       Msg := Msg + BadName;
