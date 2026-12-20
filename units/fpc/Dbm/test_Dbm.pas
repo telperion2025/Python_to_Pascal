@@ -6,7 +6,10 @@ program test_Dbm;
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, PyTypes, StringX, Json, Ast, Pickle, Dbm;
+uses SysUtils, Classes, md5, PyTypes, StringX, Json, Ast, Pickle, Dbm;
+
+{$I dbm_goldens.inc}
+
 var Total, Bad, CaseNo: Integer;
 var DB: TDumbDbm;
 var SH: TShelf;
@@ -991,6 +994,288 @@ begin
   if SH <> nil then begin SH.Close; SH.Free; SH := nil; end;
 end;
 
+{ ---- CPython dbm.dumb/shelve goldens (src/dbm_goldens.py) ---- }
+
+function DbUnhex(const H: string): string;
+var I: Integer;
+begin
+  Result := '';
+  SetLength(Result, Length(H) div 2);
+  for I := 1 to Length(H) div 2 do
+    Result[I] := Chr(StrToInt('$' + Copy(H, 2 * I - 1, 2)));
+end;
+
+function DbHexStr(const S: string): string;
+begin
+  Result := HexOf(StrBytesOf(S));
+end;
+
+function DbBytesStr(const B: TByteArray): string;
+begin
+  Result := '';
+  SetLength(Result, Length(B));
+  if Length(B) > 0 then Move(B[0], Result[1], Length(B));
+end;
+
+function DbShow(const S: string): string;
+begin
+  if Length(S) <= 64 then
+    Result := DbHexStr(S)
+  else
+    Result := 'L' + IntToStr(Length(S)) + ':' + MD5Print(MD5String(S));
+end;
+
+function DbFileInfo(const Name: string; Full: Boolean): string;
+var FS: TFileStream; S: string;
+begin
+  if not FileExists(Name) then Exit('NONE');
+  FS := TFileStream.Create(Name, fmOpenRead or fmShareDenyNone);
+  try
+    S := '';
+    SetLength(S, FS.Size);
+    if FS.Size > 0 then FS.Read(S[1], FS.Size);
+  finally FS.Free; end;
+  if Full then
+    Result := DbHexStr(S)
+  else
+    Result := IntToStr(Length(S)) + ':' + MD5Print(MD5String(S));
+end;
+
+function DbSnap: string;
+begin
+  Result := DbFileInfo('gdb.dir', True) + ',' + DbFileInfo('gdb.dat', False) +
+    ',' + DbFileInfo('gdb.bak', False);
+end;
+
+{ dbm.dumb.error is OSError; the port's exception classes map onto the
+  CPython types the goldens name }
+function DbErrName(E: Exception): string;
+begin
+  if E is EDbmKeyError then Result := 'KeyError'
+  else if E is EDbmValueError then Result := 'ValueError'
+  else if E is EDbmError then Result := 'OSError'
+  else if E is EDbmOSError then
+  begin
+    if Copy(E.Message, 1, 8) = '[Errno 2' then Result := 'FileNotFoundError'
+    else Result := 'OSError';
+  end
+  else Result := E.ClassName;
+end;
+
+function DbSplit(const S: string; Sep: Char): TStringArray;
+var I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function DbRunScript(const Script: string): string;
+var
+  Ops, F, Keys: TStringArray;
+  Items: TDbmItemArray;
+  D: TDumbDbm;
+  Sh: TShelf;
+  I, J: Integer;
+  R: string;
+  Known: Boolean;
+
+  procedure CloseAll;
+  begin
+    if Sh <> nil then
+    begin
+      try Sh.Close; except end;
+      try Sh.Free; except end;
+    end;
+    if D <> nil then
+    begin
+      try D.Close; except end;
+      try D.Free; except end;
+    end;
+    Sh := nil;
+    D := nil;
+  end;
+
+  function IsShelfOp(const N: string): Boolean;
+  begin
+    Result := (N = 'sset') or (N = 'sget') or (N = 'sdel') or (N = 'shas') or
+      (N = 'skeys') or (N = 'slen') or (N = 'ssync') or (N = 'sclose');
+  end;
+
+begin
+  D := nil;
+  Sh := nil;
+  Result := '';
+  Ops := DbSplit(Script, ';');
+  for I := 0 to High(Ops) do
+  begin
+    F := DbSplit(Ops[I], ' ');
+    try
+      if F[0] = 'open' then
+      begin
+        CloseAll;
+        D := DumbOpen('gdb', F[1]);
+        R := 'ok';
+      end
+      else if F[0] = 'sopen' then
+      begin
+        CloseAll;
+        Sh := TShelf.Create(DumbOpen('gdb', F[1]), 4, F[2] = '1');
+        R := 'ok';
+      end
+      else if F[0] = 'snap' then
+        R := DbSnap
+      else if F[0] = 'whichdb' then
+      begin
+        R := DbmWhichDb('gdb', Known);
+        if not Known then R := 'None'
+        else if R = '' then R := '''''';
+      end
+      else if IsShelfOp(F[0]) then
+      begin
+        if Sh = nil then
+          R := 'ERR noopen'
+        else if F[0] = 'sset' then
+        begin
+          Sh.SetItem(DbUnhex(F[1]), PickleLoads(StrBytesOf(DbUnhex(F[2]))));
+          R := 'ok';
+        end
+        else if F[0] = 'sget' then
+          R := DbShow(DbBytesStr(PickleDumps(Sh.GetItem(DbUnhex(F[1])), 4)))
+        else if F[0] = 'sdel' then
+        begin
+          Sh.DelItem(DbUnhex(F[1]));
+          R := 'ok';
+        end
+        else if F[0] = 'shas' then
+          R := BoolToStr(Sh.Contains(DbUnhex(F[1])), 'True', 'False')
+        else if F[0] = 'skeys' then
+        begin
+          Keys := Sh.KeysList;
+          R := '';
+          for J := 0 to High(Keys) do
+          begin
+            if J > 0 then R := R + ',';
+            R := R + DbHexStr(Keys[J]);
+          end;
+        end
+        else if F[0] = 'slen' then
+          R := IntToStr(Sh.Count)
+        else if F[0] = 'ssync' then
+        begin
+          Sh.Sync;
+          R := 'ok';
+        end
+        else
+        begin
+          Sh.Close;
+          R := 'ok';
+        end;
+      end
+      else if D = nil then
+        R := 'ERR noopen'
+      else if F[0] = 'set' then
+      begin
+        D.SetItem(DbUnhex(F[1]), DbUnhex(F[2]));
+        R := 'ok';
+      end
+      else if F[0] = 'get' then
+        R := DbShow(D.GetItem(DbUnhex(F[1])))
+      else if F[0] = 'del' then
+      begin
+        D.DelItem(DbUnhex(F[1]));
+        R := 'ok';
+      end
+      else if F[0] = 'has' then
+        R := BoolToStr(D.Contains(DbUnhex(F[1])), 'True', 'False')
+      else if F[0] = 'keys' then
+      begin
+        Keys := D.KeysList;
+        R := '';
+        for J := 0 to High(Keys) do
+        begin
+          if J > 0 then R := R + ',';
+          R := R + DbHexStr(Keys[J]);
+        end;
+      end
+      else if F[0] = 'items' then
+      begin
+        Items := D.ItemsList;
+        R := '';
+        for J := 0 to High(Items) do
+        begin
+          if J > 0 then R := R + ',';
+          R := R + DbHexStr(Items[J].Key) + '=' + DbShow(Items[J].Value);
+        end;
+      end
+      else if F[0] = 'len' then
+        R := IntToStr(D.Count)
+      else if F[0] = 'sync' then
+      begin
+        D.Sync;
+        R := 'ok';
+      end
+      else if F[0] = 'close' then
+      begin
+        D.Close;
+        R := 'ok';
+      end
+      else
+        R := 'ERR unknown op ' + F[0];
+    except
+      on E: Exception do
+        R := 'ERR ' + DbErrName(E) + ': ' + E.Message;
+    end;
+    if I > 0 then Result := Result + ';';
+    Result := Result + R;
+  end;
+  CloseAll;
+end;
+
+procedure DbClean;
+begin
+  SysUtils.DeleteFile('gdb.dir');
+  SysUtils.DeleteFile('gdb.dat');
+  SysUtils.DeleteFile('gdb.bak');
+end;
+
+procedure TestGoldens;
+var
+  I: Integer;
+  OldDir, Work, Got: string;
+begin
+  OldDir := GetCurrentDir;
+  Work := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'dbm_goldens_' +
+    IntToStr(GetProcessID);
+  ForceDirectories(Work);
+  SetCurrentDir(Work);
+  try
+    for I := 0 to DbGoldenCount - 1 do
+    begin
+      DbClean;
+      Got := DbRunScript(DbGoldenOps[I]);
+      Inc(Total);
+      if Got <> DbGoldenExpected[I] then
+      begin
+        Inc(Bad);
+        WriteLn('FAIL: golden ', I, ' ', Copy(DbGoldenOps[I], 1, 300));
+        WriteLn('  exp=[', Copy(DbGoldenExpected[I], 1, 600), ']');
+        WriteLn('  got=[', Copy(Got, 1, 600), ']');
+      end;
+    end;
+    DbClean;
+  finally
+    SetCurrentDir(OldDir);
+    RemoveDir(Work);
+  end;
+end;
+
 begin
   Total := 0; Bad := 0; CaseNo := 0;
   Chunk0;
@@ -1000,6 +1285,7 @@ begin
   Chunk4;
   Chunk5;
   CleanFiles;
+  TestGoldens;
   WriteLn('passed: ', Total - Bad, ' failed: ', Bad);
   if Bad > 0 then Halt(1);
 end.

@@ -21,7 +21,10 @@ unit Dbm;
     literal_eval transliteration (CPython raises SyntaxError
     with its own message rendering).
   - BsdDbShelf is not ported; Shelf wraps a TDumbDbm.
-  - Text is byte strings (UTF-8 assumed for str keys). }
+  - Text is byte strings (UTF-8 assumed for str keys).
+  Checked against 900 CPython 3.12.13 scripted sessions
+  (dbm_goldens.inc from src/dbm_goldens.py), including the
+  closed-shelf and writeback-cache paths of shelve.py. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -892,7 +895,13 @@ end;
 
 destructor TShelf.Destroy;
 begin
-  Close;
+  try
+    Close;
+  except
+    { like Shelf.__del__ during shutdown: errors are dropped }
+  end;
+  if FDict <> nil then
+    FDict.Free;
   inherited Destroy;
 end;
 
@@ -951,10 +960,10 @@ var
   Idx: Integer;
   Raw: string;
 begin
-  CheckOpen;
   Idx := CacheFind(Key);
   if Idx >= 0 then
     Exit(FCacheVals[Idx]);
+  CheckOpen;
   Raw := FDict.GetItem(Key);
   Result := PickleLoads(StrToBytesDbm(Raw));
   if FWriteback then
@@ -966,10 +975,10 @@ procedure TShelf.SetItem(const Key: string;
 var
   Data: TByteArray;
 begin
-  CheckOpen;
   if FWriteback then
     CacheSet(Key, V);
   Data := PickleDumps(V, FProtocol);
+  CheckOpen;
   FDict.SetItem(Key, BytesToStrDbm(Data));
 end;
 
@@ -1018,51 +1027,41 @@ end;
 procedure TShelf.Sync;
 var
   I: Integer;
-  K: string;
   SavedKeys: TStringArray;
   SavedVals: array of TPickleValue;
 begin
-  if FClosed then
-    Exit;
+  { Shelf.sync: an error while writing the cache back leaves writeback
+    off and the cache in place, as in CPython }
   if FWriteback and (System.Length(FCacheKeys) > 0) then
   begin
     SavedKeys := System.Copy(FCacheKeys);
     SavedVals := Copy(FCacheVals);
     FWriteback := False;
-    try
-      for I := 0 to High(SavedKeys) do
-      begin
-        K := SavedKeys[I];
-        SetItem(K, SavedVals[I]);
-      end;
-    except
-      FWriteback := True;
-      raise;
-    end;
+    for I := 0 to High(SavedKeys) do
+      SetItem(SavedKeys[I], SavedVals[I]);
     FWriteback := True;
     FCacheKeys := nil;
     FCacheVals := nil;
   end;
-  if FDict <> nil then
+  if not FClosed then
     FDict.Sync;
 end;
 
 procedure TShelf.Close;
 begin
-  if FClosed then
-    Exit;
+  { Shelf.close: a closed shelf holds a _ClosedDict, so closing again
+    still runs sync (which fails only when a writeback cache is left) }
   try
     Sync;
-  finally
-    if FDict <> nil then
-    begin
+    if not FClosed then
       FDict.Close;
+  finally
+    if not FClosed then
+    begin
       FDict.Free;
       FDict := nil;
+      FClosed := True;
     end;
-    FClosed := True;
-    FCacheKeys := nil;
-    FCacheVals := nil;
   end;
 end;
 

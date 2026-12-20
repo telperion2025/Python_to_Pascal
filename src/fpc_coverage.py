@@ -47,8 +47,8 @@ REPO_MODULES = {
     "importlib": ("Importlib", "subset", "find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE"),
     "email": ("Email", "subset", "headers/addresses/dates/RFC2047/RFC2231-continuations/multipart/transfer-decode/building per NOTICE; defect collection gaps"),
     "http": ("Http", "subset", "HTTPStatus/HTTPMethod + cookies + HTTPResponse parsing core over TStream; no HTTPConnection/server/cookiejar per NOTICE"),
-    "dbm": ("Dbm", "subset", "dbm.dumb format + whichdb/open dispatch; gnu/ndbm recognized only per NOTICE"),
-    "shelve": ("Dbm", "subset", "Shelf over dumb dbm + Pickle values, writeback cache; no BsdDbShelf per NOTICE"),
+    "dbm": ("Dbm", "subset", "dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE"),
+    "shelve": ("Dbm", "subset", "Shelf over dumb dbm + Pickle values, writeback cache; 300 CPython session goldens; no BsdDbShelf per NOTICE"),
     "xmlrpc": ("XmlRpc", "subset", "xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE"),
     "ftplib": ("Ftplib", "subset", "FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE"),
     "stat": ("Stat", "subset", "mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE"),
@@ -170,16 +170,16 @@ REPO_MODULES = {
 MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
-    "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime difflib enum filecmp fileinput fnmatch fractions
+    "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
-        nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
+        nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib warnings wave zipapp""",
     "usable": """abc ast code concurrent
-        copy copyreg dataclasses dbm decimal
+        copy copyreg dataclasses decimal
         email encodings
         http inspect logging
         mailbox mmap numbers os pathlib platform
-        select selectors shelve shutil signal
+        select selectors shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading
         typing wsgiref xml zipfile zoneinfo""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
