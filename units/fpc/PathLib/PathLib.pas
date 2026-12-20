@@ -1285,6 +1285,11 @@ function c_getpwuid(Uid: LongWord): PPasswdName; cdecl;
   external 'c' name 'getpwuid';
 function c_getgrgid(Gid: LongWord): PPasswdName; cdecl;
   external 'c' name 'getgrgid';
+{ libc utime: os.utime(path, None).  BaseUnix.FpUtime dereferences a
+  nil buffer on aarch64 (utimensat emulation), so the libc call is
+  used; touch() ignores the errno. }
+function c_utime(Path: PChar; Times: Pointer): LongInt; cdecl;
+  external 'c' name 'utime';
 
 function StatToResult(const St: Stat): TStatResult;
 begin
@@ -2425,7 +2430,7 @@ begin
   F := PathStr(P);
   {$IFDEF UNIX}
   if ExistOk then
-    if FpUtime(F, nil) = 0 then
+    if c_utime(PChar(F), nil) = 0 then
       Exit;
   Flags := O_CREAT or O_WRONLY;
   if not ExistOk then
