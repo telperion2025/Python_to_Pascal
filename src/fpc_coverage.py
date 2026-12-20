@@ -120,7 +120,7 @@ REPO_MODULES = {
     "wave": ("WaveX", "subset", "Wave_read/Wave_write with nested _Chunk reads, extensible PCM, CPython exception kinds; little-endian hosts only; see NOTICE"),
     "lzma": ("Lzma", "subset", "XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE"),
     "sched": ("Sched", "full", "scheduler with injectable clock/delay (procedures or methods), RLock-equivalent lock; Pointer-arg actions; see NOTICE"),
-    "mmap": ("Mmap", "subset", "file/anonymous/raw mappings over FpMmap; Linux mremap resize; see NOTICE"),
+    "mmap": ("Mmap", "subset", "mmapmodule.c translated with POSIX and Windows backends: find/rfind, flush, madvise, move, read*, resize, seek, size, write*, slicing, buffer exports; 1300 CPython goldens"),
     "pickle": ("Pickle", "subset", "protocols 0-5 primitive types both directions, byte-identical to the C pickler; tree values, REDUCE subset; 1536 CPython dump goldens; see NOTICE"),
     "getpass": ("Getpass", "subset", "getuser cascade + getpwuid; tty echo-off prompt with universal-newline stdin fallback; 1500 CPython goldens; win_getpass via _getwch"),
     "mailbox": ("Mailbox", "subset", "mbox/MMDF over _singlefileMailbox; raw header-line messages; no Maildir/MH/Babyl; see NOTICE"),
@@ -173,12 +173,12 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        shutil stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        mmap shutil stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
         http inspect logging
-        mailbox mmap numbers os pathlib platform
+        mailbox numbers os pathlib platform
         select selectors signal
         sqlite3 subprocess sysconfig threading
         typing wsgiref xml""",

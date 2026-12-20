@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 75 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 28 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 76 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 27 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -129,7 +129,7 @@ Total inventoried public module names: **212**.
 | `marshal` | out of scope | — | — | not currently targeted | curated scope |
 | `math` | subset | solid | MathX | full scope with documented BigNum/overload deviations | units/fpc + per-unit NOTICE/header |
 | `mimetypes` | subset | solid | Mimetypes | CPython 3.12 tables + guess/add/read; no Windows registry; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `mmap` | subset | usable | Mmap | file/anonymous/raw mappings over FpMmap; Linux mremap resize; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `mmap` | subset | solid | Mmap | mmapmodule.c translated with POSIX and Windows backends: find/rfind, flush, madvise, move, read*, resize, seek, size, write*, slicing, buffer exports; 1300 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `modulefinder` | out of scope | — | — | not currently targeted | curated scope |
 | `msilib` | out of scope | — | — | not currently targeted | curated scope |
 | `msvcrt` | out of scope | — | — | not currently targeted | curated scope |

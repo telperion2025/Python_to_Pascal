@@ -1,304 +1,568 @@
 program test_Mmap;
 
-{ Console test runner for Mmap. Goldens from real
-  CPython 3.12 mmap (probed 2026-12-12). Resize behaviour
-  is platform-conditional (Linux mremap vs unavailable
-  elsewhere), mirroring CPython. Exits 0 on success,
-  1 on failure. }
+{ Console test runner for Mmap.
+
+  TestGoldens replays the 1300 scripted sessions recorded from
+  CPython 3.12.13 by src/mmap_goldens.py (mmap_goldens.inc): each
+  case creates files, opens descriptors, maps them and calls the
+  mapping's methods, and every op's result (value or exception
+  class and message) must match CPython's. POSIX runs every case;
+  Windows runs the cases the generator marks 'P', whose ops behave
+  the same under the Windows branch of mmapmodule.c. MMCASE=<n>
+  runs one case. A few checks of the earlier entry points follow.
+  Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, Mmap, Tempfile;
+  SysUtils, Classes, PyTypes, TestKit, Mmap, md5
+  {$IFDEF UNIX}, BaseUnix{$ENDIF};
+
+{$I mmap_goldens.inc}
+
+const
+  NONE = #6;
 
 var
-  M: TMmap;
-  Caught: Boolean;
-  EMsg, EClass, Scratch, Path: string;
-  FS: TFileStream;
-  Content: TByteArray;
-  I: Integer;
+  Root: string;
 
-procedure ResetCatch;
-begin
-  EMsg := '';
-  EClass := '';
-  Caught := False;
-end;
-
-function TextBytes(const S: string): TByteArray;
+function TSplit(const S: string; Sep: Char): TStringArray;
 var
-  I: Integer;
-  Saved: TByteArray;
+  I, Start, N: Integer;
 begin
   Result := nil;
-  SetLength(Result, Length(S));
-  for I := 1 to Length(S) do
-    Result[I - 1] := Byte(S[I]);
-  Saved := Result;
-  Result := Saved;
+  N := 0;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := Copy(S, Start, I - Start);
+      Inc(N);
+      Start := I + 1;
+    end;
 end;
 
-function BytesText(const Data: TByteArray): string;
+function Unhx(const S: string): TByteArray;
+var
+  Seed: TByteArray;
+  N, I, P: Integer;
+  Hex: string;
+begin
+  Result := nil;
+  if (S <> '') and (S[1] = 'R') then
+  begin
+    P := Pos(':', S);
+    N := StrToInt(Copy(S, 2, P - 2));
+    Seed := Unhx(Copy(S, P + 1, MaxInt));
+    SetLength(Result, N);
+    for I := 0 to N - 1 do
+      Result[I] := Seed[I mod Length(Seed)];
+    Exit;
+  end;
+  Hex := S;
+  SetLength(Result, Length(Hex) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(Hex, 2 * I + 1, 2));
+end;
+
+function BytesStr(const B: TByteArray): string;
 begin
   Result := '';
-  SetLength(Result, Length(Data));
-  if Length(Data) > 0 then
-    Move(Data[0], Result[1], Length(Data));
+  SetLength(Result, Length(B));
+  if Length(B) > 0 then
+    Move(B[0], Result[1], Length(B));
 end;
 
-procedure WriteBytesToFile(const Path: string;
-  const Data: TByteArray);
+function FmtBytes(const B: TByteArray): string;
 var
-  FS2: TFileStream;
+  I: Integer;
 begin
-  FS2 := TFileStream.Create(Path, fmCreate);
-  try
-    if Length(Data) > 0 then
-      FS2.Write(Data[0], Length(Data));
-  finally
-    FS2.Free;
-  end;
+  if Length(B) > 64 then
+    Exit('L' + IntToStr(Length(B)) + ':' + MD5Print(MD5String(BytesStr(B))));
+  Result := 'b:';
+  for I := 0 to High(B) do
+    Result := Result + LowerCase(IntToHex(B[I], 2));
 end;
 
-function ReadBytesFromFile(const Path: string): TByteArray;
+function Opt(const S: string; Default: Int64): Int64;
+begin
+  if S = NONE then
+    Result := Default
+  else
+    Result := StrToInt64(S);
+end;
+
+function BoolStr(B: Boolean): string;
+begin
+  if B then Result := 'True' else Result := 'False';
+end;
+
+function ReadFileBytes(const Path: string): TByteArray;
 var
-  FS2: TFileStream;
+  FS: TFileStream;
 begin
   Result := nil;
-  FS2 := TFileStream.Create(Path, fmOpenRead);
+  FS := TFileStream.Create(Path, fmOpenRead or fmShareDenyNone);
   try
-    SetLength(Result, FS2.Size);
-    if FS2.Size > 0 then
-      FS2.Read(Result[0], FS2.Size);
+    SetLength(Result, FS.Size);
+    if FS.Size > 0 then
+      FS.ReadBuffer(Result[0], FS.Size);
   finally
-    FS2.Free;
+    FS.Free;
   end;
 end;
 
-procedure ExpectError(const What, ExpMsg: string);
+{$IFDEF UNIX}
+function MadvValue(const S: string): Integer;
 begin
-  Check(Caught, What + ' raises');
-  CheckStr('EMmapError', EClass, What + ' class');
-  CheckStr(ExpMsg, EMsg, What + ' msg');
+  if S = 'MADV_NORMAL' then Exit(MADV_NORMAL);
+  if S = 'MADV_RANDOM' then Exit(MADV_RANDOM);
+  if S = 'MADV_SEQUENTIAL' then Exit(MADV_SEQUENTIAL);
+  if S = 'MADV_WILLNEED' then Exit(MADV_WILLNEED);
+  if S = 'MADV_DONTNEED' then Exit(MADV_DONTNEED);
+  {$IFDEF LINUX}
+  if S = 'MADV_DONTFORK' then Exit(MADV_DONTFORK);
+  if S = 'MADV_DOFORK' then Exit(MADV_DOFORK);
+  if S = 'MADV_DONTDUMP' then Exit(MADV_DONTDUMP);
+  if S = 'MADV_DODUMP' then Exit(MADV_DODUMP);
+  {$ENDIF}
+  Result := StrToInt(S);
+end;
+{$ENDIF}
+
+type
+  TMSession = class
+  public
+    FdNames, FdVals: TStringList;
+    Maps: TStringList;   { slot -> TMmap }
+    Views: TStringList;  { view slot -> TMmap }
+    constructor Create;
+    destructor Destroy; override;
+    function Run(const Op: TStringArray): string;
+    function Fd(const Slot: string): PtrInt;
+    function Map(const Slot: string): TMmap;
+    procedure Finish;
+  end;
+
+constructor TMSession.Create;
+begin
+  inherited Create;
+  FdNames := TStringList.Create;
+  FdVals := TStringList.Create;
+  Maps := TStringList.Create;
+  Views := TStringList.Create;
+end;
+
+destructor TMSession.Destroy;
+begin
+  Finish;
+  FdNames.Free;
+  FdVals.Free;
+  Maps.Free;
+  Views.Free;
+  inherited Destroy;
+end;
+
+procedure TMSession.Finish;
+var
+  I: Integer;
+begin
+  for I := 0 to Views.Count - 1 do
+    TMmap(Views.Objects[I]).ReleaseBuffer;
+  Views.Clear;
+  for I := 0 to Maps.Count - 1 do
+    Maps.Objects[I].Free;
+  Maps.Clear;
+  for I := 0 to FdVals.Count - 1 do
+    {$IFDEF UNIX}FpClose(StrToInt(FdVals[I])){$ELSE}FileClose(THandle(StrToInt64(FdVals[I]))){$ENDIF};
+  FdVals.Clear;
+  FdNames.Clear;
+end;
+
+function TMSession.Fd(const Slot: string): PtrInt;
+begin
+  Result := PtrInt(StrToInt64(FdVals[FdNames.IndexOf(Slot)]));
+end;
+
+function TMSession.Map(const Slot: string): TMmap;
+var
+  I: Integer;
+begin
+  I := Maps.IndexOf(Slot);
+  if I < 0 then
+    raise Exception.Create('no map ' + Slot);
+  Result := TMmap(Maps.Objects[I]);
+end;
+
+function TMSession.Run(const Op: TStringArray): string;
+var
+  K: string;
+  M: TMmap;
+  H: PtrInt;
+  I: Integer;
+  N: Int64;
+  B: TByteArray;
+  FS: TFileStream;
+  List: string;
+  Cat: string;
+  Count: Int64;
+  {$IFDEF UNIX}
+  Flags: LongInt;
+  {$ENDIF}
+begin
+  K := Op[0];
+  try
+    if K = 'reset' then
+      Exit('ok');
+    if K = 'mkfile' then
+    begin
+      B := Unhx(Op[2]);
+      FS := TFileStream.Create(Root + Op[1], fmCreate);
+      try
+        if Length(B) > 0 then
+          FS.WriteBuffer(B[0], Length(B));
+      finally
+        FS.Free;
+      end;
+      Exit('ok');
+    end;
+    if K = 'open' then
+    begin
+      {$IFDEF UNIX}
+      if Op[3] = 'r' then Flags := O_RDONLY else Flags := O_RDWR;
+      H := FpOpen(Root + Op[2], Flags);
+      {$ELSE}
+      if Op[3] = 'r' then
+        H := PtrInt(FileOpen(Root + Op[2], fmOpenRead or fmShareDenyNone))
+      else
+        H := PtrInt(FileOpen(Root + Op[2], fmOpenReadWrite or fmShareDenyNone));
+      {$ENDIF}
+      if H = -1 then
+        raise Exception.Create('open failed');
+      FdNames.Add(Op[1]);
+      FdVals.Add(IntToStr(H));
+      Exit('ok');
+    end;
+    if K = 'closefd' then
+    begin
+      I := FdNames.IndexOf(Op[1]);
+      {$IFDEF UNIX}FpClose(StrToInt(FdVals[I])){$ELSE}FileClose(THandle(StrToInt64(FdVals[I]))){$ENDIF};
+      FdNames.Delete(I);
+      FdVals.Delete(I);
+      Exit('ok');
+    end;
+    if K = 'filedata' then
+      Exit(FmtBytes(ReadFileBytes(Root + Op[1])));
+    if K = 'filesize' then
+      Exit(IntToStr(Length(ReadFileBytes(Root + Op[1]))));
+    if K = 'new' then
+    begin
+      if Op[2] = '-1' then
+        H := -1
+      else if Op[2] = 'bad' then
+        H := 999
+      else
+        H := Fd(Op[2]);
+      {$IFDEF UNIX}
+      M := TMmap.Create(H, StrToInt64(Op[3]), Opt(Op[4], MAP_SHARED),
+        Opt(Op[5], PROT_WRITE or PROT_READ), Opt(Op[6], ACCESS_DEFAULT),
+        Opt(Op[7], 0));
+      {$ELSE}
+      M := TMmap.CreateAccess(H, StrToInt64(Op[3]),
+        Opt(Op[6], ACCESS_DEFAULT), Opt(Op[7], 0));
+      {$ENDIF}
+      Maps.AddObject(Op[1], M);
+      Exit('ok');
+    end;
+    if K = 'release' then
+    begin
+      I := Views.IndexOf(Op[1]);
+      TMmap(Views.Objects[I]).ReleaseBuffer;
+      Views.Delete(I);
+      Exit('ok');
+    end;
+    M := Map(Op[1]);
+    if K = 'read' then
+    begin
+      if Op[2] = NONE then
+        Exit(FmtBytes(M.Read));
+      Exit(FmtBytes(M.Read(StrToInt64(Op[2]))));
+    end;
+    if K = 'read_byte' then
+      Exit(IntToStr(M.ReadByte));
+    if K = 'readline' then
+      Exit(FmtBytes(M.ReadLine));
+    if K = 'write' then
+      Exit(IntToStr(M.Write(Unhx(Op[2]))));
+    if K = 'write_byte' then
+    begin
+      M.WriteByte(StrToInt64(Op[2]));
+      Exit('None');
+    end;
+    if K = 'seek' then
+    begin
+      if Op[3] = NONE then
+        M.Seek(StrToInt64(Op[2]))
+      else
+        M.Seek(StrToInt64(Op[2]), StrToInt(Op[3]));
+      Exit('None');
+    end;
+    if K = 'tell' then
+      Exit(IntToStr(M.Tell));
+    if K = 'size' then
+      Exit(IntToStr(M.Size));
+    if (K = 'find') or (K = 'rfind') then
+    begin
+      B := Unhx(Op[2]);
+      if Op[3] = NONE then
+      begin
+        if K = 'find' then N := M.Find(B) else N := M.RFind(B);
+      end
+      else if Op[4] = NONE then
+      begin
+        if K = 'find' then N := M.Find(B, StrToInt64(Op[3]))
+        else N := M.RFind(B, StrToInt64(Op[3]));
+      end
+      else if K = 'find' then
+        N := M.Find(B, StrToInt64(Op[3]), StrToInt64(Op[4]))
+      else
+        N := M.RFind(B, StrToInt64(Op[3]), StrToInt64(Op[4]));
+      Exit(IntToStr(N));
+    end;
+    if K = 'flush' then
+    begin
+      if Op[2] = NONE then
+        M.Flush
+      else if Op[3] = NONE then
+        M.Flush(StrToInt64(Op[2]))
+      else
+        M.Flush(StrToInt64(Op[2]), StrToInt64(Op[3]));
+      Exit('None');
+    end;
+    if K = 'move' then
+    begin
+      M.Move(StrToInt64(Op[2]), StrToInt64(Op[3]), StrToInt64(Op[4]));
+      Exit('None');
+    end;
+    if K = 'resize' then
+    begin
+      M.Resize(StrToInt64(Op[2]));
+      Exit('None');
+    end;
+    {$IFDEF UNIX}
+    if K = 'madvise' then
+    begin
+      if Op[3] = NONE then
+        M.Madvise(MadvValue(Op[2]))
+      else if Op[4] = NONE then
+        M.Madvise(MadvValue(Op[2]), StrToInt64(Op[3]))
+      else
+        M.Madvise(MadvValue(Op[2]), StrToInt64(Op[3]), StrToInt64(Op[4]));
+      Exit('None');
+    end;
+    {$ENDIF}
+    if K = 'close' then
+    begin
+      M.Close;
+      Exit('None');
+    end;
+    if K = 'closed' then
+      Exit(BoolStr(M.Closed));
+    if K = 'len' then
+      Exit(IntToStr(M.Len));
+    if K = 'repr' then
+      Exit(M.Repr);
+    if K = 'getitem' then
+      Exit(IntToStr(M.GetItem(StrToInt64(Op[2]))));
+    if K = 'getslice' then
+      Exit(FmtBytes(M.GetSlice(Opt(Op[2], MmapNone), Opt(Op[3], MmapNone),
+        Opt(Op[4], MmapNone))));
+    if K = 'setitem' then
+    begin
+      M.SetItem(StrToInt64(Op[2]), StrToInt64(Op[3]));
+      Exit('ok');
+    end;
+    if K = 'setslice' then
+    begin
+      M.SetSlice(Opt(Op[2], MmapNone), Opt(Op[3], MmapNone),
+        Opt(Op[4], MmapNone), Unhx(Op[5]));
+      Exit('ok');
+    end;
+    if K = 'delitem' then
+    begin
+      M.DelItem(StrToInt64(Op[2]));
+      Exit('ok');
+    end;
+    if K = 'delslice' then
+    begin
+      M.DelSlice(StrToInt64(Op[2]), StrToInt64(Op[3]), MmapNone);
+      Exit('ok');
+    end;
+    if K = 'iter' then
+    begin
+      { list(m): the length hint, then sq_item until IndexError }
+      M.Len;
+      List := '';
+      Cat := '';
+      Count := 0;
+      try
+        while True do
+        begin
+          B := M.Item(Count);
+          if Count > 0 then
+            List := List + ',';
+          List := List + FmtBytes(B);
+          Cat := Cat + BytesStr(B);
+          Inc(Count);
+        end;
+      except
+        on EMmapIndexError do ;
+      end;
+      if Count > 64 then
+        Exit('N' + IntToStr(Count) + ':' + MD5Print(MD5String(Cat)));
+      Exit('[' + List + ']');
+    end;
+    if K = 'enter' then
+    begin
+      M.EnterContext;
+      Exit('ok');
+    end;
+    if K = 'exit' then
+    begin
+      M.ExitContext;
+      Exit('ok');
+    end;
+    if K = 'export' then
+    begin
+      M.GetBuffer;
+      Views.AddObject(Op[2], M);
+      Exit('ok');
+    end;
+    if K = 'data' then
+      Exit(FmtBytes(M.GetSlice(MmapNone, MmapNone, MmapNone)));
+    Result := 'unknown op ' + K;
+  except
+    on E: Exception do
+      Result := 'ERR ' + MmapExcName(E) + ' ' + E.Message;
+  end;
+end;
+
+procedure ClearRoot;
+var
+  SR: TSearchRec;
+begin
+  if FindFirst(Root + '*', faAnyFile, SR) = 0 then
+  begin
+    repeat
+      if (SR.Name <> '.') and (SR.Name <> '..') then
+        DeleteFile(Root + SR.Name);
+    until FindNext(SR) <> 0;
+    FindClose(SR);
+  end;
+end;
+
+procedure TestGoldens;
+var
+  C, J, Ran: Integer;
+  Ops, Exp, Got: TStringArray;
+  Ses: TMSession;
+begin
+  Ran := 0;
+  for C := 0 to MmGoldenCount - 1 do
+  begin
+    if (GetEnvironmentVariable('MMCASE') <> '') and
+      (IntToStr(C) <> GetEnvironmentVariable('MMCASE')) then
+      Continue;
+    Ops := TSplit(MmGoldenOps[C], #2);
+    {$IFNDEF UNIX}
+    if TSplit(Ops[0], #1)[1] <> 'P' then
+      Continue;
+    {$ENDIF}
+    Inc(Ran);
+    Exp := TSplit(MmGoldenExpected[C], #2);
+    Got := nil;
+    SetLength(Got, Length(Ops));
+    ClearRoot;
+    Ses := TMSession.Create;
+    try
+      for J := 0 to High(Ops) do
+        Got[J] := Ses.Run(TSplit(Ops[J], #1));
+    finally
+      Ses.Free;
+    end;
+    for J := 0 to High(Ops) do
+      if (J > High(Exp)) or (Got[J] <> Exp[J]) then
+      begin
+        if J <= High(Exp) then
+          CheckStr(Exp[J], Got[J], Format('golden %d op %d [%s]',
+            [C, J, StringReplace(Ops[J], #1, ' ', [rfReplaceAll])]))
+        else
+          Check(False, Format('golden %d op %d: no expected value', [C, J]));
+        Break;
+      end
+      else
+        Check(True, '');
+  end;
+  ClearRoot;
+  WriteLn('golden cases run: ', Ran);
+end;
+
+procedure TestEarlierApi;
+var
+  M: TMmap;
+  FS: TFileStream;
+  Path: string;
+  B: TByteArray;
+begin
+  Path := Root + 'legacy.bin';
+  FS := TFileStream.Create(Path, fmCreate);
+  FS.WriteBuffer(PChar('hello mmap world')^, 16);
+  FS.Free;
+  M := TMmap.CreateFromFile(Path, 0, ACCESS_WRITE);
+  try
+    Check(M.Size = 16, 'CreateFromFile size');
+    CheckStr('hello', BytesStr(M.Read(5)), 'CreateFromFile read');
+    M.Seek(0);
+    M.Write(Unhx('48454c4c4f'));
+    CheckStr('<mmap.mmap closed=False, access=ACCESS_WRITE, length=16, ' +
+      'pos=5, offset=0>', M.Repr, 'CreateFromFile repr');
+  finally
+    M.Free;
+  end;
+  CheckStr('HELLO mmap world', BytesStr(ReadFileBytes(Path)),
+    'CreateFromFile wrote through');
+  FS := TFileStream.Create(Path, fmOpenReadWrite or fmShareDenyNone);
+  M := TMmap.CreateFromStream(FS, 5, ACCESS_READ);
+  try
+    CheckStr('HELLO', BytesStr(M.GetSlice(MmapNone, MmapNone, MmapNone)),
+      'CreateFromStream data');
+    Check(M.AccessCode = ACCESS_READ, 'AccessCode');
+  finally
+    M.Free;
+    FS.Free;
+  end;
+  M := TMmap.CreateAnonymous(8);
+  try
+    M.SetSlice(0, 4, MmapNone, Unhx('61626364'));
+    B := M.Read;
+    CheckStr('abcd'#0#0#0#0, BytesStr(B), 'CreateAnonymous data');
+  finally
+    M.Free;
+  end;
+  DeleteFile(Path);
+  Check(PAGESIZE >= 4096, 'PAGESIZE');
+  Check(ALLOCATIONGRANULARITY >= PAGESIZE, 'ALLOCATIONGRANULARITY');
 end;
 
 begin
-  Check((ACCESS_READ = 1) and (ACCESS_WRITE = 2) and
-    (ACCESS_COPY = 3) and (ACCESS_DEFAULT = 0),
-    'access consts golden');
-  Check((PROT_READ = 1) and (PROT_WRITE = 2) and
-    (PROT_EXEC = 4) and (MAP_SHARED = 1) and
-    (MAP_PRIVATE = 2), 'prot consts golden');
-  {$IFDEF LINUX}
-  Check(MAP_ANONYMOUS = 32, 'MAP_ANONYMOUS linux golden');
-  {$ELSE}
-  Check(MAP_ANONYMOUS = 4096, 'MAP_ANONYMOUS darwin golden');
-  {$ENDIF}
-
-  Scratch := IncludeTrailingPathDelimiter(GetTempDir) +
-    'fpc_mmap_test';
-  ForceDirectories(Scratch);
-  Path := Scratch + '/data.bin';
-  WriteBytesToFile(Path, TextBytes('hello mmap world'));
-
-  { basic read/write/seek/find (probed) }
-  M := TMmap.CreateFromFile(Path, 0, ACCESS_WRITE);
-  Check(M.Size = 16, 'size golden');
-  Check(M.Tell = 0, 'tell0 golden');
-  CheckStr('hello', BytesText(M.Read(5)), 'read5 golden');
-  Check(M.Tell = 5, 'tell after read5 golden');
-  Check(M.ReadByte = 32, 'readbyte golden');
-  M.Seek(0, SEEK_SET);
-  CheckStr('hel', BytesText(M.Read(3)), 'seek0 read3 golden');
-  CheckStr('mmap', BytesText(M.GetSlice(6, 10)), 'slice golden');
-  Check(M.Find(TextBytes('mmap'), 0) = 6, 'find golden');
-  Check(M.Find(TextBytes('xyz'), 0) = -1, 'find miss golden');
-  Check(M.Find(TextBytes('o'), 5) = 12, 'find start golden');
-  Check(M.Find(TextBytes('o'), 0, 5) = 4, 'find range golden');
-  M.SetSlice(0, 5, TextBytes('HELLO'));
-  CheckStr('HELLO', BytesText(M.GetSlice(0, 5)),
-    'set slice golden');
-  M.Seek(6, SEEK_SET);
-  Check(M.Write(TextBytes('MMAP')) = 4, 'write ret golden');
-  CheckStr('HELLO MMAP world', BytesText(M.GetSlice(0)),
-    'after write golden');
-  M.Seek(0, SEEK_SET);
-  CheckStr('HELLO MMAP world', BytesText(M.ReadLine),
-    'readline golden');
-  M.Seek(0, SEEK_END);
-  Check(M.Tell = 16, 'seek end tell golden');
-  Check(Length(M.Read(1)) = 0, 'read at end golden');
-  ResetCatch;
-  try M.Seek(100, SEEK_SET);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('seek beyond', 'seek out of range');
-  M.Seek(-5, SEEK_END);
-  Check(M.Tell = 11, 'seek end negative golden');
-  ResetCatch;
-  try M.Seek(-100, SEEK_CUR);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('seek cur before start', 'seek out of range');
-  M.Flush(0, 0);
-  Check(True, 'flush ok golden');
-  ResetCatch;
-  try M.Flush(1000, 100);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('flush beyond', 'flush values out of range');
-  M.Seek(0, SEEK_END);
-  ResetCatch;
-  try M.Write(TextBytes('X'));
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('write beyond', 'data out of range');
-  M.Seek(0, SEEK_END);
-  ResetCatch;
-  try M.ReadByte;
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('readbyte eof', 'read byte out of range');
-  ResetCatch;
-  try M.SetSlice(0, 5, TextBytes('xy'));
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('slice assign mismatch',
-    'mmap slice assignment is wrong size');
-  CheckStr('world', BytesText(M.GetSlice(-5)),
-    'slice negative golden');
-  M.Close;
-  Check(M.Closed, 'closed golden');
-  ResetCatch;
-  try M.Read(1);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('closed read', 'mmap closed or invalid');
-  M.Close;
-  Check(True, 'double close ok golden');
-  M.Free;
-  CheckStr('HELLO MMAP world',
-    BytesText(ReadBytesFromFile(Path)), 'file content golden');
-
-  { read-only access (probed) }
-  M := TMmap.CreateFromFile(Path, 0, ACCESS_READ);
-  CheckStr('HELLO', BytesText(M.GetSlice(0, 5)), 'ro read golden');
-  ResetCatch;
-  try M.Write(TextBytes('X'));
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('ro write',
-    'mmap can''t modify a readonly memory map.');
-  ResetCatch;
-  try M.Resize(30);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('ro resize',
-    'mmap can''t resize a readonly or copy-on-write memory map.');
-  M.Flush(0, 0);
-  Check(True, 'ro flush ok golden');
-  M.Close;
-  M.Free;
-
-  { empty file and length validation (probed) }
-  WriteBytesToFile(Scratch + '/empty.bin', nil);
-  ResetCatch;
-  try M := TMmap.CreateFromFile(Scratch + '/empty.bin');
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('empty mmap', 'cannot mmap an empty file');
-  ResetCatch;
-  try M := TMmap.CreateFromFile(Scratch + '/empty.bin', 1);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('empty explicit len',
-    'mmap length is greater than file size');
-  ResetCatch;
-  try M := TMmap.CreateFromFile(Path, 1000, ACCESS_READ);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('len beyond file',
-    'mmap length is greater than file size');
-  ResetCatch;
-  try M := TMmap.CreateFromFile(Path, -5, ACCESS_READ);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('negative length',
-    'memory mapped length must be positive');
-  ResetCatch;
-  try M := TMmap.CreateFromFile(Path, 4, ACCESS_READ, 5);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('offset unaligned', '[Errno 22] Invalid argument');
-  ResetCatch;
-  try M := TMmap.CreateFromFile(Path, 4, ACCESS_READ, 4096);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('offset beyond',
-    'mmap length is greater than file size');
-
-  { from-stream construction }
-  FS := TFileStream.Create(Path, fmOpenReadWrite);
-  M := TMmap.CreateFromStream(FS, 0, ACCESS_WRITE);
-  M.Seek(0, SEEK_SET);
-  M.Write(TextBytes('hello'));
-  M.Close;
-  M.Free;
-  FS.Free;
-  CheckStr('hello MMAP world',
-    BytesText(ReadBytesFromFile(Path)), 'from-stream write golden');
-
-  { anonymous mapping }
-  M := TMmap.CreateAnonymous(16, ACCESS_WRITE);
-  Check(M.Size = 16, 'anon size golden');
-  M.SetSlice(0, 4, TextBytes('abcd'));
-  CheckStr('abcd', BytesText(M.GetSlice(0, 4)), 'anon data golden');
-  {$IFDEF LINUX}
-  M.Resize(32);
-  Check((M.Size = 32) and
-    (BytesText(M.GetSlice(0, 4)) = 'abcd'),
-    'anon resize linux golden');
-  {$ELSE}
-  ResetCatch;
-  try M.Resize(32);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('anon resize unavailable',
-    'mmap: resizing not available--no mremap()');
-  {$ENDIF}
-  M.Close;
-  M.Free;
-
-  { resize file mapping }
-  M := TMmap.CreateFromFile(Path, 0, ACCESS_WRITE);
-  {$IFDEF LINUX}
-  M.Resize(20);
-  Check(M.Size = 20, 'resize grow size golden');
-  M.SetSlice(16, 20, TextBytes('END!'));
-  M.Resize(10);
-  Check(M.Size = 10, 'resize shrink size golden');
-  {$ELSE}
-  ResetCatch;
-  try M.Resize(20);
-  except on Ex: Exception do
-    begin Caught := True; EMsg := Ex.Message; EClass := Ex.ClassName; end; end;
-  ExpectError('resize unavailable',
-    'mmap: resizing not available--no mremap()');
-  {$ENDIF}
-  M.Close;
-  M.Free;
-  Content := ReadBytesFromFile(Path);
-  {$IFDEF LINUX}
-  Check((Length(Content) = 10) and
-    (BytesText(Content) = 'hello MMAP'),
-    'resize file content golden');
-  {$ELSE}
-  CheckStr('hello MMAP world', BytesText(Content),
-    'no-resize file content golden');
-  {$ENDIF}
-
+  Root := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'fpc_mmgold' +
+    PathDelim;
+  ForceDirectories(Root);
+  TestGoldens;
+  TestEarlierApi;
+  RemoveDir(Root);
   if TestFinish <> 0 then
     Halt(1);
 end.
