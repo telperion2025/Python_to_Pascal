@@ -22,10 +22,18 @@ unit ArrayX;
       assignment aliases the same array object. Clone via
       ArrayFromBytes(NewArray(tc), ToBytes(a)) for a deep copy.
     - index() start/stop use explicit overloads (no sentinel stop).
-    - Error messages follow arraymodule.c ('signed char is greater
-      than maximum' etc., with macro-pattern names for the remaining
-      types); ValueError/OverflowError/IndexError/TypeError all map to
-      EArrayError.
+    - Item conversion follows each *_setitem of arraymodule.c and the
+      PyArg_Parse / PyLong_As* routine it uses, so errors carry the
+      same messages in the same order (b parses as 'h' first, H as
+      'i'; I/L/Q report negative values the way PyLong_AsUnsignedLong
+      and _PyLong_AsByteArray do). Values are Int64, or UInt64 up to
+      2**64-1 through the *UInt64 routines; ints beyond that are not
+      representable. ValueError/OverflowError/IndexError/TypeError all
+      map to EArrayError.
+    - Indices follow array_subscr/array_ass_subscr: negative indices
+      count from the end; setitem checks the index before the value.
+      index/count/remove compare items with the value numerically
+      (unsigned items are never equal to a negative value).
 
   Layers: this unit is entirely portable core. The FPC veneer is deferred.
   Down-port seams:
@@ -102,13 +110,18 @@ function ArrayPopDouble(var A: TArrayX; Index: Integer = -1): Double;
 
 procedure ArrayRemoveInt64(var A: TArrayX; V: Int64);
 procedure ArrayRemoveDouble(var A: TArrayX; V: Double);
+procedure ArrayRemoveUInt64(var A: TArrayX; V: UInt64);
 function ArrayIndexInt64(const A: TArrayX; V: Int64): Integer;
 function ArrayIndexInt64Range(const A: TArrayX; V: Int64;
   Start, Stop: Integer): Integer;
 function ArrayIndexDouble(const A: TArrayX; V: Double): Integer;
 function ArrayIndexDoubleRange(const A: TArrayX; V: Double;
   Start, Stop: Integer): Integer;
+function ArrayIndexUInt64(const A: TArrayX; V: UInt64): Integer;
+function ArrayIndexUInt64Range(const A: TArrayX; V: UInt64;
+  Start, Stop: Integer): Integer;
 function ArrayCountInt64(const A: TArrayX; V: Int64): Integer;
+function ArrayCountUInt64(const A: TArrayX; V: UInt64): Integer;
 function ArrayCountDouble(const A: TArrayX; V: Double): Integer;
 procedure ArrayReverse(var A: TArrayX);
 
@@ -133,40 +146,6 @@ function IsUnsignedTypeCode(TC: TArrayTypeCode): Boolean;
 begin
   Result := TC in [acUnsignedByte, acUnsignedShort, acUnsignedInt,
     acUnsignedLong, acUnsignedLongLong];
-end;
-
-function TypeNameForOverflow(TC: TArrayTypeCode): string;
-begin
-  case TC of
-    acSignedByte: Result := 'signed char';
-    acUnsignedByte: Result := 'unsigned byte integer';
-    acShort: Result := 'short';
-    acUnsignedShort: Result := 'unsigned short';
-    acInt: Result := 'int';
-    acUnsignedInt: Result := 'unsigned int';
-    acLong: Result := 'long';
-    acUnsignedLong: Result := 'unsigned long';
-    acLongLong: Result := 'long long';
-    acUnsignedLongLong: Result := 'unsigned long long';
-    acFloat: Result := 'float';
-    acDouble: Result := 'double';
-  end;
-end;
-
-procedure RaiseOverflow(TC: TArrayTypeCode; Greater: Boolean);
-begin
-  if Greater then
-    raise EArrayError.Create(
-      TypeNameForOverflow(TC) + ' is greater than maximum')
-  else
-    raise EArrayError.Create(
-      TypeNameForOverflow(TC) + ' is less than minimum');
-end;
-
-procedure CheckIndex(const A: TArrayX; Index: Integer);
-begin
-  if (Index < 0) or (Index >= ArrayLength(A)) then
-    raise EArrayError.Create('array index out of range');
 end;
 
 function GetRawUInt64(const A: TArrayX; Index: Integer): UInt64;
@@ -217,33 +196,138 @@ begin
     Result := ArrayGetInt64(A, Index);
 end;
 
-procedure CheckIntRange(TC: TArrayTypeCode; V: Int64);
-var
-  Bits: Integer;
-  MinV, MaxV: Int64;
+procedure RaiseItem(const Msg: string);
 begin
-  Bits := ItemSizeOf(TC) * 8;
-  if Bits >= 64 then
-    Exit;
-  MaxV := (Int64(1) shl (Bits - 1)) - 1;
-  MinV := -MaxV - 1;
-  if V > MaxV then
-    RaiseOverflow(TC, True);
-  if V < MinV then
-    RaiseOverflow(TC, False);
+  raise EArrayError.Create(Msg);
 end;
 
-procedure CheckUIntRange(TC: TArrayTypeCode; V: UInt64);
-var
-  Bits: Integer;
-  MaxV: UInt64;
+{ The *_setitem value conversion of arraymodule.c, for a Python int
+  that fits a C long (PyArg_Parse / PyLong_AsUnsignedLong[Long]
+  succeeded at the long level). Returns the raw item bits. }
+function ConvertLongItem(TC: TArrayTypeCode; X: Int64): UInt64;
 begin
-  Bits := ItemSizeOf(TC) * 8;
-  if Bits >= 64 then
-    Exit;
-  MaxV := (UInt64(1) shl Bits) - 1;
-  if V > MaxV then
-    RaiseOverflow(TC, True);
+  case TC of
+    acSignedByte:
+      begin
+        { b_setitem parses with 'h', then checks the char range }
+        if X < -32768 then
+          RaiseItem('signed short integer is less than minimum');
+        if X > 32767 then
+          RaiseItem('signed short integer is greater than maximum');
+        if X < -128 then
+          RaiseItem('signed char is less than minimum');
+        if X > 127 then
+          RaiseItem('signed char is greater than maximum');
+      end;
+    acUnsignedByte:
+      begin
+        { BB_setitem: PyArg_Parse 'b' }
+        if X < 0 then
+          RaiseItem('unsigned byte integer is less than minimum');
+        if X > 255 then
+          RaiseItem('unsigned byte integer is greater than maximum');
+      end;
+    acShort:
+      begin
+        if X < -32768 then
+          RaiseItem('signed short integer is less than minimum');
+        if X > 32767 then
+          RaiseItem('signed short integer is greater than maximum');
+      end;
+    acUnsignedShort:
+      begin
+        { HH_setitem parses with 'i', then checks the ushort range }
+        if X < -2147483648 then
+          RaiseItem('signed integer is less than minimum');
+        if X > 2147483647 then
+          RaiseItem('signed integer is greater than maximum');
+        if X < 0 then
+          RaiseItem('unsigned short is less than minimum');
+        if X > 65535 then
+          RaiseItem('unsigned short is greater than maximum');
+      end;
+    acInt:
+      begin
+        if X < -2147483648 then
+          RaiseItem('signed integer is less than minimum');
+        if X > 2147483647 then
+          RaiseItem('signed integer is greater than maximum');
+      end;
+    acUnsignedInt:
+      begin
+        { II_setitem: PyLong_AsUnsignedLong, then UINT_MAX }
+        if X < 0 then
+          RaiseItem('can''t convert negative value to unsigned int');
+        if X > 4294967295 then
+          RaiseItem('unsigned int is greater than maximum');
+      end;
+    acUnsignedLong:
+      if X < 0 then
+        RaiseItem('can''t convert negative value to unsigned int');
+    acUnsignedLongLong:
+      if X < 0 then
+        RaiseItem('can''t convert negative int to unsigned');
+    acFloat, acDouble:
+      RaiseItem('array item must be float');
+  end;
+  Result := UInt64(X);
+end;
+
+{ The same for a Python int above LONG_MAX (2**63 <= U < 2**64) }
+function ConvertBigItem(TC: TArrayTypeCode; U: UInt64): UInt64;
+begin
+  if U <= UInt64(High(Int64)) then
+    Exit(ConvertLongItem(TC, Int64(U)));
+  case TC of
+    acUnsignedInt:
+      RaiseItem('unsigned int is greater than maximum');
+    acUnsignedLong, acUnsignedLongLong:
+      ;
+    acLongLong:
+      RaiseItem('int too big to convert');
+    acFloat, acDouble:
+      RaiseItem('array item must be float');
+  else
+    RaiseItem('Python int too large to convert to C long');
+  end;
+  Result := U;
+end;
+
+{ Python int == item comparison (array_array_index/count/remove use
+  PyObject_RichCompareBool on the item object) }
+function ItemEqualsInt(const A: TArrayX; Index: Integer;
+  V: Int64): Boolean;
+begin
+  if IsFloatTypeCode(A.TypeCode) then
+    Result := NumericDoubleAt(A, Index) = V
+  else if IsUnsignedTypeCode(A.TypeCode) then
+    Result := (V >= 0) and (GetRawUInt64(A, Index) = UInt64(V))
+  else
+    Result := ArrayGetInt64(A, Index) = V;
+end;
+
+function ItemEqualsUInt(const A: TArrayX; Index: Integer;
+  V: UInt64): Boolean;
+begin
+  if V <= UInt64(High(Int64)) then
+    Result := ItemEqualsInt(A, Index, Int64(V))
+  else if IsFloatTypeCode(A.TypeCode) then
+    Result := NumericDoubleAt(A, Index) = V
+  else if IsUnsignedTypeCode(A.TypeCode) then
+    Result := GetRawUInt64(A, Index) = V
+  else
+    Result := False;
+end;
+
+{ array_subscr / array_ass_subscr: negative indices count from the end }
+function NormalizeIndex(const A: TArrayX; Index: Integer;
+  const Msg: string): Integer;
+begin
+  Result := Index;
+  if Result < 0 then
+    Inc(Result, ArrayLength(A));
+  if (Result < 0) or (Result >= ArrayLength(A)) then
+    RaiseItem(Msg);
 end;
 
 procedure GrowBy(var A: TArrayX; Count: Integer);
@@ -395,7 +479,7 @@ var
 begin
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('array typecode is not an integer type');
-  CheckIndex(A, Index);
+  Index := NormalizeIndex(A, Index, 'array index out of range');
   U := GetRawUInt64(A, Index);
   if IsSignedTypeCode(A.TypeCode) then
   begin
@@ -414,46 +498,30 @@ function ArrayGetUInt64(const A: TArrayX; Index: Integer): UInt64;
 begin
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('array typecode is not an integer type');
-  CheckIndex(A, Index);
+  Index := NormalizeIndex(A, Index, 'array index out of range');
   Result := GetRawUInt64(A, Index);
 end;
 
 function ArrayGetDouble(const A: TArrayX; Index: Integer): Double;
 begin
-  CheckIndex(A, Index);
+  Index := NormalizeIndex(A, Index, 'array index out of range');
   Result := NumericDoubleAt(A, Index);
 end;
 
 procedure ArraySetInt64(var A: TArrayX; Index: Integer; V: Int64);
 begin
-  CheckIndex(A, Index);
+  Index := NormalizeIndex(A, Index, 'array assignment index out of range');
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('float object cannot be interpreted as an integer');
-  if IsSignedTypeCode(A.TypeCode) then
-    CheckIntRange(A.TypeCode, V)
-  else
-  begin
-    if V < 0 then
-      RaiseOverflow(A.TypeCode, False);
-    CheckUIntRange(A.TypeCode, UInt64(V));
-  end;
-  PutRawUInt64(A, Index, UInt64(V));
+  PutRawUInt64(A, Index, ConvertLongItem(A.TypeCode, V));
 end;
 
 procedure ArraySetUInt64(var A: TArrayX; Index: Integer; V: UInt64);
 begin
-  CheckIndex(A, Index);
+  Index := NormalizeIndex(A, Index, 'array assignment index out of range');
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('float object cannot be interpreted as an integer');
-  if IsUnsignedTypeCode(A.TypeCode) then
-    CheckUIntRange(A.TypeCode, V)
-  else
-  begin
-    if V > UInt64($7FFFFFFFFFFFFFFF) then
-      RaiseOverflow(A.TypeCode, True);
-    CheckIntRange(A.TypeCode, Int64(V));
-  end;
-  PutRawUInt64(A, Index, V);
+  PutRawUInt64(A, Index, ConvertBigItem(A.TypeCode, V));
 end;
 
 procedure ArraySetDouble(var A: TArrayX; Index: Integer; V: Double);
@@ -463,7 +531,7 @@ var
   S: Single;
   D: Double;
 begin
-  CheckIndex(A, Index);
+  Index := NormalizeIndex(A, Index, 'array assignment index out of range');
   if not IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('array typecode is not a float type');
   if A.TypeCode = acDouble then
@@ -521,39 +589,27 @@ end;
 procedure ArrayAppendInt64(var A: TArrayX; V: Int64);
 var
   Idx: Integer;
+  Raw: UInt64;
 begin
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('float object cannot be interpreted as an integer');
-  if IsSignedTypeCode(A.TypeCode) then
-    CheckIntRange(A.TypeCode, V)
-  else
-  begin
-    if V < 0 then
-      RaiseOverflow(A.TypeCode, False);
-    CheckUIntRange(A.TypeCode, UInt64(V));
-  end;
+  Raw := ConvertLongItem(A.TypeCode, V);
   Idx := ArrayLength(A);
   GrowBy(A, 1);
-  PutRawUInt64(A, Idx, UInt64(V));
+  PutRawUInt64(A, Idx, Raw);
 end;
 
 procedure ArrayAppendUInt64(var A: TArrayX; V: UInt64);
 var
   Idx: Integer;
+  Raw: UInt64;
 begin
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('float object cannot be interpreted as an integer');
-  if IsUnsignedTypeCode(A.TypeCode) then
-    CheckUIntRange(A.TypeCode, V)
-  else
-  begin
-    if V > UInt64($7FFFFFFFFFFFFFFF) then
-      RaiseOverflow(A.TypeCode, True);
-    CheckIntRange(A.TypeCode, Int64(V));
-  end;
+  Raw := ConvertBigItem(A.TypeCode, V);
   Idx := ArrayLength(A);
   GrowBy(A, 1);
-  PutRawUInt64(A, Idx, V);
+  PutRawUInt64(A, Idx, Raw);
 end;
 
 procedure ArrayAppendDouble(var A: TArrayX; V: Double);
@@ -597,41 +653,29 @@ end;
 procedure ArrayInsertInt64(var A: TArrayX; Index: Integer; V: Int64);
 var
   Idx: Integer;
+  Raw: UInt64;
 begin
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('float object cannot be interpreted as an integer');
-  if IsSignedTypeCode(A.TypeCode) then
-    CheckIntRange(A.TypeCode, V)
-  else
-  begin
-    if V < 0 then
-      RaiseOverflow(A.TypeCode, False);
-    CheckUIntRange(A.TypeCode, UInt64(V));
-  end;
+  Raw := ConvertLongItem(A.TypeCode, V);
   Idx := ClampInsertIndex(A, Index);
   GrowBy(A, 1);
   ShiftRightFrom(A, Idx, ArrayLength(A) - 1);
-  PutRawUInt64(A, Idx, UInt64(V));
+  PutRawUInt64(A, Idx, Raw);
 end;
 
 procedure ArrayInsertUInt64(var A: TArrayX; Index: Integer; V: UInt64);
 var
   Idx: Integer;
+  Raw: UInt64;
 begin
   if IsFloatTypeCode(A.TypeCode) then
     raise EArrayError.Create('float object cannot be interpreted as an integer');
-  if IsUnsignedTypeCode(A.TypeCode) then
-    CheckUIntRange(A.TypeCode, V)
-  else
-  begin
-    if V > UInt64($7FFFFFFFFFFFFFFF) then
-      RaiseOverflow(A.TypeCode, True);
-    CheckIntRange(A.TypeCode, Int64(V));
-  end;
+  Raw := ConvertBigItem(A.TypeCode, V);
   Idx := ClampInsertIndex(A, Index);
   GrowBy(A, 1);
   ShiftRightFrom(A, Idx, ArrayLength(A) - 1);
-  PutRawUInt64(A, Idx, V);
+  PutRawUInt64(A, Idx, Raw);
 end;
 
 procedure ArrayInsertDouble(var A: TArrayX; Index: Integer; V: Double);
@@ -682,55 +726,36 @@ begin
   RemoveAt(A, Idx);
 end;
 
-// ---- Remove --------------------------------------------------------------------
+// ---- Remove / index / count ----------------------------------------------------
 
-procedure ArrayRemoveInt64(var A: TArrayX; V: Int64);
-var
-  Idx: Integer;
+{ array_array_index_impl's start/stop clamping }
+procedure ClampIndexRange(const A: TArrayX; var Lo, Hi: Integer);
 begin
-  try
-    Idx := ArrayIndexInt64(A, V);
-  except
-    on EArrayError do
-      raise EArrayError.Create('array.remove(x): x not in array');
+  if Lo < 0 then
+  begin
+    Inc(Lo, ArrayLength(A));
+    if Lo < 0 then
+      Lo := 0;
   end;
-  RemoveAt(A, Idx);
-end;
-
-procedure ArrayRemoveDouble(var A: TArrayX; V: Double);
-var
-  Idx: Integer;
-begin
-  try
-    Idx := ArrayIndexDouble(A, V);
-  except
-    on EArrayError do
-      raise EArrayError.Create('array.remove(x): x not in array');
-  end;
-  RemoveAt(A, Idx);
+  if Hi < 0 then
+  begin
+    Inc(Hi, ArrayLength(A));
+    if Hi < 0 then
+      Hi := 0;
+  end
+  else if Hi > ArrayLength(A) then
+    Hi := ArrayLength(A);
 end;
 
 function ArrayIndexInt64Range(const A: TArrayX; V: Int64;
   Start, Stop: Integer): Integer;
 var
-  Lo, Hi, I: Integer;
+  I: Integer;
 begin
-  Lo := Start;
-  Hi := Stop;
-  if Lo < 0 then
-    Inc(Lo, ArrayLength(A));
-  if Lo < 0 then
-    Lo := 0;
-  if Hi < 0 then
-    Inc(Hi, ArrayLength(A));
-  if Hi > ArrayLength(A) then
-    Hi := ArrayLength(A);
-  for I := Lo to Hi - 1 do
-    if ArrayGetInt64(A, I) = V then
-    begin
-      Result := I;
-      Exit;
-    end;
+  ClampIndexRange(A, Start, Stop);
+  for I := Start to Stop - 1 do
+    if ItemEqualsInt(A, I, V) then
+      Exit(I);
   raise EArrayError.Create('array.index(x): x not in array');
 end;
 
@@ -739,27 +764,32 @@ begin
   Result := ArrayIndexInt64Range(A, V, 0, ArrayLength(A));
 end;
 
+function ArrayIndexUInt64Range(const A: TArrayX; V: UInt64;
+  Start, Stop: Integer): Integer;
+var
+  I: Integer;
+begin
+  ClampIndexRange(A, Start, Stop);
+  for I := Start to Stop - 1 do
+    if ItemEqualsUInt(A, I, V) then
+      Exit(I);
+  raise EArrayError.Create('array.index(x): x not in array');
+end;
+
+function ArrayIndexUInt64(const A: TArrayX; V: UInt64): Integer;
+begin
+  Result := ArrayIndexUInt64Range(A, V, 0, ArrayLength(A));
+end;
+
 function ArrayIndexDoubleRange(const A: TArrayX; V: Double;
   Start, Stop: Integer): Integer;
 var
-  Lo, Hi, I: Integer;
+  I: Integer;
 begin
-  Lo := Start;
-  Hi := Stop;
-  if Lo < 0 then
-    Inc(Lo, ArrayLength(A));
-  if Lo < 0 then
-    Lo := 0;
-  if Hi < 0 then
-    Inc(Hi, ArrayLength(A));
-  if Hi > ArrayLength(A) then
-    Hi := ArrayLength(A);
-  for I := Lo to Hi - 1 do
-    if ArrayGetDouble(A, I) = V then
-    begin
-      Result := I;
-      Exit;
-    end;
+  ClampIndexRange(A, Start, Stop);
+  for I := Start to Stop - 1 do
+    if NumericDoubleAt(A, I) = V then
+      Exit(I);
   raise EArrayError.Create('array.index(x): x not in array');
 end;
 
@@ -768,13 +798,62 @@ begin
   Result := ArrayIndexDoubleRange(A, V, 0, ArrayLength(A));
 end;
 
+procedure ArrayRemoveInt64(var A: TArrayX; V: Int64);
+var
+  I: Integer;
+begin
+  for I := 0 to ArrayLength(A) - 1 do
+    if ItemEqualsInt(A, I, V) then
+    begin
+      RemoveAt(A, I);
+      Exit;
+    end;
+  raise EArrayError.Create('array.remove(x): x not in array');
+end;
+
+procedure ArrayRemoveUInt64(var A: TArrayX; V: UInt64);
+var
+  I: Integer;
+begin
+  for I := 0 to ArrayLength(A) - 1 do
+    if ItemEqualsUInt(A, I, V) then
+    begin
+      RemoveAt(A, I);
+      Exit;
+    end;
+  raise EArrayError.Create('array.remove(x): x not in array');
+end;
+
+procedure ArrayRemoveDouble(var A: TArrayX; V: Double);
+var
+  I: Integer;
+begin
+  for I := 0 to ArrayLength(A) - 1 do
+    if NumericDoubleAt(A, I) = V then
+    begin
+      RemoveAt(A, I);
+      Exit;
+    end;
+  raise EArrayError.Create('array.remove(x): x not in array');
+end;
+
 function ArrayCountInt64(const A: TArrayX; V: Int64): Integer;
 var
   I: Integer;
 begin
   Result := 0;
   for I := 0 to ArrayLength(A) - 1 do
-    if ArrayGetInt64(A, I) = V then
+    if ItemEqualsInt(A, I, V) then
+      Inc(Result);
+end;
+
+function ArrayCountUInt64(const A: TArrayX; V: UInt64): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to ArrayLength(A) - 1 do
+    if ItemEqualsUInt(A, I, V) then
       Inc(Result);
 end;
 
@@ -784,7 +863,7 @@ var
 begin
   Result := 0;
   for I := 0 to ArrayLength(A) - 1 do
-    if ArrayGetDouble(A, I) = V then
+    if NumericDoubleAt(A, I) = V then
       Inc(Result);
 end;
 

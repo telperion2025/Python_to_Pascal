@@ -993,6 +993,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   error order and tee's message fixed to match _itertoolsmodule.c; 3000
   CPython 3.12.13-recorded cases (src/itertools_goldens.py); 3041/3041
   tests; itertools promoted from usable to solid.
+  **Array depth pass 2026-12-20**: item conversion translated from each
+  *_setitem (CPython's exact overflow messages and order), negative
+  indices, setitem's index message, numeric index/count/remove; 2000
+  CPython 3.12.13-recorded scripts (src/array_goldens.py); 9089/9089 tests;
+  array promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
