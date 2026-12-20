@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 66 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 37 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 67 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 36 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -60,7 +60,7 @@ Total inventoried public module names: **212**.
 | `cmath` | full | solid | CMath | all functions + constants incl. inf/nan special tables and errno rules; portable fdlibm libm; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `cmd` | subset | solid | Cmd | command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `code` | subset | usable | Code | compile_command classification + interactive interpreter/console over injected runner per NOTICE | units/fpc + per-unit NOTICE/header |
-| `codecs` | subset | usable | Codecs | registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib; incremental buffering; namereplace/bz2/uu/quopri gaps per NOTICE | units/fpc + per-unit NOTICE/header |
+| `codecs` | subset | solid | Codecs | registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib/quopri/uu/bz2; stateful incremental codecs; CPython error-handler semantics; 4000 CPython goldens; namereplace and full \N names are gaps per NOTICE | units/fpc + per-unit NOTICE/header |
 | `codeop` | out of scope | — | — | not currently targeted | curated scope |
 | `collections` | subset | solid | CollectionsX | deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
 | `colorsys` | full | solid | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |

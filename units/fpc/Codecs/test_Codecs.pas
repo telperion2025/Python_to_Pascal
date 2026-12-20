@@ -10,6 +10,8 @@ program test_Codecs;
 uses
   SysUtils, Classes, PyTypes, Codecs;
 
+{$I codecs_goldens.inc}
+
 type
   TTestErrorHandler = class
     function Handle(const Info: TUnicodeErrorInfo):
@@ -129,6 +131,137 @@ begin
   Check(GotHex = ExpHex,
     What + Format(' (expected hex [%s], got [%s])',
       [ExpHex, GotHex]));
+end;
+
+{ ---- CPython goldens (src/codecs_goldens.py) ---- }
+
+function CdField(const S: string; Index: Integer; Sep: Char): string;
+var
+  I, N, Start: Integer;
+begin
+  N := 0;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      if N = Index then
+        Exit(Copy(S, Start, I - Start));
+      Inc(N);
+      Start := I + 1;
+    end;
+  Result := '';
+end;
+
+function CdUnhex(const S: string): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S) div 2);
+  for I := 0 to High(Result) do
+    Result[I] := StrToInt('$' + Copy(S, 2 * I + 1, 2));
+end;
+
+function CdUnhexText(const S: string): string;
+var
+  B: TByteArray;
+begin
+  B := CdUnhex(S);
+  Result := '';
+  SetLength(Result, Length(B));
+  if Length(B) > 0 then
+    Move(B[0], Result[1], Length(B));
+end;
+
+function CdPartCount(const S: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 1;
+  for I := 1 to Length(S) do
+    if S[I] = ',' then
+      Inc(Result);
+end;
+
+function CdRun(const Op: string): string;
+var
+  Name, Codec, Errors, Data: string;
+  Dec: TIncrementalDecoder;
+  Enc: TIncrementalEncoder;
+  Acc: string;
+  AccB: TByteArray;
+  I: Integer;
+begin
+  Name := CdField(Op, 0, #1);
+  Codec := CdField(Op, 1, #1);
+  if (Name = 'benc') or (Name = 'bdec') then
+  begin
+    Data := CdField(Op, 2, #1);
+    if Name = 'benc' then
+      Result := Hx(CodecEncodeBytes(CdUnhex(Data), Codec))
+    else
+      Result := Hx(CodecDecodeToBytes(CdUnhex(Data), Codec));
+    Exit;
+  end;
+  Errors := CdField(Op, 2, #1);
+  Data := CdField(Op, 3, #1);
+  if Name = 'dec' then
+    Result := Hx(SB(CodecDecodeBytes(CdUnhex(Data), Codec, Errors)))
+  else if Name = 'enc' then
+    Result := Hx(CodecEncodeText(CdUnhexText(Data), Codec, Errors))
+  else if Name = 'idec' then
+  begin
+    Dec := GetIncrementalDecoder(Codec, Errors);
+    try
+      Acc := '';
+      if Data <> '' then
+        for I := 0 to CdPartCount(Data) - 1 do
+          Acc := Acc + Dec.Decode(CdUnhex(CdField(Data, I, ',')), False);
+      Acc := Acc + Dec.Decode(nil, True);
+    finally
+      Dec.Free;
+    end;
+    Result := Hx(SB(Acc));
+  end
+  else if Name = 'ienc' then
+  begin
+    Enc := GetIncrementalEncoder(Codec, Errors);
+    try
+      AccB := nil;
+      if Data <> '' then
+        for I := 0 to CdPartCount(Data) - 1 do
+          AccB := CatBytes(AccB,
+            Enc.Encode(CdUnhexText(CdField(Data, I, ',')), False));
+      AccB := CatBytes(AccB, Enc.Encode('', True));
+    finally
+      Enc.Free;
+    end;
+    Result := Hx(AccB);
+  end
+  else
+    Result := 'unknown op ' + Name;
+end;
+
+procedure TestGoldens;
+var
+  N: Integer;
+  Got: string;
+begin
+  for N := 0 to CdGoldenCount - 1 do
+  begin
+    try
+      Got := CdRun(CdGoldenOps[N]);
+    except
+      on E: Exception do
+        Got := 'ERR ' + E.Message;
+    end;
+    if Got <> CdGoldenExpected[N] then
+      Check(False, Format('golden %d %s (expected [%s], got [%s])',
+        [N, StringReplace(CdGoldenOps[N], #1, ' ', [rfReplaceAll]),
+         CdGoldenExpected[N], Got]))
+    else
+      Check(True, '');
+  end;
 end;
 
 procedure ResetCatch;
@@ -711,6 +844,7 @@ begin
   end;
   CheckErr('''utf-8'' codec can''t decode byte 0xc3 in position 0: unexpected end of data',
     'dec utf-8 surrogatepass end of data re-raises');
+  TestGoldens;
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

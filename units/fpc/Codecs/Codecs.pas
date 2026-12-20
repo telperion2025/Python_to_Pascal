@@ -21,15 +21,19 @@ unit Codecs;
   - UTF-8/16/32/7 decode error positions/reasons mirror
     CPython's readers incl. multi-byte spans and strict
     encode run grouping ('characters in position S-E').
-  - namereplace is not supported (no Unicode name data).
+  - namereplace is not supported (no Unicode name data);
+    the \N escape of unicode_escape looks names up in the
+    ReTables subset shared with the Re unit.
     quopri/bz2/uu bytes codecs are registered (bz2 via
     dynamically loaded libbz2). Bytes-to-
     bytes codecs with errors <> 'strict' raise the same
     bare AssertionError as CPython's codec asserts.
-  - Incremental encoders/decoders buffer incomplete
-    sequences (utf-8/16/32 families byte-exact across
-    chunk boundaries); utf-16/utf-32/utf-8-sig BOM
-    handling is one-shot (stateless adapters).
+  - Incremental encoders/decoders follow encodings/*.py:
+    stateful UTF-8/16/32/7 and escape decoders buffer
+    incomplete sequences; utf-16/utf-32/utf-8-sig settle
+    or write the BOM on the first chunk only.
+  - Error handling is checked against 4000 CPython 3.12.13
+    goldens (codecs_goldens.inc, src/codecs_goldens.py).
   - Custom error handlers receive a TUnicodeErrorInfo
     record and return (replacement, new position).
   - rot13 decode of bytes raises the CPython translate
@@ -112,6 +116,7 @@ type
     constructor Create(const AName: string;
       const ADecodeTable: array of Integer;
       const AAliases: TStringArray);
+    function EncodeOne(Cp: Integer): Integer;
     function Name: string; override;
     function Aliases: TStringArray; override;
     function EncodeText(const S: string;
@@ -198,7 +203,7 @@ function BomUtf32Be: TByteArray;
 implementation
 
 uses
-  StringX, zlib, DynLibs;
+  StringX, zlib, DynLibs, ReTables;
 
 function LowerHex2(V: Integer): string;
 const
@@ -618,6 +623,245 @@ end;
 
 { ---- decode/encode error application ---- }
 
+{ codecs.c get_standard_encoding }
+const
+  encUnknown = 0;
+  encUtf8 = 1;
+  encUtf16Be = 2;
+  encUtf16Le = 3;
+  encUtf32Be = 4;
+  encUtf32Le = 5;
+
+function StandardEncoding(const Encoding: string;
+  out ByteLength: Integer): Integer;
+var
+  E: string;
+  P: Integer;
+
+  function Ch(I: Integer): Char;
+  begin
+    if I <= Length(E) then
+      Result := E[I]
+    else
+      Result := #0;
+  end;
+
+begin
+  Result := encUnknown;
+  ByteLength := 0;
+  E := Encoding;
+  if (LowerCase(Ch(1)) = 'u') and (LowerCase(Ch(2)) = 't') and
+      (LowerCase(Ch(3)) = 'f') then
+  begin
+    P := 4;
+    if (Ch(P) = '-') or (Ch(P) = '_') then
+      Inc(P);
+    if (Ch(P) = '8') and (Ch(P + 1) = #0) then
+    begin
+      ByteLength := 3;
+      Exit(encUtf8);
+    end
+    else if (Ch(P) = '1') and (Ch(P + 1) = '6') then
+    begin
+      Inc(P, 2);
+      ByteLength := 2;
+      if Ch(P) = #0 then
+        Exit(encUtf16Le);  { native order: little-endian targets }
+      if (Ch(P) = '-') or (Ch(P) = '_') then
+        Inc(P);
+      if (LowerCase(Ch(P + 1)) = 'e') and (Ch(P + 2) = #0) then
+      begin
+        if LowerCase(Ch(P)) = 'b' then
+          Exit(encUtf16Be);
+        if LowerCase(Ch(P)) = 'l' then
+          Exit(encUtf16Le);
+      end;
+    end
+    else if (Ch(P) = '3') and (Ch(P + 1) = '2') then
+    begin
+      Inc(P, 2);
+      ByteLength := 4;
+      if Ch(P) = #0 then
+        Exit(encUtf32Le);
+      if (Ch(P) = '-') or (Ch(P) = '_') then
+        Inc(P);
+      if (LowerCase(Ch(P + 1)) = 'e') and (Ch(P + 2) = #0) then
+      begin
+        if LowerCase(Ch(P)) = 'b' then
+          Exit(encUtf32Be);
+        if LowerCase(Ch(P)) = 'l' then
+          Exit(encUtf32Le);
+      end;
+    end;
+  end
+  else if E = 'CP_UTF8' then
+  begin
+    ByteLength := 3;
+    Exit(encUtf8);
+  end;
+end;
+
+{ raise_encode_exception for the run Cps[StartPos, EndPos) }
+procedure RaiseEncodeRun(const Enc: string; const Cps: TIntArray;
+  StartPos, EndPos: Integer; const Reason: string);
+begin
+  if EndPos - StartPos = 1 then
+    RaiseEncodeError(Enc, Cps[StartPos], StartPos, Reason)
+  else
+    RaiseEncodeErrorRange(Enc, StartPos, EndPos - 1, Reason);
+end;
+
+{ unicode_encode_call_errorhandler with the standard handlers of
+  codecs.c for the run [CollStart, CollEnd). The replacement is bytes
+  (IsBytes) or text (UTF-8); the result is the position to resume at. }
+function CallEncodeHandler(const EncName, Errors, Reason: string;
+  const S: string; const Cps: TIntArray; CollStart, CollEnd: Integer;
+  out RepText: string; out RepBytes: TByteArray;
+  out IsBytes: Boolean): Integer;
+var
+  I, Code, ByteLength: Integer;
+  Ch: Integer;
+  Info: TUnicodeErrorInfo;
+  Res: TErrorHandlerResult;
+  Func: TErrorHandlerFunc;
+begin
+  RepText := '';
+  RepBytes := nil;
+  IsBytes := False;
+  Result := CollEnd;
+  if Errors = 'strict' then
+    RaiseEncodeRun(EncName, Cps, CollStart, CollEnd, Reason)
+  else if Errors = 'ignore' then
+    Exit
+  else if Errors = 'replace' then
+  begin
+    for I := CollStart to CollEnd - 1 do
+      RepText := RepText + '?';
+  end
+  else if Errors = 'backslashreplace' then
+  begin
+    for I := CollStart to CollEnd - 1 do
+      RepText := RepText + BackslashEscapeCp(Cps[I]);
+  end
+  else if Errors = 'xmlcharrefreplace' then
+  begin
+    for I := CollStart to CollEnd - 1 do
+      RepText := RepText + '&#' + IntToStr(Cps[I]) + ';';
+  end
+  else if Errors = 'namereplace' then
+    RaiseEncodeError(EncName, Cps[CollStart], CollStart,
+      'namereplace requires Unicode name data')
+  else if Errors = 'surrogateescape' then
+  begin
+    IsBytes := True;
+    for I := CollStart to CollEnd - 1 do
+    begin
+      if (Cps[I] < $DC80) or (Cps[I] > $DCFF) then
+        RaiseEncodeRun(EncName, Cps, CollStart, CollEnd, Reason);
+      SetLength(RepBytes, Length(RepBytes) + 1);
+      RepBytes[High(RepBytes)] := Byte(Cps[I] - $DC00);
+    end;
+  end
+  else if Errors = 'surrogatepass' then
+  begin
+    Code := StandardEncoding(EncName, ByteLength);
+    if Code = encUnknown then
+      RaiseEncodeRun(EncName, Cps, CollStart, CollEnd, Reason);
+    IsBytes := True;
+    for I := CollStart to CollEnd - 1 do
+    begin
+      Ch := Cps[I];
+      if (Ch < $D800) or (Ch > $DFFF) then
+        RaiseEncodeRun(EncName, Cps, CollStart, CollEnd, Reason);
+      case Code of
+        encUtf8: AppendUtf8(RepBytes, Ch);
+        encUtf16Le: AppendBytesAll(RepBytes,
+          TByteArray.Create(Byte(Ch), Byte(Ch shr 8)));
+        encUtf16Be: AppendBytesAll(RepBytes,
+          TByteArray.Create(Byte(Ch shr 8), Byte(Ch)));
+        encUtf32Le: AppendBytesAll(RepBytes,
+          TByteArray.Create(Byte(Ch), Byte(Ch shr 8), 0, 0));
+        encUtf32Be: AppendBytesAll(RepBytes,
+          TByteArray.Create(0, 0, Byte(Ch shr 8), Byte(Ch)));
+      end;
+    end;
+  end
+  else if LookupErrorHandler(Errors, Func) then
+  begin
+    Info.Encoding := EncName;
+    Info.InputText := S;
+    Info.InputBytes := nil;
+    Info.StartPos := CollStart;
+    Info.EndPos := CollEnd;
+    Info.Reason := Reason;
+    Info.IsDecode := False;
+    Res := Func(Info);
+    if Length(Res.ReplacementBytes) > 0 then
+    begin
+      IsBytes := True;
+      RepBytes := Res.ReplacementBytes;
+    end
+    else
+      RepText := Res.ReplacementText;
+    Result := Res.NewPosition;
+  end
+  else
+    raise ECodecsLookupError.Create(Format(
+      'unknown error handler name %s', [PythonReprStr(Errors)]));
+end;
+
+{ The shared error path of unicode_encode_ucs1 (Mode 0 ascii, 1
+  latin-1), the UTF-8 encoder (Mode 3) and charmap_encoding_error
+  (Mode 2, Map): handle the unencodable run [CollStart, CollEnd) and
+  return the position to resume at. ucs1 and UTF-8 escape a leading
+  run of U+DC80..U+DCFF in place before calling the handler for the
+  rest, as their surrogateescape fast paths do. }
+function EncodeErrorRun(const EncName, Reason, Errors: string;
+  const S: string; const Cps: TIntArray; CollStart, CollEnd: Integer;
+  Mode: Integer; Map: TCharmapCodec; var OutB: TByteArray): Integer;
+var
+  RepText: string;
+  RepBytes: TByteArray;
+  IsBytes: Boolean;
+  RepCps: TIntArray;
+  I, B: Integer;
+begin
+  if (Errors = 'surrogateescape') and (Mode <> 2) then
+  begin
+    while (CollStart < CollEnd) and (Cps[CollStart] >= $DC80) and
+        (Cps[CollStart] <= $DCFF) do
+    begin
+      SetLength(OutB, Length(OutB) + 1);
+      OutB[High(OutB)] := Byte(Cps[CollStart] - $DC00);
+      Inc(CollStart);
+    end;
+    if CollStart >= CollEnd then
+      Exit(CollEnd);
+  end;
+  Result := CallEncodeHandler(EncName, Errors, Reason, S, Cps, CollStart,
+    CollEnd, RepText, RepBytes, IsBytes);
+  if IsBytes then
+  begin
+    AppendBytesAll(OutB, RepBytes);
+    Exit;
+  end;
+  RepCps := CodepointsOf(RepText);
+  for I := 0 to High(RepCps) do
+  begin
+    case Mode of
+      0, 3: if RepCps[I] >= 128 then B := -1 else B := RepCps[I];
+      1: if RepCps[I] >= 256 then B := -1 else B := RepCps[I];
+    else
+      B := Map.EncodeOne(RepCps[I]);
+    end;
+    if B < 0 then
+      RaiseEncodeRun(EncName, Cps, CollStart, CollEnd, Reason);
+    SetLength(OutB, Length(OutB) + 1);
+    OutB[High(OutB)] := Byte(B);
+  end;
+end;
+
+
 function ApplyDecodeError(const EncName: string;
   const B: TByteArray; const Errors: string;
   ErrPos, ErrEnd: Integer; const Reason: string;
@@ -627,7 +871,8 @@ var
   Info: TUnicodeErrorInfo;
   Res: TErrorHandlerResult;
   Func: TErrorHandlerFunc;
-  I: Integer;
+  I, Code, ByteLength, Consumed: Integer;
+  Ch: Int64;
 begin
   Result := ErrEnd;
   Info.Encoding := EncName;
@@ -649,30 +894,48 @@ begin
     OutText := OutText + Utf8OfCp($FFFD);
     Exit;
   end;
-  if (Errors = 'surrogatepass') and (EncName = 'utf-8') then
+  if Errors = 'surrogatepass' then
   begin
-    { codecs.c PyCodec_SurrogatePassErrors (UTF-8): a three-byte
-      encoded surrogate at the error position is decoded; anything
-      else re-raises the original error }
-    if (ErrPos + 2 <= High(B)) and ((B[ErrPos] and $F0) = $E0) and
-      ((B[ErrPos + 1] and $C0) = $80) and ((B[ErrPos + 2] and $C0) = $80) then
-    begin
-      I := ((B[ErrPos] and $0F) shl 12) or ((B[ErrPos + 1] and $3F) shl 6) or
-        (B[ErrPos + 2] and $3F);
-      if (I >= $D800) and (I <= $DFFF) then
-      begin
-        OutText := OutText + Utf8OfCp(I);
-        Exit(ErrPos + 3);
+    { codecs.c PyCodec_SurrogatePassErrors: only the standard UTF
+      encodings; decode one surrogate at the error position, or fail
+      with the original error }
+    Code := StandardEncoding(EncName, ByteLength);
+    Ch := 0;
+    if (Code <> encUnknown) and (Length(B) - ErrPos >= ByteLength) then
+      case Code of
+        encUtf8:
+          if ((B[ErrPos] and $F0) = $E0) and
+              ((B[ErrPos + 1] and $C0) = $80) and
+              ((B[ErrPos + 2] and $C0) = $80) then
+            Ch := ((B[ErrPos] and $0F) shl 12) or
+              ((B[ErrPos + 1] and $3F) shl 6) or (B[ErrPos + 2] and $3F);
+        encUtf16Le: Ch := (B[ErrPos + 1] shl 8) or B[ErrPos];
+        encUtf16Be: Ch := (B[ErrPos] shl 8) or B[ErrPos + 1];
+        encUtf32Le: Ch := Int64(B[ErrPos + 3]) shl 24 or
+          (B[ErrPos + 2] shl 16) or (B[ErrPos + 1] shl 8) or B[ErrPos];
+        encUtf32Be: Ch := Int64(B[ErrPos]) shl 24 or
+          (B[ErrPos + 1] shl 16) or (B[ErrPos + 2] shl 8) or B[ErrPos + 3];
       end;
-    end;
-    RaiseDecodeError(EncName, B, ErrPos, ErrEnd, Reason);
+    if (Code = encUnknown) or (Ch < $D800) or (Ch > $DFFF) then
+      RaiseDecodeError(EncName, B, ErrPos, ErrEnd, Reason);
+    OutText := OutText + Utf8OfCp(Integer(Ch));
+    Exit(ErrPos + ByteLength);
   end;
-  if (Errors = 'surrogateescape') or
-    (Errors = 'surrogatepass') then
+  if Errors = 'surrogateescape' then
   begin
-    for I := ErrPos to ErrEnd - 1 do
-      OutText := OutText + Utf8OfCp($DC00 + B[I]);
-    Exit;
+    { PyCodec_SurrogateEscapeErrors: escape up to 4 bytes >= 128 from
+      the error start; an ASCII byte there fails with the original }
+    Consumed := 0;
+    while (Consumed < 4) and (Consumed < ErrEnd - ErrPos) do
+    begin
+      if B[ErrPos + Consumed] < 128 then
+        Break;
+      OutText := OutText + Utf8OfCp($DC00 + B[ErrPos + Consumed]);
+      Inc(Consumed);
+    end;
+    if Consumed = 0 then
+      RaiseDecodeError(EncName, B, ErrPos, ErrEnd, Reason);
+    Exit(ErrPos + Consumed);
   end;
   if Errors = 'backslashreplace' then
   begin
@@ -988,6 +1251,13 @@ begin
     end;
     if R = -3 then
     begin
+      { a truncated surrogate (ED A0..BF) waits for more data }
+      if (not Final) and (B[I] = $ED) and (Length(B) - I = 2) and
+          (B[I + 1] >= $A0) and (B[I + 1] <= $BF) then
+      begin
+        Consumed := I;
+        Exit;
+      end;
       NewPos := ApplyDecodeError(EncName, B, Errors,
         ErrPos, ErrEnd, Reason, Result);
       if NewPos <= I then
@@ -1005,56 +1275,26 @@ function EncodeUtf8All(const S: string;
   const EncName, Errors: string): TByteArray;
 var
   Cps: TIntArray;
-  I, Cp, J: Integer;
+  I, J: Integer;
 begin
   Result := nil;
   Cps := CodepointsOf(S);
-  for I := 0 to High(Cps) do
+  I := 0;
+  while I <= High(Cps) do
   begin
-    Cp := Cps[I];
-    if (Cp >= $D800) and (Cp <= $DFFF) then
+    if (Cps[I] < $D800) or (Cps[I] > $DFFF) then
     begin
-      if Errors = 'surrogatepass' then
-        AppendUtf8(Result, Cp)
-      else if Errors = 'surrogateescape' then
-      begin
-        if (Cp >= $DC80) and (Cp <= $DCFF) then
-        begin
-          SetLength(Result, Length(Result) + 1);
-          Result[High(Result)] := Byte(Cp - $DC00);
-        end
-        else
-        begin
-          J := I;
-          while (J + 1 <= High(Cps)) and
-            (Cps[J + 1] >= $D800) and (Cps[J + 1] <= $DFFF) do
-            Inc(J);
-          if J > I then
-            RaiseEncodeErrorRange(EncName, I, J,
-              'surrogates not allowed');
-          RaiseEncodeError(EncName, Cp, I,
-            'surrogates not allowed');
-        end;
-      end
-      else
-      begin
-        if Errors = 'strict' then
-        begin
-          J := I;
-          while (J + 1 <= High(Cps)) and
-            (Cps[J + 1] >= $D800) and (Cps[J + 1] <= $DFFF) do
-            Inc(J);
-          if J > I then
-            RaiseEncodeErrorRange(EncName, I, J,
-              'surrogates not allowed');
-          RaiseEncodeError(EncName, Cp, I,
-            'surrogates not allowed');
-        end;
-        ApplyEncodeError(EncName, S, Errors, Cp, I, Result);
-      end;
-      Continue;
+      AppendUtf8(Result, Cps[I]);
+      Inc(I);
+    end
+    else
+    begin
+      J := I + 1;
+      while (J <= High(Cps)) and (Cps[J] >= $D800) and (Cps[J] <= $DFFF) do
+        Inc(J);
+      I := EncodeErrorRun(EncName, 'surrogates not allowed', Errors, S,
+        Cps, I, J, 3, nil, Result);
     end;
-    AppendUtf8(Result, Cp);
   end;
 end;
 
@@ -1146,26 +1386,23 @@ begin
   Err := CheckErrors(Errors);
   Result := nil;
   Cps := CodepointsOf(S);
-  for I := 0 to High(Cps) do
+  I := 0;
+  while I <= High(Cps) do
   begin
     if Cps[I] < 128 then
     begin
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := Byte(Cps[I]);
-    end
-    else if Err = 'strict' then
-    begin
-      J := I;
-      while (J + 1 <= High(Cps)) and (Cps[J + 1] >= 128) do
-        Inc(J);
-      if J > I then
-        RaiseEncodeErrorRange('ascii', I, J,
-          'ordinal not in range(128)');
-      RaiseEncodeError('ascii', Cps[I], I,
-        'ordinal not in range(128)');
+      Inc(I);
     end
     else
-      ApplyEncodeError('ascii', S, Err, Cps[I], I, Result);
+    begin
+      J := I + 1;
+      while (J <= High(Cps)) and not (Cps[J] < 128) do
+        Inc(J);
+      I := EncodeErrorRun('ascii', 'ordinal not in range(128)', Err, S, Cps, I, J,
+        0, nil, Result);
+    end;
   end;
 end;
 
@@ -1222,26 +1459,23 @@ begin
   Err := CheckErrors(Errors);
   Result := nil;
   Cps := CodepointsOf(S);
-  for I := 0 to High(Cps) do
+  I := 0;
+  while I <= High(Cps) do
   begin
     if Cps[I] < 256 then
     begin
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := Byte(Cps[I]);
-    end
-    else if Err = 'strict' then
-    begin
-      J := I;
-      while (J + 1 <= High(Cps)) and (Cps[J + 1] >= 256) do
-        Inc(J);
-      if J > I then
-        RaiseEncodeErrorRange('latin-1', I, J,
-          'ordinal not in range(256)');
-      RaiseEncodeError('latin-1', Cps[I], I,
-        'ordinal not in range(256)');
+      Inc(I);
     end
     else
-      ApplyEncodeError('latin-1', S, Err, Cps[I], I, Result);
+    begin
+      J := I + 1;
+      while (J <= High(Cps)) and not (Cps[J] < 256) do
+        Inc(J);
+      I := EncodeErrorRun('latin-1', 'ordinal not in range(256)', Err, S, Cps, I, J,
+        1, nil, Result);
+    end;
   end;
 end;
 
@@ -1303,71 +1537,43 @@ begin
   Result := System.Copy(FAliases);
 end;
 
+function TCharmapCodec.EncodeOne(Cp: Integer): Integer;
+var
+  J: Integer;
+begin
+  for J := 0 to High(FEncodeFor) do
+    if FEncodeFor[J] = Cp then
+      Exit(FEncodeRev[J]);
+  Result := -1;
+end;
+
 function TCharmapCodec.EncodeText(const S: string;
   const Errors: string): TByteArray;
 var
   Cps: TIntArray;
-  I, J, K: Integer;
-  Err, Esc: string;
+  I, J: Integer;
+  Err: string;
 begin
   Err := CheckErrors(Errors);
   Result := nil;
   Cps := CodepointsOf(S);
-  for I := 0 to High(Cps) do
+  I := 0;
+  while I <= High(Cps) do
   begin
-    J := 0;
-    while (J <= High(FEncodeFor)) and
-      (FEncodeFor[J] <> Cps[I]) do
-      Inc(J);
-    if J <= High(FEncodeFor) then
+    if EncodeOne(Cps[I]) >= 0 then
     begin
       SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Byte(FEncodeRev[J]);
-    end
-    else if Err = 'strict' then
-    begin
-      J := I;
-      while J + 1 <= High(Cps) do
-      begin
-        K := 0;
-        while (K <= High(FEncodeFor)) and
-          (FEncodeFor[K] <> Cps[J + 1]) do
-          Inc(K);
-        if K <= High(FEncodeFor) then
-          Break;
-        Inc(J);
-      end;
-      if J > I then
-        RaiseEncodeErrorRange('charmap', I, J,
-          'character maps to <undefined>');
-      RaiseEncodeError('charmap', Cps[I], I,
-        'character maps to <undefined>');
-    end
-    else if (Err = 'replace') or
-      (Err = 'backslashreplace') or
-      (Err = 'xmlcharrefreplace') then
-    begin
-      if Err = 'replace' then
-        Esc := '?'
-      else if Err = 'backslashreplace' then
-        Esc := BackslashEscapeCp(Cps[I])
-      else
-        Esc := '&#' + IntToStr(Cps[I]) + ';';
-      for J := 1 to Length(Esc) do
-      begin
-        K := 0;
-        while (K <= High(FEncodeFor)) and
-          (FEncodeFor[K] <> Ord(Esc[J])) do
-          Inc(K);
-        SetLength(Result, Length(Result) + 1);
-        if K <= High(FEncodeFor) then
-          Result[High(Result)] := Byte(FEncodeRev[K])
-        else
-          Result[High(Result)] := Byte(Esc[J]);
-      end;
+      Result[High(Result)] := Byte(EncodeOne(Cps[I]));
+      Inc(I);
     end
     else
-      ApplyEncodeError('charmap', S, Err, Cps[I], I, Result);
+    begin
+      J := I + 1;
+      while (J <= High(Cps)) and not (EncodeOne(Cps[J]) >= 0) do
+        Inc(J);
+      I := EncodeErrorRun('charmap', 'character maps to <undefined>', Err, S, Cps, I, J,
+        2, Self, Result);
+    end;
   end;
 end;
 
@@ -1531,163 +1737,6 @@ begin
     Result := (B[I] shl 8) or B[I + 1];
 end;
 
-function TUtf16Codec.DecodeBytes(const B: TByteArray;
-  const Errors: string): string;
-var
-  Err, OutText, EffName: string;
-  I, U, U2, Cp, NewPos: Integer;
-  Le: Boolean;
-  Start: Integer;
-begin
-  Err := CheckErrors(Errors);
-  Le := FLe;
-  OutText := '';
-  Start := 0;
-  if FBom then
-  begin
-    if (Length(B) >= 2) and (B[0] = $FF) and (B[1] = $FE) then
-    begin
-      Le := True;
-      Start := 2;
-    end
-    else if (Length(B) >= 2) and (B[0] = $FE) and
-      (B[1] = $FF) then
-    begin
-      Le := False;
-      Start := 2;
-    end;
-  end;
-  if Le then
-    EffName := 'utf-16-le'
-  else
-    EffName := 'utf-16-be';
-  I := Start;
-  while I < Length(B) do
-  begin
-    if I + 1 >= Length(B) then
-    begin
-      NewPos := ApplyDecodeError(EffName, B, Err, I, I + 1,
-        'truncated data', OutText);
-      if NewPos <= I then
-        NewPos := I + 1;
-      I := NewPos;
-      Continue;
-    end;
-    U := ReadU16(B, I, Le);
-    if (U >= $D800) and (U <= $DBFF) then
-    begin
-      if I + 3 < Length(B) then
-      begin
-        U2 := ReadU16(B, I + 2, Le);
-        if (U2 >= $DC00) and (U2 <= $DFFF) then
-        begin
-          Cp := $10000 + ((U - $D800) shl 10) + (U2 - $DC00);
-          OutText := OutText + Utf8OfCp(Cp);
-          Inc(I, 4);
-          Continue;
-        end;
-        if Err = 'surrogatepass' then
-        begin
-          OutText := OutText + Utf8OfCp(U);
-          Inc(I, 2);
-          Continue;
-        end;
-        NewPos := ApplyDecodeError(EffName, B, Err, I, I + 2,
-          'illegal UTF-16 surrogate', OutText);
-        if NewPos <= I then
-          NewPos := I + 2;
-        I := NewPos;
-        Continue;
-      end;
-      if Err = 'surrogatepass' then
-      begin
-        OutText := OutText + Utf8OfCp(U);
-        Inc(I, 2);
-        Continue;
-      end;
-      NewPos := ApplyDecodeError(EffName, B, Err, I, Length(B),
-        'unexpected end of data', OutText);
-      if NewPos <= I then
-        NewPos := Length(B);
-      I := NewPos;
-      Continue;
-    end;
-    if (U >= $DC00) and (U <= $DFFF) then
-    begin
-      if Err = 'surrogatepass' then
-      begin
-        OutText := OutText + Utf8OfCp(U);
-        Inc(I, 2);
-        Continue;
-      end;
-      NewPos := ApplyDecodeError(EffName, B, Err, I, I + 2,
-        'illegal encoding', OutText);
-      if NewPos <= I then
-        NewPos := I + 2;
-      I := NewPos;
-      Continue;
-    end;
-    OutText := OutText + Utf8OfCp(U);
-    Inc(I, 2);
-  end;
-  Result := OutText;
-end;
-
-function TUtf16Codec.EncodeText(const S: string;
-  const Errors: string): TByteArray;
-var
-  Cps: TIntArray;
-  I, Cp, U: Integer;
-  Err: string;
-begin
-  Err := CheckErrors(Errors);
-  Result := nil;
-  if FBom then
-  begin
-    SetLength(Result, 2);
-    if FLe then
-    begin
-      Result[0] := $FF;
-      Result[1] := $FE;
-    end
-    else
-    begin
-      Result[0] := $FE;
-      Result[1] := $FF;
-    end;
-  end;
-  Cps := CodepointsOf(S);
-  for I := 0 to High(Cps) do
-  begin
-    Cp := Cps[I];
-    if (Cp >= $D800) and (Cp <= $DFFF) then
-    begin
-      if Err = 'surrogatepass' then
-        AppendU16(Result, Cp, FLe)
-      else if (Err = 'strict') or
-        (Err = 'surrogateescape') then
-        RaiseEncodeError(Name, Cp, I,
-          'surrogates not allowed')
-      else
-      begin
-        if FLe then
-          ApplyEncodeErrorEx(Name, S, Err, Cp, I, Result, 1)
-        else
-          ApplyEncodeErrorEx(Name, S, Err, Cp, I, Result, 2);
-        Continue;
-      end;
-    end
-    else if Cp > $FFFF then
-    begin
-      U := Cp - $10000;
-      AppendU16(Result, $D800 or (U shr 10), FLe);
-      AppendU16(Result, $DC00 or (U and $3FF), FLe);
-    end
-    else
-      AppendU16(Result, Cp, FLe);
-  end;
-end;
-
 constructor TUtf32Codec.Create(Le, WithBom: Boolean);
 begin
   inherited Create;
@@ -1757,124 +1806,297 @@ begin
       Result := (Result shl 8) or B[I + K];
 end;
 
+{ PyUnicode_DecodeUTF16Stateful. ByteOrder 0 sniffs a BOM (else
+  little-endian, the native order), -1 little, 1 big; it is updated
+  when a BOM is seen. Not Final keeps an incomplete tail unconsumed. }
+function DecodeUtf16Stateful(const B: TByteArray; const Errors: string;
+  var ByteOrder: Integer; Final: Boolean; out Consumed: Integer): string;
+var
+  Q, E, U, U2, Code, StartPos, EndPos: Integer;
+  Le: Boolean;
+  EncName, Msg: string;
+begin
+  Result := '';
+  Q := 0;
+  E := Length(B);
+  if (ByteOrder = 0) and (E >= 2) then
+  begin
+    U := (B[1] shl 8) or B[0];
+    if U = $FEFF then
+    begin
+      Q := 2;
+      ByteOrder := -1;
+    end
+    else if U = $FFFE then
+    begin
+      Q := 2;
+      ByteOrder := 1;
+    end;
+  end;
+  if Q = E then
+  begin
+    Consumed := E;
+    Exit;
+  end;
+  Le := ByteOrder <= 0;
+  if Le then
+    EncName := 'utf-16-le'
+  else
+    EncName := 'utf-16-be';
+  while True do
+  begin
+    Code := 0;
+    while Q < E - 1 do
+    begin
+      U := ReadU16(B, Q, Le);
+      Inc(Q, 2);
+      if (U < $D800) or (U > $DFFF) then
+      begin
+        Result := Result + Utf8OfCp(U);
+        Continue;
+      end;
+      if U >= $DC00 then
+      begin
+        Code := 2;
+        Break;
+      end;
+      if Q >= E - 1 then
+      begin
+        Code := 1;
+        Break;
+      end;
+      U2 := ReadU16(B, Q, Le);
+      Inc(Q, 2);
+      if (U2 < $DC00) or (U2 > $DFFF) then
+      begin
+        Code := 3;
+        Break;
+      end;
+      Result := Result + Utf8OfCp($10000 + ((U - $D800) shl 10) +
+        (U2 - $DC00));
+    end;
+    case Code of
+      0:
+      begin
+        if (Q = E) or not Final then
+          Break;
+        Msg := 'truncated data';
+        StartPos := Q;
+        EndPos := E;
+      end;
+      1:
+      begin
+        Dec(Q, 2);
+        if not Final then
+          Break;
+        Msg := 'unexpected end of data';
+        StartPos := Q;
+        EndPos := E;
+      end;
+      2:
+      begin
+        Msg := 'illegal encoding';
+        StartPos := Q - 2;
+        EndPos := StartPos + 2;
+      end;
+    else
+      Msg := 'illegal UTF-16 surrogate';
+      StartPos := Q - 4;
+      EndPos := StartPos + 2;
+    end;
+    Q := ApplyDecodeError(EncName, B, Errors, StartPos, EndPos, Msg,
+      Result);
+  end;
+  Consumed := Q;
+end;
+
+{ PyUnicode_DecodeUTF32Stateful, with ByteOrder as for UTF-16 }
+function DecodeUtf32Stateful(const B: TByteArray; const Errors: string;
+  var ByteOrder: Integer; Final: Boolean; out Consumed: Integer): string;
+var
+  Q, E: Integer;
+  U: UInt32;
+  Le: Boolean;
+  EncName, Msg: string;
+begin
+  Result := '';
+  Q := 0;
+  E := Length(B);
+  if (ByteOrder = 0) and (E >= 4) then
+  begin
+    U := ReadU32(B, 0, True);
+    if U = $0000FEFF then
+    begin
+      Q := 4;
+      ByteOrder := -1;
+    end
+    else if U = $FFFE0000 then
+    begin
+      Q := 4;
+      ByteOrder := 1;
+    end;
+  end;
+  if Q = E then
+  begin
+    Consumed := E;
+    Exit;
+  end;
+  Le := ByteOrder <= 0;
+  if Le then
+    EncName := 'utf-32-le'
+  else
+    EncName := 'utf-32-be';
+  while True do
+  begin
+    U := 0;
+    while E - Q >= 4 do
+    begin
+      U := ReadU32(B, Q, Le);
+      if ((U >= $D800) and (U <= $DFFF)) or (U >= $110000) then
+        Break;
+      Result := Result + Utf8OfCp(Integer(U));
+      Inc(Q, 4);
+      U := 0;
+    end;
+    if (U >= $D800) and (U <= $DFFF) then
+      Msg := 'code point in surrogate code point range(0xd800, 0xe000)'
+    else if U >= $110000 then
+      Msg := 'code point not in range(0x110000)'
+    else
+    begin
+      if (Q = E) or not Final then
+        Break;
+      Q := ApplyDecodeError(EncName, B, Errors, Q, E, 'truncated data',
+        Result);
+      Continue;
+    end;
+    Q := ApplyDecodeError(EncName, B, Errors, Q, Q + 4, Msg, Result);
+  end;
+  Consumed := Q;
+end;
+
+{ _PyUnicode_EncodeUTF16 / _PyUnicode_EncodeUTF32 (Width 2 or 4).
+  ByteOrder 0 writes a BOM and the native (little-endian) order. Each
+  lone surrogate goes to the error handler on its own. }
+function EncodeUtf16or32(const S, Errors: string; ByteOrder,
+  Width: Integer): TByteArray;
+var
+  Cps, RepCps: TIntArray;
+  Pos, NewPos, I, U: Integer;
+  Le, IsBytes: Boolean;
+  EncName, RepText: string;
+  RepBytes: TByteArray;
+
+  procedure Put(Cp: Integer);
+  begin
+    if Width = 4 then
+      AppendU32(Result, UInt32(Cp), Le)
+    else if Cp > $FFFF then
+    begin
+      U := Cp - $10000;
+      AppendU16(Result, $D800 or (U shr 10), Le);
+      AppendU16(Result, $DC00 or (U and $3FF), Le);
+    end
+    else
+      AppendU16(Result, Cp, Le);
+  end;
+
+begin
+  Result := nil;
+  Le := ByteOrder <= 0;
+  if Width = 4 then
+    EncName := 'utf-32'
+  else
+    EncName := 'utf-16';
+  if ByteOrder = -1 then
+    EncName := EncName + '-le'
+  else if ByteOrder = 1 then
+    EncName := EncName + '-be';
+  if ByteOrder = 0 then
+    Put($FEFF);
+  Cps := CodepointsOf(S);
+  Pos := 0;
+  while Pos <= High(Cps) do
+  begin
+    if (Cps[Pos] < $D800) or (Cps[Pos] > $DFFF) then
+    begin
+      Put(Cps[Pos]);
+      Inc(Pos);
+      Continue;
+    end;
+    NewPos := CallEncodeHandler(EncName, Errors, 'surrogates not allowed',
+      S, Cps, Pos, Pos + 1, RepText, RepBytes, IsBytes);
+    if IsBytes then
+    begin
+      if Length(RepBytes) mod Width <> 0 then
+        RaiseEncodeRun(EncName, Cps, Pos, Pos + 1,
+          'surrogates not allowed');
+      AppendBytesAll(Result, RepBytes);
+    end
+    else
+    begin
+      RepCps := CodepointsOf(RepText);
+      for I := 0 to High(RepCps) do
+        if RepCps[I] >= 128 then
+          RaiseEncodeRun(EncName, Cps, Pos, Pos + 1,
+            'surrogates not allowed');
+      for I := 0 to High(RepCps) do
+        Put(RepCps[I]);
+    end;
+    Pos := NewPos;
+  end;
+end;
+
+function TUtf16Codec.DecodeBytes(const B: TByteArray;
+  const Errors: string): string;
+var
+  ByteOrder, Consumed: Integer;
+begin
+  if FBom then
+    ByteOrder := 0
+  else if FLe then
+    ByteOrder := -1
+  else
+    ByteOrder := 1;
+  Result := DecodeUtf16Stateful(B, CheckErrors(Errors), ByteOrder, True,
+    Consumed);
+end;
+
+function TUtf16Codec.EncodeText(const S: string;
+  const Errors: string): TByteArray;
+begin
+  if FBom then
+    Result := EncodeUtf16or32(S, CheckErrors(Errors), 0, 2)
+  else if FLe then
+    Result := EncodeUtf16or32(S, CheckErrors(Errors), -1, 2)
+  else
+    Result := EncodeUtf16or32(S, CheckErrors(Errors), 1, 2);
+end;
+
 function TUtf32Codec.DecodeBytes(const B: TByteArray;
   const Errors: string): string;
 var
-  Err, OutText, EffName: string;
-  I, NewPos: Integer;
-  Le: Boolean;
-  U: UInt32;
-  Start: Integer;
+  ByteOrder, Consumed: Integer;
 begin
-  Err := CheckErrors(Errors);
-  Le := FLe;
-  OutText := '';
-  Start := 0;
   if FBom then
-  begin
-    if (Length(B) >= 4) and (B[0] = $FF) and (B[1] = $FE) and
-      (B[2] = 0) and (B[3] = 0) then
-    begin
-      Le := True;
-      Start := 4;
-    end
-    else if (Length(B) >= 4) and (B[0] = 0) and (B[1] = 0) and
-      (B[2] = $FE) and (B[3] = $FF) then
-    begin
-      Le := False;
-      Start := 4;
-    end;
-  end;
-  if Le then
-    EffName := 'utf-32-le'
+    ByteOrder := 0
+  else if FLe then
+    ByteOrder := -1
   else
-    EffName := 'utf-32-be';
-  I := Start;
-  while I < Length(B) do
-  begin
-    if I + 3 >= Length(B) then
-    begin
-      NewPos := ApplyDecodeError(EffName, B, Err, I, Length(B),
-        'truncated data', OutText);
-      if NewPos <= I then
-        NewPos := Length(B);
-      I := NewPos;
-      Continue;
-    end;
-    U := ReadU32(B, I, Le);
-    if U > $10FFFF then
-    begin
-      NewPos := ApplyDecodeError(EffName, B, Err, I, I + 4,
-        'code point not in range(0x110000)', OutText);
-      if NewPos <= I then
-        NewPos := I + 4;
-      I := NewPos;
-      Continue;
-    end;
-    if (U >= $D800) and (U <= $DFFF) then
-    begin
-      if Err = 'surrogatepass' then
-      begin
-        OutText := OutText + Utf8OfCp(Integer(U));
-        Inc(I, 4);
-        Continue;
-      end;
-      NewPos := ApplyDecodeError(EffName, B, Err, I, I + 4,
-        'code point in surrogate code point range(0xd800, 0xe000)',
-        OutText);
-      if NewPos <= I then
-        NewPos := I + 4;
-      I := NewPos;
-      Continue;
-    end;
-    OutText := OutText + Utf8OfCp(Integer(U));
-    Inc(I, 4);
-  end;
-  Result := OutText;
+    ByteOrder := 1;
+  Result := DecodeUtf32Stateful(B, CheckErrors(Errors), ByteOrder, True,
+    Consumed);
 end;
 
 function TUtf32Codec.EncodeText(const S: string;
   const Errors: string): TByteArray;
-var
-  Cps: TIntArray;
-  I: Integer;
-  Err: string;
 begin
-  Err := CheckErrors(Errors);
-  Result := nil;
   if FBom then
-  begin
-    SetLength(Result, 4);
-    if FLe then
-    begin
-      Result[0] := $FF;
-      Result[1] := $FE;
-    end
-    else
-    begin
-      Result[2] := $FE;
-      Result[3] := $FF;
-    end;
-  end;
-  Cps := CodepointsOf(S);
-  for I := 0 to High(Cps) do
-  begin
-    if (Cps[I] >= $D800) and (Cps[I] <= $DFFF) then
-    begin
-      if Err = 'surrogatepass' then
-        AppendU32(Result, UInt32(Cps[I]), FLe)
-      else if (Err = 'strict') or
-        (Err = 'surrogateescape') then
-        RaiseEncodeError(Name, Cps[I], I,
-          'surrogates not allowed')
-      else if FLe then
-        ApplyEncodeErrorEx(Name, S, Err, Cps[I], I, Result, 3)
-      else
-        ApplyEncodeErrorEx(Name, S, Err, Cps[I], I, Result, 4);
-      Continue;
-    end;
-    AppendU32(Result, UInt32(Cps[I]), FLe);
-  end;
+    Result := EncodeUtf16or32(S, CheckErrors(Errors), 0, 4)
+  else if FLe then
+    Result := EncodeUtf16or32(S, CheckErrors(Errors), -1, 4)
+  else
+    Result := EncodeUtf16or32(S, CheckErrors(Errors), 1, 4);
 end;
 
 function TUtf8SigCodec.Name: string;
@@ -1949,14 +2171,18 @@ type
     procedure SetState(const State: TByteArray); override;
   end;
 
-  TUtf16IncDecoder = class(TIncrementalDecoder)
+  { the BufferedIncrementalDecoder of encodings.utf_16 / utf_32 (and
+    their -le/-be forms): Width 2 or 4; Detect is the 'decoder is None'
+    state that settles the byte order from a BOM }
+  TUtfWideIncDecoder = class(TIncrementalDecoder)
   private
     FPending: TByteArray;
     FErrors: string;
-    FLe: Boolean;
-    FEncName: string;
+    FWidth: Integer;
+    FByteOrder: Integer;
+    FDetect, FDetectInit: Boolean;
   public
-    constructor Create(Le: Boolean;
+    constructor Create(AWidth, AByteOrder: Integer;
       const AErrors: string);
     function Decode(const B: TByteArray;
       Final: Boolean = False): string; override;
@@ -1965,20 +2191,33 @@ type
     procedure SetState(const State: TByteArray); override;
   end;
 
-  TUtf32IncDecoder = class(TIncrementalDecoder)
+  { encodings.utf_8_sig.IncrementalDecoder }
+  TUtf8SigIncDecoder = class(TIncrementalDecoder)
   private
     FPending: TByteArray;
     FErrors: string;
-    FLe: Boolean;
-    FEncName: string;
+    FFirst: Boolean;
   public
-    constructor Create(Le: Boolean;
-      const AErrors: string);
+    constructor Create(const AErrors: string);
     function Decode(const B: TByteArray;
       Final: Boolean = False): string; override;
     procedure Reset; override;
     function GetState: TByteArray; override;
     procedure SetState(const State: TByteArray); override;
+  end;
+
+  { the IncrementalEncoders of utf_16, utf_32 and utf_8_sig: the first
+    call writes the BOM, later ones encode without it }
+  TBomIncEncoder = class(TIncrementalEncoder)
+  private
+    FErrors: string;
+    FWidth: Integer;
+    FFirst: Boolean;
+  public
+    constructor Create(AWidth: Integer; const AErrors: string);
+    function Encode(const S: string;
+      Final: Boolean = False): TByteArray; override;
+    procedure Reset; override;
   end;
 
 constructor TUtf8IncDecoder.Create(const AErrors: string);
@@ -2022,305 +2261,505 @@ begin
   FPending := System.Copy(State);
 end;
 
-constructor TUtf16IncDecoder.Create(Le: Boolean;
+function JoinPending(const A, B: TByteArray): TByteArray;
+var
+  I: Integer;
+begin
+  Result := System.Copy(A);
+  SetLength(Result, Length(A) + Length(B));
+  for I := 0 to High(B) do
+    Result[Length(A) + I] := B[I];
+end;
+
+function TailFrom(const B: TByteArray; Consumed: Integer): TByteArray;
+begin
+  if Consumed < Length(B) then
+    Result := System.Copy(B, Consumed, Length(B) - Consumed)
+  else
+    Result := nil;
+end;
+
+constructor TUtfWideIncDecoder.Create(AWidth, AByteOrder: Integer;
   const AErrors: string);
 begin
   inherited Create;
-  FLe := Le;
-  if Le then
-    FEncName := 'utf-16-le'
-  else
-    FEncName := 'utf-16-be';
+  FWidth := AWidth;
+  FByteOrder := AByteOrder;
+  FDetectInit := AByteOrder = 0;
+  FDetect := FDetectInit;
   FErrors := AErrors;
   FPending := nil;
 end;
 
-function TUtf16IncDecoder.Decode(const B: TByteArray;
+function TUtfWideIncDecoder.Decode(const B: TByteArray;
   Final: Boolean): string;
 var
-  I, U, U2, Cp, NewPos: Integer;
-  Err, OutText: string;
-  Complete: Integer;
+  Data: TByteArray;
+  ByteOrder, Consumed: Integer;
 begin
-  Err := CheckErrors(FErrors);
-  for I := 0 to High(B) do
+  Data := JoinPending(FPending, B);
+  if FDetect then
+    ByteOrder := 0
+  else
+    ByteOrder := FByteOrder;
+  if FWidth = 2 then
+    Result := DecodeUtf16Stateful(Data, CheckErrors(FErrors), ByteOrder,
+      Final, Consumed)
+  else
+    Result := DecodeUtf32Stateful(Data, CheckErrors(FErrors), ByteOrder,
+      Final, Consumed);
+  if FDetect then
   begin
-    SetLength(FPending, Length(FPending) + 1);
-    FPending[High(FPending)] := B[I];
-  end;
-  OutText := '';
-  I := 0;
-  while I < Length(FPending) do
-  begin
-    if I + 1 >= Length(FPending) then
+    if ByteOrder <> 0 then
     begin
-      if not Final then
-        Break;
-      NewPos := ApplyDecodeError(FEncName, FPending, Err,
-        I, I + 1, 'truncated data', OutText);
-      if NewPos <= I then
-        NewPos := I + 1;
-      I := NewPos;
-      Continue;
-    end;
-    U := ReadU16(FPending, I, FLe);
-    if (U >= $D800) and (U <= $DBFF) then
+      FByteOrder := ByteOrder;
+      FDetect := False;
+    end
+    else if Consumed >= FWidth then
     begin
-      if I + 3 >= Length(FPending) then
-      begin
-        if not Final then
-          Break;
-        if I + 2 >= Length(FPending) then
-        begin
-          NewPos := ApplyDecodeError(FEncName, FPending,
-            Err, I, Length(FPending),
-            'unexpected end of data', OutText);
-          if NewPos <= I then
-            NewPos := Length(FPending);
-          I := NewPos;
-          Continue;
-        end;
-        OutText := OutText + Utf8OfCp(U);
-        Inc(I, 2);
-        Continue;
-      end;
-      U2 := ReadU16(FPending, I + 2, FLe);
-      if (U2 >= $DC00) and (U2 <= $DFFF) then
-      begin
-        Cp := $10000 + ((U - $D800) shl 10) + (U2 - $DC00);
-        OutText := OutText + Utf8OfCp(Cp);
-        Inc(I, 4);
-      end
+      if FWidth = 2 then
+        raise ECodecsUnicodeError.Create(
+          'UTF-16 stream does not start with BOM')
       else
-      begin
-        OutText := OutText + Utf8OfCp(U);
-        Inc(I, 2);
-      end;
-      Continue;
+        raise ECodecsUnicodeError.Create(
+          'UTF-32 stream does not start with BOM');
     end;
-    OutText := OutText + Utf8OfCp(U);
-    Inc(I, 2);
   end;
-  Complete := I;
-  if Complete < Length(FPending) then
-    FPending := System.Copy(FPending, Complete,
-      Length(FPending) - Complete)
-  else
-    FPending := nil;
-  Result := OutText;
+  FPending := TailFrom(Data, Consumed);
 end;
 
-procedure TUtf16IncDecoder.Reset;
+procedure TUtfWideIncDecoder.Reset;
 begin
   FPending := nil;
+  FDetect := FDetectInit;
 end;
 
-function TUtf16IncDecoder.GetState: TByteArray;
+function TUtfWideIncDecoder.GetState: TByteArray;
 begin
   Result := System.Copy(FPending);
 end;
 
-procedure TUtf16IncDecoder.SetState(const State: TByteArray);
+procedure TUtfWideIncDecoder.SetState(const State: TByteArray);
 begin
   FPending := System.Copy(State);
 end;
 
-constructor TUtf32IncDecoder.Create(Le: Boolean;
+constructor TUtf8SigIncDecoder.Create(const AErrors: string);
+begin
+  inherited Create;
+  FErrors := AErrors;
+  FFirst := True;
+  FPending := nil;
+end;
+
+function TUtf8SigIncDecoder.Decode(const B: TByteArray;
+  Final: Boolean): string;
+var
+  Data: TByteArray;
+  Consumed, I: Integer;
+  IsPrefix: Boolean;
+begin
+  Data := JoinPending(FPending, B);
+  Result := '';
+  Consumed := 0;
+  if FFirst then
+  begin
+    if Length(Data) < 3 then
+    begin
+      IsPrefix := True;
+      for I := 0 to High(Data) do
+        if Data[I] <> BomUtf8[I] then
+          IsPrefix := False;
+      if IsPrefix then
+      begin
+        { not enough data to decide if this really is a BOM }
+        FPending := Data;
+        Exit;
+      end;
+      FFirst := False;
+    end
+    else
+    begin
+      FFirst := False;
+      if (Data[0] = $EF) and (Data[1] = $BB) and (Data[2] = $BF) then
+      begin
+        Result := DecodeUtf8All(TailFrom(Data, 3), 'utf-8',
+          CheckErrors(FErrors), Final, Consumed);
+        FPending := TailFrom(Data, Consumed + 3);
+        Exit;
+      end;
+    end;
+  end;
+  Result := DecodeUtf8All(Data, 'utf-8', CheckErrors(FErrors), Final,
+    Consumed);
+  FPending := TailFrom(Data, Consumed);
+end;
+
+procedure TUtf8SigIncDecoder.Reset;
+begin
+  FPending := nil;
+  FFirst := True;
+end;
+
+function TUtf8SigIncDecoder.GetState: TByteArray;
+begin
+  Result := System.Copy(FPending);
+end;
+
+procedure TUtf8SigIncDecoder.SetState(const State: TByteArray);
+begin
+  FPending := System.Copy(State);
+end;
+
+constructor TBomIncEncoder.Create(AWidth: Integer;
   const AErrors: string);
 begin
   inherited Create;
-  FLe := Le;
-  if Le then
-    FEncName := 'utf-32-le'
-  else
-    FEncName := 'utf-32-be';
+  FWidth := AWidth;
   FErrors := AErrors;
-  FPending := nil;
+  FFirst := True;
 end;
 
-function TUtf32IncDecoder.Decode(const B: TByteArray;
-  Final: Boolean): string;
-var
-  I, NewPos: Integer;
-  Err, OutText: string;
-  U: UInt32;
+function TBomIncEncoder.Encode(const S: string;
+  Final: Boolean): TByteArray;
 begin
-  Err := CheckErrors(FErrors);
-  for I := 0 to High(B) do
+  if FWidth = 1 then
   begin
-    SetLength(FPending, Length(FPending) + 1);
-    FPending[High(FPending)] := B[I];
-  end;
-  OutText := '';
-  I := 0;
-  while I < Length(FPending) do
-  begin
-    if I + 3 >= Length(FPending) then
-    begin
-      if not Final then
-        Break;
-      NewPos := ApplyDecodeError(FEncName, FPending, Err,
-        I, Length(FPending), 'truncated data', OutText);
-      if NewPos <= I then
-        NewPos := Length(FPending);
-      I := NewPos;
-      Continue;
-    end;
-    U := ReadU32(FPending, I, FLe);
-    if U > $10FFFF then
-    begin
-      NewPos := ApplyDecodeError(FEncName, FPending, Err,
-        I, I + 4, 'invalid code point', OutText);
-      if NewPos <= I then
-        NewPos := I + 4;
-      I := NewPos;
-      Continue;
-    end;
-    OutText := OutText + Utf8OfCp(Integer(U));
-    Inc(I, 4);
-  end;
-  if I < Length(FPending) then
-    FPending := System.Copy(FPending, I,
-      Length(FPending) - I)
+    Result := EncodeUtf8All(S, 'utf-8', CheckErrors(FErrors));
+    if FFirst then
+      Result := JoinPending(BomUtf8, Result);
+  end
+  else if FFirst then
+    Result := EncodeUtf16or32(S, CheckErrors(FErrors), 0, FWidth)
   else
-    FPending := nil;
-  Result := OutText;
+    Result := EncodeUtf16or32(S, CheckErrors(FErrors), -1, FWidth);
+  FFirst := False;
 end;
 
-procedure TUtf32IncDecoder.Reset;
+procedure TBomIncEncoder.Reset;
 begin
-  FPending := nil;
+  FFirst := True;
 end;
 
-function TUtf32IncDecoder.GetState: TByteArray;
-begin
-  Result := System.Copy(FPending);
-end;
-
-procedure TUtf32IncDecoder.SetState(const State: TByteArray);
-begin
-  FPending := System.Copy(State);
-end;
-
-procedure AppendB64Unit(U: Integer;
-  var AccVal, AccBits: Integer;
-  var ShiftBuf: TByteArray); forward;
 function IsHexDigit2(B: Byte): Boolean; forward;
 function HexValByte(B: Byte): Integer; forward;
 
 { ---- escape codecs ---- }
 
+{ the unicodedata name lookup behind the \N escape (ucnhash getcode without
+  named sequences); names come from the shared ReTables subset }
+function LookupCharName(const Name: string): Integer;
+var
+  I, EqPos: Integer;
+  U: string;
+begin
+  Result := -1;
+  U := UpperCase(Name);
+  for I := 0 to High(RE_UNICODE_NAMES) do
+  begin
+    EqPos := Pos('=', RE_UNICODE_NAMES[I]);
+    if (EqPos - 1 = Length(U)) and
+        (Copy(RE_UNICODE_NAMES[I], 1, EqPos - 1) = U) then
+      Exit(StrToIntDef(Copy(RE_UNICODE_NAMES[I], EqPos + 1,
+        Length(RE_UNICODE_NAMES[I])), -1));
+  end;
+end;
+
+function HexDigitValue(B: Byte): Integer;
+begin
+  if (B >= 48) and (B <= 57) then
+    Result := B - 48
+  else if (B >= 97) and (B <= 102) then
+    Result := B - 87
+  else if (B >= 65) and (B <= 70) then
+    Result := B - 55
+  else
+    Result := -1;
+end;
+
+{ _PyUnicode_DecodeUnicodeEscapeInternal2. Not Final stops before an
+  incomplete escape and reports it in Consumed. }
+function UnicodeEscapeDecodeStateful(const Data: TByteArray;
+  const Errors: string; Final: Boolean; out Consumed: Integer): string;
+var
+  S, E, StartPos, Count, D, NameStart: Integer;
+  C: Byte;
+  Ch: Int64;
+  Msg, Name: string;
+  Incomplete: Boolean;
+begin
+  Result := '';
+  Consumed := Length(Data);
+  S := 0;
+  E := Length(Data);
+  while S < E do
+  begin
+    C := Data[S];
+    Inc(S);
+    if C <> 92 then
+    begin
+      Result := Result + Utf8OfCp(C);
+      Continue;
+    end;
+    StartPos := S - 1;
+    Incomplete := False;
+    if S >= E then
+    begin
+      Msg := '\ at end of string';
+      Incomplete := True;
+    end
+    else
+    begin
+      C := Data[S];
+      Inc(S);
+      case C of
+        10: Continue;
+        92, 39, 34: begin Result := Result + Chr(C); Continue; end;
+        98: begin Result := Result + #8; Continue; end;
+        102: begin Result := Result + #12; Continue; end;
+        116: begin Result := Result + #9; Continue; end;
+        110: begin Result := Result + #10; Continue; end;
+        114: begin Result := Result + #13; Continue; end;
+        118: begin Result := Result + #11; Continue; end;
+        97: begin Result := Result + #7; Continue; end;
+        48..55:
+        begin
+          Ch := C - 48;
+          if (S < E) and (Data[S] >= 48) and (Data[S] <= 55) then
+          begin
+            Ch := (Ch shl 3) + Data[S] - 48;
+            Inc(S);
+            if (S < E) and (Data[S] >= 48) and (Data[S] <= 55) then
+            begin
+              Ch := (Ch shl 3) + Data[S] - 48;
+              Inc(S);
+            end;
+          end;
+          Result := Result + Utf8OfCp(Integer(Ch));
+          Continue;
+        end;
+        120, 117, 85:
+        begin
+          case C of
+            120:
+            begin
+              Count := 2;
+              Msg := 'truncated \xXX escape';
+            end;
+            117:
+            begin
+              Count := 4;
+              Msg := 'truncated \uXXXX escape';
+            end;
+          else
+            Count := 8;
+            Msg := 'truncated \UXXXXXXXX escape';
+          end;
+          Ch := 0;
+          while Count > 0 do
+          begin
+            if S >= E then
+            begin
+              Incomplete := True;
+              Break;
+            end;
+            D := HexDigitValue(Data[S]);
+            if D < 0 then
+              Break;
+            Ch := (Ch shl 4) + D;
+            Inc(S);
+            Dec(Count);
+          end;
+          if (Count = 0) and (Ch > $10FFFF) then
+            Msg := 'illegal Unicode character'
+          else if Count = 0 then
+          begin
+            Result := Result + Utf8OfCp(Integer(Ch));
+            Continue;
+          end;
+        end;
+        78:
+        begin
+          Msg := 'malformed \N character escape';
+          if S >= E then
+            Incomplete := True
+          else if Data[S] = Ord('{') then
+          begin
+            Inc(S);
+            NameStart := S;
+            while (S < E) and (Data[S] <> Ord('}')) do
+              Inc(S);
+            if S >= E then
+              Incomplete := True
+            else if S > NameStart then
+            begin
+              SetLength(Name, S - NameStart);
+              Move(Data[NameStart], Name[1], S - NameStart);
+              Inc(S);
+              Ch := LookupCharName(Name);
+              if Ch >= 0 then
+              begin
+                Result := Result + Utf8OfCp(Integer(Ch));
+                Continue;
+              end;
+              Msg := 'unknown Unicode character name';
+            end;
+          end;
+        end;
+      else
+        Result := Result + '\' + Utf8OfCp(C);
+        Continue;
+      end;
+    end;
+    if Incomplete and not Final then
+    begin
+      Consumed := StartPos;
+      Exit;
+    end;
+    S := ApplyDecodeError('unicodeescape', Data, Errors, StartPos, S, Msg,
+      Result);
+  end;
+end;
+
 function EscapeDecodeToText(const Data: TByteArray;
   const Errors: string): string;
 var
-  I, S, Digits, Need: Integer;
-  V: Int64;
-  OutText: string;
-  Failed: Boolean;
-  Letter: Integer;
-  Reason: string;
+  Consumed: Integer;
 begin
-  OutText := '';
-  I := 0;
-  while I <= High(Data) do
+  Result := UnicodeEscapeDecodeStateful(Data, Errors, True, Consumed);
+end;
+
+{ _PyUnicode_DecodeRawUnicodeEscapeStateful }
+function RawUnicodeEscapeDecodeStateful(const Data: TByteArray;
+  const Errors: string; Final: Boolean; out Consumed: Integer): string;
+var
+  S, E, StartPos, Count, D: Integer;
+  C: Byte;
+  Ch: Int64;
+  Msg: string;
+begin
+  Result := '';
+  Consumed := Length(Data);
+  S := 0;
+  E := Length(Data);
+  while S < E do
   begin
-    if Data[I] <> 92 then
+    C := Data[S];
+    Inc(S);
+    if (C <> 92) or ((S >= E) and Final) then
     begin
-      OutText := OutText + Utf8OfCp(Data[I]);
-      Inc(I);
+      Result := Result + Utf8OfCp(C);
       Continue;
     end;
-    S := I;
-    Inc(I);
-    if I > High(Data) then
+    StartPos := S - 1;
+    if S >= E then
     begin
-      ApplyDecodeError('unicodeescape', Data, Errors, S, S + 1,
-        '\ at end of string', OutText);
-      Break;
+      Consumed := StartPos;
+      Exit;
     end;
-    case Data[I] of
-      97: begin OutText := OutText + Utf8OfCp(7); Inc(I); end;
-      98: begin OutText := OutText + Utf8OfCp(8); Inc(I); end;
-      102: begin OutText := OutText + Utf8OfCp(12); Inc(I); end;
-      110: begin OutText := OutText + Utf8OfCp(10); Inc(I); end;
-      114: begin OutText := OutText + Utf8OfCp(13); Inc(I); end;
-      116: begin OutText := OutText + Utf8OfCp(9); Inc(I); end;
-      118: begin OutText := OutText + Utf8OfCp(11); Inc(I); end;
-      92: begin OutText := OutText + Utf8OfCp(92); Inc(I); end;
-      39: begin OutText := OutText + Utf8OfCp(39); Inc(I); end;
-      34: begin OutText := OutText + Utf8OfCp(34); Inc(I); end;
-      10: Inc(I);
+    C := Data[S];
+    Inc(S);
+    if C = Ord('u') then
+    begin
+      Count := 4;
+      Msg := 'truncated \uXXXX escape';
+    end
+    else if C = Ord('U') then
+    begin
+      Count := 8;
+      Msg := 'truncated \UXXXXXXXX escape';
+    end
     else
-      Failed := False;
-      if (Data[I] >= 48) and (Data[I] <= 55) then
-      begin
-        V := 0;
-        Digits := 0;
-        while (I <= High(Data)) and (Digits < 3) and
-          (Data[I] >= 48) and (Data[I] <= 55) do
-        begin
-          V := V * 8 + (Data[I] - 48);
-          Inc(I);
-          Inc(Digits);
-        end;
-        OutText := OutText + Utf8OfCp(Integer(V));
-      end
-      else if (Data[I] = Ord('x')) or (Data[I] = Ord('u')) or
-        (Data[I] = Ord('U')) then
-      begin
-        Letter := Data[I];
-        if Letter = Ord('x') then
-        begin
-          Need := 2;
-          Reason := 'truncated \xXX escape';
-        end
-        else if Letter = Ord('u') then
-        begin
-          Need := 4;
-          Reason := 'truncated \uXXXX escape';
-        end
-        else
-        begin
-          Need := 8;
-          Reason := 'truncated \UXXXXXXXX escape';
-        end;
-        Inc(I);
-        V := 0;
-        Digits := 0;
-        while Digits < Need do
-        begin
-          if (I + Digits > High(Data)) or
-            (not IsHexDigit2(Data[I + Digits])) then
-          begin
-            I := ApplyDecodeError('unicodeescape', Data, Errors,
-              S, S + 2 + Digits, Reason, OutText);
-            Failed := True;
-            Break;
-          end;
-          V := V * 16 + HexValByte(Data[I + Digits]);
-          Inc(Digits);
-        end;
-        if not Failed then
-        begin
-          if (Letter = Ord('U')) and (V > $10FFFF) then
-            I := ApplyDecodeError('unicodeescape', Data, Errors,
-              S, S + 10, 'illegal Unicode character', OutText)
-          else
-          begin
-            OutText := OutText + Utf8OfCp(Integer(V));
-            Inc(I, Need);
-          end;
-        end;
-      end
-      else
-      begin
-        OutText := OutText + Utf8OfCp(92) +
-          Utf8OfCp(Data[I]);
-        Inc(I);
-      end;
+    begin
+      Result := Result + '\' + Utf8OfCp(C);
+      Continue;
     end;
+    Ch := 0;
+    while Count > 0 do
+    begin
+      if S >= E then
+      begin
+        if not Final then
+        begin
+          Consumed := StartPos;
+          Exit;
+        end;
+        Break;
+      end;
+      D := HexDigitValue(Data[S]);
+      if D < 0 then
+        Break;
+      Ch := (Ch shl 4) + D;
+      Inc(S);
+      Dec(Count);
+    end;
+    if Count = 0 then
+    begin
+      if Ch <= $10FFFF then
+      begin
+        Result := Result + Utf8OfCp(Integer(Ch));
+        Continue;
+      end;
+      Msg := '\Uxxxxxxxx out of range';
+    end;
+    S := ApplyDecodeError('rawunicodeescape', Data, Errors, StartPos, S,
+      Msg, Result);
   end;
-  Result := OutText;
+end;
+
+type
+  { BufferedIncrementalDecoder over the stateful escape decoders }
+  TEscapeIncDecoder = class(TIncrementalDecoder)
+  private
+    FPending: TByteArray;
+    FErrors: string;
+    FRaw: Boolean;
+  public
+    constructor Create(ARaw: Boolean; const AErrors: string);
+    function Decode(const B: TByteArray;
+      Final: Boolean = False): string; override;
+    procedure Reset; override;
+    function GetState: TByteArray; override;
+    procedure SetState(const State: TByteArray); override;
+  end;
+
+constructor TEscapeIncDecoder.Create(ARaw: Boolean; const AErrors: string);
+begin
+  inherited Create;
+  FRaw := ARaw;
+  FErrors := AErrors;
+  FPending := nil;
+end;
+
+function TEscapeIncDecoder.Decode(const B: TByteArray;
+  Final: Boolean): string;
+var
+  Data: TByteArray;
+  Consumed: Integer;
+begin
+  Data := JoinPending(FPending, B);
+  if FRaw then
+    Result := RawUnicodeEscapeDecodeStateful(Data, CheckErrors(FErrors),
+      Final, Consumed)
+  else
+    Result := UnicodeEscapeDecodeStateful(Data, CheckErrors(FErrors),
+      Final, Consumed);
+  FPending := TailFrom(Data, Consumed);
+end;
+
+procedure TEscapeIncDecoder.Reset;
+begin
+  FPending := nil;
+end;
+
+function TEscapeIncDecoder.GetState: TByteArray;
+begin
+  Result := System.Copy(FPending);
+end;
+
+procedure TEscapeIncDecoder.SetState(const State: TByteArray);
+begin
+  FPending := System.Copy(State);
 end;
 
 function IsHexDigit2(B: Byte): Boolean;
@@ -2377,25 +2816,28 @@ var
   I, Cp: Integer;
   Esc: string;
 begin
-  CheckErrors(Errors);
+  { PyUnicode_AsUnicodeEscapeString: no character can fail, so the
+    error handler is never consulted }
   Result := nil;
   Cps := CodepointsOf(S);
   for I := 0 to High(Cps) do
   begin
     Cp := Cps[I];
-    case Cp of
-      92: Esc := '\\';
-      39: Esc := '\' + Chr(39);
-      34: Esc := '\' + Chr(34);
-      10: Esc := '\n';
-      13: Esc := '\r';
-      9: Esc := '\t';
-    else
-      if (Cp >= 32) and (Cp < 127) then
-        Esc := Chr(Cp)
+    if (Cp >= 32) and (Cp < 127) then
+    begin
+      if Cp = 92 then
+        Esc := '\\'
       else
-        Esc := BackslashEscapeCp(Cp);
-    end;
+        Esc := Chr(Cp);
+    end
+    else if Cp = 9 then
+      Esc := '\t'
+    else if Cp = 10 then
+      Esc := '\n'
+    else if Cp = 13 then
+      Esc := '\r'
+    else
+      Esc := BackslashEscapeCp(Cp);
     AppendTextBytes(Result, Esc);
   end;
 end;
@@ -2405,73 +2847,13 @@ begin
   Result := 'raw-unicode-escape';
 end;
 
-function RawUnicodeDecodeToText(const Data: TByteArray;
-  const Errors: string): string;
-var
-  I, S, Digits, Need: Integer;
-  V: Int64;
-  OutText: string;
-  Failed, IsBigU: Boolean;
-  Reason: string;
-begin
-  OutText := '';
-  I := 0;
-  while I <= High(Data) do
-  begin
-    if (Data[I] <> 92) or (I + 1 > High(Data)) or
-      ((Data[I + 1] <> Ord('u')) and
-      (Data[I + 1] <> Ord('U'))) then
-    begin
-      OutText := OutText + Utf8OfCp(Data[I]);
-      Inc(I);
-      Continue;
-    end;
-    S := I;
-    IsBigU := Data[I + 1] = Ord('U');
-    if IsBigU then
-    begin
-      Need := 8;
-      Reason := 'truncated \UXXXXXXXX escape';
-    end
-    else
-    begin
-      Need := 4;
-      Reason := 'truncated \uXXXX escape';
-    end;
-    V := 0;
-    Digits := 0;
-    Failed := False;
-    while Digits < Need do
-    begin
-      if (S + 2 + Digits > High(Data)) or
-        (not IsHexDigit2(Data[S + 2 + Digits])) then
-      begin
-        I := ApplyDecodeError('rawunicodeescape', Data, Errors,
-          S, S + 2 + Digits, Reason, OutText);
-        Failed := True;
-        Break;
-      end;
-      V := V * 16 + HexValByte(Data[S + 2 + Digits]);
-      Inc(Digits);
-    end;
-    if Failed then
-      Continue;
-    if IsBigU and (V > $10FFFF) then
-    begin
-      I := ApplyDecodeError('rawunicodeescape', Data, Errors,
-        S, S + 10, '\Uxxxxxxxx out of range', OutText);
-      Continue;
-    end;
-    OutText := OutText + Utf8OfCp(Integer(V));
-    I := S + 2 + Need;
-  end;
-  Result := OutText;
-end;
-
 function TRawUnicodeEscapeCodec.DecodeBytes(
   const B: TByteArray; const Errors: string): string;
+var
+  Consumed: Integer;
 begin
-  Result := RawUnicodeDecodeToText(B, CheckErrors(Errors));
+  Result := RawUnicodeEscapeDecodeStateful(B, CheckErrors(Errors), True,
+    Consumed);
 end;
 
 function TRawUnicodeEscapeCodec.EncodeText(const S: string;
@@ -2567,21 +2949,20 @@ type
       const Errors: string): string; override;
   end;
 
-function IsUtf7Direct(Cp: Integer): Boolean;
-begin
-  Result := False;
-  if Cp >= 128 then
-    Exit;
-  Result := ((Cp >= 65) and (Cp <= 90)) or
-    ((Cp >= 97) and (Cp <= 122)) or
-    ((Cp >= 48) and (Cp <= 57)) or
-    (Pos(Chr(Cp), '''(),-./:?') > 0) or
-    (Cp = 9) or (Cp = 10) or (Cp = 13) or (Cp = 32);
-end;
-
 const
   B64Chars: string =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+  { utf7_category: 0 set D, 1 set O, 2 whitespace, 3 special }
+  Utf7Category: array[0..127] of Byte = (
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 3, 3, 2, 3, 3,
+    3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3,
+    2, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 3, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 1, 1, 1,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 3, 3);
 
 function B64Val(C: Char): Integer;
 var
@@ -2591,312 +2972,315 @@ begin
   Result := P - 1;
 end;
 
-function TUtf7Codec.EncodeText(const S: string;
-  const Errors: string): TByteArray;
-var
-  Err: string;
-  Cps: TIntArray;
-  I, Cp, AccBits, AccVal, Shift: Integer;
-  ShiftBuf: TByteArray;
-  InShift: Boolean;
-
-  procedure FlushShift(WantDash: Boolean);
-  var
-    J: Integer;
-  begin
-    if (AccBits = 0) and (Length(ShiftBuf) = 0) then
-      Exit;
-    { pad current partial sextet }
-    if AccBits > 0 then
-    begin
-      SetLength(ShiftBuf, Length(ShiftBuf) + 1);
-      ShiftBuf[High(ShiftBuf)] :=
-        Byte(B64Chars[((AccVal shl (6 - AccBits)) and 63) + 1]);
-    end;
-    for J := 0 to High(ShiftBuf) do
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := ShiftBuf[J];
-    end;
-    if WantDash then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Ord('-');
-    end;
-    AccBits := 0;
-    AccVal := 0;
-    ShiftBuf := nil;
-    InShift := False;
-  end;
-
+function Utf7IsBase64(C: Integer): Boolean;
 begin
-  Err := CheckErrors(Errors);
-  Err := Err;
-  Result := nil;
-  Cps := CodepointsOf(S);
-  AccBits := 0;
-  AccVal := 0;
-  ShiftBuf := nil;
-  InShift := False;
-  Shift := 0;
-  for I := 0 to High(Cps) do
-  begin
-    Cp := Cps[I];
-    if IsUtf7Direct(Cp) then
-    begin
-      if InShift then
-        FlushShift((Cp < 128) and
-          ((Pos(Chr(Cp), B64Chars) > 0) or (Cp = Ord('-'))));
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Byte(Cp);
-      Continue;
-    end;
-    if Cp = Ord('+') then
-    begin
-      if InShift then
-        AppendB64Unit(Ord('+'), AccVal, AccBits, ShiftBuf)
-      else
-      begin
-        SetLength(Result, Length(Result) + 1);
-        Result[High(Result)] := Ord('+');
-        SetLength(Result, Length(Result) + 1);
-        Result[High(Result)] := Ord('-');
-      end;
-      Continue;
-    end;
-    if not InShift then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Ord('+');
-      InShift := True;
-    end;
-    { append UTF-16BE units of Cp to shift buffer }
-    if Cp > $FFFF then
-    begin
-      Inc(Cp, $10000 - $10000);
-      { handled below via surrogate pair units }
-    end;
-    Shift := Cp;
-    if Shift > $FFFF then
-    begin
-      Shift := Shift - $10000;
-      AppendB64Unit((Shift shr 10) or $D800, AccVal,
-        AccBits, ShiftBuf);
-      AppendB64Unit($DC00 or (Shift and $3FF), AccVal,
-        AccBits, ShiftBuf);
-    end
-    else
-      AppendB64Unit(Shift, AccVal, AccBits, ShiftBuf);
-    end;
-  if InShift then
-    FlushShift(True);
+  Result := ((C >= Ord('A')) and (C <= Ord('Z'))) or
+    ((C >= Ord('a')) and (C <= Ord('z'))) or
+    ((C >= Ord('0')) and (C <= Ord('9'))) or
+    (C = Ord('+')) or (C = Ord('/'));
 end;
 
-procedure AppendB64Unit(U: Integer;
-  var AccVal, AccBits: Integer;
-  var ShiftBuf: TByteArray);
+{ ENCODE_DIRECT with set O and whitespace direct, as the codec uses it }
+function Utf7EncodeDirect(C: Integer): Boolean;
 begin
-  AccVal := (AccVal shl 16) or U;
-  Inc(AccBits, 16);
-  while AccBits >= 6 do
+  Result := (C < 128) and (C > 0) and (Utf7Category[C] <> 3);
+end;
+
+{ _PyUnicode_EncodeUTF7(str, 0, 0, errors): every code point,
+  lone surrogates included, is encodable, so errors is never used }
+function Utf7Encode(const S: string): TByteArray;
+var
+  Cps: TIntArray;
+  I, Ch, Bits: Integer;
+  Buf: QWord;
+  InShift: Boolean;
+
+  procedure Put(X: Integer);
   begin
-    Dec(AccBits, 6);
-    SetLength(ShiftBuf, Length(ShiftBuf) + 1);
-    ShiftBuf[High(ShiftBuf)] :=
-      Byte(B64Chars[((AccVal shr AccBits) and 63) + 1]);
-    AccVal := AccVal and ((1 shl AccBits) - 1);
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Byte(X);
   end;
+
+  procedure PutBits(Unit16: Integer);
+  begin
+    Inc(Bits, 16);
+    Buf := (Buf shl 16) or QWord(Unit16);
+    while Bits >= 6 do
+    begin
+      Put(Ord(B64Chars[((Buf shr (Bits - 6)) and $3F) + 1]));
+      Dec(Bits, 6);
+    end;
+    Buf := Buf and ((QWord(1) shl Bits) - 1);
+  end;
+
+begin
+  Result := nil;
+  Cps := CodepointsOf(S);
+  InShift := False;
+  Bits := 0;
+  Buf := 0;
+  for I := 0 to High(Cps) do
+  begin
+    Ch := Cps[I];
+    if InShift then
+    begin
+      if Utf7EncodeDirect(Ch) then
+      begin
+        if Bits > 0 then
+        begin
+          Put(Ord(B64Chars[((Buf shl (6 - Bits)) and $3F) + 1]));
+          Buf := 0;
+          Bits := 0;
+        end;
+        InShift := False;
+        if Utf7IsBase64(Ch) or (Ch = Ord('-')) then
+          Put(Ord('-'));
+        Put(Ch);
+        Continue;
+      end;
+    end
+    else if Ch = Ord('+') then
+    begin
+      Put(Ord('+'));
+      Put(Ord('-'));
+      Continue;
+    end
+    else if Utf7EncodeDirect(Ch) then
+    begin
+      Put(Ch);
+      Continue;
+    end
+    else
+    begin
+      Put(Ord('+'));
+      InShift := True;
+    end;
+    if Ch >= $10000 then
+    begin
+      PutBits($D800 or ((Ch - $10000) shr 10));
+      Ch := $DC00 or ((Ch - $10000) and $3FF);
+    end;
+    PutBits(Ch);
+  end;
+  if Bits > 0 then
+    Put(Ord(B64Chars[((Buf shl (6 - Bits)) and $3F) + 1]));
+  if InShift then
+    Put(Ord('-'));
+end;
+
+{ PyUnicode_DecodeUTF7Stateful. Not Final backs off an open shift
+  sequence (output and input) to its '+'. }
+function Utf7DecodeStateful(const Data: TByteArray; const Errors: string;
+  Final: Boolean; out Consumed: Integer): string;
+var
+  S, E, StartPos, Bits, ShiftOutStart, Ch, OutCh, Surrogate: Integer;
+  Buf: QWord;
+  InShift, IsErr: Boolean;
+  Msg: string;
+begin
+  Result := '';
+  Consumed := 0;
+  E := Length(Data);
+  if E = 0 then
+    Exit;
+  S := 0;
+  StartPos := 0;
+  InShift := False;
+  Bits := 0;
+  Buf := 0;
+  Surrogate := 0;
+  ShiftOutStart := 0;
+  repeat
+    while S < E do
+    begin
+      Ch := Data[S];
+      IsErr := False;
+      if InShift then
+      begin
+        if Utf7IsBase64(Ch) then
+        begin
+          Buf := (Buf shl 6) or QWord(B64Val(Chr(Ch)));
+          Inc(Bits, 6);
+          Inc(S);
+          if Bits >= 16 then
+          begin
+            OutCh := Integer(Buf shr (Bits - 16));
+            Dec(Bits, 16);
+            Buf := Buf and ((QWord(1) shl Bits) - 1);
+            if Surrogate <> 0 then
+            begin
+              if (OutCh >= $DC00) and (OutCh <= $DFFF) then
+              begin
+                Result := Result + Utf8OfCp($10000 +
+                  ((Surrogate - $D800) shl 10) + (OutCh - $DC00));
+                Surrogate := 0;
+                Continue;
+              end;
+              Result := Result + Utf8OfCp(Surrogate);
+              Surrogate := 0;
+            end;
+            if (OutCh >= $D800) and (OutCh <= $DBFF) then
+              Surrogate := OutCh
+            else
+              Result := Result + Utf8OfCp(OutCh);
+          end;
+        end
+        else
+        begin
+          { leaving a base-64 section }
+          InShift := False;
+          if (Bits >= 6) then
+          begin
+            Inc(S);
+            Msg := 'partial character in shift sequence';
+            IsErr := True;
+          end
+          else if (Bits > 0) and (Buf <> 0) then
+          begin
+            Inc(S);
+            Msg := 'non-zero padding bits in shift sequence';
+            IsErr := True;
+          end
+          else
+          begin
+            if (Surrogate <> 0) and (Ch <= 127) and (Ch <> Ord('+')) then
+              Result := Result + Utf8OfCp(Surrogate);
+            Surrogate := 0;
+            if Ch = Ord('-') then
+              Inc(S);
+          end;
+        end;
+      end
+      else if Ch = Ord('+') then
+      begin
+        StartPos := S;
+        Inc(S);
+        if (S < E) and (Data[S] = Ord('-')) then
+        begin
+          Inc(S);
+          Result := Result + '+';
+        end
+        else if (S < E) and not Utf7IsBase64(Data[S]) then
+        begin
+          Inc(S);
+          Msg := 'ill-formed sequence';
+          IsErr := True;
+        end
+        else
+        begin
+          InShift := True;
+          Surrogate := 0;
+          ShiftOutStart := Length(Result);
+          Bits := 0;
+          Buf := 0;
+        end;
+      end
+      else if Ch <= 127 then
+      begin
+        Inc(S);
+        Result := Result + Chr(Ch);
+      end
+      else
+      begin
+        StartPos := S;
+        Inc(S);
+        Msg := 'unexpected special character';
+        IsErr := True;
+      end;
+      if IsErr then
+        S := ApplyDecodeError('utf7', Data, Errors, StartPos, S, Msg,
+          Result);
+    end;
+    if InShift and Final then
+    begin
+      InShift := False;
+      if (Surrogate <> 0) or (Bits >= 6) or ((Bits > 0) and (Buf <> 0)) then
+      begin
+        S := ApplyDecodeError('utf7', Data, Errors, StartPos, E,
+          'unterminated shift sequence', Result);
+        if S < E then
+          Continue;
+      end;
+    end;
+    Break;
+  until False;
+  if not Final then
+  begin
+    if InShift then
+    begin
+      Consumed := StartPos;
+      SetLength(Result, ShiftOutStart);
+    end
+    else
+      Consumed := S;
+  end
+  else
+    Consumed := S;
+end;
+
+function TUtf7Codec.EncodeText(const S: string;
+  const Errors: string): TByteArray;
+begin
+  CheckErrors(Errors);
+  Result := Utf7Encode(S);
 end;
 
 function TUtf7Codec.DecodeBytes(const B: TByteArray;
   const Errors: string): string;
 var
-  Err: string;
-  I, AccVal, AccBits, U, ShiftStart, B64Count: Integer;
-  InShift: Boolean;
-  OutText: string;
-  PendingHigh: Integer;
-  C: Char;
-
-  procedure EmitUnit(U16: Integer);
-  begin
-    if (PendingHigh >= 0) and (U16 >= $DC00) and
-      (U16 <= $DFFF) then
-    begin
-      OutText := OutText + Utf8OfCp($10000 +
-        ((PendingHigh - $D800) shl 10) + (U16 - $DC00));
-      PendingHigh := -1;
-    end
-    else
-    begin
-      if PendingHigh >= 0 then
-        OutText := OutText + Utf8OfCp(PendingHigh);
-      if (U16 >= $D800) and (U16 <= $DBFF) then
-        PendingHigh := U16
-      else
-      begin
-        PendingHigh := -1;
-        OutText := OutText + Utf8OfCp(U16);
-      end;
-    end;
-  end;
-
-  procedure FlushPending;
-  begin
-    if PendingHigh >= 0 then
-    begin
-      OutText := OutText + Utf8OfCp(PendingHigh);
-      PendingHigh := -1;
-    end;
-  end;
-
-  function CheckShiftEnd(TermPos: Integer;
-    AtEOF: Boolean): Boolean;
-  var
-    Reason: string;
-    ErrEnd: Integer;
-  begin
-    Result := True;
-    if AtEOF then
-      ErrEnd := Length(B)
-    else
-      ErrEnd := TermPos + 1;
-    if AccBits >= 6 then
-    begin
-      if AtEOF then
-        Reason := 'unterminated shift sequence'
-      else
-        Reason := 'partial character in shift sequence';
-      ApplyDecodeError('utf7', B, Err, ShiftStart, ErrEnd,
-        Reason, OutText);
-      Result := False;
-      Exit;
-    end;
-    if (AccBits > 0) and (AccVal <> 0) then
-    begin
-      if AtEOF then
-        Reason := 'unterminated shift sequence'
-      else
-        Reason := 'non-zero padding bits in shift sequence';
-      ApplyDecodeError('utf7', B, Err, ShiftStart, ErrEnd,
-        Reason, OutText);
-      Result := False;
-      Exit;
-    end;
-    if PendingHigh >= 0 then
-    begin
-      if AtEOF then
-      begin
-        ApplyDecodeError('utf7', B, Err, ShiftStart, ErrEnd,
-          'unterminated shift sequence', OutText);
-        Result := False;
-        Exit;
-      end;
-      FlushPending;
-    end;
-  end;
-
+  Consumed: Integer;
 begin
-  Err := CheckErrors(Errors);
-  OutText := '';
-  AccVal := 0;
-  AccBits := 0;
-  B64Count := 0;
-  InShift := False;
-  PendingHigh := -1;
-  ShiftStart := 0;
-  I := 0;
-  while I <= High(B) do
-  begin
-    if not InShift then
-    begin
-      if B[I] = Ord('+') then
-      begin
-        if (I + 1 <= High(B)) and (B[I + 1] = Ord('-')) then
-        begin
-          OutText := OutText + '+';
-          Inc(I, 2);
-        end
-        else
-        begin
-          InShift := True;
-          ShiftStart := I;
-          AccVal := 0;
-          AccBits := 0;
-          B64Count := 0;
-          Inc(I);
-        end;
-      end
-      else if B[I] >= 128 then
-      begin
-        I := ApplyDecodeError('utf7', B, Err, I, I + 1,
-          'unexpected special character', OutText);
-      end
-      else
-      begin
-        OutText := OutText + Utf8OfCp(B[I]);
-        Inc(I);
-      end;
-    end
-    else
-    begin
-      C := Chr(B[I]);
-      if B64Val(C) >= 0 then
-      begin
-        AccVal := (AccVal shl 6) or B64Val(C);
-        Inc(AccBits, 6);
-        Inc(B64Count);
-        Inc(I);
-        while AccBits >= 16 do
-        begin
-          Dec(AccBits, 16);
-          U := (AccVal shr AccBits) and $FFFF;
-          EmitUnit(U);
-          AccVal := AccVal and ((1 shl AccBits) - 1);
-        end;
-      end
-      else if (B[I] >= 128) and (B64Count = 0) then
-      begin
-        I := ApplyDecodeError('utf7', B, Err, ShiftStart, I + 1,
-          'ill-formed sequence', OutText);
-        InShift := False;
-        AccVal := 0;
-        AccBits := 0;
-        PendingHigh := -1;
-      end
-      else if B[I] = Ord('-') then
-      begin
-        CheckShiftEnd(I, False);
-        InShift := False;
-        AccVal := 0;
-        AccBits := 0;
-        PendingHigh := -1;
-        Inc(I);
-      end
-      else
-      begin
-        if CheckShiftEnd(I, False) then
-        begin
-          InShift := False;
-          AccVal := 0;
-          AccBits := 0;
-        end
-        else
-        begin
-          InShift := False;
-          AccVal := 0;
-          AccBits := 0;
-          PendingHigh := -1;
-          Inc(I);
-        end;
-      end;
-    end;
-  end;
-  if InShift then
-    CheckShiftEnd(Length(B), True);
-  Result := OutText;
+  Result := Utf7DecodeStateful(B, CheckErrors(Errors), True, Consumed);
 end;
 
+type
+  { encodings.utf_7.IncrementalDecoder (BufferedIncrementalDecoder) }
+  TUtf7IncDecoder = class(TIncrementalDecoder)
+  private
+    FPending: TByteArray;
+    FErrors: string;
+  public
+    constructor Create(const AErrors: string);
+    function Decode(const B: TByteArray;
+      Final: Boolean = False): string; override;
+    procedure Reset; override;
+    function GetState: TByteArray; override;
+    procedure SetState(const State: TByteArray); override;
+  end;
+
+constructor TUtf7IncDecoder.Create(const AErrors: string);
+begin
+  inherited Create;
+  FErrors := AErrors;
+  FPending := nil;
+end;
+
+function TUtf7IncDecoder.Decode(const B: TByteArray;
+  Final: Boolean): string;
+var
+  Data: TByteArray;
+  Consumed: Integer;
+begin
+  Data := JoinPending(FPending, B);
+  Result := Utf7DecodeStateful(Data, CheckErrors(FErrors), Final,
+    Consumed);
+  FPending := TailFrom(Data, Consumed);
+end;
+
+procedure TUtf7IncDecoder.Reset;
+begin
+  FPending := nil;
+end;
+
+function TUtf7IncDecoder.GetState: TByteArray;
+begin
+  Result := System.Copy(FPending);
+end;
+
+procedure TUtf7IncDecoder.SetState(const State: TByteArray);
+begin
+  FPending := System.Copy(State);
+end;
 
 function TUtf7Codec.Name: string;
 begin
@@ -2995,78 +3379,68 @@ end;
 
 function TBase64Codec.DecodeBytes(
   const B: TByteArray): TByteArray;
+{ binascii.a2b_base64 in its default (non-strict) mode }
 var
-  I, V, GroupVal, GroupLen, PadLen, DataTotal, Need: Integer;
-  Done: Boolean;
+  I, V, QuadPos, Pads, LeftChar: Integer;
+
+  procedure Put(X: Integer);
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Byte(X);
+  end;
+
 begin
   Result := nil;
-  GroupVal := 0;
-  GroupLen := 0;
-  PadLen := 0;
-  DataTotal := 0;
-  Done := False;
+  QuadPos := 0;
+  LeftChar := 0;
+  Pads := 0;
   for I := 0 to High(B) do
   begin
-    if Done then
-      Break;
+    if B[I] = Ord('=') then
+    begin
+      if QuadPos >= 2 then
+      begin
+        Inc(Pads);
+        if QuadPos + Pads >= 4 then
+          Exit;
+      end;
+      Continue;
+    end;
     V := B64Val(Chr(B[I]));
-    if V >= 0 then
-    begin
-      if PadLen > 0 then
-        raise ECodecsBinAsciiError.Create('Incorrect padding');
-      GroupVal := (GroupVal shl 6) or V;
-      Inc(GroupLen);
-      Inc(DataTotal);
-      if GroupLen = 4 then
+    if V < 0 then
+      Continue;
+    Pads := 0;
+    case QuadPos of
+      0:
       begin
-        SetLength(Result, Length(Result) + 3);
-        Result[Length(Result) - 3] := Byte(GroupVal shr 16);
-        Result[Length(Result) - 2] := Byte(GroupVal shr 8);
-        Result[Length(Result) - 1] := Byte(GroupVal);
-        GroupVal := 0;
-        GroupLen := 0;
+        QuadPos := 1;
+        LeftChar := V;
       end;
-    end
-    else if B[I] = Ord('=') then
-    begin
-      if GroupLen = 0 then
-        Continue;
-      Inc(PadLen);
-      Need := 4 - GroupLen;
-      if PadLen = Need then
+      1:
       begin
-        if GroupLen = 1 then
-          raise ECodecsBinAsciiError.Create(Format(
-            'Invalid base64-encoded string: number of data characters (%d) cannot be 1 more than a multiple of 4',
-            [DataTotal]));
-        if GroupLen = 2 then
-        begin
-          SetLength(Result, Length(Result) + 1);
-          Result[High(Result)] := Byte(GroupVal shr 4);
-        end
-        else
-        begin
-          SetLength(Result, Length(Result) + 2);
-          Result[Length(Result) - 2] :=
-            Byte(GroupVal shr 10);
-          Result[Length(Result) - 1] :=
-            Byte(GroupVal shr 2);
-        end;
-        Done := True;
+        QuadPos := 2;
+        Put((LeftChar shl 2) or (V shr 4));
+        LeftChar := V and $0F;
       end;
+      2:
+      begin
+        QuadPos := 3;
+        Put((LeftChar shl 4) or (V shr 2));
+        LeftChar := V and $03;
+      end;
+    else
+      QuadPos := 0;
+      Put((LeftChar shl 6) or V);
+      LeftChar := 0;
     end;
   end;
-  if not Done then
-  begin
-    if PadLen > 0 then
-      raise ECodecsBinAsciiError.Create('Incorrect padding');
-    if GroupLen = 1 then
-      raise ECodecsBinAsciiError.Create(Format(
-        'Invalid base64-encoded string: number of data characters (%d) cannot be 1 more than a multiple of 4',
-        [DataTotal]));
-    if GroupLen > 1 then
-      raise ECodecsBinAsciiError.Create('Incorrect padding');
-  end;
+  if QuadPos = 1 then
+    raise ECodecsBinAsciiError.Create(Format(
+      'Invalid base64-encoded string: number of data characters (%d) ' +
+      'cannot be 1 more than a multiple of 4',
+      [Length(Result) div 3 * 4 + 1]));
+  if QuadPos <> 0 then
+    raise ECodecsBinAsciiError.Create('Incorrect padding');
 end;
 
 
@@ -3239,117 +3613,98 @@ end;
 
 { ---- quopri / bz2 / uu bytes codecs ---- }
 
-function QpNeedsQuoting(V: Integer): Boolean;
-begin
-  { quotetabs=True, header=False (encodings/quopri_codec) }
-  if (V = 32) or (V = 9) then
-    Exit(True);
-  if V = 13 then
-    Exit(False);
-  Result := (V = 61) or (V < 32) or (V > 126);
-end;
-
-function QpQuote(V: Integer): string;
-const
-  H: string = '0123456789ABCDEF';
-begin
-  Result := '=' + H[(V shr 4) + 1] + H[(V and 15) + 1];
-end;
-
-procedure QpAppendLine(var OutB: TByteArray;
-  const S: string; const LineEnd: string);
-var
-  T: string;
-begin
-  T := S;
-  if (Length(T) > 0) and (T[Length(T)] in [' ', #9]) then
-    T := Copy(T, 1, Length(T) - 1) +
-      QpQuote(Byte(T[Length(T)]));
-  if T = '.' then
-    T := QpQuote(Ord('.'));
-  AppendTextBytes(OutB, T + LineEnd);
-end;
-
+{ binascii.b2a_qp(data, quotetabs=True), as quopri.encode calls it:
+  istext on, header off, MAXLINESIZE 76; the line-end style of the
+  first newline is used for every line end written }
 function QpEncode(const B: TByteArray): TByteArray;
+const
+  MaxLineSize = 76;
+  Hex: string = '0123456789ABCDEF';
 var
-  Phys: TStringArray;
-  I, J, Start: Integer;
-  Content, Stripped, PrevLine: string;
-  HavePrev: Boolean;
+  InP, LineLen, Len: Integer;
+  Crlf: Boolean;
+  Ch: Byte;
 
-  function EncodedUnit(C: Char): string;
+  procedure Put(X: Byte);
   begin
-    if QpNeedsQuoting(Byte(C)) then
-      Result := QpQuote(Byte(C))
-    else
-      Result := C;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := X;
   end;
 
-  procedure EmitSegments(const Content: string;
-    out LastSeg: string);
-  var
-    K: Integer;
-    Cur, U: string;
-    IsLastUnit: Boolean;
+  procedure PutHex(X: Byte);
   begin
-    Cur := '';
-    LastSeg := '';
-    for K := 1 to Length(Content) do
-    begin
-      U := EncodedUnit(Content[K]);
-      IsLastUnit := K = Length(Content);
-      if (Length(Cur) > 0) and
-        (Length(Cur) + Length(U) > 75) and
-        not (IsLastUnit and (Length(U) = 1) and
-        (Length(Cur) = 75)) then
-      begin
-        QpAppendLine(Result, Cur, '=' + #10);
-        Cur := U;
-      end
-      else
-        Cur := Cur + U;
-    end;
-    LastSeg := Cur;
+    Put(Ord(Hex[(X shr 4) + 1]));
+    Put(Ord(Hex[(X and 15) + 1]));
+  end;
+
+  procedure SoftBreak;
+  begin
+    Put(Ord('='));
+    if Crlf then
+      Put(13);
+    Put(10);
+    LineLen := 0;
   end;
 
 begin
   Result := nil;
-  Phys := nil;
-  Start := 0;
-  for I := 0 to High(B) do
-    if B[I] = 10 then
+  Len := Length(B);
+  Crlf := False;
+  for InP := 0 to Len - 1 do
+    if B[InP] = 10 then
     begin
-      SetLength(Phys, Length(Phys) + 1);
-      Phys[High(Phys)] := BytesToText(
-        System.Copy(B, Start, I - Start + 1));
-      Start := I + 1;
+      Crlf := (InP > 0) and (B[InP - 1] = 13);
+      Break;
     end;
-  if Start <= High(B) then
+  InP := 0;
+  LineLen := 0;
+  while InP < Len do
   begin
-    SetLength(Phys, Length(Phys) + 1);
-    Phys[High(Phys)] := BytesToText(
-      System.Copy(B, Start, Length(B) - Start));
-  end;
-  PrevLine := '';
-  HavePrev := False;
-  Stripped := '';
-  for I := 0 to High(Phys) do
-  begin
-    Content := Phys[I];
-    Stripped := '';
-    if (Length(Content) > 0) and
-      (Content[Length(Content)] = #10) then
+    Ch := B[InP];
+    if (Ch > 126) or (Ch = Ord('=')) or
+        ((Ch = Ord('.')) and (LineLen = 0) and
+         ((InP + 1 = Len) or (B[InP + 1] = 10) or (B[InP + 1] = 13) or
+          (B[InP + 1] = 0))) or
+        (((Ch = 9) or (Ch = 32)) and (InP + 1 = Len)) or
+        ((Ch < 33) and (Ch <> 13) and (Ch <> 10)) then
     begin
-      Stripped := #10;
-      Content := Copy(Content, 1, Length(Content) - 1);
+      if LineLen + 3 >= MaxLineSize then
+        SoftBreak;
+      Put(Ord('='));
+      PutHex(Ch);
+      Inc(InP);
+      Inc(LineLen, 3);
+    end
+    else if (Ch = 10) or ((InP + 1 < Len) and (Ch = 13) and
+        (B[InP + 1] = 10)) then
+    begin
+      LineLen := 0;
+      { protect against whitespace on end of line }
+      if (Length(Result) > 0) and ((Result[High(Result)] = 32) or
+          (Result[High(Result)] = 9)) then
+      begin
+        Ch := Result[High(Result)];
+        Result[High(Result)] := Ord('=');
+        PutHex(Ch);
+      end;
+      if Crlf then
+        Put(13);
+      Put(10);
+      if B[InP] = 13 then
+        Inc(InP, 2)
+      else
+        Inc(InP);
+    end
+    else
+    begin
+      if (InP + 1 <> Len) and (B[InP + 1] <> 10) and
+          (LineLen + 1 >= MaxLineSize) then
+        SoftBreak;
+      Inc(LineLen);
+      Put(Ch);
+      Inc(InP);
     end;
-    if HavePrev then
-      QpAppendLine(Result, PrevLine, #10);
-    EmitSegments(Content, PrevLine);
-    HavePrev := True;
   end;
-  if HavePrev then
-    QpAppendLine(Result, PrevLine, Stripped);
 end;
 
 function QpDecode(const B: TByteArray): TByteArray;
@@ -4190,14 +4545,26 @@ begin
   begin
     if C is TUtf8Codec then
       Exit(TUtf8IncDecoder.Create(Errors));
+    if C.Name = 'utf-16' then
+      Exit(TUtfWideIncDecoder.Create(2, 0, Errors));
     if C.Name = 'utf-16-le' then
-      Exit(TUtf16IncDecoder.Create(True, Errors));
+      Exit(TUtfWideIncDecoder.Create(2, -1, Errors));
     if C.Name = 'utf-16-be' then
-      Exit(TUtf16IncDecoder.Create(False, Errors));
+      Exit(TUtfWideIncDecoder.Create(2, 1, Errors));
+    if C.Name = 'utf-32' then
+      Exit(TUtfWideIncDecoder.Create(4, 0, Errors));
     if C.Name = 'utf-32-le' then
-      Exit(TUtf32IncDecoder.Create(True, Errors));
+      Exit(TUtfWideIncDecoder.Create(4, -1, Errors));
     if C.Name = 'utf-32-be' then
-      Exit(TUtf32IncDecoder.Create(False, Errors));
+      Exit(TUtfWideIncDecoder.Create(4, 1, Errors));
+    if C.Name = 'utf-8-sig' then
+      Exit(TUtf8SigIncDecoder.Create(Errors));
+    if C is TUtf7Codec then
+      Exit(TUtf7IncDecoder.Create(Errors));
+    if C is TUnicodeEscapeCodec then
+      Exit(TEscapeIncDecoder.Create(False, Errors));
+    if C is TRawUnicodeEscapeCodec then
+      Exit(TEscapeIncDecoder.Create(True, Errors));
     HookObj := TTextCodec(C).MakeIncrementalDecoder(Errors);
     if HookObj <> nil then
       Exit(TIncrementalDecoder(HookObj));
@@ -4215,7 +4582,15 @@ var
 begin
   C := LookupCodec(Encoding);
   if C is TTextCodec then
+  begin
+    if C.Name = 'utf-16' then
+      Exit(TBomIncEncoder.Create(2, Errors));
+    if C.Name = 'utf-32' then
+      Exit(TBomIncEncoder.Create(4, Errors));
+    if C.Name = 'utf-8-sig' then
+      Exit(TBomIncEncoder.Create(1, Errors));
     Exit(TStatelessEncoder.Create(TTextCodec(C), Errors));
+  end;
   if C is TBytesCodec then
     Exit(TBytesIncEncoder.Create(TBytesCodec(C), Errors));
   raise ECodecsTypeError.Create(
