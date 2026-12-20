@@ -252,6 +252,22 @@ begin
   Errno := AErrno;
 end;
 
+{ UTF-8 bytes of one code point, built by hand so the result stays
+  byte-exact on hosts whose default code page is not UTF-8 (Windows) }
+function CPToUTF8(CP: Cardinal): string;
+begin
+  if CP < $80 then
+    Result := Chr(CP)
+  else if CP < $800 then
+    Result := Chr($C0 or (CP shr 6)) + Chr($80 or (CP and $3F))
+  else if CP < $10000 then
+    Result := Chr($E0 or (CP shr 12)) + Chr($80 or ((CP shr 6) and $3F)) +
+      Chr($80 or (CP and $3F))
+  else
+    Result := Chr($F0 or (CP shr 18)) + Chr($80 or ((CP shr 12) and $3F)) +
+      Chr($80 or ((CP shr 6) and $3F)) + Chr($80 or (CP and $3F));
+end;
+
 { ---- Python string helpers ---- }
 
 function DecodeCP(const S: string; var I: Integer): Integer;
@@ -344,7 +360,7 @@ begin
       else if CP < $80 then
         Body := Body + Chr(CP)
       else
-        Body := Body + UTF8Encode(UnicodeString(WideChar(CP)));
+        Body := Body + CPToUTF8(CP);
     end;
   end;
   Result := Q + Body + Q;
@@ -457,7 +473,7 @@ begin
     if Ord(B[I]) < $80 then
       Result := Result + B[I]
     else
-      Result := Result + UTF8Encode(UnicodeString(WideChar(Ord(B[I]))));
+      Result := Result + CPToUTF8(Ord(B[I]));
 end;
 
 { ---- host defaults ---- }
