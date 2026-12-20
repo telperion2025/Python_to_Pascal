@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 70 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 33 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 71 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 32 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -248,7 +248,7 @@ Total inventoried public module names: **212**.
 | `zipfile` | subset | usable | ZipFileX | stored/deflated read/write, zip64 reading; no bzip2/lzma | units/fpc + per-unit NOTICE/header |
 | `zipimport` | subset | experimental | ZipImport | zipimporter find_spec/get_source/get_data; no code execution; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `zlib` | RTL already | — | zlib | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
-| `zoneinfo` | subset | usable | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules; no instance cache; host TZPATH backend | units/fpc + per-unit NOTICE/header |
+| `zoneinfo` | subset | solid | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; host TZPATH backend (no tzdata package) | units/fpc + per-unit NOTICE/header |
 
 ## Why experimental
 
