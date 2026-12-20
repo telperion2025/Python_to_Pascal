@@ -984,6 +984,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   iteration, auto() per kind); 1500 CPython 3.12.13-recorded functional-API
   goldens (src/enum_goldens.py); 12645/12645 tests; enum promoted from
   usable to solid.
+  **Contextlib depth pass 2026-12-20**: contextlib.chdir translated;
+  1500 CPython 3.12.13-recorded ExitStack scripts (src/contextlib_goldens.py)
+  covering suppression, pending-raise replacement, nested stacks and pop_all,
+  all matched by the existing transliteration; 3042/3042 tests; contextlib
+  promoted from usable to solid.
   **Itertools depth pass 2026-12-20**: count() float accumulation, islice
   error order and tee's message fixed to match _itertoolsmodule.c; 3000
   CPython 3.12.13-recorded cases (src/itertools_goldens.py); 3041/3041
