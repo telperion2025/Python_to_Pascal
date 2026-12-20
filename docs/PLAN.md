@@ -993,6 +993,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   error order and tee's message fixed to match _itertoolsmodule.c; 3000
   CPython 3.12.13-recorded cases (src/itertools_goldens.py); 3041/3041
   tests; itertools promoted from usable to solid.
+  **MathX floor/ceil fix 2026-12-20**: math.floor/ceil wrapped to 32 bits
+  for |x| >= 2^31 (FPC Math.Floor is Integer-typed) and gamma/lgamma missed
+  poles below -2^31; now Floor64/Ceil64 with CPython goldens; 174/174 tests.
   **Array depth pass 2026-12-20**: item conversion translated from each
   *_setitem (CPython's exact overflow messages and order), negative
   indices, setitem's index message, numeric index/count/remove; 2000

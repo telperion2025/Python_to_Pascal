@@ -124,6 +124,15 @@ begin
   CheckInt64(-2, Floor(-1.5), 'floor golden');
   CheckInt64(-1, Trunc(-1.5), 'trunc golden');
   CheckInt64(-1, Ceil(-1.5), 'ceil negative golden');
+  { beyond 32 bits (CPython 3.12.13, 2026-12-20) }
+  CheckInt64(10000000000000000, Floor(1e16), 'floor(1e16) golden');
+  CheckInt64(10000000000000000, Ceil(1e16), 'ceil(1e16) golden');
+  CheckInt64(-3000000001, Floor(-3000000000.5), 'floor(-3e9-0.5) golden');
+  CheckInt64(-3000000000, Ceil(-3000000000.5), 'ceil(-3e9-0.5) golden');
+  CheckInt64(4294967296, Floor(4294967296.7), 'floor(2^32+0.7) golden');
+  CheckInt64(2147483649, Ceil(2147483648.2), 'ceil(2^31+0.2) golden');
+  CheckInt64(-9200000000000000000, Floor(-9.2e18), 'floor(-9.2e18) golden');
+  CheckInt64(9200000000000000000, Ceil(9.2e18), 'ceil(9.2e18) golden');
   CheckInt64(1, Factorial(0), 'factorial(0) golden');
   CheckInt64(120, Factorial(5), 'factorial(5) golden');
   CheckInt64(2432902008176640000, Factorial(20), 'factorial(20) golden');
@@ -257,6 +266,24 @@ begin
     on E: EMathError do
       Check(True, 'gamma(-2) raises');
   end;
+  { negative integers beyond 32 bits are poles too (CPython 3.12.13:
+    gamma/lgamma(-3e9) and (-2^32) raise ValueError: math domain error) }
+  try
+    Gamma(-3e9);
+    Check(False, 'gamma(-3e9) raises (no exception)');
+  except
+    on E: EMathError do
+      Check(E.Message = 'math domain error', 'gamma(-3e9) raises');
+  end;
+  try
+    LGamma(-4294967296.0);
+    Check(False, 'lgamma(-2^32) raises (no exception)');
+  except
+    on E: EMathError do
+      Check(E.Message = 'math domain error', 'lgamma(-2^32) raises');
+  end;
+  CheckNear(-62465634398.439644, LGamma(-3000000000.5),
+    'lgamma(-3e9-0.5) golden');
   try
     Lgamma(0);
     Check(False, 'lgamma(0) raises (no exception)');
