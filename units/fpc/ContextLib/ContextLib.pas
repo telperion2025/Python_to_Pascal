@@ -8,7 +8,7 @@ unit ContextLib;
   (enter_context, push, callback, pop_all, close, LIFO
   unwinding with suppression and pending-raise semantics),
   closing, suppress (issubclass-based, via the Pascal
-  class-parent chain), and nullcontext. RunContext is a
+  class-parent chain), nullcontext, and chdir. RunContext is a
   documented Pascal-ergonomic helper transliterating the
   with-statement protocol (enter/body/exit with suppression
   and re-raise).
@@ -34,7 +34,10 @@ unit ContextLib;
     state for the with machinery to re-raise from);
     exception __context__ chaining is not reproduced.
   - EnterContext(nil) raises EContextError with CPython's
-    TypeError message for NoneType. }
+    TypeError message for NoneType.
+  - chdir raises EContextError with an "[Errno N] <strerror>:
+    '<path>'" message where CPython raises an OSError
+    subclass (FileNotFoundError and so on). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -128,6 +131,19 @@ type
     constructor Create(EnterResult: Pointer = nil);
     function Enter: Pointer; override;
     function Exit(const Exc: TContextExcInfo): Boolean; override;
+  end;
+
+  { contextlib.chdir: reentrant (a stack of saved
+    directories), not thread-safe, as in CPython }
+  TChdir = class(TAbstractContextManager)
+  private
+    FPath: string;
+    FOldCwd: array of string;
+  public
+    constructor Create(const APath: string);
+    function Enter: Pointer; override;
+    function Exit(const Exc: TContextExcInfo): Boolean; override;
+    property Path: string read FPath;
   end;
 
 function EmptyExcInfo: TContextExcInfo;
@@ -393,6 +409,45 @@ end;
 
 function TNullContext.Exit(const Exc: TContextExcInfo): Boolean;
 begin
+  Result := False;
+end;
+
+{ ---- chdir ---- }
+
+procedure ChdirOrRaise(const Path: string);
+var
+  Err: Integer;
+begin
+  if not SetCurrentDir(Path) then
+  begin
+    Err := GetLastOSError;
+    raise EContextError.Create(Format('[Errno %d] %s: ''%s''',
+      [Err, SysErrorMessage(Err), Path]));
+  end;
+end;
+
+constructor TChdir.Create(const APath: string);
+begin
+  inherited Create;
+  FPath := APath;
+  FOldCwd := nil;
+end;
+
+function TChdir.Enter: Pointer;
+begin
+  SetLength(FOldCwd, Length(FOldCwd) + 1);
+  FOldCwd[High(FOldCwd)] := GetCurrentDir;
+  ChdirOrRaise(FPath);
+  Result := nil;
+end;
+
+function TChdir.Exit(const Exc: TContextExcInfo): Boolean;
+var
+  Old: string;
+begin
+  Old := FOldCwd[High(FOldCwd)];
+  SetLength(FOldCwd, Length(FOldCwd) - 1);
+  ChdirOrRaise(Old);
   Result := False;
 end;
 

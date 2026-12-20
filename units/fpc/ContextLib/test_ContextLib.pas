@@ -1,7 +1,9 @@
 program test_ContextLib;
 
 { Console test runner for ContextLib. Expected values from
-  real CPython 3.12 contextlib probed 2026-12-12. Exits 0 on
+  real CPython 3.12 contextlib probed 2026-12-12, plus
+  1500 recorded ExitStack scripts in contextlib_goldens.inc
+  (src/contextlib_goldens.py). Exits 0 on
   success, 1 on failure. }
 
 {$mode objfpc}{$H+}
@@ -169,6 +171,322 @@ var
   SentinelObj: TObject;
   Info: TContextExcInfo;
 
+{$I contextlib_goldens.inc}
+
+type
+  EPyValueError = class(Exception);
+  EPyLookupError = class(Exception);
+  EPyKeyError = class(EPyLookupError);
+  EPyIndexError = class(EPyLookupError);
+  EPyTypeError = class(Exception);
+
+  TClLog = class
+    Lines: TStringArray;
+    procedure Add(const S: string);
+  end;
+
+  TClScriptFn = class
+    Log: TClLog;
+    Ident: string;
+    Beh: string;
+    function ExitFn(const Exc: TContextExcInfo): Boolean;
+    procedure Cb(Arg: Pointer);
+  end;
+
+  TClBody = class
+    ClassName_: string;
+    procedure Run(Arg, Entered: Pointer);
+  end;
+
+function ClPyClass(const Name: string): TClass;
+begin
+  if Name = 'ValueError' then
+    Result := EPyValueError
+  else if Name = 'LookupError' then
+    Result := EPyLookupError
+  else if Name = 'KeyError' then
+    Result := EPyKeyError
+  else if Name = 'IndexError' then
+    Result := EPyIndexError
+  else if Name = 'TypeError' then
+    Result := EPyTypeError
+  else
+    Result := Exception;
+end;
+
+function ClPyName(C: TClass): string;
+begin
+  if C = EPyValueError then
+    Result := 'ValueError'
+  else if C = EPyLookupError then
+    Result := 'LookupError'
+  else if C = EPyKeyError then
+    Result := 'KeyError'
+  else if C = EPyIndexError then
+    Result := 'IndexError'
+  else if C = EPyTypeError then
+    Result := 'TypeError'
+  else
+    Result := C.ClassName;
+end;
+
+function ClExcText(const Exc: TContextExcInfo): string;
+begin
+  if not Exc.HasExc then
+    Result := 'None'
+  else
+    Result := ClPyName(Exc.ExcClass) + '(' + Exc.ExcMessage + ')';
+end;
+
+procedure TClLog.Add(const S: string);
+begin
+  SetLength(Lines, Length(Lines) + 1);
+  Lines[High(Lines)] := S;
+end;
+
+procedure ClRaise(const Beh, Msg: string);
+begin
+  raise TExceptionClass(ClPyClass(Copy(Beh, 2, MaxInt))).Create(Msg);
+end;
+
+function TClScriptFn.ExitFn(const Exc: TContextExcInfo): Boolean;
+begin
+  Log.Add('f' + Ident + ':' + ClExcText(Exc));
+  if Beh = 's' then
+    Exit(True);
+  if Copy(Beh, 1, 1) = 'x' then
+    ClRaise(Beh, 'f' + Ident);
+  Result := False;
+end;
+
+procedure TClScriptFn.Cb(Arg: Pointer);
+begin
+  Log.Add('c' + Ident);
+  if Copy(Beh, 1, 1) = 'x' then
+    ClRaise(Beh, 'c' + Ident);
+end;
+
+procedure TClBody.Run(Arg, Entered: Pointer);
+begin
+  if ClassName_ <> 'ok' then
+    raise TExceptionClass(ClPyClass(ClassName_)).Create('body');
+end;
+
+function ClSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  if S = '' then
+    Exit;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+procedure TestGoldens;
+var
+  N, J, P: Integer;
+  Log: TClLog;
+  Owned: array of TObject;
+  Popped: array of TExitStack;
+  Stacks: array of TExitStack;
+  Stack, Inner: TExitStack;
+  Ops, F, Expected: TStringArray;
+  Fn: TClScriptFn;
+  Classes_: array of TClass;
+  Body: TClBody;
+  Got: string;
+
+  procedure Own(O: TObject);
+  begin
+    SetLength(Owned, Length(Owned) + 1);
+    Owned[High(Owned)] := O;
+  end;
+
+  function Top: TExitStack;
+  begin
+    Result := Stacks[High(Stacks)];
+  end;
+
+begin
+  for N := 0 to ClGoldenCount - 1 do
+  begin
+    Log := TClLog.Create;
+    Owned := nil;
+    Popped := nil;
+    Stack := TExitStack.Create;
+    Own(Stack);
+    SetLength(Stacks, 1);
+    Stacks[0] := Stack;
+    Body := TClBody.Create;
+    Own(Body);
+    Body.ClassName_ := ClGoldenBody[N];
+    Ops := ClSplit(ClGoldenOps[N], #2);
+    Expected := ClSplit(ClGoldenExpected[N], #2);
+    try
+      try
+        { the with body: setup ops, then the body statement }
+        for J := 0 to High(Ops) do
+        begin
+          F := ClSplit(Ops[J], #1);
+          if (F[0] = 'F') or (F[0] = 'C') then
+          begin
+            Fn := TClScriptFn.Create;
+            Own(Fn);
+            Fn.Log := Log;
+            Fn.Ident := F[1];
+            Fn.Beh := F[2];
+            if F[0] = 'F' then
+              Top.Push(@Fn.ExitFn)
+            else
+              Top.Callback(@Fn.Cb, nil);
+          end
+          else if F[0] = 'S' then
+          begin
+            SetLength(Classes_, Length(F) - 1);
+            for P := 1 to High(F) do
+              Classes_[P - 1] := ClPyClass(F[P]);
+            Own(TSuppress.Create(Classes_));
+            Top.EnterContext(TSuppress(Owned[High(Owned)]));
+          end
+          else if F[0] = 'N' then
+          begin
+            Own(TNullContext.Create);
+            Top.EnterContext(TNullContext(Owned[High(Owned)]));
+          end
+          else if F[0] = 'I' then
+          begin
+            Inner := TExitStack.Create;
+            Own(Inner);
+            SetLength(Stacks, Length(Stacks) + 1);
+            Stacks[High(Stacks)] := Inner;
+          end
+          else if F[0] = ']' then
+          begin
+            Inner := Top;
+            SetLength(Stacks, Length(Stacks) - 1);
+            Top.EnterContext(Inner);
+          end
+          else if F[0] = 'P' then
+          begin
+            SetLength(Popped, Length(Popped) + 1);
+            Popped[High(Popped)] := Top.PopAll;
+            Own(Popped[High(Popped)]);
+          end;
+        end;
+        RunContext(Stack, @Body.Run, nil);
+        Log.Add('OK');
+      except
+        on E: Exception do
+          Log.Add('RAISE ' + ClPyName(E.ClassType) + '(' +
+            E.Message + ')');
+      end;
+      for P := 0 to High(Popped) do
+      begin
+        try
+          Popped[P].Close;
+          Log.Add('CLOSE OK');
+        except
+          on E: Exception do
+            Log.Add('CLOSE RAISE ' + ClPyName(E.ClassType) + '(' +
+              E.Message + ')');
+        end;
+      end;
+      Got := '';
+      for J := 0 to High(Log.Lines) do
+      begin
+        if J > 0 then
+          Got := Got + #2;
+        Got := Got + Log.Lines[J];
+      end;
+      CheckStr(ClGoldenExpected[N], Got, Format('golden %d', [N]));
+      Check(Length(Expected) = Length(Log.Lines),
+        Format('golden %d log length', [N]));
+    finally
+      for J := High(Owned) downto 0 do
+        Owned[J].Free;
+      Log.Free;
+    end;
+  end;
+end;
+
+
+procedure TestChdir;
+{ Sequence and results from CPython 3.12.13 contextlib.chdir
+  (2026-12-20): c = chdir(abs A), d = chdir('B') relative. }
+var
+  Root, Orig: string;
+  C, D: TChdir;
+  Msg: string;
+  Raised: Boolean;
+
+  function Rel: string;
+  var
+    Cur: string;
+  begin
+    Cur := ExcludeTrailingPathDelimiter(GetCurrentDir);
+    if Cur = Root then
+      Result := '.'
+    else
+      Result := ExtractFileName(Cur);
+  end;
+
+begin
+  Orig := GetCurrentDir;
+  Root := ExcludeTrailingPathDelimiter(ExpandFileName(
+    IncludeTrailingPathDelimiter(GetTempDir) + 'ctxlib_chdir_test'));
+  ForceDirectories(Root + DirectorySeparator + 'A');
+  ForceDirectories(Root + DirectorySeparator + 'B');
+  SetCurrentDir(Root);
+  Root := ExcludeTrailingPathDelimiter(GetCurrentDir);
+  C := TChdir.Create(Root + DirectorySeparator + 'A');
+  D := TChdir.Create('B');
+  try
+    Check(C.Enter = nil, 'chdir enter returns None golden');
+    CheckStr('A', Rel, 'chdir enter golden');
+    Raised := False;
+    Msg := '';
+    try
+      D.Enter;
+    except
+      on E: EContextError do
+      begin
+        Raised := True;
+        Msg := E.Message;
+      end;
+    end;
+    Check(Raised, 'chdir relative from A raises golden');
+{$IFDEF UNIX}
+    CheckStr('[Errno 2] No such file or directory: ''B''', Msg,
+      'chdir error msg golden');
+{$ENDIF}
+    CheckStr('A', Rel, 'chdir failed enter keeps cwd golden');
+    Check(not C.Exit(EmptyExcInfo), 'chdir exit returns False golden');
+    CheckStr('.', Rel, 'chdir exit restores golden');
+    D.Enter;
+    CheckStr('B', Rel, 'chdir relative enter golden');
+    C.Enter;
+    CheckStr('A', Rel, 'chdir reenter golden');
+    C.Exit(EmptyExcInfo);
+    CheckStr('B', Rel, 'chdir nested exit golden');
+    D.Exit(EmptyExcInfo);
+    CheckStr('.', Rel, 'chdir outer exit golden');
+  finally
+    C.Free;
+    D.Free;
+    SetCurrentDir(Orig);
+    RemoveDir(Root + DirectorySeparator + 'A');
+    RemoveDir(Root + DirectorySeparator + 'B');
+    RemoveDir(Root);
+  end;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -333,6 +651,9 @@ begin
 
   Probe.Free;
   Log.Free;
+
+  TestGoldens;
+  TestChdir;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

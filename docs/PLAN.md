@@ -978,6 +978,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   catch_warnings(record=True) without an 'always' filter; 1500 scripted
   CPython 3.12.13-recorded goldens (src/warnings_goldens.py); 1537/1537
   tests; warnings promoted from usable to solid.
+  **Contextlib depth pass 2026-12-20**: contextlib.chdir translated;
+  1500 CPython 3.12.13-recorded ExitStack scripts (src/contextlib_goldens.py)
+  covering suppression, pending-raise replacement, nested stacks and pop_all,
+  all matched by the existing transliteration; 3042/3042 tests; contextlib
+  promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 
