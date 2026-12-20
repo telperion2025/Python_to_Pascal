@@ -2,7 +2,8 @@ program test_Warnings;
 
 { Console test runner for Warnings. Expected values from
   real CPython 3.12 warnings probed 2026-12-12. Exits 0 on
-  success, 1 on failure. }
+  success, 1 on failure. TestGoldens replays
+  src/warnings_goldens.py (CPython 3.12.13). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -50,6 +51,138 @@ end;
 procedure ResetCatch;
 begin
   Caught := False; EMsg := ''; EClass := '';
+end;
+
+
+{$I warnings_goldens.inc}
+
+function WnSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+function WnCat(const Name: string): TClass;
+begin
+  if Name = 'UserWarning' then Result := EUserWarning
+  else if Name = 'DeprecationWarning' then Result := EDeprecationWarning
+  else if Name = 'RuntimeWarning' then Result := ERuntimeWarning
+  else if Name = 'FutureWarning' then Result := EFutureWarning
+  else if Name = 'PendingDeprecationWarning' then
+    Result := EPendingDeprecationWarning
+  else if Name = 'ImportWarning' then Result := EImportWarning
+  else Result := EWarning;
+end;
+
+procedure TestGoldens;
+var
+  I, J, K, Depth, Mark: Integer;
+  Ops, Op, Exp: TStringArray;
+  G: TWarnRegistry;
+  GOut: TStringStream;
+  Got, Mods, R: string;
+  Stack: array[0..7] of TCatchWarnings;
+  StackStart: array[0..7] of Integer;
+  StackRec: array[0..7] of Boolean;
+  Consumed: array of Boolean;
+  Rec: TWarningRecord;
+  NoExc: TContextExcInfo;
+begin
+  FillChar(NoExc, SizeOf(NoExc), 0);
+  for I := 0 to WnGoldenCount - 1 do
+  begin
+    G := TWarnRegistry.Create;
+    GOut := TStringStream.Create('');
+    G.OutputStream := GOut;
+    Depth := 0;
+    Consumed := nil;
+    Got := '';
+    try
+      Ops := WnSplit(WnGoldenOps[I], #2);
+      for J := 0 to High(Ops) do
+      begin
+        Op := WnSplit(Ops[J], #1);
+        R := '';
+        case Op[0][1] of
+          'F': G.FilterWarningsStr(Op[1], WnCat(Op[3]), Op[2], Op[4],
+                 StrToInt(Op[5]), Op[6] = '1');
+          'S': G.FilterWarningsStr(Op[1], WnCat(Op[2]), '', '',
+                 StrToInt(Op[3]), Op[4] = '1');
+          'R': G.ResetFilters;
+          'C':
+            begin
+              Stack[Depth] := TCatchWarnings.Create(G, Op[1] = '1');
+              StackRec[Depth] := Op[1] = '1';
+              StackStart[Depth] := G.RecordCount;
+              Stack[Depth].Enter;
+              Inc(Depth);
+            end;
+          'E':
+            begin
+              Dec(Depth);
+              Stack[Depth].Exit(NoExc);
+              Stack[Depth].Free;
+              if StackRec[Depth] then
+              begin
+                SetLength(Consumed, G.RecordCount);
+                for K := StackStart[Depth] to G.RecordCount - 1 do
+                  if not Consumed[K] then
+                  begin
+                    Consumed[K] := True;
+                    Rec := G.GetRecord(K);
+                    if R <> '' then
+                      R := R + '|';
+                    R := R + Format('%s: %s (%s:%d)', [Rec.CategoryName,
+                      Rec.Message, Rec.Filename, Rec.Lineno]);
+                  end;
+              end;
+            end;
+        else
+          begin
+            Mods := Op[5];
+            if Mods = #0 then
+              Mods := '';
+            Mark := GOut.Size;
+            try
+              if Op[0] = 'W' then
+                G.Warn(Op[1], WnCat(Op[2]), Op[3], StrToInt(Op[4]), Mods)
+              else
+                G.WarnExplicit(Op[1], WnCat(Op[2]), Op[3], StrToInt(Op[4]),
+                  Mods);
+              R := Copy(GOut.DataString, Mark + 1, MaxInt);
+            except
+              on E: EWarning do
+                R := 'raise ' + CategoryDisplayName(E.ClassType) + ': ' +
+                  E.Message;
+            end;
+          end;
+        end;
+        if J > 0 then
+          Got := Got + #2;
+        Got := Got + R;
+      end;
+    finally
+      while Depth > 0 do
+      begin
+        Dec(Depth);
+        Stack[Depth].Exit(NoExc);
+        Stack[Depth].Free;
+      end;
+      G.OutputStream := nil;
+      GOut.Free;
+      G.Free;
+    end;
+    CheckStr(WnGoldenExpected[I], Got, Format('golden %d', [I]));
+  end;
 end;
 
 begin
@@ -239,6 +372,8 @@ begin
 
   Reg.Free;
   OutStream.Free;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

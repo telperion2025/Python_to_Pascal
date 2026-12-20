@@ -972,6 +972,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   sorted(rglob('*')) PurePath component order; 600 CPython
   3.12.13-recorded goldens (src/zipapp_goldens.py); 621/621 tests;
   zipapp promoted from usable to solid.
+  **Warnings registry pass 2026-12-20**: warn_explicit registries follow
+  _warnings.c (filters-version reset, once/module (text, category) keys,
+  registry=None), case-sensitive module patterns, filter dedup,
+  catch_warnings(record=True) without an 'always' filter; 1500 scripted
+  CPython 3.12.13-recorded goldens (src/warnings_goldens.py); 1537/1537
+  tests; warnings promoted from usable to solid.
 
 ## Roadmap priorities (2026-12-11 review)
 

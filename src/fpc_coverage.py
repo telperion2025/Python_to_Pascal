@@ -130,7 +130,7 @@ REPO_MODULES = {
     "fileinput": ("FileInput", "subset", "lazy iteration state machine + inplace + module state; hooks via GzipX; 800 scripted CPython goldens"),
     "reprlib": ("ReprLib", "subset", "Repr over the full value model (tuple/set/frozenset/bytes/datetime) and TJsonValue; no array/deque kinds; see NOTICE"),
     "operator": ("PyOperator", "subset", "all operators incl. bitwise/in-place over TJsonValue; methodcaller via a method registry (list/dict/str built-ins); no str %-formatting; see NOTICE"),
-    "warnings": ("Warnings", "subset", "filter registry + actions + catch recording; explicit call-site params; see NOTICE"),
+    "warnings": ("Warnings", "subset", "filter list + _warnings.c registries (versioned) + catch recording; explicit call-site params; 1500 CPython goldens"),
     "abc": ("Abc", "subset", "virtual subclass registries + cache token; abstractness compile-time; see NOTICE"),
     "enum": ("Enum", "subset", "Enum/IntEnum/StrEnum/Flag/IntFlag model over TJsonValue; explicit Define API; see NOTICE"),
     "copyreg": ("CopyReg", "subset", "reduction dispatch table + extension registry; see NOTICE"),
@@ -173,7 +173,7 @@ for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextvars csv difflib filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
-        stringprep struct textwrap timeit tomllib urllib wave zipapp""",
+        stringprep struct textwrap timeit tomllib urllib warnings wave zipapp""",
     "usable": """abc array ast code codecs concurrent
         contextlib copy copyreg dataclasses datetime dbm decimal
         email encodings enum
@@ -181,7 +181,7 @@ for _label, _mods in {
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading
-        typing warnings wsgiref xml zipfile zoneinfo""",
+        typing wsgiref xml zipfile zoneinfo""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale
         multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib
         traceback weakref xmlrpc zipimport""",
