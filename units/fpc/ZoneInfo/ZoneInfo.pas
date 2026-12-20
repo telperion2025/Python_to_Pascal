@@ -1017,6 +1017,7 @@ begin
   Result.Time.Microsecond := Microsecond;
   Result.HasTz := False;
   Result.OffsetSeconds := 0;
+  Result.OffsetMicroseconds := 0;
 end;
 
 function FindTrans(const Z: TZoneInfo; Ts: Int64;
@@ -1115,6 +1116,7 @@ begin
   Result.Local := ZoneInfoDateTimeFromWallSeconds(LocalWall, 0);
   Result.Local.HasTz := True;
   Result.Local.OffsetSeconds := Info.UtcOffSec;
+  Result.Local.OffsetMicroseconds := 0;
   Result.Info := Info;
   Result.Fold := Fold;
 end;

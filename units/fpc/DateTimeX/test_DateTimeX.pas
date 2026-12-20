@@ -2,13 +2,17 @@ program test_DateTimeX;
 
 { Console test runner for the DateTimeX unit.
   Golden values were generated from real CPython 3.12 (datetime) on
-  2026-12-06. Exits 0 on success, 1 on failure. }
+  2026-12-06; datetime_goldens.inc holds 4000 more recorded from
+  CPython 3.12.13 by src/datetime_goldens.py (2026-12-20).
+  Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, DateTimeX;
+  SysUtils, DateTimeX, Json;
+
+{$I datetime_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -29,6 +33,180 @@ procedure CheckStr(const Expected, Actual: string;
 begin
   Check(Expected = Actual, What +
     Format(' (expected [%s], got [%s])', [Expected, Actual]));
+end;
+
+{ ---- CPython goldens (src/datetime_goldens.py) ---- }
+
+function DtField(const S: string; Index: Integer; Sep: Char): string;
+var
+  I, N, Start: Integer;
+begin
+  N := 0;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      if N = Index then
+        Exit(Copy(S, Start, I - Start));
+      Inc(N);
+      Start := I + 1;
+    end;
+  Result := '';
+end;
+
+function DtFieldCount(const S: string; Sep: Char): Integer;
+var
+  I: Integer;
+begin
+  Result := 1;
+  for I := 1 to Length(S) do
+    if S[I] = Sep then
+      Inc(Result);
+end;
+
+function DtInt(const S: string; Index: Integer): Int64;
+begin
+  Result := StrToInt64(DtField(S, Index, ','));
+end;
+
+function DtParseDT(const S: string): TDateTimeRec;
+begin
+  if DtFieldCount(S, ',') = 8 then
+    Result := DateTimeWithOffset(DtInt(S, 0), DtInt(S, 1), DtInt(S, 2),
+      DtInt(S, 3), DtInt(S, 4), DtInt(S, 5), DtInt(S, 6), DtInt(S, 7))
+  else
+    Result := DateTimeCreate(DtInt(S, 0), DtInt(S, 1), DtInt(S, 2),
+      DtInt(S, 3), DtInt(S, 4), DtInt(S, 5), DtInt(S, 6));
+end;
+
+function DtParseDate(const S: string): TDateRec;
+begin
+  Result := DateCreate(DtInt(S, 0), DtInt(S, 1), DtInt(S, 2));
+end;
+
+function DtParseTD(const S: string): TTimedelta;
+begin
+  Result := TimedeltaMake(DtInt(S, 0), DtInt(S, 1), DtInt(S, 2));
+end;
+
+function DtHexFloat(const S: string): Double;
+var
+  Bits: QWord;
+begin
+  Bits := QWord(StrToInt64('$' + S));
+  Move(Bits, Result, SizeOf(Result));
+end;
+
+function DtRun(const Op: string): string;
+var
+  Name, A1, A2: string;
+  D: TDateRec;
+  Parts: string;
+begin
+  Name := DtField(Op, 0, #1);
+  A1 := DtField(Op, 1, #1);
+  A2 := DtField(Op, 2, #1);
+  if Name = 'date' then
+    Result := DateIsoFormat(DateCreate(StrToInt(A1), StrToInt(A2),
+      StrToInt(DtField(Op, 3, #1))))
+  else if Name = 'dt' then
+    Result := DateTimeIsoFormat(DateTimeCreate(StrToInt(A1),
+      StrToInt(A2), StrToInt(DtField(Op, 3, #1)),
+      StrToInt(DtField(Op, 4, #1)), StrToInt(DtField(Op, 5, #1)),
+      StrToInt(DtField(Op, 6, #1)), StrToInt(DtField(Op, 7, #1))))
+  else if Name = 'cal' then
+  begin
+    D := DateCreate(StrToInt(A1), StrToInt(A2),
+      StrToInt(DtField(Op, 3, #1)));
+    Parts := DateFormat(D, '%G %V %u');
+    Result := Format('%d,%d,%d,%d,%d-%d-%d', [DateOrdinal(D),
+      DateWeekday(D), DateIsoweekday(D), DateDayOfYear(D),
+      StrToInt(DtField(Parts, 0, ' ')), StrToInt(DtField(Parts, 1, ' ')),
+      StrToInt(DtField(Parts, 2, ' '))]);
+  end
+  else if Name = 'ford' then
+    Result := DateIsoFormat(DateFromOrdinal(StrToInt(A1)))
+  else if Name = 'addd' then
+    Result := DateIsoFormat(DateAddDays(DateCreate(StrToInt(A1),
+      StrToInt(A2), StrToInt(DtField(Op, 3, #1))),
+      StrToInt64(DtField(Op, 4, #1))))
+  else if Name = 'ddiff' then
+    Result := IntToStr(DateDiffDays(DtParseDate(A1), DtParseDate(A2)))
+  else if Name = 'diso' then
+    Result := DateIsoFormat(DateFromIsoFormat(A1))
+  else if Name = 'dtiso' then
+    Result := DateTimeIsoFormat(DateTimeFromIsoFormat(A1))
+  else if Name = 'dtadd' then
+    Result := DateTimeIsoFormat(DateTimeAddTimedelta(DtParseDT(A1),
+      DtParseTD(A2)))
+  else if Name = 'dtsub' then
+    Result := DateTimeIsoFormat(DateTimeSubTimedelta(DtParseDT(A1),
+      DtParseTD(A2)))
+  else if Name = 'dtdiff' then
+    Result := TimedeltaToString(DateTimeDiff(DtParseDT(A1),
+      DtParseDT(A2)))
+  else if Name = 'utc' then
+    Result := DateTimeIsoFormat(DateTimeToUtc(DtParseDT(A1)))
+  else if Name = 'off' then
+    Result := DateTimeIsoFormat(DateTimeWithOffset(2000, 1, 1, 0, 0, 0,
+      0, StrToInt(A1)))
+  else if Name = 'td' then
+    Result := TimedeltaToString(DtParseTD(A1))
+  else if Name = 'tdmul' then
+    Result := TimedeltaToString(TimedeltaMulInt(DtParseTD(A1),
+      StrToInt64(A2)))
+  else if Name = 'tdmulf' then
+    Result := TimedeltaToString(TimedeltaMulFloat(DtParseTD(A1),
+      DtHexFloat(A2)))
+  else if Name = 'tddivf' then
+    Result := TimedeltaToString(TimedeltaDivFloat(DtParseTD(A1),
+      DtHexFloat(A2)))
+  else if Name = 'tdtot' then
+    Result := PythonFloatRepr(TimedeltaTotalSeconds(DtParseTD(A1)))
+  else if Name = 'tdadd' then
+    Result := TimedeltaToString(TimedeltaAdd(DtParseTD(A1),
+      DtParseTD(A2)))
+  else if Name = 'tdsub' then
+    Result := TimedeltaToString(TimedeltaSub(DtParseTD(A1),
+      DtParseTD(A2)))
+  else if Name = 'tdneg' then
+    Result := TimedeltaToString(TimedeltaNeg(DtParseTD(A1)))
+  else if Name = 'tdabs' then
+    Result := TimedeltaToString(TimedeltaAbs(DtParseTD(A1)))
+  else if Name = 'tdcmp' then
+    Result := IntToStr(TimedeltaCompare(DtParseTD(A1), DtParseTD(A2)))
+  else if Name = 'ftime' then
+    Result := DateTimeFormat(DtParseDT(A1), A2)
+  else if Name = 'fdate' then
+    Result := DateFormat(DtParseDate(A1), A2)
+  else if Name = 'ptime' then
+    Result := DateTimeIsoFormat(DateTimeParse(A1, A2))
+  else
+    Result := 'unknown op ' + Name;
+end;
+
+procedure TestGoldens;
+var
+  N: Integer;
+  Got: string;
+begin
+  for N := 0 to DtGoldenCount - 1 do
+  begin
+    try
+      Got := DtRun(DtGoldenOps[N]);
+    except
+      on E: EDateTimeError do
+        Got := 'ERR ' + E.Message;
+      on E: Exception do
+        Got := 'EXC ' + E.ClassName + ': ' + E.Message;
+    end;
+    if Got <> DtGoldenExpected[N] then
+      Check(False, Format('golden %d %s (expected [%s], got [%s])',
+        [N, StringReplace(DtGoldenOps[N], #1, ' ', [rfReplaceAll]),
+         DtGoldenExpected[N], Got]))
+    else
+      Check(True, '');
+  end;
 end;
 
 function S(const DT: TDateTimeRec): string;
@@ -121,7 +299,7 @@ begin
     DateTimeFormat(DateTimeCreate(2023, 2, 3, 4, 5, 6), 
       '%Y-%m-%d %H:%M:%S %A %B %j %p %I'),
     'strftime golden') ;
-  Check(DateFormat(DateCreate(42, 1, 2), '%Y') = '0042',
+  Check(DateFormat(DateCreate(42, 1, 2), '%Y') = '42',
     'strftime year pad golden');
   DT := DateTimeParse('2023-02-03 04:05:06', '%Y-%m-%d %H:%M:%S');
   Check(S(DT) = '2023-02-03T04:05:06', 'strptime basic golden');
@@ -171,7 +349,7 @@ begin
     Check(False, 'bad month raises (no exception)');
   except
     on E: EDateTimeError do
-      Check(E.Message = 'month must be in 1..12, not 13',
+      Check(E.Message = 'month must be in 1..12',
         'bad month raises');
   end;
   try
@@ -179,8 +357,7 @@ begin
     Check(False, 'bad day raises (no exception)');
   except
     on E: EDateTimeError do
-      Check(E.Message =
-        'day 29 must be in range 1..28 for month 2 in year 2023',
+      Check(E.Message = 'day is out of range for month',
         'bad day raises');
   end;
   try
@@ -188,7 +365,7 @@ begin
     Check(False, 'bad year raises (no exception)');
   except
     on E: EDateTimeError do
-      Check(E.Message = 'year must be in 1..9999, not 0',
+      Check(E.Message = 'year 0 is out of range',
         'bad year raises');
   end;
   try
@@ -196,7 +373,7 @@ begin
     Check(False, 'bad hour raises (no exception)');
   except
     on E: EDateTimeError do
-      Check(E.Message = 'hour must be in 0..23, not 24',
+      Check(E.Message = 'hour must be in 0..23',
         'bad hour raises');
   end;
   try
@@ -213,7 +390,7 @@ begin
     Check(False, 'iso bad month raises (no exception)');
   except
     on E: EDateTimeError do
-      Check(E.Message = 'month must be in 1..12, not 13',
+      Check(E.Message = 'month must be in 1..12',
         'iso bad month raises');
   end;
   try
@@ -282,8 +459,11 @@ begin
     Check(False, 'date overflow raises (no exception)');
   except
     on E: EDateTimeError do
-      Check(E.Message = 'result out of range', 'date overflow raises');
+      Check(E.Message = 'date value out of range',
+        'date overflow raises');
   end;
+
+  TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

@@ -1007,6 +1007,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   error for timedeltas past the Int64-microsecond range; 1536 CPython
   3.12.13-recorded dumps (src/pickle_tree_goldens.py); 7063/7063 tests;
   pickle promoted from usable to solid.
+  **Datetime depth pass 2026-12-20**: 4000 CPython 3.12.13-recorded
+  cases (src/datetime_goldens.py) found 1240 divergences; fixed by
+  translating _datetimemodule.c (range checks and messages, ord_to_ymd,
+  normalize_datetime, BigNum-exact timedelta scaling and total_seconds,
+  aware subtraction, parse_isoformat_date/_time incl. ISO week dates)
+  and _strptime.py over the Re unit; strftime follows glibc's C locale.
+  4066/4066 tests. Stays usable until now()/timestamps/replace/combine
+  land.
 
 ## Roadmap priorities (2026-12-11 review)
 
