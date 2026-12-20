@@ -1032,7 +1032,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   op by op with .dir/.dat/.bak snapshots; Shelf closed-shelf and
   writeback-cache behaviour now follows shelve.py. 918/918 tests; dbm and
   shelve promoted from usable to solid.
-
+  **Encodings depth pass 2026-12-20**: the 20 missing single-byte
+  charmaps added (src/encodings_tables.py generates all 68 tables, their
+  registrations and the alias table); CJK encode error handlers,
+  stateful incremental codecs and the iso2022/hz decoders translated
+  from the C; 5000 CPython 3.12.13 goldens (src/encodings_goldens.py).
+  5109/5109 tests; encodings promoted from usable to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
