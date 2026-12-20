@@ -20,6 +20,11 @@ unit IterUtils;
     - starmap applies its binary function to the first two elements
       of each item.
     - Errors map to EIterError with CPython 3.12 message strings.
+    - groupby compares keys by value; CPython's identity shortcut
+      (the same NaN object twice is one group) has no Double
+      equivalent, so a NaN key always starts a new group.
+    - BatchedStrict is batched(strict=True) from CPython 3.13, an
+      addition beyond the 3.12 API.
 
   Layers: this unit is entirely portable core. The FPC veneer is deferred.
   Down-port seams:
@@ -128,13 +133,20 @@ procedure CountN(Start, Step: Double; N: Integer;
   out Result: TDoubleArray);
 var
   I: Integer;
+  Cnt: Double;
 begin
   Result := nil;
   if N <= 0 then
     Exit;
   SetLength(Result, N);
+  { count_next (slow mode): return cnt, then cnt = cnt + step, so
+    floats accumulate by repeated addition }
+  Cnt := Start;
   for I := 0 to N - 1 do
-    Result[I] := Start + Step * I;
+  begin
+    Result[I] := Cnt;
+    Cnt := Cnt + Step;
+  end;
 end;
 
 procedure CycleN(const A: array of Double; N: Integer;
@@ -598,13 +610,18 @@ end;
 
 // ---- Islice ----------------------------------------------------------------------
 
-procedure CheckIsliceIndices(Start, Stop, Step: Integer;
-  CheckStep: Boolean);
+{ islice_new argument checks, in CPython's order: a stop of -1
+  (PyNumber_AsSsize_t's error value) gets the "Stop argument"
+  message; other negative indices get the "Indices" message }
+procedure CheckIsliceIndices(Start, Stop, Step: Integer);
 begin
-  if (Start < 0) or (Stop < 0) then
+  if Stop = -1 then
+    raise EIterError.Create(
+      'Stop argument for islice() must be None or an integer: 0 <= x <= sys.maxsize.');
+  if (Start < 0) or (Stop < -1) then
     raise EIterError.Create(
       'Indices for islice() must be None or an integer: 0 <= x <= sys.maxsize.');
-  if CheckStep and (Step <= 0) then
+  if Step < 1 then
     raise EIterError.Create(
       'Step for islice() must be a positive integer or None.');
 end;
@@ -614,7 +631,7 @@ procedure IsliceRange(const A: array of Double;
 var
   I: Integer;
 begin
-  CheckIsliceIndices(Start, Stop, Step, True);
+  CheckIsliceIndices(Start, Stop, Step);
   Result := nil;
   I := Start;
   while I < Stop do
@@ -660,7 +677,7 @@ var
 begin
   Copies := nil;
   if N < 0 then
-    raise EIterError.Create('tee count must be non-negative');
+    raise EIterError.Create('n must be >= 0');
   SetLength(Copies, N);
   for I := 0 to N - 1 do
   begin

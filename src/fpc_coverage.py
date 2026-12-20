@@ -92,7 +92,7 @@ REPO_MODULES = {
     "concurrent": ("Futures", "subset", "ThreadPoolExecutor/Future/wait/as_completed; no ProcessPoolExecutor"),
     "hmac": ("HashLib", "subset", "HMAC + compare_digest over THashState"),
     "io": ("StreamX", "subset", "byte streams; not full Python IO hierarchy"),
-    "itertools": ("IterUtils", "subset", "eager materialised; infinite/lazy forms bounded"),
+    "itertools": ("IterUtils", "subset", "eager materialised over Double arrays; infinite/lazy forms bounded; 3000 CPython goldens"),
     "json": ("Json", "subset", "parse/dump core; documented gaps"),
     "logging": ("Logging", "subset", "core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info)"),
     "re": ("Re", "subset", "parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \\N names)"),
@@ -171,13 +171,13 @@ MATURITIES = ["solid", "usable", "experimental"]
 MATURITY = {}
 for _label, _mods in {
     "solid": """argparse base64 binascii bisect calendar cmath cmd collections colorsys configparser contextlib contextvars csv difflib enum filecmp fileinput fnmatch fractions
-        genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress json lzma math mimetypes netrc ntpath
+        genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shlex stat statistics string
         stringprep struct textwrap timeit tomllib urllib warnings wave zipapp""",
     "usable": """abc array ast code codecs concurrent
         copy copyreg dataclasses datetime dbm decimal
         email encodings
-        http inspect itertools logging
+        http inspect logging
         mailbox mmap numbers os pathlib pickle platform
         select selectors shelve shutil signal
         sqlite3 subprocess sysconfig tarfile tempfile threading
