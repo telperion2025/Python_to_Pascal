@@ -765,6 +765,25 @@ begin
     Result := Result + ' served';
 end;
 
+{ every request that a handler thread took has been closed }
+function AllClosed: Boolean;
+var
+  I, Open: Integer;
+begin
+  Open := 0;
+  Lock.Acquire;
+  try
+    for I := 0 to High(Logs) do
+      if Copy(Logs[I].Text, 1, 16) = 'process_request ' then
+        Inc(Open)
+      else if Logs[I].Text = 'close_request' then
+        Dec(Open);
+  finally
+    Lock.Release;
+  end;
+  Result := Open <= 0;
+end;
+
 procedure EndAll;
 var
   I: Integer;
@@ -776,6 +795,13 @@ begin
   begin
     Server.Shutdown;
     Over;
+  end;
+  { a server that does not wait for its threads must outlive them }
+  I := 0;
+  while (I < 500) and not AllClosed do
+  begin
+    Sleep(2);
+    Inc(I);
   end;
   FreeAndNil(Server);
   FreeAndNil(Taken);
