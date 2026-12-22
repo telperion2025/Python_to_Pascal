@@ -70,6 +70,10 @@ var
   Whitespace: string;
   Printable: string;
 
+const
+  { JSON arrays carrying this StringValue are Python tuples }
+  PyTupleTag = #0'tuple';
+
 type
   EStringTemplateError = class(EArgumentException);
 
@@ -162,6 +166,9 @@ type
 { Python str()/repr()/ascii() over TJsonValue (used by the
   Formatter conversions; also handy standalone). }
 function PythonStrOf(const V: TJsonValue): string;
+{ FPC addition: tuples as tagged JSON arrays (see PyTupleTag) }
+function PyTuple(const Items: array of TJsonValue): TJsonValue;
+function IsPyTuple(const V: TJsonValue): Boolean;
 function PythonReprOf(const V: TJsonValue): string;
 function PythonAsciiOf(const V: TJsonValue): string;
 function PythonReprStr(const S: string): string;
@@ -913,6 +920,38 @@ begin
   Result := PythonReprStrCore(S, True);
 end;
 
+{ FPC addition: a JSON array whose StringValue is PyTupleTag stands for
+  a Python tuple (repr with parentheses, a trailing comma for one item,
+  type name 'tuple'). }
+function PyTuple(const Items: array of TJsonValue): TJsonValue;
+begin
+  Result := JsonArray(Items);
+  Result.StringValue := PyTupleTag;
+end;
+
+function IsPyTuple(const V: TJsonValue): Boolean;
+begin
+  Result := (V.Kind = jkArray) and (V.StringValue = PyTupleTag);
+end;
+
+function SeqOpen(const V: TJsonValue): string;
+begin
+  if IsPyTuple(V) then
+    Result := '('
+  else
+    Result := '[';
+end;
+
+function SeqClose(const V: TJsonValue): string;
+begin
+  if not IsPyTuple(V) then
+    Result := ']'
+  else if Length(V.Items) = 1 then
+    Result := ',)'
+  else
+    Result := ')';
+end;
+
 function PythonStrOf(const V: TJsonValue): string;
 var
   I: Integer;
@@ -932,14 +971,14 @@ begin
     jkString: Result := V.StringValue;
     jkArray:
       begin
-        Result := '[';
+        Result := SeqOpen(V);
         for I := 0 to High(V.Items) do
         begin
           if I > 0 then
             Result := Result + ', ';
           Result := Result + PythonReprOf(V.Items[I]);
         end;
-        Result := Result + ']';
+        Result := Result + SeqClose(V);
       end;
     jkObject:
       begin
@@ -964,14 +1003,14 @@ begin
     jkString: Result := PythonReprStr(V.StringValue);
     jkArray:
       begin
-        Result := '[';
+        Result := SeqOpen(V);
         for I := 0 to High(V.Items) do
         begin
           if I > 0 then
             Result := Result + ', ';
           Result := Result + PythonReprOf(V.Items[I]);
         end;
-        Result := Result + ']';
+        Result := Result + SeqClose(V);
       end;
     jkObject:
       begin
@@ -998,14 +1037,14 @@ begin
     jkString: Result := PythonAsciiStr(V.StringValue);
     jkArray:
       begin
-        Result := '[';
+        Result := SeqOpen(V);
         for I := 0 to High(V.Items) do
         begin
           if I > 0 then
             Result := Result + ', ';
           Result := Result + PythonAsciiOf(V.Items[I]);
         end;
-        Result := Result + ']';
+        Result := Result + SeqClose(V);
       end;
     jkObject:
       begin
@@ -1179,7 +1218,11 @@ begin
       else
         Result := 'float';
     jkString: Result := 'str';
-    jkArray: Result := 'list';
+    jkArray:
+      if IsPyTuple(V) then
+        Result := 'tuple'
+      else
+        Result := 'list';
     jkObject: Result := 'dict';
   else
     Result := 'object';
@@ -1283,10 +1326,10 @@ begin
       begin
         if not IsIntKey then
           raise EFormatterTypeError.Create(
-            'list indices must be integers or slices, not str');
+            FmtTypeName(Obj) + ' indices must be integers or slices, not str');
         if (IntKey < 0) or (IntKey >= Length(Obj.Items)) then
           raise EFormatterIndexError.Create(
-            'list index out of range');
+            FmtTypeName(Obj) + ' index out of range');
         Result := Obj.Items[Integer(IntKey)];
       end;
     jkObject:
@@ -1956,6 +1999,8 @@ begin
     IntRaw := '0';
     if Alt then
       Rest := '.' + RepeatFill('0', Prec - 1)
+    else if EmptyStyle then
+      Rest := '.0'   { Py_DTSF_ADD_DOT_0 }
     else
       Rest := '';
     Exit;
@@ -1990,10 +2035,12 @@ begin
       else
       begin
         F := StripTrailingZeros(FracDigits);
-        if F = '' then
-          Rest := ''
+        if F <> '' then
+          Rest := '.' + F
+        else if EmptyStyle then
+          Rest := '.0'   { Py_DTSF_ADD_DOT_0 }
         else
-          Rest := '.' + F;
+          Rest := '';
       end;
     end
     else

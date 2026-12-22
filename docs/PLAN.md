@@ -1143,6 +1143,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   next_*, fma, total orderings, __format__). 9000 CPython 3.12.13
   goldens across random contexts (src/decimal_goldens.py, cross-checked
   against libmpdec); 9027/9027 checks; decimal promoted to solid.
+  **Logging translation 2026-12-22** (first of three PRs): Logging
+  replaced by a translation of Lib/logging/__init__.py (the full %
+  operator, all three styles with validation, Filterer with callable
+  and record-replacing filters, per-handler locks, findCaller over the
+  Pascal call stack, LoggerAdapter, basicConfig, captureWarnings).
+  6938 CPython 3.12.13 goldens (src/logging_goldens.py); 6963/6963
+  checks. logging stays usable until logging.handlers and
+  logging.config follow.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

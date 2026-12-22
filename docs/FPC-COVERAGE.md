@@ -122,7 +122,7 @@ Total inventoried public module names: **212**.
 | `lib2to3` | out of scope | — | — | not currently targeted | curated scope |
 | `linecache` | out of scope | — | — | not currently targeted | curated scope |
 | `locale` | subset | experimental | Locale | C/POSIX setlocale/getlocale/preferred encoding; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `logging` | subset | usable | Logging | core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info) | units/fpc + per-unit NOTICE/header |
+| `logging` | subset | usable | Logging | translation of logging/__init__.py; logging.handlers and logging.config to follow | units/fpc + per-unit NOTICE/header |
 | `lzma` | subset | solid | Lzma | XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailbox` | subset | solid | Mailbox | mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; 700 CPython goldens; non-multipart message model per NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailcap` | out of scope | — | — | not currently targeted | curated scope |

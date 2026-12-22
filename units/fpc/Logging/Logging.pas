@@ -1,51 +1,84 @@
 unit Logging;
 
-{ Logging - Free Pascal port of Python's logging module (core subset).
+{ Logging - Free Pascal translation of CPython 3.12 Lib/logging/
+  __init__.py (PSF-2.0; see NOTICE.md and LICENSE-PSF.txt).
 
-  Translated from CPython Lib/logging/__init__.py (3.12 branch, SHA
-  40533a4) and MemoryHandler from Lib/logging/handlers.py. Scope:
-  levels and level-name maps, LogRecord + makeRecord/getMessage,
-  Logger hierarchy with dotted-name manager, propagation and
-  effective-level resolution, Filter (name-prefix) semantics,
-  Formatter with '%', brace and '$' styles and %-spec formatting,
-  Handler/StreamHandler/FileHandler/NullHandler/MemoryHandler,
-  basicConfig, root-logger delegation functions, disable(),
-  shutdown(), lastResort, and the named-handler registry.
+  The translation follows __init__.py class by class: the level maps
+  and _checkLevel, LogRecord (with getMessage doing the full str %
+  operator of Objects/unicodeobject.c PyUnicode_Format, mapping
+  arguments included), the record factory and makeLogRecord,
+  PercentStyle/StrFormatStyle/StringTemplateStyle with their
+  validation regular expressions, Formatter (formatTime with a
+  converter, formatException, formatStack, defaults), Buffering-
+  Formatter, Filter and Filterer (filter objects, plain functions and
+  methods; a filter can replace the record), the handler registry,
+  Handler with its own recursive lock, handleError, StreamHandler,
+  FileHandler, _StderrHandler and lastResort, PlaceHolder and Manager
+  (_fixupParents/_fixupChildren, the per-logger level cache and
+  _clear_cache), Logger (findCaller with stacklevel, makeRecord with
+  extra, _log, handle, callHandlers, getChild/getChildren), RootLogger,
+  LoggerAdapter, basicConfig, the module-level functions, disable,
+  shutdown, NullHandler and captureWarnings.
 
-  FPC adaptations (documented in NOTICE):
-    - Loggers/handlers/formatters are classes; LogRecords are mutable
-      records passed by var through handle chains (CPython mutates a
-      shared LogRecord object the same way). Logger/handle results
-      are Boolean instead of record-or-False.
-    - Filters are name-prefix records (TLogFilterRec); callable
-      filters and record-replacing filters are not modelled.
-    - findCaller has no Pascal equivalent: records created by logger
-      calls have Pathname '', Lineno 0, FuncName None unless made via
-      LogMakeRecord with explicit call-site values.
-    - Exception info is pre-formatted text (ExcText) supplied via
-      LogException overloads (class name + message); no traceback or
-      stack_info generation.
-    - Formatter asctime uses the local zone (TZ environment key or
-      /etc/localtime via the ZoneInfo unit, falling back to UTC;
-      POSIX TZ rule strings are not interpreted); thread/process/
-      processName come from host backends (MainThread/MainProcess in
-      the main thread).
-    - %-formatting of log args is a typed subset ('%s %d %f %r %x %c'
-      with flags/width/precision); brace style supports common specs
-      (align/fill/sign/zero/width/grouping/precision/type) with
-      nested-width fields by name. Mapping-mode record formatting
-      is local (FormatX.FormatPercent is sequential typed-arg), but
-      the exact float cores (%f/%e/%g) are shared: they live in
-      FormatX (FormatFloatFixed/Exp/General, BigNum rational
-      half-even rounding) and Logging delegates to them.
-    - Threading: a global recursive critical section (mirroring
-      CPython's RLock) serializes registry mutation and handler
-      emission; re-entrant logging from within a handler is safe.
-      No dictConfig/fileConfig, LoggerAdapter, QueueHandler,
-      socket/HTTP handlers, or captureWarnings (documented gaps).
-      TLogCaptureHandler is an FPC convenience addition (captured
-      lines), not CPython API.
-    - basicConfig takes a TLogBasicConfig record instead of kwargs. }
+  Adaptations (see NOTICE.md):
+  - Python objects passed as message arguments, extra values and
+    formatter defaults are TJsonValue (None, bool, int, float, str,
+    list, dict; StringX.PyTuple marks an array as a tuple). A
+    record's args is a tuple or an object (the mapping, after
+    LogRecord's one-mapping rule). Ints are Int64; float-to-int
+    conversion for %d is exact through BigNum. The message itself is
+    a string. StrFormatStyle renders in markup order as str.format
+    does (Objects/stringlib/unicode_format.h), with field access,
+    conversions and format specs from StringX.TStringFormatter.
+  - LogRecords are value records passed by var down the handle chain,
+    so Formatter.format's writes (message, asctime, exc_text) are seen
+    by later handlers as they are in CPython. Attributes that CPython
+    can set to None carry an IsNone flag; extra attributes are a
+    name/value list. A filter that returns a replacement record gets a
+    copy of the current record to change; buffering handlers keep
+    copies.
+  - Exception info is a TLogExcInfo (type name, str() of the value and
+    an optional pre-formatted traceback block). An exception that was
+    never raised has no traceback in CPython either, so formatException
+    prints "Type: message" in both. exc_info=True takes the exception
+    being handled (ExceptObject) or, outside a handler, (None, None,
+    None), which formats as "NoneType: None" as in CPython.
+  - findCaller walks the Pascal call stack (get_frame/
+    get_caller_frame) and reads file, line and routine names from the
+    line-info unit, skipping frames in Logging.pas the way CPython
+    skips frames in logging/__init__.py. Without -gl line info the
+    result is CPython's fallback ("(unknown file)", 0, "(unknown
+    function)"). Routine names are as the debug info spells them
+    (upper case). stack_info=True formats the same frames as
+    "Stack (most recent call last):" plus File lines without source.
+    LogFindCallerHook replaces the walker.
+  - handleError writes "--- Logging error ---", the exception line,
+    "Call stack:" and the Logged from file/line fallback (CPython
+    prints Python tracebacks there), then the Message and Arguments
+    lines, to LogStderr (nil = the process stderr).
+  - Errors raised to callers are ELoggingError carrying the Python
+    exception class name in PyType, with CPython's messages.
+  - time.time() is LogTimeHook (default: the system clock in UTC);
+    Formatter.converter is a TLogTimeConverter (LogLocalTime uses the
+    TZ variable or /etc/localtime through ZoneInfo, LogGmTime is
+    time.gmtime) and strftime is DateTimeX.DateTimeFormat with %Z
+    taken from the converter.
+  - thread/threadName come from GetCurrentThreadID (MainThread for the
+    main thread, else LogThreadNameHook or 'Thread-<id>'); taskName is
+    None (no asyncio tasks).
+  - Logger.warn/LoggerAdapter.warn do not emit the DeprecationWarning.
+  - Loggers are owned by the manager. Handlers, formatters and filters
+    belong to whoever created them, except the handlers and formatter
+    basicConfig creates, which the unit frees at finalization.
+  - captureWarnings hooks the Warnings unit's showwarning hook.
+  - logging.handlers (MemoryHandler included) and logging.config are
+    separate work; MemoryHandler and the old TLogCaptureHandler
+    convenience class of the previous subset are not in this unit.
+
+  Verification: 6938 CPython 3.12.13 goldens (src/logging_goldens.py):
+  the % operator, Formatter.format over random records and styles,
+  style validation, and scripted logger/handler/filter/adapter/
+  basicConfig sessions compared by their stream and stderr output. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -53,213 +86,479 @@ unit Logging;
 interface
 
 uses
-  SysUtils, Classes, PyTypes;
+  SysUtils, Classes, PyTypes, Json, DateTimeX, Warnings;
 
 type
-  ELoggingError = class(EArgumentException);
+  TLogValue = TJsonValue;
+  TLogValueArray = array of TJsonValue;
 
-  TLogFilterRec = record
-    Name: string;  { '' allows all (CPython Filter) }
+  { An exception logging raises; PyType is the Python class name. }
+  ELoggingError = class(Exception)
+  public
+    PyType: string;
+    constructor CreatePy(const APyType, AMsg: string);
+  end;
+
+  TLogExcInfo = record
+    Present: Boolean;     { exc_info is not None }
+    TypeName: string;     { '' = (None, None, None) }
+    Message: string;      { str(exc) }
+    Traceback: string;    { optional "Traceback ..." block, LF-terminated }
   end;
 
   TLogRecord = record
     Name: string;
+    NameIsNone: Boolean;
     Msg: string;
-    Args: TStringArray;
+    Args: TLogValue;               { array = tuple, object = mapping }
     LevelName: string;
     LevelNo: Integer;
     Pathname: string;
     Filename: string;
-    ModuleName: string;
-    Lineno: Integer;
-    FuncName: string;
-    FuncNameIsNone: Boolean;
-    Created: Double;        { seconds since epoch (time.time()) }
-    Msecs: Double;
-    RelativeCreated: Double;
-    ThreadId: Int64;
-    ThreadName: string;
-    ProcessId: Int64;
-    ProcessName: string;
-    ProcessNameIsNone: Boolean;
-    TaskNameIsNone: Boolean;
-    Message: string;        { set by Formatter.format }
-    Asctime: string;        { set by Formatter.format when used }
+    Module: string;
+    ExcInfo: TLogExcInfo;
     ExcText: string;
     ExcTextIsNone: Boolean;
     StackInfo: string;
     StackInfoIsNone: Boolean;
+    Lineno: Integer;
+    FuncName: string;
+    FuncNameIsNone: Boolean;
+    Created: Double;
+    Msecs: Double;
+    RelativeCreated: Double;
+    Thread: Int64;
+    ThreadIsNone: Boolean;
+    ThreadName: string;
+    ThreadNameIsNone: Boolean;
+    ProcessName: string;
+    ProcessNameIsNone: Boolean;
+    Process: Int64;
+    ProcessIsNone: Boolean;
+    TaskName: string;
+    TaskNameIsNone: Boolean;
+    ExtraNames: TStringArray;      { attributes added by extra/filters }
+    ExtraValues: TLogValueArray;
+    Message: string;
+    HasMessage: Boolean;
+    Asctime: string;
+    HasAsctime: Boolean;
+  end;
+  PLogRecord = ^TLogRecord;
+  TLogRecordArray = array of TLogRecord;
+
+  { logging keyword arguments: exc_info, extra, stack_info, stacklevel }
+  TLogExcMode = (lemNone, lemCurrent, lemGiven);
+  TLogKw = record
+    ExcMode: TLogExcMode;
+    Exc: TLogExcInfo;
+    HasExtra: Boolean;
+    ExtraNames: TStringArray;
+    ExtraValues: TLogValueArray;
+    StackInfo: Boolean;
+    StackLevel: Integer;
   end;
 
-  TLogHandler = class;  { forward }
-  TLogFormatter = class;
+  TLogRecordFactory = function(const AName: string; ALevel: Integer;
+    const Pathname: string; Lineno: Integer; const Msg: string;
+    const Args: TLogValue; const ExcInfo: TLogExcInfo;
+    const Func: string; FuncIsNone: Boolean; const SInfo: string;
+    SInfoIsNone: Boolean): TLogRecord;
 
-  TLogLogger = class
-  private
-    FHandlers: array of TLogHandler;
-    FFilters: array of TLogFilterRec;
-    procedure LogInternal(Level: Integer; const Msg: string;
-      const Args: array of string; const ExcText: string;
-      HasExc: Boolean);
+  { struct_time as the converter returns it }
+  TLogStructTime = record
+    DT: TDateTimeRec;     { HasTz/OffsetSeconds = tm_gmtoff }
+    Zone: string;         { tm_zone }
+  end;
+  TLogTimeConverter = function(Secs: Double): TLogStructTime;
+
+  TLogCallerInfo = record
+    Filename: string;
+    Lineno: Integer;
+    FuncName: string;
+    StackInfo: string;
+    StackInfoIsNone: Boolean;
+  end;
+  TLogFindCallerFunc = function(StackInfo: Boolean;
+    StackLevel: Integer): TLogCallerInfo;
+
+  { ---- filters ---- }
+
+  TLogFilterVerdict = (lfvReject, lfvAccept, lfvReplace);
+
+  { logging.Filter. Filter may change Rec in place (shared with later
+    filters and handlers, as CPython's record object is) or fill
+    NewRec, which starts as a copy of Rec, and return lfvReplace. }
+  TLogFilter = class
   public
     Name: string;
-    Level: Integer;
-    Parent: TLogLogger;
-    Propagate: Boolean;
-    Disabled: Boolean;
-    constructor Create(const AName: string; ALevel: Integer = 0);
-    procedure SetLevel(ALevel: Integer); overload;
-    procedure SetLevel(const LevelName: string); overload;
-    function GetEffectiveLevel: Integer;
-    function IsEnabledFor(ALevel: Integer): Boolean;
-    procedure AddHandler(H: TLogHandler);
-    procedure RemoveHandler(H: TLogHandler);
-    function HasHandlers: Boolean;
-    procedure AddFilter(const F: TLogFilterRec);
-    procedure RemoveFilter(const F: TLogFilterRec);
-    function GetChild(const Suffix: string): TLogLogger;
-    function GetChildren: TStringArray;
-    procedure Handle(var Rec: TLogRecord);
-    procedure CallHandlers(var Rec: TLogRecord);
-    procedure Log(ALevel: Integer; const Msg: string); overload;
-    procedure Log(ALevel: Integer; const Msg: string;
-      const Args: array of string); overload;
-    procedure LogException(const Msg: string; E: Exception); overload;
-    procedure LogException(const Msg: string;
-      const Args: array of string; E: Exception); overload;
-    procedure Debug(const Msg: string); overload;
-    procedure Debug(const Msg: string; const Args: array of string); overload;
-    procedure Info(const Msg: string); overload;
-    procedure Info(const Msg: string; const Args: array of string); overload;
-    procedure Warning(const Msg: string); overload;
-    procedure Warning(const Msg: string; const Args: array of string); overload;
-    procedure Error(const Msg: string); overload;
-    procedure Error(const Msg: string; const Args: array of string); overload;
-    procedure Critical(const Msg: string); overload;
-    procedure Critical(const Msg: string; const Args: array of string); overload;
+    NLen: Integer;
+    constructor Create(const AName: string = '');
+    function Filter(var Rec: TLogRecord;
+      var NewRec: TLogRecord): TLogFilterVerdict; virtual;
   end;
 
-  TLogHandler = class
+  TLogFilterFunc = function(var Rec: TLogRecord;
+    var NewRec: TLogRecord): TLogFilterVerdict;
+  TLogFilterMethod = function(var Rec: TLogRecord;
+    var NewRec: TLogRecord): TLogFilterVerdict of object;
+
+  TLogFilterEntry = record
+    Obj: TLogFilter;
+    Fn: TLogFilterFunc;
+    Meth: TLogFilterMethod;
+  end;
+
+  TLogFilterer = class
+  public
+    Filters: array of TLogFilterEntry;
+    procedure AddFilter(F: TLogFilter); overload;
+    procedure AddFilter(F: TLogFilterFunc); overload;
+    procedure AddFilter(F: TLogFilterMethod); overload;
+    procedure RemoveFilter(F: TLogFilter); overload;
+    procedure RemoveFilter(F: TLogFilterFunc); overload;
+    procedure RemoveFilter(F: TLogFilterMethod); overload;
+    { Filterer.filter: False, or True with Final set to the record the
+      caller goes on with (Rec itself, or a replacement). }
+    function FilterRecord(var Rec: TLogRecord;
+      out Replaced: Boolean; var Final: TLogRecord): Boolean;
+  end;
+
+  { ---- formatters ---- }
+
+  TLogStyle = class
+  public
+    Fmt: string;
+    DefaultsNames: TStringArray;
+    DefaultsValues: TLogValueArray;
+    HasDefaults: Boolean;
+    constructor Create(const AFmt: string; const DNames: TStringArray;
+      const DValues: array of TLogValue; AHasDefaults: Boolean); virtual;
+    class function DefaultFormat: string; virtual;
+    class function AsctimeFormat: string; virtual;
+    class function AsctimeSearch: string; virtual;
+    function UsesTime: Boolean; virtual;
+    procedure Validate; virtual;
+    function DoFormat(const Rec: TLogRecord): string; virtual;
+    function FormatRecord(const Rec: TLogRecord): string;
+  end;
+  TLogStyleClass = class of TLogStyle;
+
+  TLogPercentStyle = class(TLogStyle);
+
+  TLogStrFormatStyle = class(TLogStyle)
+  public
+    class function DefaultFormat: string; override;
+    class function AsctimeFormat: string; override;
+    class function AsctimeSearch: string; override;
+    procedure Validate; override;
+    function DoFormat(const Rec: TLogRecord): string; override;
+  end;
+
+  TLogStringTemplateStyle = class(TLogStyle)
+  public
+    class function DefaultFormat: string; override;
+    class function AsctimeFormat: string; override;
+    class function AsctimeSearch: string; override;
+    function UsesTime: Boolean; override;
+    procedure Validate; override;
+    function DoFormat(const Rec: TLogRecord): string; override;
+  end;
+
+  TLogFormatter = class
+  public
+    Style: TLogStyle;
+    Fmt: string;
+    DateFmt: string;
+    Converter: TLogTimeConverter;
+    DefaultTimeFormat: string;
+    DefaultMsecFormat: string;    { '' = None }
+    constructor Create(const AFmt: string = ''; const ADateFmt: string = '';
+      AStyle: Char = '%'; AValidate: Boolean = True); overload;
+    constructor Create(const AFmt, ADateFmt: string; AStyle: Char;
+      AValidate: Boolean; const DNames: TStringArray;
+      const DValues: array of TLogValue); overload;
+    destructor Destroy; override;
+    function FormatTime(const Rec: TLogRecord;
+      const ADateFmt: string): string; virtual;
+    function FormatException(const Ei: TLogExcInfo): string; virtual;
+    function UsesTime: Boolean; virtual;
+    function FormatMessage(const Rec: TLogRecord): string; virtual;
+    function FormatStack(const StackInfo: string): string; virtual;
+    function FormatRecord(var Rec: TLogRecord): string; virtual;
+  end;
+
+  TLogBufferingFormatter = class
+  public
+    LineFmt: TLogFormatter;   { nil = the default formatter }
+    constructor Create(ALineFmt: TLogFormatter = nil);
+    function FormatHeader(const Records: TLogRecordArray): string; virtual;
+    function FormatFooter(const Records: TLogRecordArray): string; virtual;
+    function FormatRecords(var Records: TLogRecordArray): string; virtual;
+  end;
+
+  { ---- handlers ---- }
+
+  TLogHandler = class(TLogFilterer)
   private
-    FFilters: array of TLogFilterRec;
     FName: string;
+    FLock: TRTLCriticalSection;
+    procedure SetNameProp(const AName: string);
   public
     Level: Integer;
-    FormatterObj: TLogFormatter;
+    Formatter: TLogFormatter;
     Closed: Boolean;
+    HasLock: Boolean;
     constructor Create(ALevel: Integer = 0); virtual;
+    destructor Destroy; override;
+    property Name: string read FName write SetNameProp;
+    procedure CreateLock; virtual;
+    procedure Acquire;
+    procedure Release;
     procedure SetLevel(ALevel: Integer); overload;
     procedure SetLevel(const LevelName: string); overload;
-    procedure SetFormatter(F: TLogFormatter);
-    function GetName: string;
-    procedure SetName(const AName: string);
-    procedure AddFilter(const F: TLogFilterRec);
-    procedure RemoveFilter(const F: TLogFilterRec);
-    function FormatRecord(var Rec: TLogRecord): string; virtual;
+    function FormatRecord(var Rec: TLogRecord): string;
     procedure Emit(var Rec: TLogRecord); virtual;
     function Handle(var Rec: TLogRecord): Boolean; virtual;
+    procedure SetFormatter(Fmt: TLogFormatter);
     procedure Flush; virtual;
-    procedure CloseHandle; virtual;
-    destructor Destroy; override;
+    procedure Close; virtual;
+    procedure HandleError(const Rec: TLogRecord); virtual;
+    function FlushOnClose: Boolean; virtual;
+    function Repr: string; virtual;
   end;
+  TLogHandlerClass = class of TLogHandler;
+  TLogHandlerArray = array of TLogHandler;
 
   TLogStreamHandler = class(TLogHandler)
+  protected
+    FStream: TStream;   { nil = sys.stderr (LogStderr) }
+    FStreamIsNone: Boolean;
+    function GetStream: TStream; virtual;
   public
-    Stream: TStream;  { nil = Pascal ErrOutput text }
     Terminator: string;
-    constructor Create(AStream: TStream); overload; virtual;
-    constructor Create; overload; virtual;
-    procedure Emit(var Rec: TLogRecord); override;
+    StreamName: string;   { the stream's name attribute ('' = none) }
+    constructor Create(ALevel: Integer = 0); override;
+    constructor CreateStream(AStream: TStream);
+    property Stream: TStream read GetStream;
     procedure Flush; override;
+    procedure Emit(var Rec: TLogRecord); override;
+    function SetStream(AStream: TStream): TStream;
+    function Repr: string; override;
   end;
 
   TLogFileHandler = class(TLogStreamHandler)
-  private
-    FStream: TFileStream;
-    procedure OpenStream;
+  protected
+    function OpenFile: TStream; virtual;
   public
     BaseFilename: string;
     Mode: string;
-    DelayOpen: Boolean;
-    constructor Create(const Filename: string; const AMode: string = 'a';
-      ADelay: Boolean = False); reintroduce;
+    Encoding: string;
+    Errors: string;
+    Delay: Boolean;
+    constructor CreateFile(const AFilename: string;
+      const AMode: string = 'a'; const AEncoding: string = '';
+      ADelay: Boolean = False; const AErrors: string = '');
+    destructor Destroy; override;
+    procedure Close; override;
     procedure Emit(var Rec: TLogRecord); override;
-    procedure CloseHandle; override;
+    function Repr: string; override;
+  end;
+
+  { _StderrHandler: its stream is always the current sys.stderr }
+  TLogStderrHandler = class(TLogStreamHandler)
+  protected
+    function GetStream: TStream; override;
   end;
 
   TLogNullHandler = class(TLogHandler)
   public
     function Handle(var Rec: TLogRecord): Boolean; override;
     procedure Emit(var Rec: TLogRecord); override;
+    procedure CreateLock; override;
   end;
 
-  TLogMemoryHandler = class(TLogHandler)
+  { ---- loggers ---- }
+
+  TLogManager = class;
+  TLogLogger = class;
+  TLogLoggerClass = class of TLogLogger;
+  TLogLoggerArray = array of TLogLogger;
+
+  TLogPlaceHolder = class
+  public
+    LoggerMap: TLogLoggerArray;
+    constructor Create(ALogger: TLogLogger);
+    procedure Append(ALogger: TLogLogger);
+  end;
+
+  TLogLogger = class(TLogFilterer)
   private
-    FBuffer: array of TLogRecord;
+    FCacheLevels: array of Integer;
+    FCacheValues: array of Boolean;
+    procedure CacheClear;
   public
-    Capacity: Integer;
-    FlushLevel: Integer;
-    Target: TLogHandler;
-    FlushOnClose: Boolean;
-    constructor Create(ACapacity: Integer; AFlushLevel: Integer = 40;
-      ATarget: TLogHandler = nil; AFlushOnClose: Boolean = True); reintroduce;
-    function ShouldFlush(const Rec: TLogRecord): Boolean;
-    procedure SetTarget(H: TLogHandler);
-    procedure Emit(var Rec: TLogRecord); override;
-    procedure Flush; override;
-    procedure CloseHandle; override;
-    function BufferedCount: Integer;
+    Name: string;
+    Level: Integer;
+    Parent: TLogLogger;
+    Propagate: Boolean;
+    Handlers: TLogHandlerArray;
+    Disabled: Boolean;
+    Manager: TLogManager;
+    constructor Create(const AName: string; ALevel: Integer = 0); virtual;
+    procedure SetLevel(ALevel: Integer); overload;
+    procedure SetLevel(const LevelName: string); overload;
+    procedure Debug(const Msg: string); overload;
+    procedure Debug(const Msg: string; const Args: array of const); overload;
+    procedure Debug(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Info(const Msg: string); overload;
+    procedure Info(const Msg: string; const Args: array of const); overload;
+    procedure Info(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Warning(const Msg: string); overload;
+    procedure Warning(const Msg: string; const Args: array of const); overload;
+    procedure Warning(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Warn(const Msg: string; const Args: array of const); overload;
+    procedure Error(const Msg: string); overload;
+    procedure Error(const Msg: string; const Args: array of const); overload;
+    procedure Error(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Exception(const Msg: string); overload;
+    procedure Exception(const Msg: string; const Args: array of const); overload;
+    procedure Exception(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Critical(const Msg: string); overload;
+    procedure Critical(const Msg: string; const Args: array of const); overload;
+    procedure Critical(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Fatal(const Msg: string; const Args: array of const); overload;
+    procedure Log(ALevel: Integer; const Msg: string); overload;
+    procedure Log(ALevel: Integer; const Msg: string;
+      const Args: array of const); overload;
+    procedure Log(ALevel: Integer; const Msg: string;
+      const Args: array of const; const Kw: TLogKw); overload;
+    { Python-object arguments: Args is the args tuple (a JSON array). }
+    procedure LogV(ALevel: Integer; const Msg: string;
+      const Args: TLogValue; const Kw: TLogKw); virtual;
+    function FindCaller(StackInfo: Boolean;
+      StackLevel: Integer): TLogCallerInfo; virtual;
+    function MakeRecord(const AName: string; ALevel: Integer;
+      const Fn: string; Lno: Integer; const Msg: string;
+      const Args: TLogValue; const ExcInfo: TLogExcInfo;
+      const Func: string; FuncIsNone: Boolean; const Kw: TLogKw;
+      const SInfo: string; SInfoIsNone: Boolean): TLogRecord; virtual;
+    procedure DoLog(ALevel: Integer; const Msg: string;
+      const Args: TLogValue; const Kw: TLogKw); virtual;
+    procedure Handle(var Rec: TLogRecord); virtual;
+    procedure AddHandler(H: TLogHandler);
+    procedure RemoveHandler(H: TLogHandler);
+    function HasHandlers: Boolean;
+    procedure CallHandlers(var Rec: TLogRecord); virtual;
+    function GetEffectiveLevel: Integer;
+    function IsEnabledFor(ALevel: Integer): Boolean;
+    function GetChild(const Suffix: string): TLogLogger;
+    function GetChildren: TLogLoggerArray;
+    function Repr: string; virtual;
   end;
 
-  { FPC convenience addition (not CPython API): captures formatted
-    lines in memory, e.g. for tests and embedding. }
-  TLogCaptureHandler = class(TLogHandler)
+  TLogRootLogger = class(TLogLogger)
   public
-    Lines: TStringArray;
-    procedure Clear;
-    procedure Emit(var Rec: TLogRecord); override;
+    constructor CreateRoot(ALevel: Integer);
   end;
 
-  TLogFormatter = class
+  TLogManager = class
   private
-    FDefaultsNames: TStringArray;
-    FDefaultsValues: TStringArray;
-    procedure InitFormatter(const AFmt, ADateFmt: string; AStyle: Char;
-      Validate: Boolean);
+    FDisable: Integer;
+    procedure SetDisable(AValue: Integer);
   public
-    Fmt: string;
-    DateFmt: string;
-    Style: Char;  { percent, brace or template style }
-    constructor Create; overload;
-    constructor Create(const AFmt, ADateFmt: string; AStyle: Char); overload;
-    constructor Create(const AFmt, ADateFmt: string; AStyle: Char;
-      Validate: Boolean); overload;
-    procedure SetDefaults(const Names, Values: array of string);
-    function UsesTime: Boolean;
-    function FormatTime(const Rec: TLogRecord; const ADateFmt: string): string;
-    function FormatRecord(var Rec: TLogRecord): string;
+    Root: TLogLogger;
+    EmittedNoHandlerWarning: Boolean;
+    LoggerDictNames: TStringArray;
+    LoggerDictObjs: array of TObject;   { TLogLogger or TLogPlaceHolder }
+    LoggerClass: TLogLoggerClass;       { nil = module logger class }
+    LogRecordFactory: TLogRecordFactory;
+    constructor Create(ARoot: TLogLogger);
+    destructor Destroy; override;
+    property Disable: Integer read FDisable write SetDisable;
+    function LookupDict(const AName: string): Integer;
+    function GetLogger(const AName: string): TLogLogger;
+    procedure SetLoggerClass(AClass: TLogLoggerClass);
+    procedure SetLogRecordFactory(F: TLogRecordFactory);
+    procedure FixupParents(ALogger: TLogLogger);
+    procedure FixupChildren(PH: TLogPlaceHolder; ALogger: TLogLogger);
+    procedure ClearCache;
+  end;
+
+  TLogLoggerAdapter = class
+  public
+    Logger: TLogLogger;
+    HasExtra: Boolean;          { extra is not None }
+    ExtraNames: TStringArray;
+    ExtraValues: TLogValueArray;
+    constructor Create(ALogger: TLogLogger); overload;
+    constructor Create(ALogger: TLogLogger; const ENames: TStringArray;
+      const EValues: array of TLogValue); overload;
+    procedure Process(var Msg: string; var Kw: TLogKw); virtual;
+    procedure Debug(const Msg: string; const Args: array of const); overload;
+    procedure Debug(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Info(const Msg: string; const Args: array of const); overload;
+    procedure Info(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Warning(const Msg: string; const Args: array of const); overload;
+    procedure Warning(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Warn(const Msg: string; const Args: array of const);
+    procedure Error(const Msg: string; const Args: array of const); overload;
+    procedure Error(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Exception(const Msg: string; const Args: array of const); overload;
+    procedure Exception(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Critical(const Msg: string; const Args: array of const); overload;
+    procedure Critical(const Msg: string; const Args: array of const;
+      const Kw: TLogKw); overload;
+    procedure Log(ALevel: Integer; const Msg: string;
+      const Args: array of const); overload;
+    procedure Log(ALevel: Integer; const Msg: string;
+      const Args: array of const; const Kw: TLogKw); overload;
+    procedure LogV(ALevel: Integer; const Msg: string;
+      const Args: TLogValue; const Kw: TLogKw); virtual;
+    function IsEnabledFor(ALevel: Integer): Boolean;
+    procedure SetLevel(ALevel: Integer);
+    function GetEffectiveLevel: Integer;
+    function HasHandlers: Boolean;
+    function Name: string;
+    function Repr: string; virtual;
   end;
 
   TLogBasicConfig = record
-    Filename: string;     { '' = none }
-    FileMode: string;     { '' = 'a' }
-    FormatStr: string;    { '' = style default }
-    DateFmt: string;
-    Style: Char;          { #0 = '%' }
-    Level: Integer;
-    HasLevel: Boolean;
-    Stream: TStream;
-    HasStream: Boolean;
-    Handlers: array of TLogHandler;
     Force: Boolean;
+    Encoding: string;
+    Errors: string;          { '' = 'backslashreplace' }
+    HasHandlers: Boolean;
+    Handlers: TLogHandlerArray;
+    HasStream: Boolean;
+    Stream: TStream;         { nil with HasStream = sys.stderr }
+    Filename: string;        { '' = none }
+    FileMode: string;        { '' = 'a' }
+    DateFmt: string;
+    Style: Char;             { #0 = '%' }
+    HasFormat: Boolean;
+    FormatStr: string;
+    HasLevel: Boolean;
+    Level: Integer;
+    LevelName: string;       { used when HasLevel and LevelName <> '' }
   end;
 
 const
   LOG_CRITICAL = 50;
-  LOG_FATAL = 50;
+  LOG_FATAL = LOG_CRITICAL;
   LOG_ERROR = 40;
   LOG_WARNING = 30;
-  LOG_WARN = 30;
+  LOG_WARN = LOG_WARNING;
   LOG_INFO = 20;
   LOG_DEBUG = 10;
   LOG_NOTSET = 0;
@@ -268,162 +567,1237 @@ const
 
 var
   LogRaiseExceptions: Boolean = True;
+  LogThreads: Boolean = True;
+  LogMultiprocessing: Boolean = True;
+  LogProcesses: Boolean = True;
+  LogAsyncioTasks: Boolean = True;
+  { sys.stderr for StreamHandler(None), lastResort and handleError;
+    nil = the process standard error. }
+  LogStderr: TStream = nil;
+  { lastResort; set to nil for the "No handlers could be found" path. }
+  LogLastResort: TLogHandler = nil;
+  LogTimeHook: function: Double = nil;
+  LogThreadNameHook: function: string = nil;
+  LogFindCallerHook: TLogFindCallerFunc = nil;
 
+{ ---- values ---- }
+function LogArgs(const Args: array of const): TLogValue;
+function LogValueFromVarRec(const V: TVarRec): TLogValue;
+function LogValueStr(const V: TLogValue): string;
+function LogValueRepr(const V: TLogValue): string;
+function LogArgsStr(const Args: TLogValue): string;
+
+{ the str % operator: Args is a tuple (JSON array) or one object }
+function LogPercentFormat(const Fmt: string; const Args: TLogValue): string;
+
+{ ---- keyword arguments ---- }
+function LogKw: TLogKw;
+function LogKwExcInfo(const Kw: TLogKw; const Ei: TLogExcInfo): TLogKw; overload;
+function LogKwExcInfo(const Ei: TLogExcInfo): TLogKw; overload;
+function LogKwExcCurrent: TLogKw;
+function LogKwExtra(const Names: array of string;
+  const Values: array of TLogValue): TLogKw; overload;
+function LogKwExtra(const Kw: TLogKw; const Names: array of string;
+  const Values: array of TLogValue): TLogKw; overload;
+function LogKwStack(StackInfo: Boolean; StackLevel: Integer = 1): TLogKw; overload;
+function LogKwStack(const Kw: TLogKw; StackInfo: Boolean;
+  StackLevel: Integer = 1): TLogKw; overload;
+function LogExcInfo(const TypeName, Message: string;
+  const Traceback: string = ''): TLogExcInfo; overload;
+function LogExcInfo(E: Exception): TLogExcInfo; overload;
+function LogExcInfoNone: TLogExcInfo;
+function LogExcInfoCurrent: TLogExcInfo;
+function LogPyTypeOf(E: Exception): string;
+
+{ ---- levels ---- }
+function LogGetLevelNamesMapping(out Names: TStringArray): TIntArray;
+function LogGetLevelName(ALevel: Integer): string; overload;
+function LogGetLevelName(const LevelName: string): TLogValue; overload;
+procedure LogAddLevelName(ALevel: Integer; const LevelName: string);
 function LogCheckLevel(ALevel: Integer): Integer; overload;
 function LogCheckLevel(const LevelName: string): Integer; overload;
-function LogGetLevelName(ALevel: Integer): string; overload;
-function LogGetLevelName(const LevelName: string): Integer; overload;
-procedure LogAddLevelName(ALevel: Integer; const LevelName: string);
-procedure LogGetLevelNamesMapping(out Names: TStringArray;
-  out Levels: TIntArray);
 
-function LogRecordMessage(const Rec: TLogRecord): string;
-function LogRecordRepr(const Rec: TLogRecord): string;
-function LogMakeRecord(const AName: string; ALevel: Integer;
+{ ---- records ---- }
+function LogRecordCreate(const AName: string; ALevel: Integer;
   const Pathname: string; Lineno: Integer; const Msg: string;
-  const Args: array of string; const FuncName: string): TLogRecord;
-function LogMakeRecord(const AName: string; ALevel: Integer;
-  const Msg: string): TLogRecord; overload;
+  const Args: TLogValue; const ExcInfo: TLogExcInfo;
+  const Func: string = ''; FuncIsNone: Boolean = True;
+  const SInfo: string = ''; SInfoIsNone: Boolean = True): TLogRecord;
+function LogRecordGetMessage(const Rec: TLogRecord): string;
+function LogRecordRepr(const Rec: TLogRecord): string;
+function LogRecordGetAttr(const Rec: TLogRecord; const AName: string;
+  out V: TLogValue): Boolean;
+procedure LogRecordSetAttr(var Rec: TLogRecord; const AName: string;
+  const V: TLogValue);
+procedure LogRecordDict(const Rec: TLogRecord; out Names: TStringArray;
+  out Values: TLogValueArray);
+procedure LogSetLogRecordFactory(F: TLogRecordFactory);
+function LogGetLogRecordFactory: TLogRecordFactory;
+function LogMakeLogRecord(const Names: array of string;
+  const Values: array of TLogValue): TLogRecord;
 
-function LogFilterPass(const F: TLogFilterRec;
-  const Rec: TLogRecord): Boolean;
+{ ---- time ---- }
+function LogLocalTime(Secs: Double): TLogStructTime;
+function LogGmTime(Secs: Double): TLogStructTime;
+function LogStrftime(const Fmt: string; const T: TLogStructTime): string;
+
+{ ---- module ---- }
 function LogDefaultFormatter: TLogFormatter;
-function LogNewFormatter(const AFmt, ADateFmt: string; AStyle: Char;
-  Validate: Boolean): TLogFormatter;
-
-function LogGetLogger(const AName: string): TLogLogger; overload;
-function LogGetLogger: TLogLogger; overload;
-function LogRootLogger: TLogLogger;
 function LogGetHandlerByName(const AName: string): TLogHandler;
 function LogGetHandlerNames: TStringArray;
-function LogLastResort: TLogHandler;
-procedure LogSetLastResort(H: TLogHandler);
-procedure LogDisable(ALevel: Integer); overload;
+procedure LogSetLoggerClass(AClass: TLogLoggerClass);
+function LogGetLoggerClass: TLogLoggerClass;
+function LogRoot: TLogLogger;
+function LogManager: TLogManager;
+function LogGetLogger: TLogLogger; overload;
+function LogGetLogger(const AName: string): TLogLogger; overload;
+function LogBasicConfigDefaults: TLogBasicConfig;
+procedure LogBasicConfig; overload;
+procedure LogBasicConfig(const Cfg: TLogBasicConfig); overload;
+procedure LogCritical(const Msg: string; const Args: array of const); overload;
+procedure LogCritical(const Msg: string; const Args: array of const;
+  const Kw: TLogKw); overload;
+procedure LogFatal(const Msg: string; const Args: array of const);
+procedure LogError(const Msg: string; const Args: array of const); overload;
+procedure LogError(const Msg: string; const Args: array of const;
+  const Kw: TLogKw); overload;
+procedure LogException(const Msg: string; const Args: array of const); overload;
+procedure LogException(const Msg: string; const Args: array of const;
+  const Kw: TLogKw); overload;
+procedure LogWarning(const Msg: string; const Args: array of const); overload;
+procedure LogWarning(const Msg: string; const Args: array of const;
+  const Kw: TLogKw); overload;
+procedure LogWarn(const Msg: string; const Args: array of const);
+procedure LogInfo(const Msg: string; const Args: array of const); overload;
+procedure LogInfo(const Msg: string; const Args: array of const;
+  const Kw: TLogKw); overload;
+procedure LogDebug(const Msg: string; const Args: array of const); overload;
+procedure LogDebug(const Msg: string; const Args: array of const;
+  const Kw: TLogKw); overload;
+procedure LogLog(ALevel: Integer; const Msg: string;
+  const Args: array of const); overload;
+procedure LogLog(ALevel: Integer; const Msg: string;
+  const Args: array of const; const Kw: TLogKw); overload;
+procedure LogDisable(ALevel: Integer = LOG_CRITICAL); overload;
 procedure LogDisable(const LevelName: string); overload;
 procedure LogShutdown;
-
-function LogBasicConfigDefault: TLogBasicConfig;
-function LogBasicConfig(const Cfg: TLogBasicConfig): Boolean;
-
-procedure LogRootDebug(const Msg: string); overload;
-procedure LogRootDebug(const Msg: string; const Args: array of string); overload;
-procedure LogRootInfo(const Msg: string); overload;
-procedure LogRootInfo(const Msg: string; const Args: array of string); overload;
-procedure LogRootWarning(const Msg: string); overload;
-procedure LogRootWarning(const Msg: string; const Args: array of string); overload;
-procedure LogRootError(const Msg: string); overload;
-procedure LogRootError(const Msg: string; const Args: array of string); overload;
-procedure LogRootCritical(const Msg: string); overload;
-procedure LogRootCritical(const Msg: string; const Args: array of string); overload;
-procedure LogRootLog(ALevel: Integer; const Msg: string); overload;
-procedure LogRootLog(ALevel: Integer; const Msg: string;
-  const Args: array of string); overload;
+procedure LogCaptureWarnings(Capture: Boolean);
+{ Restores the module to its import-time state (fresh manager and root
+  at WARNING, default level names, factory and logger class, no
+  disable, lastResort restored). Not CPython API; for tests. }
+procedure LogResetForTests;
 
 implementation
 
 uses
-  DateUtils, Json, ZoneInfo, DateTimeX, FormatX;
+  Math, DateUtils, BigNum, FormatX, StringX, Re, ZoneInfo
+  {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
 
-{ ---- globals ---- }
+type
+  TLogOwnedList = array of TObject;
 
 var
-  FLevelToNameLevels: array of Integer;
+  FLevelToNameLevels: TIntArray;
   FLevelToNameNames: TStringArray;
   FNameToLevelNames: TStringArray;
-  FNameToLevelLevels: array of Integer;
-  FLevelMapsReady: Boolean;
+  FNameToLevelLevels: TIntArray;
 
-  FStartEpoch: Double;
-  FManagerReady: Boolean;
-  FRoot: TLogLogger;
-  FLoggerNames: TStringArray;
-  FLoggerObjs: array of TLogLogger;
-  FDisableLevel: Integer = 0;
+  FStartTime: Double;
+  FLock: TRTLCriticalSection;
+  FManager: TLogManager = nil;
+  FRoot: TLogLogger = nil;
+  FLoggerClass: TLogLoggerClass = nil;
+  FRecordFactory: TLogRecordFactory = nil;
+  FDefaultFormatter: TLogFormatter = nil;
+  FDefaultLastResort: TLogHandler = nil;
 
-  FAllHandlers: array of TLogHandler;
-  FHandlerRegNames: TStringArray;
-  FHandlerRegObjs: array of TLogHandler;
+  FHandlerNames: TStringArray;           { _handlers (weak dict) }
+  FHandlerObjs: array of TLogHandler;
+  FHandlerList: array of TLogHandler;    { _handlerList (weak refs) }
 
-  FDefaultFormatter: TLogFormatter;
-  FLastResortHandler: TLogHandler;
+  FOwned: TLogOwnedList;                 { made by basicConfig }
 
   FLocalZone: TZoneInfo;
   FLocalZoneLoaded: Boolean = False;
   FLocalZoneTried: Boolean = False;
   FLocalZoneTZ: string = '';
 
-  FLock: TRTLCriticalSection;
-  FLockInited: Boolean = False;
+  FWarningsCaptured: Boolean = False;
+  FWarningsSink: TObject = nil;
 
-procedure AcquireLogLock;
+procedure AcquireLock;
 begin
-  if not FLockInited then
-  begin
-    InitCriticalSection(FLock);
-    FLockInited := True;
-  end;
   EnterCriticalSection(FLock);
 end;
 
-procedure ReleaseLogLock;
+procedure ReleaseLock;
 begin
   LeaveCriticalSection(FLock);
 end;
 
-procedure EnsureLevelMaps;
-  procedure AddPair(L: Integer; const N: string);
-  begin
-    SetLength(FLevelToNameLevels, Length(FLevelToNameLevels) + 1);
-    FLevelToNameLevels[High(FLevelToNameLevels)] := L;
-    SetLength(FLevelToNameNames, Length(FLevelToNameNames) + 1);
-    FLevelToNameNames[High(FLevelToNameNames)] := N;
-    SetLength(FNameToLevelNames, Length(FNameToLevelNames) + 1);
-    FNameToLevelNames[High(FNameToLevelNames)] := N;
-    SetLength(FNameToLevelLevels, Length(FNameToLevelLevels) + 1);
-    FNameToLevelLevels[High(FNameToLevelLevels)] := L;
-  end;
+procedure PyRaise(const PyType, Msg: string);
 begin
-  if FLevelMapsReady then
-    Exit;
-  FLevelMapsReady := True;
-  AddPair(LOG_CRITICAL, 'CRITICAL');
-  AddPair(LOG_ERROR, 'ERROR');
-  AddPair(LOG_WARNING, 'WARNING');
-  AddPair(LOG_INFO, 'INFO');
-  AddPair(LOG_DEBUG, 'DEBUG');
-  AddPair(LOG_NOTSET, 'NOTSET');
-  { aliases only in name->level direction }
-  SetLength(FNameToLevelNames, Length(FNameToLevelNames) + 2);
-  FNameToLevelNames[High(FNameToLevelNames) - 1] := 'FATAL';
-  FNameToLevelNames[High(FNameToLevelNames)] := 'WARN';
-  SetLength(FNameToLevelLevels, Length(FNameToLevelLevels) + 2);
-  FNameToLevelLevels[High(FNameToLevelLevels) - 1] := LOG_CRITICAL;
-  FNameToLevelLevels[High(FNameToLevelLevels)] := LOG_WARNING;
+  raise ELoggingError.CreatePy(PyType, Msg);
 end;
 
-function NowEpochSeconds: Double;
+constructor ELoggingError.CreatePy(const APyType, AMsg: string);
 begin
-  Result := (Now - 25569.0) * 86400.0;
+  inherited Create(AMsg);
+  PyType := APyType;
 end;
 
-{$IFDEF UNIX}
-function c_getpid: LongInt; cdecl; external 'c' name 'getpid';
-{$ENDIF}
-
-function CurrentProcessId: Int64;
-{$IFDEF UNIX}
+procedure AddObj(var L: TLogOwnedList; O: TObject);
 begin
-  Result := c_getpid;
+  SetLength(L, Length(L) + 1);
+  L[High(L)] := O;
 end;
-{$ELSE}
+
+{ ---- UTF-8 helpers (Python str lengths count code points) ---- }
+
+function Utf8SeqLen(B: Byte): Integer;
+begin
+  if B < $80 then Result := 1
+  else if (B and $E0) = $C0 then Result := 2
+  else if (B and $F0) = $E0 then Result := 3
+  else if (B and $F8) = $F0 then Result := 4
+  else Result := 1;
+end;
+
+function CpLength(const S: string): Integer;
+var
+  I: Integer;
 begin
   Result := 0;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    Inc(I, Utf8SeqLen(Byte(S[I])));
+    Inc(Result);
+  end;
 end;
-{$ENDIF}
 
-procedure EnsureManager; forward;
+{ the first N code points of S }
+function CpCopy(const S: string; N: Integer): string;
+var
+  I, K: Integer;
+begin
+  I := 1;
+  K := 0;
+  while (I <= Length(S)) and (K < N) do
+  begin
+    Inc(I, Utf8SeqLen(Byte(S[I])));
+    Inc(K);
+  end;
+  if I > Length(S) + 1 then
+    I := Length(S) + 1;
+  Result := Copy(S, 1, I - 1);
+end;
+
+function CodePointToUtf8(Cp: LongInt): string;
+begin
+  if Cp < $80 then
+    Result := Chr(Cp)
+  else if Cp < $800 then
+    Result := Chr($C0 or (Cp shr 6)) + Chr($80 or (Cp and $3F))
+  else if Cp < $10000 then
+    Result := Chr($E0 or (Cp shr 12)) + Chr($80 or ((Cp shr 6) and $3F)) +
+      Chr($80 or (Cp and $3F))
+  else
+    Result := Chr($F0 or (Cp shr 18)) + Chr($80 or ((Cp shr 12) and $3F)) +
+      Chr($80 or ((Cp shr 6) and $3F)) + Chr($80 or (Cp and $3F));
+end;
+
+function Utf8FirstCodePoint(const S: string): LongInt;
+var
+  L, I: Integer;
+begin
+  L := Utf8SeqLen(Byte(S[1]));
+  if L = 1 then
+    Exit(Byte(S[1]));
+  case L of
+    2: Result := Byte(S[1]) and $1F;
+    3: Result := Byte(S[1]) and $0F;
+  else
+    Result := Byte(S[1]) and $07;
+  end;
+  for I := 2 to L do
+    if I <= Length(S) then
+      Result := (Result shl 6) or (Byte(S[I]) and $3F);
+end;
+
+{ ---- values ---- }
+
+function LogValueFromVarRec(const V: TVarRec): TLogValue;
+begin
+  case V.VType of
+    vtInteger: Result := JsonInt(V.VInteger);
+    vtInt64: Result := JsonInt(V.VInt64^);
+    vtQWord: Result := JsonInt(Int64(V.VQWord^));
+    vtBoolean: Result := JsonBool(V.VBoolean);
+    vtExtended: Result := JsonNumber(V.VExtended^);
+    vtCurrency: Result := JsonNumber(V.VCurrency^);
+    vtChar: Result := JsonString(V.VChar);
+    vtWideChar: Result := JsonString(UTF8Encode(WideString(V.VWideChar)));
+    vtString: Result := JsonString(V.VString^);
+    vtAnsiString: Result := JsonString(AnsiString(V.VAnsiString));
+    vtUnicodeString:
+      Result := JsonString(UTF8Encode(UnicodeString(V.VUnicodeString)));
+    vtWideString: Result := JsonString(UTF8Encode(WideString(V.VWideString)));
+    vtPChar:
+      if V.VPChar = nil then
+        Result := JsonNull
+      else
+        Result := JsonString(AnsiString(V.VPChar));
+    vtPointer:
+      if V.VPointer = nil then
+        Result := JsonNull
+      else
+        raise ELoggingError.CreatePy('TypeError',
+          'unsupported argument type (pointer)');
+  else
+    raise ELoggingError.CreatePy('TypeError', 'unsupported argument type');
+  end;
+end;
+
+function LogArgs(const Args: array of const): TLogValue;
+var
+  Items: TLogValueArray;
+  I: Integer;
+begin
+  Items := nil;
+  SetLength(Items, Length(Args));
+  for I := 0 to High(Args) do
+    Items[I] := LogValueFromVarRec(Args[I]);
+  Result := PyTuple(Items);
+end;
+
+function LogValueStr(const V: TLogValue): string;
+begin
+  Result := PythonStrOf(V);
+end;
+
+function LogValueRepr(const V: TLogValue): string;
+begin
+  Result := PythonReprOf(V);
+end;
+
+{ record args as a tuple: a JSON array argument list is the tuple }
+function AsTuple(const V: TLogValue): TLogValue;
+begin
+  Result := V;
+  if Result.Kind = jkArray then
+    Result.StringValue := PyTupleTag;
+end;
+
+{ str(record.args): a tuple or a mapping }
+function LogArgsStr(const Args: TLogValue): string;
+begin
+  Result := PythonStrOf(AsTuple(Args));
+end;
+
+function PyTypeName(const V: TLogValue): string;
+begin
+  case V.Kind of
+    jkNull: Result := 'NoneType';
+    jkBool: Result := 'bool';
+    jkNumber: if V.IsInt then Result := 'int' else Result := 'float';
+    jkString: Result := 'str';
+    jkArray:
+      if IsPyTuple(V) then
+        Result := 'tuple'
+      else
+        Result := 'list';
+  else
+    Result := 'dict';
+  end;
+end;
+
+function ValueTruthy(const V: TLogValue): Boolean;
+begin
+  case V.Kind of
+    jkNull: Result := False;
+    jkBool: Result := V.BoolValue;
+    jkNumber:
+      if V.IsInt then Result := V.IntValue <> 0
+      else Result := V.NumberValue <> 0;
+    jkString: Result := V.StringValue <> '';
+    jkArray: Result := Length(V.Items) > 0;
+  else
+    Result := Length(V.Keys) > 0;
+  end;
+end;
+
+{ ---- the str % operator (PyUnicode_Format) ---- }
+
+const
+  F_LJUST = 1;
+  F_SIGN = 2;
+  F_BLANK = 4;
+  F_ALT = 8;
+  F_ZERO = 16;
+
+type
+  TFmtCtx = record
+    Fmt: string;
+    Pos: Integer;        { 0-based position of the next char }
+    Cnt: Integer;        { fmtcnt }
+    Args: TLogValue;
+    ArgLen: Integer;
+    ArgIdx: Integer;
+    HasDict: Boolean;
+    Dict: TLogValue;
+    Output: string;
+  end;
+
+  TFmtArg = record
+    Ch: Char;
+    Flags: Integer;
+    Width: Int64;
+    Prec: Integer;
+    Sign: Boolean;
+  end;
+
+{ PyUnicode_READ at fmtpos: past the end it reads the terminating
+  NUL, as CPython does after a trailing '%' }
+function FmtRead(const Ctx: TFmtCtx): Char;
+begin
+  if Ctx.Pos < Length(Ctx.Fmt) then
+    Result := Ctx.Fmt[Ctx.Pos + 1]
+  else
+    Result := #0;
+end;
+
+function GetNextArg(var Ctx: TFmtCtx): TLogValue;
+var
+  ArgIdx: Integer;
+begin
+  ArgIdx := Ctx.ArgIdx;
+  if ArgIdx < Ctx.ArgLen then
+  begin
+    Inc(Ctx.ArgIdx);
+    if Ctx.ArgLen < 0 then
+      Exit(Ctx.Args)
+    else
+      Exit(Ctx.Args.Items[ArgIdx]);
+  end;
+  PyRaise('TypeError', 'not enough arguments for format string');
+end;
+
+function IsPyInt(const V: TLogValue): Boolean;
+begin
+  Result := ((V.Kind = jkNumber) and V.IsInt) or (V.Kind = jkBool);
+end;
+
+function PyIntValue(const V: TLogValue): Int64;
+begin
+  if V.Kind = jkBool then
+    Result := Ord(V.BoolValue)
+  else
+    Result := V.IntValue;
+end;
+
+function MapLookup(const D: TLogValue; const Key: string;
+  out V: TLogValue): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(D.Keys) do
+    if D.Keys[I] = Key then
+    begin
+      V := D.Values[I];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+procedure FmtArgParse(var Ctx: TFmtCtx; var Arg: TFmtArg);
+var
+  KeyStart, KeyLen, PCount: Integer;
+  Key: string;
+  V: TLogValue;
+begin
+  if Arg.Ch = '(' then
+  begin
+    PCount := 1;
+    if not Ctx.HasDict then
+      PyRaise('TypeError', 'format requires a mapping');
+    Inc(Ctx.Pos);
+    Dec(Ctx.Cnt);
+    KeyStart := Ctx.Pos;
+    while PCount > 0 do
+    begin
+      Dec(Ctx.Cnt);
+      if Ctx.Cnt < 0 then
+        Break;
+      Arg.Ch := FmtRead(Ctx);
+      if Arg.Ch = ')' then
+        Dec(PCount)
+      else if Arg.Ch = '(' then
+        Inc(PCount);
+      Inc(Ctx.Pos);
+    end;
+    KeyLen := Ctx.Pos - KeyStart - 1;
+    if (Ctx.Cnt < 0) or (PCount > 0) then
+      PyRaise('ValueError', 'incomplete format key');
+    Key := Copy(Ctx.Fmt, KeyStart + 1, KeyLen);
+    if not MapLookup(Ctx.Dict, Key, V) then
+      PyRaise('KeyError', PythonReprStr(Key));
+    Ctx.Args := V;
+    Ctx.ArgLen := -1;
+    Ctx.ArgIdx := -2;
+  end;
+  while True do
+  begin
+    Dec(Ctx.Cnt);
+    if Ctx.Cnt < 0 then
+      Break;
+    Arg.Ch := FmtRead(Ctx);
+    Inc(Ctx.Pos);
+    case Arg.Ch of
+      '-': begin Arg.Flags := Arg.Flags or F_LJUST; Continue; end;
+      '+': begin Arg.Flags := Arg.Flags or F_SIGN; Continue; end;
+      ' ': begin Arg.Flags := Arg.Flags or F_BLANK; Continue; end;
+      '#': begin Arg.Flags := Arg.Flags or F_ALT; Continue; end;
+      '0': begin Arg.Flags := Arg.Flags or F_ZERO; Continue; end;
+    end;
+    Break;
+  end;
+  if Arg.Ch = '*' then
+  begin
+    V := GetNextArg(Ctx);
+    if not IsPyInt(V) then
+      PyRaise('TypeError', '* wants int');
+    Arg.Width := PyIntValue(V);
+    if Arg.Width < 0 then
+    begin
+      Arg.Flags := Arg.Flags or F_LJUST;
+      Arg.Width := -Arg.Width;
+    end;
+    Dec(Ctx.Cnt);
+    if Ctx.Cnt >= 0 then
+    begin
+      Arg.Ch := FmtRead(Ctx);
+      Inc(Ctx.Pos);
+    end;
+  end
+  else if Arg.Ch in ['0'..'9'] then
+  begin
+    Arg.Width := Ord(Arg.Ch) - Ord('0');
+    while True do
+    begin
+      Dec(Ctx.Cnt);
+      if Ctx.Cnt < 0 then
+        Break;
+      Arg.Ch := FmtRead(Ctx);
+      Inc(Ctx.Pos);
+      if not (Arg.Ch in ['0'..'9']) then
+        Break;
+      if Arg.Width > (High(Int64) - (Ord(Arg.Ch) - Ord('0'))) div 10 then
+        PyRaise('ValueError', 'width too big');
+      Arg.Width := Arg.Width * 10 + (Ord(Arg.Ch) - Ord('0'));
+    end;
+  end;
+  if Arg.Ch = '.' then
+  begin
+    Arg.Prec := 0;
+    Dec(Ctx.Cnt);
+    if Ctx.Cnt >= 0 then
+    begin
+      Arg.Ch := FmtRead(Ctx);
+      Inc(Ctx.Pos);
+    end;
+    if Arg.Ch = '*' then
+    begin
+      V := GetNextArg(Ctx);
+      if not IsPyInt(V) then
+        PyRaise('TypeError', '* wants int');
+      if (PyIntValue(V) > High(LongInt)) or (PyIntValue(V) < Low(LongInt)) then
+        PyRaise('OverflowError', 'Python int too large to convert to C int');
+      Arg.Prec := Integer(PyIntValue(V));
+      if Arg.Prec < 0 then
+        Arg.Prec := 0;
+      Dec(Ctx.Cnt);
+      if Ctx.Cnt >= 0 then
+      begin
+        Arg.Ch := FmtRead(Ctx);
+        Inc(Ctx.Pos);
+      end;
+    end
+    else if Arg.Ch in ['0'..'9'] then
+    begin
+      Arg.Prec := Ord(Arg.Ch) - Ord('0');
+      while True do
+      begin
+        Dec(Ctx.Cnt);
+        if Ctx.Cnt < 0 then
+          Break;
+        Arg.Ch := FmtRead(Ctx);
+        Inc(Ctx.Pos);
+        if not (Arg.Ch in ['0'..'9']) then
+          Break;
+        if Arg.Prec > (High(LongInt) - (Ord(Arg.Ch) - Ord('0'))) div 10 then
+          PyRaise('ValueError', 'precision too big');
+        Arg.Prec := Arg.Prec * 10 + (Ord(Arg.Ch) - Ord('0'));
+      end;
+    end;
+  end;
+  if Ctx.Cnt >= 0 then
+    if Arg.Ch in ['h', 'l', 'L'] then
+    begin
+      Dec(Ctx.Cnt);
+      if Ctx.Cnt >= 0 then
+      begin
+        Arg.Ch := FmtRead(Ctx);
+        Inc(Ctx.Pos);
+      end;
+    end;
+  if Ctx.Cnt < 0 then
+    PyRaise('ValueError', 'incomplete format');
+end;
+
+{ int(x) of a float, exactly, as decimal text }
+function FloatToIntText(F: Double): string;
+begin
+  if IsNan(F) then
+    PyRaise('ValueError', 'cannot convert float NaN to integer');
+  if IsInfinite(F) then
+    PyRaise('OverflowError', 'cannot convert float infinity to integer');
+  F := Int(F);
+  if Abs(F) < 9.0e18 then
+    Result := IntToStr(Trunc(F))
+  else
+    Result := BigToString(BigFromDoubleExact(F));
+end;
+
+{ PyNumber_ToBase on decimal text: base 8/16 with 0o/0x prefix }
+function DecTextToBase(const DecS: string; Base: Integer): string;
+var
+  Neg: Boolean;
+  Digits: string;
+  B, Q, R: TBigNum;
+  D: Int64;
+  Body: string;
+begin
+  Neg := (DecS <> '') and (DecS[1] = '-');
+  if Neg then
+    Digits := Copy(DecS, 2, Length(DecS))
+  else
+    Digits := DecS;
+  B := BigFromString(Digits);
+  Body := '';
+  if Digits = '0' then
+    Body := '0'
+  else
+    while not BigIsZero(B) do
+    begin
+      BigFloorDivMod(B, BigFromInt64(Base), Q, R);
+      BigTryToInt64(R, D);
+      Body := '0123456789abcdef'[D + 1] + Body;
+      B := Q;
+    end;
+  if Base = 8 then
+    Body := '0o' + Body
+  else
+    Body := '0x' + Body;
+  if Neg then
+    Result := '-' + Body
+  else
+    Result := Body;
+end;
+
+{ _PyUnicode_FormatLong over the decimal text of the value }
+function FormatLongText(const DecS: string; Alt: Boolean; Prec: Integer;
+  TypeCh: Char): string;
+var
+  Buf: string;
+  Sign: Boolean;
+  NumNonDigits, NumDigits, I: Integer;
+begin
+  case TypeCh of
+    'o': begin Buf := DecTextToBase(DecS, 8); NumNonDigits := 2; end;
+    'x', 'X': begin Buf := DecTextToBase(DecS, 16); NumNonDigits := 2; end;
+  else
+    Buf := DecS;
+    NumNonDigits := 0;
+  end;
+  Sign := Buf[1] = '-';
+  if Sign then
+    Inc(NumNonDigits);
+  NumDigits := Length(Buf) - NumNonDigits;
+  if (not Alt) and (TypeCh in ['o', 'x', 'X']) then
+  begin
+    Dec(NumNonDigits, 2);
+    if Sign then
+      Buf := '-' + Copy(Buf, 4, Length(Buf))
+    else
+      Buf := Copy(Buf, 3, Length(Buf));
+  end;
+  if Prec > NumDigits then
+    Buf := Copy(Buf, 1, NumNonDigits) + StringOfChar('0', Prec - NumDigits) +
+      Copy(Buf, NumNonDigits + 1, Length(Buf));
+  if TypeCh = 'X' then
+    for I := 1 to Length(Buf) do
+      if Buf[I] in ['a'..'x'] then
+        Buf[I] := Chr(Ord(Buf[I]) - 32);
+  Result := Buf;
+end;
+
+{ mainformatlong: True when the value was written directly }
+function MainFormatLong(const V: TLogValue; var Arg: TFmtArg;
+  out Str: string; var Output: string): Boolean;
+var
+  DecS: string;
+  TypeCh: Char;
+
+  procedure WrongType;
+  begin
+    if TypeCh in ['o', 'x', 'X'] then
+      PyRaise('TypeError', Format('%%%s format: an integer is required, not %s',
+        [TypeCh, PyTypeName(V)]))
+    else
+      PyRaise('TypeError', Format('%%%s format: a real number is required, not %s',
+        [TypeCh, PyTypeName(V)]));
+  end;
+
+begin
+  Result := False;
+  TypeCh := Arg.Ch;
+  if not ((V.Kind = jkNumber) or (V.Kind = jkBool)) then
+    WrongType;
+  if (V.Kind = jkNumber) and not V.IsInt then
+  begin
+    if TypeCh in ['o', 'x', 'X'] then
+      WrongType;
+    DecS := FloatToIntText(V.NumberValue);
+  end
+  else
+    DecS := IntToStr(PyIntValue(V));
+  if (V.Kind = jkNumber) and V.IsInt and (Arg.Width = -1) and (Arg.Prec = -1)
+    and ((Arg.Flags and (F_SIGN or F_BLANK)) = 0) and (TypeCh <> 'X') then
+  begin
+    { fast path: _PyLong_FormatWriter }
+    case TypeCh of
+      'o':
+        if (Arg.Flags and F_ALT) <> 0 then Output := Output + DecTextToBase(DecS, 8)
+        else Output := Output + FormatLongText(DecS, False, -1, 'o');
+      'x':
+        if (Arg.Flags and F_ALT) <> 0 then Output := Output + DecTextToBase(DecS, 16)
+        else Output := Output + FormatLongText(DecS, False, -1, 'x');
+    else
+      Output := Output + DecS;
+    end;
+    Exit(True);
+  end;
+  Str := FormatLongText(DecS, (Arg.Flags and F_ALT) <> 0, Arg.Prec, TypeCh);
+end;
+
+function PyFloatOf(const V: TLogValue): Double;
+begin
+  case V.Kind of
+    jkNumber:
+      if V.IsInt then Result := V.IntValue else Result := V.NumberValue;
+    jkBool: Result := Ord(V.BoolValue);
+  else
+    PyRaise('TypeError', 'must be real number, not ' + PyTypeName(V));
+    Result := 0;
+  end;
+end;
+
+{ PyOS_double_to_string(x, ch, prec, flags) }
+function DoubleToString(X: Double; Ch: Char; Prec: Integer;
+  Alt: Boolean): string;
+var
+  Upper: Boolean;
+begin
+  Upper := Ch in ['E', 'F', 'G'];
+  if IsNan(X) then
+  begin
+    if Upper then Result := 'NAN' else Result := 'nan';
+    Exit;
+  end;
+  if IsInfinite(X) then
+  begin
+    if Upper then Result := 'INF' else Result := 'inf';
+    if X < 0 then
+      Result := '-' + Result;
+    Exit;
+  end;
+  case Ch of
+    'f', 'F': Result := FormatFloatFixed(X, Prec, Alt);
+    'e', 'E': Result := FormatFloatExp(X, Prec, Upper, Alt);
+  else
+    if Prec = 0 then
+      Prec := 1;
+    Result := FormatFloatGeneral(X, Prec, Upper, Alt);
+  end;
+end;
+
+function FormatChar(const V: TLogValue): string;
+var
+  X: Int64;
+begin
+  if V.Kind = jkString then
+  begin
+    if CpLength(V.StringValue) = 1 then
+      Exit(V.StringValue);
+    PyRaise('TypeError', '%c requires int or char');
+  end;
+  if not IsPyInt(V) then
+    PyRaise('TypeError', '%c requires int or char');
+  X := PyIntValue(V);
+  if (X < 0) or (X > $10FFFF) then
+    PyRaise('OverflowError', '%c arg not in range(0x110000)');
+  Result := CodePointToUtf8(LongInt(X));
+end;
+
+{ unicode_format_arg_format: True when written directly }
+function FmtArgFormat(var Ctx: TFmtCtx; var Arg: TFmtArg;
+  out Str: string): Boolean;
+var
+  V: TLogValue;
+  Prec: Integer;
+  Shown: Char;
+begin
+  Result := False;
+  Str := '';
+  V := GetNextArg(Ctx);
+  case Arg.Ch of
+    's', 'r', 'a':
+      begin
+        if (V.Kind = jkNumber) and V.IsInt and (Arg.Width = -1) and
+          (Arg.Prec = -1) then
+        begin
+          Ctx.Output := Ctx.Output + IntToStr(V.IntValue);
+          Exit(True);
+        end;
+        if Arg.Ch = 's' then
+          Str := PythonStrOf(V)
+        else if Arg.Ch = 'r' then
+          Str := PythonReprOf(V)
+        else
+          Str := PythonAsciiOf(V);
+      end;
+    'i', 'd', 'u', 'o', 'x', 'X':
+      begin
+        if MainFormatLong(V, Arg, Str, Ctx.Output) then
+          Exit(True);
+        Arg.Sign := True;
+      end;
+    'e', 'E', 'f', 'F', 'g', 'G':
+      begin
+        Prec := Arg.Prec;
+        if Prec < 0 then
+          Prec := 6;
+        if (Arg.Width = -1) and (Arg.Prec = -1) and
+          ((Arg.Flags and (F_SIGN or F_BLANK)) = 0) then
+        begin
+          Ctx.Output := Ctx.Output + DoubleToString(PyFloatOf(V), Arg.Ch,
+            Prec, (Arg.Flags and F_ALT) <> 0);
+          Exit(True);
+        end;
+        Arg.Sign := True;
+        Str := DoubleToString(PyFloatOf(V), Arg.Ch, Prec,
+          (Arg.Flags and F_ALT) <> 0);
+      end;
+    'c':
+      begin
+        Str := FormatChar(V);
+        if (Arg.Width = -1) and (Arg.Prec = -1) then
+        begin
+          Ctx.Output := Ctx.Output + Str;
+          Exit(True);
+        end;
+      end;
+  else
+    if (Ord(Arg.Ch) >= 31) and (Ord(Arg.Ch) <= 126) then
+      Shown := Arg.Ch
+    else
+      Shown := '?';
+    PyRaise('ValueError', Format(
+      'unsupported format character ''%s'' (0x%s) at index %d',
+      [Shown, LowerCase(IntToHex(Utf8FirstCodePoint(Copy(Ctx.Fmt, Ctx.Pos, 4)), 1)),
+      CpLength(Copy(Ctx.Fmt, 1, Ctx.Pos - 1))]));
+  end;
+end;
+
+procedure FmtArgOutput(var Ctx: TFmtCtx; var Arg: TFmtArg;
+  const Str: string);
+var
+  Len, PIndex: Integer;
+  SignChar: string;
+  Fill: Char;
+  Body: string;
+begin
+  Fill := ' ';
+  if Arg.Sign and ((Arg.Flags and F_ZERO) <> 0) then
+    Fill := '0';
+  Len := CpLength(Str);
+  if ((Arg.Width = -1) or (Arg.Width <= Len)) and
+    ((Arg.Prec = -1) or (Arg.Prec >= Len)) and
+    ((Arg.Flags and (F_SIGN or F_BLANK)) = 0) then
+  begin
+    Ctx.Output := Ctx.Output + Str;
+    Exit;
+  end;
+  Body := Str;
+  if Arg.Ch in ['s', 'r', 'a'] then
+    if (Arg.Prec >= 0) and (Len > Arg.Prec) then
+    begin
+      Body := CpCopy(Str, Arg.Prec);
+      Len := Arg.Prec;
+    end;
+  PIndex := 1;
+  SignChar := '';
+  if Arg.Sign then
+  begin
+    if (Body <> '') and (Body[1] in ['-', '+']) then
+    begin
+      SignChar := Body[1];
+      Dec(Len);
+      PIndex := 2;
+    end
+    else if (Arg.Flags and F_SIGN) <> 0 then
+      SignChar := '+'
+    else if (Arg.Flags and F_BLANK) <> 0 then
+      SignChar := ' '
+    else
+      Arg.Sign := False;
+  end;
+  if Arg.Width < Len then
+    Arg.Width := Len;
+  if Arg.Sign then
+  begin
+    if Fill <> ' ' then
+      Ctx.Output := Ctx.Output + SignChar;
+    if Arg.Width > Len then
+      Dec(Arg.Width);
+  end;
+  if ((Arg.Flags and F_ALT) <> 0) and (Arg.Ch in ['x', 'X', 'o']) then
+  begin
+    if Fill <> ' ' then
+    begin
+      Ctx.Output := Ctx.Output + '0' + Arg.Ch;
+      Inc(PIndex, 2);
+    end;
+    Dec(Arg.Width, 2);
+    if Arg.Width < 0 then
+      Arg.Width := 0;
+    Dec(Len, 2);
+  end;
+  if (Arg.Width > Len) and ((Arg.Flags and F_LJUST) = 0) then
+  begin
+    Ctx.Output := Ctx.Output + StringOfChar(Fill, Arg.Width - Len);
+    Arg.Width := Len;
+  end;
+  if Fill = ' ' then
+  begin
+    if Arg.Sign then
+      Ctx.Output := Ctx.Output + SignChar;
+    if ((Arg.Flags and F_ALT) <> 0) and (Arg.Ch in ['x', 'X', 'o']) then
+    begin
+      Ctx.Output := Ctx.Output + '0' + Arg.Ch;
+      Inc(PIndex, 2);
+    end;
+  end;
+  if Len > 0 then
+    Ctx.Output := Ctx.Output + CpCopy(Copy(Body, PIndex, Length(Body)), Len);
+  if Arg.Width > Len then
+    Ctx.Output := Ctx.Output + StringOfChar(' ', Arg.Width - Len);
+end;
+
+procedure FmtArg(var Ctx: TFmtCtx);
+var
+  Arg: TFmtArg;
+  Str: string;
+begin
+  Arg.Ch := FmtRead(Ctx);
+  if Arg.Ch = '%' then
+  begin
+    Inc(Ctx.Pos);
+    Dec(Ctx.Cnt);
+    Ctx.Output := Ctx.Output + '%';
+    Exit;
+  end;
+  Arg.Flags := 0;
+  Arg.Width := -1;
+  Arg.Prec := -1;
+  Arg.Sign := False;
+  FmtArgParse(Ctx, Arg);
+  if not FmtArgFormat(Ctx, Arg, Str) then
+    FmtArgOutput(Ctx, Arg, Str);
+  if Ctx.HasDict and (Ctx.ArgIdx < Ctx.ArgLen) then
+    PyRaise('TypeError', 'not all arguments converted during string formatting');
+end;
+
+function LogPercentFormat(const Fmt: string; const Args: TLogValue): string;
+var
+  Ctx: TFmtCtx;
+  NonFmtPos: Integer;
+begin
+  Ctx.Fmt := Fmt;
+  Ctx.Pos := 0;
+  Ctx.Cnt := Length(Fmt);
+  Ctx.Output := '';
+  Ctx.Args := Args;
+  if IsPyTuple(Args) then
+  begin
+    Ctx.ArgLen := Length(Args.Items);
+    Ctx.ArgIdx := 0;
+  end
+  else
+  begin
+    Ctx.ArgLen := -1;
+    Ctx.ArgIdx := -2;
+  end;
+  Ctx.HasDict := Args.Kind = jkObject;
+  if Ctx.HasDict then
+    Ctx.Dict := Args;
+  while True do
+  begin
+    Dec(Ctx.Cnt);
+    if Ctx.Cnt < 0 then
+      Break;
+    if FmtRead(Ctx) <> '%' then
+    begin
+      NonFmtPos := Ctx.Pos;
+      while (Ctx.Pos < Length(Fmt)) and (FmtRead(Ctx) <> '%') do
+        Inc(Ctx.Pos);
+      Ctx.Output := Ctx.Output + Copy(Fmt, NonFmtPos + 1, Ctx.Pos - NonFmtPos);
+      Ctx.Cnt := Length(Fmt) - Ctx.Pos;
+    end
+    else
+    begin
+      Inc(Ctx.Pos);
+      FmtArg(Ctx);
+    end;
+  end;
+  if (Ctx.ArgIdx < Ctx.ArgLen) and not Ctx.HasDict then
+    PyRaise('TypeError', 'not all arguments converted during string formatting');
+  Result := Ctx.Output;
+end;
+
+{ ---- keyword arguments and exception info ---- }
+
+function LogKw: TLogKw;
+begin
+  Result := Default(TLogKw);
+  Result.ExcMode := lemNone;
+  Result.StackLevel := 1;
+end;
+
+function LogKwExcInfo(const Kw: TLogKw; const Ei: TLogExcInfo): TLogKw;
+begin
+  Result := Kw;
+  Result.ExcMode := lemGiven;
+  Result.Exc := Ei;
+end;
+
+function LogKwExcInfo(const Ei: TLogExcInfo): TLogKw;
+begin
+  Result := LogKwExcInfo(LogKw, Ei);
+end;
+
+function LogKwExcCurrent: TLogKw;
+begin
+  Result := LogKw;
+  Result.ExcMode := lemCurrent;
+end;
+
+function LogKwExtra(const Kw: TLogKw; const Names: array of string;
+  const Values: array of TLogValue): TLogKw;
+var
+  I: Integer;
+begin
+  Result := Kw;
+  Result.HasExtra := True;
+  Result.ExtraNames := nil;
+  Result.ExtraValues := nil;
+  SetLength(Result.ExtraNames, Length(Names));
+  SetLength(Result.ExtraValues, Length(Names));
+  for I := 0 to High(Names) do
+  begin
+    Result.ExtraNames[I] := Names[I];
+    Result.ExtraValues[I] := Values[I];
+  end;
+end;
+
+function LogKwExtra(const Names: array of string;
+  const Values: array of TLogValue): TLogKw;
+begin
+  Result := LogKwExtra(LogKw, Names, Values);
+end;
+
+function LogKwStack(const Kw: TLogKw; StackInfo: Boolean;
+  StackLevel: Integer): TLogKw;
+begin
+  Result := Kw;
+  Result.StackInfo := StackInfo;
+  Result.StackLevel := StackLevel;
+end;
+
+function LogKwStack(StackInfo: Boolean; StackLevel: Integer): TLogKw;
+begin
+  Result := LogKwStack(LogKw, StackInfo, StackLevel);
+end;
+
+function LogExcInfo(const TypeName, Message: string;
+  const Traceback: string): TLogExcInfo;
+begin
+  Result.Present := True;
+  Result.TypeName := TypeName;
+  Result.Message := Message;
+  Result.Traceback := Traceback;
+end;
+
+function LogPyTypeOf(E: Exception): string;
+begin
+  if E is ELoggingError then
+    Result := ELoggingError(E).PyType
+  else if E is EFormatterKeyError then
+    Result := 'KeyError'
+  else if E is EFormatterIndexError then
+    Result := 'IndexError'
+  else if E is EFormatterAttributeError then
+    Result := 'AttributeError'
+  else if E is EFormatterTypeError then
+    Result := 'TypeError'
+  else if E is EFormatterOverflowError then
+    Result := 'OverflowError'
+  else if E is EFormatterValueError then
+    Result := 'ValueError'
+  else if E is EStringTemplateKeyError then
+    Result := 'KeyError'
+  else if E is EStringTemplateError then
+    Result := 'ValueError'
+  else if (E is EFOpenError) or (E is EFCreateError) or (E is EInOutError) then
+    Result := 'OSError'
+  else
+    Result := E.ClassName;
+end;
+
+function LogExcInfo(E: Exception): TLogExcInfo;
+begin
+  Result := LogExcInfo(LogPyTypeOf(E), E.Message, '');
+end;
+
+function LogExcInfoNone: TLogExcInfo;
+begin
+  Result := Default(TLogExcInfo);
+end;
+
+{ sys.exc_info() }
+function LogExcInfoCurrent: TLogExcInfo;
+begin
+  if (ExceptObject <> nil) and (ExceptObject is Exception) then
+    Result := LogExcInfo(Exception(ExceptObject))
+  else
+  begin
+    Result := Default(TLogExcInfo);
+    Result.Present := True;   { (None, None, None) }
+  end;
+end;
+
+function ExcInfoRepr(const Ei: TLogExcInfo): string;
+begin
+  if not Ei.Present then
+    Exit('None');
+  if Ei.TypeName = '' then
+    Exit('(None, None, None)');
+  Result := '(<class ''' + Ei.TypeName + '''>, ' + Ei.TypeName + '(' +
+    PythonReprStr(Ei.Message) + '), None)';
+end;
 
 { ---- levels ---- }
+
+procedure InitLevelMaps;
+begin
+  FLevelToNameLevels := nil;
+  FLevelToNameNames := nil;
+  FNameToLevelNames := nil;
+  FNameToLevelLevels := nil;
+  FLevelToNameLevels := TIntArray.Create(LOG_CRITICAL, LOG_ERROR,
+    LOG_WARNING, LOG_INFO, LOG_DEBUG, LOG_NOTSET);
+  FLevelToNameNames := TStringArray.Create('CRITICAL', 'ERROR', 'WARNING',
+    'INFO', 'DEBUG', 'NOTSET');
+  FNameToLevelNames := TStringArray.Create('CRITICAL', 'FATAL', 'ERROR',
+    'WARN', 'WARNING', 'INFO', 'DEBUG', 'NOTSET');
+  FNameToLevelLevels := TIntArray.Create(LOG_CRITICAL, LOG_FATAL, LOG_ERROR,
+    LOG_WARNING, LOG_WARNING, LOG_INFO, LOG_DEBUG, LOG_NOTSET);
+end;
+
+function NameToLevelIndex(const LevelName: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FNameToLevelNames) do
+    if FNameToLevelNames[I] = LevelName then
+      Exit(I);
+  Result := -1;
+end;
+
+function LogGetLevelNamesMapping(out Names: TStringArray): TIntArray;
+begin
+  Names := Copy(FNameToLevelNames);
+  Result := Copy(FNameToLevelLevels);
+end;
+
+function LogGetLevelName(ALevel: Integer): string;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FLevelToNameLevels) do
+    if FLevelToNameLevels[I] = ALevel then
+      Exit(FLevelToNameNames[I]);
+  Result := 'Level ' + IntToStr(ALevel);
+end;
+
+{ getLevelName(str): the level number, or 'Level <name>' }
+function LogGetLevelName(const LevelName: string): TLogValue;
+var
+  I: Integer;
+begin
+  I := NameToLevelIndex(LevelName);
+  if I >= 0 then
+    Result := JsonInt(FNameToLevelLevels[I])
+  else
+    Result := JsonString('Level ' + LevelName);
+end;
+
+procedure LogAddLevelName(ALevel: Integer; const LevelName: string);
+var
+  I: Integer;
+  Found: Boolean;
+begin
+  AcquireLock;
+  try
+    Found := False;
+    for I := 0 to High(FLevelToNameLevels) do
+      if FLevelToNameLevels[I] = ALevel then
+      begin
+        FLevelToNameNames[I] := LevelName;
+        Found := True;
+      end;
+    if not Found then
+    begin
+      SetLength(FLevelToNameLevels, Length(FLevelToNameLevels) + 1);
+      FLevelToNameLevels[High(FLevelToNameLevels)] := ALevel;
+      SetLength(FLevelToNameNames, Length(FLevelToNameNames) + 1);
+      FLevelToNameNames[High(FLevelToNameNames)] := LevelName;
+    end;
+    I := NameToLevelIndex(LevelName);
+    if I >= 0 then
+      FNameToLevelLevels[I] := ALevel
+    else
+    begin
+      SetLength(FNameToLevelNames, Length(FNameToLevelNames) + 1);
+      FNameToLevelNames[High(FNameToLevelNames)] := LevelName;
+      SetLength(FNameToLevelLevels, Length(FNameToLevelLevels) + 1);
+      FNameToLevelLevels[High(FNameToLevelLevels)] := ALevel;
+    end;
+  finally
+    ReleaseLock;
+  end;
+end;
 
 function LogCheckLevel(ALevel: Integer): Integer;
 begin
@@ -434,1443 +1808,57 @@ function LogCheckLevel(const LevelName: string): Integer;
 var
   I: Integer;
 begin
-  EnsureLevelMaps;
-  for I := 0 to High(FNameToLevelNames) do
-    if FNameToLevelNames[I] = LevelName then
-    begin
-      Result := FNameToLevelLevels[I];
-      Exit;
-    end;
-  raise ELoggingError.CreateFmt('Unknown level: ''%s''', [LevelName]);
+  I := NameToLevelIndex(LevelName);
+  if I < 0 then
+    PyRaise('ValueError', 'Unknown level: ' + PythonReprStr(LevelName));
+  Result := FNameToLevelLevels[I];
 end;
 
-function LogGetLevelName(ALevel: Integer): string;
-var
-  I: Integer;
-begin
-  EnsureLevelMaps;
-  for I := 0 to High(FLevelToNameLevels) do
-    if FLevelToNameLevels[I] = ALevel then
-    begin
-      Result := FLevelToNameNames[I];
-      Exit;
-    end;
-  Result := 'Level ' + IntToStr(ALevel);
-end;
+{ ---- time ---- }
 
-function LogGetLevelName(const LevelName: string): Integer;
-begin
-  Result := LogCheckLevel(LevelName);
-end;
-
-procedure LogAddLevelName(ALevel: Integer; const LevelName: string);
-var
-  I: Integer;
-  FoundL, FoundN: Boolean;
-begin
-  EnsureLevelMaps;
-  AcquireLogLock;
-  try
-  FoundL := False;
-  FoundN := False;
-  for I := 0 to High(FLevelToNameLevels) do
-    if FLevelToNameLevels[I] = ALevel then
-    begin
-      FLevelToNameNames[I] := LevelName;
-      FoundL := True;
-    end;
-  for I := 0 to High(FNameToLevelNames) do
-    if FNameToLevelNames[I] = LevelName then
-    begin
-      FNameToLevelLevels[I] := ALevel;
-      FoundN := True;
-    end;
-  if not FoundL then
-  begin
-    SetLength(FLevelToNameLevels, Length(FLevelToNameLevels) + 1);
-    FLevelToNameLevels[High(FLevelToNameLevels)] := ALevel;
-    SetLength(FLevelToNameNames, Length(FLevelToNameNames) + 1);
-    FLevelToNameNames[High(FLevelToNameNames)] := LevelName;
-  end;
-  if not FoundN then
-  begin
-    SetLength(FNameToLevelNames, Length(FNameToLevelNames) + 1);
-    FNameToLevelNames[High(FNameToLevelNames)] := LevelName;
-    SetLength(FNameToLevelLevels, Length(FNameToLevelLevels) + 1);
-    FNameToLevelLevels[High(FNameToLevelLevels)] := ALevel;
-  end;
-  finally
-    ReleaseLogLock;
-  end;
-end;
-
-procedure LogGetLevelNamesMapping(out Names: TStringArray;
-  out Levels: TIntArray);
-var
-  I: Integer;
-begin
-  EnsureLevelMaps;
-  Names := nil;
-  SetLength(Names, Length(FNameToLevelNames));
-  for I := 0 to High(FNameToLevelNames) do
-    Names[I] := FNameToLevelNames[I];
-  SetLength(Levels, Length(FNameToLevelLevels));
-  for I := 0 to High(FNameToLevelLevels) do
-    Levels[I] := FNameToLevelLevels[I];
-end;
-
-{ ---- percent-formatting engine ---- }
-
-type
-  TPvKind = (pvNone, pvInt, pvFloat, pvStr);
-  TPvValue = record
-    Kind: TPvKind;
-    I: Int64;
-    F: Double;
-    S: string;
-  end;
-
-function MakePvNone: TPvValue;
-begin
-  Result.Kind := pvNone;
-  Result.I := 0;
-  Result.F := 0;
-  Result.S := '';
-end;
-
-function MakePvInt(V: Int64): TPvValue;
-begin
-  Result.Kind := pvInt;
-  Result.I := V;
-  Result.F := 0;
-  Result.S := '';
-end;
-
-function MakePvFloat(V: Double): TPvValue;
-begin
-  Result.Kind := pvFloat;
-  Result.I := 0;
-  Result.F := V;
-  Result.S := '';
-end;
-
-function MakePvStr(const V: string): TPvValue;
-begin
-  Result.Kind := pvStr;
-  Result.I := 0;
-  Result.F := 0;
-  Result.S := V;
-end;
-
-function PythonReprStr(const S: string): string;
-var
-  I: Integer;
-  Quote: Char;
-  HasSingle, HasDouble: Boolean;
-  C: Byte;
-begin
-  HasSingle := False;
-  HasDouble := False;
-  for I := 1 to Length(S) do
-    if S[I] = '''' then
-      HasSingle := True
-    else if S[I] = '"' then
-      HasDouble := True;
-  if HasSingle and not HasDouble then
-    Quote := '"'
-  else
-    Quote := '''';
-  Result := Quote;
-  for I := 1 to Length(S) do
-  begin
-    C := Byte(Ord(S[I]));
-    if S[I] = Quote then
-      Result := Result + '\' + Quote
-    else if S[I] = '\' then
-      Result := Result + '\\'
-    else if S[I] = #10 then
-      Result := Result + '\n'
-    else if S[I] = #13 then
-      Result := Result + '\r'
-    else if S[I] = #9 then
-      Result := Result + '\t'
-    else if (C < $20) or (C = $7F) then
-      Result := Result + Format('\x%.2x', [C])
-    else
-      Result := Result + S[I];
-  end;
-  Result := Result + Quote;
-end;
-
-function AsciiReprStr(const S: string): string;
-var
-  I: Integer;
-  C: Byte;
-begin
-  Result := PythonReprStr(S);
-  { escape non-ASCII bytes as \xNN (approximation over bytes) }
-  for I := Length(Result) downto 1 do
-  begin
-    C := Byte(Ord(Result[I]));
-    if C >= $80 then
-      Result := Copy(Result, 1, I - 1) + Format('\x%.2x', [C]) +
-        Copy(Result, I + 1, Length(Result));
-  end;
-end;
-
-function FlagHas(const Flags: string; C: AnsiChar): Boolean;
-begin
-  Result := Pos(C, Flags) > 0;
-end;
-
-function PvToFloat(const PV: TPvValue): Double;
-begin
-  case PV.Kind of
-    pvInt: Result := Double(PV.I);
-    pvFloat: Result := PV.F;
-    pvStr:
-      begin
-        try
-          Result := StrToFloat(Trim(PV.S), InvariantFloatSettings);
-        except
-          on E: Exception do
-            raise ELoggingError.Create(
-              'must be real number, not str');
-        end;
-      end;
-  else
-    raise ELoggingError.Create('%f format: a number is required, not NoneType');
-  end;
-end;
-
-function PvToInt(const PV: TPvValue): Int64;
-begin
-  case PV.Kind of
-    pvInt: Result := PV.I;
-    pvFloat: Result := Trunc(PV.F);
-    pvStr:
-      begin
-        try
-          Result := StrToInt64(Trim(PV.S));
-        except
-          on E: Exception do
-            raise ELoggingError.Create(
-              '%d format: a number is required, not str');
-        end;
-      end;
-  else
-    raise ELoggingError.Create('%d format: a number is required, not NoneType');
-  end;
-end;
-
-function PvStringify(const PV: TPvValue): string;
-begin
-  case PV.Kind of
-    pvNone: Result := 'None';
-    pvInt: Result := IntToStr(PV.I);
-    pvFloat: Result := PythonFloatRepr(PV.F);
-    pvStr: Result := PV.S;
-  else
-    Result := '';
-  end;
-end;
-
-function PvRepr(const PV: TPvValue): string;
-begin
-  case PV.Kind of
-    pvNone: Result := 'None';
-    pvInt: Result := IntToStr(PV.I);
-    pvFloat: Result := PythonFloatRepr(PV.F);
-    pvStr: Result := PythonReprStr(PV.S);
-  else
-    Result := '';
-  end;
-end;
-
-{ Exact float cores live in FormatX (FormatFloatFixed/Exp/General);
-  Logging delegates its %f/%e/%g conversions there. }
-
-function PadPercent(const Core: string; Width: Integer;
-  LeftJustify, ZeroPad: Boolean; IsNumeric: Boolean): string;
-var
-  PadLen: Integer;
-  PrefixLen: Integer;
-begin
-  Result := Core;
-  if Width <= Length(Core) then
-    Exit;
-  PadLen := Width - Length(Core);
-  if LeftJustify then
-    Result := Core + StringOfChar(' ', PadLen)
-  else if ZeroPad and IsNumeric then
-  begin
-    PrefixLen := 0;
-    if (Length(Core) > 0) and (Core[1] in ['+', '-', ' ']) then
-      Inc(PrefixLen);
-    if (Length(Core) > PrefixLen + 1) and (Core[PrefixLen + 1] = '0') and
-      (Core[PrefixLen + 2] in ['x', 'X', 'o']) then
-      Inc(PrefixLen, 2);
-    Result := Copy(Core, 1, PrefixLen) + StringOfChar('0', PadLen) +
-      Copy(Core, PrefixLen + 1, Length(Core));
-  end
-  else
-    Result := StringOfChar(' ', PadLen) + Core;
-end;
-
-function PercentCore(const PV: TPvValue; Flags: string;
-  Prec: Integer; HasPrec: Boolean; TypeCh: AnsiChar;
-  out Core: string; out IsNumeric: Boolean): Boolean;
-var
-  V, Magn: Int64;
-  F, PrecF: Double;
-  S, Digits: string;
-  Neg: Boolean;
-  Idx: Integer;
-begin
-  Result := True;
-  IsNumeric := False;
-  Core := '';
-  case TypeCh of
-    's':
-      begin
-        S := PvStringify(PV);
-        if HasPrec and (Prec >= 0) and (Length(S) > Prec) then
-          S := Copy(S, 1, Prec);
-        Core := S;
-      end;
-    'r':
-      begin
-        S := PvRepr(PV);
-        if HasPrec and (Prec >= 0) and (Length(S) > Prec) then
-          S := Copy(S, 1, Prec);
-        Core := S;
-      end;
-    'a':
-      begin
-        if PV.Kind = pvStr then
-          S := AsciiReprStr(PV.S)
-        else
-          S := PvRepr(PV);
-        if HasPrec and (Prec >= 0) and (Length(S) > Prec) then
-          S := Copy(S, 1, Prec);
-        Core := S;
-      end;
-    'd', 'i', 'u', 'x', 'X', 'o':
-      begin
-        IsNumeric := True;
-        V := PvToInt(PV);
-        Neg := V < 0;
-        if TypeCh in ['x', 'X', 'o'] then
-        begin
-          Magn := V;
-          if Neg then
-            Magn := -Magn;
-          Digits := '';
-          if Magn = 0 then
-            Digits := '0';
-          while Magn > 0 do
-          begin
-            Idx := Integer(Magn mod 16);
-            if TypeCh = 'o' then
-              Idx := Integer(Magn mod 8);
-            if Idx < 10 then
-              Digits := Chr(Ord('0') + Idx) + Digits
-            else if TypeCh = 'X' then
-              Digits := Chr(Ord('A') + Idx - 10) + Digits
-            else
-              Digits := Chr(Ord('a') + Idx - 10) + Digits;
-            if TypeCh = 'o' then
-              Magn := Magn div 8
-            else
-              Magn := Magn div 16;
-          end;
-          if HasPrec and (Prec > Length(Digits)) then
-            Digits := StringOfChar('0', Prec - Length(Digits)) + Digits;
-          if FlagHas(Flags, '#') then
-            if TypeCh = 'x' then
-              Digits := '0x' + Digits
-            else if TypeCh = 'X' then
-              Digits := '0X' + Digits
-            else
-              Digits := '0o' + Digits;
-          Core := Digits;
-        end
-        else
-        begin
-          Digits := IntToStr(V);
-          if Neg then
-            Digits := Copy(Digits, 2, Length(Digits));
-          if HasPrec and (Prec > Length(Digits)) then
-            Digits := StringOfChar('0', Prec - Length(Digits)) + Digits;
-          if (V = 0) and HasPrec and (Prec = 0) then
-            Digits := '';
-          Core := Digits;
-        end;
-        if Neg then
-          Core := '-' + Core
-        else if FlagHas(Flags, '+') then
-          Core := '+' + Core
-        else if FlagHas(Flags, ' ') then
-          Core := ' ' + Core;
-      end;
-    'f', 'F', 'e', 'E', 'g', 'G':
-      begin
-        IsNumeric := True;
-        F := PvToFloat(PV);
-        if F <> F then
-        begin
-          Core := 'nan';
-          if TypeCh in ['F', 'E', 'G'] then
-            Core := 'NAN';
-        end
-        else if (F > 1.7976931348623157e308) or (F < -1.7976931348623157e308) then
-        begin
-          Core := 'inf';
-          if TypeCh in ['F', 'E', 'G'] then
-            Core := 'INF';
-          if F < 0 then
-            Core := '-' + Core
-          else if FlagHas(Flags, '+') then
-            Core := '+' + Core
-          else if FlagHas(Flags, ' ') then
-            Core := ' ' + Core;
-        end
-        else
-        begin
-          if not HasPrec then
-            Prec := 6;
-          PrecF := Prec;
-          if TypeCh in ['f', 'F'] then
-            Core := FormatX.FormatFloatFixed(F, Integer(Trunc(PrecF)),
-              FlagHas(Flags, '#'))
-          else if TypeCh in ['e', 'E'] then
-            Core := FormatX.FormatFloatExp(F, Integer(Trunc(PrecF)),
-              TypeCh = 'E', FlagHas(Flags, '#'))
-          else
-            Core := FormatX.FormatFloatGeneral(F, Integer(Trunc(PrecF)),
-              TypeCh = 'G', FlagHas(Flags, '#'));
-          if (Length(Core) > 0) and not (Core[1] in ['+', '-', ' ']) then
-            if FlagHas(Flags, '+') then
-              Core := '+' + Core
-            else if FlagHas(Flags, ' ') then
-              Core := ' ' + Core;
-        end;
-      end;
-    'c':
-      begin
-        if PV.Kind = pvStr then
-        begin
-          if Length(PV.S) <> 1 then
-            raise ELoggingError.Create('%c requires int or char');
-          Core := PV.S;
-        end
-        else
-          Core := Chr(Byte(PvToInt(PV) and $FF));
-      end;
-  else
-    Result := False;
-  end;
-end;
-
-function ApplyPercent(const PV: TPvValue; const Flags: string;
-  Width, Prec: Integer; HasPrec: Boolean; TypeCh: AnsiChar): string;
-var
-  Core: string;
-  IsNumeric: Boolean;
-begin
-  if not PercentCore(PV, Flags, Prec, HasPrec, TypeCh, Core, IsNumeric) then
-    raise ELoggingError.CreateFmt(
-      'unsupported format character ''%s''', [TypeCh]);
-  Result := PadPercent(Core, Width, FlagHas(Flags, '-'),
-    (FlagHas(Flags, '0')) and not (HasPrec and (TypeCh in ['d', 'i', 'u', 'x', 'X', 'o'])),
-    IsNumeric);
-end;
-
-type
-  TPercentSpec = record
-    Flags: string;
-    Width: Integer;
-    HasWidthStar: Boolean;
-    Prec: Integer;
-    HasPrec: Boolean;
-    HasPrecStar: Boolean;
-    TypeCh: AnsiChar;
-    FieldName: string;
-    HasField: Boolean;
-  end;
-
-function ScanPercentSpec(const Fmt: string; P: Integer;
-  out Spec: TPercentSpec; out NextPos: Integer): Boolean;
-var
-  StartPos: Integer;
-begin
-  Result := False;
-  StartPos := P;
-  Spec.Flags := '';
-  Spec.Width := 0;
-  Spec.HasWidthStar := False;
-  Spec.Prec := 0;
-  Spec.HasPrec := False;
-  Spec.HasPrecStar := False;
-  Spec.TypeCh := #0;
-  Spec.FieldName := '';
-  Spec.HasField := False;
-  if (P > Length(Fmt)) or (Fmt[P] <> '%') then
-    Exit;
-  Inc(P);
-  if P > Length(Fmt) then
-    Exit;
-  if Fmt[P] = '%' then
-  begin
-    Spec.TypeCh := '%';
-    NextPos := P + 1;
-    Result := True;
-    Exit;
-  end;
-  if Fmt[P] = '(' then
-  begin
-    Inc(P);
-    while (P <= Length(Fmt)) and (Fmt[P] <> ')') do
-    begin
-      Spec.FieldName := Spec.FieldName + Fmt[P];
-      Inc(P);
-    end;
-    if P > Length(Fmt) then
-    begin
-      P := StartPos;
-      Exit;
-    end;
-    Inc(P);
-    Spec.HasField := True;
-  end;
-  while (P <= Length(Fmt)) and (Fmt[P] in ['#', '0', '+', '-', ' ']) do
-  begin
-    Spec.Flags := Spec.Flags + Fmt[P];
-    Inc(P);
-  end;
-  if (P <= Length(Fmt)) and (Fmt[P] = '*') then
-  begin
-    Spec.HasWidthStar := True;
-    Inc(P);
-  end
-  else
-    while (P <= Length(Fmt)) and (Fmt[P] in ['0'..'9']) do
-    begin
-      Spec.Width := Spec.Width * 10 + Ord(Fmt[P]) - Ord('0');
-      Inc(P);
-    end;
-  if (P <= Length(Fmt)) and (Fmt[P] = '.') then
-  begin
-    Inc(P);
-    Spec.HasPrec := True;
-    if (P <= Length(Fmt)) and (Fmt[P] = '*') then
-    begin
-      Spec.HasPrecStar := True;
-      Inc(P);
-    end
-    else
-      while (P <= Length(Fmt)) and (Fmt[P] in ['0'..'9']) do
-      begin
-        Spec.Prec := Spec.Prec * 10 + Ord(Fmt[P]) - Ord('0');
-        Inc(P);
-      end;
-  end;
-  if P > Length(Fmt) then
-    Exit;
-  if Fmt[P] in ['h', 'l', 'L'] then
-    Inc(P);
-  if P > Length(Fmt) then
-    Exit;
-  Spec.TypeCh := Fmt[P];
-  NextPos := P + 1;
-  Result := True;
-end;
-
-function PercentFormatArgs(const Fmt: string;
-  const Args: TStringArray): string;
-var
-  P, NextPos, ArgIdx: Integer;
-  Spec: TPercentSpec;
-  PV: TPvValue;
-begin
-  Result := '';
-  P := 1;
-  ArgIdx := 0;
-  while P <= Length(Fmt) do
-  begin
-    if Fmt[P] <> '%' then
-    begin
-      Result := Result + Fmt[P];
-      Inc(P);
-      Continue;
-    end;
-    if not ScanPercentSpec(Fmt, P, Spec, NextPos) then
-      raise ELoggingError.Create('incomplete format');
-    if Spec.TypeCh = '%' then
-    begin
-      Result := Result + '%';
-      P := NextPos;
-      Continue;
-    end;
-    if Spec.HasField then
-      raise ELoggingError.Create(
-        'format requires a mapping');
-    if Spec.HasWidthStar then
-    begin
-      if ArgIdx >= Length(Args) then
-        raise ELoggingError.Create('not enough arguments for format string');
-      Spec.Width := Integer(PvToInt(MakePvStr(Args[ArgIdx])));
-      Inc(ArgIdx);
-    end;
-    if Spec.HasPrecStar then
-    begin
-      if ArgIdx >= Length(Args) then
-        raise ELoggingError.Create('not enough arguments for format string');
-      Spec.Prec := Integer(PvToInt(MakePvStr(Args[ArgIdx])));
-      Inc(ArgIdx);
-    end;
-    if ArgIdx >= Length(Args) then
-      raise ELoggingError.Create('not enough arguments for format string');
-    PV := MakePvStr(Args[ArgIdx]);
-    Inc(ArgIdx);
-    Result := Result + ApplyPercent(PV, Spec.Flags, Spec.Width, Spec.Prec,
-      Spec.HasPrec, Spec.TypeCh);
-    P := NextPos;
-  end;
-  if ArgIdx < Length(Args) then
-    raise ELoggingError.Create(
-      'not all arguments converted during string formatting');
-end;
-
-{ ---- records ---- }
-
-function LogRecordMessage(const Rec: TLogRecord): string;
-begin
-  if Length(Rec.Args) = 0 then
-    Result := Rec.Msg
-  else
-    Result := PercentFormatArgs(Rec.Msg, Rec.Args);
-end;
-
-function LogRecordRepr(const Rec: TLogRecord): string;
-begin
-  Result := Format('<LogRecord: %s, %d, %s, %d, "%s">',
-    [Rec.Name, Rec.LevelNo, Rec.Pathname, Rec.Lineno, Rec.Msg]);
-end;
-
-function BaseNameOf(const Path: string): string;
-var
-  I, Last: Integer;
-begin
-  Last := 0;
-  for I := 1 to Length(Path) do
-    if Path[I] in ['/', '\'] then
-      Last := I;
-  if Last > 0 then
-    Result := Copy(Path, Last + 1, Length(Path))
-  else
-    Result := Path;
-end;
-
-procedure FillRecordCommon(var Rec: TLogRecord;
-  const AName: string; ALevel: Integer; const Pathname: string;
-  Lineno: Integer; const Msg: string; const Args: array of string;
-  const FuncName: string; HasFunc: Boolean);
-var
-  I: Integer;
-  Dot: Integer;
-begin
-  EnsureManager;
-  Rec.Name := AName;
-  Rec.Msg := Msg;
-  SetLength(Rec.Args, Length(Args));
-  for I := 0 to High(Args) do
-    Rec.Args[I] := Args[I];
-  Rec.LevelNo := ALevel;
-  Rec.LevelName := LogGetLevelName(ALevel);
-  Rec.Pathname := Pathname;
-  Rec.Filename := BaseNameOf(Pathname);
-  Dot := 0;
-  for I := 1 to Length(Rec.Filename) do
-    if Rec.Filename[I] = '.' then
-      Dot := I;
-  if Dot > 1 then
-    Rec.ModuleName := Copy(Rec.Filename, 1, Dot - 1)
-  else
-    Rec.ModuleName := Rec.Filename;
-  Rec.Lineno := Lineno;
-  Rec.FuncName := FuncName;
-  Rec.FuncNameIsNone := not HasFunc;
-  Rec.Created := NowEpochSeconds;
-  Rec.Msecs := Frac(Rec.Created) * 1000.0;
-  if Rec.Msecs < 0 then
-    Rec.Msecs := -Rec.Msecs;
-  Rec.RelativeCreated := (Rec.Created - FStartEpoch) * 1000.0;
-  Rec.ThreadId := Int64(GetCurrentThreadID);
-  if GetCurrentThreadID = MainThreadID then
-    Rec.ThreadName := 'MainThread'
-  else
-    Rec.ThreadName := 'Thread-' + IntToStr(Rec.ThreadId);
-  Rec.ProcessId := CurrentProcessId;
-  Rec.ProcessName := 'MainProcess';
-  Rec.ProcessNameIsNone := False;
-  Rec.TaskNameIsNone := True;
-  Rec.Message := '';
-  Rec.Asctime := '';
-  Rec.ExcText := '';
-  Rec.ExcTextIsNone := True;
-  Rec.StackInfo := '';
-  Rec.StackInfoIsNone := True;
-end;
-
-function LogMakeRecord(const AName: string; ALevel: Integer;
-  const Pathname: string; Lineno: Integer; const Msg: string;
-  const Args: array of string; const FuncName: string): TLogRecord;
-begin
-  Result := Default(TLogRecord);
-  FillRecordCommon(Result, AName, ALevel, Pathname, Lineno, Msg, Args,
-    FuncName, FuncName <> '');
-end;
-
-function LogMakeRecord(const AName: string; ALevel: Integer;
-  const Msg: string): TLogRecord;
-begin
-  Result := Default(TLogRecord);
-  FillRecordCommon(Result, AName, ALevel, '', 0, Msg, [], '', False);
-end;
-
-{ ---- field lookup for formatters ---- }
-
-function RecordFieldValue(const Rec: TLogRecord; const Field: string;
-  const DefNames, DefValues: TStringArray; out PV: TPvValue): Boolean;
-var
-  I: Integer;
-begin
-  Result := True;
-  PV := MakePvNone;
-  if Field = 'name' then PV := MakePvStr(Rec.Name)
-  else if Field = 'levelno' then PV := MakePvInt(Rec.LevelNo)
-  else if Field = 'levelname' then PV := MakePvStr(Rec.LevelName)
-  else if Field = 'pathname' then PV := MakePvStr(Rec.Pathname)
-  else if Field = 'filename' then PV := MakePvStr(Rec.Filename)
-  else if Field = 'module' then PV := MakePvStr(Rec.ModuleName)
-  else if Field = 'lineno' then PV := MakePvInt(Rec.Lineno)
-  else if Field = 'funcName' then
-  begin
-    if Rec.FuncNameIsNone then PV := MakePvNone else PV := MakePvStr(Rec.FuncName);
-  end
-  else if Field = 'created' then PV := MakePvFloat(Rec.Created)
-  else if Field = 'asctime' then PV := MakePvStr(Rec.Asctime)
-  else if Field = 'msecs' then PV := MakePvFloat(Rec.Msecs)
-  else if Field = 'relativeCreated' then PV := MakePvFloat(Rec.RelativeCreated)
-  else if Field = 'thread' then PV := MakePvInt(Rec.ThreadId)
-  else if Field = 'threadName' then PV := MakePvStr(Rec.ThreadName)
-  else if Field = 'taskName' then PV := MakePvNone
-  else if Field = 'process' then PV := MakePvInt(Rec.ProcessId)
-  else if Field = 'processName' then
-  begin
-    if Rec.ProcessNameIsNone then PV := MakePvNone else PV := MakePvStr(Rec.ProcessName);
-  end
-  else if Field = 'message' then PV := MakePvStr(Rec.Message)
-  else if Field = 'exc_text' then
-  begin
-    if Rec.ExcTextIsNone then PV := MakePvNone else PV := MakePvStr(Rec.ExcText);
-  end
-  else if Field = 'stack_info' then
-  begin
-    if Rec.StackInfoIsNone then PV := MakePvNone else PV := MakePvStr(Rec.StackInfo);
-  end
-  else
-  begin
-    for I := 0 to High(DefNames) do
-      if DefNames[I] = Field then
-      begin
-        PV := MakePvStr(DefValues[I]);
-        Exit;
-      end;
-    Result := False;
-  end;
-end;
-
-function PercentFormatRecord(const Fmt: string; const Rec: TLogRecord;
-  const DefNames, DefValues: TStringArray): string;
-var
-  P, NextPos: Integer;
-  Spec: TPercentSpec;
-  PV: TPvValue;
-begin
-  Result := '';
-  P := 1;
-  while P <= Length(Fmt) do
-  begin
-    if Fmt[P] <> '%' then
-    begin
-      Result := Result + Fmt[P];
-      Inc(P);
-      Continue;
-    end;
-    if not ScanPercentSpec(Fmt, P, Spec, NextPos) then
-      raise ELoggingError.Create('incomplete format');
-    if Spec.TypeCh = '%' then
-    begin
-      Result := Result + '%';
-      P := NextPos;
-      Continue;
-    end;
-    if not Spec.HasField then
-      raise ELoggingError.CreateFmt(
-        'Formatting field not found in record: ''%s''', [Spec.TypeCh]);
-    if Spec.HasWidthStar or Spec.HasPrecStar then
-      raise ELoggingError.CreateFmt(
-        'Formatting field not found in record: ''%s''', [Spec.FieldName]);
-    if not RecordFieldValue(Rec, Spec.FieldName, DefNames, DefValues, PV) then
-      raise ELoggingError.CreateFmt(
-        'Formatting field not found in record: ''%s''', [Spec.FieldName]);
-    Result := Result + ApplyPercent(PV, Spec.Flags, Spec.Width, Spec.Prec,
-      Spec.HasPrec, Spec.TypeCh);
-    P := NextPos;
-  end;
-end;
-
-{ ---- brace style ---- }
-
-procedure BracePad(var Core: string; Width: Integer;
-  const Align, Fill: AnsiChar; IsNumeric: Boolean);
-var
-  PadLen, LeftPad: Integer;
-  PrefixLen: Integer;
-begin
-  if Width <= Length(Core) then
-    Exit;
-  PadLen := Width - Length(Core);
-  if Align = '<' then
-    Core := Core + StringOfChar(Fill, PadLen)
-  else if Align = '^' then
-  begin
-    LeftPad := PadLen div 2;
-    Core := StringOfChar(Fill, LeftPad) + Core +
-      StringOfChar(Fill, PadLen - LeftPad);
-  end
-  else if Align = '=' then
-  begin
-    PrefixLen := 0;
-    if (Length(Core) > 0) and (Core[1] in ['+', '-', ' ']) then
-      Inc(PrefixLen);
-    Core := Copy(Core, 1, PrefixLen) + StringOfChar(Fill, PadLen) +
-      Copy(Core, PrefixLen + 1, Length(Core));
-  end
-  else
-    Core := StringOfChar(Fill, PadLen) + Core;
-  if IsNumeric then
-    Exit;
-end;
-
-function BraceGroupDigits(const Core: string): string;
-var
-  I, P, DotPos, EndPos: Integer;
-  IntPart, Rest: string;
-  Neg: Boolean;
-begin
-  Result := Core;
-  Neg := (Length(Core) > 0) and (Core[1] = '-');
-  P := Ord(Neg) + 1;
-  DotPos := Pos('.', Core);
-  if DotPos = 0 then
-    DotPos := Pos('e', LowerCase(Core));
-  if DotPos = 0 then
-    EndPos := Length(Core) + 1
-  else
-    EndPos := DotPos;
-  IntPart := Copy(Core, P, EndPos - P);
-  Rest := Copy(Core, EndPos, Length(Core));
-  if Length(IntPart) <= 3 then
-    Exit;
-  Result := '';
-  if Neg then
-    Result := '-';
-  for I := 1 to Length(IntPart) do
-  begin
-    if (I > 1) and (((Length(IntPart) - I + 1) mod 3) = 0) then
-      Result := Result + ',';
-    Result := Result + IntPart[I];
-  end;
-  Result := Result + Rest;
-end;
-
-function FormatBraceField(const Rec: TLogRecord;
-  const DefNames, DefValues: TStringArray;
-  const Field, Conv, Spec: string): string;
-var
-  PV: TPvValue;
-  Flags, Core: string;
-  Width, Prec: Integer;
-  HasPrec, IsNumeric, Grouping: Boolean;
-  Align, Fill, TypeCh: AnsiChar;
-  I, SpecPos, NestedClose: Integer;
-  NestedName, NestedSpec: string;
-  DefaultAlignLeft: Boolean;
-  ExplicitEqAlign: Boolean;
-  NestedPV: TPvValue;
-begin
-  ExplicitEqAlign := False;
-  if not RecordFieldValue(Rec, Field, DefNames, DefValues, PV) then
-    raise ELoggingError.CreateFmt(
-      'Formatting field not found in record: ''%s''', [Field]);
-  { resolve nested width field in spec (subset) }
-  NestedSpec := Spec;
-  I := Pos('{', NestedSpec);
-  if I > 0 then
-  begin
-    NestedClose := Pos('}', NestedSpec);
-    if NestedClose > I then
-    begin
-      NestedName := Copy(NestedSpec, I + 1, NestedClose - I - 1);
-      if RecordFieldValue(Rec, NestedName, DefNames, DefValues, NestedPV) then
-        NestedSpec := Copy(NestedSpec, 1, I - 1) +
-          PvStringify(NestedPV) + Copy(NestedSpec, NestedClose + 1,
-            Length(NestedSpec));
-    end;
-  end;
-  { parse spec: [[fill]align][sign][#][0][width][,][.prec][type] }
-  Align := #0;
-  Fill := ' ';
-  Flags := '';
-  Width := 0;
-  Prec := 0;
-  HasPrec := False;
-  Grouping := False;
-  TypeCh := #0;
-  SpecPos := 1;
-  if Length(NestedSpec) >= 2 then
-  begin
-    if NestedSpec[2] in ['<', '>', '^', '='] then
-    begin
-      Fill := NestedSpec[1];
-      Align := NestedSpec[2];
-      ExplicitEqAlign := Align = '=';
-      SpecPos := 3;
-    end
-    else if NestedSpec[1] in ['<', '>', '^', '='] then
-    begin
-      Align := NestedSpec[1];
-      ExplicitEqAlign := Align = '=';
-      Inc(SpecPos);
-    end;
-  end
-  else if Length(NestedSpec) = 1 then
-  begin
-    if NestedSpec[1] in ['<', '>', '^', '='] then
-    begin
-      Align := NestedSpec[1];
-      ExplicitEqAlign := Align = '=';
-      Inc(SpecPos);
-    end;
-  end;
-  while SpecPos <= Length(NestedSpec) do
-  begin
-    if NestedSpec[SpecPos] in ['+', '-', ' '] then
-    begin
-      Flags := Flags + NestedSpec[SpecPos];
-      Inc(SpecPos);
-    end
-    else if NestedSpec[SpecPos] = '#' then
-    begin
-      Flags := Flags + '#';
-      Inc(SpecPos);
-    end
-    else if NestedSpec[SpecPos] = '0' then
-    begin
-      if Align = #0 then
-        Align := '=';
-      if Fill = ' ' then
-        Fill := '0';
-      Flags := Flags + '0';
-      Inc(SpecPos);
-    end
-    else
-      Break;
-  end;
-  while (SpecPos <= Length(NestedSpec)) and
-    (NestedSpec[SpecPos] in ['0'..'9']) do
-  begin
-    Width := Width * 10 + Ord(NestedSpec[SpecPos]) - Ord('0');
-    Inc(SpecPos);
-  end;
-  if (SpecPos <= Length(NestedSpec)) and (NestedSpec[SpecPos] = ',') then
-  begin
-    Grouping := True;
-    Inc(SpecPos);
-  end;
-  if (SpecPos <= Length(NestedSpec)) and (NestedSpec[SpecPos] = '.') then
-  begin
-    Inc(SpecPos);
-    HasPrec := True;
-    while (SpecPos <= Length(NestedSpec)) and
-      (NestedSpec[SpecPos] in ['0'..'9']) do
-    begin
-      Prec := Prec * 10 + Ord(NestedSpec[SpecPos]) - Ord('0');
-      Inc(SpecPos);
-    end;
-  end;
-  if SpecPos <= Length(NestedSpec) then
-    TypeCh := NestedSpec[SpecPos];
-  if TypeCh = #0 then
-  begin
-    if PV.Kind in [pvInt, pvFloat] then
-      TypeCh := 's'  { str() then format as string: numeric pad defaults }
-    else
-      TypeCh := 's';
-    DefaultAlignLeft := PV.Kind = pvStr;
-  end
-  else
-    DefaultAlignLeft := not (PV.Kind in [pvInt, pvFloat]);
-  if Conv = 'r' then
-    TypeCh := 'r'
-  else if Conv = 'a' then
-    TypeCh := 'a'
-  else if Conv = 's' then
-    TypeCh := 's';
-  if not PercentCore(PV, Flags, Prec, HasPrec, TypeCh, Core, IsNumeric) then
-    raise ELoggingError.CreateFmt(
-      'Unknown format code ''%s'' for object', [TypeCh]);
-  if Grouping then
-    Core := BraceGroupDigits(Core);
-  if Align = #0 then
-  begin
-    if DefaultAlignLeft then
-      Align := '<'
-    else
-      Align := '>';
-  end;
-  if ExplicitEqAlign and not (PV.Kind in [pvInt, pvFloat]) then
-    raise ELoggingError.Create('Unknown format code ''='' for string');
-  BracePad(Core, Width, Align, Fill, IsNumeric);
-  Result := Core;
-end;
-
-function FindMatchingClose(const Fmt: string; OpenPos: Integer): Integer;
-var
-  I, Depth: Integer;
-begin
-  Result := 0;
-  Depth := 0;
-  for I := OpenPos to Length(Fmt) do
-  begin
-    if Fmt[I] = '{' then
-      Inc(Depth)
-    else if Fmt[I] = '}' then
-    begin
-      Dec(Depth);
-      if Depth = 0 then
-      begin
-        Result := I;
-        Exit;
-      end;
-    end;
-  end;
-end;
-
-function BraceFormatRecord(const Fmt: string; const Rec: TLogRecord;
-  const DefNames, DefValues: TStringArray): string;
-var
-  P, ClosePos, ColonPos, BangPos, Depth, I: Integer;
-  Inner, Field, Conv, Spec: string;
-begin
-  Result := '';
-  P := 1;
-  while P <= Length(Fmt) do
-  begin
-    if Fmt[P] = '{' then
-    begin
-      if (P < Length(Fmt)) and (Fmt[P + 1] = '{') then
-      begin
-        Result := Result + '{';
-        Inc(P, 2);
-        Continue;
-      end;
-      ClosePos := FindMatchingClose(Fmt, P);
-      if ClosePos <= P then
-        raise ELoggingError.Create('Single ''{'' encountered in format string');
-      Inner := Copy(Fmt, P + 1, ClosePos - P - 1);
-      ColonPos := 0;
-      BangPos := 0;
-      Depth := 0;
-      for I := 1 to Length(Inner) do
-      begin
-        if Inner[I] = '{' then
-          Inc(Depth)
-        else if Inner[I] = '}' then
-          Dec(Depth)
-        else if Depth = 0 then
-        begin
-          if (Inner[I] = ':') and (ColonPos = 0) then
-            ColonPos := I;
-          if (Inner[I] = '!') and (BangPos = 0) then
-            BangPos := I;
-        end;
-      end;
-      Field := Inner;
-      Conv := '';
-      Spec := '';
-      if BangPos > 0 then
-      begin
-        if ColonPos > BangPos then
-        begin
-          Field := Copy(Inner, 1, BangPos - 1);
-          Conv := Copy(Inner, BangPos + 1, ColonPos - BangPos - 1);
-          Spec := Copy(Inner, ColonPos + 1, Length(Inner));
-        end
-        else
-        begin
-          Field := Copy(Inner, 1, BangPos - 1);
-          Conv := Copy(Inner, BangPos + 1, Length(Inner));
-        end;
-      end
-      else if ColonPos > 0 then
-      begin
-        Field := Copy(Inner, 1, ColonPos - 1);
-        Spec := Copy(Inner, ColonPos + 1, Length(Inner));
-      end;
-      Result := Result + FormatBraceField(Rec, DefNames, DefValues,
-        Field, Conv, Spec);
-      P := ClosePos + 1;
-    end
-    else if Fmt[P] = '}' then
-    begin
-      if (P < Length(Fmt)) and (Fmt[P + 1] = '}') then
-      begin
-        Result := Result + '}';
-        Inc(P, 2);
-      end
-      else
-        raise ELoggingError.Create('Single ''}'' encountered in format string');
-    end
-    else
-    begin
-      Result := Result + Fmt[P];
-      Inc(P);
-    end;
-  end;
-end;
-
-function TemplateFormatRecord(const Fmt: string; const Rec: TLogRecord;
-  const DefNames, DefValues: TStringArray): string;
-var
-  P, I, Start: Integer;
-  Field: string;
-  PV: TPvValue;
-  IsIdStart, IsIdChar: Boolean;
-begin
-  Result := '';
-  P := 1;
-  while P <= Length(Fmt) do
-  begin
-    if Fmt[P] <> '$' then
-    begin
-      Result := Result + Fmt[P];
-      Inc(P);
-      Continue;
-    end;
-    if (P < Length(Fmt)) and (Fmt[P + 1] = '$') then
-    begin
-      Result := Result + '$';
-      Inc(P, 2);
-      Continue;
-    end;
-    Inc(P);
-    if (P <= Length(Fmt)) and (Fmt[P] = '{') then
-    begin
-      Inc(P);
-      Start := P;
-      while (P <= Length(Fmt)) and (Fmt[P] <> '}') do
-        Inc(P);
-      if P > Length(Fmt) then
-        raise ELoggingError.Create('Invalid placeholder in string: ''${''');
-      Field := Copy(Fmt, Start, P - Start);
-      Inc(P);
-    end
-    else
-    begin
-      Start := P;
-      IsIdStart := (P <= Length(Fmt)) and
-        ((Fmt[P] in ['A'..'Z', 'a'..'z', '_']));
-      if not IsIdStart then
-        raise ELoggingError.Create('Invalid placeholder in string: ''$''');
-      while P <= Length(Fmt) do
-      begin
-        IsIdChar := Fmt[P] in ['A'..'Z', 'a'..'z', '0'..'9', '_'];
-        if not IsIdChar then
-          Break;
-        Inc(P);
-      end;
-      Field := '';
-      for I := Start to P - 1 do
-        Field := Field + Fmt[I];
-    end;
-    if not RecordFieldValue(Rec, Field, DefNames, DefValues, PV) then
-      raise ELoggingError.CreateFmt(
-        'Formatting field not found in record: ''%s''', [Field]);
-    Result := Result + PvStringify(PV);
-  end;
-end;
-
-{ ---- filters ---- }
-
-function LogFilterPass(const F: TLogFilterRec;
-  const Rec: TLogRecord): Boolean;
-begin
-  if F.Name = '' then
-    Exit(True);
-  if F.Name = Rec.Name then
-    Exit(True);
-  if Copy(Rec.Name, 1, Length(F.Name)) <> F.Name then
-    Exit(False);
-  Result := (Length(Rec.Name) > Length(F.Name)) and
-    (Rec.Name[Length(F.Name) + 1] = '.');
-end;
-
-function FiltersPass(const Filters: array of TLogFilterRec;
-  const Rec: TLogRecord): Boolean;
-var
-  I: Integer;
-begin
-  for I := 0 to High(Filters) do
-    if not LogFilterPass(Filters[I], Rec) then
-      Exit(False);
-  Result := True;
-end;
-
-{ ---- formatter ---- }
-
-function StyleDefaultFormat(AStyle: Char): string;
-begin
-  case AStyle of
-    '{': Result := '{message}';
-    '$': Result := '${message}';
-  else
-    Result := '%(message)s';
-  end;
-end;
-
-function StyleBasicFormat(AStyle: Char): string;
-begin
-  case AStyle of
-    '{': Result := '{levelname}:{name}:{message}';
-    '$': Result := '${levelname}:${name}:${message}';
-  else
-    Result := LOG_BASIC_FORMAT;
-  end;
-end;
-
-procedure ValidatePercentFormat(const Fmt: string);
-var
-  I: Integer;
-  Spec: TPercentSpec;
-  NextPos: Integer;
-  Found: Boolean;
-begin
-  Found := False;
-  I := 1;
-  while I <= Length(Fmt) do
-  begin
-    if (Fmt[I] = '%') and ScanPercentSpec(Fmt, I, Spec, NextPos) and
-      Spec.HasField and (Spec.TypeCh in
-        ['d', 'i', 'o', 'u', 'x', 'e', 'f', 'g', 'c', 'r', 's', 'a', '%',
-         'D', 'I', 'O', 'U', 'X', 'E', 'F', 'G', 'C', 'R', 'S', 'A']) then
-    begin
-      Found := True;
-      Break;
-    end;
-    Inc(I);
-  end;
-  if not Found then
-    raise ELoggingError.CreateFmt(
-      'Invalid format ''%s'' for ''%%'' style', [Fmt]);
-end;
-
-procedure ValidateBraceFormat(const Fmt: string);
-var
-  P, ClosePos, ColonPos, BangPos: Integer;
-  Inner, Field, Conv: string;
-  HasField: Boolean;
-begin
-  HasField := False;
-  P := 1;
-  while P <= Length(Fmt) do
-  begin
-    if Fmt[P] <> '{' then
-    begin
-      Inc(P);
-      Continue;
-    end;
-    if (P < Length(Fmt)) and (Fmt[P + 1] = '{') then
-    begin
-      Inc(P, 2);
-      Continue;
-    end;
-    ClosePos := FindMatchingClose(Fmt, P);
-    if ClosePos <= P then
-      raise ELoggingError.Create('invalid format: Single ''{'' encountered in format string');
-    Inner := Copy(Fmt, P + 1, ClosePos - P - 1);
-    BangPos := Pos('!', Inner);
-    ColonPos := Pos(':', Inner);
-    Field := Inner;
-    Conv := '';
-    if BangPos > 0 then
-    begin
-      if ColonPos > BangPos then
-      begin
-        Field := Copy(Inner, 1, BangPos - 1);
-        Conv := Copy(Inner, BangPos + 1, ColonPos - BangPos - 1);
-      end
-      else
-      begin
-        Field := Copy(Inner, 1, BangPos - 1);
-        Conv := Copy(Inner, BangPos + 1, Length(Inner));
-      end;
-    end
-    else if ColonPos > 0 then
-      Field := Copy(Inner, 1, ColonPos - 1);
-    if Field <> '' then
-    begin
-      HasField := True;
-      if (Pos('.', Field) > 0) or (Pos('[', Field) > 0) then
-        raise ELoggingError.CreateFmt(
-          'invalid format: invalid field name/expression: ''%s''', [Field]);
-    end;
-    if (Conv <> '') and not ((Length(Conv) = 1) and (Conv[1] in ['r', 's', 'a'])) then
-      raise ELoggingError.CreateFmt(
-        'invalid format: invalid conversion: ''%s''', [Conv]);
-    P := ClosePos + 1;
-  end;
-  if not HasField then
-    raise ELoggingError.Create('invalid format: no fields');
-end;
-
-procedure ValidateTemplateFormat(const Fmt: string);
-var
-  P, Start: Integer;
-  HasField: Boolean;
-begin
-  HasField := False;
-  P := 1;
-  while P <= Length(Fmt) do
-  begin
-    if Fmt[P] <> '$' then
-    begin
-      Inc(P);
-      Continue;
-    end;
-    if P = Length(Fmt) then
-      raise ELoggingError.Create('invalid format: bare ''$'' not allowed');
-    if Fmt[P + 1] = '$' then
-    begin
-      Inc(P, 2);
-      Continue;
-    end;
-    if Fmt[P + 1] = '{' then
-    begin
-      Start := P + 2;
-      P := Start;
-      while (P <= Length(Fmt)) and (Fmt[P] <> '}') do
-        Inc(P);
-      if P > Length(Fmt) then
-        raise ELoggingError.Create('invalid format: Invalid placeholder in string: ''${''');
-      if P > Start then
-        HasField := True;
-      Inc(P);
-    end
-    else if Fmt[P + 1] in ['A'..'Z', 'a'..'z', '_'] then
-    begin
-      HasField := True;
-      Inc(P, 2);
-      while (P <= Length(Fmt)) and (Fmt[P] in ['A'..'Z', 'a'..'z', '0'..'9', '_']) do
-        Inc(P);
-    end
-    else
-      raise ELoggingError.Create('invalid format: bare ''$'' not allowed');
-  end;
-  if not HasField then
-    raise ELoggingError.Create('invalid format: no fields');
-end;
-
-constructor TLogFormatter.Create;
-begin
-  inherited Create;
-  InitFormatter('', '', '%', True);
-end;
-
-constructor TLogFormatter.Create(const AFmt, ADateFmt: string;
-  AStyle: Char);
-begin
-  inherited Create;
-  InitFormatter(AFmt, ADateFmt, AStyle, True);
-end;
-
-constructor TLogFormatter.Create(const AFmt, ADateFmt: string;
-  AStyle: Char; Validate: Boolean);
-begin
-  inherited Create;
-  InitFormatter(AFmt, ADateFmt, AStyle, Validate);
-end;
-
-procedure TLogFormatter.InitFormatter(const AFmt, ADateFmt: string;
-  AStyle: Char; Validate: Boolean);
-begin
-  if not (AStyle in ['%', '{', '$']) then
-    raise ELoggingError.Create('Style must be one of: %,{,$');
-  Style := AStyle;
-  if AFmt = '' then
-    Fmt := StyleDefaultFormat(AStyle)
-  else
-    Fmt := AFmt;
-  DateFmt := ADateFmt;
-  if Validate then
-  begin
-    if AStyle = '%' then
-      ValidatePercentFormat(Fmt)
-    else if AStyle = '{' then
-      ValidateBraceFormat(Fmt)
-    else
-      ValidateTemplateFormat(Fmt);
-  end;
-end;
-
-procedure TLogFormatter.SetDefaults(const Names, Values: array of string);
-var
-  I: Integer;
-begin
-  SetLength(FDefaultsNames, Length(Names));
-  SetLength(FDefaultsValues, Length(Values));
-  for I := 0 to High(Names) do
-    FDefaultsNames[I] := Names[I];
-  for I := 0 to High(Values) do
-    FDefaultsValues[I] := Values[I];
-end;
-
-function TLogFormatter.UsesTime: Boolean;
-begin
-  case Style of
-    '{': Result := Pos('{asctime', Fmt) > 0;
-    '$': Result := (Pos('$asctime', Fmt) > 0) or
-      (Pos('${asctime}', Fmt) > 0);
-  else
-    Result := Pos('%(asctime)', Fmt) > 0;
-  end;
-end;
-
-{ Local zone for asctime: TZ environment key (or absolute TZ file
-  path), else /etc/localtime, else UTC. Cached per TZ value so tests
-  can switch zones by setting TZ. }
+function SystemTime: Double;
 {$IFDEF UNIX}
+var
+  TV: TTimeVal;
+begin
+  fpgettimeofday(@TV, nil);
+  Result := TV.tv_sec + TV.tv_usec / 1000000.0;
+end;
+{$ELSE}
+begin
+  Result := (LocalTimeToUniversal(Now) - UnixDateDelta) * 86400.0;
+end;
+{$ENDIF}
+
+function TimeNow: Double;
+begin
+  if Assigned(LogTimeHook) then
+    Result := LogTimeHook()
+  else
+    Result := SystemTime;
+end;
+
+{$IFDEF UNIX}
+function c_getpid: LongInt; cdecl; external 'c' name 'getpid';
 function c_getenv_lg(Name: PAnsiChar): PAnsiChar;
   cdecl; external 'c' name 'getenv';
 {$ENDIF}
 
+function CurrentProcessId: Int64;
+begin
+{$IFDEF UNIX}
+  Result := c_getpid;
+{$ELSE}
+  Result := GetProcessID;
+{$ENDIF}
+end;
+
 function LoadLocalZone: Boolean;
 var
   TZName, Key: string;
+{$IFDEF UNIX}
   Pv: PAnsiChar;
+{$ENDIF}
 begin
 {$IFDEF UNIX}
   Pv := c_getenv_lg('TZ');
@@ -1902,7 +1890,6 @@ begin
     FLocalZoneLoaded := False;
   end;
   if not FLocalZoneLoaded then
-  begin
     try
       if FileExists('/etc/localtime') then
       begin
@@ -1912,165 +1899,1406 @@ begin
     except
       FLocalZoneLoaded := False;
     end;
-  end;
   Result := FLocalZoneLoaded;
+end;
+
+function FloorSecs(Secs: Double): Int64;
+begin
+  Result := Trunc(Secs);
+  if (Secs < 0) and (Result <> Secs) then
+    Dec(Result);
+end;
+
+function LogGmTime(Secs: Double): TLogStructTime;
+begin
+  Result.DT := ZoneInfoDateTimeFromWallSeconds(FloorSecs(Secs), 0);
+  Result.DT.HasTz := True;
+  Result.DT.OffsetSeconds := 0;
+  Result.DT.OffsetMicroseconds := 0;
+  Result.Zone := 'GMT';
+end;
+
+function LogLocalTime(Secs: Double): TLogStructTime;
+var
+  L: TZoneLocalResult;
+begin
+  if not LoadLocalZone then
+    Exit(LogGmTime(Secs));
+  L := ZoneInfoUtcToLocal(FLocalZone, FloorSecs(Secs));
+  Result.DT := L.Local;
+  Result.DT.HasTz := True;
+  Result.DT.OffsetSeconds := L.Info.UtcOffSec;
+  Result.DT.OffsetMicroseconds := 0;
+  Result.Zone := L.Info.Abbrev;
+end;
+
+{ time.strftime: %Z from the struct's zone name, the rest as datetime }
+function LogStrftime(const Fmt: string; const T: TLogStructTime): string;
+var
+  I: Integer;
+  Pre: string;
+begin
+  Pre := '';
+  I := 1;
+  while I <= Length(Fmt) do
+  begin
+    if (Fmt[I] = '%') and (I < Length(Fmt)) then
+    begin
+      if Fmt[I + 1] = 'Z' then
+        Pre := Pre + StringReplace(T.Zone, '%', '%%', [rfReplaceAll])
+      else
+        Pre := Pre + Fmt[I] + Fmt[I + 1];
+      Inc(I, 2);
+    end
+    else
+    begin
+      Pre := Pre + Fmt[I];
+      Inc(I);
+    end;
+  end;
+  Result := DateTimeFormat(T.DT, Pre);
+end;
+
+{ ---- records ---- }
+
+function BaseNameOf(const Path: string): string;
+var
+  I, Last: Integer;
+begin
+  Last := 0;
+  for I := 1 to Length(Path) do
+    if Path[I] = '/' {$IFDEF WINDOWS} or (Path[I] = '\') or
+      ((Path[I] = ':') and (I = 2)) {$ENDIF} then
+      Last := I;
+  Result := Copy(Path, Last + 1, Length(Path));
+end;
+
+{ os.path.splitext(filename)[0] }
+function SplitExtRoot(const Name: string): string;
+var
+  I, Dot, Start: Integer;
+begin
+  Dot := 0;
+  for I := Length(Name) downto 1 do
+    if Name[I] = '.' then
+    begin
+      Dot := I;
+      Break;
+    end;
+  if Dot = 0 then
+    Exit(Name);
+  { leading dots are not an extension }
+  Start := 1;
+  while (Start < Dot) and (Name[Start] = '.') do
+    Inc(Start);
+  if Start >= Dot then
+    Exit(Name);
+  Result := Copy(Name, 1, Dot - 1);
+end;
+
+function CurrentThreadName: string;
+begin
+  if GetCurrentThreadID = MainThreadID then
+    Result := 'MainThread'
+  else if Assigned(LogThreadNameHook) then
+    Result := LogThreadNameHook()
+  else
+    Result := 'Thread-' + IntToStr(Int64(GetCurrentThreadID));
+end;
+
+function LogRecordCreate(const AName: string; ALevel: Integer;
+  const Pathname: string; Lineno: Integer; const Msg: string;
+  const Args: TLogValue; const ExcInfo: TLogExcInfo;
+  const Func: string; FuncIsNone: Boolean;
+  const SInfo: string; SInfoIsNone: Boolean): TLogRecord;
+var
+  Ct: Double;
+begin
+  Ct := TimeNow;
+  Result := Default(TLogRecord);
+  Result.Name := AName;
+  Result.Msg := Msg;
+  Result.Args := AsTuple(Args);
+  if Result.Args.Kind = jkNull then
+    Result.Args := PyTuple([]);
+  if (Args.Kind = jkArray) and (Length(Args.Items) = 1) and
+    (Args.Items[0].Kind = jkObject) and (Length(Args.Items[0].Keys) > 0) then
+    Result.Args := Args.Items[0];
+  Result.LevelName := LogGetLevelName(ALevel);
+  Result.LevelNo := ALevel;
+  Result.Pathname := Pathname;
+  Result.Filename := BaseNameOf(Pathname);
+  Result.Module := SplitExtRoot(Result.Filename);
+  Result.ExcInfo := ExcInfo;
+  Result.ExcText := '';
+  Result.ExcTextIsNone := True;
+  Result.StackInfo := SInfo;
+  Result.StackInfoIsNone := SInfoIsNone;
+  Result.Lineno := Lineno;
+  Result.FuncName := Func;
+  Result.FuncNameIsNone := FuncIsNone;
+  Result.Created := Ct;
+  Result.Msecs := Trunc((Ct - Trunc(Ct)) * 1000) + 0.0;
+  Result.RelativeCreated := (Result.Created - FStartTime) * 1000;
+  if LogThreads then
+  begin
+    Result.Thread := Int64(GetCurrentThreadID);
+    Result.ThreadName := CurrentThreadName;
+  end
+  else
+  begin
+    Result.ThreadIsNone := True;
+    Result.ThreadNameIsNone := True;
+  end;
+  if not LogMultiprocessing then
+    Result.ProcessNameIsNone := True
+  else
+    Result.ProcessName := 'MainProcess';
+  if LogProcesses then
+    Result.Process := CurrentProcessId
+  else
+    Result.ProcessIsNone := True;
+  Result.TaskNameIsNone := True;
+end;
+
+function LogRecordRepr(const Rec: TLogRecord): string;
+var
+  NameS: string;
+begin
+  if Rec.NameIsNone then
+    NameS := 'None'
+  else
+    NameS := Rec.Name;
+  Result := '<LogRecord: ' + NameS + ', ' + IntToStr(Rec.LevelNo) + ', ' +
+    Rec.Pathname + ', ' + IntToStr(Rec.Lineno) + ', "' + Rec.Msg + '">';
+end;
+
+function LogRecordGetMessage(const Rec: TLogRecord): string;
+begin
+  Result := Rec.Msg;
+  if ValueTruthy(Rec.Args) then
+    Result := LogPercentFormat(Result, Rec.Args);
+end;
+
+function StrOrNone(const S: string; IsNone: Boolean): TLogValue;
+begin
+  if IsNone then
+    Result := JsonNull
+  else
+    Result := JsonString(S);
+end;
+
+function IntOrNone(V: Int64; IsNone: Boolean): TLogValue;
+begin
+  if IsNone then
+    Result := JsonNull
+  else
+    Result := JsonInt(V);
+end;
+
+const
+  RecordAttrNames: array[0..20] of string = ('name', 'msg', 'args',
+    'levelname', 'levelno', 'pathname', 'filename', 'module', 'exc_info',
+    'exc_text', 'stack_info', 'lineno', 'funcName', 'created', 'msecs',
+    'relativeCreated', 'thread', 'threadName', 'processName', 'process',
+    'taskName');
+
+function BuiltinAttr(const Rec: TLogRecord; Idx: Integer): TLogValue;
+begin
+  case Idx of
+    0: Result := StrOrNone(Rec.Name, Rec.NameIsNone);
+    1: Result := JsonString(Rec.Msg);
+    2: Result := Rec.Args;
+    3: Result := JsonString(Rec.LevelName);
+    4: Result := JsonInt(Rec.LevelNo);
+    5: Result := JsonString(Rec.Pathname);
+    6: Result := JsonString(Rec.Filename);
+    7: Result := JsonString(Rec.Module);
+    8: if Rec.ExcInfo.Present then
+         Result := JsonString(ExcInfoRepr(Rec.ExcInfo))
+       else
+         Result := JsonNull;
+    9: Result := StrOrNone(Rec.ExcText, Rec.ExcTextIsNone);
+    10: Result := StrOrNone(Rec.StackInfo, Rec.StackInfoIsNone);
+    11: Result := JsonInt(Rec.Lineno);
+    12: Result := StrOrNone(Rec.FuncName, Rec.FuncNameIsNone);
+    13: Result := JsonNumber(Rec.Created);
+    14: Result := JsonNumber(Rec.Msecs);
+    15: Result := JsonNumber(Rec.RelativeCreated);
+    16: Result := IntOrNone(Rec.Thread, Rec.ThreadIsNone);
+    17: Result := StrOrNone(Rec.ThreadName, Rec.ThreadNameIsNone);
+    18: Result := StrOrNone(Rec.ProcessName, Rec.ProcessNameIsNone);
+    19: Result := IntOrNone(Rec.Process, Rec.ProcessIsNone);
+  else
+    Result := StrOrNone(Rec.TaskName, Rec.TaskNameIsNone);
+  end;
+end;
+
+function LogRecordGetAttr(const Rec: TLogRecord; const AName: string;
+  out V: TLogValue): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(RecordAttrNames) do
+    if RecordAttrNames[I] = AName then
+    begin
+      V := BuiltinAttr(Rec, I);
+      Exit(True);
+    end;
+  for I := 0 to High(Rec.ExtraNames) do
+    if Rec.ExtraNames[I] = AName then
+    begin
+      V := Rec.ExtraValues[I];
+      Exit(True);
+    end;
+  if (AName = 'message') and Rec.HasMessage then
+  begin
+    V := JsonString(Rec.Message);
+    Exit(True);
+  end;
+  if (AName = 'asctime') and Rec.HasAsctime then
+  begin
+    V := JsonString(Rec.Asctime);
+    Exit(True);
+  end;
+  Result := False;
+end;
+
+function ValueAsString(const V: TLogValue; out S: string;
+  out IsNone: Boolean): Boolean;
+begin
+  IsNone := V.Kind = jkNull;
+  S := '';
+  if V.Kind = jkString then
+    S := V.StringValue;
+  Result := IsNone or (V.Kind = jkString);
+end;
+
+{ setattr(record, name, value): typed fields take values of their
+  Python type (or None where CPython allows it); other names become
+  extra attributes. }
+procedure LogRecordSetAttr(var Rec: TLogRecord; const AName: string;
+  const V: TLogValue);
+var
+  I: Integer;
+  S: string;
+  IsNone: Boolean;
+
+  procedure Bad;
+  begin
+    PyRaise('TypeError', 'cannot set LogRecord.' + AName + ' to ' +
+      PyTypeName(V));
+  end;
+
+  function NumF: Double;
+  begin
+    if V.Kind <> jkNumber then
+      Bad;
+    if V.IsInt then
+      Result := V.IntValue
+    else
+      Result := V.NumberValue;
+  end;
+
+  function NumI: Int64;
+  begin
+    if not IsPyInt(V) then
+      Bad;
+    Result := PyIntValue(V);
+  end;
+
+begin
+  if AName = 'message' then
+  begin
+    if not ValueAsString(V, S, IsNone) or IsNone then Bad;
+    Rec.Message := S;
+    Rec.HasMessage := True;
+    Exit;
+  end;
+  if AName = 'asctime' then
+  begin
+    if not ValueAsString(V, S, IsNone) or IsNone then Bad;
+    Rec.Asctime := S;
+    Rec.HasAsctime := True;
+    Exit;
+  end;
+  for I := 0 to High(RecordAttrNames) do
+    if RecordAttrNames[I] = AName then
+    begin
+      case I of
+        0: begin if not ValueAsString(V, S, IsNone) then Bad;
+             Rec.Name := S; Rec.NameIsNone := IsNone; end;
+        1: begin if V.Kind = jkString then Rec.Msg := V.StringValue
+             else Rec.Msg := PythonStrOf(V); end;
+        2: Rec.Args := V;   { makeLogRecord keeps lists as given }
+        3: begin if not ValueAsString(V, S, IsNone) or IsNone then Bad;
+             Rec.LevelName := S; end;
+        4: Rec.LevelNo := Integer(NumI);
+        5: begin if not ValueAsString(V, S, IsNone) or IsNone then Bad;
+             Rec.Pathname := S; end;
+        6: begin if not ValueAsString(V, S, IsNone) or IsNone then Bad;
+             Rec.Filename := S; end;
+        7: begin if not ValueAsString(V, S, IsNone) or IsNone then Bad;
+             Rec.Module := S; end;
+        8: if V.Kind = jkNull then Rec.ExcInfo := LogExcInfoNone else Bad;
+        9: begin if not ValueAsString(V, S, IsNone) then Bad;
+             Rec.ExcText := S; Rec.ExcTextIsNone := IsNone; end;
+        10: begin if not ValueAsString(V, S, IsNone) then Bad;
+             Rec.StackInfo := S; Rec.StackInfoIsNone := IsNone; end;
+        11: Rec.Lineno := Integer(NumI);
+        12: begin if not ValueAsString(V, S, IsNone) then Bad;
+             Rec.FuncName := S; Rec.FuncNameIsNone := IsNone; end;
+        13: Rec.Created := NumF;
+        14: Rec.Msecs := NumF;
+        15: Rec.RelativeCreated := NumF;
+        16: if V.Kind = jkNull then Rec.ThreadIsNone := True
+            else begin Rec.Thread := NumI; Rec.ThreadIsNone := False; end;
+        17: begin if not ValueAsString(V, S, IsNone) then Bad;
+             Rec.ThreadName := S; Rec.ThreadNameIsNone := IsNone; end;
+        18: begin if not ValueAsString(V, S, IsNone) then Bad;
+             Rec.ProcessName := S; Rec.ProcessNameIsNone := IsNone; end;
+        19: if V.Kind = jkNull then Rec.ProcessIsNone := True
+            else begin Rec.Process := NumI; Rec.ProcessIsNone := False; end;
+        20: begin if not ValueAsString(V, S, IsNone) then Bad;
+             Rec.TaskName := S; Rec.TaskNameIsNone := IsNone; end;
+      end;
+      Exit;
+    end;
+  for I := 0 to High(Rec.ExtraNames) do
+    if Rec.ExtraNames[I] = AName then
+    begin
+      Rec.ExtraValues[I] := V;
+      Exit;
+    end;
+  SetLength(Rec.ExtraNames, Length(Rec.ExtraNames) + 1);
+  Rec.ExtraNames[High(Rec.ExtraNames)] := AName;
+  SetLength(Rec.ExtraValues, Length(Rec.ExtraValues) + 1);
+  Rec.ExtraValues[High(Rec.ExtraValues)] := V;
+end;
+
+{ record.__dict__ in CPython's insertion order }
+procedure LogRecordDict(const Rec: TLogRecord; out Names: TStringArray;
+  out Values: TLogValueArray);
+var
+  I, N: Integer;
+begin
+  Names := nil;
+  Values := nil;
+  SetLength(Names, Length(RecordAttrNames) + Length(Rec.ExtraNames) + 2);
+  SetLength(Values, Length(Names));
+  N := 0;
+  for I := 0 to High(RecordAttrNames) do
+  begin
+    Names[N] := RecordAttrNames[I];
+    Values[N] := BuiltinAttr(Rec, I);
+    Inc(N);
+  end;
+  for I := 0 to High(Rec.ExtraNames) do
+  begin
+    Names[N] := Rec.ExtraNames[I];
+    Values[N] := Rec.ExtraValues[I];
+    Inc(N);
+  end;
+  if Rec.HasMessage then
+  begin
+    Names[N] := 'message';
+    Values[N] := JsonString(Rec.Message);
+    Inc(N);
+  end;
+  if Rec.HasAsctime then
+  begin
+    Names[N] := 'asctime';
+    Values[N] := JsonString(Rec.Asctime);
+    Inc(N);
+  end;
+  SetLength(Names, N);
+  SetLength(Values, N);
+end;
+
+procedure LogSetLogRecordFactory(F: TLogRecordFactory);
+begin
+  FRecordFactory := F;
+end;
+
+function LogGetLogRecordFactory: TLogRecordFactory;
+begin
+  Result := FRecordFactory;
+end;
+
+function CallFactory(const AName: string; ALevel: Integer;
+  const Pathname: string; Lineno: Integer; const Msg: string;
+  const Args: TLogValue; const ExcInfo: TLogExcInfo; const Func: string;
+  FuncIsNone: Boolean; const SInfo: string;
+  SInfoIsNone: Boolean): TLogRecord;
+begin
+  if Assigned(FRecordFactory) then
+    Result := FRecordFactory(AName, ALevel, Pathname, Lineno, Msg, Args,
+      ExcInfo, Func, FuncIsNone, SInfo, SInfoIsNone)
+  else
+    Result := LogRecordCreate(AName, ALevel, Pathname, Lineno, Msg, Args,
+      ExcInfo, Func, FuncIsNone, SInfo, SInfoIsNone);
+end;
+
+{ makeLogRecord: _logRecordFactory(None, None, '', 0, '', (), None,
+  None) then __dict__.update. The None level becomes level 0 named
+  'Level None' here. }
+function LogMakeLogRecord(const Names: array of string;
+  const Values: array of TLogValue): TLogRecord;
+var
+  I: Integer;
+begin
+  Result := CallFactory('', 0, '', 0, '', PyTuple([]), LogExcInfoNone,
+    '', True, '', True);
+  Result.NameIsNone := True;
+  Result.LevelName := 'Level None';
+  for I := 0 to High(Names) do
+    LogRecordSetAttr(Result, Names[I], Values[I]);
+end;
+
+{ ---- filters ---- }
+
+constructor TLogFilter.Create(const AName: string);
+begin
+  inherited Create;
+  Name := AName;
+  NLen := Length(AName);
+end;
+
+function TLogFilter.Filter(var Rec: TLogRecord;
+  var NewRec: TLogRecord): TLogFilterVerdict;
+begin
+  if NLen = 0 then
+    Exit(lfvAccept);
+  if Name = Rec.Name then
+    Exit(lfvAccept);
+  if Copy(Rec.Name, 1, NLen) <> Name then
+    Exit(lfvReject);
+  { record.name[self.nlen] == '.' (IndexError cannot occur: the names
+    differ and the prefix matched, so the record name is longer) }
+  if Rec.Name[NLen + 1] = '.' then
+    Result := lfvAccept
+  else
+    Result := lfvReject;
+end;
+
+function SameEntry(const A, B: TLogFilterEntry): Boolean;
+begin
+  Result := (A.Obj = B.Obj) and (A.Fn = B.Fn) and
+    (TMethod(A.Meth).Code = TMethod(B.Meth).Code) and
+    (TMethod(A.Meth).Data = TMethod(B.Meth).Data);
+end;
+
+procedure FiltererAdd(Self: TLogFilterer; const E: TLogFilterEntry);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Self.Filters) do
+    if SameEntry(Self.Filters[I], E) then
+      Exit;
+  SetLength(Self.Filters, Length(Self.Filters) + 1);
+  Self.Filters[High(Self.Filters)] := E;
+end;
+
+procedure FiltererRemove(Self: TLogFilterer; const E: TLogFilterEntry);
+var
+  I, J: Integer;
+begin
+  for I := 0 to High(Self.Filters) do
+    if SameEntry(Self.Filters[I], E) then
+    begin
+      for J := I to High(Self.Filters) - 1 do
+        Self.Filters[J] := Self.Filters[J + 1];
+      SetLength(Self.Filters, Length(Self.Filters) - 1);
+      Exit;
+    end;
+end;
+
+function EntryOf(Obj: TLogFilter; Fn: TLogFilterFunc;
+  Meth: TLogFilterMethod): TLogFilterEntry;
+begin
+  Result.Obj := Obj;
+  Result.Fn := Fn;
+  Result.Meth := Meth;
+end;
+
+procedure TLogFilterer.AddFilter(F: TLogFilter);
+begin
+  FiltererAdd(Self, EntryOf(F, nil, nil));
+end;
+
+procedure TLogFilterer.AddFilter(F: TLogFilterFunc);
+begin
+  FiltererAdd(Self, EntryOf(nil, F, nil));
+end;
+
+procedure TLogFilterer.AddFilter(F: TLogFilterMethod);
+begin
+  FiltererAdd(Self, EntryOf(nil, nil, F));
+end;
+
+procedure TLogFilterer.RemoveFilter(F: TLogFilter);
+begin
+  FiltererRemove(Self, EntryOf(F, nil, nil));
+end;
+
+procedure TLogFilterer.RemoveFilter(F: TLogFilterFunc);
+begin
+  FiltererRemove(Self, EntryOf(nil, F, nil));
+end;
+
+procedure TLogFilterer.RemoveFilter(F: TLogFilterMethod);
+begin
+  FiltererRemove(Self, EntryOf(nil, nil, F));
+end;
+
+function TLogFilterer.FilterRecord(var Rec: TLogRecord;
+  out Replaced: Boolean; var Final: TLogRecord): Boolean;
+var
+  I: Integer;
+  Cur: PLogRecord;
+  Tmp: TLogRecord;
+  Snapshot: array of TLogFilterEntry;
+  V: TLogFilterVerdict;
+begin
+  Replaced := False;
+  Cur := @Rec;
+  Snapshot := Copy(Filters);
+  for I := 0 to High(Snapshot) do
+  begin
+    Tmp := Cur^;
+    if Assigned(Snapshot[I].Obj) then
+      V := Snapshot[I].Obj.Filter(Cur^, Tmp)
+    else if Assigned(Snapshot[I].Fn) then
+      V := Snapshot[I].Fn(Cur^, Tmp)
+    else
+      V := Snapshot[I].Meth(Cur^, Tmp);
+    if V = lfvReject then
+      Exit(False);
+    if V = lfvReplace then
+    begin
+      Final := Tmp;
+      Cur := @Final;
+      Replaced := True;
+    end;
+  end;
+  Result := True;
+end;
+
+{ ---- styles ---- }
+
+var
+  FPercentValidation: TRePattern = nil;
+  FStrFmtSpec: TRePattern = nil;
+  FStrFieldSpec: TRePattern = nil;
+
+function PercentValidation: TRePattern;
+begin
+  if FPercentValidation = nil then
+    FPercentValidation := ReCompile(
+      '%\(\w+\)[#0+ -]*(\*|\d+)?(\.(\*|\d+))?[diouxefgcrsa%]', RE_IGNORECASE);
+  Result := FPercentValidation;
+end;
+
+function StrFmtSpec: TRePattern;
+begin
+  if FStrFmtSpec = nil then
+    FStrFmtSpec := ReCompile(
+      '^(.?[<>=^])?[+ -]?#?0?(\d+|{\w+})?[,_]?(\.(\d+|{\w+}))?[bcdefgnosx%]?$',
+      RE_IGNORECASE);
+  Result := FStrFmtSpec;
+end;
+
+function StrFieldSpec: TRePattern;
+begin
+  if FStrFieldSpec = nil then
+    FStrFieldSpec := ReCompile('^(\d+|\w+)(\.\w+|\[[^]]+\])*$');
+  Result := FStrFieldSpec;
+end;
+
+function ReHit(M: TReMatch): Boolean;
+begin
+  Result := M <> nil;
+  M.Free;
+end;
+
+{ defaults | record.__dict__ }
+procedure StyleValues(const Style: TLogStyle; const Rec: TLogRecord;
+  out Names: TStringArray; out Values: TLogValueArray);
+var
+  RN: TStringArray;
+  RV: TLogValueArray;
+  I, J, N: Integer;
+  Dup: Boolean;
+begin
+  LogRecordDict(Rec, RN, RV);
+  if not (Style.HasDefaults and (Length(Style.DefaultsNames) > 0)) then
+  begin
+    Names := RN;
+    Values := RV;
+    Exit;
+  end;
+  Names := nil;
+  Values := nil;
+  SetLength(Names, Length(Style.DefaultsNames) + Length(RN));
+  SetLength(Values, Length(Names));
+  N := 0;
+  for I := 0 to High(Style.DefaultsNames) do
+  begin
+    Dup := False;
+    for J := 0 to High(RN) do
+      if RN[J] = Style.DefaultsNames[I] then
+      begin
+        Dup := True;
+        Break;
+      end;
+    if Dup then
+      Continue;
+    Names[N] := Style.DefaultsNames[I];
+    Values[N] := Style.DefaultsValues[I];
+    Inc(N);
+  end;
+  for I := 0 to High(RN) do
+  begin
+    Names[N] := RN[I];
+    Values[N] := RV[I];
+    Inc(N);
+  end;
+  SetLength(Names, N);
+  SetLength(Values, N);
+end;
+
+constructor TLogStyle.Create(const AFmt: string; const DNames: TStringArray;
+  const DValues: array of TLogValue; AHasDefaults: Boolean);
+var
+  I: Integer;
+begin
+  inherited Create;
+  if AFmt <> '' then
+    Fmt := AFmt
+  else
+    Fmt := DefaultFormat;
+  HasDefaults := AHasDefaults;
+  DefaultsNames := Copy(DNames);
+  DefaultsValues := nil;
+  SetLength(DefaultsValues, Length(DValues));
+  for I := 0 to High(DValues) do
+    DefaultsValues[I] := DValues[I];
+end;
+
+class function TLogStyle.DefaultFormat: string;
+begin
+  Result := '%(message)s';
+end;
+
+class function TLogStyle.AsctimeFormat: string;
+begin
+  Result := '%(asctime)s';
+end;
+
+class function TLogStyle.AsctimeSearch: string;
+begin
+  Result := '%(asctime)';
+end;
+
+function TLogStyle.UsesTime: Boolean;
+begin
+  Result := Pos(AsctimeSearch, Fmt) > 0;
+end;
+
+procedure TLogStyle.Validate;
+begin
+  if not ReHit(PercentValidation.Search(Fmt)) then
+    PyRaise('ValueError', 'Invalid format ''' + Fmt + ''' for ''' +
+      DefaultFormat[1] + ''' style');
+end;
+
+function TLogStyle.DoFormat(const Rec: TLogRecord): string;
+var
+  Names: TStringArray;
+  Values: TLogValueArray;
+begin
+  StyleValues(Self, Rec, Names, Values);
+  Result := LogPercentFormat(Fmt, JsonObject(Names, Values));
+end;
+
+function TLogStyle.FormatRecord(const Rec: TLogRecord): string;
+begin
+  try
+    Result := DoFormat(Rec);
+  except
+    on E: Exception do
+      if LogPyTypeOf(E) = 'KeyError' then
+        PyRaise('ValueError', 'Formatting field not found in record: ' +
+          E.Message)
+      else
+        raise;
+  end;
+end;
+
+class function TLogStrFormatStyle.DefaultFormat: string;
+begin
+  Result := '{message}';
+end;
+
+class function TLogStrFormatStyle.AsctimeFormat: string;
+begin
+  Result := '{asctime}';
+end;
+
+class function TLogStrFormatStyle.AsctimeSearch: string;
+begin
+  Result := '{asctime';
+end;
+
+
+type
+  TParseItem = record
+    Literal: string;
+    NeedsExpanding: Boolean;
+    FieldPresent: Boolean;
+    FieldName: string;
+    Spec: string;
+    Conversion: string;   { '' = None }
+  end;
+
+{ MarkupIterator_next + parse_field (Objects/stringlib/
+  unicode_format.h): one item per call; False at the end. Positions
+  are byte offsets, which is the same walk for these ASCII markers. }
+function MarkupNext(const S: string; var P: Integer;
+  out Item: TParseItem): Boolean;
+var
+  C: Char;
+  AtEnd, MarkupFollows: Boolean;
+  FieldStart, SpecStart, Count, LitStart, LitLen: Integer;
+begin
+  Item.Literal := '';
+  Item.NeedsExpanding := False;
+  Item.FieldPresent := False;
+  Item.FieldName := '';
+  Item.Spec := '';
+  Item.Conversion := '';
+  if P > Length(S) then
+    Exit(False);
+  Result := True;
+  C := #0;
+  MarkupFollows := False;
+  LitStart := P;
+  while P <= Length(S) do
+  begin
+    C := S[P];
+    Inc(P);
+    if C in ['{', '}'] then
+    begin
+      MarkupFollows := True;
+      Break;
+    end;
+  end;
+  AtEnd := P > Length(S);
+  LitLen := P - LitStart;
+  if (C = '}') and MarkupFollows and (AtEnd or (S[P] <> C)) then
+    PyRaise('ValueError', 'Single ''}'' encountered in format string');
+  if AtEnd and MarkupFollows and (C = '{') then
+    PyRaise('ValueError', 'Single ''{'' encountered in format string');
+  if (not AtEnd) and MarkupFollows then
+  begin
+    if S[P] = C then
+    begin
+      Inc(P);
+      MarkupFollows := False;
+    end
+    else
+      Dec(LitLen);
+  end;
+  Item.Literal := Copy(S, LitStart, LitLen);
+  if not MarkupFollows then
+    Exit;
+  { parse_field }
+  Item.FieldPresent := True;
+  FieldStart := P;
+  C := #0;
+  while P <= Length(S) do
+  begin
+    C := S[P];
+    Inc(P);
+    if C = '{' then
+      PyRaise('ValueError', 'unexpected ''{'' in field name');
+    if C = '[' then
+    begin
+      while (P <= Length(S)) and (S[P] <> ']') do
+        Inc(P);
+      Continue;
+    end;
+    if C in ['}', ':', '!'] then
+      Break;
+  end;
+  Item.FieldName := Copy(S, FieldStart, P - 1 - FieldStart);
+  if (C = '!') or (C = ':') then
+  begin
+    if C = '!' then
+    begin
+      if P > Length(S) then
+        PyRaise('ValueError',
+          'end of string while looking for conversion specifier');
+      Item.Conversion := Copy(S, P, Utf8SeqLen(Byte(S[P])));
+      Inc(P, Length(Item.Conversion));
+      if P <= Length(S) then
+      begin
+        C := S[P];
+        Inc(P);
+        if C = '}' then
+          Exit;
+        if C <> ':' then
+          PyRaise('ValueError', 'expected '':'' after conversion specifier');
+      end;
+    end;
+    SpecStart := P;
+    Count := 1;
+    while P <= Length(S) do
+    begin
+      C := S[P];
+      Inc(P);
+      if C = '{' then
+      begin
+        Item.NeedsExpanding := True;
+        Inc(Count);
+      end
+      else if C = '}' then
+      begin
+        Dec(Count);
+        if Count = 0 then
+        begin
+          Item.Spec := Copy(S, SpecStart, P - 1 - SpecStart);
+          Exit;
+        end;
+      end;
+    end;
+    PyRaise('ValueError', 'unmatched ''{'' in format spec');
+  end
+  else if C <> '}' then
+    PyRaise('ValueError', 'expected ''}'' before end of string');
+end;
+
+{ str.format(**values): build_string/output_markup of
+  Objects/stringlib/unicode_format.h. Fields are looked up, converted
+  and formatted as the markup is read, so errors come in the same
+  order as CPython's. Attribute and index access, conversions and the
+  format-spec mini-language are StringX's. }
+function StrDotFormat(const S: string; const Names: TStringArray;
+  const Values: TLogValueArray; F: TStringFormatter;
+  Depth: Integer): string;
+var
+  P, I: Integer;
+  Item: TParseItem;
+  First, Spec, Used: string;
+  Obj: TLogValue;
+  AllDigits: Boolean;
+  Cp: LongInt;
+begin
+  if Depth <= 0 then
+    PyRaise('ValueError', 'Max string recursion exceeded');
+  Result := '';
+  P := 1;
+  while MarkupNext(S, P, Item) do
+  begin
+    Result := Result + Item.Literal;
+    if not Item.FieldPresent then
+      Continue;
+    { field_name_split: an integer (or empty, auto-numbered) first part
+      indexes the positional arguments, of which there are none }
+    I := 1;
+    while (I <= Length(Item.FieldName)) and
+      not (Item.FieldName[I] in ['.', '[']) do
+      Inc(I);
+    First := Copy(Item.FieldName, 1, I - 1);
+    AllDigits := True;
+    for I := 1 to Length(First) do
+      if not (First[I] in ['0'..'9']) then
+        AllDigits := False;
+    if AllDigits then
+    begin
+      if First = '' then
+        First := '0';
+      PyRaise('IndexError', 'Replacement index ' + First +
+        ' out of range for positional args tuple');
+    end;
+    F.GetField(Item.FieldName, [], Names, Values, Obj, Used);
+    if Item.Conversion <> '' then
+    begin
+      Cp := Utf8FirstCodePoint(Item.Conversion);
+      if (Cp = Ord('r')) or (Cp = Ord('s')) or (Cp = Ord('a')) then
+        Obj := F.ConvertField(Obj, Item.Conversion)
+      else if (Cp > 32) and (Cp < 127) then
+        PyRaise('ValueError', 'Unknown conversion specifier ' +
+          Item.Conversion)
+      else
+        PyRaise('ValueError', 'Unknown conversion specifier \x' +
+          LowerCase(IntToHex(Cp, 1)));
+    end;
+    Spec := Item.Spec;
+    if Item.NeedsExpanding then
+      Spec := StrDotFormat(Spec, Names, Values, F, Depth - 1);
+    Result := Result + F.FormatField(Obj, Spec);
+  end;
+end;
+
+function TLogStrFormatStyle.DoFormat(const Rec: TLogRecord): string;
+var
+  Names: TStringArray;
+  Values: TLogValueArray;
+  F: TStringFormatter;
+begin
+  StyleValues(Self, Rec, Names, Values);
+  F := TStringFormatter.Create;
+  try
+    Result := StrDotFormat(Fmt, Names, Values, F, 2);
+  finally
+    F.Free;
+  end;
+end;
+
+procedure TLogStrFormatStyle.Validate;
+var
+  P: Integer;
+  Item: TParseItem;
+  HaveFields: Boolean;
+begin
+  HaveFields := False;
+  P := 1;
+  try
+    while MarkupNext(Fmt, P, Item) do
+    begin
+      if Item.FieldPresent and (Item.FieldName <> '') then
+      begin
+        if not ReHit(StrFieldSpec.Match(Item.FieldName)) then
+          PyRaise('ValueError', 'invalid field name/expression: ' +
+            PythonReprStr(Item.FieldName));
+        HaveFields := True;
+      end;
+      if (Item.Conversion <> '') and (Pos(Item.Conversion, 'rsa') = 0) then
+        PyRaise('ValueError', 'invalid conversion: ' +
+          PythonReprStr(Item.Conversion));
+      if (Item.Spec <> '') and not ReHit(StrFmtSpec.Match(Item.Spec)) then
+        PyRaise('ValueError', 'bad specifier: ' + PythonReprStr(Item.Spec));
+    end;
+  except
+    on E: ELoggingError do
+      if E.PyType = 'ValueError' then
+        PyRaise('ValueError', 'invalid format: ' + E.Message)
+      else
+        raise;
+  end;
+  if not HaveFields then
+    PyRaise('ValueError', 'invalid format: no fields');
+end;
+
+class function TLogStringTemplateStyle.DefaultFormat: string;
+begin
+  Result := '${message}';
+end;
+
+class function TLogStringTemplateStyle.AsctimeFormat: string;
+begin
+  Result := '${asctime}';
+end;
+
+class function TLogStringTemplateStyle.AsctimeSearch: string;
+begin
+  Result := '${asctime}';
+end;
+
+function TLogStringTemplateStyle.UsesTime: Boolean;
+begin
+  Result := (Pos('$asctime', Fmt) > 0) or (Pos(AsctimeSearch, Fmt) > 0);
+end;
+
+procedure TLogStringTemplateStyle.Validate;
+var
+  T: TTemplate;
+  Valid: Boolean;
+  Ids: TStringArray;
+begin
+  T := TTemplate.Create(Fmt);
+  try
+    Valid := T.IsValid;
+    if Valid then
+      Ids := T.GetIdentifiers
+    else
+      Ids := nil;
+  finally
+    T.Free;
+  end;
+  if not Valid then
+    PyRaise('ValueError', 'invalid format: bare ''$'' not allowed');
+  if Length(Ids) = 0 then
+    PyRaise('ValueError', 'invalid format: no fields');
+end;
+
+function TLogStringTemplateStyle.DoFormat(const Rec: TLogRecord): string;
+var
+  Names: TStringArray;
+  Values: TLogValueArray;
+  Strs: TStringArray;
+  I: Integer;
+  T: TTemplate;
+begin
+  StyleValues(Self, Rec, Names, Values);
+  Strs := nil;
+  SetLength(Strs, Length(Values));
+  for I := 0 to High(Values) do
+    Strs[I] := PythonStrOf(Values[I]);
+  T := TTemplate.Create(Fmt);
+  try
+    Result := T.Substitute(Names, Strs);
+  finally
+    T.Free;
+  end;
+end;
+
+{ ---- formatter ---- }
+
+function StyleClassOf(AStyle: Char): TLogStyleClass;
+begin
+  case AStyle of
+    '%': Result := TLogPercentStyle;
+    '{': Result := TLogStrFormatStyle;
+    '$': Result := TLogStringTemplateStyle;
+  else
+    Result := nil;
+  end;
+end;
+
+function StyleBasicFormat(AStyle: Char): string;
+begin
+  case AStyle of
+    '{': Result := '{levelname}:{name}:{message}';
+    '$': Result := '${levelname}:${name}:${message}';
+  else
+    Result := LOG_BASIC_FORMAT;
+  end;
+end;
+
+constructor TLogFormatter.Create(const AFmt: string; const ADateFmt: string;
+  AStyle: Char; AValidate: Boolean);
+begin
+  Create(AFmt, ADateFmt, AStyle, AValidate, nil, []);
+  Style.HasDefaults := False;
+end;
+
+constructor TLogFormatter.Create(const AFmt, ADateFmt: string; AStyle: Char;
+  AValidate: Boolean; const DNames: TStringArray;
+  const DValues: array of TLogValue);
+var
+  SC: TLogStyleClass;
+begin
+  inherited Create;
+  SC := StyleClassOf(AStyle);
+  if SC = nil then
+    PyRaise('ValueError', 'Style must be one of: %,{,$');
+  Style := SC.Create(AFmt, DNames, DValues, True);
+  if AValidate then
+    try
+      Style.Validate;
+    except
+      FreeAndNil(Style);
+      raise;
+    end;
+  Fmt := Style.Fmt;
+  DateFmt := ADateFmt;
+  Converter := @LogLocalTime;
+  DefaultTimeFormat := '%Y-%m-%d %H:%M:%S';
+  DefaultMsecFormat := '%s,%03d';
+end;
+
+destructor TLogFormatter.Destroy;
+begin
+  Style.Free;
+  inherited Destroy;
 end;
 
 function TLogFormatter.FormatTime(const Rec: TLogRecord;
   const ADateFmt: string): string;
 var
-  UtcRec: TDateTimeRec;
-  Secs: Int64;
-  MsecsInt: Integer;
+  Ct: TLogStructTime;
 begin
-  Secs := Trunc(Rec.Created);
-  if LoadLocalZone then
-    UtcRec := ZoneInfoUtcToLocal(FLocalZone, Secs).Local
-  else
-    UtcRec := ZoneInfoDateTimeFromWallSeconds(Secs, 0);
+  Ct := Converter(Rec.Created);
   if ADateFmt <> '' then
-    Result := DateTimeFormat(UtcRec, ADateFmt)
+    Result := LogStrftime(ADateFmt, Ct)
   else
   begin
-    Result := DateTimeFormat(UtcRec, '%Y-%m-%d %H:%M:%S');
-    MsecsInt := Integer(Trunc(Rec.Msecs));
-    Result := Result + ',' + Format('%.3d', [MsecsInt]);
+    Result := LogStrftime(DefaultTimeFormat, Ct);
+    if DefaultMsecFormat <> '' then
+      Result := LogPercentFormat(DefaultMsecFormat,
+        PyTuple([JsonString(Result), JsonNumber(Rec.Msecs)]));
   end;
+end;
+
+{ traceback.print_exception(ei) without the final newline }
+function TLogFormatter.FormatException(const Ei: TLogExcInfo): string;
+begin
+  Result := Ei.Traceback;
+  if Ei.TypeName = '' then
+    Result := Result + 'NoneType: None'
+  else if Ei.Message = '' then
+    Result := Result + Ei.TypeName
+  else
+    Result := Result + Ei.TypeName + ': ' + Ei.Message;
+end;
+
+function TLogFormatter.UsesTime: Boolean;
+begin
+  Result := Style.UsesTime;
+end;
+
+function TLogFormatter.FormatMessage(const Rec: TLogRecord): string;
+begin
+  Result := Style.FormatRecord(Rec);
+end;
+
+function TLogFormatter.FormatStack(const StackInfo: string): string;
+begin
+  Result := StackInfo;
+end;
+
+function EndsWithLF(const S: string): Boolean;
+begin
+  Result := (S <> '') and (S[Length(S)] = #10);
 end;
 
 function TLogFormatter.FormatRecord(var Rec: TLogRecord): string;
-var
-  S: string;
 begin
-  Rec.Message := LogRecordMessage(Rec);
+  Rec.Message := LogRecordGetMessage(Rec);
+  Rec.HasMessage := True;
   if UsesTime then
+  begin
     Rec.Asctime := FormatTime(Rec, DateFmt);
-  case Style of
-    '{': S := BraceFormatRecord(Fmt, Rec, FDefaultsNames, FDefaultsValues);
-    '$': S := TemplateFormatRecord(Fmt, Rec, FDefaultsNames, FDefaultsValues);
+    Rec.HasAsctime := True;
+  end;
+  Result := FormatMessage(Rec);
+  if Rec.ExcInfo.Present then
+    if Rec.ExcTextIsNone or (Rec.ExcText = '') then
+    begin
+      Rec.ExcText := FormatException(Rec.ExcInfo);
+      Rec.ExcTextIsNone := False;
+    end;
+  if (not Rec.ExcTextIsNone) and (Rec.ExcText <> '') then
+  begin
+    if not EndsWithLF(Result) then
+      Result := Result + #10;
+    Result := Result + Rec.ExcText;
+  end;
+  if (not Rec.StackInfoIsNone) and (Rec.StackInfo <> '') then
+  begin
+    if not EndsWithLF(Result) then
+      Result := Result + #10;
+    Result := Result + FormatStack(Rec.StackInfo);
+  end;
+end;
+
+constructor TLogBufferingFormatter.Create(ALineFmt: TLogFormatter);
+begin
+  inherited Create;
+  LineFmt := ALineFmt;
+end;
+
+function TLogBufferingFormatter.FormatHeader(
+  const Records: TLogRecordArray): string;
+begin
+  Result := '';
+end;
+
+function TLogBufferingFormatter.FormatFooter(
+  const Records: TLogRecordArray): string;
+begin
+  Result := '';
+end;
+
+function TLogBufferingFormatter.FormatRecords(
+  var Records: TLogRecordArray): string;
+var
+  I: Integer;
+  F: TLogFormatter;
+begin
+  Result := '';
+  if Length(Records) > 0 then
+  begin
+    F := LineFmt;
+    if F = nil then
+      F := LogDefaultFormatter;
+    Result := Result + FormatHeader(Records);
+    for I := 0 to High(Records) do
+      Result := Result + F.FormatRecord(Records[I]);
+    Result := Result + FormatFooter(Records);
+  end;
+end;
+
+function PyClassNameOf(Obj: TObject): string; forward;
+
+{ ---- sys.stderr ---- }
+
+procedure StderrWrite(const S: string);
+begin
+  if S = '' then
+    Exit;
+  if LogStderr <> nil then
+    LogStderr.WriteBuffer(S[1], Length(S))
   else
-    S := PercentFormatRecord(Fmt, Rec, FDefaultsNames, FDefaultsValues);
-  end;
-  if not Rec.ExcTextIsNone then
   begin
-    if (Length(S) = 0) or (S[Length(S)] <> #10) then
-      S := S + #10;
-    S := S + Rec.ExcText;
+    Write(ErrOutput, S);
+    Flush(ErrOutput);
   end;
-  if not Rec.StackInfoIsNone then
-  begin
-    if (Length(S) = 0) or (S[Length(S)] <> #10) then
-      S := S + #10;
-    S := S + Rec.StackInfo;
-  end;
-  Result := S;
-end;
-
-function LogDefaultFormatter: TLogFormatter;
-begin
-  EnsureManager;
-  Result := FDefaultFormatter;
-end;
-
-function LogNewFormatter(const AFmt, ADateFmt: string; AStyle: Char;
-  Validate: Boolean): TLogFormatter;
-begin
-  Result := TLogFormatter.Create(AFmt, ADateFmt, AStyle, Validate);
 end;
 
 { ---- handler registry ---- }
 
-procedure RegisterAllHandler(H: TLogHandler);
+procedure AddHandlerRef(H: TLogHandler);
 begin
-  AcquireLogLock;
+  AcquireLock;
   try
-    SetLength(FAllHandlers, Length(FAllHandlers) + 1);
-    FAllHandlers[High(FAllHandlers)] := H;
+    SetLength(FHandlerList, Length(FHandlerList) + 1);
+    FHandlerList[High(FHandlerList)] := H;
   finally
-    ReleaseLogLock;
+    ReleaseLock;
   end;
 end;
 
-procedure RegisterNamedHandler(H: TLogHandler);
-var
-  I: Integer;
-begin
-  AcquireLogLock;
-  try
-  for I := 0 to High(FHandlerRegObjs) do
-    if FHandlerRegObjs[I] = H then
-      Exit;
-  SetLength(FHandlerRegNames, Length(FHandlerRegNames) + 1);
-  FHandlerRegNames[High(FHandlerRegNames)] := H.FName;
-  SetLength(FHandlerRegObjs, Length(FHandlerRegObjs) + 1);
-  FHandlerRegObjs[High(FHandlerRegObjs)] := H;
-  finally
-    ReleaseLogLock;
-  end;
-end;
-
-procedure UnregisterNamedHandler(const AName: string);
+procedure RemoveHandlerRef(H: TLogHandler);
 var
   I, J: Integer;
 begin
-  AcquireLogLock;
+  AcquireLock;
   try
-  for I := 0 to High(FHandlerRegNames) do
-    if FHandlerRegNames[I] = AName then
-    begin
-      for J := I to High(FHandlerRegNames) - 1 do
+    for I := 0 to High(FHandlerList) do
+      if FHandlerList[I] = H then
       begin
-        FHandlerRegNames[J] := FHandlerRegNames[J + 1];
-        FHandlerRegObjs[J] := FHandlerRegObjs[J + 1];
+        for J := I to High(FHandlerList) - 1 do
+          FHandlerList[J] := FHandlerList[J + 1];
+        SetLength(FHandlerList, Length(FHandlerList) - 1);
+        Break;
       end;
-      SetLength(FHandlerRegNames, Length(FHandlerRegNames) - 1);
-      SetLength(FHandlerRegObjs, Length(FHandlerRegObjs) - 1);
-      Exit;
-    end;
   finally
-    ReleaseLogLock;
+    ReleaseLock;
   end;
+end;
+
+function HandlerIndex(const AName: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FHandlerNames) do
+    if FHandlerNames[I] = AName then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure DelHandlerName(const AName: string);
+var
+  I, J: Integer;
+begin
+  I := HandlerIndex(AName);
+  if I < 0 then
+    Exit;
+  for J := I to High(FHandlerNames) - 1 do
+  begin
+    FHandlerNames[J] := FHandlerNames[J + 1];
+    FHandlerObjs[J] := FHandlerObjs[J + 1];
+  end;
+  SetLength(FHandlerNames, Length(FHandlerNames) - 1);
+  SetLength(FHandlerObjs, Length(FHandlerObjs) - 1);
+end;
+
+procedure SetHandlerName(const AName: string; H: TLogHandler);
+var
+  I: Integer;
+begin
+  I := HandlerIndex(AName);
+  if I >= 0 then
+  begin
+    FHandlerObjs[I] := H;
+    Exit;
+  end;
+  SetLength(FHandlerNames, Length(FHandlerNames) + 1);
+  FHandlerNames[High(FHandlerNames)] := AName;
+  SetLength(FHandlerObjs, Length(FHandlerObjs) + 1);
+  FHandlerObjs[High(FHandlerObjs)] := H;
 end;
 
 function LogGetHandlerByName(const AName: string): TLogHandler;
 var
   I: Integer;
 begin
-  Result := nil;
-  for I := 0 to High(FHandlerRegNames) do
-    if FHandlerRegNames[I] = AName then
-    begin
-      Result := FHandlerRegObjs[I];
-      Exit;
-    end;
+  I := HandlerIndex(AName);
+  if I >= 0 then
+    Result := FHandlerObjs[I]
+  else
+    Result := nil;
 end;
 
 function LogGetHandlerNames: TStringArray;
-var
-  I: Integer;
 begin
-  Result := nil;
-  SetLength(Result, Length(FHandlerRegNames));
-  for I := 0 to High(FHandlerRegNames) do
-    Result[I] := FHandlerRegNames[I];
+  Result := Copy(FHandlerNames);
 end;
 
-{ ---- handlers ---- }
+{ ---- Handler ---- }
 
 constructor TLogHandler.Create(ALevel: Integer);
 begin
   inherited Create;
-  Level := LogCheckLevel(ALevel);
-  FormatterObj := nil;
   FName := '';
+  Level := LogCheckLevel(ALevel);
+  Formatter := nil;
   Closed := False;
-  FFilters := nil;
-  RegisterAllHandler(Self);
+  AddHandlerRef(Self);
+  CreateLock;
 end;
 
 destructor TLogHandler.Destroy;
+var
+  I: Integer;
 begin
+  AcquireLock;
+  try
+    I := HandlerIndex(FName);
+    if (FName <> '') and (I >= 0) and (FHandlerObjs[I] = Self) then
+      DelHandlerName(FName);
+  finally
+    ReleaseLock;
+  end;
+  RemoveHandlerRef(Self);
+  if HasLock then
+    DoneCriticalSection(FLock);
   inherited Destroy;
+end;
+
+procedure TLogHandler.SetNameProp(const AName: string);
+begin
+  AcquireLock;
+  try
+    if HandlerIndex(FName) >= 0 then
+      DelHandlerName(FName);
+    FName := AName;
+    if AName <> '' then
+      SetHandlerName(AName, Self);
+  finally
+    ReleaseLock;
+  end;
+end;
+
+procedure TLogHandler.CreateLock;
+begin
+  InitCriticalSection(FLock);
+  HasLock := True;
+end;
+
+procedure TLogHandler.Acquire;
+begin
+  if HasLock then
+    EnterCriticalSection(FLock);
+end;
+
+procedure TLogHandler.Release;
+begin
+  if HasLock then
+    LeaveCriticalSection(FLock);
 end;
 
 procedure TLogHandler.SetLevel(ALevel: Integer);
@@ -2083,204 +3311,360 @@ begin
   Level := LogCheckLevel(LevelName);
 end;
 
-procedure TLogHandler.SetFormatter(F: TLogFormatter);
-begin
-  FormatterObj := F;
-end;
-
-function TLogHandler.GetName: string;
-begin
-  Result := FName;
-end;
-
-procedure TLogHandler.SetName(const AName: string);
-begin
-  AcquireLogLock;
-  try
-    if FName <> '' then
-      UnregisterNamedHandler(FName);
-    FName := AName;
-    if FName <> '' then
-      RegisterNamedHandler(Self);
-  finally
-    ReleaseLogLock;
-  end;
-end;
-
-procedure TLogHandler.AddFilter(const F: TLogFilterRec);
-var
-  I: Integer;
-begin
-  AcquireLogLock;
-  try
-    for I := 0 to High(FFilters) do
-      if FFilters[I].Name = F.Name then
-        Exit;
-    SetLength(FFilters, Length(FFilters) + 1);
-    FFilters[High(FFilters)] := F;
-  finally
-    ReleaseLogLock;
-  end;
-end;
-
-procedure TLogHandler.RemoveFilter(const F: TLogFilterRec);
-var
-  I, J: Integer;
-begin
-  AcquireLogLock;
-  try
-  for I := 0 to High(FFilters) do
-    if FFilters[I].Name = F.Name then
-    begin
-      for J := I to High(FFilters) - 1 do
-        FFilters[J] := FFilters[J + 1];
-      SetLength(FFilters, Length(FFilters) - 1);
-      Exit;
-    end;
-  finally
-    ReleaseLogLock;
-  end;
-end;
-
 function TLogHandler.FormatRecord(var Rec: TLogRecord): string;
+var
+  F: TLogFormatter;
 begin
-  EnsureManager;
-  if Assigned(FormatterObj) then
-    Result := FormatterObj.FormatRecord(Rec)
+  if Formatter <> nil then
+    F := Formatter
   else
-    Result := FDefaultFormatter.FormatRecord(Rec);
+    F := LogDefaultFormatter;
+  Result := F.FormatRecord(Rec);
 end;
 
 procedure TLogHandler.Emit(var Rec: TLogRecord);
 begin
-  raise ELoggingError.Create(
+  PyRaise('NotImplementedError',
     'emit must be implemented by Handler subclasses');
 end;
 
 function TLogHandler.Handle(var Rec: TLogRecord): Boolean;
+var
+  Replaced: Boolean;
+  NewRec: TLogRecord;
 begin
-  if not FiltersPass(FFilters, Rec) then
-    Exit(False);
-  AcquireLogLock;
-  try
-    Emit(Rec);
-  finally
-    ReleaseLogLock;
+  NewRec := Default(TLogRecord);
+  Result := FilterRecord(Rec, Replaced, NewRec);
+  if Result then
+  begin
+    Acquire;
+    try
+      if Replaced then
+        Emit(NewRec)
+      else
+        Emit(Rec);
+    finally
+      Release;
+    end;
   end;
-  Result := True;
+end;
+
+procedure TLogHandler.SetFormatter(Fmt: TLogFormatter);
+begin
+  Formatter := Fmt;
 end;
 
 procedure TLogHandler.Flush;
 begin
 end;
 
-procedure TLogHandler.CloseHandle;
+procedure TLogHandler.Close;
 begin
-  Closed := True;
-  if FName <> '' then
-    UnregisterNamedHandler(FName);
+  AcquireLock;
+  try
+    Closed := True;
+    if (FName <> '') and (HandlerIndex(FName) >= 0) then
+      DelHandlerName(FName);
+  finally
+    ReleaseLock;
+  end;
 end;
 
-constructor TLogStreamHandler.Create(AStream: TStream);
+procedure TLogHandler.HandleError(const Rec: TLogRecord);
+var
+  Ei: TLogExcInfo;
+  Line: string;
 begin
-  inherited Create(LOG_NOTSET);
-  Stream := AStream;
-  Terminator := #10;
+  if not LogRaiseExceptions then
+    Exit;
+  Ei := LogExcInfoCurrent;
+  try
+    StderrWrite('--- Logging error ---'#10);
+    if Ei.TypeName = '' then
+      Line := 'NoneType: None'
+    else if Ei.Message = '' then
+      Line := Ei.TypeName
+    else
+      Line := Ei.TypeName + ': ' + Ei.Message;
+    StderrWrite(Ei.Traceback + Line + #10);
+    StderrWrite('Call stack:'#10);
+    StderrWrite('Logged from file ' + Rec.Filename + ', line ' +
+      IntToStr(Rec.Lineno) + #10);
+    StderrWrite('Message: ' + PythonReprStr(Rec.Msg) + #10 +
+      'Arguments: ' + LogArgsStr(Rec.Args) + #10);
+  except
+    on EStreamError do ;
+    on EInOutError do ;
+  end;
 end;
 
-constructor TLogStreamHandler.Create;
+function TLogHandler.FlushOnClose: Boolean;
 begin
-  inherited Create(LOG_NOTSET);
-  Stream := nil;
+  Result := True;
+end;
+
+function TLogHandler.Repr: string;
+begin
+  Result := '<' + PyClassNameOf(Self) + ' (' + LogGetLevelName(Level) + ')>';
+end;
+
+{ ---- StreamHandler ---- }
+
+constructor TLogStreamHandler.Create(ALevel: Integer);
+begin
+  inherited Create(ALevel);
   Terminator := #10;
+  FStream := nil;
+  FStreamIsNone := False;   { the default stream is sys.stderr }
+  StreamName := '<stderr>';
+end;
+
+constructor TLogStreamHandler.CreateStream(AStream: TStream);
+begin
+  Create(LOG_NOTSET);
+  FStream := AStream;
+  if AStream <> nil then
+  begin
+    if AStream is TFileStream then
+      StreamName := TFileStream(AStream).FileName
+    else
+      StreamName := '';
+  end;
+end;
+
+function TLogStreamHandler.GetStream: TStream;
+begin
+  Result := FStream;
 end;
 
 procedure TLogStreamHandler.Flush;
 begin
-  { TStream writes in FPC are unbuffered; text output needs a flush }
-  if not Assigned(Stream) then
-    System.Flush(ErrOutput);
+  Acquire;
+  try
+    { TStream writes are unbuffered; sys.stderr is flushed on write }
+  finally
+    Release;
+  end;
+end;
+
+procedure StreamWrite(H: TLogStreamHandler; const S: string);
+var
+  St: TStream;
+begin
+  if H.FStreamIsNone then
+    PyRaise('AttributeError', '''NoneType'' object has no attribute ''write''');
+  St := H.Stream;
+  if St = nil then
+    StderrWrite(S)
+  else if S <> '' then
+    St.WriteBuffer(S[1], Length(S));
 end;
 
 procedure TLogStreamHandler.Emit(var Rec: TLogRecord);
 var
-  S: string;
+  Msg: string;
 begin
   try
-    S := FormatRecord(Rec) + Terminator;
-    if Assigned(Stream) then
-      Stream.Write(S[1], Length(S))
-    else
-      Write(ErrOutput, S);
+    Msg := FormatRecord(Rec);
+    StreamWrite(Self, Msg + Terminator);
     Flush;
   except
+    on E: EStackOverflow do
+      raise;
     on E: Exception do
-    begin
-      if LogRaiseExceptions then
-      begin
-        try
-          WriteLn(ErrOutput, '--- Logging error ---');
-          WriteLn(ErrOutput, E.ClassName, ': ', E.Message);
-          WriteLn(ErrOutput, 'Message: ', Rec.Msg);
-          WriteLn(ErrOutput, 'Arguments: ',
-            '' );
-        except
-          { swallow output errors as CPython does }
-        end;
-      end;
-    end;
+      HandleError(Rec);
   end;
 end;
 
-constructor TLogFileHandler.Create(const Filename: string;
-  const AMode: string; ADelay: Boolean);
+{ setStream: returns the old stream (nil when unchanged; the old
+  stream is nil also when it was sys.stderr). AStream = nil means
+  None. }
+function TLogStreamHandler.SetStream(AStream: TStream): TStream;
 begin
-  inherited Create(nil);
-  BaseFilename := ExpandFileName(Filename);
-  Mode := AMode;
-  DelayOpen := ADelay;
-  FStream := nil;
-  Stream := nil;
-  if not ADelay then
-    OpenStream;
+  if (AStream = FStream) and not ((AStream = nil) and not FStreamIsNone) then
+    Exit(nil);
+  Result := FStream;
+  Acquire;
+  try
+    Flush;
+    FStream := AStream;
+    FStreamIsNone := AStream = nil;
+    if AStream is TFileStream then
+      StreamName := TFileStream(AStream).FileName
+    else
+      StreamName := '';
+  finally
+    Release;
+  end;
 end;
 
-procedure TLogFileHandler.OpenStream;
+function TLogStreamHandler.Repr: string;
+var
+  N: string;
 begin
-  if Mode = 'w' then
-    FStream := TFileStream.Create(BaseFilename, fmCreate)
-  else if FileExists(BaseFilename) then
+  N := StreamName;
+  if N <> '' then
+    N := N + ' ';
+  Result := '<' + PyClassNameOf(Self) + ' ' + N + '(' + LogGetLevelName(Level) + ')>';
+end;
+
+{ ---- FileHandler ---- }
+
+{ os.path.abspath }
+function AbsPath(const P: string): string;
+begin
+  Result := ExpandFileName(P);
+end;
+
+function OSErrorText(Code: Integer; const Path: string): string;
+begin
+  Result := '[Errno ' + IntToStr(Code) + '] ' + SysErrorMessage(Code) +
+    ': ' + PythonReprStr(Path);
+end;
+
+constructor TLogFileHandler.CreateFile(const AFilename: string;
+  const AMode: string; const AEncoding: string; ADelay: Boolean;
+  const AErrors: string);
+begin
+  BaseFilename := AbsPath(AFilename);
+  Mode := AMode;
+  Encoding := AEncoding;
+  if Pos('b', AMode) = 0 then
+    if Encoding = '' then
+      Encoding := 'utf-8';
+  Errors := AErrors;
+  Delay := ADelay;
+  if ADelay then
   begin
-    FStream := TFileStream.Create(BaseFilename, fmOpenWrite);
-    FStream.Seek(0, soEnd);
+    { Handler.__init__ only; the stream is None until first emit }
+    Create(LOG_NOTSET);
+    FStream := nil;
+    FStreamIsNone := True;
   end
   else
-    FStream := TFileStream.Create(BaseFilename, fmCreate);
-  Stream := FStream;
+  begin
+    Create(LOG_NOTSET);
+    FStream := OpenFile;
+  end;
+  StreamName := BaseFilename;
+end;
+
+destructor TLogFileHandler.Destroy;
+begin
+  if not FStreamIsNone then
+    FreeAndNil(FStream);
+  inherited Destroy;
+end;
+
+function TLogFileHandler.OpenFile: TStream;
+var
+  M: string;
+  Exists: Boolean;
+begin
+  M := StringReplace(StringReplace(Mode, 'b', '', []), 't', '', []);
+  Exists := FileExists(BaseFilename);
+  try
+    if (M = 'w') or (M = 'w+') then
+      Result := TFileStream.Create(BaseFilename, fmCreate or fmShareDenyNone)
+    else if (M = 'x') or (M = 'x+') then
+    begin
+      if Exists then
+        PyRaise('OSError', '[Errno 17] File exists: ' +
+          PythonReprStr(BaseFilename));
+      Result := TFileStream.Create(BaseFilename, fmCreate or fmShareDenyNone);
+    end
+    else if (M = 'a') or (M = 'a+') then
+    begin
+      if Exists then
+        Result := TFileStream.Create(BaseFilename, fmOpenReadWrite or
+          fmShareDenyNone)
+      else
+        Result := TFileStream.Create(BaseFilename, fmCreate or fmShareDenyNone);
+      Result.Seek(0, soEnd);
+    end
+    else if (M = 'r+') then
+    begin
+      if not Exists then
+        PyRaise('OSError', '[Errno 2] No such file or directory: ' +
+          PythonReprStr(BaseFilename));
+      Result := TFileStream.Create(BaseFilename, fmOpenReadWrite or
+        fmShareDenyNone);
+    end
+    else
+      PyRaise('ValueError', 'invalid mode: ' + PythonReprStr(Mode));
+  except
+    on E: EFOpenError do
+      PyRaise('OSError', E.Message);
+    on E: EFCreateError do
+      PyRaise('OSError', E.Message);
+  end;
+end;
+
+{ Handler.close on a FileHandler (StreamHandler.close is Handler.close) }
+procedure CloseBase(H: TLogHandler);
+begin
+  AcquireLock;
+  try
+    H.Closed := True;
+    if (H.FName <> '') and (HandlerIndex(H.FName) >= 0) then
+      DelHandlerName(H.FName);
+  finally
+    ReleaseLock;
+  end;
+end;
+
+procedure TLogFileHandler.Close;
+var
+  S: TStream;
+begin
+  Acquire;
+  try
+    try
+      if (not FStreamIsNone) and (FStream <> nil) then
+      begin
+        try
+          Flush;
+        finally
+          S := FStream;
+          FStream := nil;
+          FStreamIsNone := True;
+          S.Free;
+        end;
+      end;
+    finally
+      CloseBase(Self);
+    end;
+  finally
+    Release;
+  end;
 end;
 
 procedure TLogFileHandler.Emit(var Rec: TLogRecord);
 begin
-  if not Assigned(Stream) then
-  begin
+  if FStreamIsNone or (FStream = nil) then
     if (Mode <> 'w') or not Closed then
-      OpenStream;
-  end;
-  if Assigned(Stream) then
+    begin
+      FStream := OpenFile;
+      FStreamIsNone := False;
+    end;
+  if (not FStreamIsNone) and (FStream <> nil) then
     inherited Emit(Rec);
 end;
 
-procedure TLogFileHandler.CloseHandle;
+function TLogFileHandler.Repr: string;
 begin
-  if Assigned(FStream) then
-  begin
-    Flush;
-    FStream.Free;
-    FStream := nil;
-    Stream := nil;
-  end;
-  inherited CloseHandle;
+  Result := '<' + PyClassNameOf(Self) + ' ' + BaseFilename + ' (' +
+    LogGetLevelName(Level) + ')>';
 end;
+
+{ ---- _StderrHandler ---- }
+
+function TLogStderrHandler.GetStream: TStream;
+begin
+  Result := nil;   { always the current sys.stderr }
+end;
+
+{ ---- NullHandler ---- }
 
 function TLogNullHandler.Handle(var Rec: TLogRecord): Boolean;
 begin
@@ -2291,77 +3675,359 @@ procedure TLogNullHandler.Emit(var Rec: TLogRecord);
 begin
 end;
 
-constructor TLogMemoryHandler.Create(ACapacity: Integer;
-  AFlushLevel: Integer; ATarget: TLogHandler; AFlushOnClose: Boolean);
+procedure TLogNullHandler.CreateLock;
 begin
-  inherited Create(LOG_NOTSET);
-  Capacity := ACapacity;
-  FlushLevel := LogCheckLevel(AFlushLevel);
-  Target := ATarget;
-  FlushOnClose := AFlushOnClose;
-  FBuffer := nil;
+  HasLock := False;
 end;
 
-function TLogMemoryHandler.ShouldFlush(const Rec: TLogRecord): Boolean;
+{ ---- Python class names for repr ---- }
+
+function PyClassNameOf(Obj: TObject): string;
+var
+  N: string;
 begin
-  Result := (Length(FBuffer) >= Capacity) or
-    (Rec.LevelNo >= FlushLevel);
+  if Obj is TLogStderrHandler then
+    Exit('_StderrHandler');
+  N := Obj.ClassName;
+  if (Length(N) > 4) and (Copy(N, 1, 4) = 'TLog') then
+    Result := Copy(N, 5, Length(N))
+  else
+    Result := N;
 end;
 
-procedure TLogMemoryHandler.SetTarget(H: TLogHandler);
+{ ---- findCaller over the Pascal call stack ---- }
+
+type
+  TFrameInfo = record
+    HasInfo: Boolean;
+    Filename: string;
+    Lineno: Integer;
+    FuncName: string;
+  end;
+
+{ Parses the line-info text "  $ADDR  FUNC,  line N of FILE". }
+function FrameInfoOf(Addr: CodePointer): TFrameInfo;
+var
+  S, Rest, NumS: string;
+  P, Q: Integer;
 begin
-  Target := H;
+  Result := Default(TFrameInfo);
+  try
+    S := BackTraceStrFunc(Addr);
+  except
+    Exit;
+  end;
+  P := Pos(' line ', S);
+  if P = 0 then
+    Exit;
+  Rest := Copy(S, P + 6, Length(S));
+  Q := Pos(' of ', Rest);
+  if Q = 0 then
+    Exit;
+  NumS := Trim(Copy(Rest, 1, Q - 1));
+  Result.Lineno := StrToIntDef(NumS, 0);
+  Result.Filename := Trim(Copy(Rest, Q + 4, Length(Rest)));
+  { the routine name sits between the address and the comma }
+  S := Trim(Copy(S, 1, P - 1));
+  if (S <> '') and (S[Length(S)] = ',') then
+    Delete(S, Length(S), 1);
+  Q := Pos(' ', S);
+  if (S <> '') and (S[1] = '$') then
+  begin
+    if Q > 0 then
+      S := Trim(Copy(S, Q + 1, Length(S)))
+    else
+      S := '';
+  end;
+  Result.FuncName := S;
+  Result.HasInfo := Result.Filename <> '';
 end;
 
-procedure TLogMemoryHandler.Emit(var Rec: TLogRecord);
+function IsInternalFrame(const F: TFrameInfo): Boolean;
 begin
-  SetLength(FBuffer, Length(FBuffer) + 1);
-  FBuffer[High(FBuffer)] := Rec;
-  if ShouldFlush(Rec) then
-    Flush;
+  Result := F.HasInfo and
+    (LowerCase(ExtractFileName(F.Filename)) = 'logging.pas');
 end;
 
-procedure TLogMemoryHandler.Flush;
+function DefaultFindCaller(StackInfo: Boolean;
+  StackLevel: Integer): TLogCallerInfo;
+const
+  MaxFrames = 256;
+var
+  Frames: array of TFrameInfo;
+  Fr, NextFr: Pointer;
+  Addr: CodePointer;
+  N, Idx, I: Integer;
+  F: TFrameInfo;
+  S: string;
+begin
+  Result := Default(TLogCallerInfo);
+  Result.StackInfoIsNone := True;
+  Frames := nil;
+  SetLength(Frames, MaxFrames);
+  N := 0;
+  Fr := get_frame;
+  while (Fr <> nil) and (N < MaxFrames) do
+  begin
+    Addr := get_caller_addr(Fr);
+    if Addr = nil then
+      Break;
+    Frames[N] := FrameInfoOf(Addr);
+    Inc(N);
+    NextFr := get_caller_frame(Fr);
+    if (NextFr = nil) or (PtrUInt(NextFr) <= PtrUInt(Fr)) then
+      Break;
+    Fr := NextFr;
+  end;
+  SetLength(Frames, N);
+  { CPython starts at findCaller's own frame and moves outwards,
+    counting the frames that are not inside the logging package. }
+  Idx := -1;
+  I := 0;
+  while StackLevel > 0 do
+  begin
+    if I >= N then
+      Break;
+    Idx := I;
+    Inc(I);
+    if not IsInternalFrame(Frames[Idx]) then
+      Dec(StackLevel);
+  end;
+  if (Idx < 0) or not Frames[Idx].HasInfo then
+  begin
+    Result.Filename := '(unknown file)';
+    Result.Lineno := 0;
+    Result.FuncName := '(unknown function)';
+    Exit;
+  end;
+  F := Frames[Idx];
+  Result.Filename := F.Filename;
+  Result.Lineno := F.Lineno;
+  Result.FuncName := F.FuncName;
+  if StackInfo then
+  begin
+    S := 'Stack (most recent call last):'#10;
+    for I := N - 1 downto Idx do
+      if Frames[I].HasInfo then
+        S := S + '  File "' + Frames[I].Filename + '", line ' +
+          IntToStr(Frames[I].Lineno) + ', in ' + Frames[I].FuncName + #10;
+    if EndsWithLF(S) then
+      Delete(S, Length(S), 1);
+    Result.StackInfo := S;
+    Result.StackInfoIsNone := False;
+  end;
+end;
+
+{ ---- PlaceHolder ---- }
+
+constructor TLogPlaceHolder.Create(ALogger: TLogLogger);
+begin
+  inherited Create;
+  LoggerMap := nil;
+  SetLength(LoggerMap, 1);
+  LoggerMap[0] := ALogger;
+end;
+
+procedure TLogPlaceHolder.Append(ALogger: TLogLogger);
 var
   I: Integer;
-  R: TLogRecord;
 begin
-  if not Assigned(Target) then
-    Exit;
-  for I := 0 to High(FBuffer) do
+  for I := 0 to High(LoggerMap) do
+    if LoggerMap[I] = ALogger then
+      Exit;
+  SetLength(LoggerMap, Length(LoggerMap) + 1);
+  LoggerMap[High(LoggerMap)] := ALogger;
+end;
+
+procedure LogSetLoggerClass(AClass: TLogLoggerClass);
+begin
+  if AClass = nil then
+    PyRaise('TypeError', 'logger not derived from logging.Logger: None');
+  FLoggerClass := AClass;
+end;
+
+function LogGetLoggerClass: TLogLoggerClass;
+begin
+  Result := FLoggerClass;
+end;
+
+{ ---- Manager ---- }
+
+constructor TLogManager.Create(ARoot: TLogLogger);
+begin
+  inherited Create;
+  Root := ARoot;
+  FDisable := 0;
+  EmittedNoHandlerWarning := False;
+  LoggerDictNames := nil;
+  LoggerDictObjs := nil;
+  LoggerClass := nil;
+  LogRecordFactory := nil;
+end;
+
+destructor TLogManager.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to High(LoggerDictObjs) do
+    LoggerDictObjs[I].Free;
+  inherited Destroy;
+end;
+
+procedure TLogManager.SetDisable(AValue: Integer);
+begin
+  FDisable := LogCheckLevel(AValue);
+end;
+
+function TLogManager.LookupDict(const AName: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(LoggerDictNames) do
+    if LoggerDictNames[I] = AName then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure DictPut(M: TLogManager; const AName: string; Obj: TObject);
+var
+  I: Integer;
+begin
+  I := M.LookupDict(AName);
+  if I >= 0 then
   begin
-    R := FBuffer[I];
-    Target.Handle(R);
+    M.LoggerDictObjs[I] := Obj;
+    Exit;
   end;
-  FBuffer := nil;
+  SetLength(M.LoggerDictNames, Length(M.LoggerDictNames) + 1);
+  M.LoggerDictNames[High(M.LoggerDictNames)] := AName;
+  SetLength(M.LoggerDictObjs, Length(M.LoggerDictObjs) + 1);
+  M.LoggerDictObjs[High(M.LoggerDictObjs)] := Obj;
 end;
 
-procedure TLogMemoryHandler.CloseHandle;
+function TLogManager.GetLogger(const AName: string): TLogLogger;
+var
+  I: Integer;
+  PH: TLogPlaceHolder;
+  Cls: TLogLoggerClass;
 begin
-  if FlushOnClose then
-    Flush;
-  Target := nil;
-  FBuffer := nil;
-  inherited CloseHandle;
+  AcquireLock;
+  try
+    Cls := LoggerClass;
+    if Cls = nil then
+      Cls := FLoggerClass;
+    I := LookupDict(AName);
+    if I >= 0 then
+    begin
+      if LoggerDictObjs[I] is TLogPlaceHolder then
+      begin
+        PH := TLogPlaceHolder(LoggerDictObjs[I]);
+        Result := Cls.Create(AName);
+        Result.Manager := Self;
+        LoggerDictObjs[I] := Result;
+        FixupChildren(PH, Result);
+        FixupParents(Result);
+        PH.Free;
+      end
+      else
+        Result := TLogLogger(LoggerDictObjs[I]);
+    end
+    else
+    begin
+      Result := Cls.Create(AName);
+      Result.Manager := Self;
+      DictPut(Self, AName, Result);
+      FixupParents(Result);
+    end;
+  finally
+    ReleaseLock;
+  end;
 end;
 
-function TLogMemoryHandler.BufferedCount: Integer;
+procedure TLogManager.SetLoggerClass(AClass: TLogLoggerClass);
 begin
-  Result := Length(FBuffer);
+  LoggerClass := AClass;
 end;
 
-procedure TLogCaptureHandler.Clear;
+procedure TLogManager.SetLogRecordFactory(F: TLogRecordFactory);
 begin
-  Lines := nil;
+  LogRecordFactory := F;
 end;
 
-procedure TLogCaptureHandler.Emit(var Rec: TLogRecord);
+{ str.rfind(ch, 0, EndEx) over 0-based indices; -1 when absent }
+function RFindDot(const S: string; EndEx: Integer): Integer;
+var
+  I: Integer;
 begin
-  SetLength(Lines, Length(Lines) + 1);
-  Lines[High(Lines)] := FormatRecord(Rec);
+  if EndEx > Length(S) then
+    EndEx := Length(S);
+  for I := EndEx - 1 downto 0 do
+    if S[I + 1] = '.' then
+      Exit(I);
+  Result := -1;
 end;
 
-{ ---- loggers ---- }
+procedure TLogManager.FixupParents(ALogger: TLogLogger);
+var
+  AName, SubStr: string;
+  I, J: Integer;
+  Rv: TLogLogger;
+begin
+  AName := ALogger.Name;
+  I := RFindDot(AName, Length(AName));
+  Rv := nil;
+  while (I > 0) and (Rv = nil) do
+  begin
+    SubStr := Copy(AName, 1, I);
+    J := LookupDict(SubStr);
+    if J < 0 then
+      DictPut(Self, SubStr, TLogPlaceHolder.Create(ALogger))
+    else if LoggerDictObjs[J] is TLogLogger then
+      Rv := TLogLogger(LoggerDictObjs[J])
+    else
+      TLogPlaceHolder(LoggerDictObjs[J]).Append(ALogger);
+    I := RFindDot(AName, I - 1);
+  end;
+  if Rv = nil then
+    Rv := Root;
+  ALogger.Parent := Rv;
+end;
+
+procedure TLogManager.FixupChildren(PH: TLogPlaceHolder; ALogger: TLogLogger);
+var
+  AName: string;
+  NameLen, I: Integer;
+  C: TLogLogger;
+begin
+  AName := ALogger.Name;
+  NameLen := Length(AName);
+  for I := 0 to High(PH.LoggerMap) do
+  begin
+    C := PH.LoggerMap[I];
+    if Copy(C.Parent.Name, 1, NameLen) <> AName then
+    begin
+      ALogger.Parent := C.Parent;
+      C.Parent := ALogger;
+    end;
+  end;
+end;
+
+procedure TLogManager.ClearCache;
+var
+  I: Integer;
+begin
+  AcquireLock;
+  try
+    for I := 0 to High(LoggerDictObjs) do
+      if LoggerDictObjs[I] is TLogLogger then
+        TLogLogger(LoggerDictObjs[I]).CacheClear;
+    Root.CacheClear;
+  finally
+    ReleaseLock;
+  end;
+end;
+
+{ ---- Logger ---- }
 
 constructor TLogLogger.Create(const AName: string; ALevel: Integer);
 begin
@@ -2370,60 +4036,264 @@ begin
   Level := LogCheckLevel(ALevel);
   Parent := nil;
   Propagate := True;
+  Handlers := nil;
   Disabled := False;
-  FHandlers := nil;
-  FFilters := nil;
+  Manager := FManager;
+  CacheClear;
+end;
+
+procedure TLogLogger.CacheClear;
+begin
+  FCacheLevels := nil;
+  FCacheValues := nil;
 end;
 
 procedure TLogLogger.SetLevel(ALevel: Integer);
 begin
   Level := LogCheckLevel(ALevel);
+  Manager.ClearCache;
 end;
 
 procedure TLogLogger.SetLevel(const LevelName: string);
 begin
   Level := LogCheckLevel(LevelName);
+  Manager.ClearCache;
 end;
 
-function TLogLogger.GetEffectiveLevel: Integer;
-var
-  C: TLogLogger;
+procedure TLogLogger.Debug(const Msg: string);
 begin
-  C := Self;
-  while Assigned(C) do
-  begin
-    if C.Level <> LOG_NOTSET then
-    begin
-      Result := C.Level;
-      Exit;
-    end;
-    C := C.Parent;
-  end;
-  Result := LOG_WARNING;
+  if IsEnabledFor(LOG_DEBUG) then
+    DoLog(LOG_DEBUG, Msg, PyTuple([]), LogKw);
 end;
 
-function TLogLogger.IsEnabledFor(ALevel: Integer): Boolean;
+procedure TLogLogger.Debug(const Msg: string; const Args: array of const);
+begin
+  if IsEnabledFor(LOG_DEBUG) then
+    DoLog(LOG_DEBUG, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLogger.Debug(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  if IsEnabledFor(LOG_DEBUG) then
+    DoLog(LOG_DEBUG, Msg, LogArgs(Args), Kw);
+end;
+
+procedure TLogLogger.Info(const Msg: string);
+begin
+  if IsEnabledFor(LOG_INFO) then
+    DoLog(LOG_INFO, Msg, PyTuple([]), LogKw);
+end;
+
+procedure TLogLogger.Info(const Msg: string; const Args: array of const);
+begin
+  if IsEnabledFor(LOG_INFO) then
+    DoLog(LOG_INFO, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLogger.Info(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  if IsEnabledFor(LOG_INFO) then
+    DoLog(LOG_INFO, Msg, LogArgs(Args), Kw);
+end;
+
+procedure TLogLogger.Warning(const Msg: string);
+begin
+  if IsEnabledFor(LOG_WARNING) then
+    DoLog(LOG_WARNING, Msg, PyTuple([]), LogKw);
+end;
+
+procedure TLogLogger.Warning(const Msg: string; const Args: array of const);
+begin
+  if IsEnabledFor(LOG_WARNING) then
+    DoLog(LOG_WARNING, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLogger.Warning(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  if IsEnabledFor(LOG_WARNING) then
+    DoLog(LOG_WARNING, Msg, LogArgs(Args), Kw);
+end;
+
+procedure TLogLogger.Warn(const Msg: string; const Args: array of const);
+begin
+  Warning(Msg, Args);
+end;
+
+procedure TLogLogger.Error(const Msg: string);
+begin
+  if IsEnabledFor(LOG_ERROR) then
+    DoLog(LOG_ERROR, Msg, PyTuple([]), LogKw);
+end;
+
+procedure TLogLogger.Error(const Msg: string; const Args: array of const);
+begin
+  if IsEnabledFor(LOG_ERROR) then
+    DoLog(LOG_ERROR, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLogger.Error(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  if IsEnabledFor(LOG_ERROR) then
+    DoLog(LOG_ERROR, Msg, LogArgs(Args), Kw);
+end;
+
+{ exception(): exc_info defaults to True }
+function ExcDefault(const Kw: TLogKw): TLogKw;
+begin
+  Result := Kw;
+  if Result.ExcMode = lemNone then
+    Result.ExcMode := lemCurrent;
+end;
+
+procedure TLogLogger.Exception(const Msg: string);
+begin
+  Error(Msg, [], ExcDefault(LogKw));
+end;
+
+procedure TLogLogger.Exception(const Msg: string; const Args: array of const);
+begin
+  Error(Msg, Args, ExcDefault(LogKw));
+end;
+
+procedure TLogLogger.Exception(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  Error(Msg, Args, ExcDefault(Kw));
+end;
+
+procedure TLogLogger.Critical(const Msg: string);
+begin
+  if IsEnabledFor(LOG_CRITICAL) then
+    DoLog(LOG_CRITICAL, Msg, PyTuple([]), LogKw);
+end;
+
+procedure TLogLogger.Critical(const Msg: string; const Args: array of const);
+begin
+  if IsEnabledFor(LOG_CRITICAL) then
+    DoLog(LOG_CRITICAL, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLogger.Critical(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  if IsEnabledFor(LOG_CRITICAL) then
+    DoLog(LOG_CRITICAL, Msg, LogArgs(Args), Kw);
+end;
+
+procedure TLogLogger.Fatal(const Msg: string; const Args: array of const);
+begin
+  Critical(Msg, Args);
+end;
+
+procedure TLogLogger.Log(ALevel: Integer; const Msg: string);
+begin
+  LogV(ALevel, Msg, PyTuple([]), LogKw);
+end;
+
+procedure TLogLogger.Log(ALevel: Integer; const Msg: string;
+  const Args: array of const);
+begin
+  LogV(ALevel, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLogger.Log(ALevel: Integer; const Msg: string;
+  const Args: array of const; const Kw: TLogKw);
+begin
+  LogV(ALevel, Msg, LogArgs(Args), Kw);
+end;
+
+procedure TLogLogger.LogV(ALevel: Integer; const Msg: string;
+  const Args: TLogValue; const Kw: TLogKw);
+begin
+  if IsEnabledFor(ALevel) then
+    DoLog(ALevel, Msg, Args, Kw);
+end;
+
+function TLogLogger.FindCaller(StackInfo: Boolean;
+  StackLevel: Integer): TLogCallerInfo;
+begin
+  if Assigned(LogFindCallerHook) then
+    Result := LogFindCallerHook(StackInfo, StackLevel)
+  else
+    Result := DefaultFindCaller(StackInfo, StackLevel);
+end;
+
+function TLogLogger.MakeRecord(const AName: string; ALevel: Integer;
+  const Fn: string; Lno: Integer; const Msg: string;
+  const Args: TLogValue; const ExcInfo: TLogExcInfo;
+  const Func: string; FuncIsNone: Boolean; const Kw: TLogKw;
+  const SInfo: string; SInfoIsNone: Boolean): TLogRecord;
+var
+  I: Integer;
+  Key: string;
+  Dummy: TLogValue;
+begin
+  Result := CallFactory(AName, ALevel, Fn, Lno, Msg, Args, ExcInfo, Func,
+    FuncIsNone, SInfo, SInfoIsNone);
+  if Kw.HasExtra then
+    for I := 0 to High(Kw.ExtraNames) do
+    begin
+      Key := Kw.ExtraNames[I];
+      if (Key = 'message') or (Key = 'asctime') or
+        LogRecordGetAttr(Result, Key, Dummy) then
+        PyRaise('KeyError', PythonReprStr('Attempt to overwrite ' +
+          PythonReprStr(Key) + ' in LogRecord'));
+      LogRecordSetAttr(Result, Key, Kw.ExtraValues[I]);
+    end;
+end;
+
+procedure TLogLogger.DoLog(ALevel: Integer; const Msg: string;
+  const Args: TLogValue; const Kw: TLogKw);
+var
+  CI: TLogCallerInfo;
+  Ei: TLogExcInfo;
+  Rec: TLogRecord;
+begin
+  CI := FindCaller(Kw.StackInfo, Kw.StackLevel);
+  case Kw.ExcMode of
+    lemCurrent: Ei := LogExcInfoCurrent;
+    lemGiven: Ei := Kw.Exc;
+  else
+    Ei := LogExcInfoNone;
+  end;
+  Rec := MakeRecord(Name, ALevel, CI.Filename, CI.Lineno, Msg, Args, Ei,
+    CI.FuncName, False, Kw, CI.StackInfo, CI.StackInfoIsNone);
+  Handle(Rec);
+end;
+
+procedure TLogLogger.Handle(var Rec: TLogRecord);
+var
+  Replaced: Boolean;
+  NewRec: TLogRecord;
 begin
   if Disabled then
-    Exit(False);
-  if FDisableLevel >= ALevel then
-    Exit(False);
-  Result := ALevel >= GetEffectiveLevel;
+    Exit;
+  NewRec := Default(TLogRecord);
+  if not FilterRecord(Rec, Replaced, NewRec) then
+    Exit;
+  if Replaced then
+    CallHandlers(NewRec)
+  else
+    CallHandlers(Rec);
 end;
 
 procedure TLogLogger.AddHandler(H: TLogHandler);
 var
   I: Integer;
 begin
-  AcquireLogLock;
+  AcquireLock;
   try
-    for I := 0 to High(FHandlers) do
-      if FHandlers[I] = H then
+    for I := 0 to High(Handlers) do
+      if Handlers[I] = H then
         Exit;
-    SetLength(FHandlers, Length(FHandlers) + 1);
-    FHandlers[High(FHandlers)] := H;
+    SetLength(Handlers, Length(Handlers) + 1);
+    Handlers[High(Handlers)] := H;
   finally
-    ReleaseLogLock;
+    ReleaseLock;
   end;
 end;
 
@@ -2431,18 +4301,18 @@ procedure TLogLogger.RemoveHandler(H: TLogHandler);
 var
   I, J: Integer;
 begin
-  AcquireLogLock;
+  AcquireLock;
   try
-  for I := 0 to High(FHandlers) do
-    if FHandlers[I] = H then
-    begin
-      for J := I to High(FHandlers) - 1 do
-        FHandlers[J] := FHandlers[J + 1];
-      SetLength(FHandlers, Length(FHandlers) - 1);
-      Exit;
-    end;
+    for I := 0 to High(Handlers) do
+      if Handlers[I] = H then
+      begin
+        for J := I to High(Handlers) - 1 do
+          Handlers[J] := Handlers[J + 1];
+        SetLength(Handlers, Length(Handlers) - 1);
+        Exit;
+      end;
   finally
-    ReleaseLogLock;
+    ReleaseLock;
   end;
 end;
 
@@ -2452,88 +4322,14 @@ var
 begin
   C := Self;
   Result := False;
-  while Assigned(C) do
+  while C <> nil do
   begin
-    if Length(C.FHandlers) > 0 then
+    if Length(C.Handlers) > 0 then
       Exit(True);
     if not C.Propagate then
-      Break;
-    C := C.Parent;
-  end;
-end;
-
-procedure TLogLogger.AddFilter(const F: TLogFilterRec);
-var
-  I: Integer;
-begin
-  AcquireLogLock;
-  try
-    for I := 0 to High(FFilters) do
-      if FFilters[I].Name = F.Name then
-        Exit;
-    SetLength(FFilters, Length(FFilters) + 1);
-    FFilters[High(FFilters)] := F;
-  finally
-    ReleaseLogLock;
-  end;
-end;
-
-procedure TLogLogger.RemoveFilter(const F: TLogFilterRec);
-var
-  I, J: Integer;
-begin
-  AcquireLogLock;
-  try
-  for I := 0 to High(FFilters) do
-    if FFilters[I].Name = F.Name then
-    begin
-      for J := I to High(FFilters) - 1 do
-        FFilters[J] := FFilters[J + 1];
-      SetLength(FFilters, Length(FFilters) - 1);
-      Exit;
-    end;
-  finally
-    ReleaseLogLock;
-  end;
-end;
-
-function TLogLogger.GetChild(const Suffix: string): TLogLogger;
-var
-  ChildName: string;
-begin
-  if Name = 'root' then
-    ChildName := Suffix
-  else
-    ChildName := Name + '.' + Suffix;
-  Result := LogGetLogger(ChildName);
-end;
-
-function TLogLogger.GetChildren: TStringArray;
-var
-  I, J: Integer;
-  L: TLogLogger;
-  Tmp: string;
-begin
-  Result := nil;
-  for I := 0 to High(FLoggerObjs) do
-  begin
-    L := FLoggerObjs[I];
-    if Assigned(L) and (L.Parent = Self) then
-    begin
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := L.Name;
-    end;
-  end;
-  for I := 1 to High(Result) do
-  begin
-    Tmp := Result[I];
-    J := I - 1;
-    while (J >= 0) and (Result[J] > Tmp) do
-    begin
-      Result[J + 1] := Result[J];
-      Dec(J);
-    end;
-    Result[J + 1] := Tmp;
+      Break
+    else
+      C := C.Parent;
   end;
 end;
 
@@ -2541,16 +4337,20 @@ procedure TLogLogger.CallHandlers(var Rec: TLogRecord);
 var
   C: TLogLogger;
   Found, I: Integer;
+  H: TLogHandler;
 begin
   C := Self;
   Found := 0;
-  while Assigned(C) do
+  while C <> nil do
   begin
-    for I := 0 to High(C.FHandlers) do
+    I := 0;
+    while I < Length(C.Handlers) do
     begin
+      H := C.Handlers[I];
       Inc(Found);
-      if Rec.LevelNo >= C.FHandlers[I].Level then
-        C.FHandlers[I].Handle(Rec);
+      if Rec.LevelNo >= H.Level then
+        H.Handle(Rec);
+      Inc(I);
     end;
     if not C.Propagate then
       C := nil
@@ -2559,446 +4359,666 @@ begin
   end;
   if Found = 0 then
   begin
-    EnsureManager;
-    if Assigned(FLastResortHandler) and
-      (Rec.LevelNo >= FLastResortHandler.Level) then
-      FLastResortHandler.Handle(Rec);
-  end;
-end;
-
-procedure TLogLogger.Handle(var Rec: TLogRecord);
-begin
-  AcquireLogLock;
-  try
-    if Disabled then
-      Exit;
-    if not FiltersPass(FFilters, Rec) then
-      Exit;
-    CallHandlers(Rec);
-  finally
-    ReleaseLogLock;
-  end;
-end;
-
-procedure TLogLogger.LogInternal(Level: Integer; const Msg: string;
-  const Args: array of string; const ExcText: string; HasExc: Boolean);
-var
-  Rec: TLogRecord;
-begin
-  Rec := LogMakeRecord(Name, Level, '', 0, Msg, Args, '');
-  Rec.FuncNameIsNone := True;
-  if HasExc then
-  begin
-    Rec.ExcText := ExcText;
-    Rec.ExcTextIsNone := False;
-  end;
-  Handle(Rec);
-end;
-
-procedure TLogLogger.Log(ALevel: Integer; const Msg: string);
-begin
-  if IsEnabledFor(ALevel) then
-    LogInternal(ALevel, Msg, [], '', False);
-end;
-
-procedure TLogLogger.Log(ALevel: Integer; const Msg: string;
-  const Args: array of string);
-begin
-  if IsEnabledFor(ALevel) then
-    LogInternal(ALevel, Msg, Args, '', False);
-end;
-
-procedure TLogLogger.LogException(const Msg: string; E: Exception);
-begin
-  if IsEnabledFor(LOG_ERROR) then
-    LogInternal(LOG_ERROR, Msg, [],
-      E.ClassName + ': ' + E.Message, True);
-end;
-
-procedure TLogLogger.LogException(const Msg: string;
-  const Args: array of string; E: Exception);
-begin
-  if IsEnabledFor(LOG_ERROR) then
-    LogInternal(LOG_ERROR, Msg, Args,
-      E.ClassName + ': ' + E.Message, True);
-end;
-
-procedure TLogLogger.Debug(const Msg: string);
-begin
-  Log(LOG_DEBUG, Msg);
-end;
-
-procedure TLogLogger.Debug(const Msg: string; const Args: array of string);
-begin
-  Log(LOG_DEBUG, Msg, Args);
-end;
-
-procedure TLogLogger.Info(const Msg: string);
-begin
-  Log(LOG_INFO, Msg);
-end;
-
-procedure TLogLogger.Info(const Msg: string; const Args: array of string);
-begin
-  Log(LOG_INFO, Msg, Args);
-end;
-
-procedure TLogLogger.Warning(const Msg: string);
-begin
-  Log(LOG_WARNING, Msg);
-end;
-
-procedure TLogLogger.Warning(const Msg: string; const Args: array of string);
-begin
-  Log(LOG_WARNING, Msg, Args);
-end;
-
-procedure TLogLogger.Error(const Msg: string);
-begin
-  Log(LOG_ERROR, Msg);
-end;
-
-procedure TLogLogger.Error(const Msg: string; const Args: array of string);
-begin
-  Log(LOG_ERROR, Msg, Args);
-end;
-
-procedure TLogLogger.Critical(const Msg: string);
-begin
-  Log(LOG_CRITICAL, Msg);
-end;
-
-procedure TLogLogger.Critical(const Msg: string; const Args: array of string);
-begin
-  Log(LOG_CRITICAL, Msg, Args);
-end;
-
-{ ---- manager / registry ---- }
-
-function FindRegisteredLogger(const AName: string): TLogLogger;
-var
-  I: Integer;
-begin
-  Result := nil;
-  for I := 0 to High(FLoggerNames) do
-    if FLoggerNames[I] = AName then
+    if LogLastResort <> nil then
     begin
-      Result := FLoggerObjs[I];
-      Exit;
+      if Rec.LevelNo >= LogLastResort.Level then
+        LogLastResort.Handle(Rec);
+    end
+    else if LogRaiseExceptions and not Manager.EmittedNoHandlerWarning then
+    begin
+      StderrWrite('No handlers could be found for logger "' + Name + '"'#10);
+      Manager.EmittedNoHandlerWarning := True;
     end;
+  end;
 end;
 
-procedure RegisterLogger(L: TLogLogger);
-begin
-  SetLength(FLoggerNames, Length(FLoggerNames) + 1);
-  FLoggerNames[High(FLoggerNames)] := L.Name;
-  SetLength(FLoggerObjs, Length(FLoggerObjs) + 1);
-  FLoggerObjs[High(FLoggerObjs)] := L;
-end;
-
-function LogGetLogger(const AName: string): TLogLogger;
+function TLogLogger.GetEffectiveLevel: Integer;
 var
   L: TLogLogger;
-  I: Integer;
-  ParentName: string;
 begin
-  EnsureManager;
-  AcquireLogLock;
+  L := Self;
+  while L <> nil do
+  begin
+    if L.Level <> 0 then
+      Exit(L.Level);
+    L := L.Parent;
+  end;
+  Result := LOG_NOTSET;
+end;
+
+function TLogLogger.IsEnabledFor(ALevel: Integer): Boolean;
+var
+  I: Integer;
+begin
+  if Disabled then
+    Exit(False);
+  for I := 0 to High(FCacheLevels) do
+    if FCacheLevels[I] = ALevel then
+      Exit(FCacheValues[I]);
+  AcquireLock;
   try
-  if (AName = '') or (AName = 'root') then
-    Exit(FRoot);
-  L := FindRegisteredLogger(AName);
-  if Assigned(L) then
-    Exit(L);
-  L := TLogLogger.Create(AName, LOG_NOTSET);
-  RegisterLogger(L);
-  I := 0;
-  while I < Length(AName) do
-  begin
-    if AName[I + 1] = '.' then
-      ParentName := Copy(AName, 1, I);
-    Inc(I);
-  end;
-  if ParentName = '' then
-    L.Parent := FRoot
-  else
-  begin
-    { ParentName holds the text before the last dot }
-    L.Parent := LogGetLogger(ParentName);
-  end;
-  Result := L;
+    if Manager.Disable >= ALevel then
+      Result := False
+    else
+      Result := ALevel >= GetEffectiveLevel;
+    SetLength(FCacheLevels, Length(FCacheLevels) + 1);
+    FCacheLevels[High(FCacheLevels)] := ALevel;
+    SetLength(FCacheValues, Length(FCacheValues) + 1);
+    FCacheValues[High(FCacheValues)] := Result;
   finally
-    ReleaseLogLock;
+    ReleaseLock;
   end;
+end;
+
+function TLogLogger.GetChild(const Suffix: string): TLogLogger;
+var
+  S: string;
+begin
+  S := Suffix;
+  if FRoot <> Self then
+    S := Name + '.' + Suffix;
+  Result := Manager.GetLogger(S);
+end;
+
+function HierLevel(L: TLogLogger): Integer;
+var
+  I: Integer;
+begin
+  if L = L.Manager.Root then
+    Exit(0);
+  Result := 1;
+  for I := 1 to Length(L.Name) do
+    if L.Name[I] = '.' then
+      Inc(Result);
+end;
+
+function TLogLogger.GetChildren: TLogLoggerArray;
+var
+  I: Integer;
+  Item: TLogLogger;
+begin
+  Result := nil;
+  AcquireLock;
+  try
+    for I := 0 to High(Manager.LoggerDictObjs) do
+      if Manager.LoggerDictObjs[I] is TLogLogger then
+      begin
+        Item := TLogLogger(Manager.LoggerDictObjs[I]);
+        if (Item.Parent = Self) and
+          (HierLevel(Item) = 1 + HierLevel(Item.Parent)) then
+        begin
+          SetLength(Result, Length(Result) + 1);
+          Result[High(Result)] := Item;
+        end;
+      end;
+  finally
+    ReleaseLock;
+  end;
+end;
+
+function TLogLogger.Repr: string;
+begin
+  Result := '<' + PyClassNameOf(Self) + ' ' + Name + ' (' +
+    LogGetLevelName(GetEffectiveLevel) + ')>';
+end;
+
+constructor TLogRootLogger.CreateRoot(ALevel: Integer);
+begin
+  Create('root', ALevel);
+end;
+
+{ ---- LoggerAdapter ---- }
+
+constructor TLogLoggerAdapter.Create(ALogger: TLogLogger);
+begin
+  inherited Create;
+  Logger := ALogger;
+  HasExtra := False;
+end;
+
+constructor TLogLoggerAdapter.Create(ALogger: TLogLogger;
+  const ENames: TStringArray; const EValues: array of TLogValue);
+var
+  I: Integer;
+begin
+  Create(ALogger);
+  HasExtra := True;
+  ExtraNames := Copy(ENames);
+  SetLength(ExtraValues, Length(EValues));
+  for I := 0 to High(EValues) do
+    ExtraValues[I] := EValues[I];
+end;
+
+procedure TLogLoggerAdapter.Process(var Msg: string; var Kw: TLogKw);
+begin
+  Kw.HasExtra := HasExtra;
+  Kw.ExtraNames := Copy(ExtraNames);
+  Kw.ExtraValues := Copy(ExtraValues);
+end;
+
+procedure TLogLoggerAdapter.LogV(ALevel: Integer; const Msg: string;
+  const Args: TLogValue; const Kw: TLogKw);
+var
+  M: string;
+  K: TLogKw;
+begin
+  if IsEnabledFor(ALevel) then
+  begin
+    M := Msg;
+    K := Kw;
+    Process(M, K);
+    Logger.LogV(ALevel, M, Args, K);
+  end;
+end;
+
+procedure TLogLoggerAdapter.Debug(const Msg: string; const Args: array of const);
+begin
+  LogV(LOG_DEBUG, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLoggerAdapter.Debug(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  LogV(LOG_DEBUG, Msg, LogArgs(Args), Kw);
+end;
+
+procedure TLogLoggerAdapter.Info(const Msg: string; const Args: array of const);
+begin
+  LogV(LOG_INFO, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLoggerAdapter.Info(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  LogV(LOG_INFO, Msg, LogArgs(Args), Kw);
+end;
+
+procedure TLogLoggerAdapter.Warning(const Msg: string;
+  const Args: array of const);
+begin
+  LogV(LOG_WARNING, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLoggerAdapter.Warning(const Msg: string;
+  const Args: array of const; const Kw: TLogKw);
+begin
+  LogV(LOG_WARNING, Msg, LogArgs(Args), Kw);
+end;
+
+procedure TLogLoggerAdapter.Warn(const Msg: string; const Args: array of const);
+begin
+  Warning(Msg, Args);
+end;
+
+procedure TLogLoggerAdapter.Error(const Msg: string; const Args: array of const);
+begin
+  LogV(LOG_ERROR, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLoggerAdapter.Error(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  LogV(LOG_ERROR, Msg, LogArgs(Args), Kw);
+end;
+
+procedure TLogLoggerAdapter.Exception(const Msg: string;
+  const Args: array of const);
+begin
+  LogV(LOG_ERROR, Msg, LogArgs(Args), ExcDefault(LogKw));
+end;
+
+procedure TLogLoggerAdapter.Exception(const Msg: string;
+  const Args: array of const; const Kw: TLogKw);
+begin
+  LogV(LOG_ERROR, Msg, LogArgs(Args), ExcDefault(Kw));
+end;
+
+procedure TLogLoggerAdapter.Critical(const Msg: string;
+  const Args: array of const);
+begin
+  LogV(LOG_CRITICAL, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLoggerAdapter.Critical(const Msg: string;
+  const Args: array of const; const Kw: TLogKw);
+begin
+  LogV(LOG_CRITICAL, Msg, LogArgs(Args), Kw);
+end;
+
+procedure TLogLoggerAdapter.Log(ALevel: Integer; const Msg: string;
+  const Args: array of const);
+begin
+  LogV(ALevel, Msg, LogArgs(Args), LogKw);
+end;
+
+procedure TLogLoggerAdapter.Log(ALevel: Integer; const Msg: string;
+  const Args: array of const; const Kw: TLogKw);
+begin
+  LogV(ALevel, Msg, LogArgs(Args), Kw);
+end;
+
+function TLogLoggerAdapter.IsEnabledFor(ALevel: Integer): Boolean;
+begin
+  Result := Logger.IsEnabledFor(ALevel);
+end;
+
+procedure TLogLoggerAdapter.SetLevel(ALevel: Integer);
+begin
+  Logger.SetLevel(ALevel);
+end;
+
+function TLogLoggerAdapter.GetEffectiveLevel: Integer;
+begin
+  Result := Logger.GetEffectiveLevel;
+end;
+
+function TLogLoggerAdapter.HasHandlers: Boolean;
+begin
+  Result := Logger.HasHandlers;
+end;
+
+function TLogLoggerAdapter.Name: string;
+begin
+  Result := Logger.Name;
+end;
+
+function TLogLoggerAdapter.Repr: string;
+begin
+  Result := '<' + PyClassNameOf(Self) + ' ' + Logger.Name + ' (' +
+    LogGetLevelName(Logger.GetEffectiveLevel) + ')>';
+end;
+
+{ ---- module ---- }
+
+function LogDefaultFormatter: TLogFormatter;
+begin
+  Result := FDefaultFormatter;
+end;
+
+function LogRoot: TLogLogger;
+begin
+  Result := FRoot;
+end;
+
+function LogManager: TLogManager;
+begin
+  Result := FManager;
 end;
 
 function LogGetLogger: TLogLogger;
 begin
-  Result := LogGetLogger('');
-end;
-
-function LogRootLogger: TLogLogger;
-begin
-  EnsureManager;
   Result := FRoot;
 end;
 
-function LogLastResort: TLogHandler;
+function LogGetLogger(const AName: string): TLogLogger;
 begin
-  EnsureManager;
-  Result := FLastResortHandler;
+  if (AName = '') or (AName = FRoot.Name) then
+    Exit(FRoot);
+  Result := FManager.GetLogger(AName);
 end;
 
-procedure LogSetLastResort(H: TLogHandler);
+function LogBasicConfigDefaults: TLogBasicConfig;
 begin
-  AcquireLogLock;
+  Result := Default(TLogBasicConfig);
+  Result.Style := '%';
+  Result.FileMode := 'a';
+end;
+
+procedure LogBasicConfig;
+begin
+  LogBasicConfig(LogBasicConfigDefaults);
+end;
+
+procedure LogBasicConfig(const Cfg: TLogBasicConfig);
+var
+  HList: TLogHandlerArray;
+  H: TLogHandler;
+  Fmt: TLogFormatter;
+  Style: Char;
+  Mode, Errors, Encoding, Fs: string;
+  I: Integer;
+begin
+  AcquireLock;
   try
-    FLastResortHandler := H;
+    Errors := Cfg.Errors;
+    if Errors = '' then
+      Errors := 'backslashreplace';
+    Encoding := Cfg.Encoding;
+    if Cfg.Force then
+    begin
+      HList := Copy(FRoot.Handlers);
+      for I := 0 to High(HList) do
+      begin
+        FRoot.RemoveHandler(HList[I]);
+        HList[I].Close;
+      end;
+    end;
+    if Length(FRoot.Handlers) <> 0 then
+      Exit;
+    HList := nil;
+    if not Cfg.HasHandlers then
+    begin
+      if Cfg.HasStream and (Cfg.Filename <> '') then
+        PyRaise('ValueError',
+          '''stream'' and ''filename'' should not be specified together');
+    end
+    else if Cfg.HasStream or (Cfg.Filename <> '') then
+      PyRaise('ValueError', '''stream'' or ''filename'' should not be ' +
+        'specified together with ''handlers''');
+    if not Cfg.HasHandlers then
+    begin
+      Mode := Cfg.FileMode;
+      if Mode = '' then
+        Mode := 'a';
+      if Cfg.Filename <> '' then
+      begin
+        if Pos('b', Mode) > 0 then
+          Errors := ''
+        else if Encoding = '' then
+          Encoding := 'utf-8';
+        H := TLogFileHandler.CreateFile(Cfg.Filename, Mode, Encoding, False,
+          Errors);
+      end
+      else if Cfg.HasStream and (Cfg.Stream <> nil) then
+        H := TLogStreamHandler.CreateStream(Cfg.Stream)
+      else
+        H := TLogStreamHandler.Create(LOG_NOTSET);
+      AddObj(FOwned, H);
+      SetLength(HList, 1);
+      HList[0] := H;
+    end
+    else
+      HList := Copy(Cfg.Handlers);
+    Style := Cfg.Style;
+    if Style = #0 then
+      Style := '%';
+    if StyleClassOf(Style) = nil then
+      PyRaise('ValueError', 'Style must be one of: %,{,$');
+    if Cfg.HasFormat then
+      Fs := Cfg.FormatStr
+    else
+      Fs := StyleBasicFormat(Style);
+    Fmt := TLogFormatter.Create(Fs, Cfg.DateFmt, Style);
+    AddObj(FOwned, Fmt);
+    for I := 0 to High(HList) do
+    begin
+      if HList[I].Formatter = nil then
+        HList[I].SetFormatter(Fmt);
+      FRoot.AddHandler(HList[I]);
+    end;
+    if Cfg.HasLevel then
+    begin
+      if Cfg.LevelName <> '' then
+        FRoot.SetLevel(Cfg.LevelName)
+      else
+        FRoot.SetLevel(Cfg.Level);
+    end;
   finally
-    ReleaseLogLock;
+    ReleaseLock;
   end;
+end;
+
+procedure EnsureRootConfigured;
+begin
+  if Length(FRoot.Handlers) = 0 then
+    LogBasicConfig;
+end;
+
+procedure LogCritical(const Msg: string; const Args: array of const);
+begin
+  EnsureRootConfigured;
+  FRoot.Critical(Msg, Args);
+end;
+
+procedure LogCritical(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  EnsureRootConfigured;
+  FRoot.Critical(Msg, Args, Kw);
+end;
+
+procedure LogFatal(const Msg: string; const Args: array of const);
+begin
+  LogCritical(Msg, Args);
+end;
+
+procedure LogError(const Msg: string; const Args: array of const);
+begin
+  EnsureRootConfigured;
+  FRoot.Error(Msg, Args);
+end;
+
+procedure LogError(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  EnsureRootConfigured;
+  FRoot.Error(Msg, Args, Kw);
+end;
+
+procedure LogException(const Msg: string; const Args: array of const);
+begin
+  LogError(Msg, Args, ExcDefault(LogKw));
+end;
+
+procedure LogException(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  LogError(Msg, Args, ExcDefault(Kw));
+end;
+
+procedure LogWarning(const Msg: string; const Args: array of const);
+begin
+  EnsureRootConfigured;
+  FRoot.Warning(Msg, Args);
+end;
+
+procedure LogWarning(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  EnsureRootConfigured;
+  FRoot.Warning(Msg, Args, Kw);
+end;
+
+procedure LogWarn(const Msg: string; const Args: array of const);
+begin
+  LogWarning(Msg, Args);
+end;
+
+procedure LogInfo(const Msg: string; const Args: array of const);
+begin
+  EnsureRootConfigured;
+  FRoot.Info(Msg, Args);
+end;
+
+procedure LogInfo(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  EnsureRootConfigured;
+  FRoot.Info(Msg, Args, Kw);
+end;
+
+procedure LogDebug(const Msg: string; const Args: array of const);
+begin
+  EnsureRootConfigured;
+  FRoot.Debug(Msg, Args);
+end;
+
+procedure LogDebug(const Msg: string; const Args: array of const;
+  const Kw: TLogKw);
+begin
+  EnsureRootConfigured;
+  FRoot.Debug(Msg, Args, Kw);
+end;
+
+procedure LogLog(ALevel: Integer; const Msg: string;
+  const Args: array of const);
+begin
+  EnsureRootConfigured;
+  FRoot.Log(ALevel, Msg, Args);
+end;
+
+procedure LogLog(ALevel: Integer; const Msg: string;
+  const Args: array of const; const Kw: TLogKw);
+begin
+  EnsureRootConfigured;
+  FRoot.Log(ALevel, Msg, Args, Kw);
 end;
 
 procedure LogDisable(ALevel: Integer);
 begin
-  AcquireLogLock;
-  try
-    FDisableLevel := LogCheckLevel(ALevel);
-  finally
-    ReleaseLogLock;
-  end;
+  FRoot.Manager.Disable := ALevel;
+  FRoot.Manager.ClearCache;
 end;
 
 procedure LogDisable(const LevelName: string);
 begin
-  AcquireLogLock;
-  try
-    FDisableLevel := LogCheckLevel(LevelName);
-  finally
-    ReleaseLogLock;
-  end;
+  FRoot.Manager.Disable := LogCheckLevel(LevelName);
+  FRoot.Manager.ClearCache;
 end;
 
 procedure LogShutdown;
 var
+  L: array of TLogHandler;
   I: Integer;
-begin
-  AcquireLogLock;
-  try
-  for I := High(FAllHandlers) downto 0 do
-  begin
-    if Assigned(FAllHandlers[I]) then
-    begin
-      try
-        FAllHandlers[I].Flush;
-      except
-        { CPython shutdown ignores handler errors }
-      end;
-      try
-        FAllHandlers[I].CloseHandle;
-      except
-      end;
-    end;
-  end;
-  finally
-    ReleaseLogLock;
-  end;
-end;
-
-procedure EnsureManager;
-begin
-  if not FLockInited then
-  begin
-    InitCriticalSection(FLock);
-    FLockInited := True;
-  end;
-  if FManagerReady then
-    Exit;
-  FManagerReady := True;
-  EnsureLevelMaps;
-  FStartEpoch := NowEpochSeconds;
-  FDisableLevel := 0;
-  FRoot := TLogLogger.Create('root', LOG_WARNING);
-  RegisterLogger(FRoot);
-  FDefaultFormatter := TLogFormatter.Create('', '', '%', True);
-  FLastResortHandler := TLogStreamHandler.Create(nil);
-  FLastResortHandler.SetLevel(LOG_WARNING);
-end;
-
-{ ---- basicConfig ---- }
-
-function LogBasicConfigDefault: TLogBasicConfig;
-begin
-  Result := Default(TLogBasicConfig);
-  Result.Filename := '';
-  Result.FileMode := 'a';
-  Result.FormatStr := '';
-  Result.DateFmt := '';
-  Result.Style := '%';
-  Result.Level := 0;
-  Result.HasLevel := False;
-  Result.Stream := nil;
-  Result.HasStream := False;
-  Result.Handlers := nil;
-  Result.Force := False;
-end;
-
-function LogBasicConfig(const Cfg: TLogBasicConfig): Boolean;
-var
-  Root: TLogLogger;
-  HList: array of TLogHandler;
   H: TLogHandler;
-  Fmt: TLogFormatter;
-  Style: Char;
-  I: Integer;
 begin
-  EnsureManager;
-  AcquireLogLock;
-  try
-  Root := FRoot;
-  if Cfg.Force then
+  L := Copy(FHandlerList);
+  for I := High(L) downto 0 do
   begin
-    while Length(Root.FHandlers) > 0 do
-    begin
-      H := Root.FHandlers[High(Root.FHandlers)];
-      Root.RemoveHandler(H);
-      H.CloseHandle;
+    H := L[I];
+    try
+      H.Acquire;
+      try
+        if H.FlushOnClose then
+          H.Flush;
+        H.Close;
+      finally
+        H.Release;
+      end;
+    except
+      on E: Exception do
+        if (LogPyTypeOf(E) <> 'OSError') and (LogPyTypeOf(E) <> 'ValueError') and
+          LogRaiseExceptions then
+          raise;
     end;
   end;
-  if Length(Root.FHandlers) <> 0 then
-    Exit(False);
-  Style := Cfg.Style;
-  if Style = #0 then
-    Style := '%';
-  if Length(Cfg.Handlers) > 0 then
+end;
+
+{ ---- captureWarnings ---- }
+
+type
+  TWarningsSink = class
+  public
+    procedure Show(const Rec: TWarningRecord);
+  end;
+
+{ _showwarning with file=None }
+procedure TWarningsSink.Show(const Rec: TWarningRecord);
+var
+  S: string;
+  L: TLogLogger;
+  NH: TLogNullHandler;
+begin
+  S := DefaultWarnings.FormatWarningText(Rec);
+  L := LogGetLogger('py.warnings');
+  if Length(L.Handlers) = 0 then
   begin
-    if Cfg.HasStream or (Cfg.Filename <> '') then
-      raise ELoggingError.Create(
-        '''stream'' or ''filename'' should not be specified together with ''handlers''');
-    SetLength(HList, Length(Cfg.Handlers));
-    for I := 0 to High(Cfg.Handlers) do
-      HList[I] := Cfg.Handlers[I];
+    NH := TLogNullHandler.Create(LOG_NOTSET);
+    AddObj(FOwned, NH);
+    L.AddHandler(NH);
+  end;
+  L.Warning(S, []);
+end;
+
+procedure LogCaptureWarnings(Capture: Boolean);
+begin
+  if Capture then
+  begin
+    if not FWarningsCaptured then
+    begin
+      if FWarningsSink = nil then
+        FWarningsSink := TWarningsSink.Create;
+      DefaultWarnings.OnShowWarning := @TWarningsSink(FWarningsSink).Show;
+      FWarningsCaptured := True;
+    end;
   end
-  else
+  else if FWarningsCaptured then
   begin
-    if Cfg.HasStream and (Cfg.Filename <> '') then
-      raise ELoggingError.Create(
-        '''stream'' and ''filename'' should not be specified together');
-    if Cfg.Filename <> '' then
-      H := TLogFileHandler.Create(Cfg.Filename,
-        Cfg.FileMode, False)
-    else if Cfg.HasStream then
-      H := TLogStreamHandler.Create(Cfg.Stream)
-    else
-      H := TLogStreamHandler.Create(nil);
-    SetLength(HList, 1);
-    HList[0] := H;
-  end;
-  if not (Style in ['%', '{', '$']) then
-    raise ELoggingError.Create('Style must be one of: %,{,$');
-  if Cfg.FormatStr <> '' then
-    Fmt := TLogFormatter.Create(Cfg.FormatStr, Cfg.DateFmt, Style, True)
-  else
-    Fmt := TLogFormatter.Create(StyleBasicFormat(Style), Cfg.DateFmt,
-      Style, True);
-  for I := 0 to High(HList) do
-  begin
-    if not Assigned(HList[I].FormatterObj) then
-      HList[I].SetFormatter(Fmt);
-    Root.AddHandler(HList[I]);
-  end;
-  if Cfg.HasLevel then
-    Root.SetLevel(Cfg.Level);
-  Result := True;
-  finally
-    ReleaseLogLock;
+    DefaultWarnings.OnShowWarning := nil;
+    FWarningsCaptured := False;
   end;
 end;
 
-{ ---- root delegation ---- }
+{ ---- module state ---- }
 
-procedure RootEnsureConfig;
+procedure CreateModuleState;
 begin
-  EnsureManager;
-  if Length(FRoot.FHandlers) = 0 then
-    LogBasicConfig(LogBasicConfigDefault);
+  InitLevelMaps;
+  FLoggerClass := TLogLogger;
+  FRecordFactory := nil;
+  FRoot := TLogRootLogger.CreateRoot(LOG_WARNING);
+  FManager := TLogManager.Create(FRoot);
+  FRoot.Manager := FManager;
 end;
 
-procedure LogRootDebug(const Msg: string);
+procedure FreeModuleState;
 begin
-  RootEnsureConfig;
-  FRoot.Debug(Msg);
+  FreeAndNil(FManager);
+  FreeAndNil(FRoot);
 end;
 
-procedure LogRootDebug(const Msg: string; const Args: array of string);
+procedure LogResetForTests;
 begin
-  RootEnsureConfig;
-  FRoot.Debug(Msg, Args);
+  if FWarningsCaptured then
+    LogCaptureWarnings(False);
+  FreeModuleState;
+  CreateModuleState;
+  LogLastResort := FDefaultLastResort;
+  LogRaiseExceptions := True;
+  LogThreads := True;
+  LogMultiprocessing := True;
+  LogProcesses := True;
+  LogAsyncioTasks := True;
+  LogStderr := nil;
+  LogTimeHook := nil;
+  LogFindCallerHook := nil;
 end;
 
-procedure LogRootInfo(const Msg: string);
+procedure FreeOwned;
+var
+  I: Integer;
 begin
-  RootEnsureConfig;
-  FRoot.Info(Msg);
-end;
-
-procedure LogRootInfo(const Msg: string; const Args: array of string);
-begin
-  RootEnsureConfig;
-  FRoot.Info(Msg, Args);
-end;
-
-procedure LogRootWarning(const Msg: string);
-begin
-  RootEnsureConfig;
-  FRoot.Warning(Msg);
-end;
-
-procedure LogRootWarning(const Msg: string; const Args: array of string);
-begin
-  RootEnsureConfig;
-  FRoot.Warning(Msg, Args);
-end;
-
-procedure LogRootError(const Msg: string);
-begin
-  RootEnsureConfig;
-  FRoot.Error(Msg);
-end;
-
-procedure LogRootError(const Msg: string; const Args: array of string);
-begin
-  RootEnsureConfig;
-  FRoot.Error(Msg, Args);
-end;
-
-procedure LogRootCritical(const Msg: string);
-begin
-  RootEnsureConfig;
-  FRoot.Critical(Msg);
-end;
-
-procedure LogRootCritical(const Msg: string; const Args: array of string);
-begin
-  RootEnsureConfig;
-  FRoot.Critical(Msg, Args);
-end;
-
-procedure LogRootLog(ALevel: Integer; const Msg: string);
-begin
-  RootEnsureConfig;
-  FRoot.Log(ALevel, Msg);
-end;
-
-procedure LogRootLog(ALevel: Integer; const Msg: string;
-  const Args: array of string);
-begin
-  RootEnsureConfig;
-  FRoot.Log(ALevel, Msg, Args);
+  for I := High(FOwned) downto 0 do
+    if FOwned[I] is TLogHandler then
+      FreeAndNil(FOwned[I]);
+  for I := High(FOwned) downto 0 do
+    FOwned[I].Free;
+  FOwned := nil;
 end;
 
 initialization
-  EnsureLevelMaps;
-  EnsureManager;
+  InitCriticalSection(FLock);
+  FStartTime := SystemTime;
+  CreateModuleState;
+  FDefaultFormatter := TLogFormatter.Create;
+  FDefaultLastResort := TLogStderrHandler.Create(LOG_WARNING);
+  LogLastResort := FDefaultLastResort;
+
+finalization
+  try
+    LogShutdown;
+  except
+  end;
+  if FWarningsCaptured then
+    LogCaptureWarnings(False);
+  FreeAndNil(FWarningsSink);
+  FreeModuleState;
+  FreeOwned;
+  FreeAndNil(FDefaultLastResort);
+  FreeAndNil(FDefaultFormatter);
+  FreeAndNil(FPercentValidation);
+  FreeAndNil(FStrFmtSpec);
+  FreeAndNil(FStrFieldSpec);
+  DoneCriticalSection(FLock);
 
 end.

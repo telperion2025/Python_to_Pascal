@@ -94,7 +94,7 @@ REPO_MODULES = {
     "io": ("StreamX", "subset", "byte streams; not full Python IO hierarchy"),
     "itertools": ("IterUtils", "subset", "eager materialised over Double arrays; infinite/lazy forms bounded; 3000 CPython goldens"),
     "json": ("Json", "subset", "parse/dump core; documented gaps"),
-    "logging": ("Logging", "subset", "core loggers/handlers/formatters; documented gaps (no dictConfig/locks/call-site info)"),
+    "logging": ("Logging", "subset", "translation of logging/__init__.py; logging.handlers and logging.config to follow"),
     "re": ("Re", "subset", "parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \\N names)"),
     "quopri": ("Quopri", "subset", "b2a_qp/a2b_qp transliteration over TByteArray; no istext=False"),
     "string": ("StringX", "subset", "constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE"),
