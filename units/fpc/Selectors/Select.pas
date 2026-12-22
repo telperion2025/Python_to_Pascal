@@ -306,6 +306,23 @@ begin
   Result := Fd;
 end;
 
+{ math.ceil / math.floor on a Double. Math.Ceil and Math.Floor return
+  an Integer, which overflows past 2**31 (a 2.2 s timeout in
+  nanoseconds). }
+function CeilF(X: Double): Double;
+begin
+  Result := Int(X);
+  if Result < X then
+    Result := Result + 1;
+end;
+
+function FloorF(X: Double): Double;
+begin
+  Result := Int(X);
+  if Result > X then
+    Result := Result - 1;
+end;
+
 { _PyTime_FromSecondsObject / FromMillisecondsObject with
   _PyTime_ROUND_TIMEOUT: nanoseconds, rounded away from zero... for a
   non-negative value ROUND_TIMEOUT is ROUND_UP (ceiling) }
@@ -315,9 +332,9 @@ var
 begin
   D := Seconds * 1e9;
   if D >= 0 then
-    D := Ceil(D)
+    D := CeilF(D)
   else
-    D := Floor(D);
+    D := FloorF(D);
   if (D >= 9.2233720368547758e18) or (D < -9.2233720368547758e18) then
     raise OverflowErr('timestamp too large to convert to C _PyTime_t');
   Result := Trunc(D);

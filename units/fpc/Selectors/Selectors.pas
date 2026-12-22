@@ -224,6 +224,16 @@ begin
   end;
 end;
 
+{ math.ceil / math.floor on a Double. Math.Ceil and Math.Floor return
+  an Integer, which overflows past 2**31 (a 25-day timeout in
+  milliseconds). }
+function CeilF(X: Double): Double;
+begin
+  Result := Int(X);
+  if Result < X then
+    Result := Result + 1;
+end;
+
 { TSelectorMapping }
 
 constructor TSelectorMapping.Create(ASelector: TBaseSelectorImpl);
@@ -674,7 +684,7 @@ begin
       Timeout := 0
     else
       { poll() has a resolution of 1 millisecond, round away from zero }
-      Timeout := Ceil(Timeout * 1e3);
+      Timeout := CeilF(Timeout * 1e3);
   end;
   try
     R := PollerPoll(Timeout, HasTimeout);
@@ -791,7 +801,7 @@ begin
   else
     { epoll_wait() has a resolution of 1 millisecond, round away from
       zero }
-    Timeout := Ceil(Timeout * 1e3) * 1e-3;
+    Timeout := CeilF(Timeout * 1e3) * 1e-3;
   try
     { epoll_wait() expects maxevents to be greater than zero }
     R := FPoller.Poll(Timeout, True, Max(Length(FFdToKey), 1));
