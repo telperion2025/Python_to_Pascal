@@ -43,7 +43,7 @@ jobs:
           mkdir -p ba bb
           fpc -Px86_64 -vew -g -gl $DEPS -FUba -oba/t.exe test_Os.pas
           ./ba/t.exe > plain.log || true
-          grep -A2 FAIL plain.log | head -150 || true
+          grep -A2 "FAIL\|RESET" plain.log | head -400 || true; tail -30 plain.log
           tail -1 plain.log
           fpc -Px86_64 -vew -g -gl -Cr -Co -Sew $DEPS -FUbb -obb/t.exe test_Os.pas
           ./bb/t.exe | tail -3
