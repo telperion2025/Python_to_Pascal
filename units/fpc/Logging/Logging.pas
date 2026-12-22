@@ -73,8 +73,8 @@ unit Logging;
   - captureWarnings hooks the Warnings unit's showwarning hook.
   - FileHandler streams opened in append mode write at the current end
     of the file on every write, as O_APPEND does.
-  - logging.handlers is the LoggingHandlers unit; logging.config is
-    separate work. The old TLogCaptureHandler convenience class of the
+  - logging.handlers is the LoggingHandlers unit and logging.config the
+    LoggingConfig unit. The old TLogCaptureHandler convenience class of the
     previous subset is gone.
 
   Verification: 6938 CPython 3.12.13 goldens (src/logging_goldens.py):
@@ -98,7 +98,10 @@ type
   ELoggingError = class(Exception)
   public
     PyType: string;
+    { __cause__ ("raise ... from e"); owned }
+    Cause: Exception;
     constructor CreatePy(const APyType, AMsg: string);
+    destructor Destroy; override;
   end;
 
   TLogExcInfo = record
@@ -691,6 +694,19 @@ procedure LogCaptureWarnings(Capture: Boolean);
   at WARNING, default level names, factory and logger class, no
   disable, lastResort restored). Not CPython API; for tests. }
 procedure LogResetForTests;
+{ frees the objects basicConfig and configurations made (LogOwn); for
+  tests, after LogShutdown }
+procedure LogFreeOwnedForTests;
+
+{ ---- for LoggingConfig (not CPython API) ---- }
+{ logging.config._clearExistingHandlers: empty the handler registry,
+  shut down every handler and forget them }
+procedure LogClearExistingHandlers;
+{ hand an object made by a configuration to the unit, which frees it at
+  finalization (as for the objects basicConfig makes) }
+procedure LogOwn(O: TObject);
+{ type(obj).__name__ of a logging object }
+function LogPyClassName(Obj: TObject): string;
 
 implementation
 
@@ -749,6 +765,13 @@ constructor ELoggingError.CreatePy(const APyType, AMsg: string);
 begin
   inherited Create(AMsg);
   PyType := APyType;
+  Cause := nil;
+end;
+
+destructor ELoggingError.Destroy;
+begin
+  FreeAndNil(Cause);
+  inherited Destroy;
 end;
 
 procedure AddObj(var L: TLogOwnedList; O: TObject);
@@ -4989,6 +5012,63 @@ begin
   FreeAndNil(FRoot);
 end;
 
+procedure LogClearExistingHandlers;
+var
+  L: array of TLogHandler;
+  I: Integer;
+  H: TLogHandler;
+begin
+  AcquireLock;
+  try
+    FHandlerNames := nil;
+    FHandlerObjs := nil;
+    L := Copy(FHandlerList);
+  finally
+    ReleaseLock;
+  end;
+  { shutdown(handlerList) }
+  for I := High(L) downto 0 do
+  begin
+    H := L[I];
+    try
+      H.Acquire;
+      try
+        if H.FlushOnClose then
+          H.Flush;
+        H.Close;
+      finally
+        H.Release;
+      end;
+    except
+      on E: Exception do
+        if (LogPyTypeOf(E) <> 'OSError') and (LogPyTypeOf(E) <> 'ValueError') and
+          LogRaiseExceptions then
+          raise;
+    end;
+  end;
+  AcquireLock;
+  try
+    FHandlerList := nil;
+  finally
+    ReleaseLock;
+  end;
+end;
+
+procedure LogOwn(O: TObject);
+begin
+  AcquireLock;
+  try
+    AddObj(FOwned, O);
+  finally
+    ReleaseLock;
+  end;
+end;
+
+function LogPyClassName(Obj: TObject): string;
+begin
+  Result := PyClassNameOf(Obj);
+end;
+
 procedure LogResetForTests;
 begin
   if FWarningsCaptured then
@@ -5016,6 +5096,16 @@ begin
   for I := High(FOwned) downto 0 do
     FOwned[I].Free;
   FOwned := nil;
+end;
+
+procedure LogFreeOwnedForTests;
+begin
+  AcquireLock;
+  try
+    FreeOwned;
+  finally
+    ReleaseLock;
+  end;
 end;
 
 initialization
