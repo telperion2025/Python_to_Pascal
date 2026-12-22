@@ -71,9 +71,11 @@ unit Logging;
     belong to whoever created them, except the handlers and formatter
     basicConfig creates, which the unit frees at finalization.
   - captureWarnings hooks the Warnings unit's showwarning hook.
-  - logging.handlers (MemoryHandler included) and logging.config are
-    separate work; MemoryHandler and the old TLogCaptureHandler
-    convenience class of the previous subset are not in this unit.
+  - FileHandler streams opened in append mode write at the current end
+    of the file on every write, as O_APPEND does.
+  - logging.handlers is the LoggingHandlers unit; logging.config is
+    separate work. The old TLogCaptureHandler convenience class of the
+    previous subset is gone.
 
   Verification: 6938 CPython 3.12.13 goldens (src/logging_goldens.py):
   the % operator, Formatter.format over random records and styles,
@@ -169,6 +171,7 @@ type
   TLogStructTime = record
     DT: TDateTimeRec;     { HasTz/OffsetSeconds = tm_gmtoff }
     Zone: string;         { tm_zone }
+    IsDst: Integer;       { tm_isdst }
   end;
   TLogTimeConverter = function(Secs: Double): TLogStructTime;
 
@@ -640,6 +643,8 @@ function LogMakeLogRecord(const Names: array of string;
 function LogLocalTime(Secs: Double): TLogStructTime;
 function LogGmTime(Secs: Double): TLogStructTime;
 function LogStrftime(const Fmt: string; const T: TLogStructTime): string;
+{ time.time(): LogTimeHook, else the system clock }
+function LogTime: Double;
 
 { ---- module ---- }
 function LogDefaultFormatter: TLogFormatter;
@@ -1830,7 +1835,7 @@ begin
 end;
 {$ENDIF}
 
-function TimeNow: Double;
+function LogTime: Double;
 begin
   if Assigned(LogTimeHook) then
     Result := LogTimeHook()
@@ -1880,7 +1885,7 @@ begin
   try
     if Key <> '' then
     begin
-      if Key[1] = '/' then
+      if (Key[1] = '/') or ((Length(Key) > 2) and (Key[2] = ':')) then
         FLocalZone := ZoneInfoFromFile(Key, 'localtime')
       else
         FLocalZone := ZoneInfoLoad(Key);
@@ -1916,6 +1921,7 @@ begin
   Result.DT.OffsetSeconds := 0;
   Result.DT.OffsetMicroseconds := 0;
   Result.Zone := 'GMT';
+  Result.IsDst := 0;
 end;
 
 function LogLocalTime(Secs: Double): TLogStructTime;
@@ -1930,6 +1936,7 @@ begin
   Result.DT.OffsetSeconds := L.Info.UtcOffSec;
   Result.DT.OffsetMicroseconds := 0;
   Result.Zone := L.Info.Abbrev;
+  Result.IsDst := Ord(L.Info.IsDst);
 end;
 
 { time.strftime: %Z from the struct's zone name, the rest as datetime }
@@ -1967,7 +1974,7 @@ var
 begin
   Last := 0;
   for I := 1 to Length(Path) do
-    if Path[I] = '/' {$IFDEF WINDOWS} or (Path[I] = '\') or
+    if (Path[I] = '/') {$IFDEF WINDOWS} or (Path[I] = '\') or
       ((Path[I] = ':') and (I = 2)) {$ENDIF} then
       Last := I;
   Result := Copy(Path, Last + 1, Length(Path));
@@ -2014,7 +2021,7 @@ function LogRecordCreate(const AName: string; ALevel: Integer;
 var
   Ct: Double;
 begin
-  Ct := TimeNow;
+  Ct := LogTime;
   Result := Default(TLogRecord);
   Result.Name := AName;
   Result.Msg := Msg;
@@ -2494,7 +2501,7 @@ var
 function PercentValidation: TRePattern;
 begin
   if FPercentValidation = nil then
-    FPercentValidation := ReCompile(
+    FPercentValidation := TRePattern.Create(
       '%\(\w+\)[#0+ -]*(\*|\d+)?(\.(\*|\d+))?[diouxefgcrsa%]', RE_IGNORECASE);
   Result := FPercentValidation;
 end;
@@ -2502,7 +2509,7 @@ end;
 function StrFmtSpec: TRePattern;
 begin
   if FStrFmtSpec = nil then
-    FStrFmtSpec := ReCompile(
+    FStrFmtSpec := TRePattern.Create(
       '^(.?[<>=^])?[+ -]?#?0?(\d+|{\w+})?[,_]?(\.(\d+|{\w+}))?[bcdefgnosx%]?$',
       RE_IGNORECASE);
   Result := FStrFmtSpec;
@@ -2511,7 +2518,7 @@ end;
 function StrFieldSpec: TRePattern;
 begin
   if FStrFieldSpec = nil then
-    FStrFieldSpec := ReCompile('^(\d+|\w+)(\.\w+|\[[^]]+\])*$');
+    FStrFieldSpec := TRePattern.Create('^(\d+|\w+)(\.\w+|\[[^]]+\])*$', 0);
   Result := FStrFieldSpec;
 end;
 
@@ -3556,6 +3563,20 @@ begin
   inherited Destroy;
 end;
 
+type
+  { a file opened in append mode: every write goes to the current end
+    of the file (O_APPEND), even after another writer truncated it }
+  TLogAppendStream = class(TFileStream)
+  public
+    function Write(const Buffer; Count: Longint): Longint; override;
+  end;
+
+function TLogAppendStream.Write(const Buffer; Count: Longint): Longint;
+begin
+  Seek(0, soEnd);
+  Result := inherited Write(Buffer, Count);
+end;
+
 function TLogFileHandler.OpenFile: TStream;
 var
   M: string;
@@ -3576,10 +3597,11 @@ begin
     else if (M = 'a') or (M = 'a+') then
     begin
       if Exists then
-        Result := TFileStream.Create(BaseFilename, fmOpenReadWrite or
+        Result := TLogAppendStream.Create(BaseFilename, fmOpenReadWrite or
           fmShareDenyNone)
       else
-        Result := TFileStream.Create(BaseFilename, fmCreate or fmShareDenyNone);
+        Result := TLogAppendStream.Create(BaseFilename, fmCreate or
+          fmShareDenyNone);
       Result.Seek(0, soEnd);
     end
     else if (M = 'r+') then

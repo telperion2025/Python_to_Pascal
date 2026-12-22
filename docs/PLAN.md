@@ -1151,6 +1151,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   6938 CPython 3.12.13 goldens (src/logging_goldens.py); 6963/6963
   checks. logging stays usable until logging.handlers and
   logging.config follow.
+  **Logging handlers 2026-12-22** (second of three PRs): new unit
+  LoggingHandlers translating Lib/logging/handlers.py (rotating,
+  timed rotating with DST handling, watched, buffering, memory, queue
+  handler and listener). 2508 CPython 3.12.13 goldens
+  (src/logging_handlers_goldens.py); 2517/2517 checks. Network handlers
+  (socket, datagram, syslog, SMTP, HTTP, NT event log) not ported.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
