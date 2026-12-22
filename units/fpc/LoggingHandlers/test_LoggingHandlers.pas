@@ -181,7 +181,7 @@ begin
   FT.dwLowDateTime := DWORD(V and $FFFFFFFF);
   FT.dwHighDateTime := DWORD(V shr 32);
   W := UnicodeString(Path);
-  H := CreateFileW(PWideChar(W), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ or
+  H := CreateFileW(PWideChar(W), GENERIC_WRITE, FILE_SHARE_READ or
     FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_EXISTING, 0, 0);
   if H = INVALID_HANDLE_VALUE then
     raise Exception.Create('utime failed: ' + Path);

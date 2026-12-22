@@ -304,7 +304,7 @@ end;
 
 procedure OsRemove(const P: string);
 begin
-  if not DeleteFile(P) then
+  if not SysUtils.DeleteFile(P) then
     PyRaise('OSError', OSErrorMsg(GetLastOSError, P));
 end;
 
@@ -328,7 +328,7 @@ begin
         end;
       until FindNext(SR) <> 0;
     finally
-      FindClose(SR);
+      SysUtils.FindClose(SR);
     end;
   end
   else if not DirectoryExists(Dir) then
