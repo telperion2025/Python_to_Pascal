@@ -91,7 +91,7 @@ REPO_MODULES = {
     "xml": ("ElemTree", "subset", "ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite"),
     "concurrent": ("Futures", "subset", "ThreadPoolExecutor/Future/wait/as_completed; no ProcessPoolExecutor"),
     "hmac": ("HashLib", "subset", "HMAC + compare_digest over THashState"),
-    "io": ("StreamX", "subset", "byte streams; not full Python IO hierarchy"),
+    "io": ("PyIO", "subset", "translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO"),
     "itertools": ("IterUtils", "subset", "eager materialised over Double arrays; infinite/lazy forms bounded; 3000 CPython goldens"),
     "json": ("Json", "subset", "parse/dump core; documented gaps"),
     "logging": ("Logging", "subset", "translation of logging/__init__.py; logging.handlers in LoggingHandlers (no network handlers); logging.config (dictConfig, fileConfig) in LoggingConfig (no listen())"),
@@ -174,7 +174,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging""",
+        logging io""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses
         email
@@ -182,7 +182,7 @@ for _label, _mods in {
         numbers os
         sqlite3 subprocess threading
         typing wsgiref xml""",
-    "experimental": """asyncio curses ftplib gc imaplib importlib io locale
+    "experimental": """asyncio curses ftplib gc imaplib importlib locale
         multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib
         traceback weakref xmlrpc zipimport""",
 }.items():
@@ -203,7 +203,6 @@ EXPERIMENTAL_WHY = {
     "socket": "TCP/IPv4 only (NetX); no UDP/DNS/TLS; tests not CPython-recorded",
     "socketserver": "11 checks; POSIX only",
     "telnetlib": "own protocol/VT100 model; tests not CPython-recorded",
-    "io": "byte streams only, not the io class hierarchy; tests not CPython-recorded",
     "multiprocessing": "fork context only: no spawn/Pool/Queue; not on Windows",
     "gc": "counters/thresholds over a no-op collector model",
     "weakref": "explicit-death model (Pascal has no tracing GC)",
@@ -216,6 +215,8 @@ EXPERIMENTAL_WHY = {
 # Repo units that are not ports of a stdlib module.
 SUPPORT_UNITS = [
     ("PyTypes", "internal", "shared value model (TJsonValue), errors, Windows stat/error helpers"),
+    ("PyErrors", "internal", "Python's built-in exception classes, OSError errno mapping"),
+    ("StreamX", "usable", "small in-memory byte buffer behind NetX and TelnetX"),
     ("TestKit", "internal", "test assertions used by every runner"),
     ("BigNum", "usable", "arbitrary-precision integers behind int/Fraction/Pickle"),
     ("FormatX", "usable", "string builder + %-formatting subset"),

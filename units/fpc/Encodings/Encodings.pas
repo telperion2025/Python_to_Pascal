@@ -1196,6 +1196,7 @@ type
     function Encode(const S: string;
       Final: Boolean = False): TByteArray; override;
     procedure Reset; override;
+    procedure SetStateFlags(Flags: Int64); override;
   end;
 
   TCjkIncDecoder = class(TIncrementalDecoder)
@@ -1212,6 +1213,8 @@ type
     procedure Reset; override;
     function GetState: TByteArray; override;
     procedure SetState(const State: TByteArray); override;
+    function GetStateFlags: Int64; override;
+    procedure SetStateFlags(Flags: Int64); override;
   end;
 
 function CjkNameOf(Kind: TCjkKind): string;
@@ -2533,6 +2536,12 @@ begin
   FMode := 0;
 end;
 
+{ the codec state (iso2022/hz shift mode); 0 is the initial state }
+procedure TCjkIncEncoder.SetStateFlags(Flags: Int64);
+begin
+  FMode := Integer(Flags);
+end;
+
 constructor TCjkIncDecoder.Create(ACodec: TCjkCodec;
   const AErrors: string);
 begin
@@ -2556,11 +2565,11 @@ begin
   SetLength(Data, Length(FPending) + Length(B));
   if Length(B) > 0 then
     Move(B[0], Data[Length(FPending)], Length(B));
+  { a decode error drops the pending bytes }
+  FPending := nil;
   Result := FCodec.DecodeSome(Data, Final, FErrors, Consumed, FState);
   if Consumed < Length(Data) then
-    FPending := System.Copy(Data, Consumed, Length(Data) - Consumed)
-  else
-    FPending := nil;
+    FPending := System.Copy(Data, Consumed, Length(Data) - Consumed);
 end;
 
 procedure TCjkIncDecoder.Reset;
@@ -2577,6 +2586,18 @@ end;
 procedure TCjkIncDecoder.SetState(const State: TByteArray);
 begin
   FPending := System.Copy(State);
+end;
+
+{ this port's shift mode, not the 64-bit value CPython packs its
+  MultibyteCodec_State into }
+function TCjkIncDecoder.GetStateFlags: Int64;
+begin
+  Result := FState;
+end;
+
+procedure TCjkIncDecoder.SetStateFlags(Flags: Int64);
+begin
+  FState := Integer(Flags);
 end;
 
 procedure RegisterCjkCodecs;

@@ -63,6 +63,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Json/Json \
     units/fpc/Locale/Locale \
     units/fpc/Logging/Logging \
+    units/fpc/LoggingConfig/LoggingConfig \
+    units/fpc/LoggingHandlers/LoggingHandlers \
     units/fpc/Lzma/Lzma \
     units/fpc/MachineX/MachineX \
     units/fpc/Mailbox/Mailbox \
@@ -87,6 +89,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Platform/Platform \
     units/fpc/PlistLib/PlistLib \
     units/fpc/Poplib/Poplib \
+    units/fpc/PyErrors/PyErrors \
+    units/fpc/PyIO/PyIO \
     units/fpc/PyOperator/PyOperator \
     units/fpc/PyTypes/PyTypes \
     units/fpc/Quopri/Quopri \
@@ -99,6 +103,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/ReprLib/ReprLib \
     units/fpc/Sched/Sched \
     units/fpc/Secrets/Secrets \
+    units/fpc/Selectors/Select \
     units/fpc/Selectors/Selectors \
     units/fpc/Shlex/Shlex \
     units/fpc/Shutil/Shutil \
@@ -207,6 +212,8 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Json \
     -Fu./units/fpc/Locale \
     -Fu./units/fpc/Logging \
+    -Fu./units/fpc/LoggingConfig \
+    -Fu./units/fpc/LoggingHandlers \
     -Fu./units/fpc/Lzma \
     -Fu./units/fpc/MachineX \
     -Fu./units/fpc/Mailbox \
@@ -230,6 +237,8 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Platform \
     -Fu./units/fpc/PlistLib \
     -Fu./units/fpc/Poplib \
+    -Fu./units/fpc/PyErrors \
+    -Fu./units/fpc/PyIO \
     -Fu./units/fpc/PyOperator \
     -Fu./units/fpc/PyTypes \
     -Fu./units/fpc/Quopri \

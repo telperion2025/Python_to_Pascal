@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 85 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 86 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 18 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 19 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -114,7 +114,7 @@ Total inventoried public module names: **212**.
 | `imghdr` | out of scope | — | — | not currently targeted | curated scope |
 | `importlib` | subset | experimental | Importlib | find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE | units/fpc + per-unit NOTICE/header |
 | `inspect` | subset | usable | Inspect | Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
-| `io` | subset | experimental | StreamX | byte streams; not full Python IO hierarchy | units/fpc + per-unit NOTICE/header |
+| `io` | subset | solid | PyIO | translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO | units/fpc + per-unit NOTICE/header |
 | `ipaddress` | subset | solid | IpAddress | addresses, networks, interfaces; lazy iter/hosts/subnets, indexing, address arithmetic, collapse/summarize; Hi/Lo ints; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `itertools` | subset | solid | IterUtils | eager materialised over Double arrays; infinite/lazy forms bounded; 3000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `json` | subset | solid | Json | parse/dump core; documented gaps | units/fpc + per-unit NOTICE/header |
@@ -260,7 +260,6 @@ Total inventoried public module names: **212**.
 | `gc` | counters/thresholds over a no-op collector model |
 | `imaplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `importlib` | finds and reads modules; cannot execute Python |
-| `io` | byte streams only, not the io class hierarchy; tests not CPython-recorded |
 | `locale` | C/POSIX locale only |
 | `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |
 | `nntplib` | protocol core over stream seams; no socket/TLS transport wired in |
@@ -282,6 +281,8 @@ Repo units that are not ports of a stdlib module.
 | Unit | Maturity | Role |
 | --- | --- | --- |
 | PyTypes | internal | shared value model (TJsonValue), errors, Windows stat/error helpers |
+| PyErrors | internal | Python's built-in exception classes, OSError errno mapping |
+| StreamX | usable | small in-memory byte buffer behind NetX and TelnetX |
 | TestKit | internal | test assertions used by every runner |
 | BigNum | usable | arbitrary-precision integers behind int/Fraction/Pickle |
 | FormatX | usable | string builder + %-formatting subset |

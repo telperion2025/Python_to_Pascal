@@ -142,6 +142,10 @@ type
     procedure Reset; virtual; abstract;
     function GetState: TByteArray; virtual;
     procedure SetState(const State: TByteArray); virtual;
+    { the integer half of getstate()/setstate()'s (buffer, flags) pair;
+      SetState alone leaves it unchanged }
+    function GetStateFlags: Int64; virtual;
+    procedure SetStateFlags(Flags: Int64); virtual;
   end;
 
   TIncrementalEncoder = class
@@ -151,6 +155,10 @@ type
     procedure Reset; virtual; abstract;
     function GetState: TByteArray; virtual;
     procedure SetState(const State: TByteArray); virtual;
+    { getstate()/setstate() of the encoders whose state is an integer:
+      utf-16/utf-32 (0 = the BOM is written) and utf-8-sig }
+    function GetStateFlags: Int64; virtual;
+    procedure SetStateFlags(Flags: Int64); virtual;
   end;
 
   TCodecSearchFunc = function(const Name: string;
@@ -634,6 +642,24 @@ begin
 end;
 
 procedure TIncrementalEncoder.SetState(const State: TByteArray);
+begin
+end;
+
+function TIncrementalDecoder.GetStateFlags: Int64;
+begin
+  Result := 0;
+end;
+
+procedure TIncrementalDecoder.SetStateFlags(Flags: Int64);
+begin
+end;
+
+function TIncrementalEncoder.GetStateFlags: Int64;
+begin
+  Result := 0;
+end;
+
+procedure TIncrementalEncoder.SetStateFlags(Flags: Int64);
 begin
 end;
 
@@ -1238,12 +1264,51 @@ begin
   Exit(-3);
 end;
 
+{ the length of the well-formed UTF-8 (no surrogates) starting at P }
+function Utf8ValidRun(P: PByte; Len: Integer): Integer;
+var
+  I, Need, K: Integer;
+  C, Lo, Hi: Byte;
+begin
+  I := 0;
+  while I < Len do
+  begin
+    C := P[I];
+    if C < $80 then
+    begin
+      Inc(I);
+      Continue;
+    end;
+    Lo := $80;
+    Hi := $BF;
+    case C of
+      $C2..$DF: Need := 1;
+      $E0: begin Need := 2; Lo := $A0; end;
+      $E1..$EC, $EE, $EF: Need := 2;
+      $ED: begin Need := 2; Hi := $9F; end;
+      $F0: begin Need := 3; Lo := $90; end;
+      $F1..$F3: Need := 3;
+      $F4: begin Need := 3; Hi := $8F; end;
+    else
+      Exit(I);
+    end;
+    if (I + Need >= Len) or (P[I + 1] < Lo) or (P[I + 1] > Hi) then
+      Exit(I);
+    for K := 2 to Need do
+      if (P[I + K] and $C0) <> $80 then
+        Exit(I);
+    Inc(I, Need + 1);
+  end;
+  Result := I;
+end;
+
 function DecodeUtf8All(const B: TByteArray;
   const EncName, Errors: string;
   Final: Boolean;
   out Consumed: Integer): string;
 var
   I, Cp, ErrPos, ErrEnd, R: Integer;
+  Run, Old: Integer;
   Reason: string;
   NewPos: Integer;
 begin
@@ -1252,6 +1317,15 @@ begin
   I := 0;
   while I <= High(B) do
   begin
+    Run := Utf8ValidRun(@B[I], Length(B) - I);
+    if Run > 0 then
+    begin
+      Old := Length(Result);
+      SetLength(Result, Old + Run);
+      Move(B[I], Result[Old + 1], Run);
+      Inc(I, Run);
+      Continue;
+    end;
     R := DecodeUtf8At(B, I, Cp, ErrPos, ErrEnd, Reason);
     if R = -2 then
     begin
@@ -1294,6 +1368,14 @@ var
   I, J: Integer;
 begin
   Result := nil;
+  if S = '' then
+    Exit;
+  if Utf8ValidRun(PByte(@S[1]), Length(S)) = Length(S) then
+  begin
+    SetLength(Result, Length(S));
+    Move(S[1], Result[0], Length(S));
+    Exit;
+  end;
   Cps := CodepointsOf(S);
   I := 0;
   while I <= High(Cps) do
@@ -2214,6 +2296,8 @@ type
     procedure Reset; override;
     function GetState: TByteArray; override;
     procedure SetState(const State: TByteArray); override;
+    function GetStateFlags: Int64; override;
+    procedure SetStateFlags(Flags: Int64); override;
   end;
 
   { encodings.utf_8_sig.IncrementalDecoder }
@@ -2229,6 +2313,8 @@ type
     procedure Reset; override;
     function GetState: TByteArray; override;
     procedure SetState(const State: TByteArray); override;
+    function GetStateFlags: Int64; override;
+    procedure SetStateFlags(Flags: Int64); override;
   end;
 
   { the IncrementalEncoders of utf_16, utf_32 and utf_8_sig: the first
@@ -2243,6 +2329,8 @@ type
     function Encode(const S: string;
       Final: Boolean = False): TByteArray; override;
     procedure Reset; override;
+    function GetStateFlags: Int64; override;
+    procedure SetStateFlags(Flags: Int64); override;
   end;
 
 constructor TUtf8IncDecoder.Create(const AErrors: string);
@@ -2252,23 +2340,35 @@ begin
   FPending := nil;
 end;
 
+function JoinPending(const A, B: TByteArray): TByteArray;
+begin
+  if Length(A) = 0 then
+    Exit(B);
+  Result := System.Copy(A);
+  SetLength(Result, Length(A) + Length(B));
+  if Length(B) > 0 then
+    Move(B[0], Result[Length(A)], Length(B));
+end;
+
+function TailFrom(const B: TByteArray; Consumed: Integer): TByteArray;
+begin
+  if Consumed < Length(B) then
+    Result := System.Copy(B, Consumed, Length(B) - Consumed)
+  else
+    Result := nil;
+end;
+
+{ BufferedIncrementalDecoder.decode: the buffer changes only after the
+  data decoded without an error }
 function TUtf8IncDecoder.Decode(const B: TByteArray;
   Final: Boolean): string;
 var
-  Consumed, I: Integer;
+  Consumed: Integer;
+  Data: TByteArray;
 begin
-  for I := 0 to High(B) do
-  begin
-    SetLength(FPending, Length(FPending) + 1);
-    FPending[High(FPending)] := B[I];
-  end;
-  Result := DecodeUtf8All(FPending, 'utf-8', FErrors,
-    Final, Consumed);
-  if Consumed < Length(FPending) then
-    FPending := System.Copy(FPending, Consumed,
-      Length(FPending) - Consumed)
-  else
-    FPending := nil;
+  Data := JoinPending(FPending, B);
+  Result := DecodeUtf8All(Data, 'utf-8', FErrors, Final, Consumed);
+  FPending := TailFrom(Data, Consumed);
 end;
 
 procedure TUtf8IncDecoder.Reset;
@@ -2284,24 +2384,6 @@ end;
 procedure TUtf8IncDecoder.SetState(const State: TByteArray);
 begin
   FPending := System.Copy(State);
-end;
-
-function JoinPending(const A, B: TByteArray): TByteArray;
-var
-  I: Integer;
-begin
-  Result := System.Copy(A);
-  SetLength(Result, Length(A) + Length(B));
-  for I := 0 to High(B) do
-    Result[Length(A) + I] := B[I];
-end;
-
-function TailFrom(const B: TByteArray; Consumed: Integer): TByteArray;
-begin
-  if Consumed < Length(B) then
-    Result := System.Copy(B, Consumed, Length(B) - Consumed)
-  else
-    Result := nil;
 end;
 
 constructor TUtfWideIncDecoder.Create(AWidth, AByteOrder: Integer;
@@ -2367,6 +2449,31 @@ end;
 procedure TUtfWideIncDecoder.SetState(const State: TByteArray);
 begin
   FPending := System.Copy(State);
+end;
+
+{ 0: native byte order, 1: swapped, 2: not determined yet }
+function TUtfWideIncDecoder.GetStateFlags: Int64;
+begin
+  if not FDetectInit then
+    Result := 0
+  else if FDetect then
+    Result := 2
+  else if (FByteOrder > 0) <> {$IFDEF ENDIAN_BIG}True{$ELSE}False{$ENDIF} then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+procedure TUtfWideIncDecoder.SetStateFlags(Flags: Int64);
+begin
+  if not FDetectInit then
+    Exit;
+  FDetect := (Flags <> 0) and (Flags <> 1);
+  if FDetect then
+    Exit;
+  FByteOrder := {$IFDEF ENDIAN_BIG}1{$ELSE}-1{$ENDIF};
+  if Flags = 1 then
+    FByteOrder := -FByteOrder;
 end;
 
 constructor TUtf8SigIncDecoder.Create(const AErrors: string);
@@ -2436,6 +2543,16 @@ begin
   FPending := System.Copy(State);
 end;
 
+function TUtf8SigIncDecoder.GetStateFlags: Int64;
+begin
+  Result := Ord(FFirst);
+end;
+
+procedure TUtf8SigIncDecoder.SetStateFlags(Flags: Int64);
+begin
+  FFirst := Flags <> 0;
+end;
+
 constructor TBomIncEncoder.Create(AWidth: Integer;
   const AErrors: string);
 begin
@@ -2464,6 +2581,21 @@ end;
 procedure TBomIncEncoder.Reset;
 begin
   FFirst := True;
+end;
+
+function TBomIncEncoder.GetStateFlags: Int64;
+begin
+  if not FFirst then
+    Result := 0
+  else if FWidth = 1 then
+    Result := 1
+  else
+    Result := 2;
+end;
+
+procedure TBomIncEncoder.SetStateFlags(Flags: Int64);
+begin
+  FFirst := Flags <> 0;
 end;
 
 function IsHexDigit2(B: Byte): Boolean; forward;
