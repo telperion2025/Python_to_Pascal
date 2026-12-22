@@ -786,6 +786,12 @@ begin
       Got := Got + ScOut[I];
     end;
     Got := StringReplace(Got, ScDir, '<D>', [rfReplaceAll]);
+    {$IFDEF WINDOWS}
+    { messages hold repr()s, which double the backslashes of a path }
+    Got := StringReplace(Got, StringReplace(ScDir, '\', '\\',
+      [rfReplaceAll]), '<D>', [rfReplaceAll]);
+    Got := StringReplace(Got, '<D>\\', '<D>/', [rfReplaceAll]);
+    {$ENDIF}
   finally
     ScOut.Free;
     for I := 0 to High(ScListeners) do
