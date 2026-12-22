@@ -232,11 +232,13 @@ parse|<a/>
 create
 parse|<a>
 info
+create
+parse|<a>|0
 parse|</a>|1
 create
 parse|<?xml version="1.0" encoding="utf-8" standalone="yes"?><r/>
 create
-parse|<r>a
+parse|<r>a|0
 parse|b</r>
 create
 parse|<r>\n  <s>x</s>\r\n</r>

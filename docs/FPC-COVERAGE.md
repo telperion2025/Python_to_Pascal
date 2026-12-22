@@ -166,7 +166,7 @@ Total inventoried public module names: **212**.
 | `pyclbr` | out of scope | — | — | not currently targeted | curated scope |
 | `pydoc` | out of scope | — | — | not currently targeted | curated scope |
 | `pydoc_data` | out of scope | — | — | not currently targeted | curated scope |
-| `pyexpat` | subset | solid | Expat | Modules/pyexpat.c translated over dynamic libexpat: xmlparser with all 22 handlers, character buffering, ordered/specified attributes, namespaces, Parse/ParseFile, ExpatError, external entity parsers, errors/model; 229 CPython steps; no intern dict | units/fpc + per-unit NOTICE/header |
+| `pyexpat` | subset | solid | Expat | Modules/pyexpat.c translated over dynamic libexpat: xmlparser with all 22 handlers, character buffering, ordered/specified attributes, namespaces, Parse/ParseFile, ExpatError, external entity parsers, errors/model; 231 CPython steps; no intern dict | units/fpc + per-unit NOTICE/header |
 | `queue` | RTL already | — | Contnrs/SyncObjs | Contnrs.TQueue + SyncObjs; no verified blocking/priority/lifo queue API | curated FPC RTL/FCL |
 | `quopri` | subset | solid | Quopri | b2a_qp/a2b_qp transliteration over TByteArray; no istext=False | units/fpc + per-unit NOTICE/header |
 | `random` | subset | solid | RandomX | MT19937 bit-identical streams; int/str/bytes/float seeds; any-size getrandbits; generic sequences; no OS seeding/SystemRandom; see NOTICE | units/fpc + per-unit NOTICE/header |

@@ -1240,7 +1240,7 @@ required before breadth elsewhere but may be revisited when scheduled.
   its 22 handlers as method pointers, the character-data buffer,
   ordered and specified attributes, namespace triplets, Parse, ParseFile,
   ExpatError, external entity parsers, the unknown-encoding handler over
-  Codecs and Encodings, and the errors and model constants. 229 CPython
+  Codecs and Encodings, and the errors and model constants. 231 CPython
   steps (src/pyexpat_goldens.py). It is the parser that ElementTree is
   to be retranslated over; xml stays usable until then.
 - **subprocess to solid** (2026-12-22): Subprocess rewritten as a

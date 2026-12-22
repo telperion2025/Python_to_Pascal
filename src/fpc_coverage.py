@@ -89,7 +89,7 @@ REPO_MODULES = {
     "zipfile": ("ZipFileX", "subset", "ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/lzma, zip64 read+write, ZipCrypto reads, extract; 1174 CPython goldens; no bzip2/Path/PyZipFile"),
     "tarfile": ("TarFileX", "subset", "TarFile/TarInfo/_Stream translated: USTAR/GNU/PAX, sparse, gz/xz/stream modes, filters, extract, add; 1510 CPython goldens; no bz2"),
     "xml": ("ElemTree", "subset", "ElementTree subset (own parser); xml.parsers.expat is the Expat unit (see pyexpat); DOM/SAX remain RTL XMLRead/XMLWrite"),
-    "pyexpat": ("Expat", "subset", "Modules/pyexpat.c translated over dynamic libexpat: xmlparser with all 22 handlers, character buffering, ordered/specified attributes, namespaces, Parse/ParseFile, ExpatError, external entity parsers, errors/model; 229 CPython steps; no intern dict"),
+    "pyexpat": ("Expat", "subset", "Modules/pyexpat.c translated over dynamic libexpat: xmlparser with all 22 handlers, character buffering, ordered/specified attributes, namespaces, Parse/ParseFile, ExpatError, external entity parsers, errors/model; 231 CPython steps; no intern dict"),
     "concurrent": ("Futures", "subset", "translation of futures/_base.py and thread.py over Threading: Future, wait, as_completed, map, ThreadPoolExecutor; method callables; no ProcessPoolExecutor"),
     "hmac": ("HashLib", "subset", "HMAC + compare_digest over THashState"),
     "io": ("PyIO", "subset", "translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO"),
