@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 102 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 14 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 103 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 13 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 8 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -200,7 +200,7 @@ Total inventoried public module names: **212**.
 | `string` | subset | solid | StringX | constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE | units/fpc + per-unit NOTICE/header |
 | `stringprep` | subset | solid | Stringprep | RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `struct` | subset | solid | Struct | binary pack/unpack; documented boundaries | units/fpc + per-unit NOTICE/header |
-| `subprocess` | subset | usable | Subprocess | TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE | units/fpc + per-unit NOTICE/header |
+| `subprocess` | subset | solid | Subprocess | Lib/subprocess.py translated with fork_exec (POSIX) and CreateProcess (Windows); no posix_spawn/vfork, bytes args or user/group names per NOTICE | units/fpc + per-unit NOTICE/header |
 | `sunau` | out of scope | — | — | not currently targeted | curated scope |
 | `symtable` | out of scope | — | — | not currently targeted | curated scope |
 | `sys` | out of scope | — | — | not currently targeted | curated scope |
