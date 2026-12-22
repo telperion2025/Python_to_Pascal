@@ -25,13 +25,25 @@ jobs:
           $fpc = Get-ChildItem -Path C:\fpc -Recurse -Filter fpc.exe | Select-Object -First 1 -ExpandProperty FullName
           Write-Host "fpc at $fpc"
           Split-Path $fpc | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Record
+        shell: bash
+        run: |
+          python -I src/os_goldens.py
+          echo '-----BEGIN OS GOLDENS-----'
+          cat units/fpc/Os/os_goldens_nt.inc
+          echo '-----END OS GOLDENS-----'
       - name: Build and run test_Os (plain and checked)
         shell: bash
         run: |
           cd units/fpc/Os
           DEPS="$(for d in ../*/; do printf -- '-Fu%s ' "$d"; done)"
-          mkdir -p /tmp/a /tmp/b
-          fpc -Px86_64 -vew -g -gl $DEPS -FU/tmp/a -o/tmp/a/t.exe test_Os.pas
-          (cd /tmp && /tmp/a/t.exe) | tail -80 || true
-          fpc -Px86_64 -vew -g -gl -Cr -Co -Sew $DEPS -FU/tmp/b -o/tmp/b/t.exe test_Os.pas
-          (cd /tmp && /tmp/b/t.exe) | tail -5
+          mkdir -p ba bb
+          fpc -Px86_64 -vew -g -gl $DEPS -FUba -oba/t.exe test_Os.pas
+          ./ba/t.exe > plain.log || true
+          grep -A2 FAIL plain.log | head -150 || true
+          tail -1 plain.log
+          fpc -Px86_64 -vew -g -gl -Cr -Co -Sew $DEPS -FUbb -obb/t.exe test_Os.pas
+          ./bb/t.exe | tail -3
