@@ -1248,6 +1248,11 @@ required before breadth elsewhere but may be revisited when scheduled.
 - **curses to solid** (2026-12-22): Curses had a terminfo reader only. Now it
   has the module, panels, textpad and ascii, translated over the ncurses
   library of the system and compared with CPython in a pseudo terminal.
+- **asyncio to solid** (2026-12-22): Asyncio had a scheduling core without
+  coroutines. Now a coroutine is a procedure with a stack of its own, and the
+  package is translated with its tasks, locks, queues, groups, transports,
+  TLS, streams, datagrams and subprocesses. 1134 programs give the same logs
+  as in CPython.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

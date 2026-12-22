@@ -12,13 +12,15 @@ uses
   {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
   SysUtils, Classes, crc, PyTypes, PyErrors, PyIO, Json, StringX,
   ContextVars, Futures,
-  Selectors, Signal, Logging, Warnings, TestKit, ServerKit, SocketX, Ssl,
+  Selectors, Signal, Logging, Warnings, Threading, TestKit, ServerKit, SocketX, Ssl,
   Asyncio, AsyncNet;
 
 {$I asyncio_goldens.inc}
 {$I asyncio_program.inc}
 {$I asyncnet_goldens.inc}
 {$I asyncnet_program.inc}
+{$I asyncreal_goldens.inc}
+{$I asyncreal_program.inc}
 
 procedure TestPrograms;
 var
@@ -91,9 +93,11 @@ begin
 end;
 
 begin
-  if ParamStr(1) <> 'net' then
+  if (ParamStr(1) <> 'net') and (ParamStr(1) <> 'scene') then
     TestPrograms;
   if (ParamCount = 0) or (ParamStr(1) = 'net') then
     TestNetPrograms;
+  if (ParamCount = 0) or (ParamStr(1) = 'scene') then
+    TestScenes;
   Halt(TestFinish);
 end.

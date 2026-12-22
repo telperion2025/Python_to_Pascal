@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 102 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 103 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 15 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 7 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 6 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -43,7 +43,7 @@ Total inventoried public module names: **212**.
 | `argparse` | subset | solid | ArgParse | positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations | units/fpc + per-unit NOTICE/header |
 | `array` | subset | solid | ArrayX | b/B/h/H/i/I/l/L/q/Q/f/d with arraymodule.c item conversion; u omitted; LP64 l/L=q/Q; 2000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `ast` | subset | usable | Ast | lexer + recursive-descent parser subset to TJsonValue trees + ast.dump; match/type-params syntax gap per NOTICE | units/fpc + per-unit NOTICE/header |
-| `asyncio` | subset | experimental | Asyncio | event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `asyncio` | subset | solid | Asyncio | event loop, coroutines, tasks, groups, timeouts, locks, queues, threads, signals, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes and subprocesses (Unix) | units/fpc + per-unit NOTICE/header |
 | `atexit` | RTL already | — | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
 | `audioop` | out of scope | — | — | not currently targeted | curated scope |
 | `base64` | subset | solid | Base64 | b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers | units/fpc + per-unit NOTICE/header |
@@ -254,7 +254,6 @@ Total inventoried public module names: **212**.
 
 | Python module | Reason |
 | --- | --- |
-| `asyncio` | event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows |
 | `gc` | counters/thresholds over a no-op collector model |
 | `importlib` | finds and reads modules; cannot execute Python |
 | `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |

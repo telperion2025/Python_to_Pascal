@@ -874,6 +874,9 @@ begin
   CheckClosed;
   if (Signum < 1) or (Signum >= NSIG) then
     raise EPyValueError.Create('invalid signal number ' + IntToStr(Signum));
+  if GetCurrentThreadId <> MainThreadID then
+    raise EPyRuntimeError.Create('set_wakeup_fd only works in main thread ' +
+      'of the main interpreter');
   try
     SignalSetWakeupFd(FCSock.FileNo);
   except
@@ -1259,6 +1262,8 @@ procedure TAsyncLoop.CallExceptionHandler(const Context: TAsyncErrorContext;
 var
   Call: THandlerCall;
   Again: TAsyncErrorContext;
+  Text: string;
+  I: Integer;
 begin
   if not Assigned(FExceptionHandler) then
   begin
@@ -1280,7 +1285,13 @@ begin
         if AsyncIsBaseError(E) then
           raise;
         Again := AsyncErrorContext('Unhandled error in exception handler', E);
-        AsyncAddText(Again, 'context', PythonReprStr(Context.Message));
+        Text := '{''message'': ' + PythonReprStr(Context.Message);
+        if Context.Exc <> nil then
+          Text := Text + ', ''exception'': ' + AsyncExcRepr(Context.Exc);
+        for I := 0 to High(Context.Names) do
+          Text := Text + ', ''' + Context.Names[I] + ''': ' +
+            Context.Texts[I];
+        AsyncAddText(Again, 'context', Text + '}');
         DefaultExceptionHandler(Again);
       end;
     end;

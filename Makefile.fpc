@@ -5,7 +5,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/ArgParse/ArgParse \
     units/fpc/ArrayX/ArrayX \
     units/fpc/Ast/Ast \
+    units/fpc/Asyncio/AsyncNet \
     units/fpc/Asyncio/Asyncio \
+    units/fpc/Asyncio/Fibers \
     units/fpc/Base64/Base64 \
     units/fpc/BigNum/BigNum \
     units/fpc/Binascii/Binascii \
