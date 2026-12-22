@@ -1253,6 +1253,16 @@ required before breadth elsewhere but may be revisited when scheduled.
   and every ElementPath selector. Elements are reference-counted. 382
   CPython steps (src/elementtree_goldens.py). xml stays usable:
   xml.dom.minidom and xml.sax are not ported.
+- **xml.sax** (2026-12-22): the new unit Sax translates Lib/xml/sax
+  (__init__, _exceptions, handler, xmlreader, saxutils, expatreader) over
+  the Expat unit: the handler classes, the SAX exceptions, Locator,
+  InputSource, AttributesImpl and AttributesNSImpl, XMLReader and
+  IncrementalParser, ExpatParser with namespaces, features, properties,
+  the lexical handler, external entities and incremental feed/flush/close,
+  escape/unescape/quoteattr, XMLGenerator, XMLFilterBase,
+  prepare_input_source, parse, parseString and make_parser. 319 CPython
+  steps (src/sax_goldens.py). xml stays usable until xml.dom (minidom,
+  pulldom) is ported.
 - **subprocess to solid** (2026-12-22): Subprocess rewritten as a
   translation of Lib/subprocess.py, replacing the TProcess wrapper: Popen
   with _get_handles/_execute_child for POSIX (fork, then child_exec of
