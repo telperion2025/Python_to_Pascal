@@ -510,12 +510,14 @@ begin
   Result := PyWindowsError(GetLastError);
 end;
 
-function CrtErr(const Path: string = ''): EPyOSError;
+function CrtErr: EPyOSError;
 begin
-  if Path = '' then
-    Result := PyOSError(crt_errno^)
-  else
-    Result := PyOSError(crt_errno^, R(Path));
+  Result := PyOSError(crt_errno^);
+end;
+
+function CrtPathErr(const Path: string): EPyOSError;
+begin
+  Result := PyOSError(crt_errno^, R(Path));
 end;
 
 const
@@ -1002,8 +1004,9 @@ var
 begin
   {$IFDEF WINDOWS}
   H := THandle(crt_get_osfhandle(Fd));
+  { _Py_fstat_noraise sets ERROR_INVALID_HANDLE }
   if H = INVALID_HANDLE_VALUE then
-    raise PyOSError(9);
+    raise PyWindowsError(6);
   FillChar(Result, SizeOf(Result), 0);
   T := GetFileType(H);
   if T = FILE_TYPE_DISK then
@@ -1706,6 +1709,12 @@ begin
   Result := nil;
   N := 0;
   {$IFDEF WINDOWS}
+  if Path = '' then
+  begin
+    { as CPython's path conversion leaves it: the path is not found }
+    SetLastError(ERROR_PATH_NOT_FOUND_);
+    raise WinErr(Path);
+  end;
   Pat := Path;
   if (Pat <> '') and not (Pat[Length(Pat)] in ['\', '/', ':']) then
     Pat := Pat + '\*.*'
@@ -1852,7 +1861,9 @@ begin
         Exit(False);
     end;
     Exit((St.st_mode and $F000) = ModeBits);
-  end;
+  end
+  else if OsEntryIsSymlink(E) then
+    Exit(False);
   {$IFDEF WINDOWS}
   if ModeBits = $4000 then
     Result := (E.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0
@@ -2275,10 +2286,10 @@ begin
   Fd := crt_wopen(PWideChar(WS(Path)), O_WRONLY or O_BINARY or O_NOINHERIT,
     0);
   if Fd < 0 then
-    raise CrtErr(Path);
+    raise CrtPathErr(Path);
   try
     if crt_chsize_s(Fd, Length) <> 0 then
-      raise CrtErr(Path);
+      raise CrtPathErr(Path);
   finally
     crt_close(Fd);
   end;
@@ -2304,7 +2315,7 @@ begin
   {$IFDEF WINDOWS}
   Result := crt_wopen(PWideChar(WS(Path)), Flags or O_NOINHERIT, Mode);
   if Result < 0 then
-    raise CrtErr(Path);
+    raise CrtPathErr(Path);
   {$ELSE}
   repeat
     Result := fpOpen(PChar(Path), Flags or O_CLOEXEC, Mode);
