@@ -123,7 +123,7 @@ REPO_MODULES = {
     "mmap": ("Mmap", "subset", "mmapmodule.c translated with POSIX and Windows backends: find/rfind, flush, madvise, move, read*, resize, seek, size, write*, slicing, buffer exports; 1300 CPython goldens"),
     "pickle": ("Pickle", "subset", "protocols 0-5 primitive types both directions, byte-identical to the C pickler; tree values, REDUCE subset; 1536 CPython dump goldens; see NOTICE"),
     "getpass": ("Getpass", "subset", "getuser cascade + getpwuid; tty echo-off prompt with universal-newline stdin fallback; 1500 CPython goldens; win_getpass via _getwch"),
-    "mailbox": ("Mailbox", "subset", "mbox/MMDF over _singlefileMailbox; raw header-line messages; no Maildir/MH/Babyl; see NOTICE"),
+    "mailbox": ("Mailbox", "subset", "mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; 700 CPython goldens; non-multipart message model per NOTICE"),
     "copy": ("Copy", "subset", "shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE"),
     "nturl2path": ("NtUrl2Path", "subset", "url2pathname/pathname2url transliteration over UrlParser; see NOTICE"),
     "contextlib": ("ContextLib", "subset", "ExitStack/closing/suppress/nullcontext/chdir; 1500 CPython ExitStack goldens; no generator CMs/async/redirects; see NOTICE"),
@@ -173,12 +173,12 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
         http inspect logging
-        mailbox numbers os
+        numbers os
         sqlite3 subprocess threading
         typing wsgiref xml""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale

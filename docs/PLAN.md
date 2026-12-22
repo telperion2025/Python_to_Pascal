@@ -1131,6 +1131,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   sessions (src/signal_goldens.py); 9378/9378 checks as root and
   unprivileged; Signal leaves the Windows skip list; signal promoted
   from usable to solid.
+  **Mailbox depth pass 2026-12-22**: Mailbox retranslated from
+  mailbox.py with Maildir, MH and Babyl added to mbox/MMDF, all six
+  message classes and their conversions, and a translation of the
+  compat32 parse/flatten path mailbox uses. 700 CPython 3.12.13
+  scripted sessions (src/mailbox_goldens.py); 18294/18294 checks as
+  root and unprivileged; mailbox promoted from usable to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
