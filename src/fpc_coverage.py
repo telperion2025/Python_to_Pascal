@@ -53,7 +53,7 @@ REPO_MODULES = {
     "ftplib": ("Ftplib", "subset", "FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6"),
     "stat": ("Stat", "subset", "mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE"),
     "signal": ("Signal", "subset", "signalmodule.c translated: handler table, trip/check, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points"),
-    "os": ("Os", "subset", "posix subset: environ/cwd/mkdir/link/scandir/access/fd-I/O/ids/urandom/times per NOTICE; no fork/exec/walk"),
+    "os": ("Os", "subset", "translation of os.py + posixmodule functions, POSIX and Windows: environ, makedirs/walk/renames, stat/scandir/links/chmod/utime, fd I/O, pipe/dup/inheritable, fork/exec/spawn/wait (POSIX), system, urandom; str paths only, no *at/fwalk/popen; 667 CPython sessions per OS"),
     "threading": ("Threading", "subset", "translation of threading.py over the _thread primitives (lock, RLock, _local); method targets; no settrace/setprofile or fork support"),
     "smtplib": ("Smtplib", "subset", "SMTP, SMTP_SSL, STARTTLS and LMTP over real sockets, AUTH, sendmail and send_message; multipart messages are not taken apart"),
     "poplib": ("Poplib", "subset", "POP3 over sockets, POP3_SSL and STLS over Ssl, every command, APOP, capabilities, timeouts, debug output; CPython goldens against a scripted server"),
@@ -175,12 +175,12 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
         http inspect
-        numbers os
+        numbers
         sqlite3 subprocess
         typing wsgiref xml""",
     "experimental": """asyncio curses gc importlib
