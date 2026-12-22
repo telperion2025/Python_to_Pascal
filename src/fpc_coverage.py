@@ -174,7 +174,8 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib "usable": """abc ast code concurrent""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent""",
+    "usable": """abc ast code
         copy copyreg dataclasses
         email
         http inspect
