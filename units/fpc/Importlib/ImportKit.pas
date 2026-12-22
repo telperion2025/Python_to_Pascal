@@ -1164,12 +1164,24 @@ begin
       OrNone(EPyImportError(E).ImportPath) + ']';
 end;
 
+{ whether a step changes files }
+function IsWriting(const Step: string): Boolean;
+begin
+  case Copy(Step, 1, Pos('|', Step + '|') - 1) of
+    'file', 'pyc', 'rm', 'dir', 'write': Result := True;
+  else
+    Result := False;
+  end;
+end;
+
 procedure RunSteps(const Steps: array of TKitStep);
 var
   I: Integer;
   Title, Got: string;
+  Writes, Wrote: Boolean;
 begin
   Title := '';
+  Wrote := False;
   for I := 0 to High(Steps) do
   begin
     if Steps[I].C = '' then
@@ -1181,6 +1193,13 @@ begin
     if Pos('(Unix)', Title) > 0 then
       Continue;
     {$ENDIF}
+    { A finder keeps the names in a directory until the time stamp of the
+      directory changes, and clocks of file systems have ticks of up to
+      16 ms. So a file that is made after a search waits for a tick. }
+    Writes := IsWriting(Steps[I].C);
+    if Writes and not Wrote then
+      Sleep(20);
+    Wrote := Writes;
     Got := Neutral(KitRunStep(StringReplace(Steps[I].C, '<T>', Temp,
       [rfReplaceAll]), @Perform, @ErrorText));
     CheckStr(Steps[I].R, Got, Title + ': ' + Steps[I].C);

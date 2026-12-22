@@ -83,7 +83,7 @@ REPO_MODULES = {
     "shutil": ("Shutil", "subset", "shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive + registries, chown, which, get_terminal_size; 1300 CPython goldens; no xattrs"),
     "tempfile": ("Tempfile", "subset", "tempfile translated: mkstemp/mkdtemp/mktemp, gettempdir/prefix, NamedTemporaryFile/TemporaryFile/SpooledTemporaryFile with textio-faithful text layer, TemporaryDirectory(onexc cleanup); 1200 CPython goldens; no buffered layer"),
     "subprocess": ("Subprocess", "subset", "Lib/subprocess.py translated with fork_exec (POSIX) and CreateProcess (Windows); no posix_spawn/vfork, bytes args or user/group names per NOTICE"),
-    "sqlite3": ("Sqlite3", "subset", "DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE"),
+    "sqlite3": ("Sqlite3", "subset", "_sqlite3 and Lib/sqlite3 translated over dynamic libsqlite3: Connection, Cursor, Row, Blob, callbacks, adapters/converters, backup, serialize, iterdump; values are TSqlValue per NOTICE"),
     "configparser": ("ConfigParserX", "subset", "parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE"),
     "gzip": ("GzipX", "subset", "compress/decompress + GzipFile; byte-identical via libz; 1500 CPython goldens"),
     "zipfile": ("ZipFileX", "subset", "ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/lzma, zip64 read+write, ZipCrypto reads, extract; 1174 CPython goldens; no bzip2/Path/PyZipFile"),
@@ -175,13 +175,13 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
        inspect
         numbers
-        sqlite3
+        
         typing xml
         importlib zipimport""",
     "experimental": "",
