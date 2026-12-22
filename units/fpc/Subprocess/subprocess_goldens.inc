@@ -325,12 +325,12 @@ const
   (C: 'exit';
     R: '0'),
   (C: ''; R: 'the environment'),
-  (C: 'run|capture;env=A=1,B=two,SystemRoot=@sysroot|@child|env|A|ou' +
-    't|,|env|B|out|,|env|C';
+  (C: 'run|capture;env=A=1,B=two,SystemRoot=@sysroot,PATH=@path|@chi' +
+    'ld|env|A|out|,|env|B|out|,|env|C';
     R: 'CompletedProcess(args=[''<child>'', ''env'', ''A'', ''out'', ' +
     ''','', ''env'', ''B'', ''out'', '','', ''env'', ''C''], retur' +
     'ncode=0, stdout=b''1,two,<unset>'', stderr=b'''')'),
-  (C: 'run|capture;env=SystemRoot=@sysroot|@child|env|A';
+  (C: 'run|capture;env=SystemRoot=@sysroot,PATH=@path|@child|env|A';
     R: 'CompletedProcess(args=[''<child>'', ''env'', ''A''], returnco' +
     'de=0, stdout=b''<unset>'', stderr=b'''')'),
   (C: 'run|capture|@child|env|SUBPROCESS_GOLDEN_UNSET';

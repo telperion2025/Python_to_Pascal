@@ -269,6 +269,9 @@ begin
   Result := StringReplace(Result, '@fd', IntToStr(OpenedFd), [rfReplaceAll]);
   Result := StringReplace(Result, '@sysroot',
     GetEnvironmentVariable('SystemRoot'), [rfReplaceAll]);
+  Result := StringReplace(Result, '@path', StringReplace(
+    GetEnvironmentVariable('PATH'), ',', ';', [rfReplaceAll]),
+    [rfReplaceAll]);
 end;
 
 function Norm(const S: string): string;

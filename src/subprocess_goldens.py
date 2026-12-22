@@ -5,8 +5,9 @@
 The steps are those of netscript, "verb|argument|...", with the answer of
 real CPython. The child program is src/subprocess_child.py here and
 test_Subprocess --child in Pascal; in the arguments of a command @child
-stands for it, @tmp for a scratch directory, @sysroot for %SystemRoot%
-(which a Windows program needs in its environment) and @fd for the fd that openfd
+stands for it, @tmp for a scratch directory, @sysroot and @path for
+%SystemRoot% and %PATH% (which the Windows child needs in its environment:
+it finds the OpenSSL DLLs of ServerKit on the path) and @fd for the fd that openfd
 opened. In the answers the child is '<child>' and the directory <tmp>.
 
 The first argument of run, call, check_call, check_output, popen, tofile
@@ -42,6 +43,7 @@ TMP = tempfile.mkdtemp()
 def expand(s, fd):
     s = s.replace('@tmp', TMP).replace('@fd', str(fd))
     s = s.replace('@sysroot', os.environ.get('SystemRoot', ''))
+    s = s.replace('@path', os.environ.get('PATH', '').replace(',', ';'))
     return s
 
 
@@ -457,8 +459,8 @@ exit
 popen||@child|exit|0
 exit
 = the environment
-run|capture;env=A=1,B=two,SystemRoot=@sysroot|@child|env|A|out|,|env|B|out|,|env|C
-run|capture;env=SystemRoot=@sysroot|@child|env|A
+run|capture;env=A=1,B=two,SystemRoot=@sysroot,PATH=@path|@child|env|A|out|,|env|B|out|,|env|C
+run|capture;env=SystemRoot=@sysroot,PATH=@path|@child|env|A
 run|capture|@child|env|SUBPROCESS_GOLDEN_UNSET
 = the working directory
 mkdir|work
