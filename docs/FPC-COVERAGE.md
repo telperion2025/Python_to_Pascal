@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 86 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 18 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 87 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 17 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 19 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -213,7 +213,7 @@ Total inventoried public module names: **212**.
 | `termios` | out of scope | — | — | not currently targeted | curated scope |
 | `textwrap` | full | solid | TextWrap | TextWrapper wrap/fill + wrap/fill/shorten/dedent/indent on code points with Unicode 15 classes; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `this` | out of scope | — | — | not currently targeted | curated scope |
-| `threading` | subset | usable | Threading | Thread/Lock/RLock/Event/Condition/Semaphore/Barrier/Timer/local over FPC threads; method-pointer targets, cthreads-first per NOTICE | units/fpc + per-unit NOTICE/header |
+| `threading` | subset | solid | Threading | translation of threading.py over the _thread primitives (lock, RLock, _local); method targets; no settrace/setprofile or fork support | units/fpc + per-unit NOTICE/header |
 | `time` | RTL already | — | SysUtils/DateUtils + Time | time primitives shipped; no unified Python time API match | curated FPC RTL/FCL |
 | `timeit` | subset | solid | TimeIt | Timer/timeit/repeat/autorange with injectable clock; callable statements only, no CLI; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tkinter` | out of scope | — | — | not currently targeted | curated scope |

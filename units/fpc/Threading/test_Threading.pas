@@ -1,472 +1,796 @@
 program test_Threading;
 
-{ Console test runner for Threading. Expected values from
-  real CPython 3.12 threading probed 2026-12-13.
-  Exits 0 on success, 1 on failure. }
+{ Console test runner for Threading.
+
+  threading_goldens.inc holds sessions recorded from real CPython
+  3.12.13 Lib/threading.py by src/threading_goldens.py: Lock, RLock,
+  Condition, Semaphore, BoundedSemaphore, Event, Barrier and local
+  used from the main thread with their argument checks and errors,
+  threads with names, daemon flags, start/join errors, excepthook
+  variants and Timer, and handshake-synchronized scenarios between
+  threads. This runner plays every session the way the generator plays
+  it and compares the per-operation results, the threads' logs, the
+  excepthook records and stderr. Exits 0 on success, 1 on failure.
+  THCASE=<n> runs one golden. }
+
 {$mode objfpc}{$H+}
-{$MINFPCONSTPREC 64}
-uses {$IFDEF UNIX}cthreads,{$ENDIF} SysUtils, Classes, SyncObjs, PyTypes, StringX, Futures, Threading;
+
+uses
+  {$IFDEF UNIX}cthreads,{$ENDIF}
+  SysUtils, Classes, Math, PyTypes, Json, StringX, Threading;
+
+{$I threading_goldens.inc}
+
 var
-  DbgF: Text;
-  Acc: string;
   PassCount, FailCount: Integer;
-  Lk: TLockObj;
-  Rl: TRlockObj;
-  Ev, Ev2: TThreadEvent;
-  Cond: TConditionObj;
-  Cond2: TConditionObj;
-  Lk2: TLockObj;
-  Sem: TSemaphoreObj;
-  Bar, Bar2: TBarrier;
-  Tl: TThreadLocalObj;
-  Th: TThreadObj;
-  Bar0: TBarrier;
-  Tim: TTimer;
-  V: TFutValue;
-type
-  TRec = class
-  public
-    Lock: TLockObj;
-    Ev: TThreadEvent;
-    ResList: TStringArray;
-    Box: TStringArray;
-    Got: TStringArray;
-    Box2: TStringArray;
-    Got2: TStringArray;
-    Cond: TConditionObj;
-    Cond2: TConditionObj;
-    Bar: TBarrier;
-    Idxs: TIntArray;
-    Tl: TThreadLocalObj;
-    TlRes: TStringArray;
-    ExcLog: TStringArray;
-    Fired: TStringArray;
-    IdxCS: TCriticalSection;
-    procedure Noop;
-    procedure TryLock;
-    procedure Consumer;
-    procedure BarrierWait;
-    procedure TLWorker;
-    procedure Boom;
-    procedure Slow;
-    procedure Consumer2;
-    procedure TimerFire;
+
+procedure Check(Cond: Boolean; const What: string);
+begin
+  if Cond then
+    Inc(PassCount)
+  else
+  begin
+    Inc(FailCount);
+    WriteLn('FAIL: ', What);
   end;
-function EBrokenName(E: Exception): string;
-begin
-  if E is EBROKENBarrierError then
-    Result := 'BrokenBarrierError'
-  else
-    Result := E.ClassName;
-end;
-function ErrName(E: Exception): string;
-begin
-  if E is EThreadingValueError then
-    Result := 'ValueError'
-  else if E is EThreadingError then
-    Result := 'RuntimeError'
-  else
-    Result := E.ClassName;
-end;
-function BoolStr(B: Boolean): string;
-begin
-  if B then Result := 'True' else Result := 'False';
 end;
 
-procedure TRec.Noop;
+procedure CheckStr(const Expected, Actual: string; const What: string);
 begin
+  Check(Expected = Actual, What +
+    Format(' (expected [%s], got [%s])', [Expected, Actual]));
 end;
-procedure TRec.TryLock;
-var R: Boolean;
+
+function BoolRepr(B: Boolean): string;
 begin
-  Ev.Wait(5000);
-  R := Lock.Acquire(True, 2000);
-  if R then
-  begin
-    SetLength(ResList, System.Length(ResList) + 1);
-    ResList[High(ResList)] := 'True';
-    Lock.Release;
-  end
+  if B then
+    Result := 'True'
   else
-  begin
-    SetLength(ResList, System.Length(ResList) + 1);
-    ResList[High(ResList)] := 'False';
+    Result := 'False';
+end;
+
+function ErrText(E: TObject): string;
+var
+  T: string;
+begin
+  T := ThreadingPyTypeOf(E);
+  if Pos('.', T) > 0 then
+    T := Copy(T, LastDelimiter('.', T) + 1, MaxInt);
+  if E is Exception then
+    Result := 'E:' + T + ':' + Exception(E).Message
+  else
+    Result := 'E:' + T + ':';
+end;
+
+{ ---- the session ---- }
+
+type
+  TLog = class
+  private
+    FLines: TStringList;
+    FLock: TRTLCriticalSection;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Add(const S: string);
+    function Joined(const Sep: string): string;
   end;
-end;
-procedure TRec.Consumer;
-begin
-  Cond.Acquire(True, -1);
-  try
-    while System.Length(Box) = 0 do
-    begin
-      Cond.Wait(-1);
-    end;
-    SetLength(Got, System.Length(Got) + 1);
-    Got[High(Got)] := Box[0];
-    Box[0] := Box[High(Box)];
-    SetLength(Box, System.Length(Box) - 1);
-    while System.Length(Box) = 0 do
-    begin
-      Cond.Wait(-1);
-    end;
-    SetLength(Got, System.Length(Got) + 1);
-    Got[High(Got)] := Box[0];
-    Box[0] := Box[High(Box)];
-    SetLength(Box, System.Length(Box) - 1);
-  finally
-    Cond.Release;
+
+  TSession = class;
+
+  { a thread's target: runs a body of operations into its own log }
+  TBody = class
+  public
+    S: TSession;
+    Body: TJsonValue;
+    Log: TLog;
+    procedure Go;
   end;
-end;
-procedure TRec.BarrierWait;
-var Idx: Integer;
-begin
-  Idx := Bar.Wait(5000);
-  IdxCS.Acquire;
-  try
-    SetLength(Idxs, System.Length(Idxs) + 1);
-    Idxs[High(Idxs)] := Idx;
-  finally
-    IdxCS.Release;
+
+  { a Barrier action }
+  TAction = class
+  public
+    Log: TLog;
+    Fail: Boolean;
+    procedure Act;
   end;
-end;
-procedure TRec.TLWorker;
-begin
-  SetLength(TlRes, System.Length(TlRes) + 1);
-  TlRes[High(TlRes)] := BoolStr(Tl.HasValue('x'));
-  Tl.SetValue('x', FutInt(2));
-  SetLength(TlRes, System.Length(TlRes) + 1);
-  Tl.GetValue('x', V);
-  TlRes[High(TlRes)] := IntToStr(V.I);
-end;
-procedure TRec.Boom;
-begin
-  try
-    raise Exception.Create('kaboom');
-  except
-    on E: Exception do
-    begin
-      SetLength(ExcLog, System.Length(ExcLog) + 1);
-      ExcLog[High(ExcLog)] := 'ValueError kaboom';
-    end;
+
+  TSession = class
+  public
+    Names: TStringList;     { objects by name; Objects[] the object }
+    Kinds: TStringList;
+    Threads: TStringList;   { keys in creation order }
+    TLogs: TStringList;     { key -> TLog }
+    Bodies: TList;
+    Actions: TList;
+    Hooklog: TLog;
+    Main: TLog;
+    Lock: TRTLCriticalSection;
+    constructor Create;
+    destructor Destroy; override;
+    function Obj(const Name: string): TObject;
+    procedure Put(const Name, Kind: string; O: TObject);
+    function Norm(const S: string; Me: TThrThread): string;
+    procedure RunOp(const Op: TJsonValue; Log: TLog; Propagate: Boolean);
+    function DoOp(const Op: TJsonValue; Log: TLog): string;
+    procedure MakeThread(const Key: string; const Body, Opts: TJsonValue);
   end;
-end;
-procedure TRec.Slow;
+
+var
+  Sess: TSession;
+
+constructor TLog.Create;
 begin
-  Ev.Wait(5000);
+  inherited Create;
+  FLines := TStringList.Create;
+  InitCriticalSection(FLock);
 end;
-procedure TRec.Consumer2;
+
+destructor TLog.Destroy;
 begin
-  Cond2.Acquire(True, -1);
-  try
-    while System.Length(Box2) = 0 do
-      Cond2.Wait(-1);
-    SetLength(Got2, System.Length(Got2) + 1);
-    Got2[High(Got2)] := Box2[0];
-    Box2[0] := Box2[High(Box2)];
-    SetLength(Box2, System.Length(Box2) - 1);
-  finally
-    Cond2.Release;
-  end;
+  FLines.Free;
+  DoneCriticalSection(FLock);
+  inherited Destroy;
 end;
-procedure TRec.TimerFire;
+
+procedure TLog.Add(const S: string);
 begin
-  SetLength(Fired, System.Length(Fired) + 1);
-  Fired[High(Fired)] := 'x';
+  EnterCriticalSection(FLock);
+  FLines.Add(S);
+  LeaveCriticalSection(FLock);
 end;
-procedure AddLog(const S: string);
-begin
-  WriteLn(S);
-  if Acc <> '' then Acc := Acc + #10;
-  Acc := Acc + S;
-end;
-function JoinComma(const A: TStringArray): string;
-var J: Integer;
+
+function TLog.Joined(const Sep: string): string;
+var
+  I: Integer;
 begin
   Result := '';
-  for J := 0 to High(A) do
+  for I := 0 to FLines.Count - 1 do
   begin
-    if J > 0 then Result := Result + ', ';
-    Result := Result + PythonReprStr(A[J]);
+    if I > 0 then
+      Result := Result + Sep;
+    Result := Result + FLines[I];
   end;
 end;
-function ReprList(const A: TStringArray): string;
+
+procedure TBody.Go;
+var
+  I: Integer;
 begin
-  Result := '[' + JoinComma(A) + ']';
+  for I := 0 to High(Body.Items) do
+    S.RunOp(Body.Items[I], Log, Body.Items[I].Items[0].StringValue = 'raise');
 end;
-function SortedIntsStr(const A: TIntArray): string;
-var B: TIntArray; I, J, Tmp: Integer;
+
+procedure TAction.Act;
 begin
-  B := System.Copy(A);
-  for I := 1 to High(B) do
-  begin
-    Tmp := B[I];
-    J := I - 1;
-    while (J >= 0) and (B[J] > Tmp) do
+  if Fail then
+    raise EThreadingError.CreatePy('ValueError', 'action failed');
+  Log.Add('action');
+end;
+
+constructor TSession.Create;
+begin
+  inherited Create;
+  Names := TStringList.Create;
+  Kinds := TStringList.Create;
+  Threads := TStringList.Create;
+  TLogs := TStringList.Create;
+  Bodies := TList.Create;
+  Actions := TList.Create;
+  Hooklog := TLog.Create;
+  Main := TLog.Create;
+  InitCriticalSection(Lock);
+end;
+
+destructor TSession.Destroy;
+var
+  I: Integer;
+begin
+  { threads first (they wait for their OS threads), then the rest }
+  for I := 0 to Names.Count - 1 do
+    if Names.Objects[I] is TThrThread then
     begin
-      B[J + 1] := B[J];
+      Names.Objects[I].Free;
+      Names.Objects[I] := nil;
+    end;
+  for I := Names.Count - 1 downto 0 do
+    Names.Objects[I].Free;
+  for I := 0 to TLogs.Count - 1 do
+    TLogs.Objects[I].Free;
+  for I := 0 to Bodies.Count - 1 do
+    TObject(Bodies[I]).Free;
+  for I := 0 to Actions.Count - 1 do
+    TObject(Actions[I]).Free;
+  Names.Free;
+  Kinds.Free;
+  Threads.Free;
+  TLogs.Free;
+  Bodies.Free;
+  Actions.Free;
+  Hooklog.Free;
+  Main.Free;
+  DoneCriticalSection(Lock);
+  inherited Destroy;
+end;
+
+function TSession.Obj(const Name: string): TObject;
+var
+  I: Integer;
+begin
+  EnterCriticalSection(Lock);
+  try
+    I := Names.IndexOf(Name);
+    if I < 0 then
+      raise Exception.Create('no object ' + Name);
+    Result := Names.Objects[I];
+  finally
+    LeaveCriticalSection(Lock);
+  end;
+end;
+
+procedure TSession.Put(const Name, Kind: string; O: TObject);
+var
+  I: Integer;
+begin
+  EnterCriticalSection(Lock);
+  try
+    I := Names.IndexOf(Name);
+    if I >= 0 then
+    begin
+      { a rebinding keeps the old object alive until the end }
+      Names.Add('~' + Name + IntToStr(Names.Count));
+      Names.Objects[Names.Count - 1] := Names.Objects[I];
+      Kinds.Add(Kinds[I]);
+      Names.Objects[I] := O;
+      Kinds[I] := Kind;
+    end
+    else
+    begin
+      Names.AddObject(Name, O);
+      Kinds.Add(Kind);
+    end;
+  finally
+    LeaveCriticalSection(Lock);
+  end;
+end;
+
+function KindOf(const Name: string): string;
+var
+  I: Integer;
+begin
+  I := Sess.Names.IndexOf(Name);
+  Result := Sess.Kinds[I];
+end;
+
+function ReplaceAddrs(const S: string): string;
+var
+  I, J: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if (S[I] = '0') and (I < Length(S)) and (S[I + 1] = 'x') and
+      (I + 2 <= Length(S)) and (S[I + 2] in ['0'..'9', 'a'..'f']) then
+    begin
+      J := I + 2;
+      while (J <= Length(S)) and (S[J] in ['0'..'9', 'a'..'f']) do
+        Inc(J);
+      Result := Result + '0xADDR';
+      I := J;
+    end
+    else
+    begin
+      Result := Result + S[I];
+      Inc(I);
+    end;
+  end;
+end;
+
+function TSession.Norm(const S: string; Me: TThrThread): string;
+var
+  I: Integer;
+  T: TThrThread;
+begin
+  Result := ReplaceAddrs(S);
+  if (Me <> nil) and (Me.Ident <> 0) then
+    Result := StringReplace(Result, IntToStr(Me.Ident), '<id:self>',
+      [rfReplaceAll]);
+  Result := StringReplace(Result, IntToStr(ThreadingMainThread.Ident),
+    '<id:main>', [rfReplaceAll]);
+  for I := 0 to Threads.Count - 1 do
+  begin
+    T := TThrThread(Obj(Threads[I]));
+    if (T.Ident <> 0) and T.IsAlive then
+      Result := StringReplace(Result, IntToStr(T.Ident),
+        '<id:' + Threads[I] + '>', [rfReplaceAll]);
+  end;
+end;
+
+function ArgBool(const Op: TJsonValue; I: Integer; Def: Boolean): Boolean;
+begin
+  if I > High(Op.Items) then
+    Result := Def
+  else
+    Result := Op.Items[I].BoolValue;
+end;
+
+{ a timeout argument: None (THR_NONE), a number, 'nan' or 'inf' }
+function ArgTime(const Op: TJsonValue; I: Integer; Def: Double): Double;
+var
+  V: TJsonValue;
+begin
+  if I > High(Op.Items) then
+    Exit(Def);
+  V := Op.Items[I];
+  case V.Kind of
+    jkNull: Result := THR_NONE;
+    jkString:
+      if V.StringValue = 'nan' then
+        Result := NaN
+      else
+        Result := Infinity;
+  else
+    if V.IsInt then
+      Result := V.IntValue
+    else
+      Result := V.NumberValue;
+  end;
+end;
+
+function ArgInt(const Op: TJsonValue; I: Integer; Def: Int64): Int64;
+begin
+  if I > High(Op.Items) then
+    Result := Def
+  else
+    Result := Op.Items[I].IntValue;
+end;
+
+function VBool(B: Boolean): string;
+begin
+  Result := 'V:' + BoolRepr(B);
+end;
+
+procedure RecordHook(const Args: TThrExceptHookArgs);
+var
+  N: string;
+begin
+  if Args.Thread <> nil then
+    N := Args.Thread.Name
+  else
+    N := 'None';
+  Sess.Hooklog.Add('H:' + Args.ExcType + ':' + Args.ExcMessage + ':' + N);
+end;
+
+procedure RaisingHook(const Args: TThrExceptHookArgs);
+begin
+  raise EThreadingError.CreatePy('ValueError', 'hook failed');
+end;
+
+function CallOp(const Op: TJsonValue; Log: TLog): string;
+var
+  Name, Meth, Kind: string;
+  O: TObject;
+begin
+  Result := '';
+  Name := Op.Items[1].StringValue;
+  Meth := Op.Items[2].StringValue;
+  O := Sess.Obj(Name);
+  Kind := KindOf(Name);
+  if Meth = 'repr' then
+  begin
+    if O is TThrLock then
+      Result := TThrLock(O).Repr
+    else if O is TThrRLock then
+      Result := TThrRLock(O).Repr
+    else if O is TThrCondition then
+      Result := TThrCondition(O).Repr
+    else if O is TThrSemaphore then
+      Result := TThrSemaphore(O).Repr
+    else if O is TThrEvent then
+      Result := TThrEvent(O).Repr
+    else if O is TThrBarrier then
+      Result := TThrBarrier(O).Repr;
+    Exit('R:' + Sess.Norm(Result, nil));
+  end;
+  if Kind = 'lock' then
+  begin
+    if Meth = 'acquire' then
+      Result := VBool(TThrLock(O).Acquire(ArgBool(Op, 3, True),
+        ArgTime(Op, 4, -1)))
+    else if Meth = 'release' then
+      TThrLock(O).Release
+    else if Meth = 'locked' then
+      Result := VBool(TThrLock(O).Locked);
+  end
+  else if Kind = 'rlock' then
+  begin
+    if Meth = 'acquire' then
+      Result := VBool(TThrRLock(O).Acquire(ArgBool(Op, 3, True),
+        ArgTime(Op, 4, -1)))
+    else if Meth = 'release' then
+      TThrRLock(O).Release
+    else if Meth = '_is_owned' then
+      Result := VBool(TThrRLock(O).IsOwned)
+    else if Meth = '_recursion_count' then
+      Result := 'V:' + IntToStr(TThrRLock(O).RecursionCount);
+  end
+  else if Kind = 'cond' then
+  begin
+    if Meth = 'acquire' then
+      Result := VBool(TThrCondition(O).Acquire(ArgBool(Op, 3, True),
+        ArgTime(Op, 4, -1)))
+    else if Meth = 'release' then
+      TThrCondition(O).Release
+    else if Meth = 'wait' then
+      Result := VBool(TThrCondition(O).Wait(ArgTime(Op, 3, THR_NONE)))
+    else if Meth = 'wait_for' then
+      Result := VBool(TThrCondition(O).WaitFor(
+        @TThrEvent(Sess.Obj(Op.Items[3].StringValue)).IsSet,
+        ArgTime(Op, 4, THR_NONE)))
+    else if Meth = 'notify' then
+      TThrCondition(O).Notify(ArgInt(Op, 3, 1))
+    else if Meth = 'notify_all' then
+      TThrCondition(O).NotifyAll;
+  end
+  else if (Kind = 'sem') or (Kind = 'bsem') then
+  begin
+    if Meth = 'acquire' then
+      Result := VBool(TThrSemaphore(O).Acquire(ArgBool(Op, 3, True),
+        ArgTime(Op, 4, THR_NONE)))
+    else if Meth = 'release' then
+      TThrSemaphore(O).Release(ArgInt(Op, 3, 1));
+  end
+  else if Kind = 'event' then
+  begin
+    if Meth = 'set' then
+      TThrEvent(O).SetEvent
+    else if Meth = 'clear' then
+      TThrEvent(O).Clear
+    else if Meth = 'is_set' then
+      Result := VBool(TThrEvent(O).IsSet)
+    else if Meth = 'wait' then
+      Result := VBool(TThrEvent(O).Wait(ArgTime(Op, 3, THR_NONE)));
+  end
+  else if Kind = 'barrier' then
+  begin
+    if Meth = 'wait' then
+      Result := 'V:' + IntToStr(TThrBarrier(O).Wait(ArgTime(Op, 3, THR_NONE)))
+    else if Meth = 'reset' then
+      TThrBarrier(O).Reset
+    else if Meth = 'abort' then
+      TThrBarrier(O).Abort
+    else if Meth = 'parties' then
+      Result := 'V:' + IntToStr(TThrBarrier(O).Parties)
+    else if Meth = 'n_waiting' then
+      Result := 'V:' + IntToStr(TThrBarrier(O).NWaiting)
+    else if Meth = 'broken' then
+      Result := VBool(TThrBarrier(O).Broken);
+  end
+  else if Kind = 'local' then
+  begin
+    if Meth = 'get' then
+      Result := 'V:' + PythonReprOf(TThrLocal(O).GetAttr(Op.Items[3].StringValue))
+    else if Meth = 'set_attr' then
+      TThrLocal(O).SetAttr(Op.Items[3].StringValue, Op.Items[4])
+    else if Meth = 'del' then
+      TThrLocal(O).DelAttr(Op.Items[3].StringValue)
+    else if Meth = 'has' then
+      Result := VBool(TThrLocal(O).HasAttr(Op.Items[3].StringValue));
+  end;
+end;
+
+function SortedNames(const Ts: TThrThreadArray): string;
+var
+  N: TStringArray;
+  I, J: Integer;
+  T: string;
+begin
+  N := nil;
+  SetLength(N, Length(Ts));
+  for I := 0 to High(Ts) do
+    N[I] := Ts[I].Name;
+  for I := 1 to High(N) do
+  begin
+    T := N[I];
+    J := I - 1;
+    while (J >= 0) and (CompareStr(N[J], T) > 0) do
+    begin
+      N[J + 1] := N[J];
       Dec(J);
     end;
-    B[J + 1] := Tmp;
+    N[J + 1] := T;
   end;
-  Result := '[';
-  for I := 0 to High(B) do
+  Result := '';
+  for I := 0 to High(N) do
   begin
-    if I > 0 then Result := Result + ', ';
-    Result := Result + IntToStr(B[I]);
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + N[I];
   end;
-  Result := Result + ']';
 end;
-function EnumNames: string;
-var Ts: TThreadObjArray; J: Integer;
-begin
-  Ts := ThreadingEnumerate;
-  Result := '[';
-  for J := 0 to High(Ts) do
-  begin
-    if J > 0 then Result := Result + ', ';
-    Result := Result + PythonReprStr(Ts[J].Name);
-  end;
-  Result := Result + ']';
-end;
+
+function TSession.DoOp(const Op: TJsonValue; Log: TLog): string;
 var
-  T1, T2, W: TThreadObj;
-  Ok: Boolean;
-var Rec: TRec;
+  K, Kind, Name, Msg, S: string;
+  A: TAction;
+  T: TThrThread;
+  B: TBody;
+  Lk: TObject;
 begin
-  Acc := '';
+  Result := '';
+  K := Op.Items[0].StringValue;
+  if K = 'new' then
+  begin
+    Kind := Op.Items[1].StringValue;
+    Name := Op.Items[2].StringValue;
+    if Kind = 'lock' then
+      Put(Name, Kind, TThrLock.Create)
+    else if Kind = 'rlock' then
+      Put(Name, Kind, TThrRLock.Create)
+    else if Kind = 'cond' then
+    begin
+      if Op.Items[3].Kind = jkNull then
+        Lk := nil
+      else
+        Lk := Obj(Op.Items[3].StringValue);
+      Put(Name, Kind, TThrCondition.Create(Lk));
+    end
+    else if Kind = 'sem' then
+      Put(Name, Kind, TThrSemaphore.Create(Op.Items[3].IntValue))
+    else if Kind = 'bsem' then
+      Put(Name, Kind, TThrBoundedSemaphore.Create(Op.Items[3].IntValue))
+    else if Kind = 'event' then
+      Put(Name, Kind, TThrEvent.Create)
+    else if Kind = 'barrier' then
+    begin
+      if Op.Items[4].Kind = jkNull then
+        Put(Name, Kind, TThrBarrier.Create(Op.Items[3].IntValue, nil,
+          ArgTime(Op, 5, THR_NONE)))
+      else
+      begin
+        A := TAction.Create;
+        A.Log := Log;
+        A.Fail := Op.Items[4].StringValue = 'fail';
+        EnterCriticalSection(Lock);
+        Actions.Add(A);
+        LeaveCriticalSection(Lock);
+        Put(Name, Kind, TThrBarrier.Create(Op.Items[3].IntValue, @A.Act,
+          ArgTime(Op, 5, THR_NONE)));
+      end;
+    end
+    else if Kind = 'local' then
+      Put(Name, Kind, TThrLocal.Create);
+  end
+  else if K = 'call' then
+    Result := CallOp(Op, Log)
+  else if K = 'thread' then
+    MakeThread(Op.Items[1].StringValue, Op.Items[2], Op.Items[3])
+  else if K = 'timer' then
+  begin
+    B := TBody.Create;
+    B.S := Self;
+    B.Body := Op.Items[3];
+    B.Log := TLog.Create;
+    EnterCriticalSection(Lock);
+    Bodies.Add(B);
+    TLogs.AddObject(Op.Items[1].StringValue, B.Log);
+    LeaveCriticalSection(Lock);
+    T := TThrTimer.CreateTimer(ArgTime(Op, 2, 0), @B.Go);
+    Put(Op.Items[1].StringValue, 'thread', T);
+    EnterCriticalSection(Lock);
+    Threads.Add(Op.Items[1].StringValue);
+    LeaveCriticalSection(Lock);
+  end
+  else if K = 'start' then
+    TThrThread(Obj(Op.Items[1].StringValue)).Start
+  else if K = 'join' then
+    TThrThread(Obj(Op.Items[1].StringValue)).Join(ArgTime(Op, 2, THR_NONE))
+  else if K = 'alive' then
+    Result := VBool(TThrThread(Obj(Op.Items[1].StringValue)).IsAlive)
+  else if K = 'tinfo' then
+  begin
+    T := TThrThread(Obj(Op.Items[1].StringValue));
+    Result := 'T:' + T.Name + ':' + BoolRepr(T.Daemon) + ':' +
+      BoolRepr(T.Ident = 0) + ':' + BoolRepr(T.NativeId = 0) + ':' +
+      Norm(T.Repr, T);
+  end
+  else if K = 'setname' then
+    TThrThread(Obj(Op.Items[1].StringValue)).Name := Op.Items[2].StringValue
+  else if K = 'setdaemon' then
+    TThrThread(Obj(Op.Items[1].StringValue)).Daemon := Op.Items[2].BoolValue
+  else if K = 'cancel' then
+    TThrTimer(Obj(Op.Items[1].StringValue)).Cancel
+  else if K = 'current' then
+    Result := 'V:' + ThreadingCurrentThread.Name
+  else if K = 'count' then
+    Result := 'V:' + IntToStr(ThreadingActiveCount)
+  else if K = 'enum' then
+    Result := 'V:' + SortedNames(ThreadingEnumerate)
+  else if K = 'main' then
+    Result := 'V:' + ThreadingMainThread.Name + ':' +
+      Norm(ThreadingMainThread.Repr, ThreadingMainThread)
+  else if K = 'ident' then
+  begin
+    T := ThreadingCurrentThread;
+    Result := 'V:' + BoolRepr(ThreadingGetIdent = T.Ident) + ':' +
+      BoolRepr(ThreadingGetNativeId = T.NativeId);
+  end
+  else if K = 'stack' then
+  begin
+    if Op.Items[1].Kind = jkNull then
+      Result := 'V:' + IntToStr(ThreadingStackSize)
+    else
+      Result := 'V:' + IntToStr(ThreadingStackSize(Op.Items[1].IntValue));
+  end
+  else if K = 'hook' then
+  begin
+    S := Op.Items[1].StringValue;
+    if S = 'default' then
+      ThreadingExceptHook := @ThreadingDefaultExceptHook
+    else if S = 'none' then
+      ThreadingExceptHook := nil
+    else if S = 'record' then
+      ThreadingExceptHook := @RecordHook
+    else
+      ThreadingExceptHook := @RaisingHook;
+  end
+  else if K = 'raise' then
+  begin
+    if Op.Items[2].Kind = jkNull then
+      Msg := ''
+    else
+      Msg := Op.Items[2].StringValue;
+    raise EThreadingError.CreatePy(Op.Items[1].StringValue, Msg);
+  end
+  else if K = 'sig' then
+    TThrEvent(Obj(Op.Items[1].StringValue)).SetEvent
+  else if K = 'waitev' then
+    TThrEvent(Obj(Op.Items[1].StringValue)).Wait
+  else if K = 'waitn' then
+  begin
+    { until the barrier holds n waiters (orders the arrivals) }
+    while TThrBarrier(Obj(Op.Items[1].StringValue)).NWaiting <
+      Op.Items[2].IntValue do
+      Sleep(1);
+  end
+  else if K = 'joinmain' then
+    ThreadingMainThread.Join
+  else if K = 'joincur' then
+    ThreadingCurrentThread.Join
+  else
+    raise Exception.Create('unknown op ' + K);
+end;
+
+procedure TSession.RunOp(const Op: TJsonValue; Log: TLog; Propagate: Boolean);
+var
+  R: string;
+begin
+  if Propagate then
+  begin
+    DoOp(Op, Log);
+    Exit;
+  end;
+  try
+    R := DoOp(Op, Log);
+  except
+    on E: TObject do
+      R := ErrText(E);
+  end;
+  if R <> '' then
+    Log.Add(R);
+end;
+
+function OptGet(const Opts: TJsonValue; const Key: string): TJsonValue;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Opts.Keys) do
+    if Opts.Keys[I] = Key then
+      Exit(Opts.Values[I]);
+  Result := JsonNull;
+end;
+
+procedure TSession.MakeThread(const Key: string; const Body, Opts: TJsonValue);
+var
+  B: TBody;
+  TName, AName: string;
+  D: TThrDaemon;
+  V: TJsonValue;
+  T: TThrThread;
+begin
+  B := TBody.Create;
+  B.S := Self;
+  B.Body := Body;
+  B.Log := TLog.Create;
+  EnterCriticalSection(Lock);
+  Bodies.Add(B);
+  TLogs.AddObject(Key, B.Log);
+  LeaveCriticalSection(Lock);
+  TName := '';
+  V := OptGet(Opts, 'target');
+  if V.Kind = jkString then
+    TName := V.StringValue;
+  AName := '';
+  V := OptGet(Opts, 'name');
+  if V.Kind = jkString then
+    AName := V.StringValue;
+  D := tdInherit;
+  V := OptGet(Opts, 'daemon');
+  if V.Kind = jkBool then
+    if V.BoolValue then
+      D := tdTrue
+    else
+      D := tdFalse;
+  T := TThrThread.CreateTarget(@B.Go, AName, D, TName);
+  Put(Key, 'thread', T);
+  EnterCriticalSection(Lock);
+  Threads.Add(Key);
+  LeaveCriticalSection(Lock);
+end;
+
+procedure RunGolden(N: Integer);
+var
+  Parts: TStringArray;
+  C, Ops: TJsonValue;
+  I: Integer;
+  Got: string;
+  Err: TStringStream;
+  T: TThrThread;
+  SavedHook: TThrExceptHook;
+begin
+  Parts := ThGoldens[N].Split([#1]);
+  C := JsonParse(Parts[0]);
+  Ops := JsonGet(C, 'ops');
+  Sess := TSession.Create;
+  Err := TStringStream.Create('');
+  ThreadingStderr := Err;
+  SavedHook := ThreadingExceptHook;
+  try
+    for I := 0 to High(Ops.Items) do
+      Sess.RunOp(Ops.Items[I], Sess.Main, False);
+    for I := 0 to Sess.Threads.Count - 1 do
+    begin
+      T := TThrThread(Sess.Obj(Sess.Threads[I]));
+      if T.IsAlive then
+        T.Join;
+    end;
+    Got := Sess.Main.Joined(#10);
+    for I := 0 to Sess.Threads.Count - 1 do
+    begin
+      if Got <> '' then
+        Got := Got + #10;
+      Got := Got + 'T:' + Sess.Threads[I] + ':' +
+        TLog(Sess.TLogs.Objects[Sess.TLogs.IndexOf(Sess.Threads[I])]).Joined('|');
+    end;
+    if Sess.Hooklog.FLines.Count > 0 then
+      Got := Got + #10 + Sess.Hooklog.Joined(#10);
+    if Got <> '' then
+      Got := Got + #10;
+    Got := Got + 'stderr=' + PythonReprStr(Err.DataString);
+  finally
+    ThreadingExceptHook := SavedHook;
+    ThreadingStderr := nil;
+    ThreadingStackSize(0);
+    Sess.Free;
+    Sess := nil;
+    Err.Free;
+  end;
+  CheckStr(Parts[1], Got, 'golden ' + IntToStr(N) + ' ' + Parts[0]);
+end;
+
+var
+  I, Only: Integer;
+begin
   PassCount := 0;
   FailCount := 0;
-  Rec := TRec.Create;
-  Rec.IdxCS := TCriticalSection.Create;
-  AddLog(Format('main %s cur=%s ident=%s count=%d enum=%s',
-    [ThreadingMainThread.Name,
-     BoolStr(ThreadingCurrentThread = ThreadingMainThread),
-     BoolStr(ThreadingGetIdent = ThreadingMainThread.Ident),
-     ThreadingActiveCount, EnumNames]));
-  T1 := TThreadObj.CreateWithTarget(@Rec.Noop);
-  T2 := TThreadObj.CreateWithTarget(@Rec.Noop);
-  AddLog(Format('names %s|%s daemon=%s',
-    [T1.Name, T2.Name, BoolStr(T1.Daemon)]));
-  T1.Start;
-  T2.Start;
-  T1.Join(-1);
-  T2.Join(-1);
-  try
-    T1.Start;
-    AddLog('alive ' + BoolStr(T1.IsAlive) + ' started-again-err=none');
-  except
-    on E: Exception do
-      AddLog('alive ' + BoolStr(T1.IsAlive) + ' started-again-err=' +
-        ErrName(E) + ' ' + E.Message);
-  end;
-  T1.Free;
-  T2.Free;
-  Lk := TLockObj.Create;
-  Rec.Lock := Lk;
-  Rec.Ev := TThreadEvent.Create;
-  Rec.ResList := nil;
-  AddLog(Format('lock1 %s locked=%s',
-    [BoolStr(Lk.Acquire(True, 1000)), BoolStr(Lk.Locked)]));
-  AddLog('lock2 ' + BoolStr(Lk.Acquire(False, 50)));
-  W := TThreadObj.CreateWithTarget(@Rec.TryLock);
-  W.Start;
-  Rec.Ev.SetEvent;
-  Sleep(50);
-  Lk.Release;
-  W.Join(-1);
-  W.Free;
-  AddLog('lock3 [' + Rec.ResList[0] + '] locked=' + BoolStr(Lk.Locked));
-  try
-    Lk.Release;
-    AddLog('rel-unlocked ok');
-  except
-    on E: Exception do
-      AddLog('rel-unlocked ERR ' + ErrName(E) + ' ' + E.Message);
-  end;
-  Lk.Free;
-  Rec.Ev.Free;
-  Rl := TRlockObj.Create;
-  AddLog(Format('rl %s %s owned=%s',
-    [BoolStr(Rl.Acquire(True, -1)), BoolStr(Rl.Acquire(False, 0)),
-     BoolStr(Rl.IsOwned)]));
-  Rl.Release;
-  Rl.Release;
-  AddLog('rl owned2=' + BoolStr(Rl.IsOwned));
-  try
-    Rl.Release;
-    AddLog('rl rel ok');
-  except
-    on E: Exception do
-      AddLog('rl rel ERR ' + ErrName(E) + ' ' + E.Message);
-  end;
-  Rl.Free;
-  Ev2 := TThreadEvent.Create;
-  AddLog(Format('ev %s %s', [BoolStr(Ev2.Wait(50)), BoolStr(Ev2.IsSet)]));
-  Ev2.SetEvent;
-  AddLog(Format('ev2 %s %s', [BoolStr(Ev2.Wait(0)), BoolStr(Ev2.IsSet)]));
-  Ev2.Clear;
-  AddLog('ev3 ' + BoolStr(Ev2.IsSet));
-  Ev2.Free;
-  Cond := TConditionObj.Create;
-  Rec.Cond := Cond;
-  Rec.Box := nil;
-  Rec.Got := nil;
-  W := TThreadObj.CreateWithTarget(@Rec.Consumer);
-  W.Start;
-  Cond.Acquire(True, -1);
-  SetLength(Rec.Box, 1);
-  Rec.Box[0] := 'first';
-  Cond.Notify(1);
-  Cond.Release;
-  while System.Length(Rec.Got) < 1 do
-    Sleep(1);
-  Cond.Acquire(True, -1);
-  SetLength(Rec.Box, 1);
-  Rec.Box[0] := 'second';
-  Cond.Notify(1);
-  Cond.Release;
-  W.Join(-1);
-  W.Free;
-  AddLog('cond got=' + ReprList(Rec.Got));
-  Cond.Free;
-  Rec.Cond := nil;
-  Sem := TSemaphoreObj.Create(1, True);
-  AddLog(Format('sem %s %s',
-    [BoolStr(Sem.Acquire(True, -1)), BoolStr(Sem.Acquire(False, 50))]));
-  Sem.Release;
-  try
-    Sem.Release;
-    AddLog('sem over ok');
-  except
-    on E: Exception do
-      AddLog('sem over ERR ' + ErrName(E) + ' ' + E.Message);
-  end;
-  Sem.Free;
-  Bar := TBarrier.Create(3);
-  Rec.Bar := Bar;
-  Rec.Idxs := nil;
-  T1 := TThreadObj.CreateWithTarget(@Rec.BarrierWait);
-  T2 := TThreadObj.CreateWithTarget(@Rec.BarrierWait);
-  W := TThreadObj.CreateWithTarget(@Rec.BarrierWait);
-  T1.Start;
-  T2.Start;
-  W.Start;
-  T1.Join(-1);
-  T2.Join(-1);
-  W.Join(-1);
-  AddLog(Format('barrier idxs=%s broken=%s nwaiting=%d',
-    [SortedIntsStr(Rec.Idxs), BoolStr(Bar.Broken), Bar.NWaiting]));
-  T1.Free;
-  T2.Free;
-  W.Free;
-  Bar.Free;
-  Bar2 := TBarrier.Create(2);
-  try
-    Bar2.Wait(200);
-    AddLog('bar2 no-raise');
-  except
-    on E: Exception do
-      AddLog(Format('bar2 ERR %s %s broken=%s',
-        [EBrokenName(E), PythonReprStr(E.Message), BoolStr(Bar2.Broken)]));
-  end;
-  try
-    Bar2.Wait(1000);
-    AddLog('bar2b no-raise');
-  except
-    on E: Exception do
-      AddLog(Format('bar2b ERR %s %s',
-        [EBrokenName(E), PythonReprStr(E.Message)]));
-  end;
-  Bar2.Reset;
-  AddLog(Format('bar2 reset broken=%s nw=%d',
-    [BoolStr(Bar2.Broken), Bar2.NWaiting]));
-  try
-    Bar0 := TBarrier.Create(0);
-    Bar0.Free;
-    AddLog('bar0 ok');
-  except
-    on E: Exception do
-      AddLog('bar0 ERR ' + ErrName(E) + ' ' + E.Message);
-  end;
-  Bar2.Free;
-  Rec.Fired := nil;
-  Tim := TTimer.Create(0.05, @Rec.TimerFire);
-  Tim.Start;
-  Tim.Join(-1);
-  AddLog('timer fired=' + ReprList(Rec.Fired));
-  Tim.Free;
-  Rec.Fired := nil;
-  Tim := TTimer.Create(0.05, @Rec.TimerFire);
-  Tim.Start;
-  Tim.Cancel;
-  Tim.Join(-1);
-  AddLog('timer cancel fired=' + ReprList(Rec.Fired));
-  Tim.Free;
-  Tl := TThreadLocalObj.Create;
-  Tl.SetValue('x', FutInt(1));
-  Tl.SetValue('main-dummy', FutInt(0));
-  Rec.Tl := Tl;
-  Rec.TlRes := nil;
-  W := TThreadObj.CreateWithTarget(@Rec.TLWorker);
-  W.Start;
-  W.Join(-1);
-  W.Free;
-  Tl.GetValue('x', V);
-  AddLog(Format('tl main=%d worker=[%s, %s]',
-    [V.I, Rec.TlRes[0], Rec.TlRes[1]]));
-  Tl.Free;
-  Rec.ExcLog := nil;
-  Th := TThreadObj.CreateWithTarget(@Rec.Boom);
-  Th.Start;
-  Th.Join(-1);
-  AddLog('exc ' + ReprList(Rec.ExcLog));
-  Th.Free;
-  Rec.Ev := TThreadEvent.Create;
-  Th := TThreadObj.CreateWithTarget(@Rec.Slow);
-  Th.Daemon := True;
-  Th.Start;
-  Ok := Th.Join(30);
-  AddLog(Format('daemon %s join30=%s alive=%s',
-    [BoolStr(Th.Daemon), 'None', BoolStr(Th.IsAlive)]));
-  try
-    Th.Daemon := False;
-    AddLog('daemonset ok');
-  except
-    on E: Exception do
-      AddLog('daemonset ERR ' + ErrName(E) + ' ' + E.Message);
-  end;
-  Rec.Ev.SetEvent;
-  Th.Join(-1);
-  Th.Free;
-  Rec.Ev.Free;
-  Lk2 := TLockObj.Create;
-  Cond2 := TConditionObj.CreateWithLock(Lk2);
-  Rec.Cond2 := Cond2;
-  Rec.Box2 := nil;
-  Rec.Got2 := nil;
-  W := TThreadObj.CreateWithTarget(@Rec.Consumer2);
-  W.Start;
-  Cond2.Acquire(True, -1);
-  SetLength(Rec.Box2, 1);
-  Rec.Box2[0] := 'v';
-  Cond2.Notify(1);
-  Cond2.Release;
-  W.Join(-1);
-  W.Free;
-  AddLog('cond2 got=' + ReprList(Rec.Got2));
-  Cond2.Free;
-  Lk2.Free;
-  Rec.Free;
-  if Acc <> 'main MainThread cur=True ident=True count=1 enum=[''MainThread'']' + Chr(10) + 'names Thread-1|Thread-2 daemon=False' + Chr(10) + 'alive False started-again-err=RuntimeError threads can only be started once' + Chr(10) + 'lock1 True locked=True' + Chr(10) + 'lock2 False' + Chr(10) + 'lock3 [True] locked=False' + Chr(10) + 'rel-unlocked ERR RuntimeError release unlocked lock' + Chr(10) + 'rl True True owned=True' + Chr(10) + 'rl owned2=False' + Chr(10) + 'rl rel ERR RuntimeError cannot release un-acquired lock' + Chr(10) + 'ev False False' + Chr(10) + 'ev2 True True' + Chr(10) + 'ev3 False' + Chr(10) + 'cond got=[''first'', ''second'']' + Chr(10) + 'sem True False' + Chr(10) + 'sem over ERR ValueError Semaphore released too many times' + Chr(10) + 'barrier idxs=[0, 1, 2] broken=False nwaiting=0' + Chr(10) + 'bar2 ERR BrokenBarrierError '''' broken=True' + Chr(10) + 'bar2b ERR BrokenBarrierError ''''' + Chr(10) + 'bar2 reset broken=False nw=0' + Chr(10) + 'bar0 ERR ValueError parties must be >= 1' + Chr(10) + 'timer fired=[''x'']' + Chr(10) + 'timer cancel fired=[]' + Chr(10) + 'tl main=1 worker=[False, 2]' + Chr(10) + 'exc [''ValueError kaboom'']' + Chr(10) + 'daemon True join30=None alive=True' + Chr(10) + 'daemonset ERR RuntimeError cannot set daemon status of active thread' + Chr(10) + 'cond2 got=[''v'']' then
-  begin
-    WriteLn('MISMATCH');
-    WriteLn(' exp=[', 'main MainThread cur=True ident=True count=1 enum=[''MainThread'']' + Chr(10) + 'names Thread-1|Thread-2 daemon=False' + Chr(10) + 'alive False started-again-err=RuntimeError threads can only be started once' + Chr(10) + 'lock1 True locked=True' + Chr(10) + 'lock2 False' + Chr(10) + 'lock3 [True] locked=False' + Chr(10) + 'rel-unlocked ERR RuntimeError release unlocked lock' + Chr(10) + 'rl True True owned=True' + Chr(10) + 'rl owned2=False' + Chr(10) + 'rl rel ERR RuntimeError cannot release un-acquired lock' + Chr(10) + 'ev False False' + Chr(10) + 'ev2 True True' + Chr(10) + 'ev3 False' + Chr(10) + 'cond got=[''first'', ''second'']' + Chr(10) + 'sem True False' + Chr(10) + 'sem over ERR ValueError Semaphore released too many times' + Chr(10) + 'barrier idxs=[0, 1, 2] broken=False nwaiting=0' + Chr(10) + 'bar2 ERR BrokenBarrierError '''' broken=True' + Chr(10) + 'bar2b ERR BrokenBarrierError ''''' + Chr(10) + 'bar2 reset broken=False nw=0' + Chr(10) + 'bar0 ERR ValueError parties must be >= 1' + Chr(10) + 'timer fired=[''x'']' + Chr(10) + 'timer cancel fired=[]' + Chr(10) + 'tl main=1 worker=[False, 2]' + Chr(10) + 'exc [''ValueError kaboom'']' + Chr(10) + 'daemon True join30=None alive=True' + Chr(10) + 'daemonset ERR RuntimeError cannot set daemon status of active thread' + Chr(10) + 'cond2 got=[''v'']', ']');
-    WriteLn(' got=[', Acc, ']');
-    Inc(FailCount);
-  end
+  Only := StrToIntDef(GetEnvironmentVariable('THCASE'), -1);
+  if Only >= 0 then
+    RunGolden(Only)
   else
-    Inc(PassCount);
-  WriteLn('passed: ', PassCount, ' failed: ', FailCount);
+    for I := 0 to ThGoldenCount - 1 do
+      RunGolden(I);
+  WriteLn(Format('Threading: %d passed, %d failed', [PassCount, FailCount]));
   if FailCount > 0 then
     Halt(1);
 end.
