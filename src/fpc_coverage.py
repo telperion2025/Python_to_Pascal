@@ -44,7 +44,7 @@ REPO_MODULES = {
     "weakref": ("Weakref", "subset", "ref/proxy/WeakMethod, WeakKeyDictionary/WeakValueDictionary/WeakSet and finalize for any TObject, whose destruction is noticed through its method table; no forwarding of members by proxies"),
     "code": ("Code", "subset", "compile_command classification + interactive interpreter/console over injected runner per NOTICE"),
     "inspect": ("Inspect", "subset", "Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE"),
-    "importlib": ("Importlib", "subset", "find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE"),
+    "importlib": ("Importlib", "subset", "the import system of Lib/importlib translated: specs, modules, loaders, finders, path hooks and caches, .pyc headers, LazyLoader, import_module, reload; running code needs the hooks ImportCompile and ImportExec; no metadata or resources"),
     "email": ("Email", "subset", "headers/addresses/dates/RFC2047/RFC2231-continuations/multipart/transfer-decode/building per NOTICE; defect collection gaps"),
     "http": ("Http/HttpClient/HttpServer", "subset", "HTTPStatus/HTTPMethod + cookies (Http); http.client over real sockets and TLS (HttpClient); http.server HTTPServer/ThreadingHTTPServer/BaseHTTPRequestHandler/SimpleHTTPRequestHandler (HttpServer); no http.cookiejar or CGIHTTPRequestHandler per NOTICE"),
     "dbm": ("Dbm", "subset", "dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE"),
@@ -152,7 +152,7 @@ REPO_MODULES = {
     "sysconfig": ("Sysconfig", "subset", "sysconfig.py translated: install schemes, get_paths/get_path, config vars with _init_posix/_init_non_posix, get_platform, _parse_makefile, parse_config_h, expand_makefile_vars; interpreter state behind host variables and hooks; 879 CPython goldens; no _osx_support/_aix_support"),
     "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
     "zipapp": ("ZipApp", "subset", "create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points"),
-    "zipimport": ("ZipImport", "subset", "zipimporter find_spec/get_source/get_data; no code execution; see NOTICE"),
+    "zipimport": ("ZipImport", "subset", "Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib"),
 }
 
 # Maturity: how far a caller can rely on a repo port today. Independent of
@@ -182,18 +182,15 @@ for _label, _mods in {
        inspect
         numbers
         sqlite3
-        typing wsgiref xml""",
-    "experimental": """importlib
-        zipimport""",
+        typing wsgiref xml
+        importlib zipimport""",
+    "experimental": "",
 }.items():
     for _m in _mods.split():
         MATURITY[_m] = _label
 
 # Why each experimental module is experimental (shown in the doc).
-EXPERIMENTAL_WHY = {
-    "importlib": "finds and reads modules; cannot execute Python",
-    "zipimport": "finds and reads modules in zips; cannot execute Python",
-}
+EXPERIMENTAL_WHY = {}
 
 # Repo units that are not ports of a stdlib module.
 SUPPORT_UNITS = [
@@ -401,13 +398,14 @@ def render() -> str:
         safe_notes = notes.replace("|", "\\|")
         maturity = MATURITY.get(module, "—") if module in REPO_MODULES else "—"
         lines.append(f"| `{module}` | {status} | {maturity} | {unit} | {safe_notes} | {evidence} |")
-    lines += [
-        "",
-        "## Why experimental",
-        "",
-        "| Python module | Reason |",
-        "| --- | --- |",
-    ]
+    if EXPERIMENTAL_WHY:
+        lines += [
+            "",
+            "## Why experimental",
+            "",
+            "| Python module | Reason |",
+            "| --- | --- |",
+        ]
     for module in sorted(EXPERIMENTAL_WHY):
         lines.append(f"| `{module}` | {EXPERIMENTAL_WHY[module]} |")
     lines += [

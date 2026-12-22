@@ -25,8 +25,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
 | solid | 109 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 13 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 2 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| usable | 15 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -112,7 +112,7 @@ Total inventoried public module names: **212**.
 | `idlelib` | out of scope | — | — | not currently targeted | curated scope |
 | `imaplib` | subset | solid | Imaplib | IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log | units/fpc + per-unit NOTICE/header |
 | `imghdr` | out of scope | — | — | not currently targeted | curated scope |
-| `importlib` | subset | experimental | Importlib | find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE | units/fpc + per-unit NOTICE/header |
+| `importlib` | subset | usable | Importlib | the import system of Lib/importlib translated: specs, modules, loaders, finders, path hooks and caches, .pyc headers, LazyLoader, import_module, reload; running code needs the hooks ImportCompile and ImportExec; no metadata or resources | units/fpc + per-unit NOTICE/header |
 | `inspect` | subset | usable | Inspect | Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
 | `io` | subset | solid | PyIO | translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO | units/fpc + per-unit NOTICE/header |
 | `ipaddress` | subset | solid | IpAddress | addresses, networks, interfaces; lazy iter/hosts/subnets, indexing, address arithmetic, collapse/summarize; Hi/Lo ints; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -246,16 +246,9 @@ Total inventoried public module names: **212**.
 | `xmlrpc` | subset | solid | XmlRpc | XmlRpc and XmlRpcServer: client.py and server.py translated: dumps, loads, Transport, SafeTransport, ServerProxy, MultiCall, the servers, documentation and CGI; own XML event parser after expat; struct keys are strings | units/fpc + per-unit NOTICE/header |
 | `zipapp` | subset | solid | ZipApp | create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points | units/fpc + per-unit NOTICE/header |
 | `zipfile` | subset | solid | ZipFileX | ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/lzma, zip64 read+write, ZipCrypto reads, extract; 1174 CPython goldens; no bzip2/Path/PyZipFile | units/fpc + per-unit NOTICE/header |
-| `zipimport` | subset | experimental | ZipImport | zipimporter find_spec/get_source/get_data; no code execution; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `zipimport` | subset | usable | ZipImport | Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib | units/fpc + per-unit NOTICE/header |
 | `zlib` | RTL already | — | zlib | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
 | `zoneinfo` | subset | solid | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; host TZPATH backend (no tzdata package) | units/fpc + per-unit NOTICE/header |
-
-## Why experimental
-
-| Python module | Reason |
-| --- | --- |
-| `importlib` | finds and reads modules; cannot execute Python |
-| `zipimport` | finds and reads modules in zips; cannot execute Python |
 
 ## Support units
 

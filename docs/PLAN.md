@@ -1294,6 +1294,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   nothing. Now there is a collector, translated from gcmodule.c, for
   objects that interfaces refer to: descendants of TGcObject. It frees the
   same cycles as CPython, in the same order.
+- **importlib and zipimport to usable** (2026-12-22): the old units found
+  modules and read them. Now the import system of CPython is translated:
+  modules, loaders, finders, hooks, caches, locks and .pyc files. They are
+  not solid, because Python code runs only in a program that brings an
+  interpreter (ImportCompile, ImportExec), and importlib.metadata and
+  importlib.resources are missing. No port is experimental any more.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

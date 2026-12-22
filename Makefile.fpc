@@ -61,6 +61,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/HttpClient/HttpClient \
     units/fpc/HttpServer/HttpServer \
     units/fpc/Imaplib/Imaplib \
+    units/fpc/Importlib/ImportKit \
     units/fpc/Importlib/Importlib \
     units/fpc/Inspect/Inspect \
     units/fpc/IpAddress/IpAddress \

@@ -26,7 +26,7 @@ This handover is for a Claude project. Put this doc in the project's knowledge, 
 | Measure | Value | Where it comes from |
 | --- | --- | --- |
 | Stdlib modules inventoried | 212 | `docs/FPC-COVERAGE.md` |
-| Repo ports with a maturity label | 124: 109 solid, 13 usable, 2 experimental | `src/fpc_coverage.py` |
+| Repo ports with a maturity label | 124: 109 solid, 15 usable, 0 experimental | `src/fpc_coverage.py` |
 | FPC RTL already covers | 13 modules | same |
 | Out of scope | 77 modules | same |
 | Units passing on Linux x64 and arm64 | all 138 | CI |
@@ -40,7 +40,7 @@ Maturity labels say how far a caller can rely on a port:
 - **usable**: tested against CPython, but a caller will meet API gaps or adaptations, thinner tests, or no Windows backend.
 - **experimental**: a model, core or binding without the piece most callers need, or very thin tests.
 
-An example of experimental: importlib cannot execute Python. The full reasons are in the coverage doc's "Why experimental" table.
+No port is experimental at present. When one is, the reason is in the coverage doc's "Why experimental" table. An example of usable: importlib is complete as an import system, but running Python code needs an interpreter that the program supplies.
 
 No unit is skipped on Windows.
 
