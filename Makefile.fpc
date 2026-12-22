@@ -110,6 +110,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Signal/Signal \
     units/fpc/Smtplib/Smtplib \
     units/fpc/SocketServer/SocketServer \
+    units/fpc/SocketX/SocketX \
     units/fpc/Sqlite3/Sqlite3 \
     units/fpc/Ssl/Ssl \
     units/fpc/Stat/Stat \
@@ -253,6 +254,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Signal \
     -Fu./units/fpc/Smtplib \
     -Fu./units/fpc/SocketServer \
+    -Fu./units/fpc/SocketX \
     -Fu./units/fpc/Sqlite3 \
     -Fu./units/fpc/Ssl \
     -Fu./units/fpc/Stat \

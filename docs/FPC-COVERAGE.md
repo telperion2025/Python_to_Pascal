@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 86 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 87 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 18 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 19 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 18 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -187,7 +187,7 @@ Total inventoried public module names: **212**.
 | `site` | out of scope | — | — | not currently targeted | curated scope |
 | `smtplib` | subset | experimental | Smtplib | SMTP client core over stream seam (EHLO/AUTH/sendmail); no socket/TLS/LMTP backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `sndhdr` | out of scope | — | — | not currently targeted | curated scope |
-| `socket` | subset | experimental | NetX + NetXSockets | Python-shaped API + real TCP/IPv4; no UDP/TLS; DNS + full socket deferred | units/fpc + per-unit NOTICE/header |
+| `socket` | subset | solid | SocketX | translation of socket.py and socketmodule.c: TCP, UDP, IPv6, Unix sockets, timeouts, makefile, name services; Linux and Windows | units/fpc + per-unit NOTICE/header |
 | `socketserver` | subset | experimental | SocketServer | TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `spwd` | out of scope | — | — | not currently targeted | curated scope |
 | `sqlite3` | subset | usable | Sqlite3 | DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -265,7 +265,6 @@ Total inventoried public module names: **212**.
 | `nntplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `poplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `smtplib` | protocol core over stream seams; no socket/TLS transport wired in |
-| `socket` | TCP/IPv4 only (NetX); no UDP/DNS/TLS; tests not CPython-recorded |
 | `socketserver` | 11 checks; POSIX only |
 | `ssl` | SSLContext configuration only; no TLS handshake; not on Windows |
 | `telnetlib` | own protocol/VT100 model; tests not CPython-recorded |
@@ -282,6 +281,7 @@ Repo units that are not ports of a stdlib module.
 | --- | --- | --- |
 | PyTypes | internal | shared value model (TJsonValue), errors, Windows stat/error helpers |
 | PyErrors | internal | Python's built-in exception classes, OSError errno mapping |
+| NetX + NetXSockets | usable | portable address and connection model with an in-memory and a TCP transport |
 | StreamX | usable | small in-memory byte buffer behind NetX and TelnetX |
 | TestKit | internal | test assertions used by every runner |
 | BigNum | usable | arbitrary-precision integers behind int/Fraction/Pickle |
