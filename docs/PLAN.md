@@ -1210,6 +1210,9 @@ required before breadth elsewhere but may be revisited when scheduled.
 - **ftplib to solid** (2026-12-22): Ftplib connects by itself, opens its
   data connections, and has FTP_TLS; goldens from CPython 3.12 against
   the scripted server. ServerKit can serve on ::1.
+- **imaplib to solid** (2026-12-22): Imaplib connects by itself, has
+  IMAP4_SSL and STARTTLS, and every command of the module; goldens from
+  CPython 3.12 against the scripted server.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

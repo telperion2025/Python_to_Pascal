@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 92 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 93 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 17 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 14 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 13 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -110,7 +110,7 @@ Total inventoried public module names: **212**.
 | `html` | subset | solid | Html | escape/unescape full table; byte-counted candidate limit | units/fpc + per-unit NOTICE/header |
 | `http` | subset | usable | Http | HTTPStatus/HTTPMethod + cookies + HTTPResponse parsing core over TStream; no HTTPConnection/server/cookiejar per NOTICE | units/fpc + per-unit NOTICE/header |
 | `idlelib` | out of scope | — | — | not currently targeted | curated scope |
-| `imaplib` | subset | experimental | Imaplib | IMAP4rev1 client core over stream seam (tagged/untagged/literal responses, APPEND/AUTHENTICATE/FETCH); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `imaplib` | subset | solid | Imaplib | IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log | units/fpc + per-unit NOTICE/header |
 | `imghdr` | out of scope | — | — | not currently targeted | curated scope |
 | `importlib` | subset | experimental | Importlib | find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE | units/fpc + per-unit NOTICE/header |
 | `inspect` | subset | usable | Inspect | Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
@@ -257,7 +257,6 @@ Total inventoried public module names: **212**.
 | `asyncio` | event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows |
 | `curses` | terminfo engine only: no terminal or window backend |
 | `gc` | counters/thresholds over a no-op collector model |
-| `imaplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `importlib` | finds and reads modules; cannot execute Python |
 | `locale` | C/POSIX locale only |
 | `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |

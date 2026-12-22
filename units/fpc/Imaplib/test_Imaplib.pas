@@ -1,13 +1,18 @@
 program test_Imaplib;
 
-{ Console test runner for Imaplib. Expected values from
-  real CPython 3.12 imaplib probed 2026-12-14 over
-  scripted fake-server streams. TZ is pinned to
+{ Console test runner for Imaplib. The steps in imaplib_goldens.inc talk to
+  the scripted server of ServerKit, as src/imaplib_goldens.py did in real
+  CPython 3.12. The cases over a TStream are from CPython 3.12 too, probed
+  2026-12-14 over scripted fake-server streams. TZ is pinned to
   UTC0 for the Internaldate2Tuple cases.
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, PyTypes, StringX, Imaplib;
+uses {$IFDEF UNIX} cthreads, {$ENDIF} SysUtils, Classes, PyTypes, PyErrors,
+  SocketX, Ssl, StringX, Binascii, TestKit, ServerKit, Imaplib;
+
+{$I imaplib_goldens.inc}
+
 { Pin the C runtime's time zone (the one Imaplib's localtime reads). }
 {$IFDEF WINDOWS}
 function c_putenv(s: PChar): Longint;
@@ -20,7 +25,6 @@ function c_setenv(name, value: PChar;
 procedure c_tzset; cdecl; external 'c' name 'tzset';
 {$ENDIF}
 var Acc: string;
-var PassCount, FailCount: Integer;
 var Cli: TIMAP4Client;
 var CliOK: Boolean;
 var Ctrl: TStringStream;
@@ -114,7 +118,7 @@ begin
   if E is EIMAP4ReadOnly then Result := 'readonly ' + E.Message
   else if E is EIMAP4Abort then Result := 'abort ' + E.Message
   else if E is EIMAP4Error then Result := 'error ' + E.Message
-  else if E is EIMAP4ValueError then Result := 'ValueError ' + E.Message
+  else if E is EPyValueError then Result := 'ValueError ' + E.Message
   else Result := 'Other ' + E.ClassName + ' ' + E.Message;
 end;
 procedure AddLog(const S: string);
@@ -212,6 +216,258 @@ begin
     ', tm_wday=' + IntToStr(P.WeekDay) +
     ', tm_yday=' + IntToStr(P.YearDay) +
     ', tm_isdst=' + IntToStr(P.IsDst) + ')';
+end;
+
+{ ---- steps recorded from CPython, against the server of ServerKit ---- }
+
+type
+  TPlayer = class
+  public
+    Answers: TStringArray;
+    procedure Print(const Line: string);
+    procedure Answer(const Challenge: string; out Response: string;
+      out Abort: Boolean);
+  end;
+
+var
+  Client: TIMAP4Client;
+  Player: TPlayer;
+  Checking, Strict: TSSLContext;
+
+{ replaces the time in front of each line, as the generator does }
+procedure TPlayer.Print(const Line: string);
+begin
+  KitPrint('  <time> ' + Copy(Line, 12, MaxInt));
+end;
+
+procedure TPlayer.Answer(const Challenge: string; out Response: string;
+  out Abort: Boolean);
+begin
+  KitPrint(BytesReprOf(Challenge));
+  Response := Answers[0];
+  Answers := Copy(Answers, 1, MaxInt);
+  Abort := Response = '*';
+end;
+
+procedure SetZone(const Zone: string);
+begin
+  {$IFDEF WINDOWS}
+  c_putenv(PChar('TZ=' + Zone));
+  {$ELSE}
+  c_setenv('TZ', PChar(Zone), 1);
+  {$ENDIF}
+  c_tzset;
+end;
+
+function ContextOf(const Kind: string): TSSLContext;
+begin
+  case Kind of
+    'check': Result := Checking;
+    'strict': Result := Strict;
+  else
+    Result := nil;
+  end;
+end;
+
+procedure DropClient;
+var
+  Was: TIMAP4Client;
+begin
+  ImapDefaultDebug := 0;
+  Was := Client;
+  Client := nil;
+  Was.Free;
+end;
+
+function About: string;
+var
+  I: Integer;
+begin
+  Result := Client.StateName + ' ' + BytesReprOf(Client.Welcome) + ' ' +
+    Client.ProtocolVersion + ' ';
+  for I := 0 to High(Client.CapabilitiesList) do
+  begin
+    if I > 0 then
+      Result := Result + ' ';
+    Result := Result + Client.CapabilitiesList[I];
+  end;
+end;
+
+function Shown(const R: TImapResult): string;
+begin
+  Result := '(' + PythonReprStr(R.Typ) + ', ' + ImapDataRepr(R.Data) + ')';
+end;
+
+function DateText(const S: string): string;
+var
+  P: TImapDateParts;
+begin
+  if Internaldate2Tuple(S, P) then
+    Result := Format('(%d, %d, %d, %d, %d, %d, %d, %d, %d)', [P.Year,
+      P.Month, P.Day, P.Hour, P.Minute, P.Second, P.WeekDay, P.YearDay,
+      P.IsDst])
+  else
+    Result := 'None';
+end;
+
+{ what makes a client, and the functions of the unit; False if Verb is
+  something else }
+function HandleNew(const Verb: string; const A: TStringArray;
+  out Answer: string): Boolean;
+const
+  Tags = 'BCDE';
+begin
+  Result := True;
+  Answer := 'None';
+  case Verb of
+    '':
+      DropClient;
+    'connect', 'connectany', 'connectssl', 'connectdebug':
+      begin
+        DropClient;
+        case Verb of
+          'connect':
+            Client := TIMAP4Client.Create(KitArg(A, 0, '127.0.0.1'), KitPort,
+              StrToFloat(KitArg(A, 1, '20')), Tags);
+          'connectany':
+            Client := TIMAP4Client.Create('', KitPort, TimeoutDefault, Tags);
+          'connectssl':
+            Client := TIMAP4SSLClient.Create(KitArg(A, 0, '127.0.0.1'),
+              KitPort, ContextOf(KitArg(A, 2)),
+              StrToFloat(KitArg(A, 1, '20')), Tags);
+        else
+          ImapDefaultDebug := StrToInt(A[0]);
+          Client := TIMAP4Client.Create('127.0.0.1', KitPort, 20, Tags);
+        end;
+        Answer := About;
+      end;
+    'tz': SetZone(A[0]);
+    'int2ap': Answer := BytesReprOf(Int2AP(StrToInt64(A[0])));
+    'parseflags': Answer := KitBytesList(ParseFlags(KitArg(A, 0)));
+    'todate': Answer := Time2Internaldate(StrToFloat(A[0]));
+    'todatetext': Answer := Time2Internaldate(KitArg(A, 0));
+    'fromdate': Answer := DateText(KitArg(A, 0));
+  else
+    Result := False;
+  end;
+end;
+
+{ the commands that give (typ, data) }
+function Run(const Verb: string; const A: TStringArray): TImapResult;
+var
+  Rest: TStringArray;
+begin
+  Rest := Copy(A, 1, MaxInt);
+  case Verb of
+    'append': Result := Client.Append(KitArg(A, 0), KitArg(A, 1),
+      KitArg(A, 2), KitArg(A, 3));
+    'auth':
+      begin
+        Player.Answers := Rest;
+        Result := Client.Authenticate(A[0], @Player.Answer);
+      end;
+    'capability': Result := Client.Capability;
+    'check': Result := Client.Check;
+    'close': Result := Client.CloseCmd;
+    'copy': Result := Client.CopyCmd(A[0], A[1]);
+    'create': Result := Client.CreateMailbox(A[0]);
+    'delete': Result := Client.DeleteMailbox(A[0]);
+    'deleteacl': Result := Client.DeleteAcl(A[0], A[1]);
+    'enable': Result := Client.Enable(A[0]);
+    'expunge': Result := Client.Expunge;
+    'fetch': Result := Client.Fetch(A[0], A[1]);
+    'getacl': Result := Client.GetAcl(A[0]);
+    'getannotation': Result := Client.GetAnnotation(A[0], A[1], A[2]);
+    'getquota': Result := Client.GetQuota(KitArg(A, 0));
+    'getquotaroot': Result := Client.GetQuotaRoot(A[0]);
+    'list': Result := Client.ListCmd(KitArg(A, 0, '""'), KitArg(A, 1, '*'));
+    'login': Result := Client.Login(A[0], A[1]);
+    'login_cram_md5': Result := Client.LoginCramMd5(A[0], A[1]);
+    'logout': Result := Client.Logout;
+    'lsub': Result := Client.Lsub(KitArg(A, 0, '""'), KitArg(A, 1, '*'));
+    'myrights': Result := Client.MyRights(A[0]);
+    'namespace': Result := Client.NamespaceCmd;
+    'noop': Result := Client.Noop;
+    'partial': Result := Client.Partial(A[0], A[1], A[2], A[3]);
+    'proxyauth': Result := Client.ProxyAuth(A[0]);
+    'readonly': Result := Client.Select(A[0], True);
+    'recent': Result := Client.Recent;
+    'rename': Result := Client.Rename(A[0], A[1]);
+    'response': Result := Client.Response(A[0]);
+    'search': Result := Client.Search(A[0], Rest);
+    'select': Result := Client.Select(KitArg(A, 0, 'INBOX'));
+    'setacl': Result := Client.SetAcl(A[0], A[1], A[2]);
+    'setannotation': Result := Client.SetAnnotation(A);
+    'setquota': Result := Client.SetQuota(A[0], A[1]);
+    'sort': Result := Client.Sort(A[0], A[1], Copy(A, 2, MaxInt));
+    'status': Result := Client.Status(A[0], A[1]);
+    'store': Result := Client.Store(A[0], A[1], A[2]);
+    'subscribe': Result := Client.Subscribe(A[0]);
+    'thread': Result := Client.ThreadCmd(A[0], A[1], Copy(A, 2, MaxInt));
+    'tls': Result := Client.StartTls(ContextOf(KitArg(A, 0)));
+    'uid': Result := Client.Uid(A[0], Rest);
+    'unsubscribe': Result := Client.Unsubscribe(A[0]);
+    'unselect': Result := Client.Unselect;
+    'xatom': Result := Client.Xatom(A[0], Rest);
+  else
+    Result.Typ := 'unknown verb';
+    Result.Data := nil;
+  end;
+end;
+
+function Handle(const Verb: string; const A: TStringArray): string;
+var
+  R: TImapResult;
+  Literal: string;
+begin
+  if HandleNew(Verb, A, Result) then
+    Exit;
+  Result := 'None';
+  case Verb of
+    'about':
+      Result := About + ' ' + KitBool(Client.IsReadonly) + ' ' +
+        KitBool(Client.Utf8Enabled);
+    'debug': Client.SetDebuglevel(StrToInt(A[0]));
+    'log': Client.PrintLog;
+    'literal': Client.SetLiteral(KitArg(A, 0));
+    'exit':
+      begin
+        Client.CloseWithLogout;
+        Result := Client.StateName;
+      end;
+    'big':
+      begin
+        R := Client.Fetch(A[0], A[1]);
+        Literal := R.Data[0].Literal;
+        Result := Format('%s %s %d %s ', [R.Typ, BytesReprOf(R.Data[0].Text),
+          Length(Literal), BytesReprOf(Copy(Literal, Length(Literal) - 2, 3))]);
+        Result := Result + ImapDataRepr(Copy(R.Data, 1, MaxInt));
+      end;
+  else
+    R := Run(Verb, A);
+    Result := Shown(R);
+  end;
+end;
+
+function ErrorText(E: Exception): string;
+begin
+  Result := '';
+  if E is EBinasciiError then
+    Result := 'Error: ' + E.Message;
+end;
+
+procedure RunGoldens;
+begin
+  DefaultFormatSettings.DecimalSeparator := '.';
+  Player := TPlayer.Create;
+  ImapDefaultOnDebug := @Player.Print;
+  Checking := CreateDefaultContext(PurposeServerAuth, '', '', KitCaCert);
+  Strict := CreateDefaultContext;
+  KitRun(STEPS, @Handle, @ErrorText);
+  ImapDefaultOnDebug := nil;
+  Strict.Free;
+  Checking.Free;
+  Player.Free;
 end;
 
 begin
@@ -1186,7 +1442,7 @@ begin
     end;
     AddLog('sent ' + HexOf(StrBytesOf(SentStream.DataString)));
   end;
-  Chk(Acc, 'welcome b''* OK Ready''' + Chr(10) + 'ERR error SSL support missing' + Chr(10) + 'sent 4241414130204341504142494c4954590d0a');
+  Chk(Acc, 'welcome b''* OK Ready''' + Chr(10) + 'ERR abort command: STARTTLS => socket error: EOF' + Chr(10) + 'sent 4241414130204341504142494c4954590d0a4241414131205354415254544c530d0a');
   if CliOK then
   begin
     try Cli.Shutdown; except on E: Exception do ; end;
@@ -1205,6 +1461,7 @@ begin
     '"09-Jun-1999 00:00:00 +0545"');
   Chk(Time2InternaldateParts(2000, 2, 29, 12, 0, 0, -3600),
     '"29-Feb-2000 12:00:00 -0100"');
+  RunGoldens;
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);
