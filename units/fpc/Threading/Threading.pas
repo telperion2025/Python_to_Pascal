@@ -63,7 +63,8 @@ unit Threading;
     unit. _shutdown runs in the unit's finalization.
   - Not ported: settrace/setprofile and their _all_threads and get
     variants (no interpreter tracing), the deprecated camelCase
-    aliases, fork support (_after_fork, _at_fork_reinit), _dangling.
+    aliases, _at_fork_reinit, _dangling. ThreadingAfterFork has to be
+    called by hand.
   - Programs using this unit must list cthreads first in their uses
     clause on UNIX (FPC requirement). }
 
@@ -372,6 +373,9 @@ function ThreadingStackSize: Int64; overload;
 function ThreadingStackSize(Size: Int64): Int64; overload;
 procedure ThreadingDefaultExceptHook(const Args: TThrExceptHookArgs);
 procedure ThreadingRegisterAtExit(Proc: TThrTarget);
+{ _after_fork(), for the child of a fork: the thread that called it is the
+  only one and becomes the main thread }
+procedure ThreadingAfterFork;
 procedure ThreadingShutdown;
 function ThreadingPyTypeOf(E: TObject): string;
 
@@ -2078,6 +2082,36 @@ begin
     PyRaise('RuntimeError', 'can''t register atexit after shutdown');
   SetLength(FAtExits, Length(FAtExits) + 1);
   FAtExits[High(FAtExits)] := Proc;
+end;
+
+procedure ThreadingAfterFork;
+var
+  T: TThrThread;
+begin
+  { the old locks may be held by threads that do not exist here }
+  FActiveLimboLock := TThrRLock.Create;
+  FShutdownLocksLock := TThrLock.Create;
+  InitCriticalSection(FLocalsLock);
+  FShutdownLocks := nil;
+  FShuttingDown := False;
+  MainThreadID := GetCurrentThreadId;
+  T := ActiveByIdent(ThreadingGetIdent);
+  FActive := nil;
+  FLimbo := nil;
+  FDummies := nil;
+  if T = nil then
+    T := TThrMainThread.CreateMain
+  else
+  begin
+    T.SetNativeId;
+    if T.FTStateLock = nil then
+    begin
+      T.FTStateLock := TThrLock.Create;
+      T.FTStateLock.Acquire;
+    end;
+    SetActive(T);
+  end;
+  FMainThread := T;
 end;
 
 procedure ThreadingShutdown;

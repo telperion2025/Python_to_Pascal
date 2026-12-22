@@ -575,6 +575,8 @@ var
   LogRaiseExceptions: Boolean = True;
   LogThreads: Boolean = True;
   LogMultiprocessing: Boolean = True;
+  { multiprocessing.current_process().name, set by that unit }
+  LogCurrentProcessName: function: string = nil;
   LogProcesses: Boolean = True;
   LogAsyncioTasks: Boolean = True;
   { sys.stderr for StreamHandler(None), lastResort and handleError;
@@ -690,6 +692,10 @@ procedure LogDisable(ALevel: Integer = LOG_CRITICAL); overload;
 procedure LogDisable(const LevelName: string); overload;
 procedure LogShutdown;
 procedure LogCaptureWarnings(Capture: Boolean);
+{ _after_at_fork_child_reinit_locks: a program that forks with threads calls
+  the first one before and the second one after it in both processes }
+procedure LogBeforeFork;
+procedure LogAfterFork(InChild: Boolean);
 { Restores the module to its import-time state (fresh manager and root
   at WARNING, default level names, factory and logger class, no
   disable, lastResort restored). Not CPython API; for tests. }
@@ -754,6 +760,26 @@ end;
 procedure ReleaseLock;
 begin
   LeaveCriticalSection(FLock);
+end;
+
+procedure LogBeforeFork;
+begin
+  AcquireLock;
+end;
+
+procedure LogAfterFork(InChild: Boolean);
+var
+  I: Integer;
+begin
+  if InChild then
+  begin
+    { the old locks may be held by threads that do not exist here }
+    InitCriticalSection(FLock);
+    for I := 0 to High(FHandlerList) do
+      FHandlerList[I].CreateLock;
+  end
+  else
+    ReleaseLock;
 end;
 
 procedure PyRaise(const PyType, Msg: string);
@@ -2082,6 +2108,8 @@ begin
   end;
   if not LogMultiprocessing then
     Result.ProcessNameIsNone := True
+  else if Assigned(LogCurrentProcessName) then
+    Result.ProcessName := LogCurrentProcessName()
   else
     Result.ProcessName := 'MainProcess';
   if LogProcesses then

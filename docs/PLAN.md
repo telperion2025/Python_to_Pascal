@@ -1253,6 +1253,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   package is translated with its tasks, locks, queues, groups, transports,
   TLS, streams, datagrams and subprocesses. 1134 programs give the same logs
   as in CPython.
+- **multiprocessing to solid** (2026-12-22): Multiprocessing had fork and
+  pipes. Now it is translated with spawn, Windows, locks, queues, shared
+  memory, pools and managers. 185 programs give the same logs as in CPython.
+  Re read freed memory in a class like `[\w]`; found by valgrind and fixed.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

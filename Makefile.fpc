@@ -304,7 +304,6 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/extras/TorchX \
     -Fu./units/extras/WebServerX \
     -Fu./units/extras/YamlX \
-    -Fu$(UNITSDIR)/fcl-base \
     -Fu$(UNITSDIR)/fcl-image \
     -Fu$(UNITSDIR)/fcl-process \
     -Fu$(UNITSDIR)/fcl-web \

@@ -1,0 +1,1379 @@
+{ process.py, context.py, spawn.py and the popen modules }
+
+const
+  SPAWN_OPTION = '--multiprocessing-fork';
+
+type
+  { _children; a process whose object was freed is still joined at the end }
+  TChild = record
+    Proc: TMpProcess;
+    Popen: TMpPopen;
+    Name: string;
+    Daemon: Boolean;
+  end;
+
+var
+  CurrentProcess: TMpProcess = nil;
+  ParentProcess: TMpParentProcess = nil;
+  ProcessCounter: Integer = 1;
+  Children: array of TChild;
+  { a spawned process that has not got its work yet }
+  Inheriting: Boolean = False;
+  InForkedChild: Boolean = False;
+  ForkContext, SpawnContext, DefaultContext: TMpContext;
+  { the name of the start method of the default context, '' if not chosen }
+  ActualMethod: string = '';
+  Executable: string = '';
+
+procedure PoolWorker(const Args: TPickleValue); forward;
+procedure DropStates(const Address: TPickleValue); forward;
+
+{ ---- contexts ---- }
+
+function PlatformMethod: string;
+begin
+  {$IF DEFINED(WINDOWS) OR DEFINED(DARWIN)}
+  Result := 'spawn';
+  {$ELSE}
+  Result := 'fork';
+  {$ENDIF}
+end;
+
+function MpGetContext(const Method: string): TMpContext;
+begin
+  if Method = '' then
+    Exit(DefaultContext);
+  if Method = 'spawn' then
+    Exit(SpawnContext);
+  {$IFDEF UNIX}
+  if Method = 'fork' then
+    Exit(ForkContext);
+  {$ENDIF}
+  raise EPyValueError.Create('cannot find context for ' +
+    PythonReprStr(Method));
+end;
+
+function MpGetStartMethod(AllowNone: Boolean): string;
+begin
+  if (ActualMethod = '') and not AllowNone then
+    ActualMethod := PlatformMethod;
+  Result := ActualMethod;
+end;
+
+procedure MpSetStartMethod(const Method: string; Force: Boolean);
+begin
+  if (ActualMethod <> '') and not Force then
+    raise EPyRuntimeError.Create('context has already been set');
+  if Method <> '' then
+    MpGetContext(Method);
+  ActualMethod := Method;
+end;
+
+function MpGetAllStartMethods: TStringArray;
+begin
+  {$IFDEF WINDOWS}
+  Result := ['spawn'];
+  {$ELSE}
+  if PlatformMethod = 'fork' then
+    Result := ['fork', 'spawn']
+  else
+    Result := ['spawn', 'fork'];
+  {$ENDIF}
+end;
+
+procedure MpSetExecutable(const Path: string);
+begin
+  Executable := Path;
+end;
+
+function MpGetExecutable: string;
+begin
+  Result := Executable;
+  if Result = '' then
+    Result := ParamStr(0);
+end;
+
+function TMpContext.GetStartMethod: string;
+begin
+  Result := FName;
+  if Result = '' then
+    Result := MpGetStartMethod;
+end;
+
+function IsForkContext(ACtx: TMpContext): Boolean;
+begin
+  if ACtx = nil then
+    ACtx := DefaultContext;
+  Result := ACtx.StartMethod = 'fork';
+end;
+
+function TMpContext.NewProcess(ATarget: TMpProc; const AArgs: array of const;
+  const AName: string; ADaemon: TMpDaemon): TMpProcess;
+begin
+  Result := TMpProcess.Create(ATarget, AArgs, AName, ADaemon, Self);
+end;
+
+function TMpContext.NewLock: TMpLock;
+begin
+  Result := TMpLock.Create(Self);
+end;
+
+function TMpContext.NewRLock: TMpRLock;
+begin
+  Result := TMpRLock.Create(Self);
+end;
+
+function TMpContext.NewCondition(ALock: TMpSemLock): TMpCondition;
+begin
+  Result := TMpCondition.Create(ALock, Self);
+end;
+
+function TMpContext.NewSemaphore(Value: Integer): TMpSemaphore;
+begin
+  Result := TMpSemaphore.Create(Value, Self);
+end;
+
+function TMpContext.NewBoundedSemaphore(Value: Integer):
+  TMpBoundedSemaphore;
+begin
+  Result := TMpBoundedSemaphore.Create(Value, Self);
+end;
+
+function TMpContext.NewEvent: TMpEvent;
+begin
+  Result := TMpEvent.Create(Self);
+end;
+
+function TMpContext.NewBarrier(Parties: Integer; Action: TMpProc;
+  Timeout: Double): TMpBarrier;
+begin
+  Result := TMpBarrier.Create(Parties, Action, Timeout, Self);
+end;
+
+function TMpContext.NewQueue(MaxSize: Integer): TMpQueue;
+begin
+  Result := TMpQueue.Create(MaxSize, Self);
+end;
+
+function TMpContext.NewJoinableQueue(MaxSize: Integer): TMpJoinableQueue;
+begin
+  Result := TMpJoinableQueue.Create(MaxSize, Self);
+end;
+
+function TMpContext.NewSimpleQueue: TMpSimpleQueue;
+begin
+  Result := TMpSimpleQueue.Create(Self);
+end;
+
+function TMpContext.NewPool(Processes: Integer; Initializer: TMpProc):
+  TMpPool;
+begin
+  Result := TMpPool.Create(Processes, Initializer, [], 0, Self);
+end;
+
+function TMpContext.NewValue(TypeCode: Char; const Initial: TPickleValue):
+  TMpValue;
+begin
+  Result := TMpValue.Create(TypeCode, Initial, nil, Self);
+end;
+
+function TMpContext.NewArray(TypeCode: Char; const Initial: TPickleValue):
+  TMpArray;
+begin
+  Result := TMpArray.Create(TypeCode, Initial, nil, Self);
+end;
+
+function TMpContext.NewManager: TMpManager;
+begin
+  Result := TMpManager.Create(PickleNone, '', Self);
+  Result.Start;
+end;
+
+{ ---- the list of children ---- }
+
+function FindChild(P: TMpProcess): Integer;
+begin
+  for Result := 0 to High(Children) do
+    if Children[Result].Proc = P then
+      Exit;
+  Result := -1;
+end;
+
+procedure AddChild(P: TMpProcess);
+var
+  C: TChild;
+begin
+  C.Proc := P;
+  C.Popen := P.FPopen;
+  C.Name := P.Name;
+  C.Daemon := P.Daemon;
+  EnterCriticalSection(BaseLock);
+  SetLength(Children, Length(Children) + 1);
+  Children[High(Children)] := C;
+  LeaveCriticalSection(BaseLock);
+end;
+
+procedure TMpProcess.Discard;
+var
+  I: Integer;
+begin
+  EnterCriticalSection(BaseLock);
+  I := FindChild(Self);
+  if I >= 0 then
+    Delete(Children, I, 1);
+  LeaveCriticalSection(BaseLock);
+end;
+
+{ _cleanup: takes the finished ones out }
+procedure CleanupChildren;
+var
+  I: Integer;
+begin
+  EnterCriticalSection(BaseLock);
+  try
+    for I := High(Children) downto 0 do
+      if Children[I].Popen.Poll then
+      begin
+        if Children[I].Proc = nil then
+          Children[I].Popen.Free;
+        Delete(Children, I, 1);
+      end;
+  finally
+    LeaveCriticalSection(BaseLock);
+  end;
+end;
+
+function MpActiveChildren: TMpProcessArray;
+var
+  I: Integer;
+begin
+  CleanupChildren;
+  Result := nil;
+  EnterCriticalSection(BaseLock);
+  for I := 0 to High(Children) do
+    if Children[I].Proc <> nil then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Children[I].Proc;
+    end;
+  LeaveCriticalSection(BaseLock);
+end;
+
+function MpCurrentProcess: TMpProcess;
+begin
+  Result := CurrentProcess;
+end;
+
+function MpParentProcess: TMpParentProcess;
+begin
+  Result := ParentProcess;
+end;
+
+{$IFDEF UNIX}
+function c_sysconf(Name: LongInt): PtrInt; cdecl;
+  external 'c' name 'sysconf';
+{$ENDIF}
+
+function MpCpuCount: Integer;
+{$IFDEF UNIX}
+begin
+  Result := c_sysconf({$IFDEF LINUX}84{$ELSE}58{$ENDIF});
+{$ELSE}
+var
+  Info_: TSystemInfo;
+begin
+  GetSystemInfo(@Info_);
+  Result := Info_.dwNumberOfProcessors;
+{$ENDIF}
+  if Result < 1 then
+    raise EPyNotImplementedError.Create('cannot determine number of cpus');
+end;
+
+procedure MpExit(Code: Integer);
+var
+  E: EMpSystemExit;
+begin
+  E := EMpSystemExit.Create(IntToStr(Code));
+  E.Code := PickleInt(Code);
+  raise E;
+end;
+
+procedure MpExit(const Text: string);
+var
+  E: EMpSystemExit;
+begin
+  E := EMpSystemExit.Create(Text);
+  E.Code := PickleStr(Text);
+  raise E;
+end;
+
+{ ---- the end of a process ---- }
+
+procedure FlushStreams;
+begin
+  {$PUSH}{$I-}
+  Flush(Output);
+  Flush(StdErr);
+  Flush(ErrOutput);
+  IOResult;
+  {$POP}
+end;
+
+procedure ExitFunction;
+var
+  I: Integer;
+  List: array of TChild;
+begin
+  if Exiting then
+    Exit;
+  Exiting := True;
+  Info('process shutting down');
+  Debug('running all "atexit" finalizers with priority >= 0');
+  RunFinalizers(0);
+  CleanupChildren;
+  List := Copy(Children);
+  for I := 0 to High(List) do
+    if List[I].Daemon then
+    begin
+      Info('calling terminate() for daemon ' + List[I].Name);
+      List[I].Popen.Terminate;
+    end;
+  CleanupChildren;
+  List := Copy(Children);
+  for I := 0 to High(List) do
+  begin
+    Info('calling join() for process ' + List[I].Name);
+    List[I].Popen.Wait;
+  end;
+  CleanupChildren;
+  Debug('running the remaining "atexit" finalizers');
+  RunFinalizers(Low(Integer));
+end;
+
+{ ---- process objects ---- }
+
+procedure TMpProcess.Init(const AName: string; ADaemon: TMpDaemon;
+  ACtx: TMpContext);
+var
+  I: Integer;
+begin
+  FIdentity := Copy(CurrentProcess.FIdentity);
+  SetLength(FIdentity, Length(FIdentity) + 1);
+  FIdentity[High(FIdentity)] := InterlockedIncrement(ProcessCounter) - 1;
+  FAuthkey := CurrentProcess.FAuthkey;
+  FDaemon := CurrentProcess.FDaemon;
+  FParentPid := CurrentPid;
+  FParentName := CurrentProcess.FName;
+  if ACtx <> nil then
+    FStartMethod := ACtx.FName;
+  FName := AName;
+  if FName = '' then
+  begin
+    FName := PyType + '-';
+    for I := 0 to High(FIdentity) do
+    begin
+      if I > 0 then
+        FName := FName + ':';
+      FName := FName + IntToStr(FIdentity[I]);
+    end;
+  end;
+  if ADaemon <> mdInherit then
+    FDaemon := ADaemon = mdTrue;
+end;
+
+constructor TMpProcess.Create(const AName: string; ADaemon: TMpDaemon;
+  ACtx: TMpContext);
+begin
+  CreateTuple(nil, PickleTuple, AName, ADaemon, ACtx);
+end;
+
+constructor TMpProcess.Create(ATarget: TMpProc; const AArgs: array of const;
+  const AName: string; ADaemon: TMpDaemon; ACtx: TMpContext);
+begin
+  CreateTuple(ATarget, MpArgs(AArgs), AName, ADaemon, ACtx);
+end;
+
+constructor TMpProcess.CreateTuple(ATarget: TMpProc;
+  const AArgs: TPickleValue; const AName: string; ADaemon: TMpDaemon;
+  ACtx: TMpContext);
+begin
+  inherited Create;
+  Init(AName, ADaemon, ACtx);
+  FTarget := ATarget;
+  FArgs := AArgs;
+end;
+
+destructor TMpProcess.Destroy;
+var
+  I: Integer;
+begin
+  if FPopen <> nil then
+  begin
+    EnterCriticalSection(BaseLock);
+    I := FindChild(Self);
+    if (I >= 0) and not FPopen.Poll then
+    begin
+      { the list takes the running process over }
+      Children[I].Proc := nil;
+      Children[I].Daemon := FDaemon;
+      Children[I].Name := FName;
+    end
+    else
+    begin
+      Discard;
+      FPopen.Free;
+    end;
+    LeaveCriticalSection(BaseLock);
+  end;
+  inherited Destroy;
+end;
+
+function TMpProcess.PyType: string;
+begin
+  if FIsMain then
+    Result := '_MainProcess'
+  else if ClassType <> TMpProcess then
+    Result := ClassName
+  else if FStartMethod = 'fork' then
+    Result := 'ForkProcess'
+  else if FStartMethod = 'spawn' then
+    Result := 'SpawnProcess'
+  else
+    Result := 'Process';
+end;
+
+function TMpProcess.Method: string;
+begin
+  Result := FStartMethod;
+  if Result = '' then
+    Result := MpGetStartMethod;
+end;
+
+function TMpProcess.GetState: TPickleValue;
+var
+  Identity: TPickleValue;
+  I: Integer;
+begin
+  if SpawningPopen = nil then
+    raise EPyTypeError.Create('Pickling an AuthenticationString object is ' +
+      'disallowed for security reasons');
+  if ClassType <> TMpProcess then
+    raise EMpPicklingError.Create('Can''t pickle a process of class ' +
+      ClassName + ', which has its own Run');
+  Identity := PickleTuple;
+  for I := 0 to High(FIdentity) do
+    PickleListAppend(Identity, PickleInt(FIdentity[I]));
+  Result := PickleTuple;
+  PickleListAppend(Result, Identity);
+  PickleListAppend(Result, PickleStr(FName));
+  PickleListAppend(Result, PickleBool(FDaemon));
+  PickleListAppend(Result, MpBytes(FAuthkey));
+  PickleListAppend(Result, PickleInt(FParentPid));
+  PickleListAppend(Result, PickleStr(FParentName));
+  PickleListAppend(Result, PickleStr(FStartMethod));
+  PickleListAppend(Result, FunctionName(ProcCallable(FTarget)));
+  PickleListAppend(Result, FArgs);
+end;
+
+procedure TMpProcess.SetState(const State: TPickleValue);
+var
+  I: Integer;
+begin
+  SetLength(FIdentity, Length(State.Items[0].Items));
+  for I := 0 to High(FIdentity) do
+    FIdentity[I] := MpInt(State.Items[0].Items[I]);
+  FName := State.Items[1].StringValue;
+  FDaemon := State.Items[2].BoolValue;
+  FAuthkey := MpText(State.Items[3]);
+  FParentPid := MpInt(State.Items[4]);
+  FParentName := State.Items[5].StringValue;
+  FStartMethod := State.Items[6].StringValue;
+  FTarget := FunctionOf(State.Items[7]).Proc;
+  FArgs := State.Items[8];
+end;
+
+procedure TMpProcess.CheckClosed;
+begin
+  if FClosed then
+    raise EPyValueError.Create('process object is closed');
+end;
+
+procedure TMpProcess.Run;
+begin
+  if Assigned(FTarget) then
+    FTarget(FArgs);
+end;
+
+procedure CheckNotInheriting;
+begin
+  if Inheriting then
+    raise EPyRuntimeError.Create(LineEnding +
+      '        An attempt has been made to start a new process before the' +
+      LineEnding +
+      '        current process has finished its bootstrapping phase.' +
+      LineEnding + LineEnding +
+      '        This probably means that you are not using fork to start ' +
+      'your' + LineEnding +
+      '        child processes and that the program does not begin with' +
+      LineEnding +
+      '        MpFreezeSupport.' + LineEnding);
+end;
+
+procedure TMpProcess.Start;
+var
+  Fork: Boolean;
+begin
+  CheckClosed;
+  if FPopen <> nil then
+    raise EPyAssertionError.Create('cannot start a process twice');
+  if FParentPid <> CurrentPid then
+    raise EPyAssertionError.Create('can only start a process object ' +
+      'created by current process');
+  if CurrentProcess.FDaemon then
+    raise EPyAssertionError.Create('daemonic processes are not allowed to ' +
+      'have children');
+  CleanupChildren;
+  Fork := Method = 'fork';
+  if not Fork then
+    CheckNotInheriting;
+  FPopen := TMpPopen.Create(Self, Fork);
+  FArgs := PickleTuple;
+  FStarted := True;
+  AddChild(Self);
+end;
+
+procedure TMpProcess.Terminate;
+begin
+  CheckClosed;
+  if FPopen = nil then
+    raise EPyAttributeError.Create('''NoneType'' object has no attribute ' +
+      '''terminate''');
+  FPopen.Terminate;
+end;
+
+procedure TMpProcess.Kill;
+begin
+  CheckClosed;
+  if FPopen = nil then
+    raise EPyAttributeError.Create('''NoneType'' object has no attribute ' +
+      '''kill''');
+  FPopen.Kill;
+end;
+
+procedure TMpProcess.Join(Timeout: Double);
+begin
+  CheckClosed;
+  if FParentPid <> CurrentPid then
+    raise EPyAssertionError.Create('can only join a child process');
+  if FPopen = nil then
+    raise EPyAssertionError.Create('can only join a started process');
+  if FPopen.Wait(Timeout) then
+    Discard;
+end;
+
+function TMpProcess.IsAlive: Boolean;
+begin
+  CheckClosed;
+  if Self = CurrentProcess then
+    Exit(True);
+  if FParentPid <> CurrentPid then
+    raise EPyAssertionError.Create('can only test a child process');
+  if FPopen = nil then
+    Exit(False);
+  Result := not FPopen.Poll;
+  if not Result then
+    Discard;
+end;
+
+procedure TMpProcess.Close;
+begin
+  if FIsMain then
+    Exit;
+  if FPopen <> nil then
+  begin
+    if not FPopen.Poll then
+      raise EPyValueError.Create('Cannot close a process while it is still ' +
+        'running. You should first call join() or terminate().');
+    Discard;
+    FreeAndNil(FPopen);
+  end;
+  FClosed := True;
+end;
+
+procedure TMpProcess.SetDaemon(ADaemon: Boolean);
+begin
+  if FPopen <> nil then
+    raise EPyAssertionError.Create('process has already started');
+  FDaemon := ADaemon;
+end;
+
+function TMpProcess.GetExitCode(out Code: Integer): Boolean;
+begin
+  CheckClosed;
+  Code := 0;
+  Result := (FPopen <> nil) and FPopen.Poll;
+  if Result then
+    Code := FPopen.ReturnCode;
+end;
+
+function TMpProcess.ExitCode: Integer;
+begin
+  GetExitCode(Result);
+end;
+
+function TMpProcess.GetPid: Integer;
+begin
+  CheckClosed;
+  if Self = CurrentProcess then
+    Result := CurrentPid
+  else if FPopen = nil then
+    Result := 0
+  else
+    Result := FPopen.Pid;
+end;
+
+function TMpProcess.Sentinel: TMpHandle;
+begin
+  CheckClosed;
+  if FPopen = nil then
+    raise EPyValueError.Create('process not started');
+  Result := FPopen.FSentinel;
+end;
+
+function ExitCodeName(Code: Integer): string;
+begin
+  Result := IntToStr(Code);
+  if Code = -29 then
+    Result := '-SIGPOLL'
+  else if (Code < 0) and (SignalName(-Code) <> '') then
+    Result := '-' + SignalName(-Code);
+end;
+
+function TMpProcess.Repr: string;
+var
+  Status, Code: string;
+begin
+  Code := '';
+  if Self = CurrentProcess then
+    Status := 'started'
+  else if FClosed then
+    Status := 'closed'
+  else if FIsMain or (FParentPid <> CurrentPid) then
+    Status := 'unknown'
+  else if FPopen = nil then
+    Status := 'initial'
+  else if FPopen.Poll then
+  begin
+    Status := 'stopped';
+    Code := ' exitcode=' + ExitCodeName(FPopen.ReturnCode);
+  end
+  else
+    Status := 'started';
+  Result := '<' + PyType + ' name=' + PythonReprStr(FName);
+  if FPopen <> nil then
+    Result := Result + ' pid=' + IntToStr(FPopen.Pid);
+  if FIsMain then
+    Result := Result + ' parent=None '
+  else
+    Result := Result + ' parent=' + IntToStr(FParentPid) + ' ';
+  Result := Result + Status + Code;
+  if FDaemon then
+    Result := Result + ' daemon';
+  Result := Result + '>';
+end;
+
+procedure CloseStdin;
+{$IFDEF UNIX}
+var
+  Fd: LongInt;
+begin
+  fpClose(0);
+  Fd := fpOpen('/dev/null', O_RDONLY);
+  { it takes the lowest number, which is 0 }
+  if Fd > 0 then
+  begin
+    fpDup2(Fd, 0);
+    fpClose(Fd);
+  end;
+  TextRec(Input).BufPos := 0;
+  TextRec(Input).BufEnd := 0;
+end;
+{$ELSE}
+begin
+  {$PUSH}{$I-}
+  Assign(Input, 'NUL');
+  Reset(Input);
+  IOResult;
+  {$POP}
+end;
+{$ENDIF}
+
+function TMpProcess.Bootstrap(ParentSentinel: TMpHandle): Integer;
+var
+  Watched: TMpObject;
+begin
+  Result := 1;
+  try
+    try
+      if FStartMethod <> '' then
+        ActualMethod := FStartMethod;
+      ProcessCounter := 1;
+      Children := nil;
+      CloseStdin;
+      CurrentProcess := Self;
+      ParentProcess := TMpParentProcess.Create;
+      ParentProcess.FName := FParentName;
+      ParentProcess.FPid := FParentPid;
+      ParentProcess.FSentinel := ParentSentinel;
+      if InForkedChild then
+      begin
+        Exiting := False;
+        Finalizers := nil;
+        DropStates(PickleNone);
+        Watched := FirstWatched;
+        while Watched <> nil do
+        begin
+          Watched.AfterFork;
+          Watched := Watched.FNext;
+        end;
+      end;
+      Info('child process calling self.run()');
+      try
+        Run;
+        Result := 0;
+      finally
+        ExitFunction;
+      end;
+    except
+      on E: EMpSystemExit do
+        if E.Code.Kind = pkInt then
+          Result := MpInt(E.Code)
+        else
+        begin
+          WriteLn(StdErr, E.Message);
+          Result := 1;
+        end;
+      on E: Exception do
+      begin
+        Result := 1;
+        WriteLn(StdErr, 'Process ', FName, ':');
+        PrintExc(E);
+      end;
+    end;
+  finally
+    ThreadingShutdown;
+    Info('process exiting with exitcode ' + IntToStr(Result));
+    FlushStreams;
+  end;
+end;
+
+{ ---- the parent ---- }
+
+function TMpParentProcess.IsAlive: Boolean;
+var
+  Box: TMpHandleBox;
+begin
+  Box := TMpHandleBox.Create(FSentinel);
+  try
+    Result := MpWait([Box], 0) = nil;
+  finally
+    Box.Free;
+  end;
+end;
+
+procedure TMpParentProcess.Join(Timeout: Double);
+var
+  Box: TMpHandleBox;
+begin
+  Box := TMpHandleBox.Create(FSentinel);
+  try
+    MpWait([Box], Timeout);
+  finally
+    Box.Free;
+  end;
+end;
+
+function TMpParentProcess.Repr: string;
+begin
+  Result := '<_ParentProcess name=' + PythonReprStr(FName) +
+    ' parent=None unknown>';
+end;
+
+{ ---- what a spawned process gets ---- }
+
+{ get_preparation_data, and the process }
+function SpawnData(P: TMpProcess): TPickleValue;
+var
+  Level: Integer;
+begin
+  Level := -1;
+  if Logger <> nil then
+    Level := Logger.GetEffectiveLevel;
+  Result := MpArgs([LoggingToStderr, Level, MpGetStartMethod,
+    GetCurrentDir, TempDirectory, P]);
+end;
+
+function PrepareSpawned(const Data: TByteArray): TMpProcess;
+var
+  V: TPickleValue;
+begin
+  { the logger first, so that it sees the objects being made }
+  V := PickleLoads(Data);
+  if V.Items[0].BoolValue then
+    MpLogToStderr;
+  if MpInt(V.Items[1]) >= 0 then
+  begin
+    MpGetLogger;
+    Logger.SetLevel(Integer(MpInt(V.Items[1])));
+  end;
+  ActualMethod := V.Items[2].StringValue;
+  SetCurrentDir(V.Items[3].StringValue);
+  TempDirectory := V.Items[4].StringValue;
+  V := MpLoads(Data);
+  Result := TMpProcess(MpObj(V.Items[5]));
+end;
+
+{ ---- popen ---- }
+
+constructor TMpPopen.Create(P: TMpProcess; Fork: Boolean);
+begin
+  inherited Create;
+  FlushStreams;
+  FSentinel := -1;
+  FOther := -1;
+  {$IFDEF UNIX}
+  if Fork then
+    LaunchFork(P)
+  else
+    LaunchSpawn(P);
+  {$ELSE}
+  if Fork then
+    raise EPyValueError.Create('cannot find context for ''fork''');
+  Launch(P);
+  {$ENDIF}
+end;
+
+function TMpPopen.Poll: Boolean;
+begin
+  {$IFDEF UNIX}
+  Result := FHasReturnCode or PollFlag(WNOHANG);
+  {$ELSE}
+  Result := Wait(0);
+  {$ENDIF}
+end;
+
+{$IFDEF UNIX}
+procedure c_exit(Code: LongInt); cdecl; external 'c' name '_exit';
+{$ENDIF}
+
+{ Threads that still run must not see the units go away, which a program
+  does at its end. In Python they stop with the interpreter. }
+procedure EndSpawned(Code: Integer);
+begin
+  if ThreadingActiveCount > 1 then
+    {$IFDEF UNIX}
+    c_exit(Code);
+    {$ELSE}
+    TerminateProcess(GetCurrentProcess, DWORD(Code));
+    {$ENDIF}
+  Halt(Code);
+end;
+
+{$IFDEF UNIX}
+destructor TMpPopen.Destroy;
+begin
+  if FSentinel >= 0 then
+    fpClose(FSentinel);
+  if FOther >= 0 then
+    fpClose(FOther);
+  inherited Destroy;
+end;
+
+function TMpPopen.PollFlag(Flag: Integer): Boolean;
+var
+  Status: LongInt;
+  Got: TPid;
+begin
+  Status := 0;
+  repeat
+    Got := fpWaitPid(FPid, Status, Flag);
+  until (Got >= 0) or (fpGetErrno <> ESysEINTR);
+  if Got = FPid then
+  begin
+    if wifexited(Status) then
+      FReturnCode := wexitstatus(Status)
+    else
+      FReturnCode := -wtermsig(Status);
+    FHasReturnCode := True;
+  end;
+  { another thread may have been faster }
+  Result := FHasReturnCode;
+end;
+
+function TMpPopen.Wait(Timeout: Double): Boolean;
+var
+  Box: TMpHandleBox;
+begin
+  if FHasReturnCode then
+    Exit(True);
+  if not IsNone(Timeout) then
+  begin
+    Box := TMpHandleBox.Create(FSentinel);
+    try
+      if MpWait([Box], Timeout) = nil then
+        Exit(False);
+    finally
+      Box.Free;
+    end;
+    { the sentinel is closed a moment before the process is gone }
+    if Timeout = 0 then
+      Exit(PollFlag(WNOHANG));
+  end;
+  Result := PollFlag(0);
+end;
+
+procedure TMpPopen.SendSignal(Sig: Integer);
+var
+  Err: Integer;
+begin
+  if FHasReturnCode or (fpKill(FPid, Sig) = 0) then
+    Exit;
+  Err := fpGetErrno;
+  if (Err <> ESysESRCH) and not Wait(0.1) then
+    raise PyOSError(Err);
+end;
+
+procedure TMpPopen.Terminate;
+begin
+  SendSignal(SIGTERM);
+end;
+
+procedure TMpPopen.Kill;
+begin
+  SendSignal(SIGKILL);
+end;
+
+function TMpPopen.DuplicateForChild(H: TMpHandle): TMpHandle;
+begin
+  SetLength(FFds, Length(FFds) + 1);
+  FFds[High(FFds)] := H;
+  Result := H;
+end;
+
+function c_fork: LongInt; cdecl; external 'c' name 'fork';
+function c_execv(Path: PChar; Argv: PPChar): LongInt; cdecl;
+  external 'c' name 'execv';
+
+procedure TMpPopen.LaunchFork(P: TMpProcess);
+var
+  ParentR, ChildW, ChildR, ParentW: LongInt;
+  Code: Integer;
+  Threads: Boolean;
+begin
+  IgnoreSigPipe;
+  OpenPipe(ParentR, ChildW);
+  OpenPipe(ChildR, ParentW);
+  Code := 1;
+  Threads := IsMultiThread;
+  EnterCriticalSection(BaseLock);
+  LogBeforeFork;
+  FPid := c_fork;
+  if FPid = 0 then
+  begin
+    if Threads then
+      UseCHeap;
+    InitCriticalSection(BaseLock);
+    LogAfterFork(True);
+    InForkedChild := True;
+    try
+      ThreadingAfterFork;
+      fpClose(ParentR);
+      fpClose(ParentW);
+      Code := P.Bootstrap(ChildR);
+    except
+      Code := 1;
+    end;
+    c_exit(Code);
+  end;
+  Code := fpGetCErrno;
+  LogAfterFork(False);
+  LeaveCriticalSection(BaseLock);
+  fpClose(ChildW);
+  fpClose(ChildR);
+  FSentinel := ParentR;
+  FOther := ParentW;
+  if FPid < 0 then
+    raise PyOSError(Code);
+end;
+
+{ closes the descriptors from First to Last }
+procedure CloseRange(First, Last: LongInt);
+var
+  I: LongInt;
+begin
+  if First > Last then
+    Exit;
+  {$IFDEF LINUX}
+  if do_syscall(436, First, Last, 0) = 0 then
+    Exit;
+  {$ENDIF}
+  if Last > 65535 then
+    Last := 65535;
+  for I := First to Last do
+    fpClose(I);
+end;
+
+{ Starts the program with the descriptors Fds and nothing else. After the
+  fork only system calls are made. }
+function SpawnPassFds(const Path: string; const Args: array of string;
+  Fds: array of LongInt): Integer;
+var
+  Argv: array of PChar;
+  I, J, T, First, Err: LongInt;
+  ErrR, ErrW: LongInt;
+begin
+  Argv := nil;
+  SetLength(Argv, Length(Args) + 1);
+  for I := 0 to High(Args) do
+    Argv[I] := PChar(Args[I]);
+  OpenPipe(ErrR, ErrW);
+  Result := c_fork;
+  if Result = 0 then
+  begin
+    for I := 0 to High(Fds) do
+      fpFcntl(Fds[I], F_SETFD, 0);
+    { sort them, with the pipe for the error }
+    for I := 0 to High(Fds) - 1 do
+      for J := I + 1 to High(Fds) do
+        if Fds[J] < Fds[I] then
+        begin
+          T := Fds[I];
+          Fds[I] := Fds[J];
+          Fds[J] := T;
+        end;
+    First := 3;
+    for I := 0 to High(Fds) do
+    begin
+      if (ErrW >= First) and (ErrW < Fds[I]) then
+      begin
+        CloseRange(First, ErrW - 1);
+        First := ErrW + 1;
+      end;
+      CloseRange(First, Fds[I] - 1);
+      if Fds[I] >= First then
+        First := Fds[I] + 1;
+    end;
+    if ErrW >= First then
+    begin
+      CloseRange(First, ErrW - 1);
+      First := ErrW + 1;
+    end;
+    CloseRange(First, High(LongInt));
+    c_execv(PChar(Path), @Argv[0]);
+    Err := fpGetCErrno;
+    fpWrite(ErrW, Err, SizeOf(Err));
+    c_exit(255);
+  end;
+  Err := 0;
+  if Result < 0 then
+    Err := fpGetCErrno;
+  fpClose(ErrW);
+  if Result > 0 then
+  begin
+    repeat
+      I := fpRead(ErrR, Err, SizeOf(Err));
+    until (I >= 0) or (fpGetErrno <> ESysEINTR);
+    if I <> SizeOf(Err) then
+      Err := 0
+    else
+      fpWaitPid(Result, J, 0);
+  end;
+  fpClose(ErrR);
+  if Err <> 0 then
+    raise PyOSError(Err, PythonReprBytes(Path));
+end;
+
+procedure TMpPopen.LaunchSpawn(P: TMpProcess);
+var
+  Data: TByteArray;
+  ParentR, ChildW, ChildR, ParentW: LongInt;
+  Pipe: TMpStreamConnection;
+  Exe: string;
+begin
+  IgnoreSigPipe;
+  SpawningPopen := Self;
+  try
+    Data := MpDumps(SpawnData(P));
+  finally
+    SpawningPopen := nil;
+  end;
+  OpenPipe(ParentR, ChildW);
+  OpenPipe(ChildR, ParentW);
+  FSentinel := ParentR;
+  FOther := ParentW;
+  Exe := MpGetExecutable;
+  try
+    DuplicateForChild(ChildR);
+    DuplicateForChild(ChildW);
+    FPid := SpawnPassFds(Exe, [Exe, SPAWN_OPTION, 'pipe_handle=' +
+      IntToStr(ChildR)], FFds);
+  finally
+    fpClose(ChildR);
+    fpClose(ChildW);
+  end;
+  Pipe := TMpStreamConnection.Create(ParentW, False);
+  try
+    Pipe.SendBytes(Data);
+  finally
+    Pipe.FClosed := True;
+    Pipe.Free;
+  end;
+end;
+
+procedure RunSpawned(PipeHandle, ParentPid: Int64);
+var
+  Pipe: TMpStreamConnection;
+  P: TMpProcess;
+begin
+  Pipe := TMpStreamConnection.Create(PipeHandle, True, False);
+  P := PrepareSpawned(Pipe.RecvBytes);
+  Inheriting := False;
+  { the parent does not write more, so the pipe becomes readable when the
+    parent has ended }
+  Pipe.FClosed := True;
+  Pipe.Free;
+  SetCloseOnExec(PipeHandle);
+  EndSpawned(P.Bootstrap(PipeHandle) and $FF);
+end;
+{$ELSE}
+const
+  TERMINATE_CODE = $10000;
+
+destructor TMpPopen.Destroy;
+begin
+  if FSentinel <> -1 then
+    CloseHandle(THandle(FSentinel));
+  if FOther <> -1 then
+    CloseHandle(THandle(FOther));
+  inherited Destroy;
+end;
+
+function TMpPopen.Wait(Timeout: Double): Boolean;
+var
+  Msecs, Code: DWORD;
+begin
+  if FHasReturnCode then
+    Exit(True);
+  if IsNone(Timeout) then
+    Msecs := INFINITE
+  else if Timeout <= 0 then
+    Msecs := 0
+  else
+    Msecs := Trunc(Min(Timeout, 4e6) * 1000 + 0.5);
+  if WaitForSingleObject(THandle(FSentinel), Msecs) = WAIT_OBJECT_0 then
+  begin
+    Code := 0;
+    if not GetExitCodeProcess(THandle(FSentinel), Code) then
+      RaiseLastError;
+    if Code = TERMINATE_CODE then
+      FReturnCode := -15
+    else
+      FReturnCode := Integer(Code);
+    FHasReturnCode := True;
+  end;
+  Result := FHasReturnCode;
+end;
+
+procedure TMpPopen.Terminate;
+var
+  Err, Code: DWORD;
+begin
+  if FHasReturnCode or TerminateProcess(THandle(FSentinel), TERMINATE_CODE)
+    then
+    Exit;
+  Err := GetLastError;
+  Code := 0;
+  if (Err = ERROR_ACCESS_DENIED) and
+    GetExitCodeProcess(THandle(FSentinel), Code) and
+    (Code <> STILL_ACTIVE) then
+    Exit;
+  raise PyWindowsError(Err);
+end;
+
+procedure TMpPopen.Kill;
+begin
+  Terminate;
+end;
+
+function TMpPopen.DuplicateForChild(H: TMpHandle): TMpHandle;
+var
+  Copy_: THandle;
+begin
+  Copy_ := 0;
+  if not DuplicateHandle(GetCurrentProcess, THandle(H), THandle(FSentinel),
+    @Copy_, 0, False, DUPLICATE_SAME_ACCESS) then
+    RaiseLastError;
+  Result := TMpHandle(Copy_);
+end;
+
+procedure WritePipe(H: THandle; Buf: PByte; Size: SizeInt);
+var
+  N: DWORD;
+begin
+  while Size > 0 do
+  begin
+    N := 0;
+    if not win_WriteFile(H, Buf, Size, @N, nil) then
+      RaiseLastError;
+    Inc(Buf, N);
+    Dec(Size, N);
+  end;
+end;
+
+procedure TMpPopen.Launch(P: TMpProcess);
+var
+  R, W: THandle;
+  Exe, Command: string;
+  Startup: TStartupInfoA;
+  Process: TProcessInformation;
+  Data: TByteArray;
+begin
+  R := 0;
+  W := 0;
+  if not CreatePipe(R, W, nil, 0) then
+    RaiseLastError;
+  FOther := TMpHandle(R);
+  try
+    Exe := MpGetExecutable;
+    Command := Format('"%s" "%s" "parent_pid=%d" "pipe_handle=%d"', [Exe,
+      SPAWN_OPTION, CurrentPid, Int64(R)]);
+    Startup := Default(TStartupInfoA);
+    Startup.cb := SizeOf(Startup);
+    Process := Default(TProcessInformation);
+    if not CreateProcessA(PChar(Exe), PChar(Command), nil, nil, False, 0,
+      nil, nil, Startup, Process) then
+      RaiseLastError;
+    CloseHandle(Process.hThread);
+    FPid := Process.dwProcessId;
+    FSentinel := TMpHandle(Process.hProcess);
+    SpawningPopen := Self;
+    try
+      Data := MpDumps(SpawnData(P));
+    finally
+      SpawningPopen := nil;
+    end;
+    WritePipe(W, @Data[0], Length(Data));
+  finally
+    CloseHandle(W);
+  end;
+end;
+
+procedure RunSpawned(PipeHandle, ParentPid: Int64);
+const
+  PROCESS_DUP_HANDLE_ = $40;
+var
+  Parent, Pipe: THandle;
+  Data: TByteArray;
+  Got: DWORD;
+  Used: SizeInt;
+begin
+  Parent := OpenProcess(SYNCHRONIZE or PROCESS_DUP_HANDLE_, False,
+    ParentPid);
+  if Parent = 0 then
+    RaiseLastError;
+  Pipe := 0;
+  if not DuplicateHandle(Parent, THandle(PipeHandle), GetCurrentProcess,
+    @Pipe, 0, False, DUPLICATE_SAME_ACCESS) then
+    RaiseLastError;
+  { the parent closes its end after the data }
+  Data := nil;
+  Used := 0;
+  repeat
+    SetLength(Data, Used + 65536);
+    Got := 0;
+    if not win_ReadFile(Pipe, @Data[Used], 65536, @Got, nil) then
+      Break;
+    Inc(Used, Got);
+  until Got = 0;
+  CloseHandle(Pipe);
+  { the parent could not pickle the process and has raised that }
+  if Used = 0 then
+    Halt(1);
+  SetLength(Data, Used);
+  with PrepareSpawned(Data) do
+  begin
+    Inheriting := False;
+    EndSpawned(Bootstrap(TMpHandle(Parent)));
+  end;
+end;
+{$ENDIF}
+
+procedure MpFreezeSupport;
+var
+  I: Integer;
+  S: string;
+  PipeHandle, ParentPid: Int64;
+begin
+  if ParamStr(1) <> SPAWN_OPTION then
+    Exit;
+  PipeHandle := -1;
+  ParentPid := 0;
+  for I := 2 to ParamCount do
+  begin
+    S := ParamStr(I);
+    if Copy(S, 1, 12) = 'pipe_handle=' then
+      PipeHandle := StrToInt64(Copy(S, 13, MaxInt))
+    else if Copy(S, 1, 11) = 'parent_pid=' then
+      ParentPid := StrToInt64(Copy(S, 12, MaxInt));
+  end;
+  RunSpawned(PipeHandle, ParentPid);
+end;
+
+{ ---- start and end of the unit ---- }
+
+function CurrentProcessName: string;
+begin
+  Result := CurrentProcess.Name;
+end;
+
+procedure InitProcess;
+begin
+  CurrentProcess := TMpProcess.CreateBare;
+  CurrentProcess.FIsMain := True;
+  CurrentProcess.FName := 'MainProcess';
+  CurrentProcess.FAuthkey := ToText(SysRand.RandBytes(32));
+  ForkContext := TMpContext.Create;
+  ForkContext.FName := 'fork';
+  SpawnContext := TMpContext.Create;
+  SpawnContext.FName := 'spawn';
+  DefaultContext := TMpContext.Create;
+  Inheriting := ParamStr(1) = SPAWN_OPTION;
+  LogCurrentProcessName := @CurrentProcessName;
+  MpRegisterClass(TMpProcess);
+  MpRegister('_pool_worker', @PoolWorker);
+  MpRegisterClass(TMpSemaphore);
+  MpRegisterClass(TMpBoundedSemaphore);
+  MpRegisterClass(TMpLock);
+  MpRegisterClass(TMpRLock);
+  MpRegisterClass(TMpCondition);
+  MpRegisterClass(TMpEvent);
+  MpRegisterClass(TMpStreamConnection);
+  {$IFDEF WINDOWS}
+  MpRegisterClass(TMpPipeConnection);
+  {$ENDIF}
+  MpRegisterClass(TMpQueue);
+  MpRegisterClass(TMpJoinableQueue);
+  MpRegisterClass(TMpSimpleQueue);
+end;
+
+procedure DoneProcess;
+begin
+  ThreadingShutdown;
+  ExitFunction;
+  LogCurrentProcessName := nil;
+  if CurrentProcess.FIsMain then
+    FreeAndNil(CurrentProcess);
+  ForkContext.Free;
+  SpawnContext.Free;
+  DefaultContext.Free;
+end;
