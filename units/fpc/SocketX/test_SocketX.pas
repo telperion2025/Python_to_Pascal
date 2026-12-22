@@ -630,20 +630,26 @@ begin
   end;
 end;
 
+{ The resolver orders the families by the routes the machine has (RFC 6724),
+  so a host with IPv6 may put ::1 first. The goldens come from one without:
+  IPv4 first. Each family keeps its own order. }
 function TSession.ShowList(const L: TAddrInfoArray): string;
 var
   I: Integer;
+  V6: Boolean;
 begin
-  Result := '{';
-  for I := 0 to High(L) do
-  begin
-    if I > 0 then
-      Result := Result + ';';
-    Result := Result + '{' + IntToStr(L[I].Family) + ';' +
-      IntToStr(L[I].Kind) + ';' + IntToStr(L[I].Proto) + ';s:' +
-      Esc(L[I].CanonName) + ';' + ShowAddr(L[I].Addr) + '}';
-  end;
-  Result := Result + '}';
+  Result := '';
+  for V6 := False to True do
+    for I := 0 to High(L) do
+      if (L[I].Family = AF_INET6) = V6 then
+      begin
+        if Result <> '' then
+          Result := Result + ';';
+        Result := Result + '{' + IntToStr(L[I].Family) + ';' +
+          IntToStr(L[I].Kind) + ';' + IntToStr(L[I].Proto) + ';s:' +
+          Esc(L[I].CanonName) + ';' + ShowAddr(L[I].Addr) + '}';
+      end;
+  Result := '{' + Result + '}';
 end;
 
 function TSession.FunctionOp: string;
