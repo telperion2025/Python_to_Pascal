@@ -41,6 +41,9 @@ unit HttpServer;
   - _parsedate_tz turns an int beyond 64 bits into a failure; Python goes
     on, and then datetime() fails with OverflowError, which send_head
     catches all the same.
+  - On Windows send_head stats the file by its name, not by the fd of the
+    open file: an fd of PyIO is a Win32 handle there, which the fstat() of
+    Os does not take.
   - CGIHTTPRequestHandler (deprecated, and gone in 3.13) and the test()
     entry point of the command line are not here. }
 
@@ -1619,7 +1622,13 @@ begin
   end;
 
   try
+    { os.fstat(f.fileno()); on Windows the fd of PyIO is a Win32 handle,
+      which the fstat() of Os does not take, so the name is stat()ed }
+    {$IFDEF WINDOWS}
+    Fs := OsStat(APath);
+    {$ELSE}
     Fs := OsFstat(F.Fileno);
+    {$ENDIF}
     { Use browser cache if possible }
     if FHeaders.Contains('If-Modified-Since') and
       not FHeaders.Contains('If-None-Match') then
