@@ -1216,6 +1216,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   server (src/httpclient_goldens.py); ServerKit reads HTTP heads and
   hides its port in what it records. The stream-only response core left
   Http, with its tests. http stays usable until http.server is in.
+- **subprocess to solid** (2026-12-22): Subprocess rewritten as a
+  translation of Lib/subprocess.py, replacing the TProcess wrapper: Popen
+  with _get_handles/_execute_child for POSIX (fork, then child_exec of
+  _posixsubprocess.c with libc calls only) and Windows (CreateProcessW
+  with the handle list and environment block of _winapi.c), communicate
+  over a poll selector or reader threads, run/call/check_output, the
+  exceptions and CompletedProcess. 242 CPython steps with a child program
+  that the Pascal runner plays by re-running itself
+  (src/subprocess_goldens.py).
 - **http to solid** (2026-12-22): the new unit HttpServer translates
   Lib/http/server.py: HTTPServer, ThreadingHTTPServer,
   BaseHTTPRequestHandler and SimpleHTTPRequestHandler over SocketServer,
