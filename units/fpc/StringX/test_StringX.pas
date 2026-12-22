@@ -8,7 +8,7 @@ program test_StringX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, StringX;
+  SysUtils, PyTypes, Json, PyErrors, StringX;
 
 var
   PassCount, FailCount: Integer;
@@ -85,6 +85,34 @@ begin
     Result := Result + A[I].LiteralText + '|' +
       BoolToStr(A[I].HasField, True) + '|' + A[I].FieldName +
       '|' + A[I].FormatSpec + '|' + A[I].Conversion + ';';
+end;
+
+function Joined(const A: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + '/';
+    Result := Result + A[I];
+  end;
+end;
+
+function IntText(const S: string): string;
+var
+  V: Int64;
+begin
+  try
+    if PythonInt(S, V) then
+      Result := IntToStr(V)
+    else
+      Result := 'ValueError';
+  except
+    on E: EPyOverflowError do
+      Result := 'OverflowError';
+  end;
 end;
 
 begin
@@ -470,6 +498,28 @@ begin
   finally
     Fmt.Free;
   end;
+
+  { repr(bytes), bytes.split(), str.split(), int() }
+  CheckStr('b''a\\b\t\n\r\x00\x7f\xff''',
+    PythonReprBytes('a\b'#9#10#13#0#127#255), 'repr bytes');
+  CheckStr('b"it''s"', PythonReprBytes('it''s'), 'repr bytes quote');
+  CheckStr('b''it\''s"''', PythonReprBytes('it''s"'),
+    'repr bytes both quotes');
+  CheckStr('a/b'#28'c/d', Joined(PythonSplit(#9' a'#11'b'#28'c'#12'd ')),
+    'split of bytes');
+  CheckStr('a/b/c/d/e'#$C2#$A1, Joined(PythonSplit('a'#28'b'#$C2#$A0'c' +
+    #$E2#$80#$A8#$E3#$80#$80'd'#$C2#$85'e'#$C2#$A1, True)), 'split of str');
+  CheckStr('', Joined(PythonSplit(' ')), 'split of nothing');
+  CheckStr('12 -1000 5 -9223372036854775808 9223372036854775807',
+    IntText('12') + ' ' + IntText(' -1_000'#10) + ' ' + IntText('+005') +
+    ' ' + IntText('-9223372036854775808') + ' ' +
+    IntText('9223372036854775807'), 'int');
+  CheckStr('ValueError ValueError ValueError ValueError ValueError ' +
+    'ValueError', IntText('') + ' ' + IntText('_1') + ' ' + IntText('1_') +
+    ' ' + IntText('1__0') + ' ' + IntText('- 1') + ' ' + IntText('0x1'),
+    'int of no number');
+  CheckStr('OverflowError OverflowError', IntText('9223372036854775808') +
+    ' ' + IntText('-9223372036854775809'), 'int out of range');
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

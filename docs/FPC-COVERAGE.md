@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 89 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 91 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 16 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 18 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 16 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -154,7 +154,7 @@ Total inventoried public module names: **212**.
 | `pkgutil` | out of scope | — | — | not currently targeted | curated scope |
 | `platform` | subset | solid | Platform | platform.py translated: uname/processor, libc_ver, win32_ver/edition, mac_ver, architecture, _sys_version/python_*, platform(), os-release; host sources behind hooks; 1200 CPython goldens; no _wmi | units/fpc + per-unit NOTICE/header |
 | `plistlib` | subset | solid | PlistLib | XML + binary both directions; Int64 ints; tree values; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `poplib` | subset | experimental | Poplib | POP3 client core over stream seam (USER/PASS/STAT/LIST/RETR/APOP/CAPA); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `poplib` | subset | solid | Poplib | POP3 over sockets, POP3_SSL and STLS over Ssl, every command, APOP, capabilities, timeouts, debug output; CPython goldens against a scripted server | units/fpc + per-unit NOTICE/header |
 | `posix` | out of scope | — | — | not currently targeted | curated scope |
 | `posixpath` | subset | solid | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
 | `pprint` | subset | solid | PPrint | pformat/saferepr over the full value model (tuple/set/frozenset/bytes/bytearray/underscore_numbers) and TJsonValue; no collections/dataclass kinds; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -194,7 +194,7 @@ Total inventoried public module names: **212**.
 | `sre_compile` | out of scope | — | — | not currently targeted | curated scope |
 | `sre_constants` | out of scope | — | — | not currently targeted | curated scope |
 | `sre_parse` | out of scope | — | — | not currently targeted | curated scope |
-| `ssl` | subset | experimental | Ssl | SSLContext configuration semantics + constants (no TLS handshake backend) per NOTICE | units/fpc + per-unit NOTICE/header |
+| `ssl` | subset | solid | Ssl | SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3; needs its libraries at run time | units/fpc + per-unit NOTICE/header |
 | `stat` | subset | solid | Stat | mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE | units/fpc + per-unit NOTICE/header |
 | `statistics` | subset | solid | Statistics | incl. NormalDist; scope per NOTICE | units/fpc + per-unit NOTICE/header |
 | `string` | subset | solid | StringX | constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -263,10 +263,8 @@ Total inventoried public module names: **212**.
 | `locale` | C/POSIX locale only |
 | `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |
 | `nntplib` | protocol core over stream seams; no socket/TLS transport wired in |
-| `poplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `smtplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `socketserver` | 11 checks; POSIX only |
-| `ssl` | SSLContext configuration only; no TLS handshake; not on Windows |
 | `telnetlib` | own protocol/VT100 model; tests not CPython-recorded |
 | `traceback` | formats explicit frame records; cannot capture a live stack |
 | `weakref` | explicit-death model (Pascal has no tracing GC) |
@@ -284,6 +282,7 @@ Repo units that are not ports of a stdlib module.
 | NetX + NetXSockets | usable | portable address and connection model with an in-memory and a TCP transport |
 | StreamX | usable | small in-memory byte buffer behind NetX and TelnetX |
 | TestKit | internal | test assertions used by every runner |
+| ServerKit | internal | scripted server for network client tests |
 | BigNum | usable | arbitrary-precision integers behind int/Fraction/Pickle |
 | FormatX | usable | string builder + %-formatting subset |
 | HashMap | usable | insertion-ordered hash map behind CollectionsX |

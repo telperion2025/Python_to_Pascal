@@ -1,14 +1,18 @@
 program test_Poplib;
 
-{ Console test runner for Poplib. Expected values from
-  real CPython 3.12 poplib probed 2026-12-13 over
-  scripted fake-server streams.
+{ Console test runner for Poplib. The steps in poplib_goldens.inc talk to
+  the scripted server of ServerKit, as src/poplib_goldens.py did in real
+  CPython 3.12. The cases over a TStream, further down, are from
+  CPython 3.12 too, probed 2026-12-13.
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, PyTypes, StringX, Poplib;
+uses {$IFDEF UNIX} cthreads, {$ENDIF} SysUtils, Classes, PyTypes, PyErrors,
+  StringX, Ssl, TestKit, ServerKit, Poplib;
+
+{$I poplib_goldens.inc}
+
 var Acc: string;
-var PassCount, FailCount: Integer;
 var Cli: TPOP3Client;
 var Ctrl: TStringStream;
 var SentStream: TStringStream;
@@ -80,7 +84,7 @@ begin
     else if V = 13 then Result := Result + '\r'
     else if V = 9 then Result := Result + '\t'
     else if (V >= 32) and (V < 127) then Result := Result + Chr(V)
-    else Result := Result + Format('\x%02x', [V]);
+    else Result := Result + '\x' + LowerCase(IntToHex(V, 2));
   end;
   Result := Result + Q;
 end;
@@ -140,6 +144,135 @@ begin
     Result := Result + ']';
   end;
   Result := Result + '}';
+end;
+
+type
+  TPrinter = class
+    procedure Print(const Line: string);
+  end;
+
+var
+  Pop: TPOP3Client;
+  Printer: TPrinter;
+  Checking, Strict: TSSLContext;
+
+procedure TPrinter.Print(const Line: string);
+begin
+  KitPrint(Line);
+end;
+
+function LongText(const R: TPop3LongResult): string;
+begin
+  Result := Format('(%s, %d, %s, %s, %d)', [PythonReprBytes(R.Resp),
+    Length(R.Lines), PythonReprBytes(R.Lines[0]),
+    PythonReprBytes(R.Lines[High(R.Lines)]), R.Octets]);
+end;
+
+function ContextOf(const Kind: string): TSSLContext;
+begin
+  case Kind of
+    'check': Result := Checking;
+    'strict': Result := Strict;
+  else
+    Result := nil;
+  end;
+end;
+
+{ the numbers go through the Integer overloads }
+function Handle(const Verb: string; const A: TStringArray): string;
+var
+  Host: string;
+  Timeout: Double;
+  Count: Integer;
+  Size: Int64;
+  Was: TPOP3Client;
+begin
+  Result := '';
+  case Verb of
+    '':
+      begin
+        Was := Pop;
+        Pop := nil;
+        try
+          if Was <> nil then
+            Was.Close;
+        finally
+          Was.Free;
+        end;
+      end;
+    'connect', 'connectssl':
+      begin
+        Host := KitArg(A, 0, '127.0.0.1');
+        Timeout := StrToFloat(KitArg(A, 1, '20'));
+        if Verb = 'connect' then
+          Pop := TPOP3Client.Create(Host, KitPort, Timeout)
+        else
+          Pop := TPOP3SSLClient.Create(Host, KitPort, Timeout,
+            ContextOf(KitArg(A, 2)));
+        Pop.OnDebug := @Printer.Print;
+        Result := PythonReprBytes(Pop.GetWelcome);
+      end;
+    'debug':
+      Pop.SetDebuglevel(StrToInt(A[0]));
+    'encoding':
+      Pop.EncodingName := A[0];
+    'close':
+      begin
+        Pop.Close;
+        if Pop.Sock = nil then
+          Result := 'None';
+      end;
+    'getwelcome': Result := PythonReprBytes(Pop.GetWelcome);
+    'user': Result := PythonReprBytes(Pop.User(A[0]));
+    'pass_': Result := PythonReprBytes(Pop.Pass_(A[0]));
+    'stat':
+      begin
+        Pop.Stat(Count, Size);
+        Result := Format('(%d, %d)', [Count, Size]);
+      end;
+    'list':
+      if A = nil then
+        Result := LongRepr(Pop.ListAll)
+      else
+        Result := PythonReprBytes(Pop.ListOne(StrToInt(A[0])));
+    'uidl':
+      if A = nil then
+        Result := LongRepr(Pop.UidlAll)
+      else
+        Result := PythonReprBytes(Pop.UidlOne(StrToInt(A[0])));
+    'retr': Result := LongRepr(Pop.Retr(StrToInt(A[0])));
+    'long': Result := LongText(Pop.Retr(A[1]));
+    'top': Result := LongRepr(Pop.Top(StrToInt(A[0]), StrToInt(A[1])));
+    'dele': Result := PythonReprBytes(Pop.Dele(StrToInt(A[0])));
+    'noop': Result := PythonReprBytes(Pop.Noop);
+    'rset': Result := PythonReprBytes(Pop.Rset);
+    'quit': Result := PythonReprBytes(Pop.Quit);
+    'rpop': Result := PythonReprBytes(Pop.Rpop(A[0]));
+    'apop': Result := PythonReprBytes(Pop.Apop(A[0], A[1]));
+    'utf8': Result := PythonReprBytes(Pop.Utf8);
+    'capa': Result := CapsRepr(Pop.Capa);
+    'stls': Result := PythonReprBytes(Pop.Stls(ContextOf(KitArg(A, 0))));
+    'version':
+      if Pop.Sock is TSSLSocket then
+        Result := 'True ' + TSSLSocket(Pop.Sock).ServerHostname
+      else
+        raise EPyAttributeError.Create(
+          '''socket'' object has no attribute ''server_hostname''');
+  else
+    Result := 'unknown verb';
+  end;
+end;
+
+procedure RunGoldens;
+begin
+  DefaultFormatSettings.DecimalSeparator := '.';
+  Printer := TPrinter.Create;
+  Checking := CreateDefaultContext(PurposeServerAuth, '', '', KitCaCert);
+  Strict := CreateDefaultContext;
+  KitRun(STEPS, @Handle);
+  Strict.Free;
+  Checking.Free;
+  Printer.Free;
 end;
 
 begin
@@ -423,6 +556,7 @@ begin
   Ctrl.Free;
   SentStream.Free;
   Chk(Acc, 'welcome b''+OK ready''' + Chr(10) + 'ERR error_proto line too long' + Chr(10) + 'sent 535441540d0a');
+  RunGoldens;
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

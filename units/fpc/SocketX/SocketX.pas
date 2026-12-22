@@ -28,6 +28,7 @@ unit SocketX;
   - Descriptors are Integer on every platform (a Win64 SOCKET has 32
     significant bits). Exceptions are PyErrors classes plus EPyGaiError
     and EPyHError.
+  - TStreamSocket, which Python does not have, is a socket over a TStream.
   - The audit events and the ResourceWarning of an unclosed socket are
     not there. CPython ignores SIGPIPE for the process; this unit
     suppresses it for its own calls instead.
@@ -46,7 +47,7 @@ unit SocketX;
 interface
 
 uses
-  SysUtils, PyTypes, PyErrors, PyIO;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO;
 
 const
 {$IFDEF WINDOWS}
@@ -454,8 +455,6 @@ type
       HasFileno: Boolean);
     procedure InitObject(AFd, AFamily, AKind, AProto: Integer);
     procedure InternalSetBlocking(Block: Boolean);
-    function InternalSelect(Writing: Boolean; Interval: Int64;
-      Connecting: Boolean): Integer;
     procedure CallEx(Writing: Boolean; Call: TSockCall;
       Connecting: Boolean; ATimeout: Int64);
     function CallErr(Writing: Boolean; Call: TSockCall; Connecting: Boolean;
@@ -473,13 +472,20 @@ type
     function SendFileUseSendFile(AFile: TIOBase; Offset, Count: Int64;
       out Sent: Int64): Boolean;
     {$ENDIF}
-    function SendFileUseSend(AFile: TIOBase; Offset, Count: Int64): Int64;
     procedure CheckSendFileParams(AFile: TIOBase; Count: Int64);
   protected
     { _socket.socket.close, once no stream uses the socket }
     procedure RealClose; virtual;
     { the class name repr() shows }
     function PyClass: string; virtual;
+    { waits for the socket: 1 when Interval (nanoseconds, negative for no
+      limit) passed, -1 on an error, else 0 }
+    function InternalSelect(Writing: Boolean; Interval: Int64;
+      Connecting: Boolean): Integer;
+    { _sendfile_use_send }
+    function SendFileUseSend(AFile: TIOBase; Offset, Count: Int64): Int64;
+    { the timeout in nanoseconds, negative for None }
+    property TimeoutNs: Int64 read FTimeout;
   public
     { socket(family, type, proto); -1 picks the default }
     constructor Create(AFamily: Integer = -1; AKind: Integer = -1;
@@ -526,7 +532,7 @@ type
     function RecvStr(BufSize: SizeInt; Flags: Integer = 0): RawByteString;
     { recv_into; NBytes 0 fills the whole buffer }
     function RecvInto(var Buffer: TByteArray; NBytes: SizeInt = 0;
-      Flags: Integer = 0): SizeInt;
+      Flags: Integer = 0): SizeInt; virtual;
     function RecvFromBuf(Buf: PByte; Count: SizeInt; Flags: Integer;
       out Addr: TSockAddress): SizeInt; virtual;
     function RecvFrom(BufSize: SizeInt; out Addr: TSockAddress;
@@ -534,7 +540,7 @@ type
     function RecvFromStr(BufSize: SizeInt; out Addr: TSockAddress;
       Flags: Integer = 0): RawByteString;
     function RecvFromInto(var Buffer: TByteArray; out Addr: TSockAddress;
-      NBytes: SizeInt = 0; Flags: Integer = 0): SizeInt;
+      NBytes: SizeInt = 0; Flags: Integer = 0): SizeInt; virtual;
     { send(); the primitive under every write but sendmsg and sendto }
     function SendBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0):
       SizeInt; virtual;
@@ -553,14 +559,14 @@ type
     {$IFDEF LINUX}
     function SendMsg(const Buffers: array of TByteArray;
       const AncData: array of TControlMessage; Flags: Integer;
-      const Addr: TSockAddress): SizeInt;
+      const Addr: TSockAddress): SizeInt; virtual;
     function SendMsg(const Buffers: array of TByteArray): SizeInt;
     function RecvMsg(BufSize, AncBufSize: SizeInt; Flags: Integer;
       out AncData: TControlMessages; out MsgFlags: Integer;
-      out Addr: TSockAddress): TByteArray;
+      out Addr: TSockAddress): TByteArray; virtual;
     function RecvMsgInto(const Buffers: array of TSockBuffer;
       AncBufSize: SizeInt; Flags: Integer; out AncData: TControlMessages;
-      out MsgFlags: Integer; out Addr: TSockAddress): SizeInt;
+      out MsgFlags: Integer; out Addr: TSockAddress): SizeInt; virtual;
     {$ENDIF}
     {$IFDEF WINDOWS}
     { ioctl(control, option) }
@@ -591,6 +597,28 @@ type
     property Proto: Integer read FProto;
     { the _closed attribute: Close was called }
     property Closed: Boolean read FClosed;
+  end;
+
+  { FPC addition: a TStream in the place of a connected socket, for
+    another transport or for a test. It owns the stream, has no
+    descriptor and ignores the timeout. }
+  TStreamSocket = class(TPySocket)
+  private
+    FStream: TStream;
+    procedure NeedStream;
+  protected
+    procedure RealClose; override;
+  public
+    constructor Create(AStream: TStream);
+    destructor Destroy; override;
+    procedure Shutdown(How: Integer); override;
+    function RecvBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0):
+      SizeInt; override;
+    function SendBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0):
+      SizeInt; override;
+    procedure SendAllBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0);
+      override;
+    property Stream: TStream read FStream;
   end;
 
   { the raw stream under makefile() }
@@ -632,6 +660,9 @@ function UnixAddr(const Path: RawByteString): TSockAddress;
 function NoAddr: TSockAddress;
 function AddrRepr(const Addr: TSockAddress): string;
 function SameAddr(const A, B: TSockAddress): Boolean;
+
+{ time.monotonic_ns() }
+function MonotonicNs: Int64;
 
 { module functions }
 procedure SetDefaultTimeout(const Seconds: Double);
@@ -3016,6 +3047,58 @@ begin
     P.Protocol);
 end;
 {$ENDIF}
+
+{ ---- TStreamSocket ---- }
+
+constructor TStreamSocket.Create(AStream: TStream);
+begin
+  FStream := AStream;
+  InitObject(BadFd, AF_INET, SOCK_STREAM, 0);
+end;
+
+destructor TStreamSocket.Destroy;
+begin
+  FreeAndNil(FStream);
+  inherited Destroy;
+end;
+
+procedure TStreamSocket.NeedStream;
+begin
+  if FStream = nil then
+    raise PyOSError(PY_EBADF);
+end;
+
+procedure TStreamSocket.RealClose;
+begin
+  FreeAndNil(FStream);
+end;
+
+procedure TStreamSocket.Shutdown(How: Integer);
+begin
+  NeedStream;
+end;
+
+function TStreamSocket.RecvBuf(Buf: PByte; Count: SizeInt; Flags: Integer):
+  SizeInt;
+begin
+  NeedStream;
+  Result := FStream.Read(Buf^, Count);
+end;
+
+function TStreamSocket.SendBuf(Buf: PByte; Count: SizeInt; Flags: Integer):
+  SizeInt;
+begin
+  NeedStream;
+  Result := FStream.Write(Buf^, Count);
+end;
+
+procedure TStreamSocket.SendAllBuf(Buf: PByte; Count: SizeInt;
+  Flags: Integer);
+begin
+  NeedStream;
+  if Count > 0 then
+    FStream.WriteBuffer(Buf^, Count);
+end;
 
 { ---- makefile ---- }
 

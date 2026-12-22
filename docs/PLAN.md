@@ -1196,6 +1196,19 @@ required before breadth elsewhere but may be revisited when scheduled.
   semaphore, initializers and cancel_futures, SimpleQueue). 514 live
   CPython sessions (src/futures_goldens.py), plain and checked.
   concurrent promoted to solid.
+  **ssl 2026-12-22**: Ssl rewritten as a translation of Lib/ssl.py and
+  Modules/_ssl.c over OpenSSL: TLS sockets on SocketX, TLS over memory
+  BIOs, certificates, sessions, ALPN, SNI, client certificates,
+  callbacks, Windows stores. The old TSSLStream and WrapFd are gone;
+  use WrapSocket. 1,166 checks, most of them recorded from CPython with
+  three versions of OpenSSL. Now runs on Windows too.
+- **poplib to solid** (2026-12-22): Poplib connects by itself, over
+  SocketX, and speaks TLS (POP3_SSL, STLS) through Ssl; goldens from
+  CPython 3.12 against a scripted server. That server is the new
+  ServerKit (Pascal) and src/netscript.py (Python): the other network
+  clients are to be tested with the same pair. SocketX has a
+  TStreamSocket for a TStream in the place of a socket, StringX the
+  repr() and split() of bytes and int().
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

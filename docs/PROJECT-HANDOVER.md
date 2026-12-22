@@ -26,11 +26,11 @@ This handover is for a Claude project. Put this doc in the project's knowledge, 
 | Measure | Value | Where it comes from |
 | --- | --- | --- |
 | Stdlib modules inventoried | 212 | `docs/FPC-COVERAGE.md` |
-| Repo ports with a maturity label | 123: 89 solid, 16 usable, 18 experimental | `src/fpc_coverage.py` |
+| Repo ports with a maturity label | 123: 91 solid, 16 usable, 16 experimental | `src/fpc_coverage.py` |
 | FPC RTL already covers | 13 modules | same |
 | Out of scope | 77 modules | same |
-| Units passing on Linux x64 and arm64 | all 129 | CI |
-| Units passing on Windows x64 | 124, with 5 skipped | CI, `.github/scripts/windows_skip.txt` |
+| Units passing on Linux x64 and arm64 | all 135 | CI |
+| Units passing on Windows x64 | 131, with 4 skipped | CI, `.github/scripts/windows_skip.txt` |
 | Extras | ImageX, MarkdownX, PlotX, RequestsX, TerminalX, TorchX, WebServerX, YamlX | `units/extras` |
 | Examples | 8 demo programs, output diffed against `.expected` files | `examples/run_examples.sh` |
 
