@@ -62,6 +62,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/IpAddress/IpAddress \
     units/fpc/IterUtils/IterUtils \
     units/fpc/Json/Json \
+    units/fpc/LineCache/LineCache \
     units/fpc/Locale/Locale \
     units/fpc/Logging/Logging \
     units/fpc/LoggingConfig/LoggingConfig \
@@ -215,6 +216,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/IpAddress \
     -Fu./units/fpc/IterUtils \
     -Fu./units/fpc/Json \
+    -Fu./units/fpc/LineCache \
     -Fu./units/fpc/Locale \
     -Fu./units/fpc/Logging \
     -Fu./units/fpc/LoggingConfig \
