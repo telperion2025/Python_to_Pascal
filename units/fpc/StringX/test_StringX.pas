@@ -451,6 +451,26 @@ begin
   CheckStr('''' + #$E0#$A4#$85 + '''', PythonReprStr(#$E0#$A4#$85),
     'repr devanagari printable');
 
+  { tuples (FPC addition: PyTuple-tagged arrays), as CPython 3.12.13:
+    repr((1,)), repr(()), repr((1, 'a')), str((None,)) }
+  CheckStr('(1,)', PythonReprOf(PyTuple([JsonInt(1)])), 'repr 1-tuple');
+  CheckStr('()', PythonReprOf(PyTuple([])), 'repr empty tuple');
+  CheckStr('(1, ''a'')', PythonReprOf(PyTuple([JsonInt(1), JsonString('a')])),
+    'repr 2-tuple');
+  CheckStr('(None,)', PythonStrOf(PyTuple([JsonNull])), 'str 1-tuple');
+  CheckStr('[1]', PythonReprOf(JsonArray([JsonInt(1)])), 'list stays list');
+
+  { empty presentation type with a precision keeps '.0':
+    format(0.0, '.3'), format(5.0, '.3'), format(1e20, '.3') }
+  Fmt := TStringFormatter.Create;
+  try
+    CheckStr('0.0', Fmt.FormatField(JsonNumber(0.0), '.3'), 'fmt 0.0 .3');
+    CheckStr('5.0', Fmt.FormatField(JsonNumber(5.0), '.3'), 'fmt 5.0 .3');
+    CheckStr('1e+20', Fmt.FormatField(JsonNumber(1e20), '.3'), 'fmt 1e20 .3');
+  finally
+    Fmt.Free;
+  end;
+
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
     Halt(1);

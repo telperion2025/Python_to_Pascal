@@ -84,6 +84,9 @@ type
     ModuleName: string;
   end;
 
+  { warnings.showwarning replacement (logging.captureWarnings) }
+  TShowWarningHook = procedure(const Rec: TWarningRecord) of object;
+
   TWarnRegistry = class
   private
     FFilters: array of TWarnFilter;
@@ -139,6 +142,10 @@ type
     function GetRecord(I: Integer): TWarningRecord;
     property Recording: Boolean read FRecording write FRecording;
     property OutputStream: TStream read FOutput write FOutput;
+  public
+    { when assigned, ShowWarning calls it instead of writing (the way
+      assigning warnings.showwarning replaces the default) }
+    OnShowWarning: TShowWarningHook;
   end;
 
   { catch_warnings as a ContextLib context manager }
@@ -544,7 +551,9 @@ end;
 
 procedure TWarnRegistry.ShowWarning(const Rec: TWarningRecord);
 begin
-  if FRecording then
+  if Assigned(OnShowWarning) and not FRecording then
+    OnShowWarning(Rec)
+  else if FRecording then
   begin
     SetLength(FRecords, Length(FRecords) + 1);
     FRecords[High(FRecords)] := Rec;
