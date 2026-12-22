@@ -94,7 +94,7 @@ REPO_MODULES = {
     "io": ("StreamX", "subset", "byte streams; not full Python IO hierarchy"),
     "itertools": ("IterUtils", "subset", "eager materialised over Double arrays; infinite/lazy forms bounded; 3000 CPython goldens"),
     "json": ("Json", "subset", "parse/dump core; documented gaps"),
-    "logging": ("Logging", "subset", "translation of logging/__init__.py; logging.handlers in LoggingHandlers (no network handlers); logging.config to follow"),
+    "logging": ("Logging", "subset", "translation of logging/__init__.py; logging.handlers in LoggingHandlers (no network handlers); logging.config (dictConfig, fileConfig) in LoggingConfig (no listen())"),
     "re": ("Re", "subset", "parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \\N names)"),
     "quopri": ("Quopri", "subset", "b2a_qp/a2b_qp transliteration over TByteArray; no istext=False"),
     "string": ("StringX", "subset", "constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE"),
@@ -173,11 +173,12 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
+        logging""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses
         email
-        http inspect logging
+        http inspect
         numbers os
         sqlite3 subprocess threading
         typing wsgiref xml""",

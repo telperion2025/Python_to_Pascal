@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 84 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 19 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 85 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 18 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -122,7 +122,7 @@ Total inventoried public module names: **212**.
 | `lib2to3` | out of scope | — | — | not currently targeted | curated scope |
 | `linecache` | out of scope | — | — | not currently targeted | curated scope |
 | `locale` | subset | experimental | Locale | C/POSIX setlocale/getlocale/preferred encoding; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `logging` | subset | usable | Logging | translation of logging/__init__.py; logging.handlers in LoggingHandlers (no network handlers); logging.config to follow | units/fpc + per-unit NOTICE/header |
+| `logging` | subset | solid | Logging | translation of logging/__init__.py; logging.handlers in LoggingHandlers (no network handlers); logging.config (dictConfig, fileConfig) in LoggingConfig (no listen()) | units/fpc + per-unit NOTICE/header |
 | `lzma` | subset | solid | Lzma | XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailbox` | subset | solid | Mailbox | mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; 700 CPython goldens; non-multipart message model per NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailcap` | out of scope | — | — | not currently targeted | curated scope |

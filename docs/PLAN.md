@@ -1157,6 +1157,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   handler and listener). 2508 CPython 3.12.13 goldens
   (src/logging_handlers_goldens.py); 2517/2517 checks. Network handlers
   (socket, datagram, syslog, SMTP, HTTP, NT event log) not ported.
+  **Logging config 2026-12-22** (third of three PRs): new unit
+  LoggingConfig translating Lib/logging/config.py (dictConfig with
+  ext:// and cfg:// conversion, '()' factories, '.' properties,
+  incremental mode, deferred MemoryHandler targets, QueueHandler with
+  its listener; fileConfig with its eval() of literals and logging
+  names; valid_ident). Python's import system is a registry of modules
+  and callables. 908 CPython 3.12.13 sessions
+  (src/logging_config_goldens.py); 911/911 checks. listen() not
+  ported. logging promoted to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
