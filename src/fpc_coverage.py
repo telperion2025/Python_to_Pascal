@@ -139,8 +139,8 @@ REPO_MODULES = {
     "pickletools": ("PickleTools", "full", "genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE"),
     "timeit": ("TimeIt", "subset", "Timer/timeit/repeat/autorange with injectable clock; callable statements only, no CLI; see NOTICE"),
     "platform": ("Platform", "subset", "platform.py translated: uname/processor, libc_ver, win32_ver/edition, mac_ver, architecture, _sys_version/python_*, platform(), os-release; host sources behind hooks; 1200 CPython goldens; no _wmi"),
-    "selectors": ("Selectors", "subset", "PollSelector + select()/poll over FpPoll; fd-based; see NOTICE"),
-    "select": ("Selectors", "subset", "poll backend shared with selectors; see NOTICE"),
+    "selectors": ("Selectors", "subset", "selectors.py translated: SelectSelector, PollSelector, EpollSelector, DefaultSelector, _SelectorMapping; fd-based file objects; 900 CPython goldens; no kqueue/devpoll"),
+    "select": ("Select", "subset", "select(), poll and epoll objects translated from selectmodule.c over libc (Winsock select on Windows); no kqueue/devpoll; fd ints only"),
     "socketserver": ("SocketServer", "subset", "TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE"),
     "traceback": ("Traceback", "subset", "format_exception/only/tb/stack over explicit frame records; no capture; see NOTICE"),
     "contextvars": ("ContextVars", "subset", "ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE"),
@@ -173,13 +173,13 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        mmap pathlib platform shutil sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        mmap pathlib platform select selectors shutil sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
         http inspect logging
         mailbox numbers os
-        select selectors signal
+        signal
         sqlite3 subprocess threading
         typing wsgiref xml""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale

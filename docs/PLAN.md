@@ -1110,6 +1110,17 @@ required before breadth elsewhere but may be revisited when scheduled.
   unprivileged user. OsPath now treats an environment variable set to
   '' as present (HOME='' expands to '/'), as Python does on POSIX.
   pathlib promoted from usable to solid.
+  **Select/Selectors depth pass 2026-12-22**: a new Select unit
+  translates selectmodule.c (select() with the seq2set checks, the
+  poll object over an insertion-ordered table, the epoll object) over
+  libc, with Winsock select() on Windows; Selectors retranslated from
+  selectors.py (SelectSelector, PollSelector, EpollSelector,
+  DefaultSelector = epoll on Linux, _SelectorMapping). 900 CPython
+  3.12.13 scripted sessions (src/selectors_goldens.py): 250
+  bookkeeping sessions run everywhere, 650 pipe/select/poll/epoll
+  sessions on Linux. 12356/12356 checks as root and unprivileged;
+  Selectors leaves the Windows skip list; select and selectors
+  promoted from usable to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

@@ -3,7 +3,6 @@
 # Windows backend yet. Removing a line here is the to-do list for Windows
 # support; everything not listed must build and pass on Windows.
 Os              # posix module subset over BaseUnix (fd I/O, ids, fs ops)
-Selectors       # poll/select over BaseUnix; Windows needs WSAPoll
 SocketServer    # fork/BaseUnix socket server
 Signal          # libc signal(); Windows has only a small signal subset
 Multiprocessing # fork(2)-based processes
