@@ -1512,7 +1512,7 @@ var
   Root: TElement;
   U: TXmlRpcUnmarshaller;
 begin
-  Root := ParseXmlString(Data);
+  Root := XML(Data);
   try
     U := TXmlRpcUnmarshaller.Create(UseDateTime,
       UseBuiltinTypes);
@@ -1525,7 +1525,7 @@ begin
       U.Free;
     end;
   finally
-    Root.Free;
+    Root.Release;
   end;
 end;
 

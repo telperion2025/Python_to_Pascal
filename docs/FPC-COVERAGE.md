@@ -242,7 +242,7 @@ Total inventoried public module names: **212**.
 | `winsound` | out of scope | — | — | not currently targeted | curated scope |
 | `wsgiref` | subset | solid | Wsgiref | Lib/wsgiref translated: util, headers, handlers (SimpleHandler, CGIHandler, IISCGIHandler), simple_server over HttpServer, validate; no wsgiref.types (typing protocols) per NOTICE | units/fpc + per-unit NOTICE/header |
 | `xdrlib` | out of scope | — | — | not currently targeted | curated scope |
-| `xml` | subset | usable | ElemTree | ElementTree subset (own parser); xml.parsers.expat is the Expat unit (see pyexpat); DOM/SAX remain RTL XMLRead/XMLWrite | units/fpc + per-unit NOTICE/header |
+| `xml` | subset | usable | ElemTree | xml.etree.ElementTree and ElementPath translated over the Expat unit (xml.parsers.expat): Element, ElementTree, serializers, iterparse, XMLPullParser, TreeBuilder, XMLParser, C14N 2.0; 382 CPython steps; xml.dom.minidom and xml.sax not ported (DOM via RTL XMLRead/XMLWrite) | units/fpc + per-unit NOTICE/header |
 | `xmlrpc` | subset | experimental | XmlRpc | xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE | units/fpc + per-unit NOTICE/header |
 | `zipapp` | subset | solid | ZipApp | create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points | units/fpc + per-unit NOTICE/header |
 | `zipfile` | subset | solid | ZipFileX | ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/lzma, zip64 read+write, ZipCrypto reads, extract; 1174 CPython goldens; no bzip2/Path/PyZipFile | units/fpc + per-unit NOTICE/header |
