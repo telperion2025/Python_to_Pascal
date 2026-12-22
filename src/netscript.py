@@ -113,7 +113,8 @@ class Server(threading.Thread):
         self.sock = self.data = self.dlistener = None
         self.buf = b''
         self.address = ''
-        self.cancelled = self.quiet = False
+        self.quiet = False
+        self.poke = None
         self.start()
 
     def wrap(self, sock):
@@ -178,8 +179,8 @@ class Server(threading.Thread):
             if self.sock:
                 self.sock.close()
             self.buf = b''
-            self.sock = self.listener.accept()[0]
-            if self.cancelled:
+            self.sock, peer = self.listener.accept()
+            if peer and peer == self.poke:
                 raise EOFError
             self.sock.settimeout(WAIT)
             if self.start_tls:
@@ -271,11 +272,12 @@ class Runner:
         if not self.server:
             return ''
         if not self.server.sock and not self.server.path:
-            # nobody came; let it stop waiting
-            self.server.cancelled = True
-            with contextlib.suppress(OSError):
-                socket.create_connection(('127.0.0.1', self.server.port),
-                                         WAIT).close()
+            # nobody came, or the server has not seen it yet; let it stop
+            # waiting
+            with contextlib.suppress(OSError), socket.socket() as s:
+                s.bind(('127.0.0.1', 0))
+                self.server.poke = s.getsockname()
+                s.connect(('127.0.0.1', self.server.port))
         self.server.join(2 * WAIT)
         assert not self.server.is_alive()
         log, self.server = '\n'.join(self.server.log), None

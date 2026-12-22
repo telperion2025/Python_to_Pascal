@@ -26,11 +26,11 @@ This handover is for a Claude project. Put this doc in the project's knowledge, 
 | Measure | Value | Where it comes from |
 | --- | --- | --- |
 | Stdlib modules inventoried | 212 | `docs/FPC-COVERAGE.md` |
-| Repo ports with a maturity label | 123: 95 solid, 16 usable, 12 experimental | `src/fpc_coverage.py` |
+| Repo ports with a maturity label | 123: 97 solid, 16 usable, 10 experimental | `src/fpc_coverage.py` |
 | FPC RTL already covers | 13 modules | same |
 | Out of scope | 77 modules | same |
-| Units passing on Linux x64 and arm64 | all 136 | CI |
-| Units passing on Windows x64 | 132, with 4 skipped | CI, `.github/scripts/windows_skip.txt` |
+| Units passing on Linux x64 and arm64 | all 137 | CI |
+| Units passing on Windows x64 | 134, with 3 skipped | CI, `.github/scripts/windows_skip.txt` |
 | Extras | ImageX, MarkdownX, PlotX, RequestsX, TerminalX, TorchX, WebServerX, YamlX | `units/extras` |
 | Examples | 8 demo programs, output diffed against `.expected` files | `examples/run_examples.sh` |
 
@@ -40,9 +40,9 @@ Maturity labels say how far a caller can rely on a port:
 - **usable**: tested against CPython, but a caller will meet API gaps or adaptations, thinner tests, or no Windows backend.
 - **experimental**: a model, core or binding without the piece most callers need, or very thin tests.
 
-Examples of experimental: the FTP, SMTP, POP, NNTP and IMAP clients are protocol cores with no socket transport wired in; ssl has no handshake; importlib cannot execute Python. The full reasons are in the coverage doc's "Why experimental" table.
+Examples of experimental: xmlrpc is a codec with no transport or server; importlib cannot execute Python. The full reasons are in the coverage doc's "Why experimental" table.
 
-Still skipped on Windows: Os, SocketServer, Multiprocessing, Asyncio, Ssl.
+Still skipped on Windows: Os, Multiprocessing, Asyncio.
 
 ## Repository map
 
@@ -134,8 +134,8 @@ Pickle's test deepening is done (2026-12-16); the rest is ordered roughly by val
 
 - [x] Pickle: add CPython-recorded tests for shared and recursive structures (memo), unpicklable objects, and the `UnpicklingError` messages for malformed or truncated input.
 - [ ] Promote more ports from usable to solid by closing the gaps the coverage doc names; relabel in `src/fpc_coverage.py`.
-- [ ] Wire a real socket transport (NetX) under the experimental protocol clients: ftplib, smtplib, poplib, nntplib, imaplib, xmlrpc.
-- [ ] Windows backends for the 5 skipped units: Os, SocketServer, Multiprocessing, Asyncio, Ssl.
+- [ ] Give xmlrpc a transport and a server. The other protocol clients (ftplib, smtplib, poplib, nntplib, imaplib, telnetlib) have real sockets since December 2026.
+- [ ] Windows backends for the 3 skipped units: Os, Multiprocessing, Asyncio.
 - [ ] Scan for the AArch64 temporaries pattern in library code, not just tests.
 
 **Housekeeping**

@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 95 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 97 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 16 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 12 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 10 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -188,7 +188,7 @@ Total inventoried public module names: **212**.
 | `smtplib` | subset | solid | Smtplib | SMTP, SMTP_SSL, STARTTLS and LMTP over real sockets, AUTH, sendmail and send_message; multipart messages are not taken apart | units/fpc + per-unit NOTICE/header |
 | `sndhdr` | out of scope | — | — | not currently targeted | curated scope |
 | `socket` | subset | solid | SocketX | translation of socket.py and socketmodule.c: TCP, UDP, IPv6, Unix sockets, timeouts, makefile, name services; Linux and Windows | units/fpc + per-unit NOTICE/header |
-| `socketserver` | subset | experimental | SocketServer | TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `socketserver` | subset | solid | SocketServer | full module: TCP, UDP and Unix servers, threading and forking variants, all hooks and handler classes; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `spwd` | out of scope | — | — | not currently targeted | curated scope |
 | `sqlite3` | subset | usable | Sqlite3 | DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `sre_compile` | out of scope | — | — | not currently targeted | curated scope |
@@ -208,7 +208,7 @@ Total inventoried public module names: **212**.
 | `syslog` | out of scope | — | — | not currently targeted | curated scope |
 | `tabnanny` | out of scope | — | — | not currently targeted | curated scope |
 | `tarfile` | subset | solid | TarFileX | TarFile/TarInfo/_Stream translated: USTAR/GNU/PAX, sparse, gz/xz/stream modes, filters, extract, add; 1510 CPython goldens; no bz2 | units/fpc + per-unit NOTICE/header |
-| `telnetlib` | subset | experimental | TelnetX | telnet protocol + VT100 subset; event model; transports behind NetX | units/fpc + per-unit NOTICE/header |
+| `telnetlib` | subset | solid | Telnetlib | the client over a real socket: every read method, option negotiation, expect, interact | units/fpc + per-unit NOTICE/header |
 | `tempfile` | subset | solid | Tempfile | tempfile translated: mkstemp/mkdtemp/mktemp, gettempdir/prefix, NamedTemporaryFile/TemporaryFile/SpooledTemporaryFile with textio-faithful text layer, TemporaryDirectory(onexc cleanup); 1200 CPython goldens; no buffered layer | units/fpc + per-unit NOTICE/header |
 | `termios` | out of scope | — | — | not currently targeted | curated scope |
 | `textwrap` | full | solid | TextWrap | TextWrapper wrap/fill + wrap/fill/shorten/dedent/indent on code points with Unicode 15 classes; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -260,8 +260,6 @@ Total inventoried public module names: **212**.
 | `importlib` | finds and reads modules; cannot execute Python |
 | `locale` | C/POSIX locale only |
 | `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |
-| `socketserver` | 11 checks; POSIX only |
-| `telnetlib` | own protocol/VT100 model; tests not CPython-recorded |
 | `traceback` | formats explicit frame records; cannot capture a live stack |
 | `weakref` | explicit-death model (Pascal has no tracing GC) |
 | `xmlrpc` | marshalling + ServerProxy over a transport seam; no HTTP transport |
@@ -276,6 +274,7 @@ Repo units that are not ports of a stdlib module.
 | PyTypes | internal | shared value model (TJsonValue), errors, Windows stat/error helpers |
 | PyErrors | internal | Python's built-in exception classes, OSError errno mapping |
 | NetX + NetXSockets | usable | portable address and connection model with an in-memory and a TCP transport |
+| TelnetX | usable | telnet protocol events and a VT100 screen, without a connection |
 | StreamX | usable | small in-memory byte buffer behind NetX and TelnetX |
 | TestKit | internal | test assertions used by every runner |
 | EmailAddr | email (part) | parseaddr, getaddresses and formataddr, with the strict parsing |

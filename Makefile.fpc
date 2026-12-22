@@ -126,6 +126,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Tables/Tables \
     units/fpc/TarFileX/TarFileX \
     units/fpc/TelnetX/TelnetX \
+    units/fpc/Telnetlib/Telnetlib \
     units/fpc/Tempfile/Tempfile \
     units/fpc/TestKit/TestKit \
     units/fpc/TextWrap/TextWrap \
@@ -272,6 +273,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Tables \
     -Fu./units/fpc/TarFileX \
     -Fu./units/fpc/TelnetX \
+    -Fu./units/fpc/Telnetlib \
     -Fu./units/fpc/Tempfile \
     -Fu./units/fpc/TestKit \
     -Fu./units/fpc/TextWrap \
