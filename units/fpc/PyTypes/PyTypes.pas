@@ -239,6 +239,8 @@ begin
       Result := 17;  { EEXIST }
     145:  { DIR_NOT_EMPTY }
       Result := 41;  { ENOTEMPTY (MSVC numbering) }
+    267:  { DIRECTORY }
+      Result := 20;  { ENOTDIR }
     109:  { BROKEN_PIPE }
       Result := 32;  { EPIPE }
     39, 112:  { HANDLE_DISK_FULL, DISK_FULL }

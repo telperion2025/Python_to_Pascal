@@ -647,6 +647,24 @@ begin
     raise Exception.Create('unknown op ' + K);
 end;
 
+procedure DumpTree(const P: string);
+var
+  E: TOsDirEntry;
+begin
+  try
+    for E in OsScandir(P) do
+    begin
+      WriteLn('  ', E.Path, ' attrs=', {$IFDEF WINDOWS}E.Attributes{$ELSE}E.DType{$ENDIF},
+        ' dir=', B(OsEntryIsDir(E, False)));
+      if OsEntryIsDir(E, False) then
+        DumpTree(E.Path);
+    end;
+  except
+    on X: Exception do
+      WriteLn('  ', P, ': ', ErrText(X));
+  end;
+end;
+
 procedure ResetCase;
 var
   Keys: TStringArray;
@@ -654,7 +672,16 @@ var
 begin
   OsUmask($12);
   OsChdir(ExcludeTrailingPathDelimiter(GetTempDir));
-  RmTree(Root);
+  try
+    RmTree(Root);
+  except
+    on E: Exception do
+    begin
+      WriteLn('RESET FAILED: ', ErrText(E));
+      DumpTree(Root);
+      raise;
+    end;
+  end;
   OsMkdir(Root);
   OsChdir(Root);
   Keys := OsEnviron.Keys;
