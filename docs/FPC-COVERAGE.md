@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 79 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 24 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 81 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 22 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 20 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -178,8 +178,8 @@ Total inventoried public module names: **212**.
 | `runpy` | out of scope | — | — | not currently targeted | curated scope |
 | `sched` | full | solid | Sched | scheduler with injectable clock/delay (procedures or methods), RLock-equivalent lock; Pointer-arg actions; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `secrets` | subset | solid | Secrets | SystemRandom distributions + tokens over OS entropy; compare_digest via HashLib | units/fpc + per-unit NOTICE/header |
-| `select` | subset | usable | Selectors | poll backend shared with selectors; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `selectors` | subset | usable | Selectors | PollSelector + select()/poll over FpPoll; fd-based; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `select` | subset | solid | Select | select(), poll and epoll objects translated from selectmodule.c over libc (Winsock select on Windows); no kqueue/devpoll; fd ints only | units/fpc + per-unit NOTICE/header |
+| `selectors` | subset | solid | Selectors | selectors.py translated: SelectSelector, PollSelector, EpollSelector, DefaultSelector, _SelectorMapping; fd-based file objects; 900 CPython goldens; no kqueue/devpoll | units/fpc + per-unit NOTICE/header |
 | `shelve` | subset | solid | Dbm | Shelf over dumb dbm + Pickle values, writeback cache; 300 CPython session goldens; no BsdDbShelf per NOTICE | units/fpc + per-unit NOTICE/header |
 | `shlex` | full | solid | Shlex | whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `shutil` | subset | solid | Shutil | shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive + registries, chown, which, get_terminal_size; 1300 CPython goldens; no xattrs | units/fpc + per-unit NOTICE/header |
