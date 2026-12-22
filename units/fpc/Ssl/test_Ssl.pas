@@ -1241,14 +1241,17 @@ end;
 {$ENDIF}
 
 { True where Windows cannot give the recorded answer: the texts and
-  numbers of socket errors, Unix sockets, a long of 64 bits }
+  numbers of socket errors, Unix sockets, a long of 64 bits, fopen('')
+  (EINVAL there), and a read after writing to a peer that is gone (the
+  connection is aborted there) }
 function OnlyUnix(const Step: TStep): Boolean;
 begin
   {$IFDEF WINDOWS}
   Result := ((Pos('[Errno', Step.R) > 0) and
     (Pos('[Errno 2]', Step.R) = 0)) or (Pos('repr|', Step.C) = 1) or
     (Pos('laddr', Step.R) > 0) or (Pos('18446744073709551615', Step.R) > 0) or
-    (Pos(' 4294967296 ', Step.R) > 0);
+    (Pos(' 4294967296 ', Step.R) > 0) or (Step.C = 'chain|c|') or
+    (Step.C = 'recv|p.c|5');
   {$ELSE}
   Result := Step.C = '';
   {$ENDIF}
