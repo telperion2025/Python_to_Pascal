@@ -1619,6 +1619,35 @@ begin
   {$ENDIF}
 end;
 
+{$IFDEF WINDOWS}
+{ _check_dirW: is src, taken relative to the directory of dest, a
+  directory? }
+function CheckDirW(const Src, Dest: string): Boolean;
+var
+  I: Integer;
+  Parent, Resolved: string;
+  Attr: DWORD;
+begin
+  { dest_parent = os.path.dirname(dest) }
+  I := Length(Dest);
+  while (I > 0) and not (Dest[I] in ['\', '/']) do
+    Dec(I);
+  if I > 0 then
+    Parent := Copy(Dest, 1, I - 1)
+  else
+    Parent := '';
+  { src_resolved = os.path.join(dest_parent, src) }
+  if (Parent = '') or ((Src <> '') and (Src[1] in ['\', '/'])) or
+    ((Length(Src) >= 2) and (Src[2] = ':')) then
+    Resolved := Src
+  else
+    Resolved := Parent + '\' + Src;
+  Attr := GetFileAttributesW(PWideChar(WS(Resolved)));
+  Result := (Attr <> $FFFFFFFF) and
+    ((Attr and FILE_ATTRIBUTE_DIRECTORY) <> 0);
+end;
+{$ENDIF}
+
 procedure OsSymlink(const Target, Path: string; TargetIsDirectory: Boolean);
 {$IFDEF WINDOWS}
 var
@@ -1627,6 +1656,9 @@ var
 begin
   {$IFDEF WINDOWS}
   Flags := SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+  { if src is a directory, ensure target_is_directory==1 }
+  if CheckDirW(Target, Path) then
+    TargetIsDirectory := True;
   if TargetIsDirectory then
     Flags := Flags or SYMBOLIC_LINK_FLAG_DIRECTORY;
   if not W_CreateSymbolicLinkW(PWideChar(WS(Path)), PWideChar(WS(Target)),
@@ -2302,7 +2334,7 @@ end;
 procedure OsTruncate(const Path: string; Length: Int64);
 {$IFDEF WINDOWS}
 var
-  Fd: Integer;
+  Fd, Rc: Integer;
 {$ENDIF}
 begin
   {$IFDEF WINDOWS}
@@ -2310,11 +2342,14 @@ begin
     0);
   if Fd < 0 then
     raise CrtPathErr(Path);
-  try
-    if crt_chsize_s(Fd, Length) <> 0 then
-      raise CrtPathErr(Path);
-  finally
-    crt_close(Fd);
+  { as os_truncate_impl: _chsize_s returns a positive errno on failure,
+    which its 'result < 0' test never sees, so a bad length passes }
+  Rc := crt_chsize_s(Fd, Length);
+  crt_close(Fd);
+  if Rc < 0 then
+  begin
+    crt_errno^ := Rc;
+    raise CrtPathErr(Path);
   end;
   {$ELSE}
   if libc_truncate(PChar(Path), Length) <> 0 then
