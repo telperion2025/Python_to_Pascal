@@ -1137,6 +1137,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   compat32 parse/flatten path mailbox uses. 700 CPython 3.12.13
   scripted sessions (src/mailbox_goldens.py); 18294/18294 checks as
   root and unprivileged; mailbox promoted from usable to solid.
+  **Decimal translation 2026-12-22**: DecimalX replaced by a
+  translation of Lib/_pydecimal.py (every Decimal and Context method,
+  signals/flags/traps, exp/ln/log10/power, logical/shift/rotate,
+  next_*, fma, total orderings, __format__). 9000 CPython 3.12.13
+  goldens across random contexts (src/decimal_goldens.py, cross-checked
+  against libmpdec); 9027/9027 checks; decimal promoted to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
