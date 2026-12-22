@@ -7,6 +7,8 @@ below are common to all of them; the others belong to a client.
 
     server|OP<newline>OP...   start a server that runs these operations
     tlsserver|OP...           the same, behind TLS from the start
+    unixserver|OP...          the same, on a Unix socket; the title of the
+                              script has '(Unix)' and Windows skips it
     end                       close the client; the answer is what the
                               server received
 
@@ -92,14 +94,21 @@ def cert_files(certdir):
 
 
 class Server(threading.Thread):
-    def __init__(self, script, certdir, tls=False):
+    def __init__(self, script, certdir, tls=False, path=None):
         super().__init__(daemon=True)
         self.ops = script.split('\n')
         self.cert = cert_files(certdir)[0]
         self.start_tls = tls
-        self.listener = socket.create_server(('127.0.0.1', 0))
+        self.path = path
+        if path:
+            self.port = 0
+            self.listener = socket.socket(socket.AF_UNIX)
+            self.listener.bind(path)
+            self.listener.listen()
+        else:
+            self.listener = socket.create_server(('127.0.0.1', 0))
+            self.port = self.listener.getsockname()[1]
         self.listener.settimeout(WAIT)
-        self.port = self.listener.getsockname()[1]
         self.log = []
         self.sock = self.data = self.dlistener = None
         self.buf = b''
@@ -238,6 +247,8 @@ class Server(threading.Thread):
             for s in self.sock, self.data, self.dlistener, self.listener:
                 if s:
                     s.close()
+            if self.path:
+                os.unlink(self.path)
 
 
 class Runner:
@@ -259,7 +270,7 @@ class Runner:
             self.close()
         if not self.server:
             return ''
-        if not self.server.sock:
+        if not self.server.sock and not self.server.path:
             # nobody came; let it stop waiting
             self.server.cancelled = True
             with contextlib.suppress(OSError):
@@ -272,16 +283,19 @@ class Runner:
 
     def run(self, line):
         verb, _, rest = line.partition('|')
-        if verb in ('server', 'tlsserver'):
+        if verb in ('server', 'tlsserver', 'unixserver'):
             self.end()
-            self.server = Server(rest, self.certdir, verb == 'tlsserver')
+            path = tempfile.mktemp() if verb == 'unixserver' else None
+            self.server = Server(rest, self.certdir, verb == 'tlsserver',
+                                 path)
             return ''
         if verb == 'end':
             return self.end()
         args = [unescape(a).decode('utf-8', 'surrogateescape')
                 for a in rest.split('|')] if rest else []
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
             try:
                 r = getattr(self, 'do_' + verb)(*args)
                 r = r if isinstance(r, str) else repr(r)
@@ -339,9 +353,11 @@ def generate(name, runner, text):
     for title, cmds in scripts(text):
         body.append("  (C: ''; R: %s)" % quote(title))
         for cmd in cmds:
+            began = time.monotonic()
             res = runner.run(cmd)
             if show:
-                print(cmd.replace('\n', ' ; '), '=>', res)
+                print('%.1f' % (time.monotonic() - began),
+                      cmd.replace('\n', ' ; '), '=>', res)
             body.append('  (C: %s;\n    R: %s)' % (quote(cmd), quote(res)))
         assert not runner.server, title + ' has no end'
     lower = name.lower()

@@ -1209,6 +1209,20 @@ required before breadth elsewhere but may be revisited when scheduled.
   clients are to be tested with the same pair. SocketX has a
   TStreamSocket for a TStream in the place of a socket, StringX the
   repr() and split() of bytes and int().
+- **smtplib to solid** (2026-12-22): Smtplib connects by itself, with
+  SMTP_SSL, STARTTLS and LMTP; goldens from CPython 3.12 against the
+  scripted server. EmailAddr is new: parseaddr() and getaddresses() with
+  strict parsing. Mailbox folds headers at a given width
+  (FlattenFolded), as BytesGenerator does for send_message().
+- **ftplib to solid** (2026-12-22): Ftplib connects by itself, opens its
+  data connections, and has FTP_TLS; goldens from CPython 3.12 against
+  the scripted server. ServerKit can serve on ::1.
+- **imaplib to solid** (2026-12-22): Imaplib connects by itself, has
+  IMAP4_SSL and STARTTLS, and every command of the module; goldens from
+  CPython 3.12 against the scripted server.
+- **nntplib to solid** (2026-12-22): Nntplib connects by itself, has
+  NNTP_SSL and STARTTLS, and every command of the module; goldens from
+  CPython 3.12 against the scripted server.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

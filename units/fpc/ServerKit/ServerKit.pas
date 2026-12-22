@@ -30,8 +30,10 @@ type
 { runs Steps, counts in PassCount and FailCount of TestKit }
 procedure KitRun(const Steps: array of TKitStep; Handler: TKitHandler;
   ErrorText: TKitErrorText = nil);
-{ the port of the running server }
+{ the port of the running server, -1 without one }
 function KitPort: Integer;
+{ the path of the running server, when it has a Unix socket }
+function KitPath: string;
 { adds a line to what the current step prints }
 procedure KitPrint(const Line: string);
 { the certificate that signed the server's, in PEM }
@@ -65,7 +67,9 @@ type
     FTls, FCancelled, FQuiet: Boolean;
     FListener, FSock, FData, FDListener: TPySocket;
     FContext: TSSLContext;
-    FBuf, FLog, FAddress: string;
+    FBuf, FLog, FAddress, FHost: string;
+    { a listening socket at FHost }
+    function Listen: TPySocket;
     function Wrap(var Sock: TPySocket): TPySocket;
     procedure Note(S: string; const Mark: string = '');
     { reads until the first N bytes are what Verb asks for }
@@ -75,7 +79,9 @@ type
     procedure RunOps;
   public
     Port: Integer;
-    constructor Create(const Script: string; Tls: Boolean);
+    Path: string;
+    constructor Create(const Script: string; Tls: Boolean;
+      const APath: string = ''; const AHost: string = '127.0.0.1');
     destructor Destroy; override;
     procedure WaitFor;
     procedure Execute;
@@ -160,13 +166,35 @@ begin
   Result := 0;
 end;
 
-constructor TKitServer.Create(const Script: string; Tls: Boolean);
+function TKitServer.Listen: TPySocket;
+begin
+  if Pos(':', FHost) > 0 then
+    Result := CreateServer(Inet6Addr(FHost, 0), AF_INET6)
+  else
+    Result := CreateServer(InetAddr(FHost, 0));
+end;
+
+constructor TKitServer.Create(const Script: string; Tls: Boolean;
+  const APath, AHost: string);
 begin
   FOps := SplitAt(Script, #10);
   FTls := Tls;
-  FListener := CreateServer(InetAddr('127.0.0.1', 0));
+  Path := APath;
+  FHost := AHost;
+  {$IFNDEF WINDOWS}
+  if Path <> '' then
+  begin
+    FListener := TPySocket.Create(AF_UNIX, SOCK_STREAM);
+    FListener.Bind(UnixAddr(Path));
+    FListener.Listen;
+  end
+  else
+  {$ENDIF}
+  begin
+    FListener := Listen;
+    Port := FListener.GetSockName.Port;
+  end;
   FListener.SetTimeout(WAIT);
-  Port := FListener.GetSockName.Port;
   FThread := BeginThread(@RunServer, Self);
 end;
 
@@ -189,6 +217,8 @@ begin
   FDListener.Free;
   FListener.Free;
   FContext.Free;
+  if Path <> '' then
+    DeleteFile(Path);
   inherited Destroy;
 end;
 
@@ -342,7 +372,7 @@ begin
     'listen':
       begin
         FreeAndNil(FDListener);
-        FDListener := CreateServer(InetAddr('127.0.0.1', 0));
+        FDListener := Listen;
         FDListener.SetTimeout(WAIT);
       end;
     'daccept':
@@ -361,7 +391,7 @@ begin
           N := StrToInt(Parts[4]) * 256 + StrToInt(Parts[5]);
         end;
         FreeAndNil(FData);
-        FData := CreateConnection('127.0.0.1', N, WAIT);
+        FData := CreateConnection(FHost, N, WAIT);
       end;
     'dtls':
       FData := Wrap(FData);
@@ -448,7 +478,14 @@ end;
 
 function KitPort: Integer;
 begin
-  Result := Server.Port;
+  Result := -1;
+  if Server <> nil then
+    Result := Server.Port;
+end;
+
+function KitPath: string;
+begin
+  Result := Server.Path;
 end;
 
 procedure KitPrint(const Line: string);
@@ -516,12 +553,12 @@ begin
   Result := '';
   if Server = nil then
     Exit;
-  if Server.FSock = nil then
+  if (Server.FSock = nil) and (Server.Path = '') then
   begin
     { nobody came; let it stop waiting }
     Server.FCancelled := True;
     try
-      CreateConnection('127.0.0.1', Server.Port, WAIT).Free;
+      CreateConnection(Server.FHost, Server.Port, WAIT).Free;
     except
       on E: EPyOSError do
         { it stopped already };
@@ -544,10 +581,16 @@ begin
   Rest := Copy(Step, P + 1, MaxInt);
   Result := '';
   Printed := '';
-  if (Verb = 'server') or (Verb = 'tlsserver') then
+  if (Verb = 'server') or (Verb = 'tlsserver') or (Verb = 'unixserver') or
+    (Verb = 'server6') then
   begin
     EndServer(Handler);
-    Server := TKitServer.Create(Rest, Verb = 'tlsserver');
+    if Verb = 'unixserver' then
+      Server := TKitServer.Create(Rest, False, GetTempFileName)
+    else if Verb = 'server6' then
+      Server := TKitServer.Create(Rest, False, '', '::1')
+    else
+      Server := TKitServer.Create(Rest, Verb = 'tlsserver');
   end
   else if Verb = 'end' then
     Result := EndServer(Handler)
@@ -563,6 +606,8 @@ begin
     except
       on E: Exception do
       begin
+        { what the handler had already put into its result }
+        Result := '';
         if ErrorText <> nil then
           Result := ErrorText(E);
         if Result = '' then
@@ -578,6 +623,17 @@ begin
   end;
 end;
 
+function HaveIPv6: Boolean;
+begin
+  try
+    CreateServer(Inet6Addr('::1', 0), AF_INET6).Free;
+    Result := True;
+  except
+    on E: EPyOSError do
+      Result := False;
+  end;
+end;
+
 procedure KitRun(const Steps: array of TKitStep; Handler: TKitHandler;
   ErrorText: TKitErrorText);
 var
@@ -588,6 +644,12 @@ begin
   for I := 0 to High(Steps) do
     if Steps[I].C = '' then
       Title := Steps[I].R
+    {$IFDEF WINDOWS}
+    else if Pos('(Unix)', Title) > 0 then
+      Continue
+    {$ENDIF}
+    else if (Pos('(IPv6)', Title) > 0) and not HaveIPv6 then
+      Continue
     else
     begin
       Got := RunStep(Steps[I].C, Handler, ErrorText);
