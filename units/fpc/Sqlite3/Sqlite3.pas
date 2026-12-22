@@ -541,6 +541,7 @@ type
 var
   LibHandle: TLibHandle;
   LibLoaded: Boolean;
+  sqlite3_initialize: function: Integer; cdecl;
   sqlite3_open_v2: function(Filename: PChar; var Db: Pointer;
     Flags: Integer; Vfs: PChar): Integer; cdecl;
   sqlite3_close_v2: function(Db: Pointer): Integer; cdecl;
@@ -694,6 +695,7 @@ const
 
 var
   N: string;
+  Rc: Integer;
 begin
   if LibLoaded then
     Exit;
@@ -800,6 +802,15 @@ begin
     'sqlite3_enable_load_extension');
   Pointer(sqlite3_load_extension) := GetProcAddress(LibHandle,
     'sqlite3_load_extension');
+  { module_exec: an SQLite built with SQLITE_OMIT_AUTOINIT (the
+    sqlite3.dll of the Windows runners) needs it before sqlite3_open }
+  Pointer(sqlite3_initialize) := Need('sqlite3_initialize');
+  if sqlite3_libversion_number() < 3007015 then
+    raise EPyImportError.Create(
+      'sqlite3: SQLite 3.7.15 or higher required');
+  Rc := sqlite3_initialize();
+  if Rc <> SQLITE_OK then
+    raise EPyImportError.Create(string(sqlite3_errstr(Rc)));
   LibLoaded := True;
 end;
 
