@@ -1,1287 +1,937 @@
 unit Asyncio;
 
-{ Asyncio - Pascal port of CPython 3.12 Lib/asyncio
-  (base_events.py scheduling core + futures.py Future)
-  scoped subset over injected clock/poll seams.
+{ Asyncio - Free Pascal port of Python's package asyncio.
 
-  Deviations:
-  - No coroutines/tasks/async-await: there is no
-    Pascal coroutine machinery in the core. Callbacks
-    are objfpc method pointers taking TStringArray
-    args; Future result payloads are strings.
-  - IO registration (add_reader/add_writer) works over
-    raw fds with _process_events transliterated; the
-    poll step is an injected TPollIoMethod (the role of
-    _selector.select) with a libc poll(2) default
-    backend. There is no self-pipe: with no fds and no
-    timeout the default poller sleeps briefly instead
-    of blocking, and call_soon_threadsafe has no wakeup
-    backend (the poller is responsible for waking).
-  - Time comes from an injected TAsyncTimeMethod or,
-    by default, GetTickCount64 milliseconds (CPython
-    uses time.monotonic).
-  - contextvars context arguments are not ported.
-  - Future.Result transfers ownership of the stored
-    exception to the raiser (CPython allows repeated
-    retrieval of the same exception instance).
-  - The default exception handler stores the last
-    callback exception on the loop instead of logging
-    through the logging module; message text for
-    callback exceptions is simplified.
-  - equal-when timer ordering uses a FIFO counter
-    tiebreak (CPython leaves it undefined).
-  - call_later/call_at delay=None TypeErrors are not
-    expressible with typed Double parameters.
-  - run_in_executor, transports/protocols, streams,
-    subprocess and Task APIs are not ported. }
+  Translated from CPython 3.12 (PSF-2.0; see NOTICE.md and LICENSE-PSF.txt):
+  the parts of Lib/asyncio for the event loop and what runs in it, which are
+  events, base_events, selector_events (the loop itself), unix_events
+  (signals), futures, tasks, coroutines, locks, queues, timeouts, taskgroups,
+  runners, staggered, threads and exceptions.
+
+  Coroutines are real ones: each has a stack of its own (unit Fibers), so an
+  "async def" is an ordinary Pascal procedure or function that calls Await,
+  AsyncSleep, Lock.Acquire and so on, at any depth. Coro makes a coroutine
+  object of it, for AsyncRun, AsyncCreateTask, AsyncGather and the like;
+  "await f(x)" is just a call.
+
+  Adaptations:
+  - What can be called is a method or a procedure, also a nested one, without
+    arguments, or a function that takes a tuple and returns a value, as
+    TJsonValue. A nested one must not be used after the procedure around it
+    has ended.
+  - Results are TJsonValue; an exception among them, as gather() returns with
+    return_exceptions, is AsyncExcValue.
+  - Futures, tasks, coroutines and handles are interfaces and free
+    themselves. Loops, locks, queues, groups and the other classes are freed
+    by their owner. Tasks that still wait when their loop is freed are ended
+    then, which runs their finally blocks.
+  - None as a timeout or a time is ASYNC_NONE.
+  - A stored exception is raised as a copy, because Pascal frees an exception
+    after its handler: of the whole object, or only of its message when its
+    class has a destructor.
+  - CancelledError is a descendant of Exception like all others. "on E:
+    Exception" catches it, so a coroutine that does this has to raise it
+    again.
+  - "async with" is a call of Enter and Leave, or for timeouts and groups Run
+    with the body.
+  - loop.time() and the selector can be replaced by overriding Time and
+    SelectEvents.
+  - The current thread's handler for SIGINT is put back after Runner.Run as
+    it was found.
+  - Left out: asynchronous generators, source_traceback and the origin of
+    coroutines in debug mode, policies (AsyncLoopClass is the class of new
+    loops), Task.get_stack, the C accelerator. The texts of tasks and
+    callbacks have no file and line.
+  - Programs using this unit must list cthreads first in their uses clause on
+    Unix. }
 
 {$mode objfpc}{$H+}
+{$modeswitch nestedprocvars}
 {$MINFPCONSTPREC 64}
 
 interface
 
 uses
-  SysUtils, Classes, PyTypes;
-
-type
-  EAsyncInvalidStateError = class(Exception);
-  EAsyncCancelledError = class(Exception);
-  EAsyncRuntimeError = class(Exception);
-  EAsyncTypeError = class(Exception);
+  SysUtils, Classes, PyTypes, PyErrors, Json, ContextVars, Threading,
+  Futures, Selectors, SocketX, Fibers;
 
 const
-  AsyncMaximumSelectTimeout = 86400.0;
-  AsyncMinScheduledTimerHandles = 100;
-  AsyncMinCancelledTimerHandlesFraction = 0.5;
+  ASYNC_NONE = THR_NONE;
+  ASYNC_THREAD_JOIN_TIMEOUT = 300.0;
 
 type
+  { ---- exceptions ---- }
+
+  EAsyncCancelledError = class(EPyError)
+  public
+    HasArgs: Boolean;       { CancelledError('') is not CancelledError() }
+    function PyName: string; override;
+  end;
+  EAsyncInvalidStateError = class(EPyError)
+    function PyName: string; override;
+  end;
+  EAsyncSendfileNotAvailableError = class(EPyRuntimeError)
+    function PyName: string; override;
+  end;
+  EAsyncIncompleteReadError = class(EPyEOFError)
+  public
+    Partial: RawByteString;
+    Expected: Int64;        { -1 for None }
+    constructor CreateRead(const APartial: RawByteString; AExpected: Int64);
+    function PyName: string; override;
+  end;
+  EAsyncLimitOverrunError = class(EPyError)
+  public
+    Consumed: Int64;
+    constructor CreateLimit(const Msg: string; AConsumed: Int64);
+    function PyName: string; override;
+  end;
+  EAsyncBrokenBarrierError = class(EPyRuntimeError)
+    function PyName: string; override;
+  end;
+  EAsyncQueueEmpty = class(EPyError)
+    function PyName: string; override;
+  end;
+  EAsyncQueueFull = class(EPyError)
+    function PyName: string; override;
+  end;
+  { thrown into a coroutine that is closed }
+  EAsyncGeneratorExit = class(EPyError)
+    function PyName: string; override;
+  end;
+
+  { a stored exception; it belongs to the object }
+  IAsyncExc = interface
+    function Exc: Exception;
+    { raises a copy }
+    procedure RaiseIt;
+    function Repr: string;
+  end;
+  TAsyncExcArray = array of IAsyncExc;
+
+  { ExceptionGroup, or BaseExceptionGroup with a CancelledError in it }
+  EAsyncExceptionGroup = class(EPyError)
+  private
+    FItems: TAsyncExcArray;
+    FText: string;
+    function GetItem(I: Integer): Exception;
+  public
+    constructor CreateGroup(const Msg: string; const Items: TAsyncExcArray);
+    function PyName: string; override;
+    function Count: Integer;
+    { the exceptions of the class in it and in the groups in it }
+    function CountOf(AClass: TClass): Integer;
+    property Text: string read FText;
+    property Items[I: Integer]: Exception read GetItem; default;
+    property Boxes: TAsyncExcArray read FItems;
+  end;
+
+  { ---- what can be called ---- }
+
+  TAsyncProc = procedure of object;
+  TAsyncNestedProc = procedure is nested;
+  TAsyncFunc = function(const Args: TJsonValue): TJsonValue of object;
+  TAsyncNestedFunc = function(const Args: TJsonValue): TJsonValue is nested;
+
+  TAsyncFnKind = (fkNone, fkProc, fkNestedProc, fkFunc, fkNestedFunc);
+
+  { a procedure or function with its arguments and a name for texts }
+  TAsyncFn = record
+    Kind: TAsyncFnKind;
+    Proc: TAsyncProc;
+    NestedProc: TAsyncNestedProc;
+    Func: TAsyncFunc;
+    NestedFunc: TAsyncNestedFunc;
+    Args: TJsonValue;
+    Name: string;
+  end;
+  TAsyncFnArray = array of TAsyncFn;
+
   TAsyncLoop = class;
-  TFuture = class;
+  TAsyncFuture = class;
+  TAsyncTask = class;
+  TAsyncHandle = class;
+  TAsyncCoroutine = class;
 
-  TAsyncCallbackMethod = procedure(
-    const Args: TStringArray) of object;
-  TDoneCallbackMethod = procedure(Fut: TFuture) of object;
-  TAsyncTimeMethod = function: Double of object;
-  TAsyncFdArray = array of Longint;
-  TPollIoMethod = procedure(Timeout: Double;
-    HasTimeout: Boolean;
-    const ReadFds, WriteFds: TAsyncFdArray;
-    out ReadyRead, ReadyWrite: TAsyncFdArray) of object;
-  TAsyncExceptionHandlerMethod = procedure(
-    const Message: string; E: Exception) of object;
+  { a coroutine, a future or a task }
+  IAwaitable = interface
+    function Obj: TObject;
+    function AwaitIt: TJsonValue;
+  end;
 
-  TAsyncHandle = class
-  private
-    FLoop: TAsyncLoop;
-    FCallback: TAsyncCallbackMethod;
-    FArgs: TStringArray;
-    FDoneCallback: TDoneCallbackMethod;
-    FFutureRef: TFuture;
-    FIsDoneCallback: Boolean;
-    FCancelled: Boolean;
-    FIsIo: Boolean;
-    FRegistered: Boolean;
-    FInReady: Boolean;
-    FRunning: Boolean;
-  public
-    constructor CreateNormal(ALoop: TAsyncLoop;
-      Callback: TAsyncCallbackMethod;
-      const Args: TStringArray);
-    constructor CreateDone(ALoop: TAsyncLoop;
-      Callback: TDoneCallbackMethod; Fut: TFuture);
-    constructor CreateIo(ALoop: TAsyncLoop;
-      Callback: TAsyncCallbackMethod;
-      const Args: TStringArray);
-    procedure Cancel; virtual;
+  ICoroutine = interface(IAwaitable)
+    function Name: string;
+    procedure Close;
+    function Impl: TAsyncCoroutine;
+  end;
+
+  { a context of ContextVars that is freed with its last user }
+  IAsyncContext = interface
+    function Context: TContext;
+  end;
+
+  IAsyncFuture = interface;
+
+  { a callback with all it needs }
+  IAsyncCallable = interface
+    procedure Invoke(const Fut: IAsyncFuture);
+    function Same(const Other: IAsyncCallable): Boolean;
+    function Describe: string;
+    function Obj: TObject;
+  end;
+
+  TAsyncDoneCallback = procedure(const Fut: IAsyncFuture) of object;
+  TAsyncNestedDone = procedure(const Fut: IAsyncFuture) is nested;
+
+  IAsyncFuture = interface(IAwaitable)
+    function GetLoop: TAsyncLoop;
+    function Cancel(const Msg: string = ''): Boolean;
     function Cancelled: Boolean;
-    procedure RunHandle;
+    function Done: Boolean;
+    function GetResult: TJsonValue;
+    { nil for None; it belongs to the future }
+    function GetException: Exception;
+    { GetException as a box }
+    function GetExc: IAsyncExc;
+    procedure SetResult(const V: TJsonValue);
+    { takes the exception over }
+    procedure SetException(E: Exception);
+    procedure SetExc(const E: IAsyncExc);
+    procedure AddDoneCallback(Fn: TAsyncDoneCallback;
+      const Context: IAsyncContext = nil);
+    procedure AddDoneCallback(Fn: TAsyncNestedDone;
+      const Context: IAsyncContext = nil);
+    function RemoveDoneCallback(Fn: TAsyncDoneCallback): Integer;
+    procedure AddCallable(const Fn: IAsyncCallable;
+      const Context: IAsyncContext = nil);
+    function RemoveCallable(const Fn: IAsyncCallable): Integer;
+    function Repr: string;
+    function Impl: TAsyncFuture;
+  end;
+  TAsyncFutureArray = array of IAsyncFuture;
+
+  IAsyncTask = interface(IAsyncFuture)
+    function GetName: string;
+    procedure SetName(const Name: string);
+    function GetCoro: ICoroutine;
+    function GetContext: IAsyncContext;
+    function Cancelling: Integer;
+    function Uncancel: Integer;
+    function TaskImpl: TAsyncTask;
+  end;
+  TAsyncTaskArray = array of IAsyncTask;
+
+  IAsyncHandle = interface
+    procedure Cancel;
+    function Cancelled: Boolean;
+    function GetContext: IAsyncContext;
+    function Repr: string;
+    { loop time of a timer, ASYNC_NONE for other handles }
+    function When: Double;
+    function Impl: TAsyncHandle;
   end;
 
-  TAsyncTimerHandle = class(TAsyncHandle)
+  { ---- implementations ---- }
+
+  TAsyncExc = class(TInterfacedObject, IAsyncExc)
   private
-    FWhen: Double;
-    FCounter: Int64;
-    FScheduled: Boolean;
+    FExc: Exception;
   public
-    constructor CreateTimer(ALoop: TAsyncLoop;
-      When: Double; Counter: Int64;
-      Callback: TAsyncCallbackMethod;
-      const Args: TStringArray);
-    procedure Cancel; override;
-    property When: Double read FWhen;
-    property Counter: Int64 read FCounter;
-    property Scheduled: Boolean
-      read FScheduled write FScheduled;
+    constructor Create(E: Exception);
+    destructor Destroy; override;
+    function Exc: Exception;
+    procedure RaiseIt;
+    function Repr: string;
   end;
 
-  TFuture = class
+  TAsyncCallable = class(TInterfacedObject, IAsyncCallable)
+  public
+    procedure Invoke(const Fut: IAsyncFuture); virtual; abstract;
+    function Same(const Other: IAsyncCallable): Boolean; virtual;
+    function Describe: string; virtual;
+    function Obj: TObject;
+  end;
+
+  TAsyncCoroState = (csCreated, csSuspended, csRunning, csClosed);
+  TAsyncStepResult = (srYielded, srReturned, srRaised);
+
+  TAsyncCoroutine = class(TInterfacedObject, IAwaitable, ICoroutine)
   private
-    FLoop: TAsyncLoop;
-    FState: Integer;  { 0 pending, 1 cancelled, 2 finished }
-    FResult: string;
-    FException: Exception;
-    FHelper: TObject;
-    FCallbacks: array of TDoneCallbackMethod;
+    FFn: TAsyncFn;
+    FState: TAsyncCoroState;
+    FFiber: TFiber;
+    FYielded: IAsyncFuture;
+    FThrown: IAsyncExc;
+    FValue: TJsonValue;
+    FError: IAsyncExc;
+    procedure Body;
+    procedure Suspend(const Fut: IAsyncFuture);
+  public
+    constructor Create(const Fn: TAsyncFn);
+    destructor Destroy; override;
+    { send(None), or throw() with an exception. Fut is nil when the
+      coroutine only gives way. }
+    function Step(const Thrown: IAsyncExc; out Fut: IAsyncFuture):
+      TAsyncStepResult;
+    function Obj: TObject;
+    function AwaitIt: TJsonValue;
+    function Name: string;
+    procedure Close;
+    function Impl: TAsyncCoroutine;
+    property State: TAsyncCoroState read FState;
+    property Value: TJsonValue read FValue;
+    property Error: IAsyncExc read FError;
+  end;
+
+  { tells whether a loop still exists }
+  IAsyncLoopRef = interface
+    function Loop: TAsyncLoop;
+    { call_soon_threadsafe, unless the loop is closed or gone }
+    function Post(const Fn: IAsyncCallable; const Fut: IAsyncFuture):
+      Boolean;
+    procedure Drop;
+  end;
+
+  TAsyncFutureState = (fsPending, fsCancelled, fsFinished);
+
+  TAsyncFutureCallback = record
+    Fn: IAsyncCallable;
+    Context: IAsyncContext;
+  end;
+
+  TAsyncFuture = class(TInterfacedObject, IAwaitable, IAsyncFuture)
+  private
+    FRef: IAsyncLoopRef;
+    FState: TAsyncFutureState;
+    FResult: TJsonValue;
+    FExc: IAsyncExc;
+    FCallbacks: array of TAsyncFutureCallback;
+    FCancelMessage: string;
+    FHasCancelMessage: Boolean;
+    FCancelledExc: IAsyncExc;
+    FLogTraceback: Boolean;
     procedure ScheduleCallbacks;
+    procedure CheckPending;
+  protected
+    function ClassText: string; virtual;
+    function ReprInfo: TStringArray; virtual;
+    procedure DoSetResult(const V: TJsonValue);
+    procedure DoSetExc(const E: IAsyncExc);
+    function DoCancel(const Msg: string; HasMsg: Boolean): Boolean;
   public
     constructor Create(ALoop: TAsyncLoop);
     destructor Destroy; override;
-    property Loop: TAsyncLoop read FLoop;
-    function Done: Boolean;
+    function Obj: TObject;
+    function AwaitIt: TJsonValue;
+    function GetLoop: TAsyncLoop;
+    function Cancel(const Msg: string = ''): Boolean; virtual;
     function Cancelled: Boolean;
-    function GetResult: string;
-    function ExceptionValue: Exception;
-    procedure SetResult(const S: string);
+    function Done: Boolean;
+    function GetResult: TJsonValue;
+    function GetException: Exception;
+    function GetExc: IAsyncExc;
+    procedure SetResult(const V: TJsonValue); virtual;
     procedure SetException(E: Exception);
-    function Cancel: Boolean;
-    procedure AddDoneCallback(Callback: TDoneCallbackMethod);
-    function RemoveDoneCallback(
-      Callback: TDoneCallbackMethod): Integer;
-    function CallbackCount: Integer;
+    procedure SetExc(const E: IAsyncExc); virtual;
+    procedure AddDoneCallback(Fn: TAsyncDoneCallback;
+      const Context: IAsyncContext = nil);
+    procedure AddDoneCallback(Fn: TAsyncNestedDone;
+      const Context: IAsyncContext = nil);
+    function RemoveDoneCallback(Fn: TAsyncDoneCallback): Integer;
+    procedure AddCallable(const Fn: IAsyncCallable;
+      const Context: IAsyncContext = nil);
+    function RemoveCallable(const Fn: IAsyncCallable): Integer;
+    function Repr: string;
+    function Impl: TAsyncFuture;
+    function MakeCancelledError: IAsyncExc;
+    { False stops the message about an exception nobody looked at }
+    property LogTraceback: Boolean read FLogTraceback write FLogTraceback;
   end;
 
+  TAsyncTask = class(TAsyncFuture, IAsyncTask)
+  private
+    FName: string;
+    FCoro: ICoroutine;
+    FContext: IAsyncContext;
+    FCancelsRequested: Integer;
+    FMustCancel: Boolean;
+    FFutWaiter: IAsyncFuture;
+    FLogDestroyPending: Boolean;
+    FRegistered: Boolean;
+    FPrev, FNext: TAsyncTask;
+    FEagerExc: IAsyncExc;
+    procedure Step(Thrown: IAsyncExc);
+    procedure StepRun(const Thrown: IAsyncExc);
+    procedure Wakeup(const Fut: IAsyncFuture);
+    procedure StepSoon(const Thrown: IAsyncExc);
+    procedure EagerStart;
+    procedure EagerRun(Arg: Pointer);
+    procedure Unlink;
+    procedure Abandon;
+  protected
+    function ClassText: string; override;
+    function ReprInfo: TStringArray; override;
+  public
+    constructor CreateTask(ALoop: TAsyncLoop; const ACoro: ICoroutine;
+      const AName: string = ''; const AContext: IAsyncContext = nil;
+      EagerStart_: Boolean = False);
+    destructor Destroy; override;
+    function Cancel(const Msg: string = ''): Boolean; override;
+    procedure SetResult(const V: TJsonValue); override;
+    procedure SetExc(const E: IAsyncExc); override;
+    function GetName: string;
+    procedure SetName(const Name: string);
+    function GetCoro: ICoroutine;
+    function GetContext: IAsyncContext;
+    function Cancelling: Integer;
+    function Uncancel: Integer;
+    function TaskImpl: TAsyncTask;
+  end;
+
+  TAsyncHandle = class(TInterfacedObject, IAsyncHandle)
+  private
+    FLoop: TAsyncLoop;
+    FFn: IAsyncCallable;
+    FFut: IAsyncFuture;
+    FContext: IAsyncContext;
+    FCancelled: Boolean;
+    FIsTimer, FScheduled: Boolean;
+    FWhen: Double;
+    FRepr: string;
+    procedure RunIn(Arg: Pointer);
+    procedure Run;
+  public
+    constructor Create(ALoop: TAsyncLoop; const Fn: IAsyncCallable;
+      const Fut: IAsyncFuture; const Context: IAsyncContext);
+    procedure Cancel;
+    function Cancelled: Boolean;
+    function GetContext: IAsyncContext;
+    function Repr: string;
+    function When: Double;
+    function Impl: TAsyncHandle;
+  end;
+
+  { the argument of an exception handler: message, exception (nil for none)
+    and the texts of the other objects, by the names Python gives them }
+  TAsyncErrorContext = record
+    Message: string;
+    Exc: Exception;
+    Names, Texts: TStringArray;
+  end;
+
+  TAsyncExceptionHandler = procedure(Loop: TAsyncLoop;
+    const Context: TAsyncErrorContext) of object;
+  TAsyncTaskFactory = function(Loop: TAsyncLoop; const Coro: ICoroutine;
+    const Context: IAsyncContext): IAsyncTask;
+
+  TAsyncSignalHandler = record
+    Signum: Integer;
+    Handle: IAsyncHandle;
+  end;
+
+  { the event loop }
   TAsyncLoop = class
   private
-    FReady: array of TAsyncHandle;
-    FReadyHead: Integer;
-    FScheduled: array of TAsyncTimerHandle;
-    FCounter: Int64;
-    FStopping: Boolean;
-    FRunningFlag: Boolean;
-    FClosed: Boolean;
-    FDebug: Boolean;
-    FThreadId: TThreadID;
-    FTimerCancelledCount: Int64;
-    FClockResolution: Double;
-    FTimeFunc: TAsyncTimeMethod;
-    FPollIo: TPollIoMethod;
-    FIoFds: TAsyncFdArray;
-    FIoReaders: array of TAsyncHandle;
-    FIoWriters: array of TAsyncHandle;
-    FExceptionHandler: TAsyncExceptionHandlerMethod;
-    FLastExceptionInfo: string;
-    FLastExceptionMessage: string;
-    FExceptionCount: Int64;
-    class var FGlobalRunningLoop: TAsyncLoop;
-    function ReadyCount: Integer;
-    procedure ReadyAppend(H: TAsyncHandle);
-    function ReadyPopLeft: TAsyncHandle;
-    procedure HeapPush(H: TAsyncTimerHandle);
-    function HeapPop: TAsyncTimerHandle;
-    function HeapPeek: TAsyncTimerHandle;
-    function HeapLess(A, B: TAsyncTimerHandle): Boolean;
-    procedure HeapSwap(I, J: Integer);
-    procedure HeapifyFrom(Arr: array of TAsyncTimerHandle);
-    procedure CheckClosed;
+    FRef: IAsyncLoopRef;
+    FLock: TRTLCriticalSection;
+    FReady: array of IAsyncHandle;
+    FReadyHead, FReadyCount: Integer;
+    FScheduled: array of IAsyncHandle;
+    FTimerCancelledCount: Integer;
+    FClosed, FStopping, FDebug: Boolean;
+    FThreadId: QWord;
+    FCurrentHandle: IAsyncHandle;
+    FCurrentTask: TAsyncTask;
+    FFirstTask: TAsyncTask;
+    FExceptionHandler: TAsyncExceptionHandler;
+    FTaskFactory: TAsyncTaskFactory;
+    FDefaultExecutor: TThreadPoolExecutor;
+    FOldExecutors: TList;
+    FExecutorShutdownCalled: Boolean;
+    FSelector: TBaseSelectorImpl;
+    FSSock, FCSock: TPySocket;
+    FSignals: array of TAsyncSignalHandler;
+    FUsesSignals: Boolean;
+    FShutdownJob: TObject;
+    procedure Append(const H: IAsyncHandle);
+    function PopReady: IAsyncHandle;
     procedure CheckRunning;
     procedure CheckThread;
-    procedure RunUntilCompleteCb(Fut: TFuture);
-    procedure CallExceptionHandler(const Message: string;
-      E: Exception);
-    function CallSoonDoneInternal(Callback: TDoneCallbackMethod;
-      Fut: TFuture): TAsyncHandle;
-    function IoIndex(Fd: Longint): Integer;
-    procedure IoEnsure(Fd: Longint);
-    procedure ProcessEvents(const ReadyRead,
-      ReadyWrite: TAsyncFdArray);
-    procedure DefaultPollIo(Timeout: Double;
-      HasTimeout: Boolean;
-      const ReadFds, WriteFds: TAsyncFdArray;
-      out ReadyRead, ReadyWrite: TAsyncFdArray);
+    procedure ClearQueues;
+    procedure ReadFromSelf;
+    procedure HandleSignal(Signum: Integer);
+    procedure IgnoreSignal(Signum: Integer);
+    procedure ProcessEvents(const Events: TSelectorReadyArray);
+    procedure SetDebug(Value: Boolean);
+    function SetEvents(Fd, Event: Integer; const Fn: TAsyncFn):
+      IAsyncHandle;
+    function ClearEvents(Fd, Event: Integer): Boolean;
+    function StartJob(Executor: TThreadPoolExecutor; const Fn: TAsyncFn;
+      const Context: IAsyncContext): IAsyncFuture;
+  protected
+    ClockResolution: Double;
+    { select() of the selector }
+    function SelectEvents(Timeout: Double; HasTimeout: Boolean):
+      TSelectorReadyArray; virtual;
+    procedure WriteToSelf;
+    procedure CheckClosed;
+    procedure RunOnce; virtual;
+    property Selector: TBaseSelectorImpl read FSelector;
   public
-    constructor Create;
+    { seconds; a slower callback is reported in debug mode }
+    SlowCallbackDuration: Double;
+    constructor Create; virtual;
     destructor Destroy; override;
-    property Debug: Boolean read FDebug write FDebug;
-    property ClockResolution: Double
-      read FClockResolution write FClockResolution;
-    property TimeFunc: TAsyncTimeMethod
-      read FTimeFunc write FTimeFunc;
-    property PollIoFunc: TPollIoMethod
-      read FPollIo write FPollIo;
-    property ExceptionHandler: TAsyncExceptionHandlerMethod
-      read FExceptionHandler write FExceptionHandler;
-    property LastExceptionInfo: string
-      read FLastExceptionInfo;
-    property LastExceptionMessage: string
-      read FLastExceptionMessage;
-    property ExceptionCount: Int64 read FExceptionCount;
-    property TimerCancelledCount: Int64
-      read FTimerCancelledCount;
-    function GetScheduledCount: Integer;
-    property ScheduledCount: Integer
-      read GetScheduledCount;
-    function Time: Double;
+    function Repr: string;
+    function Time: Double; virtual;
+    procedure RunForever;
+    { a coroutine, future or task }
+    function RunUntilComplete(const What: IAwaitable): TJsonValue;
+    procedure Stop;
+    procedure Close; virtual;
     function IsRunning: Boolean;
     function IsClosed: Boolean;
-    function CallSoon(Callback: TAsyncCallbackMethod;
-      const Args: TStringArray): TAsyncHandle;
-    function CallSoonThreadsafe(
-      Callback: TAsyncCallbackMethod;
-      const Args: TStringArray): TAsyncHandle;
-    function CallLater(Delay: Double;
-      Callback: TAsyncCallbackMethod;
-      const Args: TStringArray): TAsyncTimerHandle;
-    function CallAt(When: Double;
-      Callback: TAsyncCallbackMethod;
-      const Args: TStringArray): TAsyncTimerHandle;
-    function CreateFuture: TFuture;
-    function Sleep(Delay: Double): TFuture;
-    procedure RunOnce;
-    procedure RunForever;
-    function RunUntilComplete(Fut: TFuture): string;
-    procedure Stop;
-    procedure Close;
-    procedure NoteTimerCancelled;
-    function AddReader(Fd: Longint;
-      Callback: TAsyncCallbackMethod;
-      const Args: TStringArray): TAsyncHandle;
-    function AddWriter(Fd: Longint;
-      Callback: TAsyncCallbackMethod;
-      const Args: TStringArray): TAsyncHandle;
-    function RemoveReader(Fd: Longint): Boolean;
-    function RemoveWriter(Fd: Longint): Boolean;
+
+    function CallCallable(const Fn: IAsyncCallable; const Fut: IAsyncFuture;
+      const Context: IAsyncContext = nil): IAsyncHandle;
+    function CallCallableAt(AWhen: Double; const Fn: IAsyncCallable;
+      const Fut: IAsyncFuture; const Context: IAsyncContext = nil):
+      IAsyncHandle;
+    function CallSoon(const Fn: TAsyncFn; const Context: IAsyncContext = nil):
+      IAsyncHandle;
+    function CallSoon(Fn: TAsyncProc): IAsyncHandle;
+    function CallSoonThreadsafe(const Fn: TAsyncFn;
+      const Context: IAsyncContext = nil): IAsyncHandle;
+    function CallSoonThreadsafe(Fn: TAsyncProc): IAsyncHandle;
+    function CallLater(Delay: Double; const Fn: TAsyncFn;
+      const Context: IAsyncContext = nil): IAsyncHandle;
+    function CallLater(Delay: Double; Fn: TAsyncProc): IAsyncHandle;
+    function CallAt(AWhen: Double; const Fn: TAsyncFn;
+      const Context: IAsyncContext = nil): IAsyncHandle;
+    function CallAt(AWhen: Double; Fn: TAsyncProc): IAsyncHandle;
+
+    function CreateFuture: IAsyncFuture;
+    function CreateTask(const Coro: ICoroutine; const Name: string = '';
+      const Context: IAsyncContext = nil): IAsyncTask;
+    property TaskFactory: TAsyncTaskFactory read FTaskFactory
+      write FTaskFactory;
+
+    { file descriptors; on Windows sockets }
+    function AddReader(Fd: Integer; const Fn: TAsyncFn): IAsyncHandle;
+    function RemoveReader(Fd: Integer): Boolean;
+    function AddWriter(Fd: Integer; const Fn: TAsyncFn): IAsyncHandle;
+    function RemoveWriter(Fd: Integer): Boolean;
+
+    { Unix, in the main thread }
+    procedure AddSignalHandler(Signum: Integer; const Fn: TAsyncFn);
+    function RemoveSignalHandler(Signum: Integer): Boolean;
+
+    { Executor nil is the default one. Fn runs in another thread. }
+    function RunInExecutor(Executor: TThreadPoolExecutor;
+      const Fn: TAsyncFn): IAsyncFuture;
+    { the loop takes the executor over }
+    procedure SetDefaultExecutor(Executor: TThreadPoolExecutor);
+    { awaits }
+    procedure ShutdownDefaultExecutor(Timeout: Double = ASYNC_NONE);
+
+    procedure CallExceptionHandler(const Context: TAsyncErrorContext;
+      const RunIn_: IAsyncContext = nil);
+    procedure DefaultExceptionHandler(const Context: TAsyncErrorContext);
+    property ExceptionHandler: TAsyncExceptionHandler read FExceptionHandler
+      write FExceptionHandler;
+    property Debug: Boolean read FDebug write SetDebug;
+    property Ref: IAsyncLoopRef read FRef;
   end;
+  TAsyncLoopClass = class of TAsyncLoop;
+  TAsyncLoopFactory = function: TAsyncLoop;
+
+  { ---- locks ---- }
+
+  { what belongs to one loop from its first wait on }
+  TAsyncLoopBound = class
+  private
+    FBound: IAsyncLoopRef;
+  protected
+    function BoundLoop: TAsyncLoop;
+    function TypeText: string; virtual; abstract;
+    function Extra: string; virtual; abstract;
+  public
+    function Repr: string; virtual;
+  end;
+
+  TAsyncLock = class(TAsyncLoopBound)
+  private
+    FWaiters: TAsyncFutureArray;
+    FLocked: Boolean;
+    procedure WakeUpFirst;
+  protected
+    function TypeText: string; override;
+    function Extra: string; override;
+  public
+    function Locked: Boolean;
+    procedure Acquire;
+    procedure Release;
+  end;
+
+  TAsyncEvent = class(TAsyncLoopBound)
+  private
+    FWaiters: TAsyncFutureArray;
+    FValue: Boolean;
+  protected
+    function TypeText: string; override;
+    function Extra: string; override;
+  public
+    function IsSet: Boolean;
+    procedure SetEvent;
+    procedure Clear;
+    procedure Wait;
+  end;
+
+  TAsyncPredicate = function: Boolean of object;
+  TAsyncNestedPredicate = function: Boolean is nested;
+
+  TAsyncCondition = class(TAsyncLoopBound)
+  private
+    FLock: TAsyncLock;
+    FOwnsLock: Boolean;
+    FWaiters: TAsyncFutureArray;
+  protected
+    function TypeText: string; override;
+    function Extra: string; override;
+  public
+    { nil: a lock of its own }
+    constructor Create(ALock: TAsyncLock = nil);
+    destructor Destroy; override;
+    function Locked: Boolean;
+    procedure Acquire;
+    procedure Release;
+    procedure Wait;
+    procedure WaitFor(Predicate: TAsyncPredicate); overload;
+    procedure WaitFor(Predicate: TAsyncNestedPredicate); overload;
+    procedure Notify(N: Integer = 1);
+    procedure NotifyAll;
+    property Lock: TAsyncLock read FLock;
+  end;
+
+  TAsyncSemaphore = class(TAsyncLoopBound)
+  private
+    FWaiters: TAsyncFutureArray;
+    FValue: Int64;
+    procedure WakeUpNext;
+  protected
+    function TypeText: string; override;
+    function Extra: string; override;
+  public
+    constructor Create(AValue: Int64 = 1);
+    function Locked: Boolean;
+    procedure Acquire;
+    procedure Release; virtual;
+    property Value: Int64 read FValue;
+  end;
+
+  TAsyncBoundedSemaphore = class(TAsyncSemaphore)
+  private
+    FBoundValue: Int64;
+  protected
+    function TypeText: string; override;
+  public
+    constructor Create(AValue: Int64 = 1);
+    procedure Release; override;
+  end;
+
+  TAsyncBarrierState = (bsFilling, bsDraining, bsResetting, bsBroken);
+
+  TAsyncBarrier = class(TAsyncLoopBound)
+  private
+    FCond: TAsyncCondition;
+    FParties, FCount: Integer;
+    FState: TAsyncBarrierState;
+  protected
+    function TypeText: string; override;
+    function Extra: string; override;
+  public
+    constructor Create(AParties: Integer);
+    destructor Destroy; override;
+    function Wait: Integer;
+    procedure Reset;
+    procedure Abort;
+    function Parties: Integer;
+    function NWaiting: Integer;
+    function Broken: Boolean;
+  end;
+
+  TAsyncQueue = class(TAsyncLoopBound)
+  private
+    FMaxSize: Integer;
+    FGetters, FPutters: TAsyncFutureArray;
+    FUnfinished: Integer;
+    FFinished: TAsyncEvent;
+    procedure WakeUpNext(var Waiters: TAsyncFutureArray);
+  protected
+    { the items are Items_[Head..] }
+    Items_: array of TJsonValue;
+    Head: Integer;
+    function TypeText: string; override;
+    function Extra: string; override;
+    function TakeItem: TJsonValue; virtual;
+    procedure AddItem(const Item: TJsonValue); virtual;
+  public
+    constructor Create(AMaxSize: Integer = 0);
+    destructor Destroy; override;
+    { repr() and str() }
+    function Repr: string; override;
+    function Str: string;
+    function QSize: Integer;
+    function Empty: Boolean;
+    function Full: Boolean;
+    procedure Put(const Item: TJsonValue);
+    procedure PutNowait(const Item: TJsonValue);
+    function Get: TJsonValue;
+    function GetNowait: TJsonValue;
+    procedure TaskDone;
+    procedure Join;
+    property MaxSize: Integer read FMaxSize;
+  end;
+
+  { the smallest item first, by the order of Python }
+  TAsyncPriorityQueue = class(TAsyncQueue)
+  protected
+    function TypeText: string; override;
+    function TakeItem: TJsonValue; override;
+    procedure AddItem(const Item: TJsonValue); override;
+  end;
+
+  TAsyncLifoQueue = class(TAsyncQueue)
+  protected
+    function TypeText: string; override;
+    function TakeItem: TJsonValue; override;
+  end;
+
+  { ---- timeouts and groups ---- }
+
+  TAsyncTimeoutState = (tsCreated, tsEntered, tsExpiring, tsExpired,
+    tsExited);
+
+  TAsyncTimeout = class
+  private
+    FState: TAsyncTimeoutState;
+    FHandle: IAsyncHandle;
+    FTask: IAsyncTask;
+    FWhen: Double;
+    FCancelling: Integer;
+    procedure OnTimeout;
+  public
+    { a time of the loop, or ASYNC_NONE }
+    constructor CreateAt(AWhen: Double);
+    function When: Double;
+    procedure Reschedule(AWhen: Double);
+    function Expired: Boolean;
+    function Repr: string;
+    procedure Enter;
+    { E is the exception that leaves the block, nil for none. If Leave
+      returns, E goes on: raise it again. }
+    procedure Leave(E: Exception);
+    { async with }
+    procedure Run(Block: TAsyncProc); overload;
+    procedure Run(Block: TAsyncNestedProc); overload;
+  end;
+
+  TAsyncTaskGroup = class
+  private
+    FEntered, FExiting, FAborting, FParentCancelRequested: Boolean;
+    FLoop: TAsyncLoop;
+    FParentTask: IAsyncTask;
+    FTasks: TAsyncTaskArray;
+    FErrors: TAsyncExcArray;
+    FBaseError: IAsyncExc;
+    FOnCompleted: IAsyncFuture;
+    procedure AbortAll;
+    procedure DoLeave(E: Exception);
+    procedure OnTaskDone(const Fut: IAsyncFuture);
+  public
+    function Repr: string;
+    procedure Enter;
+    { as TAsyncTimeout.Leave }
+    procedure Leave(E: Exception);
+    procedure Run(Block: TAsyncProc); overload;
+    procedure Run(Block: TAsyncNestedProc); overload;
+    function CreateTask(const Coro: ICoroutine; const Name: string = '';
+      const Context: IAsyncContext = nil): IAsyncTask;
+  end;
+
+  { as_completed(): Next waits for one more, in the order they end }
+  TAsyncAsCompleted = class
+  private
+    FKeep: IInterface;
+    FJob: TObject;
+    FLeft: Integer;
+  public
+    constructor Create(const What: array of IAwaitable;
+      Timeout: Double = ASYNC_NONE);
+    destructor Destroy; override;
+    { False when there is nothing left. Raises the exception of what ended,
+      or TimeoutError. }
+    function Next(out Value: TJsonValue): Boolean;
+    property Left: Integer read FLeft;
+  end;
+
+  TAsyncRunnerState = (rsCreated, rsInitialized, rsClosed);
+  TAsyncDebug = (adDefault, adOff, adOn);
+
+  TAsyncRunner = class
+  private
+    FState: TAsyncRunnerState;
+    FDebug: TAsyncDebug;
+    FFactory: TAsyncLoopFactory;
+    FLoop: TAsyncLoop;
+    FContext: IAsyncContext;
+    FInterrupts: Integer;
+    FSetLoop: Boolean;
+    FMain: IAsyncTask;
+    procedure Init;
+    procedure OnSigint(Signum: Integer);
+  public
+    constructor Create(ADebug: TAsyncDebug = adDefault;
+      AFactory: TAsyncLoopFactory = nil);
+    { closes }
+    destructor Destroy; override;
+    procedure Close;
+    { it belongs to the runner }
+    function GetLoop: TAsyncLoop;
+    function Run(const Coro: ICoroutine;
+      const Context: IAsyncContext = nil): TJsonValue;
+  end;
+
+  { the result of a coroutine for another thread; Future belongs to it }
+  IAsyncRemote = interface
+    function Future: Futures.TFuture;
+    { waits; raises what the coroutine raised }
+    function GetResult(Timeout: Double = ASYNC_NONE): TJsonValue;
+    function Cancel: Boolean;
+    function Done: Boolean;
+  end;
+
+  TAsyncRaceResult = record
+    Winner: Integer;         { -1 for None }
+    Value: TJsonValue;
+    Exceptions: TAsyncExcArray;
+  end;
+
+var
+  { the class of AsyncNewEventLoop }
+  AsyncLoopClass: TAsyncLoopClass = TAsyncLoop;
+  { the number in the name of the last task without a name of its own }
+  AsyncTaskNameCounter: LongInt = 0;
+
+{ ---- functions with their arguments ---- }
+
+function AsyncFn(Proc: TAsyncProc; const Name: string = ''): TAsyncFn;
+  overload;
+function AsyncFn(Proc: TAsyncNestedProc; const Name: string = ''): TAsyncFn;
+  overload;
+function AsyncFn(Func: TAsyncFunc; const Args: array of const;
+  const Name: string = ''): TAsyncFn; overload;
+function AsyncFn(Func: TAsyncNestedFunc; const Args: array of const;
+  const Name: string = ''): TAsyncFn; overload;
+function AsyncCall(const Fn: TAsyncFn): TJsonValue;
+function AsyncDescribe(const Fn: TAsyncFn): string;
+
+{ ---- coroutines ---- }
+
+function Coro(const Fn: TAsyncFn): ICoroutine; overload;
+function Coro(Proc: TAsyncProc; const Name: string = ''): ICoroutine;
+  overload;
+function Coro(Proc: TAsyncNestedProc; const Name: string = ''): ICoroutine;
+  overload;
+function Coro(Func: TAsyncFunc; const Args: array of const;
+  const Name: string = ''): ICoroutine; overload;
+function Coro(Func: TAsyncNestedFunc; const Args: array of const;
+  const Name: string = ''): ICoroutine; overload;
+
+{ waits for a coroutine, future or task and returns its result }
+function Await(const What: IAwaitable): TJsonValue;
+{ True inside a coroutine }
+function AsyncInCoroutine: Boolean;
+
+{ ---- loops ---- }
+
+function AsyncGetRunningLoop: TAsyncLoop;
+{ nil without one }
+function AsyncRunningLoop: TAsyncLoop;
+function AsyncGetEventLoop: TAsyncLoop;
+procedure AsyncSetEventLoop(Loop: TAsyncLoop);
+function AsyncNewEventLoop: TAsyncLoop;
+function AsyncCopyContext: IAsyncContext;
+
+function AsyncRun(const Main: ICoroutine; Debug: TAsyncDebug = adDefault;
+  Factory: TAsyncLoopFactory = nil): TJsonValue;
+
+{ ---- tasks ---- }
+
+function AsyncCreateTask(const What: ICoroutine; const Name: string = '';
+  const Context: IAsyncContext = nil): IAsyncTask;
+{ a TaskFactory that runs a task at once until it waits }
+function AsyncEagerTaskFactory(Loop: TAsyncLoop; const What: ICoroutine;
+  const Context: IAsyncContext): IAsyncTask;
+function AsyncEnsureFuture(const What: IAwaitable; Loop: TAsyncLoop = nil):
+  IAsyncFuture;
+{ nil outside of a task }
+function AsyncCurrentTask(Loop: TAsyncLoop = nil): IAsyncTask;
+{ in the order they were made }
+function AsyncAllTasks(Loop: TAsyncLoop = nil): TAsyncTaskArray;
+procedure AsyncSleep(Delay: Double);
+function AsyncSleep(Delay: Double; const Value: TJsonValue): TJsonValue;
+function AsyncGather(const What: array of IAwaitable;
+  ReturnExceptions: Boolean = False): IAsyncFuture;
+{ ReturnWhen is FIRST_COMPLETED, FIRST_EXCEPTION or ALL_COMPLETED of the
+  Futures unit }
+procedure AsyncWait(const What: array of IAsyncFuture; out Done,
+  Pending: TAsyncFutureArray; Timeout: Double = ASYNC_NONE;
+  const ReturnWhen: string = ALL_COMPLETED);
+function AsyncWaitFor(const What: IAwaitable; Timeout: Double): TJsonValue;
+function AsyncShield(const What: IAwaitable): IAsyncFuture;
+{ timeout() and timeout_at(); freed by the caller }
+function AsyncTimeout(Delay: Double): TAsyncTimeout;
+function AsyncTimeoutAt(When: Double): TAsyncTimeout;
+{ from another thread }
+function AsyncRunCoroutineThreadsafe(const What: ICoroutine;
+  Loop: TAsyncLoop): IAsyncRemote;
+{ runs Fn in a thread and waits for it }
+function AsyncToThread(const Fn: TAsyncFn): TJsonValue;
+function AsyncStaggeredRace(const Fns: array of TAsyncFn; Delay: Double):
+  TAsyncRaceResult;
+
+{ ---- exceptions ---- }
+
+{ the exception that is being handled; the box takes it over }
+function AsyncCaptureExc: IAsyncExc;
+{ a copy of E }
+function AsyncCopyExc(E: Exception): Exception;
+function AsyncBoxCopy(E: Exception): IAsyncExc;
+{ repr(E) and the name of its Python class }
+function AsyncExcRepr(E: Exception): string;
+function AsyncExcName(E: Exception): string;
+{ an exception as a value, in the results of AsyncGather }
+function AsyncExcValue(E: Exception): TJsonValue;
+function AsyncIsExcValue(const V: TJsonValue): Boolean;
+{ repr(V), also with exceptions in it }
+function AsyncValueRepr(const V: TJsonValue): string;
 
 implementation
 
-{ ---- handles ---- }
-
-constructor TAsyncHandle.CreateNormal(ALoop: TAsyncLoop;
-  Callback: TAsyncCallbackMethod;
-  const Args: TStringArray);
-begin
-  inherited Create;
-  FLoop := ALoop;
-  FCallback := Callback;
-  FArgs := Args;
-  FDoneCallback := nil;
-  FFutureRef := nil;
-  FIsDoneCallback := False;
-  FCancelled := False;
-  FIsIo := False;
-  FRegistered := False;
-  FInReady := False;
-  FRunning := False;
-end;
-
-constructor TAsyncHandle.CreateDone(ALoop: TAsyncLoop;
-  Callback: TDoneCallbackMethod; Fut: TFuture);
-begin
-  inherited Create;
-  FLoop := ALoop;
-  FCallback := nil;
-  FArgs := nil;
-  FDoneCallback := Callback;
-  FFutureRef := Fut;
-  FIsDoneCallback := True;
-  FCancelled := False;
-end;
-
-constructor TAsyncHandle.CreateIo(ALoop: TAsyncLoop;
-  Callback: TAsyncCallbackMethod;
-  const Args: TStringArray);
-begin
-  inherited Create;
-  FLoop := ALoop;
-  FCallback := Callback;
-  FArgs := Args;
-  FDoneCallback := nil;
-  FFutureRef := nil;
-  FIsDoneCallback := False;
-  FCancelled := False;
-  FIsIo := True;
-  FRegistered := True;
-  FInReady := False;
-  FRunning := False;
-end;
-
-procedure TAsyncHandle.Cancel;
-begin
-  FCancelled := True;
-end;
-
-function TAsyncHandle.Cancelled: Boolean;
-begin
-  Result := FCancelled;
-end;
-
-procedure TAsyncHandle.RunHandle;
-begin
-  if FIsDoneCallback then
-    FDoneCallback(FFutureRef)
-  else
-    FCallback(FArgs);
-end;
-
-constructor TAsyncTimerHandle.CreateTimer(ALoop: TAsyncLoop;
-  When: Double; Counter: Int64;
-  Callback: TAsyncCallbackMethod;
-  const Args: TStringArray);
-begin
-  inherited CreateNormal(ALoop, Callback, Args);
-  FWhen := When;
-  FCounter := Counter;
-  FScheduled := False;
-end;
-
-procedure TAsyncTimerHandle.Cancel;
-begin
-  if not Cancelled then
-  begin
-    inherited Cancel;
-    if FScheduled then
-      FLoop.NoteTimerCancelled;
-  end;
-end;
-
-{ ---- future ---- }
-
-constructor TFuture.Create(ALoop: TAsyncLoop);
-begin
-  inherited Create;
-  FLoop := ALoop;
-  FState := 0;
-  FResult := '';
-  FException := nil;
-  FHelper := nil;
-  FCallbacks := nil;
-end;
-
-destructor TFuture.Destroy;
-begin
-  FException.Free;
-  FHelper.Free;
-  inherited Destroy;
-end;
-
-function TFuture.Done: Boolean;
-begin
-  Result := FState <> 0;
-end;
-
-function TFuture.Cancelled: Boolean;
-begin
-  Result := FState = 1;
-end;
-
-function TFuture.GetResult: string;
-var
-  E: Exception;
-begin
-  if FState = 1 then
-    raise EAsyncCancelledError.Create('');
-  if FState <> 2 then
-    raise EAsyncInvalidStateError.Create(
-      'Result is not set.');
-  if FException <> nil then
-  begin
-    E := FException;
-    FException := nil;
-    raise E;
-  end;
-  Result := FResult;
-end;
-
-function TFuture.ExceptionValue: Exception;
-begin
-  if FState = 1 then
-    raise EAsyncCancelledError.Create('');
-  if FState <> 2 then
-    raise EAsyncInvalidStateError.Create(
-      'Exception is not set.');
-  Result := FException;
-end;
-
-procedure TFuture.ScheduleCallbacks;
-var
-  Cbs: array of TDoneCallbackMethod;
-  I: Integer;
-begin
-  Cbs := FCallbacks;
-  FCallbacks := nil;
-  for I := 0 to High(Cbs) do
-    FLoop.CallSoonDoneInternal(Cbs[I], Self);
-end;
-
-procedure TFuture.SetResult(const S: string);
-begin
-  if FState <> 0 then
-    raise EAsyncInvalidStateError.Create('invalid state');
-  FResult := S;
-  FState := 2;
-  ScheduleCallbacks;
-end;
-
-procedure TFuture.SetException(E: Exception);
-begin
-  if FState <> 0 then
-    raise EAsyncInvalidStateError.Create('invalid state');
-  FException := E;
-  FState := 2;
-  ScheduleCallbacks;
-end;
-
-function TFuture.Cancel: Boolean;
-begin
-  Result := False;
-  if FState <> 0 then
-    Exit;
-  FState := 1;
-  ScheduleCallbacks;
-  Result := True;
-end;
-
-procedure TFuture.AddDoneCallback(
-  Callback: TDoneCallbackMethod);
-var
-  N: Integer;
-begin
-  if Done then
-  begin
-    FLoop.CallSoonDoneInternal(Callback, Self);
-    Exit;
-  end;
-  N := System.Length(FCallbacks);
-  SetLength(FCallbacks, N + 1);
-  FCallbacks[N] := Callback;
-end;
-
-function SameMethod(A, B: TMethod): Boolean;
-begin
-  Result := (A.Code = B.Code) and (A.Data = B.Data);
-end;
-
-function TFuture.RemoveDoneCallback(
-  Callback: TDoneCallbackMethod): Integer;
-var
-  I, W: Integer;
-  CbMethod: TMethod;
-begin
-  CbMethod := TMethod(Callback);
-  Result := 0;
-  W := 0;
-  for I := 0 to High(FCallbacks) do
-  begin
-    if SameMethod(TMethod(FCallbacks[I]), CbMethod) then
-      Inc(Result)
-    else
-    begin
-      FCallbacks[W] := FCallbacks[I];
-      Inc(W);
-    end;
-  end;
-  SetLength(FCallbacks, W);
-end;
-
-function TFuture.CallbackCount: Integer;
-begin
-  Result := System.Length(FCallbacks);
-end;
-
-{ ---- loop ---- }
-
-constructor TAsyncLoop.Create;
-begin
-  inherited Create;
-  FReady := nil;
-  FReadyHead := 0;
-  FScheduled := nil;
-  FCounter := 0;
-  FStopping := False;
-  FRunningFlag := False;
-  FClosed := False;
-  FDebug := False;
-  FThreadId := TThreadID(0);
-  FTimerCancelledCount := 0;
-  FClockResolution := 0.000001;
-  FTimeFunc := nil;
-  FPollIo := nil;
-  FIoFds := nil;
-  FIoReaders := nil;
-  FIoWriters := nil;
-  FExceptionHandler := nil;
-  FLastExceptionInfo := '';
-  FLastExceptionMessage := '';
-  FExceptionCount := 0;
-end;
-
-destructor TAsyncLoop.Destroy;
-var
-  I: Integer;
-begin
-  for I := FReadyHead to High(FReady) do
-    FReady[I].Free;
-  for I := 0 to High(FScheduled) do
-    FScheduled[I].Free;
-  inherited Destroy;
-end;
-
-function TAsyncLoop.GetScheduledCount: Integer;
-begin
-  Result := System.Length(FScheduled);
-end;
-
-function TAsyncLoop.Time: Double;
-begin
-  if TMethod(FTimeFunc).Code <> nil then
-    Result := FTimeFunc()
-  else
-    Result := GetTickCount64 / 1000.0;
-end;
-
-function TAsyncLoop.IsRunning: Boolean;
-begin
-  Result := FRunningFlag;
-end;
-
-function TAsyncLoop.IsClosed: Boolean;
-begin
-  Result := FClosed;
-end;
-
-procedure TAsyncLoop.CheckClosed;
-begin
-  if FClosed then
-    raise EAsyncRuntimeError.Create(
-      'Event loop is closed');
-end;
-
-procedure TAsyncLoop.CheckRunning;
-begin
-  if FRunningFlag then
-    raise EAsyncRuntimeError.Create(
-      'This event loop is already running');
-  if FGlobalRunningLoop <> nil then
-    raise EAsyncRuntimeError.Create(
-      'Cannot run the event loop while another loop is running');
-end;
-
-procedure TAsyncLoop.CheckThread;
-begin
-  if FThreadId = TThreadID(0) then
-    Exit;
-  if GetCurrentThreadID <> FThreadId then
-    raise EAsyncRuntimeError.Create(
-      'Non-thread-safe operation invoked on an event loop other ' +
-      'than the current one');
-end;
-
-procedure TAsyncLoop.NoteTimerCancelled;
-begin
-  Inc(FTimerCancelledCount);
-end;
-
-function TAsyncLoop.ReadyCount: Integer;
-begin
-  Result := System.Length(FReady) - FReadyHead;
-end;
-
-procedure TAsyncLoop.ReadyAppend(H: TAsyncHandle);
-var
-  N: Integer;
-begin
-  N := System.Length(FReady);
-  SetLength(FReady, N + 1);
-  FReady[N] := H;
-  H.FInReady := True;
-end;
-
-function TAsyncLoop.ReadyPopLeft: TAsyncHandle;
-begin
-  Result := FReady[FReadyHead];
-  FReady[FReadyHead] := nil;
-  Result.FInReady := False;
-  Inc(FReadyHead);
-  if FReadyHead >= System.Length(FReady) then
-  begin
-    SetLength(FReady, 0);
-    FReadyHead := 0;
-  end;
-end;
-
-function TAsyncLoop.HeapLess(A, B: TAsyncTimerHandle): Boolean;
-begin
-  if A.When < B.When then
-    Exit(True);
-  if A.When > B.When then
-    Exit(False);
-  Result := A.Counter < B.Counter;
-end;
-
-procedure TAsyncLoop.HeapSwap(I, J: Integer);
-var
-  T: TAsyncTimerHandle;
-begin
-  T := FScheduled[I];
-  FScheduled[I] := FScheduled[J];
-  FScheduled[J] := T;
-end;
-
-procedure TAsyncLoop.HeapPush(H: TAsyncTimerHandle);
-var
-  I, P: Integer;
-begin
-  I := System.Length(FScheduled);
-  SetLength(FScheduled, I + 1);
-  FScheduled[I] := H;
-  while I > 0 do
-  begin
-    P := (I - 1) div 2;
-    if not HeapLess(FScheduled[I], FScheduled[P]) then
-      Break;
-    HeapSwap(I, P);
-    I := P;
-  end;
-end;
-
-function TAsyncLoop.HeapPop: TAsyncTimerHandle;
-var
-  I, L, R, Smallest: Integer;
-begin
-  Result := FScheduled[0];
-  I := System.Length(FScheduled) - 1;
-  FScheduled[0] := FScheduled[I];
-  SetLength(FScheduled, I);
-  I := 0;
-  while True do
-  begin
-    L := 2 * I + 1;
-    R := L + 1;
-    Smallest := I;
-    if (L < System.Length(FScheduled)) and
-      HeapLess(FScheduled[L], FScheduled[Smallest]) then
-      Smallest := L;
-    if (R < System.Length(FScheduled)) and
-      HeapLess(FScheduled[R], FScheduled[Smallest]) then
-      Smallest := R;
-    if Smallest = I then
-      Break;
-    HeapSwap(I, Smallest);
-    I := Smallest;
-  end;
-end;
-
-function TAsyncLoop.HeapPeek: TAsyncTimerHandle;
-begin
-  if System.Length(FScheduled) = 0 then
-    Result := nil
-  else
-    Result := FScheduled[0];
-end;
-
-procedure TAsyncLoop.HeapifyFrom(
-  Arr: array of TAsyncTimerHandle);
-var
-  I, J, L, R, Smallest, CI: Integer;
-  Done: Boolean;
-begin
-  SetLength(FScheduled, System.Length(Arr));
-  for CI := 0 to High(Arr) do
-    FScheduled[CI] := Arr[CI];
-  for I := (System.Length(FScheduled) div 2) - 1 downto 0 do
-  begin
-    Done := False;
-    J := I;
-    while not Done do
-    begin
-      L := 2 * J + 1;
-      R := L + 1;
-      Smallest := J;
-      if (L < System.Length(FScheduled)) and
-        HeapLess(FScheduled[L], FScheduled[Smallest]) then
-        Smallest := L;
-      if (R < System.Length(FScheduled)) and
-        HeapLess(FScheduled[R], FScheduled[Smallest]) then
-        Smallest := R;
-      if Smallest = J then
-        Done := True
-      else
-      begin
-        HeapSwap(J, Smallest);
-        J := Smallest;
-      end;
-    end;
-  end;
-end;
-
-procedure TAsyncLoop.CallExceptionHandler(
-  const Message: string; E: Exception);
-begin
-  if TMethod(FExceptionHandler).Code <> nil then
-  begin
-    FExceptionHandler(Message, E);
-    Exit;
-  end;
-  { E is borrowed (freed by the caller after this call);
-    record only its class name and message text. }
-  FLastExceptionInfo := E.ClassName + ': ' + E.Message;
-  FLastExceptionMessage := Message;
-  Inc(FExceptionCount);
-end;
-
-function TAsyncLoop.CallSoon(Callback: TAsyncCallbackMethod;
-  const Args: TStringArray): TAsyncHandle;
-begin
-  CheckClosed;
-  if FDebug then
-    CheckThread;
-  Inc(FCounter);
-  Result := TAsyncHandle.CreateNormal(Self, Callback, Args);
-  ReadyAppend(Result);
-end;
-
-function TAsyncLoop.CallSoonThreadsafe(
-  Callback: TAsyncCallbackMethod;
-  const Args: TStringArray): TAsyncHandle;
-begin
-  CheckClosed;
-  Inc(FCounter);
-  Result := TAsyncHandle.CreateNormal(Self, Callback, Args);
-  ReadyAppend(Result);
-  { _write_to_self wakeup: no backend in this subset. }
-end;
-
-function TAsyncLoop.CallSoonDoneInternal(
-  Callback: TDoneCallbackMethod; Fut: TFuture): TAsyncHandle;
-begin
-  Inc(FCounter);
-  Result := TAsyncHandle.CreateDone(Self, Callback, Fut);
-  ReadyAppend(Result);
-end;
-
-function TAsyncLoop.CallAt(When: Double;
-  Callback: TAsyncCallbackMethod;
-  const Args: TStringArray): TAsyncTimerHandle;
-begin
-  CheckClosed;
-  if FDebug then
-    CheckThread;
-  Inc(FCounter);
-  Result := TAsyncTimerHandle.CreateTimer(
-    Self, When, FCounter, Callback, Args);
-  HeapPush(Result);
-  Result.Scheduled := True;
-end;
-
-function TAsyncLoop.CallLater(Delay: Double;
-  Callback: TAsyncCallbackMethod;
-  const Args: TStringArray): TAsyncTimerHandle;
-begin
-  Result := CallAt(Time + Delay, Callback, Args);
-end;
-
-type
-  TSleepHelper = class
-  public
-    Fut: TFuture;
-    procedure Complete(const Args: TStringArray);
-  end;
-
-procedure TSleepHelper.Complete(const Args: TStringArray);
-begin
-  Fut.SetResult('');
-end;
-
-function TAsyncLoop.Sleep(Delay: Double): TFuture;
-var
-  Helper: TSleepHelper;
-begin
-  Result := CreateFuture;
-  Helper := TSleepHelper.Create;
-  Helper.Fut := Result;
-  Result.FHelper := Helper;
-  CallLater(Delay, @Helper.Complete, nil);
-end;
-
-function TAsyncLoop.CreateFuture: TFuture;
-begin
-  Result := TFuture.Create(Self);
-end;
-
-procedure TAsyncLoop.RunOnce;
-var
-  SchedCount, I, NTodo: Integer;
-  Timeout: Double;
-  HasTimeout: Boolean;
-  EndTime: Double;
-  H: TAsyncTimerHandle;
-  RH: TAsyncHandle;
-  Kept: array of TAsyncTimerHandle;
-  NK: Integer;
-  ReadFds, WriteFds, ReadyRead, ReadyWrite: TAsyncFdArray;
-begin
-  SchedCount := System.Length(FScheduled);
-  if (SchedCount > AsyncMinScheduledTimerHandles) and
-    (FTimerCancelledCount / SchedCount >
-      AsyncMinCancelledTimerHandlesFraction) then
-  begin
-    Kept := nil;
-    NK := 0;
-    SetLength(Kept, SchedCount);
-    for I := 0 to High(FScheduled) do
-      if FScheduled[I].Cancelled then
-      begin
-        FScheduled[I].Scheduled := False;
-        FScheduled[I].Free;
-      end
-      else
-      begin
-        Kept[NK] := FScheduled[I];
-        Inc(NK);
-      end;
-    SetLength(Kept, NK);
-    FScheduled := nil;
-    HeapifyFrom(Kept);
-    FTimerCancelledCount := 0;
-  end
-  else
-  begin
-    while (System.Length(FScheduled) > 0) and
-      HeapPeek.Cancelled do
-    begin
-      Dec(FTimerCancelledCount);
-      H := HeapPop;
-      H.Scheduled := False;
-      H.Free;
-    end;
-  end;
-  HasTimeout := False;
-  Timeout := 0;
-  if (ReadyCount > 0) or FStopping then
-  begin
-    Timeout := 0;
-    HasTimeout := True;
-  end
-  else if System.Length(FScheduled) > 0 then
-  begin
-    Timeout := HeapPeek.When - Time;
-    if Timeout < 0 then
-      Timeout := 0;
-    if Timeout > AsyncMaximumSelectTimeout then
-      Timeout := AsyncMaximumSelectTimeout;
-    HasTimeout := True;
-  end;
-  ReadFds := nil;
-  WriteFds := nil;
-  for I := 0 to High(FIoFds) do
-  begin
-    if FIoReaders[I] <> nil then
-    begin
-      SetLength(ReadFds, System.Length(ReadFds) + 1);
-      ReadFds[High(ReadFds)] := FIoFds[I];
-    end;
-    if FIoWriters[I] <> nil then
-    begin
-      SetLength(WriteFds, System.Length(WriteFds) + 1);
-      WriteFds[High(WriteFds)] := FIoFds[I];
-    end;
-  end;
-  ReadyRead := nil;
-  ReadyWrite := nil;
-  if TMethod(FPollIo).Code <> nil then
-    FPollIo(Timeout, HasTimeout, ReadFds, WriteFds,
-      ReadyRead, ReadyWrite)
-  else
-    DefaultPollIo(Timeout, HasTimeout, ReadFds, WriteFds,
-      ReadyRead, ReadyWrite);
-  ProcessEvents(ReadyRead, ReadyWrite);
-  EndTime := Time + FClockResolution;
-  while System.Length(FScheduled) > 0 do
-  begin
-    H := HeapPeek;
-    if H.When >= EndTime then
-      Break;
-    H := HeapPop;
-    H.Scheduled := False;
-    ReadyAppend(H);
-  end;
-  NTodo := ReadyCount;
-  for I := 1 to NTodo do
-  begin
-    RH := ReadyPopLeft;
-    if RH.Cancelled then
-    begin
-      if not (RH.FIsIo and RH.FRegistered) then
-        RH.Free;
-      Continue;
-    end;
-    RH.FRunning := True;
-    try
-      RH.RunHandle;
-    except
-      on E: Exception do
-        CallExceptionHandler(
-          'Exception in callback <handle>', E);
-    end;
-    RH.FRunning := False;
-    if RH.FIsIo and RH.FRegistered then
-    begin
-      { still registered: owned by the io registry }
-    end
-    else
-      RH.Free;
-  end;
-end;
-
-procedure TAsyncLoop.RunForever;
-begin
-  CheckClosed;
-  CheckRunning;
-  FThreadId := GetCurrentThreadID;
-  FRunningFlag := True;
-  FGlobalRunningLoop := Self;
-  try
-    while True do
-    begin
-      RunOnce;
-      if FStopping then
-        Break;
-    end;
-  finally
-    FStopping := False;
-    FRunningFlag := False;
-    FThreadId := TThreadID(0);
-    FGlobalRunningLoop := nil;
-  end;
-end;
-
-procedure TAsyncLoop.RunUntilCompleteCb(Fut: TFuture);
-begin
-  { CPython skips stop() only for SystemExit/KeyboardInterrupt
-    futures, which this subset cannot produce. }
-  Stop;
-end;
-
-function TAsyncLoop.RunUntilComplete(Fut: TFuture): string;
-begin
-  CheckClosed;
-  CheckRunning;
-  Fut.AddDoneCallback(@Self.RunUntilCompleteCb);
-  try
-    RunForever;
-  except
-    Fut.RemoveDoneCallback(@Self.RunUntilCompleteCb);
-    raise;
-  end;
-  Fut.RemoveDoneCallback(@Self.RunUntilCompleteCb);
-  if not Fut.Done then
-    raise EAsyncRuntimeError.Create(
-      'Event loop stopped before Future completed.');
-  Result := Fut.GetResult;
-end;
-
-procedure TAsyncLoop.Stop;
-begin
-  FStopping := True;
-end;
-
-procedure TAsyncLoop.Close;
-var
-  I: Integer;
-  IoHandles: array of TAsyncHandle;
-  IoInReady: array of Boolean;
-  NH: Integer;
-begin
-  if FRunningFlag then
-    raise EAsyncRuntimeError.Create(
-      'Cannot close a running event loop');
-  if FClosed then
-    Exit;
-  FClosed := True;
-  IoHandles := nil;
-  IoInReady := nil;
-  NH := 0;
-  for I := 0 to High(FIoFds) do
-  begin
-    if FIoReaders[I] <> nil then
-    begin
-      SetLength(IoHandles, NH + 1);
-      SetLength(IoInReady, NH + 1);
-      IoHandles[NH] := FIoReaders[I];
-      IoInReady[NH] := FIoReaders[I].FInReady;
-      Inc(NH);
-    end;
-    if FIoWriters[I] <> nil then
-    begin
-      SetLength(IoHandles, NH + 1);
-      SetLength(IoInReady, NH + 1);
-      IoHandles[NH] := FIoWriters[I];
-      IoInReady[NH] := FIoWriters[I].FInReady;
-      Inc(NH);
-    end;
-  end;
-  FIoFds := nil;
-  FIoReaders := nil;
-  FIoWriters := nil;
-  for I := FReadyHead to High(FReady) do
-    FReady[I].Free;
-  FReady := nil;
-  FReadyHead := 0;
-  for I := 0 to NH - 1 do
-    if not IoInReady[I] then
-      IoHandles[I].Free;
-  for I := 0 to High(FScheduled) do
-    FScheduled[I].Free;
-  FScheduled := nil;
-  FTimerCancelledCount := 0;
-end;
-
-{ ---- io registration ---- }
-
-function TAsyncLoop.IoIndex(Fd: Longint): Integer;
-var
-  I: Integer;
-begin
-  Result := -1;
-  for I := 0 to High(FIoFds) do
-    if FIoFds[I] = Fd then
-      Exit(I);
-end;
-
-procedure TAsyncLoop.IoEnsure(Fd: Longint);
-var
-  N: Integer;
-begin
-  if IoIndex(Fd) >= 0 then
-    Exit;
-  N := System.Length(FIoFds);
-  SetLength(FIoFds, N + 1);
-  SetLength(FIoReaders, N + 1);
-  SetLength(FIoWriters, N + 1);
-  FIoFds[N] := Fd;
-  FIoReaders[N] := nil;
-  FIoWriters[N] := nil;
-end;
-
-procedure IoCompact(Loop: TAsyncLoop; Idx: Integer);
-var
-  I, N: Integer;
-begin
-  N := System.Length(Loop.FIoFds);
-  for I := Idx to N - 2 do
-  begin
-    Loop.FIoFds[I] := Loop.FIoFds[I + 1];
-    Loop.FIoReaders[I] := Loop.FIoReaders[I + 1];
-    Loop.FIoWriters[I] := Loop.FIoWriters[I + 1];
-  end;
-  SetLength(Loop.FIoFds, N - 1);
-  SetLength(Loop.FIoReaders, N - 1);
-  SetLength(Loop.FIoWriters, N - 1);
-end;
-
-function TAsyncLoop.AddReader(Fd: Longint;
-  Callback: TAsyncCallbackMethod;
-  const Args: TStringArray): TAsyncHandle;
-var
-  Idx: Integer;
-  Old: TAsyncHandle;
-begin
-  CheckClosed;
-  IoEnsure(Fd);
-  Idx := IoIndex(Fd);
-  Old := FIoReaders[Idx];
-  Result := TAsyncHandle.CreateIo(Self, Callback, Args);
-  FIoReaders[Idx] := Result;
-  if Old <> nil then
-  begin
-    Old.Cancel;
-    Old.FRegistered := False;
-    if (not Old.FInReady) and (not Old.FRunning) then
-      Old.Free;
-  end;
-end;
-
-function TAsyncLoop.AddWriter(Fd: Longint;
-  Callback: TAsyncCallbackMethod;
-  const Args: TStringArray): TAsyncHandle;
-var
-  Idx: Integer;
-  Old: TAsyncHandle;
-begin
-  CheckClosed;
-  IoEnsure(Fd);
-  Idx := IoIndex(Fd);
-  Old := FIoWriters[Idx];
-  Result := TAsyncHandle.CreateIo(Self, Callback, Args);
-  FIoWriters[Idx] := Result;
-  if Old <> nil then
-  begin
-    Old.Cancel;
-    Old.FRegistered := False;
-    if (not Old.FInReady) and (not Old.FRunning) then
-      Old.Free;
-  end;
-end;
-
-function TAsyncLoop.RemoveReader(Fd: Longint): Boolean;
-var
-  Idx: Integer;
-  H: TAsyncHandle;
-begin
-  Result := False;
-  if FClosed then
-    Exit;
-  Idx := IoIndex(Fd);
-  if Idx < 0 then
-    Exit;
-  H := FIoReaders[Idx];
-  if H = nil then
-    Exit;
-  FIoReaders[Idx] := nil;
-  H.Cancel;
-  H.FRegistered := False;
-  if (not H.FInReady) and (not H.FRunning) then
-    H.Free;
-  Result := True;
-  if FIoWriters[Idx] = nil then
-    IoCompact(Self, Idx);
-end;
-
-function TAsyncLoop.RemoveWriter(Fd: Longint): Boolean;
-var
-  Idx: Integer;
-  H: TAsyncHandle;
-begin
-  Result := False;
-  if FClosed then
-    Exit;
-  Idx := IoIndex(Fd);
-  if Idx < 0 then
-    Exit;
-  H := FIoWriters[Idx];
-  if H = nil then
-    Exit;
-  FIoWriters[Idx] := nil;
-  H.Cancel;
-  H.FRegistered := False;
-  if (not H.FInReady) and (not H.FRunning) then
-    H.Free;
-  Result := True;
-  if FIoReaders[Idx] = nil then
-    IoCompact(Self, Idx);
-end;
-
-procedure TAsyncLoop.ProcessEvents(const ReadyRead,
-  ReadyWrite: TAsyncFdArray);
-var
-  I, Idx: Integer;
-  H: TAsyncHandle;
-begin
-  for I := 0 to High(ReadyRead) do
-  begin
-    Idx := IoIndex(ReadyRead[I]);
-    if Idx < 0 then
-      Continue;
-    H := FIoReaders[Idx];
-    if H = nil then
-      Continue;
-    if H.Cancelled then
-      RemoveReader(ReadyRead[I])
-    else
-      ReadyAppend(H);
-  end;
-  for I := 0 to High(ReadyWrite) do
-  begin
-    Idx := IoIndex(ReadyWrite[I]);
-    if Idx < 0 then
-      Continue;
-    H := FIoWriters[Idx];
-    if H = nil then
-      Continue;
-    if H.Cancelled then
-      RemoveWriter(ReadyWrite[I])
-    else
-      ReadyAppend(H);
-  end;
-end;
-
-type
-  TPollFdW = record
-    Fd: Longint;
-    Events: Smallint;
-    Revents: Smallint;
-  end;
-
-function c_pollW(fds: Pointer; nfds: Longint;
-  timeout: Longint): Longint;
-  cdecl; external 'c' name 'poll';
-
-procedure TAsyncLoop.DefaultPollIo(Timeout: Double;
-  HasTimeout: Boolean;
-  const ReadFds, WriteFds: TAsyncFdArray;
-  out ReadyRead, ReadyWrite: TAsyncFdArray);
-var
-  PollFds: array of TPollFdW;
-  MergedFds: TAsyncFdArray;
-  I, J, Ms, R, NF: Integer;
-  Found: Boolean;
-begin
-  ReadyRead := nil;
-  ReadyWrite := nil;
-  PollFds := nil;
-  MergedFds := nil;
-  for I := 0 to High(ReadFds) do
-  begin
-    NF := System.Length(PollFds);
-    SetLength(PollFds, NF + 1);
-    SetLength(MergedFds, NF + 1);
-    PollFds[NF].Fd := ReadFds[I];
-    PollFds[NF].Events := 1;
-    PollFds[NF].Revents := 0;
-    MergedFds[NF] := ReadFds[I];
-  end;
-  for I := 0 to High(WriteFds) do
-  begin
-    Found := False;
-    for J := 0 to High(MergedFds) do
-      if MergedFds[J] = WriteFds[I] then
-      begin
-        PollFds[J].Events := PollFds[J].Events or 4;
-        Found := True;
-        Break;
-      end;
-    if not Found then
-    begin
-      NF := System.Length(PollFds);
-      SetLength(PollFds, NF + 1);
-      SetLength(MergedFds, NF + 1);
-      PollFds[NF].Fd := WriteFds[I];
-      PollFds[NF].Events := 4;
-      PollFds[NF].Revents := 0;
-      MergedFds[NF] := WriteFds[I];
-    end;
-  end;
-  if not HasTimeout then
-    Ms := -1
-  else
-    Ms := Longint(Trunc(Timeout * 1000.0 + 0.5));
-  if (System.Length(PollFds) = 0) and (Ms < 0) then
-  begin
-    Sleep(1);
-    Exit;
-  end;
-  if System.Length(PollFds) = 0 then
-  begin
-    R := Integer(c_pollW(nil, 0, Ms));
-    Exit;
-  end;
-  R := Integer(c_pollW(@PollFds[0], System.Length(PollFds),
-    Ms));
-  if R <= 0 then
-    Exit;
-  for I := 0 to High(PollFds) do
-  begin
-    if (PollFds[I].Revents and 1) <> 0 then
-    begin
-      SetLength(ReadyRead, System.Length(ReadyRead) + 1);
-      ReadyRead[High(ReadyRead)] := PollFds[I].Fd;
-    end;
-    if (PollFds[I].Revents and 4) <> 0 then
-    begin
-      SetLength(ReadyWrite, System.Length(ReadyWrite) + 1);
-      ReadyWrite[High(ReadyWrite)] := PollFds[I].Fd;
-    end;
-  end;
-end;
-
+uses
+  Math, StringX, ReprLib, Logging, Warnings, Signal,
+  PyOperator, FormatX;
+
+{$I aio_base.inc}
+{$I aio_futures.inc}
+{$I aio_loop.inc}
+{$I aio_tasks.inc}
+{$I aio_sync.inc}
+
+initialization
+  InitCriticalSection(RefLock);
+
+finalization
+  DoneCriticalSection(RefLock);
 end.

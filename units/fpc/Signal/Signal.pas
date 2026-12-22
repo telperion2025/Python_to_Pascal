@@ -175,6 +175,9 @@ function SignalSetHandler(Signum: Integer;
 function SignalSetDefault(Signum: Integer): TSignalDisposition;
 function SignalSetIgnore(Signum: Integer): TSignalDisposition;
 function SignalGetSignal(Signum: Integer): TSignalDisposition;
+{ True while the action of the system is SIG_DFL. Unlike all others here,
+  this function does not install the handler for SIGINT. }
+function SignalIsDefault(Signum: Integer): Boolean;
 { PyErr_CheckSignals: runs the handlers of tripped signals; returns how
   many ran. A handler's exception propagates. }
 function SignalCheckSignals: Integer;
@@ -665,6 +668,13 @@ begin
   Result := SlotDisposition(Signum);
   Slots[Signum].Kind := Disp.Kind;
   Slots[Signum].Handler := Disp.Handler;
+end;
+
+function SignalIsDefault(Signum: Integer): Boolean;
+var
+  Ok: Boolean;
+begin
+  Result := (OsGetSig(Signum, Ok) = nil) and Ok;
 end;
 
 function SignalSetHandler(Signum: Integer;
