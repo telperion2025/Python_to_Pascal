@@ -1,39 +1,46 @@
 unit Ssl;
 
-{ Ssl - Pascal port of CPython 3.12 Lib/ssl.py (subset).
-  Configuration surface only: constants, exceptions,
-  SSLContext attribute semantics (protocol defaults,
-  verify_mode/check_hostname coupling, TLSVersion
-  setters, options/verify_flags), create_default_context
-  and _create_unverified_context logic, hostname/IP
-  matching helpers, default verify path resolution.
+{ Ssl - Free Pascal port of Python's ssl module over OpenSSL.
 
-  Deviations:
-  - TLS handshake backend loads the system OpenSSL
-    (libssl/libcrypto) dynamically when available;
-    without it, WrapFd/LoadCertChain/LoadVerifyLocations/
-    SetCiphers raise ESSLError and LoadDefaultCerts/
-    SetDefaultVerifyPaths are no-ops. WrapBio and
-    GetCaCerts/CertStoreStats still raise backend
-    errors. WrapFd takes a raw fd (CPython takes a
-    socket object); cadata and password-protected keys
-    are not supported.
-  - Constant values are baked from the CPython 3.12
-    oracle host's linked OpenSSL (see sslconsts.inc);
-    OP_* masks and default option bits follow that
-    OpenSSL version.
-  - Deprecation warnings (PROTOCOL_TLS, no-arg
-    SSLContext, NPN) are not emitted.
-  - SSLSocket/SSLObject/MemoryBIO/SSLSession, cert
-    parsing (getpeercert), sni/msg callbacks and the
-    RAND_* helpers are not ported. CertificateError
-    drops CPython's multiple inheritance from ValueError.
-  - Purpose is a plain record with the two X509v3
-    extended-key-usage objects; unknown ASN.1 names
-    raise ValueError instead of SSLError.
-  - GetDefaultVerifyPaths default locations are baked
-    from the oracle host (SSL_CERT_FILE/SSL_CERT_DIR
-    environment overrides still win). }
+  Translated from CPython 3.12 Lib/ssl.py, Modules/_ssl.c,
+  Modules/_ssl/cert.c and Modules/_ssl/debughelpers.c: contexts, TLS
+  sockets (a TPySocket of SocketX), TLS over memory buffers, certificate
+  decoding, sessions, ALPN, SNI, client certificates and post-handshake
+  authentication, the message and key-log callbacks, and the Windows
+  certificate stores.
+
+  OpenSSL 1.1.1 or later is loaded when it is first needed (libssl.so.3
+  or .1.1, libssl-3-x64.dll and so on; UseSslLibraries names other
+  files). Without one every call raises EPyImportError, and SslAvailable
+  is False. On Linux, loading it makes the process ignore SIGPIPE if no
+  handler is set, as a Python process does, because OpenSSL writes to
+  sockets with write().
+
+  Adaptations:
+  - Objects have owners instead of reference counts. A context must
+    outlive its sockets, objects and sessions. WrapSocket detaches the
+    socket it is given, as in Python; that (now empty) object still
+    belongs to the caller. GetSession gives a new object to free.
+  - An empty string is None for file names, passwords given as text, and
+    server_hostname. LoadVerifyData is load_verify_locations(cadata=)
+    with bytes.
+  - getpeercert() is a TSSLCert record: State tells None, the empty dict
+    of an unverified certificate and a decoded one apart. CertRepr is
+    repr() of the Python value.
+  - An SNI callback answers SniOk (None) or the number of an alert. If it
+    raises, the handshake fails as in Python, but nothing is printed.
+  - Exceptions are PyErrors classes; ESSLError has the reason, library,
+    verify_code and verify_message attributes. The line numbers in the
+    messages are those of CPython 3.12.3.
+  - The DeprecationWarnings are not there (PROTOCOL_TLS, OP_NO_TLSv1,
+    TLSVersion.TLSv1, NPN), and constants are plain integers, not enums.
+
+  Behaviour follows the head of the 3.12 branch where it differs from
+  3.12.3: system errors reported through OpenSSL's queue, options above
+  bit 32, the checks of WrapBio, sessions before the handshake, and the
+  list of distrusted intermediate keys.
+
+  Platforms: Linux and Windows, as SocketX. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -41,26 +48,57 @@ unit Ssl;
 interface
 
 uses
-  SysUtils, Classes, PyTypes;
-
-type
-  ESSLError = class(Exception);
-  ESSLEOFError = class(ESSLError);
-  ESSLZeroReturnError = class(ESSLError);
-  ESSLWantReadError = class(ESSLError);
-  ESSLWantWriteError = class(ESSLError);
-  ESSLSyscallError = class(ESSLError);
-  ESSLCertificateError = class(ESSLError);
-  ESSLValueError = class(Exception);
-  ESSLTypeError = class(Exception);
-  ESSLOverflowError = class(Exception);
+  SysUtils, PyTypes, PyErrors, PyIO, SocketX;
 
 {$I sslconsts.inc}
 
 const
   SslDefaultOptions = 2186412112;
+  { protocol=None and cert_reqs=None of CreateUnverifiedContext }
+  ProtocolNone = -9999;
+  CertReqsNone = -9999;
+  { the answer of an SNI callback that means None }
+  SniOk = -1;
 
 type
+  { ssl.SSLError }
+  ESSLError = class(EPyOSError)
+  public
+    Reason: string;            { '' for None }
+    Library_: string;
+    { SSLCertVerificationError only }
+    VerifyCode: Integer;
+    VerifyMessage: string;
+    { SSLError(errno, text): str() is the text }
+    constructor CreateSsl(AErrno: Integer; const Text: string);
+    function PyName: string; override;
+  end;
+  ESSLErrorClass = class of ESSLError;
+  ESSLEOFError = class(ESSLError)
+    function PyName: string; override;
+  end;
+  ESSLZeroReturnError = class(ESSLError)
+    function PyName: string; override;
+  end;
+  ESSLWantReadError = class(ESSLError)
+    function PyName: string; override;
+  end;
+  ESSLWantWriteError = class(ESSLError)
+    function PyName: string; override;
+  end;
+  ESSLSyscallError = class(ESSLError)
+    function PyName: string; override;
+  end;
+  ESSLCertVerificationError = class(ESSLError)
+    function PyName: string; override;
+  end;
+  { ssl.CertificateError }
+  ESSLCertificateError = ESSLCertVerificationError;
+  ESSLValueError = EPyValueError;
+  ESSLTypeError = EPyTypeError;
+  ESSLOverflowError = EPyOverflowError;
+
+  { ssl._ASN1Object }
   TPurpose = record
     Nid: Integer;
     ShortName: string;
@@ -69,85 +107,436 @@ type
   end;
 
 const
-  PurposeServerAuth: TPurpose = (Nid: 129;
-    ShortName: 'serverAuth';
-    LongName: 'TLS Web Server Authentication';
-    Oid: '1.3.6.1.5.5.7.3.1');
-  PurposeClientAuth: TPurpose = (Nid: 130;
-    ShortName: 'clientAuth';
-    LongName: 'TLS Web Client Authentication';
-    Oid: '1.3.6.1.5.5.7.3.2');
+  PurposeServerAuth: TPurpose = (Nid: 129; ShortName: 'serverAuth';
+    LongName: 'TLS Web Server Authentication'; Oid: '1.3.6.1.5.5.7.3.1');
+  PurposeClientAuth: TPurpose = (Nid: 130; ShortName: 'clientAuth';
+    LongName: 'TLS Web Client Authentication'; Oid: '1.3.6.1.5.5.7.3.2');
 
 type
-  TSSLStream = class;
-  TServernameCallbackMethod = function(SSLObj: TObject;
-    const ServerName: string; Ctx: TObject): Integer of object;
+  { ---- certificates ---- }
 
+  TSSLNameAttr = record
+    Key: string;
+    Value: string;
+    IsBytes: Boolean;          { a bit string, which Python gives as bytes }
+  end;
+  { a relative distinguished name, and a whole name }
+  TSSLRdn = array of TSSLNameAttr;
+  TSSLName = array of TSSLRdn;
+
+  TSSLAltName = record
+    Kind: string;              { 'DNS', 'IP Address', 'DirName', ... }
+    Value: string;
+    DirName: TSSLName;         { for 'DirName', instead of Value }
+  end;
+  TSSLAltNames = array of TSSLAltName;
+
+  { None, an empty dict, or a decoded certificate }
+  TSSLCertState = (csNone, csEmpty, csFull);
+
+  TSSLCert = record
+    State: TSSLCertState;
+    Subject, Issuer: TSSLName;
+    Version: Integer;
+    SerialNumber, NotBefore, NotAfter: string;
+    { a key that is not in the dict has no items here }
+    HasSubjectAltName: Boolean;
+    SubjectAltName: TSSLAltNames;
+    OCSP, CaIssuers, CrlDistributionPoints: TStringArray;
+  end;
+  TSSLCerts = array of TSSLCert;
+  TBytesArray = array of TByteArray;
+
+  { ---- ciphers and statistics ---- }
+
+  { cipher(): Name is '' for None }
+  TSSLCipher = record
+    Name, Protocol: string;
+    Bits: Integer;
+  end;
+  TSSLCiphers = array of TSSLCipher;
+
+  { an item of get_ciphers(); '' is None }
+  TSSLCipherInfo = record
+    Id: LongWord;
+    Name, Protocol, Description: string;
+    StrengthBits, AlgBits: Integer;
+    Aead: Boolean;
+    Symmetric, Digest, Kea, Auth: string;
+  end;
+  TSSLCipherInfos = array of TSSLCipherInfo;
+
+  TSSLStoreStats = record
+    X509, Crl, X509Ca: Integer;
+  end;
+
+  TSSLSessionStats = record
+    Number, Connect, ConnectGood, ConnectRenegotiate, Accept, AcceptGood,
+      AcceptRenegotiate, Hits, Misses, Timeouts, CacheFull: Int64;
+  end;
+
+  TSSLContext = class;
+  TSSLSocket = class;
+  TSSLObject = class;
+
+  { ---- callbacks. Sock is the TSSLSocket or TSSLObject. ---- }
+
+  { sni_callback(sslsocket, server_name, sslcontext); HasName is False
+    where Python passes None. Returns SniOk or an ALERT_DESCRIPTION_. }
+  TSniCallback = function(Sock: TObject; const ServerName: string;
+    HasName: Boolean; Ctx: TSSLContext): Integer of object;
+  TServernameCallbackMethod = TSniCallback;
+  { _msg_callback(conn, direction, version, content_type, msg_type, data);
+    the types are TLSContentType_, TLSAlertType_ and TLSMessageType_ }
+  TSSLMsgCallback = procedure(Sock: TObject; const Direction: string;
+    Version, ContentType, MsgType: Integer; const Data: TByteArray)
+    of object;
+  { the password argument as a callable }
+  TSSLPasswordCallback = function: RawByteString of object;
+
+  { ssl.SSLSession }
+  TSSLSession = class
+  private
+    FSession, FCtx: Pointer;
+    function GetId: TByteArray;
+    function GetTime: Int64;
+    function GetTimeout: Int64;
+    function GetHint: Int64;
+    function GetHasTicket: Boolean;
+  public
+    { for this unit only }
+    constructor CreateNative(ASession, ACtx: Pointer);
+    destructor Destroy; override;
+    { the == of two sessions }
+    function Equals(Obj: TObject): Boolean; override;
+    property Id: TByteArray read GetId;
+    property Time: Int64 read GetTime;
+    property Timeout: Int64 read GetTimeout;
+    property TicketLifetimeHint: Int64 read GetHint;
+    property HasTicket: Boolean read GetHasTicket;
+  end;
+
+  { ssl.MemoryBIO }
+  TMemoryBIO = class
+  private
+    FBio: Pointer;
+    FEofWritten: Boolean;
+    function GetPending: PtrUInt;
+    function GetEof: Boolean;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    { read(size): everything there is with -1 }
+    function Read(Size: Integer = -1): TByteArray;
+    function ReadStr(Size: Integer = -1): RawByteString;
+    function Write(const Data: TByteArray): Integer;
+    function WriteStr(const Data: RawByteString): Integer;
+    procedure WriteEof;
+    property Pending: PtrUInt read GetPending;
+    property Eof: Boolean read GetEof;
+  end;
+
+  { _ssl._SSLSocket: one TLS connection. TSSLSocket and TSSLObject are
+    the two ways to it; Conn of either gives the few calls that only
+    exist here. }
+  TSSLConnection = class
+  private
+    FSsl: Pointer;
+    FCtx: TSSLContext;
+    FSock: TSSLSocket;
+    FOwner: TObject;
+    FServerSide, FSeenZero: Boolean;
+    FServerHostname: string;
+    FExc: Exception;           { raised by a callback, for later }
+    FErrSsl, FErrC, FErrWs: Integer;
+    FRefs: LongInt;
+    procedure ConfigureHostname(const Name: string);
+    procedure NoteError(Failed: Boolean; Ret: LongInt);
+    procedure SetError(Ret: LongInt; Line: Integer);
+    procedure Verdict(Failed: Boolean; Ret: LongInt; Line: Integer);
+    function BeginCall(out Timeout, Deadline: Int64): Boolean;
+    function Wait(Writing: Boolean; Timeout: Int64): Integer;
+    procedure DropRef;
+  public
+    { for this unit only }
+    constructor CreateNative(ACtx: TSSLContext; ASock: TSSLSocket;
+      AServerSide: Boolean; const AHostname: string; AOwner: TObject;
+      ASession: TSSLSession; InBio, OutBio: TMemoryBIO);
+    destructor Destroy; override;
+    procedure DoHandshake;
+    function Read(Buf: PByte; Count: SizeInt): SizeInt;
+    function Write(Buf: PByte; Count: SizeInt): SizeInt;
+    function Pending: Integer;
+    procedure Shutdown;
+    function GetPeerCert: TSSLCert;
+    { getpeercert(True); nil for None }
+    function GetPeerCertDer: TByteArray;
+    { get_verified_chain() and get_unverified_chain(), in DER }
+    function GetVerifiedChain: TBytesArray;
+    function GetUnverifiedChain: TBytesArray;
+    function Cipher: TSSLCipher;
+    { shared_ciphers(); False for None }
+    function SharedCiphers(out List: TSSLCiphers): Boolean;
+    function Version: string;
+    function SelectedAlpnProtocol: string;
+    function Compression: string;
+    function GetChannelBinding(const CbType: string = 'tls-unique'):
+      TByteArray;
+    procedure VerifyClientPostHandshake;
+    function GetSession: TSSLSession;
+    procedure SetSession(Session: TSSLSession);
+    function SessionReused: Boolean;
+    procedure SetContext(Ctx: TSSLContext);
+    property Context: TSSLContext read FCtx write SetContext;
+    property ServerSide: Boolean read FServerSide;
+    property ServerHostname: string read FServerHostname;
+  end;
+
+  { ssl.SSLContext }
   TSSLContext = class
   private
+    FCtx: Pointer;
     FProtocol: Int64;
-    FVerifyMode: Int64;
     FCheckHostname: Boolean;
-    FOptions: Int64;
-    FVerifyFlags: UInt64;
-    FMinVersion: Int64;
-    FMaxVersion: Int64;
-    FHncc: Boolean;
+    FHostFlags: LongWord;
+    FPostHandshakeAuth: Boolean;
     FKeylogFilename: string;
-    FNativeCtx: Pointer;
-    FSniCallback: TServernameCallbackMethod;
-    procedure EnsureNative;
-    procedure ApplyNativeConfig;
-    procedure SetVerifyFlags(V: UInt64);
+    FKeylog: TFileIO;
+    FAlpn: RawByteString;
+    FSniCallback: TSniCallback;
+    FSniEncode: Boolean;       { set by SetServernameCallback }
+    FMsgCallback: TSSLMsgCallback;
+    FPwText: RawByteString;    { while LoadCertChain runs }
+    FPwCallback: TSSLPasswordCallback;
+    FPwExc: Exception;
+    function GetVerifyMode: Int64;
     procedure SetVerifyMode(V: Int64);
+    procedure StoreVerifyMode(V: Int64);
     procedure SetCheckHostname(V: Boolean);
+    function GetOptions: Int64;
     procedure SetOptions(V: Int64);
+    function GetVerifyFlags: UInt64;
+    procedure SetVerifyFlags(V: UInt64);
+    function GetMinimumVersion: Int64;
+    function GetMaximumVersion: Int64;
     procedure SetMinimumVersion(V: Int64);
     procedure SetMaximumVersion(V: Int64);
-    procedure ValidateTlsVersion(V: Int64);
+    procedure SetVersion(V: Int64; Maximum: Boolean);
+    procedure SetHostFlags(V: LongWord);
+    function GetHncc: Boolean;
+    procedure SetHncc(V: Boolean);
+    function GetNumTickets: Int64;
+    procedure SetNumTickets(V: Int64);
+    function GetSecurityLevel: Integer;
+    procedure SetKeylogFilename(const V: string);
+    procedure SetSniCallback(V: TSniCallback);
+    procedure SetMsgCallback(V: TSSLMsgCallback);
+    procedure DoLoadCertChain(const Certfile, Keyfile: string;
+      WithPassword: Boolean);
+    procedure AddCaCerts(P: Pointer; Len: SizeInt; Pem: Boolean);
+    procedure LoadLocations(const Cafile, Capath: string);
+    function EncodeHostname(const Name: string): string;
   public
-    constructor Create(Protocol: Int64);
+    constructor Create(Protocol: Int64 = PROTOCOL_TLS);
     destructor Destroy; override;
-    property Protocol: Int64 read FProtocol;
-    property VerifyMode: Int64
-      read FVerifyMode write SetVerifyMode;
-    property CheckHostname: Boolean
-      read FCheckHostname write SetCheckHostname;
-    property Options: Int64
-      read FOptions write SetOptions;
-    property VerifyFlags: UInt64
-      read FVerifyFlags write SetVerifyFlags;
-    property MinimumVersion: Int64
-      read FMinVersion write SetMinimumVersion;
-    property MaximumVersion: Int64
-      read FMaxVersion write SetMaximumVersion;
-    property HostnameChecksCommonName: Boolean
-      read FHncc write FHncc;
-    property KeylogFilename: string
-      read FKeylogFilename write FKeylogFilename;
-    property SniCallback: TServernameCallbackMethod
-      read FSniCallback write FSniCallback;
-    procedure LoadDefaultCerts(const Purpose: TPurpose);
+    procedure LoadDefaultCerts; overload;
+    procedure LoadDefaultCerts(const Purpose: TPurpose); overload;
     procedure SetDefaultVerifyPaths;
+    { load_verify_locations(cafile, capath, cadata) with PEM text }
     procedure LoadVerifyLocations(const Cafile: string = '';
-      const Capath: string = '';
-      const Cadata: string = '');
+      const Capath: string = ''; const Cadata: string = '');
+    { load_verify_locations(cadata=bytes), in DER }
+    procedure LoadVerifyData(const Der: TByteArray);
     procedure LoadCertChain(const Certfile: string;
-      const Keyfile: string = '';
-      const Password: string = '');
+      const Keyfile: string = ''); overload;
+    procedure LoadCertChain(const Certfile, Keyfile: string;
+      const Password: RawByteString); overload;
+    procedure LoadCertChain(const Certfile, Keyfile: string;
+      Password: TSSLPasswordCallback); overload;
+    procedure LoadDhParams(const Path: string);
+    procedure SetEcdhCurve(const Name: string);
     procedure SetCiphers(const Ciphers: string);
-    procedure SetAlpnProtocols(const Protocols: TStringArray);
-    procedure SetNpnProtocols(const Protocols: TStringArray);
-    procedure SetServernameCallback(
-      Callback: TServernameCallbackMethod);
-    function GetCaCerts: TStringArray;
-    function CertStoreStats: string;
-    function WrapFd(Fd: Longint;
-      ServerSide: Boolean = False;
-      const ServerHostname: string = ''): TSSLStream;
-    function WrapBio(Incoming, Outgoing: TStream;
-      ServerSide: Boolean = False;
-      const ServerHostname: string = ''): TStream;
+    function GetCiphers: TSSLCipherInfos;
+    procedure SetAlpnProtocols(const Protocols: array of string);
+    { raises AttributeError for a valid list: OpenSSL has no NPN now }
+    procedure SetNpnProtocols(const Protocols: array of string);
+    procedure SetServernameCallback(Callback: TSniCallback);
+    function CertStoreStats: TSSLStoreStats;
+    function SessionStats: TSSLSessionStats;
+    function GetCaCerts: TSSLCerts;
+    { get_ca_certs(binary_form=True) }
+    function GetCaCertsDer: TBytesArray;
+    { wrap_socket(sock, ...) }
+    function WrapSocket(Sock: TPySocket; ServerSide: Boolean = False;
+      const ServerHostname: string = '';
+      DoHandshakeOnConnect: Boolean = True;
+      SuppressRaggedEofs: Boolean = True;
+      Session: TSSLSession = nil): TSSLSocket;
+    { wrap_bio(incoming, outgoing, ...) }
+    function WrapBio(Incoming, Outgoing: TMemoryBIO;
+      ServerSide: Boolean = False; const ServerHostname: string = '';
+      Session: TSSLSession = nil): TSSLObject;
+    property Protocol: Int64 read FProtocol;
+    property VerifyMode: Int64 read GetVerifyMode write SetVerifyMode;
+    property CheckHostname: Boolean read FCheckHostname
+      write SetCheckHostname;
+    property Options: Int64 read GetOptions write SetOptions;
+    property VerifyFlags: UInt64 read GetVerifyFlags write SetVerifyFlags;
+    property MinimumVersion: Int64 read GetMinimumVersion
+      write SetMinimumVersion;
+    property MaximumVersion: Int64 read GetMaximumVersion
+      write SetMaximumVersion;
+    property HostnameChecksCommonName: Boolean read GetHncc write SetHncc;
+    { _host_flags }
+    property HostFlags: LongWord read FHostFlags write SetHostFlags;
+    property PostHandshakeAuth: Boolean read FPostHandshakeAuth
+      write FPostHandshakeAuth;
+    property NumTickets: Int64 read GetNumTickets write SetNumTickets;
+    property SecurityLevel: Integer read GetSecurityLevel;
+    property KeylogFilename: string read FKeylogFilename
+      write SetKeylogFilename;
+    property SniCallback: TSniCallback read FSniCallback
+      write SetSniCallback;
+    property MsgCallback: TSSLMsgCallback read FMsgCallback
+      write SetMsgCallback;
+    { the SSL_CTX }
+    property Handle: Pointer read FCtx;
+  end;
+
+  { ssl.SSLSocket. Every method of TPySocket works on it. }
+  TSSLSocket = class(TPySocket)
+  private
+    FContext: TSSLContext;
+    FSession: TSSLSession;
+    FConn: TSSLConnection;
+    FConnected, FServerSide, FDoHandshake, FSuppress: Boolean;
+    FServerHostname: string;
+    FLock: TRTLCriticalSection;
+    function Grab: TSSLConnection;
+    function Need(const Attr: string): TSSLConnection;
+    procedure SetConn(AConn: TSSLConnection);
+    procedure CheckConnected;
+    function RealConnect(const Addr: TSockAddress; Ex: Boolean): Integer;
+    procedure SetContext(ACtx: TSSLContext);
+  protected
+    procedure RealClose; override;
+    function PyClass: string; override;
+  public
+    { for this unit only }
+    constructor CreateWrapped(ACtx: TSSLContext; Sock: TPySocket;
+      AServerSide: Boolean; const AHostname: string;
+      ADoHandshake, ASuppress: Boolean; ASession: TSSLSession);
+    destructor Destroy; override;
+    function Accept(out Addr: TSockAddress): TPySocket; override;
+    procedure Connect(const Addr: TSockAddress); override;
+    function ConnectEx(const Addr: TSockAddress): Integer; override;
+    function Dup: TPySocket; override;
+    procedure Shutdown(How: Integer); override;
+    function RecvBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0):
+      SizeInt; override;
+    function RecvInto(var Buffer: TByteArray; NBytes: SizeInt = 0;
+      Flags: Integer = 0): SizeInt; override;
+    function RecvFromBuf(Buf: PByte; Count: SizeInt; Flags: Integer;
+      out Addr: TSockAddress): SizeInt; override;
+    function RecvFromInto(var Buffer: TByteArray; out Addr: TSockAddress;
+      NBytes: SizeInt = 0; Flags: Integer = 0): SizeInt; override;
+    function SendBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0):
+      SizeInt; override;
+    procedure SendAllBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0);
+      override;
+    function SendToBuf(Buf: PByte; Count: SizeInt; const Addr: TSockAddress;
+      Flags: Integer = 0): SizeInt; override;
+    {$IFDEF LINUX}
+    function SendMsg(const Buffers: array of TByteArray;
+      const AncData: array of TControlMessage; Flags: Integer;
+      const Addr: TSockAddress): SizeInt; override;
+    function RecvMsg(BufSize, AncBufSize: SizeInt; Flags: Integer;
+      out AncData: TControlMessages; out MsgFlags: Integer;
+      out Addr: TSockAddress): TByteArray; override;
+    function RecvMsgInto(const Buffers: array of TSockBuffer;
+      AncBufSize: SizeInt; Flags: Integer; out AncData: TControlMessages;
+      out MsgFlags: Integer; out Addr: TSockAddress): SizeInt; override;
+    {$ENDIF}
+    function SendFile(AFile: TIOBase; Offset: Int64 = 0;
+      Count: Int64 = CountNone): Int64; override;
+    { read(len) and write(data) }
+    function Read(Len: SizeInt = 1024): TByteArray;
+    function ReadBuf(Buf: PByte; Count: SizeInt): SizeInt;
+    function Write(const Data: TByteArray): SizeInt;
+    function WriteBuf(Buf: PByte; Count: SizeInt): SizeInt;
+    procedure DoHandshake(Block: Boolean = False);
+    { unwrap(): this same socket, which speaks clear text from now on }
+    function Unwrap: TPySocket;
+    function GetPeerCert: TSSLCert;
+    { getpeercert(True); nil for None }
+    function GetPeerCertDer: TByteArray;
+    { the functions that may give None give '' }
+    function SelectedAlpnProtocol: string;
+    function SelectedNpnProtocol: string;
+    function Cipher: TSSLCipher;
+    { shared_ciphers(); False for None }
+    function SharedCiphers(out List: TSSLCiphers): Boolean;
+    function Compression: string;
+    function Pending: Integer;
+    function GetChannelBinding(const CbType: string = 'tls-unique'):
+      TByteArray;
+    { the version() of the protocol, 'TLSv1.3' }
+    function Version: string;
+    procedure VerifyClientPostHandshake;
+    { session; the caller frees it. nil for None }
+    function GetSession: TSSLSession;
+    procedure SetSession(ASession: TSSLSession);
+    { False also where Python gives None, before connect() }
+    function SessionReused: Boolean;
+    property Context: TSSLContext read FContext write SetContext;
+    property ServerSide: Boolean read FServerSide;
+    property ServerHostname: string read FServerHostname;
+    property DoHandshakeOnConnect: Boolean read FDoHandshake;
+    property SuppressRaggedEofs: Boolean read FSuppress;
+    { _sslobj; nil before connect() and after unwrap() }
+    property Conn: TSSLConnection read FConn;
+  end;
+
+  { ssl.SSLObject }
+  TSSLObject = class
+  private
+    FConn: TSSLConnection;
+    function GetContext: TSSLContext;
+    procedure SetContext(ACtx: TSSLContext);
+    function GetServerSide: Boolean;
+    function GetServerHostname: string;
+  public
+    { for this unit only }
+    constructor CreateWrapped(ACtx: TSSLContext; Incoming,
+      Outgoing: TMemoryBIO; AServerSide: Boolean; const AHostname: string;
+      ASession: TSSLSession);
+    destructor Destroy; override;
+    function Read(Len: SizeInt = 1024): TByteArray;
+    function ReadStr(Len: SizeInt = 1024): RawByteString;
+    function ReadBuf(Buf: PByte; Count: SizeInt): SizeInt;
+    function Write(const Data: TByteArray): SizeInt;
+    function WriteStr(const Data: RawByteString): SizeInt;
+    procedure DoHandshake;
+    procedure Unwrap;
+    function GetPeerCert: TSSLCert;
+    function GetPeerCertDer: TByteArray;
+    function SelectedAlpnProtocol: string;
+    function SelectedNpnProtocol: string;
+    function Cipher: TSSLCipher;
+    function SharedCiphers(out List: TSSLCiphers): Boolean;
+    function Compression: string;
+    function Pending: Integer;
+    function GetChannelBinding(const CbType: string = 'tls-unique'):
+      TByteArray;
+    function Version: string;
+    procedure VerifyClientPostHandshake;
+    function GetSession: TSSLSession;
+    procedure SetSession(ASession: TSSLSession);
+    function SessionReused: Boolean;
+    property Context: TSSLContext read GetContext write SetContext;
+    property ServerSide: Boolean read GetServerSide;
+    property ServerHostname: string read GetServerHostname;
+    property Conn: TSSLConnection read FConn;
   end;
 
   TDefaultVerifyPaths = record
@@ -161,1281 +550,5080 @@ type
     OpensslCapath: string;
   end;
 
+  {$IFDEF WINDOWS}
+  { an item of enum_certificates() }
+  TWinCertificate = record
+    Data: TByteArray;
+    Encoding: string;          { 'x509_asn', 'pkcs_7_asn' or a number }
+    TrustAll: Boolean;         { trust is True }
+    Trust: TStringArray;       { else the OIDs it is trusted for }
+  end;
+  TWinCertificates = array of TWinCertificate;
+  { an item of enum_crls() }
+  TWinCrl = record
+    Data: TByteArray;
+    Encoding: string;
+  end;
+  TWinCrls = array of TWinCrl;
+  {$ENDIF}
+
+{ ---- the library ---- }
+
+{ True when OpenSSL could be loaded }
+function SslAvailable: Boolean;
+{ the files to load, in place of the usual names; before anything else }
+procedure UseSslLibraries(const SslFile, CryptoFile: string);
+{ OPENSSL_VERSION, OPENSSL_VERSION_NUMBER and OPENSSL_VERSION_INFO of the
+  library that was loaded }
+function OpenSSLVersion: string;
+function OpenSSLVersionNumber: QWord;
+function OpenSSLVersionInfo: TIntArray;
+
+{ ---- contexts ---- }
+
+function CreateDefaultContext: TSSLContext; overload;
 function CreateDefaultContext(const Purpose: TPurpose;
-  const Cafile: string = '';
-  const Capath: string = '';
-  const Cadata: string = ''): TSSLContext;
+  const Cafile: string = ''; const Capath: string = '';
+  const Cadata: string = ''): TSSLContext; overload;
+{ _create_unverified_context, which is _create_stdlib_context too }
+function CreateUnverifiedContext: TSSLContext; overload;
 function CreateUnverifiedContext(Protocol: Int64;
-  CertReqs: Int64;
-  CheckHostname: Boolean;
-  const Purpose: TPurpose;
-  const Certfile: string;
-  const Keyfile: string;
-  const Cafile: string;
-  const Capath: string;
-  const Cadata: string): TSSLContext;
+  CertReqs: Int64 = CERT_NONE; CheckHostname: Boolean = False): TSSLContext;
+  overload;
+function CreateUnverifiedContext(Protocol: Int64; CertReqs: Int64;
+  CheckHostname: Boolean; const Purpose: TPurpose; const Certfile: string;
+  const Keyfile: string; const Cafile: string; const Capath: string;
+  const Cadata: string): TSSLContext; overload;
+
+{ ---- certificates ---- }
+
+{ _ssl._test_decode_cert: the first certificate of a PEM file }
+function DecodeCertFile(const Path: string): TSSLCert;
+function DecodeCert(const Der: TByteArray): TSSLCert;
+function CertRepr(const Cert: TSSLCert): string;
+function CertTimeToSeconds(const CertTime: string): Int64;
+function DerCertToPemCert(const Der: TByteArray): string;
+function PemCertToDerCert(const Pem: string): TByteArray;
+function GetServerCertificate(const Host: string; Port: Integer;
+  SslVersion: Int64 = PROTOCOL_TLS_CLIENT; const CaCerts: string = '';
+  const Timeout: Double = TimeoutDefault): string;
+function GetProtocolName(Code: Int64): string;
+function GetDefaultVerifyPaths: TDefaultVerifyPaths;
+{$IFDEF WINDOWS}
+function EnumCertificates(const StoreName: string): TWinCertificates;
+function EnumCrls(const StoreName: string): TWinCrls;
+{$ENDIF}
+
+{ ---- names and addresses ---- }
+
+{ _dnsname_match, _inet_paton and _ipaddress_match }
 function DnsnameMatch(const Dn, Hostname: string): Boolean;
 function InetPaton(const Ipname: string): TByteArray;
 function IpaddressMatch(const CertIpaddress: string;
   const HostIp: TByteArray): Boolean;
-function GetDefaultVerifyPaths: TDefaultVerifyPaths;
+
+{ ---- ASN.1 objects ---- }
+
+{ _ASN1Object(oid), .fromname(name) and .fromnid(nid) }
+function PurposeFromOid(const Oid: string): TPurpose;
 function PurposeFromName(const Name: string): TPurpose;
 function PurposeFromNid(Nid: Integer): TPurpose;
 function PurposeIsServerAuth(const P: TPurpose): Boolean;
 function PurposeIsClientAuth(const P: TPurpose): Boolean;
-function SslBackendError: ESSLError;
 
-type
-  TSSLStream = class(TStream)
-  private
-    FSSL: Pointer;
-    FOwnerCtx: TSSLContext;
-    FFd: Longint;
-    FOwnFd: Boolean;
-    function RaiseForError(Ret: Longint): Integer;
-  public
-    constructor CreateNative(SSLPtr: Pointer;
-      Owner: TSSLContext; Fd: Longint; OwnFd: Boolean);
-    destructor Destroy; override;
-    function Read(var Buffer; Count: LongInt): LongInt; override;
-    function Write(const Buffer; Count: LongInt): LongInt; override;
-    function Seek(const Offset: Int64;
-      Origin: TSeekOrigin): Int64; override;
-    function GetVersion: string;
-    function GetCipherName: string;
-    function GetVerifyResult: Int64;
-    procedure Shutdown;
-  end;
+{ ---- random numbers ---- }
 
-function SslBackendAvailable: Boolean;
+procedure RandAdd(const Data: TByteArray; const Entropy: Double);
+function RandBytes(Num: Integer): TByteArray;
+function RandStatus: Boolean;
 
 implementation
 
 uses
-  StringX, DynLibs;
+  {$IFDEF UNIX} BaseUnix, {$ENDIF} ctypes, DynLibs, StringX, Codecs, Encodings,
+  Base64, Calendar;
 
-function SslBackendError: ESSLError;
-begin
-  Result := ESSLError.Create(
-    'TLS backend not available in this build');
-end;
+{$I sslerrors.inc}
 
-{ ---- OpenSSL dynamic backend ---- }
+{ ---- OpenSSL ---- }
 
 type
-  TfTLSMethod = function: Pointer; cdecl;
-  TfSSLCTXNew = function(Method: Pointer): Pointer; cdecl;
-  TfSSLCTXFree = procedure(Ctx: Pointer); cdecl;
-  TfSSLCTXCtrl = function(Ctx: Pointer; Cmd: Longint;
-    Larg: Longint; Parg: Pointer): Longint; cdecl;
-  TfSSLCTXSetOptions = function(Ctx: Pointer;
-    Op: Int64): Int64; cdecl;
-  TfSSLCTXSetVerify = procedure(Ctx: Pointer;
-    Mode: Longint; Callback: Pointer); cdecl;
-  TfSSLCTXSetDefaultVerify = function(
-    Ctx: Pointer): Longint; cdecl;
-  TfSSLCTXLoadVerify = function(Ctx: Pointer;
-    Cafile: PChar; Capath: PChar): Longint; cdecl;
-  TfSSLCTXUseCertChain = function(Ctx: Pointer;
-    F: PChar): Longint; cdecl;
-  TfSSLCTXUseKeyFile = function(Ctx: Pointer;
-    F: PChar; Typ: Longint): Longint; cdecl;
-  TfSSLCTXCheckKey = function(Ctx: Pointer): Longint; cdecl;
-  TfSSLCTXSetCipherList = function(Ctx: Pointer;
-    Str: PChar): Longint; cdecl;
-  TfSSLCTXSetProtos = function(Ctx: Pointer;
-    Protos: Pointer; Len: Longint): Longint; cdecl;
-  TfSSLNew = function(Ctx: Pointer): Pointer; cdecl;
-  TfSSLFree = procedure(SSL: Pointer); cdecl;
-  TfSSLSetFd = function(SSL: Pointer;
-    Fd: Longint): Longint; cdecl;
-  TfSSLConnect = function(SSL: Pointer): Longint; cdecl;
-  TfSSLRead = function(SSL: Pointer; Buf: Pointer;
-    Num: Longint): Longint; cdecl;
-  TfSSLShutdown = function(SSL: Pointer): Longint; cdecl;
-  TfSSLGetError = function(SSL: Pointer;
-    Ret: Longint): Longint; cdecl;
-  TfSSLSet1Host = function(SSL: Pointer;
-    Name: PChar): Longint; cdecl;
-  TfSSLCtrl = function(SSL: Pointer; Cmd: Longint;
-    Larg: Longint; Parg: Pointer): Longint; cdecl;
-  TfSSLGetStr = function(SSL: Pointer): PChar; cdecl;
-  TfSSLGetVerifyResult = function(SSL: Pointer): Longint; cdecl;
-  TfSSLCTXGet0Param = function(Ctx: Pointer): Pointer; cdecl;
-  TfX509ParamFlags = procedure(Param: Pointer;
-    Flags: UInt64); cdecl;
-  TfERRGetError = function: UInt64; cdecl;
-  TfERRErrorStringN = procedure(E: UInt64;
-    Buf: PChar; Len: Longint); cdecl;
-  TfERRClear = procedure; cdecl;
-
-var
-  FLibSslH: TLibHandle = 0;
-  FLibCryptoH: TLibHandle = 0;
-  FBackendTried: Boolean = False;
-  FBackendOk: Boolean = False;
-  P_TLS_client_method: TfTLSMethod = nil;
-  P_TLS_server_method: TfTLSMethod = nil;
-  P_TLS_method: TfTLSMethod = nil;
-  P_SSL_CTX_new: TfSSLCTXNew = nil;
-  P_SSL_CTX_free: TfSSLCTXFree = nil;
-  P_SSL_CTX_ctrl: TfSSLCTXCtrl = nil;
-  P_SSL_CTX_set_options: TfSSLCTXSetOptions = nil;
-  P_SSL_CTX_set_verify: TfSSLCTXSetVerify = nil;
-  P_SSL_CTX_set_default_verify_paths:
-    TfSSLCTXSetDefaultVerify = nil;
-  P_SSL_CTX_load_verify_locations:
-    TfSSLCTXLoadVerify = nil;
-  P_SSL_CTX_use_certificate_chain_file:
-    TfSSLCTXUseCertChain = nil;
-  P_SSL_CTX_use_PrivateKey_file:
-    TfSSLCTXUseKeyFile = nil;
-  P_SSL_CTX_check_private_key: TfSSLCTXCheckKey = nil;
-  P_SSL_CTX_set_cipher_list:
-    TfSSLCTXSetCipherList = nil;
-  P_SSL_CTX_set_alpn_protos: TfSSLCTXSetProtos = nil;
-  P_SSL_CTX_set_next_protos: TfSSLCTXSetProtos = nil;
-  P_SSL_new: TfSSLNew = nil;
-  P_SSL_free: TfSSLFree = nil;
-  P_SSL_set_fd: TfSSLSetFd = nil;
-  P_SSL_connect: TfSSLConnect = nil;
-  P_SSL_accept: TfSSLConnect = nil;
-  P_SSL_read: TfSSLRead = nil;
-  P_SSL_write: TfSSLRead = nil;
-  P_SSL_shutdown: TfSSLShutdown = nil;
-  P_SSL_get_error: TfSSLGetError = nil;
-  P_SSL_set1_host: TfSSLSet1Host = nil;
-  P_SSL_ctrl: TfSSLCtrl = nil;
-  P_SSL_get_version: TfSSLGetStr = nil;
-  P_SSL_get_cipher_name: TfSSLGetStr = nil;
-  P_SSL_get_current_cipher: TfSSLGetStr = nil;
-  P_SSL_CIPHER_get_name: TfSSLGetStr = nil;
-  P_SSL_get_verify_result: TfSSLGetVerifyResult = nil;
-  P_SSL_CTX_get0_param: TfSSLCTXGet0Param = nil;
-  P_X509_VERIFY_PARAM_set_flags: TfX509ParamFlags = nil;
-  P_X509_VERIFY_PARAM_clear_flags: TfX509ParamFlags = nil;
-  P_ERR_get_error: TfERRGetError = nil;
-  P_ERR_error_string_n: TfERRErrorStringN = nil;
-  P_ERR_clear_error: TfERRClear = nil;
-
-function c_closeS(fd: Longint): Longint;
-  cdecl; external 'c' name 'close';
-
-function TryLibNames(const Names: array of string): TLibHandle;
-var
-  I: Integer;
-begin
-  Result := 0;
-  for I := 0 to High(Names) do
-  begin
-    Result := LoadLibrary(PChar(Names[I]));
-    if Result <> 0 then
-      Exit;
+  TEntryKind = (skSsl, skCrypto, skMaybe);
+  TEntryPoint = record
+    Lib: TEntryKind;
+    Name, Old: string;         { Old: its name before OpenSSL 3 }
+    Entry: PPointer;
   end;
-end;
 
-function SymPtr(H: TLibHandle;
-  const Name: string): Pointer;
-begin
-  if H = 0 then
-    Result := nil
-  else
-    Result := GetProcAddress(H, PChar(Name));
-end;
+  { the layouts _ssl.c reads itself }
+  PAsn1String = ^TAsn1String;
+  TAsn1String = record
+    Length, Kind: LongInt;
+    Data: PByte;
+  end;
+  PGeneralName = ^TGeneralName;
+  TGeneralName = record
+    Kind: LongInt;
+    D: Pointer;
+  end;
+  PAccessDescription = ^TAccessDescription;
+  TAccessDescription = record
+    Method: Pointer;
+    Location: PGeneralName;
+  end;
+  PDistPointName = ^TDistPointName;
+  TDistPointName = record
+    Kind: LongInt;
+    FullName: Pointer;
+  end;
+  PDistPoint = ^TDistPoint;
+  TDistPoint = record
+    DistPoint: PDistPointName;
+  end;
 
-function EnsureBackend: Boolean;
-{$IFDEF DARWIN}
-  { Absolute paths only: loading the dyld-cache system
-    libssl by leaf name aborts in some runner contexts
-    ('loading libcrypto in an unsafe way'). }
 const
-  SslNames: array[0..2] of string = (
-    '/opt/local/lib/libssl.dylib',
-    '/opt/local/lib/libssl.3.dylib',
-    '/usr/local/lib/libssl.dylib');
-  CryptoNames: array[0..2] of string = (
-    '/opt/local/lib/libcrypto.dylib',
-    '/opt/local/lib/libcrypto.3.dylib',
-    '/usr/local/lib/libcrypto.dylib');
+  SSL_CTRL_SET_TMP_DH = 3;
+  SSL_CTRL_SESS_NUMBER = 20;
+  SSL_CTRL_SESS_CONNECT = 21;
+  SSL_CTRL_SESS_CONNECT_GOOD = 22;
+  SSL_CTRL_SESS_CONNECT_RENEGOTIATE = 23;
+  SSL_CTRL_SESS_ACCEPT = 24;
+  SSL_CTRL_SESS_ACCEPT_GOOD = 25;
+  SSL_CTRL_SESS_ACCEPT_RENEGOTIATE = 26;
+  SSL_CTRL_SESS_HIT = 27;
+  SSL_CTRL_SESS_MISSES = 29;
+  SSL_CTRL_SESS_TIMEOUTS = 30;
+  SSL_CTRL_SESS_CACHE_FULL = 31;
+  SSL_CTRL_MODE = 33;
+  SSL_CTRL_SET_TLSEXT_SERVERNAME_CB = 53;
+  SSL_CTRL_SET_TLSEXT_HOSTNAME = 55;
+  SSL_CTRL_SET_GROUPS = 91;
+  SSL_CTRL_SET_MIN_PROTO_VERSION = 123;
+  SSL_CTRL_SET_MAX_PROTO_VERSION = 124;
+  SSL_CTRL_GET_MIN_PROTO_VERSION = 130;
+  SSL_CTRL_GET_MAX_PROTO_VERSION = 131;
+  SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER = 2;
+  SSL_MODE_AUTO_RETRY = 4;
+  SSL_MODE_RELEASE_BUFFERS = 16;
+  SSL_VERIFY_NONE = 0;
+  SSL_VERIFY_PEER = 1;
+  SSL_VERIFY_FAIL_IF_NO_PEER_CERT = 2;
+  SSL_VERIFY_POST_HANDSHAKE = 8;
+  SSL_SENT_SHUTDOWN = 1;
+  SSL_RECEIVED_SHUTDOWN = 2;
+  SSL_FILETYPE_PEM = 1;
+  SSL_TLSEXT_ERR_OK = 0;
+  SSL_TLSEXT_ERR_ALERT_FATAL = 2;
+  SSL_TLSEXT_ERR_NOACK = 3;
+  SSL3_RT_CHANGE_CIPHER_SPEC = 20;
+  SSL3_RT_ALERT = 21;
+  SSL3_RT_HANDSHAKE = 22;
+  OPENSSL_NPN_NEGOTIATED = 1;
+  BIO_CTRL_RESET = 1;
+  BIO_CTRL_EOF = 2;
+  BIO_C_SET_NBIO = 102;
+  BIO_C_SET_BUF_MEM_EOF_RETURN = 130;
+  BIO_FLAGS_READ = 1;
+  BIO_FLAGS_RWS = 7;
+  BIO_FLAGS_SHOULD_RETRY = 8;
+  X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS = 4;
+  X509_CHECK_FLAG_NEVER_CHECK_SUBJECT = $20;
+  X509_V_ERR_UNSPECIFIED = 1;
+  X509_V_ERR_CERT_REJECTED = 28;
+  X509_V_ERR_HOSTNAME_MISMATCH = 62;
+  X509_V_ERR_IP_ADDRESS_MISMATCH = 64;
+  X509_LU_X509 = 1;
+  X509_LU_CRL = 2;
+  V_ASN1_BIT_STRING = 3;
+  NID_subject_alt_name = 85;
+  NID_crl_distribution_points = 103;
+  NID_info_access = 177;
+  NID_ad_OCSP = 178;
+  NID_ad_ca_issuers = 179;
+  GEN_EMAIL = 1;
+  GEN_DNS = 2;
+  GEN_DIRNAME = 4;
+  GEN_URI = 6;
+  GEN_IPADD = 7;
+  GEN_RID = 8;
+  ERR_LIB_SYS = 2;
+  ERR_LIB_PEM = 9;
+  ERR_LIB_X509 = 11;
+  ERR_LIB_SSL = 20;
+  SSL_R_CERTIFICATE_VERIFY_FAILED = 134;
+  SSL_R_UNEXPECTED_EOF_WHILE_READING = 294;
+  X509_R_CERT_ALREADY_IN_HASH_TABLE = 101;
+  PEM_R_NO_START_LINE = 108;
+  { the oldest version the library may still speak }
+  PROTO_MINIMUM_AVAILABLE = TLSVersion_TLSv1;
+  PROTO_MAXIMUM_AVAILABLE = TLSVersion_TLSv1_3;
+  HANDLE_NONE = TLibHandle(0);
+  SocketNotConnected = {$IFDEF WINDOWS} 10057 {$ELSE} 107 {$ENDIF};
+  SocketInvalid = {$IFDEF WINDOWS} 10022 {$ELSE} 22 {$ENDIF};
+
+
+var
+  TLS_method: function: Pointer; cdecl;
+  TLS_client_method: function: Pointer; cdecl;
+  TLS_server_method: function: Pointer; cdecl;
+  TLSv1_method: function: Pointer; cdecl;
+  TLSv1_1_method: function: Pointer; cdecl;
+  TLSv1_2_method: function: Pointer; cdecl;
+  SSL_CTX_new: function(Method: Pointer): Pointer; cdecl;
+  SSL_CTX_free: procedure(Ctx: Pointer); cdecl;
+  SSL_CTX_up_ref: function(Ctx: Pointer): LongInt; cdecl;
+  SSL_CTX_ctrl: function(Ctx: Pointer; Cmd: LongInt; L: CLong; P: Pointer):
+    CLong; cdecl;
+  SSL_CTX_callback_ctrl: function(Ctx: Pointer; Cmd: LongInt; Fn: Pointer):
+    CLong; cdecl;
+  SSL_CTX_get_options: function(Ctx: Pointer): QWord; cdecl;
+  SSL_CTX_set_options: function(Ctx: Pointer; Op: QWord): QWord; cdecl;
+  SSL_CTX_clear_options: function(Ctx: Pointer; Op: QWord): QWord; cdecl;
+  SSL_CTX_set_verify: procedure(Ctx: Pointer; Mode: LongInt; Fn: Pointer);
+    cdecl;
+  SSL_CTX_get_verify_mode: function(Ctx: Pointer): LongInt; cdecl;
+  SSL_CTX_set_cipher_list: function(Ctx: Pointer; S: PAnsiChar): LongInt;
+    cdecl;
+  SSL_CTX_set_session_id_context: function(Ctx: Pointer; P: PAnsiChar; Len:
+    LongWord): LongInt; cdecl;
+  SSL_CTX_get0_param: function(Ctx: Pointer): Pointer; cdecl;
+  SSL_CTX_set_alpn_protos: function(Ctx: Pointer; P: Pointer; Len: LongWord):
+    LongInt; cdecl;
+  SSL_CTX_set_alpn_select_cb: procedure(Ctx: Pointer; Fn, Arg: Pointer);
+    cdecl;
+  SSL_select_next_proto: function(Res: PPointer; ResLen: PByte; Server:
+    Pointer; ServerLen: LongWord; Client: Pointer; ClientLen: LongWord):
+    LongInt; cdecl;
+  SSL_CTX_set_num_tickets: function(Ctx: Pointer; N: PtrUInt): LongInt; cdecl;
+  SSL_CTX_get_num_tickets: function(Ctx: Pointer): PtrUInt; cdecl;
+  SSL_CTX_get_security_level: function(Ctx: Pointer): LongInt; cdecl;
+  SSL_CTX_set_default_passwd_cb: procedure(Ctx, Fn: Pointer); cdecl;
+  SSL_CTX_set_default_passwd_cb_userdata: procedure(Ctx, P: Pointer); cdecl;
+  SSL_CTX_use_certificate_chain_file: function(Ctx: Pointer; Name: PAnsiChar):
+    LongInt; cdecl;
+  SSL_CTX_use_PrivateKey_file: function(Ctx: Pointer; Name: PAnsiChar; Kind:
+    LongInt): LongInt; cdecl;
+  SSL_CTX_check_private_key: function(Ctx: Pointer): LongInt; cdecl;
+  SSL_CTX_get_cert_store: function(Ctx: Pointer): Pointer; cdecl;
+  SSL_CTX_load_verify_locations: function(Ctx: Pointer; F, D: PAnsiChar):
+    LongInt; cdecl;
+  SSL_CTX_set_default_verify_paths: function(Ctx: Pointer): LongInt; cdecl;
+  SSL_CTX_set_keylog_callback: procedure(Ctx, Fn: Pointer); cdecl;
+  SSL_CTX_set_msg_callback: procedure(Ctx, Fn: Pointer); cdecl;
+  SSL_new: function(Ctx: Pointer): Pointer; cdecl;
+  SSL_free: procedure(S: Pointer); cdecl;
+  SSL_get_error: function(S: Pointer; Ret: LongInt): LongInt; cdecl;
+  SSL_ctrl: function(S: Pointer; Cmd: LongInt; L: CLong; P: Pointer): CLong;
+    cdecl;
+  SSL_set_fd: function(S: Pointer; Fd: LongInt): LongInt; cdecl;
+  SSL_set_bio: procedure(S, R, W: Pointer); cdecl;
+  SSL_get_rbio: function(S: Pointer): Pointer; cdecl;
+  SSL_get_wbio: function(S: Pointer): Pointer; cdecl;
+  SSL_get_verify_mode: function(S: Pointer): LongInt; cdecl;
+  SSL_get_verify_callback: function(S: Pointer): Pointer; cdecl;
+  SSL_set_verify: procedure(S: Pointer; Mode: LongInt; Fn: Pointer); cdecl;
+  SSL_set_post_handshake_auth: procedure(S: Pointer; V: LongInt); cdecl;
+  SSL_set_connect_state: procedure(S: Pointer); cdecl;
+  SSL_set_accept_state: procedure(S: Pointer); cdecl;
+  SSL_get0_param: function(S: Pointer): Pointer; cdecl;
+  SSL_set_ex_data: function(S: Pointer; Idx: LongInt; P: Pointer): LongInt;
+    cdecl;
+  SSL_get_ex_data: function(S: Pointer; Idx: LongInt): Pointer; cdecl;
+  SSL_do_handshake: function(S: Pointer): LongInt; cdecl;
+  SSL_is_init_finished: function(S: Pointer): LongInt; cdecl;
+  SSL_get1_peer_certificate: function(S: Pointer): Pointer; cdecl;
+  SSL_get_SSL_CTX: function(S: Pointer): Pointer; cdecl;
+  SSL_set_SSL_CTX: function(S, Ctx: Pointer): Pointer; cdecl;
+  SSL_get0_verified_chain: function(S: Pointer): Pointer; cdecl;
+  SSL_get_peer_cert_chain: function(S: Pointer): Pointer; cdecl;
+  SSL_get_ciphers: function(S: Pointer): Pointer; cdecl;
+  SSL_get_client_ciphers: function(S: Pointer): Pointer; cdecl;
+  SSL_get_current_cipher: function(S: Pointer): Pointer; cdecl;
+  SSL_CIPHER_get_name: function(C: Pointer): PAnsiChar; cdecl;
+  SSL_CIPHER_get_version: function(C: Pointer): PAnsiChar; cdecl;
+  SSL_CIPHER_get_id: function(C: Pointer): LongWord; cdecl;
+  SSL_CIPHER_get_bits: function(C: Pointer; Alg: PLongInt): LongInt; cdecl;
+  SSL_CIPHER_description: function(C: Pointer; Buf: PAnsiChar; Len: LongInt):
+    PAnsiChar; cdecl;
+  SSL_CIPHER_is_aead: function(C: Pointer): LongInt; cdecl;
+  SSL_CIPHER_get_cipher_nid: function(C: Pointer): LongInt; cdecl;
+  SSL_CIPHER_get_digest_nid: function(C: Pointer): LongInt; cdecl;
+  SSL_CIPHER_get_kx_nid: function(C: Pointer): LongInt; cdecl;
+  SSL_CIPHER_get_auth_nid: function(C: Pointer): LongInt; cdecl;
+  SSL_get_version: function(S: Pointer): PAnsiChar; cdecl;
+  SSL_get0_alpn_selected: procedure(S: Pointer; Res: PPointer; Len:
+    PLongWord); cdecl;
+  SSL_get_current_compression: function(S: Pointer): Pointer; cdecl;
+  SSL_write_ex: function(S, Buf: Pointer; Num: PtrUInt; Written: PPtrUInt):
+    LongInt; cdecl;
+  SSL_read_ex: function(S, Buf: Pointer; Num: PtrUInt; Got: PPtrUInt):
+    LongInt; cdecl;
+  SSL_pending: function(S: Pointer): LongInt; cdecl;
+  SSL_shutdown: function(S: Pointer): LongInt; cdecl;
+  SSL_get_shutdown: function(S: Pointer): LongInt; cdecl;
+  SSL_set_shutdown: procedure(S: Pointer; Mode: LongInt); cdecl;
+  SSL_set_read_ahead: procedure(S: Pointer; Yes: LongInt); cdecl;
+  SSL_session_reused: function(S: Pointer): LongInt; cdecl;
+  SSL_get_finished: function(S, Buf: Pointer; Num: PtrUInt): PtrUInt; cdecl;
+  SSL_get_peer_finished: function(S, Buf: Pointer; Num: PtrUInt): PtrUInt;
+    cdecl;
+  SSL_verify_client_post_handshake: function(S: Pointer): LongInt; cdecl;
+  SSL_get1_session: function(S: Pointer): Pointer; cdecl;
+  SSL_set_session: function(S, Sess: Pointer): LongInt; cdecl;
+  SSL_SESSION_free: procedure(Sess: Pointer); cdecl;
+  SSL_SESSION_get_id: function(Sess: Pointer; Len: PLongWord): Pointer; cdecl;
+  SSL_SESSION_get_time: function(Sess: Pointer): CLong; cdecl;
+  SSL_SESSION_get_timeout: function(Sess: Pointer): CLong; cdecl;
+  SSL_SESSION_get_ticket_lifetime_hint: function(Sess: Pointer): CULong;
+    cdecl;
+  SSL_SESSION_has_ticket: function(Sess: Pointer): LongInt; cdecl;
+  SSL_get_servername: function(S: Pointer; Kind: LongInt): PAnsiChar; cdecl;
+  SSL_get_verify_result: function(S: Pointer): CLong; cdecl;
+  SSL_set_msg_callback: procedure(S, Fn: Pointer); cdecl;
+  ERR_peek_last_error: function: CULong; cdecl;
+  ERR_get_error: function: CULong; cdecl;
+  ERR_clear_error: procedure; cdecl;
+  ERR_reason_error_string: function(E: CULong): PAnsiChar; cdecl;
+  OpenSSL_version: function(Kind: LongInt): PAnsiChar; cdecl;
+  OpenSSL_version_num: function: CULong; cdecl;
+  X509_VERIFY_PARAM_set_flags: function(P: Pointer; F: CULong): LongInt;
+    cdecl;
+  X509_VERIFY_PARAM_clear_flags: function(P: Pointer; F: CULong): LongInt;
+    cdecl;
+  X509_VERIFY_PARAM_get_flags: function(P: Pointer): CULong; cdecl;
+  X509_VERIFY_PARAM_set_hostflags: procedure(P: Pointer; F: LongWord); cdecl;
+  X509_VERIFY_PARAM_set1_host: function(P: Pointer; Name: PAnsiChar; Len:
+    PtrUInt): LongInt; cdecl;
+  X509_VERIFY_PARAM_set1_ip: function(P, Ip: Pointer; Len: PtrUInt): LongInt;
+    cdecl;
+  X509_verify_cert_error_string: function(N: CLong): PAnsiChar; cdecl;
+  X509_STORE_CTX_get_current_cert: function(X: Pointer): Pointer; cdecl;
+  X509_STORE_CTX_set_error: procedure(X: Pointer; E: LongInt); cdecl;
+  X509_get_X509_PUBKEY: function(X: Pointer): Pointer; cdecl;
+  i2d_X509_PUBKEY: function(K: Pointer; Res: PPointer): LongInt; cdecl;
+  EVP_sha256: function: Pointer; cdecl;
+  EVP_Digest: function(Data: Pointer; Count: PtrUInt; Md: Pointer; Size:
+    PLongWord; Kind, Engine: Pointer): LongInt; cdecl;
+  a2i_IPADDRESS: function(S: PAnsiChar): Pointer; cdecl;
+  ASN1_STRING_free: procedure(S: Pointer); cdecl;
+  ASN1_STRING_get0_data: function(S: Pointer): Pointer; cdecl;
+  ASN1_STRING_length: function(S: Pointer): LongInt; cdecl;
+  ASN1_STRING_type: function(S: Pointer): LongInt; cdecl;
+  ASN1_STRING_to_UTF8: function(Res: PPointer; S: Pointer): LongInt; cdecl;
+  CRYPTO_free: procedure(P: Pointer; F: PAnsiChar; Line: LongInt); cdecl;
+  X509_NAME_entry_count: function(N: Pointer): LongInt; cdecl;
+  X509_NAME_get_entry: function(N: Pointer; Loc: LongInt): Pointer; cdecl;
+  X509_NAME_ENTRY_set: function(E: Pointer): LongInt; cdecl;
+  X509_NAME_ENTRY_get_object: function(E: Pointer): Pointer; cdecl;
+  X509_NAME_ENTRY_get_data: function(E: Pointer): Pointer; cdecl;
+  OBJ_obj2txt: function(Buf: PAnsiChar; Len: LongInt; O: Pointer; NoName:
+    LongInt): LongInt; cdecl;
+  OBJ_obj2nid: function(O: Pointer): LongInt; cdecl;
+  OBJ_sn2nid: function(S: PAnsiChar): LongInt; cdecl;
+  OBJ_nid2sn: function(N: LongInt): PAnsiChar; cdecl;
+  OBJ_nid2ln: function(N: LongInt): PAnsiChar; cdecl;
+  OBJ_txt2obj: function(S: PAnsiChar; NoName: LongInt): Pointer; cdecl;
+  OBJ_nid2obj: function(N: LongInt): Pointer; cdecl;
+  ASN1_OBJECT_free: procedure(O: Pointer); cdecl;
+  COMP_get_type: function(M: Pointer): LongInt; cdecl;
+  X509_get_ext_d2i: function(X: Pointer; Nid: LongInt; Crit, Idx: PLongInt):
+    Pointer; cdecl;
+  GENERAL_NAMES_free: procedure(P: Pointer); cdecl;
+  AUTHORITY_INFO_ACCESS_free: procedure(P: Pointer); cdecl;
+  CRL_DIST_POINTS_free: procedure(P: Pointer); cdecl;
+  i2t_ASN1_OBJECT: function(Buf: PAnsiChar; Len: LongInt; O: Pointer):
+    LongInt; cdecl;
+  GENERAL_NAME_print: function(B, N: Pointer): LongInt; cdecl;
+  OPENSSL_sk_num: function(St: Pointer): LongInt; cdecl;
+  OPENSSL_sk_value: function(St: Pointer; I: LongInt): Pointer; cdecl;
+  OPENSSL_sk_find: function(St, P: Pointer): LongInt; cdecl;
+  X509_get_subject_name: function(X: Pointer): Pointer; cdecl;
+  X509_get_issuer_name: function(X: Pointer): Pointer; cdecl;
+  X509_get_version: function(X: Pointer): CLong; cdecl;
+  X509_get_serialNumber: function(X: Pointer): Pointer; cdecl;
+  i2a_ASN1_INTEGER: function(B, N: Pointer): LongInt; cdecl;
+  X509_get0_notBefore: function(X: Pointer): Pointer; cdecl;
+  X509_get0_notAfter: function(X: Pointer): Pointer; cdecl;
+  ASN1_TIME_print: function(B, T: Pointer): LongInt; cdecl;
+  X509_free: procedure(X: Pointer); cdecl;
+  i2d_X509: function(X: Pointer; Res: PPointer): LongInt; cdecl;
+  X509_check_ca: function(X: Pointer): LongInt; cdecl;
+  X509_STORE_add_cert: function(St, X: Pointer): LongInt; cdecl;
+  X509_STORE_lock: function(St: Pointer): LongInt; cdecl;
+  X509_STORE_unlock: function(St: Pointer): LongInt; cdecl;
+  X509_STORE_get0_objects: function(St: Pointer): Pointer; cdecl;
+  X509_OBJECT_get_type: function(O: Pointer): LongInt; cdecl;
+  X509_OBJECT_get0_X509: function(O: Pointer): Pointer; cdecl;
+  BIO_new: function(M: Pointer): Pointer; cdecl;
+  BIO_s_mem: function: Pointer; cdecl;
+  BIO_new_mem_buf: function(P: Pointer; Len: LongInt): Pointer; cdecl;
+  BIO_free: function(B: Pointer): LongInt; cdecl;
+  BIO_up_ref: function(B: Pointer): LongInt; cdecl;
+  BIO_ctrl: function(B: Pointer; Cmd: LongInt; L: CLong; P: Pointer): CLong;
+    cdecl;
+  BIO_ctrl_pending: function(B: Pointer): PtrUInt; cdecl;
+  BIO_read: function(B, Buf: Pointer; Len: LongInt): LongInt; cdecl;
+  BIO_write: function(B, Buf: Pointer; Len: LongInt): LongInt; cdecl;
+  BIO_gets: function(B: Pointer; Buf: PAnsiChar; Len: LongInt): LongInt;
+    cdecl;
+  BIO_set_flags: procedure(B: Pointer; F: LongInt); cdecl;
+  BIO_clear_flags: procedure(B: Pointer; F: LongInt); cdecl;
+  PEM_read_bio_X509: function(B, X, Fn, U: Pointer): Pointer; cdecl;
+  d2i_X509_bio: function(B, X: Pointer): Pointer; cdecl;
+  PEM_read_bio_DHparams: function(B, X, Fn, U: Pointer): Pointer; cdecl;
+  DH_free: procedure(D: Pointer); cdecl;
+  X509_get_default_cert_file_env: function: PAnsiChar; cdecl;
+  X509_get_default_cert_file: function: PAnsiChar; cdecl;
+  X509_get_default_cert_dir_env: function: PAnsiChar; cdecl;
+  X509_get_default_cert_dir: function: PAnsiChar; cdecl;
+  RAND_add_: procedure(Buf: Pointer; Num: LongInt; Entropy: Double); cdecl;
+  RAND_bytes_: function(Buf: Pointer; Num: LongInt): LongInt; cdecl;
+  RAND_status_: function: LongInt; cdecl;
+
+const
+  ENTRY_POINTS: array[0..185] of TEntryPoint = (
+    (Lib: skSsl; Name: 'TLS_method'; Old: ''; Entry: @TLS_method),
+    (Lib: skSsl; Name: 'TLS_client_method'; Old: ''; Entry:
+      @TLS_client_method),
+    (Lib: skSsl; Name: 'TLS_server_method'; Old: ''; Entry:
+      @TLS_server_method),
+    (Lib: skMaybe; Name: 'TLSv1_method'; Old: ''; Entry: @TLSv1_method),
+    (Lib: skMaybe; Name: 'TLSv1_1_method'; Old: ''; Entry: @TLSv1_1_method),
+    (Lib: skMaybe; Name: 'TLSv1_2_method'; Old: ''; Entry: @TLSv1_2_method),
+    (Lib: skSsl; Name: 'SSL_CTX_new'; Old: ''; Entry: @SSL_CTX_new),
+    (Lib: skSsl; Name: 'SSL_CTX_free'; Old: ''; Entry: @SSL_CTX_free),
+    (Lib: skSsl; Name: 'SSL_CTX_up_ref'; Old: ''; Entry: @SSL_CTX_up_ref),
+    (Lib: skSsl; Name: 'SSL_CTX_ctrl'; Old: ''; Entry: @SSL_CTX_ctrl),
+    (Lib: skSsl; Name: 'SSL_CTX_callback_ctrl'; Old: ''; Entry:
+      @SSL_CTX_callback_ctrl),
+    (Lib: skSsl; Name: 'SSL_CTX_get_options'; Old: ''; Entry:
+      @SSL_CTX_get_options),
+    (Lib: skSsl; Name: 'SSL_CTX_set_options'; Old: ''; Entry:
+      @SSL_CTX_set_options),
+    (Lib: skSsl; Name: 'SSL_CTX_clear_options'; Old: ''; Entry:
+      @SSL_CTX_clear_options),
+    (Lib: skSsl; Name: 'SSL_CTX_set_verify'; Old: ''; Entry:
+      @SSL_CTX_set_verify),
+    (Lib: skSsl; Name: 'SSL_CTX_get_verify_mode'; Old: ''; Entry:
+      @SSL_CTX_get_verify_mode),
+    (Lib: skSsl; Name: 'SSL_CTX_set_cipher_list'; Old: ''; Entry:
+      @SSL_CTX_set_cipher_list),
+    (Lib: skSsl; Name: 'SSL_CTX_set_session_id_context'; Old: ''; Entry:
+      @SSL_CTX_set_session_id_context),
+    (Lib: skSsl; Name: 'SSL_CTX_get0_param'; Old: ''; Entry:
+      @SSL_CTX_get0_param),
+    (Lib: skSsl; Name: 'SSL_CTX_set_alpn_protos'; Old: ''; Entry:
+      @SSL_CTX_set_alpn_protos),
+    (Lib: skSsl; Name: 'SSL_CTX_set_alpn_select_cb'; Old: ''; Entry:
+      @SSL_CTX_set_alpn_select_cb),
+    (Lib: skSsl; Name: 'SSL_select_next_proto'; Old: ''; Entry:
+      @SSL_select_next_proto),
+    (Lib: skSsl; Name: 'SSL_CTX_set_num_tickets'; Old: ''; Entry:
+      @SSL_CTX_set_num_tickets),
+    (Lib: skSsl; Name: 'SSL_CTX_get_num_tickets'; Old: ''; Entry:
+      @SSL_CTX_get_num_tickets),
+    (Lib: skSsl; Name: 'SSL_CTX_get_security_level'; Old: ''; Entry:
+      @SSL_CTX_get_security_level),
+    (Lib: skSsl; Name: 'SSL_CTX_set_default_passwd_cb'; Old: ''; Entry:
+      @SSL_CTX_set_default_passwd_cb),
+    (Lib: skSsl; Name: 'SSL_CTX_set_default_passwd_cb_userdata'; Old: '';
+      Entry: @SSL_CTX_set_default_passwd_cb_userdata),
+    (Lib: skSsl; Name: 'SSL_CTX_use_certificate_chain_file'; Old: ''; Entry:
+      @SSL_CTX_use_certificate_chain_file),
+    (Lib: skSsl; Name: 'SSL_CTX_use_PrivateKey_file'; Old: ''; Entry:
+      @SSL_CTX_use_PrivateKey_file),
+    (Lib: skSsl; Name: 'SSL_CTX_check_private_key'; Old: ''; Entry:
+      @SSL_CTX_check_private_key),
+    (Lib: skSsl; Name: 'SSL_CTX_get_cert_store'; Old: ''; Entry:
+      @SSL_CTX_get_cert_store),
+    (Lib: skSsl; Name: 'SSL_CTX_load_verify_locations'; Old: ''; Entry:
+      @SSL_CTX_load_verify_locations),
+    (Lib: skSsl; Name: 'SSL_CTX_set_default_verify_paths'; Old: ''; Entry:
+      @SSL_CTX_set_default_verify_paths),
+    (Lib: skSsl; Name: 'SSL_CTX_set_keylog_callback'; Old: ''; Entry:
+      @SSL_CTX_set_keylog_callback),
+    (Lib: skSsl; Name: 'SSL_CTX_set_msg_callback'; Old: ''; Entry:
+      @SSL_CTX_set_msg_callback),
+    (Lib: skSsl; Name: 'SSL_new'; Old: ''; Entry: @SSL_new),
+    (Lib: skSsl; Name: 'SSL_free'; Old: ''; Entry: @SSL_free),
+    (Lib: skSsl; Name: 'SSL_get_error'; Old: ''; Entry: @SSL_get_error),
+    (Lib: skSsl; Name: 'SSL_ctrl'; Old: ''; Entry: @SSL_ctrl),
+    (Lib: skSsl; Name: 'SSL_set_fd'; Old: ''; Entry: @SSL_set_fd),
+    (Lib: skSsl; Name: 'SSL_set_bio'; Old: ''; Entry: @SSL_set_bio),
+    (Lib: skSsl; Name: 'SSL_get_rbio'; Old: ''; Entry: @SSL_get_rbio),
+    (Lib: skSsl; Name: 'SSL_get_wbio'; Old: ''; Entry: @SSL_get_wbio),
+    (Lib: skSsl; Name: 'SSL_get_verify_mode'; Old: ''; Entry:
+      @SSL_get_verify_mode),
+    (Lib: skSsl; Name: 'SSL_get_verify_callback'; Old: ''; Entry:
+      @SSL_get_verify_callback),
+    (Lib: skSsl; Name: 'SSL_set_verify'; Old: ''; Entry: @SSL_set_verify),
+    (Lib: skSsl; Name: 'SSL_set_post_handshake_auth'; Old: ''; Entry:
+      @SSL_set_post_handshake_auth),
+    (Lib: skSsl; Name: 'SSL_set_connect_state'; Old: ''; Entry:
+      @SSL_set_connect_state),
+    (Lib: skSsl; Name: 'SSL_set_accept_state'; Old: ''; Entry:
+      @SSL_set_accept_state),
+    (Lib: skSsl; Name: 'SSL_get0_param'; Old: ''; Entry: @SSL_get0_param),
+    (Lib: skSsl; Name: 'SSL_set_ex_data'; Old: ''; Entry: @SSL_set_ex_data),
+    (Lib: skSsl; Name: 'SSL_get_ex_data'; Old: ''; Entry: @SSL_get_ex_data),
+    (Lib: skSsl; Name: 'SSL_do_handshake'; Old: ''; Entry: @SSL_do_handshake),
+    (Lib: skSsl; Name: 'SSL_is_init_finished'; Old: ''; Entry:
+      @SSL_is_init_finished),
+    (Lib: skSsl; Name: 'SSL_get1_peer_certificate'; Old:
+      'SSL_get_peer_certificate'; Entry: @SSL_get1_peer_certificate),
+    (Lib: skSsl; Name: 'SSL_get_SSL_CTX'; Old: ''; Entry: @SSL_get_SSL_CTX),
+    (Lib: skSsl; Name: 'SSL_set_SSL_CTX'; Old: ''; Entry: @SSL_set_SSL_CTX),
+    (Lib: skSsl; Name: 'SSL_get0_verified_chain'; Old: ''; Entry:
+      @SSL_get0_verified_chain),
+    (Lib: skSsl; Name: 'SSL_get_peer_cert_chain'; Old: ''; Entry:
+      @SSL_get_peer_cert_chain),
+    (Lib: skSsl; Name: 'SSL_get_ciphers'; Old: ''; Entry: @SSL_get_ciphers),
+    (Lib: skSsl; Name: 'SSL_get_client_ciphers'; Old: ''; Entry:
+      @SSL_get_client_ciphers),
+    (Lib: skSsl; Name: 'SSL_get_current_cipher'; Old: ''; Entry:
+      @SSL_get_current_cipher),
+    (Lib: skSsl; Name: 'SSL_CIPHER_get_name'; Old: ''; Entry:
+      @SSL_CIPHER_get_name),
+    (Lib: skSsl; Name: 'SSL_CIPHER_get_version'; Old: ''; Entry:
+      @SSL_CIPHER_get_version),
+    (Lib: skSsl; Name: 'SSL_CIPHER_get_id'; Old: ''; Entry:
+      @SSL_CIPHER_get_id),
+    (Lib: skSsl; Name: 'SSL_CIPHER_get_bits'; Old: ''; Entry:
+      @SSL_CIPHER_get_bits),
+    (Lib: skSsl; Name: 'SSL_CIPHER_description'; Old: ''; Entry:
+      @SSL_CIPHER_description),
+    (Lib: skSsl; Name: 'SSL_CIPHER_is_aead'; Old: ''; Entry:
+      @SSL_CIPHER_is_aead),
+    (Lib: skSsl; Name: 'SSL_CIPHER_get_cipher_nid'; Old: ''; Entry:
+      @SSL_CIPHER_get_cipher_nid),
+    (Lib: skSsl; Name: 'SSL_CIPHER_get_digest_nid'; Old: ''; Entry:
+      @SSL_CIPHER_get_digest_nid),
+    (Lib: skSsl; Name: 'SSL_CIPHER_get_kx_nid'; Old: ''; Entry:
+      @SSL_CIPHER_get_kx_nid),
+    (Lib: skSsl; Name: 'SSL_CIPHER_get_auth_nid'; Old: ''; Entry:
+      @SSL_CIPHER_get_auth_nid),
+    (Lib: skSsl; Name: 'SSL_get_version'; Old: ''; Entry: @SSL_get_version),
+    (Lib: skSsl; Name: 'SSL_get0_alpn_selected'; Old: ''; Entry:
+      @SSL_get0_alpn_selected),
+    (Lib: skSsl; Name: 'SSL_get_current_compression'; Old: ''; Entry:
+      @SSL_get_current_compression),
+    (Lib: skSsl; Name: 'SSL_write_ex'; Old: ''; Entry: @SSL_write_ex),
+    (Lib: skSsl; Name: 'SSL_read_ex'; Old: ''; Entry: @SSL_read_ex),
+    (Lib: skSsl; Name: 'SSL_pending'; Old: ''; Entry: @SSL_pending),
+    (Lib: skSsl; Name: 'SSL_shutdown'; Old: ''; Entry: @SSL_shutdown),
+    (Lib: skSsl; Name: 'SSL_get_shutdown'; Old: ''; Entry: @SSL_get_shutdown),
+    (Lib: skSsl; Name: 'SSL_set_shutdown'; Old: ''; Entry: @SSL_set_shutdown),
+    (Lib: skSsl; Name: 'SSL_set_read_ahead'; Old: ''; Entry:
+      @SSL_set_read_ahead),
+    (Lib: skSsl; Name: 'SSL_session_reused'; Old: ''; Entry:
+      @SSL_session_reused),
+    (Lib: skSsl; Name: 'SSL_get_finished'; Old: ''; Entry: @SSL_get_finished),
+    (Lib: skSsl; Name: 'SSL_get_peer_finished'; Old: ''; Entry:
+      @SSL_get_peer_finished),
+    (Lib: skSsl; Name: 'SSL_verify_client_post_handshake'; Old: ''; Entry:
+      @SSL_verify_client_post_handshake),
+    (Lib: skSsl; Name: 'SSL_get1_session'; Old: ''; Entry: @SSL_get1_session),
+    (Lib: skSsl; Name: 'SSL_set_session'; Old: ''; Entry: @SSL_set_session),
+    (Lib: skSsl; Name: 'SSL_SESSION_free'; Old: ''; Entry: @SSL_SESSION_free),
+    (Lib: skSsl; Name: 'SSL_SESSION_get_id'; Old: ''; Entry:
+      @SSL_SESSION_get_id),
+    (Lib: skSsl; Name: 'SSL_SESSION_get_time'; Old: ''; Entry:
+      @SSL_SESSION_get_time),
+    (Lib: skSsl; Name: 'SSL_SESSION_get_timeout'; Old: ''; Entry:
+      @SSL_SESSION_get_timeout),
+    (Lib: skSsl; Name: 'SSL_SESSION_get_ticket_lifetime_hint'; Old: ''; Entry:
+      @SSL_SESSION_get_ticket_lifetime_hint),
+    (Lib: skSsl; Name: 'SSL_SESSION_has_ticket'; Old: ''; Entry:
+      @SSL_SESSION_has_ticket),
+    (Lib: skSsl; Name: 'SSL_get_servername'; Old: ''; Entry:
+      @SSL_get_servername),
+    (Lib: skSsl; Name: 'SSL_get_verify_result'; Old: ''; Entry:
+      @SSL_get_verify_result),
+    (Lib: skSsl; Name: 'SSL_set_msg_callback'; Old: ''; Entry:
+      @SSL_set_msg_callback),
+    (Lib: skCrypto; Name: 'ERR_peek_last_error'; Old: ''; Entry:
+      @ERR_peek_last_error),
+    (Lib: skCrypto; Name: 'ERR_get_error'; Old: ''; Entry: @ERR_get_error),
+    (Lib: skCrypto; Name: 'ERR_clear_error'; Old: ''; Entry: @ERR_clear_error),
+    (Lib: skCrypto; Name: 'ERR_reason_error_string'; Old: ''; Entry:
+      @ERR_reason_error_string),
+    (Lib: skCrypto; Name: 'OpenSSL_version'; Old: ''; Entry: @OpenSSL_version),
+    (Lib: skCrypto; Name: 'OpenSSL_version_num'; Old: ''; Entry:
+      @OpenSSL_version_num),
+    (Lib: skCrypto; Name: 'X509_VERIFY_PARAM_set_flags'; Old: ''; Entry:
+      @X509_VERIFY_PARAM_set_flags),
+    (Lib: skCrypto; Name: 'X509_VERIFY_PARAM_clear_flags'; Old: ''; Entry:
+      @X509_VERIFY_PARAM_clear_flags),
+    (Lib: skCrypto; Name: 'X509_VERIFY_PARAM_get_flags'; Old: ''; Entry:
+      @X509_VERIFY_PARAM_get_flags),
+    (Lib: skCrypto; Name: 'X509_VERIFY_PARAM_set_hostflags'; Old: ''; Entry:
+      @X509_VERIFY_PARAM_set_hostflags),
+    (Lib: skCrypto; Name: 'X509_VERIFY_PARAM_set1_host'; Old: ''; Entry:
+      @X509_VERIFY_PARAM_set1_host),
+    (Lib: skCrypto; Name: 'X509_VERIFY_PARAM_set1_ip'; Old: ''; Entry:
+      @X509_VERIFY_PARAM_set1_ip),
+    (Lib: skCrypto; Name: 'X509_verify_cert_error_string'; Old: ''; Entry:
+      @X509_verify_cert_error_string),
+    (Lib: skCrypto; Name: 'X509_STORE_CTX_get_current_cert'; Old: ''; Entry:
+      @X509_STORE_CTX_get_current_cert),
+    (Lib: skCrypto; Name: 'X509_STORE_CTX_set_error'; Old: ''; Entry:
+      @X509_STORE_CTX_set_error),
+    (Lib: skCrypto; Name: 'X509_get_X509_PUBKEY'; Old: ''; Entry:
+      @X509_get_X509_PUBKEY),
+    (Lib: skCrypto; Name: 'i2d_X509_PUBKEY'; Old: ''; Entry: @i2d_X509_PUBKEY),
+    (Lib: skCrypto; Name: 'EVP_sha256'; Old: ''; Entry: @EVP_sha256),
+    (Lib: skCrypto; Name: 'EVP_Digest'; Old: ''; Entry: @EVP_Digest),
+    (Lib: skCrypto; Name: 'a2i_IPADDRESS'; Old: ''; Entry: @a2i_IPADDRESS),
+    (Lib: skCrypto; Name: 'ASN1_STRING_free'; Old: ''; Entry:
+      @ASN1_STRING_free),
+    (Lib: skCrypto; Name: 'ASN1_STRING_get0_data'; Old: ''; Entry:
+      @ASN1_STRING_get0_data),
+    (Lib: skCrypto; Name: 'ASN1_STRING_length'; Old: ''; Entry:
+      @ASN1_STRING_length),
+    (Lib: skCrypto; Name: 'ASN1_STRING_type'; Old: ''; Entry:
+      @ASN1_STRING_type),
+    (Lib: skCrypto; Name: 'ASN1_STRING_to_UTF8'; Old: ''; Entry:
+      @ASN1_STRING_to_UTF8),
+    (Lib: skCrypto; Name: 'CRYPTO_free'; Old: ''; Entry: @CRYPTO_free),
+    (Lib: skCrypto; Name: 'X509_NAME_entry_count'; Old: ''; Entry:
+      @X509_NAME_entry_count),
+    (Lib: skCrypto; Name: 'X509_NAME_get_entry'; Old: ''; Entry:
+      @X509_NAME_get_entry),
+    (Lib: skCrypto; Name: 'X509_NAME_ENTRY_set'; Old: ''; Entry:
+      @X509_NAME_ENTRY_set),
+    (Lib: skCrypto; Name: 'X509_NAME_ENTRY_get_object'; Old: ''; Entry:
+      @X509_NAME_ENTRY_get_object),
+    (Lib: skCrypto; Name: 'X509_NAME_ENTRY_get_data'; Old: ''; Entry:
+      @X509_NAME_ENTRY_get_data),
+    (Lib: skCrypto; Name: 'OBJ_obj2txt'; Old: ''; Entry: @OBJ_obj2txt),
+    (Lib: skCrypto; Name: 'OBJ_obj2nid'; Old: ''; Entry: @OBJ_obj2nid),
+    (Lib: skCrypto; Name: 'OBJ_sn2nid'; Old: ''; Entry: @OBJ_sn2nid),
+    (Lib: skCrypto; Name: 'OBJ_nid2sn'; Old: ''; Entry: @OBJ_nid2sn),
+    (Lib: skCrypto; Name: 'OBJ_nid2ln'; Old: ''; Entry: @OBJ_nid2ln),
+    (Lib: skCrypto; Name: 'OBJ_txt2obj'; Old: ''; Entry: @OBJ_txt2obj),
+    (Lib: skCrypto; Name: 'OBJ_nid2obj'; Old: ''; Entry: @OBJ_nid2obj),
+    (Lib: skCrypto; Name: 'ASN1_OBJECT_free'; Old: ''; Entry:
+      @ASN1_OBJECT_free),
+    (Lib: skCrypto; Name: 'COMP_get_type'; Old: ''; Entry: @COMP_get_type),
+    (Lib: skCrypto; Name: 'X509_get_ext_d2i'; Old: ''; Entry:
+      @X509_get_ext_d2i),
+    (Lib: skCrypto; Name: 'GENERAL_NAMES_free'; Old: ''; Entry:
+      @GENERAL_NAMES_free),
+    (Lib: skCrypto; Name: 'AUTHORITY_INFO_ACCESS_free'; Old: ''; Entry:
+      @AUTHORITY_INFO_ACCESS_free),
+    (Lib: skCrypto; Name: 'CRL_DIST_POINTS_free'; Old: ''; Entry:
+      @CRL_DIST_POINTS_free),
+    (Lib: skCrypto; Name: 'i2t_ASN1_OBJECT'; Old: ''; Entry: @i2t_ASN1_OBJECT),
+    (Lib: skCrypto; Name: 'GENERAL_NAME_print'; Old: ''; Entry:
+      @GENERAL_NAME_print),
+    (Lib: skCrypto; Name: 'OPENSSL_sk_num'; Old: ''; Entry: @OPENSSL_sk_num),
+    (Lib: skCrypto; Name: 'OPENSSL_sk_value'; Old: ''; Entry:
+      @OPENSSL_sk_value),
+    (Lib: skCrypto; Name: 'OPENSSL_sk_find'; Old: ''; Entry: @OPENSSL_sk_find),
+    (Lib: skCrypto; Name: 'X509_get_subject_name'; Old: ''; Entry:
+      @X509_get_subject_name),
+    (Lib: skCrypto; Name: 'X509_get_issuer_name'; Old: ''; Entry:
+      @X509_get_issuer_name),
+    (Lib: skCrypto; Name: 'X509_get_version'; Old: ''; Entry:
+      @X509_get_version),
+    (Lib: skCrypto; Name: 'X509_get_serialNumber'; Old: ''; Entry:
+      @X509_get_serialNumber),
+    (Lib: skCrypto; Name: 'i2a_ASN1_INTEGER'; Old: ''; Entry:
+      @i2a_ASN1_INTEGER),
+    (Lib: skCrypto; Name: 'X509_get0_notBefore'; Old: ''; Entry:
+      @X509_get0_notBefore),
+    (Lib: skCrypto; Name: 'X509_get0_notAfter'; Old: ''; Entry:
+      @X509_get0_notAfter),
+    (Lib: skCrypto; Name: 'ASN1_TIME_print'; Old: ''; Entry: @ASN1_TIME_print),
+    (Lib: skCrypto; Name: 'X509_free'; Old: ''; Entry: @X509_free),
+    (Lib: skCrypto; Name: 'i2d_X509'; Old: ''; Entry: @i2d_X509),
+    (Lib: skCrypto; Name: 'X509_check_ca'; Old: ''; Entry: @X509_check_ca),
+    (Lib: skCrypto; Name: 'X509_STORE_add_cert'; Old: ''; Entry:
+      @X509_STORE_add_cert),
+    (Lib: skCrypto; Name: 'X509_STORE_lock'; Old: ''; Entry: @X509_STORE_lock),
+    (Lib: skCrypto; Name: 'X509_STORE_unlock'; Old: ''; Entry:
+      @X509_STORE_unlock),
+    (Lib: skCrypto; Name: 'X509_STORE_get0_objects'; Old: ''; Entry:
+      @X509_STORE_get0_objects),
+    (Lib: skCrypto; Name: 'X509_OBJECT_get_type'; Old: ''; Entry:
+      @X509_OBJECT_get_type),
+    (Lib: skCrypto; Name: 'X509_OBJECT_get0_X509'; Old: ''; Entry:
+      @X509_OBJECT_get0_X509),
+    (Lib: skCrypto; Name: 'BIO_new'; Old: ''; Entry: @BIO_new),
+    (Lib: skCrypto; Name: 'BIO_s_mem'; Old: ''; Entry: @BIO_s_mem),
+    (Lib: skCrypto; Name: 'BIO_new_mem_buf'; Old: ''; Entry: @BIO_new_mem_buf),
+    (Lib: skCrypto; Name: 'BIO_free'; Old: ''; Entry: @BIO_free),
+    (Lib: skCrypto; Name: 'BIO_up_ref'; Old: ''; Entry: @BIO_up_ref),
+    (Lib: skCrypto; Name: 'BIO_ctrl'; Old: ''; Entry: @BIO_ctrl),
+    (Lib: skCrypto; Name: 'BIO_ctrl_pending'; Old: ''; Entry:
+      @BIO_ctrl_pending),
+    (Lib: skCrypto; Name: 'BIO_read'; Old: ''; Entry: @BIO_read),
+    (Lib: skCrypto; Name: 'BIO_write'; Old: ''; Entry: @BIO_write),
+    (Lib: skCrypto; Name: 'BIO_gets'; Old: ''; Entry: @BIO_gets),
+    (Lib: skCrypto; Name: 'BIO_set_flags'; Old: ''; Entry: @BIO_set_flags),
+    (Lib: skCrypto; Name: 'BIO_clear_flags'; Old: ''; Entry: @BIO_clear_flags),
+    (Lib: skCrypto; Name: 'PEM_read_bio_X509'; Old: ''; Entry:
+      @PEM_read_bio_X509),
+    (Lib: skCrypto; Name: 'd2i_X509_bio'; Old: ''; Entry: @d2i_X509_bio),
+    (Lib: skMaybe; Name: 'PEM_read_bio_DHparams'; Old: ''; Entry:
+      @PEM_read_bio_DHparams),
+    (Lib: skMaybe; Name: 'DH_free'; Old: ''; Entry: @DH_free),
+    (Lib: skCrypto; Name: 'X509_get_default_cert_file_env'; Old: ''; Entry:
+      @X509_get_default_cert_file_env),
+    (Lib: skCrypto; Name: 'X509_get_default_cert_file'; Old: ''; Entry:
+      @X509_get_default_cert_file),
+    (Lib: skCrypto; Name: 'X509_get_default_cert_dir_env'; Old: ''; Entry:
+      @X509_get_default_cert_dir_env),
+    (Lib: skCrypto; Name: 'X509_get_default_cert_dir'; Old: ''; Entry:
+      @X509_get_default_cert_dir),
+    (Lib: skCrypto; Name: 'RAND_add'; Old: ''; Entry: @RAND_add_),
+    (Lib: skCrypto; Name: 'RAND_bytes'; Old: ''; Entry: @RAND_bytes_),
+    (Lib: skCrypto; Name: 'RAND_status'; Old: ''; Entry: @RAND_status_));
+
+var
+  LibLock, KeylogLock: TRTLCriticalSection;
+  LibSsl, LibCrypto: TLibHandle;
+  LibTried, LibOk: Boolean;
+  LibMajor: Integer;
+  SslFileName, CryptoFileName: string;
+
+{$IFDEF UNIX}
+function c_errno: PLongInt; cdecl; external 'c' name '__errno_location';
 {$ELSE}
-const
-  SslNames: array[0..5] of string = (
-    'libssl.so.3', 'libssl.so',
-    '/opt/local/lib/libssl.dylib', 'libssl.dylib',
-    '/usr/lib/libssl.dylib', 'libssl.so.1.1');
-  CryptoNames: array[0..5] of string = (
-    'libcrypto.so.3', 'libcrypto.so',
-    '/opt/local/lib/libcrypto.dylib', 'libcrypto.dylib',
-    '/usr/lib/libcrypto.dylib', 'libcrypto.so.1.1');
+var
+  { errno of the C runtime OpenSSL uses }
+  c_errno: function: PLongInt; cdecl;
 {$ENDIF}
-begin
-  if FBackendTried then
-    Exit(FBackendOk);
-  FBackendTried := True;
-  FLibCryptoH := TryLibNames(CryptoNames);
-  FLibSslH := TryLibNames(SslNames);
-  if FLibSslH = 0 then
-    Exit(False);
-  P_TLS_client_method := TfTLSMethod(
-    SymPtr(FLibSslH, 'TLS_client_method'));
-  P_TLS_server_method := TfTLSMethod(
-    SymPtr(FLibSslH, 'TLS_server_method'));
-  P_TLS_method := TfTLSMethod(
-    SymPtr(FLibSslH, 'TLS_method'));
-  P_SSL_CTX_new := TfSSLCTXNew(
-    SymPtr(FLibSslH, 'SSL_CTX_new'));
-  P_SSL_CTX_free := TfSSLCTXFree(
-    SymPtr(FLibSslH, 'SSL_CTX_free'));
-  P_SSL_CTX_ctrl := TfSSLCTXCtrl(
-    SymPtr(FLibSslH, 'SSL_CTX_ctrl'));
-  P_SSL_CTX_set_options := TfSSLCTXSetOptions(
-    SymPtr(FLibSslH, 'SSL_CTX_set_options'));
-  P_SSL_CTX_set_verify := TfSSLCTXSetVerify(
-    SymPtr(FLibSslH, 'SSL_CTX_set_verify'));
-  P_SSL_CTX_set_default_verify_paths :=
-    TfSSLCTXSetDefaultVerify(SymPtr(FLibSslH,
-      'SSL_CTX_set_default_verify_paths'));
-  P_SSL_CTX_load_verify_locations := TfSSLCTXLoadVerify(
-    SymPtr(FLibSslH, 'SSL_CTX_load_verify_locations'));
-  P_SSL_CTX_use_certificate_chain_file :=
-    TfSSLCTXUseCertChain(SymPtr(FLibSslH,
-      'SSL_CTX_use_certificate_chain_file'));
-  P_SSL_CTX_use_PrivateKey_file := TfSSLCTXUseKeyFile(
-    SymPtr(FLibSslH, 'SSL_CTX_use_PrivateKey_file'));
-  P_SSL_CTX_check_private_key := TfSSLCTXCheckKey(
-    SymPtr(FLibSslH, 'SSL_CTX_check_private_key'));
-  P_SSL_CTX_set_cipher_list := TfSSLCTXSetCipherList(
-    SymPtr(FLibSslH, 'SSL_CTX_set_cipher_list'));
-  P_SSL_CTX_set_alpn_protos := TfSSLCTXSetProtos(
-    SymPtr(FLibSslH, 'SSL_CTX_set_alpn_protos'));
-  P_SSL_CTX_set_next_protos := TfSSLCTXSetProtos(
-    SymPtr(FLibSslH, 'SSL_CTX_set_next_protos'));
-  P_SSL_new := TfSSLNew(SymPtr(FLibSslH, 'SSL_new'));
-  P_SSL_free := TfSSLFree(SymPtr(FLibSslH, 'SSL_free'));
-  P_SSL_set_fd := TfSSLSetFd(
-    SymPtr(FLibSslH, 'SSL_set_fd'));
-  P_SSL_connect := TfSSLConnect(
-    SymPtr(FLibSslH, 'SSL_connect'));
-  P_SSL_accept := TfSSLConnect(
-    SymPtr(FLibSslH, 'SSL_accept'));
-  P_SSL_read := TfSSLRead(SymPtr(FLibSslH, 'SSL_read'));
-  P_SSL_write := TfSSLRead(SymPtr(FLibSslH, 'SSL_write'));
-  P_SSL_shutdown := TfSSLShutdown(
-    SymPtr(FLibSslH, 'SSL_shutdown'));
-  P_SSL_get_error := TfSSLGetError(
-    SymPtr(FLibSslH, 'SSL_get_error'));
-  P_SSL_set1_host := TfSSLSet1Host(
-    SymPtr(FLibSslH, 'SSL_set1_host'));
-  P_SSL_ctrl := TfSSLCtrl(SymPtr(FLibSslH, 'SSL_ctrl'));
-  P_SSL_get_version := TfSSLGetStr(
-    SymPtr(FLibSslH, 'SSL_get_version'));
-  P_SSL_get_cipher_name := TfSSLGetStr(
-    SymPtr(FLibSslH, 'SSL_get_cipher_name'));
-  P_SSL_get_current_cipher := TfSSLGetStr(
-    SymPtr(FLibSslH, 'SSL_get_current_cipher'));
-  P_SSL_CIPHER_get_name := TfSSLGetStr(
-    SymPtr(FLibSslH, 'SSL_CIPHER_get_name'));
-  P_SSL_get_verify_result := TfSSLGetVerifyResult(
-    SymPtr(FLibSslH, 'SSL_get_verify_result'));
-  P_SSL_CTX_get0_param := TfSSLCTXGet0Param(
-    SymPtr(FLibSslH, 'SSL_CTX_get0_param'));
-  P_X509_VERIFY_PARAM_set_flags := TfX509ParamFlags(
-    SymPtr(FLibSslH, 'X509_VERIFY_PARAM_set_flags'));
-  P_X509_VERIFY_PARAM_clear_flags := TfX509ParamFlags(
-    SymPtr(FLibSslH, 'X509_VERIFY_PARAM_clear_flags'));
-  if FLibCryptoH <> 0 then
-  begin
-    P_ERR_get_error := TfERRGetError(
-      SymPtr(FLibCryptoH, 'ERR_get_error'));
-    P_ERR_error_string_n := TfERRErrorStringN(
-      SymPtr(FLibCryptoH, 'ERR_error_string_n'));
-    P_ERR_clear_error := TfERRClear(
-      SymPtr(FLibCryptoH, 'ERR_clear_error'));
-  end;
-  if (@P_TLS_client_method = nil) or
-    (@P_SSL_CTX_new = nil) or (@P_SSL_CTX_free = nil) or
-    (@P_SSL_new = nil) or (@P_SSL_free = nil) or
-    (@P_SSL_set_fd = nil) or (@P_SSL_connect = nil) or
-    (@P_SSL_accept = nil) or (@P_SSL_read = nil) or
-    (@P_SSL_write = nil) or (@P_SSL_shutdown = nil) or
-    (@P_SSL_get_error = nil) or (@P_SSL_CTX_ctrl = nil) or
-    (@P_SSL_CTX_set_verify = nil) then
-    Exit(False);
-  FBackendOk := True;
-  Result := True;
-end;
 
-function SslBackendAvailable: Boolean;
+procedure ClearErrno;
 begin
-  Result := EnsureBackend;
-end;
-
-function SslErrString: string;
-var
-  E: UInt64;
-  Buf: array[0..255] of Char;
-begin
-  Result := '';
-  if (@P_ERR_get_error = nil) or
-    (@P_ERR_error_string_n = nil) then
+  {$IFDEF WINDOWS}
+  if c_errno = nil then
     Exit;
-  E := P_ERR_get_error();
-  if E = 0 then
-    Exit;
-  FillChar(Buf, System.SizeOf(Buf), 0);
-  P_ERR_error_string_n(E, @Buf[0], 256);
-  Result := Buf;
+  {$ENDIF}
+  c_errno()^ := 0;
 end;
 
-function SslErrStringOr(const Def: string): string;
+function GetErrno: Integer;
 begin
-  Result := SslErrString;
-  if Result = '' then
-    Result := Def;
+  {$IFDEF WINDOWS}
+  if c_errno = nil then
+    Exit(0);
+  {$ENDIF}
+  Result := c_errno()^;
 end;
 
-procedure SslClearErrors;
-begin
-  if @P_ERR_clear_error <> nil then
-    P_ERR_clear_error();
-end;
-
-
-function PurposeIsServerAuth(const P: TPurpose): Boolean;
-begin
-  Result := (P.Nid = 129) and
-    (P.Oid = '1.3.6.1.5.5.7.3.1');
-end;
-
-function PurposeIsClientAuth(const P: TPurpose): Boolean;
-begin
-  Result := (P.Nid = 130) and
-    (P.Oid = '1.3.6.1.5.5.7.3.2');
-end;
-
-function PurposeFromNid(Nid: Integer): TPurpose;
-begin
-  if Nid = 129 then
-    Exit(PurposeServerAuth);
-  if Nid = 130 then
-    Exit(PurposeClientAuth);
-  raise ESSLValueError.Create(Format(
-    'unknown ASN.1 object nid: %d', [Nid]));
-end;
-
-function PurposeFromName(const Name: string): TPurpose;
-begin
-  if (Name = 'serverAuth') or
-    (Name = 'TLS Web Server Authentication') or
-    (Name = '1.3.6.1.5.5.7.3.1') then
-    Exit(PurposeServerAuth);
-  if (Name = 'clientAuth') or
-    (Name = 'TLS Web Client Authentication') or
-    (Name = '1.3.6.1.5.5.7.3.2') then
-    Exit(PurposeClientAuth);
-  raise ESSLValueError.Create(Format(
-    'unknown ASN.1 object name: %s', [PythonReprStr(Name)]));
-end;
-
-function HexLowerW(V: UInt64): string;
-const
-  H: string = '0123456789abcdef';
-var
-  Tmp: string;
-  Started: Boolean;
-  I: Integer;
-  D: Integer;
-begin
-  if V = 0 then
-    Exit('0');
-  Tmp := '';
-  Started := False;
-  for I := 15 downto 0 do
-  begin
-    D := Integer((V shr (I * 4)) and 15);
-    if (D <> 0) or Started then
-    begin
-      Tmp := Tmp + H[D + 1];
-      Started := True;
-    end;
-  end;
-  Result := Tmp;
-end;
-
-constructor TSSLContext.Create(Protocol: Int64);
-begin
-  inherited Create;
-  if (Protocol <> PROTOCOL_TLS) and
-    (Protocol <> PROTOCOL_TLSv1) and
-    (Protocol <> PROTOCOL_TLSv1_1) and
-    (Protocol <> PROTOCOL_TLSv1_2) and
-    (Protocol <> PROTOCOL_TLS_CLIENT) and
-    (Protocol <> PROTOCOL_TLS_SERVER) then
-    raise ESSLValueError.Create(Format(
-      'invalid or unsupported protocol version %d',
-      [Protocol]));
-  FProtocol := Protocol;
-  FOptions := SslDefaultOptions;
-  FVerifyFlags := VERIFY_X509_TRUSTED_FIRST;
-  if (Protocol = PROTOCOL_TLSv1) or
-    (Protocol = PROTOCOL_TLSv1_1) or
-    (Protocol = PROTOCOL_TLSv1_2) then
-    FMinVersion := TLSVersion_MINIMUM_SUPPORTED
-  else
-    FMinVersion := TLSVersion_TLSv1_2;
-  FMaxVersion := TLSVersion_MAXIMUM_SUPPORTED;
-  FHncc := True;
-  FKeylogFilename := '';
-  FSniCallback := nil;
-  if Protocol = PROTOCOL_TLS_CLIENT then
-  begin
-    FVerifyMode := CERT_REQUIRED;
-    FCheckHostname := True;
-  end
-  else
-  begin
-    FVerifyMode := CERT_NONE;
-    FCheckHostname := False;
-  end;
-  FNativeCtx := nil;
-  EnsureNative;
-end;
-
-procedure TSSLContext.SetVerifyMode(V: Int64);
-begin
-  if (V <> CERT_NONE) and (V <> CERT_OPTIONAL) and
-    (V <> CERT_REQUIRED) then
-    raise ESSLValueError.Create(
-      'invalid value for verify_mode');
-  if (V = CERT_NONE) and FCheckHostname then
-    raise ESSLValueError.Create(
-      'Cannot set verify_mode to CERT_NONE when ' +
-      'check_hostname is enabled.');
-  FVerifyMode := V;
-  ApplyNativeConfig;
-end;
-
-procedure TSSLContext.SetCheckHostname(V: Boolean);
-begin
-  if V then
-    FVerifyMode := CERT_REQUIRED;
-  FCheckHostname := V;
-  ApplyNativeConfig;
-end;
-
-procedure TSSLContext.SetOptions(V: Int64);
-begin
-  if V < 0 then
-    raise ESSLOverflowError.Create(
-      'can''t convert negative int to unsigned');
-  FOptions := V;
-  ApplyNativeConfig;
-end;
-
-procedure TSSLContext.ValidateTlsVersion(V: Int64);
-begin
-  if (V = -2) or (V = -1) or
-    ((V >= TLSVersion_SSLv3) and (V <= TLSVersion_TLSv1_3)) then
-    Exit;
-  raise ESSLValueError.Create(
-    'Unsupported TLS/SSL version 0x' +
-    HexLowerW(UInt64(UInt32(V))));
-end;
-
-procedure TSSLContext.SetMinimumVersion(V: Int64);
-begin
-  ValidateTlsVersion(V);
-  if V = TLSVersion_SSLv3 then
-    FOptions := FOptions and (not Int64(OP_NO_SSLv3));
-  if V = TLSVersion_MAXIMUM_SUPPORTED then
-    FMinVersion := TLSVersion_TLSv1_3
-  else
-    FMinVersion := V;
-  ApplyNativeConfig;
-end;
-
-procedure TSSLContext.SetMaximumVersion(V: Int64);
-begin
-  ValidateTlsVersion(V);
-  if V = TLSVersion_MINIMUM_SUPPORTED then
-    FMaxVersion := TLSVersion_TLSv1
-  else
-    FMaxVersion := V;
-  ApplyNativeConfig;
-end;
-
-{ ---- native context lifecycle ---- }
-
-procedure TSSLContext.EnsureNative;
-var
-  Method: Pointer;
-begin
-  if FNativeCtx <> nil then
-    Exit;
-  if not EnsureBackend then
-    Exit;
-  Method := nil;
-  if FProtocol = PROTOCOL_TLS_SERVER then
-    Method := P_TLS_server_method()
-  else if (FProtocol = PROTOCOL_TLS_CLIENT) then
-    Method := P_TLS_client_method()
-  else if P_TLS_method <> nil then
-    Method := P_TLS_method()
-  else
-    Method := P_TLS_client_method();
-  SslClearErrors;
-  FNativeCtx := P_SSL_CTX_new(Method);
-  if FNativeCtx = nil then
-    raise ESSLError.Create(SslErrStringOr(
-      'failed to create SSL context'));
-  ApplyNativeConfig;
-end;
-
-procedure TSSLContext.ApplyNativeConfig;
-var
-  MinV, MaxV: Longint;
-  Param: Pointer;
-begin
-  if FNativeCtx = nil then
-    Exit;
-  if @P_SSL_CTX_set_options <> nil then
-    P_SSL_CTX_set_options(FNativeCtx, FOptions);
-  if FMinVersion = TLSVersion_MINIMUM_SUPPORTED then
-    MinV := 0
-  else
-    MinV := Longint(FMinVersion);
-  if FMaxVersion = TLSVersion_MAXIMUM_SUPPORTED then
-    MaxV := 0
-  else
-    MaxV := Longint(FMaxVersion);
-  P_SSL_CTX_ctrl(FNativeCtx, 123, MinV, nil);
-  P_SSL_CTX_ctrl(FNativeCtx, 124, MaxV, nil);
-  P_SSL_CTX_set_verify(FNativeCtx,
-    Longint(FVerifyMode), nil);
-  if (@P_SSL_CTX_get0_param <> nil) and
-    (@P_X509_VERIFY_PARAM_set_flags <> nil) then
-  begin
-    Param := P_SSL_CTX_get0_param(FNativeCtx);
-    if Param <> nil then
-    begin
-      if @P_X509_VERIFY_PARAM_clear_flags <> nil then
-        P_X509_VERIFY_PARAM_clear_flags(Param,
-          UInt64($FFFFFFFFFFFFFFFF));
-      P_X509_VERIFY_PARAM_set_flags(Param, FVerifyFlags);
-    end;
-  end;
-end;
-
-destructor TSSLContext.Destroy;
-begin
-  if FNativeCtx <> nil then
-  begin
-    P_SSL_CTX_free(FNativeCtx);
-    FNativeCtx := nil;
-  end;
-  inherited Destroy;
-end;
-
-procedure TSSLContext.SetVerifyFlags(V: UInt64);
-begin
-  FVerifyFlags := V;
-  ApplyNativeConfig;
-end;
-
-function PCharOrNilS(const S: string): PChar;
-begin
-  if S = '' then
-    Result := nil
-  else
-    Result := PChar(S);
-end;
-
-procedure TSSLContext.LoadDefaultCerts(
-  const Purpose: TPurpose);
-begin
-  if EnsureBackend then
-  begin
-    EnsureNative;
-    if @P_SSL_CTX_set_default_verify_paths <> nil then
-      P_SSL_CTX_set_default_verify_paths(FNativeCtx);
-  end;
-end;
-
-procedure TSSLContext.SetDefaultVerifyPaths;
-begin
-  if EnsureBackend then
-  begin
-    EnsureNative;
-    if @P_SSL_CTX_set_default_verify_paths <> nil then
-      P_SSL_CTX_set_default_verify_paths(FNativeCtx);
-  end;
-end;
-
-procedure TSSLContext.LoadVerifyLocations(
-  const Cafile: string = '';
-  const Capath: string = '';
-  const Cadata: string = '');
-begin
-  if Cadata <> '' then
-    raise ESSLError.Create(
-      'cadata is not supported in this build');
-  if not EnsureBackend then
-    raise SslBackendError;
-  EnsureNative;
-  SslClearErrors;
-  if P_SSL_CTX_load_verify_locations(FNativeCtx,
-    PCharOrNilS(Cafile), PCharOrNilS(Capath)) <> 1 then
-    raise ESSLError.Create(SslErrStringOr(
-      'failed to load verify locations'));
-end;
-
-procedure TSSLContext.LoadCertChain(
-  const Certfile: string;
-  const Keyfile: string = '';
-  const Password: string = '');
-var
-  KeyF: string;
-begin
-  if Password <> '' then
-    raise ESSLError.Create(
-      'password-protected keys are not supported in this build');
-  if not EnsureBackend then
-    raise SslBackendError;
-  EnsureNative;
-  SslClearErrors;
-  if P_SSL_CTX_use_certificate_chain_file(FNativeCtx,
-    PChar(Certfile)) <> 1 then
-    raise ESSLError.Create(SslErrStringOr(
-      'failed to load certificate'));
-  KeyF := Keyfile;
-  if KeyF = '' then
-    KeyF := Certfile;
-  if P_SSL_CTX_use_PrivateKey_file(FNativeCtx,
-    PChar(KeyF), 1) <> 1 then
-    raise ESSLError.Create(SslErrStringOr(
-      'failed to load private key'));
-  if P_SSL_CTX_check_private_key(FNativeCtx) <> 1 then
-    raise ESSLError.Create(SslErrStringOr(
-      'private key check failed'));
-end;
-
-procedure TSSLContext.SetCiphers(const Ciphers: string);
-begin
-  if not EnsureBackend then
-    raise SslBackendError;
-  EnsureNative;
-  SslClearErrors;
-  if P_SSL_CTX_set_cipher_list(FNativeCtx,
-    PChar(Ciphers)) <> 1 then
-    raise ESSLError.Create(SslErrStringOr(
-      'No cipher can be selected'));
-end;
-
-procedure CheckProtosW(const Protocols: TStringArray;
-  const What: string);
+{ Loads both files and every entry point, or nothing. }
+function LoadPair(const SslFile, CryptoFile: string): Boolean;
 var
   I: Integer;
+  P: Pointer;
+  H: TLibHandle;
 begin
-  for I := 0 to High(Protocols) do
-    if (System.Length(Protocols[I]) < 1) or
-      (System.Length(Protocols[I]) > 255) then
-      raise ESSLError.Create(What +
-        ' protocols must be 1 to 255 in length');
-end;
-
-procedure TSSLContext.SetAlpnProtocols(
-  const Protocols: TStringArray);
-var
-  Wire: TByteArray;
-  I, J, P: Integer;
-begin
-  CheckProtosW(Protocols, 'ALPN');
-  if (not EnsureBackend) or
-    (@P_SSL_CTX_set_alpn_protos = nil) then
-    raise SslBackendError;
-  EnsureNative;
-  Wire := nil;
-  for I := 0 to High(Protocols) do
+  Result := False;
+  LibCrypto := LoadLibrary(CryptoFile);
+  if LibCrypto = HANDLE_NONE then
+    Exit;
+  LibSsl := LoadLibrary(SslFile);
+  if LibSsl <> HANDLE_NONE then
   begin
-    J := System.Length(Wire);
-    SetLength(Wire, J + System.Length(Protocols[I]) + 1);
-    Wire[J] := Byte(System.Length(Protocols[I]));
-    for P := 1 to System.Length(Protocols[I]) do
-      Wire[J + P] := Byte(Protocols[I][P]);
-  end;
-  SslClearErrors;
-  if P_SSL_CTX_set_alpn_protos(FNativeCtx,
-    @Wire[0], System.Length(Wire)) <> 0 then
-    raise ESSLError.Create(SslErrStringOr(
-      'failed to set ALPN protocols'));
-end;
-
-procedure TSSLContext.SetServernameCallback(
-  Callback: TServernameCallbackMethod);
-begin
-  FSniCallback := Callback;
-end;
-
-procedure TSSLContext.SetNpnProtocols(
-  const Protocols: TStringArray);
-begin
-  CheckProtosW(Protocols, 'NPN');
-  raise SslBackendError;
-end;
-
-{ ---- TSSLStream ---- }
-
-constructor TSSLStream.CreateNative(SSLPtr: Pointer;
-  Owner: TSSLContext; Fd: Longint; OwnFd: Boolean);
-begin
-  inherited Create;
-  FSSL := SSLPtr;
-  FOwnerCtx := Owner;
-  FFd := Fd;
-  FOwnFd := OwnFd;
-end;
-
-destructor TSSLStream.Destroy;
-begin
-  Shutdown;
-  if FSSL <> nil then
-  begin
-    P_SSL_free(FSSL);
-    FSSL := nil;
-  end;
-  if FOwnFd and (FFd >= 0) then
-    c_closeS(FFd);
-  inherited Destroy;
-end;
-
-procedure TSSLStream.Shutdown;
-begin
-  if FSSL <> nil then
-    P_SSL_shutdown(FSSL);
-end;
-
-function TSSLStream.RaiseForError(Ret: Longint): Integer;
-var
-  ErrCode: Longint;
-  Msg: string;
-begin
-  Result := 0;
-  ErrCode := P_SSL_get_error(FSSL, Ret);
-  case ErrCode of
-    6: Exit(0);        { ZERO_RETURN: orderly EOF }
-    2, 3: Exit(-2);    { WANT_READ / WANT_WRITE retry }
-    5:
+    Result := True;
+    for I := 0 to High(ENTRY_POINTS) do
+    begin
+      H := LibSsl;
+      if ENTRY_POINTS[I].Lib = skCrypto then
+        H := LibCrypto;
+      P := GetProcAddress(H, ENTRY_POINTS[I].Name);
+      if (P = nil) and (ENTRY_POINTS[I].Old <> '') then
+        P := GetProcAddress(H, ENTRY_POINTS[I].Old);
+      if (P = nil) and (ENTRY_POINTS[I].Lib = skMaybe) then
+        P := GetProcAddress(LibCrypto, ENTRY_POINTS[I].Name)
+      else if P = nil then
       begin
-        Msg := SslErrString;
-        if Msg = '' then
-          Exit(0);
-        raise ESSLSyscallError.Create(Msg);
+        Result := False;
+        Break;
       end;
-  else
-    raise ESSLError.Create(SslErrStringOr('SSL error'));
+      ENTRY_POINTS[I].Entry^ := P;
+    end;
+    if not Result then
+      UnloadLibrary(LibSsl);
   end;
+  if not Result then
+    UnloadLibrary(LibCrypto);
 end;
 
-function TSSLStream.Read(var Buffer;
-  Count: LongInt): LongInt;
+{$IFDEF UNIX}
+{ OpenSSL writes with write(), which has no way to refuse SIGPIPE }
+procedure IgnoreSigPipe;
 var
-  Ret: Longint;
-  R: Integer;
+  Old: SigActionRec;
 begin
-  Result := 0;
-  if Count <= 0 then
+  if (FpSigAction(SIGPIPE, nil, @Old) = 0) and
+    (PtrUInt(Pointer(Old.sa_handler)) = SIG_DFL) then
+    FpSignal(SIGPIPE, SignalHandler(SIG_IGN));
+end;
+{$ENDIF}
+
+function LoadOpenSsl: Boolean;
+const
+  {$IFDEF WINDOWS}
+    {$IFDEF WIN64}
+      {$IFDEF CPUAARCH64}
+  FILES: array[0..1, 0..1] of string = (
+    ('libssl-3-arm64.dll', 'libcrypto-3-arm64.dll'),
+    ('libssl-1_1-arm64.dll', 'libcrypto-1_1-arm64.dll'));
+      {$ELSE}
+  FILES: array[0..1, 0..1] of string = (
+    ('libssl-3-x64.dll', 'libcrypto-3-x64.dll'),
+    ('libssl-1_1-x64.dll', 'libcrypto-1_1-x64.dll'));
+      {$ENDIF}
+    {$ELSE}
+  FILES: array[0..1, 0..1] of string = (
+    ('libssl-3.dll', 'libcrypto-3.dll'),
+    ('libssl-1_1.dll', 'libcrypto-1_1.dll'));
+    {$ENDIF}
+  {$ELSE}
+  FILES: array[0..1, 0..1] of string = (
+    ('libssl.so.3', 'libcrypto.so.3'),
+    ('libssl.so.1.1', 'libcrypto.so.1.1'));
+  {$ENDIF}
+var
+  I: Integer;
+begin
+  Result := False;
+  if SslFileName <> '' then
+    Result := LoadPair(SslFileName, CryptoFileName)
+  else
+    for I := 0 to High(FILES) do
+    begin
+      Result := LoadPair(FILES[I, 0], FILES[I, 1]);
+      if Result then
+        Break;
+    end;
+  if not Result then
     Exit;
-  while True do
-  begin
-    Ret := P_SSL_read(FSSL, @Buffer, Count);
-    if Ret > 0 then
-      Exit(Ret);
-    R := RaiseForError(Ret);
-    if R = 0 then
-      Exit(0);
-  end;
+  LibMajor := OpenSSL_version_num() shr 28;
+  {$IFDEF UNIX}
+  IgnoreSigPipe;
+  {$ELSE}
+  Pointer(c_errno) := GetProcAddress(LoadLibrary('ucrtbase.dll'), '_errno');
+  {$ENDIF}
 end;
 
-function TSSLStream.Write(const Buffer;
-  Count: LongInt): LongInt;
-var
-  Ret: Longint;
-  R: Integer;
-  Off: Integer;
+function SslAvailable: Boolean;
 begin
-  Result := 0;
-  Off := 0;
-  while Off < Count do
-  begin
-    Ret := P_SSL_write(FSSL,
-      Pointer(PtrUInt(@Buffer) + PtrUInt(Off)),
-      Longint(Count - Off));
-    if Ret > 0 then
+  EnterCriticalSection(LibLock);
+  try
+    if not LibTried then
     begin
-      Inc(Off, Ret);
-      Continue;
+      LibTried := True;
+      LibOk := LoadOpenSsl;
     end;
-    R := RaiseForError(Ret);
-    if R = 0 then
-      Break;
-  end;
-  Result := Off;
-end;
-
-function TSSLStream.Seek(const Offset: Int64;
-  Origin: TSeekOrigin): Int64;
-begin
-  Result := 0;
-  raise ESSLError.Create('cannot seek an SSL stream');
-end;
-
-function TSSLStream.GetVersion: string;
-var
-  P: PChar;
-begin
-  Result := '';
-  if @P_SSL_get_version <> nil then
-  begin
-    P := P_SSL_get_version(FSSL);
-    if P <> nil then
-      Result := P;
+    Result := LibOk;
+  finally
+    LeaveCriticalSection(LibLock);
   end;
 end;
 
-function TSSLStream.GetCipherName: string;
-var
-  P: PChar;
-  Cipher: Pointer;
+procedure NeedSsl;
 begin
-  Result := '';
-  if (@P_SSL_get_current_cipher <> nil) and
-    (@P_SSL_CIPHER_get_name <> nil) then
+  if not SslAvailable then
+    raise EPyImportError.Create('OpenSSL 1.1.1 or later was not found');
+end;
+
+procedure UseSslLibraries(const SslFile, CryptoFile: string);
+begin
+  EnterCriticalSection(LibLock);
+  try
+    if LibTried and LibOk then
+      raise EPyRuntimeError.Create('OpenSSL is already loaded');
+    LibTried := False;
+    SslFileName := SslFile;
+    CryptoFileName := CryptoFile;
+  finally
+    LeaveCriticalSection(LibLock);
+  end;
+end;
+
+function OpenSSLVersion: string;
+begin
+  NeedSsl;
+  Result := OpenSSL_version(0);
+end;
+
+function OpenSSLVersionNumber: QWord;
+begin
+  NeedSsl;
+  Result := OpenSSL_version_num();
+end;
+
+{ parse_openssl_version }
+function OpenSSLVersionInfo: TIntArray;
+var
+  V: QWord;
+begin
+  V := OpenSSLVersionNumber;
+  Result := nil;
+  SetLength(Result, 5);
+  Result[4] := V and $F;
+  Result[3] := (V shr 4) and $FF;
+  Result[2] := (V shr 12) and $FF;
+  Result[1] := (V shr 20) and $FF;
+  Result[0] := (V shr 28) and $FF;
+end;
+
+{ ---- exceptions ---- }
+
+constructor ESSLError.CreateSsl(AErrno: Integer; const Text: string);
+begin
+  CreateErrno(AErrno, Text);
+  Message := Text;
+end;
+
+function ESSLError.PyName: string;
+begin
+  Result := 'SSLError';
+end;
+
+function ESSLEOFError.PyName: string;
+begin
+  Result := 'SSLEOFError';
+end;
+
+function ESSLZeroReturnError.PyName: string;
+begin
+  Result := 'SSLZeroReturnError';
+end;
+
+function ESSLWantReadError.PyName: string;
+begin
+  Result := 'SSLWantReadError';
+end;
+
+function ESSLWantWriteError.PyName: string;
+begin
+  Result := 'SSLWantWriteError';
+end;
+
+function ESSLSyscallError.PyName: string;
+begin
+  Result := 'SSLSyscallError';
+end;
+
+function ESSLCertVerificationError.PyName: string;
+begin
+  Result := 'SSLCertVerificationError';
+end;
+
+{ ERR_GET_LIB and ERR_GET_REASON }
+procedure SplitError(Code: QWord; out Lib, Reason: LongWord);
+begin
+  if LibMajor < 3 then
   begin
-    Cipher := Pointer(P_SSL_get_current_cipher(FSSL));
-    if Cipher <> nil then
-    begin
-      P := P_SSL_CIPHER_get_name(Cipher);
-      if P <> nil then
-        Result := P;
-    end;
+    Lib := (Code shr 24) and $FF;
+    Reason := Code and $FFF;
   end
-  else if @P_SSL_get_cipher_name <> nil then
+  else if Code and $80000000 <> 0 then
   begin
-    P := P_SSL_get_cipher_name(FSSL);
-    if P <> nil then
-      Result := P;
-  end;
-end;
-
-function TSSLStream.GetVerifyResult: Int64;
-begin
-  Result := 0;
-  if @P_SSL_get_verify_result <> nil then
-    Result := P_SSL_get_verify_result(FSSL);
-end;
-
-function TSSLContext.WrapFd(Fd: Longint;
-  ServerSide: Boolean = False;
-  const ServerHostname: string = ''): TSSLStream;
-var
-  SSLPtr: Pointer;
-  Ret: Longint;
-  ErrCode: Longint;
-  Msg: string;
-begin
-  Result := nil;
-  if not EnsureBackend then
-    raise SslBackendError;
-  EnsureNative;
-  SslClearErrors;
-  SSLPtr := P_SSL_new(FNativeCtx);
-  if SSLPtr = nil then
-    raise ESSLError.Create(SslErrStringOr(
-      'failed to create SSL object'));
-  if P_SSL_set_fd(SSLPtr, Fd) <> 1 then
-  begin
-    Msg := SslErrStringOr('SSL_set_fd failed');
-    P_SSL_free(SSLPtr);
-    raise ESSLError.Create(Msg);
-  end;
-  if (not ServerSide) and (ServerHostname <> '') then
-  begin
-    P_SSL_ctrl(SSLPtr, 55, 0, PChar(ServerHostname));
-    if FCheckHostname and (P_SSL_set1_host <> nil) then
-      P_SSL_set1_host(SSLPtr, PChar(ServerHostname));
-  end;
-  if ServerSide then
-    Ret := P_SSL_accept(SSLPtr)
+    Lib := ERR_LIB_SYS;
+    Reason := Code and $7FFFFFFF;
+  end
   else
-    Ret := P_SSL_connect(SSLPtr);
-  if Ret <> 1 then
   begin
-    ErrCode := P_SSL_get_error(SSLPtr, Ret);
-    Msg := SslErrStringOr('SSL handshake failed');
-    if (@P_SSL_get_verify_result <> nil) and
-      (P_SSL_get_verify_result(SSLPtr) <> 0) then
-    begin
-      P_SSL_free(SSLPtr);
-      raise ESSLCertificateError.Create(Msg);
-    end;
-    P_SSL_free(SSLPtr);
-    case ErrCode of
-      6: raise ESSLZeroReturnError.Create(Msg);
-      5: raise ESSLSyscallError.Create(Msg);
-    else
-      raise ESSLError.Create(Msg);
-    end;
+    Lib := (Code shr 23) and $FF;
+    Reason := Code and $7FFFFF;
   end;
-  Result := TSSLStream.CreateNative(SSLPtr, Self, Fd, True);
 end;
 
-
-function TSSLContext.GetCaCerts: TStringArray;
+function IsError(Code: QWord; Lib, Reason: LongWord): Boolean;
+var
+  L, R: LongWord;
 begin
-  Result := nil;
-  raise SslBackendError;
+  SplitError(Code, L, R);
+  Result := (L = Lib) and (R = Reason);
 end;
 
-function TSSLContext.CertStoreStats: string;
+function LibraryName(Lib: LongWord): string;
+var
+  I: Integer;
+begin
+  for I := 0 to High(SSL_LIBRARY_NAMES) do
+    if SSL_LIBRARY_NAMES[I].Lib = Lib then
+      Exit(SSL_LIBRARY_NAMES[I].Name);
+  Result := '';
+end;
+
+function ReasonName(Lib, Reason: LongWord): string;
+var
+  Lo, Hi, Mid: Integer;
+  Key, Have: QWord;
 begin
   Result := '';
-  raise SslBackendError;
+  Key := QWord(Lib) shl 32 or Reason;
+  Lo := 0;
+  Hi := High(SSL_REASON_NAMES);
+  while Lo <= Hi do
+  begin
+    Mid := (Lo + Hi) div 2;
+    Have := QWord(SSL_REASON_NAMES[Mid].Lib) shl 32 or
+      SSL_REASON_NAMES[Mid].Reason;
+    if Have = Key then
+      Exit(SSL_REASON_NAMES[Mid].Name);
+    if Have < Key then
+      Lo := Mid + 1
+    else
+      Hi := Mid - 1;
+  end;
 end;
 
-function TSSLContext.WrapBio(Incoming, Outgoing: TStream;
-  ServerSide: Boolean = False;
-  const ServerHostname: string = ''): TStream;
-begin
-  Result := nil;
-  raise SslBackendError;
-end;
-
-function c_getenvW(name: PChar): PChar;
-  cdecl; external 'c' name 'getenv';
-
-function LibcGetenvW(const Name: string): string;
+{ fill_and_set_sslerror. Conn may be nil. }
+function NewSslError(Conn: TSSLConnection; Cls: ESSLErrorClass;
+  AErrno: Integer; Text: string; Line: Integer; Code: QWord): ESSLError;
 var
-  P: PChar;
+  Lib, Reason: LongWord;
+  LibName, RName, Verify, Msg: string;
+  VerifyCode: Integer;
+  P: PAnsiChar;
 begin
-  P := c_getenvW(PChar(Name));
+  LibName := '';
+  RName := '';
+  Verify := '';
+  VerifyCode := 0;
+  if Code <> 0 then
+  begin
+    SplitError(Code, Lib, Reason);
+    RName := ReasonName(Lib, Reason);
+    LibName := LibraryName(Lib);
+    if Text = '' then
+    begin
+      P := ERR_reason_error_string(CULong(Code));
+      if P <> nil then
+        Text := P;
+    end;
+  end;
+  if Text = '' then
+    Text := 'unknown error';
+  if (Conn <> nil) and (Cls = ESSLCertVerificationError) then
+  begin
+    VerifyCode := SSL_get_verify_result(Conn.FSsl);
+    case VerifyCode of
+      X509_V_ERR_HOSTNAME_MISMATCH:
+        Verify := 'Hostname mismatch, certificate is not valid for ''' +
+          Conn.FServerHostname + '''.';
+      X509_V_ERR_IP_ADDRESS_MISMATCH:
+        Verify := 'IP address mismatch, certificate is not valid for ''' +
+          Conn.FServerHostname + '''.';
+    else
+      Verify := X509_verify_cert_error_string(VerifyCode);
+    end;
+  end;
+  if (Verify <> '') and (RName <> '') and (LibName <> '') then
+    Msg := Format('[%s: %s] %s: %s (_ssl.c:%d)',
+      [LibName, RName, Text, Verify, Line])
+  else if (RName <> '') and (LibName <> '') then
+    Msg := Format('[%s: %s] %s (_ssl.c:%d)', [LibName, RName, Text, Line])
+  else if LibName <> '' then
+    Msg := Format('[%s] %s (_ssl.c:%d)', [LibName, Text, Line])
+  else
+    Msg := Format('%s (_ssl.c:%d)', [Text, Line]);
+  Result := Cls.CreateSsl(AErrno, Msg);
+  Result.Reason := RName;
+  Result.Library_ := LibName;
+  Result.VerifyCode := VerifyCode;
+  Result.VerifyMessage := Verify;
+end;
+
+{ _setSSLError(state, NULL, 0, ...): the last error in OpenSSL's queue }
+procedure RaiseLastError(Line: Integer);
+var
+  Code: QWord;
+  Lib, Reason: LongWord;
+  E: ESSLError;
+begin
+  Code := ERR_peek_last_error();
+  SplitError(Code, Lib, Reason);
+  E := NewSslError(nil, ESSLError, Integer(Reason), '', Line, Code);
+  ERR_clear_error();
+  raise E;
+end;
+
+{ _setSSLError(state, text, 0, ...) }
+procedure RaiseTextError(const Text: string; Line: Integer);
+begin
+  ERR_clear_error();
+  raise NewSslError(nil, ESSLError, 0, Text, Line, 0);
+end;
+
+{ after a call that reads files: the C error if there is one }
+procedure RaiseFileError(Line: Integer);
+var
+  E: Integer;
+begin
+  E := GetErrno;
+  if E <> 0 then
+  begin
+    ERR_clear_error();
+    raise PyOSError(E);
+  end;
+  RaiseLastError(Line);
+end;
+
+{ keeps the exception being handled; it comes out of the TLS call that is
+  on the stack }
+procedure Keep(var Slot: Exception);
+begin
+  FreeAndNil(Slot);
+  Slot := Exception(AcquireExceptionObject);
+end;
+
+procedure RaiseKept(var Slot: Exception);
+var
+  E: Exception;
+begin
+  E := Slot;
+  Slot := nil;
+  raise E;
+end;
+
+{ ---- small helpers ---- }
+
+function Str(P: PAnsiChar): string;
+begin
   if P = nil then
     Result := ''
   else
     Result := P;
 end;
 
-type
-  TInAddrW = record
-    SAddr: array[0..3] of Byte;
-  end;
+function RawToBytes(const S: RawByteString): TByteArray;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  if S <> '' then
+    Move(S[1], Result[0], Length(S));
+end;
 
-function c_inet_atonW(cp: PChar; inp: Pointer): Longint;
-  cdecl; external 'c' name 'inet_aton';
-function c_inet_ptonW(af: Longint; src: PChar;
-  dst: Pointer): Longint;
-  cdecl; external 'c' name 'inet_pton';
-
-function BytesToStrW(const B: TByteArray): string;
-var
-  I: Integer;
+function BytesToRaw(const B: TByteArray): RawByteString;
 begin
   Result := '';
-  for I := 0 to High(B) do
-    Result := Result + Chr(B[I]);
+  SetLength(Result, Length(B));
+  if B <> nil then
+    Move(B[0], Result[1], Length(B));
 end;
 
-function StrToBytesW(const S: string): TByteArray;
+function MemToBytes(P: Pointer; Len: SizeInt): TByteArray;
+begin
+  Result := nil;
+  SetLength(Result, Len);
+  if Len > 0 then
+    Move(P^, Result[0], Len);
+end;
+
+{ PyUnicode_FromStringAndSize: only valid UTF-8 passes }
+function Utf8Of(P: Pointer; Len: SizeInt): string;
 var
+  B: TByteArray;
+begin
+  B := MemToBytes(P, Len);
+  Result := CodecDecodeBytes(B, 'utf-8');
+end;
+
+function DataOf(const B: TByteArray): PByte;
+begin
+  if B = nil then
+    Result := nil
+  else
+    Result := @B[0];
+end;
+
+{ a memory BIO over B; BIO_new_mem_buf wants an address even for nothing }
+function BioOf(const B: TByteArray): Pointer;
+begin
+  if B = nil then
+    Result := BIO_new_mem_buf(PAnsiChar(''), 0)
+  else
+    Result := BIO_new_mem_buf(@B[0], Length(B));
+end;
+
+function PyHex(V: Int64): string;
+begin
+  Result := '0x' + LowerCase(HexStr(LongWord(V and $FFFFFFFF), 8));
+  while (Length(Result) > 3) and (Result[3] = '0') do
+    Delete(Result, 3, 1);
+end;
+
+procedure AddStr(var A: TStringArray; const S: string);
+begin
+  SetLength(A, Length(A) + 1);
+  A[High(A)] := S;
+end;
+
+{ ---- certificates ---- }
+
+{ _asn1obj2py }
+function ObjText(Obj: Pointer; NoName: LongInt): string;
+var
+  Len: LongInt;
+begin
+  Result := '';
+  Len := OBJ_obj2txt(nil, 0, Obj, NoName);
+  if Len < 0 then
+    RaiseLastError(1020);
+  if Len = 0 then
+    Exit;
+  SetLength(Result, Len + 1);
+  Len := OBJ_obj2txt(PAnsiChar(Result), Len + 1, Obj, NoName);
+  if Len < 0 then
+    RaiseLastError(1035);
+  SetLength(Result, Len);
+end;
+
+{ _create_tuple_for_X509_NAME }
+function DecodeName(Name: Pointer): TSSLName;
+var
+  I, Level, Len: Integer;
+  Entry, Value, Buf: Pointer;
+  Rdn: TSSLRdn;
+  Attr: TSSLNameAttr;
+begin
+  Result := nil;
+  Rdn := nil;
+  Level := -1;
+  for I := 0 to X509_NAME_entry_count(Name) - 1 do
+  begin
+    Entry := X509_NAME_get_entry(Name, I);
+    if (Level >= 0) and (Level <> X509_NAME_ENTRY_set(Entry)) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Rdn;
+      Rdn := nil;
+    end;
+    Level := X509_NAME_ENTRY_set(Entry);
+    Value := X509_NAME_ENTRY_get_data(Entry);
+    Attr.Key := ObjText(X509_NAME_ENTRY_get_object(Entry), 0);
+    Attr.IsBytes := ASN1_STRING_type(Value) = V_ASN1_BIT_STRING;
+    if Attr.IsBytes then
+      Attr.Value := BytesToRaw(MemToBytes(ASN1_STRING_get0_data(Value),
+        ASN1_STRING_length(Value)))
+    else
+    begin
+      Buf := nil;
+      Len := ASN1_STRING_to_UTF8(@Buf, Value);
+      if Len < 0 then
+        RaiseLastError(1073);
+      try
+        Attr.Value := Utf8Of(Buf, Len);
+      finally
+        CRYPTO_free(Buf, 'ssl', 0);
+      end;
+    end;
+    SetLength(Rdn, Length(Rdn) + 1);
+    Rdn[High(Rdn)] := Attr;
+  end;
+  if Rdn <> nil then
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Rdn;
+  end;
+end;
+
+{ what a print function wrote to Bio }
+function BioLine(Bio: Pointer; Line: Integer): string;
+var
+  Buf: array[0..2047] of AnsiChar;
+  Len: LongInt;
+begin
+  Len := BIO_gets(Bio, @Buf[0], SizeOf(Buf) - 1);
+  if Len < 0 then
+    RaiseLastError(Line);
+  Result := Utf8Of(@Buf[0], Len);
+end;
+
+function IpText(P: PByte; Len: LongInt): string;
+var
+  I: Integer;
+  H: string;
+begin
+  Result := '';
+  if Len = 4 then
+    Result := Format('%d.%d.%d.%d', [P[0], P[1], P[2], P[3]])
+  else if Len = 16 then
+    for I := 0 to 7 do
+    begin
+      H := UpperCase(Copy(PyHex(P[2 * I] shl 8 or P[2 * I + 1]), 3, 4));
+      if I > 0 then
+        Result := Result + ':';
+      Result := Result + H;
+    end
+  else
+    Result := '<invalid>';
+end;
+
+{ _get_peer_alt_names }
+procedure DecodeAltNames(Cert, Bio: Pointer; var Res: TSSLCert);
+var
+  Names: Pointer;
+  G: PGeneralName;
+  S: PAsn1String;
+  Item: TSSLAltName;
+  Buf: array[0..2047] of AnsiChar;
+  I, P: Integer;
+  Len: LongInt;
+  Text: string;
+begin
+  Names := X509_get_ext_d2i(Cert, NID_subject_alt_name, nil, nil);
+  if Names = nil then
+    Exit;
+  Res.HasSubjectAltName := True;
+  try
+    for I := 0 to OPENSSL_sk_num(Names) - 1 do
+    begin
+      G := OPENSSL_sk_value(Names, I);
+      S := G^.D;
+      Item.Value := '';
+      Item.DirName := nil;
+      case G^.Kind of
+        GEN_DIRNAME:
+          begin
+            Item.Kind := 'DirName';
+            Item.DirName := DecodeName(G^.D);
+          end;
+        GEN_EMAIL, GEN_DNS, GEN_URI:
+          begin
+            case G^.Kind of
+              GEN_EMAIL: Item.Kind := 'email';
+              GEN_DNS: Item.Kind := 'DNS';
+            else
+              Item.Kind := 'URI';
+            end;
+            Item.Value := Utf8Of(S^.Data, S^.Length);
+          end;
+        GEN_RID:
+          begin
+            Item.Kind := 'Registered ID';
+            Len := i2t_ASN1_OBJECT(@Buf[0], SizeOf(Buf) - 1, G^.D);
+            if Len < 0 then
+              RaiseLastError(1303);
+            if Len >= SizeOf(Buf) then
+              Item.Value := '<INVALID>'
+            else
+              Item.Value := Utf8Of(@Buf[0], Len);
+          end;
+        GEN_IPADD:
+          begin
+            Item.Kind := 'IP Address';
+            Item.Value := IpText(S^.Data, S^.Length);
+          end;
+      else
+        BIO_ctrl(Bio, BIO_CTRL_RESET, 0, nil);
+        GENERAL_NAME_print(Bio, G);
+        Text := BioLine(Bio, 1383);
+        P := Pos(':', Text);
+        if P = 0 then
+          raise EPyValueError.Create('Invalid value ' + Copy(Text, 1, 200));
+        Item.Kind := Copy(Text, 1, P - 1);
+        Item.Value := Copy(Text, P + 1, MaxInt);
+      end;
+      SetLength(Res.SubjectAltName, I + 1);
+      Res.SubjectAltName[I] := Item;
+    end;
+  finally
+    GENERAL_NAMES_free(Names);
+  end;
+end;
+
+{ _get_aia_uri }
+function DecodeAia(Cert: Pointer; Nid: LongInt): TStringArray;
+var
+  Info: Pointer;
+  D: PAccessDescription;
+  S: PAsn1String;
   I: Integer;
 begin
   Result := nil;
-  SetLength(Result, System.Length(S));
-  for I := 1 to System.Length(S) do
-    Result[I - 1] := Byte(S[I]);
+  Info := X509_get_ext_d2i(Cert, NID_info_access, nil, nil);
+  if Info = nil then
+    Exit;
+  try
+    for I := 0 to OPENSSL_sk_num(Info) - 1 do
+    begin
+      D := OPENSSL_sk_value(Info, I);
+      if (OBJ_obj2nid(D^.Method) <> Nid) or
+        (D^.Location^.Kind <> GEN_URI) then
+        Continue;
+      S := D^.Location^.D;
+      AddStr(Result, Utf8Of(S^.Data, S^.Length));
+    end;
+  finally
+    AUTHORITY_INFO_ACCESS_free(Info);
+  end;
 end;
 
-function InetPaton(const Ipname: string): TByteArray;
+{ _get_crl_dp }
+function DecodeCrlDp(Cert: Pointer): TStringArray;
 var
-  Addr4: TInAddrW;
-  Buf16: array[0..15] of Byte;
-  NtoaStr: string;
-  I: Integer;
+  Dps, Names: Pointer;
+  Dp: PDistPoint;
+  G: PGeneralName;
+  S: PAsn1String;
+  I, J: Integer;
 begin
   Result := nil;
-  FillChar(Addr4, System.SizeOf(Addr4), 0);
-  if c_inet_atonW(PChar(Ipname), @Addr4) <> 0 then
-  begin
-    NtoaStr := IntToStr(Addr4.SAddr[0]) + '.' +
-      IntToStr(Addr4.SAddr[1]) + '.' +
-      IntToStr(Addr4.SAddr[2]) + '.' +
-      IntToStr(Addr4.SAddr[3]);
-    if NtoaStr <> Ipname then
-      raise ESSLValueError.Create(Format(
-        '%s is not a quad-dotted IPv4 address.',
-        [PythonReprStr(Ipname)]));
-    SetLength(Result, 4);
-    for I := 0 to 3 do
-      Result[I] := Addr4.SAddr[I];
+  Dps := X509_get_ext_d2i(Cert, NID_crl_distribution_points, nil, nil);
+  if Dps = nil then
     Exit;
+  try
+    for I := 0 to OPENSSL_sk_num(Dps) - 1 do
+    begin
+      Dp := OPENSSL_sk_value(Dps, I);
+      { a relative name is no list of general names }
+      if (Dp^.DistPoint = nil) or (Dp^.DistPoint^.Kind <> 0) then
+        Continue;
+      Names := Dp^.DistPoint^.FullName;
+      for J := 0 to OPENSSL_sk_num(Names) - 1 do
+      begin
+        G := OPENSSL_sk_value(Names, J);
+        if G^.Kind <> GEN_URI then
+          Continue;
+        S := G^.D;
+        AddStr(Result, Utf8Of(S^.Data, S^.Length));
+      end;
+    end;
+  finally
+    CRL_DIST_POINTS_free(Dps);
   end;
-  FillChar(Buf16, System.SizeOf(Buf16), 0);
-{$IFDEF DARWIN}
-  if c_inet_ptonW(30, PChar(Ipname), @Buf16) = 1 then
-{$ELSE}
-  if c_inet_ptonW(10, PChar(Ipname), @Buf16) = 1 then
-{$ENDIF}
-  begin
-    SetLength(Result, 16);
-    for I := 0 to 15 do
-      Result[I] := Buf16[I];
-    Exit;
-  end;
-  raise ESSLValueError.Create(Format(
-    '%s is neither an IPv4 nor an IP6 address.',
-    [PythonReprStr(Ipname)]));
 end;
 
-function BytesEqualW(const A, B: TByteArray): Boolean;
+function EmptyCert(State: TSSLCertState): TSSLCert;
+begin
+  Result.State := State;
+  Result.Subject := nil;
+  Result.Issuer := nil;
+  Result.Version := 0;
+  Result.SerialNumber := '';
+  Result.NotBefore := '';
+  Result.NotAfter := '';
+  Result.HasSubjectAltName := False;
+  Result.SubjectAltName := nil;
+  Result.OCSP := nil;
+  Result.CaIssuers := nil;
+  Result.CrlDistributionPoints := nil;
+end;
+
+{ _decode_certificate }
+function DecodeX509(Cert: Pointer): TSSLCert;
+var
+  Bio: Pointer;
+begin
+  Result := EmptyCert(csFull);
+  Result.Subject := DecodeName(X509_get_subject_name(Cert));
+  Result.Issuer := DecodeName(X509_get_issuer_name(Cert));
+  Result.Version := X509_get_version(Cert) + 1;
+  Bio := BIO_new(BIO_s_mem());
+  if Bio = nil then
+    raise ESSLError.Create('failed to allocate BIO');
+  try
+    i2a_ASN1_INTEGER(Bio, X509_get_serialNumber(Cert));
+    Result.SerialNumber := BioLine(Bio, 1623);
+    BIO_ctrl(Bio, BIO_CTRL_RESET, 0, nil);
+    ASN1_TIME_print(Bio, X509_get0_notBefore(Cert));
+    Result.NotBefore := BioLine(Bio, 1640);
+    BIO_ctrl(Bio, BIO_CTRL_RESET, 0, nil);
+    ASN1_TIME_print(Bio, X509_get0_notAfter(Cert));
+    Result.NotAfter := BioLine(Bio, 1657);
+    DecodeAltNames(Cert, Bio, Result);
+    Result.OCSP := DecodeAia(Cert, NID_ad_OCSP);
+    Result.CaIssuers := DecodeAia(Cert, NID_ad_ca_issuers);
+    Result.CrlDistributionPoints := DecodeCrlDp(Cert);
+  finally
+    BIO_free(Bio);
+  end;
+end;
+
+{ _certificate_to_der }
+function X509ToDer(Cert: Pointer): TByteArray;
+var
+  Buf: Pointer;
+  Len: LongInt;
+begin
+  Buf := nil;
+  Len := i2d_X509(Cert, @Buf);
+  if Len < 0 then
+    RaiseLastError(1739);
+  Result := MemToBytes(Buf, Len);
+  CRYPTO_free(Buf, 'ssl', 0);
+end;
+
+function DecodeCertFile(const Path: string): TSSLCert;
+var
+  F: TFileIO;
+  Data: TByteArray;
+  Bio, Cert: Pointer;
+begin
+  NeedSsl;
+  try
+    F := TFileIO.Create(Path);
+  except
+    on E: EPyOSError do
+      raise ESSLError.Create('Can''t open file');
+  end;
+  try
+    Data := F.ReadAll;
+  finally
+    F.Free;
+  end;
+  Bio := BioOf(Data);
+  Cert := nil;
+  if Bio <> nil then
+  begin
+    Cert := PEM_read_bio_X509(Bio, nil, nil, nil);
+    BIO_free(Bio);
+  end;
+  if Cert = nil then
+  begin
+    ERR_clear_error();
+    raise ESSLError.Create('Error decoding PEM-encoded file');
+  end;
+  try
+    Result := DecodeX509(Cert);
+  finally
+    X509_free(Cert);
+  end;
+end;
+
+function DecodeCert(const Der: TByteArray): TSSLCert;
+var
+  Bio, Cert: Pointer;
+begin
+  NeedSsl;
+  Bio := BioOf(Der);
+  Cert := nil;
+  if Bio <> nil then
+  begin
+    Cert := d2i_X509_bio(Bio, nil);
+    BIO_free(Bio);
+  end;
+  if Cert = nil then
+  begin
+    ERR_clear_error();
+    raise ESSLError.Create('Error decoding DER-encoded data');
+  end;
+  try
+    Result := DecodeX509(Cert);
+  finally
+    X509_free(Cert);
+  end;
+end;
+
+function BytesReprRaw(const S: RawByteString): string;
+var
+  I: Integer;
+  Q: AnsiChar;
+begin
+  Q := '''';
+  if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
+    Q := '"';
+  Result := 'b' + Q;
+  for I := 1 to Length(S) do
+    case S[I] of
+      #9: Result := Result + '\t';
+      #10: Result := Result + '\n';
+      #13: Result := Result + '\r';
+      '\': Result := Result + '\\';
+      ' '..'[', ']'..'~':
+        if S[I] = Q then
+          Result := Result + '\' + Q
+        else
+          Result := Result + S[I];
+    else
+      Result := Result + '\x' + LowerCase(HexStr(Ord(S[I]), 2));
+    end;
+  Result := Result + Q;
+end;
+
+{ the repr of a tuple of ready items }
+function TupleRepr(const Items: TStringArray): string;
 var
   I: Integer;
 begin
-  Result := False;
-  if System.Length(A) <> System.Length(B) then
-    Exit;
-  for I := 0 to High(A) do
-    if A[I] <> B[I] then
+  Result := '(';
+  for I := 0 to High(Items) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + Items[I];
+  end;
+  if Length(Items) = 1 then
+    Result := Result + ',';
+  Result := Result + ')';
+end;
+
+function NameRepr(const Name: TSSLName): string;
+var
+  I, J: Integer;
+  Rdns, Attrs: TStringArray;
+  V: string;
+begin
+  Rdns := nil;
+  for I := 0 to High(Name) do
+  begin
+    Attrs := nil;
+    for J := 0 to High(Name[I]) do
+    begin
+      if Name[I][J].IsBytes then
+        V := BytesReprRaw(Name[I][J].Value)
+      else
+        V := PythonReprStr(Name[I][J].Value);
+      AddStr(Attrs, '(' + PythonReprStr(Name[I][J].Key) + ', ' + V + ')');
+    end;
+    AddStr(Rdns, TupleRepr(Attrs));
+  end;
+  Result := TupleRepr(Rdns);
+end;
+
+function CertRepr(const Cert: TSSLCert): string;
+var
+  I: Integer;
+  Items: TStringArray;
+
+  procedure Add(const Key, Value: string);
+  begin
+    if Result <> '{' then
+      Result := Result + ', ';
+    Result := Result + PythonReprStr(Key) + ': ' + Value;
+  end;
+
+  procedure AddList(const Key: string; const List: TStringArray);
+  var
+    J: Integer;
+  begin
+    if List = nil then
       Exit;
-  Result := True;
+    Items := nil;
+    for J := 0 to High(List) do
+      AddStr(Items, PythonReprStr(List[J]));
+    Add(Key, TupleRepr(Items));
+  end;
+
+begin
+  if Cert.State = csNone then
+    Exit('None');
+  Result := '{';
+  if Cert.State = csFull then
+  begin
+    Add('subject', NameRepr(Cert.Subject));
+    Add('issuer', NameRepr(Cert.Issuer));
+    Add('version', IntToStr(Cert.Version));
+    Add('serialNumber', PythonReprStr(Cert.SerialNumber));
+    Add('notBefore', PythonReprStr(Cert.NotBefore));
+    Add('notAfter', PythonReprStr(Cert.NotAfter));
+    if Cert.HasSubjectAltName then
+    begin
+      Items := nil;
+      for I := 0 to High(Cert.SubjectAltName) do
+        if Cert.SubjectAltName[I].Kind = 'DirName' then
+          AddStr(Items, '(''DirName'', ' +
+            NameRepr(Cert.SubjectAltName[I].DirName) + ')')
+        else
+          AddStr(Items, '(' + PythonReprStr(Cert.SubjectAltName[I].Kind) +
+            ', ' + PythonReprStr(Cert.SubjectAltName[I].Value) + ')');
+      Add('subjectAltName', TupleRepr(Items));
+    end;
+    AddList('OCSP', Cert.OCSP);
+    AddList('caIssuers', Cert.CaIssuers);
+    AddList('crlDistributionPoints', Cert.CrlDistributionPoints);
+  end;
+  Result := Result + '}';
 end;
 
-function LowerAsciiW(const S: string): string;
+{ ---- distrusted keys ---- }
+
+const
+  { Modules/_ssl/distrusted_spki.h: the SHA-256 of public keys no chain
+    may contain, whatever the root store says }
+  DISTRUSTED_SPKI: array[0..7, 0..31] of Byte = (
+    { CN=EM OV TLS CA - G3B,O=eMudhra BV,C=NL }
+    ($43, $BF, $FA, $19, $D6, $EF, $65, $14, $51, $F6, $84, $1E,
+     $01, $99, $31, $E9, $6F, $6F, $2E, $AE, $FF, $28, $AB, $4B,
+     $6F, $1C, $E4, $57, $6D, $E2, $71, $7B),
+    { CN=EM DV TLS CA - G3C,O=eMudhra Inc,C=US }
+    ($49, $DD, $35, $3D, $C2, $B9, $19, $A3, $77, $06, $45, $11,
+     $7D, $0E, $60, $C1, $61, $15, $E7, $D1, $BC, $25, $9E, $EF,
+     $E7, $34, $B0, $0E, $A4, $34, $FE, $5F),
+    { CN=EM EV TLS CA - G3C,O=eMudhra Inc,C=US }
+    ($5C, $06, $60, $A2, $B1, $64, $91, $0D, $8F, $F5, $89, $C1,
+     $8E, $14, $55, $2E, $9E, $0E, $C2, $37, $DC, $EF, $E2, $CB,
+     $73, $6D, $41, $A4, $81, $1F, $81, $A0),
+    { CN=EM OV TLS CA - G3C,O=eMudhra Inc,C=US }
+    ($63, $EC, $EF, $EE, $43, $1D, $49, $52, $3B, $C1, $13, $6C,
+     $4E, $72, $D0, $20, $6A, $47, $70, $86, $CA, $F6, $06, $CD,
+     $5C, $F0, $25, $68, $6C, $10, $9C, $F8),
+    { CN=EM OV CS CA - G3C,O=eMudhra Inc,C=US }
+    ($92, $C0, $63, $D6, $7E, $8F, $14, $DB, $71, $D2, $88, $E1,
+     $12, $66, $FF, $DA, $F6, $9C, $BF, $11, $5F, $7B, $AB, $14,
+     $F3, $BC, $2F, $68, $D2, $5E, $0E, $30),
+    { CN=EM EV TLS CA - G3B,O=eMudhra BV,C=NL }
+    ($E0, $25, $4C, $7F, $CD, $C2, $65, $E2, $F0, $F8, $A4, $28,
+     $DA, $BB, $75, $AB, $4A, $E0, $39, $B4, $87, $2D, $62, $F5,
+     $EE, $57, $F0, $87, $7D, $5A, $8A, $41),
+    { CN=EM DV TLS CA - G3B,O=eMudhra BV,C=NL }
+    ($EB, $ED, $64, $75, $C2, $C2, $D8, $0F, $CB, $19, $9F, $3F,
+     $E8, $DD, $6E, $6B, $3C, $E6, $0B, $77, $EB, $15, $D4, $E4,
+     $2C, $3D, $EC, $0C, $6F, $5B, $51, $05),
+    { CN=EM OV CS CA - G3B,O=eMudhra BV,C=NL }
+    ($EC, $4F, $FA, $1A, $D0, $AC, $88, $08, $13, $14, $B7, $AA,
+     $FF, $EF, $6A, $91, $F9, $7C, $D5, $72, $91, $BB, $5B, $A6,
+     $86, $C5, $41, $5F, $5E, $B4, $F6, $B6));
+
+function HasDistrustedKey(Cert: Pointer): Integer;
 var
+  Spki: Pointer;
+  Len: LongInt;
+  Digest: array[0..63] of Byte;
+  DigestLen: LongWord;
+  Ok: LongInt;
   I: Integer;
 begin
-  Result := S;
-  for I := 1 to System.Length(Result) do
-    if (Result[I] >= 'A') and (Result[I] <= 'Z') then
-      Result[I] := Chr(Ord(Result[I]) + 32);
+  Spki := nil;
+  Len := i2d_X509_PUBKEY(X509_get_X509_PUBKEY(Cert), @Spki);
+  if (Len <= 0) or (Spki = nil) then
+    Exit(-1);
+  DigestLen := 0;
+  Ok := EVP_Digest(Spki, Len, @Digest[0], @DigestLen, EVP_sha256(), nil);
+  CRYPTO_free(Spki, 'ssl', 0);
+  if (Ok = 0) or (DigestLen <> 32) then
+    Exit(-1);
+  for I := 0 to High(DISTRUSTED_SPKI) do
+    if CompareByte(Digest[0], DISTRUSTED_SPKI[I][0], 32) = 0 then
+      Exit(1);
+  Result := 0;
 end;
 
-function TrimRightWsW(const S: string): string;
+{ _ssl_verify_callback }
+function VerifyCallback(PreverifyOk: LongInt; Store: Pointer): LongInt;
+  cdecl;
 var
-  B: Integer;
+  Cert: Pointer;
 begin
-  B := System.Length(S);
-  while (B >= 1) and (S[B] in [' ', #9, #10, #11, #12, #13]) do
-    Dec(B);
-  Result := Copy(S, 1, B);
+  Result := PreverifyOk;
+  if PreverifyOk = 0 then
+    Exit;
+  Cert := X509_STORE_CTX_get_current_cert(Store);
+  if Cert = nil then
+    Exit;
+  case HasDistrustedKey(Cert) of
+    0: ;
+    1:
+      begin
+        X509_STORE_CTX_set_error(Store, X509_V_ERR_CERT_REJECTED);
+        Result := 0;
+      end;
+  else
+    X509_STORE_CTX_set_error(Store, X509_V_ERR_UNSPECIFIED);
+    Result := 0;
+  end;
 end;
 
-function DnsnameMatch(const Dn, Hostname: string): Boolean;
-var
-  Wildcards, P, Dot1, Dot2: Integer;
-  Left, Rem: string;
+{ ---- sessions ---- }
+
+constructor TSSLSession.CreateNative(ASession, ACtx: Pointer);
 begin
-  if Dn = '' then
+  inherited Create;
+  FSession := ASession;
+  FCtx := ACtx;
+  SSL_CTX_up_ref(FCtx);
+end;
+
+destructor TSSLSession.Destroy;
+begin
+  if FSession <> nil then
+    SSL_SESSION_free(FSession);
+  if FCtx <> nil then
+    SSL_CTX_free(FCtx);
+  inherited Destroy;
+end;
+
+function TSSLSession.Equals(Obj: TObject): Boolean;
+var
+  A, B: TByteArray;
+begin
+  if Obj = Self then
+    Exit(True);
+  if not (Obj is TSSLSession) then
     Exit(False);
-  Wildcards := 0;
-  for P := 1 to System.Length(Dn) do
-    if Dn[P] = '*' then
-      Inc(Wildcards);
-  if Wildcards = 0 then
-    Exit(LowerAsciiW(Dn) = LowerAsciiW(Hostname));
-  if Wildcards > 1 then
-    raise ESSLCertificateError.Create(Format(
-      'too many wildcards in certificate DNS name: %s.',
-      [PythonReprStr(Dn)]));
-  Dot1 := Pos('.', Dn);
-  if Dot1 > 0 then
+  A := Id;
+  B := TSSLSession(Obj).Id;
+  Result := (Length(A) = Length(B)) and
+    ((A = nil) or (CompareByte(A[0], B[0], Length(A)) = 0));
+end;
+
+function TSSLSession.GetId: TByteArray;
+var
+  P: Pointer;
+  Len: LongWord;
+begin
+  P := SSL_SESSION_get_id(FSession, @Len);
+  Result := MemToBytes(P, Len);
+end;
+
+function TSSLSession.GetTime: Int64;
+begin
+  Result := SSL_SESSION_get_time(FSession);
+end;
+
+function TSSLSession.GetTimeout: Int64;
+begin
+  Result := SSL_SESSION_get_timeout(FSession);
+end;
+
+function TSSLSession.GetHint: Int64;
+begin
+  Result := SSL_SESSION_get_ticket_lifetime_hint(FSession);
+end;
+
+function TSSLSession.GetHasTicket: Boolean;
+begin
+  Result := SSL_SESSION_has_ticket(FSession) <> 0;
+end;
+
+{ ---- memory BIOs ---- }
+
+constructor TMemoryBIO.Create;
+begin
+  inherited Create;
+  NeedSsl;
+  FBio := BIO_new(BIO_s_mem());
+  if FBio = nil then
+    raise EPyMemoryError.Create('failed to allocate BIO');
+  { an empty read means "no data yet", not the end }
+  BIO_set_flags(FBio, BIO_FLAGS_READ or BIO_FLAGS_SHOULD_RETRY);
+  BIO_ctrl(FBio, BIO_C_SET_BUF_MEM_EOF_RETURN, -1, nil);
+end;
+
+destructor TMemoryBIO.Destroy;
+begin
+  if FBio <> nil then
+    BIO_free(FBio);
+  inherited Destroy;
+end;
+
+function TMemoryBIO.GetPending: PtrUInt;
+begin
+  Result := BIO_ctrl_pending(FBio);
+end;
+
+function TMemoryBIO.GetEof: Boolean;
+begin
+  Result := (BIO_ctrl_pending(FBio) = 0) and FEofWritten;
+end;
+
+function TMemoryBIO.Read(Size: Integer): TByteArray;
+var
+  Avail: PtrUInt;
+  Got: LongInt;
+begin
+  Result := nil;
+  Avail := BIO_ctrl_pending(FBio);
+  if Avail > High(LongInt) then
+    Avail := High(LongInt);
+  if (Size < 0) or (PtrUInt(Size) > Avail) then
+    Size := Avail;
+  if Size = 0 then
+    Exit;
+  SetLength(Result, Size);
+  Got := BIO_read(FBio, @Result[0], Size);
+  if Got < 0 then
+    RaiseLastError(4877);
+  SetLength(Result, Got);
+end;
+
+function TMemoryBIO.ReadStr(Size: Integer): RawByteString;
+begin
+  Result := BytesToRaw(Read(Size));
+end;
+
+function TMemoryBIO.Write(const Data: TByteArray): Integer;
+begin
+  if Length(Data) > High(LongInt) then
+    raise EPyOverflowError.CreateFmt('string longer than %d bytes',
+      [High(LongInt)]);
+  if FEofWritten then
+    raise ESSLError.Create('cannot write() after write_eof()');
+  Result := BIO_write(FBio, DataOf(Data), Length(Data));
+  if Result < 0 then
+    RaiseLastError(4923);
+end;
+
+function TMemoryBIO.WriteStr(const Data: RawByteString): Integer;
+begin
+  Result := Write(RawToBytes(Data));
+end;
+
+procedure TMemoryBIO.WriteEof;
+begin
+  FEofWritten := True;
+  { from now on an empty read is the end }
+  BIO_clear_flags(FBio, BIO_FLAGS_RWS or BIO_FLAGS_SHOULD_RETRY);
+  BIO_ctrl(FBio, BIO_C_SET_BUF_MEM_EOF_RETURN, 0, nil);
+end;
+
+{ ---- callbacks from OpenSSL ---- }
+
+{ _PySSL_msg_callback }
+procedure MsgCallbackC(WriteP, Version, ContentType: LongInt; Buf: PByte;
+  Len: PtrUInt; S, Arg: Pointer); cdecl;
+var
+  Conn: TSSLConnection;
+  MsgType: Integer;
+  Direction: string;
+begin
+  Conn := TSSLConnection(SSL_get_ex_data(S, 0));
+  if (Conn = nil) or not Assigned(Conn.FCtx.FMsgCallback) then
+    Exit;
+  case ContentType of
+    SSL3_RT_CHANGE_CIPHER_SPEC: MsgType := TLSMessageType_CHANGE_CIPHER_SPEC;
+    SSL3_RT_ALERT: MsgType := ShortInt(Buf[1]);
+    SSL3_RT_HANDSHAKE, TLSContentType_INNER_CONTENT_TYPE:
+      MsgType := ShortInt(Buf[0]);
+    TLSContentType_HEADER:
+      begin
+        Version := ShortInt(Buf[1]) * 256 or ShortInt(Buf[2]);
+        MsgType := ShortInt(Buf[0]);
+      end;
+  else
+    MsgType := -1;
+  end;
+  if WriteP <> 0 then
+    Direction := 'write'
+  else
+    Direction := 'read';
+  try
+    Conn.FCtx.FMsgCallback(Conn.FOwner, Direction, Version, ContentType,
+      MsgType, MemToBytes(Buf, Len));
+  except
+    Keep(Conn.FExc);
+  end;
+  if Arg <> nil then ;
+end;
+
+{ _PySSL_keylog_callback }
+procedure KeylogCallbackC(S: Pointer; Line: PAnsiChar); cdecl;
+var
+  Conn: TSSLConnection;
+  Data: TByteArray;
+begin
+  Conn := TSSLConnection(SSL_get_ex_data(S, 0));
+  if (Conn = nil) or (Conn.FCtx.FKeylog = nil) then
+    Exit;
+  EnterCriticalSection(KeylogLock);
+  try
+    try
+      Data := RawToBytes(RawByteString(Line) + LineEnding);
+      Conn.FCtx.FKeylog.WriteBuf(@Data[0], Length(Data));
+    except
+      Keep(Conn.FExc);
+    end;
+  finally
+    LeaveCriticalSection(KeylogLock);
+  end;
+end;
+
+{ _servername_callback }
+function ServernameCallbackC(S: Pointer; Al: PLongInt; Arg: Pointer):
+  LongInt; cdecl;
+var
+  Conn: TSSLConnection;
+  Ctx: TSSLContext;
+  Name: PAnsiChar;
+  Host: string;
+  I, Answer: Integer;
+begin
+  Result := SSL_TLSEXT_ERR_OK;
+  Name := SSL_get_servername(S, 0);
+  Conn := TSSLConnection(SSL_get_ex_data(S, 0));
+  if Conn = nil then
+    Exit;
+  Ctx := Conn.FCtx;
+  if not Assigned(Ctx.FSniCallback) then
+    Exit;
+  Host := Str(Name);
+  for I := 1 to Length(Host) do
+    if Ord(Host[I]) >= 128 then
+    begin
+      { not ASCII }
+      Al^ := ALERT_DESCRIPTION_INTERNAL_ERROR;
+      Exit(SSL_TLSEXT_ERR_ALERT_FATAL);
+    end;
+  try
+    if Ctx.FSniEncode then
+      Host := Ctx.EncodeHostname(Host);
+    Answer := Ctx.FSniCallback(Conn.FOwner, Host, Name <> nil, Ctx);
+    if Answer <> SniOk then
+    begin
+      Al^ := Answer;
+      Result := SSL_TLSEXT_ERR_ALERT_FATAL;
+    end;
+  except
+    { "Exception ignored in": the handshake is over }
+    Al^ := ALERT_DESCRIPTION_HANDSHAKE_FAILURE;
+    Result := SSL_TLSEXT_ERR_ALERT_FATAL;
+  end;
+  if Arg <> nil then ;
+end;
+
+{ _selectALPN_cb }
+function SelectAlpnC(S: Pointer; Res: PPointer; ResLen: PByte;
+  Client: Pointer; ClientLen: LongWord; Arg: Pointer): LongInt; cdecl;
+var
+  Ctx: TSSLContext;
+begin
+  Ctx := TSSLContext(Arg);
+  Result := SSL_TLSEXT_ERR_OK;
+  if SSL_select_next_proto(Res, ResLen, PAnsiChar(Ctx.FAlpn),
+    Length(Ctx.FAlpn), Client, ClientLen) <> OPENSSL_NPN_NEGOTIATED then
+    Result := SSL_TLSEXT_ERR_NOACK;
+  if S <> nil then ;
+end;
+
+{ _password_callback }
+function PasswordCallbackC(Buf: PAnsiChar; Size, RwFlag: LongInt;
+  Arg: Pointer): LongInt; cdecl;
+var
+  Ctx: TSSLContext;
+begin
+  Ctx := TSSLContext(Arg);
+  { OpenSSL may ask again after a failure }
+  if Ctx.FPwExc <> nil then
+    Exit(-1);
+  try
+    if Assigned(Ctx.FPwCallback) then
+      Ctx.FPwText := Ctx.FPwCallback();
+    if Length(Ctx.FPwText) > Size then
+      raise EPyValueError.CreateFmt(
+        'password cannot be longer than %d bytes', [Size]);
+    Result := Length(Ctx.FPwText);
+    if Result > 0 then
+      Move(Ctx.FPwText[1], Buf^, Result);
+  except
+    Keep(Ctx.FPwExc);
+    Result := -1;
+  end;
+  if RwFlag <> 0 then ;
+end;
+
+{ ---- connections ---- }
+
+const
+  { timeout_state }
+  WAIT_NONBLOCKING = 0;
+  WAIT_BLOCKING = 1;
+  WAIT_TIMED_OUT = 2;
+  WAIT_CLOSED = 3;
+  WAIT_OK = 4;
+
+{ newPySSLSocket }
+constructor TSSLConnection.CreateNative(ACtx: TSSLContext;
+  ASock: TSSLSocket; AServerSide: Boolean; const AHostname: string;
+  AOwner: TObject; ASession: TSSLSession; InBio, OutBio: TMemoryBIO);
+var
+  Mode: LongInt;
+begin
+  inherited Create;
+  FRefs := 1;
+  if Pos(#0, AHostname) > 0 then
+    raise EPyValueError.Create('embedded null character');
+  if AServerSide and (ACtx.FProtocol = PROTOCOL_TLS_CLIENT) then
+    RaiseTextError('Cannot create a server socket with a ' +
+      'PROTOCOL_TLS_CLIENT context', 799);
+  if not AServerSide and (ACtx.FProtocol = PROTOCOL_TLS_SERVER) then
+    RaiseTextError('Cannot create a client socket with a ' +
+      'PROTOCOL_TLS_SERVER context', 806);
+  FCtx := ACtx;
+  FSock := ASock;
+  FOwner := AOwner;
+  FServerSide := AServerSide;
+  ERR_clear_error();
+  FSsl := SSL_new(ACtx.FCtx);
+  if FSsl = nil then
+    RaiseLastError(832);
+  SSL_set_ex_data(FSsl, 0, Self);
+  if ASock <> nil then
+    SSL_set_fd(FSsl, ASock.Fileno)
+  else
   begin
-    Left := Copy(Dn, 1, Dot1 - 1);
-    Rem := Copy(Dn, Dot1 + 1, System.Length(Dn) - Dot1);
+    { SSL_free drops these references }
+    BIO_up_ref(InBio.FBio);
+    BIO_up_ref(OutBio.FBio);
+    SSL_set_bio(FSsl, InBio.FBio, OutBio.FBio);
+  end;
+  SSL_ctrl(FSsl, SSL_CTRL_MODE,
+    SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER or SSL_MODE_AUTO_RETRY, nil);
+  if ACtx.FPostHandshakeAuth then
+    if AServerSide then
+    begin
+      Mode := SSL_get_verify_mode(FSsl);
+      if Mode and SSL_VERIFY_PEER <> 0 then
+        SSL_set_verify(FSsl, Mode or SSL_VERIFY_POST_HANDSHAKE,
+          SSL_get_verify_callback(FSsl));
+    end
+    else
+      SSL_set_post_handshake_auth(FSsl, 1);
+  if AHostname <> '' then
+    ConfigureHostname(AHostname);
+  if (ASock <> nil) and (ASock.TimeoutNs >= 0) then
+  begin
+    BIO_ctrl(SSL_get_rbio(FSsl), BIO_C_SET_NBIO, 1, nil);
+    BIO_ctrl(SSL_get_wbio(FSsl), BIO_C_SET_NBIO, 1, nil);
+  end;
+  if AServerSide then
+    SSL_set_accept_state(FSsl)
+  else
+    SSL_set_connect_state(FSsl);
+  if ASession <> nil then
+    SetSession(ASession);
+end;
+
+destructor TSSLConnection.Destroy;
+begin
+  if FSsl <> nil then
+  begin
+    { without this SSL_free would make the session useless }
+    SSL_set_shutdown(FSsl, SSL_SENT_SHUTDOWN or SSL_get_shutdown(FSsl));
+    SSL_free(FSsl);
+  end;
+  FExc.Free;
+  inherited Destroy;
+end;
+
+procedure TSSLConnection.DropRef;
+begin
+  if InterlockedDecrement(FRefs) = 0 then
+    Free;
+end;
+
+{ _ssl_configure_hostname }
+procedure TSSLConnection.ConfigureHostname(const Name: string);
+var
+  Ip, Param: Pointer;
+begin
+  if Name[1] = '.' then
+    raise EPyValueError.Create('server_hostname cannot be an empty string ' +
+      'or start with a leading dot.');
+  { a failed look at the name must not leave an error behind }
+  Ip := a2i_IPADDRESS(PAnsiChar(Name));
+  if Ip = nil then
+    ERR_clear_error();
+  try
+    FServerHostname := Name;
+    { SNI is for names only }
+    if Ip = nil then
+      if SSL_ctrl(FSsl, SSL_CTRL_SET_TLSEXT_HOSTNAME, 0,
+        PAnsiChar(Name)) = 0 then
+        RaiseLastError(756);
+    if FCtx.FCheckHostname then
+    begin
+      Param := SSL_get0_param(FSsl);
+      if Ip = nil then
+      begin
+        if X509_VERIFY_PARAM_set1_host(Param, PAnsiChar(Name),
+          Length(Name)) = 0 then
+          RaiseLastError(765);
+      end
+      else if X509_VERIFY_PARAM_set1_ip(Param, ASN1_STRING_get0_data(Ip),
+        ASN1_STRING_length(Ip)) = 0 then
+        RaiseLastError(771);
+    end;
+  finally
+    if Ip <> nil then
+      ASN1_STRING_free(Ip);
+  end;
+end;
+
+{ _PySSL_errno, right after the call }
+procedure TSSLConnection.NoteError(Failed: Boolean; Ret: LongInt);
+begin
+  if Failed then
+  begin
+    {$IFDEF WINDOWS}
+    FErrWs := GetLastOSError;
+    {$ENDIF}
+    FErrC := GetErrno;
+    FErrSsl := SSL_get_error(FSsl, Ret);
   end
   else
   begin
-    Left := Dn;
-    Rem := '';
+    FErrWs := 0;
+    FErrC := 0;
+    FErrSsl := 0;
   end;
-  if Dot1 = 0 then
-  begin
-    if Left = '*' then
-      raise ESSLCertificateError.Create(Format(
-        'sole wildcard without additional labels are not support: %s.',
-        [PythonReprStr(Dn)]));
-    raise ESSLCertificateError.Create(Format(
-      'partial wildcards in leftmost label are not supported: %s.',
-      [PythonReprStr(Dn)]));
-  end;
-  if Left <> '*' then
-    raise ESSLCertificateError.Create(Format(
-      'partial wildcards in leftmost label are not supported: %s.',
-      [PythonReprStr(Dn)]));
-  Dot2 := Pos('.', Hostname);
-  if Dot2 > 0 then
-    Left := Copy(Hostname, 1, Dot2 - 1)
+end;
+
+{ PySSL_SetError }
+procedure TSSLConnection.SetError(Ret: LongInt; Line: Integer);
+var
+  Code: QWord;
+  Lib, Reason: LongWord;
+  Cls: ESSLErrorClass;
+  Number: Integer;
+  Text: string;
+  E: Exception;
+begin
+  { a callback's exception would be the __context__ of this one }
+  FreeAndNil(FExc);
+  Code := ERR_peek_last_error();
+  SplitError(Code, Lib, Reason);
+  Cls := ESSLError;
+  Number := FErrSsl;
+  Text := '';
+  E := nil;
+  case FErrSsl of
+    SSL_ERROR_ZERO_RETURN:
+      begin
+        Cls := ESSLZeroReturnError;
+        Text := 'TLS/SSL connection has been closed (EOF)';
+      end;
+    SSL_ERROR_WANT_READ:
+      begin
+        Cls := ESSLWantReadError;
+        Text := 'The operation did not complete (read)';
+      end;
+    SSL_ERROR_WANT_WRITE:
+      begin
+        Cls := ESSLWantWriteError;
+        Text := 'The operation did not complete (write)';
+      end;
+    SSL_ERROR_WANT_X509_LOOKUP:
+      Text := 'The operation did not complete (X509 lookup)';
+    SSL_ERROR_WANT_CONNECT:
+      Text := 'The operation did not complete (connect)';
+    SSL_ERROR_SYSCALL:
+      if Code = 0 then
+      begin
+        if (Ret = -1) and (FSock <> nil) and
+          ((FErrC <> 0) or (FErrWs <> 0)) then
+        begin
+          {$IFDEF WINDOWS}
+          if FErrWs <> 0 then
+            E := PyWindowsError(FErrWs)
+          else
+          {$ENDIF}
+            E := PyOSError(FErrC);
+        end
+        else if (Ret = 0) or (FSock <> nil) then
+        begin
+          Number := SSL_ERROR_EOF;
+          Cls := ESSLEOFError;
+          Text := 'EOF occurred in violation of protocol';
+        end
+        else
+        begin
+          Cls := ESSLSyscallError;
+          Text := 'Some I/O error occurred';
+        end;
+      end
+      else if Lib = ERR_LIB_SYS then
+        E := PyOSError(Integer(Reason))
+      else if IsError(Code, ERR_LIB_SSL, SSL_R_CERTIFICATE_VERIFY_FAILED)
+      then
+        Cls := ESSLCertVerificationError;
+    SSL_ERROR_SSL:
+      begin
+        if Code = 0 then
+          Text := 'A failure in the SSL library occurred';
+        if IsError(Code, ERR_LIB_SSL, SSL_R_CERTIFICATE_VERIFY_FAILED) then
+          Cls := ESSLCertVerificationError;
+        if IsError(Code, ERR_LIB_SSL, SSL_R_UNEXPECTED_EOF_WHILE_READING)
+        then
+        begin
+          Number := SSL_ERROR_EOF;
+          Cls := ESSLEOFError;
+          Text := 'EOF occurred in violation of protocol';
+        end;
+        if (Code <> 0) and (Lib = ERR_LIB_SYS) then
+          E := PyOSError(Integer(Reason));
+      end;
   else
-    Left := Hostname;
-  if (Left = '') or (Dot2 = 0) then
+    Number := SSL_ERROR_INVALID_ERROR_CODE;
+    Text := 'Invalid error code';
+  end;
+  if E = nil then
+    E := NewSslError(Self, Cls, Number, Text, Line, Code);
+  ERR_clear_error();
+  raise E;
+end;
+
+{ the end of every call that may have run a callback }
+procedure TSSLConnection.Verdict(Failed: Boolean; Ret: LongInt;
+  Line: Integer);
+begin
+  if Failed then
+    SetError(Ret, Line);
+  if FExc <> nil then
+    RaiseKept(FExc);
+end;
+
+{ the start of every call that may touch the network: the blocking state
+  of the socket may have changed. True if there is a deadline. }
+function TSSLConnection.BeginCall(out Timeout, Deadline: Int64): Boolean;
+var
+  NonBlocking: Integer;
+begin
+  Timeout := 0;
+  Deadline := 0;
+  if FSock <> nil then
+  begin
+    Timeout := FSock.TimeoutNs;
+    NonBlocking := Ord(Timeout >= 0);
+    BIO_ctrl(SSL_get_rbio(FSsl), BIO_C_SET_NBIO, NonBlocking, nil);
+    BIO_ctrl(SSL_get_wbio(FSsl), BIO_C_SET_NBIO, NonBlocking, nil);
+  end;
+  Result := Timeout > 0;
+  if Result then
+  begin
+    Deadline := MonotonicNs;
+    if Deadline > High(Int64) - Timeout then
+      Deadline := High(Int64)
+    else
+      Inc(Deadline, Timeout);
+  end;
+end;
+
+{ PySSL_select }
+function TSSLConnection.Wait(Writing: Boolean; Timeout: Int64): Integer;
+begin
+  if (FSock = nil) or (Timeout = 0) then
+    Exit(WAIT_NONBLOCKING);
+  if Timeout < 0 then
+    if FSock.TimeoutNs > 0 then
+      Exit(WAIT_TIMED_OUT)
+    else
+      Exit(WAIT_BLOCKING);
+  if FSock.Fileno < 0 then
+    Exit(WAIT_CLOSED);
+  if FSock.InternalSelect(Writing, Timeout, False) = 1 then
+    Result := WAIT_TIMED_OUT
+  else
+    Result := WAIT_OK;
+end;
+
+procedure TSSLConnection.DoHandshake;
+var
+  Ret: LongInt;
+  State: Integer;
+  Timeout, Deadline: Int64;
+  HasTimeout: Boolean;
+begin
+  HasTimeout := BeginCall(Timeout, Deadline);
+  repeat
+    Ret := SSL_do_handshake(FSsl);
+    NoteError(Ret < 1, Ret);
+    if HasTimeout then
+      Timeout := Deadline - MonotonicNs;
+    case FErrSsl of
+      SSL_ERROR_WANT_READ: State := Wait(False, Timeout);
+      SSL_ERROR_WANT_WRITE: State := Wait(True, Timeout);
+    else
+      State := WAIT_OK;
+    end;
+    case State of
+      WAIT_TIMED_OUT:
+        begin
+          FreeAndNil(FExc);
+          raise EPyTimeoutError.Create(
+            '_ssl.c:983: The handshake operation timed out');
+        end;
+      WAIT_CLOSED:
+        begin
+          FreeAndNil(FExc);
+          raise ESSLError.Create(
+            '_ssl.c:987: Underlying socket has been closed.');
+        end;
+      WAIT_NONBLOCKING: Break;
+    end;
+  until (FErrSsl <> SSL_ERROR_WANT_READ) and
+    (FErrSsl <> SSL_ERROR_WANT_WRITE);
+  Verdict(Ret < 1, Ret, 1000);
+end;
+
+function TSSLConnection.Write(Buf: PByte; Count: SizeInt): SizeInt;
+var
+  Ret: LongInt;
+  State: Integer;
+  Timeout, Deadline: Int64;
+  HasTimeout: Boolean;
+  Done: PtrUInt;
+
+  procedure Judge;
+  begin
+    case State of
+      WAIT_TIMED_OUT:
+        begin
+          FreeAndNil(FExc);
+          raise EPyTimeoutError.Create('The write operation timed out');
+        end;
+      WAIT_CLOSED:
+        begin
+          FreeAndNil(FExc);
+          raise ESSLError.Create('Underlying socket has been closed.');
+        end;
+    end;
+  end;
+
+begin
+  HasTimeout := BeginCall(Timeout, Deadline);
+  State := Wait(True, Timeout);
+  Judge;
+  Done := 0;
+  repeat
+    Ret := SSL_write_ex(FSsl, Buf, Count, @Done);
+    NoteError(Ret = 0, Ret);
+    if HasTimeout then
+      Timeout := Deadline - MonotonicNs;
+    case FErrSsl of
+      SSL_ERROR_WANT_READ: State := Wait(False, Timeout);
+      SSL_ERROR_WANT_WRITE: State := Wait(True, Timeout);
+    else
+      State := WAIT_OK;
+    end;
+    Judge;
+    if State = WAIT_NONBLOCKING then
+      Break;
+  until (FErrSsl <> SSL_ERROR_WANT_READ) and
+    (FErrSsl <> SSL_ERROR_WANT_WRITE);
+  Verdict(Ret = 0, Ret, 2406);
+  Result := Done;
+end;
+
+function TSSLConnection.Pending: Integer;
+begin
+  Result := SSL_pending(FSsl);
+  NoteError(Result < 0, Result);
+  if Result < 0 then
+    SetError(Result, 2436);
+end;
+
+function TSSLConnection.Read(Buf: PByte; Count: SizeInt): SizeInt;
+var
+  Ret: LongInt;
+  State: Integer;
+  Timeout, Deadline: Int64;
+  HasTimeout: Boolean;
+  Got: PtrUInt;
+begin
+  if Count < 0 then
+    raise EPyValueError.Create('size should not be negative');
+  if Count = 0 then
+    Exit(0);
+  HasTimeout := BeginCall(Timeout, Deadline);
+  Got := 0;
+  repeat
+    Ret := SSL_read_ex(FSsl, Buf, Count, @Got);
+    NoteError(Ret = 0, Ret);
+    if HasTimeout then
+      Timeout := Deadline - MonotonicNs;
+    if FErrSsl = SSL_ERROR_WANT_READ then
+      State := Wait(False, Timeout)
+    else if FErrSsl = SSL_ERROR_WANT_WRITE then
+      State := Wait(True, Timeout)
+    else if (FErrSsl = SSL_ERROR_ZERO_RETURN) and
+      (SSL_get_shutdown(FSsl) = SSL_RECEIVED_SHUTDOWN) then
+      { the peer said goodbye }
+      Exit(0)
+    else
+      State := WAIT_OK;
+    if State = WAIT_TIMED_OUT then
+    begin
+      FreeAndNil(FExc);
+      raise EPyTimeoutError.Create('The read operation timed out');
+    end;
+    if State = WAIT_NONBLOCKING then
+      Break;
+  until (FErrSsl <> SSL_ERROR_WANT_READ) and
+    (FErrSsl <> SSL_ERROR_WANT_WRITE);
+  Verdict(Ret = 0, Ret, 2559);
+  Result := Got;
+end;
+
+procedure TSSLConnection.Shutdown;
+var
+  Ret: LongInt;
+  Zeros, State: Integer;
+  Timeout, Deadline: Int64;
+  HasTimeout: Boolean;
+begin
+  if (FSock <> nil) and (FSock.Fileno < 0) then
+    RaiseTextError('Underlying socket connection gone', 2605);
+  HasTimeout := BeginCall(Timeout, Deadline);
+  Zeros := 0;
+  while True do
+  begin
+    { no read-ahead, or clear text after the end of TLS would be lost }
+    if FSeenZero then
+      SSL_set_read_ahead(FSsl, 0);
+    Ret := SSL_shutdown(FSsl);
+    NoteError(Ret < 0, Ret);
+    if Ret > 0 then
+      Break;
+    if Ret = 0 then
+    begin
+      { sent; now receive the peer's. Only two tries. }
+      Inc(Zeros);
+      if Zeros > 1 then
+        Break;
+      FSeenZero := True;
+      Continue;
+    end;
+    if HasTimeout then
+      Timeout := Deadline - MonotonicNs;
+    if FErrSsl = SSL_ERROR_WANT_READ then
+      State := Wait(False, Timeout)
+    else if FErrSsl = SSL_ERROR_WANT_WRITE then
+      State := Wait(True, Timeout)
+    else
+      Break;
+    if State = WAIT_TIMED_OUT then
+    begin
+      FreeAndNil(FExc);
+      if FErrSsl = SSL_ERROR_WANT_READ then
+        raise EPyTimeoutError.Create('The read operation timed out');
+      raise EPyTimeoutError.Create('The write operation timed out');
+    end;
+    if State <> WAIT_OK then
+      Break;
+  end;
+  Verdict(Ret < 0, Ret, 2685);
+end;
+
+{ the peer's certificate, to be freed; nil when there is none }
+function TakePeerCert(S: Pointer): Pointer;
+begin
+  if SSL_is_init_finished(S) = 0 then
+    raise EPyValueError.Create('handshake not done yet');
+  Result := SSL_get1_peer_certificate(S);
+end;
+
+function TSSLConnection.GetPeerCert: TSSLCert;
+var
+  Cert: Pointer;
+begin
+  Cert := TakePeerCert(FSsl);
+  if Cert = nil then
+    Exit(EmptyCert(csNone));
+  try
+    if SSL_CTX_get_verify_mode(SSL_get_SSL_CTX(FSsl)) and
+      SSL_VERIFY_PEER = 0 then
+      Result := EmptyCert(csEmpty)
+    else
+      Result := DecodeX509(Cert);
+  finally
+    X509_free(Cert);
+  end;
+end;
+
+function TSSLConnection.GetPeerCertDer: TByteArray;
+var
+  Cert: Pointer;
+begin
+  Cert := TakePeerCert(FSsl);
+  if Cert = nil then
+    Exit(nil);
+  try
+    Result := X509ToDer(Cert);
+  finally
+    X509_free(Cert);
+  end;
+end;
+
+function ChainToDer(Chain: Pointer): TBytesArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if Chain = nil then
+    Exit;
+  SetLength(Result, OPENSSL_sk_num(Chain));
+  for I := 0 to High(Result) do
+    Result[I] := X509ToDer(OPENSSL_sk_value(Chain, I));
+end;
+
+function TSSLConnection.GetVerifiedChain: TBytesArray;
+begin
+  Result := ChainToDer(SSL_get0_verified_chain(FSsl));
+end;
+
+function TSSLConnection.GetUnverifiedChain: TBytesArray;
+var
+  Peer: Pointer;
+  Chain: TBytesArray;
+  I: Integer;
+begin
+  Result := ChainToDer(SSL_get_peer_cert_chain(FSsl));
+  if (Result = nil) or not FServerSide then
+    Exit;
+  { OpenSSL leaves the peer's own certificate out on the server side }
+  Peer := SSL_get1_peer_certificate(FSsl);
+  if Peer = nil then
+    Exit;
+  Chain := Result;
+  Result := nil;
+  SetLength(Result, Length(Chain) + 1);
+  try
+    Result[0] := X509ToDer(Peer);
+  finally
+    X509_free(Peer);
+  end;
+  for I := 0 to High(Chain) do
+    Result[I + 1] := Chain[I];
+end;
+
+{ cipher_to_tuple }
+function CipherTuple(C: Pointer): TSSLCipher;
+begin
+  Result.Name := '';
+  Result.Protocol := '';
+  Result.Bits := 0;
+  if C = nil then
+    Exit;
+  Result.Name := Str(SSL_CIPHER_get_name(C));
+  Result.Protocol := Str(SSL_CIPHER_get_version(C));
+  Result.Bits := SSL_CIPHER_get_bits(C, nil);
+end;
+
+function TSSLConnection.Cipher: TSSLCipher;
+begin
+  Result := CipherTuple(SSL_get_current_cipher(FSsl));
+end;
+
+function TSSLConnection.SharedCiphers(out List: TSSLCiphers): Boolean;
+var
+  Server, Client, C: Pointer;
+  I: Integer;
+begin
+  List := nil;
+  Server := SSL_get_ciphers(FSsl);
+  Client := SSL_get_client_ciphers(FSsl);
+  if (Server = nil) or (Client = nil) then
     Exit(False);
-  Rem := Copy(Hostname, Dot2 + 1,
-    System.Length(Hostname) - Dot2);
-  Result := LowerAsciiW(Copy(Dn, Dot1 + 1,
-    System.Length(Dn) - Dot1)) = LowerAsciiW(Rem);
+  for I := 0 to OPENSSL_sk_num(Server) - 1 do
+  begin
+    C := OPENSSL_sk_value(Server, I);
+    if OPENSSL_sk_find(Client, C) < 0 then
+      Continue;
+    SetLength(List, Length(List) + 1);
+    List[High(List)] := CipherTuple(C);
+  end;
+  Result := True;
+end;
+
+function TSSLConnection.Version: string;
+begin
+  if SSL_is_init_finished(FSsl) = 0 then
+    Exit('');
+  Result := Str(SSL_get_version(FSsl));
+  if Result = 'unknown' then
+    Result := '';
+end;
+
+function TSSLConnection.SelectedAlpnProtocol: string;
+var
+  P: Pointer;
+  Len: LongWord;
+begin
+  P := nil;
+  Len := 0;
+  SSL_get0_alpn_selected(FSsl, @P, @Len);
+  if P = nil then
+    Result := ''
+  else
+    Result := Utf8Of(P, Len);
+end;
+
+function TSSLConnection.Compression: string;
+var
+  M: Pointer;
+begin
+  Result := '';
+  M := SSL_get_current_compression(FSsl);
+  if (M <> nil) and (COMP_get_type(M) <> 0) then
+    Result := Str(OBJ_nid2sn(COMP_get_type(M)));
+end;
+
+function TSSLConnection.GetChannelBinding(const CbType: string): TByteArray;
+var
+  Buf: array[0..127] of Byte;
+  Len: PtrUInt;
+begin
+  if CbType <> 'tls-unique' then
+    raise EPyValueError.Create('''' + CbType +
+      ''' channel binding type not implemented');
+  if SessionReused xor not FServerSide then
+    Len := SSL_get_finished(FSsl, @Buf[0], SizeOf(Buf))
+  else
+    Len := SSL_get_peer_finished(FSsl, @Buf[0], SizeOf(Buf));
+  Result := MemToBytes(@Buf[0], Len);
+end;
+
+procedure TSSLConnection.VerifyClientPostHandshake;
+begin
+  if SSL_verify_client_post_handshake(FSsl) = 0 then
+    RaiseLastError(2760);
+end;
+
+{ PySSL_get_session }
+function TSSLConnection.GetSession: TSSLSession;
+var
+  S: Pointer;
+begin
+  S := SSL_get1_session(FSsl);
+  if S = nil then
+    Exit(nil);
+  Result := TSSLSession.CreateNative(S, FCtx.FCtx);
+end;
+
+{ PySSL_set_session }
+procedure TSSLConnection.SetSession(Session: TSSLSession);
+begin
+  if Session = nil then
+    raise EPyTypeError.Create('Value is not a SSLSession.');
+  if FCtx.FCtx <> Session.FCtx then
+    raise EPyValueError.Create('Session refers to a different SSLContext.');
+  if FServerSide then
+    raise EPyValueError.Create(
+      'Cannot set session for server-side SSLSocket.');
+  if SSL_is_init_finished(FSsl) <> 0 then
+    raise EPyValueError.Create('Cannot set session after handshake.');
+  if SSL_set_session(FSsl, Session.FSession) = 0 then
+    RaiseLastError(2882);
+end;
+
+function TSSLConnection.SessionReused: Boolean;
+begin
+  Result := SSL_session_reused(FSsl) <> 0;
+end;
+
+{ PySSL_set_context }
+procedure TSSLConnection.SetContext(Ctx: TSSLContext);
+begin
+  if Ctx = nil then
+    raise EPyTypeError.Create('The value must be a SSLContext');
+  FCtx := Ctx;
+  SSL_set_SSL_CTX(FSsl, Ctx.FCtx);
+  if Assigned(Ctx.FMsgCallback) then
+    SSL_set_msg_callback(FSsl, @MsgCallbackC)
+  else
+    SSL_set_msg_callback(FSsl, nil);
+end;
+
+{ ---- contexts ---- }
+
+{ PyUnicode_FSConverter }
+function FsPath(const Name: string): PAnsiChar;
+begin
+  if Pos(#0, Name) > 0 then
+    raise EPyValueError.Create('embedded null byte');
+  Result := PAnsiChar(Name);
+end;
+
+function FsPathOrNil(const Name: string): PAnsiChar;
+begin
+  if Name = '' then
+    Result := nil
+  else
+    Result := FsPath(Name);
+end;
+
+constructor TSSLContext.Create(Protocol: Int64);
+var
+  Method, Param: Pointer;
+begin
+  inherited Create;
+  NeedSsl;
+  Method := nil;
+  case Protocol of
+    PROTOCOL_TLSv1:
+      if Assigned(TLSv1_method) then
+        Method := TLSv1_method();
+    PROTOCOL_TLSv1_1:
+      if Assigned(TLSv1_1_method) then
+        Method := TLSv1_1_method();
+    PROTOCOL_TLSv1_2:
+      if Assigned(TLSv1_2_method) then
+        Method := TLSv1_2_method();
+    PROTOCOL_TLS: Method := TLS_method();
+    PROTOCOL_TLS_CLIENT: Method := TLS_client_method();
+    PROTOCOL_TLS_SERVER: Method := TLS_server_method();
+  end;
+  if Method = nil then
+    raise EPyValueError.CreateFmt('invalid or unsupported protocol ' +
+      'version %d', [Protocol]);
+  FCtx := SSL_CTX_new(Method);
+  if FCtx = nil then
+    RaiseLastError(3076);
+  FHostFlags := X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS;
+  FProtocol := Protocol;
+  if Protocol = PROTOCOL_TLS_CLIENT then
+  begin
+    FCheckHostname := True;
+    StoreVerifyMode(CERT_REQUIRED);
+  end
+  else
+    StoreVerifyMode(CERT_NONE);
+  SSL_CTX_set_options(FCtx, OP_ALL or OP_NO_SSLv2 or OP_NO_SSLv3 or
+    OP_NO_COMPRESSION or OP_CIPHER_SERVER_PREFERENCE or OP_SINGLE_DH_USE or
+    OP_SINGLE_ECDH_USE);
+  SetCiphers(SslDefaultCiphers);
+  if (Protocol = PROTOCOL_TLS) or (Protocol = PROTOCOL_TLS_CLIENT) or
+    (Protocol = PROTOCOL_TLS_SERVER) then
+    if SSL_CTX_ctrl(FCtx, SSL_CTRL_SET_MIN_PROTO_VERSION,
+      TLSVersion_TLSv1_2, nil) = 0 then
+      raise EPyValueError.Create('Failed to set minimum protocol 0x303');
+  SSL_CTX_ctrl(FCtx, SSL_CTRL_MODE, SSL_MODE_RELEASE_BUFFERS, nil);
+  { sizeof("Python"): with the final zero }
+  SSL_CTX_set_session_id_context(FCtx, 'Python', 7);
+  Param := SSL_CTX_get0_param(FCtx);
+  X509_VERIFY_PARAM_set_flags(Param, VERIFY_X509_TRUSTED_FIRST);
+  X509_VERIFY_PARAM_set_hostflags(Param, FHostFlags);
+end;
+
+destructor TSSLContext.Destroy;
+begin
+  if FCtx <> nil then
+  begin
+    { the SSL_CTX may live on in a socket that changed its context }
+    SSL_CTX_callback_ctrl(FCtx, SSL_CTRL_SET_TLSEXT_SERVERNAME_CB, nil);
+    SSL_CTX_set_keylog_callback(FCtx, nil);
+    SSL_CTX_set_msg_callback(FCtx, nil);
+    SSL_CTX_free(FCtx);
+  end;
+  FKeylog.Free;
+  FPwExc.Free;
+  inherited Destroy;
+end;
+
+function TSSLContext.GetVerifyMode: Int64;
+begin
+  case SSL_CTX_get_verify_mode(FCtx) and
+    (SSL_VERIFY_PEER or SSL_VERIFY_FAIL_IF_NO_PEER_CERT) of
+    SSL_VERIFY_NONE: Result := CERT_NONE;
+    SSL_VERIFY_PEER: Result := CERT_OPTIONAL;
+    SSL_VERIFY_PEER or SSL_VERIFY_FAIL_IF_NO_PEER_CERT:
+      Result := CERT_REQUIRED;
+  else
+    raise ESSLError.Create(
+      'invalid return value from SSL_CTX_get_verify_mode');
+  end;
+end;
+
+{ _set_verify_mode }
+procedure TSSLContext.StoreVerifyMode(V: Int64);
+var
+  Mode: LongInt;
+begin
+  case V of
+    CERT_NONE: Mode := SSL_VERIFY_NONE;
+    CERT_OPTIONAL: Mode := SSL_VERIFY_PEER;
+    CERT_REQUIRED:
+      Mode := SSL_VERIFY_PEER or SSL_VERIFY_FAIL_IF_NO_PEER_CERT;
+  else
+    raise EPyValueError.Create('invalid value for verify_mode');
+  end;
+  SSL_CTX_set_verify(FCtx, Mode, @VerifyCallback);
+end;
+
+procedure TSSLContext.SetVerifyMode(V: Int64);
+begin
+  if (V = CERT_NONE) and FCheckHostname then
+    raise EPyValueError.Create('Cannot set verify_mode to CERT_NONE when ' +
+      'check_hostname is enabled.');
+  StoreVerifyMode(V);
+end;
+
+procedure TSSLContext.SetCheckHostname(V: Boolean);
+begin
+  if V and (SSL_CTX_get_verify_mode(FCtx) = SSL_VERIFY_NONE) then
+    StoreVerifyMode(CERT_REQUIRED);
+  FCheckHostname := V;
+end;
+
+function TSSLContext.GetOptions: Int64;
+begin
+  Result := Int64(SSL_CTX_get_options(FCtx));
+end;
+
+procedure TSSLContext.SetOptions(V: Int64);
+var
+  Old, Clear, Add: QWord;
+begin
+  if V < 0 then
+    raise EPyOverflowError.Create(
+      'can''t convert negative int to unsigned');
+  Old := SSL_CTX_get_options(FCtx);
+  Clear := Old and not QWord(V);
+  Add := not Old and QWord(V);
+  if Clear <> 0 then
+    SSL_CTX_clear_options(FCtx, Clear);
+  if Add <> 0 then
+    SSL_CTX_set_options(FCtx, Add);
+end;
+
+function TSSLContext.GetVerifyFlags: UInt64;
+begin
+  Result := X509_VERIFY_PARAM_get_flags(SSL_CTX_get0_param(FCtx));
+end;
+
+procedure TSSLContext.SetVerifyFlags(V: UInt64);
+var
+  Param: Pointer;
+  Old, Clear, Add, Want: CULong;
+begin
+  Want := CULong(V);
+  Param := SSL_CTX_get0_param(FCtx);
+  Old := X509_VERIFY_PARAM_get_flags(Param);
+  Clear := Old and not Want;
+  Add := not Old and Want;
+  if (Clear <> 0) and (X509_VERIFY_PARAM_clear_flags(Param, Clear) = 0) then
+    RaiseLastError(3426);
+  if (Add <> 0) and (X509_VERIFY_PARAM_set_flags(Param, Add) = 0) then
+    RaiseLastError(3432);
+end;
+
+function TSSLContext.GetMinimumVersion: Int64;
+begin
+  Result := SSL_CTX_ctrl(FCtx, SSL_CTRL_GET_MIN_PROTO_VERSION, 0, nil);
+  if Result = 0 then
+    Result := TLSVersion_MINIMUM_SUPPORTED;
+end;
+
+function TSSLContext.GetMaximumVersion: Int64;
+begin
+  Result := SSL_CTX_ctrl(FCtx, SSL_CTRL_GET_MAX_PROTO_VERSION, 0, nil);
+  if Result = 0 then
+    Result := TLSVersion_MAXIMUM_SUPPORTED;
+end;
+
+{ set_min_max_proto_version }
+procedure TSSLContext.SetVersion(V: Int64; Maximum: Boolean);
+var
+  Cmd: LongInt;
+begin
+  if V > High(LongInt) then
+    raise EPyOverflowError.Create('Option is too long');
+  if (FProtocol <> PROTOCOL_TLS_CLIENT) and
+    (FProtocol <> PROTOCOL_TLS_SERVER) and (FProtocol <> PROTOCOL_TLS) then
+    raise EPyValueError.Create('The context''s protocol doesn''t support ' +
+      'modification of highest and lowest version.');
+  case V of
+    TLSVersion_SSLv3, TLSVersion_TLSv1, TLSVersion_TLSv1_1,
+    TLSVersion_TLSv1_2, TLSVersion_TLSv1_3: ;
+    TLSVersion_MINIMUM_SUPPORTED:
+      if Maximum then
+        V := PROTO_MINIMUM_AVAILABLE
+      else
+        V := 0;
+    TLSVersion_MAXIMUM_SUPPORTED:
+      if Maximum then
+        V := 0
+      else
+        V := PROTO_MAXIMUM_AVAILABLE;
+  else
+    raise EPyValueError.Create('Unsupported TLS/SSL version ' + PyHex(V));
+  end;
+  if Maximum then
+    Cmd := SSL_CTRL_SET_MAX_PROTO_VERSION
+  else
+    Cmd := SSL_CTRL_SET_MIN_PROTO_VERSION;
+  if SSL_CTX_ctrl(FCtx, Cmd, V, nil) = 0 then
+    raise EPyValueError.Create('Unsupported protocol version ' + PyHex(V));
+end;
+
+procedure TSSLContext.SetMinimumVersion(V: Int64);
+begin
+  if V = TLSVersion_SSLv3 then
+    SetOptions(GetOptions and not Int64(OP_NO_SSLv3));
+  SetVersion(V, False);
+end;
+
+procedure TSSLContext.SetMaximumVersion(V: Int64);
+begin
+  SetVersion(V, True);
+end;
+
+procedure TSSLContext.SetHostFlags(V: LongWord);
+begin
+  FHostFlags := V;
+  X509_VERIFY_PARAM_set_hostflags(SSL_CTX_get0_param(FCtx), V);
+end;
+
+function TSSLContext.GetHncc: Boolean;
+begin
+  Result := FHostFlags and HOSTFLAG_NEVER_CHECK_SUBJECT = 0;
+end;
+
+procedure TSSLContext.SetHncc(V: Boolean);
+begin
+  if V then
+    SetHostFlags(FHostFlags and not LongWord(HOSTFLAG_NEVER_CHECK_SUBJECT))
+  else
+    SetHostFlags(FHostFlags or HOSTFLAG_NEVER_CHECK_SUBJECT);
+end;
+
+function TSSLContext.GetNumTickets: Int64;
+begin
+  Result := SSL_CTX_get_num_tickets(FCtx);
+end;
+
+procedure TSSLContext.SetNumTickets(V: Int64);
+begin
+  if V < 0 then
+    raise EPyValueError.Create('value must be non-negative');
+  if FProtocol <> PROTOCOL_TLS_SERVER then
+    raise EPyValueError.Create('SSLContext is not a server context.');
+  if SSL_CTX_set_num_tickets(FCtx, V) <> 1 then
+    raise EPyValueError.Create('failed to set num tickets.');
+end;
+
+function TSSLContext.GetSecurityLevel: Integer;
+begin
+  Result := SSL_CTX_get_security_level(FCtx);
+end;
+
+procedure TSSLContext.SetKeylogFilename(const V: string);
+const
+  HEADER: string = '# TLS secrets log file, generated by OpenSSL / Python';
+var
+  Data: TByteArray;
+begin
+  SSL_CTX_set_keylog_callback(FCtx, nil);
+  FKeylogFilename := '';
+  FreeAndNil(FKeylog);
+  if V = '' then
+    Exit;
+  FKeylog := TFileIO.Create(V, 'a');
+  FKeylogFilename := V;
+  { a header for an empty file, but not for a pipe }
+  if FKeylog.Seekable and (FKeylog.Tell = 0) then
+  begin
+    Data := RawToBytes(HEADER + LineEnding);
+    FKeylog.WriteBuf(@Data[0], Length(Data));
+  end;
+  SSL_CTX_set_keylog_callback(FCtx, @KeylogCallbackC);
+end;
+
+procedure TSSLContext.SetSniCallback(V: TSniCallback);
+begin
+  if FProtocol = PROTOCOL_TLS_CLIENT then
+    raise EPyValueError.Create(
+      'sni_callback cannot be set on TLS_CLIENT context');
+  FSniCallback := V;
+  FSniEncode := False;
+  if Assigned(V) then
+    SSL_CTX_callback_ctrl(FCtx, SSL_CTRL_SET_TLSEXT_SERVERNAME_CB,
+      @ServernameCallbackC)
+  else
+    SSL_CTX_callback_ctrl(FCtx, SSL_CTRL_SET_TLSEXT_SERVERNAME_CB, nil);
+end;
+
+procedure TSSLContext.SetServernameCallback(Callback: TSniCallback);
+begin
+  SetSniCallback(Callback);
+  { shim_cb }
+  FSniEncode := True;
+end;
+
+procedure TSSLContext.SetMsgCallback(V: TSSLMsgCallback);
+begin
+  FMsgCallback := V;
+  if Assigned(V) then
+    SSL_CTX_set_msg_callback(FCtx, @MsgCallbackC)
+  else
+    SSL_CTX_set_msg_callback(FCtx, nil);
+end;
+
+function TSSLContext.EncodeHostname(const Name: string): string;
+begin
+  if Name = '' then
+    Exit('');
+  Result := BytesToRaw(CodecEncodeText(Name, 'idna'));
+end;
+
+procedure TSSLContext.DoLoadCertChain(const Certfile, Keyfile: string;
+  WithPassword: Boolean);
+
+  procedure Fail(Line: Integer);
+  var
+    E: Integer;
+  begin
+    E := GetErrno;
+    if FPwExc <> nil then
+    begin
+      ERR_clear_error();
+      RaiseKept(FPwExc);
+    end;
+    if E <> 0 then
+    begin
+      ERR_clear_error();
+      raise PyOSError(E);
+    end;
+    RaiseLastError(Line);
+  end;
+
+var
+  Cert, Key: PAnsiChar;
+begin
+  FreeAndNil(FPwExc);
+  ERR_clear_error();
+  Cert := FsPath(Certfile);
+  if Keyfile = '' then
+    Key := Cert
+  else
+    Key := FsPath(Keyfile);
+  if WithPassword then
+  begin
+    SSL_CTX_set_default_passwd_cb(FCtx, @PasswordCallbackC);
+    SSL_CTX_set_default_passwd_cb_userdata(FCtx, Self);
+  end;
+  try
+    ClearErrno;
+    if SSL_CTX_use_certificate_chain_file(FCtx, Cert) <> 1 then
+      Fail(3895);
+    if SSL_CTX_use_PrivateKey_file(FCtx, Key, SSL_FILETYPE_PEM) <> 1 then
+      Fail(3916);
+    if SSL_CTX_check_private_key(FCtx) <> 1 then
+      RaiseLastError(3924);
+  finally
+    SSL_CTX_set_default_passwd_cb(FCtx, nil);
+    SSL_CTX_set_default_passwd_cb_userdata(FCtx, nil);
+    { no copy of the password stays behind }
+    if FPwText <> '' then
+    begin
+      UniqueString(AnsiString(FPwText));
+      FillChar(FPwText[1], Length(FPwText), 0);
+    end;
+    FPwText := '';
+    FPwCallback := nil;
+  end;
+end;
+
+procedure TSSLContext.LoadCertChain(const Certfile: string;
+  const Keyfile: string);
+begin
+  DoLoadCertChain(Certfile, Keyfile, False);
+end;
+
+procedure TSSLContext.LoadCertChain(const Certfile, Keyfile: string;
+  const Password: RawByteString);
+begin
+  FPwText := Password;
+  DoLoadCertChain(Certfile, Keyfile, True);
+end;
+
+procedure TSSLContext.LoadCertChain(const Certfile, Keyfile: string;
+  Password: TSSLPasswordCallback);
+begin
+  FPwCallback := Password;
+  DoLoadCertChain(Certfile, Keyfile, True);
+end;
+
+{ _add_ca_certs }
+procedure TSSLContext.AddCaCerts(P: Pointer; Len: SizeInt; Pem: Boolean);
+var
+  Bio, Store, Cert: Pointer;
+  Loaded, R: Integer;
+  AtEof: Boolean;
+  Code: QWord;
+begin
+  if Len <= 0 then
+    raise EPyValueError.Create('Empty certificate data');
+  if Len > High(LongInt) then
+    raise EPyOverflowError.Create('Certificate data is too long.');
+  Bio := BIO_new_mem_buf(P, Len);
+  if Bio = nil then
+    RaiseTextError('Can''t allocate buffer', 3965);
+  Store := SSL_CTX_get_cert_store(FCtx);
+  Loaded := 0;
+  AtEof := False;
+  try
+    while True do
+    begin
+      if Pem then
+        Cert := PEM_read_bio_X509(Bio, nil, nil, nil)
+      else
+      begin
+        if BIO_ctrl(Bio, BIO_CTRL_EOF, 0, nil) <> 0 then
+        begin
+          AtEof := True;
+          Break;
+        end;
+        Cert := d2i_X509_bio(Bio, nil);
+      end;
+      if Cert = nil then
+        Break;
+      R := X509_STORE_add_cert(Store, Cert);
+      X509_free(Cert);
+      if R = 0 then
+      begin
+        if not IsError(ERR_peek_last_error(), ERR_LIB_X509,
+          X509_R_CERT_ALREADY_IN_HASH_TABLE) then
+          Break;
+        ERR_clear_error();
+      end;
+      Inc(Loaded);
+    end;
+    Code := ERR_peek_last_error();
+    if Loaded = 0 then
+    begin
+      if Pem then
+        RaiseTextError('no start line: cadata does not contain a ' +
+          'certificate', 4014)
+      else
+        RaiseTextError('not enough data: cadata does not contain a ' +
+          'certificate', 4014);
+    end;
+    if (not Pem and AtEof) or
+      (Pem and IsError(Code, ERR_LIB_PEM, PEM_R_NO_START_LINE)) then
+      ERR_clear_error()
+    else if Code <> 0 then
+      RaiseLastError(4027);
+  finally
+    BIO_free(Bio);
+  end;
+end;
+
+procedure TSSLContext.LoadLocations(const Cafile, Capath: string);
+var
+  F, D: PAnsiChar;
+begin
+  F := FsPathOrNil(Cafile);
+  D := FsPathOrNil(Capath);
+  ClearErrno;
+  if SSL_CTX_load_verify_locations(FCtx, F, D) <> 1 then
+    RaiseFileError(4146);
+end;
+
+procedure TSSLContext.LoadVerifyLocations(const Cafile, Capath,
+  Cadata: string);
+var
+  I: Integer;
+begin
+  if (Cafile = '') and (Capath = '') and (Cadata = '') then
+    raise EPyTypeError.Create(
+      'cafile, capath and cadata cannot be all omitted');
+  if Cadata <> '' then
+  begin
+    for I := 1 to Length(Cadata) do
+      if Ord(Cadata[I]) >= 128 then
+        raise EPyTypeError.Create('cadata should be an ASCII string or a ' +
+          'bytes-like object');
+    AddCaCerts(PAnsiChar(Cadata), Length(Cadata), True);
+  end;
+  if (Cafile <> '') or (Capath <> '') then
+    LoadLocations(Cafile, Capath);
+end;
+
+procedure TSSLContext.LoadVerifyData(const Der: TByteArray);
+begin
+  AddCaCerts(DataOf(Der), Length(Der), False);
+end;
+
+procedure TSSLContext.SetDefaultVerifyPaths;
+begin
+  if SSL_CTX_set_default_verify_paths(FCtx) = 0 then
+    RaiseLastError(4336);
+end;
+
+procedure TSSLContext.LoadDefaultCerts;
+begin
+  LoadDefaultCerts(PurposeServerAuth);
+end;
+
+procedure TSSLContext.LoadDefaultCerts(const Purpose: TPurpose);
+{$IFDEF WINDOWS}
+const
+  STORES: array[0..1] of string = ('CA', 'ROOT');
+var
+  I, J, K: Integer;
+  Certs: TWinCertificates;
+  Use: Boolean;
+{$ENDIF}
+begin
+  {$IFDEF WINDOWS}
+  for I := 0 to 1 do
+    try
+      Certs := EnumCertificates(STORES[I]);
+      for J := 0 to High(Certs) do
+      begin
+        Use := Certs[J].TrustAll;
+        for K := 0 to High(Certs[J].Trust) do
+          Use := Use or (Certs[J].Trust[K] = Purpose.Oid);
+        if not Use or (Certs[J].Encoding <> 'x509_asn') then
+          Continue;
+        try
+          LoadVerifyData(Certs[J].Data);
+        except
+          { only a warning in Python }
+          on E: ESSLError do ;
+        end;
+      end;
+    except
+      on E: EPyPermissionError do ;
+    end;
+  {$ELSE}
+  { the purpose only chooses among the Windows stores }
+  if Purpose.Nid = 0 then ;
+  {$ENDIF}
+  SetDefaultVerifyPaths;
+end;
+
+procedure TSSLContext.LoadDhParams(const Path: string);
+var
+  F: TFileIO;
+  Data: TByteArray;
+  Bio, Dh: Pointer;
+  Ok: Boolean;
+begin
+  F := TFileIO.Create(Path);
+  try
+    Data := F.ReadAll;
+  finally
+    F.Free;
+  end;
+  Bio := BioOf(Data);
+  if Bio = nil then
+    RaiseLastError(4194);
+  Dh := PEM_read_bio_DHparams(Bio, nil, nil, nil);
+  BIO_free(Bio);
+  if Dh = nil then
+    RaiseLastError(4194);
+  Ok := SSL_CTX_ctrl(FCtx, SSL_CTRL_SET_TMP_DH, 0, Dh) <> 0;
+  DH_free(Dh);
+  if not Ok then
+    RaiseLastError(4200);
+end;
+
+procedure TSSLContext.SetEcdhCurve(const Name: string);
+var
+  Nid: LongInt;
+begin
+  Nid := OBJ_sn2nid(FsPath(Name));
+  if Nid = 0 then
+    raise EPyValueError.Create('unknown elliptic curve name ' +
+      PythonReprStr(Name));
+  if SSL_CTX_ctrl(FCtx, SSL_CTRL_SET_GROUPS, 1, @Nid) = 0 then
+    RaiseLastError(4375);
+end;
+
+procedure TSSLContext.SetCiphers(const Ciphers: string);
+begin
+  if Pos(#0, Ciphers) > 0 then
+    raise EPyValueError.Create('embedded null character');
+  if SSL_CTX_set_cipher_list(FCtx, PAnsiChar(Ciphers)) = 0 then
+  begin
+    ERR_clear_error();
+    raise ESSLError.Create('No cipher can be selected.');
+  end;
+end;
+
+{ cipher_to_dict }
+function CipherInfo(C: Pointer): TSSLCipherInfo;
+var
+  Buf: array[0..511] of AnsiChar;
+
+  function LongName(Nid: LongInt): string;
+  begin
+    if Nid = 0 then
+      Result := ''
+    else
+      Result := Str(OBJ_nid2ln(Nid));
+  end;
+
+begin
+  Result.Name := Str(SSL_CIPHER_get_name(C));
+  Result.Protocol := Str(SSL_CIPHER_get_version(C));
+  Result.Id := SSL_CIPHER_get_id(C);
+  FillChar(Buf, SizeOf(Buf), 0);
+  SSL_CIPHER_description(C, @Buf[0], SizeOf(Buf) - 1);
+  Result.Description := PAnsiChar(@Buf[0]);
+  if (Length(Result.Description) > 1) and
+    (Result.Description[Length(Result.Description)] = #10) then
+    SetLength(Result.Description, Length(Result.Description) - 1);
+  Result.AlgBits := 0;
+  Result.StrengthBits := SSL_CIPHER_get_bits(C, @Result.AlgBits);
+  Result.Aead := SSL_CIPHER_is_aead(C) <> 0;
+  Result.Symmetric := LongName(SSL_CIPHER_get_cipher_nid(C));
+  Result.Digest := LongName(SSL_CIPHER_get_digest_nid(C));
+  Result.Kea := LongName(SSL_CIPHER_get_kx_nid(C));
+  Result.Auth := LongName(SSL_CIPHER_get_auth_nid(C));
+end;
+
+function TSSLContext.GetCiphers: TSSLCipherInfos;
+var
+  S, Stack: Pointer;
+  I: Integer;
+begin
+  Result := nil;
+  S := SSL_new(FCtx);
+  if S = nil then
+    RaiseLastError(3272);
+  try
+    Stack := SSL_get_ciphers(S);
+    if Stack = nil then
+      Exit;
+    SetLength(Result, OPENSSL_sk_num(Stack));
+    for I := 0 to High(Result) do
+      Result[I] := CipherInfo(OPENSSL_sk_value(Stack, I));
+  finally
+    SSL_free(S);
+  end;
+end;
+
+{ the wire form of a protocol list }
+function JoinProtocols(const Protocols: array of string;
+  const What: string): RawByteString;
+var
+  I: Integer;
+  B: TByteArray;
+begin
+  Result := '';
+  for I := 0 to High(Protocols) do
+  begin
+    B := CodecEncodeText(Protocols[I], 'ascii');
+    if (B = nil) or (Length(B) > 255) then
+      raise ESSLError.Create(What +
+        ' protocols must be 1 to 255 in length');
+    Result := Result + AnsiChar(Length(B)) + Protocols[I];
+  end;
+end;
+
+procedure TSSLContext.SetAlpnProtocols(const Protocols: array of string);
+begin
+  FAlpn := JoinProtocols(Protocols, 'ALPN');
+  if SSL_CTX_set_alpn_protos(FCtx, PAnsiChar(FAlpn), Length(FAlpn)) <> 0 then
+    raise EPyMemoryError.Create('');
+  SSL_CTX_set_alpn_select_cb(FCtx, @SelectAlpnC, Self);
+end;
+
+procedure TSSLContext.SetNpnProtocols(const Protocols: array of string);
+begin
+  JoinProtocols(Protocols, 'NPN');
+  raise EPyAttributeError.Create(
+    '''SSLContext'' object has no attribute ''_set_npn_protocols''');
+end;
+
+{ X509_STORE_get1_objects: the caller unlocks }
+function LockObjects(Ctx: Pointer; out Store: Pointer): Pointer;
+begin
+  Store := SSL_CTX_get_cert_store(Ctx);
+  if X509_STORE_lock(Store) = 0 then
+    raise EPyMemoryError.Create('failed to query cert store');
+  Result := X509_STORE_get0_objects(Store);
+end;
+
+function TSSLContext.CertStoreStats: TSSLStoreStats;
+var
+  Store, Objs, Obj: Pointer;
+  I: Integer;
+begin
+  Result.X509 := 0;
+  Result.Crl := 0;
+  Result.X509Ca := 0;
+  Objs := LockObjects(FCtx, Store);
+  for I := 0 to OPENSSL_sk_num(Objs) - 1 do
+  begin
+    Obj := OPENSSL_sk_value(Objs, I);
+    case X509_OBJECT_get_type(Obj) of
+      X509_LU_X509:
+        begin
+          Inc(Result.X509);
+          if X509_check_ca(X509_OBJECT_get0_X509(Obj)) <> 0 then
+            Inc(Result.X509Ca);
+        end;
+      X509_LU_CRL: Inc(Result.Crl);
+    end;
+  end;
+  X509_STORE_unlock(Store);
+end;
+
+function TSSLContext.GetCaCertsDer: TBytesArray;
+var
+  Store, Objs, Obj, Cert: Pointer;
+  I: Integer;
+begin
+  Result := nil;
+  Objs := LockObjects(FCtx, Store);
+  try
+    for I := 0 to OPENSSL_sk_num(Objs) - 1 do
+    begin
+      Obj := OPENSSL_sk_value(Objs, I);
+      if X509_OBJECT_get_type(Obj) <> X509_LU_X509 then
+        Continue;
+      Cert := X509_OBJECT_get0_X509(Obj);
+      if X509_check_ca(Cert) = 0 then
+        Continue;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := X509ToDer(Cert);
+    end;
+  finally
+    X509_STORE_unlock(Store);
+  end;
+end;
+
+function TSSLContext.GetCaCerts: TSSLCerts;
+var
+  Ders: TBytesArray;
+  I: Integer;
+begin
+  Result := nil;
+  Ders := GetCaCertsDer;
+  SetLength(Result, Length(Ders));
+  for I := 0 to High(Ders) do
+    Result[I] := DecodeCert(Ders[I]);
+end;
+
+function TSSLContext.SessionStats: TSSLSessionStats;
+
+  function Get(Cmd: LongInt): Int64;
+  begin
+    Result := SSL_CTX_ctrl(FCtx, Cmd, 0, nil);
+  end;
+
+begin
+  Result.Number := Get(SSL_CTRL_SESS_NUMBER);
+  Result.Connect := Get(SSL_CTRL_SESS_CONNECT);
+  Result.ConnectGood := Get(SSL_CTRL_SESS_CONNECT_GOOD);
+  Result.ConnectRenegotiate := Get(SSL_CTRL_SESS_CONNECT_RENEGOTIATE);
+  Result.Accept := Get(SSL_CTRL_SESS_ACCEPT);
+  Result.AcceptGood := Get(SSL_CTRL_SESS_ACCEPT_GOOD);
+  Result.AcceptRenegotiate := Get(SSL_CTRL_SESS_ACCEPT_RENEGOTIATE);
+  Result.Hits := Get(SSL_CTRL_SESS_HIT);
+  Result.Misses := Get(SSL_CTRL_SESS_MISSES);
+  Result.Timeouts := Get(SSL_CTRL_SESS_TIMEOUTS);
+  Result.CacheFull := Get(SSL_CTRL_SESS_CACHE_FULL);
+end;
+
+procedure CheckClientOnly(ServerSide: Boolean; const Hostname: string;
+  Session: TSSLSession);
+begin
+  if not ServerSide then
+    Exit;
+  if Hostname <> '' then
+    raise EPyValueError.Create(
+      'server_hostname can only be specified in client mode');
+  if Session <> nil then
+    raise EPyValueError.Create(
+      'session can only be specified in client mode');
+end;
+
+function TSSLContext.WrapSocket(Sock: TPySocket; ServerSide: Boolean;
+  const ServerHostname: string; DoHandshakeOnConnect: Boolean;
+  SuppressRaggedEofs: Boolean; Session: TSSLSession): TSSLSocket;
+begin
+  if Sock.GetSockOpt(SOL_SOCKET, SO_TYPE) <> SOCK_STREAM then
+    raise EPyNotImplementedError.Create('only stream sockets are supported');
+  CheckClientOnly(ServerSide, ServerHostname, Session);
+  if FCheckHostname and (ServerHostname = '') then
+    raise EPyValueError.Create('check_hostname requires server_hostname');
+  Result := TSSLSocket.CreateWrapped(Self, Sock, ServerSide, ServerHostname,
+    DoHandshakeOnConnect, SuppressRaggedEofs, Session);
+end;
+
+function TSSLContext.WrapBio(Incoming, Outgoing: TMemoryBIO;
+  ServerSide: Boolean; const ServerHostname: string;
+  Session: TSSLSession): TSSLObject;
+var
+  Name: string;
+begin
+  Name := EncodeHostname(ServerHostname);
+  CheckClientOnly(ServerSide, Name, Session);
+  Result := TSSLObject.CreateWrapped(Self, Incoming, Outgoing, ServerSide,
+    Name, Session);
+end;
+
+{ ---- SSLSocket ---- }
+
+{ SSLSocket._create }
+constructor TSSLSocket.CreateWrapped(ACtx: TSSLContext; Sock: TPySocket;
+  AServerSide: Boolean; const AHostname: string; ADoHandshake,
+  ASuppress: Boolean; ASession: TSSLSession);
+const
+  EARLY = 'Closed before TLS handshake with data in recv buffer.';
+var
+  Timeout: Double;
+  WasBlocking, IsConnected: Boolean;
+  Got: SizeInt;
+  B: Byte;
+  E: ESSLError;
+  Number: Integer;
+begin
+  { first of all: the destructor needs it }
+  InitCriticalSection(FLock);
+  Timeout := Sock.GetTimeout;
+  inherited CreateFd(Sock.Fileno, Sock.Family, Sock.Kind, Sock.Proto);
+  Sock.Detach;
+  FContext := ACtx;
+  FSession := ASession;
+  FServerSide := AServerSide;
+  FServerHostname := ACtx.EncodeHostname(AHostname);
+  FDoHandshake := ADoHandshake;
+  FSuppress := ASuppress;
+  Number := 0;
+  try
+    GetPeerName;
+  except
+    on X: EPyOSError do
+      if X.Errno = SocketNotConnected then
+        Number := X.Errno
+      else
+        raise;
+  end;
+  IsConnected := Number = 0;
+  if not IsConnected then
+  begin
+    WasBlocking := GetBlocking;
+    SetBlocking(False);
+    Got := 0;
+    try
+      Got := RecvBuf(@B, 1);
+    except
+      on X: EPyOSError do
+        if (X.Errno <> SocketNotConnected) and (X.Errno <> SocketInvalid)
+        then
+          raise;
+    end;
+    SetBlocking(WasBlocking);
+    if Got > 0 then
+    begin
+      { the clear text must not pass for the peer's }
+      E := ESSLError.CreateSsl(Number, EARLY);
+      E.Reason := EARLY;
+      raise E;
+    end;
+  end;
+  SetTimeout(Timeout);
+  FConnected := IsConnected;
+  if IsConnected then
+  begin
+    SetConn(TSSLConnection.CreateNative(ACtx, Self, AServerSide,
+      FServerHostname, Self, ASession, nil, nil));
+    if ADoHandshake then
+    begin
+      if TimeoutNs = 0 then
+        raise EPyValueError.Create('do_handshake_on_connect should not be ' +
+          'specified for non-blocking sockets');
+      DoHandshake;
+    end;
+  end;
+end;
+
+destructor TSSLSocket.Destroy;
+begin
+  SetConn(nil);
+  inherited Destroy;
+  DoneCriticalSection(FLock);
+end;
+
+{ the connection, kept alive until DropRef; nil for None }
+function TSSLSocket.Grab: TSSLConnection;
+begin
+  EnterCriticalSection(FLock);
+  Result := FConn;
+  if Result <> nil then
+    InterlockedIncrement(Result.FRefs);
+  LeaveCriticalSection(FLock);
+end;
+
+{ self._sslobj.Attr }
+function TSSLSocket.Need(const Attr: string): TSSLConnection;
+begin
+  Result := Grab;
+  if Result = nil then
+    raise EPyAttributeError.Create(
+      '''NoneType'' object has no attribute ''' + Attr + '''');
+end;
+
+procedure TSSLSocket.SetConn(AConn: TSSLConnection);
+var
+  Old: TSSLConnection;
+begin
+  EnterCriticalSection(FLock);
+  Old := FConn;
+  FConn := AConn;
+  LeaveCriticalSection(FLock);
+  if Old <> nil then
+    Old.DropRef;
+end;
+
+procedure TSSLSocket.RealClose;
+begin
+  SetConn(nil);
+  inherited RealClose;
+end;
+
+function TSSLSocket.PyClass: string;
+begin
+  Result := 'ssl.SSLSocket';
+end;
+
+procedure TSSLSocket.CheckConnected;
+begin
+  { ENOTCONN if it really is not }
+  if not FConnected then
+    GetPeerName;
+end;
+
+procedure TSSLSocket.SetContext(ACtx: TSSLContext);
+var
+  C: TSSLConnection;
+begin
+  FContext := ACtx;
+  C := Need('context');
+  try
+    C.SetContext(ACtx);
+  finally
+    C.DropRef;
+  end;
+end;
+
+function TSSLSocket.Accept(out Addr: TSockAddress): TPySocket;
+var
+  Plain: TPySocket;
+begin
+  Plain := inherited Accept(Addr);
+  try
+    Result := FContext.WrapSocket(Plain, True, '', FDoHandshake, FSuppress);
+  finally
+    Plain.Free;
+  end;
+end;
+
+{ _real_connect }
+function TSSLSocket.RealConnect(const Addr: TSockAddress; Ex: Boolean):
+  Integer;
+begin
+  if FServerSide then
+    raise EPyValueError.Create('can''t connect in server-side mode');
+  if FConnected or (FConn <> nil) then
+    raise EPyValueError.Create(
+      'attempt to connect already-connected SSLSocket!');
+  SetConn(TSSLConnection.CreateNative(FContext, Self, False,
+    FServerHostname, Self, FSession, nil, nil));
+  Result := 0;
+  try
+    if Ex then
+      Result := inherited ConnectEx(Addr)
+    else
+      inherited Connect(Addr);
+    if Result = 0 then
+    begin
+      FConnected := True;
+      if FDoHandshake then
+        DoHandshake;
+    end;
+  except
+    on E: Exception do
+    begin
+      if (E is EPyOSError) or (E is EPyValueError) then
+        SetConn(nil);
+      raise;
+    end;
+  end;
+end;
+
+procedure TSSLSocket.Connect(const Addr: TSockAddress);
+begin
+  RealConnect(Addr, False);
+end;
+
+function TSSLSocket.ConnectEx(const Addr: TSockAddress): Integer;
+begin
+  Result := RealConnect(Addr, True);
+end;
+
+function TSSLSocket.Dup: TPySocket;
+begin
+  raise EPyNotImplementedError.Create('Can''t dup() SSLSocket instances');
+  Result := nil;
+end;
+
+procedure TSSLSocket.Shutdown(How: Integer);
+begin
+  SetConn(nil);
+  inherited Shutdown(How);
+end;
+
+procedure NoFlags(Flags: Integer; const Name: string);
+begin
+  if Flags <> 0 then
+    raise EPyValueError.Create('non-zero flags not allowed in calls to ' +
+      Name + '() on <class ''ssl.SSLSocket''>');
+end;
+
+function NotAllowed(const Name: string): string;
+begin
+  Result := Name + ' not allowed on instances of <class ''ssl.SSLSocket''>';
+end;
+
+function TSSLSocket.ReadBuf(Buf: PByte; Count: SizeInt): SizeInt;
+var
+  C: TSSLConnection;
+begin
+  C := Grab;
+  if C = nil then
+    raise EPyValueError.Create('Read on closed or unwrapped SSL socket.');
+  try
+    try
+      Result := C.Read(Buf, Count);
+    except
+      on E: ESSLError do
+        if FSuppress and (E.Errno = SSL_ERROR_EOF) then
+          Result := 0
+        else
+          raise;
+    end;
+  finally
+    C.DropRef;
+  end;
+end;
+
+function TSSLSocket.Read(Len: SizeInt): TByteArray;
+var
+  Got: SizeInt;
+begin
+  Result := nil;
+  if Len > 0 then
+    SetLength(Result, Len);
+  Got := ReadBuf(DataOf(Result), Len);
+  SetLength(Result, Got);
+end;
+
+function TSSLSocket.WriteBuf(Buf: PByte; Count: SizeInt): SizeInt;
+var
+  C: TSSLConnection;
+begin
+  C := Grab;
+  if C = nil then
+    raise EPyValueError.Create('Write on closed or unwrapped SSL socket.');
+  try
+    Result := C.Write(Buf, Count);
+  finally
+    C.DropRef;
+  end;
+end;
+
+function TSSLSocket.Write(const Data: TByteArray): SizeInt;
+begin
+  Result := WriteBuf(DataOf(Data), Length(Data));
+end;
+
+function TSSLSocket.RecvBuf(Buf: PByte; Count: SizeInt; Flags: Integer):
+  SizeInt;
+begin
+  if FConn = nil then
+    Exit(inherited RecvBuf(Buf, Count, Flags));
+  NoFlags(Flags, 'recv');
+  Result := ReadBuf(Buf, Count);
+end;
+
+function TSSLSocket.RecvInto(var Buffer: TByteArray; NBytes: SizeInt;
+  Flags: Integer): SizeInt;
+begin
+  if FConn = nil then
+    Exit(inherited RecvInto(Buffer, NBytes, Flags));
+  NoFlags(Flags, 'recv_into');
+  { _ssl reads into the whole buffer unless told less }
+  if (NBytes <= 0) or (NBytes > Length(Buffer)) then
+    NBytes := Length(Buffer);
+  Result := ReadBuf(DataOf(Buffer), NBytes);
+end;
+
+function TSSLSocket.RecvFromBuf(Buf: PByte; Count: SizeInt; Flags: Integer;
+  out Addr: TSockAddress): SizeInt;
+begin
+  if FConn <> nil then
+    raise EPyValueError.Create(NotAllowed('recvfrom'));
+  Result := inherited RecvFromBuf(Buf, Count, Flags, Addr);
+end;
+
+function TSSLSocket.RecvFromInto(var Buffer: TByteArray;
+  out Addr: TSockAddress; NBytes: SizeInt; Flags: Integer): SizeInt;
+begin
+  if FConn <> nil then
+    raise EPyValueError.Create(NotAllowed('recvfrom_into'));
+  Result := inherited RecvFromInto(Buffer, Addr, NBytes, Flags);
+end;
+
+function TSSLSocket.SendBuf(Buf: PByte; Count: SizeInt; Flags: Integer):
+  SizeInt;
+begin
+  if FConn = nil then
+    Exit(inherited SendBuf(Buf, Count, Flags));
+  NoFlags(Flags, 'send');
+  Result := WriteBuf(Buf, Count);
+end;
+
+procedure TSSLSocket.SendAllBuf(Buf: PByte; Count: SizeInt; Flags: Integer);
+var
+  Done: SizeInt;
+begin
+  if FConn = nil then
+  begin
+    inherited SendAllBuf(Buf, Count, Flags);
+    Exit;
+  end;
+  NoFlags(Flags, 'sendall');
+  Done := 0;
+  while Done < Count do
+    Inc(Done, SendBuf(Buf + Done, Count - Done));
+end;
+
+function TSSLSocket.SendToBuf(Buf: PByte; Count: SizeInt;
+  const Addr: TSockAddress; Flags: Integer): SizeInt;
+begin
+  if FConn <> nil then
+    raise EPyValueError.Create(NotAllowed('sendto'));
+  Result := inherited SendToBuf(Buf, Count, Addr, Flags);
+end;
+
+{$IFDEF LINUX}
+{$PUSH}{$WARN 5024 OFF}{$WARN 5058 OFF}{$WARN 5057 OFF}
+function TSSLSocket.SendMsg(const Buffers: array of TByteArray;
+  const AncData: array of TControlMessage; Flags: Integer;
+  const Addr: TSockAddress): SizeInt;
+begin
+  raise EPyNotImplementedError.Create(NotAllowed('sendmsg'));
+  Result := 0;
+end;
+
+function TSSLSocket.RecvMsg(BufSize, AncBufSize: SizeInt; Flags: Integer;
+  out AncData: TControlMessages; out MsgFlags: Integer;
+  out Addr: TSockAddress): TByteArray;
+begin
+  AncData := nil;
+  MsgFlags := 0;
+  Addr := NoAddr;
+  raise EPyNotImplementedError.Create(NotAllowed('recvmsg'));
+  Result := nil;
+end;
+
+function TSSLSocket.RecvMsgInto(const Buffers: array of TSockBuffer;
+  AncBufSize: SizeInt; Flags: Integer; out AncData: TControlMessages;
+  out MsgFlags: Integer; out Addr: TSockAddress): SizeInt;
+begin
+  AncData := nil;
+  MsgFlags := 0;
+  Addr := NoAddr;
+  raise EPyNotImplementedError.Create(NotAllowed('recvmsg_into'));
+  Result := 0;
+end;
+{$POP}
+{$ENDIF}
+
+function TSSLSocket.SendFile(AFile: TIOBase; Offset, Count: Int64): Int64;
+begin
+  if FConn <> nil then
+    Result := SendFileUseSend(AFile, Offset, Count)
+  else
+    Result := inherited SendFile(AFile, Offset, Count);
+end;
+
+procedure TSSLSocket.DoHandshake(Block: Boolean);
+var
+  Timeout: Double;
+  C: TSSLConnection;
+begin
+  CheckConnected;
+  Timeout := GetTimeout;
+  try
+    if (TimeoutNs = 0) and Block then
+      SetTimeout(TimeoutNone);
+    C := Need('do_handshake');
+    try
+      C.DoHandshake;
+    finally
+      C.DropRef;
+    end;
+  finally
+    SetTimeout(Timeout);
+  end;
+end;
+
+function TSSLSocket.Unwrap: TPySocket;
+var
+  C: TSSLConnection;
+begin
+  C := Grab;
+  if C = nil then
+    raise EPyValueError.Create('No SSL wrapper around ' + Repr);
+  try
+    C.Shutdown;
+  finally
+    C.DropRef;
+  end;
+  SetConn(nil);
+  Result := Self;
+end;
+
+function TSSLSocket.GetPeerCert: TSSLCert;
+var
+  C: TSSLConnection;
+begin
+  CheckConnected;
+  C := Need('getpeercert');
+  try
+    Result := C.GetPeerCert;
+  finally
+    C.DropRef;
+  end;
+end;
+
+function TSSLSocket.GetPeerCertDer: TByteArray;
+var
+  C: TSSLConnection;
+begin
+  CheckConnected;
+  C := Need('getpeercert');
+  try
+    Result := C.GetPeerCertDer;
+  finally
+    C.DropRef;
+  end;
+end;
+
+function TSSLSocket.SelectedAlpnProtocol: string;
+var
+  C: TSSLConnection;
+begin
+  Result := '';
+  C := Grab;
+  if C <> nil then
+    try
+      Result := C.SelectedAlpnProtocol;
+    finally
+      C.DropRef;
+    end;
+end;
+
+function TSSLSocket.SelectedNpnProtocol: string;
+begin
+  Result := '';
+end;
+
+function TSSLSocket.Cipher: TSSLCipher;
+var
+  C: TSSLConnection;
+begin
+  C := Grab;
+  if C = nil then
+    Exit(CipherTuple(nil));
+  try
+    Result := C.Cipher;
+  finally
+    C.DropRef;
+  end;
+end;
+
+function TSSLSocket.SharedCiphers(out List: TSSLCiphers): Boolean;
+var
+  C: TSSLConnection;
+begin
+  List := nil;
+  C := Grab;
+  if C = nil then
+    Exit(False);
+  try
+    Result := C.SharedCiphers(List);
+  finally
+    C.DropRef;
+  end;
+end;
+
+function TSSLSocket.Compression: string;
+var
+  C: TSSLConnection;
+begin
+  Result := '';
+  C := Grab;
+  if C <> nil then
+    try
+      Result := C.Compression;
+    finally
+      C.DropRef;
+    end;
+end;
+
+function TSSLSocket.Pending: Integer;
+var
+  C: TSSLConnection;
+begin
+  Result := 0;
+  C := Grab;
+  if C <> nil then
+    try
+      Result := C.Pending;
+    finally
+      C.DropRef;
+    end;
+end;
+
+function TSSLSocket.GetChannelBinding(const CbType: string): TByteArray;
+var
+  C: TSSLConnection;
+begin
+  Result := nil;
+  C := Grab;
+  if C <> nil then
+    try
+      Result := C.GetChannelBinding(CbType);
+    finally
+      C.DropRef;
+    end
+  else if CbType <> 'tls-unique' then
+    raise EPyValueError.Create(CbType +
+      ' channel binding type not implemented');
+end;
+
+function TSSLSocket.Version: string;
+var
+  C: TSSLConnection;
+begin
+  Result := '';
+  C := Grab;
+  if C <> nil then
+    try
+      Result := C.Version;
+    finally
+      C.DropRef;
+    end;
+end;
+
+procedure TSSLSocket.VerifyClientPostHandshake;
+var
+  C: TSSLConnection;
+begin
+  C := Grab;
+  if C = nil then
+    raise EPyValueError.Create('No SSL wrapper around ' + Repr);
+  try
+    C.VerifyClientPostHandshake;
+  finally
+    C.DropRef;
+  end;
+end;
+
+function TSSLSocket.GetSession: TSSLSession;
+var
+  C: TSSLConnection;
+begin
+  Result := nil;
+  C := Grab;
+  if C <> nil then
+    try
+      Result := C.GetSession;
+    finally
+      C.DropRef;
+    end;
+end;
+
+procedure TSSLSocket.SetSession(ASession: TSSLSession);
+var
+  C: TSSLConnection;
+begin
+  FSession := ASession;
+  C := Grab;
+  if C <> nil then
+    try
+      C.SetSession(ASession);
+    finally
+      C.DropRef;
+    end;
+end;
+
+function TSSLSocket.SessionReused: Boolean;
+var
+  C: TSSLConnection;
+begin
+  Result := False;
+  C := Grab;
+  if C <> nil then
+    try
+      Result := C.SessionReused;
+    finally
+      C.DropRef;
+    end;
+end;
+
+{ ---- SSLObject ---- }
+
+constructor TSSLObject.CreateWrapped(ACtx: TSSLContext; Incoming,
+  Outgoing: TMemoryBIO; AServerSide: Boolean; const AHostname: string;
+  ASession: TSSLSession);
+begin
+  inherited Create;
+  FConn := TSSLConnection.CreateNative(ACtx, nil, AServerSide, AHostname,
+    Self, ASession, Incoming, Outgoing);
+end;
+
+destructor TSSLObject.Destroy;
+begin
+  if FConn <> nil then
+    FConn.DropRef;
+  inherited Destroy;
+end;
+
+function TSSLObject.GetContext: TSSLContext;
+begin
+  Result := FConn.Context;
+end;
+
+procedure TSSLObject.SetContext(ACtx: TSSLContext);
+begin
+  FConn.SetContext(ACtx);
+end;
+
+function TSSLObject.GetServerSide: Boolean;
+begin
+  Result := FConn.ServerSide;
+end;
+
+function TSSLObject.GetServerHostname: string;
+begin
+  Result := FConn.ServerHostname;
+end;
+
+function TSSLObject.ReadBuf(Buf: PByte; Count: SizeInt): SizeInt;
+begin
+  Result := FConn.Read(Buf, Count);
+end;
+
+function TSSLObject.Read(Len: SizeInt): TByteArray;
+var
+  Got: SizeInt;
+begin
+  Result := nil;
+  if Len > 0 then
+    SetLength(Result, Len);
+  Got := FConn.Read(DataOf(Result), Len);
+  SetLength(Result, Got);
+end;
+
+function TSSLObject.ReadStr(Len: SizeInt): RawByteString;
+begin
+  Result := BytesToRaw(Read(Len));
+end;
+
+function TSSLObject.Write(const Data: TByteArray): SizeInt;
+begin
+  Result := FConn.Write(DataOf(Data), Length(Data));
+end;
+
+function TSSLObject.WriteStr(const Data: RawByteString): SizeInt;
+begin
+  Result := Write(RawToBytes(Data));
+end;
+
+procedure TSSLObject.DoHandshake;
+begin
+  FConn.DoHandshake;
+end;
+
+procedure TSSLObject.Unwrap;
+begin
+  FConn.Shutdown;
+end;
+
+function TSSLObject.GetPeerCert: TSSLCert;
+begin
+  Result := FConn.GetPeerCert;
+end;
+
+function TSSLObject.GetPeerCertDer: TByteArray;
+begin
+  Result := FConn.GetPeerCertDer;
+end;
+
+function TSSLObject.SelectedAlpnProtocol: string;
+begin
+  Result := FConn.SelectedAlpnProtocol;
+end;
+
+function TSSLObject.SelectedNpnProtocol: string;
+begin
+  Result := '';
+end;
+
+function TSSLObject.Cipher: TSSLCipher;
+begin
+  Result := FConn.Cipher;
+end;
+
+function TSSLObject.SharedCiphers(out List: TSSLCiphers): Boolean;
+begin
+  Result := FConn.SharedCiphers(List);
+end;
+
+function TSSLObject.Compression: string;
+begin
+  Result := FConn.Compression;
+end;
+
+function TSSLObject.Pending: Integer;
+begin
+  Result := FConn.Pending;
+end;
+
+function TSSLObject.GetChannelBinding(const CbType: string): TByteArray;
+begin
+  Result := FConn.GetChannelBinding(CbType);
+end;
+
+function TSSLObject.Version: string;
+begin
+  Result := FConn.Version;
+end;
+
+procedure TSSLObject.VerifyClientPostHandshake;
+begin
+  FConn.VerifyClientPostHandshake;
+end;
+
+function TSSLObject.GetSession: TSSLSession;
+begin
+  Result := FConn.GetSession;
+end;
+
+procedure TSSLObject.SetSession(ASession: TSSLSession);
+begin
+  FConn.SetSession(ASession);
+end;
+
+function TSSLObject.SessionReused: Boolean;
+begin
+  Result := FConn.SessionReused;
+end;
+
+{ ---- ASN.1 objects ---- }
+
+{ asn1obj2py }
+function PurposeOf(Obj: Pointer): TPurpose;
+begin
+  Result.Nid := OBJ_obj2nid(Obj);
+  if Result.Nid = 0 then
+    raise EPyValueError.Create('Unknown object');
+  Result.ShortName := Str(OBJ_nid2sn(Result.Nid));
+  Result.LongName := Str(OBJ_nid2ln(Result.Nid));
+  Result.Oid := ObjText(Obj, 1);
+end;
+
+{ txt2obj }
+function PurposeFromText(const Text: string; NoName: LongInt): TPurpose;
+var
+  Obj: Pointer;
+begin
+  NeedSsl;
+  if Pos(#0, Text) > 0 then
+    raise EPyValueError.Create('embedded null character');
+  Obj := OBJ_txt2obj(PAnsiChar(Text), NoName);
+  if Obj = nil then
+  begin
+    ERR_clear_error();
+    raise EPyValueError.Create('unknown object ''' + Copy(Text, 1, 100) +
+      '''');
+  end;
+  try
+    Result := PurposeOf(Obj);
+  finally
+    ASN1_OBJECT_free(Obj);
+  end;
+end;
+
+function PurposeFromOid(const Oid: string): TPurpose;
+begin
+  Result := PurposeFromText(Oid, 1);
+end;
+
+function PurposeFromName(const Name: string): TPurpose;
+begin
+  Result := PurposeFromText(Name, 0);
+end;
+
+function PurposeFromNid(Nid: Integer): TPurpose;
+var
+  Obj: Pointer;
+begin
+  NeedSsl;
+  if Nid < 0 then
+    raise EPyValueError.Create('NID must be positive.');
+  Obj := OBJ_nid2obj(Nid);
+  if Obj = nil then
+  begin
+    ERR_clear_error();
+    raise EPyValueError.CreateFmt('unknown NID %d', [Nid]);
+  end;
+  try
+    Result := PurposeOf(Obj);
+  finally
+    ASN1_OBJECT_free(Obj);
+  end;
+end;
+
+function SamePurpose(const A, B: TPurpose): Boolean;
+begin
+  Result := (A.Nid = B.Nid) and (A.ShortName = B.ShortName) and
+    (A.LongName = B.LongName) and (A.Oid = B.Oid);
+end;
+
+function PurposeIsServerAuth(const P: TPurpose): Boolean;
+begin
+  Result := SamePurpose(P, PurposeServerAuth);
+end;
+
+function PurposeIsClientAuth(const P: TPurpose): Boolean;
+begin
+  Result := SamePurpose(P, PurposeClientAuth);
+end;
+
+procedure BadPurpose(const P: TPurpose);
+begin
+  raise EPyValueError.Create('_ASN1Object(nid=' + IntToStr(P.Nid) +
+    ', shortname=' + PythonReprStr(P.ShortName) + ', longname=' +
+    PythonReprStr(P.LongName) + ', oid=' + PythonReprStr(P.Oid) + ')');
+end;
+
+{ ---- contexts with defaults ---- }
+
+{ os.environ; False when the name is not there }
+function EnvLookup(const Name: string; out Value: string): Boolean;
+var
+  I, P: Integer;
+  S: string;
+begin
+  Value := '';
+  I := 1;
+  { GetEnvironmentVariableCount counts only once }
+  S := GetEnvironmentString(I);
+  while S <> '' do
+  begin
+    P := Pos('=', S);
+    if (P > 1) and
+      {$IFDEF WINDOWS} SameText(Copy(S, 1, P - 1), Name)
+      {$ELSE} (Copy(S, 1, P - 1) = Name) {$ENDIF} then
+    begin
+      Value := Copy(S, P + 1, MaxInt);
+      Exit(True);
+    end;
+    Inc(I);
+    S := GetEnvironmentString(I);
+  end;
+  Result := False;
+end;
+
+{ the common end of both kinds of context }
+procedure AddRoots(Ctx: TSSLContext; const Purpose: TPurpose;
+  const Cafile, Capath, Cadata: string);
+var
+  LogFile: string;
+begin
+  if (Cafile <> '') or (Capath <> '') or (Cadata <> '') then
+    Ctx.LoadVerifyLocations(Cafile, Capath, Cadata)
+  else if Ctx.VerifyMode <> CERT_NONE then
+    Ctx.LoadDefaultCerts(Purpose);
+  if EnvLookup('SSLKEYLOGFILE', LogFile) and (LogFile <> '') then
+    Ctx.KeylogFilename := LogFile;
+end;
+
+function CreateDefaultContext: TSSLContext;
+begin
+  Result := CreateDefaultContext(PurposeServerAuth);
+end;
+
+function CreateDefaultContext(const Purpose: TPurpose; const Cafile: string;
+  const Capath: string; const Cadata: string): TSSLContext;
+begin
+  Result := nil;
+  if PurposeIsServerAuth(Purpose) then
+    Result := TSSLContext.Create(PROTOCOL_TLS_CLIENT)
+  else if PurposeIsClientAuth(Purpose) then
+    Result := TSSLContext.Create(PROTOCOL_TLS_SERVER)
+  else
+    BadPurpose(Purpose);
+  try
+    AddRoots(Result, Purpose, Cafile, Capath, Cadata);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function CreateUnverifiedContext: TSSLContext;
+begin
+  Result := CreateUnverifiedContext(ProtocolNone);
+end;
+
+function CreateUnverifiedContext(Protocol: Int64; CertReqs: Int64;
+  CheckHostname: Boolean): TSSLContext;
+begin
+  Result := CreateUnverifiedContext(Protocol, CertReqs, CheckHostname,
+    PurposeServerAuth, '', '', '', '', '');
+end;
+
+function CreateUnverifiedContext(Protocol: Int64; CertReqs: Int64;
+  CheckHostname: Boolean; const Purpose: TPurpose; const Certfile: string;
+  const Keyfile: string; const Cafile: string; const Capath: string;
+  const Cadata: string): TSSLContext;
+begin
+  if PurposeIsServerAuth(Purpose) then
+  begin
+    if Protocol = ProtocolNone then
+      Protocol := PROTOCOL_TLS_CLIENT;
+  end
+  else if PurposeIsClientAuth(Purpose) then
+  begin
+    if Protocol = ProtocolNone then
+      Protocol := PROTOCOL_TLS_SERVER;
+  end
+  else
+    BadPurpose(Purpose);
+  Result := TSSLContext.Create(Protocol);
+  try
+    Result.CheckHostname := CheckHostname;
+    if CertReqs <> CertReqsNone then
+      Result.VerifyMode := CertReqs;
+    if CheckHostname then
+      Result.CheckHostname := True;
+    if (Keyfile <> '') and (Certfile = '') then
+      raise EPyValueError.Create('certfile must be specified');
+    if Certfile <> '' then
+      Result.LoadCertChain(Certfile, Keyfile);
+    AddRoots(Result, Purpose, Cafile, Capath, Cadata);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+{ ---- certificate text ---- }
+
+{ time.strptime(S, ' %d %H:%M:%S %Y GMT') and calendar.timegm }
+function CertTimeToSeconds(const CertTime: string): Int64;
+const
+  FMT = ' %d %H:%M:%S %Y GMT';
+  MONTHS: array[1..12] of string[3] = ('Jan', 'Feb', 'Mar', 'Apr', 'May',
+    'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec');
+var
+  M, Month, P, Day, Hour, Minute, Second, Year: Integer;
+  S: string;
+  Ok: Boolean;
+
+  procedure Spaces;
+  var
+    From: Integer;
+  begin
+    From := P;
+    while (P <= Length(S)) and (S[P] in [#9..#13, #28..#32]) do
+      Inc(P);
+    Ok := Ok and (P > From);
+  end;
+
+  { up to two digits, as many as give at most Limit }
+  function Num(Limit: Integer): Integer;
+  begin
+    Result := 0;
+    if (P > Length(S)) or not (S[P] in ['0'..'9']) then
+    begin
+      Ok := False;
+      Exit;
+    end;
+    Result := Ord(S[P]) - 48;
+    Inc(P);
+    if (P <= Length(S)) and (S[P] in ['0'..'9']) and
+      (Result * 10 + Ord(S[P]) - 48 <= Limit) then
+    begin
+      Result := Result * 10 + Ord(S[P]) - 48;
+      Inc(P);
+    end;
+  end;
+
+  procedure Colon;
+  begin
+    Ok := Ok and (P <= Length(S)) and (S[P] = ':');
+    Inc(P);
+  end;
+
+begin
+  Month := 0;
+  for M := 1 to 12 do
+    if SameText(Copy(CertTime, 1, 3), MONTHS[M]) then
+      Month := M;
+  if Month = 0 then
+    raise EPyValueError.Create('time data ' + PythonReprStr(CertTime) +
+      ' does not match format "%b' + FMT + '"');
+  S := Copy(CertTime, 4, MaxInt);
+  P := 1;
+  Ok := True;
+  Spaces;
+  Day := Num(31);
+  Ok := Ok and (Day > 0);
+  Spaces;
+  Hour := Num(23);
+  Colon;
+  Minute := Num(59);
+  Colon;
+  Second := Num(61);
+  Spaces;
+  Year := 0;
+  for M := 1 to 4 do
+  begin
+    if (P <= Length(S)) and (S[P] in ['0'..'9']) then
+      Year := Year * 10 + Ord(S[P]) - 48
+    else
+      Ok := False;
+    Inc(P);
+  end;
+  Spaces;
+  Ok := Ok and SameText(Copy(S, P, 3), 'GMT');
+  Inc(P, 3);
+  if not Ok then
+    raise EPyValueError.Create('time data ' + PythonReprStr(S) +
+      ' does not match format ' + PythonReprStr(FMT));
+  if P <= Length(S) then
+    raise EPyValueError.Create('unconverted data remains: ' +
+      Copy(S, P, MaxInt));
+  if Year = 0 then
+    raise EPyValueError.Create('year 0 is out of range');
+  Result := TimeGm(Year, Month, Day, Hour, Minute, Second);
+end;
+
+const
+  PEM_HEADER = '-----BEGIN CERTIFICATE-----';
+  PEM_FOOTER = '-----END CERTIFICATE-----';
+
+function DerCertToPemCert(const Der: TByteArray): string;
+var
+  F: string;
+  I: Integer;
+begin
+  F := StandardB64Encode(Der);
+  Result := PEM_HEADER + #10;
+  I := 1;
+  while I <= Length(F) do
+  begin
+    Result := Result + Copy(F, I, 64) + #10;
+    Inc(I, 64);
+  end;
+  Result := Result + PEM_FOOTER + #10;
+end;
+
+function PemCertToDerCert(const Pem: string): TByteArray;
+var
+  First, Last: Integer;
+  S: string;
+  B: TByteArray;
+begin
+  if Copy(Pem, 1, Length(PEM_HEADER)) <> PEM_HEADER then
+    raise EPyValueError.Create('Invalid PEM encoding; must start with ' +
+      PEM_HEADER);
+  First := 1;
+  Last := Length(Pem);
+  while (Last >= First) and (Pem[Last] in [#9..#13, #28..#32]) do
+    Dec(Last);
+  S := Copy(Pem, First, Last - First + 1);
+  if (Length(S) < Length(PEM_FOOTER)) or (Copy(S, Length(S) -
+    Length(PEM_FOOTER) + 1, MaxInt) <> PEM_FOOTER) then
+    raise EPyValueError.Create('Invalid PEM encoding; must end with ' +
+      PEM_FOOTER);
+  S := Copy(S, Length(PEM_HEADER) + 1, Length(S) - Length(PEM_HEADER) -
+    Length(PEM_FOOTER));
+  { only ASCII gets through }
+  B := CodecEncodeText(S, 'ascii');
+  Result := B64Decode(BytesToRaw(B));
+end;
+
+function GetServerCertificate(const Host: string; Port: Integer;
+  SslVersion: Int64; const CaCerts: string; const Timeout: Double): string;
+var
+  Ctx: TSSLContext;
+  Sock: TPySocket;
+  Tls: TSSLSocket;
+  Reqs: Int64;
+  Der: TByteArray;
+begin
+  Reqs := CERT_NONE;
+  if CaCerts <> '' then
+    Reqs := CERT_REQUIRED;
+  Sock := nil;
+  Tls := nil;
+  Ctx := CreateUnverifiedContext(SslVersion, Reqs, False, PurposeServerAuth,
+    '', '', CaCerts, '', '');
+  try
+    Sock := CreateConnection(Host, Port, Timeout);
+    Tls := Ctx.WrapSocket(Sock, False, Host);
+    Der := Tls.GetPeerCertDer;
+  finally
+    Tls.Free;
+    Sock.Free;
+    Ctx.Free;
+  end;
+  Result := DerCertToPemCert(Der);
+end;
+
+function GetProtocolName(Code: Int64): string;
+begin
+  case Code of
+    PROTOCOL_TLS: Result := 'PROTOCOL_TLS';
+    PROTOCOL_TLSv1: Result := 'PROTOCOL_TLSv1';
+    PROTOCOL_TLSv1_1: Result := 'PROTOCOL_TLSv1_1';
+    PROTOCOL_TLSv1_2: Result := 'PROTOCOL_TLSv1_2';
+    PROTOCOL_TLS_CLIENT: Result := 'PROTOCOL_TLS_CLIENT';
+    PROTOCOL_TLS_SERVER: Result := 'PROTOCOL_TLS_SERVER';
+  else
+    Result := '<unknown>';
+  end;
+end;
+
+function GetDefaultVerifyPaths: TDefaultVerifyPaths;
+begin
+  NeedSsl;
+  Result.OpensslCafileEnv := Str(X509_get_default_cert_file_env());
+  Result.OpensslCafile := Str(X509_get_default_cert_file());
+  Result.OpensslCapathEnv := Str(X509_get_default_cert_dir_env());
+  Result.OpensslCapath := Str(X509_get_default_cert_dir());
+  if not EnvLookup(Result.OpensslCafileEnv, Result.Cafile) then
+    Result.Cafile := Result.OpensslCafile;
+  if not EnvLookup(Result.OpensslCapathEnv, Result.Capath) then
+    Result.Capath := Result.OpensslCapath;
+  Result.HasCafile := FileExists(Result.Cafile) and
+    not DirectoryExists(Result.Cafile);
+  if not Result.HasCafile then
+    Result.Cafile := '';
+  Result.HasCapath := (Result.Capath <> '') and
+    DirectoryExists(Result.Capath);
+  if not Result.HasCapath then
+    Result.Capath := '';
+end;
+
+{ ---- names and addresses ---- }
+
+function DnsnameMatch(const Dn, Hostname: string): Boolean;
+var
+  I, Stars, Dot: Integer;
+  Rest: string;
+
+  procedure Fail(const Text: string);
+  begin
+    raise ESSLCertificateError.Create(Text + PythonReprStr(Dn) + '.');
+  end;
+
+begin
+  if Dn = '' then
+    Exit(False);
+  Stars := 0;
+  for I := 1 to Length(Dn) do
+    if Dn[I] = '*' then
+      Inc(Stars);
+  if Stars = 0 then
+    Exit(LowerCase(Dn) = LowerCase(Hostname));
+  if Stars > 1 then
+    Fail('too many wildcards in certificate DNS name: ');
+  Dot := Pos('.', Dn);
+  Rest := '';
+  if Dot > 0 then
+    Rest := Copy(Dn, Dot + 1, MaxInt);
+  if Pos('*', Rest) > 0 then
+    Fail('wildcard can only be present in the leftmost label: ');
+  if Dot = 0 then
+    Fail('sole wildcard without additional labels are not support: ');
+  if Copy(Dn, 1, Dot - 1) <> '*' then
+    Fail('partial wildcards in leftmost label are not supported: ');
+  Dot := Pos('.', Hostname);
+  { the wildcard must match something }
+  if Dot <= 1 then
+    Exit(False);
+  Result := LowerCase(Rest) = LowerCase(Copy(Hostname, Dot + 1, MaxInt));
+end;
+
+function InetPaton(const Ipname: string): TByteArray;
+begin
+  try
+    Result := InetAton(Ipname);
+  except
+    on E: EPyOSError do
+      Result := nil;
+  end;
+  if Result <> nil then
+  begin
+    { no short forms, nothing after the address }
+    if InetNtoa(Result) <> Ipname then
+      raise EPyValueError.Create(PythonReprStr(Ipname) +
+        ' is not a quad-dotted IPv4 address.');
+    Exit;
+  end;
+  try
+    Result := InetPton(AF_INET6, Ipname);
+  except
+    on E: EPyOSError do
+      raise EPyValueError.Create(PythonReprStr(Ipname) +
+        ' is neither an IPv4 nor an IP6 address.');
+  end;
 end;
 
 function IpaddressMatch(const CertIpaddress: string;
   const HostIp: TByteArray): Boolean;
 var
   Ip: TByteArray;
+  Last: Integer;
 begin
-  Ip := InetPaton(TrimRightWsW(CertIpaddress));
-  Result := BytesEqualW(Ip, HostIp);
+  Last := Length(CertIpaddress);
+  while (Last > 0) and (CertIpaddress[Last] in [#9..#13, #28..#32]) do
+    Dec(Last);
+  Ip := InetPaton(Copy(CertIpaddress, 1, Last));
+  Result := (Length(Ip) = Length(HostIp)) and
+    (CompareByte(Ip[0], HostIp[0], Length(Ip)) = 0);
 end;
 
-function FileExistsW(const Path: string): Boolean;
+{ ---- random numbers ---- }
+
+procedure RandAdd(const Data: TByteArray; const Entropy: Double);
 begin
-  Result := False;
-  if Path = '' then
-    Exit;
-  try
-    Result := SysUtils.FileExists(Path);
-  except
-    Result := False;
-  end;
+  NeedSsl;
+  RAND_add_(DataOf(Data), Length(Data), Entropy);
 end;
 
-function DirExistsW(const Path: string): Boolean;
-begin
-  Result := False;
-  if Path = '' then
-    Exit;
-  try
-    Result := SysUtils.DirectoryExists(Path);
-  except
-    Result := False;
-  end;
-end;
-
-function GetDefaultVerifyPaths: TDefaultVerifyPaths;
+function RandBytes(Num: Integer): TByteArray;
 var
-  EnvCafile, EnvCapath: string;
+  Code: QWord;
+  E: ESSLError;
 begin
-  Result.OpensslCafileEnv := 'SSL_CERT_FILE';
-  Result.OpensslCafile :=
-    '/opt/local/libexec/openssl3/etc/openssl/cert.pem';
-  Result.OpensslCapathEnv := 'SSL_CERT_DIR';
-  Result.OpensslCapath :=
-    '/opt/local/libexec/openssl3/etc/openssl/certs';
-  EnvCafile := LibcGetenvW(Result.OpensslCafileEnv);
-  if EnvCafile <> '' then
-    Result.Cafile := EnvCafile
-  else
-    Result.Cafile := Result.OpensslCafile;
-  EnvCapath := LibcGetenvW(Result.OpensslCapathEnv);
-  if EnvCapath <> '' then
-    Result.Capath := EnvCapath
-  else
-    Result.Capath := Result.OpensslCapath;
-  Result.HasCafile := FileExistsW(Result.Cafile);
-  if not Result.HasCafile then
-    Result.Cafile := '';
-  Result.HasCapath := DirExistsW(Result.Capath);
-  if not Result.HasCapath then
-    Result.Capath := '';
-end;
-
-procedure ApplyKeylogEnv(Ctx: TSSLContext);
-var
-  V: string;
-begin
-  V := LibcGetenvW('SSLKEYLOGFILE');
-  if V <> '' then
-    Ctx.KeylogFilename := V;
-end;
-
-function CreateDefaultContext(const Purpose: TPurpose;
-  const Cafile: string = '';
-  const Capath: string = '';
-  const Cadata: string = ''): TSSLContext;
-begin
-  if PurposeIsServerAuth(Purpose) then
+  NeedSsl;
+  Result := nil;
+  if Num < 0 then
+    raise EPyValueError.Create('num must be positive');
+  SetLength(Result, Num);
+  if RAND_bytes_(DataOf(Result), Num) <> 1 then
   begin
-    Result := TSSLContext.Create(PROTOCOL_TLS_CLIENT);
-    try
-      Result.VerifyMode := CERT_REQUIRED;
-      Result.CheckHostname := True;
-    except
-      Result.Free;
-      raise;
+    Code := ERR_get_error();
+    E := ESSLError.CreateSsl(Integer(Code and $7FFFFFFF),
+      Str(ERR_reason_error_string(CULong(Code))));
+    raise E;
+  end;
+end;
+
+function RandStatus: Boolean;
+begin
+  NeedSsl;
+  Result := RAND_status_() = 1;
+end;
+
+{$IFDEF WINDOWS}
+{ ---- the Windows certificate stores ---- }
+
+type
+  PCertContext = ^TCertContext;
+  TCertContext = record
+    Encoding: LongWord;
+    Data: PByte;
+    Size: LongWord;
+    Info: Pointer;
+    Store: Pointer;
+  end;
+  PKeyUsage = ^TKeyUsage;
+  TKeyUsage = record
+    Count: LongWord;
+    Ids: ^PAnsiChar;
+  end;
+
+const
+  CRYPT32 = 'crypt32.dll';
+  X509_ASN_ENCODING = 1;
+  PKCS_7_ASN_ENCODING = $10000;
+  CERT_STORE_PROV_SYSTEM_A = 9;
+  CERT_STORE_PROV_COLLECTION = 11;
+  CERT_STORE_READONLY_FLAG = $8000;
+  CERT_CLOSE_STORE_FORCE_FLAG = 1;
+  CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG = 1;
+  CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG = 2;
+  CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG = 4;
+  CRYPT_E_NOT_FOUND = LongWord($80092004);
+  { local machine, enterprise, its group policy, current user, its group
+    policy, services, users }
+  SYSTEM_STORES: array[0..6] of LongWord = ($20000, $90000, $80000, $10000,
+    $70000, $50000, $60000);
+
+function CertOpenStore(Provider: PAnsiChar; Encoding: LongWord; Prov: PtrUInt;
+  Flags: LongWord; Para: Pointer): Pointer; stdcall; external CRYPT32;
+function CertCloseStore(Store: Pointer; Flags: LongWord): LongBool; stdcall;
+  external CRYPT32;
+function CertAddStoreToCollection(Collection, Store: Pointer; Flags,
+  Priority: LongWord): LongBool; stdcall; external CRYPT32;
+function CertEnumCertificatesInStore(Store: Pointer; Prev: PCertContext):
+  PCertContext; stdcall; external CRYPT32;
+function CertFreeCertificateContext(C: PCertContext): LongBool; stdcall;
+  external CRYPT32;
+function CertEnumCRLsInStore(Store: Pointer; Prev: PCertContext):
+  PCertContext; stdcall; external CRYPT32;
+function CertGetEnhancedKeyUsage(C: PCertContext; Flags: LongWord;
+  Usage: PKeyUsage; Size: PLongWord): LongBool; stdcall; external CRYPT32;
+
+function EncodingName(Encoding: LongWord): string;
+begin
+  case Encoding of
+    X509_ASN_ENCODING: Result := 'x509_asn';
+    PKCS_7_ASN_ENCODING: Result := 'pkcs_7_asn';
+  else
+    Result := IntToStr(LongInt(Encoding));
+  end;
+end;
+
+{ ssl_collect_certificates }
+function OpenStores(const Name: string): Pointer;
+var
+  I, Added: Integer;
+  Store: Pointer;
+  Code: Integer;
+begin
+  if Pos(#0, Name) > 0 then
+    raise EPyValueError.Create('embedded null character');
+  Result := CertOpenStore(PAnsiChar(PtrUInt(CERT_STORE_PROV_COLLECTION)), 0,
+    0, 0, nil);
+  if Result = nil then
+    raise PyWindowsError(GetLastOSError);
+  Added := 0;
+  Code := 0;
+  for I := 0 to High(SYSTEM_STORES) do
+  begin
+    Store := CertOpenStore(PAnsiChar(PtrUInt(CERT_STORE_PROV_SYSTEM_A)), 0,
+      0, CERT_STORE_READONLY_FLAG or SYSTEM_STORES[I], PAnsiChar(Name));
+    if Store = nil then
+      Code := GetLastOSError
+    else
+    begin
+      if CertAddStoreToCollection(Result, Store,
+        CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 0) then
+        Inc(Added);
+      CertCloseStore(Store, 0);
     end;
-  end
-  else if PurposeIsClientAuth(Purpose) then
-    Result := TSSLContext.Create(PROTOCOL_TLS_SERVER)
-  else
-    raise ESSLValueError.Create(Format(
-      'unsupported purpose: %s', [PythonReprStr(Purpose.Oid)]));
-  try
-    if (Cafile <> '') or (Capath <> '') or (Cadata <> '') then
-      Result.LoadVerifyLocations(Cafile, Capath, Cadata)
-    else if Result.VerifyMode <> CERT_NONE then
-      Result.LoadDefaultCerts(Purpose);
-  except
-    Result.Free;
-    raise;
   end;
-  ApplyKeylogEnv(Result);
+  if Added = 0 then
+  begin
+    CertCloseStore(Result, CERT_CLOSE_STORE_FORCE_FLAG);
+    raise PyWindowsError(Code);
+  end;
 end;
 
-function CreateUnverifiedContext(Protocol: Int64;
-  CertReqs: Int64;
-  CheckHostname: Boolean;
-  const Purpose: TPurpose;
-  const Certfile: string;
-  const Keyfile: string;
-  const Cafile: string;
-  const Capath: string;
-  const Cadata: string): TSSLContext;
+{ parseKeyUsage; False stands for True, any use }
+function KeyUsage(C: PCertContext; Flags: LongWord; out Oids: TStringArray):
+  Boolean;
+var
+  Size: LongWord;
+  Buf: TByteArray;
+  Usage: PKeyUsage;
+  I: Integer;
+  Code: Integer;
 begin
-  if PurposeIsServerAuth(Purpose) then
+  Oids := nil;
+  Size := 0;
+  Buf := nil;
+  Result := CertGetEnhancedKeyUsage(C, Flags, nil, @Size);
+  if Result then
   begin
-    if Protocol = -9999 then
-      Protocol := PROTOCOL_TLS_CLIENT;
-  end
-  else if PurposeIsClientAuth(Purpose) then
-  begin
-    if Protocol = -9999 then
-      Protocol := PROTOCOL_TLS_SERVER;
-  end
-  else
-    raise ESSLValueError.Create(Format(
-      'unsupported purpose: %s', [PythonReprStr(Purpose.Oid)]));
-  Result := TSSLContext.Create(Protocol);
-  try
-    Result.CheckHostname := CheckHostname;
-    if CertReqs <> -9999 then
-      Result.VerifyMode := CertReqs;
-    if CheckHostname then
-      Result.CheckHostname := True;
-    if (Keyfile <> '') and (Certfile = '') then
-      raise ESSLValueError.Create('certfile must be specified');
-    if (Certfile <> '') or (Keyfile <> '') then
-      Result.LoadCertChain(Certfile, Keyfile);
-    if (Cafile <> '') or (Capath <> '') or (Cadata <> '') then
-      Result.LoadVerifyLocations(Cafile, Capath, Cadata)
-    else if Result.VerifyMode <> CERT_NONE then
-      Result.LoadDefaultCerts(Purpose);
-  except
-    Result.Free;
-    raise;
+    SetLength(Buf, Size);
+    Usage := PKeyUsage(DataOf(Buf));
+    Result := CertGetEnhancedKeyUsage(C, Flags, Usage, @Size);
   end;
-  ApplyKeylogEnv(Result);
+  if not Result then
+  begin
+    Code := GetLastOSError;
+    if LongWord(Code) <> CRYPT_E_NOT_FOUND then
+      raise PyWindowsError(Code);
+    Exit;
+  end;
+  for I := 0 to Integer(Usage^.Count) - 1 do
+    if Usage^.Ids[I] <> nil then
+      AddStr(Oids, Usage^.Ids[I]);
 end;
 
+function EnumCertificates(const StoreName: string): TWinCertificates;
+var
+  Store: Pointer;
+  C: PCertContext;
+  Item: TWinCertificate;
+  I: Integer;
+  Seen: Boolean;
+begin
+  Result := nil;
+  Store := OpenStores(StoreName);
+  C := nil;
+  try
+    while True do
+    begin
+      C := CertEnumCertificatesInStore(Store, C);
+      if C = nil then
+        Break;
+      Item.Data := MemToBytes(C^.Data, C^.Size);
+      Item.Encoding := EncodingName(C^.Encoding);
+      Item.TrustAll := not KeyUsage(C,
+        CERT_FIND_PROP_ONLY_ENHKEY_USAGE_FLAG, Item.Trust) and
+        not KeyUsage(C, CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG, Item.Trust);
+      { a set: a certificate of several stores comes once }
+      Seen := False;
+      for I := 0 to High(Result) do
+        if (Length(Result[I].Data) = Length(Item.Data)) and
+          (CompareByte(Result[I].Data[0], Item.Data[0],
+          Length(Item.Data)) = 0) and
+          (Result[I].TrustAll = Item.TrustAll) and
+          (TupleRepr(Result[I].Trust) = TupleRepr(Item.Trust)) then
+          Seen := True;
+      if Seen then
+        Continue;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Item;
+    end;
+  finally
+    if C <> nil then
+      CertFreeCertificateContext(C);
+    CertCloseStore(Store, CERT_CLOSE_STORE_FORCE_FLAG);
+  end;
+end;
 
-function c_signalS(sig: Longint; handler: Pointer): Pointer;
-  cdecl; external 'c' name 'signal';
+function EnumCrls(const StoreName: string): TWinCrls;
+var
+  Store: Pointer;
+  C: PCertContext;
+  Item: TWinCrl;
+  I: Integer;
+  Seen: Boolean;
+begin
+  Result := nil;
+  Store := OpenStores(StoreName);
+  C := nil;
+  while True do
+  begin
+    { the same first fields as a certificate context }
+    C := CertEnumCRLsInStore(Store, C);
+    if C = nil then
+      Break;
+    Item.Data := MemToBytes(C^.Data, C^.Size);
+    Item.Encoding := EncodingName(C^.Encoding);
+    Seen := False;
+    for I := 0 to High(Result) do
+      if (Length(Result[I].Data) = Length(Item.Data)) and
+        (CompareByte(Result[I].Data[0], Item.Data[0],
+        Length(Item.Data)) = 0) then
+        Seen := True;
+    if Seen then
+      Continue;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Item;
+  end;
+  CertCloseStore(Store, CERT_CLOSE_STORE_FORCE_FLAG);
+end;
+{$ENDIF}
 
 initialization
-  c_signalS(13, Pointer(1));
+  InitCriticalSection(LibLock);
+  InitCriticalSection(KeylogLock);
+
+finalization
+  { the library stays: objects may outlive this unit }
+  DoneCriticalSection(KeylogLock);
+  DoneCriticalSection(LibLock);
 
 end.

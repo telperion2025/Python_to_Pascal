@@ -1182,6 +1182,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   loopback sessions recorded from CPython (src/socket_goldens.py);
   32137/32137 checks. socket promoted to solid; the mail, FTP, news,
   telnet, TLS and server ports are to use it.
+  **ssl 2026-12-22**: Ssl rewritten as a translation of Lib/ssl.py and
+  Modules/_ssl.c over OpenSSL: TLS sockets on SocketX, TLS over memory
+  BIOs, certificates, sessions, ALPN, SNI, client certificates,
+  callbacks, Windows stores. The old TSSLStream and WrapFd are gone;
+  use WrapSocket. 1,166 checks, most of them recorded from CPython with
+  three versions of OpenSSL. Now runs on Windows too.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

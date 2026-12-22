@@ -60,7 +60,7 @@ REPO_MODULES = {
     "nntplib": ("Nntplib", "subset", "NNTP client core over stream seam (CAPABILITIES/GROUP/STAT/ARTICLE/OVER/POST); no socket/TLS backend per NOTICE"),
     "imaplib": ("Imaplib", "subset", "IMAP4rev1 client core over stream seam (tagged/untagged/literal responses, APPEND/AUTHENTICATE/FETCH); no socket/TLS backend per NOTICE"),
     "wsgiref": ("Wsgiref", "subset", "Headers/util/handlers over stream seams (WSGI environ, start_response/write machinery, get_environ); no socket server/validate per NOTICE"),
-    "ssl": ("Ssl", "subset", "SSLContext configuration semantics + constants (no TLS handshake backend) per NOTICE"),
+    "ssl": ("Ssl", "subset", "SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3; needs its libraries at run time"),
     "asyncio": ("Asyncio", "subset", "event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE"),
     "multiprocessing": ("Multiprocessing", "subset", "fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE"),
     "curses": ("Curses", "subset", "terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE"),
@@ -174,7 +174,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket""",
+        logging io socket ssl""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses
         email
@@ -183,7 +183,7 @@ for _label, _mods in {
         sqlite3 subprocess threading
         typing wsgiref xml""",
     "experimental": """asyncio curses ftplib gc imaplib importlib locale
-        multiprocessing nntplib poplib smtplib socketserver ssl telnetlib
+        multiprocessing nntplib poplib smtplib socketserver telnetlib
         traceback weakref xmlrpc zipimport""",
 }.items():
     for _m in _mods.split():
@@ -199,7 +199,6 @@ EXPERIMENTAL_WHY = {
     "nntplib": "protocol core over stream seams; no socket/TLS transport wired in",
     "imaplib": "protocol core over stream seams; no socket/TLS transport wired in",
     "xmlrpc": "marshalling + ServerProxy over a transport seam; no HTTP transport",
-    "ssl": "SSLContext configuration only; no TLS handshake; not on Windows",
     "socketserver": "11 checks; POSIX only",
     "telnetlib": "own protocol/VT100 model; tests not CPython-recorded",
     "multiprocessing": "fork context only: no spawn/Pool/Queue; not on Windows",
