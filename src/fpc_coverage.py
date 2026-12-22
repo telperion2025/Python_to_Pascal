@@ -49,7 +49,7 @@ REPO_MODULES = {
     "http": ("Http/HttpClient/HttpServer", "subset", "HTTPStatus/HTTPMethod + cookies (Http); http.client over real sockets and TLS (HttpClient); http.server HTTPServer/ThreadingHTTPServer/BaseHTTPRequestHandler/SimpleHTTPRequestHandler (HttpServer); no http.cookiejar or CGIHTTPRequestHandler per NOTICE"),
     "dbm": ("Dbm", "subset", "dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE"),
     "shelve": ("Dbm", "subset", "Shelf over dumb dbm + Pickle values, writeback cache; 300 CPython session goldens; no BsdDbShelf per NOTICE"),
-    "xmlrpc": ("XmlRpc", "subset", "xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE"),
+    "xmlrpc": ("XmlRpc", "subset", "XmlRpc and XmlRpcServer: client.py and server.py translated: dumps, loads, Transport, SafeTransport, ServerProxy, MultiCall, the servers, documentation and CGI; own XML event parser after expat; struct keys are strings"),
     "ftplib": ("Ftplib", "subset", "FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6"),
     "stat": ("Stat", "subset", "mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE"),
     "signal": ("Signal", "subset", "signalmodule.c translated: handler table, trip/check, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points"),
@@ -175,7 +175,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
@@ -184,14 +184,13 @@ for _label, _mods in {
         sqlite3
         typing wsgiref xml""",
     "experimental": """gc importlib
-        weakref xmlrpc zipimport""",
+        weakref zipimport""",
 }.items():
     for _m in _mods.split():
         MATURITY[_m] = _label
 
 # Why each experimental module is experimental (shown in the doc).
 EXPERIMENTAL_WHY = {
-    "xmlrpc": "marshalling + ServerProxy over a transport seam; no HTTP transport",
     "gc": "counters/thresholds over a no-op collector model",
     "weakref": "explicit-death model (Pascal has no tracing GC)",
     "importlib": "finds and reads modules; cannot execute Python",

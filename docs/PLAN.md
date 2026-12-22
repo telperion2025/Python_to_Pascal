@@ -1281,6 +1281,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   pipes. Now it is translated with spawn, Windows, locks, queues, shared
   memory, pools and managers. 185 programs give the same logs as in CPython.
   Re read freed memory in a class like `[\w]`; found by valgrind and fixed.
+- **xmlrpc to solid** (2026-12-22): XmlRpc could marshal and had no
+  transport. Now client.py is translated with its transports, and server.py
+  is the new unit XmlRpcServer. Under them, XmlEvents translates the part of
+  expat that xmlrpc uses, so that errors have the same text and position.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

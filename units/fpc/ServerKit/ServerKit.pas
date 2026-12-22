@@ -80,7 +80,8 @@ type
     function Wrap(var Sock: TPySocket): TPySocket;
     procedure Note(S: string; const Mark: string = '');
     { reads until the first N bytes are what Verb asks for }
-    function Take(const Verb: string; N: Integer = 0): string;
+    function Take(const Verb: string; N: Integer = 0;
+      const Stop: string = ''): string;
     function Text(const S: string): string;
     procedure Perform(const Op: string);
     procedure RunOps;
@@ -300,7 +301,8 @@ begin
   FLog := FLog + Mark + PythonReprBytes(S);
 end;
 
-function TKitServer.Take(const Verb: string; N: Integer): string;
+function TKitServer.Take(const Verb: string; N: Integer;
+  const Stop: string): string;
 var
   More: string;
   Have: Integer;
@@ -328,6 +330,12 @@ begin
           Have := Pos(#13#10#13#10, FBuf);
           if Have > 0 then
             Inc(Have, 3);
+        end;
+      'until':
+        begin
+          Have := Pos(Stop, FBuf);
+          if Have > 0 then
+            Inc(Have, Length(Stop) - 1);
         end;
     end;
     if Have = 0 then
@@ -384,6 +392,8 @@ begin
       Note(Take(Verb));
     'bytes':
       Note(Take(Verb, StrToInt(Arg)));
+    'until':
+      Note(Take(Verb, 0, Unescape(Arg)));
     'quiet':
       FQuiet := True;
     'tls':

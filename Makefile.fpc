@@ -145,7 +145,10 @@ units=units/fpc/Abc/Abc \
     units/fpc/WaveX/WaveX \
     units/fpc/Weakref/Weakref \
     units/fpc/Wsgiref/Wsgiref \
+    units/fpc/XmlRpc/XmlEvents \
     units/fpc/XmlRpc/XmlRpc \
+    units/fpc/XmlRpc/XmlRpcValues \
+    units/fpc/XmlRpcServer/XmlRpcServer \
     units/fpc/ZipApp/ZipApp \
     units/fpc/ZipFileX/ZipFileX \
     units/fpc/ZipImport/ZipImport \
@@ -296,6 +299,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Weakref \
     -Fu./units/fpc/Wsgiref \
     -Fu./units/fpc/XmlRpc \
+    -Fu./units/fpc/XmlRpcServer \
     -Fu./units/fpc/ZipApp \
     -Fu./units/fpc/ZipFileX \
     -Fu./units/fpc/ZipImport \
