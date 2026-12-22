@@ -788,6 +788,64 @@ begin
     Result[High(List) - I] := List[I];
 end;
 
+{ from the frame of a procedure to that of its caller, with the address where
+  the caller goes on }
+procedure NextFrame(var Frame: Pointer; out Address: CodePointer);
+begin
+  {$IFDEF CPUAARCH64}
+  { get_caller_addr() of FPC 3.2.2 is one frame too far }
+  Address := PPointer(Frame)[1];
+  Frame := PPointer(Frame)^;
+  {$ELSE}
+  Address := get_caller_addr(Frame);
+  Frame := get_caller_frame(Frame);
+  {$ENDIF}
+end;
+
+{$IFDEF CPUAARCH64}
+{ ... and so the run-time library misses the call before the procedure that
+  raises an exception. This finds it, while the stack is still there. }
+var
+  OldRaiseProc: TExceptProc;
+
+procedure AddMissingFrame(Obj: TObject; Addr: CodePointer; FrameCount:
+  LongInt; Frames: PCodePointer);
+var
+  P: PExceptObject;
+  Frame: Pointer;
+  Address, Before: CodePointer;
+  List: PCodePointer;
+  Count: Integer;
+begin
+  P := RaiseList;
+  if (P <> nil) and (P^.Framecount > 0) then
+  begin
+    Frame := get_frame;
+    Address := nil;
+    Count := 0;
+    repeat
+      Before := Address;
+      NextFrame(Frame, Address);
+      Inc(Count);
+    until (Address = nil) or (Frame = nil) or (Address = P^.Frames[0]) or
+      (Count > 100);
+    if (Address = P^.Frames[0]) and (Before <> nil) then
+    begin
+      List := GetMem((P^.Framecount + 1) * SizeOf(CodePointer));
+      List[0] := Before;
+      Move(P^.Frames^, List[1], P^.Framecount * SizeOf(CodePointer));
+      FreeMem(P^.Frames);
+      P^.Frames := List;
+      Inc(P^.Framecount);
+      Frames := List;
+      FrameCount := P^.Framecount;
+    end;
+  end;
+  if OldRaiseProc <> nil then
+    OldRaiseProc(Obj, Addr, FrameCount, Frames);
+end;
+{$ENDIF}
+
 { the calls above Frame, which is that of a procedure of this unit }
 function StackAbove(Frame: Pointer; Limit: Integer): TStackSummary;
 var
@@ -798,8 +856,7 @@ var
 begin
   Addresses := nil;
   Count := 0;
-  Address := get_caller_addr(Frame);
-  Frame := get_caller_frame(Frame, Address);
+  NextFrame(Frame, Address);
   while (Address <> nil) and (Count < RaiseMaxFrameCount) do
   begin
     if Count = Length(Addresses) then
@@ -808,7 +865,7 @@ begin
     Inc(Count);
     if Frame = nil then
       Break;
-    get_caller_stackinfo(Frame, Address);
+    NextFrame(Frame, Address);
   end;
   if Count = 0 then
     Exit(nil);
@@ -1777,6 +1834,10 @@ initialization
   InitCriticalSection(InfoLock);
   if RaiseMaxFrameCount < 1000 then
     RaiseMaxFrameCount := 1000;
+  {$IFDEF CPUAARCH64}
+  OldRaiseProc := RaiseProc;
+  RaiseProc := @AddMissingFrame;
+  {$ENDIF}
 
 finalization
   DoneCriticalSection(InfoLock);

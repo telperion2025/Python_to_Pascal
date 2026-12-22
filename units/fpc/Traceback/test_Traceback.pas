@@ -469,7 +469,7 @@ begin
   end;
   NewDir;
   Units := ExpandFileName(ExtractFilePath(ExpandFileName(Source)) + '..');
-  if not RunCommand(Exe, ['-gw3', '-B', '-Fu' + Units + '/*', '-FE' + Dir,
+  if not RunCommand(Exe, ['-P' + {$I %FPCTARGETCPU%}, '-gw3', '-B', '-Fu' + Units + '/*', '-FE' + Dir,
     '-FU' + Dir, Source], Text, [poStderrToOutPut, poNoConsole]) then
   begin
     CheckStr('', Copy(Text, Length(Text) - 600, 601),

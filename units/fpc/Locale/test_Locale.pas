@@ -477,6 +477,7 @@ end;
 
 function DoStep(const Verb: string; const A: TStringArray): string;
 var
+  Order: Integer;
   Text, Name: string;
 begin
   Result := '';
@@ -519,11 +520,10 @@ begin
     'windows': Result := WindowsLocale(StrToInt('$' + Text));
     'coll':
       begin
-        Result := '0';
-        case StrColl(Text, KitArg(A, 1)) of
-          Low(Integer)..-1: Result := '-1';
-          1..High(Integer): Result := '1';
-        end;
+        { not "case" with these wide ranges, which FPC 3.2.2 gets wrong on
+          64-bit ARM }
+        Order := StrColl(Text, KitArg(A, 1));
+        Result := IntToStr(Ord(Order > 0) - Ord(Order < 0));
       end;
     'sort': Result := Sorted(Copy(A));
     'xfrm': Result := StrXfrm(Text);
