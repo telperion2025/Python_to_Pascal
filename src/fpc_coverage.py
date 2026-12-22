@@ -57,7 +57,7 @@ REPO_MODULES = {
     "threading": ("Threading", "subset", "translation of threading.py over the _thread primitives (lock, RLock, _local); method targets; no settrace/setprofile or fork support"),
     "smtplib": ("Smtplib", "subset", "SMTP, SMTP_SSL, STARTTLS and LMTP over real sockets, AUTH, sendmail and send_message; multipart messages are not taken apart"),
     "poplib": ("Poplib", "subset", "POP3 over sockets, POP3_SSL and STLS over Ssl, every command, APOP, capabilities, timeouts, debug output; CPython goldens against a scripted server"),
-    "nntplib": ("Nntplib", "subset", "NNTP client core over stream seam (CAPABILITIES/GROUP/STAT/ARTICLE/OVER/POST); no socket/TLS backend per NOTICE"),
+    "nntplib": ("Nntplib", "subset", "NNTP, NNTP_SSL and STARTTLS over real sockets, every command, overviews, posting, decode_header"),
     "imaplib": ("Imaplib", "subset", "IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log"),
     "wsgiref": ("Wsgiref", "subset", "Headers/util/handlers over stream seams (WSGI environ, start_response/write machinery, get_environ); no socket server/validate per NOTICE"),
     "ssl": ("Ssl", "subset", "SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3; needs its libraries at run time"),
@@ -174,7 +174,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses
         email
@@ -183,7 +183,7 @@ for _label, _mods in {
         sqlite3 subprocess
         typing wsgiref xml""",
     "experimental": """asyncio curses gc importlib locale
-        multiprocessing nntplib socketserver telnetlib
+        multiprocessing socketserver telnetlib
         traceback weakref xmlrpc zipimport""",
 }.items():
     for _m in _mods.split():
@@ -193,7 +193,6 @@ for _label, _mods in {
 EXPERIMENTAL_WHY = {
     "asyncio": "event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows",
     "curses": "terminfo engine only: no terminal or window backend",
-    "nntplib": "protocol core over stream seams; no socket/TLS transport wired in",
     "xmlrpc": "marshalling + ServerProxy over a transport seam; no HTTP transport",
     "socketserver": "11 checks; POSIX only",
     "telnetlib": "own protocol/VT100 model; tests not CPython-recorded",

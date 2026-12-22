@@ -1213,6 +1213,9 @@ required before breadth elsewhere but may be revisited when scheduled.
 - **imaplib to solid** (2026-12-22): Imaplib connects by itself, has
   IMAP4_SSL and STARTTLS, and every command of the module; goldens from
   CPython 3.12 against the scripted server.
+- **nntplib to solid** (2026-12-22): Nntplib connects by itself, has
+  NNTP_SSL and STARTTLS, and every command of the module; goldens from
+  CPython 3.12 against the scripted server.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

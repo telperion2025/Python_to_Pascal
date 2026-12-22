@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 93 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 94 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 17 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 13 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 12 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -136,7 +136,7 @@ Total inventoried public module names: **212**.
 | `multiprocessing` | subset | experimental | Multiprocessing | fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `netrc` | subset | solid | Netrc | lexer + machine/default/macdef + security check; numeric-uid owner messages | units/fpc + per-unit NOTICE/header |
 | `nis` | out of scope | — | — | not currently targeted | curated scope |
-| `nntplib` | subset | experimental | Nntplib | NNTP client core over stream seam (CAPABILITIES/GROUP/STAT/ARTICLE/OVER/POST); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `nntplib` | subset | solid | Nntplib | NNTP, NNTP_SSL and STARTTLS over real sockets, every command, overviews, posting, decode_header | units/fpc + per-unit NOTICE/header |
 | `nt` | out of scope | — | — | not currently targeted | curated scope |
 | `ntpath` | subset | solid | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
 | `nturl2path` | subset | solid | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -260,7 +260,6 @@ Total inventoried public module names: **212**.
 | `importlib` | finds and reads modules; cannot execute Python |
 | `locale` | C/POSIX locale only |
 | `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |
-| `nntplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `socketserver` | 11 checks; POSIX only |
 | `telnetlib` | own protocol/VT100 model; tests not CPython-recorded |
 | `traceback` | formats explicit frame records; cannot capture a live stack |
