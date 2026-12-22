@@ -1216,6 +1216,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   server (src/httpclient_goldens.py); ServerKit reads HTTP heads and
   hides its port in what it records. The stream-only response core left
   Http, with its tests. http stays usable until http.server is in.
+- **wsgiref to solid** (2026-12-22): Wsgiref rewritten as a
+  translation of Lib/wsgiref, replacing the behaviour port: util,
+  headers, handlers (BaseHandler, SimpleHandler, BaseCGIHandler,
+  CGIHandler, IISCGIHandler), simple_server (WSGIServer and
+  WSGIRequestHandler over HttpServer, make_server, demo_app) and the
+  validate middleware with its warnings. 241 CPython steps
+  (src/wsgiref_goldens.py): in-memory handlers, a real server over a
+  socket, and CGI in a child that the Pascal runner plays by re-running
+  itself.
 - **subprocess to solid** (2026-12-22): Subprocess rewritten as a
   translation of Lib/subprocess.py, replacing the TProcess wrapper: Popen
   with _get_handles/_execute_child for POSIX (fork, then child_exec of
