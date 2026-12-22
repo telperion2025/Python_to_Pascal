@@ -24,9 +24,15 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
+<<<<<<< HEAD
 | solid | 94 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 17 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 12 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+=======
+| solid | 91 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 16 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| experimental | 16 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+>>>>>>> origin/main
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -65,7 +71,7 @@ Total inventoried public module names: **212**.
 | `collections` | subset | solid | CollectionsX | deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations | units/fpc + per-unit NOTICE/header |
 | `colorsys` | full | solid | ColorSys | all six conversions + constants; out-param tuple returns | units/fpc + per-unit NOTICE/header |
 | `compileall` | out of scope | — | — | not currently targeted | curated scope |
-| `concurrent` | subset | usable | Futures | ThreadPoolExecutor/Future/wait/as_completed; no ProcessPoolExecutor | units/fpc + per-unit NOTICE/header |
+| `concurrent` | subset | solid | Futures | translation of futures/_base.py and thread.py over Threading: Future, wait, as_completed, map, ThreadPoolExecutor; method callables; no ProcessPoolExecutor | units/fpc + per-unit NOTICE/header |
 | `configparser` | subset | solid | ConfigParserX | parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `contextlib` | subset | solid | ContextLib | ExitStack/closing/suppress/nullcontext/chdir; 1500 CPython ExitStack goldens; no generator CMs/async/redirects; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `contextvars` | subset | solid | ContextVars | ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE | units/fpc + per-unit NOTICE/header |
