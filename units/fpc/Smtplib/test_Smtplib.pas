@@ -1,14 +1,18 @@
 program test_Smtplib;
 
-{ Console test runner for Smtplib. Expected values from
-  real CPython 3.12 smtplib probed 2026-12-13 over
-  scripted fake-server streams.
+{ Console test runner for Smtplib. The steps in smtplib_goldens.inc talk
+  to the scripted server of ServerKit, as src/smtplib_goldens.py did in
+  real CPython 3.12. The cases over a TStream, further down, are from
+  CPython 3.12 too, probed 2026-12-13.
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, PyTypes, StringX, Smtplib;
+uses {$IFDEF UNIX} cthreads, {$ENDIF} SysUtils, Classes, PyTypes, PyErrors,
+  StringX, SocketX, Ssl, TestKit, ServerKit, Smtplib;
+
+{$I smtplib_goldens.inc}
+
 var Acc: string;
-var PassCount, FailCount: Integer;
 var Cli: TSMTPClient;
 var Ctrl: TStringStream;
 var SentStream: TStringStream;
@@ -122,7 +126,7 @@ begin
     else if V = 13 then Result := Result + '\r'
     else if V = 9 then Result := Result + '\t'
     else if (V >= 32) and (V < 127) then Result := Result + Chr(V)
-    else Result := Result + Format('\x%02x', [V]);
+    else Result := Result + '\x' + LowerCase(IntToHex(V, 2));
   end;
   Result := Result + Q;
 end;
@@ -145,6 +149,239 @@ begin
       IntToStr(R.Codes[J]) + ', ' + BytesReprOf(R.Msgs[J]) + ')';
   end;
   Result := Result + '}';
+end;
+
+type
+  THelper = class
+    Answer: string;
+    procedure Print(const Line: string);
+    { an authobject that prints the challenge }
+    function Auth(const Challenge: TByteArray; HasChallenge: Boolean;
+      out Resp: string): Boolean;
+  end;
+
+var
+  Smtp: TSMTPClient;
+  Helper: THelper;
+  Checking, Strict: TSSLContext;
+
+{ the port and the time are different every time }
+procedure THelper.Print(const Line: string);
+var
+  S: string;
+begin
+  S := StringReplace(Line, IntToStr(KitPort), '<port>', []);
+  if (Length(S) > 16) and (S[1] in ['0'..'9']) and (S[3] = ':') and
+    (S[6] = ':') and (S[9] = '.') and (S[16] = ' ') then
+    S := '<time> ' + Copy(S, 17, MaxInt);
+  KitPrint(S);
+end;
+
+function THelper.Auth(const Challenge: TByteArray; HasChallenge: Boolean;
+  out Resp: string): Boolean;
+var
+  S: string;
+begin
+  S := '';
+  SetString(S, PAnsiChar(Challenge), Length(Challenge));
+  if HasChallenge then
+    KitPrint('challenge ' + PythonReprBytes(S))
+  else
+    KitPrint('challenge -');
+  Resp := Answer;
+  Result := HasChallenge or (Answer <> '-');
+end;
+
+function ContextOf(const Kind: string): TSSLContext;
+begin
+  case Kind of
+    'check': Result := Checking;
+    'strict': Result := Strict;
+  else
+    Result := nil;
+  end;
+end;
+
+{ 'a;b' to a list }
+function Listed(const S: string): TStringArray;
+begin
+  Result := nil;
+  if S <> '' then
+    Result := S.Split([';']);
+end;
+
+function StateText: string;
+begin
+  Result := Format('(%s, %s, %s, %s, %s, %s)', [
+    PythonReprBytes(Smtp.HeloResp), PythonReprBytes(Smtp.EhloResp),
+    KitBool(Smtp.DoesEsmtp), Smtp.FeaturesRepr,
+    PythonReprStr(Smtp.CommandEncoding), KitBool(Smtp.Sock = nil)]);
+end;
+
+procedure Drop;
+var
+  Was: TSMTPClient;
+begin
+  Was := Smtp;
+  Smtp := nil;
+  Was.Free;
+end;
+
+function MakeClient(const Verb: string; const A: TStringArray): TSMTPClient;
+const
+  ME = 'me.example.com';
+var
+  Host: string;
+  Timeout: Double;
+begin
+  Host := KitArg(A, 0, '127.0.0.1');
+  Timeout := StrToFloat(KitArg(A, 1, '20'));
+  case Verb of
+    'connect':
+      Result := TSMTPClient.Create(Host, KitPort, ME, Timeout);
+    'connectssl':
+      Result := TSMTPSSLClient.Create(Host, KitPort, ME, Timeout,
+        ContextOf(KitArg(A, 2)));
+    'lmtp':
+      Result := TLMTPClient.Create(Host, KitPort, ME, Timeout);
+    'lmtppath':
+      Result := TLMTPClient.Create(KitPath, 0, ME);
+  else
+    case KitArg(A, 0) of
+      'ssl': Result := TSMTPSSLClient.Create('', 0, ME, Timeout);
+      'lmtp': Result := TLMTPClient.Create('', 0, ME, Timeout);
+    else
+      Result := TSMTPClient.Create('', 0, ME, Timeout);
+    end;
+  end;
+  Result.OnDebug := @Helper.Print;
+end;
+
+function Handle(const Verb: string; const A: TStringArray): string;
+var
+  A0, A1, A2, A3, A4: string;
+begin
+  Result := '';
+  A0 := KitArg(A, 0);
+  A1 := KitArg(A, 1);
+  A2 := KitArg(A, 2);
+  A3 := KitArg(A, 3);
+  A4 := KitArg(A, 4);
+  case Verb of
+    '':
+      Drop;
+    'connect', 'connectssl', 'lmtp', 'lmtppath', 'new':
+      begin
+        Drop;
+        Smtp := MakeClient(Verb, A);
+        Result := 'ok';
+      end;
+    'dial':
+      Result := ReplyRepr(Smtp.Connect(KitArg(A, 0, '127.0.0.1'), KitPort));
+    'dialtext':
+      Result := ReplyRepr(Smtp.Connect('127.0.0.1:' + IntToStr(KitPort)));
+    'dialfrom':
+      Result := ReplyRepr(Smtp.ConnectFrom('127.0.0.1', KitPort,
+        InetAddr('127.0.0.1', 0)));
+    'dialraw': Result := ReplyRepr(Smtp.Connect(A0));
+    'debug': Smtp.SetDebuglevel(StrToInt(A0));
+    'state': Result := StateText;
+    'ehlo': Result := ReplyRepr(Smtp.Ehlo(A0));
+    'helo': Result := ReplyRepr(Smtp.Helo(A0));
+    'has_extn': Result := KitBool(Smtp.HasExtn(A0));
+    'needed': Smtp.EhloOrHeloIfNeeded;
+    'mail': Result := ReplyRepr(Smtp.Mail(A0, Listed(A1)));
+    'rcpt': Result := ReplyRepr(Smtp.Rcpt(A0, Listed(A1)));
+    'data': Result := ReplyRepr(Smtp.Data(A0));
+    'databytes': Result := ReplyRepr(Smtp.Data(StrToBytesS2(A0)));
+    'verify': Result := ReplyRepr(Smtp.Verify(A0));
+    'expn': Result := ReplyRepr(Smtp.Expn(A0));
+    'help': Result := PythonReprBytes(Smtp.Help(A0));
+    'noop': Result := ReplyRepr(Smtp.Noop);
+    'rset': Result := ReplyRepr(Smtp.Rset);
+    'quietrset': Smtp.RsetQuiet;
+    'docmd': Result := ReplyRepr(Smtp.Docmd(A0, A1));
+    'login':
+      Result := ReplyRepr(Smtp.Login(A0, A1, KitArg(A, 2, '1') = '1'));
+    'auth':
+      begin
+        Helper.Answer := A1;
+        Result := ReplyRepr(Smtp.Auth(A0, @Helper.Auth));
+      end;
+    'starttls': Result := ReplyRepr(Smtp.StartTls(ContextOf(A0)));
+    'sendmail':
+      Result := RefusedRepr(Smtp.SendMail(A0, Listed(A1), A2, Listed(A3),
+        Listed(A4)));
+    'sendone': Result := RefusedRepr(Smtp.SendMail(A0, A1, A2));
+    'sendbytes':
+      Result := RefusedRepr(Smtp.SendMail(A0, Listed(A1),
+        StrToBytesS2(A2)));
+    'sendmessage':
+      Result := RefusedRepr(Smtp.SendMessage(A0, A1, Listed(A2),
+        Listed(A3), Listed(A4)));
+    'quit': Result := ReplyRepr(Smtp.Quit);
+    'exit': Smtp.CloseWithQuit;
+    'close': Smtp.Close;
+    'quoteaddr':
+      Result := '(' + PythonReprStr(SmtpQuoteAddr(A0)) + ', ' +
+        PythonReprStr(SmtpAddrOnly(A0)) + ')';
+    'quotedata':
+      Result := '(' + PythonReprStr(SmtpQuotedata(A0)) + ', ' +
+        PythonReprStr(SmtpFixEols(A0)) + ', ' +
+        PythonReprBytes(SmtpQuotePeriods(A0)) + ')';
+  else
+    Result := 'unknown verb';
+  end;
+end;
+
+{ Python names binascii.Error just Error }
+function ErrorText(E: Exception): string;
+begin
+  Result := '';
+  if E.ClassName = 'EBinasciiError' then
+    Result := 'Error: ' + E.Message;
+end;
+
+{ addresses that are not ASCII, where CPython with the default policy has
+  an error; and what the constructor finds out about this computer }
+procedure TestOwn;
+const
+  OWN_STEPS: array[0..2] of TKitStep = (
+    (C: 'server|send 220 hi\r\n'#10'line'#10 +
+      'send 250-mx\r\n250 SMTPUTF8\r\n'#10'line'#10'send 250 ok\r\n'#10 +
+      'line'#10'send 250 ok\r\n'#10'line'#10'send 354 go\r\n'#10'dot'#10 +
+      'send 250 done\r\n'; R: ''),
+    (C: 'connect'; R: 'ok'),
+    (C: 'sendmessage|From: \xc3\xa9@x\nTo: b@x\n\nbody'; R: '{}')
+  );
+  OWN_END: array[0..0] of TKitStep = (
+    (C: 'end'; R: 'b''ehlo me.example.com\r\n'''#10 +
+      'b''mail FROM:<\xc3\xa9@x> SMTPUTF8 BODY=8BITMIME\r\n'''#10 +
+      'b''rcpt TO:<b@x>\r\n'''#10'b''data\r\n'''#10 +
+      'b''From: \xc3\xa9@x\r\nTo: b@x\r\n\r\nbody\r\n.\r\n''')
+  );
+var
+  C: TSMTPClient;
+begin
+  KitRun(OWN_STEPS, @Handle);
+  KitRun(OWN_END, @Handle);
+  C := TSMTPClient.Create;
+  Check((Pos('.', C.LocalHostname) > 0) or (C.LocalHostname[1] = '['),
+    'local host name ' + C.LocalHostname);
+  C.Free;
+end;
+
+procedure RunGoldens;
+begin
+  DefaultFormatSettings.DecimalSeparator := '.';
+  Helper := THelper.Create;
+  Checking := CreateDefaultContext(PurposeServerAuth, '', '', KitCaCert);
+  Strict := CreateDefaultContext;
+  KitRun(STEPS, @Handle, @ErrorText);
+  TestOwn;
+  Strict.Free;
+  Checking.Free;
+  Helper.Free;
 end;
 
 begin
@@ -567,6 +804,7 @@ begin
     SentStream.Free;
   Chk(Acc, 'welcome 220 b''ready''' + Chr(10) + 'ERR SMTPServerDisconnected Connection unexpectedly closed' + Chr(10) + 'sent 65686c6f206d79686f73742e6578616d706c652e636f6d0d0a');
   Acc := '';
+  RunGoldens;
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

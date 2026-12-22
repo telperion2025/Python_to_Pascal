@@ -20,7 +20,8 @@ unit Mailbox;
   header/body split for non-multipart messages (headerRE, unix-from
   and misplaced-envelope handling, missing-separator and
   continuation defects, Compat32.header_source_parse) and
-  BytesGenerator flattening with maxheaderlen=0 (Compat32._fold over
+  BytesGenerator flattening, by default with maxheaderlen=0 as mailbox
+  has it, or folding headers as smtplib does (Compat32._fold over
   email.header.Header.encode with its _ValueFormatter/_Accumulator
   line handling, the embedded-header check, from-mangling and the
   universal-newline _write_lines).
@@ -173,6 +174,11 @@ type
     { BytesGenerator(fp, MangleFrom, 0).flatten(msg, UnixFrom) }
     function Flatten(MangleFrom: Boolean = False;
       UnixFrom: Boolean = False): string;
+    { BytesGenerator(fp, MangleFrom, MaxHeaderLen).flatten(msg, UnixFrom,
+      linesep=Eol): headers are folded to MaxHeaderLen, 0 for no limit.
+      BytesGenerator(fp) of a compat32 message mangles and folds at 78. }
+    function FlattenFolded(MangleFrom, UnixFrom: Boolean;
+      MaxHeaderLen: Integer; const Eol: string = #10): string;
     function AsBytes: TByteArray;
     { as_string(unixfrom) through the bytes flattening (see header) }
     function AsString(UnixFrom: Boolean = False): string;
@@ -2234,7 +2240,7 @@ begin
 end;
 
 { ------------------------------------------------------------------ }
-{ flattening (BytesGenerator, maxheaderlen=0)                         }
+{ flattening (BytesGenerator)                                         }
 { ------------------------------------------------------------------ }
 
 function HasHighBytes(const S: string): Boolean;
@@ -2278,8 +2284,9 @@ type
   end;
 
   { email.header._ValueFormatter with its _Accumulator, for us-ascii
-    chunks and an unlimited line length }
+    chunks }
   TValueFormatter = record
+    MaxLen: Integer;
     Lines: TStringArray;
     Parts: array of TFwsPart;
     InitialSize: Integer;
@@ -2341,6 +2348,59 @@ begin
   F.InitialSize := 0;
 end;
 
+{ _append_chunk: the best split point is after the last ';', else after
+  the last ',', else before the last space, else before the last tab }
+procedure VFAppendChunk(var F: TValueFormatter; const Fws, Part: string);
+const
+  SPLIT_CHARS: array[0..3] of Char = (';', ',', ' ', #9);
+var
+  C, I, J, Split: Integer;
+  Last: TFwsPart;
+  S: string;
+begin
+  VFPush(F, Fws, Part);
+  if VFLen(F) <= F.MaxLen then
+    Exit;
+  Split := 0;
+  for C := 0 to High(SPLIT_CHARS) do
+  begin
+    for I := High(F.Parts) downto 1 do
+    begin
+      S := F.Parts[I].Fws;
+      if (C >= 2) and (S <> '') and (S[1] = SPLIT_CHARS[C]) then
+        Split := I;
+      S := F.Parts[I - 1].Part;
+      if (S <> '') and (S[Length(S)] = SPLIT_CHARS[C]) then
+        Split := I;
+      if Split > 0 then
+        Break;
+    end;
+    if Split > 0 then
+      Break;
+  end;
+  if Split = 0 then
+  begin
+    { there is none, on a long first line; leave the name of the header on
+      a line by itself }
+    Last := F.Parts[High(F.Parts)];
+    SetLength(F.Parts, Length(F.Parts) - 1);
+    if F.InitialSize > 0 then
+    begin
+      VFNewline(F);
+      if Last.Fws = '' then
+        Last.Fws := ' ';
+    end;
+    VFPush(F, Last.Fws, Last.Part);
+    Exit;
+  end;
+  S := '';
+  for J := 0 to Split - 1 do
+    S := S + F.Parts[J].Fws + F.Parts[J].Part;
+  AppendStr(F.Lines, S);
+  Delete(F.Parts, 0, Split);
+  F.InitialSize := 0;
+end;
+
 { _ascii_split: re.split("([ \t]+)", fws+string) in (fws, part) pairs }
 procedure VFAsciiSplit(var F: TValueFormatter; const Fws, S: string);
 var
@@ -2376,13 +2436,14 @@ begin
   I := 0;
   while I + 1 <= High(Pieces) do
   begin
-    VFPush(F, Pieces[I], Pieces[I + 1]);
+    VFAppendChunk(F, Pieces[I], Pieces[I + 1]);
     Inc(I, 2);
   end;
 end;
 
-{ Header(value, header_name=name).encode(linesep='\n', maxlinelen=0) }
-function HeaderEncode(const Name, Value: string): string;
+{ Header(value, header_name=name).encode(linesep=Eol, maxlinelen=MaxLen) }
+function HeaderEncode(const Name, Value: string; MaxLen: Integer;
+  const Eol: string): string;
 var
   F: TValueFormatter;
   Lines: TStringArray;
@@ -2393,6 +2454,9 @@ begin
   F.Lines := nil;
   F.Parts := nil;
   F.InitialSize := Length(Name) + 2;
+  F.MaxLen := MaxLen;
+  if MaxLen = 0 then
+    F.MaxLen := 1000000;
   Lines := PySplitLines(Value);
   if Length(Lines) > 0 then
     VFAsciiSplit(F, '', Lines[0])
@@ -2413,7 +2477,7 @@ begin
   for I := 0 to High(F.Lines) do
   begin
     if I > 0 then
-      Result := Result + #10;
+      Result := Result + Eol;
     Result := Result + F.Lines[I];
   end;
   { _embedded_header = re.compile(r'\n[^ \t]+:') }
@@ -2472,20 +2536,21 @@ begin
   Result := Result + Q;
 end;
 
-{ Compat32.fold_binary(name, value) with linesep '\n', then
+{ Compat32.fold_binary(name, value) with linesep Eol, then
   BytesGenerator._write_headers' verify_generated_headers check }
-function FoldHeader(const Name, Value: string): string;
+function FoldHeader(const Name, Value: string; MaxLen: Integer;
+  const Eol: string): string;
 var
   Body: string;
   I: Integer;
   Bad: Boolean;
 begin
   if HasHighBytes(Value) then
-    Result := Name + ': ' + Value + #10
+    Result := Name + ': ' + Value + Eol
   else
-    Result := Name + ': ' + HeaderEncode(Name, Value) + #10;
+    Result := Name + ': ' + HeaderEncode(Name, Value, MaxLen, Eol) + Eol;
   { NEWLINE_WITHOUT_FWSP_BYTES = \r\n[^ \t]|\r[^ \n\t]|\n[^ \t] }
-  Body := Copy(Result, 1, Length(Result) - 1);
+  Body := Copy(Result, 1, Length(Result) - Length(Eol));
   Bad := False;
   for I := 1 to Length(Body) - 1 do
     if ((Body[I] = #13) and (Body[I + 1] = #10) and (I + 2 <= Length(Body))
@@ -2518,8 +2583,8 @@ begin
   end;
 end;
 
-{ Generator._write_lines with _NL = '\n' }
-function WriteLines(const S: string): string;
+{ Generator._write_lines with _NL = Eol }
+function WriteLines(const S, Eol: string): string;
 var
   Parts: TStringArray;
   I, Start, N: Integer;
@@ -2549,12 +2614,12 @@ begin
   end;
   AppendStr(Parts, Copy(S, Start, MaxInt));
   for I := 0 to High(Parts) - 1 do
-    Result := Result + Parts[I] + #10;
+    Result := Result + Parts[I] + Eol;
   Result := Result + Parts[High(Parts)];
 end;
 
-function FlattenMsg(Msg: TMailboxMessage; MangleFrom,
-  UnixFrom: Boolean): string;
+function FlattenMsg(Msg: TMailboxMessage; MangleFrom, UnixFrom: Boolean;
+  MaxLen: Integer = 0; const Eol: string = #10): string;
 var
   Body, Payload, Head, UFrom: string;
   I: Integer;
@@ -2567,7 +2632,7 @@ begin
       UFrom := Msg.FUnixFrom;
     if UFrom = '' then
       UFrom := 'From nobody ' + CtimeNow;
-    Result := UFrom + #10;
+    Result := UFrom + Eol;
   end;
   { _dispatch -> _handle_text into the body buffer first }
   Body := '';
@@ -2582,12 +2647,13 @@ begin
       if HasHighBytes(Msg.FPayload) then
         Msg.FPayload := Payload;
     end;
-    Body := WriteLines(Payload);
+    Body := WriteLines(Payload, Eol);
   end;
   Head := '';
   for I := 0 to High(Msg.FHeaders) do
-    Head := Head + FoldHeader(Msg.FHeaders[I].Name, Msg.FHeaders[I].Value);
-  Result := Result + Head + #10 + Body;
+    Head := Head + FoldHeader(Msg.FHeaders[I].Name, Msg.FHeaders[I].Value,
+      MaxLen, Eol);
+  Result := Result + Head + Eol + Body;
 end;
 
 { ------------------------------------------------------------------ }
@@ -2913,6 +2979,12 @@ end;
 function TMailboxMessage.Flatten(MangleFrom, UnixFrom: Boolean): string;
 begin
   Result := FlattenMsg(Self, MangleFrom, UnixFrom);
+end;
+
+function TMailboxMessage.FlattenFolded(MangleFrom, UnixFrom: Boolean;
+  MaxHeaderLen: Integer; const Eol: string): string;
+begin
+  Result := FlattenMsg(Self, MangleFrom, UnixFrom, MaxHeaderLen, Eol);
 end;
 
 function TMailboxMessage.AsBytes: TByteArray;

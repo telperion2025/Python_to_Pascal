@@ -55,7 +55,7 @@ REPO_MODULES = {
     "signal": ("Signal", "subset", "signalmodule.c translated: handler table, trip/check, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points"),
     "os": ("Os", "subset", "posix subset: environ/cwd/mkdir/link/scandir/access/fd-I/O/ids/urandom/times per NOTICE; no fork/exec/walk"),
     "threading": ("Threading", "subset", "translation of threading.py over the _thread primitives (lock, RLock, _local); method targets; no settrace/setprofile or fork support"),
-    "smtplib": ("Smtplib", "subset", "SMTP client core over stream seam (EHLO/AUTH/sendmail); no socket/TLS/LMTP backend per NOTICE"),
+    "smtplib": ("Smtplib", "subset", "SMTP, SMTP_SSL, STARTTLS and LMTP over real sockets, AUTH, sendmail and send_message; multipart messages are not taken apart"),
     "poplib": ("Poplib", "subset", "POP3 over sockets, POP3_SSL and STLS over Ssl, every command, APOP, capabilities, timeouts, debug output; CPython goldens against a scripted server"),
     "nntplib": ("Nntplib", "subset", "NNTP client core over stream seam (CAPABILITIES/GROUP/STAT/ARTICLE/OVER/POST); no socket/TLS backend per NOTICE"),
     "imaplib": ("Imaplib", "subset", "IMAP4rev1 client core over stream seam (tagged/untagged/literal responses, APPEND/AUTHENTICATE/FETCH); no socket/TLS backend per NOTICE"),
@@ -174,7 +174,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib""",
+        logging io socket ssl threading poplib smtplib""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses
         email
@@ -183,7 +183,7 @@ for _label, _mods in {
         sqlite3 subprocess
         typing wsgiref xml""",
     "experimental": """asyncio curses ftplib gc imaplib importlib locale
-        multiprocessing nntplib smtplib socketserver telnetlib
+        multiprocessing nntplib socketserver telnetlib
         traceback weakref xmlrpc zipimport""",
 }.items():
     for _m in _mods.split():
@@ -194,7 +194,6 @@ EXPERIMENTAL_WHY = {
     "asyncio": "event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows",
     "curses": "terminfo engine only: no terminal or window backend",
     "ftplib": "protocol core over stream seams; no socket/TLS transport wired in",
-    "smtplib": "protocol core over stream seams; no socket/TLS transport wired in",
     "nntplib": "protocol core over stream seams; no socket/TLS transport wired in",
     "imaplib": "protocol core over stream seams; no socket/TLS transport wired in",
     "xmlrpc": "marshalling + ServerProxy over a transport seam; no HTTP transport",
@@ -216,6 +215,7 @@ SUPPORT_UNITS = [
     ("NetX + NetXSockets", "usable", "portable address and connection model with an in-memory and a TCP transport"),
     ("StreamX", "usable", "small in-memory byte buffer behind NetX and TelnetX"),
     ("TestKit", "internal", "test assertions used by every runner"),
+    ("EmailAddr", "email (part)", "parseaddr, getaddresses and formataddr, with the strict parsing"),
     ("ServerKit", "internal", "scripted server for network client tests"),
     ("BigNum", "usable", "arbitrary-precision integers behind int/Fraction/Pickle"),
     ("FormatX", "usable", "string builder + %-formatting subset"),

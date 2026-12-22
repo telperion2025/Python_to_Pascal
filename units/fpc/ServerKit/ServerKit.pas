@@ -30,8 +30,10 @@ type
 { runs Steps, counts in PassCount and FailCount of TestKit }
 procedure KitRun(const Steps: array of TKitStep; Handler: TKitHandler;
   ErrorText: TKitErrorText = nil);
-{ the port of the running server }
+{ the port of the running server, -1 without one }
 function KitPort: Integer;
+{ the path of the running server, when it has a Unix socket }
+function KitPath: string;
 { adds a line to what the current step prints }
 procedure KitPrint(const Line: string);
 { the certificate that signed the server's, in PEM }
@@ -75,7 +77,9 @@ type
     procedure RunOps;
   public
     Port: Integer;
-    constructor Create(const Script: string; Tls: Boolean);
+    Path: string;
+    constructor Create(const Script: string; Tls: Boolean;
+      const APath: string = '');
     destructor Destroy; override;
     procedure WaitFor;
     procedure Execute;
@@ -160,13 +164,26 @@ begin
   Result := 0;
 end;
 
-constructor TKitServer.Create(const Script: string; Tls: Boolean);
+constructor TKitServer.Create(const Script: string; Tls: Boolean;
+  const APath: string);
 begin
   FOps := SplitAt(Script, #10);
   FTls := Tls;
-  FListener := CreateServer(InetAddr('127.0.0.1', 0));
+  Path := APath;
+  {$IFNDEF WINDOWS}
+  if Path <> '' then
+  begin
+    FListener := TPySocket.Create(AF_UNIX, SOCK_STREAM);
+    FListener.Bind(UnixAddr(Path));
+    FListener.Listen;
+  end
+  else
+  {$ENDIF}
+  begin
+    FListener := CreateServer(InetAddr('127.0.0.1', 0));
+    Port := FListener.GetSockName.Port;
+  end;
   FListener.SetTimeout(WAIT);
-  Port := FListener.GetSockName.Port;
   FThread := BeginThread(@RunServer, Self);
 end;
 
@@ -189,6 +206,8 @@ begin
   FDListener.Free;
   FListener.Free;
   FContext.Free;
+  if Path <> '' then
+    DeleteFile(Path);
   inherited Destroy;
 end;
 
@@ -448,7 +467,14 @@ end;
 
 function KitPort: Integer;
 begin
-  Result := Server.Port;
+  Result := -1;
+  if Server <> nil then
+    Result := Server.Port;
+end;
+
+function KitPath: string;
+begin
+  Result := Server.Path;
 end;
 
 procedure KitPrint(const Line: string);
@@ -516,7 +542,7 @@ begin
   Result := '';
   if Server = nil then
     Exit;
-  if Server.FSock = nil then
+  if (Server.FSock = nil) and (Server.Path = '') then
   begin
     { nobody came; let it stop waiting }
     Server.FCancelled := True;
@@ -544,10 +570,13 @@ begin
   Rest := Copy(Step, P + 1, MaxInt);
   Result := '';
   Printed := '';
-  if (Verb = 'server') or (Verb = 'tlsserver') then
+  if (Verb = 'server') or (Verb = 'tlsserver') or (Verb = 'unixserver') then
   begin
     EndServer(Handler);
-    Server := TKitServer.Create(Rest, Verb = 'tlsserver');
+    if Verb = 'unixserver' then
+      Server := TKitServer.Create(Rest, False, GetTempFileName)
+    else
+      Server := TKitServer.Create(Rest, Verb = 'tlsserver');
   end
   else if Verb = 'end' then
     Result := EndServer(Handler)
@@ -588,6 +617,10 @@ begin
   for I := 0 to High(Steps) do
     if Steps[I].C = '' then
       Title := Steps[I].R
+    {$IFDEF WINDOWS}
+    else if Pos('(Unix)', Title) > 0 then
+      Continue
+    {$ENDIF}
     else
     begin
       Got := RunStep(Steps[I].C, Handler, ErrorText);
