@@ -1243,6 +1243,16 @@ required before breadth elsewhere but may be revisited when scheduled.
   Codecs and Encodings, and the errors and model constants. 231 CPython
   steps (src/pyexpat_goldens.py). It is the parser that ElementTree is
   to be retranslated over; xml stays usable until then.
+- **ElementTree** (2026-12-22): ElemTree rewritten as a translation of
+  Lib/xml/etree/ElementTree.py and ElementPath.py over the Expat unit,
+  replacing the behaviour port and its own parser: Element, SubElement,
+  Comment, PI, QName, ElementTree, the xml/html/text serializers with
+  namespaces and encodings through PyIO, tostring(list), dump, indent,
+  parse, iterparse, XMLPullParser, XML, XMLID, fromstringlist,
+  TreeBuilder, XMLParser and every ElementPath selector. Elements are
+  reference-counted. 364 CPython steps (src/elementtree_goldens.py).
+  Not ported: C14N 2.0. xml stays usable: xml.dom.minidom and xml.sax
+  are not ported.
 - **subprocess to solid** (2026-12-22): Subprocess rewritten as a
   translation of Lib/subprocess.py, replacing the TProcess wrapper: Popen
   with _get_handles/_execute_child for POSIX (fork, then child_exec of
