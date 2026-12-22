@@ -1,1208 +1,985 @@
 program test_Wsgiref;
 
-{ Console test runner for Wsgiref. Expected values from
-  real CPython 3.12 wsgiref probed 2026-12-14 over
-  scripted fake-server streams (handler Date pinned
-  via ClockNow=1700000000).
+{ Console test runner for Wsgiref. The steps in wsgiref_goldens.inc are
+  what src/wsgiref_goldens.py did to wsgiref in real CPython 3.12; see
+  there for the verbs and the applications, which are the same here. Run
+  with --cgi APP [iis], the program is the CGI script of the cgi verb.
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, PyTypes, StringX, Wsgiref;
-var Acc: string;
-var PassCount, FailCount: Integer;
-var FW: TFileWrapper;
-var Cli: TWsgiHandler;
-var Val: TWsgiValidator;
-var CliOK: Boolean;
-var InStream: TStringStream;
-var OutStream: TStringStream;
-var ErrStream: TStringStream;
-var BaseEnv: TWsgiEnviron;
-var InStreamSeed: string;
-var Env1, Env2: TWsgiEnviron;
-var Hdr: THeaders;
-var Res: TWsgiResult;
-var Written: string;
-var CapStatus: string;
-var CapPairs: TWsgiHeaderPairs;
-var ShiftName: string;
-var ShiftOk: Boolean;
+uses {$IFDEF UNIX} cthreads, {$ENDIF} SysUtils, Classes, PyTypes, PyErrors,
+  PyIO, StringX, SocketX, Threading, Os, Warnings, Subprocess, TestKit,
+  ServerKit, HttpServer, Wsgiref;
+
+{$I wsgiref_goldens.inc}
+
 type
-  TApps = class
-    procedure AppSimple(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppOneLine(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppWrite(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppError(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppExcInfo(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppExcInfoVal(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppDoubleStart(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppEnviron(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppOk(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppBadStatus(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppStatusWarn(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppStatusHeader(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppNoCt(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppCt204(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppRead(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppReadline(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppCloseInput(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppErrorsWrite(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppBadHeaderName(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppBadHeaderValue(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppNoStart(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    procedure AppFileWrap(Env: TWsgiEnviron;
-      SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-    function CaptureSR(const Status: string;
-      const Headers: TWsgiHeaderPairs;
-      HasExcInfo: Boolean): TWsgiWriteMethod;
-    procedure SinkWrite(const Data: string);
+  { the application NAME[:ARG] of the Python program }
+  TApp = class
+  private
+    FName, FArg: string;
+  public
+    constructor Create(const Spec: string);
+    function Call(Environ: TWsgiEnviron;
+      StartResponse: TWsgiStartResponse): TWsgiIterable;
   end;
-var Apps: TApps;
-procedure TApps.SinkWrite(const Data: string);
-begin
-end;
-function TApps.CaptureSR(const Status: string;
-  const Headers: TWsgiHeaderPairs;
-  HasExcInfo: Boolean): TWsgiWriteMethod;
-begin
-  CapStatus := Status;
-  CapPairs := Headers;
-  Result := @Self.SinkWrite;
-end;
-function PairsOf(const Names, Values: TStringArray): TWsgiHeaderPairs;
-var J: Integer;
+
+  { a result with close() }
+  TCloser = class(TWsgiList)
+  private
+    FErrors: TTextIOBase;
+  public
+    function HasClose: Boolean; override;
+    procedure Close; override;
+  end;
+
+  TCapture = class(TWSGIRequestHandler)
+  protected
+    procedure WriteError(const Text: string); override;
+  public
+    function GetStderr: TTextIOBase; override;
+  end;
+
+  TServeThread = class(TThrThread)
+  public
+    procedure Run; override;
+  end;
+
+  { what start_response of the demo was given; the warnings }
+  TCatcher = class
+  public
+    Calls: string;
+    Caught: TStringArray;
+    function StartResponse(const Status: string;
+      const Headers: TWsgiHeaderList; ExcInfo: Exception = nil): TWsgiWrite;
+    procedure ShowWarning(const Rec: TWarningRecord);
+  end;
+
+const
+  VARIES: array[0..2] of string = ('SERVER_NAME', 'SERVER_PORT',
+    'HTTP_HOST');
+
+var
+  Env: TWsgiEnviron;
+  H: THeaders;
+  EmptyEnv: TWsgiEnviron;
+  Server: TWSGIServer;
+  ServerApp: TApp;
+  Serving: TServeThread;
+  Errors: TStringIO;
+  LogLock: TRTLCriticalSection;
+  Log: string;
+  Catcher: TCatcher;
+
+function BytesOf(const S: RawByteString): TByteArray;
 begin
   Result := nil;
-  SetLength(Result, System.Length(Names));
-  for J := 0 to High(Names) do
-    Result[J] := WsgiHeaderPair(Names[J], Values[J]);
+  SetLength(Result, Length(S));
+  if S <> '' then
+    System.Move(S[1], Result[0], Length(S));
 end;
-function MakeEnv(const Pairs: TWsgiHeaderPairs): TWsgiEnviron;
-var J: Integer;
+
+function StrOf(const B: TByteArray): RawByteString;
 begin
-  Result := TWsgiEnviron.Create;
-  for J := 0 to High(Pairs) do
-    Result.SetStr(Pairs[J].Name, Pairs[J].Value);
+  Result := '';
+  SetLength(Result, Length(B));
+  if B <> nil then
+    System.Move(B[0], Result[1], Length(B));
 end;
-procedure PairArr(const Pairs: TWsgiHeaderPairs;
-  out Names, Values: TStringArray);
-var J: Integer;
+
+{ str.split(Sep) }
+function SplitOn(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+{ str.partition(Sep): False when Sep is not there }
+function Partition(const S: string; Sep: Char; out A, B: string): Boolean;
+var
+  P: Integer;
+begin
+  P := Pos(Sep, S);
+  Result := P > 0;
+  if Result then
+  begin
+    A := Copy(S, 1, P - 1);
+    B := Copy(S, P + 1, MaxInt);
+  end
+  else
+  begin
+    A := S;
+    B := '';
+  end;
+end;
+
+function R(const S: string): string;
+begin
+  Result := PythonReprStr(S);
+end;
+
+function HeaderListRepr(const L: TWsgiHeaderList): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(L) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + '(' + R(L[I].Name) + ', ' + R(L[I].Value) + ')';
+  end;
+  Result := Result + ']';
+end;
+
+function StrListRepr(const L: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(L) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + R(L[I]);
+  end;
+  Result := Result + ']';
+end;
+
+function ErrText(E: Exception): string;
+begin
+  if E is EPyError then
+    Result := EPyError(E).PyName + ': ' + E.Message
+  else if Copy(E.ClassName, 1, 7) = 'ECodecs' then
+    Result := Copy(E.ClassName, 8, 100) + ': ' + E.Message
+  else
+    Result := E.ClassName + ': ' + E.Message;
+end;
+
+function StartsAt(const S: string; I: Integer; const Sub: string): Boolean;
+begin
+  Result := Copy(S, I, Length(Sub)) = Sub;
+end;
+
+function IsDigit(C: Char): Boolean;
+begin
+  Result := (C >= '0') and (C <= '9');
+end;
+
+function IsWord(C: Char): Boolean;
+begin
+  Result := IsDigit(C) or (C in ['a'..'z', 'A'..'Z', '_']);
+end;
+
+{ the bracketed date of a log line at I: [dd/Mon/yyyy hh:mm:ss] }
+function IsLogDate(const S: string; I: Integer): Boolean;
+const
+  SHAPE = '[99/www/9999 99:99:99]';
+var
+  K: Integer;
+begin
+  if I + Length(SHAPE) - 1 > Length(S) then
+    Exit(False);
+  for K := 1 to Length(SHAPE) do
+    case SHAPE[K] of
+      '9': if not IsDigit(S[I + K - 1]) then Exit(False);
+      'w': if not IsWord(S[I + K - 1]) then Exit(False);
+    else
+      if S[I + K - 1] <> SHAPE[K] then
+        Exit(False);
+    end;
+  Result := True;
+end;
+
+{ tidy() of the Python program }
+function Tidy(const S: string): string;
+const
+  TB = 'Traceback (most recent call last):'#10;
+  SV = 'Server: ' + SERVER_VERSION + ' ';
+var
+  I, J: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+    if StartsAt(S, I, TB) then
+    begin
+      Inc(I, Length(TB));
+      { (?:  .*\n)* }
+      while StartsAt(S, I, '  ') do
+      begin
+        J := I;
+        while (J <= Length(S)) and (S[J] <> #10) do
+          Inc(J);
+        if J > Length(S) then
+          Break;
+        I := J + 1;
+      end;
+    end
+    else if StartsAt(S, I, 'Date: ') or StartsAt(S, I, SV) then
+    begin
+      if S[I] = 'D' then
+        Result := Result + 'Date: <date>'
+      else
+        Result := Result + 'Server: <software>';
+      while (I <= Length(S)) and not (S[I] in [#13, #10]) do
+        Inc(I);
+    end
+    else if (S[I] = '[') and IsLogDate(S, I) then
+    begin
+      Result := Result + '[<date>]';
+      Inc(I, 22);
+    end
+    else
+    begin
+      Result := Result + S[I];
+      Inc(I);
+    end;
+end;
+
+{ show() of the Python program }
+function Show(Environ: TWsgiEnviron; const Keys: TStringArray;
+  AllKeys: Boolean): string;
+var
+  Names: TStringArray;
+  K, V: string;
+  Hidden: Boolean;
+begin
+  if AllKeys then
+    Names := Environ.SortedKeys
+  else
+    Names := Keys;
+  Result := '';
+  for K in Names do
+  begin
+    Hidden := False;
+    for V in VARIES do
+      if K = V then
+        Hidden := True;
+    if not Environ.Contains(K) then
+      Result := Result + K + ' = <missing>'#10
+    else if (K = 'wsgi.input') or (K = 'wsgi.errors') then
+      Result := Result + K + ' = <stream>'#10
+    else if Hidden then
+      Result := Result + K + ' = <varies>'#10
+    else
+      Result := Result + K + ' = ' + WsgiValueRepr(Environ.Item(K)) + #10;
+  end;
+  if Names = nil then
+    Result := #10;
+end;
+
+{ fields() of the Python program: K=V;K=V }
+function Fields(const Text: string; out Names, Values: TStringArray):
+  Integer;
+var
+  Item, K, V: string;
 begin
   Names := nil;
   Values := nil;
-  SetLength(Names, System.Length(Pairs));
-  SetLength(Values, System.Length(Pairs));
-  for J := 0 to High(Pairs) do
-  begin
-    Names[J] := Pairs[J].Name;
-    Values[J] := Pairs[J].Value;
-  end;
+  if Text <> '' then
+    for Item in SplitOn(Text, ';') do
+    begin
+      Partition(Item, '=', K, V);
+      SetLength(Names, Length(Names) + 1);
+      SetLength(Values, Length(Values) + 1);
+      Names[High(Names)] := K;
+      Values[High(Values)] := V;
+    end;
+  Result := Length(Names);
 end;
-function HexOf(const B: TByteArray): string;
-const H: string = '0123456789abcdef';
-var J: Integer;
+
+function FieldGet(const Names, Values: TStringArray; const K: string;
+  out V: string): Boolean;
+var
+  I: Integer;
 begin
-  Result := '';
-  for J := 0 to High(B) do
-    Result := Result + H[(B[J] shr 4) + 1] + H[(B[J] and 15) + 1];
+  for I := 0 to High(Names) do
+    if Names[I] = K then
+    begin
+      V := Values[I];
+      Exit(True);
+    end;
+  V := '';
+  Result := False;
 end;
-function StrBytesOf(const S: string): TByteArray;
-var J: Integer;
+
+{ ---- the applications ---- }
+
+function TCloser.HasClose: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TCloser.Close;
+begin
+  FErrors.Write('closed'#10);
+end;
+
+constructor TApp.Create(const Spec: string);
+begin
+  inherited Create;
+  Partition(Spec, ':', FName, FArg);
+end;
+
+function TextHeaders: TWsgiHeaderList;
 begin
   Result := nil;
-  SetLength(Result, System.Length(S));
-  for J := 1 to System.Length(S) do Result[J-1] := Byte(S[J]);
+  SetLength(Result, 1);
+  Result[0] := WsgiHeader('Content-Type', 'text/plain');
 end;
-function ErrCat(E: Exception): string;
+
+function Plus(const L: TWsgiHeaderList; const N, V: string):
+  TWsgiHeaderList;
 begin
-  if E is EWsgiAssertError then Result := 'AssertionError ' + E.Message
-  else if E is EWsgiValueError then Result := 'ValueError ' + E.Message
-  else if E is EWsgiKeyError then Result := 'KeyError ' + E.Message
-  else if E is EWsgiRuntimeError then Result := 'RuntimeError ' + E.Message
-  else if E is EWsgiTypeError then Result := 'TypeError ' + E.Message
-  else Result := 'Other ' + E.ClassName + ' ' + E.Message;
+  Result := System.Copy(L);
+  SetLength(Result, Length(Result) + 1);
+  Result[High(Result)] := WsgiHeader(N, V);
 end;
-procedure AddLog(const S: string);
+
+function TApp.Call(Environ: TWsgiEnviron;
+  StartResponse: TWsgiStartResponse): TWsgiIterable;
+var
+  W: TWsgiWrite;
+  N, V: string;
+  Got: TStringArray;
+  Inp: TBinaryIOBase;
+  Body: TByteArray;
+  Keys: TStringArray;
+  C: TCloser;
 begin
-  if Acc <> '' then Acc := Acc + #10;
-  Acc := Acc + S;
-end;
-procedure Chk(const Got, Exp: string);
-begin
-  if Got <> Exp then
+  Result := nil;
+  if FName = 'hello' then
   begin
-    Inc(FailCount);
-    WriteLn('FAIL');
-    WriteLn(' exp=[', Exp, ']');
-    WriteLn(' got=[', Got, ']');
+    StartResponse('200 OK', TextHeaders);
+    Result := TWsgiList.Create(['hello']);
+  end
+  else if FName = 'two' then
+  begin
+    StartResponse('200 OK', TextHeaders);
+    Result := TWsgiList.Create(['a', 'bc']);
+  end
+  else if FName = 'empty' then
+  begin
+    StartResponse('204 No Content', nil);
+    Result := TWsgiList.Create([]);
+  end
+  else if FName = 'write' then
+  begin
+    W := StartResponse('200 OK', TextHeaders);
+    W('written ');
+    W('twice ');
+    Result := TWsgiList.Create(['and returned']);
+  end
+  else if FName = 'raise_before' then
+    raise EPyValueError.Create('boom')
+  else if FName = 'raise_after' then
+  begin
+    W := StartResponse('200 OK', TextHeaders);
+    W('partial');
+    raise EPyValueError.Create('late');
+  end
+  else if FName = 'excinfo' then
+  begin
+    StartResponse('200 OK', TextHeaders);
+    try
+      raise EPyKeyError.Create('''k''');
+    except
+      on E: EPyKeyError do
+        StartResponse('500 Oops', TextHeaders, E);
+    end;
+    Result := TWsgiList.Create(['replaced']);
+  end
+  else if FName = 'excinfo_sent' then
+  begin
+    W := StartResponse('200 OK', TextHeaders);
+    W('sent');
+    try
+      raise EPyKeyError.Create('''again''');
+    except
+      on E: EPyKeyError do
+        StartResponse('500 Oops', TextHeaders, E);
+    end;
+    Result := TWsgiList.Create(['never']);
+  end
+  else if FName = 'double' then
+  begin
+    StartResponse('200 OK', TextHeaders);
+    StartResponse('200 OK', TextHeaders);
+    Result := TWsgiList.Create([]);
+  end
+  else if FName = 'status' then
+  begin
+    StartResponse(FArg, TextHeaders);
+    Result := TWsgiList.Create(['x']);
+  end
+  else if FName = 'header' then
+  begin
+    Partition(FArg, '=', N, V);
+    StartResponse('200 OK', Plus(TextHeaders, N, V));
+    Result := TWsgiList.Create(['h']);
+  end
+  else if FName = 'length' then
+  begin
+    StartResponse('200 OK', Plus(TextHeaders, 'Content-Length', '10'));
+    Result := TWsgiList.Create([]);
+  end
+  else if FName = 'filewrap' then
+  begin
+    StartResponse('200 OK', TextHeaders);
+    { environ['wsgi.file_wrapper'](io.BytesIO(b'file data'), 4) }
+    if Environ.Item('wsgi.file_wrapper').Cls <> TFileWrapper then
+      raise EPyTypeError.Create('not FileWrapper');
+    Result := TFileWrapper.Create(TBytesIO.Create(BytesOf('file data')), 4);
+  end
+  else if FName = 'echo' then
+  begin
+    N := Environ.GetStr('CONTENT_LENGTH', '');
+    if N = '' then
+      N := '0';
+    Body := TBinaryIOBase(Environ.Item('wsgi.input').Obj).Read(
+      StrToInt(N));
+    StartResponse('200 OK', TextHeaders);
+    Result := TWsgiList.Create(['got ' + StrOf(Body)]);
+  end
+  else if FName = 'lines' then
+  begin
+    Inp := TBinaryIOBase(Environ.Item('wsgi.input').Obj);
+    Got := nil;
+    SetLength(Got, 2);
+    Got[0] := StrOf(Inp.ReadLine);
+    Got[1] := StrOf(Inp.ReadLine);
+    StartResponse('200 OK', TextHeaders);
+    Result := TWsgiList.Create([KitBytesList(Got)]);
+  end
+  else if FName = 'environ' then
+  begin
+    StartResponse('200 OK', TextHeaders);
+    Keys := nil;
+    if FArg <> '' then
+      Keys := SplitOn(FArg, ',');
+    Result := TWsgiList.Create([Show(Environ, Keys, FArg = '')]);
+  end
+  else if FName = 'closer' then
+  begin
+    StartResponse('200 OK', TextHeaders);
+    C := TCloser.Create(['one', 'two']);
+    C.FErrors := TTextIOBase(Environ.Item('wsgi.errors').Obj);
+    Result := C;
+  end
+  else if FName = 'errors' then
+  begin
+    TTextIOBase(Environ.Item('wsgi.errors').Obj).Write('to errors'#10);
+    StartResponse('200 OK', TextHeaders);
+    Result := TWsgiList.Create(['e']);
+  end
+  else if FName = 'uri' then
+  begin
+    StartResponse('200 OK', TextHeaders);
+    Result := TWsgiList.Create([RequestUri(Environ) + ' ' +
+      ApplicationUri(Environ)]);
+  end
+  else if FName = 'method' then
+  begin
+    StartResponse('200 OK', TextHeaders);
+    Result := TWsgiList.Create([Environ.Str('REQUEST_METHOD')]);
   end
   else
-    Inc(PassCount);
-end;
-function HeaderPairsRepr(const P: TWsgiHeaderPairs): string;
-var J: Integer;
-begin
-  Result := '[';
-  for J := 0 to High(P) do
-  begin
-    if J > 0 then Result := Result + ', ';
-    Result := Result + '(' + PythonReprStr(P[J].Name) + ', ' +
-      PythonReprStr(P[J].Value) + ')';
-  end;
-  Result := Result + ']';
-end;
-function StrListRepr(const A: TStringArray): string;
-var J: Integer;
-begin
-  Result := '[';
-  for J := 0 to High(A) do
-  begin
-    if J > 0 then Result := Result + ', ';
-    Result := Result + PythonReprStr(A[J]);
-  end;
-  Result := Result + ']';
-end;
-function EnvSortedLinesRepr(Env: TWsgiEnviron): TStringArray;
-var J, K: Integer; Tmp: string;
-begin
-  Result := nil;
-  SetLength(Result, Env.Count);
-  for J := 0 to Env.Count - 1 do
-    Result[J] := Env.KeyAt(J);
-  for J := 1 to High(Result) do
-  begin
-    Tmp := Result[J];
-    K := J - 1;
-    while (K >= 0) and (Result[K] > Tmp) do
-    begin
-      Result[K + 1] := Result[K];
-      Dec(K);
-    end;
-    Result[K + 1] := Tmp;
-  end;
-  for J := 0 to High(Result) do
-    Result[J] := Result[J] + '=' + Env.EntryRepr(Result[J]);
-end;
-procedure AddEnvLines(Env: TWsgiEnviron);
-var Lines: TStringArray; J: Integer;
-begin
-  Lines := EnvSortedLinesRepr(Env);
-  for J := 0 to High(Lines) do
-    AddLog('env ' + Lines[J]);
-end;
-procedure AppLinesCommon(const Status: string;
-  const Pairs: TWsgiHeaderPairs;
-  const BodyLines: TStringArray;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  SR(Status, Pairs, False);
-  Result.KindFile := False;
-  Result.FileWrap := nil;
-  Result.Lines := BodyLines;
-end;
-procedure TApps.AppSimple(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var P: TWsgiHeaderPairs; L: TStringArray;
-begin
-  P := PairsOf(['Content-Type', 'X-Test'], ['text/plain', 'yes']);
-  L := nil; SetLength(L, 2); L[0] := 'Hello'; L[1] := ' World';
-  AppLinesCommon('200 OK', P, L, SR, Result);
-end;
-procedure TApps.AppOneLine(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var P: TWsgiHeaderPairs; L: TStringArray;
-begin
-  P := PairsOf(['Content-Type'], ['text/plain']);
-  L := nil; SetLength(L, 1); L[0] := 'only';
-  AppLinesCommon('200 OK', P, L, SR, Result);
-end;
-procedure TApps.AppWrite(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var P: TWsgiHeaderPairs; W: TWsgiWriteMethod; L: TStringArray;
-begin
-  P := PairsOf(['Content-Type'], ['text/plain']);
-  W := SR('200 OK', P, False);
-  W('chunk1');
-  W('chunk2');
-  L := nil;
-  Result.KindFile := False;
-  Result.FileWrap := nil;
-  Result.Lines := L;
-end;
-procedure TApps.AppError(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  raise Exception.Create('boom');
-end;
-procedure TApps.AppExcInfo(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var P: TWsgiHeaderPairs; L: TStringArray;
-begin
-  try
-    raise Exception.Create('inner problem');
-  except
-    on E: Exception do
-    begin
-      P := PairsOf(['Content-Type'], ['text/plain']);
-      SR('500 Error', P, True);
-    end;
-  end;
-  L := nil; SetLength(L, 1); L[0] := 'error page';
-  Result.KindFile := False;
-  Result.FileWrap := nil;
-  Result.Lines := L;
-end;
-procedure TApps.AppDoubleStart(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var P: TWsgiHeaderPairs; L: TStringArray;
-begin
-  P := PairsOf(['Content-Type'], ['text/plain']);
-  SR('200 OK', P, False);
-  SR('200 OK', P, False);
-  L := nil; SetLength(L, 1); L[0] := 'never';
-  Result.KindFile := False;
-  Result.FileWrap := nil;
-  Result.Lines := L;
-end;
-procedure TApps.AppEnviron(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var Keys: TStringArray; J: Integer; Body: string; P: TWsgiHeaderPairs;
-  L: TStringArray;
-begin
-  Keys := nil;
-  SetLength(Keys, 17);
-  Keys[0] := 'REQUEST_METHOD'; Keys[1] := 'PATH_INFO';
-  Keys[2] := 'QUERY_STRING'; Keys[3] := 'SCRIPT_NAME';
-  Keys[4] := 'SERVER_PROTOCOL'; Keys[5] := 'SERVER_NAME';
-  Keys[6] := 'SERVER_PORT'; Keys[7] := 'HTTP_HOST';
-  Keys[8] := 'CONTENT_TYPE'; Keys[9] := 'CONTENT_LENGTH';
-  Keys[10] := 'HTTP_X_TEST'; Keys[11] := 'HTTPS';
-  Keys[12] := 'wsgi.url_scheme'; Keys[13] := 'wsgi.version';
-  Keys[14] := 'wsgi.run_once'; Keys[15] := 'wsgi.multithread';
-  Keys[16] := 'wsgi.multiprocess';
-  Body := '';
-  for J := 0 to High(Keys) do
-  begin
-    if J > 0 then Body := Body + #10;
-    Body := Body + Keys[J] + '=' + Env.EntryRepr(Keys[J]);
-  end;
-  P := PairsOf(['Content-Type'], ['text/plain; charset=utf-8']);
-  L := nil; SetLength(L, 1); L[0] := Body;
-  AppLinesCommon('200 OK', P, L, SR, Result);
-end;
-procedure TApps.AppFileWrap(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var P: TWsgiHeaderPairs;
-begin
-  P := PairsOf(['Content-Type'], ['application/octet-stream']);
-  SR('200 OK', P, False);
-  Result.KindFile := True;
-  Result.Lines := nil;
-  Result.FileWrap := TFileWrapper.Create(
-    TStringStream.Create('file-data-1234'));
+    raise Exception.Create('unknown application ' + FName);
 end;
 
-function AppMethodOf(const Name: string): TWsgiAppMethod; forward;
-function BoolRepr(B: Boolean): string;
+{ ---- the server ---- }
+
+procedure TCapture.WriteError(const Text: string);
 begin
-  if B then Result := 'True' else Result := 'False';
+  EnterCriticalSection(LogLock);
+  try
+    Log := Log + Tidy(Text);
+  finally
+    LeaveCriticalSection(LogLock);
+  end;
 end;
-function BytesReprOf(const B: string): string;
-var J, V: Integer; Q: Char; HasSq, HasDq: Boolean;
+
+function TCapture.GetStderr: TTextIOBase;
 begin
-  HasSq := False; HasDq := False;
-  for J := 1 to System.Length(B) do
-  begin
-    if B[J] = Chr(39) then HasSq := True;
-    if B[J] = '"' then HasDq := True;
-  end;
-  if HasSq and (not HasDq) then Q := '"' else Q := Chr(39);
-  Result := 'b' + Q;
-  for J := 1 to System.Length(B) do
-  begin
-    V := Byte(B[J]);
-    if V = Byte(Q) then Result := Result + '\' + Q
-    else if V = 92 then Result := Result + '\\'
-    else if V = 10 then Result := Result + '\n'
-    else if V = 13 then Result := Result + '\r'
-    else if V = 9 then Result := Result + '\t'
-    else if (V >= 32) and (V < 127) then Result := Result + Chr(V)
-    else Result := Result + Format('\x%02x', [V]);
-  end;
-  Result := Result + Q;
+  Result := Errors;
 end;
-function BytesListReprOf(const A: TStringArray): string;
-var J: Integer;
+
+procedure TServeThread.Run;
+begin
+  Server.ServeForever(0.05);
+end;
+
+function TCatcher.StartResponse(const Status: string;
+  const Headers: TWsgiHeaderList; ExcInfo: Exception): TWsgiWrite;
+begin
+  if Calls <> '' then
+    Calls := Calls + ', ';
+  Calls := Calls + '(' + R(Status) + ', ' + HeaderListRepr(Headers) + ')';
+  Result := nil;
+end;
+
+procedure TCatcher.ShowWarning(const Rec: TWarningRecord);
+begin
+  SetLength(Caught, Length(Caught) + 1);
+  Caught[High(Caught)] := Rec.CategoryName + ': ' + Rec.Message;
+end;
+
+{ ---- the verbs ---- }
+
+function DoSet(const A: TStringArray): string;
+var
+  Item, K, V: string;
+begin
+  for Item in A do
+  begin
+    Partition(Item, '=', K, V);
+    Env.SetStr(K, V);
+  end;
+  Result := '';
+end;
+
+function DoShift: string;
+var
+  Name: string;
+  V: TWsgiValue;
+begin
+  if ShiftPathInfo(Env, Name) then
+    Result := R(Name)
+  else
+    Result := 'None';
+  if Env.TryGet('SCRIPT_NAME', V) then
+    Result := Result + ' ' + WsgiValueRepr(V)
+  else
+    Result := Result + ' None';
+  if Env.TryGet('PATH_INFO', V) then
+    Result := Result + ' ' + WsgiValueRepr(V)
+  else
+    Result := Result + ' None';
+end;
+
+function DoFileWrapper(const Data: string; Blksize: Integer): string;
+var
+  F: TBytesIO;
+  W: TFileWrapper;
+  Parts: TStringArray;
+  B: RawByteString;
+begin
+  F := TBytesIO.Create(BytesOf(Data));
+  W := TFileWrapper.Create(F, Blksize);
+  try
+    Parts := nil;
+    while W.Next(B) do
+    begin
+      SetLength(Parts, Length(Parts) + 1);
+      Parts[High(Parts)] := B;
+    end;
+    Result := KitBytesList(Parts);
+  finally
+    W.Free;
+    F.Free;
+  end;
+end;
+
+function DoReadEnv(const K, V: string): string;
+var
+  E: TWsgiEnviron;
+begin
+  OsEnviron.SetItem(K, V);
+  E := nil;
+  try
+    E := ReadEnviron;
+    Result := R(E.Str(K));
+  finally
+    E.Free;
+    OsEnviron.DelItem(K);
+  end;
+end;
+
+function DoDemo: string;
+var
+  C: TCatcher;
+  Res: TWsgiIterable;
+  B: RawByteString;
+begin
+  C := TCatcher.Create;
+  try
+    Res := TWsgiDemo.DemoApp(Env, @C.StartResponse);
+    Res.Free;
+    Result := '[' + C.Calls + '] ';
+    Res := TWsgiDemo.DemoApp(Env, @C.StartResponse);
+    try
+      Res.Next(B);
+      Result := Result + B;
+    finally
+      Res.Free;
+    end;
+  finally
+    C.Free;
+  end;
+end;
+
+function DoHdrs(const A: TStringArray): string;
+var
+  L: TWsgiHeaderList;
+  I: Integer;
+  New: THeaders;
+begin
+  L := nil;
+  SetLength(L, Length(A) div 2);
+  for I := 0 to High(L) do
+    L[I] := WsgiHeader(A[2 * I], A[2 * I + 1]);
+  New := THeaders.Create(L);
+  H.Free;
+  H := New;
+  Result := '';
+end;
+
+function DoHAdd(const A: TStringArray): string;
+var
+  Names, Values: TStringArray;
+  Has: array of Boolean;
+  I: Integer;
+  K, V: string;
+begin
+  Names := nil;
+  Values := nil;
+  Has := nil;
+  for I := 2 to High(A) do
+  begin
+    SetLength(Names, Length(Names) + 1);
+    SetLength(Values, Length(Values) + 1);
+    SetLength(Has, Length(Has) + 1);
+    Has[High(Has)] := Partition(A[I], '=', K, V);
+    Names[High(Names)] := K;
+    Values[High(Values)] := V;
+  end;
+  H.AddHeader(A[0], A[1] <> '@none', A[1], Names, Values, Has);
+  Result := '';
+end;
+
+function DoHGet(const N: string): string;
+var
+  V: string;
+begin
+  if H.TryGet(N, V) then
+    Result := R(V)
+  else
+    Result := 'None';
+end;
+
+function DoHandle(const Opts, Spec, Data: string): string;
+var
+  Names, Values: TStringArray;
+  V: string;
+  Stdin, Stdout: TBytesIO;
+  Stderr: TStringIO;
+  Copied: TWsgiEnviron;
+  Handler: TSimpleHandler;
+  App: TApp;
+  Lint: TWsgiValidator;
+  Caught: TStringArray;
+  Item: string;
+begin
+  Fields(Opts, Names, Values);
+  Stdin := TBytesIO.Create(BytesOf(Data));
+  Stdout := TBytesIO.Create;
+  Stderr := TStringIO.Create;
+  Copied := Env.Copy;
+  if FieldGet(Names, Values, 'cgi', V) then
+    Handler := TBaseCGIHandler.Create(Stdin, Stdout, Stderr, Copied)
+  else
+    Handler := TSimpleHandler.Create(Stdin, Stdout, Stderr, Copied);
+  App := TApp.Create(Spec);
+  Lint := nil;
+  Caught := nil;
+  try
+    Handler.OsEnviron := EmptyEnv;
+    if FieldGet(Names, Values, 'http', V) then
+      Handler.HttpVersion := V;
+    if FieldGet(Names, Values, 'software', V) then
+      Handler.ServerSoftware := V;
+    if FieldGet(Names, Values, 'fw0', V) then
+      Handler.WsgiFileWrapper := nil;
+    if FieldGet(Names, Values, 'errstatus', V) then
+      Handler.ErrorStatus := V;
+    if FieldGet(Names, Values, 'errbody', V) then
+      Handler.ErrorBody := V;
+    Catcher.Caught := nil;
+    DefaultWarnings.SimpleFilter(waAlways);
+    DefaultWarnings.OnShowWarning := @Catcher.ShowWarning;
+    try
+      try
+        if FieldGet(Names, Values, 'lint', V) then
+        begin
+          Lint := Validator(@App.Call);
+          Handler.Run(@Lint.LintApp);
+        end
+        else
+          Handler.Run(@App.Call);
+      except
+        on E: Exception do
+        begin
+          SetLength(Caught, 1);
+          Caught[0] := ErrText(E);
+        end;
+      end;
+    finally
+      DefaultWarnings.OnShowWarning := nil;
+      DefaultWarnings.ResetFilters;
+    end;
+    for Item in Catcher.Caught do
+    begin
+      SetLength(Caught, Length(Caught) + 1);
+      Caught[High(Caught)] := Item;
+    end;
+    Result := PythonReprBytes(Tidy(StrOf(Stdout.GetValue))) + ' | ' +
+      R(Tidy(Stderr.GetValue));
+    for Item in Caught do
+      Result := Result + ' | ' + Item;
+  finally
+    Handler.Free;
+    Lint.Free;
+    App.Free;
+    Copied.Free;
+    Stdin.Free;
+    Stdout.Free;
+    Stderr.Free;
+  end;
+end;
+
+function DoServe(const Spec: string): string;
+begin
+  ServerApp := TApp.Create(Spec);
+  Server := MakeServer('127.0.0.1', 0, @ServerApp.Call, nil, TCapture);
+  Serving := TServeThread.Create;
+  Serving.Start;
+  Result := Server.BaseEnviron.Str('GATEWAY_INTERFACE') + ' ' +
+    KitBool(Server.BaseEnviron.Str('SCRIPT_NAME') = '');
+end;
+
+function DoReq(const Raw: string): string;
+var
+  Client: TPySocket;
+  Got: RawByteString;
+  B: TByteArray;
+begin
+  EnterCriticalSection(LogLock);
+  Log := '';
+  LeaveCriticalSection(LogLock);
+  Errors.Free;
+  Errors := TStringIO.Create;
+  Client := CreateConnection('127.0.0.1', Server.ServerPort);
+  try
+    Client.SendAllStr(Raw);
+    Got := '';
+    repeat
+      B := Client.Recv(65536);
+      Got := Got + StrOf(B);
+    until B = nil;
+    Client.Close;
+  finally
+    Client.Free;
+  end;
+  EnterCriticalSection(LogLock);
+  try
+    Result := PythonReprBytes(Tidy(Got)) + ' | ' + Log +
+      Tidy(Errors.GetValue);
+  finally
+    LeaveCriticalSection(LogLock);
+  end;
+end;
+
+procedure DoStop;
+begin
+  Server.Shutdown;
+  Serving.Join;
+  FreeAndNil(Serving);
+  Server.ServerClose;
+  FreeAndNil(Server);
+  FreeAndNil(ServerApp);
+end;
+
+function DoCgi(const Spec, EnvText, Data, Iis: string): string;
+var
+  O: TPopenOptions;
+  Names, Values: TStringArray;
+  K, V: string;
+  P: TPopen;
+  Res: TCommunicateResult;
+  Args: array of string;
+begin
+  Fields(EnvText, Names, Values);
+  for K in TStringArray.Create('SystemRoot', 'PATH') do
+    if OsEnviron.GetHas(K, V) then
+    begin
+      SetLength(Names, Length(Names) + 1);
+      SetLength(Values, Length(Values) + 1);
+      Names[High(Names)] := K;
+      Values[High(Values)] := V;
+    end;
+  O := PopenOptions;
+  O.Stdin := StdPipe;
+  O.Stdout := StdPipe;
+  O.Stderr := StdPipe;
+  O.EnvNames := Names;
+  O.EnvValues := Values;
+  O.HasEnv := True;
+  Args := nil;
+  SetLength(Args, 3);
+  Args[0] := ParamStr(0);
+  Args[1] := '--cgi';
+  Args[2] := Spec;
+  if Iis <> '' then
+  begin
+    SetLength(Args, 4);
+    Args[3] := Iis;
+  end;
+  P := TPopen.Create(Args, O);
+  try
+    Res := P.Communicate(Data);
+  finally
+    P.Free;
+  end;
+  { sys.stderr of Windows writes \r\n }
+  Result := PythonReprBytes(Tidy(Res.Stdout)) + ' | ' +
+    R(Tidy(StringReplace(Res.Stderr, #13#10, #10, [rfReplaceAll])));
+end;
+
+function Step(const Verb: string; const A: TStringArray): string;
 begin
   Result := '';
-  for J := 0 to High(A) do
-    Result := Result + BytesReprOf(A[J]);
-end;
-function ShiftReprOf(Ok: Boolean; const Nm: string): string;
-begin
-  if Ok then Result := PythonReprStr(Nm) else Result := 'None';
-end;
-var ShiftRepr: string;
-procedure SetupHandlerRun(const Pairs: TWsgiHeaderPairs;
-  const AppName: string; Cgi: Boolean);
-begin
-  InStream := TStringStream.Create('');
-  OutStream := TStringStream.Create('');
-  ErrStream := TStringStream.Create('');
-  BaseEnv := MakeEnv(Pairs);
-  Cli := TWsgiHandler.Create(InStream, OutStream, ErrStream,
-    BaseEnv, False, False, not Cgi);
-  Cli.OsEnviron := TWsgiEnviron.Create;
-  Cli.ServerSoftware := 'WSGIServer/0.2 CPython/3.12.16';
-  Cli.ClockNow := 1700000000;
-  Cli.Run(AppMethodOf(AppName));
-  AddLog('run ok');
-  AddLog('sent ' + HexOf(StrBytesOf(OutStream.DataString)));
-  Cli.Free;
-  BaseEnv.Free;
-  InStream.Free;
-  OutStream.Free;
-  ErrStream.Free;
+  if Verb = 'env' then
+  begin
+    Env.Clear;
+    Result := DoSet(A);
+  end
+  else if Verb = 'set' then
+    Result := DoSet(A)
+  else if Verb = 'unset' then
+    Env.Delete(KitArg(A, 0))
+  else if Verb = 'show' then
+    Result := Show(Env, nil, True)
+  else if Verb = 'scheme' then
+    Result := GuessScheme(Env)
+  else if Verb = 'appuri' then
+    Result := ApplicationUri(Env)
+  else if Verb = 'requri' then
+    Result := RequestUri(Env, KitArg(A, 0, '1') = '1')
+  else if Verb = 'shift' then
+    Result := DoShift
+  else if Verb = 'testing' then
+  begin
+    SetupTestingDefaults(Env);
+    Result := Show(Env, nil, True);
+  end
+  else if Verb = 'hop' then
+    Result := KitBool(IsHopByHop(KitArg(A, 0)))
+  else if Verb = 'filewrapper' then
+    Result := DoFileWrapper(KitArg(A, 0), StrToInt(KitArg(A, 1)))
+  else if Verb = 'date' then
+    Result := FormatDateTime(StrToFloat(KitArg(A, 0)))
+  else if Verb = 'readenv' then
+    Result := DoReadEnv(KitArg(A, 0), KitArg(A, 1))
+  else if Verb = 'demo' then
+    Result := DoDemo
+  else if Verb = 'hdrs' then
+    Result := DoHdrs(A)
+  else if Verb = 'hset' then
+    H.SetItem(KitArg(A, 0), KitArg(A, 1))
+  else if Verb = 'hdel' then
+    H.DelItem(KitArg(A, 0))
+  else if Verb = 'hget' then
+    Result := DoHGet(KitArg(A, 0))
+  else if Verb = 'hall' then
+    Result := StrListRepr(H.GetAll(KitArg(A, 0)))
+  else if Verb = 'hin' then
+    Result := KitBool(H.Contains(KitArg(A, 0)))
+  else if Verb = 'hkeys' then
+    Result := StrListRepr(H.Keys)
+  else if Verb = 'hvalues' then
+    Result := StrListRepr(H.Values)
+  else if Verb = 'hitems' then
+    Result := HeaderListRepr(H.Items)
+  else if Verb = 'hrepr' then
+    Result := H.Repr
+  else if Verb = 'hstr' then
+    Result := R(H.AsString)
+  else if Verb = 'hbytes' then
+    Result := PythonReprBytes(H.AsBytes)
+  else if Verb = 'hlen' then
+    Result := IntToStr(H.Count)
+  else if Verb = 'hsetdefault' then
+    Result := R(H.SetDefault(KitArg(A, 0), KitArg(A, 1)))
+  else if Verb = 'hadd' then
+    Result := DoHAdd(A)
+  else if Verb = 'handle' then
+    Result := DoHandle(KitArg(A, 0), KitArg(A, 1), KitArg(A, 2))
+  else if Verb = 'serve' then
+    Result := DoServe(KitArg(A, 0))
+  else if Verb = 'req' then
+    Result := DoReq(KitArg(A, 0))
+  else if Verb = 'stop' then
+    DoStop
+  else if Verb = 'cgi' then
+    Result := DoCgi(KitArg(A, 0), KitArg(A, 1), KitArg(A, 2), KitArg(A, 3))
+  else if Verb <> '' then
+    raise Exception.Create('unknown verb ' + Verb);
 end;
 
-procedure SetLines(out Result: TWsgiResult;
-  const Lines: TStringArray);
+{ --cgi APP [iis]: cgi_main() of the Python program }
+procedure CgiMain;
+var
+  App: TApp;
+  Handler: TBaseCGIHandler;
 begin
-  Result.KindFile := False;
-  Result.FileWrap := nil;
-  Result.Lines := Lines;
-end;
-procedure TApps.AppOk(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  SR('200 OK', PairsOf(['Content-Type'], ['text/plain']), False);
-  SetLines(Result, ['ok']);
-end;
-procedure TApps.AppBadStatus(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  SR('20 OK', PairsOf(['Content-Type'], ['text/plain']), False);
-  SetLines(Result, ['x']);
-end;
-procedure TApps.AppStatusWarn(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  SR('200', PairsOf(['Content-Type'], ['text/plain']), False);
-  SetLines(Result, ['x']);
-end;
-procedure TApps.AppStatusHeader(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  SR('200 OK', PairsOf(['Status', 'Content-Type'],
-    ['200 OK', 'text/plain']), False);
-  SetLines(Result, ['x']);
-end;
-procedure TApps.AppNoCt(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  SR('200 OK', PairsOf(['X-A'], ['1']), False);
-  SetLines(Result, ['x']);
-end;
-procedure TApps.AppCt204(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  SR('204 No Content', PairsOf(['Content-Type'],
-    ['text/plain']), False);
-  SetLines(Result, ['']);
-end;
-procedure TApps.AppRead(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var Stream: TStream; Buf: array[0..4] of Byte; N: Integer; S: string;
-begin
-  Stream := Env.GetStream('wsgi.input');
-  N := Integer(Stream.Read(Buf[0], 5));
-  SetLength(S, N);
-  if N > 0 then Move(Buf[0], S[1], N);
-  SR('200 OK', PairsOf(['Content-Type'], ['text/plain']), False);
-  SetLines(Result, [S]);
-end;
-procedure TApps.AppReadline(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var Stream: TStream; Line: string;
-begin
-  Stream := Env.GetStream('wsgi.input');
-  Line := (Stream as TInputWrapper).Readline(-1);
-  SR('200 OK', PairsOf(['Content-Type'], ['text/plain']), False);
-  SetLines(Result, [Line]);
-end;
-procedure TApps.AppCloseInput(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var Stream: TStream;
-begin
-  Stream := Env.GetStream('wsgi.input');
-  (Stream as TInputWrapper).CloseIt;
-  SR('200 OK', PairsOf(['Content-Type'], ['text/plain']), False);
-  SetLines(Result, ['x']);
-end;
-procedure TApps.AppErrorsWrite(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-var Stream: TStream;
-begin
-  Stream := Env.GetStream('wsgi.errors');
-  (Stream as TErrorWrapper).WriteString('log-line' + #10);
-  SR('200 OK', PairsOf(['Content-Type'], ['text/plain']), False);
-  SetLines(Result, ['ok']);
-end;
-procedure TApps.AppBadHeaderName(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  SR('200 OK', PairsOf(['Bad Name', 'Content-Type'],
-    ['x', 'text/plain']), False);
-  SetLines(Result, ['x']);
-end;
-procedure TApps.AppBadHeaderValue(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  SR('200 OK', PairsOf(['X-A', 'Content-Type'],
-    ['a' + Chr(1) + 'b', 'text/plain']), False);
-  SetLines(Result, ['x']);
-end;
-procedure TApps.AppExcInfoVal(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
+  App := TApp.Create(ParamStr(2));
+  if ParamStr(3) = 'iis' then
+    Handler := TIISCGIHandler.Create
+  else
+    Handler := TCGIHandler.Create;
   try
-    raise Exception.Create('inner');
-  except
-    on E: Exception do
-      SR('500 Error', PairsOf(['Content-Type'],
-        ['text/plain']), True);
+    Handler.Run(@App.Call);
+  finally
+    Handler.Free;
+    App.Free;
   end;
-  SetLines(Result, ['errpage']);
-end;
-procedure TApps.AppNoStart(Env: TWsgiEnviron;
-  SR: TWsgiStartResponseMethod; out Result: TWsgiResult);
-begin
-  SetLines(Result, ['x']);
-end;
-
-function AppOfVal(const Name: string): TWsgiAppMethod;
-begin
-  if Name = 'bad_status' then Result := @Apps.AppBadStatus
-  else if Name = 'status_warn' then Result := @Apps.AppStatusWarn
-  else if Name = 'status_header' then Result := @Apps.AppStatusHeader
-  else if Name = 'no_ct' then Result := @Apps.AppNoCt
-  else if Name = 'ct204' then Result := @Apps.AppCt204
-  else if Name = 'read' then Result := @Apps.AppRead
-  else if Name = 'readline' then Result := @Apps.AppReadline
-  else if Name = 'close_input' then Result := @Apps.AppCloseInput
-  else if Name = 'errors_write' then Result := @Apps.AppErrorsWrite
-  else if Name = 'bad_header_name' then Result := @Apps.AppBadHeaderName
-  else if Name = 'bad_header_value' then Result := @Apps.AppBadHeaderValue
-  else if Name = 'exc_info' then Result := @Apps.AppExcInfoVal
-  else if Name = 'no_start' then Result := @Apps.AppNoStart
-  else Result := @Apps.AppOk;
-end;
-procedure RunCaseVal(const AppName, Unused: string);
-var J: Integer;
-begin
-  InStream := TStringStream.Create(InStreamSeed);
-  OutStream := TStringStream.Create('');
-  ErrStream := TStringStream.Create('');
-  Cli := TWsgiHandler.Create(InStream, OutStream, ErrStream,
-    BaseEnv, False, False, True);
-  Cli.OsEnviron := TWsgiEnviron.Create;
-  Cli.ServerSoftware := 'WSGIServer/0.2 TestVal/1.0';
-  Cli.ClockNow := 1700000000;
-  Val := TWsgiValidator.CreateValidator(AppOfVal(AppName));
-  Cli.Run(@Val.LintApp);
-  AddLog('run ok');
-  for J := 0 to High(Val.WarningsList) do
-    AddLog('warn ' + Val.WarningsList[J]);
-  AddLog('sent ' + HexOf(StrBytesOf(OutStream.DataString)));
-  Val.Free;
-  Cli.Free;
-  InStream.Free;
-  OutStream.Free;
-  ErrStream.Free;
-end;
-function AppMethodOf(const Name: string): TWsgiAppMethod;
-begin
-  if Name = 'simple' then Result := @Apps.AppSimple
-  else if Name = 'one_line' then Result := @Apps.AppOneLine
-  else if Name = 'write' then Result := @Apps.AppWrite
-  else if Name = 'error' then Result := @Apps.AppError
-  else if Name = 'exc_info' then Result := @Apps.AppExcInfo
-  else if Name = 'double_start' then Result := @Apps.AppDoubleStart
-  else if Name = 'environ' then Result := @Apps.AppEnviron
-  else Result := @Apps.AppFileWrap;
 end;
 
 begin
+  DefaultFormatSettings.DecimalSeparator := '.';
+  if ParamStr(1) = '--cgi' then
+  begin
+    CgiMain;
+    Exit;
+  end;
   PassCount := 0;
   FailCount := 0;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    Hdr := THeaders.CreateFromPairs(PairsOf(['Content-Type', 'X-A', 'X-A'], ['text/plain', '1', '2']));
-    AddLog(Format('len %d', [Hdr.Count]));
-    AddLog('repr ' + Hdr.Repr);
-    AddLog('str ' + PythonReprStr(Hdr.AsString));
-    AddLog('get ' + PythonReprStr(Hdr.GetOrDefault('x-a', '')));
-    AddLog('getall ' + StrListRepr(Hdr.GetAll('X-A')));
-    AddLog('keys ' + StrListRepr(Hdr.Keys));
-    AddLog('values ' + StrListRepr(Hdr.Values));
-    AddLog('has ' + BoolRepr(Hdr.Contains('content-type')));
-    Hdr.SetItem('X-A', '9');
-    AddLog('after_set ' + Hdr.Repr);
-    AddLog('setdefault ' + PythonReprStr(Hdr.SetDefault('X-A', 'zz')));
-    AddLog('setdefault2 ' + PythonReprStr(Hdr.SetDefault('X-New', 'nv')));
-    Hdr.DelItem('X-Missing');
-    AddLog('after_del_missing ' + Hdr.Repr);
-    Hdr.AddHeader('Content-Disposition', 'attachment', True, ['filename'], ['bud.gif'], [True]);
-    Hdr.AddHeader('X-Empty', '', False, [], [], []);
-    Hdr.AddHeader('X-Params', 'v', True, ['my_param', 'other'], ['', 'x y'], [False, True]);
-    AddLog('final ' + Hdr.Repr);
-    AddLog('finalstr ' + PythonReprStr(Hdr.AsString));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'len 3' + Chr(10) + 'repr Headers([(''Content-Type'', ''text/plain''), (''X-A'', ''1''), (''X-A'', ''2'')])' + Chr(10) + 'str ''Content-Type: text/plain' + Chr(92) + 'r' + Chr(92) + 'nX-A: 1' + Chr(92) + 'r' + Chr(92) + 'nX-A: 2' + Chr(92) + 'r' + Chr(92) + 'n' + Chr(92) + 'r' + Chr(92) + 'n''' + Chr(10) + 'get ''1''' + Chr(10) + 'getall [''1'', ''2'']' + Chr(10) + 'keys [''Content-Type'', ''X-A'', ''X-A'']' + Chr(10) + 'values [''text/plain'', ''1'', ''2'']' + Chr(10) + 'has True' + Chr(10) + 'after_set Headers([(''Content-Type'', ''text/plain''), (''X-A'', ''9'')])' + Chr(10) + 'setdefault ''9''' + Chr(10) + 'setdefault2 ''nv''' + Chr(10) + 'after_del_missing Headers([(''Content-Type'', ''text/plain''), (''X-A'', ''9''), (''X-New'', ''nv'')])' + Chr(10) + 'final Headers([(''Content-Type'', ''text/plain''), (''X-A'', ''9''), (''X-New'', ''nv''), (''Content-Disposition'', ''attachment; filename="bud.gif"''), (''X-Empty'', ''''), (''X-Params'', ''v; my-param; other="x y"'')])' + Chr(10) + 'finalstr ''Content-Type: text/plain' + Chr(92) + 'r' + Chr(92) + 'nX-A: 9' + Chr(92) + 'r' + Chr(92) + 'nX-New: nv' + Chr(92) + 'r' + Chr(92) + 'nContent-Disposition: attachment; filename="bud.gif"' + Chr(92) + 'r' + Chr(92) + 'nX-Empty: ' + Chr(92) + 'r' + Chr(92) + 'nX-Params: v; my-param; other="x y"' + Chr(92) + 'r' + Chr(92) + 'n' + Chr(92) + 'r' + Chr(92) + 'n''');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    Hdr := THeaders.CreateFromPairs(PairsOf(['Bad' + Chr(1) + 'Name'], ['x']));
-    AddLog('badname ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Hdr := THeaders.CreateFromPairs(PairsOf(['X-Good'], ['a' + Chr(11) + 'b']));
-    AddLog('badvalue ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'ERR ValueError Control characters not allowed in headers' + Chr(10) + 'ERR ValueError Control characters not allowed in headers');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    Env1 := MakeEnv(PairsOf(['HTTPS'], ['yes']));
-    AddLog('guess ' + PythonReprStr(GuessScheme(Env1)));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['HTTPS'], ['on']));
-    AddLog('guess ' + PythonReprStr(GuessScheme(Env1)));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['HTTPS'], ['1']));
-    AddLog('guess ' + PythonReprStr(GuessScheme(Env1)));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['HTTPS'], ['true']));
-    AddLog('guess ' + PythonReprStr(GuessScheme(Env1)));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf([], []));
-    AddLog('guess ' + PythonReprStr(GuessScheme(Env1)));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['wsgi.url_scheme', 'HTTP_HOST', 'SCRIPT_NAME'], ['http', 'example.com', '/app']));
-    AddLog('app_uri ' + PythonReprStr(ApplicationUri(Env1)));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['wsgi.url_scheme', 'SERVER_NAME', 'SERVER_PORT', 'SCRIPT_NAME'], ['https', 'srv', '443', '']));
-    AddLog('app_uri ' + PythonReprStr(ApplicationUri(Env1)));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['wsgi.url_scheme', 'SERVER_NAME', 'SERVER_PORT', 'SCRIPT_NAME'], ['http', 'srv', '8080', '/a b']));
-    AddLog('app_uri ' + PythonReprStr(ApplicationUri(Env1)));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['wsgi.url_scheme', 'HTTP_HOST', 'SCRIPT_NAME', 'PATH_INFO', 'QUERY_STRING'], ['http', 'h', '', '/x y', 'a=1&b=2']));
-    AddLog('req_uri ' + PythonReprStr(RequestUri(Env1, True)));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['wsgi.url_scheme', 'HTTP_HOST', 'SCRIPT_NAME', 'PATH_INFO', 'QUERY_STRING'], ['http', 'h', '/app', '/x;y=z,1', 'q']));
-    AddLog('req_uri ' + PythonReprStr(RequestUri(Env1, False)));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'guess ''https''' + Chr(10) + 'guess ''https''' + Chr(10) + 'guess ''https''' + Chr(10) + 'guess ''http''' + Chr(10) + 'guess ''http''' + Chr(10) + 'app_uri ''http://example.com/app''' + Chr(10) + 'app_uri ''https://srv/''' + Chr(10) + 'app_uri ''http://srv:8080/a%20b''' + Chr(10) + 'req_uri ''http://h/x%20y?a=1&b=2''' + Chr(10) + 'req_uri ''http://h/app/x;y=z,1''');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    Env1 := MakeEnv(PairsOf(['PATH_INFO', 'SCRIPT_NAME'], ['/a/b/../c', '']));
-    ShiftOk := ShiftPathInfo(Env1, ShiftName);
-    ShiftRepr := ShiftReprOf(ShiftOk, ShiftName);
-    AddLog('shift ' + ShiftRepr + Format(' script=%s path=%s', [PythonReprStr(Env1.GetStrDef('SCRIPT_NAME', '')), PythonReprStr(Env1.GetStrDef('PATH_INFO', ''))]));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'shift ''a'' script=''/a'' path=''/b/../c''');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    Env1 := MakeEnv(PairsOf(['PATH_INFO', 'SCRIPT_NAME'], ['/x/./y//z/', '/pre']));
-    ShiftOk := ShiftPathInfo(Env1, ShiftName);
-    ShiftRepr := ShiftReprOf(ShiftOk, ShiftName);
-    AddLog('shift ' + ShiftRepr + Format(' script=%s path=%s', [PythonReprStr(Env1.GetStrDef('SCRIPT_NAME', '')), PythonReprStr(Env1.GetStrDef('PATH_INFO', ''))]));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['PATH_INFO', 'SCRIPT_NAME'], ['/', '/a']));
-    ShiftOk := ShiftPathInfo(Env1, ShiftName);
-    ShiftRepr := ShiftReprOf(ShiftOk, ShiftName);
-    AddLog('shift ' + ShiftRepr + Format(' script=%s path=%s', [PythonReprStr(Env1.GetStrDef('SCRIPT_NAME', '')), PythonReprStr(Env1.GetStrDef('PATH_INFO', ''))]));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['PATH_INFO', 'SCRIPT_NAME'], ['', '']));
-    ShiftOk := ShiftPathInfo(Env1, ShiftName);
-    ShiftRepr := ShiftReprOf(ShiftOk, ShiftName);
-    AddLog('shift ' + ShiftRepr + Format(' script=%s path=%s', [PythonReprStr(Env1.GetStrDef('SCRIPT_NAME', '')), PythonReprStr(Env1.GetStrDef('PATH_INFO', ''))]));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['PATH_INFO', 'SCRIPT_NAME'], ['/.', '']));
-    ShiftOk := ShiftPathInfo(Env1, ShiftName);
-    ShiftRepr := ShiftReprOf(ShiftOk, ShiftName);
-    AddLog('shift ' + ShiftRepr + Format(' script=%s path=%s', [PythonReprStr(Env1.GetStrDef('SCRIPT_NAME', '')), PythonReprStr(Env1.GetStrDef('PATH_INFO', ''))]));
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'shift ''x'' script=''/pre/x'' path=''/y/z/''' + Chr(10) + 'shift '''' script=''/a/'' path=''''' + Chr(10) + 'shift None script='''' path=''''' + Chr(10) + 'shift None script='''' path=''''');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    Env1 := MakeEnv(PairsOf([], []));
-    SetupTestingDefaults(Env1);
-    AddEnvLines(Env1);
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Env1 := MakeEnv(PairsOf(['SERVER_NAME', 'HTTPS', 'PATH_INFO'], ['srv', 'yes', '/p']));
-    SetupTestingDefaults(Env1);
-    AddEnvLines(Env1);
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'env HTTP_HOST=''127.0.0.1''' + Chr(10) + 'env PATH_INFO=''/''' + Chr(10) + 'env REQUEST_METHOD=''GET''' + Chr(10) + 'env SCRIPT_NAME=''''' + Chr(10) + 'env SERVER_NAME=''127.0.0.1''' + Chr(10) + 'env SERVER_PORT=''80''' + Chr(10) + 'env SERVER_PROTOCOL=''HTTP/1.0''' + Chr(10) + 'env wsgi.errors=<stream>' + Chr(10) + 'env wsgi.input=<stream>' + Chr(10) + 'env wsgi.multiprocess=0' + Chr(10) + 'env wsgi.multithread=0' + Chr(10) + 'env wsgi.run_once=0' + Chr(10) + 'env wsgi.url_scheme=''http''' + Chr(10) + 'env wsgi.version=(1, 0)' + Chr(10) + 'env HTTPS=''yes''' + Chr(10) + 'env HTTP_HOST=''srv''' + Chr(10) + 'env PATH_INFO=''/p''' + Chr(10) + 'env REQUEST_METHOD=''GET''' + Chr(10) + 'env SERVER_NAME=''srv''' + Chr(10) + 'env SERVER_PORT=''443''' + Chr(10) + 'env SERVER_PROTOCOL=''HTTP/1.0''' + Chr(10) + 'env wsgi.errors=<stream>' + Chr(10) + 'env wsgi.input=<stream>' + Chr(10) + 'env wsgi.multiprocess=0' + Chr(10) + 'env wsgi.multithread=0' + Chr(10) + 'env wsgi.run_once=0' + Chr(10) + 'env wsgi.url_scheme=''https''' + Chr(10) + 'env wsgi.version=(1, 0)');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    AddLog('date ' + PythonReprStr(FormatDateTimeWsgi(0)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('date ' + PythonReprStr(FormatDateTimeWsgi(1700000000)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('date ' + PythonReprStr(FormatDateTimeWsgi(-1)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('date ' + PythonReprStr(FormatDateTimeWsgi(951782400)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('hop ' + PythonReprStr('Connection') + ' ' + BoolRepr(IsHopByHop('Connection')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('hop ' + PythonReprStr('TE') + ' ' + BoolRepr(IsHopByHop('TE')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('hop ' + PythonReprStr('Content-Length') + ' ' + BoolRepr(IsHopByHop('Content-Length')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('hop ' + PythonReprStr('transfer-encoding') + ' ' + BoolRepr(IsHopByHop('transfer-encoding')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('normpath ' + PythonReprStr('') + ' ' + PythonReprStr(PosixNormPath('')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('normpath ' + PythonReprStr('/') + ' ' + PythonReprStr(PosixNormPath('/')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('normpath ' + PythonReprStr('//') + ' ' + PythonReprStr(PosixNormPath('//')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('normpath ' + PythonReprStr('///a') + ' ' + PythonReprStr(PosixNormPath('///a')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('normpath ' + PythonReprStr('/a//b/./c/') + ' ' + PythonReprStr(PosixNormPath('/a//b/./c/')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('normpath ' + PythonReprStr('a/../../b') + ' ' + PythonReprStr(PosixNormPath('a/../../b')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('normpath ' + PythonReprStr('..') + ' ' + PythonReprStr(PosixNormPath('..')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('normpath ' + PythonReprStr('/..') + ' ' + PythonReprStr(PosixNormPath('/..')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'date ''Thu, 01 Jan 1970 00:00:00 GMT''' + Chr(10) + 'date ''Tue, 14 Nov 2023 22:13:20 GMT''' + Chr(10) + 'date ''Wed, 31 Dec 1969 23:59:59 GMT''' + Chr(10) + 'date ''Tue, 29 Feb 2000 00:00:00 GMT''' + Chr(10) + 'hop ''Connection'' True' + Chr(10) + 'hop ''TE'' True' + Chr(10) + 'hop ''Content-Length'' False' + Chr(10) + 'hop ''transfer-encoding'' True' + Chr(10) + 'normpath '''' ''.''' + Chr(10) + 'normpath ''/'' ''/''' + Chr(10) + 'normpath ''//'' ''//''' + Chr(10) + 'normpath ''///a'' ''/a''' + Chr(10) + 'normpath ''/a//b/./c/'' ''/a/b/c''' + Chr(10) + 'normpath ''a/../../b'' ''../b''' + Chr(10) + 'normpath ''..'' ''..''' + Chr(10) + 'normpath ''/..'' ''/''');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    Env1 := GetEnvironForRequest(MakeEnv(PairsOf(['SERVER_NAME', 'SERVER_PORT', 'GATEWAY_INTERFACE', 'REMOTE_HOST', 'CONTENT_LENGTH', 'SCRIPT_NAME'], ['srv', '80', 'CGI/1.1', '', '', ''])), 'WSGIServer/0.2', 'HTTP/1.1', 'POST', '/a%20b/c?x=1&y=2', '192.0.2.77', '192.0.2.77', PairsOf(['Content-Type', 'Content-Length', 'X-Test', 'X-Test', 'Accept'], ['application/json', '42', ' one ', 'two', 'text/html']));
-    AddEnvLines(Env1);
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'env CONTENT_LENGTH=''42''' + Chr(10) + 'env CONTENT_TYPE=''application/json''' + Chr(10) + 'env GATEWAY_INTERFACE=''CGI/1.1''' + Chr(10) + 'env HTTP_ACCEPT=''text/html''' + Chr(10) + 'env HTTP_X_TEST=''one,two''' + Chr(10) + 'env PATH_INFO=''/a b/c''' + Chr(10) + 'env QUERY_STRING=''x=1&y=2''' + Chr(10) + 'env REMOTE_ADDR=''192.0.2.77''' + Chr(10) + 'env REMOTE_HOST=''''' + Chr(10) + 'env REQUEST_METHOD=''POST''' + Chr(10) + 'env SCRIPT_NAME=''''' + Chr(10) + 'env SERVER_NAME=''srv''' + Chr(10) + 'env SERVER_PORT=''80''' + Chr(10) + 'env SERVER_PROTOCOL=''HTTP/1.1''' + Chr(10) + 'env SERVER_SOFTWARE=''WSGIServer/0.2''');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    Env1 := GetEnvironForRequest(MakeEnv(PairsOf(['SERVER_NAME', 'SERVER_PORT', 'SCRIPT_NAME'], ['srv', '80', ''])), 'WSGIServer/0.2', 'HTTP/1.0', 'GET', '/plain', '198.51.100.9', '198.51.100.9', PairsOf(['X-Test'], ['v']));
-    AddEnvLines(Env1);
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'env CONTENT_TYPE=''text/plain''' + Chr(10) + 'env HTTP_X_TEST=''v''' + Chr(10) + 'env PATH_INFO=''/plain''' + Chr(10) + 'env QUERY_STRING=''''' + Chr(10) + 'env REMOTE_ADDR=''198.51.100.9''' + Chr(10) + 'env REQUEST_METHOD=''GET''' + Chr(10) + 'env SCRIPT_NAME=''''' + Chr(10) + 'env SERVER_NAME=''srv''' + Chr(10) + 'env SERVER_PORT=''80''' + Chr(10) + 'env SERVER_PROTOCOL=''HTTP/1.0''' + Chr(10) + 'env SERVER_SOFTWARE=''WSGIServer/0.2''');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    SetupHandlerRun(PairsOf(['SERVER_PROTOCOL', 'REQUEST_METHOD', 'PATH_INFO', 'QUERY_STRING', 'SCRIPT_NAME', 'SERVER_NAME', 'SERVER_PORT', 'HTTP_HOST', 'CONTENT_LENGTH', 'HTTPS', 'HTTP_X_TEST'], ['HTTP/1.1', 'GET', '/hello', '', '', 'localhost', '80', 'localhost', '0', 'yes', 'v1']), 'simple', False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e322043507974686f6e2f332e31322e31360d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a582d546573743a207965730d0a0d0a48656c6c6f20576f726c64');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    SetupHandlerRun(PairsOf(['SERVER_PROTOCOL', 'REQUEST_METHOD', 'PATH_INFO', 'QUERY_STRING', 'SCRIPT_NAME', 'SERVER_NAME', 'SERVER_PORT', 'HTTP_HOST', 'CONTENT_LENGTH', 'HTTPS', 'HTTP_X_TEST'], ['HTTP/1.1', 'GET', '/hello', '', '', 'localhost', '80', 'localhost', '0', 'yes', 'v1']), 'one_line', False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e322043507974686f6e2f332e31322e31360d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a20340d0a0d0a6f6e6c79');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    SetupHandlerRun(PairsOf(['SERVER_PROTOCOL', 'REQUEST_METHOD', 'PATH_INFO', 'QUERY_STRING', 'SCRIPT_NAME', 'SERVER_NAME', 'SERVER_PORT', 'HTTP_HOST', 'CONTENT_LENGTH', 'HTTPS', 'HTTP_X_TEST'], ['HTTP/1.1', 'GET', '/hello', '', '', 'localhost', '80', 'localhost', '0', 'yes', 'v1']), 'write', False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e322043507974686f6e2f332e31322e31360d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a6368756e6b316368756e6b32');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    SetupHandlerRun(PairsOf(['SERVER_PROTOCOL', 'REQUEST_METHOD', 'PATH_INFO', 'QUERY_STRING', 'SCRIPT_NAME', 'SERVER_NAME', 'SERVER_PORT', 'HTTP_HOST', 'CONTENT_LENGTH', 'HTTPS', 'HTTP_X_TEST'], ['HTTP/1.1', 'GET', '/hello', '', '', 'localhost', '80', 'localhost', '0', 'yes', 'v1']), 'error', False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e322043507974686f6e2f332e31322e31360d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    SetupHandlerRun(PairsOf(['SERVER_PROTOCOL', 'REQUEST_METHOD', 'PATH_INFO', 'QUERY_STRING', 'SCRIPT_NAME', 'SERVER_NAME', 'SERVER_PORT', 'HTTP_HOST', 'CONTENT_LENGTH', 'HTTPS', 'HTTP_X_TEST'], ['HTTP/1.1', 'GET', '/hello', '', '', 'localhost', '80', 'localhost', '0', 'yes', 'v1']), 'exc_info', False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e3020353030204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e322043507974686f6e2f332e31322e31360d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2031300d0a0d0a6572726f722070616765');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    SetupHandlerRun(PairsOf(['SERVER_PROTOCOL', 'REQUEST_METHOD', 'PATH_INFO', 'QUERY_STRING', 'SCRIPT_NAME', 'SERVER_NAME', 'SERVER_PORT', 'HTTP_HOST', 'CONTENT_LENGTH', 'HTTPS', 'HTTP_X_TEST'], ['HTTP/1.1', 'GET', '/hello', '', '', 'localhost', '80', 'localhost', '0', 'yes', 'v1']), 'double_start', False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e322043507974686f6e2f332e31322e31360d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    SetupHandlerRun(PairsOf(['SERVER_PROTOCOL', 'REQUEST_METHOD', 'PATH_INFO', 'QUERY_STRING', 'SCRIPT_NAME', 'SERVER_NAME', 'SERVER_PORT', 'HTTP_HOST', 'CONTENT_LENGTH', 'HTTPS', 'HTTP_X_TEST'], ['HTTP/1.1', 'GET', '/hello', '', '', 'localhost', '80', 'localhost', '0', 'yes', 'v1']), 'environ', False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e322043507974686f6e2f332e31322e31360d0a436f6e74656e742d547970653a20746578742f706c61696e3b20636861727365743d7574662d380d0a436f6e74656e742d4c656e6774683a203333370d0a0d0a524551554553545f4d4554484f443d27474554270a504154485f494e464f3d272f68656c6c6f270a51554552595f535452494e473d27270a5343524950545f4e414d453d27270a5345525645525f50524f544f434f4c3d27485454502f312e31270a5345525645525f4e414d453d276c6f63616c686f7374270a5345525645525f504f52543d273830270a485454505f484f53543d276c6f63616c686f7374270a434f4e54454e545f545950453d4e6f6e650a434f4e54454e545f4c454e4754483d2730270a485454505f585f544553543d277631270a48545450533d27796573270a777367692e75726c5f736368656d653d276874747073270a777367692e76657273696f6e3d28312c2030290a777367692e72756e5f6f6e63653d46616c73650a777367692e6d756c74697468726561643d46616c73650a777367692e6d756c746970726f636573733d46616c7365');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    SetupHandlerRun(PairsOf(['SERVER_PROTOCOL', 'REQUEST_METHOD', 'PATH_INFO', 'QUERY_STRING', 'SCRIPT_NAME', 'SERVER_NAME', 'SERVER_PORT', 'HTTP_HOST', 'CONTENT_LENGTH', 'HTTPS', 'HTTP_X_TEST'], ['HTTP/1.1', 'GET', '/hello', '', '', 'localhost', '80', 'localhost', '0', 'yes', 'v1']), 'filewrap', False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e322043507974686f6e2f332e31322e31360d0a436f6e74656e742d547970653a206170706c69636174696f6e2f6f637465742d73747265616d0d0a0d0a66696c652d646174612d31323334');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    SetupHandlerRun(PairsOf(['SERVER_PROTOCOL', 'REQUEST_METHOD', 'PATH_INFO', 'QUERY_STRING', 'SCRIPT_NAME', 'SERVER_NAME', 'SERVER_PORT', 'HTTP_HOST', 'CONTENT_LENGTH', 'HTTPS', 'HTTP_X_TEST'], ['HTTP/0.9', 'GET', '/hello', '', '', 'localhost', '80', 'localhost', '0', 'yes', 'v1']), 'simple', False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 48656c6c6f20576f726c64');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    SetupHandlerRun(PairsOf(['SERVER_PROTOCOL', 'REQUEST_METHOD', 'PATH_INFO', 'QUERY_STRING', 'SCRIPT_NAME', 'SERVER_NAME', 'SERVER_PORT', 'HTTP_HOST', 'CONTENT_LENGTH', 'HTTPS', 'HTTP_X_TEST'], ['HTTP/1.1', 'GET', '/hello', '', '', 'localhost', '80', 'localhost', '0', 'yes', 'v1']), 'simple', True);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 5374617475733a20323030204f4b0d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a582d546573743a207965730d0a0d0a48656c6c6f20576f726c64');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-  Acc := '';
-  Apps := TApps.Create;
-  try
-    Env1 := MakeEnv(PairsOf(['SERVER_NAME', 'PATH_INFO', 'wsgi.multithread', 'wsgi.version'], ['srv', '/x', '', '']));
-    Env1.SetInt('wsgi.multithread', 0);
-    Env1.SetTuple2('wsgi.version', 1, 0);
-    CapStatus := ''; CapPairs := nil;
-    DemoApp(Env1, @Apps.CaptureSR, Res);
-    AddLog('demo_sr ' + PythonReprStr(CapStatus) + ' ' + HeaderPairsRepr(CapPairs));
-    AddLog('demo_body [' + BytesListReprOf(Res.Lines) + ']');
-    Env1.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'demo_sr ''200 OK'' [(''Content-Type'', ''text/plain; charset=utf-8'')]' + Chr(10) + 'demo_body [b"Hello world!' + Chr(92) + 'n' + Chr(92) + 'nPATH_INFO = ''/x''' + Chr(92) + 'nSERVER_NAME = ''srv''' + Chr(92) + 'nwsgi.multithread = 0' + Chr(92) + 'nwsgi.version = (1, 0)' + Chr(92) + 'n"]');
-  Apps.Free;
-  Hdr.Free; Hdr := nil;
-
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('ok', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a6f6b');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('bad_status', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('status_warn', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'warn The status string (''200'') should be a three-digit integer followed by a single space and a status explanation' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('status_header', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('no_ct', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('ct204', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  InStreamSeed := 'hello-world';
-  try
-    RunCaseVal('read', 'hello-world');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a68656c6c6f');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  InStreamSeed := 'line1' + Chr(10) + 'rest';
-  try
-    RunCaseVal('readline', 'line1' + Chr(10) + 'rest');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a6c696e65310a');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('close_input', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('errors_write', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a6f6b');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('bad_header_name', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('bad_header_value', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('exc_info', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e3020353030204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a65727270616765');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  try
-    RunCaseVal('no_start', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  BaseEnv.DeleteKey('SERVER_PORT');
-  try
-    RunCaseVal('ok', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  BaseEnv.SetStr('REQUEST_METHOD', 'FETCH');
-  try
-    RunCaseVal('ok', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'warn Unknown REQUEST_METHOD: ''FETCH''' + Chr(10) + 'sent 485454502f312e3020323030204f4b0d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a0d0a6f6b');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  BaseEnv.SetStr('HTTP_CONTENT_LENGTH', '5');
-  try
-    RunCaseVal('ok', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  BaseEnv.SetStr('SCRIPT_NAME', 'abc');
-  try
-    RunCaseVal('ok', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  BaseEnv.SetStr('SCRIPT_NAME', '/');
-  try
-    RunCaseVal('ok', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  BaseEnv.SetStr('CONTENT_LENGTH', 'abc');
-  try
-    RunCaseVal('ok', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  Acc := '';
-  Apps := TApps.Create;
-  BaseEnv := TWsgiEnviron.Create;
-  SetupTestingDefaults(BaseEnv);
-  BaseEnv.SetInt('X_NUM', 5);
-  try
-    RunCaseVal('ok', '');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'run ok' + Chr(10) + 'warn QUERY_STRING is not in the WSGI environment; the cgi module will use sys.argv when this variable is missing, so application errors are more likely' + Chr(10) + 'sent 485454502f312e302035303020496e7465726e616c20536572766572204572726f720d0a446174653a205475652c203134204e6f7620323032332032323a31333a323020474d540d0a5365727665723a20575347495365727665722f302e32205465737456616c2f312e300d0a436f6e74656e742d547970653a20746578742f706c61696e0d0a436f6e74656e742d4c656e6774683a2035390d0a0d0a4120736572766572206572726f72206f636375727265642e2020506c6561736520636f6e74616374207468652061646d696e6973747261746f722e');
-  BaseEnv.Free;
-  Apps.Free;
-  { Manual: FileWrapper chunking at small block size. }
-  Acc := '';
-  FW := TFileWrapper.Create(TStringStream.Create('abcdefghij'), 4);
-  while FW.NextChunk(Written) do
-    AddLog('chunk ' + PythonReprStr(Written));
-  Chk(Acc, 'chunk ''abcd''' + Chr(10) + 'chunk ''efgh''' +
-    Chr(10) + 'chunk ''ij''');
-  FW.Free;
-  { Manual: empty Headers string form is a bare CRLF. }
-  Hdr := THeaders.Create;
-  Chk(Hdr.AsString, #13#10);
-  Hdr.Free;
-  Hdr := nil;
-  { Manual: write() before start_response() asserts. }
-  Acc := '';
-  InStream := TStringStream.Create('');
-  OutStream := TStringStream.Create('');
-  ErrStream := TStringStream.Create('');
-  BaseEnv := TWsgiEnviron.Create;
-  Cli := TWsgiHandler.Create(InStream, OutStream, ErrStream,
-    BaseEnv, False, False, True);
-  try
-    Cli.WriteData('x');
-    AddLog('write ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'ERR AssertionError write() before start_response()');
-  Cli.Free;
-  BaseEnv.Free;
-  InStream.Free;
-  OutStream.Free;
-  ErrStream.Free;
+  InitCriticalSection(LogLock);
+  { the handlers' os_environ would put this process's environment into
+    every request }
+  BaseOsEnviron.Clear;
+  Env := TWsgiEnviron.Create;
+  EmptyEnv := TWsgiEnviron.Create;
+  H := THeaders.Create;
+  Errors := TStringIO.Create;
+  Catcher := TCatcher.Create;
+  KitRun(STEPS, @Step, nil);
+  Catcher.Free;
+  Errors.Free;
+  H.Free;
+  EmptyEnv.Free;
+  Env.Free;
+  DoneCriticalSection(LogLock);
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);
