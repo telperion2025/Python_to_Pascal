@@ -1,0 +1,14 @@
+name: Record os goldens on Windows (scratch)
+on:
+  push:
+    branches: [os-goldens-nt-scratch]
+jobs:
+  record:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Record
+        run: python -I src/os_goldens.py --stdout
