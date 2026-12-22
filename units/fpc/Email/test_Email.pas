@@ -1,308 +1,577 @@
 program test_Email;
 
-{ Console test runner for Email. Expected values from
-  real CPython 3.12 email probed 2026-12-13.
-  Exits 0 on success, 1 on failure. }
+{ Console test runner for Email. The steps and their answers are those of
+  real CPython 3.12.13 (src/email_goldens.py). Exits 0 on success, 1 on
+  failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, Email;
+  SysUtils, Classes, contnrs, PyTypes, PyErrors, PyIO, StringX, TestKit,
+  ServerKit, Codecs, Binascii, DateTimeX, EmailAddr, Email;
+
+{$I email_goldens.inc}
 
 var
-  PassCount, FailCount: Integer;
-  M, M2, Built: TEmailMessage;
-  Addrs: TEmailAddressArray;
-  DT: TEmailDateTime;
-  Parts, WalkArr: TEmailMessageArray;
-  Raw, Raw2: string;
-  OneAddr: TEmailAddressArray;
-  Round: TEmailMessage;
+  H: THeader;
 
-procedure Check(Cond: Boolean; const What: string);
+function ErrorText(E: Exception): string;
+var
+  N: string;
 begin
-  if Cond then
-    Inc(PassCount)
+  if E is EPyError then
+    N := EPyError(E).PyName
+  else if E is EBinasciiError then
+    N := 'Error'
+  else if E is ECodecsUnicodeEncodeError then
+    N := 'UnicodeEncodeError'
+  else if E is ECodecsUnicodeDecodeError then
+    N := 'UnicodeDecodeError'
+  else if E is ECodecsLookupError then
+    N := 'LookupError'
   else
+    N := E.ClassName;
+  Result := N + ': ' + E.Message;
+end;
+
+{ the str of a step argument: its bytes decoded with surrogateescape }
+function S(const A: TStringArray; I: Integer; const Def: string = ''):
+  string;
+begin
+  Result := CodecDecodeBytes(BytesOf(KitArg(A, I, Def)), 'utf-8',
+    'surrogateescape');
+end;
+
+{ the bytes of a step argument }
+function B(const A: TStringArray; I: Integer; const Def: string = ''):
+  RawByteString;
+begin
+  Result := KitArg(A, I, Def);
+end;
+
+function R(const X: string): string;
+begin
+  Result := PythonReprStr(X);
+end;
+
+function RB(const X: RawByteString): string;
+begin
+  Result := PythonReprBytes(X);
+end;
+
+function RO(const X: TOptStr): string;
+begin
+  Result := OptRepr(X);
+end;
+
+function Opt(const X: string): TOptStr;
+begin
+  if X = '-' then
+    Result := ONone
+  else
+    Result := OS(X);
+end;
+
+function OptS(const A: TStringArray; I: Integer): TOptStr;
+begin
+  Result := Opt(S(A, I, '-'));
+end;
+
+function EncName(E: Integer): string;
+begin
+  if E = ENC_NONE then
+    Result := 'None'
+  else
+    Result := IntToStr(E);
+end;
+
+function Names(D: TDefectList): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to D.Count - 1 do
   begin
-    Inc(FailCount);
-    WriteLn('FAIL: ', What);
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + DefectName(D.Defect(I));
+  end;
+  Result := Result + ']';
+end;
+
+function StrList(const L: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(L) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    if L[I] = #0 then
+      Result := Result + 'None'
+    else
+      Result := Result + R(L[I]);
+  end;
+  Result := Result + ']';
+end;
+
+function Tup(const Items: array of string): string;
+var
+  I: Integer;
+begin
+  Result := '(';
+  for I := 0 to High(Items) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + Items[I];
+  end;
+  if Length(Items) = 1 then
+    Result := Result + ',';
+  Result := Result + ')';
+end;
+
+function PairsRepr(const P: TEmailPairs): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(P) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + Tup([R(P[I].RealName), R(P[I].Address)]);
+  end;
+  Result := Result + ']';
+end;
+
+function DateRepr(const D: TParsedDate; N: Integer = 10): string;
+var
+  T: string;
+begin
+  T := IntToStr(D.Year) + ', ' + IntToStr(D.Month) + ', ' + IntToStr(D.Day) +
+    ', ' + IntToStr(D.Hour) + ', ' + IntToStr(D.Minute) + ', ' +
+    IntToStr(D.Second) + ', ' + IntToStr(D.Weekday) + ', ' +
+    IntToStr(D.Yearday) + ', ' + IntToStr(D.IsDst);
+  if N = 10 then
+  begin
+    if D.TzOffset.Has then
+      T := T + ', ' + IntToStr(D.TzOffset.V)
+    else
+      T := T + ', None';
+  end;
+  Result := '(' + T + ')';
+end;
+
+function DecodedRepr(const P: TDecodedParts): string;
+var
+  I: Integer;
+  D: string;
+begin
+  Result := '[';
+  for I := 0 to High(P) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    if P[I].IsBytes then
+      D := RB(P[I].Data)
+    else
+      D := R(P[I].Data);
+    Result := Result + Tup([D, RO(P[I].Charset)]);
+  end;
+  Result := Result + ']';
+end;
+
+function ParamValueRepr(const V: TParamValue): string;
+begin
+  if V.IsTuple then
+    Result := Tup([RO(V.Charset), RO(V.Language), R(V.Value)])
+  else
+    Result := R(V.Value);
+end;
+
+function DtIso(const Dt: TDateTimeRec): string;
+var
+  Off: Integer;
+  Sign: string;
+begin
+  Result := Format('%.4d-%.2d-%.2dT%.2d:%.2d:%.2d', [Dt.Date.Year,
+    Dt.Date.Month, Dt.Date.Day, Dt.Time.Hour, Dt.Time.Minute,
+    Dt.Time.Second]);
+  if Dt.HasTz then
+  begin
+    Off := Dt.OffsetSeconds;
+    if Off < 0 then
+      Sign := '-'
+    else
+      Sign := '+';
+    Off := Abs(Off);
+    Result := Result + Sign + Format('%.2d:%.2d', [Off div 3600,
+      (Off mod 3600) div 60]);
+    if Off mod 60 <> 0 then
+      Result := Result + Format(':%.2d', [Off mod 60]);
   end;
 end;
 
-procedure CheckStr(const Expected, Actual: string;
-  const What: string);
+{ ---- the steps }
+
+function DoCharset(const A: TStringArray): string;
+var
+  C: TCharset;
+  Gbe: string;
 begin
-  Check(Expected = Actual,
-    What + Format(' (expected [%s], got [%s])',
-      [Expected, Actual]));
+  C := TCharset.Create(S(A, 0));
+  try
+    try
+      Gbe := C.GetBodyEncoding;
+      if Gbe = '' then
+        Gbe := 'encode_7or8bit';
+    except
+      on EPyAssertionError do
+        Gbe := 'AssertionError';
+    end;
+    Result := 'input=' + R(C.InputCharset) + ' header=' +
+      EncName(C.HeaderEncoding) + ' body=' + EncName(C.BodyEncoding) +
+      ' output=' + R(C.OutputCharset) + ' incodec=' + RO(C.InputCodec) +
+      ' outcodec=' + RO(C.OutputCodec) + ' body_encoding=' + Gbe +
+      ' output_charset=' + R(C.GetOutputCharset) + ' repr=' + R(C.Repr);
+  finally
+    C.Free;
+  end;
+end;
+
+function DoCharsetOp(const Verb: string; const A: TStringArray): string;
+var
+  C: TCharset;
+  M: TMaxLengths;
+begin
+  C := TCharset.Create(S(A, 0));
+  try
+    if Verb = 'cheq' then
+      Result := KitBool(C.Equals(S(A, 1)))
+    else if Verb = 'chenc' then
+      Result := R(C.HeaderEncode(S(A, 1)))
+    else if Verb = 'chlines' then
+    begin
+      M.First := StrToInt(A[2]);
+      M.Rest := StrToInt(A[3]);
+      M.Started := False;
+      Result := StrList(C.HeaderEncodeLines(S(A, 1), M));
+    end
+    else
+      Result := R(C.BodyEncode(S(A, 1)));
+  finally
+    C.Free;
+  end;
+end;
+
+function DoEw(const Verb: string; const A: TStringArray): string;
+var
+  D: TDefectList;
+  X: RawByteString;
+  E: TEwDecoded;
+  I: Integer;
+  Strs: string;
+begin
+  D := TDefectList.Create;
+  try
+    if Verb = 'ewdecq' then
+    begin
+      X := EwDecodeQ(B(A, 0), D);
+      Result := RB(X) + ' ' + Names(D);
+    end
+    else if Verb = 'ewdecb' then
+    begin
+      X := EwDecodeB(B(A, 0), D);
+      Result := RB(X) + ' ' + Names(D);
+    end
+    else
+    begin
+      E := EwDecode(S(A, 0), D);
+      Strs := '[';
+      for I := 0 to D.Count - 1 do
+      begin
+        if I > 0 then
+          Strs := Strs + ', ';
+        Strs := Strs + R(DefectStr(D.Defect(I)));
+      end;
+      Strs := Strs + ']';
+      Result := Tup([R(E.Str), R(E.Charset), R(E.Lang)]) + ' ' + Names(D) +
+        ' ' + Strs;
+    end;
+  finally
+    D.Free;
+  end;
+end;
+
+function DoFmtDt(const A: TStringArray): string;
+var
+  Dt: TDateTimeRec;
+begin
+  if KitArg(A, 6, '-') = '-' then
+    Dt := DateTimeCreate(StrToInt(A[0]), StrToInt(A[1]), StrToInt(A[2]),
+      StrToInt(A[3]), StrToInt(A[4]), StrToInt(A[5]), 0)
+  else
+    Dt := DateTimeWithOffset(StrToInt(A[0]), StrToInt(A[1]), StrToInt(A[2]),
+      StrToInt(A[3]), StrToInt(A[4]), StrToInt(A[5]), 0, StrToInt(A[6]));
+  Result := R(FormatDatetime(Dt, KitArg(A, 7, '0') = '1'));
+end;
+
+function DoGetAddrs(const A: TStringArray): string;
+var
+  V: array of string;
+  I: Integer;
+begin
+  V := nil;
+  SetLength(V, Length(A) - 1);
+  for I := 1 to High(A) do
+    V[I - 1] := S(A, I);
+  Result := PairsRepr(GetAddresses(V, A[0] = '1'));
+end;
+
+function DoDecParams(const A: TStringArray): string;
+var
+  P, Res: TParams;
+  I, K: Integer;
+  X: string;
+begin
+  P := nil;
+  SetLength(P, Length(A));
+  for I := 0 to High(A) do
+  begin
+    X := S(A, I);
+    K := Pos('=', X);
+    if I = 0 then
+    begin
+      P[I].Name := X;
+      P[I].Value := PV('');
+      Continue;
+    end;
+    if K = 0 then
+      raise EPyValueError.Create('not enough values to unpack (expected 2, ' +
+        'got 1)');
+    P[I].Name := Copy(X, 1, K - 1);
+    P[I].Value := PV(Copy(X, K + 1, MaxInt));
+  end;
+  Res := DecodeParams(P);
+  Result := '[' + Tup([R(Res[0].Name)]);
+  for I := 1 to High(Res) do
+    Result := Result + ', ' + Tup([R(Res[I].Name),
+      ParamValueRepr(Res[I].Value)]);
+  Result := Result + ']';
+end;
+
+function DoCollapse(const A: TStringArray): string;
+var
+  V: TParamValue;
+begin
+  if KitArg(A, 1, '') = '' then
+    V := PV(S(A, 0))
+  else
+  begin
+    V.IsTuple := True;
+    V.Value := S(A, 0);
+    V.Charset := Opt(S(A, 1));
+    V.Language := Opt(S(A, 2));
+  end;
+  Result := R(CollapseRfc2231Value(V, KitArg(A, 3, 'replace'),
+    KitArg(A, 4, 'us-ascii')));
+end;
+
+function DoMaxAppend(const A: TStringArray): string;
+var
+  L: TStringList;
+  I: Integer;
+  Arr: TStringArray;
+begin
+  L := TStringList.Create;
+  try
+    for I := 2 to High(A) do
+      QuoprimimeMaxAppend(L, S(A, I), StrToInt(A[0]), S(A, 1));
+    Arr := nil;
+    SetLength(Arr, L.Count);
+    for I := 0 to L.Count - 1 do
+      Arr[I] := L[I];
+    Result := StrList(Arr);
+  finally
+    L.Free;
+  end;
+end;
+
+function MaxLen(const A: TStringArray; I: Integer): Integer;
+begin
+  if KitArg(A, I, '-') = '-' then
+    Result := -1
+  else
+    Result := StrToInt(A[I]);
+end;
+
+function CsArg(const A: TStringArray; I: Integer): string;
+begin
+  Result := KitArg(A, I, '-');
+  if Result = '-' then
+    Result := '';
+end;
+
+function Step(const Verb: string; const A: TStringArray): string;
+var
+  D: TParsedDate;
+  P: TEmailPair;
+  Rf: TRfc2231;
+  Name: string;
+begin
+  Result := '';
+  if Verb = '' then
+  else if Verb = 'charset' then
+    Result := DoCharset(A)
+  else if (Verb = 'cheq') or (Verb = 'chenc') or (Verb = 'chlines') or
+    (Verb = 'chbody') then
+    Result := DoCharsetOp(Verb, A)
+  else if Verb = 'b64hlen' then
+    Result := IntToStr(Base64mimeHeaderLength(B(A, 0)))
+  else if Verb = 'b64henc' then
+    Result := R(Base64mimeHeaderEncode(B(A, 0), KitArg(A, 1, 'iso-8859-1')))
+  else if Verb = 'b64body' then
+    Result := R(Base64mimeBodyEncode(B(A, 0), StrToInt(KitArg(A, 1, '76')),
+      KitArg(A, 2, #10)))
+  else if Verb = 'b64dec' then
+    Result := RB(Base64mimeDecode(S(A, 0)))
+  else if Verb = 'qphlen' then
+    Result := IntToStr(QuoprimimeHeaderLength(B(A, 0)))
+  else if Verb = 'qpblen' then
+    Result := IntToStr(QuoprimimeBodyLength(B(A, 0)))
+  else if Verb = 'qpcheck' then
+    Result := Tup([KitBool(QuoprimimeHeaderCheck(StrToInt(A[0]))),
+      KitBool(QuoprimimeBodyCheck(StrToInt(A[0])))])
+  else if Verb = 'qphenc' then
+    Result := R(QuoprimimeHeaderEncode(B(A, 0), KitArg(A, 1, 'iso-8859-1')))
+  else if Verb = 'qpbody' then
+    Result := R(QuoprimimeBodyEncode(S(A, 0), StrToInt(KitArg(A, 1, '76')),
+      KitArg(A, 2, #10)))
+  else if Verb = 'qpdec' then
+    Result := R(QuoprimimeDecode(S(A, 0), KitArg(A, 1, #10)))
+  else if Verb = 'qphdec' then
+    Result := R(QuoprimimeHeaderDecode(S(A, 0)))
+  else if Verb = 'qpquote' then
+  begin
+    Name := QuoprimimeQuote(S(A, 0));
+    Result := Tup([R(Name), R(QuoprimimeUnquote(Name))]);
+  end
+  else if Verb = 'qpunquote' then
+    Result := R(QuoprimimeUnquote(S(A, 0)))
+  else if Verb = 'maxappend' then
+    Result := DoMaxAppend(A)
+  else if (Verb = 'ewdecq') or (Verb = 'ewdecb') or (Verb = 'ewdec') then
+    Result := DoEw(Verb, A)
+  else if Verb = 'ewencq' then
+    Result := Tup([R(EwEncodeQ(B(A, 0))), IntToStr(EwLenQ(B(A, 0)))])
+  else if Verb = 'ewencb' then
+    Result := Tup([R(EwEncodeB(B(A, 0))), IntToStr(EwLenB(B(A, 0)))])
+  else if Verb = 'ewenc' then
+    Result := R(EwEncode(S(A, 0), KitArg(A, 1, 'utf-8'), CsArg(A, 2),
+      S(A, 3)))
+  else if Verb = 'pdtz' then
+  begin
+    if ParseDateTz(S(A, 0), D) then
+      Result := DateRepr(D)
+    else
+      Result := 'None';
+  end
+  else if Verb = 'pdraw' then
+  begin
+    if ParseDateTzRaw(S(A, 0), D) then
+      Result := '[' + Copy(DateRepr(D), 2, Length(DateRepr(D)) - 2) + ']'
+    else
+      Result := 'None';
+  end
+  else if Verb = 'pd' then
+  begin
+    if ParseDate(S(A, 0), D) then
+      Result := DateRepr(D, 9)
+    else
+      Result := 'None';
+  end
+  else if Verb = 'mktz' then
+  begin
+    if not ParseDateTz(S(A, 0), D) then
+      raise EPyTypeError.Create('''NoneType'' object is not subscriptable');
+    Result := IntToStr(MkTimeTz(D));
+  end
+  else if Verb = 'quote' then
+    Result := R(Quote(S(A, 0)))
+  else if Verb = 'formataddr' then
+    Result := R(FormatAddr(S(A, 0), S(A, 1), KitArg(A, 2, 'utf-8')))
+  else if Verb = 'getaddrs' then
+    Result := DoGetAddrs(A)
+  else if Verb = 'parseaddr' then
+  begin
+    P := ParseAddr(S(A, 0), KitArg(A, 1, '1') = '1');
+    Result := Tup([R(P.RealName), R(P.Address)]);
+  end
+  else if Verb = 'fmtdt' then
+    Result := DoFmtDt(A)
+  else if Verb = 'formatdate' then
+    Result := R(FormatDate(StrToFloat(A[0], DefaultFormatSettings), False,
+      KitArg(A, 1, '0') = '1'))
+  else if Verb = 'p2dt' then
+    Result := DtIso(ParsedateToDatetime(S(A, 0)))
+  else if Verb = 'unquote' then
+    Result := R(Unquote(S(A, 0)))
+  else if Verb = 'd2231' then
+  begin
+    Rf := DecodeRfc2231(S(A, 0));
+    Result := Tup([RO(Rf.Charset), RO(Rf.Language), R(Rf.Value)]);
+  end
+  else if Verb = 'e2231' then
+    Result := R(EncodeRfc2231(S(A, 0), OptS(A, 1), OptS(A, 2)))
+  else if Verb = 'decparams' then
+    Result := DoDecParams(A)
+  else if Verb = 'collapse' then
+    Result := DoCollapse(A)
+  else if Verb = 'surr' then
+    Result := Tup([KitBool(HasSurrogates(S(A, 0))), R(Sanitize(S(A, 0)))])
+  else if Verb = 'dechdr' then
+    Result := DecodedRepr(DecodeHeader(S(A, 0)))
+  else if Verb = 'hnew' then
+  begin
+    FreeAndNil(H);
+    Name := S(A, 3, '-');
+    if Name = '-' then
+      Name := '';
+    H := THeader.Create(OptS(A, 0), CsArg(A, 1), MaxLen(A, 2), Name,
+      KitArg(A, 4, ' '));
+  end
+  else if Verb = 'happ' then
+    H.Append(S(A, 0), CsArg(A, 1), KitArg(A, 2, 'strict'))
+  else if Verb = 'happb' then
+    H.AppendBytes(B(A, 0), CsArg(A, 1), KitArg(A, 2, 'strict'))
+  else if Verb = 'hstr' then
+    Result := R(H.Str)
+  else if Verb = 'henc' then
+    Result := R(H.Encode(KitArg(A, 0, ';, '#9), MaxLen(A, 1),
+      KitArg(A, 2, #10)))
+  else if Verb = 'hdec' then
+    Result := DecodedRepr(DecodeHeader(H))
+  else if Verb = 'mkhdr' then
+  begin
+    FreeAndNil(H);
+    Name := S(A, 2, '-');
+    if Name = '-' then
+      Name := '';
+    H := MakeHeader(DecodeHeader(S(A, 0)), MaxLen(A, 1), Name);
+    Result := R(H.Str);
+  end
+  else
+    raise Exception.Create('unknown verb ' + Verb);
 end;
 
 begin
-  PassCount := 0;
-  FailCount := 0;
-
-  Raw :=
-    'From: Alice <alice@example.com>' + #13#10 +
-    'To: bob@example.org, carol@example.net' + #13#10 +
-    'Subject: Hello =?utf-8?q?caf=C3=A9?=' + #13#10 +
-    'Date: Mon, 01 Jan 2024 10:00:00 +0000' + #13#10 +
-    'Message-ID: <abc123@example.com>' + #13#10 +
-    #13#10 +
-    'Body text here.' + #13#10;
-  M := ParseEmail(Raw);
-  CheckStr('Hello caf' + Chr(195) + Chr(169),
-    M.GetSubject, 'subject decoded');
-  Addrs := M.GetAddresses('From');
-  Check(Length(Addrs) = 1, 'from count');
-  CheckStr('Alice', Addrs[0].DisplayName, 'from display');
-  CheckStr('alice', Addrs[0].Username, 'from username');
-  CheckStr('example.com', Addrs[0].Domain, 'from domain');
-  CheckStr('Alice <alice@example.com>',
-    FormatAddress(Addrs[0]), 'from formatted');
-  Addrs := M.GetAddresses('To');
-  Check(Length(Addrs) = 2, 'to count');
-  CheckStr('bob', Addrs[0].Username, 'to[0] user');
-  CheckStr('example.net', Addrs[1].Domain, 'to[1] domain');
-  CheckStr('', Addrs[0].DisplayName, 'to[0] no display');
-  Check(M.GetDate(DT), 'date parses');
-  CheckStr('Mon, 01 Jan 2024 10:00:00 +0000',
-    FormatEmailDate(DT), 'date formatted');
-  Check(EmailDateToUnix(DT) = 1704103200, 'date unix');
-  CheckStr('<abc123@example.com>', M.GetMessageID, 'msgid');
-  CheckStr('Body text here.' + #10, M.GetPayloadRaw,
-    'payload raw');
-  Check(not M.IsMultipart, 'not multipart');
-  CheckStr('text/plain', M.GetContentType, 'default ctype');
-  M.Free;
-
-  Raw2 :=
-    'From: a@b.c' + #13#10 +
-    'MIME-Version: 1.0' + #13#10 +
-    'Content-Type: multipart/mixed; boundary="BOUND"' +
-    #13#10 +
-    #13#10 +
-    '--BOUND' + #13#10 +
-    'Content-Type: text/plain; charset="utf-8"' + #13#10 +
-    'Content-Transfer-Encoding: base64' + #13#10 +
-    #13#10 +
-    'aGVsbG8gd29ybGQ=' + #13#10 +
-    '--BOUND' + #13#10 +
-    'Content-Type: application/octet-stream' + #13#10 +
-    'Content-Transfer-Encoding: base64' + #13#10 +
-    'Content-Disposition: attachment; filename="x.bin"' +
-    #13#10 +
-    #13#10 +
-    'AAEC' + #13#10 +
-    '--BOUND--' + #13#10;
-  M2 := ParseEmail(Raw2);
-  Check(M2.IsMultipart, 'is multipart');
-  Parts := M2.Parts;
-  Check(Length(Parts) = 2, 'two parts');
-  CheckStr('text/plain', Parts[0].GetContentType,
-    'part0 ctype');
-  CheckStr('application/octet-stream',
-    Parts[1].GetContentType, 'part1 ctype');
-  CheckStr('attachment', Parts[1].GetContentDisposition,
-    'part1 disposition');
-  CheckStr('x.bin', Parts[1].GetFilename, 'part1 filename');
-  CheckStr('hello world', Parts[0].GetContentText,
-    'part0 decoded text');
-  Check(Length(Parts[1].GetContentBytes) = 3,
-    'part1 decoded bytes len');
-  Check(Parts[1].GetContentBytes[0] = 0, 'part1 byte0');
-  Check(Parts[1].GetContentBytes[2] = 2, 'part1 byte2');
-  WalkArr := M2.Walk;
-  Check(Length(WalkArr) = 3, 'walk count');
-  M2.Free;
-
-  { building (CPython EmailMessage.set_content shape) }
-  Built := TEmailMessage.Create;
-  Built.SetHeader('From', 'me@example.com');
-  SetLength(OneAddr, 1);
-  OneAddr[0].DisplayName := 'Bob';
-  OneAddr[0].Username := 'bob';
-  OneAddr[0].Domain := 'example.org';
-  Built.SetAddresses('To', OneAddr);
-  Built.SetSubject('T' + Chr(195) + Chr(171) + 'st ' +
-    Chr(207) + Chr(128));
-  Built.SetContentText('H' + Chr(195) + Chr(169) +
-    'llo w' + Chr(195) + Chr(182) + 'rld' + #10);
-  CheckStr(
-    'From: me@example.com' + #10 +
-    'To: Bob <bob@example.org>' + #10 +
-    'Subject: =?utf-8?q?T=C3=ABst_=CF=80?=' + #10 +
-    'Content-Type: text/plain; charset="utf-8"' + #10 +
-    'Content-Transfer-Encoding: base64' + #10 +
-    'MIME-Version: 1.0' + #10 +
-    #10 +
-    'SMOpbGxvIHfDtnJsZAo=' + #10,
-    Built.AsString, 'built message');
-  Round := ParseEmail(Built.AsString);
-  CheckStr('T' + Chr(195) + Chr(171) + 'st ' +
-    Chr(207) + Chr(128), Round.GetSubject,
-    'roundtrip subject');
-  CheckStr('H' + Chr(195) + Chr(169) + 'llo w' +
-    Chr(195) + Chr(182) + 'rld' + #10,
-    Round.GetContentText, 'roundtrip content');
-  Round.Free;
-  Built.Free;
-
-  { encoded-word decoding variants }
-  CheckStr('café now',
-    DecodeEncodedWords(
-      '=?utf-8?q?caf=C3=A9?= now'),
-    'q word with trailing text');
-  CheckStr('café',
-    DecodeEncodedWords('=?utf-8?b?Y2Fmw6k=?='),
-    'b word');
-  CheckStr('ab',
-    DecodeEncodedWords(
-      '=?utf-8?q?a?= =?utf-8?q?b?='),
-    'adjacent words join');
-  CheckStr('plain text',
-    DecodeEncodedWords('plain text'),
-    'plain passthrough');
-
-  { quoted-printable decode via content }
-  M := ParseEmail(
-    'Content-Type: text/plain; charset=utf-8' + #13#10 +
-    'Content-Transfer-Encoding: quoted-printable' +
-    #13#10 + #13#10 +
-    'caf=C3=A9 = soft=' + #13#10 + 'wrap' + #13#10);
-  CheckStr('caf' + Chr(195) + Chr(169) + ' = softwrap' + #10,
-    M.GetContentText, 'quoted-printable content');
-  M.Free;
-
-  { date with named zone and obsolete year }
-  Check(ParseEmailDate(
-    'Wed, 01 Jan 69 10:00:00 EST', DT) and
-    (DT.Year = 1969) and (DT.TzOffsetMinutes = -300),
-    'obsolete date EST');
-  Check(ParseEmailDate(
-    '01 Jan 2024 10:00:00 +0530', DT) and
-    (DT.TzOffsetMinutes = 330), 'date +0530 no dow');
-  Check(not ParseEmailDate('not a date', DT),
-    'bad date rejected');
-
-  { address quoting }
-  OneAddr[0].DisplayName := 'Doe, John';
-  CheckStr('"Doe, John" <bob@example.org>',
-    FormatAddress(OneAddr[0]), 'address quoting');
-
-  M := ParseEmail('Content-Type: application/octet-stream; name*=iso-8859-1''''%A3.txt' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name application/octet-st');
-  CheckStr('' + Chr(194) + '' + Chr(163) + '.txt', Raw2, '2231 value name application/octet-st');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0*=iso-8859-1''''%A3; name*1*=%A9; name*1*=dup' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0*=');
-  CheckStr('' + Chr(194) + '' + Chr(163) + '' + Chr(194) + '' + Chr(169) + 'dup', Raw2, '2231 value name text/plain; name*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0="very long "; name*1="continued name.txt"' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0="');
-  CheckStr('very long continued name.txt', Raw2, '2231 value name text/plain; name*0="');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name=plain.txt; name*0*=iso-8859-1''''%A3; name*1*=.txt' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name=pla');
-  CheckStr('plain.txt', Raw2, '2231 value name text/plain; name=pla');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0*=iso-8859-1''''%A3; name*1*=.txt; name=plain.txt' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0*=');
-  CheckStr('' + Chr(194) + '' + Chr(163) + '.txt', Raw2, '2231 value name text/plain; name*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*1*=second; name*0*=first-' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*1*=');
-  CheckStr('first-second', Raw2, '2231 value name text/plain; name*1*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0=first-; name*2=third' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0=f');
-  CheckStr('first-', Raw2, '2231 value name text/plain; name*0=f');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0*=utf-8''''%C3%A9; name*1=%A9more' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0*=');
-  CheckStr('' + Chr(195) + '' + Chr(169) + '%A9more', Raw2, '2231 value name text/plain; name*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0*=iso-8859-1''''%A3; name*1=plain%A9' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0*=');
-  CheckStr('' + Chr(194) + '' + Chr(163) + 'plain%A9', Raw2, '2231 value name text/plain; name*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0="a; name*1=b"; name*1="c"' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0="');
-  CheckStr('a; name*1=bc', Raw2, '2231 value name text/plain; name*0="');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; NAME*0*=iso-8859-1''''%A3' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; NAME*0*=');
-  CheckStr('' + Chr(194) + '' + Chr(163) + '', Raw2, '2231 value name text/plain; NAME*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0*=x-unknown''''%FF%41' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0*=');
-  CheckStr('' + Chr(239) + '' + Chr(191) + '' + Chr(189) + 'A', Raw2, '2231 value name text/plain; name*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0*=''''%C3%A9' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0*=');
-  CheckStr('' + Chr(195) + '' + Chr(169) + '', Raw2, '2231 value name text/plain; name*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0*=iso-8859-1''en''%A3' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0*=');
-  CheckStr('' + Chr(194) + '' + Chr(163) + '', Raw2, '2231 value name text/plain; name*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*00*=iso-8859-1''''%A3; name*01*=%A9' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*00*');
-  CheckStr('' + Chr(194) + '' + Chr(163) + '' + Chr(194) + '' + Chr(169) + '', Raw2, '2231 value name text/plain; name*00*');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*1*=only-second' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*1*=');
-  CheckStr('only-second', Raw2, '2231 value name text/plain; name*1*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0=plain; name*1*=%C3%A9' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0=p');
-  CheckStr('plain' + Chr(195) + '' + Chr(169) + '', Raw2, '2231 value name text/plain; name*0=p');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0*=iso-8859-1''''%A3%20x' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0*=');
-  CheckStr('' + Chr(194) + '' + Chr(163) + ' x', Raw2, '2231 value name text/plain; name*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0=a; name*0=b; name*1=c' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0=a');
-  CheckStr('a', Raw2, '2231 value name text/plain; name*0=a');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*=iso-8859-1''''%A3; name*0*=other' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*=is');
-  CheckStr('' + Chr(194) + '' + Chr(163) + 'other', Raw2, '2231 value name text/plain; name*=is');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; name*0*=%C3%A9' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('name', Raw2) = True, '2231 found name text/plain; name*0*=');
-  CheckStr('' + Chr(195) + '' + Chr(169) + '', Raw2, '2231 value name text/plain; name*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; charset*0*=utf-8''''ut; charset*1*=f-8' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('charset', Raw2) = True, '2231 found charset text/plain; charset*');
-  CheckStr('utf-8', Raw2, '2231 value charset text/plain; charset*');
-  M.Free;
-  M := ParseEmail('Content-Type: multipart/mixed; boundary*0="ab"; boundary*1="cd"' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('boundary', Raw2) = True, '2231 found boundary multipart/mixed; bou');
-  CheckStr('abcd', Raw2, '2231 value boundary multipart/mixed; bou');
-  M.Free;
-  M := ParseEmail('Content-Type: text/plain; title*=iso-8859-1''de''Geld%20%C3%A9' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  Check(M.GetParam('title', Raw2) = True, '2231 found title text/plain; title*=i');
-  CheckStr('Geld ' + Chr(195) + '' + Chr(131) + '' + Chr(194) + '' + Chr(169) + '', Raw2, '2231 value title text/plain; title*=i');
-  M.Free;
-  M := ParseEmail('Content-Type: application/octet-stream' + Chr(13) + '' + Chr(10) + 'Content-Disposition: attachment; filename*=iso-8859-1''''%A3.txt' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  CheckStr('' + Chr(194) + '' + Chr(163) + '.txt', M.GetFilename, '2231 filename attachment; filename*=is');
-  M.Free;
-  M := ParseEmail('Content-Type: application/octet-stream' + Chr(13) + '' + Chr(10) + 'Content-Disposition: attachment; filename*0*=utf-8''''%C3%A9; filename*1*=.txt' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  CheckStr('' + Chr(195) + '' + Chr(169) + '.txt', M.GetFilename, '2231 filename attachment; filename*0*=');
-  M.Free;
-  M := ParseEmail('Content-Type: application/octet-stream' + Chr(13) + '' + Chr(10) + 'Content-Disposition: attachment; filename="a;b.txt"' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  CheckStr('a;b.txt', M.GetFilename, '2231 filename attachment; filename="a;');
-  M.Free;
-  M := ParseEmail('Content-Type: application/octet-stream' + Chr(13) + '' + Chr(10) + 'Content-Disposition: attachment; filename*=x-unknown''''%FF' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  CheckStr('' + Chr(239) + '' + Chr(191) + '' + Chr(189) + '', M.GetFilename, '2231 filename attachment; filename*=x-');
-  M.Free;
-  M := ParseEmail('Content-Type: application/octet-stream' + Chr(13) + '' + Chr(10) + 'Content-Disposition: attachment; filename="plain.txt"' + Chr(13) + '' + Chr(10) + '' + Chr(13) + '' + Chr(10) + 'body');
-  CheckStr('plain.txt', M.GetFilename, '2231 filename attachment; filename="pl');
-  M.Free;
-  WriteLn('passed: ', PassCount, ' failed: ', FailCount);
-  if FailCount > 0 then
-    Halt(1);
+  try
+    KitRun(STEPS, @Step, @ErrorText);
+  finally
+    H.Free;
+  end;
+  Halt(TestFinish);
 end.
