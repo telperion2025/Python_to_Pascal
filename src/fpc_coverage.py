@@ -46,7 +46,7 @@ REPO_MODULES = {
     "inspect": ("Inspect", "subset", "Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE"),
     "importlib": ("Importlib", "subset", "find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE"),
     "email": ("Email", "subset", "headers/addresses/dates/RFC2047/RFC2231-continuations/multipart/transfer-decode/building per NOTICE; defect collection gaps"),
-    "http": ("Http", "subset", "HTTPStatus/HTTPMethod + cookies + HTTPResponse parsing core over TStream; no HTTPConnection/server/cookiejar per NOTICE"),
+    "http": ("Http/HttpClient/HttpServer", "subset", "HTTPStatus/HTTPMethod + cookies (Http); http.client over real sockets and TLS (HttpClient); http.server HTTPServer/ThreadingHTTPServer/BaseHTTPRequestHandler/SimpleHTTPRequestHandler (HttpServer); no http.cookiejar or CGIHTTPRequestHandler per NOTICE"),
     "dbm": ("Dbm", "subset", "dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE"),
     "shelve": ("Dbm", "subset", "Shelf over dumb dbm + Pickle values, writeback cache; 300 CPython session goldens; no BsdDbShelf per NOTICE"),
     "xmlrpc": ("XmlRpc", "subset", "xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE"),
@@ -82,7 +82,7 @@ REPO_MODULES = {
     "pathlib": ("PathLib", "subset", "pathlib.py translated: pure posix/windows paths, match, glob/rglob selectors, walk, stat/lstat and is_* tests, read/write, resolve, owner/group, chmod/lchmod, symlink_to/hardlink_to, expanduser; 1500 CPython goldens; Windows backend has no symlink support"),
     "shutil": ("Shutil", "subset", "shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive + registries, chown, which, get_terminal_size; 1300 CPython goldens; no xattrs"),
     "tempfile": ("Tempfile", "subset", "tempfile translated: mkstemp/mkdtemp/mktemp, gettempdir/prefix, NamedTemporaryFile/TemporaryFile/SpooledTemporaryFile with textio-faithful text layer, TemporaryDirectory(onexc cleanup); 1200 CPython goldens; no buffered layer"),
-    "subprocess": ("Subprocess", "subset", "TPopen/Run/CheckOutput over TProcess; text-only, threaded pipes; per NOTICE"),
+    "subprocess": ("Subprocess", "subset", "Lib/subprocess.py translated with fork_exec (POSIX) and CreateProcess (Windows); no posix_spawn/vfork, bytes args or user/group names per NOTICE"),
     "sqlite3": ("Sqlite3", "subset", "DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE"),
     "configparser": ("ConfigParserX", "subset", "parser + Basic/Extended interpolation; read_dict adaptation; see NOTICE"),
     "gzip": ("GzipX", "subset", "compress/decompress + GzipFile; byte-identical via libz; 1500 CPython goldens"),
@@ -175,13 +175,13 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
-        http inspect
+       inspect
         numbers
-        sqlite3 subprocess
+        sqlite3
         typing wsgiref xml""",
     "experimental": """gc importlib
         weakref xmlrpc zipimport""",

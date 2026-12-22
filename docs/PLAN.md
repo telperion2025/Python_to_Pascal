@@ -1209,6 +1209,30 @@ required before breadth elsewhere but may be revisited when scheduled.
   clients are to be tested with the same pair. SocketX has a
   TStreamSocket for a TStream in the place of a socket, StringX the
   repr() and split() of bytes and int().
+- **http.client** (2026-12-22): the new unit HttpClient translates
+  Lib/http/client.py: HTTPConnection, HTTPSConnection, tunnels, chunked
+  bodies, HTTPResponse over sock.makefile('rb'), parse_headers with the
+  compat32 header rules. Goldens from CPython 3.12 against the scripted
+  server (src/httpclient_goldens.py); ServerKit reads HTTP heads and
+  hides its port in what it records. The stream-only response core left
+  Http, with its tests. http stays usable until http.server is in.
+- **subprocess to solid** (2026-12-22): Subprocess rewritten as a
+  translation of Lib/subprocess.py, replacing the TProcess wrapper: Popen
+  with _get_handles/_execute_child for POSIX (fork, then child_exec of
+  _posixsubprocess.c with libc calls only) and Windows (CreateProcessW
+  with the handle list and environment block of _winapi.c), communicate
+  over a poll selector or reader threads, run/call/check_output, the
+  exceptions and CompletedProcess. 243 CPython steps with a child program
+  that the Pascal runner plays by re-running itself
+  (src/subprocess_goldens.py).
+- **http to solid** (2026-12-22): the new unit HttpServer translates
+  Lib/http/server.py: HTTPServer, ThreadingHTTPServer,
+  BaseHTTPRequestHandler and SimpleHTTPRequestHandler over SocketServer,
+  with the header parser of HttpClient and email.utils'
+  parsedate_to_datetime. Goldens from CPython 3.12's server driven by
+  plain sockets (src/httpserver_goldens.py). With http.client and
+  http.cookies, http is solid; http.cookiejar and the deprecated
+  CGIHTTPRequestHandler are the documented gaps.
 - **os to solid** (2026-12-22): Os rewritten as a translation of
   Lib/os.py (makedirs, removedirs, renames, walk, _Environ, get_exec_path,
   _execvpe, _spawnvef) over the posixmodule functions, with a POSIX
