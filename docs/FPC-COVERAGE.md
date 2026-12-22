@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 88 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 89 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 17 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 18 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 17 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -194,7 +194,7 @@ Total inventoried public module names: **212**.
 | `sre_compile` | out of scope | — | — | not currently targeted | curated scope |
 | `sre_constants` | out of scope | — | — | not currently targeted | curated scope |
 | `sre_parse` | out of scope | — | — | not currently targeted | curated scope |
-| `ssl` | subset | experimental | Ssl | SSLContext configuration semantics + constants (no TLS handshake backend) per NOTICE | units/fpc + per-unit NOTICE/header |
+| `ssl` | subset | solid | Ssl | SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3; needs its libraries at run time | units/fpc + per-unit NOTICE/header |
 | `stat` | subset | solid | Stat | mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE | units/fpc + per-unit NOTICE/header |
 | `statistics` | subset | solid | Statistics | incl. NormalDist; scope per NOTICE | units/fpc + per-unit NOTICE/header |
 | `string` | subset | solid | StringX | constants + capwords + Template + Formatter (PEP 3101 over TJsonValue); see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -266,7 +266,6 @@ Total inventoried public module names: **212**.
 | `poplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `smtplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `socketserver` | 11 checks; POSIX only |
-| `ssl` | SSLContext configuration only; no TLS handshake; not on Windows |
 | `telnetlib` | own protocol/VT100 model; tests not CPython-recorded |
 | `traceback` | formats explicit frame records; cannot capture a live stack |
 | `weakref` | explicit-death model (Pascal has no tracing GC) |

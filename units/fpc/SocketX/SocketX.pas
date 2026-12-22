@@ -454,8 +454,6 @@ type
       HasFileno: Boolean);
     procedure InitObject(AFd, AFamily, AKind, AProto: Integer);
     procedure InternalSetBlocking(Block: Boolean);
-    function InternalSelect(Writing: Boolean; Interval: Int64;
-      Connecting: Boolean): Integer;
     procedure CallEx(Writing: Boolean; Call: TSockCall;
       Connecting: Boolean; ATimeout: Int64);
     function CallErr(Writing: Boolean; Call: TSockCall; Connecting: Boolean;
@@ -473,13 +471,20 @@ type
     function SendFileUseSendFile(AFile: TIOBase; Offset, Count: Int64;
       out Sent: Int64): Boolean;
     {$ENDIF}
-    function SendFileUseSend(AFile: TIOBase; Offset, Count: Int64): Int64;
     procedure CheckSendFileParams(AFile: TIOBase; Count: Int64);
   protected
     { _socket.socket.close, once no stream uses the socket }
     procedure RealClose; virtual;
     { the class name repr() shows }
     function PyClass: string; virtual;
+    { waits for the socket: 1 when Interval (nanoseconds, negative for no
+      limit) passed, -1 on an error, else 0 }
+    function InternalSelect(Writing: Boolean; Interval: Int64;
+      Connecting: Boolean): Integer;
+    { _sendfile_use_send }
+    function SendFileUseSend(AFile: TIOBase; Offset, Count: Int64): Int64;
+    { the timeout in nanoseconds, negative for None }
+    property TimeoutNs: Int64 read FTimeout;
   public
     { socket(family, type, proto); -1 picks the default }
     constructor Create(AFamily: Integer = -1; AKind: Integer = -1;
@@ -526,7 +531,7 @@ type
     function RecvStr(BufSize: SizeInt; Flags: Integer = 0): RawByteString;
     { recv_into; NBytes 0 fills the whole buffer }
     function RecvInto(var Buffer: TByteArray; NBytes: SizeInt = 0;
-      Flags: Integer = 0): SizeInt;
+      Flags: Integer = 0): SizeInt; virtual;
     function RecvFromBuf(Buf: PByte; Count: SizeInt; Flags: Integer;
       out Addr: TSockAddress): SizeInt; virtual;
     function RecvFrom(BufSize: SizeInt; out Addr: TSockAddress;
@@ -534,7 +539,7 @@ type
     function RecvFromStr(BufSize: SizeInt; out Addr: TSockAddress;
       Flags: Integer = 0): RawByteString;
     function RecvFromInto(var Buffer: TByteArray; out Addr: TSockAddress;
-      NBytes: SizeInt = 0; Flags: Integer = 0): SizeInt;
+      NBytes: SizeInt = 0; Flags: Integer = 0): SizeInt; virtual;
     { send(); the primitive under every write but sendmsg and sendto }
     function SendBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0):
       SizeInt; virtual;
@@ -553,14 +558,14 @@ type
     {$IFDEF LINUX}
     function SendMsg(const Buffers: array of TByteArray;
       const AncData: array of TControlMessage; Flags: Integer;
-      const Addr: TSockAddress): SizeInt;
+      const Addr: TSockAddress): SizeInt; virtual;
     function SendMsg(const Buffers: array of TByteArray): SizeInt;
     function RecvMsg(BufSize, AncBufSize: SizeInt; Flags: Integer;
       out AncData: TControlMessages; out MsgFlags: Integer;
-      out Addr: TSockAddress): TByteArray;
+      out Addr: TSockAddress): TByteArray; virtual;
     function RecvMsgInto(const Buffers: array of TSockBuffer;
       AncBufSize: SizeInt; Flags: Integer; out AncData: TControlMessages;
-      out MsgFlags: Integer; out Addr: TSockAddress): SizeInt;
+      out MsgFlags: Integer; out Addr: TSockAddress): SizeInt; virtual;
     {$ENDIF}
     {$IFDEF WINDOWS}
     { ioctl(control, option) }
@@ -632,6 +637,9 @@ function UnixAddr(const Path: RawByteString): TSockAddress;
 function NoAddr: TSockAddress;
 function AddrRepr(const Addr: TSockAddress): string;
 function SameAddr(const A, B: TSockAddress): Boolean;
+
+{ time.monotonic_ns() }
+function MonotonicNs: Int64;
 
 { module functions }
 procedure SetDefaultTimeout(const Seconds: Double);
