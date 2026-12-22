@@ -26,9 +26,8 @@ unit Wsgiref;
     the bare raise of CPython does.
   - Headers(list) copies the list: Pascal arrays are values, so the list
     the caller passed does not change with the Headers.
-  - log_exception writes what traceback.print_exception does with the
-    frames of Traceback (an FPC exception has none), so the
-    exception's line alone, with its Python name.
+  - log_exception is traceback.print_exception of Traceback, with the
+    frames that Traceback finds; an error of Codecs has its Python name.
   - str.lower() and str.upper() of the header names are the simple case
     mapping of the code points (ReUniLower/ReUniUpper of Re); len() of a
     status counts code points.
@@ -1970,21 +1969,23 @@ end;
 procedure TBaseHandler.LogException(E: Exception);
 var
   Stderr: TTextIOBase;
-  Info: TExcInfo;
-  Lines: TStringArray;
-  I: Integer;
+  Limit: Integer;
+  Exc: TExcValue;
 begin
-  { traceback.print_exception(..., self.traceback_limit, stderr) }
   Stderr := GetStderr;
-  Info := MakeExcInfo(E);
-  { the exception's Python name }
-  if E is EPyError then
-    Info.ExcTypeName := EPyError(E).PyName
-  else if StartsWith(E.ClassName, 'ECodecs') then
-    Info.ExcTypeName := System.Copy(E.ClassName, 8, MaxInt);
-  Lines := FormatException(Info);
-  for I := 0 to High(Lines) do
-    Stderr.Write(Lines[I]);
+  Limit := TracebackLimit;
+  if Limit = -1 then
+    Limit := NoLimit;
+  Exc := ExcValueOf(E);
+  try
+    { the errors of Codecs: ECodecsUnicodeEncodeError is
+      UnicodeEncodeError }
+    if StartsWith(Exc.TypeName, 'ECodecs') then
+      Exc.TypeName := System.Copy(Exc.TypeName, 8, MaxInt);
+    PrintException(Exc, Limit, Stderr);
+  finally
+    Exc.Free;
+  end;
   Stderr.Flush;
 end;
 

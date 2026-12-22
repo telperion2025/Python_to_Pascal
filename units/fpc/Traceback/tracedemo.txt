@@ -1,0 +1,128 @@
+== format_stack
+  File "tracedemo.pas", line 106, in <module>
+    Middle;
+  File "tracedemo.pas", line 39, in Middle
+    Leaf;
+  File "tracedemo.pas", line 29, in Leaf
+    Show('format_stack', FormatStack);
+== format_stack(1)
+  File "tracedemo.pas", line 30, in Leaf
+    Show('format_stack(1)', FormatStack(1));
+== format_stack(-1)
+  File "tracedemo.pas", line 106, in <module>
+    Middle;
+== print_stack
+  File "tracedemo.pas", line 39, in Middle
+    Leaf;
+  File "tracedemo.pas", line 34, in Leaf
+    PrintStack(2, nil);
+== format_exception
+Traceback (most recent call last):
+  File "tracedemo.pas", line 109, in <module>
+    Thing.Work(1);
+  File "tracedemo.pas", line 52, in Work
+    Fails(N);
+  File "tracedemo.pas", line 46, in Fails
+    Fails(N - 1);
+  File "tracedemo.pas", line 45, in Fails
+    raise EPyValueError.Create('at the end');
+ValueError: at the end
+== format_exception with a limit
+Traceback (most recent call last):
+  File "tracedemo.pas", line 45, in Fails
+    raise EPyValueError.Create('at the end');
+ValueError: at the end
+== format_tb
+  File "tracedemo.pas", line 109, in <module>
+    Thing.Work(1);
+  File "tracedemo.pas", line 52, in Work
+    Fails(N);
+== format_exception_only
+ValueError: at the end
+== notes and a cause
+KeyError: 'k'
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "tracedemo.pas", line 109, in <module>
+    Thing.Work(1);
+  File "tracedemo.pas", line 52, in Work
+    Fails(N);
+  File "tracedemo.pas", line 46, in Fails
+    Fails(N - 1);
+  File "tracedemo.pas", line 45, in Fails
+    raise EPyValueError.Create('at the end');
+ValueError: at the end
+a note
+== recursion
+Traceback (most recent call last):
+  File "tracedemo.pas", line 125, in <module>
+    Thing.Work(9);
+  File "tracedemo.pas", line 52, in Work
+    Fails(N);
+  File "tracedemo.pas", line 46, in Fails
+    Fails(N - 1);
+  File "tracedemo.pas", line 46, in Fails
+    Fails(N - 1);
+  File "tracedemo.pas", line 46, in Fails
+    Fails(N - 1);
+  [Previous line repeated 6 more times]
+  File "tracedemo.pas", line 45, in Fails
+    raise EPyValueError.Create('at the end');
+ValueError: at the end
+== context
+Traceback (most recent call last):
+  File "tracedemo.pas", line 129, in <module>
+    Context;
+  File "tracedemo.pas", line 75, in Context
+    Fails(0);
+  File "tracedemo.pas", line 45, in Fails
+    raise EPyValueError.Create('at the end');
+ValueError: at the end
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "tracedemo.pas", line 129, in <module>
+    Context;
+  File "tracedemo.pas", line 78, in Context
+    Thing.Work(0);
+  File "tracedemo.pas", line 52, in Work
+    Fails(N);
+  File "tracedemo.pas", line 45, in Fails
+    raise EPyValueError.Create('at the end');
+ValueError: at the end
+== without the context
+Traceback (most recent call last):
+  File "tracedemo.pas", line 129, in <module>
+    Context;
+  File "tracedemo.pas", line 78, in Context
+    Thing.Work(0);
+  File "tracedemo.pas", line 52, in Work
+    Fails(N);
+  File "tracedemo.pas", line 45, in Fails
+    raise EPyValueError.Create('at the end');
+ValueError: at the end
+== print_exc
+Traceback (most recent call last):
+  File "tracedemo.pas", line 132, in <module>
+    Nested;
+  File "tracedemo.pas", line 66, in Nested
+    StrToInt('x');
+EConvertError: "x" is an invalid integer
+== raised again
+Traceback (most recent call last):
+  File "tracedemo.pas", line 139, in <module>
+    Reraise;
+  File "tracedemo.pas", line 96, in Reraise
+    Fails(1);
+  File "tracedemo.pas", line 46, in Fails
+    Fails(N - 1);
+  File "tracedemo.pas", line 45, in Fails
+    raise EPyValueError.Create('at the end');
+ValueError: at the end
+== after it
+NoneType: None
+== an address
+<FrameSummary file tracedemo.pas, line 43 in Fails>

@@ -3438,6 +3438,7 @@ end;
 function TParser.ParseStringConcat(
   const FirstTok: TToken): TJsonValue;
 var
+  LastTok, WholeTok: TToken;
   StrParts: TJsonValueArray;
   SawJoined: Boolean;
   HasPlain: Boolean;
@@ -3526,7 +3527,12 @@ begin
         [JsonArray(StrParts)], FirstTok);
       Exit;
     end;
-    Exit(ConstNode(JsonString(PlainText), PlainCk, FirstTok));
+    { the node ends with the last of the strings }
+    LastTok := Prev;
+    WholeTok := FirstTok;
+    WholeTok.EndLine := LastTok.EndLine;
+    WholeTok.EndCol := LastTok.EndCol;
+    Exit(ConstNode(JsonString(PlainText), PlainCk, WholeTok));
 end;
 
 function TParser.ParseAtom: TJsonValue;
