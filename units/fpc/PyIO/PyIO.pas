@@ -724,6 +724,11 @@ function TextEncoding(const Encoding: string = ''): string;
 { locale.getencoding(): the encoding of encoding=None }
 function DefaultEncoding: string;
 
+var
+  { os.linesep as text files opened with newline=None write it. A variable,
+    so that a program (or a test) can ask for the other platform's files }
+  IoLineSep: string = {$IFDEF WINDOWS} #13#10 {$ELSE} #10 {$ENDIF};
+
 { bytes to and from an AnsiString, byte by byte }
 function BytesOf(const S: RawByteString): TByteArray;
 function BytesToRaw(const B: TByteArray): RawByteString;
@@ -4377,8 +4382,10 @@ begin
     if FWriteNl = #10 then
       FWriteNl := '';
   end
+  else if IoLineSep = #10 then
+    FWriteNl := ''
   else
-    FWriteNl := {$IFDEF WINDOWS} #13#10 {$ELSE} '' {$ENDIF};
+    FWriteNl := IoLineSep;
 end;
 
 procedure TTextIOWrapper.SetDecoder(Codec: TTextCodec;

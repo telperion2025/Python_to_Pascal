@@ -1172,7 +1172,7 @@ required before breadth elsewhere but may be revisited when scheduled.
   (Python's exception classes with OSError's errno mapping). Random
   operation scripts recorded from CPython, including the exact calls
   on a scripted raw stream: 24185 results (src/io_goldens.py);
-  24259/24259 checks. StreamX stays as the small in-memory buffer other
+  24262/24262 checks. StreamX stays as the small in-memory buffer other
   units use. io promoted to solid; the socket, mail and FTP ports are to
   read through it.
 ## Roadmap priorities (2026-12-11 review)

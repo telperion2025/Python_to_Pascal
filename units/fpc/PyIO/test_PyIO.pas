@@ -1349,6 +1349,37 @@ begin
 end;
 
 { sizes well over the buffer, through every layer }
+procedure TestLineSep(const Dir: string);
+var
+  T: TTextIOWrapper;
+  Old: string;
+begin
+  Old := IoLineSep;
+  CheckStr({$IFDEF WINDOWS} #13#10 {$ELSE} #10 {$ENDIF}, IoLineSep,
+    'os.linesep');
+  try
+    IoLineSep := #13#10;
+    T := OpenText(Dir + 'sep', 'w', 'utf-8');
+    T.Write('a'#10'b'#13#10);
+    T.Free;
+    T := OpenText(Dir + 'sep', 'r', 'utf-8', '', '');
+    CheckStr('a'#13#10'b'#13#13#10, T.Read, 'newline=None on Windows');
+    T.Free;
+    T := OpenText(Dir + 'sep', 'w', 'utf-8', '', #10);
+    T.Write('a'#10);
+    T.Free;
+    T := OpenText(Dir + 'sep', 'a', 'utf-8', '', #13);
+    T.Write('b'#10);
+    T.Free;
+    T := OpenText(Dir + 'sep', 'r', 'utf-8', '', '');
+    CheckStr('a'#10'b'#13, T.Read, 'other newlines do not use it');
+    T.Free;
+  finally
+    IoLineSep := Old;
+  end;
+  SysUtils.DeleteFile(Dir + 'sep');
+end;
+
 procedure TestBig(const Dir: string);
 var
   T: TTextIOWrapper;
@@ -1394,14 +1425,21 @@ begin
 end;
 
 var
-  TempDir: string;
+  TempDir, LineSep: string;
 
 begin
   RegisterEncodings;
   TempDir := IncludeTrailingPathDelimiter(GetTempDir) + 'pyio_' +
     IntToStr(GetProcessID);
+  if DirectoryExists(TempDir) then
+    RemoveTree(TempDir);     { left by a run that died with the same pid }
   ForceDirectories(TempDir);
+  { the goldens were recorded where os.linesep is '\n' }
+  LineSep := IoLineSep;
+  IoLineSep := #10;
   TestGoldens(TempDir);
+  IoLineSep := LineSep;
+  TestLineSep(TempDir + PathDelim);
   TestBytesIOView;
   TestEnumerators;
   TestStreams;
