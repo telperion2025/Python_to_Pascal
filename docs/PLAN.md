@@ -1216,6 +1216,16 @@ required before breadth elsewhere but may be revisited when scheduled.
   server (src/httpclient_goldens.py); ServerKit reads HTTP heads and
   hides its port in what it records. The stream-only response core left
   Http, with its tests. http stays usable until http.server is in.
+- **sqlite3 to solid** (2026-12-22): Sqlite3 rewritten as a translation
+  of the _sqlite3 extension (util.c, statement.c, cursor.c,
+  connection.c, row.c, blob.c, microprotocols.c, module.c) and of
+  Lib/sqlite3 (dbapi2.py, dump.py), replacing the behaviour port:
+  isolation_level and autocommit transaction control, the LRU statement
+  cache, executemany/executescript, detect_types with converters,
+  adapters and __conform__, text_factory and row_factory, Row, Blob,
+  create_function/aggregate/window_function/collation, authorizer,
+  progress handler, trace callback, backup, serialize, limits, config
+  and the error codes. 784 CPython steps (src/sqlite3_goldens.py).
 - **wsgiref to solid** (2026-12-22): Wsgiref rewritten as a
   translation of Lib/wsgiref, replacing the behaviour port: util,
   headers, handlers (BaseHandler, SimpleHandler, BaseCGIHandler,
