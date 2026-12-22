@@ -592,6 +592,7 @@ function DoWriteFile(const A: TStringArray): string;
 var
   Tree: TElementTree;
   Path: string;
+  Data: RawByteString;
 begin
   Path := TmpDir + 'out.xml';
   Tree := TElementTree.Create(El(A[0]));
@@ -600,7 +601,14 @@ begin
   finally
     Tree.Free;
   end;
-  Result := PythonReprBytes(ReadFileBytes(Path));
+  Data := ReadFileBytes(Path);
+  {$IFDEF WINDOWS}
+  { write(file name) opens the file in text mode, newline None, as
+    CPython does: on Windows the newlines are os.linesep, CR LF; the
+    goldens were recorded where it is LF }
+  Data := StringReplace(Data, #13#10, #10, [rfReplaceAll]);
+  {$ENDIF}
+  Result := PythonReprBytes(Data);
 end;
 
 function DoWriteText(const A: TStringArray): string;
