@@ -1249,10 +1249,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   Comment, PI, QName, ElementTree, the xml/html/text serializers with
   namespaces and encodings through PyIO, tostring(list), dump, indent,
   parse, iterparse, XMLPullParser, XML, XMLID, fromstringlist,
-  TreeBuilder, XMLParser and every ElementPath selector. Elements are
-  reference-counted. 364 CPython steps (src/elementtree_goldens.py).
-  Not ported: C14N 2.0. xml stays usable: xml.dom.minidom and xml.sax
-  are not ported.
+  TreeBuilder, XMLParser, C14N 2.0 (canonicalize, C14NWriterTarget)
+  and every ElementPath selector. Elements are reference-counted. 382
+  CPython steps (src/elementtree_goldens.py). xml stays usable:
+  xml.dom.minidom and xml.sax are not ported.
 - **subprocess to solid** (2026-12-22): Subprocess rewritten as a
   translation of Lib/subprocess.py, replacing the TProcess wrapper: Popen
   with _get_handles/_execute_child for POSIX (fork, then child_exec of

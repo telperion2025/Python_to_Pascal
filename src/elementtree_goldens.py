@@ -426,6 +426,28 @@ class Runner(netscript.Runner):
         out.append('root ' + short(it.root))
         return '\n'.join(out)
 
+    def options(self, opts):
+        kw = {}
+        for o in opts.split(',') if opts else []:
+            k, _, v = o.partition('=')
+            name = {'wc': 'with_comments', 'st': 'strip_text',
+                    'rp': 'rewrite_prefixes', 'qt': 'qname_aware_tags',
+                    'qa': 'qname_aware_attrs', 'ea': 'exclude_attrs',
+                    'et': 'exclude_tags'}[k]
+            kw[name] = True if not v else v.split(';')
+        return kw
+
+    def do_c14n(self, opts, text):
+        return repr(ET.canonicalize(text, **self.options(opts)))
+
+    def do_c14nfile(self, opts, data):
+        path = os.path.join(self.tmp, 'c14n.xml')
+        with open(path, 'wb') as f:
+            f.write(data.encode('utf-8', 'surrogateescape'))
+        out = io.StringIO()
+        r = ET.canonicalize(from_file=path, out=out, **self.options(opts))
+        return repr((r, out.getvalue()))
+
     def do_pull(self, events=''):
         self.pull = ET.XMLPullParser(events.split(',') if events else None)
         return ''
@@ -793,6 +815,25 @@ tostring|i|unicode
 xml|i|<a>text<b>keep</b>x</a>
 indent|i
 tostring|i|unicode
+
+= C14N 2.0
+c14n||<?xml version="1.0"?>\n<!-- c --><?pi  data ?>\n<doc b="2" a="1"><e/><f x="&#9;&#10;&#13;"> t\r&amp;&lt;&gt;"' </f><!--in--></doc>\n<!--after--><?end?>
+c14n|wc|<?xml version="1.0"?>\n<!-- c --><?pi  data ?>\n<doc b="2" a="1"><e/><f x="&#9;&#10;&#13;"> t\r&amp;&lt;&gt;"' </f><!--in--></doc>\n<!--after--><?end?>
+c14n|st|<doc>\n  <a>  x  </a>\n  <b xml:space="preserve">  y  </b>\n</doc>
+c14n||<doc xmlns="urn:d" xmlns:b="urn:b" xmlns:unused="urn:u"><b:e b:x="1" y="2" a="3"/><f xmlns=""/></doc>
+c14n|rp|<doc xmlns="urn:d" xmlns:b="urn:b" xmlns:unused="urn:u"><b:e b:x="1" y="2" a="3"/><f xmlns=""/></doc>
+c14n||<a:doc xmlns:a="urn:a" xmlns:z="urn:z"><a:e z:k="1" a:k="2" k="3"/></a:doc>
+c14n|qt=v,qa=t|<doc xmlns:p="urn:p" xmlns:q="urn:q"><v>p:name</v><v>plain</v><w t="q:x" u="q:y"/></doc>
+c14n|qt=v|<doc xmlns:p="urn:p"><v>z:name</v></doc>
+c14n|ea=b;c|<doc a="1" b="2" c="3"><e b="x"/></doc>
+c14n|et=skip|<doc>a<skip>no<x/>no</skip>b</doc>
+c14n|et=skip,wc|<doc><skip><!--no--></skip><!--yes--></doc>
+c14n||<doc xmlns:x="urn:x"><x:e xmlns:x="urn:y"/></doc>
+c14n||<doc xml:lang="en" xmlns:xml="http://www.w3.org/XML/1998/namespace"/>
+c14n||<!DOCTYPE doc [<!ATTLIST doc a CDATA "dflt">]><doc>&#x20AC;</doc>
+c14n||<doc>é€😀</doc>
+c14n||<doc><
+c14nfile|wc|<doc><!--c--><e a="1"/></doc>
 
 = iterparse and XMLPullParser
 iterparse||<a><b/><c>t</c></a>

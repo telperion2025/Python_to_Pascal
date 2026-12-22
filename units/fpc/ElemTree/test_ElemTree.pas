@@ -650,6 +650,65 @@ begin
   end;
 end;
 
+function OptionsOf(const S: string): TC14NOptions;
+var
+  Parts: TStringArray;
+  P, K, V: string;
+  I: Integer;
+begin
+  Result := C14NOptions;
+  if S = '' then
+    Exit;
+  Parts := S.Split([',']);
+  for P in Parts do
+  begin
+    I := Pos('=', P);
+    if I > 0 then
+    begin
+      K := Copy(P, 1, I - 1);
+      V := Copy(P, I + 1, MaxInt);
+    end
+    else
+    begin
+      K := P;
+      V := '';
+    end;
+    if K = 'wc' then
+      Result.WithComments := True
+    else if K = 'st' then
+      Result.StripText := True
+    else if K = 'rp' then
+      Result.RewritePrefixes := True
+    else if K = 'qt' then
+      Result.QNameAwareTags := V.Split([';'])
+    else if K = 'qa' then
+      Result.QNameAwareAttrs := V.Split([';'])
+    else if K = 'ea' then
+      Result.ExcludeAttrs := V.Split([';'])
+    else if K = 'et' then
+      Result.ExcludeTags := V.Split([';']);
+  end;
+end;
+
+function DoC14NFile(const Opts, Data: string): string;
+var
+  Path: string;
+  Out_: TStringIO;
+  R0: string;
+begin
+  Path := TmpDir + 'c14n.xml';
+  WriteFileBytes(Path, Data);
+  Out_ := TStringIO.Create;
+  try
+    R0 := CanonicalizeFile(Path, OptionsOf(Opts), Out_);
+    if R0 <> '' then
+      raise Exception.Create('canonicalize gave text with out');
+    Result := '(None, ' + R(Out_.GetValue) + ')';
+  finally
+    Out_.Free;
+  end;
+end;
+
 function TreeOf(const Name: string): TElementTree;
 begin
   Result := TElementTree.Create(El(Name));
@@ -861,6 +920,10 @@ begin
     Result := DoFeedClosed
   else if Verb = 'iterparse' then
     Result := DoIterParse(KitArg(A, 0), KitArg(A, 1))
+  else if Verb = 'c14n' then
+    Result := R(Canonicalize(KitArg(A, 1), OptionsOf(A[0])))
+  else if Verb = 'c14nfile' then
+    Result := DoC14NFile(A[0], A[1])
   else if Verb = 'pull' then
   begin
     FreeAndNil(Pull);
@@ -900,6 +963,7 @@ begin
     DeleteFile(TmpDir + 'in.xml');
     DeleteFile(TmpDir + 'out.xml');
     DeleteFile(TmpDir + 'it.xml');
+    DeleteFile(TmpDir + 'c14n.xml');
     RemoveDir(TmpDir);
   end;
   Halt(TestFinish);

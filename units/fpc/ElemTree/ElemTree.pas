@@ -10,7 +10,8 @@ unit ElemTree;
   iter and write, the serializers for xml, html and text with
   _namespaces and register_namespace, tostring, tostringlist, dump,
   indent, parse, iterparse, XMLPullParser, XML/fromstring, XMLID,
-  fromstringlist, TreeBuilder and XMLParser; ElementPath's tokenizer,
+  fromstringlist, TreeBuilder, XMLParser, canonicalize and
+  C14NWriterTarget; ElementPath's tokenizer,
   selectors and find, findall, iterfind and findtext.
 
   Adaptations:
@@ -39,7 +40,8 @@ unit ElemTree;
   - write takes a file name or a PyIO stream; dump writes to a PyIO text
     stream (stdout without one).
   - copy.deepcopy of an element is DeepCopy.
-  Not ported: canonicalize and C14NWriterTarget (C14N 2.0). }
+  - canonicalize takes the options as a TC14NOptions record, and an
+    empty list in it is None. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -384,6 +386,56 @@ type
     property Root: TElement read FRoot;
   end;
 
+  { the options of canonicalize and C14NWriterTarget; an empty list is
+    None }
+  TC14NOptions = record
+    WithComments, StripText, RewritePrefixes: Boolean;
+    QNameAwareTags, QNameAwareAttrs, ExcludeAttrs, ExcludeTags: TStringArray;
+  end;
+
+  TC14NWrite = procedure(const S: string) of object;
+
+  TNsPair = record
+    Uri, Prefix: string;
+  end;
+  TNsList = array of TNsPair;
+
+  { C14NWriterTarget }
+  TC14NWriterTarget = class(TXmlTarget)
+  private
+    FWrite: TC14NWrite;
+    FData: TStringArray;
+    FWithComments, FStripText, FRewritePrefixes: Boolean;
+    FExcludeAttrs, FExcludeTags, FQNameAwareTags,
+      FQNameAwareAttrs: TStringArray;
+    FDeclaredNsStack: array of TNsList;
+    FNsStack: array of TNsList;
+    FPrefixUris, FPrefixNames: TStringArray;
+    FPreserveSpace: array of Boolean;
+    FPending: Boolean;
+    FPendingTag: string;
+    FPendingAttrs: TStringArray;
+    FPendingNs: Integer;
+    FRootSeen, FRootDone: Boolean;
+    FIgnoredDepth: Integer;
+    function ResolvePrefixName(const PrefixedName: string): string;
+    procedure QName(const AQName: string; out Full, ATag, Uri: string);
+    procedure Flush;
+    procedure DoStart(const ATag: string; const AttrsIn: TStringArray;
+      NewNs: Integer; const QNameText: TXmlStr);
+  public
+    constructor Create(Write: TC14NWrite; const Options: TC14NOptions);
+    function Methods: TTargetMethods; override;
+    procedure Data(const S: string); override;
+    procedure StartNs(const Prefix, Uri: string); override;
+    function Start(const ATag: string;
+      const Attrib: TStringArray): TElement; override;
+    function EndTag(const ATag: string): TElement; override;
+    function Comment(const AText: TXmlStr): TElement; override;
+    function PI(const Target: string; const AText: TXmlStr): TElement;
+      override;
+  end;
+
 { SubElement(parent, tag, attrib): the parent holds the element }
 function SubElement(Parent: TElement; const ATag: string): TElement;
   overload;
@@ -431,11 +483,21 @@ function FromStringList(const Sequence: array of string;
   AParser: TXMLParser = nil): TElement;
 { register_namespace._namespace_map: uri, prefix, uri, prefix ... }
 function NamespaceMap: TStringArray;
+function C14NOptions: TC14NOptions;
+{ canonicalize(xml_data, out=None, **options): the text, or '' when Output
+  is given }
+function Canonicalize(const XmlData: string;
+  const Options: TC14NOptions): string; overload;
+function Canonicalize(const XmlData: string; const Options: TC14NOptions;
+  Output: TTextIOBase): string; overload;
+{ canonicalize(from_file=...) }
+function CanonicalizeFile(const FileName: string;
+  const Options: TC14NOptions; Output: TTextIOBase = nil): string;
 
 implementation
 
 uses
-  contnrs, Warnings, StringX;
+  contnrs, Warnings, StringX, Re;
 
 { ---- errors ---- }
 
@@ -3709,6 +3771,714 @@ begin
   end;
 end;
 
+{ ==== C14N 2.0 ==== }
+
+var
+  LooksLikePrefixNameRe: TRePattern;
+
+function LooksLikePrefixName(const S: string): Boolean;
+var
+  M: TReMatch;
+begin
+  if LooksLikePrefixNameRe = nil then
+    LooksLikePrefixNameRe := ReCompile('^\w+:\w+$', RE_UNICODE);
+  M := LooksLikePrefixNameRe.Match(S);
+  Result := M <> nil;
+  M.Free;
+end;
+
+function EscapeCdataC14N(const Text: string): string;
+begin
+  Result := EscapeCdata(Text);
+  if System.Pos(#13, Result) > 0 then
+    Result := StringReplace(Result, #13, '&#xD;', [rfReplaceAll]);
+end;
+
+function EscapeAttribC14N(const Text: string): string;
+begin
+  Result := Text;
+  if System.Pos('&', Result) > 0 then
+    Result := StringReplace(Result, '&', '&amp;', [rfReplaceAll]);
+  if System.Pos('<', Result) > 0 then
+    Result := StringReplace(Result, '<', '&lt;', [rfReplaceAll]);
+  if System.Pos('"', Result) > 0 then
+    Result := StringReplace(Result, '"', '&quot;', [rfReplaceAll]);
+  if System.Pos(#9, Result) > 0 then
+    Result := StringReplace(Result, #9, '&#x9;', [rfReplaceAll]);
+  if System.Pos(#10, Result) > 0 then
+    Result := StringReplace(Result, #10, '&#xA;', [rfReplaceAll]);
+  if System.Pos(#13, Result) > 0 then
+    Result := StringReplace(Result, #13, '&#xD;', [rfReplaceAll]);
+end;
+
+function InList(const L: TStringArray; const S: string): Boolean;
+var
+  X: string;
+begin
+  for X in L do
+    if X = S then
+      Exit(True);
+  Result := False;
+end;
+
+function C14NOptions: TC14NOptions;
+begin
+  Result.WithComments := False;
+  Result.StripText := False;
+  Result.RewritePrefixes := False;
+  Result.QNameAwareTags := nil;
+  Result.QNameAwareAttrs := nil;
+  Result.ExcludeAttrs := nil;
+  Result.ExcludeTags := nil;
+end;
+
+procedure NsAppend(var L: TNsList; const Uri, Prefix: string);
+begin
+  SetLength(L, Length(L) + 1);
+  L[High(L)].Uri := Uri;
+  L[High(L)].Prefix := Prefix;
+end;
+
+constructor TC14NWriterTarget.Create(Write: TC14NWrite;
+  const Options: TC14NOptions);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FWrite := Write;
+  FData := nil;
+  FWithComments := Options.WithComments;
+  FStripText := Options.StripText;
+  FExcludeAttrs := System.Copy(Options.ExcludeAttrs);
+  FExcludeTags := System.Copy(Options.ExcludeTags);
+  FRewritePrefixes := Options.RewritePrefixes;
+  FQNameAwareTags := System.Copy(Options.QNameAwareTags);
+  FQNameAwareAttrs := System.Copy(Options.QNameAwareAttrs);
+  { Stack with globally and newly declared namespaces as (uri, prefix)
+    pairs. }
+  SetLength(FDeclaredNsStack, 1);
+  NsAppend(FDeclaredNsStack[0], 'http://www.w3.org/XML/1998/namespace',
+    'xml');
+  { Stack with user declared namespace prefixes as (uri, prefix) pairs. }
+  FNsStack := nil;
+  if not FRewritePrefixes then
+  begin
+    SetLength(FNsStack, 1);
+    for I := 0 to High(NsUris) do
+      NsAppend(FNsStack[0], NsUris[I], NsPrefixes[I]);
+  end;
+  SetLength(FNsStack, Length(FNsStack) + 1);
+  FPrefixUris := nil;
+  FPrefixNames := nil;
+  SetLength(FPreserveSpace, 1);
+  FPreserveSpace[0] := False;
+  FPending := False;
+  FRootSeen := False;
+  FRootDone := False;
+  FIgnoredDepth := 0;
+end;
+
+function TC14NWriterTarget.Methods: TTargetMethods;
+begin
+  Result := [tmData, tmStartNs, tmStart, tmEnd, tmComment, tmPI];
+end;
+
+function TC14NWriterTarget.ResolvePrefixName(
+  const PrefixedName: string): string;
+var
+  Prefix, Name: string;
+  P, I, J: Integer;
+begin
+  P := System.Pos(':', PrefixedName);
+  Prefix := System.Copy(PrefixedName, 1, P - 1);
+  Name := System.Copy(PrefixedName, P + 1, MaxInt);
+  for I := High(FNsStack) downto 0 do
+    for J := 0 to High(FNsStack[I]) do
+      if FNsStack[I][J].Prefix = Prefix then
+        Exit('{' + FNsStack[I][J].Uri + '}' + Name);
+  raise EPyValueError.Create('Prefix ' + Prefix + ' of QName "' +
+    PrefixedName + '" is not declared in scope');
+end;
+
+procedure TC14NWriterTarget.QName(const AQName: string;
+  out Full, ATag, Uri: string);
+var
+  Seen: TStringArray;
+  I, J, K: Integer;
+  Prefix: string;
+  Found: Boolean;
+begin
+  if System.Copy(AQName, 1, 1) = '{' then
+  begin
+    K := 0;
+    for I := Length(AQName) downto 2 do
+      if AQName[I] = '}' then
+      begin
+        K := I;
+        Break;
+      end;
+    if K = 0 then
+      raise EPyValueError.Create(
+        'not enough values to unpack (expected 2, got 1)');
+    Uri := System.Copy(AQName, 2, K - 2);
+    ATag := System.Copy(AQName, K + 1, MaxInt);
+  end
+  else
+  begin
+    Uri := '';
+    ATag := AQName;
+  end;
+  Seen := nil;
+  for I := High(FDeclaredNsStack) downto 0 do
+    for J := 0 to High(FDeclaredNsStack[I]) do
+    begin
+      Prefix := FDeclaredNsStack[I][J].Prefix;
+      if (FDeclaredNsStack[I][J].Uri = Uri) and not InList(Seen, Prefix) then
+      begin
+        if Prefix <> '' then
+          Full := Prefix + ':' + ATag
+        else
+          Full := ATag;
+        Exit;
+      end;
+      SetLength(Seen, Length(Seen) + 1);
+      Seen[High(Seen)] := Prefix;
+    end;
+  { Not declared yet => add new declaration. }
+  if FRewritePrefixes then
+  begin
+    Found := False;
+    for I := 0 to High(FPrefixUris) do
+      if FPrefixUris[I] = Uri then
+      begin
+        Prefix := FPrefixNames[I];
+        Found := True;
+      end;
+    if not Found then
+    begin
+      Prefix := 'n' + IntToStr(Length(FPrefixUris));
+      SetLength(FPrefixUris, Length(FPrefixUris) + 1);
+      SetLength(FPrefixNames, Length(FPrefixNames) + 1);
+      FPrefixUris[High(FPrefixUris)] := Uri;
+      FPrefixNames[High(FPrefixNames)] := Prefix;
+    end;
+    NsAppend(FDeclaredNsStack[High(FDeclaredNsStack)], Uri, Prefix);
+    Full := Prefix + ':' + ATag;
+    Exit;
+  end;
+  if (Uri = '') and not InList(Seen, '') then
+  begin
+    { No default namespace declared => no prefix needed. }
+    Full := ATag;
+    Exit;
+  end;
+  for I := High(FNsStack) downto 0 do
+    for J := 0 to High(FNsStack[I]) do
+      if FNsStack[I][J].Uri = Uri then
+      begin
+        Prefix := FNsStack[I][J].Prefix;
+        NsAppend(FDeclaredNsStack[High(FDeclaredNsStack)], Uri, Prefix);
+        if Prefix <> '' then
+          Full := Prefix + ':' + ATag
+        else
+          Full := ATag;
+        Exit;
+      end;
+  if Uri = '' then
+  begin
+    { As soon as a default namespace is defined, anything that has no
+      namespace (and thus, no prefix) goes there. }
+    Full := ATag;
+    Exit;
+  end;
+  raise EPyValueError.Create('Namespace "' + Uri +
+    '" is not declared in scope');
+end;
+
+procedure TC14NWriterTarget.Data(const S: string);
+begin
+  if FIgnoredDepth = 0 then
+  begin
+    SetLength(FData, Length(FData) + 1);
+    FData[High(FData)] := S;
+  end;
+end;
+
+procedure TC14NWriterTarget.Flush;
+var
+  AData, P: string;
+  QNameText: TXmlStr;
+begin
+  AData := '';
+  for P in FData do
+    AData := AData + P;
+  FData := nil;
+  if FStripText and not FPreserveSpace[High(FPreserveSpace)] then
+    AData := Trim(AData);
+  if FPending then
+  begin
+    FPending := False;
+    if (AData <> '') and LooksLikePrefixName(AData) then
+      QNameText := SomeStr(AData)
+    else
+      QNameText := NoneStr;
+    DoStart(FPendingTag, FPendingAttrs, FPendingNs, QNameText);
+    if QNameText.Has then
+      Exit;
+  end;
+  if (AData <> '') and FRootSeen then
+    FWrite(EscapeCdataC14N(AData));
+end;
+
+procedure TC14NWriterTarget.StartNs(const Prefix, Uri: string);
+begin
+  if FIgnoredDepth > 0 then
+    Exit;
+  { we may have to resolve qnames in text content }
+  if Length(FData) > 0 then
+    Flush;
+  NsAppend(FNsStack[High(FNsStack)], Uri, Prefix);
+end;
+
+function TC14NWriterTarget.Start(const ATag: string;
+  const Attrib: TStringArray): TElement;
+begin
+  Result := nil;
+  if (FExcludeTags <> nil) and ((FIgnoredDepth > 0) or
+    InList(FExcludeTags, ATag)) then
+  begin
+    Inc(FIgnoredDepth);
+    Exit;
+  end;
+  if Length(FData) > 0 then
+    Flush;
+  SetLength(FDeclaredNsStack, Length(FDeclaredNsStack) + 1);
+  if (FQNameAwareTags <> nil) and InList(FQNameAwareTags, ATag) then
+  begin
+    { Need to parse text first to see if it requires a prefix
+      declaration. }
+    FPending := True;
+    FPendingTag := ATag;
+    FPendingAttrs := System.Copy(Attrib);
+    FPendingNs := High(FDeclaredNsStack);
+    Exit;
+  end;
+  DoStart(ATag, Attrib, High(FDeclaredNsStack), NoneStr);
+end;
+
+// sorted(..., key=lambda n: n.split('}', 1))
+function SplitKeyLess(const A, B: string): Boolean;
+var
+  PA, PB: Integer;
+  A1, A2, B1, B2: string;
+  HasA2, HasB2: Boolean;
+begin
+  PA := System.Pos('}', A);
+  PB := System.Pos('}', B);
+  HasA2 := PA > 0;
+  HasB2 := PB > 0;
+  if HasA2 then
+  begin
+    A1 := System.Copy(A, 1, PA - 1);
+    A2 := System.Copy(A, PA + 1, MaxInt);
+  end
+  else
+    A1 := A;
+  if HasB2 then
+  begin
+    B1 := System.Copy(B, 1, PB - 1);
+    B2 := System.Copy(B, PB + 1, MaxInt);
+  end
+  else
+    B1 := B;
+  if A1 <> B1 then
+    Exit(A1 < B1);
+  if not HasA2 then
+    Exit(HasB2);
+  if not HasB2 then
+    Exit(False);
+  Result := A2 < B2;
+end;
+
+procedure TC14NWriterTarget.DoStart(const ATag: string;
+  const AttrsIn: TStringArray; NewNs: Integer; const QNameText: TXmlStr);
+var
+  Attrs: TStringArray;
+  QNames: TStringArray;
+  ResolvedFrom, ResolvedTo: TStringArray;
+  Parsed, ParsedTag, ParsedUri: TStringArray;
+  QAttrs: TStringArray;
+  HasQAttrs: Boolean;
+  AttrK, AttrV: TStringArray;
+  I, J, N: Integer;
+  K, V, T, Q, Full, PTag, PUri, Space: string;
+  Line: string;
+
+  procedure AddQName(const S: string);
+  begin
+    if not InList(QNames, S) then
+    begin
+      SetLength(QNames, Length(QNames) + 1);
+      QNames[High(QNames)] := S;
+    end;
+  end;
+
+  function ParsedIndex(const S: string): Integer;
+  var
+    X: Integer;
+  begin
+    for X := 0 to High(QNames) do
+      if QNames[X] = S then
+        Exit(X);
+    raise EPyKeyError.Create(PythonReprStr(S));
+  end;
+
+  function Resolved(const S: string; out R: string): Boolean;
+  var
+    X: Integer;
+  begin
+    for X := 0 to High(ResolvedFrom) do
+      if ResolvedFrom[X] = S then
+      begin
+        R := ResolvedTo[X];
+        Exit(True);
+      end;
+    Result := False;
+  end;
+
+  procedure AddResolved(const S, R: string);
+  var
+    Dummy: string;
+  begin
+    if Resolved(S, Dummy) then
+      Exit;
+    SetLength(ResolvedFrom, Length(ResolvedFrom) + 1);
+    SetLength(ResolvedTo, Length(ResolvedTo) + 1);
+    ResolvedFrom[High(ResolvedFrom)] := S;
+    ResolvedTo[High(ResolvedTo)] := R;
+  end;
+
+begin
+  Attrs := nil;
+  if (FExcludeAttrs <> nil) and (Length(AttrsIn) > 0) then
+  begin
+    I := 0;
+    while I < High(AttrsIn) do
+    begin
+      if not InList(FExcludeAttrs, AttrsIn[I]) then
+      begin
+        SetLength(Attrs, Length(Attrs) + 2);
+        Attrs[High(Attrs) - 1] := AttrsIn[I];
+        Attrs[High(Attrs)] := AttrsIn[I + 1];
+      end;
+      Inc(I, 2);
+    end;
+  end
+  else
+    Attrs := System.Copy(AttrsIn);
+  QNames := nil;
+  AddQName(ATag);
+  I := 0;
+  while I < High(Attrs) do
+  begin
+    AddQName(Attrs[I]);
+    Inc(I, 2);
+  end;
+  ResolvedFrom := nil;
+  ResolvedTo := nil;
+  if QNameText.Has then
+  begin
+    Q := ResolvePrefixName(QNameText.S);
+    AddResolved(QNameText.S, Q);
+    AddQName(Q);
+  end;
+  HasQAttrs := False;
+  QAttrs := nil;
+  if (FQNameAwareAttrs <> nil) and (Length(Attrs) > 0) then
+  begin
+    I := 0;
+    while I < High(Attrs) do
+    begin
+      if InList(FQNameAwareAttrs, Attrs[I]) then
+      begin
+        SetLength(QAttrs, Length(QAttrs) + 1);
+        QAttrs[High(QAttrs)] := Attrs[I];
+      end;
+      Inc(I, 2);
+    end;
+    if Length(QAttrs) > 0 then
+    begin
+      HasQAttrs := True;
+      for K in QAttrs do
+      begin
+        I := 0;
+        V := '';
+        while I < High(Attrs) do
+        begin
+          if Attrs[I] = K then
+            V := Attrs[I + 1];
+          Inc(I, 2);
+        end;
+        if LooksLikePrefixName(V) then
+        begin
+          Q := ResolvePrefixName(V);
+          AddResolved(V, Q);
+          AddQName(Q);
+        end;
+      end;
+    end;
+  end;
+  // parsed_qnames = {n: parse_qname(n) for n in sorted(qnames, ...)}
+  for I := 1 to High(QNames) do
+  begin
+    T := QNames[I];
+    J := I - 1;
+    while (J >= 0) and SplitKeyLess(T, QNames[J]) do
+    begin
+      QNames[J + 1] := QNames[J];
+      Dec(J);
+    end;
+    QNames[J + 1] := T;
+  end;
+  Parsed := nil;
+  ParsedTag := nil;
+  ParsedUri := nil;
+  SetLength(Parsed, Length(QNames));
+  SetLength(ParsedTag, Length(QNames));
+  SetLength(ParsedUri, Length(QNames));
+  for I := 0 to High(QNames) do
+  begin
+    QName(QNames[I], Full, PTag, PUri);
+    Parsed[I] := Full;
+    ParsedTag[I] := PTag;
+    ParsedUri[I] := PUri;
+  end;
+  { new namespace declarations }
+  AttrK := nil;
+  AttrV := nil;
+  N := Length(FDeclaredNsStack[NewNs]);
+  if N > 0 then
+  begin
+    SetLength(AttrK, N);
+    SetLength(AttrV, N);
+    for I := 0 to N - 1 do
+    begin
+      if FDeclaredNsStack[NewNs][I].Prefix <> '' then
+        AttrK[I] := 'xmlns:' + FDeclaredNsStack[NewNs][I].Prefix
+      else
+        AttrK[I] := 'xmlns';
+      AttrV[I] := FDeclaredNsStack[NewNs][I].Uri;
+    end;
+    { attr_list.sort() }
+    for I := 1 to N - 1 do
+    begin
+      K := AttrK[I];
+      V := AttrV[I];
+      J := I - 1;
+      while (J >= 0) and ((AttrK[J] > K) or ((AttrK[J] = K) and
+        (AttrV[J] > V))) do
+      begin
+        AttrK[J + 1] := AttrK[J];
+        AttrV[J + 1] := AttrV[J];
+        Dec(J);
+      end;
+      AttrK[J + 1] := K;
+      AttrV[J + 1] := V;
+    end;
+  end;
+  if Length(Attrs) > 0 then
+  begin
+    { sorted(attrs.items()) }
+    I := 2;
+    while I < High(Attrs) do
+    begin
+      K := Attrs[I];
+      V := Attrs[I + 1];
+      J := I - 2;
+      while (J >= 0) and (Attrs[J] > K) do
+      begin
+        Attrs[J + 2] := Attrs[J];
+        Attrs[J + 3] := Attrs[J + 1];
+        Dec(J, 2);
+      end;
+      Attrs[J + 2] := K;
+      Attrs[J + 3] := V;
+      Inc(I, 2);
+    end;
+    I := 0;
+    while I < High(Attrs) do
+    begin
+      K := Attrs[I];
+      V := Attrs[I + 1];
+      if HasQAttrs and InList(QAttrs, K) and Resolved(V, Q) then
+        V := Parsed[ParsedIndex(Q)];
+      J := ParsedIndex(K);
+      SetLength(AttrK, Length(AttrK) + 1);
+      SetLength(AttrV, Length(AttrV) + 1);
+      if ParsedUri[J] <> '' then
+        AttrK[High(AttrK)] := Parsed[J]
+      else
+        AttrK[High(AttrK)] := ParsedTag[J];
+      AttrV[High(AttrV)] := V;
+      Inc(I, 2);
+    end;
+  end;
+  { Honour xml:space attributes. }
+  Space := '';
+  I := 0;
+  while I < High(Attrs) do
+  begin
+    if Attrs[I] = '{http://www.w3.org/XML/1998/namespace}space' then
+      Space := Attrs[I + 1];
+    Inc(I, 2);
+  end;
+  SetLength(FPreserveSpace, Length(FPreserveSpace) + 1);
+  if Space <> '' then
+    FPreserveSpace[High(FPreserveSpace)] := Space = 'preserve'
+  else
+    FPreserveSpace[High(FPreserveSpace)] :=
+      FPreserveSpace[High(FPreserveSpace) - 1];
+  { Write the tag. }
+  FWrite('<' + Parsed[ParsedIndex(ATag)]);
+  if Length(AttrK) > 0 then
+  begin
+    Line := '';
+    for I := 0 to High(AttrK) do
+      Line := Line + ' ' + AttrK[I] + '="' + EscapeAttribC14N(AttrV[I]) +
+        '"';
+    FWrite(Line);
+  end;
+  FWrite('>');
+  { Write the resolved qname text content. }
+  if QNameText.Has then
+  begin
+    Resolved(QNameText.S, Q);
+    FWrite(EscapeCdataC14N(Parsed[ParsedIndex(Q)]));
+  end;
+  FRootSeen := True;
+  SetLength(FNsStack, Length(FNsStack) + 1);
+end;
+
+function TC14NWriterTarget.EndTag(const ATag: string): TElement;
+var
+  Full, T, U: string;
+begin
+  Result := nil;
+  if FIgnoredDepth > 0 then
+  begin
+    Dec(FIgnoredDepth);
+    Exit;
+  end;
+  if Length(FData) > 0 then
+    Flush;
+  QName(ATag, Full, T, U);
+  FWrite('</' + Full + '>');
+  SetLength(FPreserveSpace, Length(FPreserveSpace) - 1);
+  FRootDone := Length(FPreserveSpace) = 1;
+  SetLength(FDeclaredNsStack, Length(FDeclaredNsStack) - 1);
+  SetLength(FNsStack, Length(FNsStack) - 1);
+end;
+
+function TC14NWriterTarget.Comment(const AText: TXmlStr): TElement;
+begin
+  Result := nil;
+  if not FWithComments then
+    Exit;
+  if FIgnoredDepth > 0 then
+    Exit;
+  if FRootDone then
+    FWrite(#10)
+  else if FRootSeen and (Length(FData) > 0) then
+    Flush;
+  FWrite('<!--' + EscapeCdataC14N(AText.S) + '-->');
+  if not FRootSeen then
+    FWrite(#10);
+end;
+
+function TC14NWriterTarget.PI(const Target: string;
+  const AText: TXmlStr): TElement;
+begin
+  Result := nil;
+  if FIgnoredDepth > 0 then
+    Exit;
+  if FRootDone then
+    FWrite(#10)
+  else if FRootSeen and (Length(FData) > 0) then
+    Flush;
+  if AText.S <> '' then
+    FWrite('<?' + Target + ' ' + EscapeCdataC14N(AText.S) + '?>')
+  else
+    FWrite('<?' + Target + '?>');
+  if not FRootSeen then
+    FWrite(#10);
+end;
+
+type
+  TC14NSink = class
+    Output: TTextIOBase;
+    Text: string;
+    procedure Write(const S: string);
+  end;
+
+procedure TC14NSink.Write(const S: string);
+begin
+  if Output <> nil then
+    Output.Write(S)
+  else
+    Text := Text + S;
+end;
+
+function Canonicalize(const XmlData: string;
+  const Options: TC14NOptions): string;
+begin
+  Result := Canonicalize(XmlData, Options, nil);
+end;
+
+function Canonicalize(const XmlData: string; const Options: TC14NOptions;
+  Output: TTextIOBase): string;
+var
+  Sink: TC14NSink;
+  Target: TC14NWriterTarget;
+  P: TXMLParser;
+begin
+  Sink := TC14NSink.Create;
+  Sink.Output := Output;
+  Target := TC14NWriterTarget.Create(@Sink.Write, Options);
+  P := TXMLParser.Create(Target);
+  try
+    P.Feed(XmlData);
+    P.Close;
+    Result := Sink.Text;
+  finally
+    P.Free;
+    Target.Free;
+    Sink.Free;
+  end;
+end;
+
+function CanonicalizeFile(const FileName: string;
+  const Options: TC14NOptions; Output: TTextIOBase): string;
+var
+  Sink: TC14NSink;
+  Target: TC14NWriterTarget;
+  P: TXMLParser;
+  Tree: TElementTree;
+begin
+  Sink := TC14NSink.Create;
+  Sink.Output := Output;
+  Target := TC14NWriterTarget.Create(@Sink.Write, Options);
+  P := TXMLParser.Create(Target);
+  try
+    Tree := Parse(FileName, P);
+    Tree.Free;
+    Result := Sink.Text;
+  finally
+    P.Free;
+    Target.Free;
+    Sink.Free;
+  end;
+end;
+
 { ==== the functions ==== }
 
 function XML(const Text: string; AParser: TXMLParser): TElement;
@@ -3805,4 +4575,6 @@ end;
 
 initialization
   InitNamespaceMap;
+finalization
+  LooksLikePrefixNameRe.Free;
 end.
