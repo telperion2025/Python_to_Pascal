@@ -406,8 +406,10 @@ class Runner(netscript.Runner):
 
     def do_socket(self):
         s = self.server.socket
+        # Windows does not know SO_ACCEPTCONN of a datagram socket
         return '%s %s %s' % (
             s.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR) != 0,
+            '-' if self.udp else
             s.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) != 0,
             self.server.fileno() == s.fileno())
 

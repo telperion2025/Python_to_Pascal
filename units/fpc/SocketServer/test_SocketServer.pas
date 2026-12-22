@@ -806,10 +806,16 @@ begin
       end;
     'attrs': Result := Attributes;
     'socket':
-      Result := KitBool(Server.Socket.GetSockOpt(SOL_SOCKET,
-        SO_REUSEADDR) <> 0) + ' ' + KitBool(Server.Socket.GetSockOpt(
-        SOL_SOCKET, SO_ACCEPTCONN) <> 0) + ' ' +
-        KitBool(Server.Fileno = Server.Socket.Fileno);
+      begin
+        { Windows does not know SO_ACCEPTCONN of a datagram socket }
+        Text := '-';
+        if not (Server is TUDPServer) then
+          Text := KitBool(Server.Socket.GetSockOpt(SOL_SOCKET,
+            SO_ACCEPTCONN) <> 0);
+        Result := KitBool(Server.Socket.GetSockOpt(SOL_SOCKET,
+          SO_REUSEADDR) <> 0) + ' ' + Text + ' ' +
+          KitBool(Server.Fileno = Server.Socket.Fileno);
+      end;
     {$IFDEF UNIX}
     'reuseport':
       Result := KitBool(Server.Socket.GetSockOpt(SOL_SOCKET,

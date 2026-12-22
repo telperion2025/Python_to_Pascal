@@ -17,7 +17,7 @@ const
     R: 'AF_INET SOCK_DGRAM timeout=None request_queue_size=5 allow_re' +
     'use_address=False allow_reuse_port=False max_packet_size=8192'),
   (C: 'socket';
-    R: 'False False True'),
+    R: 'False - True'),
   (C: 'end';
     R: ''),
   (C: 'new|*thread_tcp|plain';
@@ -52,7 +52,7 @@ const
     R: 'AF_INET SOCK_DGRAM timeout=None request_queue_size=5 allow_re' +
     'use_address=True allow_reuse_port=False max_packet_size=5'),
   (C: 'socket';
-    R: 'True False True'),
+    R: 'True - True'),
   (C: 'end';
     R: ''),
   (C: ''; R: 'Attributes (Unix)'),
@@ -87,7 +87,7 @@ const
     R: 'AF_UNIX SOCK_DGRAM timeout=None request_queue_size=5 allow_re' +
     'use_address=False allow_reuse_port=False max_packet_size=8192'),
   (C: 'socket';
-    R: 'False False True'),
+    R: 'False - True'),
   (C: 'end';
     R: ''),
   (C: 'new|*thread_tcp_unix|plain';
