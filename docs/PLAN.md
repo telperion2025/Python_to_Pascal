@@ -1175,6 +1175,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   24262/24262 checks. StreamX stays as the small in-memory buffer other
   units use. io promoted to solid; the socket, mail and FTP ports are to
   read through it.
+  **threading 2026-12-22**: Threading rewritten as a translation of
+  Lib/threading.py over the _thread primitives (lock, RLock, _local,
+  get_ident, stack_size), with excepthook, Timer, _MainThread and
+  _DummyThread; checked against 614 live CPython sessions
+  (src/threading_goldens.py) plain and checked. OS threads now use
+  BeginThread, since FPC's TThread.WaitFor can hang on one CPU.
+  threading promoted to solid.
   **socket 2026-12-22**: new unit SocketX translating Lib/socket.py and
   Modules/socketmodule.c for Linux and Windows (TCP, UDP, IPv6, Unix
   sockets, timeouts, makefile over PyIO, sendfile, sendmsg/recvmsg,
