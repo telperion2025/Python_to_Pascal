@@ -102,8 +102,9 @@ begin
   if FRegistered and (FState = fsPending) and FLogDestroyPending and
     (GetLoop <> nil) then
   begin
-    Context := ErrorContext('Task was destroyed but it is pending!', nil);
-    AddText(Context, 'task', Repr);
+    Context := AsyncErrorContext(
+      'Task was destroyed but it is pending!', nil);
+    AsyncAddText(Context, 'task', Repr);
     GetLoop.CallExceptionHandler(Context);
   end;
   Unlink;
@@ -136,8 +137,9 @@ begin
   Unlink;
   if FLogDestroyPending then
   begin
-    Context := ErrorContext('Task was destroyed but it is pending!', nil);
-    AddText(Context, 'task', Repr);
+    Context := AsyncErrorContext(
+      'Task was destroyed but it is pending!', nil);
+    AsyncAddText(Context, 'task', Repr);
     GetLoop.CallExceptionHandler(Context);
   end;
   Waiter := FFutWaiter;
@@ -345,7 +347,7 @@ begin
         else
         begin
           DoSetExc(Error);
-          if IsBaseError(Error.Exc) then
+          if AsyncIsBaseError(Error.Exc) then
             Error.RaiseIt;
         end;
       end;
@@ -360,7 +362,7 @@ begin
           'Task cannot await on itself: ' + Repr)))
       else
       begin
-        Fut.AddCallable(TMethodCallable.Create(@Wakeup, 'Task.__wakeup',
+        Fut.AddCallable(TAsyncMethodCallable.Create(@Wakeup, 'Task.__wakeup',
           IAsyncTask(Self)), FContext);
         FFutWaiter := Fut;
         if FMustCancel and Fut.Cancel(FCancelMessage) then
@@ -484,7 +486,7 @@ end;
 
 procedure TSetResult.Invoke(const Fut: IAsyncFuture);
 begin
-  SetResultUnlessCancelled(FFut, FValue);
+  AsyncSetResultUnlessCancelled(FFut, FValue);
 end;
 
 function TSetResult.Describe: string;
@@ -661,7 +663,7 @@ begin
       if Fut.Done then
         AddFuture(AtOnce, Fut)
       else
-        Fut.AddCallable(TMethodCallable.Create(@Job.ChildDone,
+        Fut.AddCallable(TAsyncMethodCallable.Create(@Job.ChildDone,
           'gather.<locals>._done_callback', Keep));
     end;
     AddFuture(Job.FChildren, Fut);
@@ -742,8 +744,9 @@ begin
   Job.FReturnWhen := ReturnWhen;
   if not IsNone(Timeout) then
     Job.FTimer := Loop.CallCallableAt(Loop.Time + Timeout,
-      TMethodCallable.Create(@Job.Release, '_release_waiter', Keep), nil);
-  Callback := TMethodCallable.Create(@Job.OnDone,
+      TAsyncMethodCallable.Create(@Job.Release, '_release_waiter', Keep),
+      nil);
+  Callback := TAsyncMethodCallable.Create(@Job.OnDone,
     '_wait.<locals>._on_completion', Keep);
   for I := 0 to High(All) do
     All[I].AddCallable(Callback);
@@ -775,7 +778,8 @@ begin
   Job := TWaitJob.Create;
   Keep := Job;
   Job.FWaiter := AsyncGetRunningLoop.CreateFuture;
-  Callback := TMethodCallable.Create(@Job.Release, '_release_waiter', Keep);
+  Callback := TAsyncMethodCallable.Create(@Job.Release, '_release_waiter',
+    Keep);
   Fut.AddCallable(Callback);
   try
     Fut.Cancel;
@@ -880,10 +884,10 @@ begin
   Keep := Job;
   Job.FInner := Inner;
   Job.FOuter := Result;
-  Job.FInnerCallback := TMethodCallable.Create(@Job.InnerDone,
+  Job.FInnerCallback := TAsyncMethodCallable.Create(@Job.InnerDone,
     'shield.<locals>._inner_done_callback', Keep);
   Inner.AddCallable(Job.FInnerCallback);
-  Result.AddCallable(TMethodCallable.Create(@Job.OuterDone,
+  Result.AddCallable(TAsyncMethodCallable.Create(@Job.OuterDone,
     'shield.<locals>._outer_done_callback', Keep));
 end;
 
@@ -965,13 +969,13 @@ begin
       AddFuture(Job.FAll, AsyncEnsureFuture(What[I], Loop));
   end;
   Job.FTodo := Copy(Job.FAll);
-  Job.FCallback := TMethodCallable.Create(@Job.OnDone,
+  Job.FCallback := TAsyncMethodCallable.Create(@Job.OnDone,
     'as_completed.<locals>._on_completion', FKeep);
   for I := 0 to High(Job.FAll) do
     Job.FAll[I].AddCallable(Job.FCallback);
   if (Job.FTodo <> nil) and not IsNone(Timeout) then
     Job.FTimer := Loop.CallCallableAt(Loop.Time + Timeout,
-      TMethodCallable.Create(@Job.OnTimeout,
+      TAsyncMethodCallable.Create(@Job.OnTimeout,
       'as_completed.<locals>._on_timeout', FKeep), nil);
   FLeft := Length(Job.FAll);
 end;
@@ -1057,12 +1061,12 @@ begin
     FSource := AsyncEnsureFuture(FCoro, FRef.Loop);
     FCoro := nil;
     FFuture.AddDoneCallback(@DestDone);
-    FSource.AddCallable(TMethodCallable.Create(@SourceDone,
+    FSource.AddCallable(TAsyncMethodCallable.Create(@SourceDone,
       '_chain_future.<locals>._call_set_state', IAsyncRemote(Self)));
   except
     on E: Exception do
     begin
-      if not IsBaseError(E) and FFuture.SetRunningOrNotifyCancel then
+      if not AsyncIsBaseError(E) and FFuture.SetRunningOrNotifyCancel then
       begin
         FExc := AsyncBoxCopy(E);
         FFuture.SetException(AsyncExcName(E), E.Message);
@@ -1090,7 +1094,7 @@ end;
 procedure TRemote.DestDone(F: Futures.TFuture);
 begin
   if F.Cancelled then
-    FRef.Post(TMethodCallable.Create(@CancelSource, 'Task.cancel',
+    FRef.Post(TAsyncMethodCallable.Create(@CancelSource, 'Task.cancel',
       IAsyncRemote(Self)), nil);
 end;
 
@@ -1130,7 +1134,7 @@ begin
   Loop.CheckClosed;
   Job := TRemote.Create(What, Loop);
   Result := Job;
-  Loop.CallCallable(TMethodCallable.Create(@Job.Start,
+  Loop.CallCallable(TAsyncMethodCallable.Create(@Job.Start,
     'run_coroutine_threadsafe.<locals>.callback', Result), nil);
   Loop.WriteToSelf;
 end;
@@ -1202,7 +1206,7 @@ begin
   Task := FLoop.CreateTask(Coro(@RunOne, [OkToStart, PreviousFailed],
     'staggered_race.<locals>.run_one_coro'));
   AddTask(FRunning, Task);
-  Task.AddCallable(TMethodCallable.Create(@TaskDone,
+  Task.AddCallable(TAsyncMethodCallable.Create(@TaskDone,
     'staggered_race.<locals>.task_done'));
 end;
 
@@ -1255,7 +1259,7 @@ begin
   except
     on E: Exception do
     begin
-      if IsBaseError(E) then
+      if AsyncIsBaseError(E) then
         raise;
       Exc := AsyncBoxCopy(E);
     end;

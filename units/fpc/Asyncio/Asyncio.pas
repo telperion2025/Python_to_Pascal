@@ -144,6 +144,8 @@ type
     NestedFunc: TAsyncNestedFunc;
     Args: TJsonValue;
     Name: string;
+    { lives as long as this record, for the object of a method }
+    Keep: IInterface;
   end;
   TAsyncFnArray = array of TAsyncFn;
 
@@ -250,6 +252,20 @@ type
     function Same(const Other: IAsyncCallable): Boolean; virtual;
     function Describe: string; virtual;
     function Obj: TObject;
+  end;
+
+  { a method with the future as its argument; Keep lives as long }
+  TAsyncMethodCallable = class(TAsyncCallable)
+  private
+    FFn: TAsyncDoneCallback;
+    FName: string;
+    FKeep: IInterface;
+  public
+    constructor Create(Fn: TAsyncDoneCallback; const Name: string = '';
+      const Keep: IInterface = nil);
+    procedure Invoke(const Fut: IAsyncFuture); override;
+    function Same(const Other: IAsyncCallable): Boolean; override;
+    function Describe: string; override;
   end;
 
   TAsyncCoroState = (csCreated, csSuspended, csRunning, csClosed);
@@ -463,9 +479,6 @@ type
     procedure IgnoreSignal(Signum: Integer);
     procedure ProcessEvents(const Events: TSelectorReadyArray);
     procedure SetDebug(Value: Boolean);
-    function SetEvents(Fd, Event: Integer; const Fn: TAsyncFn):
-      IAsyncHandle;
-    function ClearEvents(Fd, Event: Integer): Boolean;
     function StartJob(Executor: TThreadPoolExecutor; const Fn: TAsyncFn;
       const Context: IAsyncContext): IAsyncFuture;
   protected
@@ -476,6 +489,13 @@ type
     procedure WriteToSelf;
     procedure CheckClosed;
     procedure RunOnce; virtual;
+    { _add_reader and _add_writer with EVENT_READ or EVENT_WRITE }
+    function SetEvents(Fd, Event: Integer; const Fn: IAsyncCallable):
+      IAsyncHandle;
+    function ClearEvents(Fd, Event: Integer): Boolean;
+    function HasEvent(Fd, Event: Integer): Boolean;
+    { raises when a transport uses Fd }
+    procedure CheckFd(Fd: Integer); virtual;
     property Selector: TBaseSelectorImpl read FSelector;
   public
     { seconds; a slower callback is reported in debug mode }
@@ -900,6 +920,18 @@ function AsyncRunCoroutineThreadsafe(const What: ICoroutine;
 function AsyncToThread(const Fn: TAsyncFn): TJsonValue;
 function AsyncStaggeredRace(const Fns: array of TAsyncFn; Delay: Double):
   TAsyncRaceResult;
+
+{ ---- for other units with transports ---- }
+
+procedure AsyncSetResultUnlessCancelled(const Fut: IAsyncFuture;
+  const V: TJsonValue);
+{ the argument of CallExceptionHandler }
+function AsyncErrorContext(const Message: string; Exc: Exception):
+  TAsyncErrorContext;
+procedure AsyncAddText(var Context: TAsyncErrorContext; const Name,
+  Text: string);
+{ SystemExit and KeyboardInterrupt }
+function AsyncIsBaseError(E: Exception): Boolean;
 
 { ---- exceptions ---- }
 

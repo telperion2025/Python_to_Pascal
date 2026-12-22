@@ -109,13 +109,13 @@ begin
   except
     on E: Exception do
     begin
-      if IsBaseError(E) then
+      if AsyncIsBaseError(E) then
         raise;
       Text := 'None()';
       if FFn <> nil then
         Text := CallText(FFn, FFut);
-      Context := ErrorContext('Exception in callback ' + Text, E);
-      AddText(Context, 'handle', Repr);
+      Context := AsyncErrorContext('Exception in callback ' + Text, E);
+      AsyncAddText(Context, 'handle', Repr);
       FLoop.CallExceptionHandler(Context, FContext);
     end;
   end;
@@ -177,7 +177,7 @@ begin
   begin
     E := Fut.GetException;
     { the loop has ended already }
-    if (E <> nil) and IsBaseError(E) then
+    if (E <> nil) and AsyncIsBaseError(E) then
       Exit;
   end;
   Fut.GetLoop.Stop;
@@ -201,7 +201,8 @@ begin
   SocketPair(FSSock, FCSock);
   FSSock.SetBlocking(False);
   FCSock.SetBlocking(False);
-  SetEvents(FSSock.FileNo, EVENT_READ, AsyncFn(@ReadFromSelf));
+  SetEvents(FSSock.FileNo, EVENT_READ,
+    TFnCallable.Create(AsyncFn(@ReadFromSelf)));
 end;
 
 destructor TAsyncLoop.Destroy;
@@ -684,7 +685,7 @@ end;
 
 { ---- descriptors ---- }
 
-function TAsyncLoop.SetEvents(Fd, Event: Integer; const Fn: TAsyncFn):
+function TAsyncLoop.SetEvents(Fd, Event: Integer; const Fn: IAsyncCallable):
   IAsyncHandle;
 var
   Key: TSelectorKey;
@@ -693,7 +694,7 @@ var
   Old: IAsyncHandle;
 begin
   CheckClosed;
-  Result := TAsyncHandle.Create(Self, TFnCallable.Create(Fn), nil, nil);
+  Result := TAsyncHandle.Create(Self, Fn, nil, nil);
   Known := FSelector.GetMap.Contains(Fd);
   if Known then
   begin
@@ -762,22 +763,36 @@ end;
 
 function TAsyncLoop.AddReader(Fd: Integer; const Fn: TAsyncFn): IAsyncHandle;
 begin
-  Result := SetEvents(Fd, EVENT_READ, Fn);
+  CheckFd(Fd);
+  Result := SetEvents(Fd, EVENT_READ, TFnCallable.Create(Fn));
 end;
 
 function TAsyncLoop.RemoveReader(Fd: Integer): Boolean;
 begin
+  CheckFd(Fd);
   Result := ClearEvents(Fd, EVENT_READ);
 end;
 
 function TAsyncLoop.AddWriter(Fd: Integer; const Fn: TAsyncFn): IAsyncHandle;
 begin
-  Result := SetEvents(Fd, EVENT_WRITE, Fn);
+  CheckFd(Fd);
+  Result := SetEvents(Fd, EVENT_WRITE, TFnCallable.Create(Fn));
 end;
 
 function TAsyncLoop.RemoveWriter(Fd: Integer): Boolean;
 begin
+  CheckFd(Fd);
   Result := ClearEvents(Fd, EVENT_WRITE);
+end;
+
+function TAsyncLoop.HasEvent(Fd, Event: Integer): Boolean;
+begin
+  Result := not FClosed and FSelector.GetMap.Contains(Fd) and
+    (FSelector.GetKey(Fd).Events and Event <> 0);
+end;
+
+procedure TAsyncLoop.CheckFd(Fd: Integer);
+begin
 end;
 
 procedure TAsyncLoop.ProcessEvents(const Events: TSelectorReadyArray);
@@ -1010,7 +1025,7 @@ begin
   FSource := nil;
   FCancelled := F.Cancelled;
   LeaveCriticalSection(FLock);
-  FRef.Post(TMethodCallable.Create(@Deliver, '_set_state', Keep), nil);
+  FRef.Post(TAsyncMethodCallable.Create(@Deliver, '_set_state', Keep), nil);
 end;
 
 { in the loop }
@@ -1052,7 +1067,7 @@ var
   F: Futures.TFuture;
 begin
   FKeep := Self;
-  FDest.AddCallable(TMethodCallable.Create(@DestDone,
+  FDest.AddCallable(TAsyncMethodCallable.Create(@DestDone,
     '_chain_future.<locals>._call_check_cancel', FKeep));
   EnterCriticalSection(FLock);
   try
@@ -1142,12 +1157,12 @@ end;
 procedure TShutdownJob.Work;
 begin
   FExecutor.Shutdown(True);
-  FRef.Post(TMethodCallable.Create(@Deliver), nil);
+  FRef.Post(TAsyncMethodCallable.Create(@Deliver), nil);
 end;
 
 procedure TShutdownJob.Deliver(const Fut: IAsyncFuture);
 begin
-  SetResultUnlessCancelled(FFut, JsonNull);
+  AsyncSetResultUnlessCancelled(FFut, JsonNull);
 end;
 
 procedure TAsyncLoop.ShutdownDefaultExecutor(Timeout: Double);
@@ -1262,10 +1277,10 @@ begin
     except
       on E: Exception do
       begin
-        if IsBaseError(E) then
+        if AsyncIsBaseError(E) then
           raise;
-        Again := ErrorContext('Unhandled error in exception handler', E);
-        AddText(Again, 'context', PythonReprStr(Context.Message));
+        Again := AsyncErrorContext('Unhandled error in exception handler', E);
+        AsyncAddText(Again, 'context', PythonReprStr(Context.Message));
         DefaultExceptionHandler(Again);
       end;
     end;

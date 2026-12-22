@@ -8,7 +8,8 @@ begin
     FBound := Result.FRef;
   LeaveCriticalSection(RefLock);
   if Result.FRef <> FBound then
-    raise EPyRuntimeError.Create(Repr + ' is bound to a different event loop');
+    raise EPyRuntimeError.Create(Repr +
+      ' is bound to a different event loop');
 end;
 
 function TAsyncLoopBound.Repr: string;
@@ -951,7 +952,7 @@ var
   Propagate: IAsyncExc;
 begin
   FExiting := True;
-  if (E <> nil) and IsBaseError(E) and (FBaseError = nil) then
+  if (E <> nil) and AsyncIsBaseError(E) and (FBaseError = nil) then
     FBaseError := AsyncBoxCopy(E);
   if E is EAsyncCancelledError then
     Propagate := AsyncBoxCopy(E);
@@ -1001,7 +1002,7 @@ begin
   if Name <> '' then
     Result.SetName(Name);
   AddTask(FTasks, Result);
-  Result.AddCallable(TMethodCallable.Create(@OnTaskDone,
+  Result.AddCallable(TAsyncMethodCallable.Create(@OnTaskDone,
     'TaskGroup._on_task_done'));
 end;
 
@@ -1029,13 +1030,14 @@ begin
   if Exc = nil then
     Exit;
   AddError(FErrors, Exc);
-  if IsBaseError(Exc.Exc) and (FBaseError = nil) then
+  if AsyncIsBaseError(Exc.Exc) and (FBaseError = nil) then
     FBaseError := Exc;
   if FParentTask.Done then
   begin
-    Context := ErrorContext('Task ' + Fut.Repr + ' has errored out but its ' +
+    Context := AsyncErrorContext('Task ' + Fut.Repr +
+      ' has errored out but its ' +
       'parent task ' + FParentTask.Repr + ' is already completed', Exc.Exc);
-    AddText(Context, 'task', Fut.Repr);
+    AsyncAddText(Context, 'task', Fut.Repr);
     FLoop.CallExceptionHandler(Context);
     Exit;
   end;
@@ -1141,9 +1143,9 @@ begin
   begin
     if Tasks[I].Cancelled or (Tasks[I].GetException = nil) then
       Continue;
-    Context := ErrorContext('unhandled exception during asyncio.run() ' +
+    Context := AsyncErrorContext('unhandled exception during asyncio.run() ' +
       'shutdown', Tasks[I].GetException);
-    AddText(Context, 'task', Tasks[I].Repr);
+    AsyncAddText(Context, 'task', Tasks[I].Repr);
     Loop.CallExceptionHandler(Context);
   end;
 end;

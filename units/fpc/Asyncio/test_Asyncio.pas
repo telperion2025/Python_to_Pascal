@@ -2,18 +2,23 @@ program test_Asyncio;
 
 { Tests for Asyncio. The programs in asyncio_goldens.inc ran in CPython 3.12
   with a virtual clock (src/asyncio_goldens.py); here they run again and have
-  to log the same. }
+  to log the same. Those in asyncnet_goldens.inc (src/asyncnet_goldens.py)
+  have connections, pipes and processes, and a real clock. }
 
 {$mode objfpc}{$H+}
 {$modeswitch nestedprocvars}
 
 uses
-  {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, PyErrors, Json, StringX, ContextVars, Futures,
-  Selectors, Signal, Logging, Warnings, TestKit, ServerKit, Asyncio;
+  {$IFDEF UNIX}cthreads, BaseUnix,{$ENDIF}
+  SysUtils, Classes, crc, PyTypes, PyErrors, PyIO, Json, StringX,
+  ContextVars, Futures,
+  Selectors, Signal, Logging, Warnings, TestKit, ServerKit, SocketX, Ssl,
+  Asyncio, AsyncNet;
 
 {$I asyncio_goldens.inc}
 {$I asyncio_program.inc}
+{$I asyncnet_goldens.inc}
+{$I asyncnet_program.inc}
 
 procedure TestPrograms;
 var
@@ -48,7 +53,47 @@ begin
   Handler.Free;
 end;
 
+{ test_Asyncio net N runs one program and shows its log }
+procedure TestNetPrograms;
+var
+  I: Integer;
+  P: TNetProgram;
+  Logger: TLogLogger;
+  Handler: TNetLogHandler;
+  Got, Source: string;
 begin
-  TestPrograms;
+  Logger := LogGetLogger('asyncio');
+  Logger.Propagate := False;
+  Handler := TNetLogHandler.Create;
+  Logger.AddHandler(Handler);
+  for I := 0 to High(NET_STEPS) do
+  begin
+    if (ParamCount > 1) and (IntToStr(I) <> ParamStr(2)) then
+      Continue;
+    Source := NET_STEPS[I].C;
+    {$IFNDEF UNIX}
+    if Pos('"posix":1', Source) > 0 then
+      Continue;
+    {$ENDIF}
+    P := TNetProgram.Create(Source);
+    try
+      Got := P.Run;
+    finally
+      P.Free;
+    end;
+    if ParamCount > 1 then
+      WriteLn(Source, #10, Got);
+    CheckStr(NET_STEPS[I].R, Got, 'net ' + IntToStr(I) + ' ' +
+      Copy(Source, 1, 60));
+  end;
+  Logger.RemoveHandler(Handler);
+  Handler.Free;
+end;
+
+begin
+  if ParamStr(1) <> 'net' then
+    TestPrograms;
+  if (ParamCount = 0) or (ParamStr(1) = 'net') then
+    TestNetPrograms;
   Halt(TestFinish);
 end.

@@ -41,6 +41,8 @@ function KitPath: string;
 procedure KitPrint(const Line: string);
 { the certificate that signed the server's, in PEM }
 function KitCaCert: string;
+{ the certificate of the server and its key, in PEM }
+function KitKeyCert: string;
 function KitArg(const A: TStringArray; I: Integer;
   const Default: string = ''): string;
 function KitBool(B: Boolean): string;
@@ -502,6 +504,11 @@ end;
 function KitCaCert: string;
 begin
   Result := KIT_CACERT;
+end;
+
+function KitKeyCert: string;
+begin
+  Result := KIT_KEYCERT;
 end;
 
 function KitArg(const A: TStringArray; I: Integer; const Default: string):

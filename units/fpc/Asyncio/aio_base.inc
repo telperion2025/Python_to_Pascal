@@ -168,7 +168,7 @@ begin
 end;
 
 { SystemExit and KeyboardInterrupt, which leave the loop }
-function IsBaseError(E: Exception): Boolean;
+function AsyncIsBaseError(E: Exception): Boolean;
 var
   Name: string;
 begin
@@ -398,6 +398,7 @@ end;
 procedure InitFn(out Fn: TAsyncFn; Kind: TAsyncFnKind; const Name: string);
 begin
   Fn.Kind := Kind;
+  Fn.Keep := nil;
   Fn.Proc := nil;
   Fn.NestedProc := nil;
   Fn.Func := nil;
@@ -507,20 +508,6 @@ type
     function Describe: string; override;
   end;
 
-  { an internal callback: a method with the future as its argument }
-  TMethodCallable = class(TAsyncCallable)
-  private
-    FFn: TAsyncDoneCallback;
-    FName: string;
-    FKeep: IInterface;
-  public
-    constructor Create(Fn: TAsyncDoneCallback; const Name: string = '';
-      const Keep: IInterface = nil);
-    procedure Invoke(const Fut: IAsyncFuture); override;
-    function Same(const Other: IAsyncCallable): Boolean; override;
-    function Describe: string; override;
-  end;
-
   TNestedCallable = class(TAsyncCallable)
   private
     FFn: TAsyncNestedDone;
@@ -546,7 +533,7 @@ begin
   Result := AsyncDescribe(FFn);
 end;
 
-constructor TMethodCallable.Create(Fn: TAsyncDoneCallback;
+constructor TAsyncMethodCallable.Create(Fn: TAsyncDoneCallback;
   const Name: string; const Keep: IInterface);
 begin
   inherited Create;
@@ -557,26 +544,26 @@ begin
   FKeep := Keep;
 end;
 
-procedure TMethodCallable.Invoke(const Fut: IAsyncFuture);
+procedure TAsyncMethodCallable.Invoke(const Fut: IAsyncFuture);
 begin
   FFn(Fut);
 end;
 
-function TMethodCallable.Same(const Other: IAsyncCallable): Boolean;
+function TAsyncMethodCallable.Same(const Other: IAsyncCallable): Boolean;
 var
   O: TObject;
   A, B: TMethod;
 begin
   O := Other.Obj;
-  Result := O is TMethodCallable;
+  Result := O is TAsyncMethodCallable;
   if not Result then
     Exit;
   A := TMethod(FFn);
-  B := TMethod(TMethodCallable(O).FFn);
+  B := TMethod(TAsyncMethodCallable(O).FFn);
   Result := (A.Code = B.Code) and (A.Data = B.Data);
 end;
 
-function TMethodCallable.Describe: string;
+function TAsyncMethodCallable.Describe: string;
 begin
   Result := FName + '()';
 end;

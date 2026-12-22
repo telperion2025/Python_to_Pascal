@@ -49,7 +49,7 @@ begin
   LeaveCriticalSection(RefLock);
 end;
 
-function ErrorContext(const Message: string; Exc: Exception):
+function AsyncErrorContext(const Message: string; Exc: Exception):
   TAsyncErrorContext;
 begin
   Result.Message := Message;
@@ -58,7 +58,7 @@ begin
   Result.Texts := nil;
 end;
 
-procedure AddText(var Context: TAsyncErrorContext; const Name,
+procedure AsyncAddText(var Context: TAsyncErrorContext; const Name,
   Text: string);
 begin
   SetLength(Context.Names, Length(Context.Names) + 1);
@@ -90,9 +90,9 @@ var
 begin
   if FLogTraceback and (FExc <> nil) then
   begin
-    Context := ErrorContext(ClassText + ' exception was never retrieved',
+    Context := AsyncErrorContext(ClassText + ' exception was never retrieved',
       FExc.Exc);
-    AddText(Context, 'future', Repr);
+    AsyncAddText(Context, 'future', Repr);
     if FRef.Loop <> nil then
       FRef.Loop.CallExceptionHandler(Context)
     else
@@ -308,7 +308,7 @@ end;
 procedure TAsyncFuture.AddDoneCallback(Fn: TAsyncDoneCallback;
   const Context: IAsyncContext);
 begin
-  AddCallable(TMethodCallable.Create(Fn), Context);
+  AddCallable(TAsyncMethodCallable.Create(Fn), Context);
 end;
 
 procedure TAsyncFuture.AddDoneCallback(Fn: TAsyncNestedDone;
@@ -337,7 +337,7 @@ function TAsyncFuture.RemoveDoneCallback(Fn: TAsyncDoneCallback): Integer;
 var
   C: IAsyncCallable;
 begin
-  C := TMethodCallable.Create(Fn);
+  C := TAsyncMethodCallable.Create(Fn);
   Result := RemoveCallable(C);
 end;
 
@@ -353,7 +353,7 @@ begin
   Result := Keep.GetResult;
 end;
 
-procedure SetResultUnlessCancelled(const Fut: IAsyncFuture;
+procedure AsyncSetResultUnlessCancelled(const Fut: IAsyncFuture;
   const V: TJsonValue);
 begin
   if not Fut.Cancelled then
