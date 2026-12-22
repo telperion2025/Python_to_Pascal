@@ -1263,6 +1263,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   prepare_input_source, parse, parseString and make_parser. 319 CPython
   steps (src/sax_goldens.py). xml stays usable until xml.dom (minidom,
   pulldom) is ported.
+- **xml.dom.minidom** (2026-12-23): the new unit Minidom translates
+  Lib/xml/dom (__init__, minicompat, minidom, expatbuilder) over the Expat
+  unit: the DOM exceptions and constants, NodeList, every minidom node
+  class, DOMImplementation, Document with getElementById, importNode and
+  renameNode, toxml/toprettyxml, and parse/parseString through
+  ExpatBuilder and ExpatBuilderNS with the internal subset, entities,
+  notations, ATTLIST types and IDs. 486 CPython steps
+  (src/minidom_goldens.py). xml stays usable until pulldom is ported.
 - **subprocess to solid** (2026-12-22): Subprocess rewritten as a
   translation of Lib/subprocess.py, replacing the TProcess wrapper: Popen
   with _get_handles/_execute_child for POSIX (fork, then child_exec of
