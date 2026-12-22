@@ -64,7 +64,9 @@ type
   private
     FThread: TThreadID;
     FOps: TStringArray;
-    FTls, FCancelled, FQuiet: Boolean;
+    FTls, FQuiet: Boolean;
+    { the port of the connection that only ends the waiting }
+    FPoke: Integer;
     FListener, FSock, FData, FDListener: TPySocket;
     FContext: TSSLContext;
     FBuf, FLog, FAddress, FHost: string;
@@ -324,6 +326,7 @@ var
   P, N: Integer;
   Linger: TByteArray;
   Old: TPySocket;
+  Peer: TSockAddress;
 begin
   P := Pos(' ', Op + ' ');
   Verb := Copy(Op, 1, P - 1);
@@ -350,8 +353,8 @@ begin
       begin
         FreeAndNil(FSock);
         FBuf := '';
-        FSock := FListener.Accept;
-        if FCancelled then
+        FSock := FListener.Accept(Peer);
+        if (FPoke > 0) and (Peer.Port = FPoke) then
           raise EKitStop.Create('');
         FSock.SetTimeout(WAIT);
         if FTls then
@@ -543,6 +546,9 @@ begin
 end;
 
 function EndServer(Handler: TKitHandler): string;
+var
+  Poke: TPySocket;
+  Addr: TSockAddress;
 begin
   try
     Handler('', nil);
@@ -555,13 +561,31 @@ begin
     Exit;
   if (Server.FSock = nil) and (Server.Path = '') then
   begin
-    { nobody came; let it stop waiting }
-    Server.FCancelled := True;
+    { nobody came, or the server has not seen it yet; let it stop waiting }
+    Poke := nil;
     try
-      CreateConnection(Server.FHost, Server.Port, WAIT).Free;
-    except
-      on E: EPyOSError do
-        { it stopped already };
+      try
+        if Pos(':', Server.FHost) > 0 then
+        begin
+          Poke := TPySocket.Create(AF_INET6, SOCK_STREAM);
+          Poke.Bind(Inet6Addr(Server.FHost, 0));
+          Addr := Inet6Addr(Server.FHost, Server.Port);
+        end
+        else
+        begin
+          Poke := TPySocket.Create(AF_INET, SOCK_STREAM);
+          Poke.Bind(InetAddr(Server.FHost, 0));
+          Addr := InetAddr(Server.FHost, Server.Port);
+        end;
+        Server.FPoke := Poke.GetSockName.Port;
+        Poke.SetTimeout(WAIT);
+        Poke.Connect(Addr);
+      except
+        on E: EPyOSError do
+          { it stopped already };
+      end;
+    finally
+      Poke.Free;
     end;
   end;
   Server.WaitFor;

@@ -2,7 +2,6 @@
 # Each one is POSIX-only today: it calls BaseUnix/libc directly and has no
 # Windows backend yet. Removing a line here is the to-do list for Windows
 # support; everything not listed must build and pass on Windows.
-SocketServer    # fork/BaseUnix socket server
 Multiprocessing # fork(2)-based processes
 Asyncio         # libc poll() for IO registration
 
