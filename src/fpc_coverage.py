@@ -88,7 +88,8 @@ REPO_MODULES = {
     "gzip": ("GzipX", "subset", "compress/decompress + GzipFile; byte-identical via libz; 1500 CPython goldens"),
     "zipfile": ("ZipFileX", "subset", "ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/lzma, zip64 read+write, ZipCrypto reads, extract; 1174 CPython goldens; no bzip2/Path/PyZipFile"),
     "tarfile": ("TarFileX", "subset", "TarFile/TarInfo/_Stream translated: USTAR/GNU/PAX, sparse, gz/xz/stream modes, filters, extract, add; 1510 CPython goldens; no bz2"),
-    "xml": ("ElemTree", "subset", "ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite"),
+    "xml": ("ElemTree", "subset", "ElementTree subset (own parser); xml.parsers.expat is the Expat unit (see pyexpat); DOM/SAX remain RTL XMLRead/XMLWrite"),
+    "pyexpat": ("Expat", "subset", "Modules/pyexpat.c translated over dynamic libexpat: xmlparser with all 22 handlers, character buffering, ordered/specified attributes, namespaces, Parse/ParseFile, ExpatError, external entity parsers, errors/model; 229 CPython steps; no intern dict"),
     "concurrent": ("Futures", "subset", "translation of futures/_base.py and thread.py over Threading: Future, wait, as_completed, map, ThreadPoolExecutor; method callables; no ProcessPoolExecutor"),
     "hmac": ("HashLib", "subset", "HMAC + compare_digest over THashState"),
     "io": ("PyIO", "subset", "translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO"),
@@ -175,7 +176,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os http subprocess wsgiref""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os http subprocess wsgiref pyexpat""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
@@ -268,7 +269,7 @@ OUT_OF_SCOPE = {
     "idlelib", "imghdr", "keyword", "lib2to3", "mailcap", "marshal",
     "modulefinder", "msilib", "msvcrt", "nis", "nt", "opcode", "ossaudiodev",
     "pdb", "pipes", "pkgutil", "posix", "profile", "pstats", "pty", "pwd",
-    "py_compile", "pyclbr", "pydoc", "pydoc_data", "pyexpat", "readline",
+    "py_compile", "pyclbr", "pydoc", "pydoc_data", "readline",
     "resource", "rlcompleter", "runpy", "site", "sndhdr", "spwd", "sre_compile",
     "sre_constants", "sre_parse", "sunau", "symtable", "sys", "syslog",
     "tabnanny", "termios", "test", "this", "tkinter", "token", "tokenize", "trace",
