@@ -1245,6 +1245,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   as a full translation. It formatted explicit frames only; now it has the
   stacks of a running program, exception groups and suggestions as well.
   LineCache is a new unit.
+- **curses to solid** (2026-12-22): Curses had a terminfo reader only. Now it
+  has the module, panels, textpad and ascii, translated over the ncurses
+  library of the system and compared with CPython in a pseudo terminal.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 101 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 102 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 15 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 8 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 7 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -74,7 +74,7 @@ Total inventoried public module names: **212**.
 | `crypt` | out of scope | — | — | not currently targeted | curated scope |
 | `csv` | full | solid | Csv | reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `ctypes` | RTL already | — | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
-| `curses` | subset | experimental | Curses | terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `curses` | subset | solid | Curses | the module, panels, textpad and ascii, translated over the ncurses library of the system (none on Windows, as in Python); terminfo reader without a library | units/fpc + per-unit NOTICE/header |
 | `dataclasses` | subset | usable | Dataclasses | explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE | units/fpc + per-unit NOTICE/header |
 | `datetime` | subset | solid | DateTimeX | naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; glibc C-locale strftime; isocalendar/ctime/combine/aware timestamps/now(); no local-time timestamps; 5000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `dbm` | subset | solid | Dbm | dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
@@ -255,7 +255,6 @@ Total inventoried public module names: **212**.
 | Python module | Reason |
 | --- | --- |
 | `asyncio` | event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows |
-| `curses` | terminfo engine only: no terminal or window backend |
 | `gc` | counters/thresholds over a no-op collector model |
 | `importlib` | finds and reads modules; cannot execute Python |
 | `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |

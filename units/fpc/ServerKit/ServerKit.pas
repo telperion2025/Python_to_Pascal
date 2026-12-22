@@ -30,6 +30,9 @@ type
 { runs Steps, counts in PassCount and FailCount of TestKit }
 procedure KitRun(const Steps: array of TKitStep; Handler: TKitHandler;
   ErrorText: TKitErrorText = nil);
+{ the answer to one step }
+function KitRunStep(const Step: string; Handler: TKitHandler;
+  ErrorText: TKitErrorText = nil): string;
 { the port of the running server, -1 without one }
 function KitPort: Integer;
 { the path of the running server, when it has a Unix socket }
@@ -593,7 +596,7 @@ begin
   FreeAndNil(Server);
 end;
 
-function RunStep(const Step: string; Handler: TKitHandler;
+function KitRunStep(const Step: string; Handler: TKitHandler;
   ErrorText: TKitErrorText): string;
 var
   P, I: Integer;
@@ -676,7 +679,7 @@ begin
       Continue
     else
     begin
-      Got := RunStep(Steps[I].C, Handler, ErrorText);
+      Got := KitRunStep(Steps[I].C, Handler, ErrorText);
       if Got = Steps[I].R then
         Inc(PassCount)
       else

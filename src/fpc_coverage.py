@@ -63,7 +63,7 @@ REPO_MODULES = {
     "ssl": ("Ssl", "subset", "SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3; needs its libraries at run time"),
     "asyncio": ("Asyncio", "subset", "event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE"),
     "multiprocessing": ("Multiprocessing", "subset", "fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE"),
-    "curses": ("Curses", "subset", "terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE"),
+    "curses": ("Curses", "subset", "the module, panels, textpad and ascii, translated over the ncurses library of the system (none on Windows, as in Python); terminfo reader without a library"),
     "bisect": ("Bisect", "full", "Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "full", "reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE"),
@@ -175,7 +175,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
@@ -183,7 +183,7 @@ for _label, _mods in {
         numbers
         sqlite3 subprocess
         typing wsgiref xml""",
-    "experimental": """asyncio curses gc importlib
+    "experimental": """asyncio gc importlib
         multiprocessing weakref xmlrpc zipimport""",
 }.items():
     for _m in _mods.split():
@@ -192,7 +192,6 @@ for _label, _mods in {
 # Why each experimental module is experimental (shown in the doc).
 EXPERIMENTAL_WHY = {
     "asyncio": "event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows",
-    "curses": "terminfo engine only: no terminal or window backend",
     "xmlrpc": "marshalling + ServerProxy over a transport seam; no HTTP transport",
     "multiprocessing": "fork context only: no spawn/Pool/Queue; not on Windows",
     "gc": "counters/thresholds over a no-op collector model",
