@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 101 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 15 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 102 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 14 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 8 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -108,7 +108,7 @@ Total inventoried public module names: **212**.
 | `heapq` | full | solid | Heap | Double core + generic veneer (any type, comparator for key=) incl. merge/nlargest/nsmallest; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `hmac` | subset | solid | HashLib | HMAC + compare_digest over THashState | units/fpc + per-unit NOTICE/header |
 | `html` | subset | solid | Html | escape/unescape full table; byte-counted candidate limit | units/fpc + per-unit NOTICE/header |
-| `http` | subset | usable | Http | HTTPStatus/HTTPMethod + cookies + HTTPResponse parsing core over TStream; no HTTPConnection/server/cookiejar per NOTICE | units/fpc + per-unit NOTICE/header |
+| `http` | subset | solid | Http/HttpClient/HttpServer | HTTPStatus/HTTPMethod + cookies (Http); http.client over real sockets and TLS (HttpClient); http.server HTTPServer/ThreadingHTTPServer/BaseHTTPRequestHandler/SimpleHTTPRequestHandler (HttpServer); no http.cookiejar or CGIHTTPRequestHandler per NOTICE | units/fpc + per-unit NOTICE/header |
 | `idlelib` | out of scope | — | — | not currently targeted | curated scope |
 | `imaplib` | subset | solid | Imaplib | IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log | units/fpc + per-unit NOTICE/header |
 | `imghdr` | out of scope | — | — | not currently targeted | curated scope |

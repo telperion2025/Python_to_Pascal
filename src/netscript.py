@@ -19,6 +19,7 @@ Operations of the server, one a line:
     rep N TEXT      sends TEXT N times
     line            reads a line        bytes N   reads N bytes
     dot             reads up to a line with a single dot
+    head            reads up to an empty line, \r\n\r\n
     eof             reads all there is
     quiet           what the client sends from here on is not recorded
     tls, untls      starts and ends TLS
@@ -30,7 +31,8 @@ Operations of the server, one a line:
     dtls, dsend TEXT, drep N TEXT, dread, dclose
 
 At the end of the script the server stops sending, and reads until the
-client closes."""
+client closes. What the server records has 127.0.0.1:<port>, localhost:<port>
+and [::1]:<port> in place of its own address."""
 
 import contextlib
 import importlib.util
@@ -127,6 +129,9 @@ class Server(threading.Thread):
             self.address = m[2].decode()
             return m[1] + b' <address>'
         b = re.sub(rb'^(PORT|EPRT) (.*?)(?=\r)', port, b)
+        # a Host header of HTTP names the port of the server
+        b = re.sub(rb'(127\.0\.0\.1|localhost|\[::1\]):%d(?!\d)' % self.port,
+                   rb'\1:<port>', b)
         self.log.append(mark + repr(b))
 
     def until(self, done):
@@ -167,6 +172,10 @@ class Server(threading.Thread):
                 i = b.find(b'\r\n.\r\n')
                 return i + 5 if i >= 0 else None
             self.note(self.until(end))
+        elif verb == 'head':
+            self.note(self.until(
+                lambda b: b.find(b'\r\n\r\n') + 4 or None
+                if b'\r\n\r\n' in b else None))
         elif verb == 'eof':
             self.note(self.until(lambda b: None))
         elif verb == 'quiet':
