@@ -287,6 +287,33 @@ begin
   end;
 end;
 
+{ replace the decimal number N where it is a whole number, so that
+  short Windows thread ids inside longer ones stay intact }
+function ReplaceNum(const S: string; N: QWord; const Rep: string): string;
+var
+  D: string;
+  I, L: Integer;
+begin
+  D := IntToStr(N);
+  L := Length(D);
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if (Copy(S, I, L) = D) and ((I = 1) or not (S[I - 1] in ['0'..'9'])) and
+      ((I + L > Length(S)) or not (S[I + L] in ['0'..'9'])) then
+    begin
+      Result := Result + Rep;
+      Inc(I, L);
+    end
+    else
+    begin
+      Result := Result + S[I];
+      Inc(I);
+    end;
+  end;
+end;
+
 function TSession.Norm(const S: string; Me: TThrThread): string;
 var
   I: Integer;
@@ -294,16 +321,13 @@ var
 begin
   Result := ReplaceAddrs(S);
   if (Me <> nil) and (Me.Ident <> 0) then
-    Result := StringReplace(Result, IntToStr(Me.Ident), '<id:self>',
-      [rfReplaceAll]);
-  Result := StringReplace(Result, IntToStr(ThreadingMainThread.Ident),
-    '<id:main>', [rfReplaceAll]);
+    Result := ReplaceNum(Result, Me.Ident, '<id:self>');
+  Result := ReplaceNum(Result, ThreadingMainThread.Ident, '<id:main>');
   for I := 0 to Threads.Count - 1 do
   begin
     T := TThrThread(Obj(Threads[I]));
     if (T.Ident <> 0) and T.IsAlive then
-      Result := StringReplace(Result, IntToStr(T.Ident),
-        '<id:' + Threads[I] + '>', [rfReplaceAll]);
+      Result := ReplaceNum(Result, T.Ident, '<id:' + Threads[I] + '>');
   end;
 end;
 

@@ -77,14 +77,14 @@ class Session:
     def norm(self, s, me=None):
         s = re.sub(r'0x[0-9a-f]+', '0xADDR', s)
         if me is not None and me.ident is not None:
-            s = s.replace(str(me.ident), '<id:self>')
+            s = re.sub(r'(?<![0-9])%d(?![0-9])' % me.ident, '<id:self>', s)
         idmap = {threading.main_thread().ident: 'main'}
         for k in self.threads:
             t = self.objs[k]
             if t.ident is not None and t.is_alive():
                 idmap[t.ident] = k
         for ident, k in idmap.items():
-            s = s.replace(str(ident), '<id:%s>' % k)
+            s = re.sub(r'(?<![0-9])%d(?![0-9])' % ident, '<id:%s>' % k, s)
         return s
 
     # ---- operations
