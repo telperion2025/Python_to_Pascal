@@ -1647,9 +1647,11 @@ begin
     Result := DoTrace(A[0])
   else if Verb = 'log' then
   begin
+    { the lines as Python joins them, with LF on Windows too }
+    Log.LineBreak := #10;
     Result := Log.Text;
     if Result <> '' then
-      SetLength(Result, Length(Result) - Length(LineEnding));
+      SetLength(Result, Length(Result) - 1);
     Log.Clear;
   end
   else if Verb = 'logcount' then

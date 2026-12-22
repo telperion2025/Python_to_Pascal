@@ -1062,7 +1062,7 @@ const
     R: '[(1,)]'),
   (C: 'func|myadd|-2|add';
     R: 'OperationalError: Error creating function'),
-  (C: 'func|myadd|200|add';
+  (C: 'func|myadd|1001|add';
     R: 'OperationalError: Error creating function'),
   (C: 'func|echo|1|None';
     R: ''),

@@ -1310,7 +1310,7 @@ q|select float(), none(), bool()
 func|det|1|echo|det
 q|select det(1)
 func|myadd|-2|add
-func|myadd|200|add
+func|myadd|1001|add
 func|echo|1|None
 q|select echo(1)
 exec|create table ft (v)
