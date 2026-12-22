@@ -744,6 +744,9 @@ var
   Ops: TJsonValue;
   I: Integer;
   Got: string;
+  {$IFDEF WINDOWS}
+  Esc: string;
+  {$ENDIF}
 begin
   LogResetForTests;
   ZoneTZ('UTC');
@@ -786,6 +789,19 @@ begin
       Got := Got + ScOut[I];
     end;
     Got := StringReplace(Got, ScDir, '<D>', [rfReplaceAll]);
+    {$IFDEF WINDOWS}
+    { messages hold repr()s of paths, and the stderr line is a repr() of
+      them again: each level doubles the backslashes }
+    Esc := ScDir;
+    for I := 1 to 2 do
+    begin
+      Esc := StringReplace(Esc, '\', '\\', [rfReplaceAll]);
+      Got := StringReplace(Got, Esc, '<D>', [rfReplaceAll]);
+    end;
+    Got := StringReplace(Got, '<D>\\\\', '<D>/', [rfReplaceAll]);
+    Got := StringReplace(Got, '<D>\\', '<D>/', [rfReplaceAll]);
+    Got := StringReplace(Got, '<D>\', '<D>/', [rfReplaceAll]);
+    {$ENDIF}
   finally
     ScOut.Free;
     for I := 0 to High(ScListeners) do
