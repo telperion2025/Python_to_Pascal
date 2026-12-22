@@ -1223,6 +1223,10 @@ required before breadth elsewhere but may be revisited when scheduled.
 - **nntplib to solid** (2026-12-22): Nntplib connects by itself, has
   NNTP_SSL and STARTTLS, and every command of the module; goldens from
   CPython 3.12 against the scripted server.
+- **telnetlib to solid** (2026-12-22): the new unit Telnetlib is the
+  client of the module over a real socket; goldens from CPython 3.12
+  against the scripted server. TelnetX stays as the protocol without a
+  connection, which HarnessX and the down-ports use.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

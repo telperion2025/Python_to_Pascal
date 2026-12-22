@@ -109,7 +109,7 @@ REPO_MODULES = {
     "socket": ("SocketX", "subset", "translation of socket.py and socketmodule.c: TCP, UDP, IPv6, Unix sockets, timeouts, makefile, name services; Linux and Windows"),
     "statistics": ("Statistics", "subset", "incl. NormalDist; scope per NOTICE"),
     "struct": ("Struct", "subset", "binary pack/unpack; documented boundaries"),
-    "telnetlib": ("TelnetX", "subset", "telnet protocol + VT100 subset; event model; transports behind NetX"),
+    "telnetlib": ("Telnetlib", "subset", "the client over a real socket: every read method, option negotiation, expect, interact"),
     "textwrap": ("TextWrap", "full", "TextWrapper wrap/fill + wrap/fill/shorten/dedent/indent on code points with Unicode 15 classes; see NOTICE"),
     "tomllib": ("TomlLib", "subset", "TOML 1.0 core subset; datetimes as canonical text; Int64"),
     "zoneinfo": ("ZoneInfo", "subset", "TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; host TZPATH backend (no tzdata package)"),
@@ -174,7 +174,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
@@ -183,8 +183,7 @@ for _label, _mods in {
         sqlite3 subprocess
         typing wsgiref xml""",
     "experimental": """asyncio curses gc importlib locale
-        multiprocessing socketserver telnetlib
-        traceback weakref xmlrpc zipimport""",
+        multiprocessing socketserver         traceback weakref xmlrpc zipimport""",
 }.items():
     for _m in _mods.split():
         MATURITY[_m] = _label
@@ -195,7 +194,6 @@ EXPERIMENTAL_WHY = {
     "curses": "terminfo engine only: no terminal or window backend",
     "xmlrpc": "marshalling + ServerProxy over a transport seam; no HTTP transport",
     "socketserver": "11 checks; POSIX only",
-    "telnetlib": "own protocol/VT100 model; tests not CPython-recorded",
     "multiprocessing": "fork context only: no spawn/Pool/Queue; not on Windows",
     "gc": "counters/thresholds over a no-op collector model",
     "weakref": "explicit-death model (Pascal has no tracing GC)",
@@ -210,6 +208,7 @@ SUPPORT_UNITS = [
     ("PyTypes", "internal", "shared value model (TJsonValue), errors, Windows stat/error helpers"),
     ("PyErrors", "internal", "Python's built-in exception classes, OSError errno mapping"),
     ("NetX + NetXSockets", "usable", "portable address and connection model with an in-memory and a TCP transport"),
+    ("TelnetX", "usable", "telnet protocol events and a VT100 screen, without a connection"),
     ("StreamX", "usable", "small in-memory byte buffer behind NetX and TelnetX"),
     ("TestKit", "internal", "test assertions used by every runner"),
     ("EmailAddr", "email (part)", "parseaddr, getaddresses and formataddr, with the strict parsing"),
