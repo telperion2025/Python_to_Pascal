@@ -1,30 +1,62 @@
 unit Futures;
 
-{ Futures - Free Pascal port of Python's concurrent.futures
-  core (subset).
+{ Futures - Free Pascal translation of CPython 3.12
+  Lib/concurrent/futures/_base.py and thread.py (PSF-2.0; see NOTICE.md
+  and LICENSE-PSF.txt), over this repository's Threading unit.
 
-  Translated from the documented concurrent.futures behaviour
-  (CPython 3.12; probed from real CPython on 2026-12-11):
-  Future (result/exception with timeouts, cancellation, done
-  callbacks), ThreadPoolExecutor (submit/map/shutdown with
-  cancel_futures), and the wait/as_completed helpers.
+  Translated from _base.py: the state constants and their descriptions,
+  Error, CancelledError, InvalidStateError, BrokenExecutor, the waiters
+  (_Waiter, _AsCompletedWaiter, _FirstCompletedWaiter,
+  _AllCompletedWaiter), _AcquireFutures (ordered by address, as by id),
+  _create_and_install_waiters, _yield_finished_futures, as_completed,
+  wait with DoneAndNotDoneFutures, _result_or_cancel, Future (__repr__,
+  cancel, cancelled, running, done, add_done_callback, result,
+  exception, set_running_or_notify_cancel, set_result, set_exception,
+  _invoke_callbacks logging to the "concurrent.futures" logger) and
+  Executor (map with its result_iterator, shutdown).
 
-  Adaptations:
-    - Pascal's implicit Result variable forbids a method named
-      Result, so the blocking call is GetResult(timeout).
-    - Task values are TFutValue tagged records
-      (Null/Int/Float/Text) instead of arbitrary Python objects.
-    - Future.exception() is ExceptionInfo returning the captured
-      class name and message (exception instances cannot be
-      safely re-raised repeatedly in FPC); Result() reconstructs
-      known exception classes, falling back to EFuturesError
-      carrying 'ClassName: Message'.
-    - ProcessPoolExecutor is not ported.
-    - as_completed is eager: it returns the completion-ordered
-      list, raising EFutureTimeoutError on timeout instead of
-      yielding the completed subset first.
-    - wait() polls completion state (2 ms) rather than using
-      condition variables internally; observably identical. }
+  Translated from thread.py: _threads_queues, _shutdown,
+  _global_shutdown_lock, _python_exit (registered with
+  threading._register_atexit), _WorkItem, _worker, BrokenThreadPool and
+  ThreadPoolExecutor (__init__ with the max_workers default and the
+  "ThreadPoolExecutor-N" prefix counter, submit, _adjust_thread_count
+  with the idle semaphore, _initializer_failed, shutdown with
+  cancel_futures). queue.SimpleQueue (C, Modules/_queuemodule.c) is
+  translated as TFutSimpleQueue: put, get, get_nowait, empty, qsize.
+
+  Adaptations (see NOTICE.md):
+  - Callables are methods: a task is TFutFn (args tuple and kwargs
+    object as TJsonValue, returning a TJsonValue), a done callback is
+    TFutCallback, an initializer TFutInitializer. Values are TJsonValue
+    records; None is JSON null.
+  - The state constants are FUT_PENDING .. FUT_FINISHED (Pascal names
+    are case-blind, and Future has methods Running and Cancelled).
+  - Pascal's implicit Result forbids a method named Result: Future's
+    result() is GetResult and exception() is GetException.
+  - A future keeps the exception's Python class name and message
+    (TFutExc); result() raises a new exception of that class each time
+    (EThreadingError with PyType, or this unit's classes). exception()
+    returns the TFutExc; Present = False stands for None.
+  - max_workers=None is FUT_DEFAULT_WORKERS; the default uses
+    TThread.ProcessorCount for os.cpu_count().
+  - Timeouts are Double seconds with FUT_NONE (Threading.THR_NONE) for
+    None, checked as the Threading unit checks them.
+  - Generators are iterator objects: as_completed returns
+    TFutAsCompleted and map returns TFutMapIterator (Next/Close; the
+    body starts at the first Next, as a generator's does, and Close or
+    Free runs its finally clause). Sets are lists without duplicates,
+    in the order given.
+  - Python's weakref to the executor: an executor is freed by its
+    owner, and freeing it shuts it down and waits for its threads (the
+    weakref callback's job), so a worker's executor_reference() is
+    always the executor.
+  - The callback-failure log message is formatted before logging
+    (record.msg holds the Future's repr instead of %r with an args
+    tuple); the logged text is the same.
+  - Not ported: ProcessPoolExecutor and its process machinery, fork
+    support (os.register_at_fork), __class_getitem__.
+  - Programs using this unit must list cthreads first in their uses
+    clause on UNIX (FPC requirement). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -32,781 +64,1737 @@ unit Futures;
 interface
 
 uses
-  SysUtils, Classes, SyncObjs, PyTypes;
+  SysUtils, Classes, Json, StringX, Threading, Logging;
+
+const
+  FUT_NONE = THR_NONE;
+
+  FIRST_COMPLETED = 'FIRST_COMPLETED';
+  FIRST_EXCEPTION = 'FIRST_EXCEPTION';
+  ALL_COMPLETED = 'ALL_COMPLETED';
+  FUT_AS_COMPLETED = '_AS_COMPLETED';
+
+  FUT_PENDING = 'PENDING';
+  FUT_RUNNING = 'RUNNING';
+  FUT_CANCELLED = 'CANCELLED';
+  FUT_CANCELLED_AND_NOTIFIED = 'CANCELLED_AND_NOTIFIED';
+  FUT_FINISHED = 'FINISHED';
 
 type
-  EFuturesError = class(Exception);
+  { concurrent.futures.Error and its subclasses; TimeoutError is the
+    builtin (EThreadingError with PyType 'TimeoutError') }
+  EFuturesError = class(EThreadingError);
   ECancelledError = class(EFuturesError);
-  EFutureTimeoutError = class(EFuturesError);
+  EInvalidStateError = class(EFuturesError);
+  { BrokenExecutor(RuntimeError) }
+  EBrokenExecutor = class(EThreadingError);
+  EBrokenThreadPool = class(EBrokenExecutor);
 
-  TFutValueKind = (fvNull, fvInt, fvFloat, fvText);
-
-  TFutValue = record
-    Kind: TFutValueKind;
-    I: Int64;
-    F: Double;
-    S: string;
+  { a stored exception: its Python class name and str() }
+  TFutExc = record
+    Present: Boolean;
+    PyType: string;
+    Message: string;
   end;
 
-  TFutValueArray = array of TFutValue;
-
   TFuture = class;
+  TFutureArray = array of TFuture;
 
-  TDoneCallback = procedure(Fut: TFuture);
+  TFutFn = function(const Args, Kwargs: TJsonValue): TJsonValue of object;
+  TFutCallback = procedure(F: TFuture) of object;
+  TFutInitializer = procedure(const InitArgs: TJsonValue) of object;
 
-  TFutExceptionInfo = record
-    HasException: Boolean;
-    ClassName: string;
-    MessageText: string;
+  { _Waiter }
+  TFutWaiter = class
+  public
+    Event: TThrEvent;
+    FinishedFutures: TList;
+    constructor Create;
+    destructor Destroy; override;
+    procedure AddResult(F: TFuture); virtual;
+    procedure AddException(F: TFuture); virtual;
+    procedure AddCancelled(F: TFuture); virtual;
+  end;
+
+  TFutAsCompletedWaiter = class(TFutWaiter)
+  public
+    Lock: TThrLock;
+    constructor Create;
+    destructor Destroy; override;
+    procedure AddResult(F: TFuture); override;
+    procedure AddException(F: TFuture); override;
+    procedure AddCancelled(F: TFuture); override;
+  end;
+
+  TFutFirstCompletedWaiter = class(TFutWaiter)
+  public
+    procedure AddResult(F: TFuture); override;
+    procedure AddException(F: TFuture); override;
+    procedure AddCancelled(F: TFuture); override;
+  end;
+
+  TFutAllCompletedWaiter = class(TFutWaiter)
+  private
+    procedure DecrementPendingCalls;
+  public
+    NumPendingCalls: Integer;
+    StopOnException: Boolean;
+    Lock: TThrLock;
+    constructor Create(ANumPendingCalls: Integer; AStopOnException: Boolean);
+    destructor Destroy; override;
+    procedure AddResult(F: TFuture); override;
+    procedure AddException(F: TFuture); override;
+    procedure AddCancelled(F: TFuture); override;
   end;
 
   TFuture = class
   private
-    FState: Integer; { 0 pending, 1 running, 2 finished, 3 cancelled }
-    FValue: TFutValue;
-    FExcObj: Exception;
-    FExcClassName: string;
-    FExcMessage: string;
-    FCallbacks: array of TDoneCallback;
-    FLock: TCriticalSection;
-    FDoneEvent: TEvent;
-    FSeq: Int64;
+    FCondition: TThrCondition;
+    FState: string;
+    FResult: TJsonValue;
+    FException: TFutExc;
+    FWaiters: TList;
+    FDoneCallbacks: array of TFutCallback;
     procedure InvokeCallbacks;
-    procedure FinishWithValue(const V: TFutValue);
-    procedure FinishWithException(E: Exception);
+    function GetResultInner: TJsonValue;
+    function StateIn(const A, B: string; const C: string = '';
+      const D: string = ''): Boolean;
   public
     constructor Create;
     destructor Destroy; override;
+    function Repr: string;
     function Cancel: Boolean;
-    function IsCancelled: Boolean;
-    function IsRunning: Boolean;
-    function IsDone: Boolean;
-    function GetResult(TimeoutSec: Double = -1): TFutValue;
-    function ExceptionInfo(
-      TimeoutSec: Double = -1): TFutExceptionInfo;
-    procedure AddDoneCallback(CB: TDoneCallback);
-    function MarkRunning: Boolean;
-    property Seq: Int64 read FSeq;
+    function Cancelled: Boolean;
+    function Running: Boolean;
+    function Done: Boolean;
+    procedure AddDoneCallback(Fn: TFutCallback);
+    { result(timeout) }
+    function GetResult(Timeout: Double = FUT_NONE): TJsonValue;
+    { exception(timeout) }
+    function GetException(Timeout: Double = FUT_NONE): TFutExc;
+    function SetRunningOrNotifyCancel: Boolean;
+    procedure SetResult(const AResult: TJsonValue);
+    procedure SetException(const APyType, AMessage: string); overload;
+    procedure SetException(E: TObject); overload;
+    property State: string read FState;
+    property Condition: TThrCondition read FCondition;
   end;
 
-  TFutureArray = array of TFuture;
-
-  TTaskFunc = function(const Arg: TFutValue): TFutValue;
-  TIntTaskFunc = function(Arg: Int64): Int64;
-
-  TWaitSets = record
+  { DoneAndNotDoneFutures }
+  TFutDoneAndNotDone = record
     Done: TFutureArray;
     NotDone: TFutureArray;
   end;
 
-const
-  FIRST_COMPLETED = 0;
-  FIRST_EXCEPTION = 1;
-  ALL_COMPLETED = 2;
-
-type
-  TWorkItem = record
-    Fut: TFuture;
-    Task: TTaskFunc;
-    IntTask: TIntTaskFunc;
-    Arg: TFutValue;
-    IsIntTask: Boolean;
-  end;
-
-  TPoolWorker = class(TThread)
+  { as_completed(fs, timeout): the generator }
+  TFutAsCompleted = class
   private
-    FPool: TObject;
-    procedure Execute; override;
-  end;
-
-  TThreadPoolExecutor = class
-  private
-    FQueue: array of TWorkItem;
-    FQueueLock: TCriticalSection;
-    FQueueEvent: TEvent;
-    FWorkers: array of TThread;
-    FShutdown: Boolean;
-    FJoined: Boolean;
-    function TakeItem(out Item: TWorkItem): Boolean;
+    FFs: TFutureArray;          { fs (the set) }
+    FTimeout: Double;
+    FEndTime: Double;
+    FTotal: Integer;
+    FPending: TFutureArray;
+    FFinished: TFutureArray;    { the batch being yielded }
+    FInPending: Boolean;        { the batch also leaves pending }
+    FWaiter: TFutAsCompletedWaiter;
+    FStage: Integer;            { 0 not started, 1 running, 2 done }
+    function YieldFinished(out F: TFuture): Boolean;
+    procedure Finish;
   public
-    constructor Create(MaxWorkers: Integer = 0);
+    constructor Create(const Fs: array of TFuture; Timeout: Double = FUT_NONE);
     destructor Destroy; override;
-    function Submit(Task: TTaskFunc;
-      const Arg: TFutValue): TFuture;
-    function SubmitInt(Task: TIntTaskFunc;
-      Arg: Int64): TFuture;
-    function MapTasks(Task: TTaskFunc;
-      const Args: array of TFutValue): TFutValueArray;
-    procedure Shutdown(Wait: Boolean = True;
-      CancelFutures: Boolean = False);
+    { next(): False once exhausted (StopIteration) }
+    function Next(out F: TFuture): Boolean;
     procedure Close;
-    function IsShutdown: Boolean;
   end;
 
-function FutNull: TFutValue;
-function FutInt(V: Int64): TFutValue;
-function FutFloat(V: Double): TFutValue;
-function FutText(const V: string): TFutValue;
-function FutWait(const Futures: array of TFuture;
-  TimeoutSec: Double = -1;
-  ReturnWhen: Integer = ALL_COMPLETED): TWaitSets;
-function FutAsCompleted(const Futures: array of TFuture;
-  TimeoutSec: Double = -1): TFutureArray;
+  TFutExecutor = class;
+
+  { the result_iterator of Executor.map }
+  TFutMapIterator = class
+  private
+    FFs: TFutureArray;          { reversed; popped from the end }
+    FOwned: TFutureArray;       { all the futures, freed with the iterator }
+    FTimeout: Double;
+    FEndTime: Double;
+    FStage: Integer;
+    procedure Finish;
+  public
+    destructor Destroy; override;
+    function Next(out V: TJsonValue): Boolean;
+    procedure Close;
+  end;
+
+  TFutExecutor = class
+  public
+    function Submit(Fn: TFutFn; const Args: array of TJsonValue): TFuture;
+      overload;
+    function Submit(Fn: TFutFn; const Args: TJsonValue;
+      const Kwargs: TJsonValue): TFuture; overload; virtual;
+    { map(fn, *iterables, timeout=None, chunksize=1) }
+    function Map(Fn: TFutFn; const Iterables: array of TJsonValue;
+      Timeout: Double = FUT_NONE; ChunkSize: Integer = 1): TFutMapIterator;
+    procedure Shutdown(Wait: Boolean = True;
+      CancelFutures: Boolean = False); virtual;
+  end;
+
+  { queue.SimpleQueue; items are objects, nil stands for None }
+  TFutSimpleQueue = class
+  private
+    FLock: TThrLock;
+    FItems: TList;
+    FHead: Integer;
+    FCount: TThrSemaphore;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Put(Item: TObject);
+    function Get: TObject;
+    { get_nowait(); False for queue.Empty }
+    function GetNowait(out Item: TObject): Boolean;
+    function Empty: Boolean;
+    function QSize: Integer;
+  end;
+
+  TThreadPoolExecutor = class;
+
+  { _WorkItem }
+  TFutWorkItem = class
+  public
+    Future: TFuture;
+    Fn: TFutFn;
+    Args, Kwargs: TJsonValue;
+    constructor Create(AFuture: TFuture; AFn: TFutFn;
+      const AArgs, AKwargs: TJsonValue);
+    procedure Run;
+  end;
+
+  { the thread running _worker }
+  TFutWorkerThread = class(TThrThread)
+  private
+    FExecutor: TThreadPoolExecutor;
+    FWorkQueue: TFutSimpleQueue;
+    FInitializer: TFutInitializer;
+    FInitArgs: TJsonValue;
+  public
+    constructor CreateWorker(const AName: string;
+      AExecutor: TThreadPoolExecutor; AWorkQueue: TFutSimpleQueue;
+      AInitializer: TFutInitializer; const AInitArgs: TJsonValue);
+    procedure Run; override;
+  end;
+
+  TThreadPoolExecutor = class(TFutExecutor)
+  private
+    FMaxWorkers: Integer;
+    FWorkQueue: TFutSimpleQueue;
+    FIdleSemaphore: TThrSemaphore;
+    FThreads: TList;
+    FBroken: string;            { '' = False }
+    FShutdown: Boolean;
+    FShutdownLock: TThrLock;
+    FThreadNamePrefix: string;
+    FInitializer: TFutInitializer;
+    FInitArgs: TJsonValue;
+    FFutures: TList;            { every future submitted, freed with us }
+    procedure AdjustThreadCount;
+    procedure InitializerFailed;
+  public
+    { max_workers <= 0 is an error; FUT_DEFAULT_WORKERS stands for None }
+    constructor Create(AMaxWorkers: Integer = Low(Integer);
+      const AThreadNamePrefix: string = '';
+      AInitializer: TFutInitializer = nil); overload;
+    constructor Create(AMaxWorkers: Integer; const AThreadNamePrefix: string;
+      AInitializer: TFutInitializer; const AInitArgs: TJsonValue); overload;
+    destructor Destroy; override;
+    function Submit(Fn: TFutFn; const Args: TJsonValue;
+      const Kwargs: TJsonValue): TFuture; override;
+    procedure Shutdown(Wait: Boolean = True;
+      CancelFutures: Boolean = False); override;
+    function ThreadCount: Integer;
+    function Thread(I: Integer): TThrThread;
+    property MaxWorkers: Integer read FMaxWorkers;
+    property ThreadNamePrefix: string read FThreadNamePrefix;
+    property WorkQueue: TFutSimpleQueue read FWorkQueue;
+    property IdleSemaphore: TThrSemaphore read FIdleSemaphore;
+    property IsShutdown: Boolean read FShutdown;
+    { '' while not broken }
+    property Broken: string read FBroken;
+  end;
+
+const
+  { ThreadPoolExecutor(max_workers=None) }
+  FUT_DEFAULT_WORKERS = Low(Integer);
+
+{ as_completed and wait }
+function FuturesAsCompleted(const Fs: array of TFuture;
+  Timeout: Double = FUT_NONE): TFutAsCompleted;
+function FuturesWait(const Fs: array of TFuture; Timeout: Double = FUT_NONE;
+  const ReturnWhen: string = ALL_COMPLETED): TFutDoneAndNotDone;
+{ raise the stored exception (as result() does) }
+procedure FuturesRaise(const X: TFutExc);
+{ _STATE_TO_DESCRIPTION_MAP }
+function FuturesStateDescription(const AState: string): string;
+{ the Python class name of a value, as __class__.__name__ }
+function FuturesTypeName(const V: TJsonValue): string;
 
 implementation
 
 var
-  FutSeqCounter: LongWord = 0;
-  EventNameCounter: LongWord = 0;
+  Logger: TLogLogger = nil;
 
-function NextSeq: Int64;
+function FutLogger: TLogLogger;
 begin
-  Result := Int64(InterlockedIncrement(FutSeqCounter));
+  if Logger = nil then
+    Logger := LogGetLogger('concurrent.futures');
+  Result := Logger;
 end;
 
-function FutNull: TFutValue;
+function AddrOf(O: TObject): string;
 begin
-  Result.Kind := fvNull;
-  Result.I := 0;
-  Result.F := 0;
-  Result.S := '';
+  Result := '0x' + LowerCase(IntToHex(PtrUInt(O), 1));
 end;
 
-function FutInt(V: Int64): TFutValue;
+function MonoTime: Double;
 begin
-  Result := FutNull;
-  Result.Kind := fvInt;
-  Result.I := V;
+  Result := GetTickCount64 / 1000.0;
 end;
 
-function FutFloat(V: Double): TFutValue;
+function IsNone(T: Double): Boolean; inline;
 begin
-  Result := FutNull;
-  Result.Kind := fvFloat;
-  Result.F := V;
+  Result := T < -1.0e299;
 end;
 
-function FutText(const V: string): TFutValue;
+function FuturesStateDescription(const AState: string): string;
 begin
-  Result := FutNull;
-  Result.Kind := fvText;
-  Result.S := V;
-end;
-
-function ReconstructException(const ClassName,
-  MessageText: string): Exception;
-begin
-  if ClassName = 'EFuturesError' then
-    Result := EFuturesError.Create(MessageText)
-  else if ClassName = 'ECancelledError' then
-    Result := ECancelledError.Create(MessageText)
-  else if ClassName = 'EFutureTimeoutError' then
-    Result := EFutureTimeoutError.Create(MessageText)
-  else if ClassName = 'EArgumentException' then
-    Result := EArgumentException.Create(MessageText)
-  else if ClassName = 'EConvertError' then
-    Result := EConvertError.Create(MessageText)
-  else if ClassName = 'EDivByZero' then
-    Result := EDivByZero.Create(MessageText)
-  else if ClassName = 'EIntOverflow' then
-    Result := EIntOverflow.Create(MessageText)
-  else if ClassName = 'ERangeError' then
-    Result := ERangeError.Create(MessageText)
-  else if ClassName = 'EOutOfMemory' then
-    Result := EOutOfMemory.Create(MessageText)
-  else if ClassName = 'EListError' then
-    Result := EListError.Create(MessageText)
+  if AState = FUT_PENDING then
+    Result := 'pending'
+  else if AState = FUT_RUNNING then
+    Result := 'running'
+  else if (AState = FUT_CANCELLED) or (AState = FUT_CANCELLED_AND_NOTIFIED) then
+    Result := 'cancelled'
+  else if AState = FUT_FINISHED then
+    Result := 'finished'
   else
-    Result := EFuturesError.Create(
-      ClassName + ': ' + MessageText);
+    raise EThreadingError.CreatePy('KeyError', PythonReprStr(AState));
+end;
+
+function FuturesTypeName(const V: TJsonValue): string;
+begin
+  case V.Kind of
+    jkNull: Result := 'NoneType';
+    jkBool: Result := 'bool';
+    jkNumber:
+      if V.IsInt then
+        Result := 'int'
+      else
+        Result := 'float';
+    jkString: Result := 'str';
+    jkArray:
+      if IsPyTuple(V) then
+        Result := 'tuple'
+      else
+        Result := 'list';
+    jkObject: Result := 'dict';
+  else
+    Result := 'object';
+  end;
+end;
+
+procedure FuturesRaise(const X: TFutExc);
+begin
+  if X.PyType = 'CancelledError' then
+    raise ECancelledError.CreatePy(X.PyType, X.Message)
+  else if X.PyType = 'InvalidStateError' then
+    raise EInvalidStateError.CreatePy(X.PyType, X.Message)
+  else if X.PyType = 'BrokenThreadPool' then
+    raise EBrokenThreadPool.CreatePy(X.PyType, X.Message)
+  else if X.PyType = 'BrokenExecutor' then
+    raise EBrokenExecutor.CreatePy(X.PyType, X.Message)
+  else if X.PyType = 'Error' then
+    raise EFuturesError.CreatePy(X.PyType, X.Message)
+  else
+    raise EThreadingError.CreatePy(X.PyType, X.Message);
+end;
+
+function ExcOf(const APyType, AMessage: string): TFutExc;
+begin
+  Result.Present := True;
+  Result.PyType := APyType;
+  Result.Message := AMessage;
+end;
+
+function NoExc: TFutExc;
+begin
+  Result.Present := False;
+  Result.PyType := '';
+  Result.Message := '';
+end;
+
+function IsBaseOnly(E: TObject): Boolean;
+var
+  T: string;
+begin
+  { BaseException subclasses that "except Exception" lets through }
+  T := ThreadingPyTypeOf(E);
+  Result := (T = 'SystemExit') or (T = 'KeyboardInterrupt') or
+    (T = 'GeneratorExit');
+end;
+
+{ exc_info for an exception object, with its Python class name }
+function ExcKw(E: TObject): TLogKw;
+var
+  Msg: string;
+begin
+  if E is Exception then
+    Msg := Exception(E).Message
+  else
+    Msg := '';
+  Result := LogKwExcInfo(LogExcInfo(ThreadingPyTypeOf(E), Msg));
+end;
+
+function PyTupleOf(const V: TJsonValue): TJsonValue;
+begin
+  if V.Kind = jkArray then
+    Result := V
+  else
+    Result := PyTuple([]);
+end;
+
+{ ---- _Waiter ---- }
+
+constructor TFutWaiter.Create;
+begin
+  inherited Create;
+  Event := TThrEvent.Create;
+  FinishedFutures := TList.Create;
+end;
+
+destructor TFutWaiter.Destroy;
+begin
+  FinishedFutures.Free;
+  Event.Free;
+  inherited Destroy;
+end;
+
+procedure TFutWaiter.AddResult(F: TFuture);
+begin
+  FinishedFutures.Add(F);
+end;
+
+procedure TFutWaiter.AddException(F: TFuture);
+begin
+  FinishedFutures.Add(F);
+end;
+
+procedure TFutWaiter.AddCancelled(F: TFuture);
+begin
+  FinishedFutures.Add(F);
+end;
+
+constructor TFutAsCompletedWaiter.Create;
+begin
+  inherited Create;
+  Lock := TThrLock.Create;
+end;
+
+destructor TFutAsCompletedWaiter.Destroy;
+begin
+  Lock.Free;
+  inherited Destroy;
+end;
+
+procedure TFutAsCompletedWaiter.AddResult(F: TFuture);
+begin
+  Lock.Acquire;
+  try
+    inherited AddResult(F);
+    Event.SetEvent;
+  finally
+    Lock.Release;
+  end;
+end;
+
+procedure TFutAsCompletedWaiter.AddException(F: TFuture);
+begin
+  Lock.Acquire;
+  try
+    inherited AddException(F);
+    Event.SetEvent;
+  finally
+    Lock.Release;
+  end;
+end;
+
+procedure TFutAsCompletedWaiter.AddCancelled(F: TFuture);
+begin
+  Lock.Acquire;
+  try
+    inherited AddCancelled(F);
+    Event.SetEvent;
+  finally
+    Lock.Release;
+  end;
+end;
+
+procedure TFutFirstCompletedWaiter.AddResult(F: TFuture);
+begin
+  inherited AddResult(F);
+  Event.SetEvent;
+end;
+
+procedure TFutFirstCompletedWaiter.AddException(F: TFuture);
+begin
+  inherited AddException(F);
+  Event.SetEvent;
+end;
+
+procedure TFutFirstCompletedWaiter.AddCancelled(F: TFuture);
+begin
+  inherited AddCancelled(F);
+  Event.SetEvent;
+end;
+
+constructor TFutAllCompletedWaiter.Create(ANumPendingCalls: Integer;
+  AStopOnException: Boolean);
+begin
+  NumPendingCalls := ANumPendingCalls;
+  StopOnException := AStopOnException;
+  Lock := TThrLock.Create;
+  inherited Create;
+end;
+
+destructor TFutAllCompletedWaiter.Destroy;
+begin
+  Lock.Free;
+  inherited Destroy;
+end;
+
+procedure TFutAllCompletedWaiter.DecrementPendingCalls;
+begin
+  Lock.Acquire;
+  try
+    Dec(NumPendingCalls);
+    if NumPendingCalls = 0 then
+      Event.SetEvent;
+  finally
+    Lock.Release;
+  end;
+end;
+
+procedure TFutAllCompletedWaiter.AddResult(F: TFuture);
+begin
+  inherited AddResult(F);
+  DecrementPendingCalls;
+end;
+
+procedure TFutAllCompletedWaiter.AddException(F: TFuture);
+begin
+  inherited AddException(F);
+  if StopOnException then
+    Event.SetEvent
+  else
+    DecrementPendingCalls;
+end;
+
+procedure TFutAllCompletedWaiter.AddCancelled(F: TFuture);
+begin
+  inherited AddCancelled(F);
+  DecrementPendingCalls;
+end;
+
+{ ---- _AcquireFutures and helpers ---- }
+
+{ set(fs): the distinct futures, in the order given }
+function SetOf(const Fs: array of TFuture): TFutureArray;
+var
+  I, J, N: Integer;
+  Dup: Boolean;
+begin
+  Result := nil;
+  SetLength(Result, Length(Fs));
+  N := 0;
+  for I := 0 to High(Fs) do
+  begin
+    Dup := False;
+    for J := 0 to N - 1 do
+      if Result[J] = Fs[I] then
+      begin
+        Dup := True;
+        Break;
+      end;
+    if not Dup then
+    begin
+      Result[N] := Fs[I];
+      Inc(N);
+    end;
+  end;
+  SetLength(Result, N);
+end;
+
+function IndexIn(const Fs: TFutureArray; F: TFuture): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Fs) do
+    if Fs[I] = F then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure RemoveFrom(var Fs: TFutureArray; F: TFuture);
+var
+  I, J: Integer;
+begin
+  I := IndexIn(Fs, F);
+  if I < 0 then
+    raise EThreadingError.CreatePy('KeyError', '<Future>');
+  for J := I to High(Fs) - 1 do
+    Fs[J] := Fs[J + 1];
+  SetLength(Fs, Length(Fs) - 1);
+end;
+
+{ sorted(futures, key=id) }
+function SortedById(const Fs: TFutureArray): TFutureArray;
+var
+  I, J: Integer;
+  T: TFuture;
+begin
+  Result := Copy(Fs);
+  for I := 1 to High(Result) do
+  begin
+    T := Result[I];
+    J := I - 1;
+    while (J >= 0) and (PtrUInt(Result[J]) > PtrUInt(T)) do
+    begin
+      Result[J + 1] := Result[J];
+      Dec(J);
+    end;
+    Result[J + 1] := T;
+  end;
+end;
+
+procedure AcquireFutures(const Fs: TFutureArray);
+var
+  F: TFuture;
+begin
+  for F in SortedById(Fs) do
+    F.FCondition.Acquire;
+end;
+
+procedure ReleaseFutures(const Fs: TFutureArray);
+var
+  F: TFuture;
+begin
+  for F in SortedById(Fs) do
+    F.FCondition.Release;
+end;
+
+function IsDoneState(const S: string): Boolean;
+begin
+  Result := (S = FUT_CANCELLED_AND_NOTIFIED) or (S = FUT_FINISHED);
+end;
+
+function CreateAndInstallWaiters(const Fs: TFutureArray;
+  const ReturnWhen: string): TFutWaiter;
+var
+  F: TFuture;
+  PendingCount: Integer;
+begin
+  if ReturnWhen = FUT_AS_COMPLETED then
+    Result := TFutAsCompletedWaiter.Create
+  else if ReturnWhen = FIRST_COMPLETED then
+    Result := TFutFirstCompletedWaiter.Create
+  else
+  begin
+    PendingCount := 0;
+    for F in Fs do
+      if not IsDoneState(F.FState) then
+        Inc(PendingCount);
+    if ReturnWhen = FIRST_EXCEPTION then
+      Result := TFutAllCompletedWaiter.Create(PendingCount, True)
+    else if ReturnWhen = ALL_COMPLETED then
+      Result := TFutAllCompletedWaiter.Create(PendingCount, False)
+    else
+      raise EThreadingError.CreatePy('ValueError',
+        'Invalid return condition: ' + PythonReprStr(ReturnWhen));
+  end;
+  for F in Fs do
+    F.FWaiters.Add(Result);
+end;
+
+procedure RemoveWaiter(F: TFuture; W: TFutWaiter);
+begin
+  F.FCondition.Acquire;
+  try
+    if F.FWaiters.IndexOf(W) < 0 then
+      raise EThreadingError.CreatePy('ValueError',
+        'list.remove(x): x not in list');
+    F.FWaiters.Remove(W);
+  finally
+    F.FCondition.Release;
+  end;
+end;
+
+{ ---- as_completed ---- }
+
+function FuturesAsCompleted(const Fs: array of TFuture;
+  Timeout: Double): TFutAsCompleted;
+begin
+  Result := TFutAsCompleted.Create(Fs, Timeout);
+end;
+
+constructor TFutAsCompleted.Create(const Fs: array of TFuture;
+  Timeout: Double);
+begin
+  inherited Create;
+  FFs := SetOf(Fs);
+  FTimeout := Timeout;
+end;
+
+destructor TFutAsCompleted.Destroy;
+begin
+  Close;
+  inherited Destroy;
+end;
+
+{ one step of _yield_finished_futures over FFinished }
+function TFutAsCompleted.YieldFinished(out F: TFuture): Boolean;
+begin
+  F := nil;
+  if Length(FFinished) = 0 then
+    Exit(False);
+  F := FFinished[High(FFinished)];
+  RemoveFrom(FFs, F);
+  if FInPending then
+    RemoveFrom(FPending, F);
+  RemoveWaiter(F, FWaiter);
+  SetLength(FFinished, Length(FFinished) - 1);
+  Result := True;
+end;
+
+{ the finally clause }
+procedure TFutAsCompleted.Finish;
+var
+  F: TFuture;
+begin
+  if FStage <> 1 then
+    Exit;
+  FStage := 2;
+  try
+    for F in FFs do
+      RemoveWaiter(F, FWaiter);
+  finally
+    FreeAndNil(FWaiter);
+  end;
+end;
+
+function TFutAsCompleted.Next(out F: TFuture): Boolean;
+var
+  Done: TFutureArray;
+  G: TFuture;
+  I, N: Integer;
+  WaitTimeout: Double;
+begin
+  F := nil;
+  if FStage = 2 then
+    Exit(False);
+  if FStage = 0 then
+  begin
+    { the body up to the try }
+    if not IsNone(FTimeout) then
+      FEndTime := FTimeout + MonoTime;
+    FTotal := Length(FFs);
+    AcquireFutures(FFs);
+    try
+      Done := nil;
+      FPending := nil;
+      for G in FFs do
+        if IsDoneState(G.FState) then
+        begin
+          SetLength(Done, Length(Done) + 1);
+          Done[High(Done)] := G;
+        end
+        else
+        begin
+          SetLength(FPending, Length(FPending) + 1);
+          FPending[High(FPending)] := G;
+        end;
+      FWaiter := TFutAsCompletedWaiter(
+        CreateAndInstallWaiters(FFs, FUT_AS_COMPLETED));
+    finally
+      ReleaseFutures(FFs);
+    end;
+    FFinished := Done;
+    FInPending := False;
+    FStage := 1;
+  end;
+  try
+    if YieldFinished(F) then
+      Exit(True);
+    while Length(FPending) > 0 do
+    begin
+      if IsNone(FTimeout) then
+        WaitTimeout := FUT_NONE
+      else
+      begin
+        WaitTimeout := FEndTime - MonoTime;
+        if WaitTimeout < 0 then
+          raise EThreadingError.CreatePy('TimeoutError',
+            Format('%d (of %d) futures unfinished',
+            [Length(FPending), FTotal]));
+      end;
+      FWaiter.Event.Wait(WaitTimeout);
+      FWaiter.Lock.Acquire;
+      try
+        N := FWaiter.FinishedFutures.Count;
+        SetLength(FFinished, N);
+        { finished.reverse() }
+        for I := 0 to N - 1 do
+          FFinished[I] := TFuture(FWaiter.FinishedFutures[N - 1 - I]);
+        FWaiter.FinishedFutures.Clear;
+        FWaiter.Event.Clear;
+      finally
+        FWaiter.Lock.Release;
+      end;
+      FInPending := True;
+      if YieldFinished(F) then
+        Exit(True);
+    end;
+  except
+    Finish;
+    raise;
+  end;
+  Finish;
+  Result := False;
+end;
+
+procedure TFutAsCompleted.Close;
+begin
+  { GeneratorExit at the yield runs the finally clause }
+  Finish;
+  FStage := 2;
+end;
+
+{ ---- wait ---- }
+
+function FuturesWait(const Fs: array of TFuture; Timeout: Double;
+  const ReturnWhen: string): TFutDoneAndNotDone;
+var
+  S, Done, NotDone: TFutureArray;
+  F: TFuture;
+  W: TFutWaiter;
+  I: Integer;
+  Any: Boolean;
+begin
+  S := SetOf(Fs);
+  W := nil;
+  AcquireFutures(S);
+  try
+    Done := nil;
+    NotDone := nil;
+    for F in S do
+      if IsDoneState(F.FState) then
+      begin
+        SetLength(Done, Length(Done) + 1);
+        Done[High(Done)] := F;
+      end
+      else
+      begin
+        SetLength(NotDone, Length(NotDone) + 1);
+        NotDone[High(NotDone)] := F;
+      end;
+    Result.Done := Done;
+    Result.NotDone := NotDone;
+    if (ReturnWhen = FIRST_COMPLETED) and (Length(Done) > 0) then
+      Exit
+    else if (ReturnWhen = FIRST_EXCEPTION) and (Length(Done) > 0) then
+    begin
+      Any := False;
+      for F in Done do
+        if not F.Cancelled and F.GetException.Present then
+          Any := True;
+      if Any then
+        Exit;
+    end;
+    if Length(Done) = Length(S) then
+      Exit;
+    W := CreateAndInstallWaiters(S, ReturnWhen);
+  finally
+    ReleaseFutures(S);
+  end;
+  try
+    W.Event.Wait(Timeout);
+    for F in S do
+      RemoveWaiter(F, W);
+    { done.update(waiter.finished_futures) }
+    for I := 0 to W.FinishedFutures.Count - 1 do
+    begin
+      F := TFuture(W.FinishedFutures[I]);
+      if IndexIn(Done, F) < 0 then
+      begin
+        SetLength(Done, Length(Done) + 1);
+        Done[High(Done)] := F;
+      end;
+    end;
+  finally
+    W.Free;
+  end;
+  NotDone := nil;
+  for F in S do
+    if IndexIn(Done, F) < 0 then
+    begin
+      SetLength(NotDone, Length(NotDone) + 1);
+      NotDone[High(NotDone)] := F;
+    end;
+  Result.Done := Done;
+  Result.NotDone := NotDone;
+end;
+
+{ _result_or_cancel }
+function ResultOrCancel(Fut: TFuture; Timeout: Double): TJsonValue;
+begin
+  try
+    Result := Fut.GetResult(Timeout);
+  finally
+    Fut.Cancel;
+  end;
 end;
 
 { ---- Future ---- }
 
 constructor TFuture.Create;
-var
-  Nm: string;
-  Idx: Int64;
 begin
   inherited Create;
-  FState := 0;
-  FValue := FutNull;
-  FExcObj := nil;
-  FExcClassName := '';
-  FExcMessage := '';
-  FCallbacks := nil;
-  FLock := TCriticalSection.Create;
-  Idx := InterlockedIncrement(EventNameCounter);
-  Nm := 'fpc_futures_' + IntToStr(Idx) + '_' +
-    IntToStr(Int64(GetTickCount64 and $FFFFFF));
-  FDoneEvent := TEvent.Create(nil, True, False, Nm);
-  FSeq := 0;
+  FCondition := TThrCondition.Create;
+  FState := FUT_PENDING;
+  FResult := JsonNull;
+  FException := NoExc;
+  FWaiters := TList.Create;
 end;
 
 destructor TFuture.Destroy;
 begin
-  FExcObj.Free;
-  FDoneEvent.Free;
-  FLock.Free;
+  FWaiters.Free;
+  FCondition.Free;
   inherited Destroy;
+end;
+
+function TFuture.StateIn(const A, B: string; const C: string;
+  const D: string): Boolean;
+begin
+  Result := (FState = A) or (FState = B) or
+    ((C <> '') and (FState = C)) or ((D <> '') and (FState = D));
 end;
 
 procedure TFuture.InvokeCallbacks;
 var
-  Cbs: array of TDoneCallback;
   I: Integer;
 begin
-  FLock.Acquire;
-  try
-    Cbs := FCallbacks;
-  finally
-    FLock.Release;
-  end;
-  for I := 0 to High(Cbs) do
-  begin
+  for I := 0 to High(FDoneCallbacks) do
     try
-      Cbs[I](Self);
+      FDoneCallbacks[I](Self);
     except
-      on E: Exception do
-        ;
+      on E: TObject do
+      begin
+        if IsBaseOnly(E) then
+          raise;
+        FutLogger.Exception('exception calling callback for ' + Repr, [],
+          ExcKw(E));
+      end;
     end;
+end;
+
+function TFuture.Repr: string;
+begin
+  FCondition.Acquire;
+  try
+    if FState = FUT_FINISHED then
+    begin
+      if FException.Present then
+        Exit(Format('<Future at %s state=%s raised %s>',
+          [AddrOf(Self), FuturesStateDescription(FState),
+          FException.PyType]))
+      else
+        Exit(Format('<Future at %s state=%s returned %s>',
+          [AddrOf(Self), FuturesStateDescription(FState),
+          FuturesTypeName(FResult)]));
+    end;
+    Result := Format('<Future at %s state=%s>',
+      [AddrOf(Self), FuturesStateDescription(FState)]);
+  finally
+    FCondition.Release;
   end;
 end;
 
 function TFuture.Cancel: Boolean;
 begin
-  Result := False;
-  FLock.Acquire;
+  FCondition.Acquire;
   try
-    if FState <> 0 then
-      Exit;
-    FState := 3;
-    FSeq := NextSeq;
+    if StateIn(FUT_RUNNING, FUT_FINISHED) then
+      Exit(False);
+    if StateIn(FUT_CANCELLED, FUT_CANCELLED_AND_NOTIFIED) then
+      Exit(True);
+    FState := FUT_CANCELLED;
+    FCondition.NotifyAll;
   finally
-    FLock.Release;
+    FCondition.Release;
   end;
-  FDoneEvent.SetEvent;
   InvokeCallbacks;
   Result := True;
 end;
 
-function TFuture.IsCancelled: Boolean;
+function TFuture.Cancelled: Boolean;
 begin
-  FLock.Acquire;
+  FCondition.Acquire;
   try
-    Result := FState = 3;
+    Result := StateIn(FUT_CANCELLED, FUT_CANCELLED_AND_NOTIFIED);
   finally
-    FLock.Release;
+    FCondition.Release;
   end;
 end;
 
-function TFuture.IsRunning: Boolean;
+function TFuture.Running: Boolean;
 begin
-  FLock.Acquire;
+  FCondition.Acquire;
   try
-    Result := FState = 1;
+    Result := FState = FUT_RUNNING;
   finally
-    FLock.Release;
+    FCondition.Release;
   end;
 end;
 
-function TFuture.IsDone: Boolean;
+function TFuture.Done: Boolean;
 begin
-  FLock.Acquire;
+  FCondition.Acquire;
   try
-    Result := (FState = 2) or (FState = 3);
+    Result := StateIn(FUT_CANCELLED, FUT_CANCELLED_AND_NOTIFIED, FUT_FINISHED);
   finally
-    FLock.Release;
+    FCondition.Release;
   end;
 end;
 
-function TFuture.MarkRunning: Boolean;
+function TFuture.GetResultInner: TJsonValue;
 begin
-  Result := False;
-  FLock.Acquire;
+  if FException.Present then
+    FuturesRaise(FException);
+  Result := FResult;
+end;
+
+procedure TFuture.AddDoneCallback(Fn: TFutCallback);
+begin
+  FCondition.Acquire;
   try
-    if FState <> 0 then
-      Exit;
-    FState := 1;
-    Result := True;
-  finally
-    FLock.Release;
-  end;
-end;
-
-procedure TFuture.FinishWithValue(const V: TFutValue);
-begin
-  FLock.Acquire;
-  try
-    FValue := V;
-    FState := 2;
-    FSeq := NextSeq;
-  finally
-    FLock.Release;
-  end;
-  FDoneEvent.SetEvent;
-  InvokeCallbacks;
-end;
-
-procedure TFuture.FinishWithException(E: Exception);
-begin
-  FLock.Acquire;
-  try
-    FExcClassName := E.ClassName;
-    FExcMessage := E.Message;
-    FExcObj := ReconstructException(FExcClassName, FExcMessage);
-    FState := 2;
-    FSeq := NextSeq;
-  finally
-    FLock.Release;
-  end;
-  FDoneEvent.SetEvent;
-  InvokeCallbacks;
-end;
-
-procedure TFuture.AddDoneCallback(CB: TDoneCallback);
-var
-  AlreadyDone: Boolean;
-begin
-  FLock.Acquire;
-  try
-    SetLength(FCallbacks, Length(FCallbacks) + 1);
-    FCallbacks[High(FCallbacks)] := CB;
-    AlreadyDone := (FState = 2) or (FState = 3);
-  finally
-    FLock.Release;
-  end;
-  if AlreadyDone then
-  begin
-    try
-      CB(Self);
-    except
-      on E: Exception do
-        ;
-    end;
-  end;
-end;
-
-procedure WaitOrTimeout(Ev: TEvent; TimeoutSec: Double);
-var
-  Ms: Integer;
-  WR: TWaitResult;
-begin
-  if TimeoutSec < 0 then
-  begin
-    Ev.WaitFor(INFINITE);
-  end
-  else
-  begin
-    Ms := Integer(Trunc(TimeoutSec * 1000));
-    WR := Ev.WaitFor(Cardinal(Ms));
-    if WR = wrTimeout then
-      raise EFutureTimeoutError.Create('');
-  end;
-end;
-
-function TFuture.GetResult(TimeoutSec: Double = -1): TFutValue;
-var
-  St: Integer;
-  ExcName, ExcMsg: string;
-  HasExc: Boolean;
-begin
-  WaitOrTimeout(FDoneEvent, TimeoutSec);
-  HasExc := False;
-  ExcName := '';
-  ExcMsg := '';
-  St := 0;
-  FLock.Acquire;
-  try
-    St := FState;
-    if St = 2 then
+    if not StateIn(FUT_CANCELLED, FUT_CANCELLED_AND_NOTIFIED, FUT_FINISHED) then
     begin
-      HasExc := Assigned(FExcObj);
-      ExcName := FExcClassName;
-      ExcMsg := FExcMessage;
-      Result := FValue;
+      SetLength(FDoneCallbacks, Length(FDoneCallbacks) + 1);
+      FDoneCallbacks[High(FDoneCallbacks)] := Fn;
+      Exit;
     end;
   finally
-    FLock.Release;
+    FCondition.Release;
   end;
-  if St = 3 then
-    raise ECancelledError.Create('');
-  if HasExc then
-    raise ReconstructException(ExcName, ExcMsg);
-end;
-
-function TFuture.ExceptionInfo(
-  TimeoutSec: Double = -1): TFutExceptionInfo;
-var
-  St: Integer;
-begin
-  WaitOrTimeout(FDoneEvent, TimeoutSec);
-  FLock.Acquire;
   try
-    St := FState;
-    Result.HasException := Assigned(FExcObj);
-    Result.ClassName := FExcClassName;
-    Result.MessageText := FExcMessage;
-  finally
-    FLock.Release;
-  end;
-  if St = 3 then
-    raise ECancelledError.Create('');
-end;
-
-{ ---- worker ---- }
-
-procedure TPoolWorker.Execute;
-var
-  Pool: TThreadPoolExecutor;
-  Item: TWorkItem;
-  V: TFutValue;
-begin
-  Pool := TThreadPoolExecutor(FPool);
-  while Pool.TakeItem(Item) do
-  begin
-    if not Item.Fut.MarkRunning then
-      Continue;
-    try
-      if Item.IsIntTask then
-        V := FutInt(Item.IntTask(Item.Arg.I))
-      else
-        V := Item.Task(Item.Arg);
-      Item.Fut.FinishWithValue(V);
-    except
-      on E: Exception do
-        Item.Fut.FinishWithException(E);
-    end;
-  end;
-end;
-
-{ ---- pool ---- }
-
-constructor TThreadPoolExecutor.Create(MaxWorkers: Integer = 0);
-var
-  NW, I: Integer;
-  Wk: TPoolWorker;
-begin
-  inherited Create;
-  NW := MaxWorkers;
-  if NW <= 0 then
-  begin
-    NW := TThread.ProcessorCount + 4;
-    if NW < 2 then
-      NW := 2;
-    if NW > 32 then
-      NW := 32;
-  end;
-  FQueue := nil;
-  FQueueLock := TCriticalSection.Create;
-  FQueueEvent := TEvent.Create(nil, True, False,
-    'fpc_futures_queue_' +
-    IntToStr(InterlockedIncrement(EventNameCounter)));
-  FShutdown := False;
-  FJoined := False;
-  FWorkers := nil;
-  SetLength(FWorkers, NW);
-  for I := 0 to NW - 1 do
-  begin
-    Wk := TPoolWorker.Create(True);
-    Wk.FPool := Self;
-    FWorkers[I] := Wk;
-    Wk.Start;
-  end;
-end;
-
-destructor TThreadPoolExecutor.Destroy;
-begin
-  try
-    Shutdown(True);
+    Fn(Self);
   except
-    on E: Exception do
-      ;
+    on E: TObject do
+    begin
+      if IsBaseOnly(E) then
+        raise;
+      FutLogger.Exception('exception calling callback for ' + Repr, [],
+        ExcKw(E));
+    end;
   end;
-  if Assigned(FQueueLock) then
-  begin
-    FQueueLock.Free;
-    FQueueLock := nil;
+end;
+
+function TFuture.GetResult(Timeout: Double): TJsonValue;
+begin
+  FCondition.Acquire;
+  try
+    if StateIn(FUT_CANCELLED, FUT_CANCELLED_AND_NOTIFIED) then
+      raise ECancelledError.CreatePy('CancelledError', '')
+    else if FState = FUT_FINISHED then
+      Exit(GetResultInner);
+    FCondition.Wait(Timeout);
+    if StateIn(FUT_CANCELLED, FUT_CANCELLED_AND_NOTIFIED) then
+      raise ECancelledError.CreatePy('CancelledError', '')
+    else if FState = FUT_FINISHED then
+      Exit(GetResultInner)
+    else
+      raise EThreadingError.CreatePy('TimeoutError', '');
+  finally
+    FCondition.Release;
   end;
-  if Assigned(FQueueEvent) then
-  begin
-    FQueueEvent.Free;
-    FQueueEvent := nil;
+end;
+
+function TFuture.GetException(Timeout: Double): TFutExc;
+begin
+  FCondition.Acquire;
+  try
+    if StateIn(FUT_CANCELLED, FUT_CANCELLED_AND_NOTIFIED) then
+      raise ECancelledError.CreatePy('CancelledError', '')
+    else if FState = FUT_FINISHED then
+      Exit(FException);
+    FCondition.Wait(Timeout);
+    if StateIn(FUT_CANCELLED, FUT_CANCELLED_AND_NOTIFIED) then
+      raise ECancelledError.CreatePy('CancelledError', '')
+    else if FState = FUT_FINISHED then
+      Exit(FException)
+    else
+      raise EThreadingError.CreatePy('TimeoutError', '');
+  finally
+    FCondition.Release;
   end;
+end;
+
+function TFuture.SetRunningOrNotifyCancel: Boolean;
+var
+  I: Integer;
+begin
+  FCondition.Acquire;
+  try
+    if FState = FUT_CANCELLED then
+    begin
+      FState := FUT_CANCELLED_AND_NOTIFIED;
+      for I := 0 to FWaiters.Count - 1 do
+        TFutWaiter(FWaiters[I]).AddCancelled(Self);
+      Exit(False);
+    end
+    else if FState = FUT_PENDING then
+    begin
+      FState := FUT_RUNNING;
+      Exit(True);
+    end
+    else
+    begin
+      FutLogger.Critical('Future %s in unexpected state: %s',
+        [IntToStr(PtrUInt(Self)), FState]);
+      raise EThreadingError.CreatePy('RuntimeError',
+        'Future in unexpected state');
+    end;
+  finally
+    FCondition.Release;
+  end;
+end;
+
+procedure TFuture.SetResult(const AResult: TJsonValue);
+var
+  I: Integer;
+begin
+  FCondition.Acquire;
+  try
+    if StateIn(FUT_CANCELLED, FUT_CANCELLED_AND_NOTIFIED, FUT_FINISHED) then
+      raise EInvalidStateError.CreatePy('InvalidStateError',
+        FState + ': ' + Repr);
+    FResult := AResult;
+    FState := FUT_FINISHED;
+    for I := 0 to FWaiters.Count - 1 do
+      TFutWaiter(FWaiters[I]).AddResult(Self);
+    FCondition.NotifyAll;
+  finally
+    FCondition.Release;
+  end;
+  InvokeCallbacks;
+end;
+
+procedure TFuture.SetException(const APyType, AMessage: string);
+var
+  I: Integer;
+begin
+  FCondition.Acquire;
+  try
+    if StateIn(FUT_CANCELLED, FUT_CANCELLED_AND_NOTIFIED, FUT_FINISHED) then
+      raise EInvalidStateError.CreatePy('InvalidStateError',
+        FState + ': ' + Repr);
+    FException := ExcOf(APyType, AMessage);
+    FState := FUT_FINISHED;
+    for I := 0 to FWaiters.Count - 1 do
+      TFutWaiter(FWaiters[I]).AddException(Self);
+    FCondition.NotifyAll;
+  finally
+    FCondition.Release;
+  end;
+  InvokeCallbacks;
+end;
+
+procedure TFuture.SetException(E: TObject);
+var
+  Msg: string;
+begin
+  if E is Exception then
+    Msg := Exception(E).Message
+  else
+    Msg := '';
+  SetException(ThreadingPyTypeOf(E), Msg);
+end;
+
+{ ---- Executor ---- }
+
+function TFutExecutor.Submit(Fn: TFutFn;
+  const Args: array of TJsonValue): TFuture;
+var
+  Kw: TJsonValue;
+begin
+  Kw := JsonObject(nil, []);
+  Result := Submit(Fn, PyTuple(Args), Kw);
+end;
+
+function TFutExecutor.Submit(Fn: TFutFn; const Args: TJsonValue;
+  const Kwargs: TJsonValue): TFuture;
+begin
+  Result := nil;
+  raise EThreadingError.CreatePy('NotImplementedError', '');
+end;
+
+function TFutExecutor.Map(Fn: TFutFn; const Iterables: array of TJsonValue;
+  Timeout: Double; ChunkSize: Integer): TFutMapIterator;
+var
+  N, I, J: Integer;
+  Args: array of TJsonValue;
+  Fs: TFutureArray;
+begin
+  Result := TFutMapIterator.Create;
+  Result.FTimeout := Timeout;
+  if not IsNone(Timeout) then
+    Result.FEndTime := Timeout + MonoTime;
+  { zip(*iterables) }
+  N := -1;
+  for I := 0 to High(Iterables) do
+    if (N < 0) or (Length(Iterables[I].Items) < N) then
+      N := Length(Iterables[I].Items);
+  if N < 0 then
+    N := 0;
+  Fs := nil;
+  try
+    for J := 0 to N - 1 do
+    begin
+      Args := nil;
+      SetLength(Args, Length(Iterables));
+      for I := 0 to High(Iterables) do
+        Args[I] := Iterables[I].Items[J];
+      SetLength(Fs, Length(Fs) + 1);
+      Fs[High(Fs)] := Submit(Fn, Args);
+    end;
+  except
+    Result.FOwned := Fs;
+    Result.FStage := 2;
+    Result.Free;
+    raise;
+  end;
+  Result.FOwned := Fs;
+  { fs.reverse() happens in result_iterator }
+  SetLength(Result.FFs, Length(Fs));
+  for I := 0 to High(Fs) do
+    Result.FFs[I] := Fs[High(Fs) - I];
+end;
+
+procedure TFutExecutor.Shutdown(Wait: Boolean; CancelFutures: Boolean);
+begin
+end;
+
+{ ---- the map result_iterator ---- }
+
+destructor TFutMapIterator.Destroy;
+begin
+  { the futures belong to their executor }
+  Close;
   inherited Destroy;
 end;
 
-function TThreadPoolExecutor.IsShutdown: Boolean;
-begin
-  Result := FShutdown;
-end;
-
-function TThreadPoolExecutor.TakeItem(
-  out Item: TWorkItem): Boolean;
-begin
-  Result := False;
-  Item.Fut := nil;
-  Item.Task := nil;
-  Item.IntTask := nil;
-  Item.Arg := FutNull;
-  Item.IsIntTask := False;
-  while True do
-  begin
-    FQueueLock.Acquire;
-    try
-      if Length(FQueue) > 0 then
-      begin
-        Item := FQueue[0];
-        Delete(FQueue, 0, 1);
-        Exit(True);
-      end;
-      if FShutdown then
-        Exit(False);
-      FQueueEvent.ResetEvent;
-    finally
-      FQueueLock.Release;
-    end;
-    FQueueEvent.WaitFor(100);
-  end;
-end;
-
-function TThreadPoolExecutor.Submit(Task: TTaskFunc;
-  const Arg: TFutValue): TFuture;
+procedure TFutMapIterator.Finish;
 var
-  Item: TWorkItem;
-begin
-  Result := TFuture.Create;
-  Item.Fut := Result;
-  Item.Task := Task;
-  Item.IntTask := nil;
-  Item.IsIntTask := False;
-  Item.Arg := Arg;
-  FQueueLock.Acquire;
-  try
-    if FShutdown then
-    begin
-      Result.Free;
-      raise EFuturesError.Create(
-        'cannot schedule new futures after shutdown');
-    end;
-    SetLength(FQueue, Length(FQueue) + 1);
-    FQueue[High(FQueue)] := Item;
-  finally
-    FQueueLock.Release;
-  end;
-  FQueueEvent.SetEvent;
-end;
-
-function TThreadPoolExecutor.SubmitInt(Task: TIntTaskFunc;
-  Arg: Int64): TFuture;
-var
-  Item: TWorkItem;
-begin
-  Result := TFuture.Create;
-  Item.Fut := Result;
-  Item.Task := nil;
-  Item.IntTask := Task;
-  Item.IsIntTask := True;
-  Item.Arg := FutInt(Arg);
-  FQueueLock.Acquire;
-  try
-    if FShutdown then
-    begin
-      Result.Free;
-      raise EFuturesError.Create(
-        'cannot schedule new futures after shutdown');
-    end;
-    SetLength(FQueue, Length(FQueue) + 1);
-    FQueue[High(FQueue)] := Item;
-  finally
-    FQueueLock.Release;
-  end;
-  FQueueEvent.SetEvent;
-end;
-
-function TThreadPoolExecutor.MapTasks(Task: TTaskFunc;
-  const Args: array of TFutValue): TFutValueArray;
-var
-  Futs: array of TFuture;
-  I: Integer;
-begin
-  Result := nil;
-  SetLength(Futs, Length(Args));
-  for I := 0 to High(Args) do
-    Futs[I] := Submit(Task, Args[I]);
-  SetLength(Result, Length(Args));
-  for I := 0 to High(Args) do
-    Result[I] := Futs[I].GetResult(-1);
-  for I := 0 to High(Futs) do
-    Futs[I].Free;
-end;
-
-procedure TThreadPoolExecutor.Shutdown(Wait: Boolean = True;
-  CancelFutures: Boolean = False);
-var
-  Pending: TFutureArray;
-  I: Integer;
-begin
-  Pending := nil;
-  FQueueLock.Acquire;
-  try
-    if not FShutdown then
-    begin
-      FShutdown := True;
-      if CancelFutures then
-      begin
-        SetLength(Pending, Length(FQueue));
-        for I := 0 to High(FQueue) do
-          Pending[I] := FQueue[I].Fut;
-        FQueue := nil;
-      end;
-    end;
-  finally
-    FQueueLock.Release;
-  end;
-  FQueueEvent.SetEvent;
-  for I := 0 to High(Pending) do
-    Pending[I].Cancel;
-  if Wait and not FJoined then
-  begin
-    for I := 0 to High(FWorkers) do
-    begin
-      FWorkers[I].WaitFor;
-      FWorkers[I].Free;
-    end;
-    FWorkers := nil;
-    FJoined := True;
-  end;
-end;
-
-procedure TThreadPoolExecutor.Close;
-begin
-  Shutdown(True);
-end;
-
-{ ---- wait / as_completed ---- }
-
-function FutWait(const Futures: array of TFuture;
-  TimeoutSec: Double = -1;
-  ReturnWhen: Integer = ALL_COMPLETED): TWaitSets;
-var
-  Deadline, NowMs: QWord;
-  HasDeadline: Boolean;
-  I: Integer;
-  AnyDone, AnyExc, AllDone: Boolean;
   F: TFuture;
+begin
+  if FStage = 2 then
+    Exit;
+  FStage := 2;
+  for F in FFs do
+    F.Cancel;
+end;
 
-  procedure Snapshot;
-  var
-    SI: Integer;
-  begin
-    Result.Done := nil;
-    Result.NotDone := nil;
-    for SI := 0 to High(Futures) do
+function TFutMapIterator.Next(out V: TJsonValue): Boolean;
+var
+  F: TFuture;
+begin
+  V := JsonNull;
+  if FStage = 2 then
+    Exit(False);
+  FStage := 1;
+  try
+    if Length(FFs) > 0 then
     begin
-      if Futures[SI].IsDone then
-      begin
-        SetLength(Result.Done, Length(Result.Done) + 1);
-        Result.Done[High(Result.Done)] := Futures[SI];
-      end
+      F := FFs[High(FFs)];
+      SetLength(FFs, Length(FFs) - 1);
+      if IsNone(FTimeout) then
+        V := ResultOrCancel(F, FUT_NONE)
       else
-      begin
-        SetLength(Result.NotDone, Length(Result.NotDone) + 1);
-        Result.NotDone[High(Result.NotDone)] := Futures[SI];
-      end;
+        V := ResultOrCancel(F, FEndTime - MonoTime);
+      Exit(True);
     end;
+  except
+    Finish;
+    raise;
   end;
+  Finish;
+  Result := False;
+end;
 
+procedure TFutMapIterator.Close;
 begin
-  HasDeadline := TimeoutSec >= 0;
-  if HasDeadline then
-    Deadline := GetTickCount64 + QWord(Trunc(TimeoutSec * 1000))
-  else
-    Deadline := 0;
-  while True do
-  begin
-    Snapshot;
-    AnyDone := Length(Result.Done) > 0;
-    AllDone := Length(Result.NotDone) = 0;
-    AnyExc := False;
-    for I := 0 to High(Result.Done) do
+  if FStage = 1 then
+    Finish;
+  FStage := 2;
+end;
+
+{ ---- queue.SimpleQueue ---- }
+
+constructor TFutSimpleQueue.Create;
+begin
+  inherited Create;
+  FLock := TThrLock.Create;
+  FItems := TList.Create;
+  FCount := TThrSemaphore.Create(0);
+end;
+
+destructor TFutSimpleQueue.Destroy;
+begin
+  FCount.Free;
+  FItems.Free;
+  FLock.Free;
+  inherited Destroy;
+end;
+
+procedure TFutSimpleQueue.Put(Item: TObject);
+begin
+  FLock.Acquire;
+  try
+    FItems.Add(Item);
+  finally
+    FLock.Release;
+  end;
+  FCount.Release;
+end;
+
+function TakeHead(Q: TFutSimpleQueue): TObject;
+begin
+  Q.FLock.Acquire;
+  try
+    Result := TObject(Q.FItems[Q.FHead]);
+    Inc(Q.FHead);
+    if Q.FHead = Q.FItems.Count then
     begin
-      F := Result.Done[I];
-      if F.IsCancelled then
-        AnyExc := True
-      else if F.ExceptionInfo.ClassName <> '' then
-        AnyExc := True;
+      Q.FItems.Clear;
+      Q.FHead := 0;
     end;
-    if AllDone then
-      Break;
-    if (ReturnWhen = FIRST_COMPLETED) and AnyDone then
-      Break;
-    if (ReturnWhen = FIRST_EXCEPTION) and (AnyDone and AnyExc) then
-      Break;
-    if HasDeadline then
-    begin
-      NowMs := GetTickCount64;
-      if NowMs >= Deadline then
-        Break;
-    end;
-    Sleep(2);
+  finally
+    Q.FLock.Release;
   end;
 end;
 
-function FutAsCompleted(const Futures: array of TFuture;
-  TimeoutSec: Double = -1): TFutureArray;
-var
-  Deadline: QWord;
-  HasDeadline: Boolean;
-  Remaining: array of Boolean;
-  I, J, BestIdx: Integer;
-  BestSeq: Int64;
-  F: TFuture;
+function TFutSimpleQueue.Get: TObject;
 begin
-  Result := nil;
-  SetLength(Remaining, Length(Futures));
-  for I := 0 to High(Futures) do
-    Remaining[I] := True;
-  HasDeadline := TimeoutSec >= 0;
-  if HasDeadline then
-    Deadline := GetTickCount64 + QWord(Trunc(TimeoutSec * 1000))
-  else
-    Deadline := 0;
-  while True do
+  FCount.Acquire;
+  Result := TakeHead(Self);
+end;
+
+function TFutSimpleQueue.GetNowait(out Item: TObject): Boolean;
+begin
+  Item := nil;
+  Result := FCount.Acquire(False);
+  if Result then
+    Item := TakeHead(Self);
+end;
+
+function TFutSimpleQueue.Empty: Boolean;
+begin
+  Result := QSize = 0;
+end;
+
+function TFutSimpleQueue.QSize: Integer;
+begin
+  FLock.Acquire;
+  try
+    Result := FItems.Count - FHead;
+  finally
+    FLock.Release;
+  end;
+end;
+
+{ ---- thread.py module state ---- }
+
+type
+  TFutThreadQueue = record
+    Thread: TThrThread;
+    Queue: TFutSimpleQueue;
+  end;
+
+  TFutExitHook = class
+    procedure PythonExit;
+  end;
+
+var
+  ThreadsQueues: array of TFutThreadQueue;
+  GShutdown: Boolean = False;
+  GlobalShutdownLock: TThrLock = nil;
+  ExitHook: TFutExitHook = nil;
+  ExecutorCounter: Integer = 0;
+
+procedure TFutExitHook.PythonExit;
+var
+  Items: array of TFutThreadQueue;
+  I: Integer;
+begin
+  GlobalShutdownLock.Acquire;
+  try
+    GShutdown := True;
+    Items := Copy(ThreadsQueues);
+  finally
+    GlobalShutdownLock.Release;
+  end;
+  for I := 0 to High(Items) do
+    Items[I].Queue.Put(nil);
+  for I := 0 to High(Items) do
+    Items[I].Thread.Join;
+end;
+
+procedure AddThreadQueue(T: TThrThread; Q: TFutSimpleQueue);
+begin
+  GlobalShutdownLock.Acquire;
+  try
+    SetLength(ThreadsQueues, Length(ThreadsQueues) + 1);
+    ThreadsQueues[High(ThreadsQueues)].Thread := T;
+    ThreadsQueues[High(ThreadsQueues)].Queue := Q;
+  finally
+    GlobalShutdownLock.Release;
+  end;
+end;
+
+{ the weak-key entry goes with its thread }
+procedure DropThreadQueue(T: TThrThread);
+var
+  I, J: Integer;
+begin
+  GlobalShutdownLock.Acquire;
+  try
+    for I := High(ThreadsQueues) downto 0 do
+      if ThreadsQueues[I].Thread = T then
+      begin
+        for J := I to High(ThreadsQueues) - 1 do
+          ThreadsQueues[J] := ThreadsQueues[J + 1];
+        SetLength(ThreadsQueues, Length(ThreadsQueues) - 1);
+      end;
+  finally
+    GlobalShutdownLock.Release;
+  end;
+end;
+
+{ ---- _WorkItem ---- }
+
+constructor TFutWorkItem.Create(AFuture: TFuture; AFn: TFutFn;
+  const AArgs, AKwargs: TJsonValue);
+begin
+  inherited Create;
+  Future := AFuture;
+  Fn := AFn;
+  Args := AArgs;
+  Kwargs := AKwargs;
+end;
+
+procedure TFutWorkItem.Run;
+var
+  R: TJsonValue;
+begin
+  if not Future.SetRunningOrNotifyCancel then
+    Exit;
+  try
+    R := Fn(Args, Kwargs);
+  except
+    on E: TObject do
+    begin
+      Future.SetException(E);
+      Exit;
+    end;
+  end;
+  Future.SetResult(R);
+end;
+
+{ ---- _worker ---- }
+
+constructor TFutWorkerThread.CreateWorker(const AName: string;
+  AExecutor: TThreadPoolExecutor; AWorkQueue: TFutSimpleQueue;
+  AInitializer: TFutInitializer; const AInitArgs: TJsonValue);
+begin
+  inherited Create(AName);
+  FExecutor := AExecutor;
+  FWorkQueue := AWorkQueue;
+  FInitializer := AInitializer;
+  FInitArgs := AInitArgs;
+end;
+
+procedure TFutWorkerThread.Run;
+var
+  WorkItem: TObject;
+  Executor: TThreadPoolExecutor;
+begin
+  if Assigned(FInitializer) then
   begin
-    { collect all currently-done remaining futures in seq order }
+    try
+      FInitializer(FInitArgs);
+    except
+      on E: TObject do
+      begin
+        FutLogger.Critical('Exception in initializer:', [], ExcKw(E));
+        Executor := FExecutor;
+        if Executor <> nil then
+          Executor.InitializerFailed;
+        Exit;
+      end;
+    end;
+  end;
+  try
     while True do
     begin
-      BestIdx := -1;
-      BestSeq := 0;
-      for I := 0 to High(Futures) do
+      if not FWorkQueue.GetNowait(WorkItem) then
       begin
-        if Remaining[I] and Futures[I].IsDone then
-        begin
-          F := Futures[I];
-          if (BestIdx < 0) or (F.Seq < BestSeq) then
-          begin
-            BestIdx := I;
-            BestSeq := F.Seq;
-          end;
-        end;
+        Executor := FExecutor;
+        if Executor <> nil then
+          Executor.FIdleSemaphore.Release;
+        WorkItem := FWorkQueue.Get;
       end;
-      if BestIdx < 0 then
-        Break;
-      Remaining[BestIdx] := False;
-      SetLength(Result, Length(Result) + 1);
-      Result[High(Result)] := Futures[BestIdx];
+      if WorkItem <> nil then
+      begin
+        try
+          TFutWorkItem(WorkItem).Run;
+        finally
+          WorkItem.Free;
+        end;
+        Continue;
+      end;
+      Executor := FExecutor;
+      if GShutdown or (Executor = nil) or Executor.FShutdown then
+      begin
+        if Executor <> nil then
+          Executor.FShutdown := True;
+        FWorkQueue.Put(nil);
+        Exit;
+      end;
     end;
-    J := 0;
-    for I := 0 to High(Remaining) do
-      if Remaining[I] then
-        Inc(J);
-    if J = 0 then
-      Break;
-    if HasDeadline and (GetTickCount64 >= Deadline) then
-      raise EFutureTimeoutError.Create('');
-    Sleep(2);
+  except
+    on E: TObject do
+      FutLogger.Critical('Exception in worker', [], ExcKw(E));
   end;
 end;
 
+{ ---- ThreadPoolExecutor ---- }
+
+constructor TThreadPoolExecutor.Create(AMaxWorkers: Integer;
+  const AThreadNamePrefix: string; AInitializer: TFutInitializer);
+begin
+  Create(AMaxWorkers, AThreadNamePrefix, AInitializer, PyTuple([]));
+end;
+
+constructor TThreadPoolExecutor.Create(AMaxWorkers: Integer;
+  const AThreadNamePrefix: string; AInitializer: TFutInitializer;
+  const AInitArgs: TJsonValue);
+var
+  N: Integer;
+begin
+  inherited Create;
+  if AMaxWorkers = FUT_DEFAULT_WORKERS then
+  begin
+    N := TThread.ProcessorCount;
+    if N < 1 then
+      N := 1;
+    AMaxWorkers := N + 4;
+    if AMaxWorkers > 32 then
+      AMaxWorkers := 32;
+  end;
+  if AMaxWorkers <= 0 then
+    raise EThreadingError.CreatePy('ValueError',
+      'max_workers must be greater than 0');
+  FMaxWorkers := AMaxWorkers;
+  FWorkQueue := TFutSimpleQueue.Create;
+  FIdleSemaphore := TThrSemaphore.Create(0);
+  FThreads := TList.Create;
+  FFutures := TList.Create;
+  FBroken := '';
+  FShutdown := False;
+  FShutdownLock := TThrLock.Create;
+  if AThreadNamePrefix <> '' then
+    FThreadNamePrefix := AThreadNamePrefix
+  else
+  begin
+    FThreadNamePrefix := Format('ThreadPoolExecutor-%d', [ExecutorCounter]);
+    Inc(ExecutorCounter);
+  end;
+  FInitializer := AInitializer;
+  FInitArgs := PyTupleOf(AInitArgs);
+end;
+
+destructor TThreadPoolExecutor.Destroy;
+var
+  I: Integer;
+  O: TObject;
+begin
+  if FThreads <> nil then
+  begin
+    { the weakref callback puts None; then the threads end }
+    if FWorkQueue <> nil then
+    begin
+      Shutdown(True);
+    end;
+    for I := 0 to FThreads.Count - 1 do
+    begin
+      DropThreadQueue(TThrThread(FThreads[I]));
+      TObject(FThreads[I]).Free;
+    end;
+    FThreads.Free;
+  end;
+  if FWorkQueue <> nil then
+  begin
+    while FWorkQueue.GetNowait(O) do
+      O.Free;
+    FWorkQueue.Free;
+  end;
+  if FFutures <> nil then
+  begin
+    for I := 0 to FFutures.Count - 1 do
+      TObject(FFutures[I]).Free;
+    FFutures.Free;
+  end;
+  FIdleSemaphore.Free;
+  FShutdownLock.Free;
+  inherited Destroy;
+end;
+
+function TThreadPoolExecutor.Submit(Fn: TFutFn; const Args: TJsonValue;
+  const Kwargs: TJsonValue): TFuture;
+var
+  W: TFutWorkItem;
+begin
+  FShutdownLock.Acquire;
+  try
+    GlobalShutdownLock.Acquire;
+    try
+      if FBroken <> '' then
+        raise EBrokenThreadPool.CreatePy('BrokenThreadPool', FBroken);
+      if FShutdown then
+        raise EThreadingError.CreatePy('RuntimeError',
+          'cannot schedule new futures after shutdown');
+      if GShutdown then
+        raise EThreadingError.CreatePy('RuntimeError',
+          'cannot schedule new futures after interpreter shutdown');
+      Result := TFuture.Create;
+      FFutures.Add(Result);
+      W := TFutWorkItem.Create(Result, Fn, Args, Kwargs);
+      FWorkQueue.Put(W);
+      AdjustThreadCount;
+    finally
+      GlobalShutdownLock.Release;
+    end;
+  finally
+    FShutdownLock.Release;
+  end;
+end;
+
+procedure TThreadPoolExecutor.AdjustThreadCount;
+var
+  NumThreads: Integer;
+  ThreadName: string;
+  T: TFutWorkerThread;
+begin
+  { if idle threads are available, don't spin new threads }
+  if FIdleSemaphore.Acquire(True, 0) then
+    Exit;
+  NumThreads := FThreads.Count;
+  if NumThreads < FMaxWorkers then
+  begin
+    ThreadName := Format('%s_%d', [FThreadNamePrefix, NumThreads]);
+    T := TFutWorkerThread.CreateWorker(ThreadName, Self, FWorkQueue,
+      FInitializer, FInitArgs);
+    try
+      T.Start;
+    except
+      T.Free;
+      raise;
+    end;
+    FThreads.Add(T);
+    { _threads_queues is guarded by the global lock, which submit holds }
+    SetLength(ThreadsQueues, Length(ThreadsQueues) + 1);
+    ThreadsQueues[High(ThreadsQueues)].Thread := T;
+    ThreadsQueues[High(ThreadsQueues)].Queue := FWorkQueue;
+  end;
+end;
+
+procedure TThreadPoolExecutor.InitializerFailed;
+var
+  WorkItem: TObject;
+begin
+  FShutdownLock.Acquire;
+  try
+    FBroken := 'A thread initializer failed, the thread pool ' +
+      'is not usable anymore';
+    while FWorkQueue.GetNowait(WorkItem) do
+      if WorkItem <> nil then
+      begin
+        try
+          TFutWorkItem(WorkItem).Future.SetException('BrokenThreadPool',
+            FBroken);
+        finally
+          WorkItem.Free;
+        end;
+      end;
+  finally
+    FShutdownLock.Release;
+  end;
+end;
+
+procedure TThreadPoolExecutor.Shutdown(Wait: Boolean; CancelFutures: Boolean);
+var
+  WorkItem: TObject;
+  I: Integer;
+begin
+  FShutdownLock.Acquire;
+  try
+    FShutdown := True;
+    if CancelFutures then
+      { drain all work items from the queue, and then cancel their
+        associated futures }
+      while FWorkQueue.GetNowait(WorkItem) do
+        if WorkItem <> nil then
+        begin
+          try
+            TFutWorkItem(WorkItem).Future.Cancel;
+          finally
+            WorkItem.Free;
+          end;
+        end;
+    { send a wake-up to prevent threads calling FWorkQueue.Get
+      indefinitely }
+    FWorkQueue.Put(nil);
+  finally
+    FShutdownLock.Release;
+  end;
+  if Wait then
+    for I := 0 to FThreads.Count - 1 do
+      TThrThread(FThreads[I]).Join;
+end;
+
+function TThreadPoolExecutor.ThreadCount: Integer;
+begin
+  Result := FThreads.Count;
+end;
+
+function TThreadPoolExecutor.Thread(I: Integer): TThrThread;
+begin
+  Result := TThrThread(FThreads[I]);
+end;
+
+initialization
+  GlobalShutdownLock := TThrLock.Create;
+  ExitHook := TFutExitHook.Create;
+  ThreadingRegisterAtExit(@ExitHook.PythonExit);
+
+finalization
+  { after threading._shutdown has run the exit hook }
+  FreeAndNil(ExitHook);
 end.
