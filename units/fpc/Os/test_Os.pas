@@ -192,10 +192,10 @@ begin
   {$ENDIF}
   if IsDir then
   begin
+    OsChmod(P, $1C0);
     Names := OsListdir(P);
     for N in Names do
       RmTree(PL.Join([P, N]));
-    OsChmod(P, $1C0);
     OsRmdir(P);
   end
   else
