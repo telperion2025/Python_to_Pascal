@@ -1,33 +1,71 @@
 unit Threading;
 
-{ Threading - Pascal port of CPython 3.12 Lib/threading.py
-  subset over FPC TThread/SyncObjs: Thread, Lock, RLock,
-  Event, Condition, Semaphore/BoundedSemaphore, Barrier,
-  Timer, local, and the current/main/enumerate queries.
+{ Threading - Free Pascal translation of CPython 3.12 Lib/threading.py
+  (PSF-2.0; see NOTICE.md and LICENSE-PSF.txt), over the primitives of
+  Modules/_threadmodule.c that it imports from _thread.
 
-  Deviations:
-  - Targets are method pointers (procedure of object);
-    CPython callables/args tuples are represented by the
-    receiver object's state. Auto-generated thread names
-    are 'Thread-N' without CPython 3.12's target suffix.
-  - NativeId returns the FPC thread id cast to Int64
-    (CPython returns the OS thread id; equal on Linux,
-    a mach port number on Darwin in CPython).
-  - Thread exceptions are captured into the thread
-    object's ExceptionClass/ExceptionMessage properties
-    instead of being printed via threading.excepthook.
-  - stack_size is not supported (raises EThreadingError).
-  - Condition.wait releases/reacquires the underlying
-    lock with CPython's save/restore counts for RLock;
-    timeouts poll at 1 ms granularity internally for
-    Lock/RLock acquisition.
-  - ThreadLocal storage is keyed by thread identity and
-    retained after thread exit (a reused OS thread may
-    observe stale values; entries are not collected).
-  - Programs using this unit must list cthreads first
-    in their uses clause (FPC threading requirement, as
-    with the Futures unit).
-  - Text is byte strings (UTF-8 assumed for str). }
+  Translated from threading.py: RLock (the factory; the lock is
+  _thread.RLock, see below), Condition (wait, wait_for, notify,
+  notify_all with its waiter queue of allocated locks, _release_save /
+  _acquire_restore / _is_owned taken from the lock when it has them),
+  Semaphore, BoundedSemaphore, Event, Barrier (the filling / draining /
+  resetting / broken state machine), BrokenBarrierError, _newname,
+  the _active / _limbo registry under _active_limbo_lock, the shutdown
+  locks, Thread (__init__ with the "Thread-N (target)" names and
+  daemon inheritance, __repr__, start, run, _bootstrap_inner,
+  _set_tstate_lock, _stop, _delete, join, _wait_for_tstate_lock, name,
+  ident, native_id, is_alive, daemon), excepthook / __excepthook__ /
+  ExceptHookArgs and _make_invoke_excepthook, Timer, _MainThread,
+  _DummyThread, current_thread, active_count, enumerate, main_thread,
+  _register_atexit and _shutdown.
+
+  Translated from _threadmodule.c: lock (acquire with its argument
+  checks and messages, release, locked, repr), RLock (acquire,
+  release, _acquire_restore, _release_save, _is_owned, repr),
+  get_ident, get_native_id, stack_size, TIMEOUT_MAX, _set_sentinel
+  and _local (per-thread attribute dictionaries, dropped when their
+  thread ends).
+
+  Adaptations (see NOTICE.md):
+  - A thread's target is a method: TThrTarget (no arguments) or
+    TThrArgsTarget, which gets args and kwargs as TJsonValue (a tuple
+    marked with StringX.PyTuple and an object). The " (target)" name
+    suffix uses the method's published name (TObject.MethodName) or
+    the name given to the constructor; without either there is no
+    suffix, as for a callable without __name__. Subclasses override
+    Run, as in Python.
+  - Timeouts are Double seconds; THR_NONE stands for None. The values
+    are checked with _thread's messages (NaN, out of range, negative,
+    non-blocking with a timeout).
+  - Waiting is a critical section plus an RTL event per lock, with
+    millisecond waits rounded up; timed waits use a monotonic clock.
+  - start_new_thread is the RTL's BeginThread (its default stack size
+    when stack_size is 0) joined with WaitForThreadTerminate, not
+    Classes.TThread: FPC 3.2.2's TThread.WaitFor can spin for ever
+    when the thread finishes while the main thread waits (seen when
+    the process is pinned to one CPU).
+  - Condition accepts this unit's Lock and RLock only.
+  - Exceptions are EThreadingError with the Python class in PyType
+    (RuntimeError, ValueError, OverflowError, AttributeError,
+    AssertionError, threading.BrokenBarrierError, SystemExit). Another
+    exception raised by a target is reported by its class name.
+  - excepthook prints "Exception in thread NAME:" and the exception
+    line ("Type: message") to ThreadingStderr (nil = the process
+    stderr); Pascal has no Python traceback to print before it.
+    sys.excepthook, used when the hook itself fails, prints the same
+    exception line.
+  - ident and native_id are 0 while Python has None. get_native_id is
+    gettid() on Linux and the thread id elsewhere.
+  - local stores TJsonValue attributes (GetAttr/SetAttr/DelAttr/
+    HasAttr); subclasses with __init__ are not supported.
+  - Thread objects are freed by their owner after the thread ends;
+    freeing waits for the thread. _DummyThread objects belong to the
+    unit. _shutdown runs in the unit's finalization.
+  - Not ported: settrace/setprofile and their _all_threads and get
+    variants (no interpreter tracing), the deprecated camelCase
+    aliases, fork support (_after_fork, _at_fork_reinit), _dangling.
+  - Programs using this unit must list cthreads first in their uses
+    clause on UNIX (FPC requirement). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -35,1320 +73,2068 @@ unit Threading;
 interface
 
 uses
-  SysUtils, Classes, SyncObjs, PyTypes, Futures;
+  SysUtils, Classes, PyTypes, Json, StringX;
+
+const
+  { Python None for a timeout argument (any value below -1e299) }
+  THR_NONE = -1.0e300;
+  TIMEOUT_MAX = 9223372036.0;
 
 type
-  EThreadingError = class(Exception);
-  EThreadingValueError = class(Exception);
-  EBROKENBarrierError = class(EThreadingError);
-
-  TThreadTarget = procedure of object;
-
-  TThreadObj = class;
-
-  TThreadRunner = class(Classes.TThread)
-  private
-    FOwner: TThreadObj;
+  EThreadingError = class(Exception)
   public
-    constructor CreateForOwner(O: TThreadObj);
-    procedure Execute; override;
+    PyType: string;
+    constructor CreatePy(const APyType, AMsg: string);
   end;
+  { threading.BrokenBarrierError(RuntimeError) }
+  EBrokenBarrierError = class(EThreadingError);
 
-  TThreadObj = class
+  { _thread.lock (threading.Lock) }
+  TThrLock = class
   private
-    FName: string;
-    FDaemon: Boolean;
-    FTarget: TThreadTarget;
-    FHasTarget: Boolean;
-    FRunner: TThreadRunner;
-    FStarted: Boolean;
-    FIdent: Int64;
-    FNativeId: Int64;
-    FHasException: Boolean;
-    FExceptionClass: string;
-    FExceptionMessage: string;
-    FFinished: TEvent;
-    procedure SetDaemon(V: Boolean);
-    procedure ExecuteTarget;
-  public
-    constructor Create;
-    constructor CreateNamed(const AName: string);
-    constructor CreateWithTarget(ATarget: TThreadTarget;
-      const AName: string = '');
-    destructor Destroy; override;
-    procedure Run; virtual;
-    procedure Start;
-    function Join(TimeoutMs: Integer = -1): Boolean;
-    function IsAlive: Boolean;
-    property Name: string read FName write FName;
-    property Daemon: Boolean read FDaemon write SetDaemon;
-    function IsDaemon: Boolean;
-    property Ident: Int64 read FIdent;
-    property NativeId: Int64 read FNativeId;
-    property HasException: Boolean read FHasException;
-    property ExceptionClass: string read FExceptionClass;
-    property ExceptionMessage: string read FExceptionMessage;
-  end;
-
-  TTimer = class(TThreadObj)
-  private
-    FInterval: Double;
-    FTimerTarget: TThreadTarget;
-    FCancelEvent: TEvent;
-  public
-    constructor Create(IntervalSec: Double;
-      ATarget: TThreadTarget);
-    destructor Destroy; override;
-    procedure Run; override;
-    procedure Cancel;
-  end;
-
-type
-  TThreadObjArray = array of TThreadObj;
-
-function ThreadingCurrentThread: TThreadObj;
-function ThreadingMainThread: TThreadObj;
-function ThreadingGetIdent: Int64;
-function ThreadingActiveCount: Integer;
-function ThreadingEnumerate: TThreadObjArray;
-
-type
-  TLockObj = class
-  private
-    FCS: TCriticalSection;
-    FCount: Integer;
-    FOwner: Int64;
+    FCS: TRTLCriticalSection;
+    FEvent: PRTLEvent;
+    FLocked: Boolean;
   public
     constructor Create;
     destructor Destroy; override;
-    function Acquire(Blocking: Boolean = True;
-      TimeoutMs: Integer = -1): Boolean;
+    { Timeout -1 = unset (block), as in _thread }
+    function Acquire(Blocking: Boolean = True; Timeout: Double = -1): Boolean;
     procedure Release;
     function Locked: Boolean;
-    procedure Enter;
-    procedure Leave;
+    function Repr: string;
   end;
 
+  TThrRLockState = record
+    Count: QWord;
+    Owner: QWord;
+  end;
 
-  TRlockObj = class
+  { _thread.RLock (threading.RLock()) }
+  TThrRLock = class
   private
-    FCS: TCriticalSection;
-    FOwner: Int64;
-    FCount: Integer;
+    FLock: TThrLock;
+    FOwner: QWord;
+    FCount: QWord;
   public
     constructor Create;
     destructor Destroy; override;
-    function Acquire(Blocking: Boolean = True;
-      TimeoutMs: Integer = -1): Boolean;
+    function Acquire(Blocking: Boolean = True; Timeout: Double = -1): Boolean;
     procedure Release;
-    function Locked: Boolean;
+    procedure AcquireRestore(const State: TThrRLockState);
+    function ReleaseSave: TThrRLockState;
     function IsOwned: Boolean;
-    procedure Enter;
-    procedure Leave;
-    function ReleaseAllSave: Integer;
-    procedure AcquireRestore(Count: Integer);
+    function RecursionCount: QWord;
+    function Repr: string;
   end;
 
-  TThreadEvent = class
+  TThrPredicate = function: Boolean of object;
+
+  TThrCondition = class
   private
-    FEvent: TEvent;
+    FLock: TObject;          { TThrLock or TThrRLock }
+    FOwnsLock: Boolean;
+    FWaiters: array of TThrLock;
+    function ReleaseSave: TThrRLockState;
+    procedure AcquireRestore(const X: TThrRLockState);
+    procedure RemoveWaiter(W: TThrLock);
+  public
+    { ALock nil = a new RLock }
+    constructor Create(ALock: TObject = nil);
+    destructor Destroy; override;
+    function Acquire(Blocking: Boolean = True; Timeout: Double = -1): Boolean;
+    procedure Release;
+    function IsOwned: Boolean;
+    function Wait(Timeout: Double = THR_NONE): Boolean;
+    function WaitFor(Predicate: TThrPredicate;
+      Timeout: Double = THR_NONE): Boolean;
+    procedure Notify(N: Int64 = 1);
+    procedure NotifyAll;
+    function WaiterCount: Integer;
+    function Repr: string;
+    property Lock: TObject read FLock;
+  end;
+
+  TThrSemaphore = class
+  protected
+    FCond: TThrCondition;
+    FValue: Int64;
+  public
+    constructor Create(AValue: Int64 = 1);
+    destructor Destroy; override;
+    function Acquire(Blocking: Boolean = True;
+      Timeout: Double = THR_NONE): Boolean;
+    procedure Release(N: Int64 = 1); virtual;
+    function Repr: string; virtual;
+    property Value: Int64 read FValue;
+  end;
+
+  TThrBoundedSemaphore = class(TThrSemaphore)
+  private
+    FInitialValue: Int64;
+  public
+    constructor Create(AValue: Int64 = 1);
+    procedure Release(N: Int64 = 1); override;
+    function Repr: string; override;
+  end;
+
+  TThrEvent = class
+  private
+    FCond: TThrCondition;
+    FFlag: Boolean;
   public
     constructor Create;
     destructor Destroy; override;
     function IsSet: Boolean;
     procedure SetEvent;
     procedure Clear;
-    function Wait(TimeoutMs: Integer = -1): Boolean;
+    function Wait(Timeout: Double = THR_NONE): Boolean;
+    function Repr: string;
   end;
 
-  TConditionObj = class
-  private
-    FLock: TRlockObj;
-    FOwnLock: Boolean;
-    FPlainLock: TLockObj;
-    FUsePlain: Boolean;
-    FWaiters: array of TEvent;
-    FCS: TCriticalSection;
-    function ReleaseAll: Integer;
-    procedure AcquireRestore(Count: Integer);
-  public
-    constructor Create; overload;
-    constructor CreateWithRLock(L: TRlockObj);
-    constructor CreateWithLock(L: TLockObj);
-    destructor Destroy; override;
-    function Acquire(Blocking: Boolean = True;
-      TimeoutMs: Integer = -1): Boolean;
-    procedure Release;
-    function Wait(TimeoutMs: Integer = -1): Boolean;
-    procedure Notify(Num: Integer = 1);
-    procedure NotifyAll;
-  end;
+  TThrAction = procedure of object;
 
-  TSemaphoreObj = class
+  TThrBarrier = class
   private
-    FCS: TCriticalSection;
-    FEvent: TEvent;
-    FCount: Integer;
-    FInitial: Integer;
-    FBounded: Boolean;
+    FCond: TThrCondition;
+    FAction: TThrAction;
+    FTimeout: Double;
+    FParties: Int64;
+    FState: Integer;  { 0 filling, 1 draining, -1 resetting, -2 broken }
+    FCount: Int64;
+    procedure Enter;
+    procedure DoRelease;
+    function StateNotFilling: Boolean;
+    procedure DoWait(Timeout: Double);
+    procedure DoExit;
+    procedure DoBreak;
   public
-    constructor Create(InitialValue: Integer = 1;
-      Bounded: Boolean = False);
+    constructor Create(AParties: Int64; AAction: TThrAction = nil;
+      ATimeout: Double = THR_NONE);
     destructor Destroy; override;
-    function Acquire(Blocking: Boolean = True;
-      TimeoutMs: Integer = -1): Boolean;
-    procedure Release;
-  end;
-
-  TBarrier = class
-  private
-    FParties: Integer;
-    FCount: Integer;
-    FGeneration: Integer;
-    FState: Integer;
-    FAction: TThreadTarget;
-    FTimeoutMs: Integer;
-    FCond: TConditionObj;
-    procedure BreakInternal;
-    procedure ExitInternal;
-  public
-    constructor Create(Parties: Integer;
-      Action: TThreadTarget = nil;
-      TimeoutMs: Integer = -1);
-    destructor Destroy; override;
-    function Wait(TimeoutMs: Integer = -1): Integer;
+    function Wait(Timeout: Double = THR_NONE): Int64;
     procedure Reset;
     procedure Abort;
-    property Parties: Integer read FParties;
-    function NWaiting: Integer;
+    function Parties: Int64;
+    function NWaiting: Int64;
     function Broken: Boolean;
+    function Repr: string;
   end;
 
-  TThreadLocalObj = class
+  TThrTarget = procedure of object;
+  TThrArgsTarget = procedure(const Args, Kwargs: TJsonValue) of object;
+  TThrDaemon = (tdInherit, tdFalse, tdTrue);
+
+  TThrThread = class;
+
+  { The OS thread behind a started Thread: _thread.start_new_thread over
+    the RTL's BeginThread, joined with WaitForThreadTerminate (not
+    Classes.TThread, whose WaitFor can miss its Finished flag and spin
+    for ever when the thread ends while it waits, as seen on one CPU) }
+  TThrRunner = class
   private
-    FKeys: TStringArray;
-    FValues: array of TFutValue;
-    FOwners: array of Int64;
-    FCS: TCriticalSection;
-    function FindSlot(Owner: Int64;
-      const Name: string): Integer;
+    FOwner: TThrThread;
+    FHandle: TThreadID;
+    FJoined: Boolean;
+    procedure Execute;
+  public
+    constructor CreateFor(AOwner: TThrThread; AStackSize: SizeUInt);
+    procedure WaitFor;
+    destructor Destroy; override;
+  end;
+
+  TThrExceptHookArgs = record
+    ExcType: string;        { the Python class name }
+    ExcMessage: string;     { str(exc_value) }
+    ExcValue: Exception;    { nil when there is none }
+    Thread: TThrThread;     { nil = None }
+  end;
+  TThrExceptHook = procedure(const Args: TThrExceptHookArgs);
+
+  TThrThread = class
+  private
+    FTarget: TThrTarget;
+    FArgsTarget: TThrArgsTarget;
+    FArgs, FKwargs: TJsonValue;
+    FName: string;
+    FDaemonic: Boolean;
+    FIdent: QWord;
+    FNativeId: Int64;
+    FTStateLock: TThrLock;   { _tstate_lock (None = nil) }
+    FSentinel: TThrLock;     { the lock _set_sentinel made }
+    FStarted: TThrEvent;
+    FIsStopped: Boolean;
+    FOldExceptHook: TThrExceptHook;
+    FRunner: TThrRunner;
+    procedure Init(const AName: string; ADaemon: TThrDaemon;
+      const ATargetName: string; HasTarget: Boolean);
+    procedure SetName(const AName: string);
+    procedure SetDaemon(ADaemon: Boolean);
+    procedure Bootstrap;
+    procedure BootstrapInner;
+    procedure InvokeExceptHook(E: TObject);
+  protected
+    procedure SetIdent;
+    procedure SetNativeId;
+    procedure SetTStateLock;
+    procedure Stop; virtual;
+    procedure Delete;
+    procedure WaitForTStateLock(Block: Boolean = True; Timeout: Double = -1);
+    function PyClassName: string; virtual;
+  public
+    { Thread() for subclasses that override Run }
+    constructor Create(const AName: string = '';
+      ADaemon: TThrDaemon = tdInherit);
+    constructor CreateTarget(ATarget: TThrTarget; const AName: string = '';
+      ADaemon: TThrDaemon = tdInherit; const ATargetName: string = '');
+    constructor CreateArgs(ATarget: TThrArgsTarget; const AArgs,
+      AKwargs: TJsonValue; const AName: string = '';
+      ADaemon: TThrDaemon = tdInherit; const ATargetName: string = '');
+    destructor Destroy; override;
+    function Repr: string;
+    procedure Start;
+    procedure Run; virtual;
+    procedure Join(Timeout: Double = THR_NONE); virtual;
+    function IsAlive: Boolean; virtual;
+    property Name: string read FName write SetName;
+    property Daemon: Boolean read FDaemonic write SetDaemon;
+    property Ident: QWord read FIdent;
+    property NativeId: Int64 read FNativeId;
+  end;
+  TThrThreadArray = array of TThrThread;
+
+  TThrTimer = class(TThrThread)
+  private
+    FInterval: Double;
+    FFunction: TThrTarget;
+    FArgsFunction: TThrArgsTarget;
+    FTimerArgs, FTimerKwargs: TJsonValue;
+    FFinished: TThrEvent;
+  public
+    constructor CreateTimer(AInterval: Double; AFunction: TThrTarget);
+    constructor CreateTimerArgs(AInterval: Double; AFunction: TThrArgsTarget;
+      const AArgs, AKwargs: TJsonValue);
+    destructor Destroy; override;
+    procedure Cancel;
+    procedure Run; override;
+    function PyClassName: string; override;
+    property Interval: Double read FInterval write FInterval;
+    property Finished: TThrEvent read FFinished;
+  end;
+
+  TThrMainThread = class(TThrThread)
+  public
+    constructor CreateMain;
+    function PyClassName: string; override;
+  end;
+
+  TThrDummyThread = class(TThrThread)
+  protected
+    procedure Stop; override;
+  public
+    constructor CreateDummy;
+    function IsAlive: Boolean; override;
+    procedure Join(Timeout: Double = THR_NONE); override;
+    function PyClassName: string; override;
+  end;
+
+  { _thread._local }
+  TThrLocal = class
+  private
+    FIdents: array of QWord;
+    FNames: array of TStringArray;
+    FValues: array of array of TJsonValue;
+    function Slot(AddIt: Boolean): Integer;
+    procedure Drop(AIdent: QWord);
   public
     constructor Create;
     destructor Destroy; override;
-    procedure SetValue(const Name: string;
-      const V: TFutValue);
-    function GetValue(const Name: string;
-      out V: TFutValue): Boolean;
-    function HasValue(const Name: string): Boolean;
-    procedure DelValue(const Name: string);
+    function GetAttr(const AName: string): TJsonValue;
+    procedure SetAttr(const AName: string; const V: TJsonValue);
+    procedure DelAttr(const AName: string);
+    function HasAttr(const AName: string): Boolean;
   end;
+
+var
+  { threading.excepthook (nil = None) }
+  ThreadingExceptHook: TThrExceptHook = nil;
+  { where the hooks print (sys.stderr); nil = the process stderr }
+  ThreadingStderr: TStream = nil;
+
+function ThreadingGetIdent: QWord;
+function ThreadingGetNativeId: Int64;
+function ThreadingCurrentThread: TThrThread;
+function ThreadingMainThread: TThrThread;
+function ThreadingActiveCount: Integer;
+function ThreadingEnumerate: TThrThreadArray;
+{ stack_size() and stack_size(size) }
+function ThreadingStackSize: Int64; overload;
+function ThreadingStackSize(Size: Int64): Int64; overload;
+procedure ThreadingDefaultExceptHook(const Args: TThrExceptHookArgs);
+procedure ThreadingRegisterAtExit(Proc: TThrTarget);
+procedure ThreadingShutdown;
+function ThreadingPyTypeOf(E: TObject): string;
 
 implementation
 
 uses
-  StringX;
+  {$IFDEF UNIX}BaseUnix,{$ENDIF}
+  {$IFDEF WINDOWS}Windows,{$ENDIF}
+  Math;
 
-{ ---- registry ---- }
+{$IFDEF LINUX}
+function c_syscall(N: clong): clong; cdecl; varargs;
+  external 'c' name 'syscall';
+{$ENDIF}
 
-var
-  GEventCounter: LongWord = 0;
-
-function NewNamedEvent: TEvent;
-var
-  Idx: LongWord;
-  Nm: string;
+constructor EThreadingError.CreatePy(const APyType, AMsg: string);
 begin
-  Idx := InterlockedIncrement(GEventCounter);
-  Nm := 'fpc_threading_' + IntToStr(Idx) + '_' +
-    IntToStr(Int64(GetTickCount64 and $FFFFFF));
-  Result := TEvent.Create(nil, True, False, Nm);
+  inherited Create(AMsg);
+  PyType := APyType;
 end;
 
-var
-  GMainFPThread: Classes.TThread = nil;
-  GRegCS: TCriticalSection = nil;
-  GThreads: array of TThreadObj;
-  GCounter: Integer = 0;
-  GMainThread: TThreadObj = nil;
-
-function CurrentThreadKey: Int64;
+{ a timeout argument that stands for None (THR_NONE) }
+function IsNone(T: Double): Boolean; inline;
 begin
-  Result := Int64(PtrUInt(Classes.TThread.CurrentThread));
+  Result := T < -1.0e299;
 end;
 
-procedure RegistryAdd(T: TThreadObj);
+procedure PyRaise(const PyType, Msg: string);
 begin
-  SetLength(GThreads, System.Length(GThreads) + 1);
-  GThreads[High(GThreads)] := T;
+  raise EThreadingError.CreatePy(PyType, Msg);
 end;
 
-procedure RegistryRemove(T: TThreadObj);
-var
-  I: Integer;
+function ThreadingPyTypeOf(E: TObject): string;
 begin
-  for I := 0 to High(GThreads) do
-    if GThreads[I] = T then
-    begin
-      if I < High(GThreads) then
-        Move(GThreads[I + 1], GThreads[I],
-          (System.Length(GThreads) - I - 1) *
-          SizeOf(TThreadObj));
-      SetLength(GThreads, System.Length(GThreads) - 1);
-      Exit;
-    end;
+  if E is EThreadingError then
+    Result := EThreadingError(E).PyType
+  else
+    Result := E.ClassName;
 end;
 
-function RegistryFindByKey(Key: Int64): TThreadObj;
-var
-  I: Integer;
+function AddrOf(O: TObject): string;
 begin
-  Result := nil;
-  for I := 0 to High(GThreads) do
-    if GThreads[I].FIdent = Key then
-      Exit(GThreads[I]);
+  Result := '0x' + LowerCase(IntToHex(PtrUInt(O), 1));
 end;
 
-function ThreadingMainThread: TThreadObj;
+procedure StderrWrite(const S: string);
 begin
-  if GMainThread = nil then
+  if S = '' then
+    Exit;
+  if ThreadingStderr <> nil then
+    ThreadingStderr.WriteBuffer(S[1], Length(S))
+  else
   begin
-    GMainThread := TThreadObj.CreateNamed('MainThread');
-    GMainThread.FDaemon := False;
-    GMainThread.FIdent := CurrentThreadKey;
-    GMainThread.FNativeId := GMainThread.FIdent;
-    GMainThread.FStarted := True;
+    Write(ErrOutput, S);
+    Flush(ErrOutput);
   end;
-  Result := GMainThread;
 end;
 
-function ThreadingCurrentThread: TThreadObj;
+{ ---- time ---- }
+
+function MonoTime: Double;
+begin
+  Result := GetTickCount64 / 1000.0;
+end;
+
+{ ---- _thread ---- }
+
+function ThreadingGetIdent: QWord;
+begin
+  Result := QWord(PtrUInt(GetCurrentThreadId));
+end;
+
+function ThreadingGetNativeId: Int64;
+begin
+{$IFDEF LINUX}
+  {$IFDEF CPUX86_64}
+  Result := c_syscall(186);
+  {$ELSE}
+  {$IFDEF CPUAARCH64}
+  Result := c_syscall(178);
+  {$ELSE}
+  Result := Int64(PtrUInt(GetCurrentThreadId));
+  {$ENDIF}
+  {$ENDIF}
+{$ELSE}
+  Result := Int64(PtrUInt(GetCurrentThreadId));
+{$ENDIF}
+end;
+
+{ lock_acquire_parse_args: microseconds to wait, -1 = forever }
+function ParseAcquire(Blocking: Boolean; Timeout: Double): Int64;
 var
-  Key: Int64;
-  T: TThreadObj;
+  Ns: Double;
 begin
-  Key := CurrentThreadKey;
-  if (GMainThread <> nil) and (GMainThread.FIdent = Key) then
-    Exit(GMainThread);
-  if Classes.TThread.CurrentThread = GMainFPThread then
-    Exit(ThreadingMainThread);
-  GRegCS.Acquire;
-  try
-    T := RegistryFindByKey(Key);
-  finally
-    GRegCS.Release;
-  end;
-  if T <> nil then
-    Exit(T);
-  { unregistered thread (not started through this unit):
-    return a transient wrapper (documented) }
-  Result := TThreadObj.Create;
-  Result.FName := 'Thread';
-  Result.FIdent := Key;
-  Result.FNativeId := Key;
-  Result.FStarted := True;
+  if IsNan(Timeout) then
+    PyRaise('ValueError', 'Invalid value NaN (not a number)');
+  Ns := Timeout * 1e9;
+  if not ((Ns >= -9.223372036854775808e18) and
+    (Ns < 9.223372036854775808e18)) then
+    PyRaise('OverflowError', 'timestamp out of range for platform time_t');
+  if (not Blocking) and (Timeout <> -1) then
+    PyRaise('ValueError', 'can''t specify a timeout for a non-blocking call');
+  if (Timeout < 0) and (Timeout <> -1) then
+    PyRaise('ValueError', 'timeout value must be positive');
+  if not Blocking then
+    Result := 0
+  else if Timeout = -1 then
+    Result := -1
+  else
+    { _PyTime_ROUND_TIMEOUT rounds up }
+    Result := Ceil(Timeout * 1e6);
 end;
 
-function ThreadingGetIdent: Int64;
-begin
-  Result := ThreadingCurrentThread.Ident;
-end;
-
-function ThreadingActiveCount: Integer;
-var
-  I: Integer;
-begin
-  Result := 0;
-  GRegCS.Acquire;
-  try
-    for I := 0 to High(GThreads) do
-      if GThreads[I].IsAlive then
-        Inc(Result);
-  finally
-    GRegCS.Release;
-  end;
-  if (GMainThread <> nil) then
-    Inc(Result);
-end;
-
-function ThreadingEnumerate: TThreadObjArray;
-begin
-  Result := nil;
-  GRegCS.Acquire;
-  try
-    SetLength(Result, System.Length(GThreads) + 1);
-    Result[0] := ThreadingMainThread;
-    if System.Length(GThreads) > 0 then
-      Move(GThreads[0], Result[1],
-        System.Length(GThreads) * SizeOf(TThreadObj));
-  finally
-    GRegCS.Release;
-  end;
-end;
-
-{ ---- TThreadObj ---- }
-
-constructor TThreadRunner.CreateForOwner(O: TThreadObj);
-begin
-  inherited Create(True);
-  FOwner := O;
-  FreeOnTerminate := False;
-end;
-
-procedure TThreadRunner.Execute;
-begin
-  FOwner.ExecuteTarget;
-end;
-
-constructor TThreadObj.Create;
-begin
-  CreateNamed('');
-end;
-
-constructor TThreadObj.CreateNamed(const AName: string);
-var
-  Cur: TThreadObj;
+constructor TThrLock.Create;
 begin
   inherited Create;
-  if AName <> '' then
-    FName := AName
-  else
-  begin
-    GCounter := GCounter + 1;
-    FName := Format('Thread-%d', [GCounter]);
-  end;
-  if Classes.TThread.CurrentThread = GMainFPThread then
-    FDaemon := False
-  else
-  begin
-    FDaemon := False;
-    GRegCS.Acquire;
-    try
-      Cur := RegistryFindByKey(CurrentThreadKey);
-      if Cur <> nil then
-        FDaemon := Cur.FDaemon;
-    finally
-      GRegCS.Release;
-    end;
-  end;
-  FTarget := nil;
-  FHasTarget := False;
-  FRunner := nil;
-  FStarted := False;
-  FIdent := 0;
-  FNativeId := 0;
-  FHasException := False;
-  FExceptionClass := '';
-  FExceptionMessage := '';
-  FFinished := NewNamedEvent;
+  InitCriticalSection(FCS);
+  FEvent := RTLEventCreate;
 end;
 
-constructor TThreadObj.CreateWithTarget(
-  ATarget: TThreadTarget;
-  const AName: string = '');
+destructor TThrLock.Destroy;
 begin
-  CreateNamed(AName);
-  FTarget := ATarget;
-  FHasTarget := True;
-end;
-
-destructor TThreadObj.Destroy;
-begin
-  try
-    if FRunner <> nil then
-    begin
-      if IsAlive then
-        Join(-1);
-      FRunner.Free;
-    end;
-  except
-    on E: Exception do
-      ;
-  end;
-  FFinished.Free;
+  RTLEventDestroy(FEvent);
+  DoneCriticalSection(FCS);
   inherited Destroy;
 end;
 
-procedure TThreadObj.SetDaemon(V: Boolean);
+function TryTake(L: TThrLock): Boolean;
 begin
-  if FStarted then
-    raise EThreadingError.Create(
-      'cannot set daemon status of active thread');
-  FDaemon := V;
-end;
-
-function TThreadObj.IsDaemon: Boolean;
-begin
-  Result := FDaemon;
-end;
-
-procedure TThreadObj.ExecuteTarget;
-begin
+  EnterCriticalSection(L.FCS);
   try
-    Run;
-  except
-    on E: Exception do
-    begin
-      FHasException := True;
-      FExceptionClass := E.ClassName;
-      FExceptionMessage := E.Message;
-    end;
-  end;
-  FFinished.SetEvent;
-  GRegCS.Acquire;
-  try
-    RegistryRemove(Self);
+    Result := not L.FLocked;
+    if Result then
+      L.FLocked := True;
   finally
-    GRegCS.Release;
+    LeaveCriticalSection(L.FCS);
   end;
 end;
 
-procedure TThreadObj.Run;
-begin
-  if FHasTarget then
-    FTarget;
-end;
-
-procedure TThreadObj.Start;
-begin
-  if FStarted then
-    raise EThreadingError.Create(
-      'threads can only be started once');
-  FStarted := True;
-  FRunner := TThreadRunner.CreateForOwner(Self);
-  FIdent := Int64(FRunner.ThreadID);
-  FNativeId := FIdent;
-  GRegCS.Acquire;
-  try
-    RegistryAdd(Self);
-  finally
-    GRegCS.Release;
-  end;
-  FRunner.Start;
-end;
-
-function TThreadObj.IsAlive: Boolean;
-begin
-  Result := FStarted and
-    (FFinished.WaitFor(0) <> wrSignaled);
-end;
-
-function TThreadObj.Join(TimeoutMs: Integer = -1): Boolean;
+{ acquire_timed: Us -1 waits forever, 0 tries once }
+function AcquireTimed(L: TThrLock; Us: Int64): Boolean;
 var
-  WR: TWaitResult;
+  Deadline, Left: Double;
+  Ms: Int64;
 begin
-  if not FStarted then
+  if TryTake(L) then
     Exit(True);
-  if TimeoutMs < 0 then
-    WR := FFinished.WaitFor(INFINITE)
-  else
-    WR := FFinished.WaitFor(Cardinal(TimeoutMs));
-  Result := WR = wrSignaled;
-end;
-
-{ ---- Timer ---- }
-
-constructor TTimer.Create(IntervalSec: Double;
-  ATarget: TThreadTarget);
-begin
-  inherited CreateWithTarget(ATarget);
-  FInterval := IntervalSec;
-  FTimerTarget := ATarget;
-  FCancelEvent := NewNamedEvent;
-end;
-
-destructor TTimer.Destroy;
-begin
-  Cancel;
-  inherited Destroy;
-  FCancelEvent.Free;
-end;
-
-procedure TTimer.Run;
-var
-  Ms: Cardinal;
-  WR: TWaitResult;
-begin
-  Ms := Cardinal(Round(FInterval * 1000));
-  WR := FCancelEvent.WaitFor(Ms);
-  if (WR <> wrSignaled) and (FTimerTarget <> nil) then
-    FTimerTarget;
-end;
-
-procedure TTimer.Cancel;
-begin
-  if FCancelEvent <> nil then
-    FCancelEvent.SetEvent;
-end;
-
-{ ---- Lock ---- }
-
-constructor TLockObj.Create;
-begin
-  inherited Create;
-  FCS := TCriticalSection.Create;
-  FCount := 0;
-  FOwner := 0;
-end;
-
-destructor TLockObj.Destroy;
-begin
-  FCS.Free;
-  inherited Destroy;
-end;
-
-function TLockObj.Acquire(Blocking: Boolean = True;
-  TimeoutMs: Integer = -1): Boolean;
-var
-  Deadline: UInt64;
-  Me: Int64;
-begin
-  Me := CurrentThreadKey;
-  if FOwner = Me then
-  begin
-    { CPython Lock is not recursive: same-thread
-      re-acquire blocks (or times out) }
-    if not Blocking then
-      Exit(False);
-    if TimeoutMs < 0 then
-    begin
-      while True do
-        Sleep(1);
-    end;
-    Deadline := GetTickCount64 + Cardinal(TimeoutMs);
-    while GetTickCount64 < Deadline do
-      Sleep(1);
+  if Us = 0 then
     Exit(False);
-  end;
-  if not Blocking then
-  begin
-    Result := FCS.TryEnter;
-    if Result then
-    begin
-      FOwner := Me;
-      Inc(FCount);
-    end;
-    Exit;
-  end;
-  if TimeoutMs < 0 then
-  begin
-    FCS.Acquire;
-    FOwner := Me;
-    Inc(FCount);
-    Exit(True);
-  end;
-  Deadline := GetTickCount64 + Cardinal(TimeoutMs);
+  Deadline := MonoTime + Us / 1e6;
   while True do
   begin
-    if FCS.TryEnter then
+    if Us < 0 then
+      Ms := 1000
+    else
     begin
-      FOwner := Me;
-      Inc(FCount);
+      Left := Deadline - MonoTime;
+      if Left <= 0 then
+        Exit(TryTake(L));
+      Ms := Ceil(Left * 1000);
+      if Ms > 1000 then
+        Ms := 1000;
+      if Ms < 1 then
+        Ms := 1;
+    end;
+    RTLEventWaitFor(L.FEvent, Ms);
+    if TryTake(L) then
       Exit(True);
-    end;
-    if GetTickCount64 >= Deadline then
-      Exit(False);
-    Sleep(1);
   end;
 end;
 
-procedure TLockObj.Release;
+function TThrLock.Acquire(Blocking: Boolean; Timeout: Double): Boolean;
 begin
-  if FCount = 0 then
-    raise EThreadingError.Create(
-      'release unlocked lock');
-  Dec(FCount);
-  if FCount = 0 then
-    FOwner := 0;
-  FCS.Release;
+  Result := AcquireTimed(Self, ParseAcquire(Blocking, Timeout));
 end;
 
-function TLockObj.Locked: Boolean;
+procedure TThrLock.Release;
 begin
-  Result := FCount > 0;
-end;
-
-procedure TLockObj.Enter;
-begin
-  Acquire(True, -1);
-end;
-
-procedure TLockObj.Leave;
-begin
-  Release;
-end;
-
-{ ---- RLock ---- }
-
-constructor TRlockObj.Create;
-begin
-  inherited Create;
-  FCS := TCriticalSection.Create;
-  FOwner := 0;
-  FCount := 0;
-end;
-
-destructor TRlockObj.Destroy;
-begin
-  FCS.Free;
-  inherited Destroy;
-end;
-
-function TRlockObj.Acquire(Blocking: Boolean = True;
-  TimeoutMs: Integer = -1): Boolean;
-var
-  Me: Int64;
-  Deadline: UInt64;
-begin
-  Me := CurrentThreadKey;
-  if FOwner = Me then
-  begin
-    Inc(FCount);
-    Exit(True);
+  EnterCriticalSection(FCS);
+  try
+    if not FLocked then
+      PyRaise('RuntimeError', 'release unlocked lock');
+    FLocked := False;
+  finally
+    LeaveCriticalSection(FCS);
   end;
-  if not Blocking then
-  begin
-    Result := FCS.TryEnter;
-    if Result then
-    begin
-      FOwner := Me;
-      FCount := 1;
-    end;
-    Exit;
-  end;
-  if TimeoutMs < 0 then
-  begin
-    FCS.Acquire;
-    FOwner := Me;
-    FCount := 1;
-    Exit(True);
-  end;
-  Deadline := GetTickCount64 + Cardinal(TimeoutMs);
-  while True do
-  begin
-    if FCS.TryEnter then
-    begin
-      FOwner := Me;
-      FCount := 1;
-      Exit(True);
-    end;
-    if GetTickCount64 >= Deadline then
-      Exit(False);
-    Sleep(1);
-  end;
+  RTLEventSetEvent(FEvent);
 end;
 
-procedure TRlockObj.Release;
+function TThrLock.Locked: Boolean;
 begin
-  if FOwner <> CurrentThreadKey then
-    raise EThreadingError.Create(
-      'cannot release un-acquired lock');
-  Dec(FCount);
-  if FCount = 0 then
-  begin
-    FOwner := 0;
-    FCS.Release;
-  end;
+  EnterCriticalSection(FCS);
+  Result := FLocked;
+  LeaveCriticalSection(FCS);
 end;
 
-function TRlockObj.Locked: Boolean;
+function TThrLock.Repr: string;
 begin
-  Result := FCount > 0;
-end;
-
-function TRlockObj.IsOwned: Boolean;
-begin
-  Result := FOwner = CurrentThreadKey;
-end;
-
-procedure TRlockObj.Enter;
-begin
-  Acquire(True, -1);
-end;
-
-procedure TRlockObj.Leave;
-begin
-  Release;
-end;
-
-function TRlockObj.ReleaseAllSave: Integer;
-begin
-  Result := FCount;
-  if FCount > 0 then
-  begin
-    FOwner := 0;
-    FCount := 0;
-    FCS.Release;
-  end;
-end;
-
-procedure TRlockObj.AcquireRestore(Count: Integer);
-begin
-  if Count > 0 then
-  begin
-    FCS.Acquire;
-    FOwner := CurrentThreadKey;
-    FCount := Count;
-  end;
-end;
-
-{ ---- Event ---- }
-
-constructor TThreadEvent.Create;
-begin
-  inherited Create;
-  FEvent := NewNamedEvent;
-end;
-
-destructor TThreadEvent.Destroy;
-begin
-  FEvent.Free;
-  inherited Destroy;
-end;
-
-function TThreadEvent.IsSet: Boolean;
-begin
-  Result := FEvent.WaitFor(0) = wrSignaled;
-end;
-
-procedure TThreadEvent.SetEvent;
-begin
-  FEvent.SetEvent;
-end;
-
-procedure TThreadEvent.Clear;
-begin
-  FEvent.ResetEvent;
-end;
-
-function TThreadEvent.Wait(TimeoutMs: Integer = -1): Boolean;
-begin
-  if TimeoutMs < 0 then
-    Result := FEvent.WaitFor(INFINITE) = wrSignaled
+  if Locked then
+    Result := '<locked'
   else
-    Result := FEvent.WaitFor(Cardinal(TimeoutMs)) = wrSignaled;
+    Result := '<unlocked';
+  Result := Result + ' _thread.lock object at ' + AddrOf(Self) + '>';
+end;
+
+constructor TThrRLock.Create;
+begin
+  inherited Create;
+  FLock := TThrLock.Create;
+end;
+
+destructor TThrRLock.Destroy;
+begin
+  FLock.Free;
+  inherited Destroy;
+end;
+
+function TThrRLock.Acquire(Blocking: Boolean; Timeout: Double): Boolean;
+var
+  Us: Int64;
+  Tid: QWord;
+begin
+  Us := ParseAcquire(Blocking, Timeout);
+  Tid := ThreadingGetIdent;
+  if (FCount > 0) and (FOwner = Tid) then
+  begin
+    if FCount = High(QWord) then
+      PyRaise('OverflowError', 'Internal lock count overflowed');
+    Inc(FCount);
+    Exit(True);
+  end;
+  Result := AcquireTimed(FLock, Us);
+  if Result then
+  begin
+    FOwner := Tid;
+    FCount := 1;
+  end;
+end;
+
+procedure TThrRLock.Release;
+begin
+  if (FCount = 0) or (FOwner <> ThreadingGetIdent) then
+    PyRaise('RuntimeError', 'cannot release un-acquired lock');
+  Dec(FCount);
+  if FCount = 0 then
+  begin
+    FOwner := 0;
+    FLock.Release;
+  end;
+end;
+
+procedure TThrRLock.AcquireRestore(const State: TThrRLockState);
+begin
+  AcquireTimed(FLock, -1);
+  FOwner := State.Owner;
+  FCount := State.Count;
+end;
+
+function TThrRLock.ReleaseSave: TThrRLockState;
+begin
+  if FCount = 0 then
+    PyRaise('RuntimeError', 'cannot release un-acquired lock');
+  Result.Owner := FOwner;
+  Result.Count := FCount;
+  FCount := 0;
+  FOwner := 0;
+  FLock.Release;
+end;
+
+function TThrRLock.IsOwned: Boolean;
+begin
+  Result := (FCount > 0) and (FOwner = ThreadingGetIdent);
+end;
+
+function TThrRLock.RecursionCount: QWord;
+begin
+  if FOwner = ThreadingGetIdent then
+    Result := FCount
+  else
+    Result := 0;
+end;
+
+function TThrRLock.Repr: string;
+begin
+  if FCount > 0 then
+    Result := '<locked'
+  else
+    Result := '<unlocked';
+  Result := Result + ' _thread.RLock object owner=' + IntToStr(FOwner) +
+    ' count=' + IntToStr(FCount) + ' at ' + AddrOf(Self) + '>';
+end;
+
+function LockRepr(L: TObject): string;
+begin
+  if L is TThrRLock then
+    Result := TThrRLock(L).Repr
+  else
+    Result := TThrLock(L).Repr;
 end;
 
 { ---- Condition ---- }
 
-constructor TConditionObj.Create;
+constructor TThrCondition.Create(ALock: TObject);
 begin
   inherited Create;
-  FLock := TRlockObj.Create;
-  FOwnLock := True;
-  FUsePlain := False;
-  FPlainLock := nil;
-  FCS := TCriticalSection.Create;
-  FWaiters := nil;
+  if ALock = nil then
+  begin
+    ALock := TThrRLock.Create;
+    FOwnsLock := True;
+  end
+  else if not ((ALock is TThrLock) or (ALock is TThrRLock)) then
+    PyRaise('TypeError', 'Condition needs a Lock or an RLock');
+  FLock := ALock;
 end;
 
-constructor TConditionObj.CreateWithRLock(L: TRlockObj);
+destructor TThrCondition.Destroy;
 begin
-  inherited Create;
-  FLock := L;
-  FOwnLock := False;
-  FUsePlain := False;
-  FPlainLock := nil;
-  FCS := TCriticalSection.Create;
-  FWaiters := nil;
-end;
-
-constructor TConditionObj.CreateWithLock(L: TLockObj);
-begin
-  inherited Create;
-  FLock := nil;
-  FOwnLock := False;
-  FUsePlain := True;
-  FPlainLock := L;
-  FCS := TCriticalSection.Create;
-  FWaiters := nil;
-end;
-
-destructor TConditionObj.Destroy;
-begin
-  if FOwnLock and (FLock <> nil) then
+  if FOwnsLock then
     FLock.Free;
-  FCS.Free;
   inherited Destroy;
 end;
 
-function TConditionObj.Acquire(Blocking: Boolean = True;
-  TimeoutMs: Integer = -1): Boolean;
+function TThrCondition.Acquire(Blocking: Boolean; Timeout: Double): Boolean;
 begin
-  if FUsePlain then
-    Result := FPlainLock.Acquire(Blocking, TimeoutMs)
+  if FLock is TThrRLock then
+    Result := TThrRLock(FLock).Acquire(Blocking, Timeout)
   else
-    Result := FLock.Acquire(Blocking, TimeoutMs);
+    Result := TThrLock(FLock).Acquire(Blocking, Timeout);
 end;
 
-procedure TConditionObj.Release;
+procedure TThrCondition.Release;
 begin
-  if FUsePlain then
-    FPlainLock.Release
+  if FLock is TThrRLock then
+    TThrRLock(FLock).Release
   else
-    FLock.Release;
+    TThrLock(FLock).Release;
 end;
 
-function TConditionObj.ReleaseAll: Integer;
+function TThrCondition.ReleaseSave: TThrRLockState;
 begin
-  if FUsePlain then
+  if FLock is TThrRLock then
+    Result := TThrRLock(FLock).ReleaseSave
+  else
   begin
-    FPlainLock.Release;
-    Result := 1;
+    TThrLock(FLock).Release;           { No state to save }
+    Result.Count := 0;
+    Result.Owner := 0;
+  end;
+end;
+
+procedure TThrCondition.AcquireRestore(const X: TThrRLockState);
+begin
+  if FLock is TThrRLock then
+    TThrRLock(FLock).AcquireRestore(X)
+  else
+    TThrLock(FLock).Acquire;           { Ignore saved state }
+end;
+
+function TThrCondition.IsOwned: Boolean;
+begin
+  if FLock is TThrRLock then
+    Exit(TThrRLock(FLock).IsOwned);
+  { Return True if lock is owned by current_thread. }
+  if TThrLock(FLock).Acquire(False) then
+  begin
+    TThrLock(FLock).Release;
+    Result := False;
   end
   else
-    Result := FLock.ReleaseAllSave;
+    Result := True;
 end;
 
-procedure TConditionObj.AcquireRestore(Count: Integer);
-begin
-  if FUsePlain then
-  begin
-    if Count > 0 then
-      FPlainLock.Acquire(True, -1);
-  end
-  else
-    FLock.AcquireRestore(Count);
-end;
-
-function TConditionObj.Wait(TimeoutMs: Integer = -1): Boolean;
+procedure TThrCondition.RemoveWaiter(W: TThrLock);
 var
-  Ev: TEvent;
-  Saved: Integer;
-  WR: TWaitResult;
+  I, J: Integer;
+begin
+  for I := 0 to High(FWaiters) do
+    if FWaiters[I] = W then
+    begin
+      for J := I to High(FWaiters) - 1 do
+        FWaiters[J] := FWaiters[J + 1];
+      SetLength(FWaiters, Length(FWaiters) - 1);
+      Exit;
+    end;
+end;
+
+function TThrCondition.Wait(Timeout: Double): Boolean;
+var
+  Waiter: TThrLock;
+  Saved: TThrRLockState;
+  GotIt, Found: Boolean;
   I: Integer;
 begin
-  Ev := NewNamedEvent;
-  FCS.Acquire;
+  if not IsOwned then
+    PyRaise('RuntimeError', 'cannot wait on un-acquired lock');
+  Waiter := TThrLock.Create;
+  Waiter.Acquire;
+  SetLength(FWaiters, Length(FWaiters) + 1);
+  FWaiters[High(FWaiters)] := Waiter;
+  Saved := ReleaseSave;
+  GotIt := False;
   try
-    SetLength(FWaiters, System.Length(FWaiters) + 1);
-    FWaiters[High(FWaiters)] := Ev;
-  finally
-    FCS.Release;
-  end;
-  Saved := ReleaseAll;
-  if TimeoutMs < 0 then
-    WR := Ev.WaitFor(INFINITE)
-  else
-    WR := Ev.WaitFor(Cardinal(TimeoutMs));
-  FCS.Acquire;
-  try
-    for I := 0 to High(FWaiters) do
-      if FWaiters[I] = Ev then
-      begin
-        if I < High(FWaiters) then
-          Move(FWaiters[I + 1], FWaiters[I],
-            (System.Length(FWaiters) - I - 1) *
-            SizeOf(TEvent));
-        SetLength(FWaiters, System.Length(FWaiters) - 1);
-        Break;
-      end;
-  finally
-    FCS.Release;
-  end;
-  AcquireRestore(Saved);
-  Ev.Free;
-  Result := WR <> wrTimeout;
-end;
-
-procedure TConditionObj.Notify(Num: Integer = 1);
-var
-  Taken: array of TEvent;
-  I, N: Integer;
-begin
-  FCS.Acquire;
-  try
-    N := Num;
-    if N > System.Length(FWaiters) then
-      N := System.Length(FWaiters);
-    SetLength(Taken, N);
-    for I := 0 to N - 1 do
-      Taken[I] := FWaiters[I];
-    if N > 0 then
+    if IsNone(Timeout) then
     begin
-      if System.Length(FWaiters) - N > 0 then
-        Move(FWaiters[N], FWaiters[0],
-          (System.Length(FWaiters) - N) * SizeOf(TEvent));
-      SetLength(FWaiters, System.Length(FWaiters) - N);
-    end;
+      Waiter.Acquire;
+      GotIt := True;
+    end
+    else if Timeout > 0 then
+      GotIt := Waiter.Acquire(True, Timeout)
+    else
+      GotIt := Waiter.Acquire(False);
+    Result := GotIt;
   finally
-    FCS.Release;
+    AcquireRestore(Saved);
+    if not GotIt then
+      RemoveWaiter(Waiter);
+    { the waiter is gone from the queue either way (notify removed
+      it, or we did); free it once nobody can release it }
+    Found := False;
+    for I := 0 to High(FWaiters) do
+      if FWaiters[I] = Waiter then
+        Found := True;
+    if not Found then
+      Waiter.Free;
   end;
-  for I := 0 to High(Taken) do
-    Taken[I].SetEvent;
 end;
 
-procedure TConditionObj.NotifyAll;
+function TThrCondition.WaitFor(Predicate: TThrPredicate;
+  Timeout: Double): Boolean;
+var
+  EndTime, WaitTime: Double;
+  HasEnd: Boolean;
 begin
-  Notify(System.Length(FWaiters) + 1);
+  HasEnd := False;
+  EndTime := 0;
+  WaitTime := Timeout;
+  Result := Predicate();
+  while not Result do
+  begin
+    if not IsNone(WaitTime) then
+    begin
+      if not HasEnd then
+      begin
+        EndTime := MonoTime + WaitTime;
+        HasEnd := True;
+      end
+      else
+      begin
+        WaitTime := EndTime - MonoTime;
+        if WaitTime <= 0 then
+          Break;
+      end;
+    end;
+    Wait(WaitTime);
+    Result := Predicate();
+  end;
+end;
+
+procedure TThrCondition.Notify(N: Int64);
+var
+  Waiter: TThrLock;
+begin
+  if not IsOwned then
+    PyRaise('RuntimeError', 'cannot notify on un-acquired lock');
+  while (Length(FWaiters) > 0) and (N > 0) do
+  begin
+    Waiter := FWaiters[0];
+    RemoveWaiter(Waiter);
+    try
+      Waiter.Release;
+      Dec(N);
+    except
+      on EThreadingError do
+        ;
+    end;
+  end;
+end;
+
+procedure TThrCondition.NotifyAll;
+begin
+  Notify(Length(FWaiters));
+end;
+
+function TThrCondition.WaiterCount: Integer;
+begin
+  Result := Length(FWaiters);
+end;
+
+function TThrCondition.Repr: string;
+begin
+  Result := '<Condition(' + LockRepr(FLock) + ', ' +
+    IntToStr(Length(FWaiters)) + ')>';
 end;
 
 { ---- Semaphore ---- }
 
-constructor TSemaphoreObj.Create(InitialValue: Integer = 1;
-  Bounded: Boolean = False);
+constructor TThrSemaphore.Create(AValue: Int64);
 begin
   inherited Create;
-  if InitialValue < 0 then
-    raise EThreadingValueError.Create(
-      'semaphore initial value must be >= 0');
-  FCS := TCriticalSection.Create;
-  FEvent := NewNamedEvent;
-  FCount := InitialValue;
-  FInitial := InitialValue;
-  FBounded := Bounded;
+  if AValue < 0 then
+    PyRaise('ValueError', 'semaphore initial value must be >= 0');
+  FCond := TThrCondition.Create(TThrLock.Create);
+  FCond.FOwnsLock := True;
+  FValue := AValue;
 end;
 
-destructor TSemaphoreObj.Destroy;
-begin
-  FCS.Free;
-  FEvent.Free;
-  inherited Destroy;
-end;
-
-function TSemaphoreObj.Acquire(Blocking: Boolean = True;
-  TimeoutMs: Integer = -1): Boolean;
-var
-  Deadline: UInt64;
-  Remaining: Integer;
-  WR: TWaitResult;
-begin
-  if not Blocking then
-  begin
-    FCS.Acquire;
-    try
-      if FCount > 0 then
-      begin
-        Dec(FCount);
-        Exit(True);
-      end;
-      Exit(False);
-    finally
-      FCS.Release;
-    end;
-  end;
-  if TimeoutMs >= 0 then
-    Deadline := GetTickCount64 + Cardinal(TimeoutMs);
-  while True do
-  begin
-    FCS.Acquire;
-    if FCount > 0 then
-    begin
-      Dec(FCount);
-      FCS.Release;
-      Exit(True);
-    end;
-    FEvent.ResetEvent;
-    FCS.Release;
-    if TimeoutMs < 0 then
-      WR := FEvent.WaitFor(INFINITE)
-    else
-    begin
-      Remaining := Integer(Int64(Deadline) -
-        Int64(GetTickCount64));
-      if Remaining <= 0 then
-        Exit(False);
-      WR := FEvent.WaitFor(Cardinal(Remaining));
-      if WR = wrTimeout then
-      begin
-        FCS.Acquire;
-        try
-          if FCount > 0 then
-          begin
-            Dec(FCount);
-            Exit(True);
-          end;
-        finally
-          FCS.Release;
-        end;
-        Exit(False);
-      end;
-    end;
-  end;
-end;
-
-procedure TSemaphoreObj.Release;
-begin
-  FCS.Acquire;
-  try
-    Inc(FCount);
-    if FBounded and (FCount > FInitial) then
-    begin
-      Dec(FCount);
-      raise EThreadingValueError.Create(
-        'Semaphore released too many times');
-    end;
-    if FCount > 0 then
-      FEvent.SetEvent;
-  finally
-    FCS.Release;
-  end;
-end;
-
-{ ---- Barrier ---- }
-
-constructor TBarrier.Create(Parties: Integer;
-  Action: TThreadTarget = nil;
-  TimeoutMs: Integer = -1);
-begin
-  inherited Create;
-  if Parties < 1 then
-    raise EThreadingValueError.Create(
-      'parties must be >= 1');
-  FParties := Parties;
-  FCount := 0;
-  FGeneration := 0;
-  FState := 0;
-  FAction := Action;
-  FTimeoutMs := TimeoutMs;
-  FCond := TConditionObj.Create;
-end;
-
-destructor TBarrier.Destroy;
+destructor TThrSemaphore.Destroy;
 begin
   FCond.Free;
   inherited Destroy;
 end;
 
-function TBarrier.Broken: Boolean;
+function TThrSemaphore.Repr: string;
 begin
-  Result := FState = -2;
+  Result := '<threading.Semaphore at ' + AddrOf(Self) + ': value=' +
+    IntToStr(FValue) + '>';
 end;
 
-function TBarrier.NWaiting: Integer;
+function TThrSemaphore.Acquire(Blocking: Boolean; Timeout: Double): Boolean;
+var
+  EndTime: Double;
+  HasEnd, Done: Boolean;
 begin
-  FCond.Acquire(True, -1);
+  if (not Blocking) and (not IsNone(Timeout)) then
+    PyRaise('ValueError', 'can''t specify timeout for non-blocking acquire');
+  Result := False;
+  HasEnd := False;
+  EndTime := 0;
+  FCond.Acquire;
   try
-    if FState = 0 then
-      Result := FCount
-    else
-      Result := 0;
+    Done := False;
+    while FValue = 0 do
+    begin
+      if not Blocking then
+      begin
+        Done := True;
+        Break;
+      end;
+      if not IsNone(Timeout) then
+      begin
+        if not HasEnd then
+        begin
+          EndTime := MonoTime + Timeout;
+          HasEnd := True;
+        end
+        else
+        begin
+          Timeout := EndTime - MonoTime;
+          if Timeout <= 0 then
+          begin
+            Done := True;
+            Break;
+          end;
+        end;
+      end;
+      FCond.Wait(Timeout);
+    end;
+    if not Done then
+    begin
+      Dec(FValue);
+      Result := True;
+    end;
   finally
     FCond.Release;
   end;
 end;
 
-procedure TBarrier.BreakInternal;
+procedure TThrSemaphore.Release(N: Int64);
+begin
+  if N < 1 then
+    PyRaise('ValueError', 'n must be one or more');
+  FCond.Acquire;
+  try
+    Inc(FValue, N);
+    FCond.Notify(N);
+  finally
+    FCond.Release;
+  end;
+end;
+
+constructor TThrBoundedSemaphore.Create(AValue: Int64);
+begin
+  inherited Create(AValue);
+  FInitialValue := AValue;
+end;
+
+function TThrBoundedSemaphore.Repr: string;
+begin
+  Result := '<threading.BoundedSemaphore at ' + AddrOf(Self) + ': value=' +
+    IntToStr(FValue) + '/' + IntToStr(FInitialValue) + '>';
+end;
+
+procedure TThrBoundedSemaphore.Release(N: Int64);
+begin
+  if N < 1 then
+    PyRaise('ValueError', 'n must be one or more');
+  FCond.Acquire;
+  try
+    if FValue + N > FInitialValue then
+      PyRaise('ValueError', 'Semaphore released too many times');
+    Inc(FValue, N);
+    FCond.Notify(N);
+  finally
+    FCond.Release;
+  end;
+end;
+
+{ ---- Event ---- }
+
+constructor TThrEvent.Create;
+begin
+  inherited Create;
+  FCond := TThrCondition.Create(TThrLock.Create);
+  FCond.FOwnsLock := True;
+  FFlag := False;
+end;
+
+destructor TThrEvent.Destroy;
+begin
+  FCond.Free;
+  inherited Destroy;
+end;
+
+function TThrEvent.Repr: string;
+begin
+  Result := '<threading.Event at ' + AddrOf(Self) + ': ';
+  if FFlag then
+    Result := Result + 'set>'
+  else
+    Result := Result + 'unset>';
+end;
+
+function TThrEvent.IsSet: Boolean;
+begin
+  Result := FFlag;
+end;
+
+procedure TThrEvent.SetEvent;
+begin
+  FCond.Acquire;
+  try
+    FFlag := True;
+    FCond.NotifyAll;
+  finally
+    FCond.Release;
+  end;
+end;
+
+procedure TThrEvent.Clear;
+begin
+  FCond.Acquire;
+  try
+    FFlag := False;
+  finally
+    FCond.Release;
+  end;
+end;
+
+function TThrEvent.Wait(Timeout: Double): Boolean;
+begin
+  FCond.Acquire;
+  try
+    Result := FFlag;
+    if not Result then
+      Result := FCond.Wait(Timeout);
+  finally
+    FCond.Release;
+  end;
+end;
+
+{ ---- Barrier ---- }
+
+constructor TThrBarrier.Create(AParties: Int64; AAction: TThrAction;
+  ATimeout: Double);
+begin
+  inherited Create;
+  if AParties < 1 then
+    PyRaise('ValueError', 'parties must be >= 1');
+  FCond := TThrCondition.Create(TThrLock.Create);
+  FCond.FOwnsLock := True;
+  FAction := AAction;
+  FTimeout := ATimeout;
+  FParties := AParties;
+  FState := 0;
+  FCount := 0;
+end;
+
+destructor TThrBarrier.Destroy;
+begin
+  FCond.Free;
+  inherited Destroy;
+end;
+
+function TThrBarrier.Repr: string;
+begin
+  if Broken then
+    Result := '<threading.Barrier at ' + AddrOf(Self) + ': broken>'
+  else
+    Result := '<threading.Barrier at ' + AddrOf(Self) + ': waiters=' +
+      IntToStr(NWaiting) + '/' + IntToStr(Parties) + '>';
+end;
+
+procedure RaiseBroken;
+begin
+  raise EBrokenBarrierError.CreatePy('threading.BrokenBarrierError', '');
+end;
+
+function TThrBarrier.Wait(Timeout: Double): Int64;
+var
+  Index: Int64;
+begin
+  if IsNone(Timeout) then
+    Timeout := FTimeout;
+  FCond.Acquire;
+  try
+    Enter; { Block while the barrier drains. }
+    Index := FCount;
+    Inc(FCount);
+    try
+      if Index + 1 = FParties then
+        { We release the barrier }
+        DoRelease
+      else
+        { We wait until someone releases us }
+        DoWait(Timeout);
+      Result := Index;
+    finally
+      Dec(FCount);
+      { Wake up any threads waiting for barrier to drain. }
+      DoExit;
+    end;
+  finally
+    FCond.Release;
+  end;
+end;
+
+procedure TThrBarrier.Enter;
+begin
+  while (FState = -1) or (FState = 1) do
+    { It is draining or resetting, wait until done }
+    FCond.Wait;
+  { see if the barrier is in a broken state }
+  if FState < 0 then
+    RaiseBroken;
+end;
+
+procedure TThrBarrier.DoRelease;
+begin
+  try
+    if Assigned(FAction) then
+      FAction();
+    { enter draining state }
+    FState := 1;
+    FCond.NotifyAll;
+  except
+    { an exception during the _action handler.  Break and reraise }
+    DoBreak;
+    raise;
+  end;
+end;
+
+function TThrBarrier.StateNotFilling: Boolean;
+begin
+  Result := FState <> 0;
+end;
+
+procedure TThrBarrier.DoWait(Timeout: Double);
+begin
+  if not FCond.WaitFor(@StateNotFilling, Timeout) then
+  begin
+    { timed out.  Break the barrier }
+    DoBreak;
+    RaiseBroken;
+  end;
+  if FState < 0 then
+    RaiseBroken;
+end;
+
+procedure TThrBarrier.DoExit;
+begin
+  if FCount = 0 then
+    if (FState = -1) or (FState = 1) then
+    begin
+      { resetting or draining }
+      FState := 0;
+      FCond.NotifyAll;
+    end;
+end;
+
+procedure TThrBarrier.Reset;
+begin
+  FCond.Acquire;
+  try
+    if FCount > 0 then
+    begin
+      if FState = 0 then
+        { reset the barrier, waking up threads }
+        FState := -1
+      else if FState = -2 then
+        { was broken, set it to reset state which clears when the last
+          thread exits }
+        FState := -1;
+    end
+    else
+      FState := 0;
+    FCond.NotifyAll;
+  finally
+    FCond.Release;
+  end;
+end;
+
+procedure TThrBarrier.Abort;
+begin
+  FCond.Acquire;
+  try
+    DoBreak;
+  finally
+    FCond.Release;
+  end;
+end;
+
+procedure TThrBarrier.DoBreak;
 begin
   FState := -2;
   FCond.NotifyAll;
 end;
 
-procedure TBarrier.ExitInternal;
+function TThrBarrier.Parties: Int64;
 begin
-  if FCount = 0 then
-  begin
-    if (FState = -1) or (FState = 1) then
-    begin
-      FState := 0;
-      FCond.NotifyAll;
-    end;
-  end;
+  Result := FParties;
 end;
 
-function TBarrier.Wait(TimeoutMs: Integer = -1): Integer;
-var
-  Index: Integer;
-  EffTimeout: Integer;
-  Gen: Integer;
-  WR: Boolean;
+function TThrBarrier.NWaiting: Int64;
 begin
-  if TimeoutMs < 0 then
-    EffTimeout := FTimeoutMs
+  if FState = 0 then
+    Result := FCount
   else
-    EffTimeout := TimeoutMs;
-  FCond.Acquire(True, -1);
-  try
-    { _enter: block while draining/resetting }
-    while (FState = -1) or (FState = 1) do
-      FCond.Wait(-1);
-    if FState < 0 then
-      raise EBROKENBarrierError.Create('');
-    Index := FCount;
-    Inc(FCount);
-    try
-      if Index + 1 = FParties then
-      begin
-        { _release }
-        try
-          if FAction <> nil then
-            FAction;
-          FState := 1;
-          FCond.NotifyAll;
-        except
-          BreakInternal;
-          raise;
-        end;
-      end
-      else
-      begin
-        { _wait }
-        Gen := FGeneration;
-        while (FState = 0) and (FGeneration = Gen) do
-        begin
-          WR := FCond.Wait(EffTimeout);
-          if (not WR) and (FState = 0) and
-            (FGeneration = Gen) then
-          begin
-            BreakInternal;
-            raise EBROKENBarrierError.Create('');
-          end;
-        end;
-        if FState < 0 then
-          raise EBROKENBarrierError.Create('');
-      end;
-      Result := Index;
-    finally
-      Dec(FCount);
-      ExitInternal;
-    end;
-  finally
-    FCond.Release;
-  end;
+    Result := 0;
 end;
 
-procedure TBarrier.Reset;
+function TThrBarrier.Broken: Boolean;
 begin
-  FCond.Acquire(True, -1);
-  try
-    if FCount > 0 then
+  Result := FState = -2;
+end;
+
+{ ---- the thread registry ---- }
+
+var
+  FCounter: LongInt = 0;
+  FActiveLimboLock: TThrRLock = nil;
+  FActive: TThrThreadArray;      { _active (by ident) }
+  FLimbo: TThrThreadArray;
+  FShutdownLocksLock: TThrLock = nil;
+  FShutdownLocks: array of TThrLock;
+  FMainThread: TThrThread = nil;
+  FDummies: TThrThreadArray;
+  FStackSize: SizeUInt = 0;
+  FAtExits: array of TThrTarget;
+  FShuttingDown: Boolean = False;
+  FLocalsLock: TRTLCriticalSection;
+  FLocals: array of TThrLocal;
+
+function NewName(const Template: string): string;
+begin
+  Result := Format(Template, [InterLockedIncrement(FCounter)]);
+end;
+
+procedure RemoveFrom(var A: TThrThreadArray; T: TThrThread);
+var
+  I, J: Integer;
+begin
+  for I := 0 to High(A) do
+    if A[I] = T then
     begin
-      if FState = 0 then
-        FState := -1
-      else if FState = -2 then
-        FState := -1;
-      FCond.NotifyAll;
-    end
-    else
-    begin
-      FState := 0;
-      FCond.NotifyAll;
+      for J := I to High(A) - 1 do
+        A[J] := A[J + 1];
+      SetLength(A, Length(A) - 1);
+      Exit;
     end;
-    { wait until count drains to 0 (state back to 0) }
-    while FState = -1 do
-      FCond.Wait(-1);
-  finally
-    FCond.Release;
-  end;
 end;
 
-procedure TBarrier.Abort;
+procedure AddTo(var A: TThrThreadArray; T: TThrThread);
 begin
-  FCond.Acquire(True, -1);
-  try
-    BreakInternal;
-  finally
-    FCond.Release;
-  end;
+  SetLength(A, Length(A) + 1);
+  A[High(A)] := T;
 end;
 
-{ ---- ThreadLocal ---- }
-
-constructor TThreadLocalObj.Create;
-begin
-  inherited Create;
-  FCS := TCriticalSection.Create;
-  FKeys := nil;
-  FValues := nil;
-  FOwners := nil;
-end;
-
-destructor TThreadLocalObj.Destroy;
-begin
-  FCS.Free;
-  inherited Destroy;
-end;
-
-function TThreadLocalObj.FindSlot(Owner: Int64;
-  const Name: string): Integer;
+function ActiveByIdent(AIdent: QWord): TThrThread;
 var
   I: Integer;
 begin
-  Result := -1;
-  for I := 0 to High(FKeys) do
-    if (FOwners[I] = Owner) and (FKeys[I] = Name) then
-      Exit(I);
+  for I := 0 to High(FActive) do
+    if FActive[I].FIdent = AIdent then
+      Exit(FActive[I]);
+  Result := nil;
 end;
 
-procedure TThreadLocalObj.SetValue(const Name: string;
-  const V: TFutValue);
+{ _active[ident] = thread }
+procedure SetActive(T: TThrThread);
 var
-  Owner: Int64;
-  Idx: Integer;
+  I: Integer;
 begin
-  Owner := ThreadingGetIdent;
-  FCS.Acquire;
-  try
-    Idx := FindSlot(Owner, Name);
-    if Idx >= 0 then
+  for I := 0 to High(FActive) do
+    if FActive[I].FIdent = T.FIdent then
     begin
-      FValues[Idx] := V;
+      FActive[I] := T;
       Exit;
     end;
-    SetLength(FKeys, System.Length(FKeys) + 1);
-    SetLength(FValues, System.Length(FValues) + 1);
-    SetLength(FOwners, System.Length(FOwners) + 1);
-    FKeys[High(FKeys)] := Name;
-    FValues[High(FValues)] := V;
-    FOwners[High(FOwners)] := Owner;
-  finally
-    FCS.Release;
-  end;
+  AddTo(FActive, T);
 end;
 
-function TThreadLocalObj.GetValue(const Name: string;
-  out V: TFutValue): Boolean;
+procedure MaintainShutdownLocks;
 var
-  Idx: Integer;
+  I, N: Integer;
 begin
-  FCS.Acquire;
-  try
-    Idx := FindSlot(ThreadingGetIdent, Name);
-    Result := Idx >= 0;
-    if Result then
-      V := FValues[Idx]
-    else
-      V := FutNull;
-  finally
-    FCS.Release;
-  end;
-end;
-
-function TThreadLocalObj.HasValue(const Name: string): Boolean;
-var
-  V: TFutValue;
-begin
-  Result := GetValue(Name, V);
-end;
-
-procedure TThreadLocalObj.DelValue(const Name: string);
-var
-  Idx, I: Integer;
-  Owner: Int64;
-begin
-  Owner := ThreadingGetIdent;
-  FCS.Acquire;
-  try
-    Idx := FindSlot(Owner, Name);
-    if Idx < 0 then
-      raise EThreadingError.Create(Format(
-        '''local'' object has no attribute %s',
-        [PythonReprStr(Name)]));
-    for I := Idx to System.Length(FKeys) - 2 do
+  { If a lock was released, the corresponding thread has exited }
+  N := 0;
+  for I := 0 to High(FShutdownLocks) do
+    if FShutdownLocks[I].Locked then
     begin
-      FKeys[I] := FKeys[I + 1];
-      FValues[I] := FValues[I + 1];
-      FOwners[I] := FOwners[I + 1];
+      FShutdownLocks[N] := FShutdownLocks[I];
+      Inc(N);
     end;
-    SetLength(FKeys, System.Length(FKeys) - 1);
-    SetLength(FValues, System.Length(FValues) - 1);
-    SetLength(FOwners, System.Length(FOwners) - 1);
+  SetLength(FShutdownLocks, N);
+end;
+
+procedure DropShutdownLock(L: TThrLock);
+var
+  I, N: Integer;
+begin
+  FShutdownLocksLock.Acquire;
+  try
+    N := 0;
+    for I := 0 to High(FShutdownLocks) do
+      if FShutdownLocks[I] <> L then
+      begin
+        FShutdownLocks[N] := FShutdownLocks[I];
+        Inc(N);
+      end;
+    SetLength(FShutdownLocks, N);
   finally
-    FCS.Release;
+    FShutdownLocksLock.Release;
   end;
 end;
+
+{ ---- local ---- }
+
+procedure LocalsDrop(AIdent: QWord);
+var
+  I: Integer;
+begin
+  EnterCriticalSection(FLocalsLock);
+  try
+    for I := 0 to High(FLocals) do
+      FLocals[I].Drop(AIdent);
+  finally
+    LeaveCriticalSection(FLocalsLock);
+  end;
+end;
+
+constructor TThrLocal.Create;
+begin
+  inherited Create;
+  EnterCriticalSection(FLocalsLock);
+  try
+    SetLength(FLocals, Length(FLocals) + 1);
+    FLocals[High(FLocals)] := Self;
+  finally
+    LeaveCriticalSection(FLocalsLock);
+  end;
+end;
+
+destructor TThrLocal.Destroy;
+var
+  I, J: Integer;
+begin
+  EnterCriticalSection(FLocalsLock);
+  try
+    for I := 0 to High(FLocals) do
+      if FLocals[I] = Self then
+      begin
+        for J := I to High(FLocals) - 1 do
+          FLocals[J] := FLocals[J + 1];
+        SetLength(FLocals, Length(FLocals) - 1);
+        Break;
+      end;
+  finally
+    LeaveCriticalSection(FLocalsLock);
+  end;
+  inherited Destroy;
+end;
+
+{ the calling thread's dictionary (caller holds FLocalsLock) }
+function TThrLocal.Slot(AddIt: Boolean): Integer;
+var
+  Me: QWord;
+  I: Integer;
+begin
+  Me := ThreadingGetIdent;
+  for I := 0 to High(FIdents) do
+    if FIdents[I] = Me then
+      Exit(I);
+  if not AddIt then
+    Exit(-1);
+  Result := Length(FIdents);
+  SetLength(FIdents, Result + 1);
+  SetLength(FNames, Result + 1);
+  SetLength(FValues, Result + 1);
+  FIdents[Result] := Me;
+  FNames[Result] := nil;
+  FValues[Result] := nil;
+end;
+
+procedure TThrLocal.Drop(AIdent: QWord);
+var
+  I, J: Integer;
+begin
+  for I := 0 to High(FIdents) do
+    if FIdents[I] = AIdent then
+    begin
+      for J := I to High(FIdents) - 1 do
+      begin
+        FIdents[J] := FIdents[J + 1];
+        FNames[J] := FNames[J + 1];
+        FValues[J] := FValues[J + 1];
+      end;
+      SetLength(FIdents, Length(FIdents) - 1);
+      SetLength(FNames, Length(FNames) - 1);
+      SetLength(FValues, Length(FValues) - 1);
+      Exit;
+    end;
+end;
+
+procedure NoAttr(const AName: string);
+begin
+  PyRaise('AttributeError', '''_thread._local'' object has no attribute ''' +
+    AName + '''');
+end;
+
+function TThrLocal.GetAttr(const AName: string): TJsonValue;
+var
+  S, I: Integer;
+begin
+  EnterCriticalSection(FLocalsLock);
+  try
+    S := Slot(False);
+    if S >= 0 then
+      for I := 0 to High(FNames[S]) do
+        if FNames[S][I] = AName then
+          Exit(FValues[S][I]);
+  finally
+    LeaveCriticalSection(FLocalsLock);
+  end;
+  NoAttr(AName);
+  Result := JsonNull;
+end;
+
+procedure TThrLocal.SetAttr(const AName: string; const V: TJsonValue);
+var
+  S, I: Integer;
+begin
+  EnterCriticalSection(FLocalsLock);
+  try
+    S := Slot(True);
+    for I := 0 to High(FNames[S]) do
+      if FNames[S][I] = AName then
+      begin
+        FValues[S][I] := V;
+        Exit;
+      end;
+    SetLength(FNames[S], Length(FNames[S]) + 1);
+    SetLength(FValues[S], Length(FValues[S]) + 1);
+    FNames[S][High(FNames[S])] := AName;
+    FValues[S][High(FValues[S])] := V;
+  finally
+    LeaveCriticalSection(FLocalsLock);
+  end;
+end;
+
+procedure TThrLocal.DelAttr(const AName: string);
+var
+  S, I, J: Integer;
+begin
+  EnterCriticalSection(FLocalsLock);
+  try
+    S := Slot(False);
+    if S >= 0 then
+      for I := 0 to High(FNames[S]) do
+        if FNames[S][I] = AName then
+        begin
+          for J := I to High(FNames[S]) - 1 do
+          begin
+            FNames[S][J] := FNames[S][J + 1];
+            FValues[S][J] := FValues[S][J + 1];
+          end;
+          SetLength(FNames[S], Length(FNames[S]) - 1);
+          SetLength(FValues[S], Length(FValues[S]) - 1);
+          Exit;
+        end;
+  finally
+    LeaveCriticalSection(FLocalsLock);
+  end;
+  NoAttr(AName);
+end;
+
+function TThrLocal.HasAttr(const AName: string): Boolean;
+var
+  S, I: Integer;
+begin
+  Result := False;
+  EnterCriticalSection(FLocalsLock);
+  try
+    S := Slot(False);
+    if S >= 0 then
+      for I := 0 to High(FNames[S]) do
+        if FNames[S][I] = AName then
+          Exit(True);
+  finally
+    LeaveCriticalSection(FLocalsLock);
+  end;
+end;
+
+{ ---- Thread ---- }
+
+function RunnerMain(P: Pointer): PtrInt;
+begin
+  { _bootstrap_inner hands every exception to excepthook; anything that
+    still escapes ends just this thread, as an RTL TThread would }
+  try
+    TThrRunner(P).Execute;
+  except
+  end;
+  Result := 0;
+end;
+
+constructor TThrRunner.CreateFor(AOwner: TThrThread; AStackSize: SizeUInt);
+var
+  Id: TThreadID;
+begin
+  inherited Create;
+  FOwner := AOwner;
+  if AStackSize = 0 then
+    AStackSize := DefaultStackSize;
+  FHandle := BeginThread(@RunnerMain, Pointer(Self), Id, AStackSize);
+  if FHandle = TThreadID(0) then
+    raise EThread.Create('Failed to create new thread');
+end;
+
+procedure TThrRunner.WaitFor;
+begin
+  if FJoined then
+    Exit;
+  WaitForThreadTerminate(FHandle, 0);
+  FJoined := True;
+end;
+
+destructor TThrRunner.Destroy;
+begin
+  if FHandle <> TThreadID(0) then
+  begin
+    WaitFor;
+    CloseThread(FHandle);
+  end;
+  inherited Destroy;
+end;
+
+procedure TThrRunner.Execute;
+var
+  O: TThrThread;
+  Sentinel: TThrLock;
+begin
+  O := FOwner;
+  try
+    O.Bootstrap;
+  finally
+    { the thread state goes: its locals, then the sentinel lock that
+      join() waits for; O may be freed as soon as that is released }
+    LocalsDrop(ThreadingGetIdent);
+    Sentinel := O.FSentinel;
+    if (Sentinel <> nil) and Sentinel.Locked then
+      Sentinel.Release;
+  end;
+end;
+
+procedure TThrThread.Init(const AName: string; ADaemon: TThrDaemon;
+  const ATargetName: string; HasTarget: Boolean);
+var
+  TargetName: string;
+begin
+  if AName <> '' then
+    FName := AName
+  else
+  begin
+    FName := NewName('Thread-%d');
+    if HasTarget then
+    begin
+      TargetName := ATargetName;
+      if TargetName = '' then
+      begin
+        if Assigned(FTarget) then
+          TargetName := TObject(TMethod(FTarget).Data).MethodName(
+            TMethod(FTarget).Code)
+        else if Assigned(FArgsTarget) then
+          TargetName := TObject(TMethod(FArgsTarget).Data).MethodName(
+            TMethod(FArgsTarget).Code);
+      end;
+      if TargetName <> '' then
+        FName := FName + ' (' + TargetName + ')';
+    end;
+  end;
+  if ADaemon <> tdInherit then
+    FDaemonic := ADaemon = tdTrue
+  else
+    FDaemonic := ThreadingCurrentThread.Daemon;
+  FIdent := 0;
+  FNativeId := 0;
+  FTStateLock := nil;
+  FStarted := TThrEvent.Create;
+  FIsStopped := False;
+  { _make_invoke_excepthook }
+  FOldExceptHook := ThreadingExceptHook;
+  if not Assigned(FOldExceptHook) then
+    PyRaise('RuntimeError', 'threading.excepthook is None');
+end;
+
+constructor TThrThread.Create(const AName: string; ADaemon: TThrDaemon);
+begin
+  inherited Create;
+  FArgs := PyTuple([]);
+  FKwargs := JsonObject(nil, []);
+  Init(AName, ADaemon, '', False);
+end;
+
+constructor TThrThread.CreateTarget(ATarget: TThrTarget; const AName: string;
+  ADaemon: TThrDaemon; const ATargetName: string);
+begin
+  inherited Create;
+  FTarget := ATarget;
+  FArgs := PyTuple([]);
+  FKwargs := JsonObject(nil, []);
+  Init(AName, ADaemon, ATargetName, Assigned(ATarget));
+end;
+
+constructor TThrThread.CreateArgs(ATarget: TThrArgsTarget; const AArgs,
+  AKwargs: TJsonValue; const AName: string; ADaemon: TThrDaemon;
+  const ATargetName: string);
+begin
+  inherited Create;
+  FArgsTarget := ATarget;
+  FArgs := AArgs;
+  if AKwargs.Kind = jkNull then
+    FKwargs := JsonObject(nil, [])
+  else
+    FKwargs := AKwargs;
+  Init(AName, ADaemon, ATargetName, Assigned(ATarget));
+end;
+
+destructor TThrThread.Destroy;
+begin
+  if FRunner <> nil then
+  begin
+    FRunner.WaitFor;
+    FreeAndNil(FRunner);
+  end;
+  if FSentinel <> nil then
+  begin
+    DropShutdownLock(FSentinel);
+    FreeAndNil(FSentinel);
+  end;
+  FStarted.Free;
+  inherited Destroy;
+end;
+
+function TThrThread.PyClassName: string;
+begin
+  Result := 'Thread';
+end;
+
+function TThrThread.Repr: string;
+var
+  Status: string;
+begin
+  Status := 'initial';
+  if FStarted.IsSet then
+    Status := 'started';
+  IsAlive; { easy way to get ._is_stopped set when appropriate }
+  if FIsStopped then
+    Status := 'stopped';
+  if FDaemonic then
+    Status := Status + ' daemon';
+  if FIdent <> 0 then
+    Status := Status + ' ' + IntToStr(FIdent);
+  Result := '<' + PyClassName + '(' + FName + ', ' + Status + ')>';
+end;
+
+procedure TThrThread.Start;
+begin
+  if FStarted.IsSet then
+    PyRaise('RuntimeError', 'threads can only be started once');
+  FActiveLimboLock.Acquire;
+  try
+    AddTo(FLimbo, Self);
+  finally
+    FActiveLimboLock.Release;
+  end;
+  try
+    FRunner := TThrRunner.CreateFor(Self, FStackSize);
+  except
+    FActiveLimboLock.Acquire;
+    try
+      RemoveFrom(FLimbo, Self);
+    finally
+      FActiveLimboLock.Release;
+    end;
+    PyRaise('RuntimeError', 'can''t start new thread');
+  end;
+  FStarted.Wait;
+end;
+
+procedure TThrThread.Run;
+begin
+  if Assigned(FTarget) then
+    FTarget()
+  else if Assigned(FArgsTarget) then
+    FArgsTarget(FArgs, FKwargs);
+end;
+
+procedure TThrThread.Bootstrap;
+begin
+  BootstrapInner;
+end;
+
+procedure TThrThread.SetIdent;
+begin
+  FIdent := ThreadingGetIdent;
+end;
+
+procedure TThrThread.SetNativeId;
+begin
+  FNativeId := ThreadingGetNativeId;
+end;
+
+procedure TThrThread.SetTStateLock;
+begin
+  { _set_sentinel: a lock released when the thread state goes }
+  FSentinel := TThrLock.Create;
+  FTStateLock := FSentinel;
+  FTStateLock.Acquire;
+  if not Daemon then
+  begin
+    FShutdownLocksLock.Acquire;
+    try
+      MaintainShutdownLocks;
+      SetLength(FShutdownLocks, Length(FShutdownLocks) + 1);
+      FShutdownLocks[High(FShutdownLocks)] := FTStateLock;
+    finally
+      FShutdownLocksLock.Release;
+    end;
+  end;
+end;
+
+procedure TThrThread.BootstrapInner;
+begin
+  try
+    SetIdent;
+    SetTStateLock;
+    SetNativeId;
+    FStarted.SetEvent;
+    FActiveLimboLock.Acquire;
+    try
+      SetActive(Self);
+      RemoveFrom(FLimbo, Self);
+    finally
+      FActiveLimboLock.Release;
+    end;
+    try
+      Run;
+    except
+      on E: TObject do
+        InvokeExceptHook(E);
+    end;
+  finally
+    Delete;
+  end;
+end;
+
+procedure TThrThread.Stop;
+begin
+  FIsStopped := True;
+  FTStateLock := nil;
+  if not Daemon then
+  begin
+    FShutdownLocksLock.Acquire;
+    try
+      MaintainShutdownLocks;
+    finally
+      FShutdownLocksLock.Release;
+    end;
+  end;
+end;
+
+procedure TThrThread.Delete;
+var
+  T: TThrThread;
+begin
+  { Remove current thread from the dict of currently running threads. }
+  FActiveLimboLock.Acquire;
+  try
+    T := ActiveByIdent(ThreadingGetIdent);
+    if T = nil then
+      PyRaise('KeyError', IntToStr(ThreadingGetIdent));
+    RemoveFrom(FActive, T);
+  finally
+    FActiveLimboLock.Release;
+  end;
+end;
+
+procedure TThrThread.Join(Timeout: Double);
+begin
+  if not FStarted.IsSet then
+    PyRaise('RuntimeError', 'cannot join thread before it is started');
+  if Self = ThreadingCurrentThread then
+    PyRaise('RuntimeError', 'cannot join current thread');
+  if IsNone(Timeout) then
+    WaitForTStateLock
+  else
+    WaitForTStateLock(True, Max(Timeout, 0));
+end;
+
+procedure TThrThread.WaitForTStateLock(Block: Boolean; Timeout: Double);
+var
+  L: TThrLock;
+begin
+  L := FTStateLock;
+  if L = nil then
+    Exit;
+  if L.Acquire(Block, Timeout) then
+  begin
+    L.Release;
+    Stop;
+  end;
+end;
+
+procedure TThrThread.SetName(const AName: string);
+begin
+  FName := AName;
+end;
+
+function TThrThread.IsAlive: Boolean;
+begin
+  if FIsStopped or not FStarted.IsSet then
+    Exit(False);
+  WaitForTStateLock(False);
+  Result := not FIsStopped;
+end;
+
+procedure TThrThread.SetDaemon(ADaemon: Boolean);
+begin
+  if FStarted.IsSet then
+    PyRaise('RuntimeError', 'cannot set daemon status of active thread');
+  FDaemonic := ADaemon;
+end;
+
+{ ---- excepthook ---- }
+
+procedure ThreadingDefaultExceptHook(const Args: TThrExceptHookArgs);
+var
+  Name, Line: string;
+begin
+  if Args.ExcType = 'SystemExit' then
+    Exit;
+  if Args.Thread <> nil then
+    Name := Args.Thread.Name
+  else
+    Name := IntToStr(ThreadingGetIdent);
+  StderrWrite('Exception in thread ' + Name + ':'#10);
+  if Args.ExcMessage = '' then
+    Line := Args.ExcType
+  else
+    Line := Args.ExcType + ': ' + Args.ExcMessage;
+  StderrWrite(Line + #10);
+end;
+
+function HookArgs(E: TObject; T: TThrThread): TThrExceptHookArgs;
+begin
+  Result.Thread := T;
+  if E is Exception then
+  begin
+    Result.ExcValue := Exception(E);
+    Result.ExcMessage := Exception(E).Message;
+  end
+  else
+  begin
+    Result.ExcValue := nil;
+    Result.ExcMessage := '';
+  end;
+  Result.ExcType := ThreadingPyTypeOf(E);
+end;
+
+procedure TThrThread.InvokeExceptHook(E: TObject);
+var
+  Hook: TThrExceptHook;
+  A: TThrExceptHookArgs;
+  Msg: string;
+begin
+  try
+    Hook := ThreadingExceptHook;
+    if not Assigned(Hook) then
+      Hook := FOldExceptHook;
+    Hook(HookArgs(E, Self));
+  except
+    on E2: TObject do
+    begin
+      StderrWrite('Exception in threading.excepthook:'#10);
+      { sys.excepthook }
+      A := HookArgs(E2, nil);
+      if A.ExcMessage = '' then
+        Msg := A.ExcType
+      else
+        Msg := A.ExcType + ': ' + A.ExcMessage;
+      StderrWrite(Msg + #10);
+    end;
+  end;
+end;
+
+{ ---- Timer ---- }
+
+constructor TThrTimer.CreateTimer(AInterval: Double; AFunction: TThrTarget);
+begin
+  inherited Create;
+  FInterval := AInterval;
+  FFunction := AFunction;
+  FTimerArgs := PyTuple([]);
+  FTimerKwargs := JsonObject(nil, []);
+  FFinished := TThrEvent.Create;
+end;
+
+constructor TThrTimer.CreateTimerArgs(AInterval: Double;
+  AFunction: TThrArgsTarget; const AArgs, AKwargs: TJsonValue);
+begin
+  inherited Create;
+  FInterval := AInterval;
+  FArgsFunction := AFunction;
+  if AArgs.Kind = jkNull then
+    FTimerArgs := JsonArray([])
+  else
+    FTimerArgs := AArgs;
+  if AKwargs.Kind = jkNull then
+    FTimerKwargs := JsonObject(nil, [])
+  else
+    FTimerKwargs := AKwargs;
+  FFinished := TThrEvent.Create;
+end;
+
+destructor TThrTimer.Destroy;
+begin
+  inherited Destroy;
+  FFinished.Free;
+end;
+
+function TThrTimer.PyClassName: string;
+begin
+  Result := 'Timer';
+end;
+
+procedure TThrTimer.Cancel;
+begin
+  FFinished.SetEvent;
+end;
+
+procedure TThrTimer.Run;
+begin
+  FFinished.Wait(FInterval);
+  if not FFinished.IsSet then
+  begin
+    if Assigned(FFunction) then
+      FFunction()
+    else if Assigned(FArgsFunction) then
+      FArgsFunction(FTimerArgs, FTimerKwargs);
+  end;
+  FFinished.SetEvent;
+end;
+
+{ ---- _MainThread, _DummyThread ---- }
+
+constructor TThrMainThread.CreateMain;
+begin
+  inherited Create('MainThread', tdFalse);
+  SetTStateLock;
+  FStarted.SetEvent;
+  SetIdent;
+  SetNativeId;
+  FActiveLimboLock.Acquire;
+  try
+    SetActive(Self);
+  finally
+    FActiveLimboLock.Release;
+  end;
+end;
+
+function TThrMainThread.PyClassName: string;
+begin
+  Result := '_MainThread';
+end;
+
+constructor TThrDummyThread.CreateDummy;
+begin
+  inherited Create(NewName('Dummy-%d'), tdTrue);
+  FStarted.SetEvent;
+  SetIdent;
+  SetNativeId;
+  FActiveLimboLock.Acquire;
+  try
+    SetActive(Self);
+    AddTo(FDummies, Self);
+  finally
+    FActiveLimboLock.Release;
+  end;
+end;
+
+procedure TThrDummyThread.Stop;
+begin
+end;
+
+function TThrDummyThread.IsAlive: Boolean;
+begin
+  Result := True;
+end;
+
+procedure TThrDummyThread.Join(Timeout: Double);
+begin
+  PyRaise('AssertionError', 'cannot join a dummy thread');
+end;
+
+function TThrDummyThread.PyClassName: string;
+begin
+  Result := '_DummyThread';
+end;
+
+{ ---- module functions ---- }
+
+function ThreadingCurrentThread: TThrThread;
+begin
+  FActiveLimboLock.Acquire;
+  try
+    Result := ActiveByIdent(ThreadingGetIdent);
+  finally
+    FActiveLimboLock.Release;
+  end;
+  if Result = nil then
+    Result := TThrDummyThread.CreateDummy;
+end;
+
+function ThreadingMainThread: TThrThread;
+begin
+  Result := FMainThread;
+end;
+
+function ThreadingActiveCount: Integer;
+begin
+  FActiveLimboLock.Acquire;
+  try
+    Result := Length(FActive) + Length(FLimbo);
+  finally
+    FActiveLimboLock.Release;
+  end;
+end;
+
+function ThreadingEnumerate: TThrThreadArray;
+var
+  I: Integer;
+begin
+  FActiveLimboLock.Acquire;
+  try
+    Result := Copy(FActive);
+    for I := 0 to High(FLimbo) do
+      AddTo(Result, FLimbo[I]);
+  finally
+    FActiveLimboLock.Release;
+  end;
+end;
+
+const
+  THREAD_STACK_MIN = $8000;
+
+function ThreadingStackSize: Int64;
+begin
+  Result := FStackSize;
+end;
+
+function ThreadingStackSize(Size: Int64): Int64;
+begin
+  Result := FStackSize;
+  if Size < 0 then
+    PyRaise('ValueError', 'size must be 0 or a positive value');
+  if (Size <> 0) and (Size < THREAD_STACK_MIN) then
+    PyRaise('ValueError', 'size not valid: ' + IntToStr(Size) + ' bytes');
+  FStackSize := Size;
+end;
+
+procedure ThreadingRegisterAtExit(Proc: TThrTarget);
+begin
+  if FShuttingDown then
+    PyRaise('RuntimeError', 'can''t register atexit after shutdown');
+  SetLength(FAtExits, Length(FAtExits) + 1);
+  FAtExits[High(FAtExits)] := Proc;
+end;
+
+procedure ThreadingShutdown;
+var
+  I: Integer;
+  TLock: TThrLock;
+  Locks: array of TThrLock;
+begin
+  if FMainThread.FIsStopped then
+    Exit;
+  FShuttingDown := True;
+  for I := High(FAtExits) downto 0 do
+    FAtExits[I]();
+  if FMainThread.Ident = ThreadingGetIdent then
+  begin
+    TLock := FMainThread.FTStateLock;
+    TLock.Release;
+    FMainThread.Stop;
+  end;
+  while True do
+  begin
+    FShutdownLocksLock.Acquire;
+    try
+      Locks := Copy(FShutdownLocks);
+      FShutdownLocks := nil;
+    finally
+      FShutdownLocksLock.Release;
+    end;
+    if Length(Locks) = 0 then
+      Break;
+    for I := 0 to High(Locks) do
+    begin
+      Locks[I].Acquire;
+      Locks[I].Release;
+    end;
+  end;
+end;
+
+var
+  I: Integer;
 
 initialization
-  GMainFPThread := Classes.TThread.CurrentThread;
-  GRegCS := TCriticalSection.Create;
+  InitCriticalSection(FLocalsLock);
+  ThreadingExceptHook := @ThreadingDefaultExceptHook;
+  FActiveLimboLock := TThrRLock.Create;
+  FShutdownLocksLock := TThrLock.Create;
+  FMainThread := TThrMainThread.CreateMain;
 
+finalization
+  ThreadingShutdown;
+  for I := 0 to High(FDummies) do
+    FDummies[I].Free;
+  FDummies := nil;
+  FActive := nil;
+  FLimbo := nil;
+  FreeAndNil(FMainThread);
+  FreeAndNil(FShutdownLocksLock);
+  FreeAndNil(FActiveLimboLock);
+  DoneCriticalSection(FLocalsLock);
 end.
