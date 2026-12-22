@@ -1166,6 +1166,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   and callables. 908 CPython 3.12.13 sessions
   (src/logging_config_goldens.py); 911/911 checks. listen() not
   ported. logging promoted to solid.
+  **io 2026-12-22**: new unit PyIO translating Modules/_io (FileIO,
+  BytesIO, StringIO, the Buffered classes, TextIOWrapper,
+  IncrementalNewlineDecoder, open()) and support unit PyErrors
+  (Python's exception classes with OSError's errno mapping). Random
+  operation scripts recorded from CPython, including the exact calls
+  on a scripted raw stream: 24185 results (src/io_goldens.py);
+  24259/24259 checks. StreamX stays as the small in-memory buffer other
+  units use. io promoted to solid; the socket, mail and FTP ports are to
+  read through it.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
