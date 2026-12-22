@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 97 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 98 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 16 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 10 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 9 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -121,7 +121,7 @@ Total inventoried public module names: **212**.
 | `keyword` | out of scope | — | — | not currently targeted | curated scope |
 | `lib2to3` | out of scope | — | — | not currently targeted | curated scope |
 | `linecache` | out of scope | — | — | not currently targeted | curated scope |
-| `locale` | subset | experimental | Locale | C/POSIX setlocale/getlocale/preferred encoding; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `locale` | subset | solid | Locale | full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `logging` | subset | solid | Logging | translation of logging/__init__.py; logging.handlers in LoggingHandlers (no network handlers); logging.config (dictConfig, fileConfig) in LoggingConfig (no listen()) | units/fpc + per-unit NOTICE/header |
 | `lzma` | subset | solid | Lzma | XZ/ALONE/RAW/AUTO over dynamic liblzma; preset -1 sentinel adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `mailbox` | subset | solid | Mailbox | mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; 700 CPython goldens; non-multipart message model per NOTICE | units/fpc + per-unit NOTICE/header |
@@ -258,7 +258,6 @@ Total inventoried public module names: **212**.
 | `curses` | terminfo engine only: no terminal or window backend |
 | `gc` | counters/thresholds over a no-op collector model |
 | `importlib` | finds and reads modules; cannot execute Python |
-| `locale` | C/POSIX locale only |
 | `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |
 | `traceback` | formats explicit frame records; cannot capture a live stack |
 | `weakref` | explicit-death model (Pascal has no tracing GC) |

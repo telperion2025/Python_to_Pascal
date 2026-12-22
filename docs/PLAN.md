@@ -1230,6 +1230,9 @@ required before breadth elsewhere but may be revisited when scheduled.
 - **socketserver to solid** (2026-12-22): SocketServer rewritten on
   SocketX; it had been on descriptors and POSIX only. Now with Unix and
   forking servers, all hooks and timeouts, and off the Windows skip list.
+- **locale to solid** (2026-12-22): Locale rewritten over the C library;
+  it had known the C locale only. Number and currency formats, collation,
+  langinfo, message catalogs and the alias tables, on Linux and Windows.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

@@ -145,7 +145,7 @@ REPO_MODULES = {
     "traceback": ("Traceback", "subset", "format_exception/only/tb/stack over explicit frame records; no capture; see NOTICE"),
     "contextvars": ("ContextVars", "subset", "ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE"),
     "gc": ("Gc", "subset", "thresholds/flags/collect counters; no-op collector model; see NOTICE"),
-    "locale": ("Locale", "subset", "C/POSIX setlocale/getlocale/preferred encoding; see NOTICE"),
+    "locale": ("Locale", "subset", "full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE"),
     "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE"),
     "typing": ("Typing", "subset", "type-expression data model with CPython reprs/origins/args; see NOTICE"),
     "sysconfig": ("Sysconfig", "subset", "sysconfig.py translated: install schemes, get_paths/get_path, config vars with _init_posix/_init_non_posix, get_platform, _parse_makefile, parse_config_h, expand_makefile_vars; interpreter state behind host variables and hooks; 879 CPython goldens; no _osx_support/_aix_support"),
@@ -174,7 +174,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
@@ -182,8 +182,7 @@ for _label, _mods in {
         numbers os
         sqlite3 subprocess
         typing wsgiref xml""",
-    "experimental": """asyncio curses gc importlib locale
-        multiprocessing         traceback weakref xmlrpc zipimport""",
+    "experimental": """asyncio curses gc importlib         multiprocessing         traceback weakref xmlrpc zipimport""",
 }.items():
     for _m in _mods.split():
         MATURITY[_m] = _label
@@ -199,7 +198,6 @@ EXPERIMENTAL_WHY = {
     "traceback": "formats explicit frame records; cannot capture a live stack",
     "importlib": "finds and reads modules; cannot execute Python",
     "zipimport": "finds and reads modules in zips; cannot execute Python",
-    "locale": "C/POSIX locale only",
 }
 
 # Repo units that are not ports of a stdlib module.
