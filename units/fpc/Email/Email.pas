@@ -44,8 +44,13 @@ type
     V: Int64;
   end;
 
+type
+  TOptStrArray = array of TOptStr;
+
 function OS(const S: string): TOptStr;
 function ONone: TOptStr;
+{ str() of a str or None }
+function OptStrText(const A: TOptStr): string;
 function OptEq(const A, B: TOptStr): Boolean;
 function OptRepr(const A: TOptStr): string;
 
@@ -147,6 +152,8 @@ type
     function HeaderEncodeLines(const S: string;
       var MaxLengths: TMaxLengths): TStringArray;
     function BodyEncode(const S: string): string;
+    { body_encode(bytes) }
+    function BodyEncodeBytes(const B: RawByteString): string;
     { the encoder module of _get_encoder: ENC_QP, ENC_BASE64 or ENC_NONE }
     function GetEncoder(const HeaderBytes: RawByteString): Integer;
     function Copy: TCharset;
@@ -280,6 +287,16 @@ function Sanitize(const S: string): string;
 { ==== header.py ==== }
 
 type
+  { an object that a Message keeps as a header value: a Header, or a
+    headerregistry header; Str is str(value) }
+  TValueObject = class
+  public
+    function Str: string; virtual; abstract;
+    { the cte attribute of a ContentTransferEncodingHeader; None for the
+      others }
+    function Cte: TOptStr; virtual;
+  end;
+
   TDecodedPart = record
     { a str when Charset is None and the header had no encoded word,
       bytes otherwise }
@@ -294,7 +311,7 @@ type
     Charset: TCharset;
   end;
 
-  THeader = class
+  THeader = class(TValueObject)
   private
     FCharset: TCharset;
     FContinuationWs: string;
@@ -312,7 +329,7 @@ type
       overload;
     constructor Create; overload;
     destructor Destroy; override;
-    function Str: string;
+    function Str: string; override;
     function Equals(const Other: string): Boolean; reintroduce;
     { Charset '' is None }
     procedure Append(const S: string; const Charset: string = '';
@@ -335,10 +352,486 @@ function DecodeHeader(H: THeader): TDecodedParts; overload;
 function MakeHeader(const DecodedSeq: TDecodedParts; MaxLineLen: Integer = -1;
   const HeaderName: string = ''; const ContinuationWs: string = ' '): THeader;
 
+{ ==== header values (message.py keeps (name, value) pairs) ==== }
+
+type
+  IHeaderValue = interface
+    ['{7D5C2B0E-3E61-4B8C-9C2B-6E1A1F0E5A11}']
+    function Obj: TValueObject;
+  end;
+
+  { the owner of a value object; values are shared by reference count,
+    as Python shares them }
+  TValueHolder = class(TInterfacedObject, IHeaderValue)
+  private
+    FObj: TValueObject;
+  public
+    constructor Create(AObj: TValueObject);
+    destructor Destroy; override;
+    function Obj: TValueObject;
+  end;
+
+  { a header value: None, a str, or an object (V) }
+  TFieldValue = record
+    IsNone: Boolean;
+    S: string;
+    V: IHeaderValue;
+  end;
+  TFieldValues = array of TFieldValue;
+
+  TField = record
+    Name: string;
+    Value: TFieldValue;
+  end;
+  TFields = array of TField;
+
+function FVNone: TFieldValue;
+function FVStr(const S: string): TFieldValue;
+{ the value takes ownership of Obj }
+function FVObj(Obj: TValueObject): TFieldValue;
+{ str(value) }
+function FVText(const V: TFieldValue): string;
+function FVIsStr(const V: TFieldValue): Boolean;
+{ value == S, as str.__eq__ and Header.__eq__ compare }
+function FVEquals(const V: TFieldValue; const S: string): Boolean;
+function MakeField(const Name: string; const Value: TFieldValue): TField;
+
+{ ==== _policybase.py ==== }
+
+type
+  TMessage = class;
+  TMessageClass = class of TMessage;
+
+  TPolicy = class
+  private
+    FSetNames: TStringArray;
+    procedure NoteSet(const Name: string);
+  protected
+    function HasAttr(const Name: string): Boolean; virtual;
+    procedure SetAttr(const Name, Value: string); virtual;
+    function AttrRepr(const Name: string): string; virtual;
+    { the value of an attribute as SetAttr takes it }
+    function AttrValue(const Name: string): string; virtual;
+    procedure CopyFrom(Src: TPolicy); virtual;
+  public
+    RaiseOnDefect: Boolean;
+    Linesep: string;
+    CteType: string;
+    { None when Has is False }
+    MaxLineLength: TOptInt;
+    MangleFrom: Boolean;
+    { nil is None }
+    MessageFactory: TMessageClass;
+    VerifyGeneratedHeaders: Boolean;
+    constructor Create; virtual;
+    { Policy(**kw): Kw holds name, value pairs, with the value as Python
+      writes it for a bool, an int or None (True, 78, None) and the str
+      itself for a str }
+    constructor CreateKw(const Kw: array of string);
+    class function PyClassName: string; virtual;
+    function Repr: string;
+    { clone(**kw); the caller owns the new policy }
+    function Clone: TPolicy; overload;
+    function Clone(const Kw: array of string): TPolicy; overload;
+    procedure SetMessageFactory(AFactory: TMessageClass);
+    { self + other; the caller owns the new policy }
+    function Add(Other: TPolicy): TPolicy;
+    { handle_defect takes ownership of Defect }
+    procedure HandleDefect(Obj: TMessage; Defect: EMessageDefect);
+    procedure RegisterDefect(Obj: TMessage; Defect: EMessageDefect); virtual;
+    { 0 is None }
+    function HeaderMaxCount(const Name: string): Integer; virtual;
+    function HeaderSourceParse(const SourceLines: TStringArray): TField;
+      virtual; abstract;
+    function HeaderStoreParse(const Name: string;
+      const Value: TFieldValue): TField; virtual; abstract;
+    function HeaderFetchParse(const Name: string;
+      const Value: TFieldValue): TFieldValue; virtual; abstract;
+    function Fold(const Name: string; const Value: TFieldValue): string;
+      virtual; abstract;
+    function FoldBinary(const Name: string;
+      const Value: TFieldValue): RawByteString; virtual; abstract;
+  end;
+  TPolicyClass = class of TPolicy;
+
+  TCompat32 = class(TPolicy)
+  private
+    function SanitizeHeader(const Name: string;
+      const Value: TFieldValue): TFieldValue;
+    function FoldValue(const Name: string; const Value: TFieldValue;
+      Sanitize: Boolean): string;
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function HeaderSourceParse(const SourceLines: TStringArray): TField;
+      override;
+    function HeaderStoreParse(const Name: string;
+      const Value: TFieldValue): TField; override;
+    function HeaderFetchParse(const Name: string;
+      const Value: TFieldValue): TFieldValue; override;
+    function Fold(const Name: string; const Value: TFieldValue): string;
+      override;
+    function FoldBinary(const Name: string;
+      const Value: TFieldValue): RawByteString; override;
+  end;
+
+var
+  compat32: TCompat32;
+
+{ ==== message.py ==== }
+
+type
+  TOptParam = record
+    Has: Boolean;
+    V: TParamValue;
+  end;
+
+  { a keyword argument of add_header: a None, str or tuple value }
+  THeaderParam = record
+    Name: string;
+    Value: TOptParam;
+  end;
+
+  TPayloadKind = (pkNone, pkStr, pkList);
+  TMessageArray = array of TMessage;
+
+  TMessage = class
+  private
+    FPayloadKind: TPayloadKind;
+    FPayload: string;
+    FParts: TObjectList;
+    FCharset: TCharset;
+    FUnixFrom: TOptStr;
+    FDefaultType: string;
+    function GetParamsPreserve(const Header: string;
+      out Params: TParams): Boolean;
+    procedure CollectWalk(var A: TMessageArray);
+  protected
+    FHeaders: TFields;
+    procedure CopyInto(Dest: TMessage); virtual;
+  public
+    { a message does not own its policy }
+    Policy: TPolicy;
+    Preamble, Epilogue: TOptStr;
+    Defects: TDefectList;
+    { APolicy nil is compat32 }
+    constructor Create(APolicy: TPolicy = nil); virtual;
+    destructor Destroy; override;
+    class function PyClassName: string; virtual;
+    { copy.deepcopy(msg); header values are shared }
+    function DeepCopy: TMessage;
+    function Str: string; virtual;
+    { MaxHeaderLen -1 is None; APolicy nil is None }
+    function AsString(UnixFrom: Boolean = False; MaxHeaderLen: Integer = 0;
+      APolicy: TPolicy = nil): string; virtual;
+    function AsBytes(UnixFrom: Boolean = False;
+      APolicy: TPolicy = nil): RawByteString; virtual;
+    function IsMultipart: Boolean;
+    procedure SetUnixFrom(const UnixFrom: TOptStr);
+    function GetUnixFrom: TOptStr;
+    { attach takes ownership of Payload }
+    procedure Attach(Payload: TMessage);
+    function PayloadKind: TPayloadKind;
+    { get_payload() of a payload that is not a list: a str or None }
+    function GetPayload: TOptStr;
+    { get_payload(i) }
+    function GetPayloadItem(I: Integer): TMessage;
+    function PartCount: Integer;
+    { get_payload(decode=True): bytes, or None }
+    function GetPayloadDecoded: TOptStr;
+    { the _payload attribute }
+    function RawPayload: TOptStr;
+    procedure SetRawPayload(const P: TOptStr);
+    procedure SetPartsPayload;
+    { set_payload(str or None, charset); Charset '' is None }
+    procedure SetPayload(const Payload: TOptStr;
+      const Charset: string = ''); overload;
+    procedure SetPayload(const Payload: TOptStr; Charset: TCharset); overload;
+    procedure SetPayloadBytes(const Payload: RawByteString;
+      const Charset: string = ''); overload;
+    procedure SetPayloadBytes(const Payload: RawByteString;
+      Charset: TCharset); overload;
+    { set_charset takes ownership of Charset; nil is None }
+    procedure SetCharset(Charset: TCharset); overload;
+    procedure SetCharset(const Charset: string); overload;
+    function GetCharset: TCharset;
+    function Len: Integer;
+    function GetItem(const Name: string): TFieldValue;
+    procedure SetItem(const Name: string; const Value: TFieldValue); overload;
+    procedure SetItem(const Name, Value: string); overload;
+    procedure DelItem(const Name: string);
+    function Contains(const Name: string): Boolean;
+    function Keys: TStringArray;
+    function Values: TFieldValues;
+    function Items: TFields;
+    function Get(const Name: string): TFieldValue; overload;
+    function Get(const Name: string;
+      const FailObj: TFieldValue): TFieldValue; overload;
+    procedure SetRaw(const Name: string; const Value: TFieldValue);
+    function RawItems: TFields;
+    { get_all; False for failobj }
+    function GetAll(const Name: string; out AValues: TFieldValues): Boolean;
+    procedure AddHeader(const Name: string; const Value: TOptStr;
+      const Params: array of THeaderParam); overload;
+    procedure AddHeader(const Name, Value: string); overload;
+    procedure ReplaceHeader(const Name: string;
+      const Value: TFieldValue); overload;
+    procedure ReplaceHeader(const Name, Value: string); overload;
+    function GetContentType: string;
+    function GetContentMaintype: string;
+    function GetContentSubtype: string;
+    function GetDefaultType: string;
+    procedure SetDefaultType(const CType: string);
+    { get_params; False for failobj }
+    function GetParams(out Params: TParams;
+      const Header: string = 'content-type'; Unquote: Boolean = True):
+      Boolean;
+    { get_param; Has False for failobj }
+    function GetParam(const Param: string;
+      const Header: string = 'content-type';
+      Unquote: Boolean = True): TOptParam;
+    { set_param; a tuple Value, or a str Value with a Charset, is an RFC
+      2231 value }
+    procedure SetParam(const Param: string; const Value: TParamValue;
+      const Header: string = 'Content-Type'; Requote: Boolean = True;
+      const Charset: string = ''; const Language: string = '';
+      Replace: Boolean = False); overload;
+    procedure SetParam(const Param, Value: string;
+      const Header: string = 'Content-Type'; Requote: Boolean = True;
+      const Charset: string = ''; const Language: string = '';
+      Replace: Boolean = False); overload;
+    procedure DelParam(const Param: string;
+      const Header: string = 'content-type'; Requote: Boolean = True);
+    procedure SetType(const AType: string;
+      const Header: string = 'Content-Type'; Requote: Boolean = True);
+    function GetFilename: TOptStr; overload;
+    function GetFilename(const FailObj: TOptStr): TOptStr; overload;
+    function GetBoundary: TOptStr; overload;
+    function GetBoundary(const FailObj: TOptStr): TOptStr; overload;
+    procedure SetBoundary(const Boundary: string);
+    function GetContentCharset: TOptStr; overload;
+    function GetContentCharset(const FailObj: TOptStr): TOptStr; overload;
+    function GetCharsets: TOptStrArray; overload;
+    function GetCharsets(const FailObj: TOptStr): TOptStrArray; overload;
+    function GetContentDisposition: TOptStr;
+    { iterators.walk; the messages are borrowed }
+    function Walk: TMessageArray;
+  end;
+
+function HP(const Name, Value: string): THeaderParam;
+function HPNone(const Name: string): THeaderParam;
+function HPTuple(const Name: string; const Charset, Language: TOptStr;
+  const Value: string): THeaderParam;
+function ParamTuple(const Charset, Language: TOptStr;
+  const Value: string): TParamValue;
+
+{ ==== feedparser.py ==== }
+
+type
+  { an eof matcher of BufferedSubFile: NLCRE.match, or the boundaryre.match
+    of a multipart }
+  TEofMatcher = record
+    IsBoundary: Boolean;
+    Separator: string;
+  end;
+
+  TBufferedSubFile = class
+  private
+    FPartial: string;
+    FLines: TStringList;
+    FHead: Integer;
+    FEofStack: array of TEofMatcher;
+    FClosed: Boolean;
+    function Matches(const M: TEofMatcher; const Line: string): Boolean;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure PushEofMatcher(const Pred: TEofMatcher);
+    function PopEofMatcher: TEofMatcher;
+    procedure Close;
+    { '' at the end; the parse runs after close, so NeedMoreData is never
+      returned }
+    function ReadLine: string;
+    procedure UnreadLine(const Line: string);
+    procedure Push(const Data: string);
+    procedure PushLines(const Lines: TStringArray);
+  end;
+
+  TFeedParser = class
+  private
+    FFactory: TMessageClass;
+    FInput: TBufferedSubFile;
+    FMsgStack: TMessageArray;
+    FCur, FLast: TMessage;
+    FHeadersOnly: Boolean;
+    FRoot: TMessage;
+    procedure NewMessage;
+    function PopMessage: TMessage;
+    procedure ParseGen;
+    procedure ParseHeaders(const Lines: TStringArray);
+  public
+    Policy: TPolicy;
+    { Factory nil is None; APolicy nil is compat32 }
+    constructor Create(Factory: TMessageClass = nil; APolicy: TPolicy = nil);
+    destructor Destroy; override;
+    procedure SetHeadersOnly;
+    procedure Feed(const Data: string); virtual;
+    { the caller owns the message }
+    function Close: TMessage;
+  end;
+
+  TBytesFeedParser = class(TFeedParser)
+  public
+    procedure FeedBytes(const Data: RawByteString);
+  end;
+
+{ ==== parser.py ==== }
+
+type
+  TParser = class
+  private
+    FClass: TMessageClass;
+  public
+    Policy: TPolicy;
+    constructor Create(AClass: TMessageClass = nil; APolicy: TPolicy = nil);
+    { fp is a stream of UTF-8 text }
+    function Parse(Fp: TStream; HeadersOnly: Boolean = False): TMessage;
+      virtual;
+    function ParseStr(const Text: string;
+      HeadersOnly: Boolean = False): TMessage; virtual;
+  end;
+
+  THeaderParser = class(TParser)
+  public
+    function Parse(Fp: TStream; HeadersOnly: Boolean = True): TMessage;
+      override;
+    function ParseStr(const Text: string;
+      HeadersOnly: Boolean = True): TMessage; override;
+  end;
+
+  TBytesParser = class
+  private
+    FParser: TParser;
+  public
+    constructor Create(AClass: TMessageClass = nil; APolicy: TPolicy = nil);
+    destructor Destroy; override;
+    function Parse(Fp: TStream; HeadersOnly: Boolean = False): TMessage;
+      virtual;
+    function ParseBytes(const Text: RawByteString;
+      HeadersOnly: Boolean = False): TMessage; virtual;
+  end;
+
+  TBytesHeaderParser = class(TBytesParser)
+  public
+    function Parse(Fp: TStream; HeadersOnly: Boolean = True): TMessage;
+      override;
+    function ParseBytes(const Text: RawByteString;
+      HeadersOnly: Boolean = True): TMessage; override;
+  end;
+
+{ email/__init__.py }
+function MessageFromString(const S: string; AClass: TMessageClass = nil;
+  APolicy: TPolicy = nil): TMessage;
+function MessageFromBytes(const S: RawByteString; AClass: TMessageClass = nil;
+  APolicy: TPolicy = nil): TMessage;
+function MessageFromFile(Fp: TStream; AClass: TMessageClass = nil;
+  APolicy: TPolicy = nil): TMessage;
+function MessageFromBinaryFile(Fp: TStream; AClass: TMessageClass = nil;
+  APolicy: TPolicy = nil): TMessage;
+
+{ ==== generator.py ==== }
+
+type
+  { mangle_from_: None, False or True }
+  TMangle = (mfNone, mfFalse, mfTrue);
+
+  TGenerator = class
+  private
+    FOwnedPolicies: TObjectList;
+    FHasMungeCte: Boolean;
+    FMungeCte: array[0..1] of TFieldValue;
+  protected
+    FFp: TStream;
+    FMangleFrom: Boolean;
+    FNL, FEncodedNL, FEmpty, FEncodedEmpty: RawByteString;
+    procedure Write(const S: string); virtual;
+    procedure WriteRaw(const B: RawByteString);
+    function NewBuffer: TMemoryStream;
+    function Encode(const S: string): RawByteString; virtual;
+    procedure WriteLines(const Lines: string);
+    procedure WriteMsg(Msg: TMessage);
+    procedure DispatchMsg(Msg: TMessage); virtual;
+    procedure WriteHeaders(Msg: TMessage); virtual;
+    procedure HandleText(Msg: TMessage); virtual;
+    procedure WriteBody(Msg: TMessage);
+    procedure HandleMultipart(Msg: TMessage);
+    procedure HandleMultipartSigned(Msg: TMessage);
+    procedure HandleMessageDeliveryStatus(Msg: TMessage);
+    procedure HandleMessage(Msg: TMessage);
+    function OwnPolicy(P: TPolicy): TPolicy;
+  public
+    { the generator does not own Policy; nil is None }
+    Policy: TPolicy;
+    { -1 is None }
+    MaxHeaderLen: Integer;
+    constructor Create(OutFp: TStream; MangleFrom: TMangle = mfNone;
+      AMaxHeaderLen: Integer = -1; APolicy: TPolicy = nil); virtual;
+    destructor Destroy; override;
+    procedure Flatten(Msg: TMessage; UnixFrom: Boolean = False); overload;
+    procedure Flatten(Msg: TMessage; UnixFrom: Boolean;
+      const Linesep: string); overload;
+    procedure FlattenOpt(Msg: TMessage; UnixFrom: Boolean;
+      const Linesep: TOptStr);
+    { the caller owns the new generator }
+    function Clone(Fp: TStream): TGenerator; virtual;
+    { Text is str for Generator and bytes for BytesGenerator }
+    class function MakeBoundary(const Text: TOptStr): string;
+  end;
+  TGeneratorClass = class of TGenerator;
+
+  TBytesGenerator = class(TGenerator)
+  protected
+    procedure Write(const S: string); override;
+    function Encode(const S: string): RawByteString; override;
+    procedure WriteHeaders(Msg: TMessage); override;
+    procedure HandleText(Msg: TMessage); override;
+  end;
+
+  TDecodedGenerator = class(TGenerator)
+  private
+    FFmt: string;
+  protected
+    procedure DispatchMsg(Msg: TMessage); override;
+  public
+    constructor Create(OutFp: TStream; MangleFrom: TMangle = mfNone;
+      AMaxHeaderLen: Integer = -1; APolicy: TPolicy = nil); override;
+    { Fmt '' is None }
+    constructor CreateFmt(OutFp: TStream; MangleFrom: TMangle = mfNone;
+      AMaxHeaderLen: Integer = -1; const Fmt: string = '';
+      APolicy: TPolicy = nil);
+  end;
+
+{ ==== iterators.py ==== }
+
+function BodyLineIterator(Msg: TMessage; Decode: Boolean = False):
+  TStringArray;
+function TypedSubpartIterator(Msg: TMessage; const Maintype: string = 'text';
+  const Subtype: string = ''): TMessageArray;
+{ _structure; the text it prints }
+function Structure(Msg: TMessage; Level: Integer = 0;
+  IncludeDefault: Boolean = False): string;
+
+{ ==== encoders.py ==== }
+
+procedure EncodeBase64(Msg: TMessage);
+procedure EncodeQuopri(Msg: TMessage);
+procedure Encode7or8bit(Msg: TMessage);
+procedure EncodeNoop(Msg: TMessage);
+
 implementation
 
 uses
-  Re, Base64, SocketX;
+  Re, Base64, SocketX, Quopri;
 
 {$I EmailBase.inc}
 
@@ -822,6 +1315,18 @@ begin
     Result := QuoprimimeBodyEncode(Latin1Str(EncodeStr(S, OutputCharset)))
   else
     Result := DecodeBytes(EncodeStr(S, OutputCharset), 'ascii');
+end;
+
+function TCharset.BodyEncodeBytes(const B: RawByteString): string;
+begin
+  if B = '' then
+    Exit('');
+  if BodyEncoding = ENC_BASE64 then
+    Result := Base64mimeBodyEncode(B)
+  else if BodyEncoding = ENC_QP then
+    Result := QuoprimimeBodyEncode(Latin1Str(B))
+  else
+    Result := B;
 end;
 
 function TCharset.Copy: TCharset;
@@ -2916,6 +3421,11 @@ begin
   Result := FChunks[I];
 end;
 
+function TValueObject.Cte: TOptStr;
+begin
+  Result := ONone;
+end;
+
 function THeader.Str: string;
 var
   I: Integer;
@@ -3045,6 +3555,7 @@ var
   Charset, LastCs: TCharset;
   HasSpace, LastSpace, Started: Boolean;
   Lines: TStringArray;
+  Mo: TReMatch;
 begin
   Normalize;
   if MaxLineLen < 0 then
@@ -3102,9 +3613,13 @@ begin
     Formatter.Free;
   end;
   { _embedded_header: \n[^ \t]+: }
-  if ReSearch('\n[^ \t]+:', Result) <> nil then
+  Mo := ReSearch('\n[^ \t]+:', Result);
+  if Mo <> nil then
+  begin
+    Mo.Free;
     raise EHeaderParseError.Create('header value appears to contain an ' +
       'embedded header: ' + PythonReprStr(Result));
+  end;
 end;
 
 procedure THeader.Normalize;
@@ -3154,13 +3669,3495 @@ begin
   FChunks := Chunks;
 end;
 
+{ ==== header values ==== }
+
+constructor TValueHolder.Create(AObj: TValueObject);
+begin
+  inherited Create;
+  FObj := AObj;
+end;
+
+destructor TValueHolder.Destroy;
+begin
+  FObj.Free;
+  inherited Destroy;
+end;
+
+function TValueHolder.Obj: TValueObject;
+begin
+  Result := FObj;
+end;
+
+function FVNone: TFieldValue;
+begin
+  Result.IsNone := True;
+  Result.S := '';
+  Result.V := nil;
+end;
+
+function FVStr(const S: string): TFieldValue;
+begin
+  Result.IsNone := False;
+  Result.S := S;
+  Result.V := nil;
+end;
+
+function FVObj(Obj: TValueObject): TFieldValue;
+begin
+  Result.IsNone := False;
+  Result.S := '';
+  Result.V := TValueHolder.Create(Obj);
+end;
+
+function FVText(const V: TFieldValue): string;
+begin
+  if V.IsNone then
+    Result := 'None'
+  else if V.V <> nil then
+    Result := V.V.Obj.Str
+  else
+    Result := V.S;
+end;
+
+function FVIsStr(const V: TFieldValue): Boolean;
+begin
+  Result := (not V.IsNone) and (V.V = nil);
+end;
+
+function FVEquals(const V: TFieldValue; const S: string): Boolean;
+begin
+  if V.IsNone then
+    Result := False
+  else
+    Result := FVText(V) = S;
+end;
+
+function MakeField(const Name: string; const Value: TFieldValue): TField;
+begin
+  Result.Name := Name;
+  Result.Value := Value;
+end;
+
+{ ==== _policybase.py ==== }
+
+function PyBoolStr(B: Boolean): string;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+function ParseBoolArg(const Name, Value: string): Boolean;
+begin
+  if Value = 'True' then
+    Result := True
+  else if Value = 'False' then
+    Result := False
+  else
+    raise EPyTypeError.CreateFmt('%s must be True or False, not %s',
+      [Name, Value]);
+end;
+
+constructor TPolicy.Create;
+begin
+  inherited Create;
+  RaiseOnDefect := False;
+  Linesep := #10;
+  CteType := '8bit';
+  MaxLineLength.Has := True;
+  MaxLineLength.V := 78;
+  MangleFrom := False;
+  MessageFactory := nil;
+  VerifyGeneratedHeaders := True;
+  FSetNames := nil;
+end;
+
+constructor TPolicy.CreateKw(const Kw: array of string);
+var
+  I: Integer;
+begin
+  Create;
+  I := 0;
+  while I + 1 <= High(Kw) do
+  begin
+    if HasAttr(Kw[I]) then
+      SetAttr(Kw[I], Kw[I + 1])
+    else
+      raise EPyTypeError.Create(PythonReprStr(Kw[I]) +
+        ' is an invalid keyword argument for ' + PyClassName);
+    Inc(I, 2);
+  end;
+end;
+
+class function TPolicy.PyClassName: string;
+begin
+  Result := 'Policy';
+end;
+
+procedure TPolicy.NoteSet(const Name: string);
+var
+  I: Integer;
+begin
+  for I := 0 to High(FSetNames) do
+    if FSetNames[I] = Name then
+      Exit;
+  SetLength(FSetNames, Length(FSetNames) + 1);
+  FSetNames[High(FSetNames)] := Name;
+end;
+
+function TPolicy.HasAttr(const Name: string): Boolean;
+begin
+  Result := (Name = 'raise_on_defect') or (Name = 'linesep') or
+    (Name = 'cte_type') or (Name = 'max_line_length') or
+    (Name = 'mangle_from_') or (Name = 'message_factory') or
+    (Name = 'verify_generated_headers');
+end;
+
+procedure TPolicy.SetAttr(const Name, Value: string);
+begin
+  if Name = 'raise_on_defect' then
+    RaiseOnDefect := ParseBoolArg(Name, Value)
+  else if Name = 'linesep' then
+    Linesep := Value
+  else if Name = 'cte_type' then
+    CteType := Value
+  else if Name = 'max_line_length' then
+  begin
+    MaxLineLength.Has := Value <> 'None';
+    if MaxLineLength.Has then
+      MaxLineLength.V := StrToInt64(Value)
+    else
+      MaxLineLength.V := 0;
+  end
+  else if Name = 'mangle_from_' then
+    MangleFrom := ParseBoolArg(Name, Value)
+  else if Name = 'verify_generated_headers' then
+    VerifyGeneratedHeaders := ParseBoolArg(Name, Value)
+  else if Name = 'message_factory' then
+  begin
+    if Value <> 'None' then
+      raise EPyTypeError.Create('message_factory takes a class; use ' +
+        'SetMessageFactory');
+    MessageFactory := nil;
+  end;
+  NoteSet(Name);
+end;
+
+function TPolicy.AttrRepr(const Name: string): string;
+begin
+  if Name = 'raise_on_defect' then
+    Result := PyBoolStr(RaiseOnDefect)
+  else if Name = 'linesep' then
+    Result := PythonReprStr(Linesep)
+  else if Name = 'cte_type' then
+    Result := PythonReprStr(CteType)
+  else if Name = 'max_line_length' then
+  begin
+    if MaxLineLength.Has then
+      Result := IntToStr(MaxLineLength.V)
+    else
+      Result := 'None';
+  end
+  else if Name = 'mangle_from_' then
+    Result := PyBoolStr(MangleFrom)
+  else if Name = 'verify_generated_headers' then
+    Result := PyBoolStr(VerifyGeneratedHeaders)
+  else if Name = 'message_factory' then
+  begin
+    if MessageFactory = nil then
+      Result := 'None'
+    else
+      Result := '<class ''email.message.' + MessageFactory.PyClassName +
+        '''>';
+  end
+  else
+    Result := '';
+end;
+
+function TPolicy.AttrValue(const Name: string): string;
+begin
+  if Name = 'linesep' then
+    Result := Linesep
+  else if Name = 'cte_type' then
+    Result := CteType
+  else
+    Result := AttrRepr(Name);
+end;
+
+function TPolicy.Repr: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(FSetNames) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + FSetNames[I] + '=' + AttrRepr(FSetNames[I]);
+  end;
+  Result := PyClassName + '(' + Result + ')';
+end;
+
+procedure TPolicy.CopyFrom(Src: TPolicy);
+begin
+  FSetNames := Copy(Src.FSetNames);
+  RaiseOnDefect := Src.RaiseOnDefect;
+  Linesep := Src.Linesep;
+  CteType := Src.CteType;
+  MaxLineLength := Src.MaxLineLength;
+  MangleFrom := Src.MangleFrom;
+  MessageFactory := Src.MessageFactory;
+  VerifyGeneratedHeaders := Src.VerifyGeneratedHeaders;
+end;
+
+function TPolicy.Clone: TPolicy;
+begin
+  Result := Clone([]);
+end;
+
+function TPolicy.Clone(const Kw: array of string): TPolicy;
+var
+  I: Integer;
+begin
+  Result := TPolicyClass(ClassType).Create;
+  try
+    Result.CopyFrom(Self);
+    I := 0;
+    while I + 1 <= High(Kw) do
+    begin
+      if not HasAttr(Kw[I]) then
+        raise EPyTypeError.Create(PythonReprStr(Kw[I]) +
+          ' is an invalid keyword argument for ' + PyClassName);
+      Result.SetAttr(Kw[I], Kw[I + 1]);
+      Inc(I, 2);
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TPolicy.SetMessageFactory(AFactory: TMessageClass);
+begin
+  MessageFactory := AFactory;
+  NoteSet('message_factory');
+end;
+
+function TPolicy.Add(Other: TPolicy): TPolicy;
+var
+  I: Integer;
+  Name: string;
+begin
+  Result := Clone;
+  try
+    for I := 0 to High(Other.FSetNames) do
+    begin
+      Name := Other.FSetNames[I];
+      if not HasAttr(Name) then
+        raise EPyTypeError.Create(PythonReprStr(Name) +
+          ' is an invalid keyword argument for ' + PyClassName);
+      if Name = 'message_factory' then
+        Result.SetMessageFactory(Other.MessageFactory)
+      else
+        Result.SetAttr(Name, Other.AttrValue(Name));
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TPolicy.HandleDefect(Obj: TMessage; Defect: EMessageDefect);
+begin
+  if RaiseOnDefect then
+    raise Defect;
+  RegisterDefect(Obj, Defect);
+end;
+
+procedure TPolicy.RegisterDefect(Obj: TMessage; Defect: EMessageDefect);
+begin
+  Obj.Defects.Add(Defect);
+end;
+
+function TPolicy.HeaderMaxCount(const Name: string): Integer;
+begin
+  Result := 0;
+end;
+
+constructor TCompat32.Create;
+begin
+  inherited Create;
+  MangleFrom := True;
+end;
+
+class function TCompat32.PyClassName: string;
+begin
+  Result := 'Compat32';
+end;
+
+function TCompat32.SanitizeHeader(const Name: string;
+  const Value: TFieldValue): TFieldValue;
+begin
+  if not FVIsStr(Value) then
+    Exit(Value);
+  if HasSurrogates(Value.S) then
+    Result := FVObj(THeader.Create(OS(Value.S), UNKNOWN8BIT, -1, Name))
+  else
+    Result := Value;
+end;
+
+function TCompat32.HeaderSourceParse(const SourceLines: TStringArray): TField;
+var
+  Parts: TStringArray;
+  Value: string;
+  I: Integer;
+begin
+  Parts := PySplitSep(SourceLines[0], ':', 1);
+  if Length(Parts) <> 2 then
+    raise EPyValueError.CreateFmt(
+      'not enough values to unpack (expected 2, got %d)', [Length(Parts)]);
+  Value := Parts[1];
+  for I := 1 to High(SourceLines) do
+    Value := Value + SourceLines[I];
+  Value := StripChars(Value, ' '#9#13#10, True, False);
+  Result.Name := Parts[0];
+  Result.Value := FVStr(StripChars(Value, #13#10, False, True));
+end;
+
+function TCompat32.HeaderStoreParse(const Name: string;
+  const Value: TFieldValue): TField;
+begin
+  Result := MakeField(Name, Value);
+end;
+
+function TCompat32.HeaderFetchParse(const Name: string;
+  const Value: TFieldValue): TFieldValue;
+begin
+  Result := SanitizeHeader(Name, Value);
+end;
+
+function TCompat32.Fold(const Name: string; const Value: TFieldValue): string;
+begin
+  Result := FoldValue(Name, Value, True);
+end;
+
+function TCompat32.FoldBinary(const Name: string;
+  const Value: TFieldValue): RawByteString;
+var
+  Folded: string;
+begin
+  Folded := FoldValue(Name, Value, CteType = '7bit');
+  Result := EncodeStr(Folded, 'ascii', 'surrogateescape');
+end;
+
+function TCompat32.FoldValue(const Name: string; const Value: TFieldValue;
+  Sanitize: Boolean): string;
+var
+  H: THeader;
+  OwnH: Boolean;
+  MaxLineLen: Integer;
+begin
+  Result := Name + ': ';
+  H := nil;
+  OwnH := False;
+  try
+    if FVIsStr(Value) then
+    begin
+      if HasSurrogates(Value.S) then
+      begin
+        if Sanitize then
+        begin
+          H := THeader.Create(OS(Value.S), UNKNOWN8BIT, -1, Name);
+          OwnH := True;
+        end
+        else
+          Result := Result + Value.S;
+      end
+      else
+      begin
+        H := THeader.Create(OS(Value.S), '', -1, Name);
+        OwnH := True;
+      end;
+    end
+    else if not Value.IsNone then
+    begin
+      if not (Value.V.Obj is THeader) then
+        raise EPyAttributeError.Create('''' + Value.V.Obj.ClassName +
+          ''' object has no attribute ''encode''');
+      H := THeader(Value.V.Obj);
+    end;
+    if H <> nil then
+    begin
+      MaxLineLen := 0;
+      if MaxLineLength.Has then
+        MaxLineLen := MaxLineLength.V;
+      Result := Result + H.Encode(';, '#9, MaxLineLen, Linesep);
+    end;
+    Result := Result + Linesep;
+  finally
+    if OwnH then
+      H.Free;
+  end;
+end;
+
+{ ==== message.py ==== }
+
+type
+  EUnboundLocalError = class(EPyError)
+  public
+    function PyName: string; override;
+  end;
+
+function EUnboundLocalError.PyName: string;
+begin
+  Result := 'UnboundLocalError';
+end;
+
+const
+  SEMISPACE = '; ';
+
+function HP(const Name, Value: string): THeaderParam;
+begin
+  Result.Name := Name;
+  Result.Value.Has := True;
+  Result.Value.V := PV(Value);
+end;
+
+function HPNone(const Name: string): THeaderParam;
+begin
+  Result.Name := Name;
+  Result.Value.Has := False;
+  Result.Value.V := PV('');
+end;
+
+function ParamTuple(const Charset, Language: TOptStr;
+  const Value: string): TParamValue;
+begin
+  Result.IsTuple := True;
+  Result.Charset := Charset;
+  Result.Language := Language;
+  Result.Value := Value;
+end;
+
+function HPTuple(const Name: string; const Charset, Language: TOptStr;
+  const Value: string): THeaderParam;
+begin
+  Result.Name := Name;
+  Result.Value.Has := True;
+  Result.Value.V := ParamTuple(Charset, Language, Value);
+end;
+
+function OptParam(const V: TParamValue): TOptParam;
+begin
+  Result.Has := True;
+  Result.V := V;
+end;
+
+function NoParam: TOptParam;
+begin
+  Result.Has := False;
+  Result.V := PV('');
+end;
+
+{ the truth value of a parameter value: a tuple is true }
+function ParamTruth(const P: TOptParam): Boolean;
+begin
+  Result := P.Has and (P.V.IsTuple or (P.V.Value <> ''));
+end;
+
+{ str() of a parameter value, a tuple as its repr }
+function ParamValueStr(const V: TParamValue): string;
+begin
+  if V.IsTuple then
+    Result := '(' + OptRepr(V.Charset) + ', ' + OptRepr(V.Language) + ', ' +
+      PythonReprStr(V.Value) + ')'
+  else
+    Result := V.Value;
+end;
+
+{ s.find(sub, start, end) and s.count(sub, start, end), with the slice
+  rules for the bounds; the subjects here look for ASCII only, so byte
+  offsets stand for code point offsets }
+procedure SliceBounds(Len: Integer; var Start, Stop: Integer);
+begin
+  if Start < 0 then
+  begin
+    Inc(Start, Len);
+    if Start < 0 then
+      Start := 0;
+  end;
+  if Stop > Len then
+    Stop := Len
+  else if Stop < 0 then
+  begin
+    Inc(Stop, Len);
+    if Stop < 0 then
+      Stop := 0;
+  end;
+end;
+
+function PyFind(const S, Sub: string; Start: Integer;
+  Stop: Integer = MaxInt): Integer;
+var
+  I: Integer;
+begin
+  SliceBounds(Length(S), Start, Stop);
+  I := Start;
+  while I + Length(Sub) <= Stop do
+  begin
+    if CompareByte(S[I + 1], Sub[1], Length(Sub)) = 0 then
+      Exit(I);
+    Inc(I);
+  end;
+  Result := -1;
+end;
+
+function PyCount(const S, Sub: string; Start, Stop: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  SliceBounds(Length(S), Start, Stop);
+  I := Start;
+  while I + Length(Sub) <= Stop do
+  begin
+    if CompareByte(S[I + 1], Sub[1], Length(Sub)) = 0 then
+    begin
+      Inc(Result);
+      Inc(I, Length(Sub));
+    end
+    else
+      Inc(I);
+  end;
+end;
+
+{ s[a:b] with byte offsets }
+function Slice(const S: string; A, B: Integer): string;
+begin
+  SliceBounds(Length(S), A, B);
+  if B <= A then
+    Result := ''
+  else
+    Result := Copy(S, A + 1, B - A);
+end;
+
+function SplitParam(const Param: string; out Rest: TOptStr): string;
+var
+  P: Integer;
+begin
+  P := Pos(';', Param);
+  if P = 0 then
+  begin
+    Rest := ONone;
+    Exit(PyStrip(Param));
+  end;
+  Rest := OS(PyStrip(Copy(Param, P + 1, MaxInt)));
+  Result := PyStrip(Copy(Param, 1, P - 1));
+end;
+
+{ tspecials.search(value) }
+function HasTSpecials(const V: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to Length(V) do
+    if V[I] in [' ', '(', ')', '<', '>', '@', ',', ';', ':', '\', '"', '/',
+      '[', ']', '?', '='] then
+      Exit(True);
+  Result := False;
+end;
+
+function FormatParam(const Param: string; const Value: TOptParam;
+  DoQuote: Boolean = True): string;
+var
+  P, V: string;
+begin
+  P := Param;
+  if ParamTruth(Value) then
+  begin
+    if Value.V.IsTuple then
+    begin
+      P := P + '*';
+      V := EncodeRfc2231(Value.V.Value, Value.V.Charset, Value.V.Language);
+      Exit(P + '=' + V);
+    end;
+    V := Value.V.Value;
+    if not CanEncode(V, 'ascii') then
+    begin
+      P := P + '*';
+      V := EncodeRfc2231(V, OS('utf-8'), OS(''));
+      Exit(P + '=' + V);
+    end;
+    if DoQuote or HasTSpecials(V) then
+      Result := P + '="' + Quote(V) + '"'
+    else
+      Result := P + '=' + V;
+  end
+  else
+    Result := P;
+end;
+
+function ParseParam(const Str0: string): TStringArray;
+var
+  S, F: string;
+  Start, Stop, Ind, Diff, I, OldStop, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  S := ';' + Str0;
+  Start := 0;
+  while PyFind(S, ';', Start) = Start do
+  begin
+    Inc(Start);
+    Stop := PyFind(S, ';', Start);
+    Ind := Start;
+    Diff := 0;
+    while Stop > 0 do
+    begin
+      Diff := Diff + PyCount(S, '"', Ind, Stop) - PyCount(S, '\"', Ind, Stop);
+      if Diff mod 2 = 0 then
+        Break;
+      OldStop := Stop;
+      Stop := Ind;
+      Ind := PyFind(S, ';', OldStop + 1);
+    end;
+    if Stop < 0 then
+      Stop := Length(S);
+    I := PyFind(S, '=', Start, Stop);
+    if I = -1 then
+      F := Slice(S, Start, Stop)
+    else
+      F := PyLower(PyRStrip(Slice(S, Start, I))) + '=' +
+        PyLStrip(Slice(S, I + 1, Stop));
+    SetLength(Result, N + 1);
+    Result[N] := PyStrip(F);
+    Inc(N);
+    Start := Stop;
+  end;
+end;
+
+function UnquoteValue(const V: TParamValue): TParamValue;
+begin
+  Result := V;
+  Result.Value := Unquote(V.Value);
+end;
+
+{ bytes.splitlines() }
+function BytesSplitLines(const B: RawByteString;
+  KeepEnds: Boolean = False): TStringArray;
+var
+  I, Start, N, EolLen: Integer;
+begin
+  Result := nil;
+  N := 0;
+  I := 1;
+  Start := 1;
+  while I <= Length(B) do
+  begin
+    EolLen := 0;
+    if B[I] = #10 then
+      EolLen := 1
+    else if B[I] = #13 then
+    begin
+      if (I < Length(B)) and (B[I + 1] = #10) then
+        EolLen := 2
+      else
+        EolLen := 1;
+    end;
+    if EolLen > 0 then
+    begin
+      SetLength(Result, N + 1);
+      if KeepEnds then
+        Result[N] := Copy(B, Start, I - Start + EolLen)
+      else
+        Result[N] := Copy(B, Start, I - Start);
+      Inc(N);
+      Inc(I, EolLen);
+      Start := I;
+    end
+    else
+      Inc(I);
+  end;
+  if Start <= Length(B) then
+  begin
+    SetLength(Result, N + 1);
+    Result[N] := Copy(B, Start, MaxInt);
+  end;
+end;
+
+{ int(s, base=8) succeeds }
+function IsOctalInt(const S: string): Boolean;
+var
+  T: string;
+  I: Integer;
+  LastDigit: Boolean;
+begin
+  T := StripChars(S, ' '#9#10#11#12#13, True, True);
+  if (T <> '') and (T[1] in ['+', '-']) then
+    Delete(T, 1, 1);
+  if (Length(T) >= 2) and (T[1] = '0') and (T[2] in ['o', 'O']) then
+  begin
+    Delete(T, 1, 2);
+    if (T <> '') and (T[1] = '_') then
+      Delete(T, 1, 1);
+  end;
+  if T = '' then
+    Exit(False);
+  LastDigit := False;
+  for I := 1 to Length(T) do
+    if T[I] in ['0'..'7'] then
+      LastDigit := True
+    else if (T[I] = '_') and LastDigit then
+      LastDigit := False
+    else
+      Exit(False);
+  Result := LastDigit;
+end;
+
+{ _decode_uu; False where it raises ValueError }
+function DecodeUu(const Encoded: RawByteString; out Res: RawByteString):
+  Boolean;
+var
+  Lines: TStringArray;
+  I, NBytes: Integer;
+  Line, Rest, Mode: string;
+  Found: Boolean;
+begin
+  Res := '';
+  Lines := BytesSplitLines(Encoded);
+  I := 0;
+  Found := False;
+  while I <= High(Lines) do
+  begin
+    Line := Lines[I];
+    Inc(I);
+    if StartsWith(Line, 'begin ') then
+    begin
+      Rest := Copy(Line, 7, MaxInt);
+      if Pos(' ', Rest) > 0 then
+        Mode := Copy(Rest, 1, Pos(' ', Rest) - 1)
+      else
+        Mode := Rest;
+      if IsOctalInt(Mode) then
+      begin
+        Found := True;
+        Break;
+      end;
+    end;
+  end;
+  if not Found then
+    Exit(False);
+  while I <= High(Lines) do
+  begin
+    Line := Lines[I];
+    Inc(I);
+    if Line = '' then
+      Exit(False)
+    else if StripChars(Line, ' '#9#13#10#12, True, True) = 'end' then
+      Break;
+    try
+      Res := Res + BytesToRaw(A2bUu(BytesOf(Line)));
+    except
+      on EBinasciiValueError do
+      begin
+        NBytes := (((Ord(Line[1]) - 32) and 63) * 4 + 5) div 3;
+        Res := Res + BytesToRaw(A2bUu(BytesOf(Copy(Line, 1, NBytes))));
+      end;
+    end;
+  end;
+  Result := True;
+end;
+
+constructor TMessage.Create(APolicy: TPolicy);
+begin
+  inherited Create;
+  if APolicy = nil then
+    APolicy := compat32;
+  Policy := APolicy;
+  FHeaders := nil;
+  FUnixFrom := ONone;
+  FPayloadKind := pkNone;
+  FPayload := '';
+  FParts := nil;
+  FCharset := nil;
+  Preamble := ONone;
+  Epilogue := ONone;
+  Defects := TDefectList.Create;
+  FDefaultType := 'text/plain';
+end;
+
+destructor TMessage.Destroy;
+begin
+  FParts.Free;
+  FCharset.Free;
+  Defects.Free;
+  inherited Destroy;
+end;
+
+class function TMessage.PyClassName: string;
+begin
+  Result := 'Message';
+end;
+
+function CopyDefect(D: Exception): Exception;
+begin
+  if D is ENonPrintableDefect then
+    Result := ENonPrintableDefect.CreateChars(
+      ENonPrintableDefect(D).NonPrintables)
+  else if D is EMessageDefect then
+  begin
+    Result := EMessageDefectClass(D.ClassType).CreateOpt(
+      EMessageDefect(D).Line);
+    Result.Message := D.Message;
+  end
+  else
+    Result := ExceptClass(D.ClassType).Create(D.Message);
+end;
+
+procedure TMessage.CopyInto(Dest: TMessage);
+var
+  I: Integer;
+begin
+  Dest.FHeaders := Copy(FHeaders);
+  Dest.FUnixFrom := FUnixFrom;
+  Dest.FPayloadKind := FPayloadKind;
+  Dest.FPayload := FPayload;
+  if FPayloadKind = pkList then
+  begin
+    Dest.FParts := TObjectList.Create(True);
+    for I := 0 to FParts.Count - 1 do
+      Dest.FParts.Add(TMessage(FParts[I]).DeepCopy);
+  end;
+  if FCharset <> nil then
+    Dest.FCharset := FCharset.Copy;
+  Dest.Preamble := Preamble;
+  Dest.Epilogue := Epilogue;
+  for I := 0 to Defects.Count - 1 do
+    Dest.Defects.Add(CopyDefect(Defects.Defect(I)));
+  Dest.FDefaultType := FDefaultType;
+end;
+
+function TMessage.DeepCopy: TMessage;
+begin
+  Result := TMessageClass(ClassType).Create(Policy);
+  try
+    CopyInto(Result);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function StreamText(S: TMemoryStream): RawByteString;
+begin
+  Result := '';
+  SetLength(Result, S.Size);
+  if S.Size > 0 then
+    Move(S.Memory^, Result[1], S.Size);
+end;
+
+function TMessage.Str: string;
+begin
+  Result := AsString;
+end;
+
+function TMessage.AsString(UnixFrom: Boolean; MaxHeaderLen: Integer;
+  APolicy: TPolicy): string;
+var
+  Fp: TMemoryStream;
+  G: TGenerator;
+begin
+  if APolicy = nil then
+    APolicy := Policy;
+  Fp := TMemoryStream.Create;
+  try
+    G := TGenerator.Create(Fp, mfFalse, MaxHeaderLen, APolicy);
+    try
+      G.Flatten(Self, UnixFrom);
+    finally
+      G.Free;
+    end;
+    Result := StreamText(Fp);
+  finally
+    Fp.Free;
+  end;
+end;
+
+function TMessage.AsBytes(UnixFrom: Boolean; APolicy: TPolicy): RawByteString;
+var
+  Fp: TMemoryStream;
+  G: TGenerator;
+begin
+  if APolicy = nil then
+    APolicy := Policy;
+  Fp := TMemoryStream.Create;
+  try
+    G := TBytesGenerator.Create(Fp, mfFalse, -1, APolicy);
+    try
+      G.Flatten(Self, UnixFrom);
+    finally
+      G.Free;
+    end;
+    Result := StreamText(Fp);
+  finally
+    Fp.Free;
+  end;
+end;
+
+function TMessage.IsMultipart: Boolean;
+begin
+  Result := FPayloadKind = pkList;
+end;
+
+procedure TMessage.SetUnixFrom(const UnixFrom: TOptStr);
+begin
+  FUnixFrom := UnixFrom;
+end;
+
+function TMessage.GetUnixFrom: TOptStr;
+begin
+  Result := FUnixFrom;
+end;
+
+procedure TMessage.Attach(Payload: TMessage);
+begin
+  if FPayloadKind = pkNone then
+  begin
+    FPayloadKind := pkList;
+    FParts := TObjectList.Create(True);
+    FParts.Add(Payload);
+  end
+  else if FPayloadKind = pkList then
+    FParts.Add(Payload)
+  else
+  begin
+    Payload.Free;
+    raise EPyTypeError.Create(
+      'Attach is not valid on a message with a non-multipart payload');
+  end;
+end;
+
+function TMessage.PayloadKind: TPayloadKind;
+begin
+  Result := FPayloadKind;
+end;
+
+function TMessage.PartCount: Integer;
+begin
+  if FPayloadKind = pkList then
+    Result := FParts.Count
+  else
+    Result := 0;
+end;
+
+function TMessage.GetPayloadItem(I: Integer): TMessage;
+begin
+  if FPayloadKind <> pkList then
+  begin
+    if FPayloadKind = pkStr then
+      raise EPyTypeError.Create('Expected list, got <class ''str''>')
+    else
+      raise EPyTypeError.Create('Expected list, got <class ''NoneType''>');
+  end;
+  if I < 0 then
+    Inc(I, FParts.Count);
+  if (I < 0) or (I >= FParts.Count) then
+    raise EPyIndexError.Create('list index out of range');
+  Result := TMessage(FParts[I]);
+end;
+
+function TMessage.RawPayload: TOptStr;
+begin
+  if FPayloadKind = pkStr then
+    Result := OS(FPayload)
+  else
+    Result := ONone;
+end;
+
+procedure TMessage.SetRawPayload(const P: TOptStr);
+begin
+  FreeAndNil(FParts);
+  if P.Has then
+  begin
+    FPayloadKind := pkStr;
+    FPayload := P.S;
+  end
+  else
+  begin
+    FPayloadKind := pkNone;
+    FPayload := '';
+  end;
+end;
+
+procedure TMessage.SetPartsPayload;
+begin
+  if FPayloadKind <> pkList then
+  begin
+    FPayloadKind := pkList;
+    FPayload := '';
+    FParts := TObjectList.Create(True);
+  end;
+end;
+
+function TMessage.GetPayload: TOptStr;
+var
+  B: RawByteString;
+  CS: TOptStr;
+begin
+  if FPayloadKind = pkList then
+    raise EPyTypeError.Create('the payload is a list of messages; use ' +
+      'PartCount and GetPayloadItem');
+  Result := RawPayload;
+  if Result.Has and HasSurrogates(Result.S) then
+  begin
+    try
+      B := EncodeStr(Result.S, 'ascii', 'surrogateescape');
+      CS := GetContentCharset(OS('ascii'));
+      try
+        Result := OS(DecodeBytes(B, CS.S, 'replace'));
+      except
+        on ECodecsLookupError do
+          Result := OS(DecodeBytes(B, 'ascii', 'replace'));
+      end;
+    except
+      on ECodecsUnicodeEncodeError do
+        ;
+    end;
+  end;
+end;
+
+function TMessage.GetPayloadDecoded: TOptStr;
+var
+  CteV: TFieldValue;
+  Cte: string;
+  B, Value: RawByteString;
+  Lines: TStringArray;
+  DL: TDefectList;
+  I: Integer;
+  HaveB: Boolean;
+begin
+  if FPayloadKind = pkList then
+    Exit(ONone);
+  CteV := Get('content-transfer-encoding', FVStr(''));
+  if (CteV.V <> nil) and CteV.V.Obj.Cte.Has then
+    Cte := CteV.V.Obj.Cte.S
+  else
+    Cte := PyLower(PyStrip(FVText(CteV)));
+  HaveB := FPayloadKind = pkStr;
+  B := '';
+  if HaveB then
+  begin
+    try
+      B := EncodeStr(FPayload, 'ascii', 'surrogateescape');
+    except
+      on ECodecsUnicodeEncodeError do
+        B := RawUnicodeEscape(FPayload);
+    end;
+  end;
+  if (Cte = 'quoted-printable') or (Cte = 'base64') or
+    (Cte = 'x-uuencode') or (Cte = 'uuencode') or (Cte = 'uue') or
+    (Cte = 'x-uue') then
+    if not HaveB then
+      raise EUnboundLocalError.Create('cannot access local variable ' +
+        '''bpayload'' where it is not associated with a value');
+  if Cte = 'quoted-printable' then
+    Exit(OS(BytesToRaw(Quopri.DecodeString(BytesOf(B)))))
+  else if Cte = 'base64' then
+  begin
+    Lines := BytesSplitLines(B);
+    DL := TDefectList.Create;
+    try
+      Value := EwDecodeB(JoinStr('', Lines), DL);
+      DL.OwnsObjects := False;
+      for I := 0 to DL.Count - 1 do
+        Policy.HandleDefect(Self, EMessageDefect(DL[I]));
+    finally
+      DL.Free;
+    end;
+    Exit(OS(Value));
+  end
+  else if (Cte = 'x-uuencode') or (Cte = 'uuencode') or (Cte = 'uue') or
+    (Cte = 'x-uue') then
+  begin
+    if DecodeUu(B, Value) then
+      Exit(OS(Value))
+    else
+      Exit(OS(B));
+  end;
+  if HaveB then
+    Result := OS(B)
+  else
+    Result := ONone;
+end;
+
+procedure TMessage.SetPayload(const Payload: TOptStr; const Charset: string);
+begin
+  if Charset = '' then
+    SetPayload(Payload, TCharset(nil))
+  else
+    SetPayload(Payload, TCharset.Create(Charset));
+end;
+
+procedure TMessage.SetPayload(const Payload: TOptStr; Charset: TCharset);
+var
+  B: RawByteString;
+begin
+  if not Payload.Has then
+  begin
+    SetRawPayload(ONone);
+    if Charset <> nil then
+      SetCharset(Charset);
+    Exit;
+  end;
+  if Charset = nil then
+  begin
+    SetRawPayload(Payload);
+    Exit;
+  end;
+  try
+    B := EncodeStr(Payload.S, Charset.OutputCharset, 'surrogateescape');
+  except
+    Charset.Free;
+    raise;
+  end;
+  SetRawPayload(OS(DecodeBytes(B, 'ascii', 'surrogateescape')));
+  SetCharset(Charset);
+end;
+
+procedure TMessage.SetPayloadBytes(const Payload: RawByteString;
+  const Charset: string);
+begin
+  SetRawPayload(OS(DecodeBytes(Payload, 'ascii', 'surrogateescape')));
+  if Charset <> '' then
+    SetCharset(Charset);
+end;
+
+procedure TMessage.SetPayloadBytes(const Payload: RawByteString;
+  Charset: TCharset);
+begin
+  try
+    SetRawPayload(OS(DecodeBytes(Payload, 'ascii', 'surrogateescape')));
+  except
+    Charset.Free;
+    raise;
+  end;
+  if Charset <> nil then
+    SetCharset(Charset);
+end;
+
+procedure TMessage.SetCharset(const Charset: string);
+begin
+  SetCharset(TCharset.Create(Charset));
+end;
+
+procedure TMessage.SetCharset(Charset: TCharset);
+var
+  Cte: string;
+  B: RawByteString;
+begin
+  if Charset = nil then
+  begin
+    DelParam('charset');
+    FreeAndNil(FCharset);
+    Exit;
+  end;
+  if Charset <> FCharset then
+  begin
+    FCharset.Free;
+    FCharset := Charset;
+  end;
+  if not Contains('MIME-Version') then
+    AddHeader('MIME-Version', '1.0');
+  if not Contains('Content-Type') then
+    AddHeader('Content-Type', OS('text/plain'),
+      [HP('charset', Charset.GetOutputCharset)])
+  else
+    SetParam('charset', Charset.GetOutputCharset);
+  if (not Charset.Equals(Charset.GetOutputCharset)) and
+    (FPayloadKind = pkStr) then
+    FPayload := Charset.BodyEncode(FPayload);
+  if not Contains('Content-Transfer-Encoding') then
+  begin
+    Cte := Charset.GetBodyEncoding;
+    if Cte = '' then
+      Encode7or8bit(Self)
+    else
+    begin
+      if FPayloadKind = pkStr then
+      begin
+        if FPayload <> '' then
+        begin
+          try
+            B := EncodeStr(FPayload, 'ascii', 'surrogateescape');
+          except
+            on ECodecsUnicodeError do
+              B := EncodeStr(FPayload, Charset.OutputCharset);
+          end;
+          FPayload := Charset.BodyEncodeBytes(B);
+        end;
+      end;
+      AddHeader('Content-Transfer-Encoding', Cte);
+    end;
+  end;
+end;
+
+function TMessage.GetCharset: TCharset;
+begin
+  Result := FCharset;
+end;
+
+function TMessage.Len: Integer;
+begin
+  Result := Length(FHeaders);
+end;
+
+function TMessage.GetItem(const Name: string): TFieldValue;
+begin
+  Result := Get(Name);
+end;
+
+procedure TMessage.SetItem(const Name: string; const Value: TFieldValue);
+var
+  MaxCount, Found, I: Integer;
+  LName: string;
+begin
+  MaxCount := Policy.HeaderMaxCount(Name);
+  if MaxCount > 0 then
+  begin
+    LName := PyLower(Name);
+    Found := 0;
+    for I := 0 to High(FHeaders) do
+      if PyLower(FHeaders[I].Name) = LName then
+      begin
+        Inc(Found);
+        if Found >= MaxCount then
+          raise EPyValueError.CreateFmt(
+            'There may be at most %d %s headers in a message',
+            [MaxCount, Name]);
+      end;
+  end;
+  SetLength(FHeaders, Length(FHeaders) + 1);
+  FHeaders[High(FHeaders)] := Policy.HeaderStoreParse(Name, Value);
+end;
+
+procedure TMessage.SetItem(const Name, Value: string);
+begin
+  SetItem(Name, FVStr(Value));
+end;
+
+procedure TMessage.DelItem(const Name: string);
+var
+  LName: string;
+  NewHeaders: TFields;
+  I, N: Integer;
+begin
+  LName := PyLower(Name);
+  NewHeaders := nil;
+  SetLength(NewHeaders, Length(FHeaders));
+  N := 0;
+  for I := 0 to High(FHeaders) do
+    if PyLower(FHeaders[I].Name) <> LName then
+    begin
+      NewHeaders[N] := FHeaders[I];
+      Inc(N);
+    end;
+  SetLength(NewHeaders, N);
+  FHeaders := NewHeaders;
+end;
+
+function TMessage.Contains(const Name: string): Boolean;
+var
+  LName: string;
+  I: Integer;
+begin
+  LName := PyLower(Name);
+  for I := 0 to High(FHeaders) do
+    if LName = PyLower(FHeaders[I].Name) then
+      Exit(True);
+  Result := False;
+end;
+
+function TMessage.Keys: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FHeaders));
+  for I := 0 to High(FHeaders) do
+    Result[I] := FHeaders[I].Name;
+end;
+
+function TMessage.Values: TFieldValues;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FHeaders));
+  for I := 0 to High(FHeaders) do
+    Result[I] := Policy.HeaderFetchParse(FHeaders[I].Name,
+      FHeaders[I].Value);
+end;
+
+function TMessage.Items: TFields;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(FHeaders));
+  for I := 0 to High(FHeaders) do
+    Result[I] := MakeField(FHeaders[I].Name,
+      Policy.HeaderFetchParse(FHeaders[I].Name, FHeaders[I].Value));
+end;
+
+function TMessage.Get(const Name: string): TFieldValue;
+begin
+  Result := Get(Name, FVNone);
+end;
+
+function TMessage.Get(const Name: string;
+  const FailObj: TFieldValue): TFieldValue;
+var
+  LName: string;
+  I: Integer;
+begin
+  LName := PyLower(Name);
+  for I := 0 to High(FHeaders) do
+    if PyLower(FHeaders[I].Name) = LName then
+      Exit(Policy.HeaderFetchParse(FHeaders[I].Name, FHeaders[I].Value));
+  Result := FailObj;
+end;
+
+procedure TMessage.SetRaw(const Name: string; const Value: TFieldValue);
+begin
+  SetLength(FHeaders, Length(FHeaders) + 1);
+  FHeaders[High(FHeaders)] := MakeField(Name, Value);
+end;
+
+function TMessage.RawItems: TFields;
+begin
+  Result := Copy(FHeaders);
+end;
+
+function TMessage.GetAll(const Name: string; out AValues: TFieldValues):
+  Boolean;
+var
+  LName: string;
+  I, N: Integer;
+begin
+  AValues := nil;
+  N := 0;
+  LName := PyLower(Name);
+  for I := 0 to High(FHeaders) do
+    if PyLower(FHeaders[I].Name) = LName then
+    begin
+      SetLength(AValues, N + 1);
+      AValues[N] := Policy.HeaderFetchParse(FHeaders[I].Name,
+        FHeaders[I].Value);
+      Inc(N);
+    end;
+  Result := N > 0;
+end;
+
+procedure TMessage.AddHeader(const Name: string; const Value: TOptStr;
+  const Params: array of THeaderParam);
+var
+  Parts: TStringArray;
+  I, N: Integer;
+  K: string;
+begin
+  Parts := nil;
+  N := 0;
+  if Value.Has then
+  begin
+    SetLength(Parts, 1);
+    Parts[0] := Value.S;
+    N := 1;
+  end;
+  for I := 0 to High(Params) do
+  begin
+    K := StringReplace(Params[I].Name, '_', '-', [rfReplaceAll]);
+    SetLength(Parts, N + 1);
+    if not Params[I].Value.Has then
+      Parts[N] := K
+    else
+      Parts[N] := FormatParam(K, Params[I].Value);
+    Inc(N);
+  end;
+  SetItem(Name, JoinStr(SEMISPACE, Parts));
+end;
+
+procedure TMessage.AddHeader(const Name, Value: string);
+begin
+  AddHeader(Name, OS(Value), []);
+end;
+
+procedure TMessage.ReplaceHeader(const Name: string;
+  const Value: TFieldValue);
+var
+  LName: string;
+  I: Integer;
+begin
+  LName := PyLower(Name);
+  for I := 0 to High(FHeaders) do
+    if PyLower(FHeaders[I].Name) = LName then
+    begin
+      FHeaders[I] := Policy.HeaderStoreParse(FHeaders[I].Name, Value);
+      Exit;
+    end;
+  raise EPyKeyError.Create(PythonReprStr(LName));
+end;
+
+procedure TMessage.ReplaceHeader(const Name, Value: string);
+begin
+  ReplaceHeader(Name, FVStr(Value));
+end;
+
+function TMessage.GetContentType: string;
+var
+  Value: TFieldValue;
+  Rest: TOptStr;
+  CType: string;
+begin
+  if not Contains('content-type') then
+    Exit(GetDefaultType);
+  Value := Get('content-type');
+  CType := PyLower(SplitParam(FVText(Value), Rest));
+  if PyCount(CType, '/', 0, MaxInt) <> 1 then
+    Exit('text/plain');
+  Result := CType;
+end;
+
+function TMessage.GetContentMaintype: string;
+var
+  CType: string;
+begin
+  CType := GetContentType;
+  Result := PySplitSep(CType, '/')[0];
+end;
+
+function TMessage.GetContentSubtype: string;
+var
+  CType: string;
+begin
+  CType := GetContentType;
+  Result := PySplitSep(CType, '/')[1];
+end;
+
+function TMessage.GetDefaultType: string;
+begin
+  Result := FDefaultType;
+end;
+
+procedure TMessage.SetDefaultType(const CType: string);
+begin
+  FDefaultType := CType;
+end;
+
+function TMessage.GetParamsPreserve(const Header: string;
+  out Params: TParams): Boolean;
+var
+  Value: TFieldValue;
+  PL, KV: TStringArray;
+  I: Integer;
+begin
+  Params := nil;
+  if not Contains(Header) then
+    Exit(False);
+  Value := Get(Header);
+  PL := ParseParam(FVText(Value));
+  SetLength(Params, Length(PL));
+  for I := 0 to High(PL) do
+  begin
+    KV := PySplitSep(PL[I], '=', 1);
+    if Length(KV) = 2 then
+    begin
+      Params[I].Name := PyStrip(KV[0]);
+      Params[I].Value := PV(PyStrip(KV[1]));
+    end
+    else
+    begin
+      Params[I].Name := PyStrip(PL[I]);
+      Params[I].Value := PV('');
+    end;
+  end;
+  Params := DecodeParams(Params);
+  Result := True;
+end;
+
+function TMessage.GetParams(out Params: TParams; const Header: string;
+  Unquote: Boolean): Boolean;
+var
+  I: Integer;
+begin
+  Result := GetParamsPreserve(Header, Params);
+  if Result and Unquote then
+    for I := 0 to High(Params) do
+      Params[I].Value := UnquoteValue(Params[I].Value);
+end;
+
+function TMessage.GetParam(const Param, Header: string;
+  Unquote: Boolean): TOptParam;
+var
+  Params: TParams;
+  I: Integer;
+begin
+  if not Contains(Header) then
+    Exit(NoParam);
+  GetParamsPreserve(Header, Params);
+  for I := 0 to High(Params) do
+    if PyLower(Params[I].Name) = PyLower(Param) then
+    begin
+      if Unquote then
+        Exit(OptParam(UnquoteValue(Params[I].Value)))
+      else
+        Exit(OptParam(Params[I].Value));
+    end;
+  Result := NoParam;
+end;
+
+procedure TMessage.SetParam(const Param, Value, Header: string;
+  Requote: Boolean; const Charset, Language: string; Replace: Boolean);
+begin
+  SetParam(Param, PV(Value), Header, Requote, Charset, Language, Replace);
+end;
+
+procedure TMessage.SetParam(const Param: string; const Value: TParamValue;
+  const Header: string; Requote: Boolean; const Charset, Language: string;
+  Replace: Boolean);
+var
+  V: TParamValue;
+  CTypeV: TFieldValue;
+  CType, AppendParam: string;
+  Params: TParams;
+  I: Integer;
+begin
+  V := Value;
+  if (not V.IsTuple) and (Charset <> '') then
+    V := ParamTuple(OS(Charset), OS(Language), V.Value);
+  if (not Contains(Header)) and (PyLower(Header) = 'content-type') then
+    CTypeV := FVStr('text/plain')
+  else
+    CTypeV := Get(Header);
+  if not ParamTruth(GetParam(Param, Header)) then
+  begin
+    if CTypeV.IsNone or (FVIsStr(CTypeV) and (CTypeV.S = '')) then
+      CType := FormatParam(Param, OptParam(V), Requote)
+    else
+      CType := FVText(CTypeV) + SEMISPACE +
+        FormatParam(Param, OptParam(V), Requote);
+  end
+  else
+  begin
+    CType := '';
+    GetParams(Params, Header, Requote);
+    for I := 0 to High(Params) do
+    begin
+      if PyLower(Params[I].Name) = PyLower(Param) then
+        AppendParam := FormatParam(Param, OptParam(V), Requote)
+      else
+        AppendParam := FormatParam(Params[I].Name, OptParam(Params[I].Value),
+          Requote);
+      if CType = '' then
+        CType := AppendParam
+      else
+        CType := CType + SEMISPACE + AppendParam;
+    end;
+  end;
+  if not FVEquals(Get(Header), CType) then
+  begin
+    if Replace then
+      ReplaceHeader(Header, CType)
+    else
+    begin
+      DelItem(Header);
+      SetItem(Header, CType);
+    end;
+  end;
+end;
+
+procedure TMessage.DelParam(const Param, Header: string; Requote: Boolean);
+var
+  NewCType: string;
+  Params: TParams;
+  I: Integer;
+begin
+  if not Contains(Header) then
+    Exit;
+  NewCType := '';
+  GetParams(Params, Header, Requote);
+  for I := 0 to High(Params) do
+    if PyLower(Params[I].Name) <> PyLower(Param) then
+    begin
+      if NewCType = '' then
+        NewCType := FormatParam(Params[I].Name, OptParam(Params[I].Value),
+          Requote)
+      else
+        NewCType := NewCType + SEMISPACE + FormatParam(Params[I].Name,
+          OptParam(Params[I].Value), Requote);
+    end;
+  if not FVEquals(Get(Header), NewCType) then
+  begin
+    DelItem(Header);
+    SetItem(Header, NewCType);
+  end;
+end;
+
+procedure TMessage.SetType(const AType, Header: string; Requote: Boolean);
+var
+  Params: TParams;
+  I: Integer;
+begin
+  if PyCount(AType, '/', 0, MaxInt) <> 1 then
+    raise EPyValueError.Create('');
+  if PyLower(Header) = 'content-type' then
+  begin
+    DelItem('mime-version');
+    SetItem('MIME-Version', '1.0');
+  end;
+  if not Contains(Header) then
+  begin
+    SetItem(Header, AType);
+    Exit;
+  end;
+  GetParams(Params, Header, Requote);
+  DelItem(Header);
+  SetItem(Header, AType);
+  for I := 1 to High(Params) do
+    SetParam(Params[I].Name, Params[I].Value, Header, Requote);
+end;
+
+function TMessage.GetFilename: TOptStr;
+begin
+  Result := GetFilename(ONone);
+end;
+
+function TMessage.GetFilename(const FailObj: TOptStr): TOptStr;
+var
+  FileName: TOptParam;
+begin
+  FileName := GetParam('filename', 'content-disposition');
+  if not FileName.Has then
+    FileName := GetParam('name', 'content-type');
+  if not FileName.Has then
+    Exit(FailObj);
+  Result := OS(PyStrip(CollapseRfc2231Value(FileName.V)));
+end;
+
+function TMessage.GetBoundary: TOptStr;
+begin
+  Result := GetBoundary(ONone);
+end;
+
+function TMessage.GetBoundary(const FailObj: TOptStr): TOptStr;
+var
+  Boundary: TOptParam;
+begin
+  Boundary := GetParam('boundary');
+  if not Boundary.Has then
+    Exit(FailObj);
+  Result := OS(PyRStrip(CollapseRfc2231Value(Boundary.V)));
+end;
+
+procedure TMessage.SetBoundary(const Boundary: string);
+var
+  Params, NewParams: TParams;
+  FoundP: Boolean;
+  I, K, N: Integer;
+  NewHeaders: TFields;
+  Parts: TStringArray;
+begin
+  if not GetParamsPreserve('content-type', Params) then
+    raise EHeaderParseError.Create('No Content-Type header found');
+  NewParams := nil;
+  N := 0;
+  FoundP := False;
+  for I := 0 to High(Params) do
+  begin
+    SetLength(NewParams, N + 1);
+    if PyLower(Params[I].Name) = 'boundary' then
+    begin
+      NewParams[N].Name := 'boundary';
+      NewParams[N].Value := PV('"' + Boundary + '"');
+      FoundP := True;
+    end
+    else
+      NewParams[N] := Params[I];
+    Inc(N);
+  end;
+  if not FoundP then
+  begin
+    SetLength(NewParams, N + 1);
+    NewParams[N].Name := 'boundary';
+    NewParams[N].Value := PV('"' + Boundary + '"');
+  end;
+  NewHeaders := nil;
+  SetLength(NewHeaders, Length(FHeaders));
+  for I := 0 to High(FHeaders) do
+    if PyLower(FHeaders[I].Name) = 'content-type' then
+    begin
+      Parts := nil;
+      SetLength(Parts, Length(NewParams));
+      for K := 0 to High(NewParams) do
+        if (not NewParams[K].Value.IsTuple) and
+          (NewParams[K].Value.Value = '') then
+          Parts[K] := NewParams[K].Name
+        else
+          Parts[K] := NewParams[K].Name + '=' +
+            ParamValueStr(NewParams[K].Value);
+      NewHeaders[I] := Policy.HeaderStoreParse(FHeaders[I].Name,
+        FVStr(JoinStr(SEMISPACE, Parts)));
+    end
+    else
+      NewHeaders[I] := FHeaders[I];
+  FHeaders := NewHeaders;
+end;
+
+function TMessage.GetContentCharset: TOptStr;
+begin
+  Result := GetContentCharset(ONone);
+end;
+
+function TMessage.GetContentCharset(const FailObj: TOptStr): TOptStr;
+var
+  P: TOptParam;
+  Charset, PCharset: string;
+begin
+  P := GetParam('charset');
+  if not P.Has then
+    Exit(FailObj);
+  if P.V.IsTuple then
+  begin
+    if P.V.Charset.Has and (P.V.Charset.S <> '') then
+      PCharset := P.V.Charset.S
+    else
+      PCharset := 'us-ascii';
+    try
+      Charset := DecodeBytes(RawUnicodeEscape(P.V.Value), PCharset);
+    except
+      on ECodecsLookupError do
+        Charset := P.V.Value;
+      on ECodecsUnicodeError do
+        Charset := P.V.Value;
+    end;
+  end
+  else
+    Charset := P.V.Value;
+  if not CanEncode(Charset, 'us-ascii') then
+    Exit(FailObj);
+  Result := OS(PyLower(Charset));
+end;
+
+function TMessage.GetCharsets: TOptStrArray;
+begin
+  Result := GetCharsets(ONone);
+end;
+
+function TMessage.GetCharsets(const FailObj: TOptStr): TOptStrArray;
+var
+  Parts: TMessageArray;
+  I: Integer;
+begin
+  Parts := Walk;
+  Result := nil;
+  SetLength(Result, Length(Parts));
+  for I := 0 to High(Parts) do
+    Result[I] := Parts[I].GetContentCharset(FailObj);
+end;
+
+function TMessage.GetContentDisposition: TOptStr;
+var
+  Value: TFieldValue;
+  Rest: TOptStr;
+begin
+  Value := Get('content-disposition');
+  if Value.IsNone then
+    Exit(ONone);
+  Result := OS(PyLower(SplitParam(FVText(Value), Rest)));
+end;
+
+procedure TMessage.CollectWalk(var A: TMessageArray);
+var
+  I: Integer;
+begin
+  SetLength(A, Length(A) + 1);
+  A[High(A)] := Self;
+  if IsMultipart then
+    for I := 0 to FParts.Count - 1 do
+      TMessage(FParts[I]).CollectWalk(A);
+end;
+
+function TMessage.Walk: TMessageArray;
+begin
+  Result := nil;
+  CollectWalk(Result);
+end;
+
+{ ==== feedparser.py ==== }
+
+{ NLCRE.match: the line starts with \r\n, \r or \n }
+function NLMatch(const Line: string): Boolean;
+begin
+  Result := (Line <> '') and (Line[1] in [#13, #10]);
+end;
+
+{ the length of NLCRE_eol.search: \r\n, \r or \n at the end, 0 if none }
+function NLEolLen(const S: string): Integer;
+begin
+  if EndsWith(S, #13#10) then
+    Result := 2
+  else if (S <> '') and (S[Length(S)] in [#13, #10]) then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+{ the length of NLCRE_bol.match }
+function NLBolLen(const S: string): Integer;
+begin
+  if StartsWith(S, #13#10) then
+    Result := 2
+  else if (S <> '') and (S[1] in [#13, #10]) then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+{ headerRE.match: '^(From |[\041-\071\073-\176]*:|[\t ])' }
+function HeaderREMatch(const Line: string): Boolean;
+var
+  I: Integer;
+begin
+  if StartsWith(Line, 'From ') then
+    Exit(True);
+  I := 1;
+  while (I <= Length(Line)) and (Line[I] in [#33..#57, #59..#126]) do
+    Inc(I);
+  if (I <= Length(Line)) and (Line[I] = ':') then
+    Exit(True);
+  Result := (Line <> '') and (Line[1] in [#9, ' ']);
+end;
+
+{ boundaryre.match(line) for the separator Sep:
+  '(?P<sep>' + re.escape(Sep) + ')(?P<end>--)?(?P<ws>[ \t]*)
+  (?P<linesep>\r\n|\r|\n)?$'; LineSep '' is None }
+function BoundaryMatch(const Sep, Line: string; out IsEnd: Boolean;
+  out LineSep: string): Boolean;
+
+  function Tail(P: Integer): Boolean;
+  var
+    Rest: string;
+  begin
+    while (P <= Length(Line)) and (Line[P] in [' ', #9]) do
+      Inc(P);
+    Rest := Copy(Line, P, MaxInt);
+    Result := (Rest = '') or (Rest = #13#10) or (Rest = #13) or
+      (Rest = #10);
+    if Result then
+      LineSep := Rest;
+  end;
+
+var
+  P: Integer;
+begin
+  IsEnd := False;
+  LineSep := '';
+  if not StartsWith(Line, Sep) then
+    Exit(False);
+  P := Length(Sep) + 1;
+  if Copy(Line, P, 2) = '--' then
+  begin
+    IsEnd := True;
+    if Tail(P + 2) then
+      Exit(True);
+    IsEnd := False;
+  end;
+  Result := Tail(P);
+end;
+
+{ StringIO(newline='').readlines(): split after \r\n, \r and \n }
+function SplitLinesKeep(const S: string): TStringArray;
+var
+  I, Start, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  Start := 1;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] = #10 then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := Copy(S, Start, I - Start + 1);
+      Inc(N);
+      Start := I + 1;
+    end
+    else if S[I] = #13 then
+    begin
+      if (I < Length(S)) and (S[I + 1] = #10) then
+        Inc(I);
+      SetLength(Result, N + 1);
+      Result[N] := Copy(S, Start, I - Start + 1);
+      Inc(N);
+      Start := I + 1;
+    end;
+    Inc(I);
+  end;
+  if Start <= Length(S) then
+  begin
+    SetLength(Result, N + 1);
+    Result[N] := Copy(S, Start, MaxInt);
+  end;
+end;
+
+constructor TBufferedSubFile.Create;
+begin
+  inherited Create;
+  FPartial := '';
+  FLines := TStringList.Create;
+  FHead := 0;
+  FEofStack := nil;
+  FClosed := False;
+end;
+
+destructor TBufferedSubFile.Destroy;
+begin
+  FLines.Free;
+  inherited Destroy;
+end;
+
+procedure TBufferedSubFile.PushEofMatcher(const Pred: TEofMatcher);
+begin
+  SetLength(FEofStack, Length(FEofStack) + 1);
+  FEofStack[High(FEofStack)] := Pred;
+end;
+
+function TBufferedSubFile.PopEofMatcher: TEofMatcher;
+begin
+  if Length(FEofStack) = 0 then
+    raise EPyIndexError.Create('pop from empty list');
+  Result := FEofStack[High(FEofStack)];
+  SetLength(FEofStack, Length(FEofStack) - 1);
+end;
+
+procedure TBufferedSubFile.Close;
+begin
+  PushLines(SplitLinesKeep(FPartial));
+  FPartial := '';
+  FClosed := True;
+end;
+
+function TBufferedSubFile.Matches(const M: TEofMatcher;
+  const Line: string): Boolean;
+var
+  IsEnd: Boolean;
+  LineSep: string;
+begin
+  if M.IsBoundary then
+    Result := BoundaryMatch(M.Separator, Line, IsEnd, LineSep)
+  else
+    Result := NLMatch(Line);
+end;
+
+function TBufferedSubFile.ReadLine: string;
+var
+  I: Integer;
+begin
+  if FHead >= FLines.Count then
+    Exit('');
+  Result := FLines[FHead];
+  Inc(FHead);
+  for I := High(FEofStack) downto 0 do
+    if Matches(FEofStack[I], Result) then
+    begin
+      UnreadLine(Result);
+      Exit('');
+    end;
+end;
+
+procedure TBufferedSubFile.UnreadLine(const Line: string);
+begin
+  if FHead > 0 then
+  begin
+    Dec(FHead);
+    FLines[FHead] := Line;
+  end
+  else
+    FLines.Insert(0, Line);
+end;
+
+procedure TBufferedSubFile.Push(const Data: string);
+var
+  Parts: TStringArray;
+begin
+  FPartial := FPartial + Data;
+  if (Pos(#10, Data) = 0) and (Pos(#13, Data) = 0) then
+    Exit;
+  Parts := SplitLinesKeep(FPartial);
+  FPartial := '';
+  if not EndsWith(Parts[High(Parts)], #10) then
+  begin
+    FPartial := Parts[High(Parts)];
+    SetLength(Parts, Length(Parts) - 1);
+  end;
+  PushLines(Parts);
+end;
+
+procedure TBufferedSubFile.PushLines(const Lines: TStringArray);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Lines) do
+    FLines.Add(Lines[I]);
+end;
+
+function NLMatcher: TEofMatcher;
+begin
+  Result.IsBoundary := False;
+  Result.Separator := '';
+end;
+
+function BoundaryMatcher(const Sep: string): TEofMatcher;
+begin
+  Result.IsBoundary := True;
+  Result.Separator := Sep;
+end;
+
+constructor TFeedParser.Create(Factory: TMessageClass; APolicy: TPolicy);
+begin
+  inherited Create;
+  if APolicy = nil then
+    APolicy := compat32;
+  Policy := APolicy;
+  if Factory = nil then
+  begin
+    if Policy.MessageFactory = nil then
+      FFactory := TMessage
+    else
+      FFactory := Policy.MessageFactory;
+  end
+  else
+    FFactory := Factory;
+  FInput := TBufferedSubFile.Create;
+  FMsgStack := nil;
+  FCur := nil;
+  FLast := nil;
+  FHeadersOnly := False;
+  FRoot := nil;
+end;
+
+destructor TFeedParser.Destroy;
+begin
+  FRoot.Free;
+  FInput.Free;
+  inherited Destroy;
+end;
+
+procedure TFeedParser.SetHeadersOnly;
+begin
+  FHeadersOnly := True;
+end;
+
+procedure TFeedParser.Feed(const Data: string);
+begin
+  FInput.Push(Data);
+end;
+
+function TFeedParser.Close: TMessage;
+begin
+  FInput.Close;
+  if FRoot = nil then
+    ParseGen;
+  Result := PopMessage;
+  if Length(FMsgStack) <> 0 then
+    raise EPyAssertionError.Create('');
+  FRoot := nil;
+  try
+    if (Result.GetContentMaintype = 'multipart') and
+      (not Result.IsMultipart) and (not FHeadersOnly) then
+      Policy.HandleDefect(Result, EMultipartInvariantViolationDefect.Create);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TFeedParser.NewMessage;
+var
+  Msg: TMessage;
+begin
+  Msg := FFactory.Create(Policy);
+  if (FCur <> nil) and (FCur.GetContentType = 'multipart/digest') then
+    Msg.SetDefaultType('message/rfc822');
+  if Length(FMsgStack) > 0 then
+    FMsgStack[High(FMsgStack)].Attach(Msg)
+  else
+    FRoot := Msg;
+  SetLength(FMsgStack, Length(FMsgStack) + 1);
+  FMsgStack[High(FMsgStack)] := Msg;
+  FCur := Msg;
+  FLast := Msg;
+end;
+
+function TFeedParser.PopMessage: TMessage;
+begin
+  if Length(FMsgStack) = 0 then
+    raise EPyIndexError.Create('pop from empty list');
+  Result := FMsgStack[High(FMsgStack)];
+  SetLength(FMsgStack, Length(FMsgStack) - 1);
+  if Length(FMsgStack) > 0 then
+    FCur := FMsgStack[High(FMsgStack)]
+  else
+    FCur := nil;
+end;
+
+procedure AppendLine(var A: TStringArray; const Line: string);
+begin
+  SetLength(A, Length(A) + 1);
+  A[High(A)] := Line;
+end;
+
+procedure TFeedParser.ParseGen;
+var
+  Headers, Lines, PreambleL, EpilogueL: TStringArray;
+  Line, Boundary, Separator, LineSep, LastLine, Payload: string;
+  B: TOptStr;
+  CapturingPreamble, CloseBoundarySeen, IsEnd: Boolean;
+  BLineSep, Dummy: string;
+  N: Integer;
+begin
+  NewMessage;
+  Headers := nil;
+  while True do
+  begin
+    Line := FInput.ReadLine;
+    if Line = '' then
+      Break;
+    if not HeaderREMatch(Line) then
+    begin
+      if not NLMatch(Line) then
+      begin
+        Policy.HandleDefect(FCur, EMissingHeaderBodySeparatorDefect.Create);
+        FInput.UnreadLine(Line);
+      end;
+      Break;
+    end;
+    AppendLine(Headers, Line);
+  end;
+  ParseHeaders(Headers);
+  if FHeadersOnly then
+  begin
+    Lines := nil;
+    while True do
+    begin
+      Line := FInput.ReadLine;
+      if Line = '' then
+        Break;
+      AppendLine(Lines, Line);
+    end;
+    FCur.SetPayload(OS(JoinStr('', Lines)));
+    Exit;
+  end;
+  if FCur.GetContentType = 'message/delivery-status' then
+  begin
+    while True do
+    begin
+      FInput.PushEofMatcher(NLMatcher);
+      ParseGen;
+      PopMessage;
+      FInput.PopEofMatcher;
+      FInput.ReadLine;
+      Line := FInput.ReadLine;
+      if Line = '' then
+        Break;
+      FInput.UnreadLine(Line);
+    end;
+    Exit;
+  end;
+  if FCur.GetContentMaintype = 'message' then
+  begin
+    ParseGen;
+    PopMessage;
+    Exit;
+  end;
+  if FCur.GetContentMaintype = 'multipart' then
+  begin
+    B := FCur.GetBoundary;
+    if not B.Has then
+    begin
+      Policy.HandleDefect(FCur, ENoBoundaryInMultipartDefect.Create);
+      Lines := nil;
+      while True do
+      begin
+        Line := FInput.ReadLine;
+        if Line = '' then
+          Break;
+        AppendLine(Lines, Line);
+      end;
+      FCur.SetPayload(OS(JoinStr('', Lines)));
+      Exit;
+    end;
+    Boundary := B.S;
+    Dummy := PyLower(FVText(FCur.Get('content-transfer-encoding',
+      FVStr('8bit'))));
+    if (Dummy <> '7bit') and (Dummy <> '8bit') and (Dummy <> 'binary') then
+      Policy.HandleDefect(FCur,
+        EInvalidMultipartContentTransferEncodingDefect.Create);
+    Separator := '--' + Boundary;
+    CapturingPreamble := True;
+    PreambleL := nil;
+    LineSep := '';
+    CloseBoundarySeen := False;
+    while True do
+    begin
+      Line := FInput.ReadLine;
+      if Line = '' then
+        Break;
+      if BoundaryMatch(Separator, Line, IsEnd, BLineSep) then
+      begin
+        if IsEnd then
+        begin
+          CloseBoundarySeen := True;
+          LineSep := BLineSep;
+          Break;
+        end;
+        if CapturingPreamble then
+        begin
+          if Length(PreambleL) > 0 then
+          begin
+            LastLine := PreambleL[High(PreambleL)];
+            N := NLEolLen(LastLine);
+            if N > 0 then
+              PreambleL[High(PreambleL)] := Copy(LastLine, 1,
+                Length(LastLine) - N);
+            FCur.Preamble := OS(JoinStr('', PreambleL));
+          end;
+          CapturingPreamble := False;
+          FInput.UnreadLine(Line);
+          Continue;
+        end;
+        while True do
+        begin
+          Line := FInput.ReadLine;
+          if not BoundaryMatch(Separator, Line, IsEnd, BLineSep) then
+          begin
+            FInput.UnreadLine(Line);
+            Break;
+          end;
+        end;
+        FInput.PushEofMatcher(BoundaryMatcher(Separator));
+        ParseGen;
+        if FLast.GetContentMaintype = 'multipart' then
+        begin
+          if FLast.Epilogue.Has then
+          begin
+            if FLast.Epilogue.S = '' then
+              FLast.Epilogue := ONone
+            else
+            begin
+              N := NLEolLen(FLast.Epilogue.S);
+              if N > 0 then
+                FLast.Epilogue := OS(Copy(FLast.Epilogue.S, 1,
+                  Length(FLast.Epilogue.S) - N));
+            end;
+          end;
+        end
+        else
+        begin
+          if FLast.FPayloadKind = pkStr then
+          begin
+            Payload := FLast.FPayload;
+            N := NLEolLen(Payload);
+            if N > 0 then
+              FLast.FPayload := Copy(Payload, 1, Length(Payload) - N);
+          end;
+        end;
+        FInput.PopEofMatcher;
+        PopMessage;
+        FLast := FCur;
+      end
+      else
+      begin
+        if not CapturingPreamble then
+          raise EPyAssertionError.Create('');
+        AppendLine(PreambleL, Line);
+      end;
+    end;
+    if CapturingPreamble then
+    begin
+      Policy.HandleDefect(FCur, EStartBoundaryNotFoundDefect.Create);
+      FCur.SetPayload(OS(JoinStr('', PreambleL)));
+      while FInput.ReadLine <> '' do
+        ;
+      FCur.Epilogue := OS('');
+      Exit;
+    end;
+    if not CloseBoundarySeen then
+    begin
+      Policy.HandleDefect(FCur, ECloseBoundaryNotFoundDefect.Create);
+      Exit;
+    end;
+    EpilogueL := nil;
+    if LineSep <> '' then
+      AppendLine(EpilogueL, '');
+    while True do
+    begin
+      Line := FInput.ReadLine;
+      if Line = '' then
+        Break;
+      AppendLine(EpilogueL, Line);
+    end;
+    if Length(EpilogueL) > 0 then
+    begin
+      N := NLBolLen(EpilogueL[0]);
+      if N > 0 then
+        EpilogueL[0] := Copy(EpilogueL[0], N + 1, MaxInt);
+    end;
+    FCur.Epilogue := OS(JoinStr('', EpilogueL));
+    Exit;
+  end;
+  Lines := nil;
+  while True do
+  begin
+    Line := FInput.ReadLine;
+    if Line = '' then
+      Break;
+    AppendLine(Lines, Line);
+  end;
+  FCur.SetPayload(OS(JoinStr('', Lines)));
+end;
+
+procedure TFeedParser.ParseHeaders(const Lines: TStringArray);
+var
+  LastHeader, Line: string;
+  LastValue: TStringArray;
+  LineNo, I, N: Integer;
+begin
+  LastHeader := '';
+  LastValue := nil;
+  for LineNo := 0 to High(Lines) do
+  begin
+    Line := Lines[LineNo];
+    if Line[1] in [' ', #9] then
+    begin
+      if LastHeader = '' then
+      begin
+        Policy.HandleDefect(FCur,
+          EFirstHeaderLineIsContinuationDefect.Create(Line));
+        Continue;
+      end;
+      AppendLine(LastValue, Line);
+      Continue;
+    end;
+    if LastHeader <> '' then
+    begin
+      with Policy.HeaderSourceParse(LastValue) do
+        FCur.SetRaw(Name, Value);
+      LastHeader := '';
+      LastValue := nil;
+    end;
+    if StartsWith(Line, 'From ') then
+    begin
+      if LineNo = 0 then
+      begin
+        N := NLEolLen(Line);
+        if N > 0 then
+          Line := Copy(Line, 1, Length(Line) - N);
+        FCur.SetUnixFrom(OS(Line));
+        Continue;
+      end
+      else if LineNo = High(Lines) then
+      begin
+        FInput.UnreadLine(Line);
+        Exit;
+      end
+      else
+      begin
+        FCur.Defects.Add(EMisplacedEnvelopeHeaderDefect.Create(Line));
+        Continue;
+      end;
+    end;
+    I := Pos(':', Line) - 1;
+    if I = 0 then
+    begin
+      FCur.Defects.Add(EInvalidHeaderDefect.Create('Missing header name.'));
+      Continue;
+    end;
+    if I < 0 then
+      raise EPyAssertionError.Create(
+        '_parse_headers fed line with no : and no leading WS');
+    LastHeader := Copy(Line, 1, I);
+    LastValue := nil;
+    AppendLine(LastValue, Line);
+  end;
+  if LastHeader <> '' then
+    with Policy.HeaderSourceParse(LastValue) do
+      FCur.SetRaw(Name, Value);
+end;
+
+procedure TBytesFeedParser.FeedBytes(const Data: RawByteString);
+begin
+  Feed(DecodeBytes(Data, 'ascii', 'surrogateescape'));
+end;
+
+{ ==== parser.py ==== }
+
+function ReadAll(Fp: TStream): RawByteString;
+var
+  Buf: array[0..8191] of Byte;
+  N, Old: Integer;
+begin
+  Result := '';
+  repeat
+    N := Fp.Read(Buf, SizeOf(Buf));
+    if N > 0 then
+    begin
+      Old := Length(Result);
+      SetLength(Result, Old + N);
+      Move(Buf, Result[Old + 1], N);
+    end;
+  until N <= 0;
+end;
+
+constructor TParser.Create(AClass: TMessageClass; APolicy: TPolicy);
+begin
+  inherited Create;
+  FClass := AClass;
+  if APolicy = nil then
+    APolicy := compat32;
+  Policy := APolicy;
+end;
+
+function TParser.Parse(Fp: TStream; HeadersOnly: Boolean): TMessage;
+var
+  FeedParser: TFeedParser;
+  Data: string;
+begin
+  FeedParser := TFeedParser.Create(FClass, Policy);
+  try
+    if HeadersOnly then
+      FeedParser.SetHeadersOnly;
+    Data := ReadAll(Fp);
+    if Data <> '' then
+      FeedParser.Feed(Data);
+    Result := FeedParser.Close;
+  finally
+    FeedParser.Free;
+  end;
+end;
+
+function TParser.ParseStr(const Text: string;
+  HeadersOnly: Boolean): TMessage;
+var
+  Fp: TStringStream;
+begin
+  Fp := TStringStream.Create(Text);
+  try
+    Result := Parse(Fp, HeadersOnly);
+  finally
+    Fp.Free;
+  end;
+end;
+
+function THeaderParser.Parse(Fp: TStream; HeadersOnly: Boolean): TMessage;
+begin
+  Result := inherited Parse(Fp, True);
+end;
+
+function THeaderParser.ParseStr(const Text: string;
+  HeadersOnly: Boolean): TMessage;
+begin
+  Result := inherited ParseStr(Text, True);
+end;
+
+constructor TBytesParser.Create(AClass: TMessageClass; APolicy: TPolicy);
+begin
+  inherited Create;
+  FParser := TParser.Create(AClass, APolicy);
+end;
+
+destructor TBytesParser.Destroy;
+begin
+  FParser.Free;
+  inherited Destroy;
+end;
+
+function TBytesParser.Parse(Fp: TStream; HeadersOnly: Boolean): TMessage;
+begin
+  Result := FParser.ParseStr(DecodeBytes(ReadAll(Fp), 'ascii',
+    'surrogateescape'), HeadersOnly);
+end;
+
+function TBytesParser.ParseBytes(const Text: RawByteString;
+  HeadersOnly: Boolean): TMessage;
+begin
+  Result := FParser.ParseStr(DecodeBytes(Text, 'ascii', 'surrogateescape'),
+    HeadersOnly);
+end;
+
+function TBytesHeaderParser.Parse(Fp: TStream; HeadersOnly: Boolean):
+  TMessage;
+begin
+  Result := inherited Parse(Fp, True);
+end;
+
+function TBytesHeaderParser.ParseBytes(const Text: RawByteString;
+  HeadersOnly: Boolean): TMessage;
+begin
+  Result := inherited ParseBytes(Text, True);
+end;
+
+function MessageFromString(const S: string; AClass: TMessageClass;
+  APolicy: TPolicy): TMessage;
+var
+  P: TParser;
+begin
+  P := TParser.Create(AClass, APolicy);
+  try
+    Result := P.ParseStr(S);
+  finally
+    P.Free;
+  end;
+end;
+
+function MessageFromBytes(const S: RawByteString; AClass: TMessageClass;
+  APolicy: TPolicy): TMessage;
+var
+  P: TBytesParser;
+begin
+  P := TBytesParser.Create(AClass, APolicy);
+  try
+    Result := P.ParseBytes(S);
+  finally
+    P.Free;
+  end;
+end;
+
+function MessageFromFile(Fp: TStream; AClass: TMessageClass;
+  APolicy: TPolicy): TMessage;
+var
+  P: TParser;
+begin
+  P := TParser.Create(AClass, APolicy);
+  try
+    Result := P.Parse(Fp);
+  finally
+    P.Free;
+  end;
+end;
+
+function MessageFromBinaryFile(Fp: TStream; AClass: TMessageClass;
+  APolicy: TPolicy): TMessage;
+var
+  P: TBytesParser;
+begin
+  P := TBytesParser.Create(AClass, APolicy);
+  try
+    Result := P.Parse(Fp);
+  finally
+    P.Free;
+  end;
+end;
+
+{ ==== generator.py ==== }
+
+const
+  DECODED_FMT = '[Non-text (%(type)s) part of message omitted, ' +
+    'filename %(filename)s]';
+
+var
+  BoundaryRandState: QWord = 0;
+
+{ random.randrange(sys.maxsize), from a SplitMix64 generator seeded from
+  the clock }
+{$PUSH}{$Q-}{$R-}
+function RandomToken: Int64;
+var
+  Z: QWord;
+begin
+  if BoundaryRandState = 0 then
+    BoundaryRandState := QWord(Trunc(Now * 86400000.0)) xor
+      (QWord(GetProcessID) shl 32) or 1;
+  repeat
+    BoundaryRandState := BoundaryRandState + QWord($9E3779B97F4A7C15);
+    Z := BoundaryRandState;
+    Z := (Z xor (Z shr 30)) * QWord($BF58476D1CE4E5B9);
+    Z := (Z xor (Z shr 27)) * QWord($94D049BB133111EB);
+    Z := Z xor (Z shr 31);
+    Z := Z shr 1;
+  until Z < QWord(High(Int64));
+  Result := Int64(Z);
+end;
+{$POP}
+
+{ time.ctime(time.time()) }
+function CTimeNow: string;
+const
+  Days: array[1..7] of string = ('Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri',
+    'Sat');
+  Months: array[1..12] of string = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec');
+var
+  T: TDateTime;
+  Y, Mo, D, H, Mi, S, Ms: Word;
+begin
+  T := Now;
+  DecodeDate(T, Y, Mo, D);
+  DecodeTime(T, H, Mi, S, Ms);
+  Result := Format('%s %s %2d %.2d:%.2d:%.2d %d', [Days[DayOfWeek(T)],
+    Months[Mo], D, H, Mi, S, Y]);
+end;
+
+{ NLCRE.split }
+function SplitNL(const S: string): TStringArray;
+var
+  I, Start, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  Start := 1;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if S[I] in [#13, #10] then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := Copy(S, Start, I - Start);
+      Inc(N);
+      if (S[I] = #13) and (I < Length(S)) and (S[I + 1] = #10) then
+        Inc(I);
+      Start := I + 1;
+    end;
+    Inc(I);
+  end;
+  SetLength(Result, N + 1);
+  Result[N] := Copy(S, Start, MaxInt);
+end;
+
+{ fcre.sub('>From ', s), fcre = re.compile(r'^From ', re.MULTILINE) }
+function MangleFrom(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    if ((I = 1) or (S[I - 1] = #10)) and (Copy(S, I, 5) = 'From ') then
+    begin
+      Result := Result + '>From ';
+      Inc(I, 5);
+    end
+    else
+    begin
+      Result := Result + S[I];
+      Inc(I);
+    end;
+  end;
+end;
+
+{ NEWLINE_WITHOUT_FWSP.search(s) }
+function NewlineWithoutFwsp(const S: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to Length(S) - 1 do
+  begin
+    if (S[I] = #13) and (S[I + 1] = #10) then
+    begin
+      if (I + 2 <= Length(S)) and not (S[I + 2] in [' ', #9]) then
+        Exit(True);
+    end
+    else if S[I] = #13 then
+    begin
+      if not (S[I + 1] in [' ', #10, #9]) then
+        Exit(True);
+    end
+    else if S[I] = #10 then
+    begin
+      if not (S[I + 1] in [' ', #9]) then
+        Exit(True);
+    end;
+  end;
+  Result := False;
+end;
+
+function RemoveSuffix(const S, Suffix: string): string;
+begin
+  if (Suffix <> '') and EndsWith(S, Suffix) then
+    Result := Copy(S, 1, Length(S) - Length(Suffix))
+  else
+    Result := S;
+end;
+
+constructor TGenerator.Create(OutFp: TStream; MangleFrom: TMangle;
+  AMaxHeaderLen: Integer; APolicy: TPolicy);
+begin
+  inherited Create;
+  FOwnedPolicies := TObjectList.Create(True);
+  if MangleFrom = mfNone then
+  begin
+    if APolicy = nil then
+      FMangleFrom := True
+    else
+      FMangleFrom := APolicy.MangleFrom;
+  end
+  else
+    FMangleFrom := MangleFrom = mfTrue;
+  FFp := OutFp;
+  MaxHeaderLen := AMaxHeaderLen;
+  Policy := APolicy;
+end;
+
+destructor TGenerator.Destroy;
+begin
+  FOwnedPolicies.Free;
+  inherited Destroy;
+end;
+
+function TGenerator.OwnPolicy(P: TPolicy): TPolicy;
+begin
+  FOwnedPolicies.Add(P);
+  Result := P;
+end;
+
+procedure TGenerator.WriteRaw(const B: RawByteString);
+begin
+  if B <> '' then
+    FFp.WriteBuffer(B[1], Length(B));
+end;
+
+procedure TGenerator.Write(const S: string);
+begin
+  WriteRaw(S);
+end;
+
+procedure TGenerator.Flatten(Msg: TMessage; UnixFrom: Boolean);
+begin
+  FlattenOpt(Msg, UnixFrom, ONone);
+end;
+
+procedure TGenerator.Flatten(Msg: TMessage; UnixFrom: Boolean;
+  const Linesep: string);
+begin
+  FlattenOpt(Msg, UnixFrom, OS(Linesep));
+end;
+
+procedure TGenerator.FlattenOpt(Msg: TMessage; UnixFrom: Boolean;
+  const Linesep: TOptStr);
+var
+  P, OldGenPolicy, OldMsgPolicy: TPolicy;
+  Mark: Integer;
+  UFrom: TOptStr;
+begin
+  Mark := FOwnedPolicies.Count;
+  try
+    if Policy = nil then
+      P := Msg.Policy
+    else
+      P := Policy;
+    if Linesep.Has then
+      P := OwnPolicy(P.Clone(['linesep', Linesep.S]));
+    if MaxHeaderLen >= 0 then
+      P := OwnPolicy(P.Clone(['max_line_length', IntToStr(MaxHeaderLen)]));
+    FNL := P.Linesep;
+    FEncodedNL := Encode(FNL);
+    FEmpty := '';
+    FEncodedEmpty := Encode(FEmpty);
+    OldGenPolicy := Policy;
+    OldMsgPolicy := Msg.Policy;
+    try
+      Policy := P;
+      Msg.Policy := P;
+      if UnixFrom then
+      begin
+        UFrom := Msg.GetUnixFrom;
+        if (not UFrom.Has) or (UFrom.S = '') then
+          UFrom := OS('From nobody ' + CTimeNow);
+        Write(UFrom.S + FNL);
+      end;
+      WriteMsg(Msg);
+    finally
+      Policy := OldGenPolicy;
+      Msg.Policy := OldMsgPolicy;
+    end;
+  finally
+    while FOwnedPolicies.Count > Mark do
+      FOwnedPolicies.Delete(FOwnedPolicies.Count - 1);
+  end;
+end;
+
+function TGenerator.Clone(Fp: TStream): TGenerator;
+var
+  M: TMangle;
+begin
+  if FMangleFrom then
+    M := mfTrue
+  else
+    M := mfFalse;
+  Result := TGeneratorClass(ClassType).Create(Fp, M, -1, Policy);
+end;
+
+function TGenerator.NewBuffer: TMemoryStream;
+begin
+  Result := TMemoryStream.Create;
+end;
+
+function TGenerator.Encode(const S: string): RawByteString;
+begin
+  Result := S;
+end;
+
+procedure TGenerator.WriteLines(const Lines: string);
+var
+  L: TStringArray;
+  I: Integer;
+begin
+  if Lines = '' then
+    Exit;
+  L := SplitNL(Lines);
+  for I := 0 to High(L) - 1 do
+  begin
+    Write(L[I]);
+    Write(FNL);
+  end;
+  if L[High(L)] <> '' then
+    Write(L[High(L)]);
+end;
+
+procedure TGenerator.WriteMsg(Msg: TMessage);
+var
+  OldFp: TStream;
+  Sfp: TMemoryStream;
+  MungeCte: Boolean;
+  Munge: array[0..1] of TFieldValue;
+  Copied: TMessage;
+begin
+  OldFp := FFp;
+  Copied := nil;
+  Sfp := NewBuffer;
+  try
+    try
+      FHasMungeCte := False;
+      FFp := Sfp;
+      DispatchMsg(Msg);
+    finally
+      FFp := OldFp;
+      MungeCte := FHasMungeCte;
+      Munge[0] := FMungeCte[0];
+      Munge[1] := FMungeCte[1];
+      FHasMungeCte := False;
+      FMungeCte[0] := FVNone;
+      FMungeCte[1] := FVNone;
+    end;
+    if MungeCte then
+    begin
+      Copied := Msg.DeepCopy;
+      Msg := Copied;
+      if Msg.Get('content-transfer-encoding').IsNone then
+        Msg.SetItem('Content-Transfer-Encoding', Munge[0])
+      else
+        Msg.ReplaceHeader('content-transfer-encoding', Munge[0]);
+      Msg.ReplaceHeader('content-type', Munge[1]);
+    end;
+    WriteHeaders(Msg);
+    WriteRaw(StreamText(Sfp));
+  finally
+    Sfp.Free;
+    Copied.Free;
+  end;
+end;
+
+procedure TGenerator.DispatchMsg(Msg: TMessage);
+
+  function Handle(const Name: string): Boolean;
+  begin
+    Result := True;
+    if Name = 'text' then
+      HandleText(Msg)
+    else if Name = 'multipart' then
+      HandleMultipart(Msg)
+    else if Name = 'multipart_signed' then
+      HandleMultipartSigned(Msg)
+    else if Name = 'message_delivery_status' then
+      HandleMessageDeliveryStatus(Msg)
+    else if Name = 'message' then
+      HandleMessage(Msg)
+    else
+      Result := False;
+  end;
+
+var
+  Main, Sub, Specific, Generic: string;
+begin
+  Main := Msg.GetContentMaintype;
+  Sub := Msg.GetContentSubtype;
+  Specific := StringReplace(Main + '_' + Sub, '-', '_', [rfReplaceAll]);
+  if Handle(Specific) then
+    Exit;
+  Generic := StringReplace(Main, '-', '_', [rfReplaceAll]);
+  if Handle(Generic) then
+    Exit;
+  WriteBody(Msg);
+end;
+
+procedure TGenerator.WriteHeaders(Msg: TMessage);
+var
+  Fields: TFields;
+  I: Integer;
+  Folded: string;
+begin
+  Fields := Msg.RawItems;
+  for I := 0 to High(Fields) do
+  begin
+    Folded := Policy.Fold(Fields[I].Name, Fields[I].Value);
+    if Policy.VerifyGeneratedHeaders then
+    begin
+      if not EndsWith(Folded, Policy.Linesep) then
+        raise EHeaderWriteError.Create('folded header does not end with ' +
+          PythonReprStr(Policy.Linesep) + ': ' + PythonReprStr(Folded));
+      if NewlineWithoutFwsp(RemoveSuffix(Folded, Policy.Linesep)) then
+        raise EHeaderWriteError.Create('folded header contains newline: ' +
+          PythonReprStr(Folded));
+    end;
+    Write(Folded);
+  end;
+  Write(FNL);
+end;
+
+procedure TGenerator.HandleText(Msg: TMessage);
+var
+  Payload: TOptStr;
+  Charset: TOptParam;
+  Copied: TMessage;
+begin
+  if Msg.FPayloadKind = pkList then
+    raise EPyTypeError.Create('string payload expected: <class ''list''>');
+  Payload := Msg.GetPayload;
+  if not Payload.Has then
+    Exit;
+  Copied := nil;
+  try
+    if HasSurrogates(Msg.FPayload) then
+    begin
+      Charset := Msg.GetParam('charset');
+      if Charset.Has then
+      begin
+        if Charset.V.IsTuple then
+          raise EPyTypeError.Create('decoding to str: need a bytes-like ' +
+            'object, tuple found');
+        Copied := Msg.DeepCopy;
+        Msg := Copied;
+        Msg.DelItem('content-transfer-encoding');
+        Msg.SetPayload(Msg.RawPayload, Charset.V.Value);
+        Payload := Msg.GetPayload;
+        FHasMungeCte := True;
+        FMungeCte[0] := Msg.Get('content-transfer-encoding');
+        FMungeCte[1] := Msg.Get('content-type');
+      end;
+    end;
+    if FMangleFrom then
+      Payload.S := MangleFrom(Payload.S);
+    WriteLines(Payload.S);
+  finally
+    Copied.Free;
+  end;
+end;
+
+procedure TGenerator.WriteBody(Msg: TMessage);
+begin
+  HandleText(Msg);
+end;
+
+procedure TGenerator.HandleMultipart(Msg: TMessage);
+var
+  MsgTexts: TStringArray;
+  I: Integer;
+  S: TMemoryStream;
+  G: TGenerator;
+  Boundary: TOptStr;
+  B: string;
+  Text: string;
+begin
+  MsgTexts := nil;
+  if Msg.FPayloadKind = pkStr then
+  begin
+    Write(Msg.FPayload);
+    Exit;
+  end;
+  SetLength(MsgTexts, Msg.PartCount);
+  for I := 0 to Msg.PartCount - 1 do
+  begin
+    S := NewBuffer;
+    try
+      G := Clone(S);
+      try
+        G.Flatten(Msg.GetPayloadItem(I), False, FNL);
+      finally
+        G.Free;
+      end;
+      MsgTexts[I] := StreamText(S);
+    finally
+      S.Free;
+    end;
+  end;
+  Boundary := Msg.GetBoundary;
+  if (not Boundary.Has) or (Boundary.S = '') then
+  begin
+    B := MakeBoundary(OS(JoinStr(FEncodedNL, MsgTexts)));
+    Msg.SetBoundary(B);
+  end
+  else
+    B := Boundary.S;
+  if Msg.Preamble.Has then
+  begin
+    if FMangleFrom then
+      Text := MangleFrom(Msg.Preamble.S)
+    else
+      Text := Msg.Preamble.S;
+    WriteLines(Text);
+    Write(FNL);
+  end;
+  Write('--' + B + FNL);
+  if Length(MsgTexts) > 0 then
+    WriteRaw(MsgTexts[0]);
+  for I := 1 to High(MsgTexts) do
+  begin
+    Write(FNL + '--' + B + FNL);
+    WriteRaw(MsgTexts[I]);
+  end;
+  Write(FNL + '--' + B + '--' + FNL);
+  if Msg.Epilogue.Has then
+  begin
+    if FMangleFrom then
+      Text := MangleFrom(Msg.Epilogue.S)
+    else
+      Text := Msg.Epilogue.S;
+    WriteLines(Text);
+  end;
+end;
+
+procedure TGenerator.HandleMultipartSigned(Msg: TMessage);
+var
+  P, C: TPolicy;
+begin
+  P := Policy;
+  C := P.Clone(['max_line_length', '0']);
+  Policy := C;
+  try
+    HandleMultipart(Msg);
+  finally
+    Policy := P;
+    C.Free;
+  end;
+end;
+
+procedure TGenerator.HandleMessageDeliveryStatus(Msg: TMessage);
+var
+  Blocks, Lines: TStringArray;
+  I: Integer;
+  S: TMemoryStream;
+  G: TGenerator;
+  Text: RawByteString;
+begin
+  Blocks := nil;
+  if Msg.FPayloadKind <> pkList then
+    raise EPyTypeError.Create('the payload of a message/delivery-status ' +
+      'is not a list');
+  SetLength(Blocks, Msg.PartCount);
+  for I := 0 to Msg.PartCount - 1 do
+  begin
+    S := NewBuffer;
+    try
+      G := Clone(S);
+      try
+        G.Flatten(Msg.GetPayloadItem(I), False, FNL);
+      finally
+        G.Free;
+      end;
+      Text := StreamText(S);
+    finally
+      S.Free;
+    end;
+    Lines := PySplitSep(Text, FEncodedNL);
+    if (Length(Lines) > 0) and (Lines[High(Lines)] = FEncodedEmpty) then
+      Blocks[I] := JoinStr(FEncodedNL, Copy(Lines, 0, High(Lines)))
+    else
+      Blocks[I] := Text;
+  end;
+  WriteRaw(JoinStr(FEncodedNL, Blocks));
+end;
+
+procedure TGenerator.HandleMessage(Msg: TMessage);
+var
+  S: TMemoryStream;
+  G: TGenerator;
+  Payload: RawByteString;
+begin
+  S := NewBuffer;
+  try
+    G := Clone(S);
+    try
+      if Msg.FPayloadKind = pkList then
+      begin
+        G.Flatten(Msg.GetPayloadItem(0), False, FNL);
+        Payload := StreamText(S);
+      end
+      else if Msg.FPayloadKind = pkStr then
+        Payload := Encode(Msg.FPayload)
+      else if Self is TBytesGenerator then
+        raise EPyAttributeError.Create(
+          '''NoneType'' object has no attribute ''encode''')
+      else
+        raise EPyTypeError.Create(
+          'string argument expected, got ''NoneType''');
+    finally
+      G.Free;
+    end;
+  finally
+    S.Free;
+  end;
+  WriteRaw(Payload);
+end;
+
+class function TGenerator.MakeBoundary(const Text: TOptStr): string;
+var
+  Boundary, B: string;
+  Counter, I: Integer;
+  Lines: TStringArray;
+  Found: Boolean;
+begin
+  Boundary := StringOfChar('=', 15) + Format('%.19d', [RandomToken]) + '==';
+  if not Text.Has then
+    Exit(Boundary);
+  B := Boundary;
+  Counter := 0;
+  Lines := PySplitSep(Text.S, #10);
+  while True do
+  begin
+    { cre = re.compile('^--' + re.escape(b) + '(--)?$', re.MULTILINE) }
+    Found := False;
+    for I := 0 to High(Lines) do
+      if (Lines[I] = '--' + B) or (Lines[I] = '--' + B + '--') then
+      begin
+        Found := True;
+        Break;
+      end;
+    if not Found then
+      Break;
+    B := Boundary + '.' + IntToStr(Counter);
+    Inc(Counter);
+  end;
+  Result := B;
+end;
+
+procedure TBytesGenerator.Write(const S: string);
+begin
+  WriteRaw(EncodeStr(S, 'ascii', 'surrogateescape'));
+end;
+
+function TBytesGenerator.Encode(const S: string): RawByteString;
+begin
+  Result := EncodeStr(S, 'ascii');
+end;
+
+procedure TBytesGenerator.WriteHeaders(Msg: TMessage);
+var
+  Fields: TFields;
+  I: Integer;
+  Folded, LS: RawByteString;
+begin
+  Fields := Msg.RawItems;
+  for I := 0 to High(Fields) do
+  begin
+    Folded := Policy.FoldBinary(Fields[I].Name, Fields[I].Value);
+    if Policy.VerifyGeneratedHeaders then
+    begin
+      LS := EncodeStr(Policy.Linesep, 'utf-8');
+      if not EndsWith(Folded, LS) then
+        raise EHeaderWriteError.Create('folded header does not end with ' +
+          PythonReprBytes(LS) + ': ' + PythonReprBytes(Folded));
+      if NewlineWithoutFwsp(RemoveSuffix(Folded, LS)) then
+        raise EHeaderWriteError.Create('folded header contains newline: ' +
+          PythonReprBytes(Folded));
+    end;
+    WriteRaw(Folded);
+  end;
+  Write(FNL);
+end;
+
+procedure TBytesGenerator.HandleText(Msg: TMessage);
+begin
+  if Msg.FPayloadKind = pkNone then
+    Exit;
+  if Msg.FPayloadKind = pkList then
+    raise EPyAttributeError.Create(
+      '''list'' object has no attribute ''encode''');
+  if HasSurrogates(Msg.FPayload) and (Policy.CteType <> '7bit') then
+  begin
+    if FMangleFrom then
+      Msg.FPayload := MangleFrom(Msg.FPayload);
+    WriteLines(Msg.FPayload);
+  end
+  else
+    inherited HandleText(Msg);
+end;
+
+constructor TDecodedGenerator.Create(OutFp: TStream; MangleFrom: TMangle;
+  AMaxHeaderLen: Integer; APolicy: TPolicy);
+begin
+  inherited Create(OutFp, MangleFrom, AMaxHeaderLen, APolicy);
+  FFmt := DECODED_FMT;
+end;
+
+constructor TDecodedGenerator.CreateFmt(OutFp: TStream; MangleFrom: TMangle;
+  AMaxHeaderLen: Integer; const Fmt: string; APolicy: TPolicy);
+begin
+  Create(OutFp, MangleFrom, AMaxHeaderLen, APolicy);
+  if Fmt <> '' then
+    FFmt := Fmt;
+end;
+
+{ fmt % mapping, for the %(key)s, %(key)r and %% of the format }
+function FormatMapping(const Fmt: string; const Keys,
+  Values: array of string): string;
+var
+  I, J, K: Integer;
+  Key: string;
+  Found: Boolean;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(Fmt) do
+  begin
+    if Fmt[I] <> '%' then
+    begin
+      Result := Result + Fmt[I];
+      Inc(I);
+      Continue;
+    end;
+    if (I < Length(Fmt)) and (Fmt[I + 1] = '%') then
+    begin
+      Result := Result + '%';
+      Inc(I, 2);
+      Continue;
+    end;
+    if (I >= Length(Fmt)) or (Fmt[I + 1] <> '(') then
+      raise EPyTypeError.Create('format requires a mapping');
+    J := I + 2;
+    while (J <= Length(Fmt)) and (Fmt[J] <> ')') do
+      Inc(J);
+    if J > Length(Fmt) then
+      raise EPyValueError.Create('incomplete format key');
+    Key := Copy(Fmt, I + 2, J - I - 2);
+    Found := False;
+    for K := 0 to High(Keys) do
+      if Keys[K] = Key then
+      begin
+        Found := True;
+        Break;
+      end;
+    if not Found then
+      raise EPyKeyError.Create(PythonReprStr(Key));
+    if J + 1 > Length(Fmt) then
+      raise EPyValueError.Create('incomplete format');
+    case Fmt[J + 1] of
+      's': Result := Result + Values[K];
+      'r': Result := Result + PythonReprStr(Values[K]);
+      'd', 'i', 'u':
+        raise EPyTypeError.CreateFmt(
+          '%%%s format: a real number is required, not str', [Fmt[J + 1]]);
+      'c':
+        if CpLen(Values[K]) = 1 then
+          Result := Result + Values[K]
+        else
+          raise EPyTypeError.Create('%c requires int or char');
+      'o', 'x', 'X':
+        raise EPyTypeError.CreateFmt(
+          '%%%s format: an integer is required, not str', [Fmt[J + 1]]);
+      'e', 'E', 'f', 'F', 'g', 'G':
+        raise EPyTypeError.Create('must be real number, not str');
+    else
+      raise EPyValueError.CreateFmt(
+        'unsupported format character ''%s'' (0x%x) at index %d',
+        [Fmt[J + 1], Ord(Fmt[J + 1]), J]);
+    end;
+    I := J + 2;
+  end;
+end;
+
+procedure TDecodedGenerator.DispatchMsg(Msg: TMessage);
+var
+  Parts: TMessageArray;
+  I: Integer;
+  Part: TMessage;
+  Maintype: string;
+begin
+  Parts := Msg.Walk;
+  for I := 0 to High(Parts) do
+  begin
+    Part := Parts[I];
+    Maintype := Part.GetContentMaintype;
+    if Maintype = 'text' then
+    begin
+      if Part.FPayloadKind = pkList then
+        raise EPyTypeError.Create('a text part with a list payload');
+      Write(OptStrText(Part.GetPayload));
+      Write(#10);
+    end
+    else if Maintype = 'multipart' then
+      { skip }
+    else
+    begin
+      Write(FormatMapping(FFmt, ['type', 'maintype', 'subtype', 'filename',
+        'description', 'encoding'], [Part.GetContentType,
+        Part.GetContentMaintype, Part.GetContentSubtype,
+        Part.GetFilename(OS('[no filename]')).S,
+        FVText(Part.Get('Content-Description',
+          FVStr('[no description]'))),
+        FVText(Part.Get('Content-Transfer-Encoding',
+          FVStr('[no encoding]')))]));
+      Write(#10);
+    end;
+  end;
+end;
+
+{ ==== iterators.py ==== }
+
+function BodyLineIterator(Msg: TMessage; Decode: Boolean): TStringArray;
+var
+  Parts: TMessageArray;
+  I, K: Integer;
+  P: TOptStr;
+  L: TStringArray;
+begin
+  Result := nil;
+  Parts := Msg.Walk;
+  for I := 0 to High(Parts) do
+  begin
+    if Decode or Parts[I].IsMultipart then
+      Continue;
+    P := Parts[I].GetPayload;
+    if not P.Has then
+      Continue;
+    { StringIO(payload): lines end after \n }
+    L := PySplitSep(P.S, #10);
+    for K := 0 to High(L) do
+      if K < High(L) then
+        AppendLine(Result, L[K] + #10)
+      else if L[K] <> '' then
+        AppendLine(Result, L[K]);
+  end;
+end;
+
+function TypedSubpartIterator(Msg: TMessage; const Maintype,
+  Subtype: string): TMessageArray;
+var
+  Parts: TMessageArray;
+  I: Integer;
+begin
+  Result := nil;
+  Parts := Msg.Walk;
+  for I := 0 to High(Parts) do
+    if Parts[I].GetContentMaintype = Maintype then
+      if (Subtype = '') or (Parts[I].GetContentSubtype = Subtype) then
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := Parts[I];
+      end;
+end;
+
+function Structure(Msg: TMessage; Level: Integer;
+  IncludeDefault: Boolean): string;
+var
+  I: Integer;
+begin
+  Result := StringOfChar(' ', Level * 4) + Msg.GetContentType;
+  if IncludeDefault then
+    Result := Result + ' [' + Msg.GetDefaultType + ']' + #10
+  else
+    Result := Result + #10;
+  if Msg.IsMultipart then
+    for I := 0 to Msg.PartCount - 1 do
+      Result := Result + Structure(Msg.GetPayloadItem(I), Level + 1,
+        IncludeDefault);
+end;
+
+{ ==== encoders.py ==== }
+
+{ base64.encodebytes }
+function EncodeBytesB64(const S: RawByteString): RawByteString;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    Result := Result + BytesToRaw(B2aBase64(BytesOf(Copy(S, I, 57)), True));
+    Inc(I, 57);
+  end;
+end;
+
+procedure EncodeBase64(Msg: TMessage);
+var
+  Orig: TOptStr;
+begin
+  Orig := Msg.GetPayloadDecoded;
+  if not Orig.Has then
+    raise EPyTypeError.Create('expected bytes-like object, not NoneType');
+  Msg.SetPayload(OS(EncodeBytesB64(Orig.S)));
+  Msg.SetItem('Content-Transfer-Encoding', 'base64');
+end;
+
+procedure EncodeQuopri(Msg: TMessage);
+var
+  Orig: TOptStr;
+  Enc: RawByteString;
+begin
+  Orig := Msg.GetPayloadDecoded;
+  if not Orig.Has then
+    raise EPyTypeError.Create('a bytes-like object is required, not ' +
+      '''NoneType''');
+  Enc := BytesToRaw(Quopri.EncodeString(BytesOf(Orig.S), True));
+  Enc := StringReplace(Enc, ' ', '=20', [rfReplaceAll]);
+  Msg.SetPayloadBytes(Enc);
+  Msg.SetItem('Content-Transfer-Encoding', 'quoted-printable');
+end;
+
+procedure Encode7or8bit(Msg: TMessage);
+var
+  Orig: TOptStr;
+begin
+  Orig := Msg.GetPayloadDecoded;
+  if not Orig.Has then
+  begin
+    Msg.SetItem('Content-Transfer-Encoding', '7bit');
+    Exit;
+  end;
+  try
+    DecodeBytes(Orig.S, 'ascii');
+    Msg.SetItem('Content-Transfer-Encoding', '7bit');
+  except
+    on ECodecsUnicodeError do
+      Msg.SetItem('Content-Transfer-Encoding', '8bit');
+  end;
+end;
+
+procedure EncodeNoop(Msg: TMessage);
+begin
+end;
+
 initialization
   InitCharsets;
   InitQuopri;
   USASCII := TCharset.Create('us-ascii');
   UTF8 := TCharset.Create('utf-8');
+  compat32 := TCompat32.Create;
 
 finalization
+  compat32.Free;
   USASCII.Free;
   UTF8.Free;
   ALIASES.Free;

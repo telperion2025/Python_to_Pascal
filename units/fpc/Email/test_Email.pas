@@ -9,7 +9,7 @@ program test_Email;
 
 uses
   SysUtils, Classes, contnrs, PyTypes, PyErrors, PyIO, StringX, TestKit,
-  ServerKit, Codecs, Binascii, DateTimeX, EmailAddr, Email;
+  ServerKit, Codecs, Binascii, DateTimeX, EmailAddr, Re, Email;
 
 {$I email_goldens.inc}
 
@@ -415,12 +415,625 @@ begin
     Result := '';
 end;
 
+{ ---- stage 2: _policybase, message, parsers, generators }
+
+var
+  M: TMessage;
+  MPath: string;
+  Pol: TPolicy;
+  Policies: TObjectList;
+
+function VRepr(const V: TFieldValue): string;
+var
+  N: string;
+begin
+  if V.IsNone then
+    Result := 'None'
+  else if V.V = nil then
+    Result := R(V.S)
+  else
+  begin
+    N := V.V.Obj.ClassName;
+    Delete(N, 1, 1);
+    Result := N + '(' + R(V.V.Obj.Str) + ')';
+  end;
+end;
+
+function DRepr(D: TDefectList): string;
+var
+  I: Integer;
+  X: string;
+begin
+  Result := '[';
+  for I := 0 to D.Count - 1 do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + DefectName(D.Defect(I));
+    X := DefectStr(D.Defect(I));
+    if X <> '' then
+      Result := Result + '(' + R(X) + ')';
+  end;
+  Result := Result + ']';
+end;
+
+function FieldsRepr(const F: TFields): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(F) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + '(' + R(F[I].Name) + ', ' + VRepr(F[I].Value) + ')';
+  end;
+  Result := Result + ']';
+end;
+
+function Dump(X: TMessage; Lvl: Integer = 0): string;
+var
+  I: Integer;
+begin
+  Result := StringOfChar(' ', 2 * Lvl) + X.GetContentType + ' [' +
+    X.GetDefaultType + ']';
+  if X.GetUnixFrom.Has then
+    Result := Result + ' unixfrom=' + RO(X.GetUnixFrom);
+  Result := Result + ' headers=' + FieldsRepr(X.RawItems);
+  if X.IsMultipart then
+    Result := Result + ' parts=' + IntToStr(X.PartCount)
+  else
+    Result := Result + ' payload=' + RO(X.RawPayload);
+  if X.Preamble.Has then
+    Result := Result + ' preamble=' + RO(X.Preamble);
+  if X.Epilogue.Has then
+    Result := Result + ' epilogue=' + RO(X.Epilogue);
+  if X.Defects.Count > 0 then
+    Result := Result + ' defects=' + DRepr(X.Defects);
+  if X.IsMultipart then
+    for I := 0 to X.PartCount - 1 do
+      Result := Result + #10 + Dump(X.GetPayloadItem(I), Lvl + 1);
+end;
+
+function Target: TMessage;
+var
+  I: Integer;
+begin
+  Result := M;
+  for I := 1 to Length(MPath) do
+    Result := Result.GetPayloadItem(Ord(MPath[I]) - Ord('0'));
+end;
+
+procedure SetRoot(X: TMessage);
+begin
+  if X <> M then
+    M.Free;
+  M := X;
+  MPath := '';
+end;
+
+function Keep(P: TPolicy): TPolicy;
+begin
+  Policies.Add(P);
+  Result := P;
+end;
+
+function ArgsFrom(const A: TStringArray; First: Integer): TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(A) - First);
+  for I := First to High(A) do
+    Result[I - First] := S(A, I);
+end;
+
+function PValue(const V: string): TParamValue;
+var
+  Parts: TStringArray;
+begin
+  if (V <> '') and (V[1] = '*') then
+  begin
+    Parts := Copy(V, 2, MaxInt).Split([''''], 3);
+    Result := ParamTuple(Opt(Parts[0]), OS(Parts[1]), Parts[2]);
+  end
+  else
+    Result := PV(V);
+end;
+
+function PVRepr(const V: TParamValue): string;
+begin
+  if V.IsTuple then
+    Result := Tup([RO(V.Charset), RO(V.Language), R(V.Value)])
+  else
+    Result := R(V.Value);
+end;
+
+function ParamsRepr(const P: TParams): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(P) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + Tup([R(P[I].Name), PVRepr(P[I].Value)]);
+  end;
+  Result := Result + ']';
+end;
+
+function OptStrsRepr(const L: TOptStrArray): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(L) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + RO(L[I]);
+  end;
+  Result := Result + ']';
+end;
+
+function TypesRepr(const L: TMessageArray): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(L) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + R(L[I].GetContentType);
+  end;
+  Result := Result + ']';
+end;
+
+function IntArg(const A: TStringArray; I: Integer; Def: Integer): Integer;
+var
+  X: string;
+begin
+  X := KitArg(A, I, '-');
+  if X = '-' then
+    Result := Def
+  else
+    Result := StrToInt(X);
+end;
+
+function MangleArg(const A: TStringArray; I: Integer): TMangle;
+var
+  X: string;
+begin
+  X := KitArg(A, I, '-');
+  if X = '-' then
+    Result := mfNone
+  else if X = '1' then
+    Result := mfTrue
+  else
+    Result := mfFalse;
+end;
+
+function ParseWith(const Text: string; HeadersOnly: Boolean): TMessage;
+var
+  P: TParser;
+begin
+  P := TParser.Create(nil, Pol);
+  try
+    Result := P.ParseStr(Text, HeadersOnly);
+  finally
+    P.Free;
+  end;
+end;
+
+function DoGen(const A: TStringArray; Kind: Integer): string;
+var
+  Fp: TMemoryStream;
+  G: TGenerator;
+  P: TPolicy;
+  Fmt: string;
+begin
+  P := nil;
+  if KitArg(A, 4, '0') = '1' then
+    P := Pol;
+  Fp := TMemoryStream.Create;
+  try
+    case Kind of
+      0: G := TGenerator.Create(Fp, MangleArg(A, 0), IntArg(A, 1, -1), P);
+      1: G := TBytesGenerator.Create(Fp, MangleArg(A, 0), IntArg(A, 1, -1),
+        P);
+    else
+      begin
+        Fmt := S(A, 2, '-');
+        if Fmt = '-' then
+          Fmt := '';
+        G := TDecodedGenerator.CreateFmt(Fp, MangleArg(A, 0),
+          IntArg(A, 1, -1), Fmt, nil);
+      end;
+    end;
+    try
+      if Kind = 2 then
+        G.Flatten(Target)
+      else
+        G.FlattenOpt(Target, KitArg(A, 3, '0') = '1', OptS(A, 2));
+    finally
+      G.Free;
+    end;
+    SetLength(Result, Fp.Size);
+    if Fp.Size > 0 then
+      Move(Fp.Memory^, Result[1], Fp.Size);
+    if Kind = 1 then
+      Result := RB(Result)
+    else
+      Result := R(Result);
+  finally
+    Fp.Free;
+  end;
+end;
+
+function Step2(const Verb: string; const A: TStringArray;
+  out Handled: Boolean): string;
+var
+  P: TPolicy;
+  FP: TFeedParser;
+  BP: TBytesParser;
+  HP2: THeaderParser;
+  Vals: TFieldValues;
+  Params: TParams;
+  HPs: array of THeaderParam;
+  I: Integer;
+  K, V, Cs: string;
+  Eq: Integer;
+  Value: TFieldValue;
+  Fld: TField;
+  T: TMessage;
+begin
+  Result := '';
+  Handled := True;
+  if Verb = 'pol' then
+  begin
+    Pol := Keep(TCompat32.CreateKw(ArgsFrom(A, 0)));
+    Result := Pol.Repr;
+  end
+  else if Verb = 'pclone' then
+  begin
+    Pol := Keep(Pol.Clone(ArgsFrom(A, 0)));
+    Result := Pol.Repr;
+  end
+  else if Verb = 'padd' then
+  begin
+    P := Keep(TCompat32.CreateKw(ArgsFrom(A, 0)));
+    Pol := Keep(Pol.Add(P));
+    Result := Pol.Repr;
+  end
+  else if Verb = 'pattrs' then
+  begin
+    if Pol.MaxLineLength.Has then
+      K := IntToStr(Pol.MaxLineLength.V)
+    else
+      K := 'None';
+    Result := Tup([KitBool(Pol.RaiseOnDefect), R(Pol.Linesep),
+      R(Pol.CteType), K, KitBool(Pol.MangleFrom), 'None',
+      KitBool(Pol.VerifyGeneratedHeaders)]);
+  end
+  else if Verb = 'hsp' then
+  begin
+    Fld := Pol.HeaderSourceParse(ArgsFrom(A, 0));
+    Result := Tup([R(Fld.Name), VRepr(Fld.Value)]);
+  end
+  else if Verb = 'fold' then
+  begin
+    Cs := KitArg(A, 3, '-');
+    if Cs <> '-' then
+      Value := FVObj(THeader.Create(OS(S(A, 1)), Cs))
+    else
+      Value := FVStr(S(A, 1));
+    if KitArg(A, 2, '0') = '1' then
+      Result := RB(Pol.FoldBinary(S(A, 0), Value))
+    else
+      Result := R(Pol.Fold(S(A, 0), Value));
+  end
+  else if Verb = 'fetch' then
+    Result := VRepr(Pol.HeaderFetchParse(S(A, 0), FVStr(S(A, 1))))
+  else if Verb = 'parse' then
+  begin
+    SetRoot(ParseWith(S(A, 0), KitArg(A, 1, '0') = '1'));
+    Result := Dump(M);
+  end
+  else if Verb = 'hparse' then
+  begin
+    HP2 := THeaderParser.Create(nil, Pol);
+    try
+      SetRoot(HP2.ParseStr(S(A, 0)));
+    finally
+      HP2.Free;
+    end;
+    Result := Dump(M);
+  end
+  else if (Verb = 'parseb') or (Verb = 'hparseb') then
+  begin
+    if Verb = 'parseb' then
+      BP := TBytesParser.Create(nil, Pol)
+    else
+      BP := TBytesHeaderParser.Create(nil, Pol);
+    try
+      SetRoot(BP.ParseBytes(B(A, 0), KitArg(A, 1, '0') = '1'));
+    finally
+      BP.Free;
+    end;
+    Result := Dump(M);
+  end
+  else if (Verb = 'feed') or (Verb = 'feedb') then
+  begin
+    if Verb = 'feed' then
+      FP := TFeedParser.Create(nil, Pol)
+    else
+      FP := TBytesFeedParser.Create(nil, Pol);
+    try
+      for I := 0 to High(A) do
+        if Verb = 'feed' then
+          FP.Feed(S(A, I))
+        else
+          TBytesFeedParser(FP).FeedBytes(B(A, I));
+      SetRoot(FP.Close);
+    finally
+      FP.Free;
+    end;
+    Result := Dump(M);
+  end
+  else if Verb = 'new' then
+    SetRoot(TMessage.Create(Pol))
+  else if Verb = 'part' then
+  begin
+    MPath := KitArg(A, 0, '');
+    Result := Dump(Target);
+  end
+  else if Verb = 'dump' then
+    Result := Dump(Target)
+  else if Verb = 'copy' then
+  begin
+    SetRoot(M.DeepCopy);
+    Result := Dump(M);
+  end
+  else if Verb = 'set' then
+  begin
+    if S(A, 1, '-') = '-' then
+      Target.SetItem(S(A, 0), FVNone)
+    else
+      Target.SetItem(S(A, 0), S(A, 1));
+  end
+  else if Verb = 'seth' then
+  begin
+    Cs := KitArg(A, 2, '-');
+    if Cs = '-' then
+      Cs := '';
+    Target.SetItem(S(A, 0), FVObj(THeader.Create(OS(S(A, 1)), Cs)));
+  end
+  else if Verb = 'del' then
+    Target.DelItem(S(A, 0))
+  else if Verb = 'get' then
+    Result := VRepr(Target.GetItem(S(A, 0)))
+  else if Verb = 'getall' then
+  begin
+    if not Target.GetAll(S(A, 0), Vals) then
+      Result := 'None'
+    else
+    begin
+      Result := '[';
+      for I := 0 to High(Vals) do
+      begin
+        if I > 0 then
+          Result := Result + ', ';
+        Result := Result + VRepr(Vals[I]);
+      end;
+      Result := Result + ']';
+    end;
+  end
+  else if Verb = 'keys' then
+    Result := StrList(Target.Keys)
+  else if Verb = 'values' then
+  begin
+    Vals := Target.Values;
+    Result := '[';
+    for I := 0 to High(Vals) do
+    begin
+      if I > 0 then
+        Result := Result + ', ';
+      Result := Result + VRepr(Vals[I]);
+    end;
+    Result := Result + ']';
+  end
+  else if Verb = 'items' then
+    Result := FieldsRepr(Target.Items)
+  else if Verb = 'len' then
+    Result := IntToStr(Target.Len)
+  else if Verb = 'has' then
+    Result := KitBool(Target.Contains(S(A, 0)))
+  else if Verb = 'addh' then
+  begin
+    HPs := nil;
+    SetLength(HPs, Length(A) - 2);
+    for I := 2 to High(A) do
+    begin
+      V := S(A, I);
+      Eq := Pos('=', V);
+      if Eq = 0 then
+        HPs[I - 2] := HPNone(V)
+      else
+      begin
+        HPs[I - 2].Name := Copy(V, 1, Eq - 1);
+        HPs[I - 2].Value.Has := True;
+        HPs[I - 2].Value.V := PValue(Copy(V, Eq + 1, MaxInt));
+      end;
+    end;
+    Target.AddHeader(S(A, 0), OptS(A, 1), HPs);
+  end
+  else if Verb = 'replh' then
+    Target.ReplaceHeader(S(A, 0), S(A, 1))
+  else if Verb = 'ctype' then
+  begin
+    T := Target;
+    Result := Tup([R(T.GetContentType), R(T.GetContentMaintype),
+      R(T.GetContentSubtype), R(T.GetDefaultType)]);
+  end
+  else if Verb = 'setdef' then
+    Target.SetDefaultType(S(A, 0))
+  else if Verb = 'params' then
+  begin
+    if Target.GetParams(Params, S(A, 0, 'content-type'),
+      KitArg(A, 1, '1') = '1') then
+      Result := ParamsRepr(Params)
+    else
+      Result := 'None';
+  end
+  else if Verb = 'param' then
+  begin
+    with Target.GetParam(S(A, 0), S(A, 1, 'content-type'),
+      KitArg(A, 2, '1') = '1') do
+      if Has then
+        Result := PVRepr(V)
+      else
+        Result := 'None';
+  end
+  else if Verb = 'setparam' then
+  begin
+    Cs := S(A, 4, '-');
+    if Cs = '-' then
+      Cs := '';
+    Target.SetParam(S(A, 0), PValue(S(A, 1)), S(A, 2, 'Content-Type'),
+      KitArg(A, 3, '1') = '1', Cs, S(A, 5, ''), KitArg(A, 6, '0') = '1');
+  end
+  else if Verb = 'delparam' then
+    Target.DelParam(S(A, 0), S(A, 1, 'content-type'), KitArg(A, 2, '1') = '1')
+  else if Verb = 'settype' then
+    Target.SetType(S(A, 0), S(A, 1, 'Content-Type'), KitArg(A, 2, '1') = '1')
+  else if Verb = 'filename' then
+    Result := RO(Target.GetFilename(OptS(A, 0)))
+  else if Verb = 'boundary' then
+    Result := RO(Target.GetBoundary(OptS(A, 0)))
+  else if Verb = 'setbnd' then
+    Target.SetBoundary(S(A, 0))
+  else if Verb = 'ccs' then
+    Result := RO(Target.GetContentCharset(OptS(A, 0)))
+  else if Verb = 'charsets' then
+    Result := OptStrsRepr(Target.GetCharsets(OptS(A, 0)))
+  else if Verb = 'cdisp' then
+    Result := RO(Target.GetContentDisposition)
+  else if Verb = 'payload' then
+  begin
+    T := Target;
+    if KitArg(A, 0, '-') <> '-' then
+      Result := Dump(T.GetPayloadItem(StrToInt(KitArg(A, 0, '-'))))
+    else if T.IsMultipart then
+      Result := 'list[' + IntToStr(T.PartCount) + ']'
+    else
+      Result := RO(T.GetPayload);
+  end
+  else if Verb = 'payloadd' then
+  begin
+    T := Target;
+    with T.GetPayloadDecoded do
+      if Has then
+        Result := RB(S)
+      else
+        Result := 'None';
+    Result := Result + ' ' + DRepr(T.Defects);
+  end
+  else if Verb = 'setp' then
+  begin
+    Cs := KitArg(A, 1, '-');
+    if Cs = '-' then
+      Cs := '';
+    Target.SetPayload(OptS(A, 0), Cs);
+    Result := Dump(Target);
+  end
+  else if Verb = 'setpb' then
+  begin
+    Cs := KitArg(A, 1, '-');
+    if Cs = '-' then
+      Cs := '';
+    Target.SetPayloadBytes(B(A, 0), Cs);
+    Result := Dump(Target);
+  end
+  else if Verb = 'setcs' then
+  begin
+    Cs := KitArg(A, 0, '-');
+    if Cs = '-' then
+      Target.SetCharset(TCharset(nil))
+    else
+      Target.SetCharset(Cs);
+    Result := Dump(Target);
+  end
+  else if Verb = 'getcs' then
+  begin
+    if Target.GetCharset = nil then
+      Result := 'None'
+    else
+      Result := R(Target.GetCharset.Str);
+  end
+  else if Verb = 'unixfrom' then
+    Target.SetUnixFrom(OptS(A, 0))
+  else if Verb = 'attach' then
+    Target.Attach(ParseWith(S(A, 0), False))
+  else if Verb = 'attachnew' then
+    Target.Attach(TMessage.Create(Pol))
+  else if Verb = 'walk' then
+    Result := TypesRepr(Target.Walk)
+  else if Verb = 'enc' then
+  begin
+    K := KitArg(A, 0, '');
+    if K = 'base64' then
+      EncodeBase64(Target)
+    else if K = 'quopri' then
+      EncodeQuopri(Target)
+    else if K = '7or8bit' then
+      Encode7or8bit(Target)
+    else
+      EncodeNoop(Target);
+    Result := Dump(Target);
+  end
+  else if Verb = 'struct' then
+    Result := R(Structure(Target, 0, KitArg(A, 0, '0') = '1'))
+  else if Verb = 'bodylines' then
+    Result := StrList(BodyLineIterator(Target, KitArg(A, 0, '0') = '1'))
+  else if Verb = 'typed' then
+  begin
+    K := S(A, 1, '-');
+    if K = '-' then
+      K := '';
+    Result := TypesRepr(TypedSubpartIterator(Target, S(A, 0, 'text'), K));
+  end
+  else if Verb = 'str' then
+  begin
+    K := KitArg(A, 1, '0');
+    if K = '-' then
+      I := -1
+    else
+      I := StrToInt(K);
+    Result := R(Target.AsString(KitArg(A, 0, '0') = '1', I));
+  end
+  else if Verb = 'bytes' then
+    Result := RB(Target.AsBytes(KitArg(A, 0, '0') = '1'))
+  else if Verb = 'gen' then
+    Result := DoGen(A, 0)
+  else if Verb = 'bgen' then
+    Result := DoGen(A, 1)
+  else if Verb = 'dgen' then
+    Result := DoGen(A, 2)
+  else if Verb = 'mkbnd' then
+    Result := R(TGenerator.MakeBoundary(OptS(A, 0)))
+  else
+    Handled := False;
+end;
+
 function Step(const Verb: string; const A: TStringArray): string;
 var
   D: TParsedDate;
   P: TEmailPair;
   Rf: TRfc2231;
   Name: string;
+  Handled: Boolean;
 begin
   Result := '';
   if Verb = '' then
@@ -564,14 +1177,28 @@ begin
     Result := R(H.Str);
   end
   else
-    raise Exception.Create('unknown verb ' + Verb);
+  begin
+    Result := Step2(Verb, A, Handled);
+    if not Handled then
+      raise Exception.Create('unknown verb ' + Verb);
+  end;
+end;
+
+{ a boundary that the generator made is =====BOUNDARY== }
+function StepAll(const Verb: string; const A: TStringArray): string;
+begin
+  Result := ReSub('={15}\d{19}==', '=====BOUNDARY==', Step(Verb, A));
 end;
 
 begin
+  Policies := TObjectList.Create(True);
+  Pol := compat32;
   try
-    KitRun(STEPS, @Step, @ErrorText);
+    KitRun(STEPS, @StepAll, @ErrorText);
   finally
     H.Free;
+    M.Free;
+    Policies.Free;
   end;
   Halt(TestFinish);
 end.

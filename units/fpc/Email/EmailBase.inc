@@ -17,6 +17,14 @@ begin
   Result := (A.Has = B.Has) and (not A.Has or (A.S = B.S));
 end;
 
+function OptStrText(const A: TOptStr): string;
+begin
+  if A.Has then
+    Result := A.S
+  else
+    Result := 'None';
+end;
+
 function OptRepr(const A: TOptStr): string;
 begin
   if A.Has then

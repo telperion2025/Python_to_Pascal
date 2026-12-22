@@ -11,8 +11,15 @@ import re
 
 import netscript
 
+import copy
+import io
+
 from email import (base64mime, charset, errors, header, quoprimime,  # noqa
-                   utils, _encoded_words as ew, _parseaddr)
+                   utils, _encoded_words as ew, _parseaddr, encoders,
+                   iterators, message, parser, feedparser, generator)
+from email._policybase import Compat32, compat32
+
+BOUNDARY = re.compile(r'={15}\d{19}==')
 
 
 def opt(s):
@@ -27,10 +34,79 @@ def names(defects):
     return '[' + ', '.join(type(d).__name__ for d in defects) + ']'
 
 
+def vrepr(v):
+    """a header value: a str, None, or an object as Name('str')"""
+    if v is None or isinstance(v, str):
+        return repr(v)
+    return '%s(%r)' % (type(v).__name__, str(v))
+
+
+def drepr(defects):
+    return '[' + ', '.join(type(d).__name__ + ('(%r)' % str(d) if str(d)
+                                               else '') for d in defects) + ']'
+
+
+def kwargs(args):
+    kw = {}
+    for name, v in zip(args[::2], args[1::2]):
+        if name in ('linesep', 'cte_type'):
+            kw[name] = v
+        elif v == 'None':
+            kw[name] = None
+        elif v in ('True', 'False'):
+            kw[name] = v == 'True'
+        else:
+            kw[name] = int(v)
+    return kw
+
+
+def pvalue(v):
+    """a parameter value: *charset'language'value is a tuple"""
+    if v.startswith('*'):
+        cs, lang, val = v[1:].split("'", 2)
+        return (opt(cs), lang, val)
+    return v
+
+
+def dump(m, lvl=0):
+    line = '  ' * lvl + m.get_content_type() + ' [' + m.get_default_type() + ']'
+    if m.get_unixfrom() is not None:
+        line += ' unixfrom=%r' % m.get_unixfrom()
+    line += ' headers=[' + ', '.join('(%r, %s)' % (k, vrepr(v))
+                                     for k, v in m.raw_items()) + ']'
+    if m.is_multipart():
+        line += ' parts=%d' % len(m.get_payload())
+    else:
+        line += ' payload=%r' % (m._payload,)
+    if m.preamble is not None:
+        line += ' preamble=%r' % m.preamble
+    if m.epilogue is not None:
+        line += ' epilogue=%r' % m.epilogue
+    if m.defects:
+        line += ' defects=' + drepr(m.defects)
+    out = [line]
+    if m.is_multipart():
+        for sub in m.get_payload():
+            out.append(dump(sub, lvl + 1))
+    return '\n'.join(out)
+
+
 class Runner(netscript.Runner):
     def __init__(self):
         super().__init__(None)
         self.h = None
+        self.m = None
+        self.path = ''
+        self.pol = compat32
+
+    def run(self, line):
+        return BOUNDARY.sub('=====BOUNDARY==', super().run(line))
+
+    def t(self):
+        m = self.m
+        for i in self.path:
+            m = m.get_payload(int(i))
+        return m
 
     def error(self, e):
         return re.sub(r' at 0x[0-9a-f]+', '', '%s: %s' % (type(e).__name__, e))
@@ -237,6 +313,293 @@ class Runner(netscript.Runner):
                                     if maxlinelen == '-' else int(maxlinelen),
                                     opt(name))
         return repr(str(self.h))
+
+    # ---- _policybase
+
+    def do_pol(self, *kw):
+        self.pol = Compat32(**kwargs(kw))
+        return repr(self.pol)
+
+    def do_pclone(self, *kw):
+        self.pol = self.pol.clone(**kwargs(kw))
+        return repr(self.pol)
+
+    def do_padd(self, *kw):
+        self.pol = self.pol + Compat32(**kwargs(kw))
+        return repr(self.pol)
+
+    def do_pattrs(self):
+        p = self.pol
+        return repr((p.raise_on_defect, p.linesep, p.cte_type,
+                     p.max_line_length, p.mangle_from_, p.message_factory,
+                     p.verify_generated_headers))
+
+    def do_hsp(self, *lines):
+        return repr(self.pol.header_source_parse(list(lines)))
+
+    def do_fold(self, name='', value='', binary='0', hcs='-'):
+        if hcs != '-':
+            value = header.Header(value, hcs)
+        if binary == '1':
+            return repr(self.pol.fold_binary(name, value))
+        return repr(self.pol.fold(name, value))
+
+    def do_fetch(self, name='', value=''):
+        return vrepr(self.pol.header_fetch_parse(name, value))
+
+    # ---- parser and feedparser
+
+    def do_parse(self, text='', headersonly='0'):
+        self.m = parser.Parser(policy=self.pol).parsestr(text,
+                                                         headersonly == '1')
+        self.path = ''
+        return dump(self.m)
+
+    def do_hparse(self, text=''):
+        self.m = parser.HeaderParser(policy=self.pol).parsestr(text)
+        self.path = ''
+        return dump(self.m)
+
+    def do_parseb(self, b='', headersonly='0'):
+        self.m = parser.BytesParser(policy=self.pol).parsebytes(
+            data_of(b), headersonly == '1')
+        self.path = ''
+        return dump(self.m)
+
+    def do_hparseb(self, b=''):
+        self.m = parser.BytesHeaderParser(policy=self.pol).parsebytes(
+            data_of(b))
+        self.path = ''
+        return dump(self.m)
+
+    def do_feed(self, *chunks):
+        fp = feedparser.FeedParser(policy=self.pol)
+        for c in chunks:
+            fp.feed(c)
+        self.m = fp.close()
+        self.path = ''
+        return dump(self.m)
+
+    def do_feedb(self, *chunks):
+        fp = feedparser.BytesFeedParser(policy=self.pol)
+        for c in chunks:
+            fp.feed(data_of(c))
+        self.m = fp.close()
+        self.path = ''
+        return dump(self.m)
+
+    # ---- message
+
+    def do_new(self):
+        self.m = message.Message(policy=self.pol)
+        self.path = ''
+        return ''
+
+    def do_part(self, path=''):
+        self.path = path
+        return dump(self.t())
+
+    def do_dump(self):
+        return dump(self.t())
+
+    def do_copy(self):
+        self.m = copy.deepcopy(self.m)
+        return dump(self.m)
+
+    def do_set(self, name='', value='-'):
+        self.t()[name] = opt(value)
+        return ''
+
+    def do_seth(self, name='', value='', cs='-'):
+        self.t()[name] = header.Header(value, opt(cs))
+        return ''
+
+    def do_del(self, name=''):
+        del self.t()[name]
+        return ''
+
+    def do_get(self, name=''):
+        return vrepr(self.t()[name])
+
+    def do_getall(self, name=''):
+        v = self.t().get_all(name)
+        return 'None' if v is None else '[' + ', '.join(map(vrepr, v)) + ']'
+
+    def do_keys(self):
+        return repr(self.t().keys())
+
+    def do_values(self):
+        return '[' + ', '.join(map(vrepr, self.t().values())) + ']'
+
+    def do_items(self):
+        return '[' + ', '.join('(%r, %s)' % (k, vrepr(v))
+                               for k, v in self.t().items()) + ']'
+
+    def do_len(self):
+        return repr(len(self.t()))
+
+    def do_has(self, name=''):
+        return repr(name in self.t())
+
+    def do_addh(self, name='', value='-', *params):
+        kw = {}
+        for p in params:
+            k, eq, v = p.partition('=')
+            kw[k] = pvalue(v) if eq else None
+        self.t().add_header(name, opt(value), **kw)
+        return ''
+
+    def do_replh(self, name='', value=''):
+        self.t().replace_header(name, value)
+        return ''
+
+    def do_ctype(self):
+        m = self.t()
+        return repr((m.get_content_type(), m.get_content_maintype(),
+                     m.get_content_subtype(), m.get_default_type()))
+
+    def do_setdef(self, ctype=''):
+        self.t().set_default_type(ctype)
+        return ''
+
+    def do_params(self, header='content-type', unquote='1'):
+        return repr(self.t().get_params(None, header, unquote == '1'))
+
+    def do_param(self, param='', header='content-type', unquote='1'):
+        return repr(self.t().get_param(param, None, header, unquote == '1'))
+
+    def do_setparam(self, param='', value='', header='Content-Type',
+                    requote='1', cs='-', lang='', replace='0'):
+        self.t().set_param(param, pvalue(value), header, requote == '1',
+                           opt(cs), lang, replace == '1')
+        return ''
+
+    def do_delparam(self, param='', header='content-type', requote='1'):
+        self.t().del_param(param, header, requote == '1')
+        return ''
+
+    def do_settype(self, ctype='', header='Content-Type', requote='1'):
+        self.t().set_type(ctype, header, requote == '1')
+        return ''
+
+    def do_filename(self, fail='-'):
+        return repr(self.t().get_filename(opt(fail)))
+
+    def do_boundary(self, fail='-'):
+        return repr(self.t().get_boundary(opt(fail)))
+
+    def do_setbnd(self, b=''):
+        self.t().set_boundary(b)
+        return ''
+
+    def do_ccs(self, fail='-'):
+        return repr(self.t().get_content_charset(opt(fail)))
+
+    def do_charsets(self, fail='-'):
+        return repr(self.t().get_charsets(opt(fail)))
+
+    def do_cdisp(self):
+        return repr(self.t().get_content_disposition())
+
+    def do_payload(self, i='-'):
+        m = self.t()
+        if i != '-':
+            return dump(m.get_payload(int(i)))
+        p = m.get_payload()
+        if isinstance(p, list):
+            return 'list[%d]' % len(p)
+        return repr(p)
+
+    def do_payloadd(self):
+        m = self.t()
+        return repr(m.get_payload(decode=True)) + ' ' + drepr(m.defects)
+
+    def do_setp(self, p='-', cs='-'):
+        self.t().set_payload(opt(p), opt(cs))
+        return dump(self.t())
+
+    def do_setpb(self, b='', cs='-'):
+        self.t().set_payload(data_of(b), opt(cs))
+        return dump(self.t())
+
+    def do_setcs(self, cs='-'):
+        self.t().set_charset(opt(cs))
+        return dump(self.t())
+
+    def do_getcs(self):
+        c = self.t().get_charset()
+        return 'None' if c is None else repr(str(c))
+
+    def do_unixfrom(self, u='-'):
+        self.t().set_unixfrom(opt(u))
+        return ''
+
+    def do_attach(self, text=''):
+        self.t().attach(parser.Parser(policy=self.pol).parsestr(text))
+        return ''
+
+    def do_attachnew(self):
+        self.t().attach(message.Message(policy=self.pol))
+        return ''
+
+    def do_walk(self):
+        return repr([p.get_content_type() for p in self.t().walk()])
+
+    # ---- encoders and iterators
+
+    def do_enc(self, kind=''):
+        getattr(encoders, 'encode_' + kind)(self.t())
+        return dump(self.t())
+
+    def do_struct(self, include='0'):
+        out = io.StringIO()
+        iterators._structure(self.t(), out, 0, include == '1')
+        return repr(out.getvalue())
+
+    def do_bodylines(self, decode='0'):
+        return repr(list(iterators.body_line_iterator(self.t(),
+                                                      decode == '1')))
+
+    def do_typed(self, main='text', sub='-'):
+        return repr([p.get_content_type() for p in
+                     iterators.typed_subpart_iterator(self.t(), main,
+                                                      opt(sub))])
+
+    # ---- generator
+
+    def do_str(self, unixfrom='0', maxheaderlen='0'):
+        return repr(self.t().as_string(unixfrom == '1', None if maxheaderlen
+                                       == '-' else int(maxheaderlen)))
+
+    def do_bytes(self, unixfrom='0'):
+        return repr(self.t().as_bytes(unixfrom == '1'))
+
+    def gen(self, cls, mangle, maxheaderlen, linesep, unixfrom, policy,
+            **kw):
+        fp = io.BytesIO() if cls is generator.BytesGenerator else \
+            io.StringIO()
+        g = cls(fp, None if mangle == '-' else mangle == '1',
+                None if maxheaderlen == '-' else int(maxheaderlen),
+                policy=self.pol if policy == '1' else None, **kw)
+        g.flatten(self.t(), unixfrom == '1', opt(linesep))
+        return repr(fp.getvalue())
+
+    def do_gen(self, mangle='-', maxheaderlen='-', linesep='-',
+               unixfrom='0', policy='0'):
+        return self.gen(generator.Generator, mangle, maxheaderlen, linesep,
+                        unixfrom, policy)
+
+    def do_bgen(self, mangle='-', maxheaderlen='-', linesep='-',
+                unixfrom='0', policy='0'):
+        return self.gen(generator.BytesGenerator, mangle, maxheaderlen,
+                        linesep, unixfrom, policy)
+
+    def do_dgen(self, mangle='-', maxheaderlen='-', fmt='-'):
+        return self.gen(generator.DecodedGenerator, mangle, maxheaderlen,
+                        '-', '0', '0', fmt=opt(fmt))
+
+    def do_mkbnd(self, text='-'):
+        return repr(generator.Generator._make_boundary(opt(text)))
 
 
 SCRIPTS = r'''
@@ -572,6 +935,489 @@ mkhdr|plain
 henc
 mkhdr|=?utf-8?b?Y2Fmw6k=?=|20|X
 henc
+= _policybase and Compat32
+pol
+pattrs
+pol|linesep|\r\n|max_line_length|None
+pattrs
+pclone|raise_on_defect|True
+pclone|linesep|\n
+padd|cte_type|7bit
+pol|mangle_from_|False|verify_generated_headers|False
+pattrs
+pol|bogus|1
+pclone|bogus|1
+pol
+hsp|Subject: hello\r\n
+hsp|Subject:   folded\r\n|  more\r\n|\tand more\n
+hsp|X:\n
+hsp|No colon here\n
+fetch|Subject|plain
+fetch|Subject|caf\xe9
+fold|Subject|hello world
+fold|Subject|hello world|1
+fold|Subject|caf\xe9 au lait
+fold|Subject|caf\xe9 au lait|1
+fold|Subject|une tr\xc3\xa8s longue ligne de texte qui d\xc3\xa9passe largement la limite de soixante-dix-huit caract\xc3\xa8res
+fold|Subject|caf\xc3\xa9|0|utf-8
+fold|Subject|caf\xc3\xa9|1|iso-8859-1
+fold|To|a@example.com, b@example.com, c@example.com, d@example.com, e@example.com, f@example.com
+pol|cte_type|7bit
+fold|Subject|caf\xe9|1
+pol|max_line_length|None
+fold|To|a@example.com, b@example.com, c@example.com, d@example.com, e@example.com, f@example.com
+pol|max_line_length|20|linesep|\r\n
+fold|To|a@example.com, b@example.com, c@example.com
+pol
+= parser: simple messages
+parse|From: a@example.com\nTo: b@example.com\nSubject: Hi\n\nBody line 1\nBody line 2\n
+ctype
+keys
+values
+items
+len
+has|subject
+has|SUBJECT
+has|cc
+get|subject
+get|cc
+getall|to
+getall|cc
+parse|Subject: one\r\nX-Folded: first\r\n second\r\n\tthird\r\n\r\nbody\r\n
+items
+parse|Subject: no body
+parse|Subject: x\n\n
+parse|\nonly a body\n
+parse|
+parse|Subject: x\rX: y\r\rbody\r
+parse|From nobody Mon Jan  1 00:00:00 2024\nSubject: unix\n\nbody\n
+parse|Subject: a\nFrom not-first\nX: b\n\nbody\n
+parse|Subject: a\nX: b\nFrom last\n\nbody\n
+parse|  leading continuation\nSubject: a\n\nbody\n
+parse|Subject: a\n: no name\nX: b\n\nbody\n
+parse|Subject: a\nnot a header line\nmore\n
+parse|Subject: a\nX: b\n\n\n\nbody\n
+parse|Subject: x\n\nFrom here\n>From there\nFrom: x\n
+parse|Subject: a\n\nbody|1
+hparse|Subject: a\nX: b\n\nbody\n\nmore\n
+parse|Content-Type: text/plain; charset="utf-8"\n\ncaf\xc3\xa9\n
+payload
+parseb|Content-Type: text/plain; charset="utf-8"\n\ncaf\xc3\xa9\n
+payload
+payloadd
+parseb|Content-Type: text/plain; charset="iso-8859-1"\nSubject: caf\xe9\n\ncaf\xe9\n
+get|subject
+items
+payload
+payloadd
+hparseb|Subject: x\n\nbody\n
+= parser: multipart
+parse|MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary="XYZ"\n\npreamble text\n--XYZ\nContent-Type: text/plain\n\npart one\n--XYZ\nContent-Type: text/html\n\n<p>two</p>\n--XYZ--\nepilogue text\n
+walk
+struct
+struct|1
+typed
+typed|text|html
+typed|multipart
+charsets
+charsets|none
+bodylines
+payload
+payload|1
+part|0
+payload
+part|1
+ctype
+part|
+str
+gen
+parse|Content-Type: multipart/mixed; boundary=XYZ\r\n\r\n--XYZ\r\n\r\none\r\n--XYZ\r\n\r\ntwo\r\n--XYZ--\r\n
+str
+parse|Content-Type: multipart/mixed; boundary=XYZ\n\n--XYZ\n\none\n--XYZ--
+parse|Content-Type: multipart/mixed; boundary=XYZ\n\n--XYZ\n\none\n--XYZ--  \n\nafter\n
+parse|Content-Type: multipart/mixed; boundary=XYZ\n\n--XYZ\n\none\n--XYZ\n--XYZ\n\ntwo\n--XYZ--\n
+parse|Content-Type: multipart/mixed\n\n--XYZ\n\none\n--XYZ--\n
+parse|Content-Type: multipart/mixed; boundary=XYZ\n\nno boundary here\nat all\n
+parse|Content-Type: multipart/mixed; boundary=XYZ\n\n--XYZ\n\none\n--XYZ\n\ntwo\n
+parse|Content-Type: multipart/mixed; boundary=XYZ\nContent-Transfer-Encoding: base64\n\n--XYZ\n\none\n--XYZ--\n
+parse|Content-Type: multipart/mixed; boundary=XYZ\n\n--XYZ\n\none\n--XYZ--|1
+parse|Content-Type: multipart/mixed; boundary=XYZ\n\n--XYZ\nContent-Type: multipart/alternative; boundary=ABC\n\n--ABC\n\nalt one\n--ABC\nContent-Type: text/html\n\nalt two\n--ABC--\n\n--XYZ\n\nlast\n--XYZ--\n
+struct
+gen
+parse|Content-Type: multipart/digest; boundary=D\n\n--D\n\nSubject: inner\n\ninner body\n--D\nContent-Type: text/plain\n\nplain\n--D--\n
+struct|1
+parse|Content-Type: message/rfc822\n\nSubject: inner\nX: y\n\ninner body\n
+struct
+part|0
+get|subject
+part|
+gen
+parse|Content-Type: message/delivery-status\n\nReporting-MTA: dns; x\n\nFinal-Recipient: rfc822; a@b\nAction: failed\n\n
+struct
+gen
+parse|Content-Type: multipart/mixed; boundary="=_b"\n\n--=_b\n\nhi\n--=_b--\n
+parse|Content-Type: multipart/mixed; boundary="(a.b)"\n\n--(a.b)\n\nhi\n--(a.b)--\n
+feed|Subject: hi\r|\nX: y\r\n|\r\nbody|\r\nmore
+feed|Content-Type: multipart/mixed; boundary=B\n\n--|B\n\nx\n--B-|-\n
+feedb|Subject: caf\xe9\n|\nbody\xff\n
+= message: headers
+new
+set|Subject|first
+set|subject|second
+set|X-Empty|
+set|X-None|-
+keys
+getall|SUBJECT
+items
+str
+del|SUBJECT
+keys
+del|nothing
+replh|x-empty|now full
+items
+replh|missing|value
+addh|Content-Disposition|attachment|filename=bud.gif
+get|content-disposition
+addh|Content-Disposition|attachment|filename*=*utf-8''Fu\xc3\x9fballer.ppt
+getall|content-disposition
+addh|X-Flags|-|flag|other=1
+get|x-flags
+addh|Content-Disposition|attachment|filename=caf\xc3\xa9.txt
+getall|content-disposition
+addh|X-Q|v|a=has space|b=plain|c=semi;colon|d=quote"inside
+get|x-q
+seth|X-Header|caf\xc3\xa9|utf-8
+get|x-header
+items
+str
+seth|X-Plain|plain ascii
+get|x-plain
+= message: content type and parameters
+new
+ctype
+setdef|message/rfc822
+ctype
+set|Content-Type|TEXT/HTML; Charset="UTF-8"; format=flowed
+ctype
+params
+params|content-type|0
+params|x-none
+param|charset
+param|CHARSET|content-type|0
+param|format
+param|missing
+param|charset|x-none
+ccs
+setparam|charset|iso-8859-1
+get|content-type
+setparam|new|value
+get|content-type
+setparam|quoted|has space|Content-Type|0
+get|content-type
+setparam|unq|plain|Content-Type|0
+get|content-type
+setparam|title|caf\xc3\xa9
+get|content-type
+params
+setparam|title|*utf-8'en'caf\xc3\xa9
+get|content-type
+params
+params|content-type|0
+setparam|name|v|Content-Type|1|utf-8|en
+get|content-type
+delparam|title
+get|content-type
+delparam|nothing
+get|content-type
+delparam|x|x-none
+settype|text/plain
+items
+settype|bad
+settype|a/b/c
+settype|image/png
+get|content-type
+setparam|charset|utf-8|Content-Type|1|-||1
+get|content-type
+new
+setparam|charset|utf-8
+items
+new
+setparam|a|b|X-Custom
+items
+new
+set|Content-Type|text
+ctype
+set|Content-Type|text/plain/extra
+del|content-type
+set|Content-Type|text/plain/extra
+ctype
+del|content-type
+set|Content-Type|; charset=x
+ctype
+parse|Content-Type: text/plain; title*0*=us-ascii'en'This%20is%20even%20more%20; title*1*=%2A%2A%2Afun%2A%2A%2A%20; title*2="isn't it!"\n\nbody\n
+params
+param|title
+params|content-type|0
+parse|Content-Type: text/plain; name="a;b"; c=d; e="x\\"y;z"\n\n
+params
+params|content-type|0
+parse|Content-Type: text/plain; charset*=us-ascii'en'utf-8\n\n
+ccs
+parse|Content-Type: text/plain; charset*=bogus''utf-8\n\n
+ccs
+parse|Content-Type: text/plain; charset="caf\xc3\xa9"\n\n
+ccs
+ccs|fallback
+parse|Content-Type: text/plain; charset=" UTF-8 "\n\n
+ccs
+parse|Content-Type: text/plain; =x; ;y=1; z\n\n
+params
+= message: filename, boundary and disposition
+parse|Content-Type: application/octet-stream; name="n.bin"\nContent-Disposition: attachment; filename="  f.txt  "\n\n
+filename
+cdisp
+parse|Content-Type: application/octet-stream; name="n.bin"\n\n
+filename
+cdisp
+parse|Content-Disposition: INLINE; filename*=utf-8''caf%C3%A9.txt\n\n
+filename
+cdisp
+parse|Content-Disposition: attachment; filename*=bogus''caf%C3%A9.txt\n\n
+filename
+parse|Subject: none\n\n
+filename
+filename|fallback
+boundary
+boundary|fb
+cdisp
+setbnd|b
+parse|Content-Type: multipart/mixed; boundary="abc  "\n\n
+boundary
+setbnd|NEW
+get|content-type
+parse|Content-Type: multipart/mixed; charset=x; flag\nX: y\nContent-Type: second; a=b\n\n
+setbnd|NEW
+items
+parse|Content-Type: multipart/mixed; title*=us-ascii'en'abc\n\n
+setbnd|B2
+items
+= message: payloads and charsets
+new
+payload
+payloadd
+setp|hello
+payload
+payloadd
+attachnew
+setp|-
+setp|text|utf-8
+getcs
+items
+setp|caf\xc3\xa9|utf-8
+payload
+payloadd
+new
+setp|caf\xc3\xa9|iso-8859-1
+payloadd
+new
+setp|plain text|us-ascii
+new
+setp|line\n|iso-2022-jp
+new
+setp|\xe6\x97\xa5\xe6\x9c\xac|iso-2022-jp
+payloadd
+new
+setp|x|bogus-charset
+new
+setcs|utf-8
+setcs|-
+getcs
+new
+setpb|caf\xe9|iso-8859-1
+payload
+payloadd
+new
+setpb|caf\xe9
+payload
+payloadd
+new
+attachnew
+attachnew
+payload
+payload|1
+payloadd
+setp|now a string
+attachnew
+parse|Content-Transfer-Encoding: quoted-printable\n\ncaf=C3=A9 =\nsoft\n
+payloadd
+parse|Content-Transfer-Encoding: base64\n\nY2Fmw6k=\n
+payloadd
+parse|Content-Transfer-Encoding: BASE64 \n\nY2Fm\nw6k\n
+payloadd
+parse|Content-Transfer-Encoding: base64\n\nY2Fm*w6k=\n
+payloadd
+parse|Content-Transfer-Encoding: x-uuencode\n\nbegin 644 f.txt\n#8V%T\n`\nend\n
+payloadd
+parse|Content-Transfer-Encoding: uue\n\nno begin line\n
+payloadd
+parse|Content-Transfer-Encoding: uuencode\n\nbegin xyz f\nbegin 0o644 f\n#8V%T\n
+payloadd
+parse|Content-Transfer-Encoding: 7bit\n\nplain\n
+payloadd
+new
+set|Content-Transfer-Encoding|base64
+payloadd
+parseb|Content-Type: text/plain; charset=utf-8\n\ncaf\xc3\xa9 \xff\n
+payload
+parseb|Content-Type: text/plain; charset=bogus\n\ncaf\xff\n
+payload
+parseb|Content-Type: text/plain\nContent-Transfer-Encoding: base64\n\nY2Fm\xff\n
+payloadd
+= encoders
+new
+setp|caf\xc3\xa9 au lait
+enc|base64
+payloadd
+new
+setp|a line with = and \t tab and space \nnext
+enc|quopri
+payloadd
+new
+setp|plain
+enc|7or8bit
+new
+setpb|caf\xe9
+enc|7or8bit
+new
+enc|7or8bit
+new
+enc|noop
+new
+enc|base64
+= iterators
+parse|Content-Type: multipart/mixed; boundary=B\n\n--B\n\nline one\nline two\n--B\nContent-Type: image/png\n\nPNGDATA\n--B\nContent-Type: text/html\n\n<b>x</b>\n--B--\n
+bodylines
+bodylines|1
+typed
+typed|image
+typed|text|plain
+struct|1
+= deepcopy
+parse|Content-Type: multipart/mixed; boundary=B\nSubject: s\n\npre\n--B\n\none\n--B--\nepi\n
+copy
+part|0
+set|X-New|added
+part|
+copy
+gen
+= generator
+parse|From: a@example.com\nSubject: Hi\n\nFrom the start\nline\nFrom inside\n
+gen
+gen|0
+gen|1
+str
+bytes
+bgen
+bgen|1
+gen|-|-|\r\n
+bgen|-|-|\r\n
+unixfrom|From a@b Mon Jan  1 00:00:00 2024
+gen|-|-|-|1
+bgen|-|-|-|1
+str|1
+parse|Subject: a very long subject line that goes on and on and on and on and on and on and on\n\nbody\n
+gen
+gen|-|0
+gen|-|40
+str|0|-
+str|0|30
+pol|max_line_length|30
+gen|-|-|-|0|1
+pol
+parse|Subject: x\nX-Folded: one\n two\n\nbody
+gen
+gen|-|-|\r\n
+parse|Subject: x\r\n\r\nline1\rline2\r\nline3\n
+gen
+gen|-|-|\r\n
+parse|Subject: x\n\n
+gen
+new
+gen
+set|Subject|s
+gen
+set|X-Bad|bad\nInjected: yes
+gen
+bgen
+del|X-Bad
+set|X-Ok|ok\n continued
+gen
+pol|verify_generated_headers|False
+new
+set|X-Bad|bad\nInjected: yes
+gen|-|-|-|0|1
+pol
+new
+set|X-None|-
+gen
+parseb|Subject: caf\xe9\nContent-Type: text/plain; charset=iso-8859-1\n\ncaf\xe9 au lait\nFrom here\n
+gen
+bgen
+bgen|1
+str
+bytes
+pol|cte_type|7bit
+bgen|-|-|-|0|1
+pol
+parseb|Subject: x\n\nbody \xff\n
+gen
+bgen
+parseb|Content-Type: text/plain; charset=utf-8\n\ncaf\xc3\xa9 \xff\n
+gen
+parseb|Content-Type: text/plain; charset*=utf-8''x\n\n\xff\n
+gen
+parse|Content-Type: multipart/mixed\n\n
+gen
+new
+set|Content-Type|multipart/mixed
+attach|Subject: one\n\nfirst\n
+attach|Subject: two\n\nsecond\n
+gen
+get|content-type
+boundary
+new
+set|Content-Type|multipart/alternative; boundary="bnd"
+attach|Content-Type: text/plain\n\nplain\n
+gen
+parse|Content-Type: multipart/mixed; boundary=XYZ\n\n--XYZ\n\none\n--XYZ--\n
+setp|raw string payload
+gen
+parse|Content-Type: multipart/signed; boundary=S\n\n--S\nSubject: a very long subject line that goes on and on and on and on and on and on and on\n\nsigned\n--S--\n
+gen
+parse|Content-Type: multipart/mixed; boundary=M\nSubject: a very long subject line that goes on and on and on and on and on and on and on\n\n--M\nSubject: a very long subject line that goes on and on and on and on and on and on and on\n\npart\n--M--\n
+gen
+parse|Content-Type: message/rfc822\n\n
+gen
+bgen
+new
+set|Content-Type|message/rfc822
+gen
+bgen
+new
+set|Content-Type|message/rfc822
+setp|caf\xc3\xa9 str
+gen
+bgen
+parse|Content-Type: multipart/mixed; boundary=B\n\n--B\nContent-Type: text/plain\n\nhello\n--B\nContent-Type: image/gif\nContent-Description: a picture\nContent-Disposition: attachment; filename=p.gif\nContent-Transfer-Encoding: base64\n\nR0lG\n--B\nContent-Type: application/x-thing\n\nthing\n--B--\n
+dgen
+dgen|-|-|[%(maintype)s/%(subtype)s %(description)r %(encoding)s 100%%]
+dgen|-|-|%(nope)s
+dgen|-|-|%(type)d
+dgen|-|-|%(type)x
+dgen|-|-|%(type)c
+dgen|-|-|%(type)f
+mkbnd
+mkbnd|some text
 '''
 
 
