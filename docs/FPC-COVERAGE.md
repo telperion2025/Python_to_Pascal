@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 108 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 109 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 13 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 3 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 2 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -95,7 +95,7 @@ Total inventoried public module names: **212**.
 | `fractions` | subset | solid | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | subset | solid | Ftplib | FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6 | units/fpc + per-unit NOTICE/header |
 | `functools` | subset | solid | FunctUtils | reduce, partial, lru_cache/cache (typed, cache_info), cmp_to_key, total_ordering, singledispatch, update_wrapper over TJsonValue; no cached_property/partialmethod/singledispatchmethod; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `gc` | subset | experimental | Gc | thresholds/flags/collect counters; no-op collector model; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `gc` | subset | solid | Gc | collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see | units/fpc + per-unit NOTICE/header |
 | `genericpath` | subset | solid | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `getopt` | RTL already | — | GetOpts | FPC GetOpts; Python getopt short/long option API not fully matched | curated FPC RTL/FCL |
 | `getpass` | subset | solid | Getpass | getuser cascade + getpwuid; tty echo-off prompt with universal-newline stdin fallback; 1500 CPython goldens; win_getpass via _getwch | units/fpc + per-unit NOTICE/header |
@@ -254,7 +254,6 @@ Total inventoried public module names: **212**.
 
 | Python module | Reason |
 | --- | --- |
-| `gc` | counters/thresholds over a no-op collector model |
 | `importlib` | finds and reads modules; cannot execute Python |
 | `zipimport` | finds and reads modules in zips; cannot execute Python |
 

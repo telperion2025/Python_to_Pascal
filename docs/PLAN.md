@@ -1290,6 +1290,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   class, through the method table of the class. References, proxies,
   WeakMethod, the three containers and finalize are translated from C and
   Python.
+- **gc to solid** (2026-12-22): the old unit had counters and collected
+  nothing. Now there is a collector, translated from gcmodule.c, for
+  objects that interfaces refer to: descendants of TGcObject. It frees the
+  same cycles as CPython, in the same order.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

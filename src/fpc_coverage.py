@@ -145,7 +145,7 @@ REPO_MODULES = {
     "linecache": ("LineCache", "subset", "full module over a search path and source loaders, with detect_encoding of tokenize; see NOTICE"),
     "traceback": ("Traceback", "subset", "full module with stacks of the running program, exception groups, carets and suggestions; see NOTICE"),
     "contextvars": ("ContextVars", "subset", "ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE"),
-    "gc": ("Gc", "subset", "thresholds/flags/collect counters; no-op collector model; see NOTICE"),
+    "gc": ("Gc", "subset", "collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see"),
     "locale": ("Locale", "subset", "full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE"),
     "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE"),
     "typing": ("Typing", "subset", "type-expression data model with CPython reprs/origins/args; see NOTICE"),
@@ -175,7 +175,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
@@ -183,7 +183,7 @@ for _label, _mods in {
         numbers
         sqlite3
         typing wsgiref xml""",
-    "experimental": """gc importlib
+    "experimental": """importlib
         zipimport""",
 }.items():
     for _m in _mods.split():
@@ -191,7 +191,6 @@ for _label, _mods in {
 
 # Why each experimental module is experimental (shown in the doc).
 EXPERIMENTAL_WHY = {
-    "gc": "counters/thresholds over a no-op collector model",
     "importlib": "finds and reads modules; cannot execute Python",
     "zipimport": "finds and reads modules in zips; cannot execute Python",
 }

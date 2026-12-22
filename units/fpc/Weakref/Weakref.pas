@@ -409,8 +409,12 @@ procedure ClearWeakRefs(Obj: TObject);
 { _PyWeakref_ClearRef for each reference to Obj: they are cleared, and the
   callbacks are not called. For a garbage collector. }
 function ForgetWeakRefs(Obj: TObject): TWeakRefArray;
+{ the same for one reference }
+procedure ForgetWeakRef(const Ref: IWeakRef);
 { calls the callback that a forgotten reference still has }
 procedure CallForgotten(const Ref: IWeakRef);
+{ PyErr_WriteUnraisable: gives E to OnUnraisable }
+procedure WriteUnraisable(E: Exception);
 { repr() of a key: of a string, a number or a Boolean }
 function ReprOfValue(Info: PTypeInfo; const Value): string;
 
@@ -525,7 +529,7 @@ begin
   Result := '0x' + LowerCase(IntToHex(PtrUInt(P), 1));
 end;
 
-procedure Unraisable(E: Exception);
+procedure WriteUnraisable(E: Exception);
 var
   Name: string;
 begin
@@ -537,7 +541,7 @@ begin
   Name := E.ClassName;
   if E is EPyError then
     Name := EPyError(E).PyName;
-  WriteLn(StdErr, 'Exception ignored in a callback of weakref:');
+  WriteLn(StdErr, 'Exception ignored:');
   WriteLn(StdErr, Name, ': ', E.Message);
 end;
 
@@ -876,7 +880,7 @@ begin
       P(Self);
   except
     on E: Exception do
-      Unraisable(E);
+      WriteUnraisable(E);
   end;
 end;
 
@@ -1084,6 +1088,13 @@ begin
   Result := GetWeakRefs(Obj);
   for I := 0 to High(Result) do
     Unlink(Result[I] as TWeakReference);
+  LeaveCriticalSection(Lock);
+end;
+
+procedure ForgetWeakRef(const Ref: IWeakRef);
+begin
+  EnterCriticalSection(Lock);
+  Unlink(Ref as TWeakReference);
   LeaveCriticalSection(Lock);
 end;
 
@@ -2189,7 +2200,7 @@ begin
       F.Call;
     except
       on E: Exception do
-        Unraisable(E);
+        WriteUnraisable(E);
     end;
   until False;
   F := nil;
