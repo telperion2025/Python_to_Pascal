@@ -1271,6 +1271,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   ExpatBuilder and ExpatBuilderNS with the internal subset, entities,
   notations, ATTLIST types and IDs. 486 CPython steps
   (src/minidom_goldens.py). xml stays usable until pulldom is ported.
+- **xml to solid** (2026-12-23): the new unit PullDom translates
+  Lib/xml/dom/pulldom.py over the Sax and Minidom units: PullDOM,
+  DOMEventStream with getEvent and expandNode, SAX2DOM, parse and
+  parseString. 52 CPython steps (src/pulldom_goldens.py). With ElemTree,
+  Expat, Sax, Minidom and PullDom the commonly used xml API is present,
+  so xml is relabelled solid. Not ported: xmlbuilder's DOMBuilder
+  (DOM Level 3 LS), parseFragment and domreg.
 - **subprocess to solid** (2026-12-22): Subprocess rewritten as a
   translation of Lib/subprocess.py, replacing the TProcess wrapper: Popen
   with _get_handles/_execute_child for POSIX (fork, then child_exec of
