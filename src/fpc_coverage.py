@@ -89,7 +89,7 @@ REPO_MODULES = {
     "zipfile": ("ZipFileX", "subset", "ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/lzma, zip64 read+write, ZipCrypto reads, extract; 1174 CPython goldens; no bzip2/Path/PyZipFile"),
     "tarfile": ("TarFileX", "subset", "TarFile/TarInfo/_Stream translated: USTAR/GNU/PAX, sparse, gz/xz/stream modes, filters, extract, add; 1510 CPython goldens; no bz2"),
     "xml": ("ElemTree", "subset", "ElementTree subset (own parser); DOM/SAX remain RTL XMLRead/XMLWrite"),
-    "concurrent": ("Futures", "subset", "ThreadPoolExecutor/Future/wait/as_completed; no ProcessPoolExecutor"),
+    "concurrent": ("Futures", "subset", "translation of futures/_base.py and thread.py over Threading: Future, wait, as_completed, map, ThreadPoolExecutor; method callables; no ProcessPoolExecutor"),
     "hmac": ("HashLib", "subset", "HMAC + compare_digest over THashState"),
     "io": ("PyIO", "subset", "translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO"),
     "itertools": ("IterUtils", "subset", "eager materialised over Double arrays; infinite/lazy forms bounded; 3000 CPython goldens"),
@@ -174,8 +174,8 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib""",
-    "usable": """abc ast code concurrent
+        logging io socket ssl threading poplib concurrent""",
+    "usable": """abc ast code
         copy copyreg dataclasses
         email
         http inspect

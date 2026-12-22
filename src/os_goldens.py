@@ -67,9 +67,9 @@ def rmtree(p):
         return
     if stat.S_ISDIR(st.st_mode) and not (
             NT and st.st_file_attributes & 0x400):
+        os.chmod(p, 0o700)
         for name in os.listdir(p):
             rmtree(os.path.join(p, name))
-        os.chmod(p, 0o700)
         os.rmdir(p)
     else:
         if not stat.S_ISLNK(st.st_mode):
@@ -398,9 +398,8 @@ def case_fs(rng):
         elif r < 0.73:
             ops.append(('st', p, rng.choice('01')))
         elif r < 0.77:
-            m = rng.choice(['644', '600', '444', '755', '700', '640'])
-            if m == '444':
-                ro.add(p)
+            # the owner keeps every access (p may be a directory)
+            m = rng.choice(['700', '755', '711', '777', '750', '744'])
             ops.append(('chmod', p, m))
             ops.append(('st', p, '1'))
         elif r < 0.80:
@@ -600,6 +599,11 @@ FIXED = [
      ('mkdir', 'a/b'), ('rmdir', 'a'), ('remove', '.'), ('rmdir', '.'),
      ('w', 'run.bat', ''), ('st', 'run.bat', '1'), ('w', 'RUN.EXE', ''),
      ('st', 'RUN.EXE', '1'), ('mkdir', 'dir.exe'), ('st', 'dir.exe', '1')],
+    # read-only files
+    [('w', 'a', 'x'), ('chmod', 'a', '444'), ('st', 'a', '1'),
+     ('access', 'a', '0'), ('chmod', 'a', '644'), ('st', 'a', '1'),
+     ('chmod', 'a', '400'), ('rename', 'a', 'b'), ('st', 'b', '1'),
+     ('remove', 'b'), ('ls', '.'), ('chmod', 'nope', '644')],
     # environ
     [('env_set', 'PYOSG_K', 'v'), ('env_get', 'PYOSG_K'),
      ('env_get', 'pyosg_k'), ('env_has', 'pyosg_k'),
