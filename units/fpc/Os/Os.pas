@@ -485,14 +485,37 @@ const
   ERROR_ALREADY_EXISTS_ = 183;
   ERROR_INVALID_PARAMETER_ = 87;
 
-function WS(const S: string): UnicodeString; inline;
+{ str <-> wide for the Windows API. The strings hold UTF-8 bytes
+  whatever code page they are labelled with (the RTL's default is the
+  ANSI code page), so no RTL code-page conversion may touch them. }
+function WS(const S: RawByteString): UnicodeString;
+var
+  N: SizeUInt;
 begin
-  Result := UTF8Decode(S);
+  Result := '';
+  if S = '' then
+    Exit;
+  SetLength(Result, Length(S) + 1);
+  N := Utf8ToUnicode(PUnicodeChar(Result), Length(S) + 1, PChar(S),
+    Length(S));
+  if N = 0 then
+    N := 1;
+  SetLength(Result, N - 1);
 end;
 
-function US(const W: UnicodeString): string; inline;
+function US(const W: UnicodeString): string;
+var
+  N: SizeUInt;
 begin
-  Result := UTF8Encode(W);
+  Result := '';
+  if W = '' then
+    Exit;
+  SetLength(Result, Length(W) * 3 + 1);
+  N := UnicodeToUtf8(PChar(Result), Length(W) * 3 + 1, PUnicodeChar(W),
+    Length(W));
+  if N = 0 then
+    N := 1;
+  SetLength(Result, N - 1);
 end;
 
 function WinErr(const Path: string; const Path2: string = ''): EPyOSError;
