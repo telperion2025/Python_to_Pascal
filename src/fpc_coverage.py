@@ -59,7 +59,7 @@ REPO_MODULES = {
     "poplib": ("Poplib", "subset", "POP3 over sockets, POP3_SSL and STLS over Ssl, every command, APOP, capabilities, timeouts, debug output; CPython goldens against a scripted server"),
     "nntplib": ("Nntplib", "subset", "NNTP, NNTP_SSL and STARTTLS over real sockets, every command, overviews, posting, decode_header"),
     "imaplib": ("Imaplib", "subset", "IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log"),
-    "wsgiref": ("Wsgiref", "subset", "Headers/util/handlers over stream seams (WSGI environ, start_response/write machinery, get_environ); no socket server/validate per NOTICE"),
+    "wsgiref": ("Wsgiref", "subset", "Lib/wsgiref translated: util, headers, handlers (SimpleHandler, CGIHandler, IISCGIHandler), simple_server over HttpServer, validate; no wsgiref.types (typing protocols) per NOTICE"),
     "ssl": ("Ssl", "subset", "SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3; needs its libraries at run time"),
     "asyncio": ("Asyncio", "subset", "event loop, coroutines, tasks, groups, timeouts, locks, queues, threads, signals, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes and subprocesses (Unix)"),
     "multiprocessing": ("Multiprocessing", "subset", "processes by fork and spawn, locks, queues, pipes and listeners, shared memory, Pool/ThreadPool, managers with proxies"),
@@ -175,14 +175,14 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess wsgiref""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
        inspect
         numbers
         sqlite3
-        typing wsgiref xml""",
+        typing xml""",
     "experimental": """gc importlib
         weakref xmlrpc zipimport""",
 }.items():
