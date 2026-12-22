@@ -1,14 +1,37 @@
-name: Record os goldens on Windows (scratch)
+name: Os on Windows (scratch)
 on:
   push:
     branches: [os-goldens-nt-scratch]
 jobs:
-  record:
+  ostest:
     runs-on: windows-latest
     steps:
+      - name: Keep LF line endings (shell scripts and goldens)
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Record
-        run: python -I src/os_goldens.py --stdout
+      - name: Install FPC 3.2.4 with the x86_64-win64 cross compiler
+        shell: pwsh
+        run: |
+          $base = 'https://downloads.freepascal.org/fpc/dist/3.2.4/i386-win32/'
+          curl.exe -L --fail -o fpc-setup.exe "$($base)fpc-3.2.4.i386-win32.exe"
+          Start-Process -Wait -FilePath .\fpc-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
+          $index = curl.exe -sL $base
+          $cross = [regex]::Matches($index, 'href="([^"]*x86_64-win64[^"]*\.exe)"') | ForEach-Object { $_.Groups[1].Value } | Select-Object -First 1
+          if (-not $cross) { Write-Host $index; throw 'x86_64-win64 cross installer not found in index' }
+          $cross = Split-Path $cross -Leaf
+          Write-Host "cross installer: $cross"
+          curl.exe -L --fail -o fpc-cross.exe "$base$cross"
+          Start-Process -Wait -FilePath .\fpc-cross.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART'
+          $fpc = Get-ChildItem -Path C:\fpc -Recurse -Filter fpc.exe | Select-Object -First 1 -ExpandProperty FullName
+          Write-Host "fpc at $fpc"
+          Split-Path $fpc | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Build and run test_Os (plain and checked)
+        shell: bash
+        run: |
+          cd units/fpc/Os
+          DEPS="$(for d in ../*/; do printf -- '-Fu%s ' "$d"; done)"
+          mkdir -p /tmp/a /tmp/b
+          fpc -Px86_64 -vew -g -gl $DEPS -FU/tmp/a -o/tmp/a/t.exe test_Os.pas
+          (cd /tmp && /tmp/a/t.exe) | tail -80 || true
+          fpc -Px86_64 -vew -g -gl -Cr -Co -Sew $DEPS -FU/tmp/b -o/tmp/b/t.exe test_Os.pas
+          (cd /tmp && /tmp/b/t.exe) | tail -5
