@@ -612,8 +612,10 @@ begin
   FpPipe(P);
   S.RegisterFd(P[0], EVENT_READ, Pointer(7));
   S.RegisterFd(P[1], EVENT_WRITE);
-  { a long timeout (past 2**31 ns, under 2**31 ms) returns at
-    once because the write end is ready }
+  { timeouts past 2**31 ns return at once because the write end is
+    ready (Math.Ceil wrapped 3 s to a negative count) }
+  R := S.SelectTimeout(3.0);
+  CheckInt(1, Length(R), What + ' 3 s timeout, write end ready');
   R := S.SelectTimeout(1e5);
   CheckInt(1, Length(R), What + ' long timeout, write end ready');
   R := S.SelectTimeout(0);
