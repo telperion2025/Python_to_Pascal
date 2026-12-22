@@ -141,7 +141,7 @@ REPO_MODULES = {
     "platform": ("Platform", "subset", "platform.py translated: uname/processor, libc_ver, win32_ver/edition, mac_ver, architecture, _sys_version/python_*, platform(), os-release; host sources behind hooks; 1200 CPython goldens; no _wmi"),
     "selectors": ("Selectors", "subset", "selectors.py translated: SelectSelector, PollSelector, EpollSelector, DefaultSelector, _SelectorMapping; fd-based file objects; 900 CPython goldens; no kqueue/devpoll"),
     "select": ("Select", "subset", "select(), poll and epoll objects translated from selectmodule.c over libc (Winsock select on Windows); no kqueue/devpoll; fd ints only"),
-    "socketserver": ("SocketServer", "subset", "TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE"),
+    "socketserver": ("SocketServer", "subset", "full module: TCP, UDP and Unix servers, threading and forking variants, all hooks and handler classes; see NOTICE"),
     "traceback": ("Traceback", "subset", "format_exception/only/tb/stack over explicit frame records; no capture; see NOTICE"),
     "contextvars": ("ContextVars", "subset", "ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE"),
     "gc": ("Gc", "subset", "thresholds/flags/collect counters; no-op collector model; see NOTICE"),
@@ -174,7 +174,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
@@ -183,7 +183,7 @@ for _label, _mods in {
         sqlite3 subprocess
         typing wsgiref xml""",
     "experimental": """asyncio curses gc importlib locale
-        multiprocessing socketserver         traceback weakref xmlrpc zipimport""",
+        multiprocessing         traceback weakref xmlrpc zipimport""",
 }.items():
     for _m in _mods.split():
         MATURITY[_m] = _label
@@ -193,7 +193,6 @@ EXPERIMENTAL_WHY = {
     "asyncio": "event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows",
     "curses": "terminfo engine only: no terminal or window backend",
     "xmlrpc": "marshalling + ServerProxy over a transport seam; no HTTP transport",
-    "socketserver": "11 checks; POSIX only",
     "multiprocessing": "fork context only: no spawn/Pool/Queue; not on Windows",
     "gc": "counters/thresholds over a no-op collector model",
     "weakref": "explicit-death model (Pascal has no tracing GC)",

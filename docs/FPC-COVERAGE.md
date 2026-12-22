@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 96 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 97 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 16 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 11 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 10 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -188,7 +188,7 @@ Total inventoried public module names: **212**.
 | `smtplib` | subset | solid | Smtplib | SMTP, SMTP_SSL, STARTTLS and LMTP over real sockets, AUTH, sendmail and send_message; multipart messages are not taken apart | units/fpc + per-unit NOTICE/header |
 | `sndhdr` | out of scope | — | — | not currently targeted | curated scope |
 | `socket` | subset | solid | SocketX | translation of socket.py and socketmodule.c: TCP, UDP, IPv6, Unix sockets, timeouts, makefile, name services; Linux and Windows | units/fpc + per-unit NOTICE/header |
-| `socketserver` | subset | experimental | SocketServer | TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `socketserver` | subset | solid | SocketServer | full module: TCP, UDP and Unix servers, threading and forking variants, all hooks and handler classes; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `spwd` | out of scope | — | — | not currently targeted | curated scope |
 | `sqlite3` | subset | usable | Sqlite3 | DB-API subset over dynamic libsqlite3; autocommit adaptation; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `sre_compile` | out of scope | — | — | not currently targeted | curated scope |
@@ -260,7 +260,6 @@ Total inventoried public module names: **212**.
 | `importlib` | finds and reads modules; cannot execute Python |
 | `locale` | C/POSIX locale only |
 | `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |
-| `socketserver` | 11 checks; POSIX only |
 | `traceback` | formats explicit frame records; cannot capture a live stack |
 | `weakref` | explicit-death model (Pascal has no tracing GC) |
 | `xmlrpc` | marshalling + ServerProxy over a transport seam; no HTTP transport |

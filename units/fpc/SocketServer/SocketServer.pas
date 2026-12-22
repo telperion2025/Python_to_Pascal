@@ -1,34 +1,34 @@
 unit SocketServer;
 
-{ SocketServer - Pascal port of Python's socketserver
-  module (subset).
+{ SocketServer - Free Pascal port of Python's socketserver module.
 
-  Ported from CPython 3.12 Lib/socketserver.py: BaseServer
-  (server_bind/server_activate lifecycle,
-  handle_request, serve_forever with shutdown flag,
-  server_close), TCPServer/UDPServer, StreamRequestHandler
-  (buffered rfile via a buffered fd reader, unbuffered
-  wfile), DatagramRequestHandler, and the threading
-  mixins (ThreadingTCPServer/ThreadingUDPServer with
-  daemon-thread joining on close).
+  Translated from CPython 3.12 Lib/socketserver.py: servers for TCP, UDP
+  and Unix sockets that handle a request at once, in a thread or in a
+  process, and the classes that handle requests.
 
-  Documented gaps and adaptations:
-  - Addresses are TServerAddress records (Host string,
-    Port integer) for AF_INET instead of (host, port)
-    tuples; AF_INET6/Unix servers are not ported.
-  - Handlers are Pascal classes created by the server;
-    the server driver calls Setup/Handle/Finish in
-    order (CPython runs them from the handler
-    constructor). RequestHandlerClass is a class
-    reference type.
-  - Request/response streams are TStream objects over
-    the accepted fd (rfile is buffered like CPython's
-    default rbufsize=-1; wfile is the raw fd stream,
-    matching wbufsize=0).
-  - ForkingMixIn is not ported. StreamRequestHandler
-    timeout handling is not ported (blocking sockets).
-  - Errors raise ESocketServerOSError with CPython
-    '[Errno N] ...' message text. }
+  Adaptations:
+  - An address is a TSockAddress of SocketX; Create also takes a host and
+    a port.
+  - A request is a TServerRequest: the socket of a connection, or the
+    packet of a datagram and the server's socket. The server frees it, a
+    handler never does.
+  - The class attributes (timeout, address_family, socket_type,
+    request_queue_size, allow_reuse_address, ...) are properties. A
+    subclass sets them in InitAttributes, which the constructor calls
+    first; so do the handlers, with Timeout, RBufSize and the others.
+  - The mix-ins are part of TBaseServer: Concurrency says how a class
+    handles requests, and TThreadingTCPServer, TForkingUDPServer and the
+    others only override it. In Python the constructor of a handler does
+    all its work; here FinishRequest creates one and calls its Run.
+  - __exit__ is ServerClose, which Destroy also calls. The server must
+    outlive the threads of its requests: ServerClose waits for them unless
+    DaemonThreads or not BlockOnClose.
+  - HandleError gets the exception and shows no lines of a traceback.
+    EAbort does what an exception of Python does that is no Exception: it
+    ends the request and goes on to the caller of the server.
+  - Servers with processes and for Unix sockets are not on Windows, as in
+    Python. A process is made by fork(), so only the thread that handles
+    the request exists there; it must not wait for others. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -36,930 +36,1098 @@ unit SocketServer;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, Sockets, SyncObjs;
+  {$IFDEF UNIX} BaseUnix, {$ENDIF} SysUtils, Classes, PyTypes, PyErrors,
+  PyIO, SocketX, Threading;
 
 type
-  ESocketServerError = class(Exception);
-  ESocketServerOSError = class(ESocketServerError);
-
-  TServerAddress = record
-    Host: string;
-    Port: Integer;
-  end;
-
   TBaseServer = class;
 
-  TRequestHandler = class
-  protected
-    FServer: TBaseServer;
-    FRequestFd: Integer;
-    FClientAddress: TServerAddress;
-    FRFile: TStream;
-    FWFile: TStream;
+  TServerRequest = class
+  private
+    FSock: TPySocket;
     FPacket: TByteArray;
+    FIsPacket: Boolean;
+    FKept: Boolean;
   public
-    constructor Create(AServer: TBaseServer;
-      AFd: Integer; const AClientAddress: TServerAddress);
+    { a connection, which the request then owns }
+    constructor Create(ASock: TPySocket);
+    { a packet, and the socket that it came from }
+    constructor Create(const APacket: TByteArray; ASock: TPySocket);
     destructor Destroy; override;
-    procedure Setup; virtual;
-    procedure Handle; virtual; abstract;
-    procedure Finish; virtual;
-    property Server: TBaseServer read FServer;
-    property RequestFd: Integer read FRequestFd;
-    property ClientAddress: TServerAddress
-      read FClientAddress;
-    property RFile: TStream read FRFile;
-    property WFile: TStream read FWFile;
-    property Packet: TByteArray read FPacket
-      write FPacket;
+    property Sock: TPySocket read FSock;
+    property Packet: TByteArray read FPacket;
+    property IsPacket: Boolean read FIsPacket;
+    { someone else frees the request, after process_request has returned }
+    property Kept: Boolean read FKept write FKept;
   end;
 
-  TRequestHandlerClass = class of TRequestHandler;
-
-  TStreamRequestHandler = class(TRequestHandler)
+  { socketserver.BaseRequestHandler }
+  TBaseRequestHandler = class
+  private
+    FRequest: TServerRequest;
+    FClientAddress: TSockAddress;
+    FServer: TBaseServer;
   public
+    constructor Create(ARequest: TServerRequest;
+      const AClientAddress: TSockAddress; AServer: TBaseServer); virtual;
+    { Setup, Handle and Finish, which the constructor calls in Python }
+    procedure Run;
+    procedure Setup; virtual;
+    procedure Handle; virtual;
+    procedure Finish; virtual;
+    property Request: TServerRequest read FRequest;
+    property ClientAddress: TSockAddress read FClientAddress;
+    property Server: TBaseServer read FServer;
+  end;
+  TRequestHandlerClass = class of TBaseRequestHandler;
+
+  { socketserver.StreamRequestHandler }
+  TStreamRequestHandler = class(TBaseRequestHandler)
+  private
+    FRFile, FWFile: TBinaryIOBase;
+    FRBufSize, FWBufSize: Integer;
+    FTimeout: Double;
+    FDisableNagle: Boolean;
+    function GetConnection: TPySocket;
+  protected
+    procedure InitAttributes; virtual;
+  public
+    constructor Create(ARequest: TServerRequest;
+      const AClientAddress: TSockAddress; AServer: TBaseServer); override;
+    destructor Destroy; override;
     procedure Setup; override;
     procedure Finish; override;
+    { a line of RFile, with its end }
     function ReadLine: string;
+    property Connection: TPySocket read GetConnection;
+    property RFile: TBinaryIOBase read FRFile;
+    property WFile: TBinaryIOBase read FWFile;
+    { default buffer sizes for RFile (-1: buffered) and WFile (0: every
+      write is sent at once) }
+    property RBufSize: Integer read FRBufSize write FRBufSize;
+    property WBufSize: Integer read FWBufSize write FWBufSize;
+    { applied to the connection, if it is not TimeoutNone }
+    property Timeout: Double read FTimeout write FTimeout;
+    property DisableNagleAlgorithm: Boolean read FDisableNagle
+      write FDisableNagle;
   end;
 
-  TDatagramRequestHandler = class(TRequestHandler)
+  { socketserver.DatagramRequestHandler: Finish sends what is in WFile }
+  TDatagramRequestHandler = class(TBaseRequestHandler)
+  private
+    FRFile, FWFile: TBytesIO;
+    function GetPacket: TByteArray;
+    function GetSocket: TPySocket;
   public
-    procedure SendResponse(const Data: TByteArray);
-  end;
-
-  TBaseServer = class
-  protected
-    FServerAddress: TServerAddress;
-    FHandlerClass: TRequestHandlerClass;
-    FSocketFd: Integer;
-    FRequestQueueSize: Integer;
-    FAllowReuseAddress: Boolean;
-    FShutdownRequested: Integer;
-    FStreamServer: Boolean;
-    function SocketType: Integer; virtual;
-    procedure FinishRequest(Handler: TRequestHandler);
-    function GetRequestStream(
-      out ClientAddress: TServerAddress): Integer; virtual;
-    function GetRequestDatagram(
-      out Data: TByteArray;
-      out ClientAddress: TServerAddress): Boolean; virtual;
-    procedure ProcessOneReady;
-  public
-    constructor Create(const Address: TServerAddress;
-      HandlerClass: TRequestHandlerClass;
-      BindAndActivate: Boolean = True);
     destructor Destroy; override;
+    procedure Setup; override;
+    procedure Finish; override;
+    property Packet: TByteArray read GetPacket;
+    property Socket: TPySocket read GetSocket;
+    property RFile: TBytesIO read FRFile;
+    property WFile: TBytesIO read FWFile;
+  end;
+
+  { how requests are handled: one at a time, by ThreadingMixIn or by
+    ForkingMixIn }
+  TServerConcurrency = (scNone, scThreading, scForking);
+
+  { a thread of ThreadingMixIn }
+  TRequestThread = class(TThrThread)
+  private
+    FServer: TBaseServer;
+    FRequest: TServerRequest;
+    FClientAddress: TSockAddress;
+  public
+    procedure Run; override;
+  end;
+
+  { socketserver.BaseServer, with the attributes of TCPServer }
+  TBaseServer = class
+  private
+    FServerAddress: TSockAddress;
+    FHandlerClass: TRequestHandlerClass;
+    FSocket: TPySocket;
+    FIsShutDown: TThrEvent;
+    FShutdownRequest: Boolean;
+    FTimeout: Double;
+    FAddressFamily, FSocketType: Integer;
+    FRequestQueueSize, FMaxPacketSize: Integer;
+    FReuseAddress, FReusePort: Boolean;
+    FBlockOnClose: Boolean;
+    FDaemonThreads: Boolean;
+    FThreads: array of TRequestThread;
+    procedure ReapThreads;
+    procedure JoinThreads;
+    procedure HandleRequestNoblock;
+    {$IFDEF UNIX}
+  private
+    FChildren: array of TPid;
+    FMaxChildren: Integer;
+    procedure DiscardChild(Pid: TPid);
+    procedure ProcessInChild(Request: TServerRequest;
+      const ClientAddress: TSockAddress);
+  public
+    { waits for children that have exited }
+    procedure CollectChildren(Blocking: Boolean = False);
+    { the number of children not waited for }
+    function ActiveChildren: Integer;
+    property MaxChildren: Integer read FMaxChildren write FMaxChildren;
+    {$ENDIF}
+  protected
+    { sets the class attributes }
+    procedure InitAttributes; virtual;
+    class function Concurrency: TServerConcurrency; virtual;
+    { where HandleError writes: the standard error stream }
+    procedure PrintError(const Line: string); virtual;
+  public
+    constructor Create(const Address: TSockAddress;
+      HandlerClass: TRequestHandlerClass; BindAndActivate: Boolean = True);
+    constructor Create(const Host: string; Port: Integer;
+      HandlerClass: TRequestHandlerClass; BindAndActivate: Boolean = True);
+    destructor Destroy; override;
+    { called by the constructor }
     procedure ServerBind; virtual;
     procedure ServerActivate; virtual;
-    function GetRequest: Integer; virtual;
-    procedure ProcessRequest(RequestFd: Integer;
-      const ClientAddress: TServerAddress); virtual;
-    procedure ProcessRequestPacket(const Data: TByteArray;
-      const ClientAddress: TServerAddress); virtual;
-    { Non-virtual workers (thread entry points must not
-      re-dispatch to the threading overrides). }
-    procedure FinishRequestOnFd(RequestFd: Integer;
-      const ClientAddress: TServerAddress);
-    procedure FinishPacketOnFd(const Data: TByteArray;
-      const ClientAddress: TServerAddress);
-    procedure HandleRequest;
-    procedure ServeForever(PollInterval: Double = 0.5);
+    { one request at a time until Shutdown; polls for it every PollInterval
+      seconds and ignores Timeout }
+    procedure ServeForever(const PollInterval: Double = 0.5);
+    { stops ServeForever, which another thread must be running }
     procedure Shutdown;
+    { called by the loop of ServeForever }
+    procedure ServiceActions; virtual;
+    { one request, possibly blocking; respects Timeout }
+    procedure HandleRequest;
+    procedure HandleTimeout; virtual;
+    function GetRequest(out ClientAddress: TSockAddress): TServerRequest;
+      virtual;
+    { whether to go on with this request }
+    function VerifyRequest(Request: TServerRequest;
+      const ClientAddress: TSockAddress): Boolean; virtual;
+    procedure ProcessRequest(Request: TServerRequest;
+      const ClientAddress: TSockAddress); virtual;
+    { what a thread does; exception handling included }
+    procedure ProcessRequestThread(Request: TServerRequest;
+      const ClientAddress: TSockAddress); virtual;
+    procedure FinishRequest(Request: TServerRequest;
+      const ClientAddress: TSockAddress); virtual;
+    procedure ShutdownRequest(Request: TServerRequest); virtual;
+    procedure CloseRequest(Request: TServerRequest); virtual;
+    procedure HandleError(Request: TServerRequest;
+      const ClientAddress: TSockAddress; E: Exception); virtual;
     procedure ServerClose; virtual;
-    property ServerAddress: TServerAddress
-      read FServerAddress;
-    property RequestQueueSize: Integer
-      read FRequestQueueSize write FRequestQueueSize;
-    property AllowReuseAddress: Boolean
-      read FAllowReuseAddress write FAllowReuseAddress;
-    property SocketFd: Integer read FSocketFd;
-    property RequestHandlerClass: TRequestHandlerClass
-      read FHandlerClass;
-    function BuildSockAddr(const Addr: TServerAddress;
-      out SockLen: Integer): TInetSockAddr;
+    function Fileno: Integer;
+    property ServerAddress: TSockAddress read FServerAddress;
+    property RequestHandlerClass: TRequestHandlerClass read FHandlerClass
+      write FHandlerClass;
+    property Socket: TPySocket read FSocket;
+    { of HandleRequest; TimeoutNone or seconds }
+    property Timeout: Double read FTimeout write FTimeout;
+    { these are for InitAttributes }
+    property AddressFamily: Integer read FAddressFamily write FAddressFamily;
+    property SocketType: Integer read FSocketType write FSocketType;
+    { these work until ServerBind and ServerActivate }
+    property RequestQueueSize: Integer read FRequestQueueSize
+      write FRequestQueueSize;
+    property AllowReuseAddress: Boolean read FReuseAddress
+      write FReuseAddress;
+    property AllowReusePort: Boolean read FReusePort write FReusePort;
+    property MaxPacketSize: Integer read FMaxPacketSize write FMaxPacketSize;
+    { threads: whether they are daemons, for which ServerClose does not
+      wait. Threads and processes: whether ServerClose waits for them. }
+    property DaemonThreads: Boolean read FDaemonThreads write FDaemonThreads;
+    property BlockOnClose: Boolean read FBlockOnClose write FBlockOnClose;
   end;
 
   TTCPServer = class(TBaseServer)
-  public
-    constructor Create(const Address: TServerAddress;
-      HandlerClass: TRequestHandlerClass;
-      BindAndActivate: Boolean = True);
-  protected
-    function SocketType: Integer; override;
   end;
 
-  TUDPServer = class(TBaseServer)
+  TUDPServer = class(TTCPServer)
+  protected
+    procedure InitAttributes; override;
   public
-    constructor Create(const Address: TServerAddress;
-      HandlerClass: TRequestHandlerClass;
-      BindAndActivate: Boolean = True);
     procedure ServerActivate; override;
-  protected
-    function SocketType: Integer; override;
+    function GetRequest(out ClientAddress: TSockAddress): TServerRequest;
+      override;
+    procedure ShutdownRequest(Request: TServerRequest); override;
+    procedure CloseRequest(Request: TServerRequest); override;
   end;
-
-  TThreadingMixIn = class
-  protected
-    procedure TrackThreadBegin(AThread: TThread);
-    procedure TrackThreadEnd(AThread: TThread);
-  public
-    FThreads: TList;
-    FThreadLock: TCriticalSection;
-    FDaemonThreads: Boolean;
-    constructor Create;
-    destructor Destroy; override;
-    procedure JoinThreads;
-  end;
-
-  TThreadingTCPServer = class;
-  TThreadingUDPServer = class;
 
   TThreadingTCPServer = class(TTCPServer)
-  private
-    FMixin: TThreadingMixIn;
-  public
-    constructor Create(const Address: TServerAddress;
-      HandlerClass: TRequestHandlerClass;
-      BindAndActivate: Boolean = True);
-    destructor Destroy; override;
-    procedure ProcessRequest(RequestFd: Integer;
-      const ClientAddress: TServerAddress); override;
-    procedure ServerClose; override;
-    function GetDaemonThreads: Boolean;
-    procedure SetDaemonThreads(V: Boolean);
-    property DaemonThreads: Boolean
-      read GetDaemonThreads write SetDaemonThreads;
+  protected
+    class function Concurrency: TServerConcurrency; override;
   end;
 
   TThreadingUDPServer = class(TUDPServer)
+  protected
+    class function Concurrency: TServerConcurrency; override;
+  end;
+
+  {$IFDEF UNIX}
+  TForkingTCPServer = class(TTCPServer)
+  protected
+    class function Concurrency: TServerConcurrency; override;
+  end;
+
+  TForkingUDPServer = class(TUDPServer)
+  protected
+    class function Concurrency: TServerConcurrency; override;
+  end;
+
+  { the address is UnixAddr(Path) }
+  TUnixStreamServer = class(TTCPServer)
+  protected
+    procedure InitAttributes; override;
+  end;
+
+  TUnixDatagramServer = class(TUDPServer)
+  protected
+    procedure InitAttributes; override;
+  end;
+
+  TThreadingUnixStreamServer = class(TUnixStreamServer)
+  protected
+    class function Concurrency: TServerConcurrency; override;
+  end;
+
+  TThreadingUnixDatagramServer = class(TUnixDatagramServer)
+  protected
+    class function Concurrency: TServerConcurrency; override;
+  end;
+
+  TForkingUnixStreamServer = class(TUnixStreamServer)
+  protected
+    class function Concurrency: TServerConcurrency; override;
+  end;
+
+  TForkingUnixDatagramServer = class(TUnixDatagramServer)
+  protected
+    class function Concurrency: TServerConcurrency; override;
+  end;
+  {$ENDIF}
+
+  { _SocketWriter: a file that sends every write at once }
+  TSocketWriter = class(TBufferedIOBase)
   private
-    FMixin: TThreadingMixIn;
+    FSock: TPySocket;
   public
-    constructor Create(const Address: TServerAddress;
-      HandlerClass: TRequestHandlerClass;
-      BindAndActivate: Boolean = True);
-    destructor Destroy; override;
-    procedure ProcessRequestPacket(const Data: TByteArray;
-      const ClientAddress: TServerAddress); override;
-    procedure ServerClose; override;
-    function GetDaemonThreads: Boolean;
-    procedure SetDaemonThreads(V: Boolean);
-    property DaemonThreads: Boolean
-      read GetDaemonThreads write SetDaemonThreads;
+    constructor Create(ASock: TPySocket);
+    function PyClass: string; override;
+    function Writable: Boolean; override;
+    function WriteBuf(Buf: PByte; Count: SizeInt): SizeInt; override;
+    function Fileno: PtrInt; override;
   end;
 
 implementation
 
 uses
-  BaseUnix, UnixType;
+  Selectors;
 
 type
-  TFdStream = class(TStream)
-  private
-    FFd: Integer;
-    FOwnFd: Boolean;
-  public
-    constructor CreateFd(AFd: Integer; OwnFd: Boolean);
-    destructor Destroy; override;
-    function Read(var Buffer; Count: LongInt): LongInt; override;
-    function Write(const Buffer; Count: LongInt): LongInt; override;
-    function Seek(const Offset: Int64;
-      Origin: TSeekOrigin): Int64; override;
-    function GetSize: Int64; override;
-  end;
+  { poll/select have the advantage of not requiring any extra file
+    descriptor, contrarily to epoll/kqueue (also, they require a single
+    syscall). }
+  TServerSelector = {$IFDEF UNIX} TPollSelector {$ELSE} TSelectSelector
+    {$ENDIF};
 
-constructor TFdStream.CreateFd(AFd: Integer; OwnFd: Boolean);
+{ ---- requests ---- }
+
+constructor TServerRequest.Create(ASock: TPySocket);
 begin
   inherited Create;
-  FFd := AFd;
-  FOwnFd := OwnFd;
+  FSock := ASock;
 end;
 
-destructor TFdStream.Destroy;
+constructor TServerRequest.Create(const APacket: TByteArray;
+  ASock: TPySocket);
 begin
-  if FOwnFd and (FFd >= 0) then
-    FpClose(FFd);
+  inherited Create;
+  FPacket := APacket;
+  FSock := ASock;
+  FIsPacket := True;
+end;
+
+destructor TServerRequest.Destroy;
+begin
+  if not FIsPacket then
+    FSock.Free;
   inherited Destroy;
 end;
 
-function TFdStream.Read(var Buffer; Count: LongInt): LongInt;
-begin
-  Result := FpRead(FFd, Buffer, NativeUInt(Count));
-end;
+{ ---- the server ---- }
 
-function TFdStream.Write(const Buffer; Count: LongInt): LongInt;
-begin
-  Result := FpWrite(FFd, Buffer, NativeUInt(Count));
-end;
-
-function TFdStream.Seek(const Offset: Int64;
-  Origin: TSeekOrigin): Int64;
-begin
-  case Origin of
-    soBeginning: Result := FpLseek(FFd, Offset, 0);
-    soCurrent: Result := FpLseek(FFd, Offset, 1);
-  else
-    Result := FpLseek(FFd, Offset, 2);
-  end;
-end;
-
-function TFdStream.GetSize: Int64;
-begin
-  Result := 0;
-end;
-
-type
-  TBufferedReader = class(TStream)
-  private
-    FInner: TStream;
-    FBuf: array[0..8191] of Byte;
-    FPos, FLen: Integer;
-  public
-    constructor Create(AInner: TStream);
-    function Read(var Buffer; Count: LongInt): LongInt; override;
-    function Write(const Buffer; Count: LongInt): LongInt; override;
-    function Seek(const Offset: Int64;
-      Origin: TSeekOrigin): Int64; override;
-    function ReadLineBytes: TByteArray;
-  end;
-
-constructor TBufferedReader.Create(AInner: TStream);
+constructor TBaseServer.Create(const Address: TSockAddress;
+  HandlerClass: TRequestHandlerClass; BindAndActivate: Boolean);
 begin
   inherited Create;
-  FInner := AInner;
-  FPos := 0;
-  FLen := 0;
-end;
-
-function TBufferedReader.Read(var Buffer;
-  Count: LongInt): LongInt;
-var
-  Dest: PByte;
-  N, Take: Integer;
-begin
-  Result := 0;
-  Dest := @Buffer;
-  while Count > 0 do
-  begin
-    if FPos >= FLen then
-    begin
-      FLen := FInner.Read(FBuf, SizeOf(FBuf));
-      FPos := 0;
-      if FLen <= 0 then
-        Exit;
-    end;
-    Take := FLen - FPos;
-    if Take > Count then
-      Take := Count;
-    Move(FBuf[FPos], Dest^, Take);
-    Inc(FPos, Take);
-    Inc(Dest, Take);
-    Inc(Result, Take);
-    Dec(Count, Take);
-  end;
-end;
-
-function TBufferedReader.Write(const Buffer;
-  Count: LongInt): LongInt;
-begin
-  Result := 0;
-end;
-
-function TBufferedReader.Seek(const Offset: Int64;
-  Origin: TSeekOrigin): Int64;
-begin
-  Result := 0;
-end;
-
-function TBufferedReader.ReadLineBytes: TByteArray;
-var
-  B: Byte;
-  N: Integer;
-begin
-  Result := nil;
-  while True do
-  begin
-    N := Read(B, 1);
-    if N = 0 then
-      Exit;
-    SetLength(Result, Length(Result) + 1);
-    Result[High(Result)] := B;
-    if B = 10 then
-      Exit;
-  end;
-end;
-
-function AddrStrOf(const SA: TInetSockAddr): string; forward;
-
-function OSErrorOf(const Msg: string): ESocketServerOSError;
-begin
-  Result := ESocketServerOSError.Create(Format(
-    '[Errno %d] %s', [GetLastOSError,
-    SysErrorMessage(GetLastOSError)]));
-end;
-
-{ ---- handlers ---- }
-
-constructor TRequestHandler.Create(AServer: TBaseServer;
-  AFd: Integer; const AClientAddress: TServerAddress);
-begin
-  inherited Create;
-  FServer := AServer;
-  FRequestFd := AFd;
-  FClientAddress := AClientAddress;
-  FRFile := nil;
-  FWFile := nil;
-  FPacket := nil;
-end;
-
-destructor TRequestHandler.Destroy;
-begin
-  inherited Destroy;
-end;
-
-procedure TRequestHandler.Setup;
-begin
-end;
-
-procedure TRequestHandler.Finish;
-begin
-end;
-
-procedure TStreamRequestHandler.Setup;
-var
-  FdStream: TFdStream;
-begin
-  FdStream := TFdStream.CreateFd(FRequestFd, False);
-  FWFile := FdStream;
-  FRFile := TBufferedReader.Create(FdStream);
-end;
-
-procedure TStreamRequestHandler.Finish;
-begin
-  { wfile is unbuffered (wbufsize=0): nothing to flush }
-  if FRFile <> nil then
-  begin
-    FRFile.Free;
-    FRFile := nil;
-  end;
-  if FWFile <> nil then
-  begin
-    FWFile.Free;
-    FWFile := nil;
-  end;
-end;
-
-function TStreamRequestHandler.ReadLine: string;
-var
-  Data: TByteArray;
-  I: Integer;
-begin
-  Data := TBufferedReader(FRFile).ReadLineBytes;
-  Result := '';
-  SetLength(Result, Length(Data));
-  for I := 0 to High(Data) do
-    Result[I + 1] := Chr(Data[I]);
-end;
-
-procedure TDatagramRequestHandler.SendResponse(
-  const Data: TByteArray);
-var
-  SA: TInetSockAddr;
-  Len: Integer;
-  Sent: Integer;
-begin
-  if FServer.SocketFd < 0 then
-    Exit;
-  SA := FServer.BuildSockAddr(FClientAddress, Len);
-  Sent := fpSendTo(FServer.SocketFd, Pointer(Data),
-    Length(Data), 0, PSockAddr(@SA), Len);
-  if Sent < 0 then
-    raise OSErrorOf('');
-end;
-
-{ ---- base server ---- }
-
-constructor TBaseServer.Create(
-  const Address: TServerAddress;
-  HandlerClass: TRequestHandlerClass;
-  BindAndActivate: Boolean);
-begin
-  inherited Create;
+  FTimeout := TimeoutNone;
+  FAddressFamily := AF_INET;
+  FSocketType := SOCK_STREAM;
+  FRequestQueueSize := 5;
+  FMaxPacketSize := 8192;
+  FBlockOnClose := True;
+  {$IFDEF UNIX}
+  FMaxChildren := 40;
+  {$ENDIF}
+  if Concurrency = scForking then
+    FTimeout := 300;
+  InitAttributes;
   FServerAddress := Address;
   FHandlerClass := HandlerClass;
-  FSocketFd := -1;
-  FRequestQueueSize := 5;
-  FAllowReuseAddress := False;
-  FShutdownRequested := 0;
-  FStreamServer := SocketType = SOCK_STREAM;
+  FIsShutDown := TThrEvent.Create;
+  FSocket := TPySocket.Create(FAddressFamily, FSocketType);
   if BindAndActivate then
   begin
+    { the destructor calls ServerClose if one of them raises }
     ServerBind;
     ServerActivate;
   end;
 end;
 
-destructor TBaseServer.Destroy;
+constructor TBaseServer.Create(const Host: string; Port: Integer;
+  HandlerClass: TRequestHandlerClass; BindAndActivate: Boolean);
 begin
-  ServerClose;
+  Create(InetAddr(Host, Port), HandlerClass, BindAndActivate);
+end;
+
+destructor TBaseServer.Destroy;
+var
+  I: Integer;
+begin
+  if (FSocket <> nil) and not FSocket.Closed then
+    try
+      ServerClose;
+    except
+      on E: EPyOSError do
+        { a destructor does not raise };
+    end;
+  { a thread that still runs cannot be freed }
+  for I := 0 to High(FThreads) do
+    if not FThreads[I].IsAlive then
+      FThreads[I].Free;
+  FSocket.Free;
+  FIsShutDown.Free;
   inherited Destroy;
 end;
 
-function TBaseServer.SocketType: Integer;
+procedure TBaseServer.InitAttributes;
 begin
-  Result := SOCK_STREAM;
 end;
 
-function TBaseServer.BuildSockAddr(
-  const Addr: TServerAddress;
-  out SockLen: Integer): TInetSockAddr;
-var
-  Host: TInAddr;
+class function TBaseServer.Concurrency: TServerConcurrency;
 begin
-  FillChar(Result, SizeOf(Result), 0);
-  Result.sin_family := AF_INET;
-  Result.sin_port := htons(Word(Addr.Port));
-  if (Addr.Host = '') or (Addr.Host = '0.0.0.0') then
-    Result.sin_addr.s_addr := 0
-  else
-  begin
-    Host := StrToHostAddr(Addr.Host);
-    Result.sin_addr.s_addr := htonl(Host.s_addr);
-  end;
-  SockLen := SizeOf(Result);
+  Result := scNone;
 end;
 
 procedure TBaseServer.ServerBind;
-var
-  SA: TInetSockAddr;
-  SockLen: Integer;
-  Reuse: cint;
-  BoundAddr: TInetSockAddr;
-  BoundLen: LongWord;
 begin
-  FSocketFd := fpSocket(AF_INET, SocketType, 0);
-  if FSocketFd < 0 then
-    raise OSErrorOf('');
-  if FAllowReuseAddress then
-  begin
-    Reuse := 1;
-    fpSetSockOpt(FSocketFd, SOL_SOCKET, SO_REUSEADDR,
-      @Reuse, SizeOf(Reuse));
-  end;
-  SA := BuildSockAddr(FServerAddress, SockLen);
-  if fpBind(FSocketFd, PSockAddr(@SA), SockLen) <> 0 then
-  begin
-    fpClose(FSocketFd);
-    FSocketFd := -1;
-    raise OSErrorOf('');
-  end;
-  FillChar(BoundAddr, SizeOf(BoundAddr), 0);
-  BoundLen := SizeOf(BoundAddr);
-  if fpGetSockName(FSocketFd, PSockAddr(@BoundAddr),
-    @BoundLen) = 0 then
-  begin
-    FServerAddress.Port := ntohs(BoundAddr.sin_port);
-    if FServerAddress.Host = '' then
-      FServerAddress.Host := AddrStrOf(BoundAddr);
-  end;
+  if FReuseAddress then
+    FSocket.SetSockOpt(SOL_SOCKET, SO_REUSEADDR, 1);
+  {$IFDEF UNIX}
+  { Since Linux 6.12.9, SO_REUSEPORT is not allowed on other address
+    families than AF_INET/AF_INET6. }
+  if FReusePort and ((FAddressFamily = AF_INET) or
+    (FAddressFamily = AF_INET6)) then
+    FSocket.SetSockOpt(SOL_SOCKET, SO_REUSEPORT, 1);
+  {$ENDIF}
+  FSocket.Bind(FServerAddress);
+  FServerAddress := FSocket.GetSockName;
 end;
 
 procedure TBaseServer.ServerActivate;
 begin
-  if fpListen(FSocketFd, FRequestQueueSize) <> 0 then
-    raise OSErrorOf('');
+  FSocket.Listen(FRequestQueueSize);
 end;
 
-function AddrStrOf(const SA: TInetSockAddr): string;
+function TBaseServer.Fileno: Integer;
+begin
+  Result := FSocket.Fileno;
+end;
+
+procedure TBaseServer.ServeForever(const PollInterval: Double);
 var
-  A: Cardinal;
+  Selector: TServerSelector;
+  Ready: Boolean;
 begin
-  A := ntohl(SA.sin_addr.s_addr);
-  Result := IntToStr((A shr 24) and $FF) + '.' +
-    IntToStr((A shr 16) and $FF) + '.' +
-    IntToStr((A shr 8) and $FF) + '.' +
-    IntToStr(A and $FF);
-end;
-
-function AddrOf(const SA: TInetSockAddr): TServerAddress;
-begin
-  Result.Host := AddrStrOf(SA);
-  Result.Port := ntohs(SA.sin_port);
-end;
-
-function TBaseServer.GetRequestStream(
-  out ClientAddress: TServerAddress): Integer;
-var
-  SA: TInetSockAddr;
-  Len: LongWord;
-begin
-  FillChar(SA, SizeOf(SA), 0);
-  Len := SizeOf(SA);
-  Result := fpAccept(FSocketFd, PSockAddr(@SA), @Len);
-  if Result < 0 then
-    raise OSErrorOf('');
-  ClientAddress := AddrOf(SA);
-end;
-
-function TBaseServer.GetRequestDatagram(
-  out Data: TByteArray;
-  out ClientAddress: TServerAddress): Boolean;
-var
-  SA: TInetSockAddr;
-  Len: LongWord;
-  Buf: array[0..65534] of Byte;
-  N: Integer;
-begin
-  FillChar(SA, SizeOf(SA), 0);
-  Len := SizeOf(SA);
-  N := fpRecvFrom(FSocketFd, @Buf[0], SizeOf(Buf), 0,
-    PSockAddr(@SA), @Len);
-  if N < 0 then
-    raise OSErrorOf('');
-  SetLength(Data, N);
-  if N > 0 then
-    Move(Buf[0], Data[0], N);
-  ClientAddress := AddrOf(SA);
-  Result := True;
-end;
-
-function TBaseServer.GetRequest: Integer;
-var
-  Addr: TServerAddress;
-begin
-  Result := GetRequestStream(Addr);
-end;
-
-procedure TBaseServer.FinishRequest(Handler: TRequestHandler);
-begin
-  Handler.Setup;
-  Handler.Handle;
-  Handler.Finish;
-end;
-
-procedure TBaseServer.ProcessRequest(RequestFd: Integer;
-  const ClientAddress: TServerAddress);
-begin
-  FinishRequestOnFd(RequestFd, ClientAddress);
-end;
-
-procedure TBaseServer.FinishRequestOnFd(RequestFd: Integer;
-  const ClientAddress: TServerAddress);
-var
-  Handler: TRequestHandler;
-begin
-  Handler := FHandlerClass.Create(Self, RequestFd,
-    ClientAddress);
+  FIsShutDown.Clear;
   try
-    FinishRequest(Handler);
-  finally
-    Handler.Free;
-    if RequestFd >= 0 then
-    begin
-      fpShutdown(RequestFd, 2);
-      fpClose(RequestFd);
-    end;
-  end;
-end;
-
-procedure TBaseServer.ProcessRequestPacket(
-  const Data: TByteArray;
-  const ClientAddress: TServerAddress);
-begin
-  FinishPacketOnFd(Data, ClientAddress);
-end;
-
-procedure TBaseServer.FinishPacketOnFd(
-  const Data: TByteArray;
-  const ClientAddress: TServerAddress);
-var
-  Handler: TRequestHandler;
-begin
-  Handler := FHandlerClass.Create(Self, FSocketFd,
-    ClientAddress);
-  Handler.Packet := System.Copy(Data);
-  try
-    FinishRequest(Handler);
-  finally
-    Handler.Free;
-  end;
-end;
-
-procedure TBaseServer.ProcessOneReady;
-var
-  Addr: TServerAddress;
-  Fd: Integer;
-  Data: TByteArray;
-begin
-  if FStreamServer then
-  begin
-    Fd := GetRequestStream(Addr);
-    ProcessRequest(Fd, Addr);
-  end
-  else
-  begin
-    GetRequestDatagram(Data, Addr);
-    ProcessRequestPacket(Data, Addr);
-  end;
-end;
-
-procedure TBaseServer.HandleRequest;
-begin
-  ProcessOneReady;
-end;
-
-procedure TBaseServer.ServeForever(PollInterval: Double);
-var
-  Pfd: TPollFd;
-  Rc: Integer;
-  TimeoutMs: Integer;
-begin
-  TimeoutMs := Integer(Round(PollInterval * 1000));
-  if TimeoutMs < 0 then
-    TimeoutMs := 0;
-  while FShutdownRequested = 0 do
-  begin
-    Pfd.fd := FSocketFd;
-    Pfd.events := POLLIN;
-    Pfd.revents := 0;
-    Rc := FpPoll(@Pfd, 1, TimeoutMs);
-    if Rc < 0 then
-    begin
-      if GetLastOSError = 4 then
-        Continue;
-      Raise OSErrorOf('');
-    end;
-    if Rc > 0 then
-    begin
-      try
-        ProcessOneReady;
-      except
-        on E: ESocketServerOSError do
-          ;
+    { XXX: Consider using another file descriptor or connecting to the
+      socket to wake this up instead of polling. Polling reduces our
+      responsiveness to a shutdown request and wastes cpu at all other
+      times. }
+    Selector := TServerSelector.Create;
+    try
+      Selector.RegisterFd(Fileno, EVENT_READ);
+      while not FShutdownRequest do
+      begin
+        if PollInterval = TimeoutNone then
+          Ready := Selector.SelectNone <> nil
+        else
+          Ready := Selector.SelectTimeout(PollInterval) <> nil;
+        { bpo-35017: shutdown() called during select(), exit
+          immediately. }
+        if FShutdownRequest then
+          Break;
+        if Ready then
+          HandleRequestNoblock;
+        ServiceActions;
       end;
+    finally
+      Selector.Free;
     end;
+  finally
+    FShutdownRequest := False;
+    FIsShutDown.SetEvent;
   end;
 end;
 
 procedure TBaseServer.Shutdown;
 begin
-  InterlockedCompareExchange(FShutdownRequested, 1, 0);
+  FShutdownRequest := True;
+  FIsShutDown.Wait;
+end;
+
+procedure TBaseServer.ServiceActions;
+begin
+  {$IFDEF UNIX}
+  if Concurrency = scForking then
+    CollectChildren;
+  {$ENDIF}
+end;
+
+procedure TBaseServer.HandleTimeout;
+begin
+  {$IFDEF UNIX}
+  if Concurrency = scForking then
+    CollectChildren;
+  {$ENDIF}
+end;
+
+{ The distinction between handling, getting, processing and finishing a
+  request is fairly arbitrary. Remember:
+
+  - HandleRequest is the top-level call. It calls selector.select(),
+    GetRequest, VerifyRequest and ProcessRequest
+  - GetRequest is different for stream or datagram sockets
+  - ProcessRequest is the place that may fork a new process or create a new
+    thread to finish the request
+  - FinishRequest creates the request handler, which handles the request }
+procedure TBaseServer.HandleRequest;
+var
+  Selector: TServerSelector;
+  Limit, Remaining: Double;
+  Deadline: Int64;
+  Ready: Boolean;
+begin
+  { Support people who used socket.settimeout() to escape HandleRequest
+    before Timeout was available. }
+  Limit := FSocket.GetTimeout;
+  if Limit = TimeoutNone then
+    Limit := FTimeout
+  else if (FTimeout <> TimeoutNone) and (FTimeout < Limit) then
+    Limit := FTimeout;
+  Deadline := MonotonicNs;
+  if Limit <> TimeoutNone then
+    Deadline := Deadline + Round(Limit * 1E9);
+  Remaining := Limit;
+  Selector := TServerSelector.Create;
+  try
+    Selector.RegisterFd(Fileno, EVENT_READ);
+    repeat
+      if Limit = TimeoutNone then
+        Ready := Selector.SelectNone <> nil
+      else
+        Ready := Selector.SelectTimeout(Remaining) <> nil;
+      if Ready then
+      begin
+        HandleRequestNoblock;
+        Exit;
+      end;
+      if Limit <> TimeoutNone then
+      begin
+        if MonotonicNs >= Deadline then
+        begin
+          HandleTimeout;
+          Exit;
+        end;
+        Remaining := (Deadline - MonotonicNs) / 1E9;
+      end;
+    until False;
+  finally
+    Selector.Free;
+  end;
+end;
+
+{ The selector has said that the socket is readable, so there should be no
+  risk of blocking in GetRequest. }
+procedure TBaseServer.HandleRequestNoblock;
+var
+  Request: TServerRequest;
+  ClientAddress: TSockAddress;
+begin
+  try
+    Request := GetRequest(ClientAddress);
+  except
+    on E: EPyOSError do
+      Exit;
+  end;
+  try
+    if VerifyRequest(Request, ClientAddress) then
+      try
+        ProcessRequest(Request, ClientAddress);
+      except
+        on E: EAbort do
+        begin
+          ShutdownRequest(Request);
+          raise;
+        end;
+        on E: Exception do
+        begin
+          HandleError(Request, ClientAddress, E);
+          ShutdownRequest(Request);
+        end;
+      end
+    else
+      ShutdownRequest(Request);
+  finally
+    if not Request.Kept then
+      Request.Free;
+  end;
+end;
+
+function TBaseServer.GetRequest(out ClientAddress: TSockAddress):
+  TServerRequest;
+begin
+  Result := TServerRequest.Create(FSocket.Accept(ClientAddress));
+end;
+
+function TBaseServer.VerifyRequest(Request: TServerRequest;
+  const ClientAddress: TSockAddress): Boolean;
+begin
+  Result := True;
+end;
+
+procedure TBaseServer.ProcessRequest(Request: TServerRequest;
+  const ClientAddress: TSockAddress);
+var
+  Thread: TRequestThread;
+begin
+  case Concurrency of
+    scNone:
+      begin
+        FinishRequest(Request, ClientAddress);
+        ShutdownRequest(Request);
+      end;
+    scThreading:
+      begin
+        ReapThreads;
+        Request.Kept := True;
+        Thread := TRequestThread.Create;
+        Thread.FServer := Self;
+        Thread.FRequest := Request;
+        Thread.FClientAddress := ClientAddress;
+        Thread.Daemon := FDaemonThreads;
+        SetLength(FThreads, Length(FThreads) + 1);
+        FThreads[High(FThreads)] := Thread;
+        Thread.Start;
+      end;
+    scForking:
+      {$IFDEF UNIX}
+      ProcessInChild(Request, ClientAddress);
+      {$ELSE}
+      raise EPyNotImplementedError.Create('no fork() on Windows');
+      {$ENDIF}
+  end;
+end;
+
+procedure TBaseServer.FinishRequest(Request: TServerRequest;
+  const ClientAddress: TSockAddress);
+var
+  Handler: TBaseRequestHandler;
+begin
+  Handler := FHandlerClass.Create(Request, ClientAddress, Self);
+  try
+    Handler.Run;
+  finally
+    Handler.Free;
+  end;
+end;
+
+procedure TBaseServer.ShutdownRequest(Request: TServerRequest);
+begin
+  try
+    { explicitly shutdown. socket.close() merely releases the socket and
+      waits for GC to perform the actual close. }
+    Request.Sock.Shutdown(SHUT_WR);
+  except
+    on E: EPyOSError do
+      { some platforms may raise ENOTCONN here };
+  end;
+  CloseRequest(Request);
+end;
+
+procedure TBaseServer.CloseRequest(Request: TServerRequest);
+begin
+  Request.Sock.Close;
+end;
+
+procedure TBaseServer.PrintError(const Line: string);
+begin
+  WriteLn(ErrOutput, Line);
+  Flush(ErrOutput);
+end;
+
+procedure TBaseServer.HandleError(Request: TServerRequest;
+  const ClientAddress: TSockAddress; E: Exception);
+var
+  Name, Rule, Client: string;
+begin
+  Rule := StringOfChar('-', 40);
+  { print() shows a path as it is }
+  Client := AddrRepr(ClientAddress);
+  if (ClientAddress.Shape = asUnix) and
+    (Copy(ClientAddress.Path, 1, 1) <> #0) then
+    Client := ClientAddress.Path;
+  Name := E.ClassName;
+  if E is EPyError then
+    Name := EPyError(E).PyName;
+  if E.Message <> '' then
+    Name := Name + ': ' + E.Message;
+  { one write, so that the lines of two threads do not mix }
+  PrintError(Rule + LineEnding +
+    'Exception occurred during processing of request from ' + Client +
+    LineEnding + Name + LineEnding + Rule);
 end;
 
 procedure TBaseServer.ServerClose;
 begin
-  if FSocketFd >= 0 then
-  begin
-    fpClose(FSocketFd);
-    FSocketFd := -1;
+  FSocket.Close;
+  if FBlockOnClose then
+    JoinThreads;
+  {$IFDEF UNIX}
+  if Concurrency = scForking then
+    CollectChildren(FBlockOnClose);
+  {$ENDIF}
+end;
+
+{ ---- threads ---- }
+
+procedure TRequestThread.Run;
+begin
+  FServer.ProcessRequestThread(FRequest, FClientAddress);
+end;
+
+procedure TBaseServer.ProcessRequestThread(Request: TServerRequest;
+  const ClientAddress: TSockAddress);
+begin
+  try
+    try
+      try
+        FinishRequest(Request, ClientAddress);
+      except
+        on E: EAbort do
+          raise;
+        on E: Exception do
+          HandleError(Request, ClientAddress, E);
+      end;
+    finally
+      ShutdownRequest(Request);
+    end;
+  finally
+    Request.Free;
   end;
 end;
 
-{ ---- TCP / UDP ---- }
-
-constructor TTCPServer.Create(
-  const Address: TServerAddress;
-  HandlerClass: TRequestHandlerClass;
-  BindAndActivate: Boolean);
+{ forgets the threads that have ended }
+procedure TBaseServer.ReapThreads;
+var
+  I, N: Integer;
 begin
-  inherited Create(Address, HandlerClass, BindAndActivate);
+  N := 0;
+  for I := 0 to High(FThreads) do
+    if FThreads[I].IsAlive then
+    begin
+      FThreads[N] := FThreads[I];
+      Inc(N);
+    end
+    else
+      FThreads[I].Free;
+  SetLength(FThreads, N);
 end;
 
-function TTCPServer.SocketType: Integer;
+{ waits for the threads that are no daemons }
+procedure TBaseServer.JoinThreads;
+var
+  I: Integer;
 begin
-  Result := SOCK_STREAM;
+  for I := 0 to High(FThreads) do
+    if not FThreads[I].Daemon then
+      FThreads[I].Join;
+  ReapThreads;
 end;
 
-constructor TUDPServer.Create(
-  const Address: TServerAddress;
-  HandlerClass: TRequestHandlerClass;
-  BindAndActivate: Boolean);
+{ ---- processes ---- }
+
+{$IFDEF UNIX}
+function TBaseServer.ActiveChildren: Integer;
 begin
-  inherited Create(Address, HandlerClass, BindAndActivate);
+  Result := Length(FChildren);
 end;
 
-function TUDPServer.SocketType: Integer;
+procedure TBaseServer.DiscardChild(Pid: TPid);
+var
+  I, N: Integer;
 begin
-  Result := SOCK_DGRAM;
+  N := 0;
+  for I := 0 to High(FChildren) do
+    if FChildren[I] <> Pid then
+    begin
+      FChildren[N] := FChildren[I];
+      Inc(N);
+    end;
+  SetLength(FChildren, N);
+end;
+
+{ os.waitpid: 0 if the child still runs, or -1 }
+function WaitForChild(Pid: TPid; Flags: Integer): TPid;
+var
+  Status: LongInt;
+begin
+  repeat
+    Status := 0;
+    Result := FpWaitPid(Pid, Status, Flags);
+  until (Result >= 0) or (FpGetErrno <> ESysEINTR);
+end;
+
+procedure TBaseServer.CollectChildren(Blocking: Boolean);
+var
+  I: Integer;
+  Pid: TPid;
+  Children: array of TPid;
+begin
+  { If we're above the max number of children, wait and reap them until we
+    go back below threshold. Note that we use waitpid(-1) below to be able
+    to collect children in size(<defunct children>) syscalls instead of
+    size(<children>): the downside is that this might reap children which
+    we didn't spawn, which is why we only resort to this when we're above
+    max_children. }
+  while (FChildren <> nil) and (Length(FChildren) >= FMaxChildren) do
+  begin
+    Pid := WaitForChild(-1, 0);
+    if Pid > 0 then
+      DiscardChild(Pid)
+    else if FpGetErrno = ESysECHILD then
+      { we don't have any children, we're done }
+      FChildren := nil
+    else
+      Break;
+  end;
+  { Now reap all defunct children. }
+  Children := Copy(FChildren);
+  for I := 0 to High(Children) do
+  begin
+    if Blocking then
+      Pid := WaitForChild(Children[I], 0)
+    else
+      { if the child hasn't exited yet, Pid will be 0 and ignored by
+        DiscardChild below }
+      Pid := WaitForChild(Children[I], WNOHANG);
+    { someone else reaped it }
+    if (Pid < 0) and (FpGetErrno = ESysECHILD) then
+      Pid := Children[I];
+    DiscardChild(Pid);
+  end;
+end;
+
+procedure TBaseServer.ProcessInChild(Request: TServerRequest;
+  const ClientAddress: TSockAddress);
+var
+  Pid: TPid;
+  Status: Integer;
+begin
+  { what is in the buffers must not be written twice }
+  Flush(Output);
+  Flush(ErrOutput);
+  Pid := FpFork;
+  if Pid < 0 then
+    raise EPyOSError.CreateErrno(FpGetErrno, SysErrorMessage(FpGetErrno));
+  if Pid > 0 then
+  begin
+    { Parent process }
+    SetLength(FChildren, Length(FChildren) + 1);
+    FChildren[High(FChildren)] := Pid;
+    CloseRequest(Request);
+    Exit;
+  end;
+  { Child process. This must never return, hence FpExit! }
+  Status := 1;
+  try
+    try
+      FinishRequest(Request, ClientAddress);
+      Status := 0;
+    except
+      on E: Exception do
+        HandleError(Request, ClientAddress, E);
+    end;
+  finally
+    try
+      ShutdownRequest(Request);
+    finally
+      Flush(Output);
+      Flush(ErrOutput);
+      FpExit(Status);
+    end;
+  end;
+end;
+{$ENDIF}
+
+{ ---- UDP ---- }
+
+procedure TUDPServer.InitAttributes;
+begin
+  inherited InitAttributes;
+  SocketType := SOCK_DGRAM;
 end;
 
 procedure TUDPServer.ServerActivate;
 begin
-  { datagram servers do not listen }
+  { No need to call listen() for UDP. }
 end;
 
-{ ---- threading mixin ---- }
-
-constructor TThreadingMixIn.Create;
-begin
-  FThreads := TList.Create;
-  FThreadLock := TCriticalSection.Create;
-  FDaemonThreads := False;
-end;
-
-destructor TThreadingMixIn.Destroy;
-begin
-  JoinThreads;
-  FThreads.Free;
-  FThreadLock.Free;
-end;
-
-procedure TThreadingMixIn.TrackThreadBegin(AThread: TThread);
-begin
-  FThreadLock.Acquire;
-  try
-    FThreads.Add(AThread);
-  finally
-    FThreadLock.Release;
-  end;
-end;
-
-procedure TThreadingMixIn.TrackThreadEnd(AThread: TThread);
-begin
-  FThreadLock.Acquire;
-  try
-    FThreads.Remove(AThread);
-  finally
-    FThreadLock.Release;
-  end;
-end;
-
-function TThreadingTCPServer.GetDaemonThreads: Boolean;
-begin
-  Result := FMixin.FDaemonThreads;
-end;
-
-procedure TThreadingTCPServer.SetDaemonThreads(V: Boolean);
-begin
-  FMixin.FDaemonThreads := V;
-end;
-
-function TThreadingUDPServer.GetDaemonThreads: Boolean;
-begin
-  Result := FMixin.FDaemonThreads;
-end;
-
-procedure TThreadingUDPServer.SetDaemonThreads(V: Boolean);
-begin
-  FMixin.FDaemonThreads := V;
-end;
-
-procedure TThreadingMixIn.JoinThreads;
+function TUDPServer.GetRequest(out ClientAddress: TSockAddress):
+  TServerRequest;
 var
-  Threads: TList;
-  I: Integer;
+  Data: TByteArray;
 begin
-  if FDaemonThreads then
-    Exit;
-  FThreadLock.Acquire;
-  try
-    Threads := TList.Create;
-    Threads.AddList(FThreads);
-  finally
-    FThreadLock.Release;
-  end;
-  try
-    for I := 0 to Threads.Count - 1 do
-      TThread(Threads[I]).WaitFor;
-  finally
-    Threads.Free;
-  end;
+  Data := Socket.RecvFrom(MaxPacketSize, ClientAddress);
+  Result := TServerRequest.Create(Data, Socket);
 end;
 
-type
-  TRequestThread = class(TThread)
-  private
-    FServer: TBaseServer;
-    FMixin: TThreadingMixIn;
-    FIsThreadingTCP: Boolean;
-    FFd: Integer;
-    FAddr: TServerAddress;
-    FData: TByteArray;
-    FIsDatagram: Boolean;
-  public
-    constructor CreateTCP(AServer: TThreadingTCPServer;
-      AFd: Integer; const AAddr: TServerAddress);
-    constructor CreateUDP(AServer: TThreadingUDPServer;
-      const AData: TByteArray;
-      const AAddr: TServerAddress);
-    procedure Execute; override;
-  end;
-
-constructor TRequestThread.CreateTCP(
-  AServer: TThreadingTCPServer; AFd: Integer;
-  const AAddr: TServerAddress);
+procedure TUDPServer.ShutdownRequest(Request: TServerRequest);
 begin
-  inherited Create(True);
+  { No need to shutdown anything. }
+  CloseRequest(Request);
+end;
+
+procedure TUDPServer.CloseRequest(Request: TServerRequest);
+begin
+  { No need to close anything: the socket is the server's. }
+  Assert(Request.IsPacket);
+end;
+
+{ ---- the other servers ---- }
+
+class function TThreadingTCPServer.Concurrency: TServerConcurrency;
+begin
+  Result := scThreading;
+end;
+
+class function TThreadingUDPServer.Concurrency: TServerConcurrency;
+begin
+  Result := scThreading;
+end;
+
+{$IFDEF UNIX}
+class function TForkingTCPServer.Concurrency: TServerConcurrency;
+begin
+  Result := scForking;
+end;
+
+class function TForkingUDPServer.Concurrency: TServerConcurrency;
+begin
+  Result := scForking;
+end;
+
+procedure TUnixStreamServer.InitAttributes;
+begin
+  inherited InitAttributes;
+  AddressFamily := AF_UNIX;
+end;
+
+procedure TUnixDatagramServer.InitAttributes;
+begin
+  inherited InitAttributes;
+  AddressFamily := AF_UNIX;
+end;
+
+class function TThreadingUnixStreamServer.Concurrency: TServerConcurrency;
+begin
+  Result := scThreading;
+end;
+
+class function TThreadingUnixDatagramServer.Concurrency: TServerConcurrency;
+begin
+  Result := scThreading;
+end;
+
+class function TForkingUnixStreamServer.Concurrency: TServerConcurrency;
+begin
+  Result := scForking;
+end;
+
+class function TForkingUnixDatagramServer.Concurrency: TServerConcurrency;
+begin
+  Result := scForking;
+end;
+{$ENDIF}
+
+{ ---- handlers ---- }
+
+constructor TBaseRequestHandler.Create(ARequest: TServerRequest;
+  const AClientAddress: TSockAddress; AServer: TBaseServer);
+begin
+  inherited Create;
+  FRequest := ARequest;
+  FClientAddress := AClientAddress;
   FServer := AServer;
-  FMixin := AServer.FMixin;
-  FIsThreadingTCP := True;
-  FFd := AFd;
-  FAddr := AAddr;
-  FIsDatagram := False;
-  FreeOnTerminate := False;
 end;
 
-constructor TRequestThread.CreateUDP(
-  AServer: TThreadingUDPServer;
-  const AData: TByteArray;
-  const AAddr: TServerAddress);
+procedure TBaseRequestHandler.Run;
 begin
-  inherited Create(True);
-  FServer := AServer;
-  FMixin := AServer.FMixin;
-  FIsThreadingTCP := False;
-  FFd := -1;
-  FData := System.Copy(AData);
-  FAddr := AAddr;
-  FIsDatagram := True;
-  FreeOnTerminate := False;
-end;
-
-procedure TRequestThread.Execute;
-begin
+  Setup;
   try
-    if FIsDatagram then
-      FServer.FinishPacketOnFd(FData, FAddr)
-    else
-      FServer.FinishRequestOnFd(FFd, FAddr);
+    Handle;
   finally
-    FMixin.TrackThreadEnd(Self);
+    Finish;
   end;
 end;
 
-constructor TThreadingTCPServer.Create(
-  const Address: TServerAddress;
-  HandlerClass: TRequestHandlerClass;
-  BindAndActivate: Boolean);
+procedure TBaseRequestHandler.Setup;
 begin
-  FMixin := TThreadingMixIn.Create;
-  inherited Create(Address, HandlerClass, BindAndActivate);
 end;
 
-destructor TThreadingTCPServer.Destroy;
+procedure TBaseRequestHandler.Handle;
 begin
+end;
+
+procedure TBaseRequestHandler.Finish;
+begin
+end;
+
+{ The following two classes make it possible to use the same service class
+  for stream or datagram servers. Each class sets up RFile, from which the
+  request is read, and WFile, to which the reply is written. }
+
+constructor TStreamRequestHandler.Create(ARequest: TServerRequest;
+  const AClientAddress: TSockAddress; AServer: TBaseServer);
+begin
+  inherited Create(ARequest, AClientAddress, AServer);
+  { We default RFile to buffered because otherwise it could be really slow
+    for large data (a recv() call per byte); we make WFile unbuffered
+    because (a) often after a write() we want to read and we need to flush
+    the line; (b) big writes to unbuffered files are typically optimized by
+    stdio even when big reads aren't. }
+  FRBufSize := -1;
+  FWBufSize := 0;
+  FTimeout := TimeoutNone;
+  InitAttributes;
+end;
+
+destructor TStreamRequestHandler.Destroy;
+begin
+  FWFile.Free;
+  FRFile.Free;
   inherited Destroy;
-  FMixin.Free;
 end;
 
-procedure TThreadingTCPServer.ProcessRequest(
-  RequestFd: Integer;
-  const ClientAddress: TServerAddress);
+procedure TStreamRequestHandler.InitAttributes;
+begin
+end;
+
+function TStreamRequestHandler.GetConnection: TPySocket;
+begin
+  Result := Request.Sock;
+end;
+
+procedure TStreamRequestHandler.Setup;
+begin
+  if FTimeout <> TimeoutNone then
+    Connection.SetTimeout(FTimeout);
+  if FDisableNagle then
+    Connection.SetSockOpt(IPPROTO_TCP, TCP_NODELAY, 1);
+  FRFile := Connection.MakeBinary('rb', FRBufSize);
+  if FWBufSize = 0 then
+    FWFile := TSocketWriter.Create(Connection)
+  else
+    FWFile := Connection.MakeBinary('wb', FWBufSize);
+end;
+
+procedure TStreamRequestHandler.Finish;
+begin
+  if not FWFile.Closed then
+    try
+      FWFile.Flush;
+    except
+      on E: EPyOSError do
+        { A final socket error may have occurred here, such as the local
+          error ECONNABORTED. };
+    end;
+  FWFile.Close;
+  FRFile.Close;
+end;
+
+function TStreamRequestHandler.ReadLine: string;
 var
-  Th: TRequestThread;
+  Line: TByteArray;
 begin
-  Th := TRequestThread.CreateTCP(Self, RequestFd,
-    ClientAddress);
-  FMixin.TrackThreadBegin(Th);
-  Th.Start;
+  Line := FRFile.ReadLine;
+  Result := '';
+  SetString(Result, PAnsiChar(Line), Length(Line));
 end;
 
-procedure TThreadingTCPServer.ServerClose;
+constructor TSocketWriter.Create(ASock: TPySocket);
 begin
-  inherited ServerClose;
-  FMixin.JoinThreads;
+  inherited Create;
+  FSock := ASock;
 end;
 
-constructor TThreadingUDPServer.Create(
-  const Address: TServerAddress;
-  HandlerClass: TRequestHandlerClass;
-  BindAndActivate: Boolean);
+function TSocketWriter.PyClass: string;
 begin
-  FMixin := TThreadingMixIn.Create;
-  inherited Create(Address, HandlerClass, BindAndActivate);
+  Result := 'socketserver._SocketWriter';
 end;
 
-destructor TThreadingUDPServer.Destroy;
+function TSocketWriter.Writable: Boolean;
 begin
+  Result := True;
+end;
+
+function TSocketWriter.WriteBuf(Buf: PByte; Count: SizeInt): SizeInt;
+begin
+  FSock.SendAllBuf(Buf, Count);
+  Result := Count;
+end;
+
+function TSocketWriter.Fileno: PtrInt;
+begin
+  Result := FSock.Fileno;
+end;
+
+destructor TDatagramRequestHandler.Destroy;
+begin
+  FWFile.Free;
+  FRFile.Free;
   inherited Destroy;
-  FMixin.Free;
 end;
 
-procedure TThreadingUDPServer.ProcessRequestPacket(
-  const Data: TByteArray;
-  const ClientAddress: TServerAddress);
-var
-  Th: TRequestThread;
+function TDatagramRequestHandler.GetPacket: TByteArray;
 begin
-  Th := TRequestThread.CreateUDP(Self, Data, ClientAddress);
-  FMixin.TrackThreadBegin(Th);
-  Th.Start;
+  Result := Request.Packet;
 end;
 
-procedure TThreadingUDPServer.ServerClose;
+function TDatagramRequestHandler.GetSocket: TPySocket;
 begin
-  inherited ServerClose;
-  FMixin.JoinThreads;
+  Result := Request.Sock;
 end;
 
-function libc_signal(Sig: Integer;
-  Handler: Pointer): Pointer; cdecl;
-  external 'c' name 'signal';
+procedure TDatagramRequestHandler.Setup;
+begin
+  FRFile := TBytesIO.Create(Packet);
+  FWFile := TBytesIO.Create;
+end;
 
-initialization
-{$ifdef unix}
-  libc_signal(SIGPIPE, Pointer(1));
-{$endif}
+procedure TDatagramRequestHandler.Finish;
+begin
+  Socket.SendTo(FWFile.GetValue, ClientAddress);
+end;
 
 end.
