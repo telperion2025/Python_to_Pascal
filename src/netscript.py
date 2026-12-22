@@ -353,9 +353,11 @@ def generate(name, runner, text):
     for title, cmds in scripts(text):
         body.append("  (C: ''; R: %s)" % quote(title))
         for cmd in cmds:
+            began = time.monotonic()
             res = runner.run(cmd)
             if show:
-                print(cmd.replace('\n', ' ; '), '=>', res)
+                print('%.1f' % (time.monotonic() - began),
+                      cmd.replace('\n', ' ; '), '=>', res)
             body.append('  (C: %s;\n    R: %s)' % (quote(cmd), quote(res)))
         assert not runner.server, title + ' has no end'
     lower = name.lower()

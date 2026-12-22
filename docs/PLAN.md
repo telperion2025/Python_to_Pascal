@@ -1207,6 +1207,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   scripted server. EmailAddr is new: parseaddr() and getaddresses() with
   strict parsing. Mailbox folds headers at a given width
   (FlattenFolded), as BytesGenerator does for send_message().
+- **ftplib to solid** (2026-12-22): Ftplib connects by itself, opens its
+  data connections, and has FTP_TLS; goldens from CPython 3.12 against
+  the scripted server. ServerKit can serve on ::1.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

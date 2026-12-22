@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 91 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 92 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 17 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 15 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 14 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -93,7 +93,7 @@ Total inventoried public module names: **212**.
 | `fileinput` | subset | solid | FileInput | lazy iteration state machine + inplace + module state; hooks via GzipX; 800 scripted CPython goldens | units/fpc + per-unit NOTICE/header |
 | `fnmatch` | subset | solid | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | subset | solid | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
-| `ftplib` | subset | experimental | Ftplib | FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `ftplib` | subset | solid | Ftplib | FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6 | units/fpc + per-unit NOTICE/header |
 | `functools` | subset | solid | FunctUtils | reduce, partial, lru_cache/cache (typed, cache_info), cmp_to_key, total_ordering, singledispatch, update_wrapper over TJsonValue; no cached_property/partialmethod/singledispatchmethod; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `gc` | subset | experimental | Gc | thresholds/flags/collect counters; no-op collector model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `genericpath` | subset | solid | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -256,7 +256,6 @@ Total inventoried public module names: **212**.
 | --- | --- |
 | `asyncio` | event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows |
 | `curses` | terminfo engine only: no terminal or window backend |
-| `ftplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `gc` | counters/thresholds over a no-op collector model |
 | `imaplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `importlib` | finds and reads modules; cannot execute Python |
