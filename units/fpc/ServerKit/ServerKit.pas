@@ -247,6 +247,35 @@ begin
   FreeAndNil(Sock);
 end;
 
+{ host:port of the server becomes host:<port>, as in netscript.py }
+function HidePort(const S: string; Port: Integer): string;
+const
+  HOSTS: array[0..2] of string = ('127.0.0.1:', 'localhost:', '[::1]:');
+var
+  I, J, P: Integer;
+  Key: string;
+begin
+  Result := S;
+  for I := 0 to High(HOSTS) do
+  begin
+    Key := HOSTS[I] + IntToStr(Port);
+    J := 1;
+    while True do
+    begin
+      P := Pos(Key, Copy(Result, J, MaxInt));
+      if P = 0 then
+        Break;
+      P := P + J - 1;
+      J := P + Length(Key);
+      if (J <= Length(Result)) and (Result[J] in ['0'..'9']) then
+        Continue;
+      Result := Copy(Result, 1, P - 1) + HOSTS[I] + '<port>' +
+        Copy(Result, J, MaxInt);
+      J := P + Length(HOSTS[I]) + 6;
+    end;
+  end;
+end;
+
 procedure TKitServer.Note(S: string; const Mark: string);
 var
   P: Integer;
@@ -260,6 +289,7 @@ begin
       S := Copy(S, 1, 5) + '<address>' + Copy(S, P, MaxInt);
     end;
   end;
+  S := HidePort(S, Port);
   if FLog <> '' then
     FLog := FLog + #10;
   FLog := FLog + Mark + PythonReprBytes(S);
@@ -287,6 +317,12 @@ begin
           Have := Pos(#13#10'.'#13#10, FBuf);
           if Have > 0 then
             Inc(Have, 4);
+        end;
+      'head':
+        begin
+          Have := Pos(#13#10#13#10, FBuf);
+          if Have > 0 then
+            Inc(Have, 3);
         end;
     end;
     if Have = 0 then
@@ -339,7 +375,7 @@ begin
         Arg := Repeated(Arg, N);
         FSock.SendAllStr(Times(Text(Arg), N));
       end;
-    'line', 'dot', 'eof':
+    'line', 'dot', 'head', 'eof':
       Note(Take(Verb));
     'bytes':
       Note(Take(Verb, StrToInt(Arg)));

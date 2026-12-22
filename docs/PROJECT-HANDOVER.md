@@ -29,8 +29,8 @@ This handover is for a Claude project. Put this doc in the project's knowledge, 
 | Repo ports with a maturity label | 123: 98 solid, 15 usable, 10 experimental | `src/fpc_coverage.py` |
 | FPC RTL already covers | 13 modules | same |
 | Out of scope | 77 modules | same |
-| Units passing on Linux x64 and arm64 | all 137 | CI |
-| Units passing on Windows x64 | 135, with 2 skipped | CI, `.github/scripts/windows_skip.txt` |
+| Units passing on Linux x64 and arm64 | all 138 | CI |
+| Units passing on Windows x64 | 136, with 2 skipped | CI, `.github/scripts/windows_skip.txt` |
 | Extras | ImageX, MarkdownX, PlotX, RequestsX, TerminalX, TorchX, WebServerX, YamlX | `units/extras` |
 | Examples | 8 demo programs, output diffed against `.expected` files | `examples/run_examples.sh` |
 

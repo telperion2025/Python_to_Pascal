@@ -56,6 +56,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Html/HtmlTables \
     units/fpc/HtmlParser/HtmlParser \
     units/fpc/Http/Http \
+    units/fpc/HttpClient/HttpClient \
     units/fpc/Imaplib/Imaplib \
     units/fpc/Importlib/Importlib \
     units/fpc/Inspect/Inspect \
@@ -209,6 +210,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Html \
     -Fu./units/fpc/HtmlParser \
     -Fu./units/fpc/Http \
+    -Fu./units/fpc/HttpClient \
     -Fu./units/fpc/Imaplib \
     -Fu./units/fpc/Importlib \
     -Fu./units/fpc/Inspect \
