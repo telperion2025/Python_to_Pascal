@@ -27,7 +27,10 @@ unit Os;
   cpu_count, urandom. On Windows, stat builds st_mode the way
   win32_xstat does (attribute bits, 0o111 for .exe/.bat/.cmd/.com),
   and Win32 failures are OSError with winerror; the fd functions use
-  the C runtime (msvcrt) as CPython uses its own.
+  the C runtime (msvcrt) as CPython uses its own, with the invalid
+  parameter handler silenced (_Py_BEGIN_SUPPRESS_IPH); symlink checks
+  whether the target is a directory (_check_dirW); truncate keeps
+  os_truncate_impl's test of _chsize_s, so a negative length passes.
 
   Adaptations (see NOTICE.md):
   - str paths only (no bytes paths, path-like objects, dir_fd or fd
