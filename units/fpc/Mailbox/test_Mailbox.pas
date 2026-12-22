@@ -486,13 +486,13 @@ begin
   end;
 end;
 
+{ files written with linesep CRLF (Windows) compared against LF text }
 function HostText(const S: string): string;
 begin
-  {$IFDEF WINDOWS}
-  Result := StringReplace(S, #13#10, #10, [rfReplaceAll]);
-  {$ELSE}
-  Result := S;
-  {$ENDIF}
+  if LineSep = #13#10 then
+    Result := StringReplace(S, #13#10, #10, [rfReplaceAll])
+  else
+    Result := S;
 end;
 
 function DumpBox(B: TMailbox): string;
@@ -1167,6 +1167,9 @@ var
   Got: string;
 begin
   MaildirColon := '!';
+  { the goldens were recorded on Linux, where linesep is LF; mailbox.py
+    reads and writes os.linesep, so run them with the recording value }
+  LineSep := #10;
   Base := IncludeTrailingPathDelimiter(GetTempDir) + 'fpc_mailbox_gold';
   RemoveTree(Base);
   ForceDirectories(Base);
@@ -1203,6 +1206,7 @@ begin
   end;
   RemoveTree(Base);
   MaildirColon := ':';
+  LineSep := {$IFDEF WINDOWS}#13#10{$ELSE}#10{$ENDIF};
   WriteLn('golden cases run: ', Ran);
 end;
 
@@ -1263,7 +1267,7 @@ end;
 
 procedure TestScenarios;
 var
-  Scratch, P, Name: string;
+  Scratch, P, Name, Data: string;
   Box: TMboxMailbox;
   MMDF: TMMDFMailbox;
   Msg, Got: TMailboxMessage;
@@ -1390,6 +1394,40 @@ begin
   CheckStr('ValueError', EName, 'scenario text non-ASCII class');
   Box.Close;
   Box.Free;
+
+  { linesep = b'\r\n' (the Windows value), probed with CPython 3.12.13
+    by setting mailbox.linesep }
+  LineSep := #13#10;
+  P := IncludeTrailingPathDelimiter(Scratch) + 'crlf.mbox';
+  Box := TMboxMailbox.Create(P, nil, True);
+  CheckInt64(0, Box.Add(SrcBytesStr(
+    'From carol@example.com Wed Jan  3 00:00:00 2024'#10 +
+    'Subject: Raw'#10#10'hello'#10)), 'scenario crlf add');
+  CheckInt64(1, Box.AddText('Subject: Two'#10#10'body'#10),
+    'scenario crlf add text');
+  Box.Close;
+  Box.Free;
+  Data := ReadFileStr(P);
+  CheckStr('From carol@example.com Wed Jan  3 00:00:00 2024'#13#10 +
+    'Subject: Raw'#13#10#13#10'hello'#13#10#13#10'From MAILER-DAEMON ',
+    Copy(Data, 1, 93), 'scenario crlf file head');
+  CheckStr(#13#10'Subject: Two'#13#10#13#10'body'#13#10#13#10,
+    Copy(Data, Length(Data) - 25, MaxInt), 'scenario crlf file tail');
+  Box := TMboxMailbox.Create(P, nil, True);
+  CheckInt(2, Box.Count, 'scenario crlf reopen count');
+  Got := Box.GetMessage(1);
+  CheckStr('Two', Got.GetHeader('Subject'), 'scenario crlf subject');
+  CheckStr('body'#10, Got.GetPayloadText, 'scenario crlf payload');
+  Got.Free;
+  CheckStr('Subject: Raw'#10#10'hello'#10, Box.GetString(0),
+    'scenario crlf get_bytes');
+  Got := Box.GetMessage(0);
+  CheckStr('carol@example.com Wed Jan  3 00:00:00 2024',
+    TMboxMessage(Got).GetFrom, 'scenario crlf get_from');
+  Got.Free;
+  Box.Close;
+  Box.Free;
+  LineSep := {$IFDEF WINDOWS}#13#10{$ELSE}#10{$ENDIF};
 
   P := IncludeTrailingPathDelimiter(Scratch) + 'test.mmdf';
   MMDF := TMMDFMailbox.Create(P, nil, True);

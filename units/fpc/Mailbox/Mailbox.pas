@@ -58,7 +58,9 @@ unit Mailbox;
     (vis_buffer is not rewound), and get_message/get_bytes then fail
     with AssertionError when the body has no blank line.
   - Maildir.next() is not ported. MaildirColon is the class attribute
-    Maildir.colon.
+    Maildir.colon, and LineSep is the module global linesep (os.linesep,
+    so CRLF on Windows); both are variables so a caller can change them
+    as a Python program can.
   - Python exceptions raised by the translated code map to
     EMailboxPyError subclasses whose PyName is the CPython class
     (KeyError, ValueError, FileNotFoundError, ...) and whose Message
@@ -539,6 +541,8 @@ type
 var
   { Maildir.colon }
   MaildirColon: string = ':';
+  { the module global linesep = os.linesep.encode('ascii') }
+  LineSep: string = {$IFDEF WINDOWS}#13#10{$ELSE}#10{$ENDIF};
 
 function SrcMessage(Msg: TMailboxMessage): TMbSource;
 function SrcBytes(const Data: TByteArray): TMbSource;
@@ -632,11 +636,6 @@ procedure MB_GetSystemTimeAsFileTime(var FT: TFileTime);
 {$ENDIF}
 
 const
-{$IFDEF WINDOWS}
-  LineSep = #13#10;
-{$ELSE}
-  LineSep = #10;
-{$ENDIF}
   MbEOOH = '*** EOOH ***';
 
 { ------------------------------------------------------------------ }
