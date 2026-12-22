@@ -173,11 +173,19 @@ function PythonReprOf(const V: TJsonValue): string;
 function PythonAsciiOf(const V: TJsonValue): string;
 function PythonReprStr(const S: string): string;
 function PythonAsciiStr(const S: string): string;
+{ repr() of the bytes in S }
+function PythonReprBytes(const S: RawByteString): string;
+{ split() of bytes, or with Unicode of a str, at white space }
+function PythonSplit(const S: string; Unicode: Boolean = False):
+  TStringArray;
+{ int(S) of ASCII digits; False for ValueError. A number that Int64
+  cannot hold raises an OverflowError. }
+function PythonInt(const S: string; out V: Int64): Boolean;
 
 implementation
 
 uses
-  BigNum;
+  BigNum, PyErrors;
 
 function ReprStr(const S: string): string;
 var
@@ -2528,6 +2536,144 @@ function TStringFormatter.Format(const FormatString: string;
   const KwValues: array of TJsonValue): string;
 begin
   Result := VFormat(FormatString, Args, KwNames, KwValues);
+end;
+
+function PythonReprBytes(const S: RawByteString): string;
+var
+  I: Integer;
+  Q: AnsiChar;
+begin
+  Q := '''';
+  if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
+    Q := '"';
+  Result := 'b' + Q;
+  for I := 1 to System.Length(S) do
+    case S[I] of
+      #9: Result := Result + '\t';
+      #10: Result := Result + '\n';
+      #13: Result := Result + '\r';
+      '\': Result := Result + '\\';
+      ' '..'[', ']'..'~':
+        if S[I] = Q then
+          Result := Result + '\' + Q
+        else
+          Result := Result + S[I];
+    else
+      Result := Result + '\x' + LowerCase(HexStr(Ord(S[I]), 2));
+    end;
+  Result := Result + Q;
+end;
+
+{ the length of the white space at S[I], 0 for none }
+function SpaceAt(const S: string; I: Integer; Unicode: Boolean): Integer;
+var
+  Left: Integer;
+begin
+  Result := 0;
+  case S[I] of
+    #9..#13, ' ':
+      Exit(1);
+    #28..#31:
+      if Unicode then
+        Exit(1);
+  end;
+  Left := System.Length(S) - I;
+  if not Unicode or (S[I] < #$80) or (Left < 1) then
+    Exit;
+  if S[I] = #$C2 then
+  begin
+    if S[I + 1] in [#$85, #$A0] then
+      Result := 2;
+  end
+  else if Left >= 2 then
+    case S[I] of
+      #$E1:
+        if (S[I + 1] = #$9A) and (S[I + 2] = #$80) then
+          Result := 3;
+      #$E2:
+        if ((S[I + 1] = #$80) and
+          (S[I + 2] in [#$80..#$8A, #$A8, #$A9, #$AF])) or
+          ((S[I + 1] = #$81) and (S[I + 2] = #$9F)) then
+          Result := 3;
+      #$E3:
+        if (S[I + 1] = #$80) and (S[I + 2] = #$80) then
+          Result := 3;
+    end;
+end;
+
+function PythonSplit(const S: string; Unicode: Boolean): TStringArray;
+var
+  I, Start, W: Integer;
+
+  procedure Take;
+  begin
+    if I > Start then
+    begin
+      SetLength(Result, System.Length(Result) + 1);
+      Result[High(Result)] := System.Copy(S, Start, I - Start);
+    end;
+  end;
+
+begin
+  Result := nil;
+  I := 1;
+  Start := 1;
+  while I <= System.Length(S) do
+  begin
+    W := SpaceAt(S, I, Unicode);
+    if W > 0 then
+    begin
+      Take;
+      Start := I + W;
+      I := Start;
+    end
+    else
+      Inc(I);
+  end;
+  Take;
+end;
+
+function PythonInt(const S: string; out V: Int64): Boolean;
+var
+  I, Last, D: Integer;
+  Neg: Boolean;
+begin
+  Result := False;
+  V := 0;
+  I := 1;
+  Last := System.Length(S);
+  while (I <= Last) and (SpaceAt(S, I, False) > 0) do
+    Inc(I);
+  while (Last >= I) and (SpaceAt(S, Last, False) > 0) do
+    Dec(Last);
+  if I > Last then
+    Exit;
+  Neg := S[I] = '-';
+  if S[I] in ['+', '-'] then
+    Inc(I);
+  if (I > Last) or not (S[Last] in ['0'..'9']) then
+    Exit;
+  { one underscore may stand between two digits }
+  for D := I to Last do
+    if not ((S[D] in ['0'..'9']) or
+      ((S[D] = '_') and (D > I) and (S[D - 1] <> '_'))) then
+      Exit;
+  for D := I to Last do
+    if S[D] <> '_' then
+    begin
+      { V stays negative, whose range is the larger }
+      if (V < Low(Int64) div 10) or ((V = Low(Int64) div 10) and
+        (Ord(S[D]) - 48 > -(Low(Int64) mod 10))) then
+        raise EPyOverflowError.Create('int too large for Int64');
+      V := V * 10 - (Ord(S[D]) - 48);
+    end;
+  if not Neg then
+  begin
+    if V = Low(Int64) then
+      raise EPyOverflowError.Create('int too large for Int64');
+    V := -V;
+  end;
+  Result := True;
 end;
 
 initialization

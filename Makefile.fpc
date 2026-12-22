@@ -105,6 +105,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Secrets/Secrets \
     units/fpc/Selectors/Select \
     units/fpc/Selectors/Selectors \
+    units/fpc/ServerKit/ServerKit \
     units/fpc/Shlex/Shlex \
     units/fpc/Shutil/Shutil \
     units/fpc/Signal/Signal \
@@ -249,6 +250,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Sched \
     -Fu./units/fpc/Secrets \
     -Fu./units/fpc/Selectors \
+    -Fu./units/fpc/ServerKit \
     -Fu./units/fpc/Shlex \
     -Fu./units/fpc/Shutil \
     -Fu./units/fpc/Signal \
