@@ -1216,6 +1216,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   server (src/httpclient_goldens.py); ServerKit reads HTTP heads and
   hides its port in what it records. The stream-only response core left
   Http, with its tests. http stays usable until http.server is in.
+- **http to solid** (2026-12-22): the new unit HttpServer translates
+  Lib/http/server.py: HTTPServer, ThreadingHTTPServer,
+  BaseHTTPRequestHandler and SimpleHTTPRequestHandler over SocketServer,
+  with the header parser of HttpClient and email.utils'
+  parsedate_to_datetime. Goldens from CPython 3.12's server driven by
+  plain sockets (src/httpserver_goldens.py). With http.client and
+  http.cookies, http is solid; http.cookiejar and the deprecated
+  CGIHTTPRequestHandler are the documented gaps.
 - **os to solid** (2026-12-22): Os rewritten as a translation of
   Lib/os.py (makedirs, removedirs, renames, walk, _Environ, get_exec_path,
   _execvpe, _spawnvef) over the posixmodule functions, with a POSIX
