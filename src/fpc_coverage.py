@@ -68,7 +68,7 @@ REPO_MODULES = {
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "full", "reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE"),
     "datetime": ("DateTimeX", "subset", "naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; glibc C-locale strftime; isocalendar/ctime/combine/aware timestamps/now(); no local-time timestamps; 5000 CPython goldens"),
-    "decimal": ("DecimalX", "subset", "documented context arithmetic subset"),
+    "decimal": ("DecimalX", "subset", "translation of Lib/_pydecimal.py: every Decimal and Context method, signals/flags/traps, exp/ln/log10/power, formatting; 9000 CPython goldens; typed operands per NOTICE"),
     "pprint": ("PPrint", "subset", "pformat/saferepr over the full value model (tuple/set/frozenset/bytes/bytearray/underscore_numbers) and TJsonValue; no collections/dataclass kinds; see NOTICE"),
     "cmath": ("CMath", "full", "all functions + constants incl. inf/nan special tables and errno rules; portable fdlibm libm; see NOTICE"),
     "colorsys": ("ColorSys", "full", "all six conversions + constants; out-param tuple returns"),
@@ -173,9 +173,9 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
-        copy copyreg dataclasses decimal
+        copy copyreg dataclasses
         email
         http inspect logging
         numbers os
