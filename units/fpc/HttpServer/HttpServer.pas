@@ -1,0 +1,1827 @@
+unit HttpServer;
+
+{ HttpServer - Free Pascal port of Python's http.server.
+
+  Translated from CPython 3.12 Lib/http/server.py: HTTPServer,
+  ThreadingHTTPServer, BaseHTTPRequestHandler and SimpleHTTPRequestHandler,
+  over the servers and handlers of SocketServer and the header parser of
+  HttpClient. With them is what they use of email.utils: parsedate_to_datetime
+  (_parsedate_tz of email/_parseaddr.py) and formatdate(usegmt=True).
+
+  Adaptations:
+  - Text is UTF-8. The request line and the headers are decoded from
+    ISO-8859-1 as in Python, so a byte 0xE9 of a path is the character
+    U+00E9; what goes out is encoded to ISO-8859-1 again, and a character
+    beyond it raises UnicodeEncodeError, as there.
+  - do_GET and the other methods of a command are published methods of a
+    subclass, found by MethodAddress for getattr(); the name must match
+    exactly, so 'get' does not find do_GET, as in Python.
+  - The class attributes (server_version, sys_version, protocol_version,
+    error_message_format, error_content_type, default_request_version,
+    index_pages, extensions_map) are properties, which a subclass sets in
+    InitAttributes. sys_version names Free Pascal, not a Python, and the
+    MessageClass attribute is not there: the headers are always a
+    THTTPMessage.
+  - Where Python passes None for the message or the explanation of
+    send_error, send_response and send_response_only, the overload without
+    it is called; send_error is the virtual SendErrorEx. log_message,
+    log_error and log_request take the message already formatted; what
+    log_message writes to sys.stderr goes to the virtual WriteError.
+  - end_headers without a buffer raises AttributeError naming the class
+    without its T.
+  - SimpleHTTPRequestHandler takes its directory from the property
+    Directory, which a subclass sets in InitAttributes (Python passes it to
+    the constructor); '' is os.getcwd().
+  - translate_path decodes %-escapes as UTF-8 and, if they are not, with
+    replacement characters; Python's surrogatepass also turns the UTF-8 of a
+    lone surrogate into that surrogate, which UTF-8 text cannot hold. The
+    names of a listing are the bytes the system gives, so a name that is not
+    UTF-8 is quoted byte by byte, where Python quotes its surrogateescape
+    characters (as UTF-8 of surrogates, with surrogatepass).
+  - _parsedate_tz turns an int beyond 64 bits into a failure; Python goes
+    on, and then datetime() fails with OverflowError, which send_head
+    catches all the same.
+  - CGIHTTPRequestHandler (deprecated, and gone in 3.13) and the test()
+    entry point of the command line are not here. }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+interface
+
+uses
+  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, SocketServer,
+  HttpClient;
+
+const
+  HttpServerVersion = '0.6';
+
+  DEFAULT_ERROR_MESSAGE =
+    '<!DOCTYPE HTML>'#10 +
+    '<html lang="en">'#10 +
+    '    <head>'#10 +
+    '        <meta charset="utf-8">'#10 +
+    '        <title>Error response</title>'#10 +
+    '    </head>'#10 +
+    '    <body>'#10 +
+    '        <h1>Error response</h1>'#10 +
+    '        <p>Error code: %(code)d</p>'#10 +
+    '        <p>Message: %(message)s.</p>'#10 +
+    '        <p>Error code explanation: %(code)s - %(explain)s.</p>'#10 +
+    '    </body>'#10 +
+    '</html>'#10;
+
+  DEFAULT_ERROR_CONTENT_TYPE = 'text/html;charset=utf-8';
+
+type
+  { HTTPServer }
+  THTTPServer = class(TTCPServer)
+  private
+    FServerName: string;
+    FServerPort: Integer;
+  protected
+    procedure InitAttributes; override;
+  public
+    { Override server_bind to store the server name. }
+    procedure ServerBind; override;
+    property ServerName: string read FServerName;
+    property ServerPort: Integer read FServerPort;
+  end;
+
+  { ThreadingHTTPServer }
+  TThreadingHTTPServer = class(THTTPServer)
+  protected
+    procedure InitAttributes; override;
+    class function Concurrency: TServerConcurrency; override;
+  end;
+
+  {$M+}
+  { BaseHTTPRequestHandler }
+  TBaseHTTPRequestHandler = class(TStreamRequestHandler)
+  private
+    FCommand, FPath, FRequestVersion, FRequestLine: string;
+    FRawRequestLine: RawByteString;
+    FHeaders: THTTPMessage;
+    FCloseConnection: Boolean;
+    FHeadersBuffer: array of RawByteString;
+    FHasHeadersBuffer: Boolean;
+    FServerVersion, FSysVersion: string;
+    FErrorMessageFormat, FErrorContentType: string;
+    FDefaultRequestVersion, FProtocolVersion: string;
+    procedure AddHeaderLine(const Line: string);
+    procedure DoSendResponseOnly(Code: Integer; HasMessage: Boolean;
+      const Message: string);
+  protected
+    procedure InitAttributes; override;
+    { sys.stderr.write(Text), for log_message }
+    procedure WriteError(const Text: string); virtual;
+  public
+    destructor Destroy; override;
+    { Parse a request (internal). The request should be stored in
+      RawRequestLine; the results are in Command, Path, RequestVersion and
+      Headers. Return True for success, False for failure; on failure, any
+      relevant error response has already been sent back. }
+    function ParseRequest: Boolean; virtual;
+    { Decide what to do with an "Expect: 100-continue" header: either
+      return True (possibly after sending a 100 Continue response) or send
+      an error response and return False. }
+    function HandleExpect100: Boolean; virtual;
+    { Handle a single HTTP request. }
+    procedure HandleOneRequest; virtual;
+    { Handle multiple requests if necessary. }
+    procedure Handle; override;
+    { Send and log an error reply. }
+    procedure SendError(Code: Integer); overload;
+    procedure SendError(Code: Integer; const Message: string); overload;
+    procedure SendError(Code: Integer; const Message, Explain: string);
+      overload;
+    { send_error(code, message, explain), None where Has... is False }
+    procedure SendErrorEx(Code: Integer; HasMessage: Boolean;
+      const Message: string; HasExplain: Boolean;
+      const Explain: string); virtual;
+    { Add the response header to the headers buffer and log the response
+      code; also send the Server and Date headers. }
+    procedure SendResponse(Code: Integer); overload;
+    procedure SendResponse(Code: Integer; const Message: string); overload;
+    { Send the response header only. }
+    procedure SendResponseOnly(Code: Integer); overload;
+    procedure SendResponseOnly(Code: Integer; const Message: string);
+      overload;
+    { Send a MIME header to the headers buffer. }
+    procedure SendHeader(const Keyword, Value: string); overload; virtual;
+    procedure SendHeader(const Keyword: string; Value: Int64); overload;
+    { Send the blank line ending the MIME headers. }
+    procedure EndHeaders; virtual;
+    procedure FlushHeaders;
+    { Log an accepted request. }
+    procedure LogRequest(const Code: string = '-';
+      const Size: string = '-'); overload; virtual;
+    procedure LogRequest(Code: Integer; const Size: string = '-'); overload;
+    procedure LogError(const Message: string); virtual;
+    { the client address and the time, then the message with its control
+      characters escaped }
+    procedure LogMessage(const Message: string); virtual;
+    function VersionString: string; virtual;
+    { the current date and time formatted for a message header }
+    function DateTimeString: string; overload;
+    function DateTimeString(Timestamp: Double): string; overload; virtual;
+    function LogDateTimeString: string; virtual;
+    function AddressString: string; virtual;
+    { responses[code]: the phrase and the description of HTTPStatus }
+    class function Responses(Code: Integer;
+      out ShortMsg, LongMsg: string): Boolean;
+    { '' for None }
+    property Command: string read FCommand write FCommand;
+    property Path: string read FPath write FPath;
+    property RequestVersion: string read FRequestVersion
+      write FRequestVersion;
+    property RequestLine: string read FRequestLine write FRequestLine;
+    property RawRequestLine: RawByteString read FRawRequestLine
+      write FRawRequestLine;
+    { nil until the request has been parsed that far }
+    property Headers: THTTPMessage read FHeaders;
+    property CloseConnection: Boolean read FCloseConnection
+      write FCloseConnection;
+    property ServerVersion: string read FServerVersion write FServerVersion;
+    property SysVersion: string read FSysVersion write FSysVersion;
+    property ErrorMessageFormat: string read FErrorMessageFormat
+      write FErrorMessageFormat;
+    property ErrorContentType: string read FErrorContentType
+      write FErrorContentType;
+    property DefaultRequestVersion: string read FDefaultRequestVersion
+      write FDefaultRequestVersion;
+    property ProtocolVersion: string read FProtocolVersion
+      write FProtocolVersion;
+  end;
+  {$M-}
+
+  { SimpleHTTPRequestHandler: serves files from Directory and its
+    subdirectories, with GET and HEAD }
+  TSimpleHTTPRequestHandler = class(TBaseHTTPRequestHandler)
+  private
+    FDirectory: string;
+    FIndexPages: TStringArray;
+    FExtKeys, FExtValues: TStringArray;
+  protected
+    procedure InitAttributes; override;
+  public
+    procedure Setup; override;
+    { Common code for GET and HEAD commands: sends the response code and
+      MIME headers; the file (which the caller must free), or nil when the
+      caller has nothing further to do }
+    function SendHead: TBinaryIOBase; virtual;
+    { a listing of the directory as a file, with the headers sent; nil
+      after an error }
+    function ListDirectory(const APath: string): TBinaryIOBase; virtual;
+    { Translate a /-separated PATH to the local filename syntax. }
+    function TranslatePath(const APath: string): string; virtual;
+    { Copy all data between two file objects. }
+    procedure CopyFile(Source, OutputFile: TBinaryIOBase); virtual;
+    { Guess the type of a file from its extension. }
+    function GuessType(const APath: string): string; virtual;
+    { extensions_map }
+    procedure SetExtension(const Ext, MimeType: string);
+    function FindExtension(const Ext: string; out MimeType: string): Boolean;
+    property Directory: string read FDirectory write FDirectory;
+    property IndexPages: TStringArray read FIndexPages write FIndexPages;
+  published
+    procedure do_GET;
+    procedure do_HEAD;
+  end;
+
+{ email.utils.formatdate(Timestamp, usegmt=True) }
+function FormatDateGmt(Timestamp: Double): string;
+{ email.utils.parsedate_to_datetime: False where Python raises ValueError
+  or OverflowError. Seconds are of 1970-01-01 in the time of the zone;
+  HasTz is False for -0000 and a date without a zone (a naive datetime),
+  else TzOffset is in seconds. }
+function ParseDateToDateTime(const Data: string; out Seconds: Int64;
+  out HasTz: Boolean; out TzOffset: Integer): Boolean;
+
+implementation
+
+uses
+  {$IFDEF UNIX} BaseUnix, {$ENDIF} Math, DateUtils, StringX, Http, Os, OsPath,
+  UrlParser, Html, HtmlParser, Mimetypes;
+
+type
+  { do_GET and the others }
+  TDoMethod = procedure of object;
+
+const
+  WeekdayName: array[0..6] of string =
+    ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun');
+  MonthName: array[1..12] of string =
+    ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct',
+     'Nov', 'Dec');
+  {$IFDEF WINDOWS}
+  COPY_BUFSIZE = 1024 * 1024;
+  {$ELSE}
+  COPY_BUFSIZE = 64 * 1024;
+  {$ENDIF}
+
+{ ---- helpers ---- }
+
+function BytesOf(const S: RawByteString): TByteArray;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  if S <> '' then
+    Move(S[1], Result[0], Length(S));
+end;
+
+function StrOf(const B: TByteArray): RawByteString;
+begin
+  Result := '';
+  SetLength(Result, Length(B));
+  if B <> nil then
+    Move(B[0], Result[1], Length(B));
+end;
+
+function LowerAscii(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := S;
+  for I := 1 to Length(Result) do
+    if Result[I] in ['A'..'Z'] then
+      Result[I] := Chr(Ord(Result[I]) + 32);
+end;
+
+function UpperAscii(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := S;
+  for I := 1 to Length(Result) do
+    if Result[I] in ['a'..'z'] then
+      Result[I] := Chr(Ord(Result[I]) - 32);
+end;
+
+function StartsWith(const S, Prefix: string): Boolean;
+begin
+  Result := Copy(S, 1, Length(Prefix)) = Prefix;
+end;
+
+function EndsWith(const S, Suffix: string): Boolean;
+begin
+  Result := (Length(S) >= Length(Suffix)) and
+    (Copy(S, Length(S) - Length(Suffix) + 1, Length(Suffix)) = Suffix);
+end;
+
+{ str.isspace() of a character of ISO-8859-1 }
+function Latin1Space(C: Char): Boolean;
+begin
+  Result := (C in [#9..#13, #$1C..#$20]) or (C = #$85) or (C = #$A0);
+end;
+
+{ str.split() of ISO-8859-1 text, kept as its bytes }
+function Latin1Words(const S: RawByteString): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  I := 1;
+  while I <= Length(S) do
+  begin
+    while (I <= Length(S)) and Latin1Space(S[I]) do
+      Inc(I);
+    if I > Length(S) then
+      Break;
+    Start := I;
+    while (I <= Length(S)) and not Latin1Space(S[I]) do
+      Inc(I);
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Copy(S, Start, I - Start);
+  end;
+end;
+
+{ str.split(Sep) }
+function SplitOn(const S: string; Sep: Char): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+{ str.rstrip() of UTF-8 text, for the whitespace of ISO-8859-1 }
+function RStripSpace(const S: string): string;
+var
+  N: Integer;
+begin
+  N := Length(S);
+  while N > 0 do
+    if S[N] in [#9..#13, #$1C..#$20] then
+      Dec(N)
+    else if (N > 1) and (S[N - 1] = #$C2) and (S[N] in [#$85, #$A0]) then
+      Dec(N, 2)
+    else
+      Break;
+  Result := Copy(S, 1, N);
+end;
+
+{ the code points that log_message escapes }
+function TranslateControl(const S: string): string;
+var
+  I: Integer;
+  B: Byte;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    B := Ord(S[I]);
+    if (B < $20) or (B = $7F) then
+      Result := Result + '\x' + LowerCase(IntToHex(B, 2))
+    else if S[I] = '\' then
+      Result := Result + '\\'
+    else if (B = $C2) and (I < Length(S)) and (Ord(S[I + 1]) >= $80) and
+      (Ord(S[I + 1]) <= $9F) then
+    begin
+      Result := Result + '\x' + LowerCase(IntToHex(Ord(S[I + 1]), 2));
+      Inc(I);
+    end
+    else
+      Result := Result + S[I];
+    Inc(I);
+  end;
+end;
+
+{ repr() of an exception of OSError, as %r shows it }
+function ExceptionRepr(E: Exception): string;
+var
+  Name: string;
+begin
+  Name := E.ClassName;
+  if E is EPyError then
+    Name := EPyError(E).PyName;
+  Result := Name + '(' + PythonReprStr(E.Message) + ')';
+end;
+
+{ error_message_format % (a dict of code, message and explain) }
+function FormatErrorMessage(const Fmt: string; Code: Integer;
+  const Message, Explain: string): string;
+var
+  I, J: Integer;
+  Key, Value: string;
+  Conv: Char;
+begin
+  Result := '';
+  I := 1;
+  while I <= Length(Fmt) do
+  begin
+    if Fmt[I] <> '%' then
+    begin
+      Result := Result + Fmt[I];
+      Inc(I);
+      Continue;
+    end;
+    if (I < Length(Fmt)) and (Fmt[I + 1] = '%') then
+    begin
+      Result := Result + '%';
+      Inc(I, 2);
+      Continue;
+    end;
+    if (I >= Length(Fmt)) or (Fmt[I + 1] <> '(') then
+      raise EPyTypeError.Create('format requires a mapping');
+    J := I + 2;
+    while (J <= Length(Fmt)) and (Fmt[J] <> ')') do
+      Inc(J);
+    if J > Length(Fmt) then
+      raise EPyValueError.Create('incomplete format key');
+    Key := Copy(Fmt, I + 2, J - I - 2);
+    if J + 1 > Length(Fmt) then
+      raise EPyValueError.Create('incomplete format');
+    Conv := Fmt[J + 1];
+    if Key = 'code' then
+    begin
+      if not (Conv in ['s', 'd', 'r', 'i']) then
+        raise EPyValueError.CreateFmt(
+          'unsupported format character ''%s'' (0x%s) at index %d',
+          [Conv, LowerCase(IntToHex(Ord(Conv), 2)), J]);
+      Value := IntToStr(Code);
+    end
+    else if (Key = 'message') or (Key = 'explain') then
+    begin
+      if Key = 'message' then
+        Value := Message
+      else
+        Value := Explain;
+      case Conv of
+        's': ;
+        'r': Value := PythonReprStr(Value);
+        'd', 'i':
+          raise EPyTypeError.Create(
+            '%' + Conv + ' format: a real number is required, not str');
+      else
+        raise EPyValueError.CreateFmt(
+          'unsupported format character ''%s'' (0x%s) at index %d',
+          [Conv, LowerCase(IntToHex(Ord(Conv), 2)), J]);
+      end;
+    end
+    else
+      raise EPyKeyError.Create(PythonReprStr(Key));
+    Result := Result + Value;
+    I := J + 2;
+  end;
+end;
+
+{ ---- dates ---- }
+
+function DaysFromCivil(Y, M, D: Int64): Int64;
+var
+  Era, Yoe, Doy, Doe, Mp: Int64;
+begin
+  if M <= 2 then
+    Dec(Y);
+  if Y >= 0 then
+    Era := Y div 400
+  else
+    Era := (Y - 399) div 400;
+  Yoe := Y - Era * 400;
+  if M > 2 then
+    Mp := M - 3
+  else
+    Mp := M + 9;
+  Doy := (153 * Mp + 2) div 5 + D - 1;
+  Doe := Yoe * 365 + Yoe div 4 - Yoe div 100 + Doy;
+  Result := Era * 146097 + Doe - 719468;
+end;
+
+procedure CivilFromDays(Z: Int64; out Y, M, D: Integer);
+var
+  Era, Doe, Yoe, Doy, Mp: Int64;
+begin
+  Z := Z + 719468;
+  if Z >= 0 then
+    Era := Z div 146097
+  else
+    Era := (Z - 146096) div 146097;
+  Doe := Z - Era * 146097;
+  Yoe := (Doe - Doe div 1460 + Doe div 36524 - Doe div 146096) div 365;
+  Y := Yoe + Era * 400;
+  Doy := Doe - (365 * Yoe + Yoe div 4 - Yoe div 100);
+  Mp := (5 * Doy + 2) div 153;
+  D := Doy - (153 * Mp + 2) div 5 + 1;
+  if Mp < 10 then
+    M := Mp + 3
+  else
+    M := Mp - 9;
+  if M <= 2 then
+    Inc(Y);
+end;
+
+function DaysInMonth(Y, M: Integer): Integer;
+const
+  Days: array[1..12] of Integer =
+    (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31);
+begin
+  Result := Days[M];
+  if (M = 2) and (Y mod 4 = 0) and ((Y mod 100 <> 0) or (Y mod 400 = 0)) then
+    Result := 29;
+end;
+
+{ datetime.fromtimestamp(Timestamp, timezone.utc), without the
+  microseconds, which it rounds half to even }
+function UtcSeconds(Timestamp: Double): Int64;
+var
+  Whole, Us, Rounded: Double;
+begin
+  if IsNan(Timestamp) then
+    raise EPyValueError.Create('Invalid value NaN (not a number)');
+  if IsInfinite(Timestamp) or (Abs(Timestamp) > 1e18) then
+    raise EPyOverflowError.Create(
+      'timestamp out of range for platform time_t');
+  { _PyTime_DoubleToDenominator with _PyTime_ROUND_HALF_EVEN }
+  Whole := Int(Timestamp);
+  Us := (Timestamp - Whole) * 1e6;
+  { C round(): half away from zero }
+  if Us >= 0 then
+    Rounded := Int(Us + 0.5)
+  else
+    Rounded := -Int(-Us + 0.5);
+  if Abs(Us - Rounded) = 0.5 then
+  begin
+    Us := Us / 2.0;
+    if Us >= 0 then
+      Rounded := 2.0 * Int(Us + 0.5)
+    else
+      Rounded := -2.0 * Int(-Us + 0.5);
+  end;
+  Result := Trunc(Whole);
+  if Rounded >= 1e6 then
+    Inc(Result)
+  else if Rounded < 0 then
+    Dec(Result);
+end;
+
+function FormatDateGmt(Timestamp: Double): string;
+var
+  Secs, Days, Rem: Int64;
+  Y, M, D: Integer;
+begin
+  Secs := UtcSeconds(Timestamp);
+  if Secs >= 0 then
+    Days := Secs div 86400
+  else
+    Days := (Secs - 86399) div 86400;
+  Rem := Secs - Days * 86400;
+  CivilFromDays(Days, Y, M, D);
+  if (Y < 1) or (Y > 9999) then
+    raise EPyValueError.CreateFmt('year %d is out of range', [Y]);
+  Result := Format('%s, %.2d %s %.4d %.2d:%.2d:%.2d GMT',
+    [WeekdayName[((Days mod 7) + 7 + 3) mod 7], D, MonthName[M], Y,
+     Rem div 3600, (Rem div 60) mod 60, Rem mod 60]);
+end;
+
+{ time.time() }
+function TimeNow: Double;
+begin
+  Result := (LocalTimeToUniversal(Now) - UnixDateDelta) * 86400;
+end;
+
+const
+  MonthNames: array[0..23] of string = (
+    'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct',
+    'nov', 'dec', 'january', 'february', 'march', 'april', 'may', 'june',
+    'july', 'august', 'september', 'october', 'november', 'december');
+  DayNames: array[0..6] of string =
+    ('mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun');
+  TzNames: array[0..13] of string = ('UT', 'UTC', 'GMT', 'Z', 'AST', 'ADT',
+    'EST', 'EDT', 'CST', 'CDT', 'MST', 'MDT', 'PST', 'PDT');
+  TzValues: array[0..13] of Integer = (0, 0, 0, 0, -400, -300, -500, -400,
+    -600, -500, -700, -600, -800, -700);
+
+function IndexOf(const A: array of string; const S: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(A) do
+    if A[I] = S then
+      Exit(I);
+  Result := -1;
+end;
+
+{ int(S) of a str of ISO-8859-1; False for ValueError, and for a number
+  beyond 64 bits, which sets Overflow }
+function PyIntEx(const S: string; out V: Int64; out Overflow: Boolean):
+  Boolean;
+var
+  I, N: Integer;
+  Neg, Digit: Boolean;
+  Q: QWord;
+begin
+  Result := False;
+  Overflow := False;
+  V := 0;
+  I := 1;
+  N := Length(S);
+  while (I <= N) and Latin1Space(S[I]) do
+    Inc(I);
+  while (N >= I) and Latin1Space(S[N]) do
+    Dec(N);
+  Neg := False;
+  if (I <= N) and (S[I] in ['+', '-']) then
+  begin
+    Neg := S[I] = '-';
+    Inc(I);
+  end;
+  if (I > N) or not (S[I] in ['0'..'9']) then
+    Exit;
+  Q := 0;
+  Digit := False;
+  while I <= N do
+  begin
+    if S[I] in ['0'..'9'] then
+    begin
+      if Q > (QWord(High(Int64)) - 9) div 10 then
+      begin
+        { the rest must still be digits for int() to succeed }
+        while (I <= N) and ((S[I] in ['0'..'9']) or ((S[I] = '_') and
+          (I < N) and (S[I + 1] in ['0'..'9']) and
+          (S[I - 1] in ['0'..'9']))) do
+          Inc(I);
+        Overflow := I > N;
+        Exit;
+      end;
+      Q := Q * 10 + QWord(Ord(S[I]) - Ord('0'));
+      Digit := True;
+    end
+    else if (S[I] = '_') and Digit and (I < N) and (S[I + 1] in ['0'..'9'])
+    then
+      Digit := False
+    else
+      Exit;
+    Inc(I);
+  end;
+  if Neg then
+    V := -Int64(Q)
+  else
+    V := Int64(Q);
+  Result := True;
+end;
+
+function PyInt(const S: string; out V: Int64): Boolean;
+var
+  Overflow: Boolean;
+begin
+  Result := PyIntEx(S, V, Overflow);
+end;
+
+{ str.isdigit() of a character of ISO-8859-1 }
+function Latin1Digit(C: Char): Boolean;
+begin
+  Result := (C in ['0'..'9']) or (C = #$B2) or (C = #$B3) or (C = #$B9);
+end;
+
+{ _parsedate_tz of email/_parseaddr.py over the ISO-8859-1 bytes of the
+  text: False for None; HasTz False for a tzoffset of None }
+function ParseDateTz(const Text: RawByteString; out Yy, Mm, Dd, Thh, Tmm,
+  Tss: Int64; out HasTz: Boolean; out TzOffset: Int64): Boolean;
+var
+  Data, Stuff, Tm: TStringArray;
+  S, SDd, SMm, SYy, STm, STz, Tmp, SThh, STmm, STss: string;
+  I, K, Mi: Integer;
+  TzSign: Integer;
+  Overflow: Boolean;
+begin
+  Result := False;
+  HasTz := False;
+  TzOffset := 0;
+  if Text = '' then
+    Exit;
+  Data := Latin1Words(Text);
+  if Data = nil then
+    { This happens for whitespace-only input. }
+    Exit;
+  if EndsWith(Data[0], ',') or (IndexOf(DayNames, LowerAscii(Data[0])) >= 0)
+  then
+  begin
+    { There's a dayname here. Skip it }
+    for K := 1 to High(Data) do
+      Data[K - 1] := Data[K];
+    SetLength(Data, Length(Data) - 1);
+  end
+  else
+  begin
+    I := Length(Data[0]);
+    while (I >= 1) and (Data[0][I] <> ',') do
+      Dec(I);
+    if I >= 1 then
+      Data[0] := Copy(Data[0], I + 1, MaxInt);
+  end;
+  if Length(Data) = 3 then
+  begin
+    { RFC 850 date, deprecated }
+    Stuff := SplitOn(Data[0], '-');
+    if Length(Stuff) = 3 then
+      Data := Concat(Stuff, Copy(Data, 1, 2));
+  end;
+  if Length(Data) = 4 then
+  begin
+    S := Data[3];
+    I := Pos('+', S) - 1;
+    if I = -1 then
+      I := Pos('-', S) - 1;
+    if I > 0 then
+    begin
+      Data[3] := Copy(S, 1, I);
+      SetLength(Data, 5);
+      Data[4] := Copy(S, I + 1, MaxInt);
+    end
+    else
+    begin
+      { Dummy tz }
+      SetLength(Data, 5);
+      Data[4] := '';
+    end;
+  end;
+  if Length(Data) < 5 then
+    Exit;
+  SDd := Data[0];
+  SMm := Data[1];
+  SYy := Data[2];
+  STm := Data[3];
+  STz := Data[4];
+  if (SDd = '') or (SMm = '') or (SYy = '') then
+    Exit;
+  SMm := LowerAscii(SMm);
+  if IndexOf(MonthNames, SMm) < 0 then
+  begin
+    Tmp := SMm;
+    SMm := LowerAscii(SDd);
+    SDd := Tmp;
+    if IndexOf(MonthNames, SMm) < 0 then
+      Exit;
+  end;
+  Mi := IndexOf(MonthNames, SMm) + 1;
+  if Mi > 12 then
+    Dec(Mi, 12);
+  if SDd[Length(SDd)] = ',' then
+    SDd := Copy(SDd, 1, Length(SDd) - 1);
+  I := Pos(':', SYy) - 1;
+  if I > 0 then
+  begin
+    Tmp := SYy;
+    SYy := STm;
+    STm := Tmp;
+  end;
+  if SYy[Length(SYy)] = ',' then
+  begin
+    SYy := Copy(SYy, 1, Length(SYy) - 1);
+    if SYy = '' then
+      Exit;
+  end;
+  if not Latin1Digit(SYy[1]) then
+  begin
+    Tmp := SYy;
+    SYy := STz;
+    STz := Tmp;
+  end;
+  if STm[Length(STm)] = ',' then
+    STm := Copy(STm, 1, Length(STm) - 1);
+  Tm := SplitOn(STm, ':');
+  if Length(Tm) = 2 then
+  begin
+    SThh := Tm[0];
+    STmm := Tm[1];
+    STss := '0';
+  end
+  else if Length(Tm) = 3 then
+  begin
+    SThh := Tm[0];
+    STmm := Tm[1];
+    STss := Tm[2];
+  end
+  else if (Length(Tm) = 1) and (Pos('.', Tm[0]) > 0) then
+  begin
+    Tm := SplitOn(Tm[0], '.');
+    if Length(Tm) = 2 then
+    begin
+      SThh := Tm[0];
+      STmm := Tm[1];
+      STss := '0';
+    end
+    else if Length(Tm) = 3 then
+    begin
+      SThh := Tm[0];
+      STmm := Tm[1];
+      STss := Tm[2];
+    end
+    else
+      Exit;
+  end
+  else
+    Exit;
+  { int(yy) and the others; '' is a ValueError, and the empty yy of the
+    dummy tz too }
+  if SYy = '' then
+    Exit;
+  if not (PyInt(SYy, Yy) and PyInt(SDd, Dd) and PyInt(SThh, Thh) and
+    PyInt(STmm, Tmm) and PyInt(STss, Tss)) then
+    Exit;
+  Mm := Mi;
+  { Check for a yy specified in two-digit format, and assume the more
+    recent century. }
+  if Yy < 100 then
+  begin
+    if Yy > 68 then
+      Inc(Yy, 1900)
+    else
+      Inc(Yy, 2000);
+  end;
+  STz := UpperAscii(STz);
+  K := IndexOf(TzNames, STz);
+  if K >= 0 then
+  begin
+    HasTz := True;
+    TzOffset := TzValues[K];
+  end
+  else
+  begin
+    HasTz := PyIntEx(STz, TzOffset, Overflow);
+    { datetime would fail with OverflowError }
+    if Overflow then
+      Exit;
+    { Convert a timezone offset into seconds; -0700 is -25200. Note:
+      -0000 is a special case meaning "UTC but no known tz". }
+    if HasTz and (TzOffset = 0) and StartsWith(STz, '-') then
+      HasTz := False;
+  end;
+  if HasTz and (TzOffset <> 0) then
+  begin
+    if TzOffset < 0 then
+    begin
+      TzSign := -1;
+      TzOffset := -TzOffset;
+    end
+    else
+      TzSign := 1;
+    { tzoffset // 100 and % 100 of a positive number }
+    if TzOffset > High(Int64) div 3600 then
+      Exit;
+    TzOffset := TzSign * ((TzOffset div 100) * 3600 +
+      (TzOffset mod 100) * 60);
+  end;
+  Result := True;
+end;
+
+function ParseDateToDateTime(const Data: string; out Seconds: Int64;
+  out HasTz: Boolean; out TzOffset: Integer): Boolean;
+var
+  Yy, Mm, Dd, Thh, Tmm, Tss, Tz: Int64;
+begin
+  Result := False;
+  Seconds := 0;
+  TzOffset := 0;
+  if not ParseDateTz(EncodeText(Data), Yy, Mm, Dd, Thh, Tmm, Tss, HasTz,
+    Tz) then
+    Exit;
+  { datetime(*dtuple[:6]) checks its fields }
+  if (Yy < 1) or (Yy > 9999) or (Dd < 1) or
+    (Dd > DaysInMonth(Yy, Mm)) or (Thh < 0) or (Thh > 23) or (Tmm < 0) or
+    (Tmm > 59) or (Tss < 0) or (Tss > 59) then
+    Exit;
+  { timezone(timedelta(seconds=tz)) is strictly within a day }
+  if HasTz and ((Tz <= -86400) or (Tz >= 86400)) then
+    Exit;
+  TzOffset := Tz;
+  Seconds := DaysFromCivil(Yy, Mm, Dd) * 86400 + Thh * 3600 + Tmm * 60 +
+    Tss;
+  Result := True;
+end;
+
+{ ---- HTTPServer ---- }
+
+procedure THTTPServer.InitAttributes;
+begin
+  inherited InitAttributes;
+  { Seems to make sense in testing environment }
+  AllowReuseAddress := True;
+end;
+
+procedure THTTPServer.ServerBind;
+begin
+  inherited ServerBind;
+  FServerName := GetFqdn(ServerAddress.Host);
+  FServerPort := ServerAddress.Port;
+end;
+
+procedure TThreadingHTTPServer.InitAttributes;
+begin
+  inherited InitAttributes;
+  DaemonThreads := True;
+end;
+
+class function TThreadingHTTPServer.Concurrency: TServerConcurrency;
+begin
+  Result := scThreading;
+end;
+
+{ ---- BaseHTTPRequestHandler ---- }
+
+procedure TBaseHTTPRequestHandler.InitAttributes;
+begin
+  inherited InitAttributes;
+  { The Python system version, truncated to its first component. }
+  FSysVersion := 'FreePascal/' + {$I %FPCVERSION%};
+  { The server software version. You may want to override this. The
+    format is multiple whitespace-separated strings, where each string is
+    of the form name[/version]. }
+  FServerVersion := 'BaseHTTP/' + HttpServerVersion;
+  FErrorMessageFormat := DEFAULT_ERROR_MESSAGE;
+  FErrorContentType := DEFAULT_ERROR_CONTENT_TYPE;
+  { The default request version. This only affects responses up until
+    the point where the request line is parsed, so it mainly decides what
+    the client gets back when sending a malformed request line. Most web
+    servers default to HTTP 0.9, i.e. don't send a status line. }
+  FDefaultRequestVersion := 'HTTP/0.9';
+  { The version of the HTTP protocol we support. Set this to HTTP/1.1 to
+    enable automatic keepalive }
+  FProtocolVersion := 'HTTP/1.0';
+end;
+
+destructor TBaseHTTPRequestHandler.Destroy;
+begin
+  FHeaders.Free;
+  inherited Destroy;
+end;
+
+procedure TBaseHTTPRequestHandler.WriteError(const Text: string);
+begin
+  Write(ErrOutput, Text);
+  Flush(ErrOutput);
+end;
+
+function TBaseHTTPRequestHandler.ParseRequest: Boolean;
+var
+  Raw: RawByteString;
+  Words, VersionNumber: TStringArray;
+  Version, BaseVersionNumber, Conntype, Expect: string;
+  Major, Minor: Int64;
+  I: Integer;
+  Bad: Boolean;
+begin
+  Result := False;
+  { set in case of error on the first line }
+  FCommand := '';
+  FRequestVersion := FDefaultRequestVersion;
+  Version := FDefaultRequestVersion;
+  FCloseConnection := True;
+  Raw := FRawRequestLine;
+  while (Raw <> '') and (Raw[Length(Raw)] in [#13, #10]) do
+    SetLength(Raw, Length(Raw) - 1);
+  FRequestLine := Latin1Text(Raw);
+  Words := Latin1Words(Raw);
+  for I := 0 to High(Words) do
+    Words[I] := Latin1Text(Words[I]);
+  if Length(Words) = 0 then
+    Exit;
+
+  if Length(Words) >= 3 then
+  begin
+    { Enough to determine protocol version }
+    Version := Words[High(Words)];
+    Bad := not StartsWith(Version, 'HTTP/');
+    Major := 0;
+    Minor := 0;
+    if not Bad then
+    begin
+      BaseVersionNumber := Copy(Version, 6, MaxInt);
+      VersionNumber := SplitOn(BaseVersionNumber, '.');
+      { RFC 2145 section 3.1 says there can be only one "." and
+          - major and minor numbers MUST be treated as separate integers;
+          - HTTP/2.4 is a lower version than HTTP/2.13, which in turn is
+            lower than HTTP/12.3;
+          - Leading zeros MUST be ignored by recipients. }
+      Bad := Length(VersionNumber) <> 2;
+      { non digit in http version; the digits of str.isdigit() beyond
+        ASCII fail in int() all the same }
+      if not Bad then
+        for I := 0 to 1 do
+          if (VersionNumber[I] = '') or
+            (Length(VersionNumber[I]) > 10) or
+            not PyInt(VersionNumber[I], Major) or
+            (Pos('_', VersionNumber[I]) > 0) or
+            (VersionNumber[I][1] in ['+', '-']) then
+            Bad := True;
+      if not Bad then
+      begin
+        PyInt(VersionNumber[0], Major);
+        PyInt(VersionNumber[1], Minor);
+      end;
+    end;
+    if Bad then
+    begin
+      SendError(400, 'Bad request version (' + PythonReprStr(Version) + ')');
+      Exit;
+    end;
+    if ((Major > 1) or ((Major = 1) and (Minor >= 1))) and
+      (FProtocolVersion >= 'HTTP/1.1') then
+      FCloseConnection := False;
+    if Major >= 2 then
+    begin
+      SendError(505, 'Invalid HTTP version (' + BaseVersionNumber + ')');
+      Exit;
+    end;
+    FRequestVersion := Version;
+  end;
+
+  if not ((Length(Words) >= 2) and (Length(Words) <= 3)) then
+  begin
+    SendError(400, 'Bad request syntax (' + PythonReprStr(FRequestLine) +
+      ')');
+    Exit;
+  end;
+  if Length(Words) = 2 then
+  begin
+    FCloseConnection := True;
+    if Words[0] <> 'GET' then
+    begin
+      SendError(400, 'Bad HTTP/0.9 request type (' +
+        PythonReprStr(Words[0]) + ')');
+      Exit;
+    end;
+  end;
+  FCommand := Words[0];
+  FPath := Words[1];
+
+  { gh-87389: The purpose of replacing '//' with '/' is to protect
+    against open redirect attacks possibly triggered if the path starts
+    with '//' because http clients treat //path as an absolute URI without
+    scheme (similar to http://path) rather than a path. }
+  if StartsWith(FPath, '//') then
+  begin
+    I := 1;
+    while (I <= Length(FPath)) and (FPath[I] = '/') do
+      Inc(I);
+    { Reduce to a single / }
+    FPath := '/' + Copy(FPath, I, MaxInt);
+  end;
+
+  { Examine the headers and look for a Connection directive. }
+  FreeAndNil(FHeaders);
+  try
+    FHeaders := ParseHeaders(RFile);
+  except
+    on E: EHTTPLineTooLong do
+    begin
+      SendError(431, 'Line too long', E.Message);
+      Exit;
+    end;
+    on E: EHTTPException do
+    begin
+      SendError(431, 'Too many headers', E.Message);
+      Exit;
+    end;
+  end;
+
+  Conntype := LowerAscii(FHeaders.Get('Connection', ''));
+  if Conntype = 'close' then
+    FCloseConnection := True
+  else if (Conntype = 'keep-alive') and (FProtocolVersion >= 'HTTP/1.1')
+  then
+    FCloseConnection := False;
+  { Examine the headers and look for an Expect directive }
+  Expect := FHeaders.Get('Expect', '');
+  if (LowerAscii(Expect) = '100-continue') and
+    (FProtocolVersion >= 'HTTP/1.1') and
+    (FRequestVersion >= 'HTTP/1.1') then
+    if not HandleExpect100 then
+      Exit;
+  Result := True;
+end;
+
+function TBaseHTTPRequestHandler.HandleExpect100: Boolean;
+begin
+  SendResponseOnly(100);
+  EndHeaders;
+  Result := True;
+end;
+
+procedure TBaseHTTPRequestHandler.HandleOneRequest;
+var
+  Line: TByteArray;
+  Name: string;
+  M: TMethod;
+begin
+  try
+    Line := RFile.ReadLine(65537);
+    FRawRequestLine := StrOf(Line);
+    if Length(FRawRequestLine) > 65536 then
+    begin
+      FRequestLine := '';
+      FRequestVersion := '';
+      FCommand := '';
+      SendError(414);
+      Exit;
+    end;
+    if FRawRequestLine = '' then
+    begin
+      FCloseConnection := True;
+      Exit;
+    end;
+    if not ParseRequest then
+      { An error code has been sent, just exit }
+      Exit;
+    Name := 'do_' + FCommand;
+    M.Code := nil;
+    if Length(Name) <= 255 then
+      M.Code := MethodAddress(Name);
+    { getattr() tells the case of a name, MethodAddress does not }
+    if (M.Code <> nil) and (MethodName(M.Code) <> Name) then
+      M.Code := nil;
+    if M.Code = nil then
+    begin
+      SendError(501, 'Unsupported method (' + PythonReprStr(FCommand) + ')');
+      Exit;
+    end;
+    M.Data := Self;
+    TDoMethod(M)();
+    { actually send the response if not already done. }
+    WFile.Flush;
+  except
+    on E: EPyTimeoutError do
+    begin
+      { a read or a write timed out. Discard this connection }
+      LogError('Request timed out: ' + ExceptionRepr(E));
+      FCloseConnection := True;
+    end;
+  end;
+end;
+
+procedure TBaseHTTPRequestHandler.Handle;
+begin
+  FCloseConnection := True;
+  HandleOneRequest;
+  while not FCloseConnection do
+    HandleOneRequest;
+end;
+
+procedure TBaseHTTPRequestHandler.SendError(Code: Integer);
+begin
+  SendErrorEx(Code, False, '', False, '');
+end;
+
+procedure TBaseHTTPRequestHandler.SendError(Code: Integer;
+  const Message: string);
+begin
+  SendErrorEx(Code, True, Message, False, '');
+end;
+
+procedure TBaseHTTPRequestHandler.SendError(Code: Integer;
+  const Message, Explain: string);
+begin
+  SendErrorEx(Code, True, Message, True, Explain);
+end;
+
+procedure TBaseHTTPRequestHandler.SendErrorEx(Code: Integer;
+  HasMessage: Boolean; const Message: string; HasExplain: Boolean;
+  const Explain: string);
+var
+  ShortMsg, LongMsg, Msg, Expl, Content: string;
+  Body: RawByteString;
+begin
+  if not Responses(Code, ShortMsg, LongMsg) then
+  begin
+    ShortMsg := '???';
+    LongMsg := '???';
+  end;
+  if HasMessage then
+    Msg := Message
+  else
+    Msg := ShortMsg;
+  if HasExplain then
+    Expl := Explain
+  else
+    Expl := LongMsg;
+  LogError(Format('code %d, message %s', [Code, Msg]));
+  SendResponse(Code, Msg);
+  SendHeader('Connection', 'close');
+
+  { Message body is omitted for cases described in:
+     - RFC7230: 3.3. 1xx, 204(No Content), 304(Not Modified)
+     - RFC7231: 6.3.6. 205(Reset Content) }
+  Body := '';
+  if (Code >= 200) and (Code <> 204) and (Code <> 205) and (Code <> 304) then
+  begin
+    { HTML encode to prevent Cross Site Scripting attacks (see bug
+      #1100201) }
+    Content := FormatErrorMessage(FErrorMessageFormat, Code,
+      HtmlEscape(Msg, False), HtmlEscape(Expl, False));
+    Body := Content;
+    SendHeader('Content-Type', FErrorContentType);
+    SendHeader('Content-Length', IntToStr(Length(Body)));
+  end;
+  EndHeaders;
+
+  if (FCommand <> 'HEAD') and (Body <> '') then
+    WFile.Write(BytesOf(Body));
+end;
+
+procedure TBaseHTTPRequestHandler.SendResponse(Code: Integer);
+begin
+  LogRequest(Code);
+  DoSendResponseOnly(Code, False, '');
+  SendHeader('Server', VersionString);
+  SendHeader('Date', DateTimeString);
+end;
+
+procedure TBaseHTTPRequestHandler.SendResponse(Code: Integer;
+  const Message: string);
+begin
+  LogRequest(Code);
+  DoSendResponseOnly(Code, True, Message);
+  SendHeader('Server', VersionString);
+  SendHeader('Date', DateTimeString);
+end;
+
+procedure TBaseHTTPRequestHandler.SendResponseOnly(Code: Integer);
+begin
+  DoSendResponseOnly(Code, False, '');
+end;
+
+procedure TBaseHTTPRequestHandler.SendResponseOnly(Code: Integer;
+  const Message: string);
+begin
+  DoSendResponseOnly(Code, True, Message);
+end;
+
+procedure TBaseHTTPRequestHandler.AddHeaderLine(const Line: string);
+begin
+  if not FHasHeadersBuffer then
+  begin
+    FHeadersBuffer := nil;
+    FHasHeadersBuffer := True;
+  end;
+  SetLength(FHeadersBuffer, Length(FHeadersBuffer) + 1);
+  FHeadersBuffer[High(FHeadersBuffer)] := EncodeText(Line);
+end;
+
+procedure TBaseHTTPRequestHandler.DoSendResponseOnly(Code: Integer;
+  HasMessage: Boolean; const Message: string);
+var
+  Msg, LongMsg: string;
+begin
+  if FRequestVersion <> 'HTTP/0.9' then
+  begin
+    Msg := Message;
+    if not HasMessage then
+      if not Responses(Code, Msg, LongMsg) then
+        Msg := '';
+    AddHeaderLine(Format('%s %d %s'#13#10, [FProtocolVersion, Code, Msg]));
+  end;
+end;
+
+procedure TBaseHTTPRequestHandler.SendHeader(const Keyword, Value: string);
+begin
+  if FRequestVersion <> 'HTTP/0.9' then
+    AddHeaderLine(Keyword + ': ' + Value + #13#10);
+
+  if LowerAscii(Keyword) = 'connection' then
+    if LowerAscii(Value) = 'close' then
+      FCloseConnection := True
+    else if LowerAscii(Value) = 'keep-alive' then
+      FCloseConnection := False;
+end;
+
+procedure TBaseHTTPRequestHandler.SendHeader(const Keyword: string;
+  Value: Int64);
+begin
+  SendHeader(Keyword, IntToStr(Value));
+end;
+
+procedure TBaseHTTPRequestHandler.EndHeaders;
+var
+  Name: string;
+begin
+  if FRequestVersion <> 'HTTP/0.9' then
+  begin
+    if not FHasHeadersBuffer then
+    begin
+      Name := ClassName;
+      if (Length(Name) > 1) and (Name[1] = 'T') then
+        Delete(Name, 1, 1);
+      raise EPyAttributeError.CreateFmt(
+        '''%s'' object has no attribute ''_headers_buffer''', [Name]);
+    end;
+    SetLength(FHeadersBuffer, Length(FHeadersBuffer) + 1);
+    FHeadersBuffer[High(FHeadersBuffer)] := #13#10;
+    FlushHeaders;
+  end;
+end;
+
+procedure TBaseHTTPRequestHandler.FlushHeaders;
+var
+  All: RawByteString;
+  I: Integer;
+begin
+  if FHasHeadersBuffer then
+  begin
+    All := '';
+    for I := 0 to High(FHeadersBuffer) do
+      All := All + FHeadersBuffer[I];
+    WFile.Write(BytesOf(All));
+    FHeadersBuffer := nil;
+  end;
+end;
+
+procedure TBaseHTTPRequestHandler.LogRequest(const Code: string;
+  const Size: string);
+begin
+  LogMessage(Format('"%s" %s %s', [FRequestLine, Code, Size]));
+end;
+
+procedure TBaseHTTPRequestHandler.LogRequest(Code: Integer;
+  const Size: string);
+begin
+  LogRequest(IntToStr(Code), Size);
+end;
+
+procedure TBaseHTTPRequestHandler.LogError(const Message: string);
+begin
+  LogMessage(Message);
+end;
+
+procedure TBaseHTTPRequestHandler.LogMessage(const Message: string);
+begin
+  WriteError(Format('%s - - [%s] %s'#10, [AddressString, LogDateTimeString,
+    TranslateControl(Message)]));
+end;
+
+function TBaseHTTPRequestHandler.VersionString: string;
+begin
+  Result := FServerVersion + ' ' + FSysVersion;
+end;
+
+function TBaseHTTPRequestHandler.DateTimeString: string;
+begin
+  Result := DateTimeString(TimeNow);
+end;
+
+function TBaseHTTPRequestHandler.DateTimeString(Timestamp: Double): string;
+begin
+  Result := FormatDateGmt(Timestamp);
+end;
+
+function TBaseHTTPRequestHandler.LogDateTimeString: string;
+var
+  Y, M, D, HH, MM, SS, MS: Word;
+begin
+  DecodeDateTime(Now, Y, M, D, HH, MM, SS, MS);
+  Result := Format('%.2d/%3s/%.4d %.2d:%.2d:%.2d',
+    [D, MonthName[M], Y, HH, MM, SS]);
+end;
+
+function TBaseHTTPRequestHandler.AddressString: string;
+begin
+  Result := ClientAddress.Host;
+end;
+
+class function TBaseHTTPRequestHandler.Responses(Code: Integer;
+  out ShortMsg, LongMsg: string): Boolean;
+var
+  Entry: THttpStatusEntry;
+begin
+  Result := HttpStatusByCode(Code, Entry);
+  if Result then
+  begin
+    ShortMsg := Entry.Phrase;
+    LongMsg := Entry.Description;
+  end
+  else
+  begin
+    ShortMsg := '';
+    LongMsg := '';
+  end;
+end;
+
+{ ---- SimpleHTTPRequestHandler ---- }
+
+function HostPath: TPathLib;
+begin
+  {$IFDEF WINDOWS}
+  Result := NtPathLib;
+  {$ELSE}
+  Result := PosixPathLib;
+  {$ENDIF}
+end;
+
+function PathJoin(const A, B: string): string;
+var
+  P: TPathLib;
+begin
+  P := HostPath;
+  try
+    Result := P.Join([A, B]);
+  finally
+    P.Free;
+  end;
+end;
+
+{ os.path.isdir, isfile and islink: False after an OSError }
+function StatMode(const APath: string; Follow: Boolean;
+  out Mode: Int64): Boolean;
+begin
+  try
+    if Follow then
+      Mode := OsStat(APath).st_mode
+    else
+      Mode := OsLstat(APath).st_mode;
+    Result := True;
+  except
+    on E: EPyOSError do
+      Result := False;
+    on E: EPyValueError do
+      Result := False;
+  end;
+end;
+
+function IsDirPath(const APath: string): Boolean;
+var
+  Mode: Int64;
+begin
+  Result := StatMode(APath, True, Mode) and ((Mode and $F000) = $4000);
+end;
+
+function IsFilePath(const APath: string): Boolean;
+var
+  Mode: Int64;
+begin
+  Result := StatMode(APath, True, Mode) and ((Mode and $F000) = $8000);
+end;
+
+function IsLinkPath(const APath: string): Boolean;
+var
+  Mode: Int64;
+begin
+  Result := StatMode(APath, False, Mode) and ((Mode and $F000) = $A000);
+end;
+
+{ urllib.parse.unquote(s, errors='surrogatepass'), and unquote(s) after a
+  UnicodeDecodeError }
+function UnquotePath(const S: string): string;
+begin
+  try
+    Result := Unquote(S, 'utf-8', 'strict');
+  except
+    on E: EUrlParseError do
+      Result := Unquote(S);
+  end;
+end;
+
+procedure TSimpleHTTPRequestHandler.InitAttributes;
+begin
+  inherited InitAttributes;
+  ServerVersion := 'SimpleHTTP/' + HttpServerVersion;
+  FIndexPages := TStringArray.Create('index.html', 'index.htm');
+  SetExtension('.gz', 'application/gzip');
+  SetExtension('.Z', 'application/octet-stream');
+  SetExtension('.bz2', 'application/x-bzip2');
+  SetExtension('.xz', 'application/x-xz');
+end;
+
+procedure TSimpleHTTPRequestHandler.Setup;
+begin
+  if FDirectory = '' then
+    FDirectory := OsGetcwd;
+  inherited Setup;
+end;
+
+procedure TSimpleHTTPRequestHandler.SetExtension(const Ext,
+  MimeType: string);
+var
+  I: Integer;
+begin
+  for I := 0 to High(FExtKeys) do
+    if FExtKeys[I] = Ext then
+    begin
+      FExtValues[I] := MimeType;
+      Exit;
+    end;
+  SetLength(FExtKeys, Length(FExtKeys) + 1);
+  SetLength(FExtValues, Length(FExtValues) + 1);
+  FExtKeys[High(FExtKeys)] := Ext;
+  FExtValues[High(FExtValues)] := MimeType;
+end;
+
+function TSimpleHTTPRequestHandler.FindExtension(const Ext: string;
+  out MimeType: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(FExtKeys) do
+    if FExtKeys[I] = Ext then
+    begin
+      MimeType := FExtValues[I];
+      Exit(True);
+    end;
+  MimeType := '';
+  Result := False;
+end;
+
+procedure TSimpleHTTPRequestHandler.do_GET;
+var
+  F: TBinaryIOBase;
+begin
+  { Serve a GET request. }
+  F := SendHead;
+  if F <> nil then
+    try
+      CopyFile(F, WFile);
+    finally
+      F.Close;
+      F.Free;
+    end;
+end;
+
+procedure TSimpleHTTPRequestHandler.do_HEAD;
+var
+  F: TBinaryIOBase;
+begin
+  { Serve a HEAD request. }
+  F := SendHead;
+  if F <> nil then
+  begin
+    F.Close;
+    F.Free;
+  end;
+end;
+
+function TSimpleHTTPRequestHandler.SendHead: TBinaryIOBase;
+var
+  APath, Index, CType, Ims: string;
+  Parts, NewParts: TSplitResult;
+  F: TBinaryIOBase;
+  Fs: TOsStatResult;
+  I: Integer;
+  Found, HasTz: Boolean;
+  ImsSecs, LastModif: Int64;
+  TzOffset: Integer;
+begin
+  Result := nil;
+  APath := TranslatePath(FPath);
+  if IsDirPath(APath) then
+  begin
+    Parts := UrlSplit(FPath);
+    if not EndsWith(Parts.Path, '/') then
+    begin
+      { redirect browser - doing basically what apache does }
+      SendResponse(301);
+      NewParts := Parts;
+      NewParts.Path := Parts.Path + '/';
+      SendHeader('Location', UrlUnsplit(NewParts));
+      SendHeader('Content-Length', '0');
+      EndHeaders;
+      Exit;
+    end;
+    Found := False;
+    for I := 0 to High(FIndexPages) do
+    begin
+      Index := PathJoin(APath, FIndexPages[I]);
+      if IsFilePath(Index) then
+      begin
+        APath := Index;
+        Found := True;
+        Break;
+      end;
+    end;
+    if not Found then
+      Exit(ListDirectory(APath));
+  end;
+  CType := GuessType(APath);
+  { check for trailing "/" which should return 404. See Issue17324
+    The test for this was added in test_httpserver.py
+    However, some OS platforms accept a trailingSlash as a filename
+    See discussion on python-dev and Issue34711 regarding
+    parsing and rejection of filenames with a trailing slash }
+  if EndsWith(APath, '/') then
+  begin
+    SendError(404, 'File not found');
+    Exit;
+  end;
+  try
+    F := OpenBinary(APath, 'rb');
+  except
+    on E: EPyOSError do
+    begin
+      SendError(404, 'File not found');
+      Exit;
+    end;
+  end;
+
+  try
+    Fs := OsFstat(F.Fileno);
+    { Use browser cache if possible }
+    if FHeaders.Contains('If-Modified-Since') and
+      not FHeaders.Contains('If-None-Match') then
+    begin
+      { compare If-Modified-Since and time of last file modification }
+      Ims := FHeaders.Get('If-Modified-Since');
+      if ParseDateToDateTime(Ims, ImsSecs, HasTz, TzOffset) then
+        { obsolete format with no timezone, cf.
+          https://tools.ietf.org/html/rfc7231#section-7.1.1.1 }
+        if not HasTz or (TzOffset = 0) then
+        begin
+          { compare to UTC datetime of last modification; remove
+            microseconds, like in If-Modified-Since }
+          LastModif := UtcSeconds(Fs.st_mtime);
+          if LastModif <= ImsSecs then
+          begin
+            SendResponse(304);
+            EndHeaders;
+            F.Close;
+            F.Free;
+            Exit;
+          end;
+        end;
+    end;
+
+    SendResponse(200);
+    SendHeader('Content-type', CType);
+    SendHeader('Content-Length', IntToStr(Fs.st_size));
+    SendHeader('Last-Modified', DateTimeString(Fs.st_mtime));
+    EndHeaders;
+    Result := F;
+  except
+    F.Close;
+    F.Free;
+    raise;
+  end;
+end;
+
+function TSimpleHTTPRequestHandler.ListDirectory(
+  const APath: string): TBinaryIOBase;
+var
+  List, Keys, R: TStringArray;
+  I, J: Integer;
+  Tmp, Displaypath, Enc, Title, Name, Fullname, Displayname, Linkname,
+    Encoded: string;
+  F: TBytesIO;
+begin
+  Result := nil;
+  try
+    List := OsListdir(APath);
+  except
+    on E: EPyOSError do
+    begin
+      SendError(404, 'No permission to list directory');
+      Exit;
+    end;
+  end;
+  { list.sort(key=lambda a: a.lower()), which is stable }
+  SetLength(Keys, Length(List));
+  for I := 0 to High(List) do
+    Keys[I] := PyStrLower(List[I]);
+  for I := 1 to High(List) do
+  begin
+    J := I;
+    while (J > 0) and (Keys[J - 1] > Keys[J]) do
+    begin
+      Tmp := Keys[J - 1];
+      Keys[J - 1] := Keys[J];
+      Keys[J] := Tmp;
+      Tmp := List[J - 1];
+      List[J - 1] := List[J];
+      List[J] := Tmp;
+      Dec(J);
+    end;
+  end;
+  R := nil;
+  Displaypath := UnquotePath(FPath);
+  Displaypath := HtmlEscape(Displaypath, False);
+  { sys.getfilesystemencoding() }
+  Enc := 'utf-8';
+  Title := 'Directory listing for ' + Displaypath;
+  R := Concat(R, TStringArray.Create('<!DOCTYPE HTML>', '<html lang="en">',
+    '<head>', '<meta charset="' + Enc + '">',
+    '<title>' + Title + '</title>'#10'</head>',
+    '<body>'#10'<h1>' + Title + '</h1>', '<hr>'#10'<ul>'));
+  for I := 0 to High(List) do
+  begin
+    Name := List[I];
+    Fullname := PathJoin(APath, Name);
+    Displayname := Name;
+    Linkname := Name;
+    { Append / for directories or @ for symbolic links }
+    if IsDirPath(Fullname) then
+    begin
+      Displayname := Name + '/';
+      Linkname := Name + '/';
+    end;
+    if IsLinkPath(Fullname) then
+      { Note: a link to a directory displays with @ and links with / }
+      Displayname := Name + '@';
+    SetLength(R, Length(R) + 1);
+    R[High(R)] := Format('<li><a href="%s">%s</a></li>',
+      [Quote(Linkname), HtmlEscape(Displayname, False)]);
+  end;
+  SetLength(R, Length(R) + 1);
+  R[High(R)] := '</ul>'#10'<hr>'#10'</body>'#10'</html>'#10;
+  Encoded := '';
+  for I := 0 to High(R) do
+  begin
+    if I > 0 then
+      Encoded := Encoded + #10;
+    Encoded := Encoded + R[I];
+  end;
+  F := TBytesIO.Create;
+  F.Write(BytesOf(Encoded));
+  F.Seek(0);
+  SendResponse(200);
+  SendHeader('Content-type', 'text/html; charset=' + Enc);
+  SendHeader('Content-Length', IntToStr(Length(Encoded)));
+  EndHeaders;
+  Result := F;
+end;
+
+function TSimpleHTTPRequestHandler.TranslatePath(const APath: string): string;
+var
+  P, Word: string;
+  Words: TStringArray;
+  TrailingSlash: Boolean;
+  I: Integer;
+  Posix, Host: TPathLib;
+begin
+  { abandon query parameters }
+  P := APath;
+  I := Pos('?', P);
+  if I > 0 then
+    P := Copy(P, 1, I - 1);
+  I := Pos('#', P);
+  if I > 0 then
+    P := Copy(P, 1, I - 1);
+  { Don't forget explicit trailing slash when normalizing. Issue17324 }
+  TrailingSlash := EndsWith(RStripSpace(P), '/');
+  P := UnquotePath(P);
+  Posix := PosixPathLib;
+  Host := HostPath;
+  try
+    P := Posix.NormPath(P);
+    Words := SplitOn(P, '/');
+    P := FDirectory;
+    for I := 0 to High(Words) do
+    begin
+      Word := Words[I];
+      if Word = '' then
+        Continue;
+      if (Host.DirName(Word) <> '') or (Word = '.') or (Word = '..') then
+        { Ignore components that are not a simple file/directory name }
+        Continue;
+      P := Host.Join([P, Word]);
+    end;
+  finally
+    Posix.Free;
+    Host.Free;
+  end;
+  if TrailingSlash then
+    P := P + '/';
+  Result := P;
+end;
+
+procedure TSimpleHTTPRequestHandler.CopyFile(Source,
+  OutputFile: TBinaryIOBase);
+var
+  Buf: TByteArray;
+begin
+  { shutil.copyfileobj(source, outputfile) }
+  repeat
+    Buf := Source.Read(COPY_BUFSIZE);
+    if Buf = nil then
+      Break;
+    OutputFile.Write(Buf);
+  until False;
+end;
+
+function TSimpleHTTPRequestHandler.GuessType(const APath: string): string;
+var
+  Posix: TPathLib;
+  Ext: string;
+  Guess: string;
+begin
+  Posix := PosixPathLib;
+  try
+    Ext := Posix.SplitExt(APath).Tail;
+  finally
+    Posix.Free;
+  end;
+  if FindExtension(Ext, Result) then
+    Exit;
+  Ext := PyStrLower(Ext);
+  if FindExtension(Ext, Result) then
+    Exit;
+  Guess := GuessTypeOnly(APath);
+  if Guess <> '' then
+    Exit(Guess);
+  Result := 'application/octet-stream';
+end;
+
+end.

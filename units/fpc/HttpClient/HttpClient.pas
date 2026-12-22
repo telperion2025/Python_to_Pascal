@@ -418,6 +418,14 @@ function IsBadStatusLine(E: Exception): Boolean;
 { _create_https_context(http_version) }
 function CreateHttpsContext(HttpVersion: Integer): TSSLContext;
 
+{ str(b, 'iso-8859-1'), as UTF-8 text; http.server uses it too }
+function Latin1Text(const S: RawByteString): string;
+{ the code points of UTF-8 text; a byte that is not part of a character
+  is the surrogate of surrogateescape }
+function CodePoints(const S: string): TIntArray;
+{ s.encode('latin-1') or s.encode('ascii'), strict }
+function EncodeText(const S: string; Ascii: Boolean = False): RawByteString;
+
 implementation
 
 uses

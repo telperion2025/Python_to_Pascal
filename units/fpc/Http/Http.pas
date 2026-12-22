@@ -3,10 +3,10 @@ unit Http;
 { Http - Pascal port of CPython 3.12 http package subsets:
   http/__init__.py (HTTPStatus, HTTPMethod) and http/cookies.py
   (CookieError, Morsel, BaseCookie, SimpleCookie). http.client is the
-  HttpClient unit.
+  HttpClient unit, http.server the HttpServer unit.
 
   Documented gaps:
-  - http.server and http.cookiejar are not here.
+  - http.cookiejar is not here.
   - Cookie attribute values set from ints (expires,
     max-age) format like CPython; other attribute values
     are strings. Flag attributes parsed as True read back
