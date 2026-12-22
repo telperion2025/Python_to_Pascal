@@ -1967,7 +1967,7 @@ var
 begin
   Last := 0;
   for I := 1 to Length(Path) do
-    if Path[I] = '/' {$IFDEF WINDOWS} or (Path[I] = '\') or
+    if (Path[I] = '/') {$IFDEF WINDOWS} or (Path[I] = '\') or
       ((Path[I] = ':') and (I = 2)) {$ENDIF} then
       Last := I;
   Result := Copy(Path, Last + 1, Length(Path));
