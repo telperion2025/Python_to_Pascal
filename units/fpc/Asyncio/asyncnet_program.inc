@@ -553,6 +553,9 @@ begin
     end;
   end;
   Result := MaskDigits(Result, 'fd=', 'N', False);
+  { OpenSSL 3.2 and later have another text for this error }
+  Result := StringReplace(Result, '[SSL] record layer failure',
+    '[SSL: WRONG_VERSION_NUMBER] wrong version number', [rfReplaceAll]);
   Result := MaskDigits(Result, 'pid=', 'N', False);
   Result := MaskDigits(Result, '<Process ', 'N', False);
   Result := MaskDigits(Result, ' at 0x', '', True);
@@ -1493,6 +1496,9 @@ begin
           SOCK_STREAM);
         for I := 0 to High(Infos) do
         begin
+          { some systems have localhost twice in their hosts file }
+          if Pos(AddrRepr(Infos[I].Addr), Res) > 0 then
+            Continue;
           if I > 0 then
             Res := Res + ' ';
           Res := Res + AddrRepr(Infos[I].Addr);

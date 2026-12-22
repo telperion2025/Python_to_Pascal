@@ -55,6 +55,17 @@ begin
   Handler.Free;
 end;
 
+{ Windows takes a write of any length at once when it can, so whether a
+  protocol is asked to pause depends on the system }
+function Portable(const Log: string): string;
+begin
+  Result := Log;
+  {$IFNDEF UNIX}
+  Result := StringReplace(Result, #10'pause'#10'resume'#10, #10,
+    [rfReplaceAll]);
+  {$ENDIF}
+end;
+
 { test_Asyncio net N runs one program and shows its log }
 procedure TestNetPrograms;
 var
@@ -85,7 +96,7 @@ begin
     end;
     if ParamCount > 1 then
       WriteLn(Source, #10, Got);
-    CheckStr(NET_STEPS[I].R, Got, 'net ' + IntToStr(I) + ' ' +
+    CheckStr(Portable(NET_STEPS[I].R), Portable(Got), 'net ' + IntToStr(I) + ' ' +
       Copy(Source, 1, 60));
   end;
   Logger.RemoveHandler(Handler);

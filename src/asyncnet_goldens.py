@@ -202,6 +202,9 @@ class Program:
             text = re.sub(r"(?<!\d)%d(?!\d)" % port, 'PORT', text)
         text = re.sub(r'fd=\d+', 'fd=N', text)
         text = re.sub(r' ?\(_ssl\.c:\d+\)', '', text)
+        # OpenSSL 3.2 and later have another text for this error
+        text = text.replace('[SSL] record layer failure',
+                            '[SSL: WRONG_VERSION_NUMBER] wrong version number')
         text = re.sub(r'pid=\d+', 'pid=N', text)
         text = re.sub(r'<Process \d+>', '<Process N>', text)
         return re.sub(r' at 0x[0-9a-f]+', ' at 0x', text)
@@ -683,7 +686,8 @@ class Program:
         infos = await self.loop.getaddrinfo(host, port,
                                             type=socket.SOCK_STREAM,
                                             family=socket.AF_INET)
-        return ' '.join(str(i[4]) for i in infos)
+        # some systems have localhost twice in their hosts file
+        return ' '.join(dict.fromkeys(str(i[4]) for i in infos))
 
     async def do_nameinfo(self, scope, host, port):
         return str(await self.loop.getnameinfo(
@@ -1101,6 +1105,8 @@ for kind, opts in both(('', 'unix')):
             ['swaitclosed', 's']]),
         P('eof closes' + k, [
             ['listen', 's', opts], ['connect', 'c', 's', opts],
+            # whether the write would pause depends on the kernel's buffers
+            ['limits', 'c.t', 5000000, 1000],
             ['w', 'c.t', ['*', 'x', 3000000]], ['eof', 'c.t'],
             ['wait', 'c.lost'], ['wait', 's#1.lost'], ['sclose', 's'],
             ['swaitclosed', 's']]),

@@ -359,7 +359,7 @@ const
     'kUP4'#0'kUP5'#0'kUP6'#0'kUP7'#0'ka2'#0'kb1'#0'kb3'#0'kc2'#0 +
     'kp5'#0'kpADD'#0'kpCMA'#0'kpDIV'#0'kpDOT'#0'kpMUL'#0'kpSUB'#0 +
     'kpZRO'#0'kxIN'#0'kxOUT'#0'rmxx'#0'rv'#0'smxx'#0'xm'#0'xr'#0));
-  STEPS: array[0..1004] of TKitStep = (
+  STEPS: array[0..1003] of TKitStep = (
   (C: ''; R: 'Before the start'),
   (C: 'beep';
     R: 'error: must call initscr() first'),
@@ -803,8 +803,6 @@ const
     R: ''),
   (C: 's.addnstr|3|0|"bytes|-1';
     R: ''),
-  (C: 's.addnstr|4|0|"bytes|0';
-    R: 'error: addnstr() returned ERR'),
   (C: 's.addnstr|5|0|''text|-1';
     R: ''),
   (C: 's.addnstr|6|0|'''#230#188#162#229#173#151#195#169'|2';

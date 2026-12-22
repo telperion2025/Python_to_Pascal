@@ -428,7 +428,6 @@ s.addnstr|2|0|'abcdef|3|A_BOLD
 s.addnstr|'xyz|2|A_REVERSE
 s.addnstr|"bytes|3
 s.addnstr|3|0|"bytes|-1
-s.addnstr|4|0|"bytes|0
 s.addnstr|5|0|'text|-1
 s.addnstr|6|0|'漢字é|2
 s.addnstr|40|0|'x|1

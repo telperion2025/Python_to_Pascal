@@ -946,9 +946,9 @@ const
     '[main]'#10'closing False'#10'[s#1]'#10'made'#10'data b''x'''#10 +
     'eof'#10'lost None'),
   (C: '{"title":"eof closes","main":[["listen","s",{}],["connect","c' +
-    '","s",{}],["w","c.t",["*","x",3000000]],["eof","c.t"],["wait"' +
-    ',"c.lost"],["wait","s#1.lost"],["sclose","s"],["swaitclosed",' +
-    '"s"]]}';
+    '","s",{}],["limits","c.t",5000000,1000],["w","c.t",["*","x",3' +
+    '000000]],["eof","c.t"],["wait","c.lost"],["wait","s#1.lost"],' +
+    '["sclose","s"],["swaitclosed","s"]]}';
     R: '[c]'#10'made'#10'eof'#10'lost None'#10'[s#1]'#10'made'#10 +
     'data <3000000 bytes, crc f0e94f8f>'#10'eof'#10'lost None'),
   (C: '{"title":"start_tls","main":[["serve","s","h",{}],["open","c"' +
@@ -994,12 +994,12 @@ const
     '[main]'#10'closing False'#10'[s#1]'#10'made'#10'data b''x'''#10 +
     'eof'#10'lost None'),
   (C: '{"title":"eof closes unix","main":[["listen","s",{"unix":1}],' +
-    '["connect","c","s",{"unix":1}],["w","c.t",["*","x",3000000]],' +
-    '["eof","c.t"],["wait","c.lost"],["wait","s#1.lost"],["sclose"' +
-    ',"s"],["swaitclosed","s"]],"posix":1}';
-    R: '[c]'#10'made'#10'pause'#10'resume'#10'eof'#10'lost None'#10 +
-    '[s#1]'#10'made'#10'data <3000000 bytes, crc f0e94f8f>'#10'eof' +
-    #10'lost None'),
+    '["connect","c","s",{"unix":1}],["limits","c.t",5000000,1000],' +
+    '["w","c.t",["*","x",3000000]],["eof","c.t"],["wait","c.lost"]' +
+    ',["wait","s#1.lost"],["sclose","s"],["swaitclosed","s"]],"pos' +
+    'ix":1}';
+    R: '[c]'#10'made'#10'eof'#10'lost None'#10'[s#1]'#10'made'#10 +
+    'data <3000000 bytes, crc f0e94f8f>'#10'eof'#10'lost None'),
   (C: '{"title":"start_tls unix","main":[["serve","s","h",{"unix":1}' +
     '],["open","c","s",{"unix":1}],["w","c.w","STARTTLS\n"],["rl",' +
     '"c.r"],["starttls","c.w",false,{"tls":"1","server_hostname":"' +
