@@ -1,480 +1,715 @@
 program test_Os;
 
-{ Console test runner for Os. Expected values from
-  real CPython 3.12 os probed 2026-12-13 over
-  temporary-directory operation scripts.
+{ Console test runner for Os. Replays the sessions of src/os_goldens.py
+  (recorded from CPython 3.12 os: os_goldens_posix.inc on Linux,
+  os_goldens_nt.inc on a GitHub Windows runner) in a fresh directory
+  per case and compares every op result. OSCASE=n runs case n alone.
   Exits 0 on success, 1 on failure. }
+
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, BaseUnix, PyTypes, StringX, Os, Stat;
-var Acc, Summ: string;
-var PassCount, FailCount: Integer;
-var Fd: Integer;
-var B: TByteArray;
-var Entries: TScandirEntryArray;
-var Names: TStringArray;
-function HexOf(const B: TByteArray): string;
-const H: string = '0123456789abcdef';
-var J: Integer;
+
+uses
+  SysUtils, Classes, PyTypes, PyErrors, StringX, OsPath, Os;
+
+{$IFDEF WINDOWS}
+{$I os_goldens_nt.inc}
+{$ELSE}
+{$I os_goldens_posix.inc}
+{$ENDIF}
+
+const
+  {$IFDEF WINDOWS}
+  BIN = O_BINARY;
+  {$ELSE}
+  BIN = 0;
+  {$ENDIF}
+
+var
+  Root: string;
+  PassCount, FailCount: Integer;
+
+function PL: TPathLib;
 begin
-  Result := '';
-  for J := 0 to High(B) do
-    Result := Result + H[(B[J] shr 4) + 1] + H[(B[J] and 15) + 1];
+  {$IFDEF WINDOWS}
+  Result := NtPathLib;
+  {$ELSE}
+  Result := PosixPathLib;
+  {$ENDIF}
 end;
-function StrBytesOf(const S: string): TByteArray;
-var J: Integer;
+
+function Split(const S: string; C: Char): TStringArray;
+var
+  N, I, Start: Integer;
 begin
   Result := nil;
-  SetLength(Result, System.Length(S));
-  for J := 1 to System.Length(S) do Result[J-1] := Byte(S[J]);
-end;
-function ErrCat(E: Exception): string;
-var En: Integer;
-begin
-  if E is EOsOSError then
-  begin
-    En := EOsOSError(E).ErrCode;
-    case En of
-      2: Result := 'FileNotFoundError ' + E.Message;
-      17: Result := 'FileExistsError ' + E.Message;
-      20: Result := 'NotADirectoryError ' + E.Message;
-      21: Result := 'IsADirectoryError ' + E.Message;
-      13, 1: Result := 'PermissionError ' + E.Message;
-    else
-      Result := 'OSError ' + E.Message;
+  N := 0;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = C) then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := Copy(S, Start, I - Start);
+      Inc(N);
+      Start := I + 1;
     end;
-  end
-  else if E is EOsValueError then Result := 'ValueError ' + E.Message
-  else if E is EOsKeyError then Result := 'KeyError ' + E.Message
-  else Result := 'Other ' + E.ClassName + ' ' + E.Message;
 end;
-procedure Chk(const Got, Exp: string);
+
+function Oct(V: Int64): string;
 begin
-  if Got <> Exp then
+  if V = 0 then
+    Exit('0');
+  Result := '';
+  while V > 0 do
   begin
-    Inc(FailCount);
-    WriteLn('FAIL');
-    WriteLn(' exp=[', Exp, ']');
-    WriteLn(' got=[', Got, ']');
+    Result := Chr(Ord('0') + (V and 7)) + Result;
+    V := V shr 3;
+  end;
+end;
+
+function ParseOct(const S: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 1 to Length(S) do
+    Result := Result * 8 + Ord(S[I]) - Ord('0');
+end;
+
+function B(X: Boolean): string;
+begin
+  if X then
+    Result := '1'
+  else
+    Result := '0';
+end;
+
+function ErrText(E: Exception): string;
+begin
+  if E is EPyError then
+    Result := 'ERR ' + EPyError(E).PyName + ': ' + E.Message
+  else
+    Result := 'ERR ' + E.ClassName + ': ' + E.Message;
+end;
+
+function ErrName(E: Exception): string;
+begin
+  if E is EPyError then
+    Result := 'E:' + EPyError(E).PyName
+  else
+    Result := 'E:' + E.ClassName;
+end;
+
+procedure SortStrings(var A: TStringArray);
+var
+  I, J: Integer;
+  T: string;
+begin
+  for I := 1 to High(A) do
+  begin
+    T := A[I];
+    J := I - 1;
+    while (J >= 0) and (A[J] > T) do
+    begin
+      A[J + 1] := A[J];
+      Dec(J);
+    end;
+    A[J + 1] := T;
+  end;
+end;
+
+function JoinS(const A: array of string; const Sep: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + Sep;
+    Result := Result + A[I];
+  end;
+end;
+
+function ToBytes(const S: string): TByteArray;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  if S <> '' then
+    Move(S[1], Result[0], Length(S));
+end;
+
+function FromBytes(const A: TByteArray): string;
+begin
+  SetLength(Result, Length(A));
+  if Length(A) > 0 then
+    Move(A[0], Result[1], Length(A));
+end;
+
+function FlagsOf(const S: string): Integer;
+var
+  I: Integer;
+begin
+  Result := BIN;
+  for I := 1 to Length(S) do
+    case S[I] of
+      'r': Result := Result or O_RDONLY;
+      'w': Result := Result or O_WRONLY;
+      '+': Result := Result or O_RDWR;
+      'c': Result := Result or O_CREAT;
+      't': Result := Result or O_TRUNC;
+      'x': Result := Result or O_EXCL;
+      'a': Result := Result or O_APPEND;
+    end;
+end;
+
+function BitsToDouble(const S: string): Double;
+var
+  I: Int64;
+begin
+  I := StrToInt64(S);
+  Move(I, Result, SizeOf(Result));
+end;
+
+{ the generator's rmtree }
+procedure RmTree(const P: string);
+var
+  St: TOsStatResult;
+  Names: TStringArray;
+  N: string;
+  IsDir: Boolean;
+begin
+  try
+    St := OsLstat(P);
+  except
+    on EPyOSError do
+      Exit;
+  end;
+  IsDir := (St.st_mode and $F000) = $4000;
+  {$IFDEF WINDOWS}
+  if (St.st_file_attributes and $400) <> 0 then
+    IsDir := False;
+  {$ENDIF}
+  if IsDir then
+  begin
+    Names := OsListdir(P);
+    for N in Names do
+      RmTree(PL.Join([P, N]));
+    OsChmod(P, $1C0);
+    OsRmdir(P);
   end
   else
-    Inc(PassCount);
-end;
-
-function SortedStrs(const A: TStringArray): TStringArray;
-var I, J: Integer; Tmp: string;
-begin
-  Result := System.Copy(A);
-  for I := 1 to High(Result) do
   begin
-    Tmp := Result[I];
-    J := I - 1;
-    while (J >= 0) and (Result[J] > Tmp) do
-    begin
-      Result[J + 1] := Result[J];
-      Dec(J);
-    end;
-    Result[J + 1] := Tmp;
+    if (St.st_mode and $F000) <> $A000 then
+      OsChmod(P, $180);
+    OsRemove(P);
   end;
 end;
-function BoolDigit(B: Boolean): string;
-begin if B then Result := '1' else Result := '0'; end;
-function BoolI(B: Boolean): Integer;
-begin if B then Result := 1 else Result := 0; end;
-function EnvKeysFiltered: string;
-var KS: TStringArray; I: Integer; Tmp: string;
+
+type
+  TSession = class
+    SlotNames: TStringList;
+    SlotFds: array of Integer;
+    WalkErrs: TStringList;
+    constructor Create;
+    destructor Destroy; override;
+    function Fd(const Name: string): Integer;
+    procedure SetFd(const Name: string; AFd: Integer);
+    procedure CloseAll;
+    procedure OnWalkError(E: EPyOSError);
+    function Walk(const A: TStringArray): string;
+    function Sd(const P: string): string;
+    function Run(const Op: TStringArray): string;
+    function DoOp(const K: string; const A: TStringArray): string;
+  end;
+
+constructor TSession.Create;
 begin
-  KS := OsEnviron.Keys;
-  Result := '';
-  for I := 0 to High(KS) do
-    if Copy(KS[I], 1, 5) = 'XYZZY' then
-    begin
-      if Result <> '' then Result := Result + '|';
-      Result := Result + KS[I];
-    end;
-  { sort simple bubble }
-  KS := SortedStrs(KS);
-  Result := '';
-  for I := 0 to High(KS) do
-    if Copy(KS[I], 1, 5) = 'XYZZY' then
-    begin
-      if Result <> '' then Result := Result + '|';
-      Result := Result + KS[I];
-    end;
-  Tmp := Result;
-end;
-function BoolStr(B: Boolean): string;
-begin
-  if B then Result := 'True' else Result := 'False';
+  SlotNames := TStringList.Create;
+  WalkErrs := TStringList.Create;
 end;
 
-function ScandirRepr(const EntriesIn: TScandirEntryArray): string;
-var I, J: Integer; Tmp: TScandirEntry;
-  Entries: TScandirEntryArray;
+destructor TSession.Destroy;
 begin
-  Entries := System.Copy(EntriesIn);
-  for I := 1 to High(Entries) do
-  begin
-    Tmp := Entries[I];
-    J := I - 1;
-    while (J >= 0) and (Entries[J].Name > Tmp.Name) do
-    begin
-      Entries[J + 1] := Entries[J];
-      Dec(J);
-    end;
-    Entries[J + 1] := Tmp;
-  end;
-  Result := '[';
-  for I := 0 to High(Entries) do
-  begin
-    if I > 0 then Result := Result + ', ';
-    Result := Result + '(' + PythonReprStr(Entries[I].Name) + ', ' +
-      BoolStr(OsScandirIsFile(Entries[I])) + ', ' +
-      BoolStr(OsScandirIsDir(Entries[I])) + ', ' +
-      BoolStr(OsScandirIsSymlink(Entries[I])) + ', ' +
-      BoolStr(Entries[I].Ino > 0) + ')';
-  end;
-  Result := Result + ']';
+  SlotNames.Free;
+  WalkErrs.Free;
+  inherited Destroy;
 end;
 
-procedure CleanWorkdir;
-var Names: TStringArray; I: Integer;
+function TSession.Fd(const Name: string): Integer;
+var
+  I: Integer;
 begin
+  I := SlotNames.IndexOf(Name);
+  if I < 0 then
+    raise EPyKeyError.Create(PythonReprStr(Name));
+  Result := SlotFds[I];
+end;
+
+procedure TSession.SetFd(const Name: string; AFd: Integer);
+var
+  I: Integer;
+begin
+  I := SlotNames.IndexOf(Name);
+  if I < 0 then
+  begin
+    SlotNames.Add(Name);
+    SetLength(SlotFds, SlotNames.Count);
+    I := SlotNames.Count - 1;
+  end;
+  SlotFds[I] := AFd;
+end;
+
+procedure TSession.CloseAll;
+var
+  I: Integer;
+begin
+  for I := 0 to SlotNames.Count - 1 do
+    try
+      OsClose(SlotFds[I]);
+    except
+      on EPyOSError do ;
+    end;
+  SlotNames.Clear;
+  SlotFds := nil;
+end;
+
+procedure TSession.OnWalkError(E: EPyOSError);
+begin
+  WalkErrs.Add(ErrText(E));
+end;
+
+function TSession.Walk(const A: TStringArray): string;
+var
+  W: TOsWalk;
+  TopDown, Prune, Ok: Boolean;
+  DirPath, Parent: string;
+  Dirs, Files: TStringList;
+  Got, Paths, Errs, Dn, Fn: TStringArray;
+  I, J, N: Integer;
+
+  function Sorted(L: TStringList): string;
+  var
+    X: TStringArray;
+    K: Integer;
+  begin
+    X := nil;
+    SetLength(X, L.Count);
+    for K := 0 to L.Count - 1 do
+      X[K] := L[K];
+    SortStrings(X);
+    Result := JoinS(X, ',');
+  end;
+
+begin
+  TopDown := A[1] = '1';
+  Prune := A[2] = '1';
+  WalkErrs.Clear;
+  Got := nil;
+  Paths := nil;
+  N := 0;
+  W := TOsWalk.Create(A[0], TopDown, @OnWalkError);
+  try
+    while W.Next(DirPath, Dirs, Files) do
+    begin
+      SetLength(Got, N + 1);
+      SetLength(Paths, N + 1);
+      Got[N] := DirPath + ':' + Sorted(Dirs) + ':' + Sorted(Files);
+      Paths[N] := DirPath;
+      Inc(N);
+      if Prune then
+        for I := Dirs.Count - 1 downto 0 do
+          if Copy(Dirs[I], 1, 1) = 'x' then
+            Dirs.Delete(I);
+    end;
+  finally
+    W.Free;
+  end;
+  Ok := True;
+  for I := 0 to N - 1 do
+  begin
+    Parent := PL.DirName(Paths[I]);
+    J := -1;
+    for J := 0 to N - 1 do
+      if Paths[J] = Parent then
+        Break;
+    if (J < N) and (Paths[J] = Parent) then
+      if (TopDown and (J > I)) or (not TopDown and (J < I)) then
+        Ok := False;
+  end;
+  SortStrings(Got);
+  Errs := nil;
+  SetLength(Errs, WalkErrs.Count);
+  for I := 0 to WalkErrs.Count - 1 do
+    Errs[I] := WalkErrs[I];
+  SortStrings(Errs);
+  Dn := Got;
+  Fn := Errs;
+  Result := JoinS(Dn, ';');
+  if Length(Fn) > 0 then
+  begin
+    if Result <> '' then
+      Result := Result + ';';
+    Result := Result + JoinS(Fn, ';');
+  end;
+  if N + Length(Fn) > 0 then
+    Result := Result + ';ord=' + B(Ok)
+  else
+    Result := ';ord=' + B(Ok);
+end;
+
+function TSession.Sd(const P: string): string;
+var
+  E: TOsDirEntryArray;
+  Names, Lines: TStringArray;
+  I, J: Integer;
+  LsV, FsV: string;
+  Ent: TOsDirEntry;
+
+  function CallB(K: Integer): string;
+  begin
+    try
+      case K of
+        0: Result := B(OsEntryIsDir(Ent));
+        1: Result := B(OsEntryIsFile(Ent));
+        2: Result := B(OsEntryIsSymlink(Ent));
+        3: Result := B(OsEntryIsDir(Ent, False));
+      else
+        Result := B(OsEntryIsFile(Ent, False));
+      end;
+    except
+      on X: Exception do
+        Result := ErrName(X);
+    end;
+  end;
+
+begin
+  E := OsScandir(P);
   Names := nil;
-  SetLength(Names, 6);
-  Names[0] := 'fdfile';
-  Names[1] := 'sub/f.txt';
-  Names[2] := 'sub/g.txt';
-  Names[3] := 'sub/ln';
-  Names[4] := 'sub/hard';
-  Names[5] := 'sub/nope';
+  SetLength(Names, Length(E));
+  for I := 0 to High(E) do
+    Names[I] := E[I].Name;
+  SortStrings(Names);
+  Lines := nil;
+  SetLength(Lines, Length(Names));
   for I := 0 to High(Names) do
-    SysUtils.DeleteFile(Names[I]);
-  try OsRmdir('sub'); except on E: Exception do ; end;
-end;
-procedure AddLog(const S: string);
-begin
-  if Acc <> '' then Acc := Acc + #10;
-  Acc := Acc + S;
-end;
-procedure ErrLog(E: Exception);
-begin
-  AddLog('ERR ' + ErrCat(E));
-end;
-procedure WriteFileBytes(const Name: string; const B: TByteArray);
-var FS: TFileStream;
-begin
-  FS := TFileStream.Create(Name, fmCreate or fmShareDenyNone);
-  try
-    if System.Length(B) > 0 then FS.Write(B[0], System.Length(B));
-  finally
-    FS.Free;
-  end;
-end;
-function ReadFileBytes(const Name: string): TByteArray;
-var FS: TFileStream; N: Int64;
-begin
-  Result := nil;
-  FS := TFileStream.Create(Name, fmOpenRead or fmShareDenyNone);
-  try
-    N := FS.Size;
-    if N > 0 then
-    begin
-      SetLength(Result, N);
-      FS.Read(Result[0], N);
-    end;
-  finally
-    FS.Free;
-  end;
-end;
-function ReprList(const A: TStringArray): string;
-var J: Integer;
-begin
-  Result := '[';
-  for J := 0 to High(A) do
   begin
-    if J > 0 then Result := Result + ', ';
-    Result := Result + PythonReprStr(A[J]);
+    for J := 0 to High(E) do
+      if E[J].Name = Names[I] then
+        Ent := E[J];
+    try
+      LsV := Oct(OsEntryStat(Ent, False).st_mode and $F000);
+    except
+      on X: Exception do
+        LsV := ErrName(X);
+    end;
+    try
+      FsV := Oct(OsEntryStat(Ent).st_mode and $F000);
+    except
+      on X: Exception do
+        FsV := ErrName(X);
+    end;
+    Lines[I] := Ent.Name + '|' + Ent.Path + '|' + CallB(0) + '|' +
+      CallB(1) + '|' + CallB(2) + '|' + CallB(3) + '|' + CallB(4) + '|' +
+      LsV + '|' + FsV + '|' + OsEntryRepr(Ent);
   end;
-  Result := Result + ']';
+  Result := JoinS(Lines, ';');
 end;
 
+function TSession.Run(const Op: TStringArray): string;
+var
+  A: TStringArray;
 begin
-  CleanWorkdir;
-  Acc := '';
-  CleanWorkdir;
-  Acc := '';
+  A := Copy(Op, 1, Length(Op) - 1);
   try
-    OsEnviron.SetEnv('XYZZY_A', 'one');
-    AddLog('setenv ok');
-  except on E: Exception do ErrLog(E);
+    Result := DoOp(Op[0], A);
+  except
+    on E: Exception do
+      Result := ErrText(E);
   end;
+end;
+
+function TSession.DoOp(const K: string; const A: TStringArray): string;
+var
+  F, F2, R: Integer;
+  St: TOsStatResult;
+  Names: TStringArray;
+  V: string;
+  L1, L2: TStringArray;
+begin
+  Result := 'ok';
+  if K = 'w' then
+  begin
+    F := OsOpen(A[0], FlagsOf('wct'), $1B6);
+    try
+      Result := IntToStr(OsWrite(F, ToBytes(A[1])));
+    finally
+      OsClose(F);
+    end;
+  end
+  else if K = 'cat' then
+  begin
+    F := OsOpen(A[0], FlagsOf('r'));
+    try
+      Result := FromBytes(OsRead(F, 1000));
+    finally
+      OsClose(F);
+    end;
+  end
+  else if K = 'mkdir' then
+  begin
+    if Length(A) > 1 then
+      OsMkdir(A[0], ParseOct(A[1]))
+    else
+      OsMkdir(A[0]);
+  end
+  else if K = 'makedirs' then
+    OsMakedirs(A[0], $1FF, A[1] = '1')
+  else if K = 'rmdir' then
+    OsRmdir(A[0])
+  else if K = 'removedirs' then
+    OsRemovedirs(A[0])
+  else if K = 'remove' then
+    OsRemove(A[0])
+  else if K = 'unlink' then
+    OsUnlink(A[0])
+  else if K = 'rename' then
+    OsRename(A[0], A[1])
+  else if K = 'replace' then
+    OsReplace(A[0], A[1])
+  else if K = 'renames' then
+    OsRenames(A[0], A[1])
+  else if K = 'link' then
+    OsLink(A[0], A[1])
+  else if K = 'symlink' then
+    OsSymlink(A[0], A[1], A[2] = '1')
+  else if K = 'readlink' then
+    Result := OsReadlink(A[0])
+  else if K = 'ls' then
+  begin
+    Names := OsListdir(A[0]);
+    SortStrings(Names);
+    Result := JoinS(Names, ',');
+  end
+  else if K = 'sd' then
+    Result := Sd(A[0])
+  else if K = 'st' then
+  begin
+    St := OsStat(A[0], A[1] = '1');
+    Result := 'mode=' + Oct(St.st_mode);
+    if (St.st_mode and $F000) <> $4000 then
+      Result := Result + Format(' size=%d nlink=%d', [St.st_size,
+        St.st_nlink]);
+  end
+  else if K = 'chmod' then
+    OsChmod(A[0], ParseOct(A[1]))
+  else if K = 'trunc' then
+    OsTruncate(A[0], StrToInt64(A[1]))
+  else if K = 'utime' then
+    OsUtimeNs(A[0], StrToInt64(A[1]), StrToInt64(A[2]))
+  else if K = 'utimef' then
+    OsUtime(A[0], BitsToDouble(A[1]), BitsToDouble(A[2]))
+  else if K = 'times' then
+  begin
+    St := OsStat(A[0]);
+    Result := Format('a=%d m=%d mi=%d', [St.st_atime_ns, St.st_mtime_ns,
+      St.st_mtime_i]);
+  end
+  else if K = 'access' then
+    Result := B(OsAccess(A[0], StrToInt(A[1])))
+  else if K = 'walk' then
+    Result := Walk(A)
+  else if K = 'exists' then
+  begin
+    try
+      OsLstat(A[0]);
+      Result := '1';
+    except
+      on EPyOSError do
+        Result := '0';
+    end;
+  end
+  else if K = 'env_set' then
+    OsEnviron.SetItem(A[0], A[1])
+  else if K = 'env_get' then
+    Result := OsEnviron.GetItem(A[0])
+  else if K = 'env_del' then
+    OsEnviron.DelItem(A[0])
+  else if K = 'env_has' then
+    Result := B(OsEnviron.Contains(A[0]))
+  else if K = 'env_default' then
+    Result := OsEnviron.SetDefault(A[0], A[1])
+  else if K = 'getenv' then
+  begin
+    if not OsGetenvHas(A[0], Result) then
+      Result := 'None';
+  end
+  else if K = 'putenv' then
+    OsPutenv(A[0], A[1])
+  else if K = 'unsetenv' then
+    OsUnsetenv(A[0])
+  else if K = 'env_keys' then
+  begin
+    L1 := OsEnviron.Keys;
+    L2 := nil;
+    for V in L1 do
+      if Copy(V, 1, 5) = 'PYOSG' then
+      begin
+        SetLength(L2, Length(L2) + 1);
+        L2[High(L2)] := V;
+      end;
+    Result := JoinS(L2, ',');
+  end
+  else if K = 'xpath' then
+  begin
+    if A[0] = #0 then
+      Result := JoinS(OsGetExecPath([], []), '|')
+    else
+      Result := JoinS(OsGetExecPath(['PATH'], [A[0]]), '|');
+  end
+  else if K = 'open' then
+    SetFd(A[0], OsOpen(A[1], FlagsOf(A[2]), $1B6))
+  else if K = 'wr' then
+    Result := IntToStr(OsWrite(Fd(A[0]), ToBytes(A[1])))
+  else if K = 'rd' then
+    Result := FromBytes(OsRead(Fd(A[0]), StrToInt(A[1])))
+  else if K = 'seek' then
+    Result := IntToStr(OsLseek(Fd(A[0]), StrToInt64(A[1]), StrToInt(A[2])))
+  else if K = 'close' then
+    OsClose(Fd(A[0]))
+  else if K = 'fsize' then
+    Result := IntToStr(OsFstat(Fd(A[0])).st_size)
+  else if K = 'fmode' then
+    Result := Oct(OsFstat(Fd(A[0])).st_mode and $F000)
+  else if K = 'ftrunc' then
+    OsFtruncate(Fd(A[0]), StrToInt64(A[1]))
+  else if K = 'inh' then
+    Result := B(OsGetInheritable(Fd(A[0])))
+  else if K = 'setinh' then
+    OsSetInheritable(Fd(A[0]), A[1] = '1')
+  else if K = 'dup' then
+  begin
+    F := Fd(A[1]);
+    SetFd(A[0], OsDup(F));
+    Result := B(OsGetInheritable(Fd(A[0])));
+  end
+  else if K = 'dup2' then
+  begin
+    F := Fd(A[0]);
+    F2 := Fd(A[1]);
+    R := OsDup2(F, F2, A[2] = '1');
+    Result := B(R = F2) + B(OsGetInheritable(F2));
+  end
+  else if K = 'pipe' then
+  begin
+    OsPipe(F, F2);
+    SetFd(A[0], F);
+    SetFd(A[1], F2);
+    Result := B(OsGetInheritable(F)) + B(OsGetInheritable(F2));
+  end
+  else if K = 'isatty' then
+    Result := B(OsIsatty(Fd(A[0])))
+  else if K = 'fsync' then
+    OsFsync(Fd(A[0]))
+  {$IFNDEF WINDOWS}
+  else if K = 'blk' then
+    Result := B(OsGetBlocking(Fd(A[0])))
+  else if K = 'setblk' then
+    OsSetBlocking(Fd(A[0]), A[1] = '1')
+  {$ENDIF}
+  else if K = 'umask' then
+    Result := Oct(OsUmask(ParseOct(A[0])))
+  else if K = 'const' then
+  begin
+    V := OsAltSep;
+    if V = '' then
+      V := 'None';
+    Result := JoinS([OsName, OsSep, V, OsCurDir, OsParDir, OsExtSep,
+      OsPathSep, PythonReprStr(OsLinesep), OsDefPath, OsDevNull], '|');
+  end
+  else if K = 'strerror' then
+    Result := OsStrerror(StrToInt(A[0]))
+  else if K = 'wsx' then
+    Result := IntToStr(OsWaitstatusToExitcode(StrToInt(A[0])))
+  else if K = 'system' then
+    Result := IntToStr(OsSystem(A[0]))
+  else if K = 'urandom' then
+    Result := IntToStr(Length(OsUrandom(StrToInt(A[0]))))
+  else if K = 'cpu' then
+    Result := B(OsCpuCount > 0)
+  else if K = 'getcwd' then
+    Result := B(OsGetcwd = Root)
+  else if K = 'chdir' then
+    OsChdir(A[0])
+  else if K = 'cdroot' then
+    OsChdir(Root)
+  else
+    raise Exception.Create('unknown op ' + K);
+end;
+
+procedure ResetCase;
+var
+  Keys: TStringArray;
+  K: string;
+begin
+  OsUmask($12);
+  OsChdir(ExcludeTrailingPathDelimiter(GetTempDir));
+  RmTree(Root);
+  OsMkdir(Root);
+  OsChdir(Root);
+  Keys := OsEnviron.Keys;
+  for K in Keys do
+    if UpperCase(Copy(K, 1, 5)) = 'PYOSG' then
+      OsEnviron.DelItem(K);
+end;
+
+procedure RunCase(I: Integer);
+var
+  Ops, Exp: TStringArray;
+  S: TSession;
+  J: Integer;
+  Got: string;
+begin
+  ResetCase;
+  Ops := Split(OsGoldenOps[I], #2);
+  Exp := Split(OsGoldenExpected[I], #2);
+  S := TSession.Create;
   try
-    OsEnviron.SetEnv('XYZZY_B', 'two');
-    AddLog('setenv ok');
-  except on E: Exception do ErrLog(E);
+    for J := 0 to High(Ops) do
+    begin
+      Got := S.Run(Split(Ops[J], #1));
+      if (J <= High(Exp)) and (Got = Exp[J]) then
+        Inc(PassCount)
+      else
+      begin
+        Inc(FailCount);
+        WriteLn('FAIL case ', I, ' op ', J, ' [',
+          StringReplace(Ops[J], #1, ' ', [rfReplaceAll]), ']');
+        if J <= High(Exp) then
+          WriteLn('  exp=[', Exp[J], ']');
+        WriteLn('  got=[', Got, ']');
+      end;
+    end;
+    S.CloseAll;
+  finally
+    S.Free;
   end;
-  try
-    if OsEnviron.GetHas('XYZZY_A', Summ) then AddLog('getenv ' + PythonReprStr(Summ)) else AddLog('getenv None');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    if OsEnviron.GetHas('XYZZY_MISSING', Summ) then AddLog('getenv ' + PythonReprStr(Summ)) else AddLog('getenv None');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('getenvd ' + PythonReprStr(OsGetenv('XYZZY_MISSING', 'dflt')));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('envcontains ' + BoolDigit(OsEnviron.Contains('XYZZY_B')));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('envkeys ' + EnvKeysFiltered);
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsEnviron.DelEnv('XYZZY_A');
-    AddLog('delenv ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('envcontains ' + BoolDigit(OsEnviron.Contains('XYZZY_A')));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsEnviron.DelEnv('XYZZY_A');
-    AddLog('delenv ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsEnviron.SetEnv('BAD=NAME', 'x');
-    AddLog('setenv ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsEnviron.SetEnv('', 'x');
-    AddLog('setenv ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  Chk(Acc, 'setenv ok' + Chr(10) + 'setenv ok' + Chr(10) + 'getenv ''one''' + Chr(10) + 'getenv None' + Chr(10) + 'getenvd ''dflt''' + Chr(10) + 'envcontains 1' + Chr(10) + 'envkeys XYZZY_A|XYZZY_B' + Chr(10) + 'delenv ok' + Chr(10) + 'envcontains 0' + Chr(10) + 'ERR KeyError ''XYZZY_A''' + Chr(10) + 'ERR ValueError illegal environment variable name' + Chr(10) + 'ERR OSError [Errno 22] Invalid argument');
-  CleanWorkdir;
-  Acc := '';
-  try
-    OsMkdir('sub');
-    AddLog('mkdir ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsMkdir('sub');
-    AddLog('mkdir ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    WriteFileBytes('sub/f.txt', StrBytesOf('hello'));
-    AddLog('writefile ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('listdir ' + ReprList(SortedStrs(OsListdir('sub'))));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('scandir ' + ScandirRepr(OsScandir('sub')));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('access ' + BoolDigit(OsAccess('sub/f.txt', R_OK)));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('access ' + BoolDigit(OsAccess('sub/f.txt', F_OK)));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsSymlink('f.txt', 'sub/ln');
-    AddLog('symlink ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('readlink ' + PythonReprStr(OsReadlink('sub/ln')));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('scandir ' + ScandirRepr(OsScandir('sub')));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsLink('sub/f.txt', 'sub/hard');
-    AddLog('link ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsRename('sub/f.txt', 'sub/g.txt');
-    AddLog('rename ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('readfile ' + HexOf(ReadFileBytes('sub/g.txt')));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsRemove('sub/hard');
-    AddLog('remove ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsRemove('sub/g.txt');
-    AddLog('remove ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsRemove('sub/ln');
-    AddLog('remove ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsRmdir('sub');
-    AddLog('rmdir ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('listdir ' + ReprList(SortedStrs(OsListdir('sub'))));
-  except on E: Exception do ErrLog(E);
-  end;
-  Chk(Acc, 'mkdir ok' + Chr(10) + 'ERR FileExistsError [Errno 17] File exists: ''sub''' + Chr(10) + 'writefile ok' + Chr(10) + 'listdir [''f.txt'']' + Chr(10) + 'scandir [(''f.txt'', True, False, False, True)]' + Chr(10) + 'access 1' + Chr(10) + 'access 1' + Chr(10) + 'symlink ok' + Chr(10) + 'readlink ''f.txt''' + Chr(10) + 'scandir [(''f.txt'', True, False, False, True), (''ln'', True, False, True, True)]' + Chr(10) + 'link ok' + Chr(10) + 'rename ok' + Chr(10) + 'readfile 68656c6c6f' + Chr(10) + 'remove ok' + Chr(10) + 'remove ok' + Chr(10) + 'remove ok' + Chr(10) + 'rmdir ok' + Chr(10) + 'ERR FileNotFoundError [Errno 2] No such file or directory: ''sub''');
-  CleanWorkdir;
-  Acc := '';
-  try OsMkdir('sub'); except on E: Exception do ; end;
-  try
-    OsChdir('sub');
-    AddLog('chdir ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('cwdend ' + BoolDigit(Copy(OsGetcwd, Length(OsGetcwd) - 3, 4) = '/sub'));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsChdir('..');
-    AddLog('chdirup ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  Chk(Acc, 'chdir ok' + Chr(10) + 'cwdend 1' + Chr(10) + 'chdirup ok');
-  OsChdir('..');
-  CleanWorkdir;
-  Acc := '';
-  try
-    AddLog(Format('ids pid=%d ppid=%d uidok=%d gidok=%d cpuok=%d', [BoolI(OsGetpid > 0), BoolI(OsGetppid > 0), BoolI(OsGetuid = OsGeteuid), BoolI(OsGetgid = OsGetegid), BoolI(OsCpuCount >= 1)]));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('urandom ' + IntToStr(System.Length(OsUrandom(16))));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('times user>=0=' + BoolDigit(OsTimes.User >= 0) + ' elapsed>0=' + BoolDigit(OsTimes.Elapsed > 0));
-  except on E: Exception do ErrLog(E);
-  end;
-  Chk(Acc, 'ids pid=1 ppid=1 uidok=1 gidok=1 cpuok=1' + Chr(10) + 'urandom 16' + Chr(10) + 'times user>=0=1 elapsed>0=1');
-  CleanWorkdir;
-  Acc := '';
-  try
-    Fd := OsOpen('fdfile', O_CREAT or O_WRONLY);
-    AddLog('open fd>=0 ' + BoolDigit(Fd >= 0));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('write ' + IntToStr(OsWrite(Fd, StrBytesOf('abcdef'))));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsClose(Fd);
-    Fd := -1;
-    AddLog('close ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('readfile ' + HexOf(ReadFileBytes('fdfile')));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    Fd := OsOpen('fdfile', O_RDONLY);
-    AddLog('open fd>=0 ' + BoolDigit(Fd >= 0));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('read ' + HexOf(OsRead(Fd, 3)));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('lseek ' + IntToStr(OsLseek(Fd, 1, SEEK_CUR)));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('read ' + HexOf(OsRead(Fd, 2)));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('lseek ' + IntToStr(OsLseek(Fd, 0, SEEK_END)));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('read ' + HexOf(OsRead(Fd, 1)));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsClose(Fd);
-    Fd := -1;
-    AddLog('close ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    Fd := OsOpen('fdfile', O_APPEND or O_WRONLY);
-    AddLog('open fd>=0 ' + BoolDigit(Fd >= 0));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('lseek ' + IntToStr(OsLseek(Fd, 0, SEEK_SET)));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('write ' + IntToStr(OsWrite(Fd, StrBytesOf('XY'))));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsClose(Fd);
-    Fd := -1;
-    AddLog('close ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('readfile ' + HexOf(ReadFileBytes('fdfile')));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    Fd := OsOpen('missing-xyz', O_RDONLY);
-    AddLog('open fd>=0 ' + BoolDigit(Fd >= 0));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsRemove('missing-xyz');
-    AddLog('remove ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    AddLog('listdir ' + ReprList(SortedStrs(OsListdir('missing-xyz'))));
-  except on E: Exception do ErrLog(E);
-  end;
-  try
-    OsMkdir('fdfile');
-    AddLog('mkdir ok');
-  except on E: Exception do ErrLog(E);
-  end;
-  Chk(Acc, 'open fd>=0 1' + Chr(10) + 'write 6' + Chr(10) + 'close ok' + Chr(10) + 'readfile 616263646566' + Chr(10) + 'open fd>=0 1' + Chr(10) + 'read 616263' + Chr(10) + 'lseek 4' + Chr(10) + 'read 6566' + Chr(10) + 'lseek 6' + Chr(10) + 'read ' + Chr(10) + 'close ok' + Chr(10) + 'open fd>=0 1' + Chr(10) + 'lseek 0' + Chr(10) + 'write 2' + Chr(10) + 'close ok' + Chr(10) + 'readfile 6162636465665859' + Chr(10) + 'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing-xyz''' + Chr(10) + 'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing-xyz''' + Chr(10) + 'ERR FileNotFoundError [Errno 2] No such file or directory: ''missing-xyz''' + Chr(10) + 'ERR FileExistsError [Errno 17] File exists: ''fdfile''');
-  CleanWorkdir;
-  WriteLn('passed: ', PassCount, ' failed: ', FailCount);
+end;
+
+var
+  I, Only: Integer;
+  Saved: string;
+begin
+  Root := PL.Join([ExcludeTrailingPathDelimiter(GetTempDir), 'osgold']);
+  Saved := OsGetcwd;
+  Only := StrToIntDef(GetEnvironmentVariable('OSCASE'), -1);
+  for I := 0 to OsGoldenCount - 1 do
+    if (Only < 0) or (Only = I) then
+      RunCase(I);
+  OsChdir(Saved);
+  RmTree(Root);
+  OsUmask($12);
+  WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then
     Halt(1);
 end.
