@@ -1209,6 +1209,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   clients are to be tested with the same pair. SocketX has a
   TStreamSocket for a TStream in the place of a socket, StringX the
   repr() and split() of bytes and int().
+- **os to solid** (2026-12-22): Os rewritten as a translation of
+  Lib/os.py (makedirs, removedirs, renames, walk, _Environ, get_exec_path,
+  _execvpe, _spawnvef) over the posixmodule functions, with a POSIX
+  backend and a Windows one (Win32 calls and the C runtime's fds, as
+  CPython's nt module uses them). 667 CPython sessions of file, fd and
+  environment ops (src/os_goldens.py), recorded on Linux and on a GitHub
+  Windows runner; root and non-root give the same results. Os is off the
+  Windows skip list.
 - **smtplib to solid** (2026-12-22): Smtplib connects by itself, with
   SMTP_SSL, STARTTLS and LMTP; goldens from CPython 3.12 against the
   scripted server. EmailAddr is new: parseaddr() and getaddresses() with
