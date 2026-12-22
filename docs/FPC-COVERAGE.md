@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 107 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 108 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 13 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 4 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 3 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -236,7 +236,7 @@ Total inventoried public module names: **212**.
 | `venv` | out of scope | — | — | not currently targeted | curated scope |
 | `warnings` | subset | solid | Warnings | filter list + _warnings.c registries (versioned) + catch recording; explicit call-site params; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `wave` | subset | solid | WaveX | Wave_read/Wave_write with nested _Chunk reads, extensible PCM, CPython exception kinds; little-endian hosts only; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `weakref` | subset | experimental | Weakref | explicit-death model: refs/callbacks/proxies/finalize/WeakKeyDictionary/WeakSet per NOTICE | units/fpc + per-unit NOTICE/header |
+| `weakref` | subset | solid | Weakref | ref/proxy/WeakMethod, WeakKeyDictionary/WeakValueDictionary/WeakSet and finalize for any TObject, whose destruction is noticed through its method table; no forwarding of members by proxies | units/fpc + per-unit NOTICE/header |
 | `webbrowser` | out of scope | — | — | not currently targeted | curated scope |
 | `winreg` | out of scope | — | — | not currently targeted | curated scope |
 | `winsound` | out of scope | — | — | not currently targeted | curated scope |
@@ -256,7 +256,6 @@ Total inventoried public module names: **212**.
 | --- | --- |
 | `gc` | counters/thresholds over a no-op collector model |
 | `importlib` | finds and reads modules; cannot execute Python |
-| `weakref` | explicit-death model (Pascal has no tracing GC) |
 | `zipimport` | finds and reads modules in zips; cannot execute Python |
 
 ## Support units

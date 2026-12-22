@@ -1285,6 +1285,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   transport. Now client.py is translated with its transports, and server.py
   is the new unit XmlRpcServer. Under them, XmlEvents translates the part of
   expat that xmlrpc uses, so that errors have the same text and position.
+- **weakref to solid** (2026-12-22): the old unit had to be told when an
+  object dies. Now a weak reference notices by itself, for objects of any
+  class, through the method table of the class. References, proxies,
+  WeakMethod, the three containers and finalize are translated from C and
+  Python.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

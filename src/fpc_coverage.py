@@ -41,7 +41,7 @@ REPO_MODULES = {
     "encodings": ("Encodings", "subset", "all 68 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc_jp/euc_kr/iso2022_jp/gb2312/gbk/big5/hz/johab); 5000 CPython goldens; other CJK codecs per NOTICE"),
     "ast": ("Ast", "subset", "lexer + recursive-descent parser subset to TJsonValue trees + ast.dump; match/type-params syntax gap per NOTICE"),
     "dataclasses": ("Dataclasses", "subset", "explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE"),
-    "weakref": ("Weakref", "subset", "explicit-death model: refs/callbacks/proxies/finalize/WeakKeyDictionary/WeakSet per NOTICE"),
+    "weakref": ("Weakref", "subset", "ref/proxy/WeakMethod, WeakKeyDictionary/WeakValueDictionary/WeakSet and finalize for any TObject, whose destruction is noticed through its method table; no forwarding of members by proxies"),
     "code": ("Code", "subset", "compile_command classification + interactive interpreter/console over injected runner per NOTICE"),
     "inspect": ("Inspect", "subset", "Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE"),
     "importlib": ("Importlib", "subset", "find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE"),
@@ -175,7 +175,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref""",
     "usable": """abc ast code
         copy copyreg dataclasses
         email
@@ -184,7 +184,7 @@ for _label, _mods in {
         sqlite3
         typing wsgiref xml""",
     "experimental": """gc importlib
-        weakref zipimport""",
+        zipimport""",
 }.items():
     for _m in _mods.split():
         MATURITY[_m] = _label
@@ -192,7 +192,6 @@ for _label, _mods in {
 # Why each experimental module is experimental (shown in the doc).
 EXPERIMENTAL_WHY = {
     "gc": "counters/thresholds over a no-op collector model",
-    "weakref": "explicit-death model (Pascal has no tracing GC)",
     "importlib": "finds and reads modules; cannot execute Python",
     "zipimport": "finds and reads modules in zips; cannot execute Python",
 }

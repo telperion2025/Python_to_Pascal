@@ -317,5 +317,6 @@ options=-Fu./units/fpc/Abc \
     -Fu$(UNITSDIR)/fcl-web \
     -Fu$(UNITSDIR)/openssl \
     -Fu$(UNITSDIR)/rtl-extra \
+    -Fu$(UNITSDIR)/rtl-generics \
     -Fu$(UNITSDIR)/rtl-objpas \
     -Fu$(UNITSDIR)/zlib
