@@ -4,7 +4,6 @@
 # support; everything not listed must build and pass on Windows.
 Os              # posix module subset over BaseUnix (fd I/O, ids, fs ops)
 SocketServer    # fork/BaseUnix socket server
-Signal          # libc signal(); Windows has only a small signal subset
 Multiprocessing # fork(2)-based processes
 Asyncio         # libc poll() for IO registration
 Ssl             # libc close/getenv/inet_pton/signal; test uses socketpair; no Windows OpenSSL provisioning

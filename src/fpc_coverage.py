@@ -52,7 +52,7 @@ REPO_MODULES = {
     "xmlrpc": ("XmlRpc", "subset", "xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE"),
     "ftplib": ("Ftplib", "subset", "FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE"),
     "stat": ("Stat", "subset", "mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE"),
-    "signal": ("Signal", "subset", "signal constants/Signals enum + disposition registry over libc signal(); deferred PollSignals invocation, no setitimer per NOTICE"),
+    "signal": ("Signal", "subset", "signalmodule.c translated: handler table, trip/check, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points"),
     "os": ("Os", "subset", "posix subset: environ/cwd/mkdir/link/scandir/access/fd-I/O/ids/urandom/times per NOTICE; no fork/exec/walk"),
     "threading": ("Threading", "subset", "Thread/Lock/RLock/Event/Condition/Semaphore/Barrier/Timer/local over FPC threads; method-pointer targets, cthreads-first per NOTICE"),
     "smtplib": ("Smtplib", "subset", "SMTP client core over stream seam (EHLO/AUTH/sendmail); no socket/TLS/LMTP backend per NOTICE"),
@@ -173,13 +173,12 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        mmap pathlib platform select selectors shutil sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
+        mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses decimal
         email
         http inspect logging
         mailbox numbers os
-        signal
         sqlite3 subprocess threading
         typing wsgiref xml""",
     "experimental": """asyncio curses ftplib gc imaplib importlib io locale

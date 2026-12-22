@@ -1121,6 +1121,16 @@ required before breadth elsewhere but may be revisited when scheduled.
   sessions on Linux. 12356/12356 checks as root and unprivileged;
   Selectors leaves the Windows skip list; select and selectors
   promoted from usable to solid.
+  **Signal depth pass 2026-12-22**: Signal retranslated from
+  signalmodule.c (handler table from the process dispositions,
+  trip_signal and PyErr_CheckSignals, signal/getsignal, raise_signal,
+  strsignal, valid_signals, alarm/pause, setitimer/getitimer with
+  ItimerError, siginterrupt, set_wakeup_fd, pthread_kill,
+  pthread_sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait) over
+  libc, plus a Windows C-runtime backend. 700 CPython 3.12.13 live
+  sessions (src/signal_goldens.py); 9378/9378 checks as root and
+  unprivileged; Signal leaves the Windows skip list; signal promoted
+  from usable to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

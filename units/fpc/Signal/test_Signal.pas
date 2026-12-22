@@ -1,207 +1,472 @@
 program test_Signal;
 
-{ Console test runner for Signal. Expected values from
-  real CPython 3.12 signal probed 2026-12-13.
-  Exits 0 on success, 1 on failure. }
+{ Golden tests for Signal: 700 scripted sessions recorded from CPython
+  3.12.13 by src/signal_goldens.py (see that script for the op
+  language), run on Linux. On Windows a host check covers the C-runtime
+  backend with CPython's Windows rules. }
+
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, BaseUnix, PyTypes, Signal;
-var Acc: string;
-var Expected: string;
-var PassCount, FailCount: Integer;
-var Seen: TIntArray;
-var D: TSignalDisposition;
-var Name: string;
-var Num, I, Rc, NN: Integer;
-var Ok: Boolean;
-var Fds: array[0..1] of Integer;
-var B: Byte;
+
+uses
+  SysUtils, PyTypes, TestKit, {$IFDEF LINUX}BaseUnix,{$ENDIF} Signal;
+
+{$IFDEF LINUX}
+{$I signal_goldens.inc}
+{$ENDIF}
+
 type
-  TRec = class
-  public
-    procedure Handle(Signum: Integer);
+  EBoom = class(Exception);
+
+  THandlers = class
+    procedure H1(Signum: Integer);
+    procedure H2(Signum: Integer);
+    procedure H3(Signum: Integer);
   end;
-procedure TRec.Handle(Signum: Integer);
-begin
-  SetLength(Seen, System.Length(Seen) + 1);
-  Seen[High(Seen)] := Signum;
-end;
-var Rec: TRec;
-function KindName(K: TSignalHandlerKind): string;
-begin
-  case K of
-    shDefault: Result := 'SIG_DFL';
-    shIgnore: Result := 'SIG_IGN';
-    shHandler: Result := 'callable';
-    shDefaultIntHandler: Result := 'default_int_handler';
-  else
-    Result := '?';
-  end;
-end;
+
+var
+  Log: string;
+  Hs: THandlers;
+
 procedure AddLog(const S: string);
 begin
-  if Acc <> '' then Acc := Acc + #10;
-  Acc := Acc + S;
+  if Log <> '' then
+    Log := Log + ' ';
+  Log := Log + S;
 end;
-function SeenRepr: string;
-var J: Integer;
+
+procedure THandlers.H1(Signum: Integer);
 begin
-  Result := '[';
-  for J := 0 to High(Seen) do
-  begin
-    if J > 0 then Result := Result + ', ';
-    Result := Result + IntToStr(Seen[J]);
-  end;
-  Result := Result + ']';
+  AddLog('h1:' + IntToStr(Signum));
 end;
-function BoolStr(B: Boolean): string;
+
+procedure THandlers.H2(Signum: Integer);
 begin
-  if B then Result := 'True' else Result := 'False';
+  AddLog('h2:' + IntToStr(Signum));
 end;
-function ErrText(E: Exception): string;
+
+procedure THandlers.H3(Signum: Integer);
 begin
-  if E is ESignalValueError then
-    Result := 'ERR ValueError ' + E.Message
-  else if E is ESignalOSError then
-    Result := 'ERR OSError ' + E.Message
-  else if E is ESignalKeyboardInterrupt then
-    Result := 'ERR KeyboardInterrupt ' + E.Message
+  AddLog('h3:' + IntToStr(Signum));
+  raise EBoom.Create('boom');
+end;
+
+function HName(const D: TSignalDisposition): string;
+var
+  M: TMethod;
+begin
+  case D.Kind of
+    shDefault: Result := 'DFL';
+    shIgnore: Result := 'IGN';
+    shDefaultIntHandler: Result := 'dih';
+    shNone: Result := 'None';
   else
-    Result := 'ERR Other ' + E.ClassName + ' ' + E.Message;
-end;
-procedure ErrLog(E: Exception);
-begin
-  if E is ESignalValueError then
-    AddLog('ERR ValueError ' + E.Message)
-  else if E is ESignalOSError then
-    AddLog('ERR OSError ' + E.Message)
-  else if E is ESignalKeyboardInterrupt then
-    AddLog('ERR KeyboardInterrupt ' + E.Message)
-  else
-    AddLog('ERR Other ' + E.ClassName + ' ' + E.Message);
-end;
-begin
-  Acc := '';
-  PassCount := 0;
-  FailCount := 0;
-  Rec := TRec.Create;
-  Seen := nil;
-  for I := 0 to NSIG - 1 do
-  begin
-    Ok := SignalNameOf(I, Name);
-    if Ok then
     begin
-      if SignalNumberOf(Name, Num) then
-        AddLog(Format('num %d %s %d', [I, Name, Num]))
+      M := TMethod(D.Handler);
+      if M.Code = Pointer(@THandlers.H1) then
+        Result := 'h1'
+      else if M.Code = Pointer(@THandlers.H2) then
+        Result := 'h2'
+      else if M.Code = Pointer(@THandlers.H3) then
+        Result := 'h3'
       else
-        AddLog(Format('num %d %s ERR', [I, Name]));
-    end
-    else
-      AddLog('num ' + IntToStr(I) + ' ERR ValueError ' + IntToStr(I) + ' is not a valid Signals');
+        Result := '?';
+    end;
   end;
-  AddLog('intkind ' + KindName(SignalGetSignal(SIG_INT).Kind));
-  AddLog('usr1kind ' + KindName(SignalGetSignal(SIG_USR1).Kind));
-  Seen := nil;
-  D := SignalSetHandler(SIG_USR1, @Rec.Handle);
-  AddLog('prev ' + KindName(D.Kind));
-  AddLog('now ' + KindName(SignalGetSignal(SIG_USR1).Kind));
-  RaiseSignal(SIG_USR1);
-  RaiseSignal(SIG_USR1);
-  NN := PollSignals;
-  AddLog('seen ' + SeenRepr);
-  D := SignalSetIgnore(SIG_USR1);
-  AddLog('prev2 callable=' + BoolStr(D.Kind = shHandler));
-  RaiseSignal(SIG_USR1);
-  NN := PollSignals;
-  AddLog('seen2 ' + SeenRepr);
-  SignalSetDefault(SIG_USR1);
-  AddLog('restored ' + KindName(SignalGetSignal(SIG_USR1).Kind));
+end;
+
+function Disp(const Tok: string): TSignalDisposition;
+begin
+  if Tok = 'DFL' then
+    Result := SignalDisposeDefault
+  else if Tok = 'IGN' then
+    Result := SignalDisposeIgnore
+  else if Tok = 'dih' then
+    Result := SignalDisposeIntHandler
+  else if Tok = 'h1' then
+    Result := SignalDisposeHandler(@Hs.H1)
+  else if Tok = 'h2' then
+    Result := SignalDisposeHandler(@Hs.H2)
+  else if Tok = 'h3' then
+    Result := SignalDisposeHandler(@Hs.H3)
+  else
+    { 'bad': a non-callable object }
+    Result := SignalDisposeNone;
+end;
+
+function TSplit(const S: string; Sep: Char): TStringArray;
+var
+  I, Start, N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = Sep) then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := Copy(S, Start, I - Start);
+      Inc(N);
+      Start := I + 1;
+    end;
+end;
+
+function Lst(const A: TIntArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ' ';
+    Result := Result + IntToStr(A[I]);
+  end;
+end;
+
+{$IFDEF LINUX}
+var
+  NbR, NbW, BlkR, BlkW: Integer;
+  MyPid: Integer;
+  MyUid: LongWord;
+
+function Ints(const S: string): TIntArray;
+var
+  T: TStringArray;
+  I, N: Integer;
+begin
+  Result := nil;
+  T := TSplit(S, ',');
+  N := 0;
+  for I := 0 to High(T) do
+    if T[I] <> '' then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := StrToInt(T[I]);
+      Inc(N);
+    end;
+end;
+
+function PyFloat(const S: string): Double;
+var
+  FS: TFormatSettings;
+begin
+  FS := DefaultFormatSettings;
+  FS.DecimalSeparator := '.';
+  Result := StrToFloat(S, FS);
+end;
+
+function F1(D: Double): string;
+var
+  FS: TFormatSettings;
+begin
+  FS := DefaultFormatSettings;
+  FS.DecimalSeparator := '.';
+  Result := FormatFloat('0.0', D, FS);
+end;
+
+function FdName(Fd: Integer): string;
+begin
+  if Fd = NbW then
+    Result := 'nb'
+  else if Fd = BlkW then
+    Result := 'blk'
+  else
+    Result := IntToStr(Fd);
+end;
+
+function FdOf(const Tok: string): Integer;
+begin
+  if Tok = 'nb' then
+    Result := NbW
+  else if Tok = 'blk' then
+    Result := BlkW
+  else
+    Result := StrToInt(Tok);
+end;
+
+function InfoOut(const I: TSigInfo): string;
+var
+  P, U, B: string;
+begin
+  if I.Pid = MyPid then
+    P := 'me'
+  else
+    P := IntToStr(I.Pid);
+  if I.Uid = MyUid then
+    U := 'me'
+  else
+    U := IntToStr(I.Uid);
+  if I.Band = Int64(QWord(LongWord(MyPid)) or (QWord(MyUid) shl 32)) then
+    B := 'me'
+  else
+    B := IntToStr(I.Band);
+  Result := Format('%d %d %d %s %s %d %s', [I.Signo, I.Code, I.Errno, P,
+    U, I.Status, B]);
+end;
+
+function Run1(const A: TStringArray): string;
+var
+  K, T: string;
+  V: TItimerValue;
+  Info: TSigInfo;
+  Buf: array[0..99] of Byte;
+  N, I: Integer;
+begin
+  K := A[0];
+  Result := 'ok';
+  if K = 'reset' then
+    Exit;
+  if K = 'sig' then
+    Exit(HName(SignalSignal(StrToInt(A[1]), Disp(A[2]))));
+  if K = 'get' then
+    Exit(HName(SignalGetSignal(StrToInt(A[1]))));
+  if K = 'raise' then
+  begin
+    RaiseSignal(StrToInt(A[1]));
+    Exit;
+  end;
+  if K = 'pkill' then
+  begin
+    SignalPthreadKill(SignalThreadSelf, StrToInt(A[1]));
+    Exit;
+  end;
+  if K = 'mask' then
+    Exit(Lst(SignalPthreadSigmask(StrToInt(A[1]), Ints(A[2]))));
+  if K = 'pending' then
+    Exit(Lst(SignalSigpending));
+  if K = 'wait' then
+    Exit(IntToStr(SignalSigwait(Ints(A[1]))));
+  if K = 'winfo' then
+    Exit(InfoOut(SignalSigwaitinfo(Ints(A[1]))));
+  if K = 'twait' then
+  begin
+    if SignalSigtimedwait(Ints(A[1]), PyFloat(A[2]), Info) then
+      Exit(InfoOut(Info))
+    else
+      Exit('None');
+  end;
+  if K = 'strsig' then
+  begin
+    if SignalStrSignal(StrToInt(A[1]), T) then
+      Exit('''' + T + '''')
+    else
+      Exit('None');
+  end;
+  if K = 'valid' then
+    Exit(Lst(SignalValidSignals));
+  if K = 'enum' then
+    Exit(SignalRepr(StrToInt(A[1])));
+  if K = 'alarm' then
+    Exit(IntToStr(SignalAlarm(StrToInt(A[1]))));
+  if K = 'setit' then
+  begin
+    V := SignalSetItimer(StrToInt(A[1]), PyFloat(A[2]), PyFloat(A[3]));
+    Exit(F1(V.Delay) + ' ' + F1(V.Interval));
+  end;
+  if K = 'getit' then
+  begin
+    V := SignalGetItimer(StrToInt(A[1]));
+    Exit(F1(V.Delay) + ' ' + F1(V.Interval));
+  end;
+  if K = 'sigint' then
+  begin
+    SignalSiginterrupt(StrToInt(A[1]), A[2] = '1');
+    Exit;
+  end;
+  if K = 'wake' then
+    Exit(FdName(SignalSetWakeupFd(FdOf(A[1]))));
+  if K = 'readwake' then
+  begin
+    N := FpRead(NbR, Buf[0], 100);
+    if N < 0 then
+      Exit('empty');
+    Result := '';
+    for I := 0 to N - 1 do
+    begin
+      if I > 0 then
+        Result := Result + ' ';
+      Result := Result + IntToStr(Buf[I]);
+    end;
+    Exit;
+  end;
+  raise Exception.Create('unknown op ' + K);
+end;
+
+function FixFdMsg(const Msg: string): string;
+var
+  T: TStringArray;
+begin
+  Result := Msg;
+  if Copy(Msg, 1, 7) = 'the fd ' then
+  begin
+    T := TSplit(Msg, ' ');
+    Result := StringReplace(Msg, ' ' + T[2] + ' ',
+      ' ' + FdName(StrToInt(T[2])) + ' ', []);
+  end;
+end;
+
+function Run(const A: TStringArray): string;
+begin
+  Log := '';
+  try
+    Result := Run1(A);
+  except
+    on E: ESignalError do
+      Result := 'ERR ' + E.PyName + ' ' + FixFdMsg(E.Message);
+    on E: EBoom do
+      Result := 'ERR RuntimeError ' + E.Message;
+    on E: Exception do
+    begin
+      WriteLn('UNEXPECTED ', E.ClassName, ': ', E.Message);
+      raise;
+    end;
+  end;
+  if Log <> '' then
+    Result := Result + ' |' + Log;
+end;
+
+const
+  SIGS: array[0..12] of Integer = (1, 2, 10, 12, 14, 15, 17, 23, 28, 34,
+    35, 40, 64);
+
+procedure Cleanup;
+var
+  P: TIntArray;
+  Info: TSigInfo;
+  I: Integer;
+begin
+  SignalSetItimer(ITIMER_REAL, 0);
+  SignalSetItimer(ITIMER_VIRTUAL, 0);
+  SignalSetItimer(ITIMER_PROF, 0);
+  SignalAlarm(0);
+  SignalSetWakeupFd(-1);
+  repeat
+    P := SignalSigpending;
+    if Length(P) = 0 then
+      Break;
+    SignalSigtimedwait(P, 0, Info);
+  until False;
+  for I := 0 to High(SIGS) do
+    if SIGS[I] = 2 then
+      SignalSignal(2, SignalDisposeIntHandler)
+    else
+      SignalSetDefault(SIGS[I]);
+  SignalPthreadSigmask(SIG_SETMASK, []);
+  FpClose(NbR);
+  FpClose(NbW);
+  FpClose(BlkR);
+  FpClose(BlkW);
+end;
+
+procedure NewPipes;
+var
+  P: TFilDes;
+begin
+  FpPipe(P);
+  NbR := P[0];
+  NbW := P[1];
+  FpFcntl(NbR, F_SETFL, FpFcntl(NbR, F_GETFL) or O_NONBLOCK);
+  FpFcntl(NbW, F_SETFL, FpFcntl(NbW, F_GETFL) or O_NONBLOCK);
+  FpPipe(P);
+  BlkR := P[0];
+  BlkW := P[1];
+end;
+
+procedure TestGoldens;
+var
+  C, J: Integer;
+  Ops, Exp, Got: TStringArray;
+begin
+  MyPid := FpGetpid;
+  MyUid := FpGetuid;
+  for C := 0 to SgGoldenCount - 1 do
+  begin
+    if (GetEnvironmentVariable('SGCASE') <> '') and
+      (IntToStr(C) <> GetEnvironmentVariable('SGCASE')) then
+      Continue;
+    Ops := TSplit(SgGoldenOps[C], #2);
+    Exp := TSplit(SgGoldenExpected[C], #2);
+    Got := nil;
+    SetLength(Got, Length(Ops));
+    NewPipes;
+    for J := 0 to High(Ops) do
+      Got[J] := Run(TSplit(Ops[J], #1));
+    Cleanup;
+    for J := 0 to High(Ops) do
+      if (J > High(Exp)) or (Got[J] <> Exp[J]) then
+      begin
+        if J <= High(Exp) then
+          CheckStr(Exp[J], Got[J], Format('golden %d op %d [%s]',
+            [C, J, StringReplace(Ops[J], #1, ' ', [rfReplaceAll])]))
+        else
+          Check(False, Format('golden %d op %d: no expected value', [C, J]));
+        Break;
+      end
+      else
+        Check(True, '');
+  end;
+  WriteLn('golden cases run: ', SgGoldenCount);
+end;
+{$ENDIF}
+
+procedure TestHost;
+var
+  T: string;
+  N: Integer;
+  Caught: Boolean;
+begin
+  { start-up state }
+  CheckStr('dih', HName(SignalGetSignal(SIG_INT)), 'SIGINT handler');
+  CheckStr('DFL', HName(SignalGetSignal(SIG_TERM)), 'SIGTERM default');
+  { a Python handler runs from raise_signal }
+  Log := '';
+  CheckStr('DFL', HName(SignalSetHandler(SIG_TERM, @Hs.H1)), 'set');
+  RaiseSignal(SIG_TERM);
+  CheckStr('h1:' + IntToStr(SIG_TERM), Log, 'handler ran');
+  CheckStr('h1', HName(SignalSetDefault(SIG_TERM)), 'restore');
+  Caught := False;
   try
     RaiseSignal(SIG_INT);
-    NN := PollSignals;
-    AddLog('int no-raise');
   except
-    on E: ESignalKeyboardInterrupt do
-      AddLog('int KeyboardInterrupt');
+    on ESignalKeyboardInterrupt do
+      Caught := True;
   end;
-  Seen := nil;
-  SignalSetHandler(SIG_INT, @Rec.Handle);
-  RaiseSignal(SIG_INT);
-  NN := PollSignals;
-  AddLog('intseen ' + SeenRepr);
-  SignalSignal(SIG_INT, SignalDisposeDefault);
+  Check(Caught, 'default_int_handler raises KeyboardInterrupt');
+  Check(SignalStrSignal(SIG_INT, T) and (T = 'Interrupt'), 'strsignal');
+  Check(SignalNumberOf('SIGTERM', N) and (N = SIG_TERM), 'number of');
+  CheckStr('<Signals.SIGINT: 2>', SignalRepr(SIG_INT), 'repr');
+  Caught := False;
   try
-    SignalSignal(999, SignalDisposeDefault);
-    AddLog('signal999 ok');
-  except on E: Exception do AddLog('signal999 ' + ErrText(E));
+    SignalGetSignal(0);
+  except
+    on E: ESignalValueError do
+      Caught := E.Message = 'signal number out of range';
   end;
+  Check(Caught, 'getsignal(0)');
+  {$IFDEF WINDOWS}
+  Caught := False;
   try
-    SignalSignal(-1, SignalDisposeDefault);
-    AddLog('signalneg ok');
-  except on E: Exception do AddLog('signalneg ' + ErrText(E));
+    SignalSetIgnore(1);
+  except
+    on E: ESignalValueError do
+      Caught := E.Message = 'invalid signal value';
   end;
-  try
-    D := SignalGetSignal(999);
-    AddLog('getsignal999 ok');
-  except on E: Exception do AddLog('getsignal999 ' + ErrText(E));
-  end;
-  try
-    SignalSignal(SIG_KILL, SignalDisposeDefault);
-    AddLog('sigkill ok');
-  except on E: Exception do AddLog('sigkill ' + ErrText(E));
-  end;
-  try
-    SignalSignal(SIG_STOP, SignalDisposeDefault);
-    AddLog('sigstop ok');
-  except on E: Exception do AddLog('sigstop ' + ErrText(E));
-  end;
-  try
-    RaiseSignal(999);
-    AddLog('raise999 ok');
-  except on E: Exception do AddLog('raise999 ' + ErrText(E));
-  end;
-  AddLog('alarm0 ' + IntToStr(SignalAlarm(0)));
-  SignalResetForTest;
-  FpPipe(Fds);
-  Rc := SignalSetWakeupFd(Fds[1]);
-  Seen := nil;
-  SignalSetHandler(SIG_USR1, @Rec.Handle);
-  RaiseSignal(SIG_USR1);
-  NN := PollSignals;
-  B := 0;
-  if FpRead(Fds[0], @B, 1) = 1 then
-    ;
-  AddLog(Format('wake prev=%d byte=%d seen=%s', [Rc, B, SeenRepr]));
-  SignalSetWakeupFd(-1);
-  SignalSetDefault(SIG_USR1);
-  FpClose(Fds[0]);
-  FpClose(Fds[1]);
-  SignalResetForTest;
-  Rec.Free;
-{$IFDEF LINUX}
-  Expected := 'num 0 ERR ValueError 0 is not a valid Signals' + Chr(10) + 'num 1 SIGHUP 1' + Chr(10) + 'num 2 SIGINT 2' + Chr(10) + 'num 3 SIGQUIT 3' + Chr(10) + 'num 4 SIGILL 4' + Chr(10) + 'num 5 SIGTRAP 5' + Chr(10) + 'num 6 SIGABRT 6' + Chr(10) + 'num 7 SIGBUS 7' + Chr(10) + 'num 8 SIGFPE 8' + Chr(10) + 'num 9 SIGKILL 9' + Chr(10) + 'num 10 SIGUSR1 10' + Chr(10) + 'num 11 SIGSEGV 11' + Chr(10) + 'num 12 SIGUSR2 12' + Chr(10) + 'num 13 SIGPIPE 13' + Chr(10) + 'num 14 SIGALRM 14' + Chr(10) + 'num 15 SIGTERM 15' + Chr(10) + 'num 16 SIGSTKFLT 16' + Chr(10) + 'num 17 SIGCHLD 17' + Chr(10) + 'num 18 SIGCONT 18' + Chr(10) + 'num 19 SIGSTOP 19' + Chr(10) + 'num 20 SIGTSTP 20' + Chr(10) + 'num 21 SIGTTIN 21' + Chr(10) + 'num 22 SIGTTOU 22' + Chr(10) + 'num 23 SIGURG 23' + Chr(10) + 'num 24 SIGXCPU 24' + Chr(10) + 'num 25 SIGXFSZ 25' + Chr(10) + 'num 26 SIGVTALRM 26' + Chr(10) + 'num 27 SIGPROF 27' + Chr(10) + 'num 28 SIGWINCH 28' + Chr(10) + 'num 29 SIGIO 29' + Chr(10) + 'num 30 SIGPWR 30' + Chr(10) + 'num 31 SIGSYS 31';
-  for I := 32 to 33 do
-    Expected := Expected + Chr(10) + 'num ' + IntToStr(I) +
-      ' ERR ValueError ' + IntToStr(I) + ' is not a valid Signals';
-  Expected := Expected + Chr(10) + 'num 34 SIGRTMIN 34';
-  for I := 35 to 63 do
-    Expected := Expected + Chr(10) + 'num ' + IntToStr(I) +
-      ' ERR ValueError ' + IntToStr(I) + ' is not a valid Signals';
-  Expected := Expected + Chr(10) + 'num 64 SIGRTMAX 64';
-  Expected := Expected + Chr(10) + 'intkind default_int_handler' + Chr(10) + 'usr1kind SIG_DFL' + Chr(10) + 'prev SIG_DFL' + Chr(10) + 'now callable' + Chr(10) + 'seen [10, 10]' + Chr(10) + 'prev2 callable=True' + Chr(10) + 'seen2 [10, 10]' + Chr(10) + 'restored SIG_DFL' + Chr(10) + 'int KeyboardInterrupt' + Chr(10) + 'intseen [2]' + Chr(10) + 'signal999 ERR ValueError signal number out of range' + Chr(10) + 'signalneg ERR ValueError signal number out of range' + Chr(10) + 'getsignal999 ERR ValueError signal number out of range' + Chr(10) + 'sigkill ERR OSError [Errno 22] Invalid argument' + Chr(10) + 'sigstop ERR OSError [Errno 22] Invalid argument' + Chr(10) + 'raise999 ERR OSError [Errno 22] Invalid argument' + Chr(10) + 'alarm0 0' + Chr(10) + 'wake prev=-1 byte=10 seen=[10]';
-{$ELSE}
-  Expected := 'num 0 ERR ValueError 0 is not a valid Signals' + Chr(10) + 'num 1 SIGHUP 1' + Chr(10) + 'num 2 SIGINT 2' + Chr(10) + 'num 3 SIGQUIT 3' + Chr(10) + 'num 4 SIGILL 4' + Chr(10) + 'num 5 SIGTRAP 5' + Chr(10) + 'num 6 SIGABRT 6' + Chr(10) + 'num 7 SIGEMT 7' + Chr(10) + 'num 8 SIGFPE 8' + Chr(10) + 'num 9 SIGKILL 9' + Chr(10) + 'num 10 SIGBUS 10' + Chr(10) + 'num 11 SIGSEGV 11' + Chr(10) + 'num 12 SIGSYS 12' + Chr(10) + 'num 13 SIGPIPE 13' + Chr(10) + 'num 14 SIGALRM 14' + Chr(10) + 'num 15 SIGTERM 15' + Chr(10) + 'num 16 SIGURG 16' + Chr(10) + 'num 17 SIGSTOP 17' + Chr(10) + 'num 18 SIGTSTP 18' + Chr(10) + 'num 19 SIGCONT 19' + Chr(10) + 'num 20 SIGCHLD 20' + Chr(10) + 'num 21 SIGTTIN 21' + Chr(10) + 'num 22 SIGTTOU 22' + Chr(10) + 'num 23 SIGIO 23' + Chr(10) + 'num 24 SIGXCPU 24' + Chr(10) + 'num 25 SIGXFSZ 25' + Chr(10) + 'num 26 SIGVTALRM 26' + Chr(10) + 'num 27 SIGPROF 27' + Chr(10) + 'num 28 SIGWINCH 28' + Chr(10) + 'num 29 SIGINFO 29' + Chr(10) + 'num 30 SIGUSR1 30' + Chr(10) + 'num 31 SIGUSR2 31' + Chr(10) + 'intkind default_int_handler' + Chr(10) + 'usr1kind SIG_DFL' + Chr(10) + 'prev SIG_DFL' + Chr(10) + 'now callable' + Chr(10) + 'seen [30, 30]' + Chr(10) + 'prev2 callable=True' + Chr(10) + 'seen2 [30, 30]' + Chr(10) + 'restored SIG_DFL' + Chr(10) + 'int KeyboardInterrupt' + Chr(10) + 'intseen [2]' + Chr(10) + 'signal999 ERR ValueError signal number out of range' + Chr(10) + 'signalneg ERR ValueError signal number out of range' + Chr(10) + 'getsignal999 ERR ValueError signal number out of range' + Chr(10) + 'sigkill ERR OSError [Errno 22] Invalid argument' + Chr(10) + 'sigstop ERR OSError [Errno 22] Invalid argument' + Chr(10) + 'raise999 ERR OSError [Errno 22] Invalid argument' + Chr(10) + 'alarm0 0' + Chr(10) + 'wake prev=-1 byte=30 seen=[30]';
-{$ENDIF}
-  if Acc <> Expected then
-  begin
-    WriteLn('MISMATCH');
-    WriteLn(' exp=[', Expected, ']');
-    WriteLn(' got=[', Acc, ']');
-    Inc(FailCount);
-  end
-  else
-    Inc(PassCount);
-  WriteLn('passed: ', PassCount, ' failed: ', FailCount);
-  if FailCount > 0 then
-    Halt(1);
+  Check(Caught, 'Windows rejects signal 1');
+  CheckStr('None', HName(SignalGetSignal(1)), 'no handler for 1');
+  CheckStr('2 4 8 11 15 21 22', Lst(SignalValidSignals), 'valid signals');
+  {$ENDIF}
+end;
+
+begin
+  Hs := THandlers.Create;
+  {$IFDEF LINUX}
+  { the interpreter's start-up: SIGPIPE and SIGXFSZ ignored }
+  FpSignal(SIGPIPE, SignalHandler(SIG_IGN));
+  FpSignal(SIGXFSZ, SignalHandler(SIG_IGN));
+  TestGoldens;
+  {$ENDIF}
+  TestHost;
+  Hs.Free;
+  Halt(TestFinish);
 end.

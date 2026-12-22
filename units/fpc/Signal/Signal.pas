@@ -1,88 +1,62 @@
 unit Signal;
 
-{ Signal - Pascal port of CPython 3.12 Lib/signal.py
-  surface: signal constants (per-platform values), the
-  Signals/Handlers enums by name/number, getsignal/signal
-  disposition management over libc signal(), raise_signal,
-  alarm, siginterrupt, set_wakeup_fd, and deferred handler
-  invocation.
+{ Signal - Free Pascal port of Python's signal module.
 
-  Deviations:
-  - Handlers are invoked only when PollSignals is called
-    (CPython runs them between bytecodes in the main
-    thread); pending handlers run in ascending signum
-    order within one poll. Handler exceptions propagate
-    out of PollSignals.
-  - pthread_kill is exposed for the current thread only
-    (the threading module is not ported); setitimer/
-    getitimer and strsignal are not ported.
-  - Initial dispositions mirror a fresh CPython process
-    (all SIG_DFL except SIGINT = default_int_handler,
-    which raises ESignalKeyboardInterrupt when polled);
-    they are tracked in this unit's registry rather than
-    queried from libc.
-  - Text is byte strings (UTF-8 assumed for str). }
+  Translated from CPython 3.12.13 Modules/signalmodule.c (with the
+  Signals/Handlers/Sigmasks enums of Lib/signal.py): the handler table
+  initialised from the process's dispositions (signal_get_set_handlers,
+  SIGINT -> default_int_handler), signal() and getsignal() with their
+  range/type/OS checks, the C-level handler (trip_signal: tripped flags
+  and the wakeup-fd byte), PyErr_CheckSignals (handlers run in signum
+  order; a raising handler leaves the rest tripped for the next check),
+  default_int_handler, raise_signal, strsignal, valid_signals, alarm,
+  pause, setitimer/getitimer with ItimerError, siginterrupt (SA_RESTART
+  via sigaction), set_wakeup_fd (fstat and non-blocking checks),
+  pthread_kill, pthread_sigmask (sigset conversion with its
+  out-of-range ValueError), sigpending, sigwait, sigwaitinfo and
+  sigtimedwait (EINTR retry with the remaining timeout, EAGAIN -> None)
+  and struct_siginfo.
+
+  Adaptations:
+  - Python handlers are method pointers (TSignalHandler); a disposition
+    record stands for the handler object: shDefault (SIG_DFL),
+    shIgnore (SIG_IGN), shHandler, shDefaultIntHandler and shNone
+    (getsignal's None; passed to SignalSignal it is the non-callable
+    case and raises TypeError).
+  - CPython runs PyErr_CheckSignals between bytecodes as well; here it
+    runs where the C code calls it (raise_signal, pthread_kill,
+    pthread_sigmask, pause, signal, the sigwait retry loops) and when the
+    program calls SignalCheckSignals. Handlers take only the signal
+    number (no frame).
+  - The handler table is set up on first use rather than at import;
+    a program that wants CPython's start-up state ignores SIGPIPE and
+    SIGXFSZ itself first (the interpreter does that, not the module).
+  - The main-thread checks are not made (the caller decides which thread
+    handles signals). A failed wakeup-fd write is dropped silently
+    instead of being reported through sys.unraisablehook.
+  - Results that Python returns as sets are ascending arrays; enum
+    members are integers with SignalName/SignalRepr for their names.
+  - System calls go through libc on Linux. On Windows the C runtime's
+    signal()/raise() are used with CPython's Windows rules (only SIGABRT,
+    SIGBREAK, SIGFPE, SIGILL, SIGINT, SIGSEGV and SIGTERM; 'invalid
+    signal value'; the handler re-installs itself), set_wakeup_fd takes a
+    socket, and alarm/pause/itimers/sigmask/sigwait are absent, as in
+    CPython. Other hosts are not supported. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
+{$IF not (defined(LINUX) or defined(WINDOWS))}
+  {$FATAL Signal supports Linux and Windows hosts}
+{$ENDIF}
+
 interface
 
 uses
-  SysUtils, Classes, PyTypes;
+  SysUtils, PyTypes;
 
-type
-  ESignalValueError = class(Exception);
-  ESignalOSError = class(Exception);
-  ESignalKeyboardInterrupt = class(Exception);
-
-{$ifdef darwin}
+{$IFDEF LINUX}
 const
-  SIG_BLOCK = 0;
-  SIG_UNBLOCK = 1;
-  SIG_SETMASK = 2;
-  SIG_DFL_NUM = 0;
-  SIG_IGN_NUM = 1;
-  NSIG = 32;
-  SIG_HUP = 1;
-  SIG_INT = 2;
-  SIG_QUIT = 3;
-  SIG_ILL = 4;
-  SIG_TRAP = 5;
-  SIG_ABRT = 6;
-  SIG_EMT = 7;
-  SIG_FPE = 8;
-  SIG_KILL = 9;
-  SIG_BUS = 10;
-  SIG_SEGV = 11;
-  SIG_SYS = 12;
-  SIG_PIPE = 13;
-  SIG_ALRM = 14;
-  SIG_TERM = 15;
-  SIG_URG = 16;
-  SIG_STOP = 17;
-  SIG_TSTP = 18;
-  SIG_CONT = 19;
-  SIG_CHLD = 20;
-  SIG_TTIN = 21;
-  SIG_TTOU = 22;
-  SIG_IO = 23;
-  SIG_XCPU = 24;
-  SIG_XFSZ = 25;
-  SIG_VTALRM = 26;
-  SIG_PROF = 27;
-  SIG_WINCH = 28;
-  SIG_INFO = 29;
-  SIG_USR1 = 30;
-  SIG_USR2 = 31;
-  SIG_IOT = 6;
-{$else}
-const
-  SIG_BLOCK = 0;
-  SIG_UNBLOCK = 1;
-  SIG_SETMASK = 2;
-  SIG_DFL_NUM = 0;
-  SIG_IGN_NUM = 1;
   NSIG = 65;
   SIG_HUP = 1;
   SIG_INT = 2;
@@ -90,6 +64,7 @@ const
   SIG_ILL = 4;
   SIG_TRAP = 5;
   SIG_ABRT = 6;
+  SIG_IOT = 6;
   SIG_BUS = 7;
   SIG_FPE = 8;
   SIG_KILL = 9;
@@ -113,16 +88,55 @@ const
   SIG_PROF = 27;
   SIG_WINCH = 28;
   SIG_IO = 29;
+  SIG_POLL = 29;
   SIG_PWR = 30;
   SIG_SYS = 31;
-  SIG_IOT = 6;
   SIG_RTMIN = 34;
   SIG_RTMAX = 64;
-{$endif}
+
+  SIG_BLOCK = 0;
+  SIG_UNBLOCK = 1;
+  SIG_SETMASK = 2;
+
+  ITIMER_REAL = 0;
+  ITIMER_VIRTUAL = 1;
+  ITIMER_PROF = 2;
+{$ENDIF}
+{$IFDEF WINDOWS}
+const
+  NSIG = 23;
+  SIG_INT = 2;
+  SIG_ILL = 4;
+  SIG_FPE = 8;
+  SIG_SEGV = 11;
+  SIG_TERM = 15;
+  SIG_BREAK = 21;
+  SIG_ABRT = 22;
+  CTRL_C_EVENT = 0;
+  CTRL_BREAK_EVENT = 1;
+{$ENDIF}
+
+  SIG_DFL_NUM = 0;
+  SIG_IGN_NUM = 1;
 
 type
+  ESignalError = class(Exception)
+  public
+    PyName: string;
+  end;
+  ESignalValueError = class(ESignalError);
+  ESignalTypeError = class(ESignalError);
+  ESignalOSError = class(ESignalError)
+  public
+    Errno: Integer;
+  end;
+  { signal.ItimerError (an OSError subclass named 'itimer_error') }
+  ESignalItimerError = class(ESignalOSError);
+  { raised by default_int_handler }
+  ESignalKeyboardInterrupt = class(ESignalError);
+
   TSignalHandlerKind = (shDefault, shIgnore, shHandler,
-    shDefaultIntHandler);
+    shDefaultIntHandler, shNone);
 
   TSignalHandler = procedure(Signum: Integer) of object;
 
@@ -131,223 +145,390 @@ type
     Handler: TSignalHandler;
   end;
 
-function SignalNameOf(Num: Integer;
-  out Name: string): Boolean;
-function SignalNumberOf(const Name: string;
-  out Num: Integer): Boolean;
-function SignalValidNumbers: TIntArray;
-function SignalGetSignal(Signum: Integer): TSignalDisposition;
-function SignalSignal(Signum: Integer;
-  const Disp: TSignalDisposition): TSignalDisposition;
+  { signal.struct_siginfo }
+  TSigInfo = record
+    Signo: Integer;
+    Code: Integer;
+    Errno: Integer;
+    Pid: Integer;
+    Uid: LongWord;
+    Status: Integer;
+    Band: Int64;
+  end;
+
+  TItimerValue = record
+    Delay: Double;
+    Interval: Double;
+  end;
+
 function SignalDisposeDefault: TSignalDisposition;
 function SignalDisposeIgnore: TSignalDisposition;
-function SignalDisposeHandler(
-  H: TSignalHandler): TSignalDisposition;
+function SignalDisposeHandler(H: TSignalHandler): TSignalDisposition;
+function SignalDisposeIntHandler: TSignalDisposition;
+function SignalDisposeNone: TSignalDisposition;
+
+{ signal.signal: returns the previous handler }
+function SignalSignal(Signum: Integer;
+  const Disp: TSignalDisposition): TSignalDisposition;
 function SignalSetHandler(Signum: Integer;
   H: TSignalHandler): TSignalDisposition;
 function SignalSetDefault(Signum: Integer): TSignalDisposition;
 function SignalSetIgnore(Signum: Integer): TSignalDisposition;
+function SignalGetSignal(Signum: Integer): TSignalDisposition;
+{ PyErr_CheckSignals: runs the handlers of tripped signals; returns how
+  many ran. A handler's exception propagates. }
+function SignalCheckSignals: Integer;
 function PollSignals: Integer;
+procedure SignalDefaultIntHandler(Signum: Integer);
 procedure RaiseSignal(Signum: Integer);
-procedure SignalPthreadKillSelf(Signum: Integer);
+{ strsignal: False for None }
+function SignalStrSignal(Signum: Integer; out Text: string): Boolean;
+function SignalValidSignals: TIntArray;
+{ set_wakeup_fd: returns the old fd (-1 for none) }
+function SignalSetWakeupFd(Fd: Integer;
+  WarnOnFullBuffer: Boolean = True): Integer;
+
+{ Signals enum: name of a member ('' if Signum is not one) and repr;
+  SignalEnum raises ValueError '<n> is not a valid Signals' }
+function SignalName(Signum: Integer): string;
+function SignalEnum(Signum: Integer): Integer;
+function SignalRepr(Signum: Integer): string;
+function SignalNumberOf(const Name: string; out Num: Integer): Boolean;
+
+{$IFDEF LINUX}
 function SignalAlarm(Seconds: Cardinal): Cardinal;
-procedure SignalSiginterrupt(Signum: Integer;
-  Flag: Boolean);
-function SignalSetWakeupFd(Fd: Integer): Integer;
-function SignalPause: Integer;
-procedure SignalResetForTest;
+procedure SignalPause;
+function SignalSetItimer(Which: Integer; Seconds: Double;
+  Interval: Double = 0.0): TItimerValue;
+function SignalGetItimer(Which: Integer): TItimerValue;
+procedure SignalSiginterrupt(Signum: Integer; Flag: Boolean);
+function SignalThreadSelf: PtrUInt;
+procedure SignalPthreadKill(ThreadId: PtrUInt; Signum: Integer);
+function SignalPthreadSigmask(How: Integer;
+  const Mask: array of Integer): TIntArray;
+function SignalSigpending: TIntArray;
+function SignalSigwait(const SigSet: array of Integer): Integer;
+function SignalSigwaitinfo(const SigSet: array of Integer): TSigInfo;
+{ sigtimedwait: False for None (timeout expired) }
+function SignalSigtimedwait(const SigSet: array of Integer;
+  Timeout: Double; out Info: TSigInfo): Boolean;
+{$ENDIF}
 
 implementation
+
+uses
+  Math
+  {$IFDEF WINDOWS}, Windows, WinSock2{$ENDIF};
 
 type
   TSignalSlot = record
     Kind: TSignalHandlerKind;
     Handler: TSignalHandler;
-    PendingCount: Integer;
+    Tripped: Boolean;
   end;
-
-const
-  SIG_IOT_NUM = 6;
+  TCHandler = procedure(Signum: LongInt); cdecl;
 
 var
-  Slots: array[0..64] of TSignalSlot;
+  Slots: array[0..NSIG - 1] of TSignalSlot;
   SlotsInit: Boolean = False;
-  WakeFd: Integer = -1;
+  IsTripped: Boolean = False;
+  WakeupFd: Integer = -1;
+  {$IFDEF WINDOWS}
+  WakeupIsSocket: Boolean = False;
+  {$ENDIF}
+
+{$IFDEF LINUX}
+const
+  SA_ONSTACK = $08000000;
+  SA_RESTART = $10000000;
+  C_EINTR = 4;
+  C_EAGAIN = 11;
 
 type
-  TCHandler = procedure(Signum: Integer); cdecl;
+  TCSigSet = record
+    Bits: array[0..15] of QWord;
+  end;
+  PCSigSet = ^TCSigSet;
+  TCSigAction = record
+    Handler: Pointer;
+    Mask: TCSigSet;
+    Flags: LongInt;
+    Restorer: Pointer;
+  end;
+  PCSigAction = ^TCSigAction;
+  TCSigInfo = record
+    Signo: LongInt;
+    Errno: LongInt;
+    Code: LongInt;
+    Pad0: LongInt;
+    Pid: LongInt;      { also the low half of si_band }
+    Uid: LongWord;     { also the high half of si_band }
+    Status: LongInt;
+    Rest: array[0..24] of LongInt;
+  end;
+  PCSigInfo = ^TCSigInfo;
+  TCTimeVal = record
+    Sec: Int64;
+    USec: Int64;
+  end;
+  TCItimerVal = record
+    Interval: TCTimeVal;
+    Value: TCTimeVal;
+  end;
+  PCItimerVal = ^TCItimerVal;
+  TCTimeSpec = record
+    Sec: Int64;
+    NSec: Int64;
+  end;
+  PCTimeSpec = ^TCTimeSpec;
 
-function libc_signal_h(Signum: Integer;
-  Handler: TCHandler): TCHandler; cdecl;
-  external 'c' name 'signal';
-function libc_raise_h(Signum: Integer): Integer; cdecl;
-  external 'c' name 'raise';
-function libc_alarm_h(Seconds: Cardinal): Cardinal; cdecl;
+function c_errno_location: PInteger; cdecl;
+  external 'c' name '__errno_location';
+function c_sigaction(Sig: LongInt; Act, OldAct: PCSigAction): LongInt;
+  cdecl; external 'c' name 'sigaction';
+function c_sigemptyset(S: PCSigSet): LongInt; cdecl;
+  external 'c' name 'sigemptyset';
+function c_sigfillset(S: PCSigSet): LongInt; cdecl;
+  external 'c' name 'sigfillset';
+function c_sigaddset(S: PCSigSet; Sig: LongInt): LongInt; cdecl;
+  external 'c' name 'sigaddset';
+function c_sigismember(S: PCSigSet; Sig: LongInt): LongInt; cdecl;
+  external 'c' name 'sigismember';
+function c_raise(Sig: LongInt): LongInt; cdecl; external 'c' name 'raise';
+function c_strsignal(Sig: LongInt): PAnsiChar; cdecl;
+  external 'c' name 'strsignal';
+function c_alarm(Seconds: LongWord): LongWord; cdecl;
   external 'c' name 'alarm';
-function libc_siginterrupt_h(Signum: Integer;
-  Flag: Integer): Integer; cdecl;
-  external 'c' name 'siginterrupt';
-function libc_pause_h: Integer; cdecl;
-  external 'c' name 'pause';
-function libc_write_h(Fd: Integer;
-  const Buf: Pointer; Count: Integer): Integer; cdecl;
+function c_pause: LongInt; cdecl; external 'c' name 'pause';
+function c_setitimer(Which: LongInt; New, Old: PCItimerVal): LongInt;
+  cdecl; external 'c' name 'setitimer';
+function c_getitimer(Which: LongInt; Cur: PCItimerVal): LongInt;
+  cdecl; external 'c' name 'getitimer';
+function c_write(Fd: LongInt; Buf: Pointer; N: PtrUInt): PtrInt; cdecl;
   external 'c' name 'write';
-function libc_pthread_self_h: Pointer; cdecl;
-  external 'c' name 'pthread_self';
-function libc_pthread_kill_h(Thread: Pointer;
-  Signum: Integer): Integer; cdecl;
+function c_fcntl(Fd, Cmd: LongInt): LongInt; cdecl; varargs;
+  external 'c' name 'fcntl';
+function c_pthread_self: PtrUInt; cdecl; external 'c' name 'pthread_self';
+function c_pthread_kill(T: PtrUInt; Sig: LongInt): LongInt; cdecl;
   external 'c' name 'pthread_kill';
+function c_pthread_sigmask(How: LongInt; S, Old: PCSigSet): LongInt;
+  cdecl; external 'c' name 'pthread_sigmask';
+function c_sigpending(S: PCSigSet): LongInt; cdecl;
+  external 'c' name 'sigpending';
+function c_sigwait(S: PCSigSet; Sig: PInteger): LongInt; cdecl;
+  external 'c' name 'sigwait';
+function c_sigwaitinfo(S: PCSigSet; Info: PCSigInfo): LongInt; cdecl;
+  external 'c' name 'sigwaitinfo';
+function c_sigtimedwait(S: PCSigSet; Info: PCSigInfo;
+  Ts: PCTimeSpec): LongInt; cdecl; external 'c' name 'sigtimedwait';
 
-procedure SignalTrap(Signum: Integer); cdecl;
-var
-  B: Byte;
+const
+  F_GETFL = 3;
+  O_NONBLOCK = $800;
+
+function LibcErrno: Integer;
 begin
-  if (Signum >= 0) and (Signum <= 64) then
-    Inc(Slots[Signum].PendingCount);
-  if WakeFd >= 0 then
-  begin
-    B := Byte(Signum);
-    libc_write_h(WakeFd, @B, 1);
+  Result := c_errno_location^;
+end;
+
+procedure SetLibcErrno(E: Integer);
+begin
+  c_errno_location^ := E;
+end;
+{$ENDIF}
+
+{$IFDEF WINDOWS}
+function crt_signal(Sig: LongInt; H: TCHandler): TCHandler; cdecl;
+  external 'msvcrt.dll' name 'signal';
+function crt_raise(Sig: LongInt): LongInt; cdecl;
+  external 'msvcrt.dll' name 'raise';
+function crt_errno: PInteger; cdecl; external 'msvcrt.dll' name '_errno';
+
+function LibcErrno: Integer;
+begin
+  Result := crt_errno^;
+end;
+{$ENDIF}
+
+{ errno texts (glibc) and the OSError subclass CPython picks }
+function ErrnoText(E: Integer): string;
+begin
+  case E of
+    1: Result := 'Operation not permitted';
+    2: Result := 'No such file or directory';
+    3: Result := 'No such process';
+    4: Result := 'Interrupted system call';
+    9: Result := 'Bad file descriptor';
+    11: Result := 'Resource temporarily unavailable';
+    14: Result := 'Bad address';
+    22: Result := 'Invalid argument';
+    38: Result := 'Function not implemented';
+  else
+    Result := 'Unknown error ' + IntToStr(E);
   end;
 end;
 
-procedure EnsureSlots;
+function OSErrorName(E: Integer): string;
+begin
+  case E of
+    1, 13: Result := 'PermissionError';
+    2: Result := 'FileNotFoundError';
+    3: Result := 'ProcessLookupError';
+    4: Result := 'InterruptedError';
+    11: Result := 'BlockingIOError';
+  else
+    Result := 'OSError';
+  end;
+end;
+
+function OSErr(E: Integer): ESignalOSError;
+begin
+  Result := ESignalOSError.CreateFmt('[Errno %d] %s', [E, ErrnoText(E)]);
+  Result.PyName := OSErrorName(E);
+  Result.Errno := E;
+end;
+
+function ValueErr(const Msg: string): ESignalValueError;
+begin
+  Result := ESignalValueError.Create(Msg);
+  Result.PyName := 'ValueError';
+end;
+
+procedure CheckRange(Signum: Integer);
+begin
+  if (Signum < 1) or (Signum >= NSIG) then
+    raise ValueErr('signal number out of range');
+end;
+
+{ math.ceil / math.floor on a Double, without Math.Ceil's Integer
+  result (which overflows past 2**31) }
+function CeilF(X: Double): Double;
+begin
+  Result := Int(X);
+  if Result < X then
+    Result := Result + 1;
+end;
+
+{ ---- trip_signal and the C handler ---- }
+
+procedure TripSignal(Signum: Integer);
+var
+  B: Byte;
+  {$IFDEF LINUX}
+  SaveErrno: Integer;
+  {$ENDIF}
+begin
+  if (Signum < 1) or (Signum >= NSIG) then
+    Exit;
+  Slots[Signum].Tripped := True;
+  IsTripped := True;
+  if WakeupFd <> -1 then
+  begin
+    B := Byte(Signum);
+    {$IFDEF LINUX}
+    SaveErrno := LibcErrno;
+    c_write(WakeupFd, @B, 1);
+    { a failed write is not reported (see the header) }
+    SetLibcErrno(SaveErrno);
+    {$ENDIF}
+    {$IFDEF WINDOWS}
+    if WakeupIsSocket then
+      send(TSocket(WakeupFd), B, 1, 0);
+    {$ENDIF}
+  end;
+end;
+
+procedure CSignalHandler(Signum: LongInt); cdecl;
+begin
+  TripSignal(Signum);
+  {$IFDEF WINDOWS}
+  { no sigaction: the C runtime resets the handler before calling it }
+  crt_signal(Signum, @CSignalHandler);
+  {$ENDIF}
+end;
+
+{ PyOS_setsig / PyOS_getsig }
+{$IFDEF LINUX}
+function OsSetSig(Signum: Integer; H: Pointer; out Ok: Boolean): Pointer;
+var
+  Act, Old: TCSigAction;
+begin
+  FillChar(Act, SizeOf(Act), 0);
+  FillChar(Old, SizeOf(Old), 0);
+  Act.Handler := H;
+  c_sigemptyset(@Act.Mask);
+  Act.Flags := SA_ONSTACK;
+  Ok := c_sigaction(Signum, @Act, @Old) <> -1;
+  Result := Old.Handler;
+end;
+
+function OsGetSig(Signum: Integer; out Ok: Boolean): Pointer;
+var
+  Old: TCSigAction;
+begin
+  FillChar(Old, SizeOf(Old), 0);
+  Ok := c_sigaction(Signum, nil, @Old) <> -1;
+  Result := Old.Handler;
+end;
+{$ENDIF}
+{$IFDEF WINDOWS}
+function OsSetSig(Signum: Integer; H: Pointer; out Ok: Boolean): Pointer;
+begin
+  Result := Pointer(crt_signal(Signum, TCHandler(H)));
+  Ok := PtrInt(Result) <> -1;
+end;
+
+function OsGetSig(Signum: Integer; out Ok: Boolean): Pointer;
+begin
+  { the C runtime has no query: set SIG_IGN and put the old one back }
+  Result := Pointer(crt_signal(Signum, TCHandler(Pointer(1))));
+  Ok := PtrInt(Result) <> -1;
+  if Ok then
+    crt_signal(Signum, TCHandler(Result));
+end;
+{$ENDIF}
+
+{ signal_get_set_handlers }
+procedure EnsureInit;
 var
   I: Integer;
+  H: Pointer;
+  Ok: Boolean;
 begin
   if SlotsInit then
     Exit;
   SlotsInit := True;
-  for I := 0 to High(Slots) do
+  for I := 0 to NSIG - 1 do
   begin
-    Slots[I].Kind := shDefault;
-    Slots[I].PendingCount := 0;
+    Slots[I].Tripped := False;
+    Slots[I].Handler := nil;
+    Slots[I].Kind := shNone;
+    if I = 0 then
+      Continue;
+    {$IFDEF WINDOWS}
+    { only the C runtime's signals: others would reach its invalid
+      parameter handler (CPython suppresses it; they read as None) }
+    if not (I in [SIG_ABRT, SIG_BREAK, SIG_FPE, SIG_ILL, SIG_INT,
+      SIG_SEGV, SIG_TERM]) then
+      Continue;
+    {$ENDIF}
+    H := OsGetSig(I, Ok);
+    if not Ok then
+      Continue;
+    if H = nil then
+      Slots[I].Kind := shDefault
+    else if H = Pointer(1) then
+      Slots[I].Kind := shIgnore;
   end;
-  Slots[SIG_INT].Kind := shDefaultIntHandler;
-  { CPython installs a C trap for SIGINT at startup so the
-    process survives until the Python-level handler runs }
-  libc_signal_h(SIG_INT, @SignalTrap);
-end;
-
-procedure CheckSignumRange(Signum: Integer);
-begin
-  if (Signum < 0) or (Signum >= NSIG) then
-    raise ESignalValueError.Create(
-      'signal number out of range');
-end;
-
-function SignalNameOf(Num: Integer;
-  out Name: string): Boolean;
-begin
-  Result := True;
-  case Num of
-    SIG_HUP: Name := 'SIGHUP';
-    SIG_INT: Name := 'SIGINT';
-    SIG_QUIT: Name := 'SIGQUIT';
-    SIG_ILL: Name := 'SIGILL';
-    SIG_TRAP: Name := 'SIGTRAP';
-    SIG_ABRT: Name := 'SIGABRT';
-    SIG_BUS: Name := 'SIGBUS';
-    SIG_FPE: Name := 'SIGFPE';
-    SIG_KILL: Name := 'SIGKILL';
-    SIG_SEGV: Name := 'SIGSEGV';
-    SIG_PIPE: Name := 'SIGPIPE';
-    SIG_ALRM: Name := 'SIGALRM';
-    SIG_TERM: Name := 'SIGTERM';
-    SIG_CHLD: Name := 'SIGCHLD';
-    SIG_CONT: Name := 'SIGCONT';
-    SIG_STOP: Name := 'SIGSTOP';
-    SIG_TSTP: Name := 'SIGTSTP';
-    SIG_TTIN: Name := 'SIGTTIN';
-    SIG_TTOU: Name := 'SIGTTOU';
-    SIG_URG: Name := 'SIGURG';
-    SIG_XCPU: Name := 'SIGXCPU';
-    SIG_XFSZ: Name := 'SIGXFSZ';
-    SIG_VTALRM: Name := 'SIGVTALRM';
-    SIG_PROF: Name := 'SIGPROF';
-    SIG_WINCH: Name := 'SIGWINCH';
-{$ifdef darwin}
-    SIG_INFO: Name := 'SIGINFO';
-{$endif}
-    SIG_SYS: Name := 'SIGSYS';
-{$ifdef darwin}
-    SIG_EMT: Name := 'SIGEMT';
-    SIG_USR1: Name := 'SIGUSR1';
-    SIG_USR2: Name := 'SIGUSR2';
-    SIG_IO: Name := 'SIGIO';
-{$else}
-    SIG_STKFLT: Name := 'SIGSTKFLT';
-    SIG_USR1: Name := 'SIGUSR1';
-    SIG_USR2: Name := 'SIGUSR2';
-    SIG_IO: Name := 'SIGIO';
-    SIG_PWR: Name := 'SIGPWR';
-{$endif}
-{$ifndef darwin}
-    SIG_RTMIN: Name := 'SIGRTMIN';
-    SIG_RTMAX: Name := 'SIGRTMAX';
-{$endif}
-  else
-    Name := '';
-    Result := False;
+  { Install Python SIGINT handler which raises KeyboardInterrupt }
+  if Slots[SIG_INT].Kind = shDefault then
+  begin
+    Slots[SIG_INT].Kind := shDefaultIntHandler;
+    OsSetSig(SIG_INT, @CSignalHandler, Ok);
   end;
 end;
 
-function SignalNumberOf(const Name: string;
-  out Num: Integer): Boolean;
-var
-  I: Integer;
-  N: string;
-begin
-  Result := False;
-  Num := 0;
-  for I := 1 to NSIG - 1 do
-  begin
-    if SignalNameOf(I, N) and (N = Name) then
-    begin
-      Num := I;
-      Exit(True);
-    end;
-  end;
-  if Name = 'SIGIOT' then
-  begin
-    Num := SIG_IOT;
-    Exit(True);
-  end;
-{$ifndef darwin}
-  if Name = 'SIGPOLL' then
-  begin
-    Num := SIG_IO;
-    Exit(True);
-  end;
-  if Name = 'SIGUNUSED' then
-  begin
-    Num := SIG_SYS;
-    Exit(True);
-  end;
-{$endif}
-end;
-
-function SignalValidNumbers: TIntArray;
-var
-  I: Integer;
-  N: string;
-begin
-  Result := nil;
-  for I := 1 to NSIG - 1 do
-  begin
-    if SignalNameOf(I, N) then
-    begin
-      SetLength(Result, System.Length(Result) + 1);
-      Result[High(Result)] := I;
-    end;
-  end;
-{$ifndef darwin}
-  SetLength(Result, System.Length(Result) + 1);
-  Result[High(Result)] := SIG_RTMIN;
-  SetLength(Result, System.Length(Result) + 1);
-  Result[High(Result)] := SIG_RTMAX;
-{$endif}
-end;
+{ ---- dispositions ---- }
 
 function SignalDisposeDefault: TSignalDisposition;
 begin
@@ -361,51 +542,129 @@ begin
   Result.Handler := nil;
 end;
 
-function SignalDisposeHandler(
-  H: TSignalHandler): TSignalDisposition;
+function SignalDisposeHandler(H: TSignalHandler): TSignalDisposition;
 begin
   Result.Kind := shHandler;
   Result.Handler := H;
 end;
 
-function SlotToDisposition(const Slot: TSignalSlot): TSignalDisposition;
+function SignalDisposeIntHandler: TSignalDisposition;
 begin
-  Result.Kind := Slot.Kind;
-  Result.Handler := Slot.Handler;
+  Result.Kind := shDefaultIntHandler;
+  Result.Handler := nil;
 end;
 
-procedure InstallLibc(Signum: Integer;
-  Kind: TSignalHandlerKind);
+function SignalDisposeNone: TSignalDisposition;
 begin
-  case Kind of
-    shDefault:
-      libc_signal_h(Signum, TCHandler(0));
-    shIgnore:
-      libc_signal_h(Signum, TCHandler(1));
-    shHandler, shDefaultIntHandler:
-      libc_signal_h(Signum, @SignalTrap);
+  Result.Kind := shNone;
+  Result.Handler := nil;
+end;
+
+function SlotDisposition(Signum: Integer): TSignalDisposition;
+begin
+  Result.Kind := Slots[Signum].Kind;
+  Result.Handler := Slots[Signum].Handler;
+end;
+
+procedure SignalDefaultIntHandler(Signum: Integer);
+var
+  E: ESignalKeyboardInterrupt;
+begin
+  E := ESignalKeyboardInterrupt.Create('');
+  E.PyName := 'KeyboardInterrupt';
+  raise E;
+end;
+
+{ ---- PyErr_CheckSignals ---- }
+
+function SignalCheckSignals: Integer;
+var
+  I: Integer;
+  Slot: TSignalSlot;
+begin
+  Result := 0;
+  EnsureInit;
+  if not IsTripped then
+    Exit;
+  IsTripped := False;
+  for I := 1 to NSIG - 1 do
+  begin
+    if not Slots[I].Tripped then
+      Continue;
+    Slots[I].Tripped := False;
+    Slot := Slots[I];
+    { no Python handler: CPython reports 'Signal %i ignored due to race
+      condition' as unraisable; nothing runs }
+    if not (Slot.Kind in [shHandler, shDefaultIntHandler]) then
+      Continue;
+    try
+      Inc(Result);
+      if Slot.Kind = shDefaultIntHandler then
+        SignalDefaultIntHandler(I)
+      else
+        Slot.Handler(I);
+    except
+      { on error, re-schedule a call to the check }
+      IsTripped := True;
+      raise;
+    end;
   end;
 end;
 
-function SignalGetSignal(Signum: Integer): TSignalDisposition;
+function PollSignals: Integer;
 begin
-  EnsureSlots;
-  CheckSignumRange(Signum);
-  Result := SlotToDisposition(Slots[Signum]);
+  Result := SignalCheckSignals;
 end;
+
+{ ---- signal / getsignal ---- }
 
 function SignalSignal(Signum: Integer;
   const Disp: TSignalDisposition): TSignalDisposition;
+var
+  Func: Pointer;
+  Ok: Boolean;
+  E: ESignalTypeError;
 begin
-  EnsureSlots;
-  CheckSignumRange(Signum);
-  if (Signum = SIG_KILL) or (Signum = SIG_STOP) then
-    raise ESignalOSError.Create(
-      '[Errno 22] Invalid argument');
-  Result := SlotToDisposition(Slots[Signum]);
+  EnsureInit;
+  {$IFDEF WINDOWS}
+  { Validate that signalnum is one of the allowable signals }
+  case Signum of
+    SIG_ABRT, SIG_BREAK, SIG_FPE, SIG_ILL, SIG_INT, SIG_SEGV, SIG_TERM: ;
+  else
+    raise ValueErr('invalid signal value');
+  end;
+  {$ENDIF}
+  CheckRange(Signum);
+  case Disp.Kind of
+    shHandler, shDefaultIntHandler:
+      Func := @CSignalHandler;
+    shIgnore:
+      Func := Pointer(1);
+    shDefault:
+      Func := nil;
+  else
+    begin
+      E := ESignalTypeError.Create('signal handler must be ' +
+        'signal.SIG_IGN, signal.SIG_DFL, or a callable object');
+      E.PyName := 'TypeError';
+      raise E;
+    end;
+  end;
+  if (Disp.Kind = shHandler) and not Assigned(Disp.Handler) then
+  begin
+    E := ESignalTypeError.Create('signal handler must be ' +
+      'signal.SIG_IGN, signal.SIG_DFL, or a callable object');
+    E.PyName := 'TypeError';
+    raise E;
+  end;
+  { Check for pending signals before changing signal handler }
+  SignalCheckSignals;
+  OsSetSig(Signum, Func, Ok);
+  if not Ok then
+    raise OSErr(LibcErrno);
+  Result := SlotDisposition(Signum);
   Slots[Signum].Kind := Disp.Kind;
   Slots[Signum].Handler := Disp.Handler;
-  InstallLibc(Signum, Disp.Kind);
 end;
 
 function SignalSetHandler(Signum: Integer;
@@ -424,95 +683,489 @@ begin
   Result := SignalSignal(Signum, SignalDisposeIgnore);
 end;
 
-function PollSignals: Integer;
-var
-  I: Integer;
-  H: TSignalHandler;
-  K: TSignalHandlerKind;
+function SignalGetSignal(Signum: Integer): TSignalDisposition;
 begin
-  EnsureSlots;
-  Result := 0;
-  for I := 1 to NSIG - 1 do
-  begin
-    while Slots[I].PendingCount > 0 do
-    begin
-      Dec(Slots[I].PendingCount);
-      K := Slots[I].Kind;
-      H := Slots[I].Handler;
-      if K = shDefaultIntHandler then
-        raise ESignalKeyboardInterrupt.Create('');
-      if K = shHandler then
-      begin
-        Inc(Result);
-        H(I);
-      end;
-    end;
-  end;
+  EnsureInit;
+  CheckRange(Signum);
+  Result := SlotDisposition(Signum);
 end;
 
 procedure RaiseSignal(Signum: Integer);
 var
-  Rc: Integer;
+  Err: Integer;
 begin
-  Rc := libc_raise_h(Signum);
-  if Rc <> 0 then
-    raise ESignalOSError.Create(
-      '[Errno 22] Invalid argument');
+  EnsureInit;
+  {$IFDEF LINUX}
+  Err := c_raise(Signum);
+  {$ENDIF}
+  {$IFDEF WINDOWS}
+  Err := crt_raise(Signum);
+  {$ENDIF}
+  if Err <> 0 then
+    raise OSErr(LibcErrno);
+  SignalCheckSignals;
 end;
 
-procedure SignalPthreadKillSelf(Signum: Integer);
+function SignalStrSignal(Signum: Integer; out Text: string): Boolean;
+{$IFDEF LINUX}
 var
-  Rc: Integer;
+  P: PAnsiChar;
+{$ENDIF}
 begin
-  Rc := libc_pthread_kill_h(libc_pthread_self_h(), Signum);
-  if Rc <> 0 then
-    raise ESignalOSError.Create(Format(
-      '[Errno %d] Invalid argument', [Rc]));
+  CheckRange(Signum);
+  Text := '';
+  {$IFDEF LINUX}
+  P := c_strsignal(Signum);
+  if P <> nil then
+    Text := string(P);
+  Result := (P <> nil) and (Pos('Unknown signal', Text) = 0);
+  if not Result then
+    Text := '';
+  {$ENDIF}
+  {$IFDEF WINDOWS}
+  Result := True;
+  case Signum of
+    SIG_INT: Text := 'Interrupt';
+    SIG_ILL: Text := 'Illegal instruction';
+    SIG_ABRT: Text := 'Aborted';
+    SIG_FPE: Text := 'Floating point exception';
+    SIG_SEGV: Text := 'Segmentation fault';
+    SIG_TERM: Text := 'Terminated';
+  else
+    Result := False;
+  end;
+  {$ENDIF}
 end;
 
-function SignalAlarm(Seconds: Cardinal): Cardinal;
-begin
-  Result := libc_alarm_h(Seconds);
-end;
-
-procedure SignalSiginterrupt(Signum: Integer;
-  Flag: Boolean);
+{$IFDEF LINUX}
+function SigSetToArray(const S: TCSigSet): TIntArray;
 var
-  Rc: Integer;
+  I, N: Integer;
 begin
-  Rc := libc_siginterrupt_h(Signum,
-    Ord(Flag));
-  if Rc <> 0 then
-    raise ESignalOSError.Create(Format(
-      '[Errno %d] Invalid argument', [Rc]));
+  Result := nil;
+  N := 0;
+  for I := 1 to NSIG - 1 do
+    if c_sigismember(@S, I) = 1 then
+    begin
+      SetLength(Result, N + 1);
+      Result[N] := I;
+      Inc(N);
+    end;
 end;
 
-function SignalSetWakeupFd(Fd: Integer): Integer;
-begin
-  Result := WakeFd;
-  WakeFd := Fd;
-end;
-
-function SignalPause: Integer;
-begin
-  Result := libc_pause_h;
-end;
-
-procedure SignalResetForTest;
+{ the sigset_t argument converter }
+procedure ArrayToSigSet(const A: array of Integer; out S: TCSigSet);
 var
   I: Integer;
 begin
-  EnsureSlots;
-  for I := 1 to NSIG - 1 do
+  c_sigemptyset(@S);
+  for I := 0 to High(A) do
   begin
-    Slots[I].Kind := shDefault;
-    Slots[I].Handler := nil;
-    Slots[I].PendingCount := 0;
-    libc_signal_h(I, TCHandler(0));
+    if (A[I] <= 0) or (A[I] >= NSIG) then
+      raise ValueErr(Format('signal number %d out of range [1; %d]',
+        [A[I], NSIG - 1]));
+    if c_sigaddset(@S, A[I]) <> 0 then
+      raise OSErr(LibcErrno);
   end;
-  Slots[SIG_INT].Kind := shDefaultIntHandler;
-  libc_signal_h(SIG_INT, @SignalTrap);
-  WakeFd := -1;
 end;
+{$ENDIF}
+
+function SignalValidSignals: TIntArray;
+{$IFDEF LINUX}
+var
+  S: TCSigSet;
+begin
+  if (c_sigemptyset(@S) <> 0) or (c_sigfillset(@S) <> 0) then
+    raise OSErr(LibcErrno);
+  Result := SigSetToArray(S);
+end;
+{$ENDIF}
+{$IFDEF WINDOWS}
+begin
+  Result := nil;
+  SetLength(Result, 7);
+  Result[0] := SIG_INT;
+  Result[1] := SIG_ILL;
+  Result[2] := SIG_FPE;
+  Result[3] := SIG_SEGV;
+  Result[4] := SIG_TERM;
+  Result[5] := SIG_BREAK;
+  Result[6] := SIG_ABRT;
+end;
+{$ENDIF}
+
+function SignalSetWakeupFd(Fd: Integer; WarnOnFullBuffer: Boolean):
+  Integer;
+{$IFDEF LINUX}
+var
+  Fl: LongInt;
+{$ENDIF}
+{$IFDEF WINDOWS}
+var
+  Res, ResSize, Err: LongInt;
+  E: ESignalOSError;
+{$ENDIF}
+begin
+  EnsureInit;
+  if Fd <> -1 then
+  begin
+    {$IFDEF LINUX}
+    { _Py_fstat + _Py_get_blocking }
+    Fl := c_fcntl(Fd, F_GETFL);
+    if Fl < 0 then
+      raise OSErr(LibcErrno);
+    if (Fl and O_NONBLOCK) = 0 then
+      raise ValueErr(Format('the fd %d must be in non-blocking mode',
+        [Fd]));
+    {$ENDIF}
+    {$IFDEF WINDOWS}
+    ResSize := SizeOf(Res);
+    if getsockopt(TSocket(Fd), SOL_SOCKET, SO_ERROR, PChar(@Res),
+      ResSize) <> 0
+      then
+    begin
+      Err := WSAGetLastError;
+      E := ESignalOSError.CreateFmt('[WinError %d] %s',
+        [Err, Trim(SysErrorMessage(Err))]);
+      E.PyName := 'OSError';
+      E.Errno := 22;
+      raise E;
+    end;
+    WakeupIsSocket := True;
+    {$ENDIF}
+  end;
+  Result := WakeupFd;
+  WakeupFd := Fd;
+  { WarnOnFullBuffer only chooses whether a failed write is reported,
+    and failed writes are not reported here }
+  if WarnOnFullBuffer then ;
+end;
+
+{ ---- Signals enum ---- }
+
+function SignalName(Signum: Integer): string;
+begin
+  case Signum of
+    {$IFDEF LINUX}
+    1: Result := 'SIGHUP';
+    2: Result := 'SIGINT';
+    3: Result := 'SIGQUIT';
+    4: Result := 'SIGILL';
+    5: Result := 'SIGTRAP';
+    6: Result := 'SIGABRT';
+    7: Result := 'SIGBUS';
+    8: Result := 'SIGFPE';
+    9: Result := 'SIGKILL';
+    10: Result := 'SIGUSR1';
+    11: Result := 'SIGSEGV';
+    12: Result := 'SIGUSR2';
+    13: Result := 'SIGPIPE';
+    14: Result := 'SIGALRM';
+    15: Result := 'SIGTERM';
+    16: Result := 'SIGSTKFLT';
+    17: Result := 'SIGCHLD';
+    18: Result := 'SIGCONT';
+    19: Result := 'SIGSTOP';
+    20: Result := 'SIGTSTP';
+    21: Result := 'SIGTTIN';
+    22: Result := 'SIGTTOU';
+    23: Result := 'SIGURG';
+    24: Result := 'SIGXCPU';
+    25: Result := 'SIGXFSZ';
+    26: Result := 'SIGVTALRM';
+    27: Result := 'SIGPROF';
+    28: Result := 'SIGWINCH';
+    29: Result := 'SIGIO';
+    30: Result := 'SIGPWR';
+    31: Result := 'SIGSYS';
+    34: Result := 'SIGRTMIN';
+    64: Result := 'SIGRTMAX';
+    {$ENDIF}
+    {$IFDEF WINDOWS}
+    0: Result := 'CTRL_C_EVENT';
+    1: Result := 'CTRL_BREAK_EVENT';
+    2: Result := 'SIGINT';
+    4: Result := 'SIGILL';
+    8: Result := 'SIGFPE';
+    11: Result := 'SIGSEGV';
+    15: Result := 'SIGTERM';
+    21: Result := 'SIGBREAK';
+    22: Result := 'SIGABRT';
+    {$ENDIF}
+  else
+    Result := '';
+  end;
+end;
+
+function SignalEnum(Signum: Integer): Integer;
+begin
+  if SignalName(Signum) = '' then
+    raise ValueErr(Format('%d is not a valid Signals', [Signum]));
+  Result := Signum;
+end;
+
+function SignalRepr(Signum: Integer): string;
+begin
+  SignalEnum(Signum);
+  Result := Format('<Signals.%s: %d>', [SignalName(Signum), Signum]);
+end;
+
+function SignalNumberOf(const Name: string; out Num: Integer): Boolean;
+var
+  I: Integer;
+begin
+  for I := -1 to NSIG - 1 do
+    if (SignalName(I) <> '') and (SignalName(I) = Name) then
+    begin
+      Num := I;
+      Exit(True);
+    end;
+  {$IFDEF LINUX}
+  { aliases }
+  if Name = 'SIGIOT' then
+  begin
+    Num := SIG_IOT;
+    Exit(True);
+  end;
+  if Name = 'SIGPOLL' then
+  begin
+    Num := SIG_POLL;
+    Exit(True);
+  end;
+  if Name = 'SIGCLD' then
+  begin
+    Num := SIG_CHLD;
+    Exit(True);
+  end;
+  {$ENDIF}
+  Num := 0;
+  Result := False;
+end;
+
+{$IFDEF LINUX}
+{ ---- alarm, pause, itimers, siginterrupt ---- }
+
+function SignalAlarm(Seconds: Cardinal): Cardinal;
+begin
+  Result := c_alarm(Seconds);
+end;
+
+procedure SignalPause;
+begin
+  c_pause;
+  SignalCheckSignals;
+end;
+
+{ timeval_from_double: _PyTime_FromSecondsObject and _PyTime_AsTimeval,
+  both rounding toward +inf }
+procedure TimevalFromDouble(D: Double; out Tv: TCTimeVal);
+var
+  Ns, Us: Int64;
+  X: Double;
+begin
+  X := CeilF(D * 1e9);
+  if (X >= 9.2233720368547758e18) or (X < -9.2233720368547758e18) then
+    raise ESignalError.Create('timestamp too large to convert to C ' +
+      '_PyTime_t');
+  Ns := Trunc(X);
+  { ceiling division by 1000 }
+  if Ns >= 0 then
+    Us := (Ns + 999) div 1000
+  else
+    Us := -((-Ns) div 1000);
+  { floor split into seconds and microseconds }
+  Tv.Sec := Us div 1000000;
+  Tv.USec := Us mod 1000000;
+  if Tv.USec < 0 then
+  begin
+    Inc(Tv.USec, 1000000);
+    Dec(Tv.Sec);
+  end;
+end;
+
+function ItimerRetval(const V: TCItimerVal): TItimerValue;
+begin
+  Result.Delay := V.Value.Sec + V.Value.USec * 1e-6;
+  Result.Interval := V.Interval.Sec + V.Interval.USec * 1e-6;
+end;
+
+function ItimerErr(E: Integer): ESignalItimerError;
+begin
+  Result := ESignalItimerError.CreateFmt('[Errno %d] %s',
+    [E, ErrnoText(E)]);
+  Result.PyName := 'itimer_error';
+  Result.Errno := E;
+end;
+
+function SignalSetItimer(Which: Integer; Seconds: Double;
+  Interval: Double): TItimerValue;
+var
+  New, Old: TCItimerVal;
+begin
+  TimevalFromDouble(Seconds, New.Value);
+  TimevalFromDouble(Interval, New.Interval);
+  FillChar(Old, SizeOf(Old), 0);
+  { Let OS check "which" value }
+  if c_setitimer(Which, @New, @Old) <> 0 then
+    raise ItimerErr(LibcErrno);
+  Result := ItimerRetval(Old);
+end;
+
+function SignalGetItimer(Which: Integer): TItimerValue;
+var
+  Cur: TCItimerVal;
+begin
+  FillChar(Cur, SizeOf(Cur), 0);
+  if c_getitimer(Which, @Cur) <> 0 then
+    raise ItimerErr(LibcErrno);
+  Result := ItimerRetval(Cur);
+end;
+
+procedure SignalSiginterrupt(Signum: Integer; Flag: Boolean);
+var
+  Act: TCSigAction;
+begin
+  CheckRange(Signum);
+  FillChar(Act, SizeOf(Act), 0);
+  c_sigaction(Signum, nil, @Act);
+  if Flag then
+    Act.Flags := Act.Flags and not SA_RESTART
+  else
+    Act.Flags := Act.Flags or SA_RESTART;
+  if c_sigaction(Signum, @Act, nil) < 0 then
+    raise OSErr(LibcErrno);
+end;
+
+{ ---- threads, masks, waiting ---- }
+
+function SignalThreadSelf: PtrUInt;
+begin
+  Result := c_pthread_self;
+end;
+
+procedure SignalPthreadKill(ThreadId: PtrUInt; Signum: Integer);
+var
+  Err: Integer;
+begin
+  EnsureInit;
+  Err := c_pthread_kill(ThreadId, Signum);
+  if Err <> 0 then
+    raise OSErr(Err);
+  { the signal may have been sent to the current thread }
+  SignalCheckSignals;
+end;
+
+function SignalPthreadSigmask(How: Integer;
+  const Mask: array of Integer): TIntArray;
+var
+  S, Previous: TCSigSet;
+  Err: Integer;
+begin
+  EnsureInit;
+  ArrayToSigSet(Mask, S);
+  FillChar(Previous, SizeOf(Previous), 0);
+  Err := c_pthread_sigmask(How, @S, @Previous);
+  if Err <> 0 then
+    raise OSErr(Err);
+  { if signals was unblocked, signal handlers have been called }
+  SignalCheckSignals;
+  Result := SigSetToArray(Previous);
+end;
+
+function SignalSigpending: TIntArray;
+var
+  S: TCSigSet;
+begin
+  if c_sigpending(@S) <> 0 then
+    raise OSErr(LibcErrno);
+  Result := SigSetToArray(S);
+end;
+
+function SignalSigwait(const SigSet: array of Integer): Integer;
+var
+  S: TCSigSet;
+  Err, Signum: Integer;
+begin
+  ArrayToSigSet(SigSet, S);
+  Signum := 0;
+  Err := c_sigwait(@S, @Signum);
+  if Err <> 0 then
+    raise OSErr(Err);
+  Result := Signum;
+end;
+
+function FillSigInfo(const Si: TCSigInfo): TSigInfo;
+begin
+  Result.Signo := Si.Signo;
+  Result.Code := Si.Code;
+  Result.Errno := Si.Errno;
+  Result.Pid := Si.Pid;
+  Result.Uid := Si.Uid;
+  Result.Status := Si.Status;
+  { si_band is a long over the pid/uid pair }
+  Result.Band := Int64(QWord(LongWord(Si.Pid)) or
+    (QWord(Si.Uid) shl 32));
+end;
+
+function SignalSigwaitinfo(const SigSet: array of Integer): TSigInfo;
+var
+  S: TCSigSet;
+  Si: TCSigInfo;
+  Err: Integer;
+begin
+  ArrayToSigSet(SigSet, S);
+  repeat
+    FillChar(Si, SizeOf(Si), 0);
+    Err := c_sigwaitinfo(@S, @Si);
+    if Err <> -1 then
+      Break;
+    if LibcErrno <> C_EINTR then
+      raise OSErr(LibcErrno);
+    SignalCheckSignals;
+  until False;
+  Result := FillSigInfo(Si);
+end;
+
+function SignalSigtimedwait(const SigSet: array of Integer;
+  Timeout: Double; out Info: TSigInfo): Boolean;
+var
+  S: TCSigSet;
+  Si: TCSigInfo;
+  Ts: TCTimeSpec;
+  X: Double;
+  Ns, Deadline, E: Int64;
+begin
+  ArrayToSigSet(SigSet, S);
+  X := CeilF(Timeout * 1e9);
+  if (X >= 9.2233720368547758e18) or (X < -9.2233720368547758e18) then
+    raise ESignalError.Create('timestamp too large to convert to C ' +
+      '_PyTime_t');
+  Ns := Trunc(X);
+  if Ns < 0 then
+    raise ValueErr('timeout must be non-negative');
+  Deadline := Int64(GetTickCount64) * 1000000 + Ns;
+  Info := Default(TSigInfo);
+  repeat
+    Ts.Sec := Ns div 1000000000;
+    Ts.NSec := Ns mod 1000000000;
+    FillChar(Si, SizeOf(Si), 0);
+    if c_sigtimedwait(@S, @Si, @Ts) <> -1 then
+      Break;
+    E := LibcErrno;
+    if E <> C_EINTR then
+    begin
+      if E = C_EAGAIN then
+        Exit(False);
+      raise OSErr(E);
+    end;
+    SignalCheckSignals;
+    Ns := Deadline - Int64(GetTickCount64) * 1000000;
+    if Ns < 0 then
+      Break;
+  until False;
+  Info := FillSigInfo(Si);
+  Result := True;
+end;
+{$ENDIF}
 
 end.
