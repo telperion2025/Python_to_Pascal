@@ -28,6 +28,7 @@ unit SocketX;
   - Descriptors are Integer on every platform (a Win64 SOCKET has 32
     significant bits). Exceptions are PyErrors classes plus EPyGaiError
     and EPyHError.
+  - TStreamSocket, which Python does not have, is a socket over a TStream.
   - The audit events and the ResourceWarning of an unclosed socket are
     not there. CPython ignores SIGPIPE for the process; this unit
     suppresses it for its own calls instead.
@@ -46,7 +47,7 @@ unit SocketX;
 interface
 
 uses
-  SysUtils, PyTypes, PyErrors, PyIO;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO;
 
 const
 {$IFDEF WINDOWS}
@@ -596,6 +597,28 @@ type
     property Proto: Integer read FProto;
     { the _closed attribute: Close was called }
     property Closed: Boolean read FClosed;
+  end;
+
+  { FPC addition: a TStream in the place of a connected socket, for
+    another transport or for a test. It owns the stream, has no
+    descriptor and ignores the timeout. }
+  TStreamSocket = class(TPySocket)
+  private
+    FStream: TStream;
+    procedure NeedStream;
+  protected
+    procedure RealClose; override;
+  public
+    constructor Create(AStream: TStream);
+    destructor Destroy; override;
+    procedure Shutdown(How: Integer); override;
+    function RecvBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0):
+      SizeInt; override;
+    function SendBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0):
+      SizeInt; override;
+    procedure SendAllBuf(Buf: PByte; Count: SizeInt; Flags: Integer = 0);
+      override;
+    property Stream: TStream read FStream;
   end;
 
   { the raw stream under makefile() }
@@ -3024,6 +3047,58 @@ begin
     P.Protocol);
 end;
 {$ENDIF}
+
+{ ---- TStreamSocket ---- }
+
+constructor TStreamSocket.Create(AStream: TStream);
+begin
+  FStream := AStream;
+  InitObject(BadFd, AF_INET, SOCK_STREAM, 0);
+end;
+
+destructor TStreamSocket.Destroy;
+begin
+  FreeAndNil(FStream);
+  inherited Destroy;
+end;
+
+procedure TStreamSocket.NeedStream;
+begin
+  if FStream = nil then
+    raise PyOSError(PY_EBADF);
+end;
+
+procedure TStreamSocket.RealClose;
+begin
+  FreeAndNil(FStream);
+end;
+
+procedure TStreamSocket.Shutdown(How: Integer);
+begin
+  NeedStream;
+end;
+
+function TStreamSocket.RecvBuf(Buf: PByte; Count: SizeInt; Flags: Integer):
+  SizeInt;
+begin
+  NeedStream;
+  Result := FStream.Read(Buf^, Count);
+end;
+
+function TStreamSocket.SendBuf(Buf: PByte; Count: SizeInt; Flags: Integer):
+  SizeInt;
+begin
+  NeedStream;
+  Result := FStream.Write(Buf^, Count);
+end;
+
+procedure TStreamSocket.SendAllBuf(Buf: PByte; Count: SizeInt;
+  Flags: Integer);
+begin
+  NeedStream;
+  if Count > 0 then
+    FStream.WriteBuffer(Buf^, Count);
+end;
 
 { ---- makefile ---- }
 
