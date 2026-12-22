@@ -1189,6 +1189,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   loopback sessions recorded from CPython (src/socket_goldens.py);
   32137/32137 checks. socket promoted to solid; the mail, FTP, news,
   telnet, TLS and server ports are to use it.
+  **concurrent.futures 2026-12-22**: Futures rewritten as a
+  translation of Lib/concurrent/futures/_base.py and thread.py over the
+  new Threading unit (waiters, as_completed, wait, Future with logged
+  callback failures, Executor.map, ThreadPoolExecutor with idle
+  semaphore, initializers and cancel_futures, SimpleQueue). 514 live
+  CPython sessions (src/futures_goldens.py), plain and checked.
+  concurrent promoted to solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
