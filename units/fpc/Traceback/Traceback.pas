@@ -813,26 +813,38 @@ procedure AddMissingFrame(Obj: TObject; Addr: CodePointer; FrameCount:
 var
   P: PExceptObject;
   Frame: Pointer;
-  Address, Before: CodePointer;
+  Address: CodePointer;
+  Calls: array[0..1099] of CodePointer;
   List: PCodePointer;
-  Count: Integer;
+  Count, First, I: Integer;
 begin
   P := RaiseList;
   if (P <> nil) and (P^.Framecount > 0) then
   begin
     Frame := get_frame;
-    Address := nil;
     Count := 0;
     repeat
-      Before := Address;
       NextFrame(Frame, Address);
+      Calls[Count] := Address;
       Inc(Count);
-    until (Address = nil) or (Frame = nil) or (Address = P^.Frames[0]) or
-      (Count > 100);
-    if (Address = P^.Frames[0]) and (Before <> nil) then
+    until (Address = nil) or (Frame = nil) or (Count > High(Calls));
+    { where the library's list begins. In a recursion many calls have the
+      same address, so all that follow have to agree. }
+    First := 1;
+    while First < Count do
+    begin
+      I := 0;
+      while (First + I < Count) and (I < P^.Framecount) and
+        (Calls[First + I] = P^.Frames[I]) do
+        Inc(I);
+      if (I > 0) and ((First + I = Count) or (I = P^.Framecount)) then
+        Break;
+      Inc(First);
+    end;
+    if First < Count then
     begin
       List := GetMem((P^.Framecount + 1) * SizeOf(CodePointer));
-      List[0] := Before;
+      List[0] := Calls[First - 1];
       Move(P^.Frames^, List[1], P^.Framecount * SizeOf(CodePointer));
       FreeMem(P^.Frames);
       P^.Frames := List;
