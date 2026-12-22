@@ -596,6 +596,9 @@ var
   Ops: TJsonValue;
   I: Integer;
   Got: string;
+  {$IFDEF WINDOWS}
+  Esc: string;
+  {$ENDIF}
 begin
   LogResetForTests;
   Inc(ScSeq);
@@ -632,6 +635,20 @@ begin
       Got := Got + ScOut[I];
     end;
     Got := StringReplace(Got, ScDir, '<D>', [rfReplaceAll]);
+    {$IFDEF WINDOWS}
+    { handlers keep absolute paths with backslashes, which repr() doubles
+      once or twice }
+    Esc := StringReplace(ScDir, '/', '\', [rfReplaceAll]);
+    for I := 0 to 2 do
+    begin
+      if I > 0 then
+        Esc := StringReplace(Esc, '\', '\\', [rfReplaceAll]);
+      Got := StringReplace(Got, Esc, '<D>', [rfReplaceAll]);
+    end;
+    Got := StringReplace(Got, '<D>\\\\', '<D>/', [rfReplaceAll]);
+    Got := StringReplace(Got, '<D>\\', '<D>/', [rfReplaceAll]);
+    Got := StringReplace(Got, '<D>\', '<D>/', [rfReplaceAll]);
+    {$ENDIF}
   finally
     ScOut.Free;
     LogClearExistingHandlers;
