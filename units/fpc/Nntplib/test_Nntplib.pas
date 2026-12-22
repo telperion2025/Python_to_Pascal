@@ -1,14 +1,19 @@
 program test_Nntplib;
 
-{ Console test runner for Nntplib. Expected values from
-  real CPython 3.12 nntplib probed 2026-12-14 over
-  scripted fake-server streams.
+{ Console test runner for Nntplib. The steps in nntplib_goldens.inc talk to
+  the scripted server of ServerKit, as src/nntplib_goldens.py did in real
+  CPython 3.12. The cases over a TStream are from CPython 3.12 too, probed
+  2026-12-14 over scripted fake-server streams.
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, PyTypes, StringX, Nntplib;
+uses {$IFDEF UNIX} cthreads, BaseUnix, {$ENDIF} SysUtils, Classes, PyTypes,
+  PyErrors, PyIO, SocketX, Ssl, StringX, Codecs, TestKit, ServerKit,
+  Nntplib;
+
+{$I nntplib_goldens.inc}
+
 var Acc: string;
-var PassCount, FailCount: Integer;
 var Cli: TNntpClient;
 var CliOK: Boolean;
 var Ctrl: TStringStream;
@@ -25,30 +30,6 @@ var Ovs: TOverviewArray;
 var Parts: TDateTimeParts;
 var I: Integer;
 
-function BytesReprOf(const B: string): string;
-var J, V: Integer; Q: Char; HasSq, HasDq: Boolean;
-begin
-  HasSq := False; HasDq := False;
-  for J := 1 to System.Length(B) do
-  begin
-    if B[J] = Chr(39) then HasSq := True;
-    if B[J] = '"' then HasDq := True;
-  end;
-  if HasSq and (not HasDq) then Q := '"' else Q := Chr(39);
-  Result := 'b' + Q;
-  for J := 1 to System.Length(B) do
-  begin
-    V := Byte(B[J]);
-    if V = Byte(Q) then Result := Result + '\' + Q
-    else if V = 92 then Result := Result + '\\'
-    else if V = 10 then Result := Result + '\n'
-    else if V = 13 then Result := Result + '\r'
-    else if V = 9 then Result := Result + '\t'
-    else if (V >= 32) and (V < 127) then Result := Result + Chr(V)
-    else Result := Result + Format('\x%02x', [V]);
-  end;
-  Result := Result + Q;
-end;
 function ReprBytesList(const A: TStringArray): string;
 var J: Integer;
 begin
@@ -56,7 +37,7 @@ begin
   for J := 0 to High(A) do
   begin
     if J > 0 then Result := Result + ', ';
-    Result := Result + BytesReprOf(A[J]);
+    Result := Result + PythonReprBytes(A[J]);
   end;
   Result := Result + ']';
 end;
@@ -158,11 +139,12 @@ begin
   else if E is ENNTPPermanentError then Result := 'NNTPPermanentError ' + E.Message
   else if E is ENNTPProtocolError then Result := 'NNTPProtocolError ' + E.Message
   else if E is ENNTPDataError then Result := 'NNTPDataError ' + E.Message
-  else if E is ENNTPEOFError then Result := 'EOFError ' + E.Message
-  else if E is ENNTPValueError then Result := 'ValueError ' + E.Message
-  else if E is ENNTPIndexError then
+  else if E is EPyEOFError then Result := 'EOFError ' + E.Message
+  else if E is EPyValueError then Result := 'ValueError ' + E.Message
+  else if E is EPyIndexError then
     Result := 'IndexError ' + E.Message
   else if E is ENNTPError then Result := 'NNTPError ' + E.Message
+  else if E is EPyOSError then Result := 'OSError'
   else Result := 'Other ' + E.ClassName + ' ' + E.Message;
 end;
 procedure AddLog(const S: string);
@@ -301,6 +283,441 @@ begin
       ReprStrList(Caps.Values[J]) + ')';
   end;
   Result := Result + ']';
+end;
+
+{ ---- steps recorded from CPython, against the server of ServerKit ---- }
+
+type
+  TPrinter = class
+  public
+    procedure Print(const Line: string);
+  end;
+
+var
+  Client: TNntpClient;
+  Printer: TPrinter;
+  Checking, Strict: TSSLContext;
+  { what gets the lines, or nil }
+  Output: TBytesIO;
+  {$IFDEF UNIX}
+  HomeEnv: array[0..1] of PChar;
+  HomeText: string;
+  {$ENDIF}
+
+procedure TPrinter.Print(const Line: string);
+begin
+  KitPrint(Line);
+end;
+
+{ GetEnvironmentVariable reads the environment the program started with, so
+  the new home goes into that }
+procedure SetHome(const Lines: TStringArray);
+var
+  Text: TStringList;
+  Home, FileName, Line: string;
+begin
+  Home := GetTempFileName('', 'home');
+  CreateDir(Home);
+  FileName := Home + DirectorySeparator + '.netrc';
+  if Lines <> nil then
+  begin
+    Text := TStringList.Create;
+    for Line in Lines do
+      Text.Add(Line);
+    Text.SaveToFile(FileName);
+    Text.Free;
+    {$IFDEF UNIX}
+    FpChmod(FileName, &600);
+    {$ENDIF}
+  end;
+  {$IFDEF UNIX}
+  HomeText := 'HOME=' + Home;
+  HomeEnv[0] := PChar(HomeText);
+  HomeEnv[1] := nil;
+  envp := @HomeEnv;
+  {$ENDIF}
+end;
+
+procedure DropHome;
+var
+  Home: string;
+begin
+  Home := GetEnvironmentVariable('HOME');
+  if Pos('home', ExtractFileName(Home)) <> 1 then
+    Exit;
+  DeleteFile(Home + DirectorySeparator + '.netrc');
+  RemoveDir(Home);
+end;
+
+function ContextOf(const Kind: string): TSSLContext;
+begin
+  case Kind of
+    'check': Result := Checking;
+    'strict': Result := Strict;
+  else
+    Result := nil;
+  end;
+end;
+
+procedure DropClient;
+var
+  Was: TNntpClient;
+begin
+  Was := Client;
+  Client := nil;
+  Was.Free;
+end;
+
+function About: string;
+var
+  Text: string;
+begin
+  Text := Client.NntpImplementation;
+  if Text = '' then
+  begin
+    Text := 'None';
+    if Pos('IMPLEMENTATION', CapsRepr(Client.GetCapabilities)) > 0 then
+      Text := '';
+  end;
+  Result := PythonReprStr(Client.Welcome) + ' ' +
+    IntToStr(Client.NntpVersion) + ' ' + Text + ' ' +
+    CapsRepr(Client.GetCapabilities) + ' ' +
+    KitBool(Client.ReadermodeAfterauth) + ' ' + KitBool(Client.TlsOn);
+end;
+
+{ numbers from A[First] on; the time is midnight if there is none }
+function DateOf(const A: TStringArray; First: Integer): TDateTimeParts;
+begin
+  Result.Year := StrToInt(A[First]);
+  Result.Month := StrToInt(A[First + 1]);
+  Result.Day := StrToInt(A[First + 2]);
+  Result.Hour := StrToInt(KitArg(A, First + 3, '0'));
+  Result.Minute := StrToInt(KitArg(A, First + 4, '0'));
+  Result.Second := StrToInt(KitArg(A, First + 5, '0'));
+end;
+
+function TextOf(const Data: TByteArray): string;
+begin
+  Result := '';
+  SetString(Result, PAnsiChar(Data), Length(Data));
+end;
+
+function DateText(const D: TDateTimeParts): string;
+begin
+  Result := Format('%d-%d-%d %d:%d:%d', [D.Year, D.Month, D.Day, D.Hour,
+    D.Minute, D.Second]);
+end;
+
+function PairText(const Resp, Data: string): string;
+begin
+  Result := '(' + PythonReprStr(Resp) + ', ' + Data + ')';
+end;
+
+{ with the dictionaries of Python }
+function OverviewText(const A: TOverviewArray): string;
+var
+  I, K: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + '(' + IntToStr(A[I].Number) + ', {';
+    for K := 0 to High(A[I].Keys) do
+    begin
+      if K > 0 then
+        Result := Result + ', ';
+      Result := Result + PythonReprStr(A[I].Keys[K]) + ': ';
+      if A[I].Missing[K] then
+        Result := Result + 'None'
+      else
+        Result := Result + PythonReprStr(A[I].Values[K]);
+    end;
+    Result := Result + '})';
+  end;
+  Result := Result + ']';
+end;
+
+function HeaderText(const Hdr, Str: string): string;
+var
+  Resp: string;
+  Nums, Vals: TStringArray;
+  I: Integer;
+begin
+  Client.Xhdr(Hdr, Str, Resp, Nums, Vals, Output);
+  Result := '[';
+  for I := 0 to High(Nums) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    if (Nums[I] = '') or not (Nums[I][1] in ['0'..'9']) then
+      Result := Result + PythonReprStr(Nums[I])
+    else
+      Result := Result + '(' + PythonReprStr(Nums[I]) + ', ' +
+        PythonReprStr(Vals[I]) + ')';
+  end;
+  Result := PairText(Resp, Result + ']');
+end;
+
+{ what makes a client, and the functions of the unit; False if Verb is
+  something else }
+function HandleNew(const Verb: string; const A: TStringArray;
+  out Answer: string): Boolean;
+const
+  Extra: array[0..6] of string = ('subject', 'from', 'date', 'message-id',
+    'references', ':bytes', ':lines');
+var
+  Fmt: TStringArray;
+  Rest, DateStr, TimeStr: string;
+  P: Integer;
+begin
+  Result := True;
+  Answer := 'None';
+  case Verb of
+    '':
+      DropClient;
+    'connect', 'connectto', 'connectssl':
+      begin
+        DropClient;
+        case Verb of
+          'connect':
+            Client := TNntpClient.Create('127.0.0.1', KitPort, KitArg(A, 0),
+              KitArg(A, 1), Pos('r', KitArg(A, 2)) > 0,
+              Pos('n', KitArg(A, 2)) > 0, 20);
+          'connectto':
+            Client := TNntpClient.Create(A[0], KitPort, '', '', False,
+              False, StrToFloat(KitArg(A, 1, '20')));
+        else
+          Client := TNntpSSLClient.Create(KitArg(A, 0, '127.0.0.1'),
+            KitPort, KitArg(A, 3), KitArg(A, 4), ContextOf(KitArg(A, 2)),
+            False, False, StrToFloat(KitArg(A, 1, '20')));
+        end;
+        Client.OnDebug := @Printer.Print;
+        Answer := About;
+      end;
+    'home':
+      begin
+        DropHome;
+        SetHome(A);
+      end;
+    'header':
+      Answer := PythonReprStr(NntpDecodeHeader(KitArg(A, 0)));
+    'parsefmt':
+      Answer := KitStrList(NntpParseOverviewFmt(A));
+    'parseover':
+      begin
+        Fmt := nil;
+        for Rest in Extra do
+        begin
+          SetLength(Fmt, Length(Fmt) + 1);
+          Fmt[High(Fmt)] := Rest;
+        end;
+        Rest := KitArg(A, 0);
+        while Rest <> '' do
+        begin
+          P := Pos(',', Rest + ',');
+          SetLength(Fmt, Length(Fmt) + 1);
+          Fmt[High(Fmt)] := Copy(Rest, 1, P - 1);
+          Delete(Rest, 1, P);
+        end;
+        Answer := OverviewText(NntpParseOverview(Copy(A, 1, MaxInt), Fmt));
+      end;
+    'parsedate':
+      if Length(A) > 1 then
+        Answer := DateText(NntpParseDateTime(A[0], A[1]))
+      else
+        Answer := DateText(NntpParseDateTime(KitArg(A, 0)));
+    'unparsedate':
+      begin
+        NntpUnparseDateTime(DateOf(A, 1), A[0] = '1', DateStr, TimeStr);
+        Answer := PairText(DateStr, PythonReprStr(TimeStr));
+      end;
+  else
+    Result := False;
+  end;
+end;
+
+{ the commands that can write to a file }
+function HandleLong(const Verb: string; const A: TStringArray;
+  out Answer: string): Boolean;
+var
+  Resp: string;
+  D: TDateTimeParts;
+  Lines: TStringArray;
+  Groups: TGroupInfoArray;
+  Entries: TOverviewArray;
+  Article: TArticleInfo;
+begin
+  Result := True;
+  Answer := '';
+  case Verb of
+    'newgroups', 'list':
+      begin
+        if Verb = 'list' then
+          Groups := Client.ListGroups(Resp, KitArg(A, 0), Output)
+        else
+        begin
+          D := DateOf(A, 0);
+          Groups := Client.NewGroupsAt(D.Year, D.Month, D.Day, D.Hour,
+            D.Minute, D.Second, Resp, Output);
+        end;
+        Answer := GroupListRepr(Resp, Groups);
+      end;
+    'newnews', 'help':
+      begin
+        if Verb = 'help' then
+          Lines := Client.Help(Resp, Output)
+        else
+        begin
+          D := DateOf(A, 1);
+          Lines := Client.NewNewsAt(A[0], D.Year, D.Month, D.Day, D.Hour,
+            D.Minute, D.Second, Resp, Output);
+        end;
+        Answer := PairText(Resp, KitStrList(Lines));
+      end;
+    'article', 'head', 'body':
+      begin
+        case Verb of
+          'article': Article := Client.Article(KitArg(A, 0), Output);
+          'head': Article := Client.Head(KitArg(A, 0), Output);
+        else
+          Article := Client.Body(KitArg(A, 0), Output);
+        end;
+        Answer := ArtRepr(Article);
+      end;
+    'xhdr': Answer := HeaderText(A[0], A[1]);
+    'xover', 'overrange', 'overid', 'over':
+      begin
+        case Verb of
+          'xover': Entries := Client.Xover(A[0], A[1], Resp, Output);
+          'overrange': Entries := Client.OverRange(StrToInt(A[0]),
+            StrToInt(KitArg(A, 1, '0')), Resp, Output);
+          'overid': Entries := Client.OverId(A[0], Resp, Output);
+        else
+          Entries := Client.OverCurrent(Resp, Output);
+        end;
+        Answer := PairText(Resp, OverviewText(Entries));
+      end;
+  else
+    Result := False;
+  end;
+end;
+
+function HandlePost(const Verb: string; const A: TStringArray;
+  out Answer: string): Boolean;
+var
+  Data: TBytesIO;
+begin
+  Result := True;
+  Data := nil;
+  Answer := '';
+  try
+    case Verb of
+      'post': Answer := Client.Post(KitArg(A, 0));
+      'postlines': Answer := Client.Post(A);
+      'ihave': Answer := Client.Ihave(A[0], KitArg(A, 1));
+      'postfile':
+        begin
+          Data := TBytesIO.Create(StrBytesOf(KitArg(A, 0)));
+          Answer := Client.Post(Data);
+        end;
+      'ihavefile':
+        begin
+          Data := TBytesIO.Create(StrBytesOf(KitArg(A, 1)));
+          Answer := Client.Ihave(A[0], Data);
+        end;
+    else
+      Result := False;
+    end;
+  finally
+    Data.Free;
+  end;
+end;
+
+function Handle(const Verb: string; const A: TStringArray): string;
+var
+  Resp: string;
+  Names, Texts: TStringArray;
+  D: TDateTimeParts;
+  G: TGroupResult;
+begin
+  if HandleNew(Verb, A, Result) or HandleLong(Verb, A, Result) or
+    HandlePost(Verb, A, Result) then
+    Exit;
+  Result := 'None';
+  case Verb of
+    'to':
+      begin
+        Output := TBytesIO.Create;
+        try
+          HandleLong(A[0], Copy(A, 1, MaxInt), Result);
+          Result := Result + ' ' + PythonReprBytes(TextOf(Output.GetValue));
+        finally
+          FreeAndNil(Output);
+        end;
+      end;
+    'about': Result := About;
+    'getwelcome': Result := PythonReprStr(Client.GetWelcome);
+    'getcapabilities': Result := CapsRepr(Client.GetCapabilities);
+    'debug': Client.SetDebuglevel(StrToInt(A[0]));
+    'exit':
+      begin
+        Client.CloseWithQuit;
+        Result := 'closed';
+      end;
+    'login': Client.Login(KitArg(A, 0), KitArg(A, 1), KitArg(A, 2) <> '');
+    'signedin': Client.Authenticated := True;
+    'tls': Client.StartTls(ContextOf(KitArg(A, 0)));
+    'descriptions':
+      begin
+        Client.Descriptions(A[0], Resp, Names, Texts);
+        Result := PairText(Resp, DescsRepr(Names, Texts));
+      end;
+    'description': Result := PythonReprStr(Client.Description(A[0]));
+    'group':
+      begin
+        G := Client.Group(A[0]);
+        Result := Format('(%s, %d, %d, %d, %s)', [PythonReprStr(G.Resp),
+          G.Count, G.First, G.Last, PythonReprStr(G.Name)]);
+      end;
+    'stat': Result := StatRepr(Client.Stat(KitArg(A, 0)));
+    'next': Result := StatRepr(Client.Next);
+    'last': Result := StatRepr(Client.Last);
+    'slave': Result := PythonReprStr(Client.Slave);
+    'quit': Result := PythonReprStr(Client.Quit);
+    'date':
+      begin
+        D := Client.Date(Resp);
+        Result := PythonReprStr(Resp) + ' ' + DateText(D);
+      end;
+  else
+    Result := 'unknown verb';
+  end;
+end;
+
+function ErrorText(E: Exception): string;
+begin
+  Result := '';
+  if E is ECodecsLookupError then
+    Result := 'LookupError: ' + E.Message
+  else if E is ECodecsUnicodeDecodeError then
+    Result := 'UnicodeDecodeError: ' + E.Message;
+end;
+
+procedure RunGoldens;
+begin
+  DefaultFormatSettings.DecimalSeparator := '.';
+  Printer := TPrinter.Create;
+  Checking := CreateDefaultContext(PurposeServerAuth, '', '', KitCaCert);
+  Strict := CreateDefaultContext;
+  KitRun(STEPS, @Handle, @ErrorText);
+  {$IFDEF UNIX}
+  DropHome;
+  {$ENDIF}
+  Strict.Free;
+  Checking.Free;
+  Printer.Free;
 end;
 
 begin
@@ -525,7 +942,7 @@ begin
   if CliOK then
   begin
     try
-      Ovs := Cli.OverRange(5, -1);
+      Ovs := Cli.OverRange(5, -1, Resp);
       AddLog('over ' + OverviewRepr(Ovs));
     except on E: Exception do AddLog('ERR ' + ErrCat(E));
     end;
@@ -752,8 +1169,8 @@ begin
   Ctrl.Free;
   SentStream.Free;
 
-  { Deviation case: STARTTLS sends the command, then raises
-    NNTPError (no TLS backend in this port). }
+  { Deviation case: a stream that is no socket cannot be wrapped,
+    with another error number on Windows. }
   Acc := '';
   Ctrl := TStringStream.Create('200 ready' + #13#10 + '101 Capability list follows' + #13#10 + 'VERSION 2' + #13#10 + '.' + #13#10 + '382 Ready to start TLS' + #13#10 + '');
   SentStream := TStringStream.Create('');
@@ -767,12 +1184,13 @@ begin
   if CliOK then
   begin
     try
-      AddLog('starttls ' + PythonReprStr(Cli.StartTls));
+      Cli.StartTls;
+      AddLog('starttls');
     except on E: Exception do AddLog('ERR ' + ErrCat(E));
     end;
     AddLog('sent ' + HexOf(StrBytesOf(SentStream.DataString)));
   end;
-  Chk(Acc, 'welcome ''200 ready''' + Chr(10) + 'ERR NNTPError STARTTLS requires TLS backend (not ported)' + Chr(10) + 'sent 4341504142494c49544945530d0a5354415254544c530d0a');
+  Chk(Acc, 'welcome ''200 ready''' + Chr(10) + 'ERR OSError' + Chr(10) + 'sent 4341504142494c49544945530d0a5354415254544c530d0a');
   if CliOK then
   begin
     try Cli.Close; except on E: Exception do ; end;
@@ -780,8 +1198,7 @@ begin
   end;
   Ctrl.Free;
   SentStream.Free;
-  { Deviation case: empty user raises ValueError (usenetrc
-    not ported; CPython usenetrc=False behaviour). }
+  { without a user and with usenetrc=False }
   Acc := '';
   Ctrl := TStringStream.Create('200 ready' + #13#10 + '101 Capability list follows' + #13#10 + 'VERSION 2' + #13#10 + '.' + #13#10 + '');
   SentStream := TStringStream.Create('');
@@ -795,7 +1212,7 @@ begin
   if CliOK then
   begin
     try
-      Cli.Login('', '');
+      Cli.Login('', '', False);
       AddLog('login ok');
     except on E: Exception do AddLog('ERR ' + ErrCat(E));
     end;
@@ -809,6 +1226,7 @@ begin
   end;
   Ctrl.Free;
   SentStream.Free;
+  RunGoldens;
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

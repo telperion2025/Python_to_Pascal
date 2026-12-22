@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 92 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| solid | 96 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
 | usable | 15 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 16 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| experimental | 12 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -93,7 +93,7 @@ Total inventoried public module names: **212**.
 | `fileinput` | subset | solid | FileInput | lazy iteration state machine + inplace + module state; hooks via GzipX; 800 scripted CPython goldens | units/fpc + per-unit NOTICE/header |
 | `fnmatch` | subset | solid | FnMatch | fnmatchcase/filter/translate byte-exact; flavour fnmatch via OsPath | units/fpc + per-unit NOTICE/header |
 | `fractions` | subset | solid | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
-| `ftplib` | subset | experimental | Ftplib | FTP protocol core over control-stream/data-connector seams; no socket or TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `ftplib` | subset | solid | Ftplib | FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6 | units/fpc + per-unit NOTICE/header |
 | `functools` | subset | solid | FunctUtils | reduce, partial, lru_cache/cache (typed, cache_info), cmp_to_key, total_ordering, singledispatch, update_wrapper over TJsonValue; no cached_property/partialmethod/singledispatchmethod; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `gc` | subset | experimental | Gc | thresholds/flags/collect counters; no-op collector model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `genericpath` | subset | solid | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -110,7 +110,7 @@ Total inventoried public module names: **212**.
 | `html` | subset | solid | Html | escape/unescape full table; byte-counted candidate limit | units/fpc + per-unit NOTICE/header |
 | `http` | subset | usable | Http | HTTPStatus/HTTPMethod + cookies + HTTPResponse parsing core over TStream; no HTTPConnection/server/cookiejar per NOTICE | units/fpc + per-unit NOTICE/header |
 | `idlelib` | out of scope | — | — | not currently targeted | curated scope |
-| `imaplib` | subset | experimental | Imaplib | IMAP4rev1 client core over stream seam (tagged/untagged/literal responses, APPEND/AUTHENTICATE/FETCH); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `imaplib` | subset | solid | Imaplib | IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log | units/fpc + per-unit NOTICE/header |
 | `imghdr` | out of scope | — | — | not currently targeted | curated scope |
 | `importlib` | subset | experimental | Importlib | find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE | units/fpc + per-unit NOTICE/header |
 | `inspect` | subset | usable | Inspect | Parameter/Signature model + bind/bind_partial/apply_defaults, fullargspec, signature-from-Ast, descriptor predicates; no frames per NOTICE | units/fpc + per-unit NOTICE/header |
@@ -136,7 +136,7 @@ Total inventoried public module names: **212**.
 | `multiprocessing` | subset | experimental | Multiprocessing | fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE | units/fpc + per-unit NOTICE/header |
 | `netrc` | subset | solid | Netrc | lexer + machine/default/macdef + security check; numeric-uid owner messages | units/fpc + per-unit NOTICE/header |
 | `nis` | out of scope | — | — | not currently targeted | curated scope |
-| `nntplib` | subset | experimental | Nntplib | NNTP client core over stream seam (CAPABILITIES/GROUP/STAT/ARTICLE/OVER/POST); no socket/TLS backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `nntplib` | subset | solid | Nntplib | NNTP, NNTP_SSL and STARTTLS over real sockets, every command, overviews, posting, decode_header | units/fpc + per-unit NOTICE/header |
 | `nt` | out of scope | — | — | not currently targeted | curated scope |
 | `ntpath` | subset | solid | OsPath | pure path functions both flavours; host queries SysUtils-backed; documented gaps | units/fpc + per-unit NOTICE/header |
 | `nturl2path` | subset | solid | NtUrl2Path | url2pathname/pathname2url transliteration over UrlParser; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -185,7 +185,7 @@ Total inventoried public module names: **212**.
 | `shutil` | subset | solid | Shutil | shutil translated: copy*/copytree/rmtree(onexc)/move, make_archive/unpack_archive + registries, chown, which, get_terminal_size; 1300 CPython goldens; no xattrs | units/fpc + per-unit NOTICE/header |
 | `signal` | subset | solid | Signal | signalmodule.c translated: handler table, trip/check, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points | units/fpc + per-unit NOTICE/header |
 | `site` | out of scope | — | — | not currently targeted | curated scope |
-| `smtplib` | subset | experimental | Smtplib | SMTP client core over stream seam (EHLO/AUTH/sendmail); no socket/TLS/LMTP backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `smtplib` | subset | solid | Smtplib | SMTP, SMTP_SSL, STARTTLS and LMTP over real sockets, AUTH, sendmail and send_message; multipart messages are not taken apart | units/fpc + per-unit NOTICE/header |
 | `sndhdr` | out of scope | — | — | not currently targeted | curated scope |
 | `socket` | subset | solid | SocketX | translation of socket.py and socketmodule.c: TCP, UDP, IPv6, Unix sockets, timeouts, makefile, name services; Linux and Windows | units/fpc + per-unit NOTICE/header |
 | `socketserver` | subset | experimental | SocketServer | TCP/UDP servers + stream/datagram handlers + threading mixins; AF_INET fds; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -256,14 +256,10 @@ Total inventoried public module names: **212**.
 | --- | --- |
 | `asyncio` | event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows |
 | `curses` | terminfo engine only: no terminal or window backend |
-| `ftplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `gc` | counters/thresholds over a no-op collector model |
-| `imaplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `importlib` | finds and reads modules; cannot execute Python |
 | `locale` | C/POSIX locale only |
 | `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |
-| `nntplib` | protocol core over stream seams; no socket/TLS transport wired in |
-| `smtplib` | protocol core over stream seams; no socket/TLS transport wired in |
 | `socketserver` | 11 checks; POSIX only |
 | `telnetlib` | own protocol/VT100 model; tests not CPython-recorded |
 | `traceback` | formats explicit frame records; cannot capture a live stack |
@@ -282,6 +278,7 @@ Repo units that are not ports of a stdlib module.
 | NetX + NetXSockets | usable | portable address and connection model with an in-memory and a TCP transport |
 | StreamX | usable | small in-memory byte buffer behind NetX and TelnetX |
 | TestKit | internal | test assertions used by every runner |
+| EmailAddr | email (part) | parseaddr, getaddresses and formataddr, with the strict parsing |
 | ServerKit | internal | scripted server for network client tests |
 | BigNum | usable | arbitrary-precision integers behind int/Fraction/Pickle |
 | FormatX | usable | string builder + %-formatting subset |

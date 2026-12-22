@@ -1,27 +1,39 @@
 unit Smtplib;
 
-{ Smtplib - Pascal port of CPython 3.12 Lib/smtplib.py
-  (SMTP client, sans TLS/LMTP) over an injected control
-  TStream: the role of CPython's sock.makefile('rb').
+{ Smtplib - Free Pascal port of Python's smtplib module.
 
-  Deviations:
-  - No socket creation (connect() to a host) and no
-    STARTTLS/SMTP_SSL (TLS backend): construct over a
-    connected stream and call ConnectWelcome; starttls
-    raises ESMTPNotSupportedError after the STARTTLS
-    exchange would have completed.
-  - LMTP is not ported.
-  - send_message() transmits the caller's raw message
-    text with Bcc/Resent-Bcc header blocks removed and
-    EOLs normalized, instead of CPython's parse and
-    BytesGenerator reserialization (formatting of other
-    headers is preserved verbatim).
-  - The default local hostname is the libc gethostname()
-    value (or '[127.0.0.1]' when it contains no dot);
-    no DNS resolution is attempted.
-  - Debug output goes to stderr without CPython's
-    timestamp prefix at level > 1 (level 1 output matches).
-  - Text is byte strings (UTF-8 assumed for str). }
+  Translated from CPython 3.12 Lib/smtplib.py: the SMTP and ESMTP client
+  over a socket, SMTP_SSL and STARTTLS over the Ssl unit, and LMTP over
+  TCP or a Unix socket.
+
+  Adaptations:
+  - SMTP(host, port, local_hostname, timeout, source_address) is
+    TSMTPClient.Create with the same arguments in the same order. As in
+    Python it connects when there is a host, and raises SMTPConnectError
+    unless the answer is 220. SMTP_SSL is TSMTPSSLClient, LMTP is
+    TLMTPClient.
+  - Create(Stream) talks over any TStream instead, which the client then
+    owns. It reads nothing: call ConnectWelcome for the greeting.
+  - Replies are TSmtpReply records; their text is bytes, held in a string
+    as they came. An empty string stands for None as a host name or
+    address, nil for no options and for to_addrs=None.
+  - The dictionary of refused recipients is a TSmtpRefused record, in the
+    order of the addresses.
+  - Data and SendMail take the message as a string, a str of ASCII whose
+    line ends become CRLF, or as TByteArray, bytes that stay as they are.
+  - SendMessage takes the message class of Mailbox, a translation of
+    email.message.Message, or its text. Serialized is what
+    BytesGenerator writes; the limits of Mailbox apply (multipart bodies
+    are not taken apart). Python fails with a TypeError when an address is
+    not ASCII and the message has the default policy compat32; here
+    SMTPUTF8 is then used as for the other policies, with the headers in
+    UTF-8.
+  - __exit__ is CloseWithQuit. The auth methods are Boolean functions,
+    False for None.
+  - What set_debuglevel() prints goes to OnDebug, or to the standard
+    error stream without one. A level above 1 puts the time before it.
+  - Without OpenSSL, TLS raises the error of the Ssl unit.
+  - The audit events are not there. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -29,24 +41,34 @@ unit Smtplib;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, StringX, Re;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, Ssl, Mailbox;
 
 type
-  ESMTPException = class(Exception);
-  ESMTPNotSupportedError = class(ESMTPException);
-  ESMTPServerDisconnected = class(ESMTPException);
+  { a subclass of OSError in Python too }
+  ESMTPException = class(EPyOSError)
+  public
+    function PyName: string; override;
+  end;
+  ESMTPNotSupportedError = class(ESMTPException)
+  public
+    function PyName: string; override;
+  end;
+  ESMTPServerDisconnected = class(ESMTPException)
+  public
+    function PyName: string; override;
+  end;
   ESMTPResponseException = class(ESMTPException)
   public
     SmtpCode: Integer;
     SmtpError: string;
-    constructor Create(Code: Integer;
-      const Msg: string);
+    constructor Create(Code: Integer; const Msg: string);
+    function PyName: string; override;
   end;
   ESMTPSenderRefused = class(ESMTPResponseException)
   public
     Sender: string;
-    constructor Create(Code: Integer;
-      const Msg, ASender: string);
+    constructor Create(Code: Integer; const Msg, ASender: string);
+    function PyName: string; override;
   end;
   ESMTPRecipientsRefused = class(ESMTPException)
   public
@@ -55,16 +77,31 @@ type
     RecipMsgs: TStringArray;
     constructor Create(const Keys, Msgs: TStringArray;
       const Codes: array of Integer);
+    function PyName: string; override;
   end;
-  ESMTPDataError = class(ESMTPResponseException);
-  ESMTPConnectError = class(ESMTPResponseException);
-  ESMTPHeloError = class(ESMTPResponseException);
-  ESMTPAuthenticationError = class(ESMTPResponseException);
-  ESMTPValueError = class(Exception);
+  ESMTPDataError = class(ESMTPResponseException)
+  public
+    function PyName: string; override;
+  end;
+  ESMTPConnectError = class(ESMTPResponseException)
+  public
+    function PyName: string; override;
+  end;
+  ESMTPHeloError = class(ESMTPResponseException)
+  public
+    function PyName: string; override;
+  end;
+  ESMTPAuthenticationError = class(ESMTPResponseException)
+  public
+    function PyName: string; override;
+  end;
+  ESMTPValueError = EPyValueError;
 
 const
   SMTP_PORT = 25;
   SMTP_SSL_PORT = 465;
+  LMTP_PORT = 2003;
+  { _MAXLINE and _MAXCHALLENGE }
   SmtpMaxLine = 8192;
   SmtpMaxChallenge = 5;
 
@@ -74,22 +111,10 @@ type
     Msg: string;
   end;
 
-function SmtpQuoteAddr(const AddrString: string): string;
-function SmtpAddrOnly(const AddrString: string): string;
-function SmtpQuotedata(const Data: string): string;
-function SmtpQuotePeriods(const Data: string): string;
-function SmtpFixEols(const Data: string): string;
-function ParseAddrSmtp(const S: string;
-  out DisplayName, Addr: string): Boolean;
-
-type
-  TAuthResult = record
-    Has: Boolean;
-    Resp: string;
-  end;
+  { an authobject: False for None. HasChallenge is False for the call
+    without a challenge. }
   TAuthObject = function(const Challenge: TByteArray;
-    HasChallenge: Boolean;
-    out Resp: string): Boolean of object;
+    HasChallenge: Boolean; out Resp: string): Boolean of object;
 
   TSmtpRefused = record
     Keys: TStringArray;
@@ -97,251 +122,321 @@ type
     Msgs: TStringArray;
   end;
 
+  TSmtpDebugEvent = procedure(const Line: string) of object;
+
+  { smtplib.SMTP }
   TSMTPClient = class
   private
-    FStream: TStream;
-    FBuf: TByteArray;
-    FHead: Integer;
-    FEof: Boolean;
+    FHost: string;
+    FTimeout: Double;
+    FSource: TSockAddress;
+    FSock: TPySocket;
+    FFile: TBinaryIOBase;
+    FOwnContext: TSSLContext;
     FDebug: Integer;
     FLocalHostname: string;
-    FHeloResp: string;
-    FEhloResp: string;
-    FHasHelo: Boolean;
-    FHasEhlo: Boolean;
-    FDoesEsmtp: Boolean;
-    FFeatureKeys: TStringArray;
-    FFeatureVals: TStringArray;
+    FHeloResp, FEhloResp: string;
+    FHasHelo, FHasEhlo, FDoesEsmtp: Boolean;
+    FFeatureKeys, FFeatureVals: TStringArray;
     FCommandEncoding: string;
     FAuthCount: Integer;
     FUser, FPassword: string;
-    FClosed: Boolean;
-    function FillOnce: Boolean;
-    function ReadRawLine(MaxLen: Integer): string;
-    procedure WriteAll(const Data: TByteArray);
-    procedure SendLine(const S: string);
-    procedure DebugReplyLine(const Line: string);
-    function FeatureGet(const Name: string;
-      out Val: string): Boolean;
-    procedure SetFeature(const K, V: string);
-    procedure AddFeatureAuth(const Params: string);
-    function AuthPlain(const Challenge: TByteArray;
-      HasChallenge: Boolean;
-      out Resp: string): Boolean;
-    function AuthLogin(const Challenge: TByteArray;
-      HasChallenge: Boolean;
-      out Resp: string): Boolean;
-    function AuthCramMd5(const Challenge: TByteArray;
-      HasChallenge: Boolean;
-      out Resp: string): Boolean;
+    FOnDebug: TSmtpDebugEvent;
+    procedure InitFields;
+    procedure FindLocalHostname(const Given: string);
+    procedure PrintDebug(const Line: string);
+    procedure SendRaw(const S: RawByteString);
+    procedure ForgetSession;
+    function WrapTls(Context: TSSLContext; Sock: TPySocket): TPySocket;
+    function FeatureIndex(const Name: string): Integer;
+    procedure SetFeature(const Name, Params: string; Append: Boolean);
+    procedure ParseEhlo;
+    function SendData(const Msg: RawByteString): TSmtpReply;
+    function SendMailRaw(const FromAddr: string; const ToAddrs: TStringArray;
+      const Msg: RawByteString; const MailOptions, RcptOptions:
+      TStringArray): TSmtpRefused;
+  protected
+    { ehlo_msg and default_port }
+    function EhloMsg: string; virtual;
+    function DefaultPort: Integer; virtual;
+    { _get_socket }
+    function GetSocket(const Host: string; Port: Integer;
+      const ATimeout: Double): TPySocket; virtual;
   public
-    constructor Create(Stream: TStream;
-      const LocalHostname: string = '');
+    constructor Create(const AHost: string = ''; Port: Integer = 0;
+      const ALocalHostname: string = '';
+      const ATimeout: Double = TimeoutDefault);
+    { with source_address }
+    constructor Create(const AHost: string; Port: Integer;
+      const ALocalHostname: string; const ATimeout: Double;
+      const SourceAddress: TSockAddress);
+    { FPC addition; see the header }
+    constructor Create(Stream: TStream; const ALocalHostname: string = '');
+    { closes the connection, without QUIT }
     destructor Destroy; override;
-    property LocalHostname: string read FLocalHostname;
-    property HeloResp: string read FHeloResp;
-    property EhloResp: string read FEhloResp;
-    property DoesEsmtp: Boolean read FDoesEsmtp;
-    property DebugLevel: Integer read FDebug;
-    procedure SetDebuglevel(Level: Integer);
+    { reads the greeting; for Create(Stream) only }
     function ConnectWelcome: TSmtpReply;
-    procedure PutCmd(const Cmd: string;
-      const Args: string = '');
+    function Connect(const AHost: string = 'localhost'; Port: Integer = 0):
+      TSmtpReply; virtual;
+    function ConnectFrom(const AHost: string; Port: Integer;
+      const SourceAddress: TSockAddress): TSmtpReply;
+    procedure SetDebuglevel(Level: Integer);
+    { send() of a str, in the command encoding, and of bytes }
+    procedure Send(const S: string); overload;
+    procedure Send(const S: TByteArray); overload;
+    procedure PutCmd(const Cmd: string; const Args: string = '');
     function GetReply: TSmtpReply;
-    function Docmd(const Cmd: string;
-      const Args: string = ''): TSmtpReply;
+    function Docmd(const Cmd: string; const Args: string = ''): TSmtpReply;
     function Helo(const Name: string = ''): TSmtpReply;
     function Ehlo(const Name: string = ''): TSmtpReply;
     function HasExtn(const Opt: string): Boolean;
-    function FeatureValue(const Opt: string;
-      out Val: string): Boolean;
+    { esmtp_features[opt] }
+    function FeatureValue(const Opt: string; out Val: string): Boolean;
+    { repr(sorted(esmtp_features.items())) }
     function FeaturesRepr: string;
     procedure EhloOrHeloIfNeeded;
     function Help(const Args: string = ''): string;
     function Rset: TSmtpReply;
+    { _rset }
     procedure RsetQuiet;
     function Noop: TSmtpReply;
-    function Mail(const Sender: string;
-      const Options: TStringArray = nil): TSmtpReply;
-    function Rcpt(const Recip: string;
-      const Options: TStringArray = nil): TSmtpReply;
-    function Data(const Msg: TByteArray): TSmtpReply;
+    function Mail(const Sender: string; const Options: TStringArray = nil):
+      TSmtpReply;
+    function Rcpt(const Recip: string; const Options: TStringArray = nil):
+      TSmtpReply;
+    function Data(const Msg: TByteArray): TSmtpReply; overload;
+    function Data(const Msg: string): TSmtpReply; overload;
     function Verify(const Address: string): TSmtpReply;
+    function Vrfy(const Address: string): TSmtpReply;
     function Expn(const Address: string): TSmtpReply;
-    function Auth(const Mechanism: string;
-      AuthObj: TAuthObject;
+    function Auth(const Mechanism: string; AuthObj: TAuthObject;
       InitialResponseOk: Boolean = True): TSmtpReply;
-    function Login(const User, Password: string;
+    { the authobjects of login(); they use User and Password }
+    function AuthCramMd5(const Challenge: TByteArray; HasChallenge: Boolean;
+      out Resp: string): Boolean;
+    function AuthPlain(const Challenge: TByteArray; HasChallenge: Boolean;
+      out Resp: string): Boolean;
+    function AuthLogin(const Challenge: TByteArray; HasChallenge: Boolean;
+      out Resp: string): Boolean;
+    function Login(const AUser, APassword: string;
       InitialResponseOk: Boolean = True): TSmtpReply;
-    function StartTls: TSmtpReply;
-    function SendMail(const FromAddr: string;
-      const ToAddrs: TStringArray;
-      const Msg: string;
+    { starttls(context); nil for the default, which verifies nothing. A
+      given context stays the caller's and must outlive the client. }
+    function StartTls(Context: TSSLContext = nil): TSmtpReply;
+    function SendMail(const FromAddr: string; const ToAddrs: TStringArray;
+      const Msg: string; const MailOptions: TStringArray = nil;
+      const RcptOptions: TStringArray = nil): TSmtpRefused; overload;
+    function SendMail(const FromAddr: string; const ToAddrs: TStringArray;
+      const Msg: TByteArray; const MailOptions: TStringArray = nil;
+      const RcptOptions: TStringArray = nil): TSmtpRefused; overload;
+    function SendMail(const FromAddr, ToAddr, Msg: string;
       const MailOptions: TStringArray = nil;
-      const RcptOptions: TStringArray = nil): TSmtpRefused;
-    function SendMessage(const RawMsg: string;
-      const FromAddr: string = '';
+      const RcptOptions: TStringArray = nil): TSmtpRefused; overload;
+    function SendMessage(Msg: TMailboxMessage; const FromAddr: string = '';
       const ToAddrs: TStringArray = nil;
       const MailOptions: TStringArray = nil;
-      const RcptOptions: TStringArray = nil): TSmtpRefused;
+      const RcptOptions: TStringArray = nil): TSmtpRefused; overload;
+    { message_from_bytes(RawMsg) }
+    function SendMessage(const RawMsg: string; const FromAddr: string = '';
+      const ToAddrs: TStringArray = nil;
+      const MailOptions: TStringArray = nil;
+      const RcptOptions: TStringArray = nil): TSmtpRefused; overload;
     function Quit: TSmtpReply;
     procedure Close;
+    { __exit__ }
     procedure CloseWithQuit;
+    property LocalHostname: string read FLocalHostname write FLocalHostname;
+    property HeloResp: string read FHeloResp;
+    property EhloResp: string read FEhloResp;
+    property DoesEsmtp: Boolean read FDoesEsmtp;
+    property DebugLevel: Integer read FDebug;
+    property CommandEncoding: string read FCommandEncoding
+      write FCommandEncoding;
+    property User: string read FUser write FUser;
+    property Password: string read FPassword write FPassword;
+    property Timeout: Double read FTimeout write FTimeout;
+    { nil while there is no connection }
+    property Sock: TPySocket read FSock;
+    property OnDebug: TSmtpDebugEvent read FOnDebug write FOnDebug;
   end;
+
+  { smtplib.SMTP_SSL. The certificate is checked against the host given to
+    Create, so a client without one cannot connect later, as in Python. }
+  TSMTPSSLClient = class(TSMTPClient)
+  private
+    FContext: TSSLContext;
+  protected
+    function DefaultPort: Integer; override;
+    function GetSocket(const Host: string; Port: Integer;
+      const ATimeout: Double): TPySocket; override;
+  public
+    { AContext as for StartTls }
+    constructor Create(const AHost: string = ''; Port: Integer = 0;
+      const ALocalHostname: string = '';
+      const ATimeout: Double = TimeoutDefault; AContext: TSSLContext = nil);
+    constructor Create(const AHost: string; Port: Integer;
+      const ALocalHostname: string; const ATimeout: Double;
+      const SourceAddress: TSockAddress; AContext: TSSLContext = nil);
+    property Context: TSSLContext read FContext;
+  end;
+
+  { smtplib.LMTP. A host that begins with '/' is a Unix socket. }
+  TLMTPClient = class(TSMTPClient)
+  protected
+    function EhloMsg: string; override;
+  public
+    constructor Create(const AHost: string = ''; Port: Integer = LMTP_PORT;
+      const ALocalHostname: string = '';
+      const ATimeout: Double = TimeoutDefault);
+    function Connect(const AHost: string = 'localhost'; Port: Integer = 0):
+      TSmtpReply; override;
+  end;
+
+{ quoteaddr, _addr_only, quotedata, _quote_periods and _fix_eols }
+function SmtpQuoteAddr(const AddrString: string): string;
+function SmtpAddrOnly(const AddrString: string): string;
+function SmtpQuotedata(const Data: string): string;
+function SmtpQuotePeriods(const Data: string): string;
+function SmtpFixEols(const Data: string): string;
 
 implementation
 
 uses
-  Codecs, HashLib, Email;
+  Codecs, HashLib, StringX, EmailAddr, Base64, Binascii;
 
-{$IFDEF UNIX}
-function libc_gethostname_h(Name: PChar;
-  Len: Integer): Integer; cdecl;
-  external 'c' name 'gethostname';
-{$ENDIF}
+{ ---- helpers ---- }
 
-{ ---- byte/string helpers ---- }
-
-function StrToBytesS(const S: string): TByteArray;
-var
-  I: Integer;
+function BytesOf(const S: RawByteString): TByteArray;
 begin
   Result := nil;
-  SetLength(Result, System.Length(S));
-  for I := 1 to System.Length(S) do
-    Result[I - 1] := Byte(S[I]);
+  SetLength(Result, Length(S));
+  if S <> '' then
+    Move(S[1], Result[0], Length(S));
 end;
 
-function BytesToStrS(const B: TByteArray): string;
-var
-  I: Integer;
+function TextOf(const B: TByteArray): RawByteString;
 begin
   Result := '';
-  for I := 0 to High(B) do
-    Result := Result + Chr(B[I]);
+  SetString(Result, PAnsiChar(B), Length(B));
 end;
 
-function BytesReprSmtp(const B: string): string;
-var
-  I, V: Integer;
-  Q: Char;
-  HasSq, HasDq: Boolean;
+function Encoded(const S, Encoding: string): RawByteString;
 begin
-  HasSq := False;
-  HasDq := False;
-  for I := 1 to System.Length(B) do
-  begin
-    if B[I] = Chr(39) then
-      HasSq := True;
-    if B[I] = '"' then
-      HasDq := True;
-  end;
-  if HasSq and (not HasDq) then
-    Q := '"'
-  else
-    Q := Chr(39);
-  Result := 'b' + Q;
-  for I := 1 to System.Length(B) do
-  begin
-    V := Byte(B[I]);
-    if V = Byte(Q) then
-      Result := Result + '\' + Q
-    else if V = 92 then
-      Result := Result + '\\'
-    else if V = 10 then
-      Result := Result + '\n'
-    else if V = 13 then
-      Result := Result + '\r'
-    else if V = 9 then
-      Result := Result + '\t'
-    else if (V >= 32) and (V < 127) then
-      Result := Result + Chr(V)
-    else
-      Result := Result + Format('\x%02x', [V]);
-  end;
-  Result := Result + Q;
+  Result := TextOf(CodecEncodeText(S, Encoding));
 end;
 
-function FixEolsStr(const Data: string): string;
+{ str.strip() }
+function Stripped(const S: string): string;
 var
-  I: Integer;
+  Words: TStringArray;
+  First, Last, I: Integer;
 begin
-  Result := '';
-  I := 1;
-  while I <= System.Length(Data) do
-  begin
-    if Data[I] = #13 then
-    begin
-      Result := Result + #13#10;
-      if (I < System.Length(Data)) and
-        (Data[I + 1] = #10) then
-        Inc(I);
-    end
-    else if Data[I] = #10 then
-      Result := Result + #13#10
-    else
-      Result := Result + Data[I];
-    Inc(I);
-  end;
+  Words := PythonSplit(S, True);
+  if Words = nil then
+    Exit('');
+  First := Pos(Words[0], S);
+  Last := Length(S);
+  { the last word begins where nothing follows it but white space }
+  I := High(Words);
+  while Copy(S, Last - Length(Words[I]) + 1, Length(Words[I])) <> Words[I] do
+    Dec(Last);
+  Result := Copy(S, First, Last - First + 1);
 end;
 
 function SmtpFixEols(const Data: string): string;
-begin
-  Result := FixEolsStr(Data);
-end;
-
-function SmtpQuotedata(const Data: string): string;
 var
-  Fixed: string;
-  I: Integer;
-  Bol: Boolean;
-begin
-  Fixed := FixEolsStr(Data);
-  Result := '';
-  Bol := True;
-  for I := 1 to System.Length(Fixed) do
+  I, N: Integer;
+
+  procedure Put(C: Char);
   begin
-    if Bol and (Fixed[I] = '.') then
-      Result := Result + '.';
-    Result := Result + Fixed[I];
-    Bol := Fixed[I] = #10;
+    Inc(N);
+    Result[N] := C;
   end;
+
+begin
+  Result := '';
+  SetLength(Result, Length(Data) * 2);
+  N := 0;
+  for I := 1 to Length(Data) do
+    case Data[I] of
+      #13:
+        begin
+          Put(#13);
+          Put(#10);
+        end;
+      #10:
+        if (I = 1) or (Data[I - 1] <> #13) then
+        begin
+          Put(#13);
+          Put(#10);
+        end;
+    else
+      Put(Data[I]);
+    end;
+  SetLength(Result, N);
 end;
 
 function SmtpQuotePeriods(const Data: string): string;
 var
-  I: Integer;
-  Bol: Boolean;
+  I, N: Integer;
 begin
   Result := '';
-  Bol := True;
-  for I := 1 to System.Length(Data) do
+  SetLength(Result, Length(Data) * 2);
+  N := 0;
+  for I := 1 to Length(Data) do
   begin
-    if Bol and (Data[I] = '.') then
-      Result := Result + '.';
-    Result := Result + Data[I];
-    Bol := Data[I] = #10;
+    if (Data[I] = '.') and ((I = 1) or (Data[I - 1] = #10)) then
+    begin
+      Inc(N);
+      Result[N] := '.';
+    end;
+    Inc(N);
+    Result[N] := Data[I];
   end;
+  SetLength(Result, N);
 end;
 
-{ ---- exceptions ---- }
-
-constructor ESMTPResponseException.Create(Code: Integer;
-  const Msg: string);
+function SmtpQuotedata(const Data: string): string;
 begin
-  inherited Create('');
-  SmtpCode := Code;
-  SmtpError := Msg;
-  Message := Format('(%d, %s)', [Code, BytesReprSmtp(Msg)]);
+  Result := SmtpQuotePeriods(SmtpFixEols(Data));
 end;
 
-constructor ESMTPSenderRefused.Create(Code: Integer;
-  const Msg, ASender: string);
+function SmtpQuoteAddr(const AddrString: string): string;
+var
+  Pair: TEmailPair;
 begin
-  inherited Create(Code, Msg);
-  Sender := ASender;
-  Message := Format('(%d, %s, %s)',
-    [Code, BytesReprSmtp(Msg), PythonReprStr(ASender)]);
+  Pair := ParseAddr(AddrString);
+  if (Pair.RealName = '') and (Pair.Address = '') then
+  begin
+    { it cannot be parsed, so use it as it is and hope for the best }
+    if Copy(Stripped(AddrString), 1, 1) = '<' then
+      Result := AddrString
+    else
+      Result := '<' + AddrString + '>';
+  end
+  else
+    Result := '<' + Pair.Address + '>';
+end;
+
+function SmtpAddrOnly(const AddrString: string): string;
+var
+  Pair: TEmailPair;
+begin
+  Pair := ParseAddr(AddrString);
+  if (Pair.RealName = '') and (Pair.Address = '') then
+    Result := AddrString
+  else
+    Result := Pair.Address;
+end;
+
+function ReplyRepr(const R: TSmtpReply): string;
+begin
+  Result := Format('(%d, %s)', [R.Code, PythonReprBytes(R.Msg)]);
+end;
+
+function IsSuccess(const R: TSmtpReply): Boolean;
+begin
+  Result := (R.Code >= 200) and (R.Code <= 299);
 end;
 
 function RecipientsRepr(const Keys, Msgs: TStringArray;
@@ -354,391 +449,385 @@ begin
   begin
     if I > 0 then
       Result := Result + ', ';
-    Result := Result + PythonReprStr(Keys[I]) + ': (' +
-      IntToStr(Codes[I]) + ', ' + BytesReprSmtp(Msgs[I]) + ')';
+    Result := Result + Format('%s: (%d, %s)', [PythonReprStr(Keys[I]),
+      Codes[I], PythonReprBytes(Msgs[I])]);
   end;
   Result := Result + '}';
 end;
 
-constructor ESMTPRecipientsRefused.Create(
-  const Keys, Msgs: TStringArray;
+{ ---- exceptions ---- }
+
+function ESMTPException.PyName: string;
+begin
+  Result := 'SMTPException';
+end;
+
+function ESMTPNotSupportedError.PyName: string;
+begin
+  Result := 'SMTPNotSupportedError';
+end;
+
+function ESMTPServerDisconnected.PyName: string;
+begin
+  Result := 'SMTPServerDisconnected';
+end;
+
+constructor ESMTPResponseException.Create(Code: Integer; const Msg: string);
+begin
+  inherited Create(Format('(%d, %s)', [Code, PythonReprBytes(Msg)]));
+  SmtpCode := Code;
+  SmtpError := Msg;
+end;
+
+function ESMTPResponseException.PyName: string;
+begin
+  Result := 'SMTPResponseException';
+end;
+
+constructor ESMTPSenderRefused.Create(Code: Integer;
+  const Msg, ASender: string);
+begin
+  inherited Create(Code, Msg);
+  Sender := ASender;
+  Message := Format('(%d, %s, %s)', [Code, PythonReprBytes(Msg),
+    PythonReprStr(ASender)]);
+end;
+
+function ESMTPSenderRefused.PyName: string;
+begin
+  Result := 'SMTPSenderRefused';
+end;
+
+constructor ESMTPRecipientsRefused.Create(const Keys, Msgs: TStringArray;
   const Codes: array of Integer);
 var
   I: Integer;
 begin
-  inherited Create('');
-  RecipKeys := System.Copy(Keys);
-  RecipMsgs := System.Copy(Msgs);
-  SetLength(RecipCodes, System.Length(Codes));
+  inherited Create(RecipientsRepr(Keys, Msgs, Codes));
+  RecipKeys := Copy(Keys);
+  RecipMsgs := Copy(Msgs);
+  SetLength(RecipCodes, Length(Codes));
   for I := 0 to High(Codes) do
     RecipCodes[I] := Codes[I];
-  Message := RecipientsRepr(Keys, Msgs, Codes);
 end;
 
-{ ---- address parsing (email.utils.parseaddr subset) ---- }
-
-function TrimWsS(const S: string): string;
-var
-  A, B: Integer;
+function ESMTPRecipientsRefused.PyName: string;
 begin
-  A := 1;
-  B := System.Length(S);
-  while (A <= B) and (S[A] in [' ', #9, #13, #10]) do
-    Inc(A);
-  while (B >= A) and (S[B] in [' ', #9, #13, #10]) do
-    Dec(B);
-  if B < A then
-    Result := ''
-  else
-    Result := Copy(S, A, B - A + 1);
+  Result := 'SMTPRecipientsRefused';
 end;
 
-function ParseAddrSmtp(const S: string;
-  out DisplayName, Addr: string): Boolean;
-var
-  T: string;
-  Lt, Gt: Integer;
-  Inner: string;
+function ESMTPDataError.PyName: string;
 begin
-  Result := False;
-  DisplayName := '';
-  Addr := '';
-  T := TrimWsS(S);
-  if T = '' then
-    Exit;
-  Lt := Pos('<', T);
-  if Lt > 0 then
-  begin
-    Gt := Pos('>', Copy(T, Lt + 1,
-      System.Length(T) - Lt)) + Lt;
-    if Gt <= Lt then
-      Exit;
-    Inner := TrimWsS(Copy(T, Lt + 1, Gt - Lt - 1));
-    DisplayName := TrimWsS(Copy(T, 1, Lt - 1));
-    { strip surrounding quotes from display name }
-    if (System.Length(DisplayName) >= 2) and
-      (DisplayName[1] = '"') and
-      (DisplayName[System.Length(DisplayName)] = '"') then
-    begin
-      DisplayName := Copy(DisplayName, 2,
-        System.Length(DisplayName) - 2);
-      { unescape backslash pairs }
-      Addr := Inner;
-      Result := True;
-      Exit;
-    end;
-    { comments in display name: crude strip of (...) groups }
-    Addr := Inner;
-    Result := True;
-    Exit;
-  end;
-  { bare addr (possibly with trailing comment) }
-  Addr := T;
-  Result := True;
-  { validate roughly: must contain '@' or be a single token }
-  if (Pos(' ', Addr) > 0) and (Pos('@', Addr) = 0) then
-    Result := False;
+  Result := 'SMTPDataError';
 end;
 
-function SmtpQuoteAddr(const AddrString: string): string;
-var
-  Disp, Addr: string;
+function ESMTPConnectError.PyName: string;
 begin
-  if ParseAddrSmtp(AddrString, Disp, Addr) and
-    not ((Disp = '') and (Addr = '')) then
-    Exit('<' + Addr + '>');
-  if Copy(TrimWsS(AddrString), 1, 1) = '<' then
-    Exit(AddrString);
-  Result := '<' + AddrString + '>';
+  Result := 'SMTPConnectError';
 end;
 
-function SmtpAddrOnly(const AddrString: string): string;
-var
-  Disp, Addr: string;
+function ESMTPHeloError.PyName: string;
 begin
-  if ParseAddrSmtp(AddrString, Disp, Addr) and
-    not ((Disp = '') and (Addr = '')) then
-    Exit(Addr);
-  Result := AddrString;
+  Result := 'SMTPHeloError';
 end;
 
-{ ---- client ---- }
+function ESMTPAuthenticationError.PyName: string;
+begin
+  Result := 'SMTPAuthenticationError';
+end;
 
-constructor TSMTPClient.Create(Stream: TStream;
-  const LocalHostname: string = '');
+{ ---- the connection ---- }
+
+procedure TSMTPClient.InitFields;
+begin
+  FTimeout := TimeoutDefault;
+  FSource := NoAddr;
+  FCommandEncoding := 'ascii';
+end;
+
+constructor TSMTPClient.Create(const AHost: string; Port: Integer;
+  const ALocalHostname: string; const ATimeout: Double);
+begin
+  Create(AHost, Port, ALocalHostname, ATimeout, NoAddr);
+end;
+
+constructor TSMTPClient.Create(const AHost: string; Port: Integer;
+  const ALocalHostname: string; const ATimeout: Double;
+  const SourceAddress: TSockAddress);
 var
-  HN: string;
-  Buf: array[0..255] of Char;
+  R: TSmtpReply;
 begin
   inherited Create;
-  FStream := Stream;
-  FBuf := nil;
-  FHead := 0;
-  FEof := False;
-  FDebug := 0;
-  FHeloResp := '';
-  FEhloResp := '';
-  FHasHelo := False;
-  FHasEhlo := False;
-  FDoesEsmtp := False;
-  FFeatureKeys := nil;
-  FFeatureVals := nil;
-  FCommandEncoding := 'ascii';
-  FAuthCount := 0;
-  FUser := '';
-  FPassword := '';
-  FClosed := False;
-  if LocalHostname <> '' then
-    FLocalHostname := LocalHostname
-  else
+  InitFields;
+  FHost := AHost;
+  FTimeout := ATimeout;
+  FSource := SourceAddress;
+  if AHost <> '' then
   begin
-    {$IFDEF UNIX}
-    if libc_gethostname_h(@Buf[0], System.Length(Buf)) = 0 then
-      HN := StrPas(@Buf[0])
-    else
-      HN := '';
-    {$ELSE}
-    HN := GetEnvironmentVariable('COMPUTERNAME');
-    {$ENDIF}
-    if Pos('.', HN) > 0 then
-      FLocalHostname := HN
-    else
-      FLocalHostname := '[127.0.0.1]';
+    R := Connect(AHost, Port);
+    if R.Code <> 220 then
+    begin
+      Close;
+      raise ESMTPConnectError.Create(R.Code, R.Msg);
+    end;
   end;
+  FindLocalHostname(ALocalHostname);
+end;
+
+constructor TSMTPClient.Create(Stream: TStream;
+  const ALocalHostname: string);
+begin
+  inherited Create;
+  InitFields;
+  FSock := TStreamSocket.Create(Stream);
+  FindLocalHostname(ALocalHostname);
 end;
 
 destructor TSMTPClient.Destroy;
 begin
-  Close;
+  try
+    Close;
+  except
+    on E: EPyOSError do
+      { a destructor does not raise };
+  end;
+  FOwnContext.Free;
   inherited Destroy;
 end;
+
+{ RFC 2821 says to use the FQDN in EHLO, or else a domain literal }
+procedure TSMTPClient.FindLocalHostname(const Given: string);
+var
+  Name: string;
+begin
+  if Given <> '' then
+  begin
+    FLocalHostname := Given;
+    Exit;
+  end;
+  Name := GetFqdn;
+  if Pos('.', Name) = 0 then
+  begin
+    Name := '127.0.0.1';
+    try
+      Name := GetHostByName(GetHostName);
+    except
+      on E: EPyGaiError do
+        { keep that };
+    end;
+    Name := '[' + Name + ']';
+  end;
+  FLocalHostname := Name;
+end;
+
+function TSMTPClient.EhloMsg: string;
+begin
+  Result := 'ehlo';
+end;
+
+function TSMTPClient.DefaultPort: Integer;
+begin
+  Result := SMTP_PORT;
+end;
+
+function TSMTPClient.GetSocket(const Host: string; Port: Integer;
+  const ATimeout: Double): TPySocket;
+var
+  Source: string;
+begin
+  if ATimeout = 0 then
+    raise EPyValueError.Create(
+      'Non-blocking socket (timeout=0) is not supported');
+  if FDebug > 0 then
+  begin
+    Source := 'None';
+    if FSource.Family <> NoAddr.Family then
+      Source := AddrRepr(FSource);
+    PrintDebug(Format('connect: to (%s, %d) %s', [PythonReprStr(Host), Port,
+      Source]));
+  end;
+  if FSource.Family <> NoAddr.Family then
+    Result := CreateConnectionFrom(Host, Port, FSource, ATimeout)
+  else
+    Result := CreateConnection(Host, Port, ATimeout);
+end;
+
+function TSMTPClient.Connect(const AHost: string; Port: Integer): TSmtpReply;
+var
+  Host: string;
+  P: Integer;
+  Number: Int64;
+begin
+  Host := AHost;
+  P := Pos(':', Host);
+  if (Port = 0) and (P > 0) and (Pos(':', Host, P + 1) = 0) then
+  begin
+    if not PythonInt(Copy(Host, P + 1, MaxInt), Number) then
+      raise EPyOSError.Create('nonnumeric port');
+    Host := Copy(Host, 1, P - 1);
+    if (Number < Low(Integer)) or (Number > High(Integer)) then
+      raise EPyOverflowError.Create('Python int too large to convert to C int');
+    Port := Number;
+  end;
+  if Port = 0 then
+    Port := DefaultPort;
+  { Python drops the old socket without closing it, which closes it }
+  Close;
+  FSock := GetSocket(Host, Port, FTimeout);
+  Result := GetReply;
+  if FDebug > 0 then
+    PrintDebug('connect: ' + PythonReprBytes(Result.Msg));
+end;
+
+function TSMTPClient.ConnectFrom(const AHost: string; Port: Integer;
+  const SourceAddress: TSockAddress): TSmtpReply;
+begin
+  FSource := SourceAddress;
+  Result := Connect(AHost, Port);
+end;
+
+function TSMTPClient.ConnectWelcome: TSmtpReply;
+begin
+  Result := GetReply;
+  if FDebug > 0 then
+    PrintDebug('connect: ' + PythonReprBytes(Result.Msg));
+  if Result.Code <> 220 then
+  begin
+    Close;
+    raise ESMTPConnectError.Create(Result.Code, Result.Msg);
+  end;
+end;
+
+procedure TSMTPClient.Close;
+var
+  F: TBinaryIOBase;
+  S: TPySocket;
+begin
+  F := FFile;
+  FFile := nil;
+  S := FSock;
+  FSock := nil;
+  try
+    if F <> nil then
+      F.Close;
+  finally
+    F.Free;
+    if S <> nil then
+      S.Close;
+    S.Free;
+  end;
+end;
+
+procedure TSMTPClient.CloseWithQuit;
+var
+  R: TSmtpReply;
+begin
+  try
+    try
+      R := Docmd('QUIT');
+      if R.Code <> 221 then
+        raise ESMTPResponseException.Create(R.Code, R.Msg);
+    except
+      on E: ESMTPServerDisconnected do
+        { that is what was wanted };
+    end;
+  finally
+    Close;
+  end;
+end;
+
+{ ---- lines ---- }
 
 procedure TSMTPClient.SetDebuglevel(Level: Integer);
 begin
   FDebug := Level;
 end;
 
-function TSMTPClient.FillOnce: Boolean;
+procedure TSMTPClient.PrintDebug(const Line: string);
 var
-  Tmp: TByteArray;
-  N, AvailNow: Integer;
+  S: string;
 begin
-  Result := False;
-  if FEof then
-    Exit;
-  if FHead > 0 then
+  S := Line;
+  if FDebug > 1 then
+    S := FormatDateTime('hh":"nn":"ss"."zzz', Time) + '000 ' + S;
+  if Assigned(FOnDebug) then
+    FOnDebug(S)
+  else
   begin
-    AvailNow := System.Length(FBuf) - FHead;
-    if AvailNow > 0 then
-      Move(FBuf[FHead], FBuf[0], AvailNow);
-    SetLength(FBuf, AvailNow);
-    FHead := 0;
-  end;
-  SetLength(Tmp, 8192);
-  N := FStream.Read(Tmp[0], 8192);
-  if N <= 0 then
-  begin
-    FEof := True;
-    Exit;
-  end;
-  SetLength(FBuf, System.Length(FBuf) + N);
-  Move(Tmp[0], FBuf[System.Length(FBuf) - N], N);
-  Result := True;
-end;
-
-function TSMTPClient.ReadRawLine(MaxLen: Integer): string;
-var
-  Out: TByteArray;
-  AvailNow, Take, I, ScanEnd: Integer;
-  Found: Boolean;
-begin
-  Result := '';
-  Out := nil;
-  if MaxLen = 0 then
-    Exit('');
-  while True do
-  begin
-    AvailNow := System.Length(FBuf) - FHead;
-    if AvailNow = 0 then
-      if not FillOnce then
-        Break;
-    AvailNow := System.Length(FBuf) - FHead;
-    ScanEnd := System.Length(FBuf);
-    if (MaxLen > 0) and
-      (FHead + (MaxLen - System.Length(Out)) < ScanEnd) then
-      ScanEnd := FHead + (MaxLen - System.Length(Out));
-    Found := False;
-    I := FHead;
-    while I < ScanEnd do
-    begin
-      if FBuf[I] = 10 then
-      begin
-        Inc(I);
-        Found := True;
-        Break;
-      end;
-      Inc(I);
-    end;
-    Take := I - FHead;
-    if Take > 0 then
-    begin
-      SetLength(Out, System.Length(Out) + Take);
-      Move(FBuf[FHead], Out[System.Length(Out) - Take], Take);
-      Inc(FHead, Take);
-    end;
-    if Found then
-      Break;
-    if (MaxLen > 0) and
-      (System.Length(Out) >= MaxLen) then
-      Break;
-  end;
-  Result := BytesToStrS(Out);
-end;
-
-procedure TSMTPClient.WriteAll(const Data: TByteArray);
-begin
-  if System.Length(Data) > 0 then
-    FStream.Write(Data[0], System.Length(Data));
-end;
-
-procedure TSMTPClient.DebugReplyLine(const Line: string);
-begin
-  if FDebug > 0 then
-  begin
-    WriteLn(ErrOutput, 'reply: ', BytesReprSmtp(Line));
-    Flush(ErrOutput);
+    WriteLn(StdErr, S);
+    Flush(StdErr);
   end;
 end;
 
-procedure TSMTPClient.SendLine(const S: string);
-var
-  DBytes: TByteArray;
+procedure TSMTPClient.SendRaw(const S: RawByteString);
 begin
-  if FDebug > 0 then
-  begin
-    WriteLn(ErrOutput, 'send: ', BytesReprSmtp(S));
-    Flush(ErrOutput);
-  end;
-  if FStream = nil then
-    raise ESMTPServerDisconnected.Create(
-      'please run connect() first');
-  DBytes := CodecEncodeText(S, FCommandEncoding);
   try
-    WriteAll(DBytes);
+    FSock.SendAllStr(S);
   except
-    on E: Exception do
+    on E: EPyOSError do
     begin
       Close;
-      raise ESMTPServerDisconnected.Create(
-        'Server not connected');
+      raise ESMTPServerDisconnected.Create('Server not connected');
     end;
   end;
 end;
 
-procedure TSMTPClient.PutCmd(const Cmd: string;
-  const Args: string = '');
-var
-  S, Esc: string;
-  I: Integer;
+procedure TSMTPClient.Send(const S: string);
 begin
-  if Args = '' then
-    S := Cmd
-  else
-    S := Cmd + ' ' + Args;
+  if FDebug > 0 then
+    PrintDebug('send: ' + PythonReprStr(S));
+  if FSock = nil then
+    raise ESMTPServerDisconnected.Create('please run connect() first');
+  SendRaw(Encoded(S, FCommandEncoding));
+end;
+
+procedure TSMTPClient.Send(const S: TByteArray);
+var
+  Raw: RawByteString;
+begin
+  Raw := TextOf(S);
+  if FDebug > 0 then
+    PrintDebug('send: ' + PythonReprBytes(Raw));
+  if FSock = nil then
+    raise ESMTPServerDisconnected.Create('please run connect() first');
+  SendRaw(Raw);
+end;
+
+procedure TSMTPClient.PutCmd(const Cmd: string; const Args: string);
+var
+  S: string;
+begin
+  S := Cmd;
+  if Args <> '' then
+    S := S + ' ' + Args;
   if (Pos(#13, S) > 0) or (Pos(#10, S) > 0) then
-  begin
-    Esc := '';
-    for I := 1 to System.Length(S) do
-    begin
-      if S[I] = #10 then
-        Esc := Esc + '\' + 'n'
-      else if S[I] = #13 then
-        Esc := Esc + '\' + 'r'
-      else
-        Esc := Esc + S[I];
-    end;
-    raise ESMTPValueError.Create(Format(
-      'command and arguments contain prohibited newline characters: %s',
-      [Esc]));
-  end;
-  SendLine(S + #13#10);
-end;
-
-function ParseReplyCode(const S: string;
-  out Code: Integer): Boolean;
-var
-  T: string;
-  I: Integer;
-  Neg: Boolean;
-  Acc: Integer;
-begin
-  Result := False;
-  Code := -1;
-  T := S;
-  I := 1;
-  Neg := False;
-  if (System.Length(T) > 0) and
-    ((T[1] = '+') or (T[1] = '-')) then
-  begin
-    Neg := T[1] = '-';
-    I := 2;
-  end;
-  if I > System.Length(T) then
-    Exit;
-  Acc := 0;
-  while I <= System.Length(T) do
-  begin
-    if (T[I] < '0') or (T[I] > '9') then
-      Exit;
-    Acc := Acc * 10 + (Ord(T[I]) - 48);
-    Inc(I);
-  end;
-  if Neg then
-    Code := -Acc
-  else
-    Code := Acc;
-  Result := True;
-end;
-
-function StripRespLine(const Line: string): string;
-var
-  Rest: string;
-  A, B: Integer;
-begin
-  if System.Length(Line) > 4 then
-    Rest := Copy(Line, 5, System.Length(Line) - 4)
-  else
-    Rest := '';
-  A := 1;
-  B := System.Length(Rest);
-  while (A <= B) and
-    (Rest[A] in [' ', #9, #13, #10]) do
-    Inc(A);
-  while (B >= A) and
-    (Rest[B] in [' ', #9, #13, #10]) do
-    Dec(B);
-  if B < A then
-    Result := ''
-  else
-    Result := Copy(Rest, A, B - A + 1);
+    raise EPyValueError.Create('command and arguments contain prohibited ' +
+      'newline characters: ' + StringReplace(StringReplace(S, #10, '\n',
+      [rfReplaceAll]), #13, '\r', [rfReplaceAll]));
+  Send(S + #13#10);
 end;
 
 function TSMTPClient.GetReply: TSmtpReply;
 var
-  Resp: TStringArray;
-  Line, CodeStr: string;
-  ErrCode: Integer;
-  I: Integer;
+  Line, Part: string;
+  Code: Int64;
+  First: Boolean;
+  Refusal: ESMTPResponseException;
 begin
-  Resp := nil;
-  ErrCode := -1;
-  while True do
+  if FFile = nil then
   begin
-    Line := '';
+    if FSock = nil then
+      raise EPyAttributeError.Create(
+        '''NoneType'' object has no attribute ''makefile''');
+    FFile := FSock.MakeBinary('rb');
+  end;
+  Result.Msg := '';
+  First := True;
+  repeat
     try
-      Line := ReadRawLine(SmtpMaxLine + 1);
+      Line := TextOf(FFile.ReadLine(SmtpMaxLine + 1));
     except
-      on E: Exception do
+      on E: EPyOSError do
       begin
         Close;
         raise ESMTPServerDisconnected.Create(
@@ -748,309 +837,195 @@ begin
     if Line = '' then
     begin
       Close;
-      raise ESMTPServerDisconnected.Create(
-        'Connection unexpectedly closed');
+      raise ESMTPServerDisconnected.Create('Connection unexpectedly closed');
     end;
-    DebugReplyLine(Line);
-    if System.Length(Line) > SmtpMaxLine then
+    if FDebug > 0 then
+      PrintDebug('reply: ' + PythonReprBytes(Line));
+    if Length(Line) > SmtpMaxLine then
     begin
       Close;
-      raise ESMTPResponseException.Create(
-        500, 'Line too long.');
+      Refusal := ESMTPResponseException.Create(500, 'Line too long.');
+      { this text is a str in Python, not bytes }
+      Refusal.Message := '(500, ''Line too long.'')';
+      raise Refusal;
     end;
-    SetLength(Resp, System.Length(Resp) + 1);
-    Resp[High(Resp)] := StripRespLine(Line);
-    if System.Length(Line) >= 3 then
-      CodeStr := Copy(Line, 1, 3)
-    else
-      CodeStr := Line;
-    if not ParseReplyCode(CodeStr, ErrCode) then
-    begin
-      ErrCode := -1;
-      Break;
-    end;
-    if (System.Length(Line) < 4) or (Line[4] <> '-') then
-      Break;
-  end;
-  Result.Code := ErrCode;
-  Result.Msg := '';
-  for I := 0 to High(Resp) do
-  begin
-    if I > 0 then
+    Part := Copy(Line, 5, MaxInt);
+    while (Part <> '') and (Part[1] in [' ', #9, #13, #10]) do
+      Delete(Part, 1, 1);
+    while (Part <> '') and (Part[Length(Part)] in [' ', #9, #13, #10]) do
+      SetLength(Part, Length(Part) - 1);
+    if not First then
       Result.Msg := Result.Msg + #10;
-    Result.Msg := Result.Msg + Resp[I];
-  end;
+    Result.Msg := Result.Msg + Part;
+    First := False;
+    { no continuation line is read when the code is broken }
+    if not PythonInt(Copy(Line, 1, 3), Code) then
+    begin
+      Code := -1;
+      Break;
+    end;
+  until Copy(Line, 4, 1) <> '-';
+  Result.Code := Code;
   if FDebug > 0 then
-  begin
-    WriteLn(ErrOutput, Format(
-      'reply: retcode (%d); Msg: %s',
-      [ErrCode, BytesReprSmtp(Result.Msg)]));
-    Flush(ErrOutput);
-  end;
+    PrintDebug('reply: retcode (' + IntToStr(Code) + '); Msg: ' +
+      PythonReprBytes(Result.Msg));
 end;
 
-function TSMTPClient.Docmd(const Cmd: string;
-  const Args: string = ''): TSmtpReply;
+function TSMTPClient.Docmd(const Cmd: string; const Args: string):
+  TSmtpReply;
 begin
   PutCmd(Cmd, Args);
   Result := GetReply;
 end;
 
-function TSMTPClient.ConnectWelcome: TSmtpReply;
-begin
-  Result := GetReply;
-  if FDebug > 0 then
-  begin
-    WriteLn(ErrOutput, 'connect: ', BytesReprSmtp(Result.Msg));
-    Flush(ErrOutput);
-  end;
-  if Result.Code <> 220 then
-  begin
-    Close;
-    raise ESMTPConnectError.Create(Result.Code, Result.Msg);
-  end;
-end;
+{ ---- the commands ---- }
 
-function TSMTPClient.Helo(const Name: string = ''): TSmtpReply;
-var
-  N: string;
+function TSMTPClient.Helo(const Name: string): TSmtpReply;
 begin
   if Name <> '' then
-    N := Name
+    PutCmd('helo', Name)
   else
-    N := FLocalHostname;
-  PutCmd('helo', N);
+    PutCmd('helo', FLocalHostname);
   Result := GetReply;
   FHeloResp := Result.Msg;
   FHasHelo := True;
 end;
 
-function LowerAsciiS(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := S;
-  for I := 1 to System.Length(Result) do
-    if (Result[I] >= 'A') and (Result[I] <= 'Z') then
-      Result[I] := Chr(Ord(Result[I]) + 32);
-end;
-
-procedure TSMTPClient.SetFeature(const K, V: string);
-var
-  I: Integer;
-  LK: string;
-begin
-  LK := LowerAsciiS(K);
-  for I := 0 to High(FFeatureKeys) do
-    if FFeatureKeys[I] = LK then
-    begin
-      FFeatureVals[I] := V;
-      Exit;
-    end;
-  SetLength(FFeatureKeys, System.Length(FFeatureKeys) + 1);
-  SetLength(FFeatureVals, System.Length(FFeatureVals) + 1);
-  FFeatureKeys[High(FFeatureKeys)] := LK;
-  FFeatureVals[High(FFeatureVals)] := V;
-end;
-
-procedure TSMTPClient.AddFeatureAuth(const Params: string);
-var
-  Old: string;
-begin
-  if not FeatureGet('auth', Old) then
-    Old := '';
-  SetFeature('auth', Old + ' ' + Params);
-end;
-
-function TSMTPClient.FeatureGet(const Name: string;
-  out Val: string): Boolean;
-var
-  I: Integer;
-  LK: string;
-begin
-  LK := LowerAsciiS(Name);
-  Result := False;
-  Val := '';
-  for I := 0 to High(FFeatureKeys) do
-    if FFeatureKeys[I] = LK then
-    begin
-      Val := FFeatureVals[I];
-      Exit(True);
-    end;
-end;
-
-function TSMTPClient.FeatureValue(const Opt: string;
-  out Val: string): Boolean;
-begin
-  Result := FeatureGet(Opt, Val);
-end;
-
-function TSMTPClient.FeaturesRepr: string;
-var
-  Keys: TStringArray;
-  I, J: Integer;
-  Tmp, V: string;
-begin
-  Keys := System.Copy(FFeatureKeys);
-  for I := 1 to High(Keys) do
-  begin
-    Tmp := Keys[I];
-    J := I - 1;
-    while (J >= 0) and (Keys[J] > Tmp) do
-    begin
-      Keys[J + 1] := Keys[J];
-      Dec(J);
-    end;
-    Keys[J + 1] := Tmp;
-  end;
-  Result := '[';
-  for I := 0 to High(Keys) do
-  begin
-    FeatureGet(Keys[I], V);
-    if I > 0 then
-      Result := Result + ', ';
-    Result := Result + '(' + PythonReprStr(Keys[I]) +
-      ', ' + PythonReprStr(V) + ')';
-  end;
-  Result := Result + ']';
-end;
-
-function TSMTPClient.HasExtn(const Opt: string): Boolean;
-var
-  V: string;
-begin
-  Result := FeatureGet(Opt, V);
-end;
-
-
-function TrimWsS2(const S: string): string; forward;
-function SplitWsSmtp(const S: string): TStringArray; forward;
-function SplitLinesSmtp(const S: string): TStringArray; forward;
-
-function TSMTPClient.Ehlo(const Name: string = ''): TSmtpReply;
-var
-  N: string;
-  Lines: TStringArray;
-  I, J, P: Integer;
-  Each, Feat, Params, Rest: string;
-  IsAuthOld: Boolean;
-
-  function SplitLines(const S: string): TStringArray;
-  var
-    K: Integer;
-    Cur: string;
-  begin
-    Result := nil;
-    Cur := '';
-    for K := 1 to System.Length(S) + 1 do
-    begin
-      if (K > System.Length(S)) or (S[K] = #10) then
-      begin
-        SetLength(Result, System.Length(Result) + 1);
-        Result[High(Result)] := Cur;
-        Cur := '';
-      end
-      else
-        Cur := Cur + S[K];
-    end;
-  end;
-
+function TSMTPClient.Ehlo(const Name: string): TSmtpReply;
 begin
   FFeatureKeys := nil;
   FFeatureVals := nil;
   if Name <> '' then
-    N := Name
+    PutCmd(EhloMsg, Name)
   else
-    N := FLocalHostname;
-  PutCmd('ehlo', N);
+    PutCmd(EhloMsg, FLocalHostname);
   Result := GetReply;
+  { according to RFC 1869 some badly written servers disconnect on EHLO }
   if (Result.Code = -1) and (Result.Msg = '') then
   begin
     Close;
-    raise ESMTPServerDisconnected.Create(
-      'Server not connected');
+    raise ESMTPServerDisconnected.Create('Server not connected');
   end;
   FEhloResp := Result.Msg;
   FHasEhlo := True;
   if Result.Code <> 250 then
     Exit;
   FDoesEsmtp := True;
-  Lines := SplitLines(Result.Msg);
-  for I := 1 to High(Lines) do
+  ParseEhlo;
+end;
+
+procedure TSMTPClient.ParseEhlo;
+var
+  Text, Each, Name: string;
+  P, Finish: Integer;
+begin
+  Text := CodecDecodeBytes(BytesOf(FEhloResp), 'latin-1');
+  { the first line is the greeting }
+  P := Pos(#10, Text);
+  while P > 0 do
   begin
-    Each := Lines[I];
-    { OLDSTYLE_AUTH = re.compile(r"auth=(.*)", re.I) matched
-      at string start }
-    IsAuthOld := False;
-    if (System.Length(Each) >= 5) and
-      (LowerAsciiS(Copy(Each, 1, 5)) = 'auth=') then
-    begin
-      AddFeatureAuth(Copy(Each, 6, System.Length(Each) - 5));
-      IsAuthOld := True;
-    end;
-    if IsAuthOld then
-      Continue;
-    { feature = [A-Za-z0-9][A-Za-z0-9\-]* then optional space }
-    J := 1;
-    if (J > System.Length(Each)) or
-      (not (((Each[J] >= 'A') and (Each[J] <= 'Z')) or
-      ((Each[J] >= 'a') and (Each[J] <= 'z')) or
-      ((Each[J] >= '0') and (Each[J] <= '9')))) then
-      Continue;
-    Feat := '';
-    while (J <= System.Length(Each)) and
-      (((Each[J] >= 'A') and (Each[J] <= 'Z')) or
-      ((Each[J] >= 'a') and (Each[J] <= 'z')) or
-      ((Each[J] >= '0') and (Each[J] <= '9')) or
-      (Each[J] = '-')) do
-    begin
-      Feat := Feat + Each[J];
-      Inc(J);
-    end;
-    if (J <= System.Length(Each)) and (Each[J] = ' ') then
-      Inc(J);
-    Rest := Copy(Each, J, System.Length(Each) - J + 1);
-    Params := TrimWsS2(Rest);
-    if LowerAsciiS(Feat) = 'auth' then
-      AddFeatureAuth(Params)
+    Finish := Pos(#10, Text, P + 1);
+    if Finish = 0 then
+      Each := Copy(Text, P + 1, MaxInt)
     else
-      SetFeature(Feat, Params);
-  end;
-end;
-
-function TrimWsS2(const S: string): string;
-var
-  A, B: Integer;
-begin
-  A := 1;
-  B := System.Length(S);
-  while (A <= B) and (S[A] in [' ', #9]) do
-    Inc(A);
-  while (B >= A) and (S[B] in [' ', #9]) do
-    Dec(B);
-  if B < A then
-    Result := ''
-  else
-    Result := Copy(S, A, B - A + 1);
-end;
-
-procedure TSMTPClient.EhloOrHeloIfNeeded;
-var
-  R: TSmtpReply;
-begin
-  if (not FHasHelo) and (not FHasEhlo) then
-  begin
-    R := Ehlo;
-    if (R.Code < 200) or (R.Code > 299) then
+      Each := Copy(Text, P + 1, Finish - P - 1);
+    P := Finish;
+    { the old style of advertising, 'auth=...', confuses the parser below,
+      and there are servers that only have the supported methods there }
+    if LowerCase(Copy(Each, 1, 5)) = 'auth=' then
     begin
-      R := Helo;
-      if (R.Code < 200) or (R.Code > 299) then
-        raise ESMTPHeloError.Create(R.Code, R.Msg);
+      SetFeature('auth', ' ' + Copy(Each, 6, MaxInt), True);
+      Continue;
     end;
+    Name := '';
+    while (Length(Name) < Length(Each)) and
+      ((Each[Length(Name) + 1] in ['A'..'Z', 'a'..'z', '0'..'9']) or
+      ((Each[Length(Name) + 1] = '-') and (Name <> ''))) do
+      Name := Copy(Each, 1, Length(Name) + 1);
+    if Name = '' then
+      Continue;
+    Each := Stripped(Copy(Each, Length(Name) + 1, MaxInt));
+    Name := LowerCase(Name);
+    if Name = 'auth' then
+      SetFeature(Name, ' ' + Each, True)
+    else
+      SetFeature(Name, Each, False);
   end;
 end;
 
-function TSMTPClient.Help(const Args: string = ''): string;
+function TSMTPClient.FeatureIndex(const Name: string): Integer;
+begin
+  Result := High(FFeatureKeys);
+  while (Result >= 0) and (FFeatureKeys[Result] <> Name) do
+    Dec(Result);
+end;
+
+procedure TSMTPClient.SetFeature(const Name, Params: string;
+  Append: Boolean);
+var
+  I: Integer;
+begin
+  I := FeatureIndex(Name);
+  if I < 0 then
+  begin
+    I := Length(FFeatureKeys);
+    SetLength(FFeatureKeys, I + 1);
+    SetLength(FFeatureVals, I + 1);
+    FFeatureKeys[I] := Name;
+  end;
+  if Append then
+    FFeatureVals[I] := FFeatureVals[I] + Params
+  else
+    FFeatureVals[I] := Params;
+end;
+
+function TSMTPClient.HasExtn(const Opt: string): Boolean;
+begin
+  Result := FeatureIndex(LowerCase(Opt)) >= 0;
+end;
+
+function TSMTPClient.FeatureValue(const Opt: string; out Val: string):
+  Boolean;
+var
+  I: Integer;
+begin
+  I := FeatureIndex(LowerCase(Opt));
+  Result := I >= 0;
+  Val := '';
+  if Result then
+    Val := FFeatureVals[I];
+end;
+
+function TSMTPClient.FeaturesRepr: string;
+var
+  Order: array of Integer;
+  I, J, K: Integer;
+begin
+  Order := nil;
+  SetLength(Order, Length(FFeatureKeys));
+  for I := 0 to High(Order) do
+  begin
+    J := I;
+    while (J > 0) and (FFeatureKeys[Order[J - 1]] > FFeatureKeys[I]) do
+    begin
+      Order[J] := Order[J - 1];
+      Dec(J);
+    end;
+    Order[J] := I;
+  end;
+  Result := '[';
+  for I := 0 to High(Order) do
+  begin
+    K := Order[I];
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + '(' + PythonReprStr(FFeatureKeys[K]) + ', ' +
+      PythonReprStr(FFeatureVals[K]) + ')';
+  end;
+  Result := Result + ']';
+end;
+
+function TSMTPClient.Help(const Args: string): string;
 begin
   PutCmd('help', Args);
   Result := GetReply.Msg;
@@ -1062,13 +1037,14 @@ begin
   Result := Docmd('rset');
 end;
 
+{ a server that has gone is an error of the next command, not of this }
 procedure TSMTPClient.RsetQuiet;
 begin
   try
     Rset;
   except
     on E: ESMTPServerDisconnected do
-      ;
+      { see above };
   end;
 end;
 
@@ -1083,96 +1059,85 @@ var
 begin
   Result := '';
   for I := 0 to High(Options) do
-  begin
-    if I > 0 then
-      Result := Result + ' ';
-    Result := Result + Options[I];
-  end;
+    Result := Result + ' ' + Options[I];
 end;
 
-function TSMTPClient.Mail(const Sender: string;
-  const Options: TStringArray = nil): TSmtpReply;
+function TSMTPClient.Mail(const Sender: string; const Options: TStringArray):
+  TSmtpReply;
 var
-  OptionList: string;
+  List: string;
   I: Integer;
-  IsUtf8: Boolean;
+  WantsUtf8: Boolean;
 begin
-  OptionList := '';
-  if (System.Length(Options) > 0) and FDoesEsmtp then
+  List := '';
+  if (Options <> nil) and FDoesEsmtp then
   begin
-    IsUtf8 := False;
+    WantsUtf8 := False;
     for I := 0 to High(Options) do
-      if LowerAsciiS(Options[I]) = 'smtputf8' then
-        IsUtf8 := True;
-    if IsUtf8 then
+      WantsUtf8 := WantsUtf8 or (LowerCase(Options[I]) = 'smtputf8');
+    if WantsUtf8 then
     begin
-      if HasExtn('smtputf8') then
-        FCommandEncoding := 'utf-8'
-      else
+      if not HasExtn('smtputf8') then
         raise ESMTPNotSupportedError.Create(
           'SMTPUTF8 not supported by server');
+      FCommandEncoding := 'utf-8';
     end;
-    OptionList := ' ' + JoinOptions(Options);
+    List := JoinOptions(Options);
   end;
-  PutCmd('mail', 'FROM:' + SmtpQuoteAddr(Sender) + OptionList);
+  PutCmd('mail', 'FROM:' + SmtpQuoteAddr(Sender) + List);
   Result := GetReply;
 end;
 
-function TSMTPClient.Rcpt(const Recip: string;
-  const Options: TStringArray = nil): TSmtpReply;
+function TSMTPClient.Rcpt(const Recip: string; const Options: TStringArray):
+  TSmtpReply;
 var
-  OptionList: string;
+  List: string;
 begin
-  OptionList := '';
-  if (System.Length(Options) > 0) and FDoesEsmtp then
-    OptionList := ' ' + JoinOptions(Options);
-  PutCmd('rcpt', 'TO:' + SmtpQuoteAddr(Recip) + OptionList);
+  List := '';
+  if FDoesEsmtp then
+    List := JoinOptions(Options);
+  PutCmd('rcpt', 'TO:' + SmtpQuoteAddr(Recip) + List);
   Result := GetReply;
+end;
+
+function TSMTPClient.SendData(const Msg: RawByteString): TSmtpReply;
+var
+  Q: RawByteString;
+begin
+  Q := SmtpQuotePeriods(Msg);
+  if Copy(Q, Length(Q) - 1, 2) <> #13#10 then
+    Q := Q + #13#10;
+  Q := Q + '.'#13#10;
+  Send(BytesOf(Q));
+  Result := GetReply;
+  if FDebug > 0 then
+    PrintDebug('data: ' + ReplyRepr(Result));
 end;
 
 function TSMTPClient.Data(const Msg: TByteArray): TSmtpReply;
 var
-  Q: TByteArray;
-  QStr: string;
+  R: TSmtpReply;
 begin
   PutCmd('data');
-  Result := GetReply;
+  R := GetReply;
   if FDebug > 0 then
-  begin
-    WriteLn(ErrOutput, 'data: ', Result.Code, ' ',
-      BytesReprSmtp(Result.Msg));
-    Flush(ErrOutput);
-  end;
-  if Result.Code <> 354 then
-    raise ESMTPDataError.Create(Result.Code, Result.Msg);
-  QStr := SmtpQuotePeriods(BytesToStrS(Msg));
-  if (System.Length(QStr) < 2) or
-    (Copy(QStr, System.Length(QStr) - 1, 2) <> #13#10) then
-    QStr := QStr + #13#10;
-  QStr := QStr + '.' + #13#10;
-  Q := StrToBytesS(QStr);
-  try
-    if FDebug > 0 then
-    begin
-      WriteLn(ErrOutput, 'send: ', BytesReprSmtp(QStr));
-      Flush(ErrOutput);
-    end;
-    WriteAll(Q);
-  except
-    on E: Exception do
-    begin
-      Close;
-      raise ESMTPServerDisconnected.Create(
-        'Server not connected');
-    end;
-  end;
-  Result := GetReply;
+    PrintDebug('data: ' + ReplyRepr(R));
+  if R.Code <> 354 then
+    raise ESMTPDataError.Create(R.Code, R.Msg);
+  Result := SendData(TextOf(Msg));
+end;
+
+function TSMTPClient.Data(const Msg: string): TSmtpReply;
+var
+  R: TSmtpReply;
+begin
+  PutCmd('data');
+  R := GetReply;
   if FDebug > 0 then
-  begin
-    WriteLn(ErrOutput, 'data: ', Result.Code, ' ',
-      BytesReprSmtp(Result.Msg));
-    Flush(ErrOutput);
-  end;
+    PrintDebug('data: ' + ReplyRepr(R));
+  if R.Code <> 354 then
+    raise ESMTPDataError.Create(R.Code, R.Msg);
+  Result := SendData(Encoded(SmtpFixEols(Msg), 'ascii'));
 end;
 
 function TSMTPClient.Verify(const Address: string): TSmtpReply;
@@ -1181,315 +1146,283 @@ begin
   Result := GetReply;
 end;
 
+function TSMTPClient.Vrfy(const Address: string): TSmtpReply;
+begin
+  Result := Verify(Address);
+end;
+
 function TSMTPClient.Expn(const Address: string): TSmtpReply;
 begin
   PutCmd('expn', SmtpAddrOnly(Address));
   Result := GetReply;
 end;
 
-function EncodeBase64NoEol(const Data: TByteArray): string;
+procedure TSMTPClient.EhloOrHeloIfNeeded;
 var
-  Enc: TByteArray;
-  I: Integer;
+  R: TSmtpReply;
 begin
-  Enc := CodecEncodeBytes(Data, 'base64');
-  Result := '';
-  for I := 0 to High(Enc) do
-    if Enc[I] <> 10 then
-      Result := Result + Chr(Enc[I]);
+  if FHasHelo or FHasEhlo then
+    Exit;
+  R := Ehlo;
+  if IsSuccess(R) then
+    Exit;
+  R := Helo;
+  if not IsSuccess(R) then
+    raise ESMTPHeloError.Create(R.Code, R.Msg);
 end;
 
-function DecodeBase64LooseS(const S: string): TByteArray;
+{ ---- authentication ---- }
+
+function TSMTPClient.Auth(const Mechanism: string; AuthObj: TAuthObject;
+  InitialResponseOk: Boolean): TSmtpReply;
 var
-  Clean: string;
-  I: Integer;
-  C: Char;
+  Name, Response: string;
+  Challenge: TByteArray;
 begin
-  Clean := '';
-  for I := 1 to System.Length(S) do
+  { RFC 4954 allows an initial response. A method that has one gives
+    something for no challenge. }
+  Name := UpperCase(Mechanism);
+  Response := '';
+  if InitialResponseOk and AuthObj(nil, False, Response) then
   begin
-    C := S[I];
-    if ((C >= 'A') and (C <= 'Z')) or
-      ((C >= 'a') and (C <= 'z')) or
-      ((C >= '0') and (C <= '9')) or
-      (C = '+') or (C = '/') or (C = '=') then
-      Clean := Clean + C;
+    Response := B64Encode(CodecEncodeText(Response, 'ascii'));
+    Result := Docmd('AUTH', Name + ' ' + Response);
+    FAuthCount := 1;
+  end
+  else
+  begin
+    Result := Docmd('AUTH', Name);
+    FAuthCount := 0;
   end;
+  while Result.Code = 334 do
+  begin
+    Inc(FAuthCount);
+    Challenge := A2bBase64(Result.Msg);
+    if not AuthObj(Challenge, True, Response) then
+      raise EPyAttributeError.Create(
+        '''NoneType'' object has no attribute ''encode''');
+    Result := Docmd(B64Encode(CodecEncodeText(Response, 'ascii')));
+    { a server that keeps sending challenges has something wrong }
+    if FAuthCount > SmtpMaxChallenge then
+      raise ESMTPException.Create('Server AUTH mechanism infinite loop. ' +
+        'Last response: ' + ReplyRepr(Result));
+  end;
+  if (Result.Code <> 235) and (Result.Code <> 503) then
+    raise ESMTPAuthenticationError.Create(Result.Code, Result.Msg);
+end;
+
+function TSMTPClient.AuthCramMd5(const Challenge: TByteArray;
+  HasChallenge: Boolean; out Resp: string): Boolean;
+var
+  H: THmac;
+begin
+  Resp := '';
+  { there is no initial response in CRAM-MD5 }
+  Result := HasChallenge;
+  if not HasChallenge then
+    Exit;
+  H := THmac.Create(CodecEncodeText(FPassword, 'ascii'), haMd5);
   try
-    Result := CodecDecodeToBytes(StrToBytesS(Clean),
-      'base64', 'strict');
-  except
-    Result := nil;
+    H.Update(Challenge);
+    Resp := FUser + ' ' + H.HexDigest;
+  finally
+    H.Free;
   end;
 end;
 
 function TSMTPClient.AuthPlain(const Challenge: TByteArray;
-  HasChallenge: Boolean;
-  out Resp: string): Boolean;
+  HasChallenge: Boolean; out Resp: string): Boolean;
 begin
-  Resp := Chr(0) + FUser + Chr(0) + FPassword;
+  Resp := #0 + FUser + #0 + FPassword;
   Result := True;
 end;
 
 function TSMTPClient.AuthLogin(const Challenge: TByteArray;
-  HasChallenge: Boolean;
-  out Resp: string): Boolean;
+  HasChallenge: Boolean; out Resp: string): Boolean;
 begin
-  if (not HasChallenge) or (FAuthCount < 2) then
+  if not HasChallenge or (FAuthCount < 2) then
     Resp := FUser
   else
     Resp := FPassword;
   Result := True;
 end;
 
-function TSMTPClient.AuthCramMd5(const Challenge: TByteArray;
-  HasChallenge: Boolean;
-  out Resp: string): Boolean;
+function TSMTPClient.Login(const AUser, APassword: string;
+  InitialResponseOk: Boolean): TSmtpReply;
+const
+  { in the order of preference }
+  METHODS: array[0..2] of string = ('CRAM-MD5', 'PLAIN', 'LOGIN');
 var
-  Mac: TByteArray;
-  HexStr: string;
-  I: Integer;
-  H: string = '0123456789abcdef';
-begin
-  if not HasChallenge then
-  begin
-    Resp := '';
-    Exit(False);
-  end;
-  Mac := HmacDigest(StrToBytesS(FPassword), Challenge, haMD5);
-  HexStr := '';
-  for I := 0 to High(Mac) do
-    HexStr := HexStr + H[(Mac[I] shr 4) + 1] +
-      H[(Mac[I] and 15) + 1];
-  Resp := FUser + ' ' + HexStr;
-  Result := True;
-end;
-
-function TSMTPClient.Auth(const Mechanism: string;
-  AuthObj: TAuthObject;
-  InitialResponseOk: Boolean = True): TSmtpReply;
-var
-  Mech: string;
-  InitResp: string;
-  HasInit: Boolean;
-  Encoded: string;
-  Challenge: TByteArray;
-  RespStr: string;
-  HasResp: Boolean;
-begin
-  Mech := UpperCase(Mechanism);
-  HasInit := False;
-  InitResp := '';
-  if InitialResponseOk then
-    HasInit := AuthObj(nil, False, InitResp);
-  if HasInit then
-  begin
-    Encoded := EncodeBase64NoEol(
-      StrToBytesS(InitResp));
-    Result := Docmd('AUTH', Mech + ' ' + Encoded);
-    FAuthCount := 1;
-  end
-  else
-  begin
-    Result := Docmd('AUTH', Mech);
-    FAuthCount := 0;
-  end;
-  while Result.Code = 334 do
-  begin
-    Inc(FAuthCount);
-    Challenge := DecodeBase64LooseS(Result.Msg);
-    HasResp := AuthObj(Challenge, True, RespStr);
-    if not HasResp then
-      RespStr := '';
-    Encoded := EncodeBase64NoEol(StrToBytesS(RespStr));
-    Result := Docmd(Encoded);
-    if FAuthCount > SmtpMaxChallenge then
-      raise ESMTPException.Create(Format(
-        'Server AUTH mechanism infinite loop. Last response: (%d, %s)',
-        [Result.Code, BytesReprSmtp(Result.Msg)]));
-  end;
-  if (Result.Code = 235) or (Result.Code = 503) then
-    Exit;
-  raise ESMTPAuthenticationError.Create(
-    Result.Code, Result.Msg);
-end;
-
-function TSMTPClient.Login(const User,
-  Password: string;
-  InitialResponseOk: Boolean = True): TSmtpReply;
-var
-  AuthVal: string;
   Advertised: TStringArray;
-  I, J: Integer;
-  AuthList: TStringArray;
-  Preferred: array[0..2] of string = ('CRAM-MD5', 'PLAIN', 'LOGIN');
-  Resp: TSmtpReply;
-  LastErr: ESMTPAuthenticationError;
-  MName: string;
+  Value, Msg: string;
+  I, J, Code: Integer;
+  Offered, Tried: Boolean;
+  Method: TAuthObject;
 begin
   EhloOrHeloIfNeeded;
-  if not HasExtn('auth') then
+  if not FeatureValue('auth', Value) then
     raise ESMTPNotSupportedError.Create(
       'SMTP AUTH extension not supported by server.');
-  FeatureGet('auth', AuthVal);
-  Advertised := SplitWsSmtp(AuthVal);
-  AuthList := nil;
-  for I := 0 to High(Preferred) do
-    for J := 0 to High(Advertised) do
-      if UpperCase(Advertised[J]) = Preferred[I] then
-      begin
-        SetLength(AuthList, System.Length(AuthList) + 1);
-        AuthList[High(AuthList)] := Preferred[I];
-      end;
-  if System.Length(AuthList) = 0 then
-    raise ESMTPException.Create(
-      'No suitable authentication method found.');
-  FUser := User;
-  FPassword := Password;
-  LastErr := nil;
-  for I := 0 to High(AuthList) do
+  Advertised := PythonSplit(Value, True);
+  Tried := False;
+  Code := 0;
+  Msg := '';
+  { some servers advertise methods they do not really support, so go on
+    until all were tried }
+  for I := 0 to High(METHODS) do
   begin
-    MName := AuthList[I];
+    Offered := False;
+    for J := 0 to High(Advertised) do
+      Offered := Offered or (Advertised[J] = METHODS[I]);
+    if not Offered then
+      Continue;
+    Tried := True;
+    FUser := AUser;
+    FPassword := APassword;
+    case I of
+      0: Method := @AuthCramMd5;
+      1: Method := @AuthPlain;
+    else
+      Method := @AuthLogin;
+    end;
     try
-      if MName = 'CRAM-MD5' then
-        Resp := Auth(MName, @AuthCramMd5, InitialResponseOk)
-      else if MName = 'PLAIN' then
-        Resp := Auth(MName, @AuthPlain, InitialResponseOk)
-      else
-        Resp := Auth(MName, @AuthLogin, InitialResponseOk);
-      if (Resp.Code = 235) or (Resp.Code = 503) then
-        Exit(Resp);
+      Exit(Auth(METHODS[I], Method, InitialResponseOk));
     except
       on E: ESMTPAuthenticationError do
       begin
-        if LastErr <> nil then
-          LastErr.Free;
-        LastErr := ESMTPAuthenticationError.Create(
-          E.SmtpCode, E.SmtpError);
+        Code := E.SmtpCode;
+        Msg := E.SmtpError;
       end;
     end;
   end;
-  if LastErr <> nil then
-  begin
-    Result.Code := LastErr.SmtpCode;
-    Result.Msg := LastErr.SmtpError;
-    LastErr.Free;
-    raise ESMTPAuthenticationError.Create(
-      Result.Code, Result.Msg);
-  end;
-  Result.Code := 235;
-  Result.Msg := '';
+  if not Tried then
+    raise ESMTPException.Create('No suitable authentication method found.');
+  raise ESMTPAuthenticationError.Create(Code, Msg);
 end;
 
-function SplitWsSmtp(const S: string): TStringArray;
-var
-  I: Integer;
-  Cur: string;
+{ ---- TLS ---- }
+
+{ the name checked is the host given to the constructor }
+function TSMTPClient.WrapTls(Context: TSSLContext; Sock: TPySocket):
+  TPySocket;
 begin
-  Result := nil;
-  Cur := '';
-  for I := 1 to System.Length(S) + 1 do
-  begin
-    if (I > System.Length(S)) or (S[I] in [' ', #9]) then
-    begin
-      if Cur <> '' then
-      begin
-        SetLength(Result, System.Length(Result) + 1);
-        Result[High(Result)] := Cur;
-        Cur := '';
-      end;
-    end
-    else
-      Cur := Cur + S[I];
-  end;
+  if (FHost = '') or (FHost[1] = '.') then
+    raise EPyValueError.Create('server_hostname cannot be an empty string ' +
+      'or start with a leading dot.');
+  Result := Context.WrapSocket(Sock, False, FHost);
 end;
 
-function TSMTPClient.StartTls: TSmtpReply;
+procedure TSMTPClient.ForgetSession;
+begin
+  FHeloResp := '';
+  FEhloResp := '';
+  FHasHelo := False;
+  FHasEhlo := False;
+  FFeatureKeys := nil;
+  FFeatureVals := nil;
+  FDoesEsmtp := False;
+end;
+
+function TSMTPClient.StartTls(Context: TSSLContext): TSmtpReply;
+var
+  Wrapped: TPySocket;
 begin
   EhloOrHeloIfNeeded;
   if not HasExtn('starttls') then
     raise ESMTPNotSupportedError.Create(
       'STARTTLS extension not supported by server.');
   Result := Docmd('STARTTLS');
-  if Result.Code = 220 then
-    raise ESMTPNotSupportedError.Create(
-      'starttls requires TLS backend (not ported)');
-  raise ESMTPResponseException.Create(
-    Result.Code, Result.Msg);
+  { RFC 3207: 501 Syntax error (no parameters allowed), or 454 TLS not
+    available due to temporary reason }
+  if Result.Code <> 220 then
+    raise ESMTPResponseException.Create(Result.Code, Result.Msg);
+  if Context = nil then
+  begin
+    if FOwnContext = nil then
+      FOwnContext := CreateUnverifiedContext;
+    Context := FOwnContext;
+  end;
+  Wrapped := WrapTls(Context, FSock);
+  FreeAndNil(FFile);
+  FSock.Free;
+  FSock := Wrapped;
+  { RFC 3207: the client MUST discard any knowledge obtained from the
+    server which was not obtained from the TLS negotiation itself }
+  ForgetSession;
 end;
 
+{ ---- whole messages ---- }
 
-function TSMTPClient.SendMail(const FromAddr: string;
-  const ToAddrs: TStringArray;
-  const Msg: string;
-  const MailOptions: TStringArray = nil;
-  const RcptOptions: TStringArray = nil): TSmtpRefused;
+procedure AddRefused(var R: TSmtpRefused; const Key: string;
+  const Reply: TSmtpReply);
 var
-  MsgBytes: TByteArray;
-  EsmtpOpts: TStringArray;
+  I: Integer;
+begin
+  I := 0;
+  while (I < Length(R.Keys)) and (R.Keys[I] <> Key) do
+    Inc(I);
+  if I = Length(R.Keys) then
+  begin
+    SetLength(R.Keys, I + 1);
+    SetLength(R.Codes, I + 1);
+    SetLength(R.Msgs, I + 1);
+    R.Keys[I] := Key;
+  end;
+  R.Codes[I] := Reply.Code;
+  R.Msgs[I] := Reply.Msg;
+end;
+
+{ sendmail() after ehlo_or_helo_if_needed() }
+function TSMTPClient.SendMailRaw(const FromAddr: string;
+  const ToAddrs: TStringArray; const Msg: RawByteString;
+  const MailOptions, RcptOptions: TStringArray): TSmtpRefused;
+var
+  Options: TStringArray;
   R: TSmtpReply;
   I: Integer;
-  Refused: TSmtpRefused;
-  RefKeys: TStringArray;
-  RefCodes: array of Integer;
-  RefMsgs: TStringArray;
 begin
-  EhloOrHeloIfNeeded;
-  MsgBytes := CodecEncodeText(SmtpFixEols(Msg), 'ascii');
-  EsmtpOpts := nil;
+  Result.Keys := nil;
+  Result.Codes := nil;
+  Result.Msgs := nil;
+  Options := nil;
   if FDoesEsmtp then
   begin
     if HasExtn('size') then
     begin
-      SetLength(EsmtpOpts, System.Length(EsmtpOpts) + 1);
-      EsmtpOpts[High(EsmtpOpts)] :=
-        Format('size=%d', [System.Length(MsgBytes)]);
+      SetLength(Options, 1);
+      Options[0] := 'size=' + IntToStr(Length(Msg));
     end;
-    for I := 0 to High(MailOptions) do
-    begin
-      SetLength(EsmtpOpts, System.Length(EsmtpOpts) + 1);
-      EsmtpOpts[High(EsmtpOpts)] := MailOptions[I];
-    end;
+    Options := Concat(Options, MailOptions);
   end;
-  R := Mail(FromAddr, EsmtpOpts);
+  R := Mail(FromAddr, Options);
   if R.Code <> 250 then
   begin
     if R.Code = 421 then
       Close
     else
       RsetQuiet;
-    raise ESMTPSenderRefused.Create(
-      R.Code, R.Msg, FromAddr);
+    raise ESMTPSenderRefused.Create(R.Code, R.Msg, FromAddr);
   end;
-  RefKeys := nil;
-  RefCodes := nil;
-  RefMsgs := nil;
   for I := 0 to High(ToAddrs) do
   begin
     R := Rcpt(ToAddrs[I], RcptOptions);
     if (R.Code <> 250) and (R.Code <> 251) then
-    begin
-      SetLength(RefKeys, System.Length(RefKeys) + 1);
-      SetLength(RefCodes, System.Length(RefCodes) + 1);
-      SetLength(RefMsgs, System.Length(RefMsgs) + 1);
-      RefKeys[High(RefKeys)] := ToAddrs[I];
-      RefCodes[High(RefCodes)] := R.Code;
-      RefMsgs[High(RefMsgs)] := R.Msg;
-    end;
+      AddRefused(Result, ToAddrs[I], R);
     if R.Code = 421 then
     begin
       Close;
-      raise ESMTPRecipientsRefused.Create(
-        RefKeys, RefMsgs, RefCodes);
+      raise ESMTPRecipientsRefused.Create(Result.Keys, Result.Msgs,
+        Result.Codes);
     end;
   end;
-  if System.Length(RefKeys) = System.Length(ToAddrs) then
+  if Length(Result.Keys) = Length(ToAddrs) then
   begin
+    { the server refused all the recipients }
     RsetQuiet;
-    raise ESMTPRecipientsRefused.Create(
-      RefKeys, RefMsgs, RefCodes);
+    raise ESMTPRecipientsRefused.Create(Result.Keys, Result.Msgs,
+      Result.Codes);
   end;
-  R := Data(MsgBytes);
+  R := Data(BytesOf(Msg));
   if R.Code <> 250 then
   begin
     if R.Code = 421 then
@@ -1498,297 +1431,237 @@ begin
       RsetQuiet;
     raise ESMTPDataError.Create(R.Code, R.Msg);
   end;
-  Refused.Keys := RefKeys;
-  Refused.Codes := RefCodes;
-  Refused.Msgs := RefMsgs;
-  Result := Refused;
 end;
 
-function StripBccHeaders(const Raw: string): string;
+function TSMTPClient.SendMail(const FromAddr: string;
+  const ToAddrs: TStringArray; const Msg: string;
+  const MailOptions, RcptOptions: TStringArray): TSmtpRefused;
+begin
+  EhloOrHeloIfNeeded;
+  Result := SendMailRaw(FromAddr, ToAddrs, Encoded(SmtpFixEols(Msg),
+    'ascii'), MailOptions, RcptOptions);
+end;
+
+function TSMTPClient.SendMail(const FromAddr: string;
+  const ToAddrs: TStringArray; const Msg: TByteArray;
+  const MailOptions, RcptOptions: TStringArray): TSmtpRefused;
+begin
+  EhloOrHeloIfNeeded;
+  Result := SendMailRaw(FromAddr, ToAddrs, TextOf(Msg), MailOptions,
+    RcptOptions);
+end;
+
+function TSMTPClient.SendMail(const FromAddr, ToAddr, Msg: string;
+  const MailOptions, RcptOptions: TStringArray): TSmtpRefused;
 var
-  Lines: TStringArray;
+  One: TStringArray;
+begin
+  One := nil;
+  SetLength(One, 1);
+  One[0] := ToAddr;
+  Result := SendMail(FromAddr, One, Msg, MailOptions, RcptOptions);
+end;
+
+function IsAscii(const S: string): Boolean;
+var
+  C: Char;
+begin
+  for C in S do
+    if C >= #128 then
+      Exit(False);
+  Result := True;
+end;
+
+function TSMTPClient.SendMessage(Msg: TMailboxMessage;
+  const FromAddr: string; const ToAddrs, MailOptions,
+  RcptOptions: TStringArray): TSmtpRefused;
+const
+  TO_FIELDS: array[0..2] of string = ('To', 'Bcc', 'Cc');
+var
+  Prefix, From, Value, Flat: string;
+  Recipients, Fields, Options: TStringArray;
+  Pairs: TEmailPairs;
+  Dup: TMailboxMessage;
   I: Integer;
-  Line, Name: string;
-  Skip: Boolean;
-  P: Integer;
+  International: Boolean;
 begin
-  Lines := SplitLinesSmtp(Raw);
-  Result := '';
-  Skip := False;
-  for I := 0 to High(Lines) do
-  begin
-    Line := Lines[I];
-    if (System.Length(Line) > 0) and
-      ((Line[1] = ' ') or (Line[1] = #9)) then
-    begin
-      if not Skip then
-        Result := Result + Line + #10;
-      Continue;
-    end;
-    P := Pos(':', Line);
-    if P > 0 then
-    begin
-      Name := LowerAsciiS(TrimWsS2(Copy(Line, 1, P - 1)));
-      Skip := (Name = 'bcc') or (Name = 'resent-bcc');
-    end
-    else
-      Skip := False;
-    if not Skip then
-      Result := Result + Line + #10;
+  EhloOrHeloIfNeeded;
+  { a message with Resent-Date is sent with the 'Resent-' fields. With
+    several such blocks nobody can tell which is the latest, so there is
+    no guessing. }
+  case Length(Msg.GetAll('Resent-Date')) of
+    0: Prefix := '';
+    1: Prefix := 'Resent-';
+  else
+    raise EPyValueError.Create(
+      'message has more than one ''Resent-'' header block');
   end;
-end;
-
-function SplitLinesSmtp(const S: string): TStringArray;
-var
-  I: Integer;
-  Cur: string;
-begin
-  Result := nil;
-  Cur := '';
-  for I := 1 to System.Length(S) + 1 do
+  From := FromAddr;
+  if From = '' then
   begin
-    if (I > System.Length(S)) or (S[I] = #10) then
-    begin
-      if I <= System.Length(S) then
+    { RFC 2822:3.6.2 prefers the sender field. str(None) is what Python
+      parses when there is no From either. }
+    if not Msg.Get(Prefix + 'Sender', Value) and
+      not Msg.Get(Prefix + 'From', Value) then
+      Value := 'None';
+    Pairs := GetAddresses([Value]);
+    if Pairs = nil then
+      raise EPyIndexError.Create('list index out of range');
+    From := Pairs[0].Address;
+  end;
+  Recipients := ToAddrs;
+  if Recipients = nil then
+  begin
+    Fields := nil;
+    for I := 0 to High(TO_FIELDS) do
+      if Msg.Get(Prefix + TO_FIELDS[I], Value) then
       begin
-        SetLength(Result, System.Length(Result) + 1);
-        Result[High(Result)] := Cur;
-        Cur := '';
+        SetLength(Fields, Length(Fields) + 1);
+        Fields[High(Fields)] := Value;
       end;
-    end
-    else if S[I] = #13 then
-    begin
-      { skip CR of CRLF, handled at LF }
-    end
-    else
-      Cur := Cur + S[I];
+    Pairs := GetAddresses(Fields);
+    SetLength(Recipients, Length(Pairs));
+    for I := 0 to High(Pairs) do
+      Recipients[I] := Pairs[I].Address;
   end;
-end;
-
-function HeaderValues(const Raw: string;
-  const Name: string): TStringArray;
-var
-  Lines: TStringArray;
-  I, P: Integer;
-  Line, HName, Val: string;
-  Wanted: string;
-begin
-  Result := nil;
-  Lines := SplitLinesSmtp(Raw);
-  Wanted := LowerAsciiS(Name);
-  for I := 0 to High(Lines) do
+  International := not IsAscii(From);
+  for I := 0 to High(Recipients) do
+    International := International or not IsAscii(Recipients[I]);
+  Options := MailOptions;
+  if International then
   begin
-    Line := Lines[I];
-    if Line = '' then
-      Break;
-    if (System.Length(Line) > 0) and
-      ((Line[1] = ' ') or (Line[1] = #9)) then
-    begin
-      if System.Length(Result) > 0 then
-        Result[High(Result)] :=
-          Result[High(Result)] + ' ' + TrimWsS2(Line);
-      Continue;
-    end;
-    P := Pos(':', Line);
-    if P < 1 then
-      Continue;
-    HName := LowerAsciiS(TrimWsS2(Copy(Line, 1, P - 1)));
-    Val := TrimWsS2(Copy(Line, P + 1,
-      System.Length(Line) - P));
-    if HName = Wanted then
-    begin
-      SetLength(Result, System.Length(Result) + 1);
-      Result[High(Result)] := Val;
-    end;
+    if not HasExtn('smtputf8') then
+      raise ESMTPNotSupportedError.Create('One or more source or delivery ' +
+        'addresses require internationalized email support, but the server ' +
+        'does not advertise the required SMTPUTF8 capability');
+    Options := Copy(MailOptions);
+    SetLength(Options, Length(Options) + 2);
+    Options[High(Options) - 1] := 'SMTPUTF8';
+    Options[High(Options)] := 'BODY=8BITMIME';
   end;
-end;
-
-function SplitAddrListSmtp(const S: string): TStringArray; forward;
-
-function AddrsFromHeaders(const Raw: string;
-  const Names: TStringArray): TStringArray;
-var
-  I, J, K: Integer;
-  Vals, Addrs: TStringArray;
-  Disp, Addr: string;
-begin
-  Result := nil;
-  for I := 0 to High(Names) do
-  begin
-    Vals := HeaderValues(Raw, Names[I]);
-    for J := 0 to High(Vals) do
-    begin
-      Addrs := SplitAddrListSmtp(Vals[J]);
-      for K := 0 to High(Addrs) do
-      begin
-        SetLength(Result, System.Length(Result) + 1);
-        Result[High(Result)] := Addrs[K];
-      end;
-    end;
+  { the blind copies are deleted from a copy of the message }
+  Dup := Msg.Clone;
+  try
+    Dup.DelHeader('Bcc');
+    Dup.DelHeader('Resent-Bcc');
+    { BytesGenerator(fp) with compat32: mangle_from_, max_line_length 78 }
+    Flat := Dup.FlattenFolded(True, False, 78, #13#10);
+  finally
+    Dup.Free;
   end;
-end;
-
-function SplitAddrListSmtp(const S: string): TStringArray;
-var
-  Parts: TStringArray;
-  I: Integer;
-  Cur: string;
-  InQ, InAngle: Boolean;
-begin
-  Result := nil;
-  Cur := '';
-  InQ := False;
-  InAngle := False;
-  for I := 1 to System.Length(S) + 1 do
-  begin
-    if (I > System.Length(S)) or
-      ((S[I] = ',') and (not InQ) and (not InAngle)) then
-    begin
-      if TrimWsS2(Cur) <> '' then
-      begin
-        SetLength(Result, System.Length(Result) + 1);
-        Result[High(Result)] := TrimWsS2(Cur);
-      end;
-      Cur := '';
-      Continue;
-    end;
-    if S[I] = '"' then
-      InQ := not InQ
-    else if (S[I] = '<') and (not InQ) then
-      InAngle := True
-    else if (S[I] = '>') and (not InQ) then
-      InAngle := False;
-    Cur := Cur + S[I];
-  end;
+  Result := SendMailRaw(From, Recipients, Flat, Options, RcptOptions);
 end;
 
 function TSMTPClient.SendMessage(const RawMsg: string;
-  const FromAddr: string = '';
-  const ToAddrs: TStringArray = nil;
-  const MailOptions: TStringArray = nil;
-  const RcptOptions: TStringArray = nil): TSmtpRefused;
+  const FromAddr: string; const ToAddrs, MailOptions,
+  RcptOptions: TStringArray): TSmtpRefused;
 var
-  Resent: TStringArray;
-  Prefix: string;
-  FromA: string;
-  ToA: TStringArray;
-  SenderVals, FromVals: TStringArray;
-  Disp, Addr: string;
-  Fields: TStringArray;
-  Flat: string;
-  MOpts: TStringArray;
-  Combined, I: Integer;
-  NonAscii: Boolean;
-  MsgBytes: TByteArray;
+  Msg: TMailboxMessage;
 begin
-  EhloOrHeloIfNeeded;
-  Resent := HeaderValues(RawMsg, 'Resent-Date');
-  if System.Length(Resent) = 0 then
-    Prefix := ''
-  else if System.Length(Resent) = 1 then
-    Prefix := 'Resent-'
-  else
-    raise ESMTPValueError.Create(
-      'message has more than one ''Resent-'' header block');
-  if FromAddr <> '' then
-    FromA := FromAddr
-  else
-  begin
-    SenderVals := HeaderValues(RawMsg, Prefix + 'Sender');
-    if System.Length(SenderVals) > 0 then
-      FromVals := SenderVals
-    else
-      FromVals := HeaderValues(RawMsg, Prefix + 'From');
-    if System.Length(FromVals) = 0 then
-      FromA := ''
-    else
-    begin
-      if ParseAddrSmtp(FromVals[0], Disp, Addr) then
-        FromA := Addr
-      else
-        FromA := FromVals[0];
-    end;
+  Msg := TMailboxMessage.CreateFromString(RawMsg);
+  try
+    Result := SendMessage(Msg, FromAddr, ToAddrs, MailOptions, RcptOptions);
+  finally
+    Msg.Free;
   end;
-  if System.Length(ToAddrs) > 0 then
-    ToA := System.Copy(ToAddrs)
-  else
-  begin
-    SetLength(Fields, 3);
-    Fields[0] := Prefix + 'To';
-    Fields[1] := Prefix + 'Bcc';
-    Fields[2] := Prefix + 'Cc';
-    ToA := AddrsFromHeaders(RawMsg, Fields);
-    { extract addr-spec from each address string }
-    for I := 0 to High(ToA) do
-      if ParseAddrSmtp(ToA[I], Disp, Addr) then
-        ToA[I] := Addr;
-  end;
-  Flat := StripBccHeaders(RawMsg);
-  NonAscii := False;
-  for I := 1 to System.Length(FromA) do
-    if Byte(FromA[I]) >= 128 then
-      NonAscii := True;
-  for I := 0 to High(ToA) do
-    for Combined := 1 to System.Length(ToA[I]) do
-      if Byte(ToA[I][Combined]) >= 128 then
-        NonAscii := True;
-  MOpts := System.Copy(MailOptions);
-  if NonAscii then
-  begin
-    if not HasExtn('smtputf8') then
-      raise ESMTPNotSupportedError.Create(
-        'One or more source or delivery addresses require ' +
-        'internationalized email support, but the server ' +
-        'does not advertise the required SMTPUTF8 capability');
-    SetLength(MOpts, System.Length(MOpts) + 2);
-    MOpts[System.Length(MOpts) - 2] := 'SMTPUTF8';
-    MOpts[System.Length(MOpts) - 1] := 'BODY=8BITMIME';
-  end;
-  MsgBytes := StrToBytesS(Flat);
-  Result := SendMail(FromA, ToA, BytesToStrS(MsgBytes),
-    MOpts, RcptOptions);
 end;
 
 function TSMTPClient.Quit: TSmtpReply;
 begin
   Result := Docmd('quit');
-  FHasEhlo := False;
-  FHasHelo := False;
-  FEhloResp := '';
-  FHeloResp := '';
-  FFeatureKeys := nil;
-  FFeatureVals := nil;
-  FDoesEsmtp := False;
+  { a new EHLO is required after reconnecting }
+  ForgetSession;
   Close;
 end;
 
-procedure TSMTPClient.Close;
+{ ---- SMTP_SSL ---- }
+
+constructor TSMTPSSLClient.Create(const AHost: string; Port: Integer;
+  const ALocalHostname: string; const ATimeout: Double;
+  AContext: TSSLContext);
 begin
-  if FClosed then
-    Exit;
-  FClosed := True;
-  if FStream <> nil then
+  Create(AHost, Port, ALocalHostname, ATimeout, NoAddr, AContext);
+end;
+
+constructor TSMTPSSLClient.Create(const AHost: string; Port: Integer;
+  const ALocalHostname: string; const ATimeout: Double;
+  const SourceAddress: TSockAddress; AContext: TSSLContext);
+begin
+  if AContext = nil then
   begin
-    FStream.Free;
-    FStream := nil;
+    FOwnContext := CreateUnverifiedContext;
+    AContext := FOwnContext;
   end;
-  FBuf := nil;
-  FHead := 0;
+  FContext := AContext;
+  inherited Create(AHost, Port, ALocalHostname, ATimeout, SourceAddress);
 end;
 
-procedure TSMTPClient.CloseWithQuit;
-var
-  R: TSmtpReply;
+function TSMTPSSLClient.DefaultPort: Integer;
 begin
+  Result := SMTP_SSL_PORT;
+end;
+
+function TSMTPSSLClient.GetSocket(const Host: string; Port: Integer;
+  const ATimeout: Double): TPySocket;
+var
+  Plain: TPySocket;
+begin
+  if FDebug > 0 then
+    PrintDebug(Format('connect: (%s, %d)', [PythonReprStr(Host), Port]));
+  Plain := inherited GetSocket(Host, Port, ATimeout);
   try
-    R := Docmd('QUIT');
-    if R.Code <> 221 then
-      raise ESMTPResponseException.Create(R.Code, R.Msg);
-  except
-    on E: ESMTPServerDisconnected do
-      ;
+    Result := WrapTls(FContext, Plain);
+  finally
+    Plain.Free;
   end;
+end;
+
+{ ---- LMTP ---- }
+
+constructor TLMTPClient.Create(const AHost: string; Port: Integer;
+  const ALocalHostname: string; const ATimeout: Double);
+begin
+  inherited Create(AHost, Port, ALocalHostname, ATimeout);
+end;
+
+function TLMTPClient.EhloMsg: string;
+begin
+  Result := 'lhlo';
+end;
+
+function TLMTPClient.Connect(const AHost: string; Port: Integer):
+  TSmtpReply;
+begin
+  if AHost = '' then
+    raise EPyIndexError.Create('string index out of range');
+  if AHost[1] <> '/' then
+    Exit(inherited Connect(AHost, Port));
+  if FTimeout = 0 then
+    raise EPyValueError.Create(
+      'Non-blocking socket (timeout=0) is not supported');
+  {$IFDEF WINDOWS}
+  raise EPyAttributeError.Create(
+    'module ''socket'' has no attribute ''AF_UNIX''');
+  {$ELSE}
   Close;
+  FSock := TPySocket.Create(AF_UNIX, SOCK_STREAM);
+  try
+    if FTimeout <> TimeoutDefault then
+      FSock.SetTimeout(FTimeout);
+    FSock.Connect(UnixAddr(AHost));
+  except
+    on E: EPyOSError do
+    begin
+      if FDebug > 0 then
+        PrintDebug('connect fail: ' + AHost);
+      Close;
+      raise;
+    end;
+  end;
+  Result := GetReply;
+  if FDebug > 0 then
+    PrintDebug('connect: ' + PythonReprBytes(Result.Msg));
+  {$ENDIF}
 end;
 
 end.

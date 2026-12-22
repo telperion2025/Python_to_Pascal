@@ -1,26 +1,32 @@
 unit Ftplib;
 
-{ Ftplib - Pascal port of CPython 3.12 Lib/ftplib.py (FTP
-  client protocol core) over injected stream seams.
+{ Ftplib - Free Pascal port of Python's ftplib module.
 
-  The control connection is a caller-supplied TStream
-  (CPython's sock.makefile('r') role); data connections go
-  through TFTPDataConnector (passive connect / active
-  listen+accept), which is the backend seam: no socket
-  implementation is provided in this unit, so transfers
-  without a connector raise EFtpError. abort() writes ABOR
-  as a normal write (CPython uses MSG_OOB urgent data).
-  File/line callbacks are Pascal method pointers.
+  Translated from CPython 3.12 Lib/ftplib.py: the FTP client over a
+  socket, with passive and active transfers over IPv4 and IPv6, and
+  FTP_TLS over the Ssl unit.
 
-  Documented gaps:
-  - FTP_TLS (TLS wrapping) is not ported (ssl backend).
-  - connect() to a host/port (socket creation) is not
-    ported; construct TFTPClient over a connected stream
-    and call ConnectWelcome to read the greeting.
-  - Invalid-encoding response bytes surface the Codecs
-    UnicodeDecodeError (CPython raises it from the text
-    wrapper as well).
-  - Text is byte strings (UTF-8 assumed for str). }
+  Adaptations:
+  - FTP(host, user, passwd, acct, timeout, encoding=) is
+    TFTPClient.Create with the same arguments in the same order. As in
+    Python it connects when there is a host, and logs in when there is a
+    user. source_address is the property SourceAddress, or an argument of
+    Connect. FTP_TLS is TFTPTLSClient.
+  - Create(Stream) talks over any TStream instead, which the client then
+    owns. It reads nothing: call ConnectWelcome for the greeting. A
+    TFTPDataConnector gives the streams of the data connections; without
+    one they are sockets, and passive ones go to PeerHost.
+  - Text is UTF-8. Data goes to method pointers, or comes back whole from
+    RetrBinaryAll, RetrLinesAll, Nlst and Mlsd; Mlsd is no generator.
+  - rest=None is HasRest = False. A size that is None is a Boolean result
+    or SizeKnown = False.
+  - The names of the facts of Mlsd get lower case in their ASCII letters
+    only. A fact that comes twice counts once, as in the dictionary.
+  - __exit__ is CloseWithQuit. all_errors is FtpAllErrors(E).
+  - The class attribute FTP.port is the class variable DefaultPort.
+  - What set_debuglevel() prints goes to OnDebug, or to the standard
+    output without one.
+  - The audit events and the program test() are not there. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -28,96 +34,127 @@ unit Ftplib;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, StringX, Re;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO, SocketX, Ssl;
 
 type
-  EFtpError = class(Exception);
-  EFtpErrorReply = class(EFtpError);
-  EFtpErrorTemp = class(EFtpError);
-  EFtpErrorPerm = class(EFtpError);
-  EFtpErrorProto = class(EFtpError);
-  EFtpEOFError = class(EFtpError);
-  EFtpValueError = class(Exception);
+  { ftplib.Error }
+  EFtpError = class(EPyError)
+  public
+    function PyName: string; override;
+  end;
+  { unexpected [123]xx reply }
+  EFtpErrorReply = class(EFtpError)
+  public
+    function PyName: string; override;
+  end;
+  { 4xx errors }
+  EFtpErrorTemp = class(EFtpError)
+  public
+    function PyName: string; override;
+  end;
+  { 5xx errors }
+  EFtpErrorPerm = class(EFtpError)
+  public
+    function PyName: string; override;
+  end;
+  { response does not begin with [1-5] }
+  EFtpErrorProto = class(EFtpError)
+  public
+    function PyName: string; override;
+  end;
 
 const
   FTP_PORT = 21;
   FTP_MAXLINE = 8192;
+  { timeout=-999 of connect(): the one the client has }
+  FtpTimeoutKeep = -999.0;
 
-function FtpParse150(const Resp: string;
-  out ASize: Int64): Boolean;
-function FtpParse227(const Resp: string;
-  out Host: string; out Port: Integer): Boolean;
-function FtpParse229(const Resp: string;
-  const PeerHost: string;
-  out Host: string; out Port: Integer): Boolean;
+{ parse150(resp); False for None }
+function FtpParse150(const Resp: string; out ASize: Int64): Boolean;
+procedure FtpParse227(const Resp: string; out Host: string;
+  out Port: Integer);
+procedure FtpParse229(const Resp, PeerHost: string; out Host: string;
+  out Port: Integer);
 function FtpParse257(const Resp: string): string;
+{ E is one of ftplib.all_errors }
+function FtpAllErrors(E: Exception): Boolean;
 
 type
   TFTPDataCallback = procedure(const Data: TByteArray) of object;
   TFTPLineCallback = procedure(const Line: string) of object;
+  TFTPDebugEvent = procedure(const Line: string) of object;
 
   TFTPClient = class;
 
+  { FPC addition: data connections of a client over a TStream. The client
+    frees the streams. }
   TFTPDataConnector = class
   public
-    function ConnectPassive(const Host: string;
-      Port: Integer): TStream; virtual;
+    function ConnectPassive(const Host: string; Port: Integer): TStream;
+      virtual;
+    { sends the PORT or EPRT command, and returns a stream that stands for
+      the listening socket }
     function BeginActive(Client: TFTPClient): TStream; virtual;
     function AcceptActive(ListenStream: TStream): TStream; virtual;
-    procedure CloseData(Stream: TStream); virtual;
   end;
 
   TFTPMlsdEntry = record
     Name: string;
-    FactKeys: TStringArray;
-    FactValues: TStringArray;
+    FactKeys, FactValues: TStringArray;
   end;
   TFTPMlsdArray = array of TFTPMlsdEntry;
 
+  { ftplib.FTP }
   TFTPClient = class
   private
-    FStream: TStream;
-    FBuf: TByteArray;
-    FHead: Integer;
-    FEof: Boolean;
     FHost: string;
     FPort: Integer;
-    FPeerHost: string;
+    FMaxLine: Integer;
+    FSock: TPySocket;
+    FFile: TTextIOWrapper;
+    FWelcome, FLastResp: string;
+    FPassive, FTrustPasv: Boolean;
     FEncoding: string;
+    FSourceAddress: TSockAddress;
+    FTimeout: Double;
+    FFamily: Integer;
     FDebugging: Integer;
-    FWelcome: string;
-    FLastResp: string;
-    FPassive: Boolean;
-    FTrustPasv: Boolean;
-    FAddressFamily: Integer;
+    FPeerHost: string;
     FConnector: TFTPDataConnector;
-    FClosed: Boolean;
-    FDataStream: TStream;
-    function FillOnce: Boolean;
-    function ReadRawLine(MaxLen: Integer): string;
-    function ReadLineRaw: TByteArray;
-    procedure WriteAll(const Data: TByteArray);
-    procedure CloseDataStream;
-    function TransferCmdInternal(const Cmd: string;
-      const Rest: string; HasRest: Boolean;
-      out ASize: Int64; out SizeKnown: Boolean): TStream;
+    FOnDebug: TFTPDebugEvent;
+    procedure Init(const AEncoding: string);
+    procedure Debug(const Line: string);
+    procedure SendLine(const Line: string);
+    function GetPeerHost: string;
+    procedure NeedFamily;
+    procedure SetSocketTimeout(Sock: TPySocket);
+    procedure StoreLines(const Cmd: string; Fp: TBinaryIOBase;
+      Callback: TFTPDataCallback);
+    function AbortReply: string;
+  protected
+    function PyClass: string; virtual;
   public
-    constructor Create(Stream: TStream;
-      const Host: string = '';
+    class var DefaultPort: Integer;
+    constructor Create(const AHost: string = ''; const User: string = '';
+      const Passwd: string = ''; const AcctName: string = '';
+      const ATimeout: Double = TimeoutDefault;
+      const Encoding: string = 'utf-8');
+    { FPC addition; see the header. The connector stays the caller's. }
+    constructor Create(Stream: TStream; const AHost: string = '';
       Connector: TFTPDataConnector = nil;
       const Encoding: string = 'utf-8');
+    { closes the connection, without QUIT }
     destructor Destroy; override;
-    property Host: string read FHost write FHost;
-    property Port: Integer read FPort write FPort;
-    property PeerHost: string read FPeerHost write FPeerHost;
-    property Welcome: string read FWelcome;
-    property LastResp: string read FLastResp;
-    property Debugging: Integer read FDebugging;
-    property PassiveServer: Boolean read FPassive write FPassive;
-    property TrustPasvIPv4: Boolean read FTrustPasv write FTrustPasv;
-    property AddressFamily: Integer read FAddressFamily write FAddressFamily;
-    property EncodingName: string read FEncoding write FEncoding;
+    { __exit__ }
+    procedure CloseWithQuit;
+    { an empty host and port 0 keep those of the client }
+    function Connect(const AHost: string = ''; APort: Integer = 0;
+      const ATimeout: Double = FtpTimeoutKeep): string;
+    function Connect(const AHost: string; APort: Integer;
+      const ATimeout: Double; const ASource: TSockAddress): string;
+    { reads the greeting; for Create(Stream) only }
     function ConnectWelcome: string;
+    function GetWelcome: string;
     procedure SetDebuglevel(Level: Integer);
     procedure SetPasv(Val: Boolean);
     function Sanitize(const S: string): string;
@@ -127,452 +164,415 @@ type
     function GetMultiLine: string;
     function GetResp: string;
     function VoidResp: string;
-    function Abort: string;
+    function Abort: string; virtual;
     function SendCmd(const Cmd: string): string;
     function VoidCmd(const Cmd: string): string;
     function SendPort(const AHost: string; APort: Integer): string;
     function SendEprt(const AHost: string; APort: Integer): string;
-    function MakePort: TStream;
+    { the listening socket, for the caller to free }
+    function MakePort: TPySocket;
     procedure MakePasv(out AHost: string; out APort: Integer);
-    function NTransferCmd(const Cmd: string;
-      const Rest: string; HasRest: Boolean;
-      out ASize: Int64; out SizeKnown: Boolean): TStream;
-    function TransferCmd(const Cmd: string;
-      const Rest: string; HasRest: Boolean): TStream;
-    function Login(const User: string = '';
-      const Passwd: string = '';
-      const Acct: string = ''): string;
-    function RetrBinary(const Cmd: string;
-      Callback: TFTPDataCallback;
-      BlockSize: Integer = 8192;
-      const Rest: string = '';
+    { the data connection, for the caller to free }
+    function NTransferCmd(const Cmd, Rest: string; HasRest: Boolean;
+      out ASize: Int64; out SizeKnown: Boolean): TPySocket; virtual;
+    function TransferCmd(const Cmd: string; const Rest: string = '';
+      HasRest: Boolean = False): TPySocket;
+    function Login(const User: string = ''; const Passwd: string = '';
+      const AcctName: string = ''): string; virtual;
+    function RetrBinary(const Cmd: string; Callback: TFTPDataCallback;
+      BlockSize: Integer = 8192; const Rest: string = '';
       HasRest: Boolean = False): string;
-    function RetrBinaryAll(const Cmd: string;
-      BlockSize: Integer = 8192;
-      const Rest: string = '';
-      HasRest: Boolean = False): TByteArray;
-    function RetrLines(const Cmd: string;
-      Callback: TFTPLineCallback): string;
-    function StorBinary(const Cmd: string;
-      const Data: TByteArray;
-      Callback: TFTPDataCallback = nil;
-      BlockSize: Integer = 8192;
-      const Rest: string = '';
-      HasRest: Boolean = False): string;
-    function StorLines(const Cmd: string;
-      const Lines: TStringArray;
-      Callback: TFTPLineCallback = nil): string;
+    { FPC addition: all of the data, without the answer of the server }
+    function RetrBinaryAll(const Cmd: string; BlockSize: Integer = 8192;
+      const Rest: string = ''; HasRest: Boolean = False): TByteArray;
+    { prints the lines when Callback is nil }
+    function RetrLines(const Cmd: string; Callback: TFTPLineCallback = nil):
+      string;
+    { FPC addition }
+    function RetrLinesAll(const Cmd: string): TStringArray;
+    function StorBinary(const Cmd: string; Fp: TBinaryIOBase;
+      BlockSize: Integer = 8192; Callback: TFTPDataCallback = nil;
+      const Rest: string = ''; HasRest: Boolean = False): string;
+    function StorBinary(const Cmd: string; const Data: TByteArray;
+      BlockSize: Integer = 8192; Callback: TFTPDataCallback = nil;
+      const Rest: string = ''; HasRest: Boolean = False): string;
+    function StorLines(const Cmd: string; Fp: TBinaryIOBase;
+      Callback: TFTPDataCallback = nil): string;
+    { lines with or without their line ends }
+    function StorLines(const Cmd: string; const Lines: TStringArray;
+      Callback: TFTPDataCallback = nil): string;
     function Acct(const Password: string): string;
-    function Nlst(const Args: TStringArray): TStringArray;
-    function Dir(const Args: TStringArray;
-      Callback: TFTPLineCallback = nil): string;
-    function Mlsd(const Path: string = '';
-      const Facts: TStringArray = nil): TFTPMlsdArray;
+    function Nlst(const Args: array of string): TStringArray;
+    function Nlst: TStringArray;
+    procedure Dir(const Args: array of string;
+      Callback: TFTPLineCallback = nil);
+    function Mlsd(const Path: string = ''; const Facts: TStringArray = nil):
+      TFTPMlsdArray;
     function Rename(const FromName, ToName: string): string;
     function Delete(const Filename: string): string;
     function Cwd(const Dirname: string): string;
-    function Size(const Filename: string;
-      out ASize: Int64): Boolean;
+    { False for None }
+    function Size(const Filename: string; out ASize: Int64): Boolean;
     function Mkd(const Dirname: string): string;
     function Rmd(const Dirname: string): string;
     function Pwd: string;
     function Quit: string;
     procedure Close;
+    property Host: string read FHost write FHost;
+    property Port: Integer read FPort write FPort;
+    property MaxLine: Integer read FMaxLine write FMaxLine;
+    property Timeout: Double read FTimeout write FTimeout;
+    { NoAddr for None }
+    property SourceAddress: TSockAddress read FSourceAddress
+      write FSourceAddress;
+    property EncodingName: string read FEncoding write FEncoding;
+    property Welcome: string read FWelcome;
+    property LastResp: string read FLastResp;
+    property Debugging: Integer read FDebugging;
+    property PassiveServer: Boolean read FPassive write FPassive;
+    { trust_server_pasv_ipv4_address }
+    property TrustPasvIPv4: Boolean read FTrustPasv write FTrustPasv;
+    { the af attribute }
+    property AddressFamily: Integer read FFamily write FFamily;
+    { sock.getpeername()[0]; to be set for a client over a TStream }
+    property PeerHost: string read GetPeerHost write FPeerHost;
+    { nil when not connected }
+    property Sock: TPySocket read FSock;
+    property OnDebug: TFTPDebugEvent read FOnDebug write FOnDebug;
   end;
+
+  { ftplib.FTP_TLS }
+  TFTPTLSClient = class(TFTPClient)
+  private
+    FContext, FOwnContext: TSSLContext;
+    FProtP: Boolean;
+  protected
+    function PyClass: string; override;
+  public
+    { AContext nil: one that verifies nothing. A given context stays the
+      caller's and must outlive the client. }
+    constructor Create(const AHost: string = ''; const User: string = '';
+      const Passwd: string = ''; const AcctName: string = '';
+      AContext: TSSLContext = nil; const ATimeout: Double = TimeoutDefault;
+      const Encoding: string = 'utf-8');
+    destructor Destroy; override;
+    function Login(const User: string = ''; const Passwd: string = '';
+      const AcctName: string = ''): string; override;
+    function Login(const User, Passwd, AcctName: string; Secure: Boolean):
+      string;
+    { secures the control connection }
+    function Auth: string;
+    { back to clear text on the control connection }
+    function Ccc: string;
+    { secures the data connections }
+    function ProtP: string;
+    function ProtC: string;
+    function NTransferCmd(const Cmd, Rest: string; HasRest: Boolean;
+      out ASize: Int64; out SizeKnown: Boolean): TPySocket; override;
+    function Abort: string; override;
+    property Context: TSSLContext read FContext;
+  end;
+
+{ ftpcp(source, sourcename, target, targetname, type) }
+procedure FtpCopy(Source: TFTPClient; const SourceName: string;
+  Target: TFTPClient; const TargetName: string = '';
+  const TypeCode: string = 'I');
 
 implementation
 
 uses
-  Codecs;
+  Codecs, Re, StringX;
 
-{ ---- parse helpers ---- }
+type
+  { what the callbacks of the methods with a whole result fill }
+  TCollector = class
+  public
+    Data: TByteArray;
+    Lines: TStringArray;
+    Count: SizeInt;
+    procedure AddData(const Block: TByteArray);
+    procedure AddLine(const Line: string);
+    function AllData: TByteArray;
+    function AllLines: TStringArray;
+  end;
 
-function StrToBytesF(const S: string): TByteArray;
+procedure TCollector.AddData(const Block: TByteArray);
+begin
+  if Count + Length(Block) > Length(Data) then
+    SetLength(Data, 2 * Length(Data) + Length(Block));
+  Move(Block[0], Data[Count], Length(Block));
+  Inc(Count, Length(Block));
+end;
+
+procedure TCollector.AddLine(const Line: string);
+begin
+  if Count = Length(Lines) then
+    SetLength(Lines, 2 * Count + 16);
+  Lines[Count] := Line;
+  Inc(Count);
+end;
+
+function TCollector.AllData: TByteArray;
+begin
+  SetLength(Data, Count);
+  Result := Data;
+end;
+
+function TCollector.AllLines: TStringArray;
+begin
+  SetLength(Lines, Count);
+  Result := Lines;
+end;
+
+function EFtpError.PyName: string;
+begin
+  Result := 'Error';
+end;
+
+function EFtpErrorReply.PyName: string;
+begin
+  Result := 'error_reply';
+end;
+
+function EFtpErrorTemp.PyName: string;
+begin
+  Result := 'error_temp';
+end;
+
+function EFtpErrorPerm.PyName: string;
+begin
+  Result := 'error_perm';
+end;
+
+function EFtpErrorProto.PyName: string;
+begin
+  Result := 'error_proto';
+end;
+
+function FtpAllErrors(E: Exception): Boolean;
+begin
+  Result := (E is EFtpError) or (E is EPyOSError) or (E is EPyEOFError);
+end;
+
+{ len() of a str }
+function CharLen(const S: string): Integer;
 var
   I: Integer;
 begin
-  Result := nil;
-  SetLength(Result, System.Length(S));
-  for I := 1 to System.Length(S) do
-    Result[I - 1] := Byte(S[I]);
+  Result := 0;
+  for I := 1 to Length(S) do
+    if Ord(S[I]) and $C0 <> $80 then
+      Inc(Result);
 end;
 
-function BytesToStrF(const B: TByteArray): string;
-var
-  I: Integer;
+procedure NoneHasNo(const Attribute: string);
 begin
-  Result := '';
-  for I := 0 to High(B) do
-    Result := Result + Chr(B[I]);
+  raise EPyAttributeError.Create(
+    '''NoneType'' object has no attribute ''' + Attribute + '''');
 end;
 
-function ParseDecInt(const S: string;
-  out V: Int64): Boolean;
-var
-  I: Integer;
-  Neg: Boolean;
-  Acc: UInt64;
-  Digits: Integer;
+{ int(S) }
+function IntOf(const S: string): Int64;
 begin
-  Result := False;
-  V := 0;
-  I := 1;
-  Neg := False;
-  if (System.Length(S) = 0) then
-    Exit;
-  if (S[1] = '+') or (S[1] = '-') then
-  begin
-    Neg := S[1] = '-';
-    I := 2;
-  end;
-  if I > System.Length(S) then
-    Exit;
-  Acc := 0;
-  Digits := 0;
-  while I <= System.Length(S) do
-  begin
-    if (S[I] < '0') or (S[I] > '9') then
-      Exit;
-    Acc := Acc * 10 + UInt64(Ord(S[I]) - 48);
-    Inc(Digits);
-    Inc(I);
-  end;
-  if Digits = 0 then
-    Exit;
-  if Neg then
-    V := -Int64(Acc)
-  else
-    V := Int64(Acc);
-  Result := True;
+  if not PythonInt(S, Result) then
+    raise EPyValueError.Create('invalid literal for int() with base 10: ' +
+      PythonReprStr(S));
 end;
 
-var
-  G150Pat: TRePattern = nil;
-  G227Pat: TRePattern = nil;
-
-function FtpParse150(const Resp: string;
-  out ASize: Int64): Boolean;
-var
-  M: TReMatch;
-  V: Int64;
+function PortOf(N: Int64): Integer;
 begin
-  Result := False;
-  ASize := 0;
-  if Copy(Resp, 1, 3) <> '150' then
-    raise EFtpErrorReply.Create(Resp);
-  if G150Pat = nil then
-    G150Pat := ReCompile('150 .* \((\d+) bytes\)',
-      RE_IGNORECASE or RE_ASCII);
-  M := G150Pat.Match(Resp);
-  if M = nil then
-    Exit(False);
-  if ParseDecInt(M.Group(1), V) then
-  begin
-    ASize := V;
-    Result := True;
-  end;
-  M.Free;
+  if (N > High(Integer)) or (N < Low(Integer)) then
+    raise EPyOverflowError.Create('int too large for Integer');
+  Result := N;
 end;
 
-function FtpParse227(const Resp: string;
-  out Host: string; out Port: Integer): Boolean;
-var
-  M: TReMatch;
-  P1, P2: Int64;
-begin
-  Result := False;
-  Host := '';
-  Port := 0;
-  if Copy(Resp, 1, 3) <> '227' then
-    raise EFtpErrorReply.Create(Resp);
-  if G227Pat = nil then
-    G227Pat := ReCompile('(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)',
-      RE_ASCII);
-  M := G227Pat.Search(Resp);
-  if M = nil then
-    raise EFtpErrorProto.Create(Resp);
-  Host := M.Group(1) + '.' + M.Group(2) + '.' +
-    M.Group(3) + '.' + M.Group(4);
-  ParseDecInt(M.Group(5), P1);
-  ParseDecInt(M.Group(6), P2);
-  Port := Integer((P1 shl 8) + P2);
-  M.Free;
-  Result := True;
-end;
-
-function FtpParse229(const Resp: string;
-  const PeerHost: string;
-  out Host: string; out Port: Integer): Boolean;
-var
-  Left, Right, I: Integer;
-  Delim: Char;
-  Parts: TStringArray;
-  Cur: string;
-  PV: Int64;
-begin
-  Result := False;
-  Host := '';
-  Port := 0;
-  if Copy(Resp, 1, 3) <> '229' then
-    raise EFtpErrorReply.Create(Resp);
-  Left := Pos('(', Resp);
-  if Left < 1 then
-    raise EFtpErrorProto.Create(Resp);
-  Right := Pos(')', Copy(Resp, Left + 1,
-    System.Length(Resp) - Left)) + Left;
-  if Right <= Left + 1 then
-    raise EFtpErrorProto.Create(Resp);
-  Delim := Resp[Left + 1];
-  if Resp[Right - 1] <> Delim then
-    raise EFtpErrorProto.Create(Resp);
-  Parts := nil;
-  Cur := '';
-  I := Left + 1;
-  while I < Right do
-  begin
-    if Resp[I] = Delim then
-    begin
-      SetLength(Parts, System.Length(Parts) + 1);
-      Parts[High(Parts)] := Cur;
-      Cur := '';
-    end
-    else
-      Cur := Cur + Resp[I];
-    Inc(I);
-  end;
-  SetLength(Parts, System.Length(Parts) + 1);
-  Parts[High(Parts)] := Cur;
-  if System.Length(Parts) <> 5 then
-    raise EFtpErrorProto.Create(Resp);
-  if not ParseDecInt(Parts[3], PV) then
-    raise EFtpValueError.Create(Format(
-      'invalid literal for int() with base 10: %s',
-      [PythonReprStr(Parts[3])]));
-  Host := PeerHost;
-  Port := Integer(PV);
-  Result := True;
-end;
-
-function FtpParse257(const Resp: string): string;
-var
-  I, N: Integer;
-  C: Char;
-begin
-  Result := '';
-  if Copy(Resp, 1, 3) <> '257' then
-    raise EFtpErrorReply.Create(Resp);
-  if Copy(Resp, 4, 2) <> ' "' then
-    Exit('');
-  I := 6;
-  N := System.Length(Resp);
-  while I < N do
-  begin
-    C := Resp[I];
-    Inc(I);
-    if C = '"' then
-    begin
-      if (I >= N) or (Resp[I] <> '"') then
-        Break;
-      Inc(I);
-    end;
-    Result := Result + C;
-  end;
-end;
-
-{ ---- data connector base ---- }
-
-function TrimWsF(const S: string): string;
-var
-  A, B: Integer;
-begin
-  A := 1;
-  B := System.Length(S);
-  while (A <= B) and (S[A] in [' ', #9, #10, #13, #11, #12]) do
-    Inc(A);
-  while (B >= A) and (S[B] in [' ', #9, #10, #13, #11, #12]) do
-    Dec(B);
-  if B < A then
-    Result := ''
-  else
-    Result := Copy(S, A, B - A + 1);
-end;
-
-function LowerAsciiF(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := S;
-  for I := 1 to System.Length(Result) do
-    if (Result[I] >= 'A') and (Result[I] <= 'Z') then
-      Result[I] := Chr(Ord(Result[I]) + 32);
-end;
+{ ---- the connection ---- }
 
 function TFTPDataConnector.ConnectPassive(const Host: string;
   Port: Integer): TStream;
 begin
   Result := nil;
-  raise EFtpError.Create(
-    'no data connector available (backend required)');
+  raise EFtpError.Create('the data connector has no passive connections');
 end;
 
-function TFTPDataConnector.BeginActive(
-  Client: TFTPClient): TStream;
+function TFTPDataConnector.BeginActive(Client: TFTPClient): TStream;
 begin
   Result := nil;
-  raise EFtpError.Create(
-    'no data connector available (backend required)');
+  raise EFtpError.Create('the data connector has no active connections');
 end;
 
-function TFTPDataConnector.AcceptActive(
-  ListenStream: TStream): TStream;
+function TFTPDataConnector.AcceptActive(ListenStream: TStream): TStream;
 begin
   Result := nil;
-  raise EFtpError.Create(
-    'no data connector available (backend required)');
+  raise EFtpError.Create('the data connector has no active connections');
 end;
 
-procedure TFTPDataConnector.CloseData(Stream: TStream);
+procedure TFTPClient.Init(const AEncoding: string);
 begin
-  Stream.Free;
+  FPort := DefaultPort;
+  FMaxLine := FTP_MAXLINE;
+  FPassive := True;
+  FEncoding := AEncoding;
+  FSourceAddress := NoAddr;
+  FFamily := -1;
 end;
 
-{ ---- client ---- }
-
-constructor TFTPClient.Create(Stream: TStream;
-  const Host: string = '';
-  Connector: TFTPDataConnector = nil;
-  const Encoding: string = 'utf-8');
+constructor TFTPClient.Create(const AHost, User, Passwd, AcctName: string;
+  const ATimeout: Double; const Encoding: string);
 begin
   inherited Create;
-  FStream := Stream;
-  FBuf := nil;
-  FHead := 0;
-  FEof := False;
-  FHost := Host;
-  FPeerHost := Host;
-  FPort := FTP_PORT;
-  FEncoding := Encoding;
-  FDebugging := 0;
-  FWelcome := '';
-  FLastResp := '';
-  FPassive := True;
-  FTrustPasv := False;
-  FAddressFamily := 2;
+  Init(Encoding);
+  FTimeout := ATimeout;
+  if AHost <> '' then
+  begin
+    Connect(AHost);
+    if User <> '' then
+      Login(User, Passwd, AcctName);
+  end;
+end;
+
+constructor TFTPClient.Create(Stream: TStream; const AHost: string;
+  Connector: TFTPDataConnector; const Encoding: string);
+begin
+  inherited Create;
+  Init(Encoding);
+  FTimeout := TimeoutDefault;
+  FHost := AHost;
   FConnector := Connector;
-  FClosed := False;
-  FDataStream := nil;
+  FFamily := AF_INET;
+  FSock := TStreamSocket.Create(Stream);
+  FFile := FSock.MakeText('r', FEncoding);
 end;
 
 destructor TFTPClient.Destroy;
 begin
-  Close;
+  try
+    Close;
+  except
+    on E: EPyOSError do
+      { a destructor does not raise };
+  end;
   inherited Destroy;
 end;
 
-function TFTPClient.FillOnce: Boolean;
-var
-  Tmp: TByteArray;
-  N: Integer;
-  AvailNow: Integer;
+procedure TFTPClient.CloseWithQuit;
 begin
-  Result := False;
-  if FEof then
+  if FSock = nil then
     Exit;
-  if FHead > 0 then
-  begin
-    AvailNow := System.Length(FBuf) - FHead;
-    if AvailNow > 0 then
-      Move(FBuf[FHead], FBuf[0], AvailNow);
-    SetLength(FBuf, AvailNow);
-    FHead := 0;
+  try
+    try
+      Quit;
+    except
+      on E: EPyOSError do
+        ;
+      on E: EPyEOFError do
+        ;
+    end;
+  finally
+    Close;
   end;
-  SetLength(Tmp, 8192);
-  N := FStream.Read(Tmp[0], 8192);
-  if N <= 0 then
-  begin
-    FEof := True;
-    Exit;
-  end;
-  SetLength(FBuf, System.Length(FBuf) + N);
-  Move(Tmp[0], FBuf[System.Length(FBuf) - N], N);
-  Result := True;
 end;
 
-function TFTPClient.ReadRawLine(MaxLen: Integer): string;
+function TFTPClient.PyClass: string;
+begin
+  Result := 'FTP';
+end;
+
+function TFTPClient.Connect(const AHost: string; APort: Integer;
+  const ATimeout: Double): string;
+begin
+  Result := Connect(AHost, APort, ATimeout, NoAddr);
+end;
+
+function TFTPClient.Connect(const AHost: string; APort: Integer;
+  const ATimeout: Double; const ASource: TSockAddress): string;
 var
-  Out: TByteArray;
-  AvailNow, Take, I, ScanEnd: Integer;
-  Found: Boolean;
+  NewSock: TPySocket;
 begin
-  Result := '';
-  Out := nil;
-  if MaxLen = 0 then
-    Exit('');
-  while True do
-  begin
-    AvailNow := System.Length(FBuf) - FHead;
-    if AvailNow = 0 then
-      if not FillOnce then
-        Break;
-    AvailNow := System.Length(FBuf) - FHead;
-    ScanEnd := System.Length(FBuf);
-    if (MaxLen > 0) and
-      (FHead + (MaxLen - System.Length(Out)) < ScanEnd) then
-      ScanEnd := FHead + (MaxLen - System.Length(Out));
-    Found := False;
-    I := FHead;
-    while I < ScanEnd do
-    begin
-      if FBuf[I] = 10 then
-      begin
-        Inc(I);
-        Found := True;
-        Break;
-      end;
-      Inc(I);
-    end;
-    Take := I - FHead;
-    if Take > 0 then
-    begin
-      SetLength(Out, System.Length(Out) + Take);
-      Move(FBuf[FHead], Out[System.Length(Out) - Take], Take);
-      Inc(FHead, Take);
-    end;
-    if Found then
-      Break;
-    if (MaxLen > 0) and
-      (System.Length(Out) >= MaxLen) then
-      Break;
-  end;
-  Result := BytesToStrF(Out);
-end;
-
-function TFTPClient.ReadLineRaw: TByteArray;
-begin
-  Result := StrToBytesF(ReadRawLine(FTP_MAXLINE + 1));
-end;
-
-procedure TFTPClient.WriteAll(const Data: TByteArray);
-begin
-  if System.Length(Data) > 0 then
-    FStream.Write(Data[0], System.Length(Data));
-end;
-
-procedure TFTPClient.CloseDataStream;
-begin
-  if FDataStream <> nil then
-  begin
-    if FConnector <> nil then
-      FConnector.CloseData(FDataStream)
-    else
-      FDataStream.Free;
-    FDataStream := nil;
-  end;
+  if AHost <> '' then
+    FHost := AHost;
+  if APort > 0 then
+    FPort := APort;
+  if ATimeout <> FtpTimeoutKeep then
+    FTimeout := ATimeout;
+  if FTimeout = 0 then
+    raise EPyValueError.Create(
+      'Non-blocking socket (timeout=0) is not supported');
+  if ASource.Shape <> asNone then
+    FSourceAddress := ASource;
+  NewSock := CreateConnectionFrom(FHost, FPort, FSourceAddress, FTimeout);
+  Close;
+  FSock := NewSock;
+  FFamily := FSock.Family;
+  FFile := FSock.MakeText('r', FEncoding);
+  FWelcome := GetResp;
+  Result := FWelcome;
 end;
 
 function TFTPClient.ConnectWelcome: string;
 begin
   FWelcome := GetResp;
+  Result := FWelcome;
+end;
+
+procedure TFTPClient.Close;
+var
+  F: TTextIOWrapper;
+  S: TPySocket;
+begin
+  F := FFile;
+  FFile := nil;
+  S := FSock;
+  FSock := nil;
+  try
+    try
+      if F <> nil then
+        F.Close;
+    finally
+      F.Free;
+    end;
+  finally
+    try
+      if S <> nil then
+        S.Close;
+    finally
+      S.Free;
+    end;
+  end;
+end;
+
+function TFTPClient.GetPeerHost: string;
+begin
+  if (FSock = nil) or (FSock is TStreamSocket) then
+    Result := FPeerHost
+  else
+    Result := FSock.GetPeerName.Host;
+end;
+
+procedure TFTPClient.NeedFamily;
+begin
+  if FFamily = -1 then
+    raise EPyAttributeError.Create('''' + PyClass +
+      ''' object has no attribute ''af''');
+end;
+
+{ ---- lines ---- }
+
+procedure TFTPClient.Debug(const Line: string);
+begin
+  if Assigned(FOnDebug) then
+    FOnDebug(Line)
+  else
+  begin
+    WriteLn(Line);
+    Flush(Output);
+  end;
+end;
+
+function TFTPClient.GetWelcome: string;
+begin
+  if FDebugging <> 0 then
+    Debug('*welcome* ' + Sanitize(FWelcome));
   Result := FWelcome;
 end;
 
@@ -586,134 +586,122 @@ begin
   FPassive := Val;
 end;
 
+{ S as the debug output shows it: without the password }
 function TFTPClient.Sanitize(const S: string): string;
 var
-  I: Integer;
+  Last: Integer;
+  Start: string;
 begin
   Result := S;
-  if (Length(S) >= 5) and
-    ((Copy(S, 1, 5) = 'pass ') or
-    (Copy(S, 1, 5) = 'PASS ')) then
+  Start := Copy(S, 1, 5);
+  if (Start = 'pass ') or (Start = 'PASS ') then
   begin
-    I := System.Length(S);
-    while (I > 5) and (S[I] in [#13, #10]) do
-      Dec(I);
-    Result := Copy(S, 1, 5) +
-      StringOfChar('*', I - 5) +
-      Copy(S, I + 1, System.Length(S) - I);
+    Last := Length(S);
+    while (Last > 0) and (S[Last] in [#13, #10]) do
+      Dec(Last);
+    Result := Start + StringOfChar('*', CharLen(Copy(S, 6, Last - 5))) +
+      Copy(S, Last + 1, MaxInt);
   end;
   Result := PythonReprStr(Result);
 end;
 
+procedure TFTPClient.SendLine(const Line: string);
+begin
+  if FSock = nil then
+    NoneHasNo('sendall');
+  FSock.SendAll(CodecEncodeText(Line, FEncoding));
+end;
+
 procedure TFTPClient.PutLine(const Line: string);
-var
-  Full: string;
-  Data: TByteArray;
 begin
   if (Pos(#13, Line) > 0) or (Pos(#10, Line) > 0) then
-    raise EFtpValueError.Create(
+    raise EPyValueError.Create(
       'an illegal newline character should not be contained');
-  Full := Line + #13#10;
   if FDebugging > 1 then
-    WriteLn('*put* ', Sanitize(Full));
-  Data := CodecEncodeText(Full, FEncoding);
-  WriteAll(Data);
+    Debug('*put* ' + Sanitize(Line + #13#10));
+  SendLine(Line + #13#10);
 end;
 
 procedure TFTPClient.PutCmd(const Line: string);
 begin
   if FDebugging <> 0 then
-    WriteLn('*cmd* ', Sanitize(Line));
+    Debug('*cmd* ' + Sanitize(Line));
   PutLine(Line);
 end;
 
+{ a line without its end; the file gives every end as LF }
 function TFTPClient.GetLine: string;
-var
-  Raw: string;
-  Bytes: TByteArray;
 begin
-  Raw := ReadRawLine(FTP_MAXLINE + 1);
-  if System.Length(Raw) > FTP_MAXLINE then
-    raise EFtpError.Create(Format(
-      'got more than %d bytes', [FTP_MAXLINE]));
+  if FFile = nil then
+    NoneHasNo('readline');
+  Result := FFile.ReadLine(FMaxLine + 1);
+  if CharLen(Result) > FMaxLine then
+    raise EFtpError.CreateFmt('got more than %d bytes', [FMaxLine]);
   if FDebugging > 1 then
-    WriteLn('*get* ', Sanitize(Raw));
-  if Raw = '' then
-    raise EFtpEOFError.Create('EOF');
-  Bytes := StrToBytesF(Raw);
-  Result := CodecDecodeBytes(Bytes, FEncoding);
-  if (System.Length(Result) >= 2) and
-    (Copy(Result, System.Length(Result) - 1, 2) = #13#10) then
-    SetLength(Result, System.Length(Result) - 2)
-  else if (System.Length(Result) >= 1) and
-    (Result[System.Length(Result)] in [#13, #10]) then
-    SetLength(Result, System.Length(Result) - 1);
+    Debug('*get* ' + Sanitize(Result));
+  if Result = '' then
+    raise EPyEOFError.Create('');
+  if Result[Length(Result)] = #10 then
+    SetLength(Result, Length(Result) - 1);
 end;
 
 function TFTPClient.GetMultiLine: string;
 var
-  Line, NextLine, Code: string;
+  Code, Next: string;
 begin
-  Line := GetLine;
-  if (System.Length(Line) >= 4) and (Line[4] = '-') then
-  begin
-    Code := Copy(Line, 1, 3);
-    while True do
-    begin
-      NextLine := GetLine;
-      Line := Line + #10 + NextLine;
-      if (Copy(NextLine, 1, 3) = Code) and
-        ((System.Length(NextLine) < 4) or
-        (NextLine[4] <> '-')) then
-        Break;
-    end;
-  end;
-  Result := Line;
+  Result := GetLine;
+  if Copy(Result, 4, 1) <> '-' then
+    Exit;
+  Code := Copy(Result, 1, 3);
+  repeat
+    Next := GetLine;
+    Result := Result + #10 + Next;
+  until (Copy(Next, 1, 3) = Code) and (Copy(Next, 4, 1) <> '-');
 end;
 
 function TFTPClient.GetResp: string;
-var
-  C: Char;
 begin
   Result := GetMultiLine;
   if FDebugging <> 0 then
-    WriteLn('*resp* ', Sanitize(Result));
-  if System.Length(Result) >= 3 then
-    FLastResp := Copy(Result, 1, 3)
+    Debug('*resp* ' + Sanitize(Result));
+  FLastResp := Copy(Result, 1, 3);
+  case Copy(Result, 1, 1) of
+    '1', '2', '3': ;
+    '4': raise EFtpErrorTemp.Create(Result);
+    '5': raise EFtpErrorPerm.Create(Result);
   else
-    FLastResp := Result;
-  if Result = '' then
     raise EFtpErrorProto.Create(Result);
-  C := Result[1];
-  if (C = '1') or (C = '2') or (C = '3') then
-    Exit;
-  if C = '4' then
-    raise EFtpErrorTemp.Create(Result);
-  if C = '5' then
-    raise EFtpErrorPerm.Create(Result);
-  raise EFtpErrorProto.Create(Result);
+  end;
 end;
 
 function TFTPClient.VoidResp: string;
 begin
   Result := GetResp;
-  if (System.Length(Result) = 0) or (Result[1] <> '2') then
+  if Result[1] <> '2' then
     raise EFtpErrorReply.Create(Result);
 end;
 
-function TFTPClient.Abort: string;
+function TFTPClient.AbortReply: string;
 var
-  Line: string;
+  Code: string;
 begin
-  Line := 'ABOR' + #13#10;
-  if FDebugging > 1 then
-    WriteLn('*put urgent* ', Sanitize(Line));
-  WriteAll(StrToBytesF(Line));
   Result := GetMultiLine;
-  if (Copy(Result, 1, 3) <> '426') and
-    (Copy(Result, 1, 3) <> '225') and
-    (Copy(Result, 1, 3) <> '226') then
+  Code := Copy(Result, 1, 3);
+  if (Code <> '426') and (Code <> '225') and (Code <> '226') then
     raise EFtpErrorProto.Create(Result);
+end;
+
+{ This does not follow the procedure from the RFC to send Telnet IP and
+  Synch; that doesn't seem to work with the servers I've tried. Instead,
+  just send the ABOR command as OOB data. }
+function TFTPClient.Abort: string;
+begin
+  if FDebugging > 1 then
+    Debug('*put urgent* ' + PythonReprBytes('ABOR'#13#10));
+  if FSock = nil then
+    NoneHasNo('sendall');
+  FSock.SendAllStr('ABOR'#13#10, MSG_OOB);
+  Result := AbortReply;
 end;
 
 function TFTPClient.SendCmd(const Cmd: string): string;
@@ -728,605 +716,534 @@ begin
   Result := VoidResp;
 end;
 
-function TFTPClient.SendPort(const AHost: string;
-  APort: Integer): string;
-var
-  HB: TStringArray;
-  I: Integer;
-  Cmd: string;
+{ ---- data connections ---- }
+
+function TFTPClient.SendPort(const AHost: string; APort: Integer): string;
 begin
-  HB := nil;
-  Cmd := '';
-  I := 1;
-  while I <= System.Length(AHost) do
-  begin
-    if AHost[I] = '.' then
-    begin
-      SetLength(HB, System.Length(HB) + 1);
-      HB[High(HB)] := Cmd;
-      Cmd := '';
-    end
-    else
-      Cmd := Cmd + AHost[I];
-    Inc(I);
-  end;
-  SetLength(HB, System.Length(HB) + 1);
-  HB[High(HB)] := Cmd;
-  Cmd := 'PORT ';
-  for I := 0 to High(HB) do
-  begin
-    if I > 0 then
-      Cmd := Cmd + ',';
-    Cmd := Cmd + HB[I];
-  end;
-  Cmd := Cmd + ',' + IntToStr(APort div 256) + ',' +
-    IntToStr(APort mod 256);
-  Result := VoidCmd(Cmd);
+  Result := VoidCmd(Format('PORT %s,%d,%d',
+    [StringReplace(AHost, '.', ',', [rfReplaceAll]), APort div 256,
+    APort mod 256]));
 end;
 
-function TFTPClient.SendEprt(const AHost: string;
-  APort: Integer): string;
+function TFTPClient.SendEprt(const AHost: string; APort: Integer): string;
 var
   Af: Integer;
-  Cmd: string;
 begin
+  NeedFamily;
   Af := 0;
-  if FAddressFamily = 2 then
-    Af := 1
-  else if FAddressFamily = 10 then
+  if FFamily = AF_INET then
+    Af := 1;
+  if FFamily = AF_INET6 then
     Af := 2;
   if Af = 0 then
-    raise EFtpErrorProto.Create(
-      'unsupported address family');
-  Cmd := 'EPRT |' + IntToStr(Af) + '|' + AHost + '|' +
-    IntToStr(APort) + '|';
-  Result := VoidCmd(Cmd);
+    raise EFtpErrorProto.Create('unsupported address family');
+  Result := VoidCmd(Format('EPRT |%d|%s|%d|', [Af, AHost, APort]));
 end;
 
-function TFTPClient.MakePort: TStream;
+procedure TFTPClient.SetSocketTimeout(Sock: TPySocket);
 begin
-  if FConnector = nil then
-    raise EFtpError.Create(
-      'no data connector available (backend required)');
-  Result := FConnector.BeginActive(Self);
+  if FTimeout <> TimeoutDefault then
+    Sock.SetTimeout(FTimeout);
 end;
 
-procedure TFTPClient.MakePasv(out AHost: string;
-  out APort: Integer);
+function TFTPClient.MakePort: TPySocket;
+var
+  APort: Integer;
+  AHost: string;
+begin
+  if FConnector <> nil then
+    Exit(TStreamSocket.Create(FConnector.BeginActive(Self)));
+  NeedFamily;
+  if FFamily = AF_INET6 then
+    Result := CreateServer(Inet6Addr('', 0), FFamily, 1)
+  else
+    Result := CreateServer(InetAddr('', 0), FFamily, 1);
+  try
+    APort := Result.GetSockName.Port;
+    if FSock = nil then
+      NoneHasNo('getsockname');
+    AHost := FSock.GetSockName.Host;
+    if FFamily = AF_INET then
+      SendPort(AHost, APort)
+    else
+      SendEprt(AHost, APort);
+    SetSocketTimeout(Result);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure TFTPClient.MakePasv(out AHost: string; out APort: Integer);
 var
   Untrusted: string;
 begin
-  if FAddressFamily = 2 then
+  NeedFamily;
+  if FFamily = AF_INET then
   begin
     FtpParse227(SendCmd('PASV'), Untrusted, APort);
     if FTrustPasv then
       AHost := Untrusted
     else
-      AHost := FPeerHost;
+      AHost := PeerHost;
   end
   else
   begin
-    FtpParse229(SendCmd('EPSV'), FPeerHost, AHost, APort);
+    Untrusted := SendCmd('EPSV');
+    FtpParse229(Untrusted, PeerHost, AHost, APort);
   end;
 end;
 
-function TFTPClient.TransferCmdInternal(const Cmd: string;
-  const Rest: string; HasRest: Boolean;
-  out ASize: Int64; out SizeKnown: Boolean): TStream;
+function TFTPClient.NTransferCmd(const Cmd, Rest: string; HasRest: Boolean;
+  out ASize: Int64; out SizeKnown: Boolean): TPySocket;
+
+  function Start: string;
+  begin
+    if HasRest then
+      SendCmd('REST ' + Rest);
+    Result := SendCmd(Cmd);
+    { Some servers apparently send a 200 reply to a LIST or STOR command,
+      before the 150 reply (and way before the 226 reply). This seems to
+      be in violation of the protocol (which only allows 1xx or error
+      messages for LIST), so we just discard this response. }
+    if Result[1] = '2' then
+      Result := GetResp;
+    if Result[1] <> '1' then
+      raise EFtpErrorReply.Create(Result);
+  end;
+
 var
-  Resp: string;
-  DHost: string;
-  DPort: Integer;
-  ListenStream: TStream;
+  Resp, AHost: string;
+  APort: Integer;
+  Listener: TPySocket;
 begin
   ASize := 0;
   SizeKnown := False;
-  Result := nil;
   if FPassive then
   begin
-    MakePasv(DHost, DPort);
-    if FConnector = nil then
-      raise EFtpError.Create(
-        'no data connector available (backend required)');
-    Result := FConnector.ConnectPassive(DHost, DPort);
-    FDataStream := Result;
+    MakePasv(AHost, APort);
+    if FConnector <> nil then
+      Result := TStreamSocket.Create(FConnector.ConnectPassive(AHost, APort))
+    else
+      Result := CreateConnectionFrom(AHost, APort, FSourceAddress, FTimeout);
     try
-      if HasRest then
-        SendCmd('REST ' + Rest);
-      Resp := SendCmd(Cmd);
-      if (System.Length(Resp) > 0) and (Resp[1] = '2') then
-        Resp := GetResp;
-      if (System.Length(Resp) = 0) or (Resp[1] <> '1') then
-        raise EFtpErrorReply.Create(Resp);
+      Resp := Start;
     except
-      CloseDataStream;
+      Result.Free;
       raise;
     end;
   end
   else
   begin
-    ListenStream := MakePort;
+    Listener := MakePort;
     try
-      if HasRest then
-        SendCmd('REST ' + Rest);
-      Resp := SendCmd(Cmd);
-      if (System.Length(Resp) > 0) and (Resp[1] = '2') then
-        Resp := GetResp;
-      if (System.Length(Resp) = 0) or (Resp[1] <> '1') then
-        raise EFtpErrorReply.Create(Resp);
-      Result := FConnector.AcceptActive(ListenStream);
-      FDataStream := Result;
+      Resp := Start;
+      if FConnector <> nil then
+        Result := TStreamSocket.Create(
+          FConnector.AcceptActive(TStreamSocket(Listener).Stream))
+      else
+      begin
+        Result := Listener.Accept;
+        SetSocketTimeout(Result);
+      end;
     finally
-      if ListenStream <> nil then
-        ListenStream.Free;
+      Listener.Free;
     end;
   end;
+  { this is conditional in case we received a 125 }
   if Copy(Resp, 1, 3) = '150' then
-    SizeKnown := FtpParse150(Resp, ASize);
+    try
+      SizeKnown := FtpParse150(Resp, ASize);
+    except
+      Result.Free;
+      raise;
+    end;
 end;
 
-function TFTPClient.NTransferCmd(const Cmd: string;
-  const Rest: string; HasRest: Boolean;
-  out ASize: Int64; out SizeKnown: Boolean): TStream;
-begin
-  Result := TransferCmdInternal(Cmd, Rest, HasRest,
-    ASize, SizeKnown);
-end;
-
-function TFTPClient.TransferCmd(const Cmd: string;
-  const Rest: string; HasRest: Boolean): TStream;
+function TFTPClient.TransferCmd(const Cmd, Rest: string; HasRest: Boolean):
+  TPySocket;
 var
-  Sz: Int64;
-  Known: Boolean;
+  ASize: Int64;
+  SizeKnown: Boolean;
 begin
-  Result := TransferCmdInternal(Cmd, Rest, HasRest, Sz, Known);
+  Result := NTransferCmd(Cmd, Rest, HasRest, ASize, SizeKnown);
 end;
 
-function TFTPClient.Login(const User: string = '';
-  const Passwd: string = '';
-  const Acct: string = ''): string;
-var
-  U, P, A: string;
-  Resp: string;
+{ shuts the ssl layer down }
+procedure EndTls(Conn: TPySocket);
 begin
-  U := User;
-  P := Passwd;
-  A := Acct;
-  if U = '' then
-    U := 'anonymous';
-  if (U = 'anonymous') and ((P = '') or (P = '-')) then
-    P := P + 'anonymous@';
-  Resp := SendCmd('USER ' + U);
-  if (System.Length(Resp) > 0) and (Resp[1] = '3') then
-    Resp := SendCmd('PASS ' + P);
-  if (System.Length(Resp) > 0) and (Resp[1] = '3') then
-    Resp := SendCmd('ACCT ' + A);
-  if (System.Length(Resp) = 0) or (Resp[1] <> '2') then
-    raise EFtpErrorReply.Create(Resp);
-  Result := Resp;
+  if Conn is TSSLSocket then
+    TSSLSocket(Conn).Unwrap;
+end;
+
+{ ---- login and transfers ---- }
+
+function TFTPClient.Login(const User, Passwd, AcctName: string): string;
+var
+  Name, Word: string;
+begin
+  Name := User;
+  if Name = '' then
+    Name := 'anonymous';
+  Word := Passwd;
+  { If there is no anonymous ftp password specified then we'll just use
+    anonymous@. We don't send any other thing because we want to remain
+    anonymous, we want to stop spam, and we don't want to let ftp sites
+    discriminate by the user, host or country. }
+  if (Name = 'anonymous') and ((Word = '') or (Word = '-')) then
+    Word := Word + 'anonymous@';
+  Result := SendCmd('USER ' + Name);
+  if Result[1] = '3' then
+    Result := SendCmd('PASS ' + Word);
+  if Result[1] = '3' then
+    Result := SendCmd('ACCT ' + AcctName);
+  if Result[1] <> '2' then
+    raise EFtpErrorReply.Create(Result);
 end;
 
 function TFTPClient.RetrBinary(const Cmd: string;
-  Callback: TFTPDataCallback;
-  BlockSize: Integer = 8192;
-  const Rest: string = '';
-  HasRest: Boolean = False): string;
+  Callback: TFTPDataCallback; BlockSize: Integer; const Rest: string;
+  HasRest: Boolean): string;
 var
-  Conn: TStream;
-  Sz: Int64;
-  Known: Boolean;
-  Buf: TByteArray;
-  N: Integer;
+  Conn: TPySocket;
+  Data: TByteArray;
 begin
   VoidCmd('TYPE I');
-  Conn := TransferCmdInternal(Cmd, Rest, HasRest, Sz, Known);
+  Conn := TransferCmd(Cmd, Rest, HasRest);
   try
-    SetLength(Buf, BlockSize);
-    while True do
+    Data := Conn.Recv(BlockSize);
+    while Data <> nil do
     begin
-      N := Conn.Read(Buf[0], BlockSize);
-      if N <= 0 then
-        Break;
-      SetLength(Buf, N);
-      Callback(Buf);
-      SetLength(Buf, BlockSize);
+      Callback(Data);
+      Data := Conn.Recv(BlockSize);
     end;
+    EndTls(Conn);
   finally
-    CloseDataStream;
+    Conn.Free;
   end;
   Result := VoidResp;
 end;
 
-type
-  TCollectData = class
-  public
-    Data: TByteArray;
-    procedure OnData(const D: TByteArray);
-  end;
-
-procedure TCollectData.OnData(const D: TByteArray);
-begin
-  SetLength(Data, System.Length(Data) + System.Length(D));
-  if System.Length(D) > 0 then
-    Move(D[0], Data[System.Length(Data) -
-      System.Length(D)], System.Length(D));
-end;
-
-function TFTPClient.RetrBinaryAll(const Cmd: string;
-  BlockSize: Integer = 8192;
-  const Rest: string = '';
-  HasRest: Boolean = False): TByteArray;
+function TFTPClient.RetrBinaryAll(const Cmd: string; BlockSize: Integer;
+  const Rest: string; HasRest: Boolean): TByteArray;
 var
-  C: TCollectData;
+  All: TCollector;
 begin
-  C := TCollectData.Create;
+  All := TCollector.Create;
   try
-    RetrBinary(Cmd, @C.OnData, BlockSize, Rest, HasRest);
-    Result := C.Data;
+    RetrBinary(Cmd, @All.AddData, BlockSize, Rest, HasRest);
+    Result := All.AllData;
   finally
-    C.Free;
+    All.Free;
   end;
 end;
 
-type
-  TCollectLines = class
-  public
-    Lines: TStringArray;
-    procedure OnLine(const L: string);
-  end;
-
-procedure TCollectLines.OnLine(const L: string);
-begin
-  SetLength(Lines, System.Length(Lines) + 1);
-  Lines[High(Lines)] := L;
-end;
-
-function TFTPClient.RetrLines(const Cmd: string;
-  Callback: TFTPLineCallback): string;
+function TFTPClient.RetrLines(const Cmd: string; Callback: TFTPLineCallback):
+  string;
 var
-  Conn: TStream;
-  Sz: Int64;
-  Known: Boolean;
-  Reader: TFTPClient;
+  Conn: TPySocket;
+  Fp: TTextIOWrapper;
   Line: string;
-  RawBytes: TByteArray;
-  SavedStream: TStream;
-  SavedBuf: TByteArray;
-  SavedHead: Integer;
-  SavedEof: Boolean;
 begin
   SendCmd('TYPE A');
-  Conn := TransferCmdInternal(Cmd, '', False, Sz, Known);
-  { read lines from the data stream with a temporary reader
-    sharing this client's buffering fields swapped out }
-  SavedStream := FStream;
-  SavedBuf := FBuf;
-  SavedHead := FHead;
-  SavedEof := FEof;
-  FStream := Conn;
-  FBuf := nil;
-  FHead := 0;
-  FEof := False;
+  Fp := nil;
+  Conn := TransferCmd(Cmd);
   try
-    while True do
-    begin
-      Line := ReadRawLine(FTP_MAXLINE + 1);
-      if System.Length(Line) > FTP_MAXLINE then
-        raise EFtpError.Create(Format(
-          'got more than %d bytes', [FTP_MAXLINE]));
+    Fp := Conn.MakeText('r', FEncoding);
+    repeat
+      Line := Fp.ReadLine(FMaxLine + 1);
+      if CharLen(Line) > FMaxLine then
+        raise EFtpError.CreateFmt('got more than %d bytes', [FMaxLine]);
       if FDebugging > 2 then
-        WriteLn('*retr* ', PythonReprStr(Line));
+        Debug('*retr* ' + PythonReprStr(Line));
       if Line = '' then
         Break;
-      RawBytes := StrToBytesF(Line);
-      Line := CodecDecodeBytes(RawBytes, FEncoding);
-      if (System.Length(Line) >= 2) and
-        (Copy(Line, System.Length(Line) - 1, 2) = #13#10) then
-        SetLength(Line, System.Length(Line) - 2)
-      else if (System.Length(Line) >= 1) and
-        (Line[System.Length(Line)] = #10) then
-        SetLength(Line, System.Length(Line) - 1);
-      Callback(Line);
-    end;
+      if Line[Length(Line)] = #10 then
+        SetLength(Line, Length(Line) - 1);
+      if Assigned(Callback) then
+        Callback(Line)
+      else
+        WriteLn(Line);
+    until False;
+    EndTls(Conn);
   finally
-    FStream := SavedStream;
-    FBuf := SavedBuf;
-    FHead := SavedHead;
-    FEof := SavedEof;
-    CloseDataStream;
+    Fp.Free;
+    Conn.Free;
   end;
   Result := VoidResp;
 end;
 
-function TFTPClient.StorBinary(const Cmd: string;
-  const Data: TByteArray;
-  Callback: TFTPDataCallback = nil;
-  BlockSize: Integer = 8192;
-  const Rest: string = '';
-  HasRest: Boolean = False): string;
+function TFTPClient.RetrLinesAll(const Cmd: string): TStringArray;
 var
-  Conn: TStream;
-  Sz: Int64;
-  Known: Boolean;
-  Off, N: Integer;
-  Block: TByteArray;
-  HasCb: Boolean;
+  All: TCollector;
+begin
+  All := TCollector.Create;
+  try
+    RetrLines(Cmd, @All.AddLine);
+    Result := All.AllLines;
+  finally
+    All.Free;
+  end;
+end;
+
+function TFTPClient.StorBinary(const Cmd: string; Fp: TBinaryIOBase;
+  BlockSize: Integer; Callback: TFTPDataCallback; const Rest: string;
+  HasRest: Boolean): string;
+var
+  Conn: TPySocket;
+  Data: TByteArray;
 begin
   VoidCmd('TYPE I');
-  Conn := TransferCmdInternal(Cmd, Rest, HasRest, Sz, Known);
-  HasCb := TMethod(Callback).Code <> nil;
+  Conn := TransferCmd(Cmd, Rest, HasRest);
   try
-    Off := 0;
-    while Off < System.Length(Data) do
+    Data := Fp.Read(BlockSize);
+    while Data <> nil do
     begin
-      N := BlockSize;
-      if Off + N > System.Length(Data) then
-        N := System.Length(Data) - Off;
-      SetLength(Block, N);
-      Move(Data[Off], Block[0], N);
-      Conn.Write(Block[0], N);
-      if HasCb then
-        Callback(Block);
-      Inc(Off, N);
+      Conn.SendAll(Data);
+      if Assigned(Callback) then
+        Callback(Data);
+      Data := Fp.Read(BlockSize);
     end;
+    EndTls(Conn);
   finally
-    CloseDataStream;
+    Conn.Free;
   end;
   Result := VoidResp;
 end;
 
-function TFTPClient.StorLines(const Cmd: string;
-  const Lines: TStringArray;
-  Callback: TFTPLineCallback = nil): string;
+function TFTPClient.StorBinary(const Cmd: string; const Data: TByteArray;
+  BlockSize: Integer; Callback: TFTPDataCallback; const Rest: string;
+  HasRest: Boolean): string;
 var
-  Conn: TStream;
-  Sz: Int64;
-  Known: Boolean;
-  I: Integer;
-  Buf: string;
-  Data: TByteArray;
-  HasCb: Boolean;
+  Fp: TBytesIO;
 begin
-  SendCmd('TYPE A');
-  Conn := TransferCmdInternal(Cmd, '', False, Sz, Known);
-  HasCb := TMethod(Callback).Code <> nil;
+  Fp := TBytesIO.Create(Data);
   try
-    for I := 0 to High(Lines) do
-    begin
-      Buf := Lines[I];
-      if (System.Length(Buf) < 2) or
-        (Copy(Buf, System.Length(Buf) - 1, 2) <> #13#10) then
-      begin
-        if (System.Length(Buf) > 0) and
-          (Buf[System.Length(Buf)] in [#13, #10]) then
-          SetLength(Buf, System.Length(Buf) - 1);
-        Buf := Buf + #13#10;
-      end;
-      Data := CodecEncodeText(Buf, FEncoding);
-      Conn.Write(Data[0], System.Length(Data));
-      if HasCb then
-        Callback(Buf);
-    end;
+    Result := StorBinary(Cmd, Fp, BlockSize, Callback, Rest, HasRest);
   finally
-    CloseDataStream;
+    Fp.Free;
   end;
+end;
+
+procedure TFTPClient.StoreLines(const Cmd: string; Fp: TBinaryIOBase;
+  Callback: TFTPDataCallback);
+var
+  Conn: TPySocket;
+  Data: TByteArray;
+  Len: Integer;
+begin
+  Conn := TransferCmd(Cmd);
+  try
+    repeat
+      Data := Fp.ReadLine(FMaxLine + 1);
+      Len := Length(Data);
+      if Len > FMaxLine then
+        raise EFtpError.CreateFmt('got more than %d bytes', [FMaxLine]);
+      if Len = 0 then
+        Break;
+      if (Len < 2) or (Data[Len - 2] <> 13) or (Data[Len - 1] <> 10) then
+      begin
+        if Data[Len - 1] in [13, 10] then
+          Dec(Len);
+        SetLength(Data, Len + 2);
+        Data[Len] := 13;
+        Data[Len + 1] := 10;
+      end;
+      Conn.SendAll(Data);
+      if Assigned(Callback) then
+        Callback(Data);
+    until False;
+    EndTls(Conn);
+  finally
+    Conn.Free;
+  end;
+end;
+
+function TFTPClient.StorLines(const Cmd: string; Fp: TBinaryIOBase;
+  Callback: TFTPDataCallback): string;
+begin
+  VoidCmd('TYPE A');
+  StoreLines(Cmd, Fp, Callback);
   Result := VoidResp;
 end;
+
+function TFTPClient.StorLines(const Cmd: string; const Lines: TStringArray;
+  Callback: TFTPDataCallback): string;
+var
+  Fp: TBytesIO;
+  Line: string;
+begin
+  Fp := TBytesIO.Create;
+  try
+    for Line in Lines do
+    begin
+      Fp.WriteStr(Line);
+      if (Line = '') or (Line[Length(Line)] <> #10) then
+        Fp.WriteStr(#10);
+    end;
+    Fp.Seek(0);
+    Result := StorLines(Cmd, Fp, Callback);
+  finally
+    Fp.Free;
+  end;
+end;
+
+{ ---- the commands ---- }
 
 function TFTPClient.Acct(const Password: string): string;
 begin
   Result := VoidCmd('ACCT ' + Password);
 end;
 
-function TFTPClient.Nlst(const Args: TStringArray): TStringArray;
+function TFTPClient.Nlst(const Args: array of string): TStringArray;
 var
-  Cmd: string;
-  C: TCollectLines;
-  I: Integer;
+  Cmd, Arg: string;
 begin
   Cmd := 'NLST';
-  for I := 0 to High(Args) do
-    Cmd := Cmd + ' ' + Args[I];
-  C := TCollectLines.Create;
-  try
-    RetrLines(Cmd, @C.OnLine);
-    Result := C.Lines;
-  finally
-    C.Free;
-  end;
+  for Arg in Args do
+    Cmd := Cmd + ' ' + Arg;
+  Result := RetrLinesAll(Cmd);
 end;
 
-function TFTPClient.Dir(const Args: TStringArray;
-  Callback: TFTPLineCallback = nil): string;
+function TFTPClient.Nlst: TStringArray;
+begin
+  Result := Nlst([]);
+end;
+
+procedure TFTPClient.Dir(const Args: array of string;
+  Callback: TFTPLineCallback);
 var
-  Cmd: string;
-  I: Integer;
-  HasCb: Boolean;
-  C: TCollectLines;
+  Cmd, Arg: string;
 begin
   Cmd := 'LIST';
-  for I := 0 to High(Args) do
-    if Args[I] <> '' then
-      Cmd := Cmd + ' ' + Args[I];
-  HasCb := TMethod(Callback).Code <> nil;
-  if HasCb then
-    Result := RetrLines(Cmd, Callback)
-  else
-  begin
-    { CPython default callback is print_line }
-    C := TCollectLines.Create;
-    try
-      Result := RetrLines(Cmd, @C.OnLine);
-      for I := 0 to High(C.Lines) do
-        WriteLn(C.Lines[I]);
-    finally
-      C.Free;
-    end;
-  end;
+  for Arg in Args do
+    if Arg <> '' then
+      Cmd := Cmd + ' ' + Arg;
+  RetrLines(Cmd, Callback);
 end;
 
-function TFTPClient.Mlsd(const Path: string = '';
-  const Facts: TStringArray = nil): TFTPMlsdArray;
+{ the facts of 'type=file;size=3; name' }
+procedure ParseMlsdLine(const Line: string; out Entry: TFTPMlsdEntry);
 var
-  Cmd, Line, FactsFound, Name, Rest, K, V: string;
-  C: TCollectLines;
-  I, J, P: Integer;
-  Entry: TFTPMlsdEntry;
+  Last, Space, I, Start, Eq, K: Integer;
+  Facts, Fact, Key: string;
 begin
-  Result := nil;
-  if System.Length(Facts) > 0 then
+  Entry.Name := '';
+  Entry.FactKeys := nil;
+  Entry.FactValues := nil;
+  Last := Length(Line);
+  while (Last > 0) and (Line[Last] in [#13, #10]) do
+    Dec(Last);
+  Facts := Copy(Line, 1, Last);
+  Space := Pos(' ', Facts);
+  if Space > 0 then
   begin
-    Cmd := '';
-    for I := 0 to High(Facts) do
-    begin
-      if I > 0 then
-        Cmd := Cmd + ';';
-      Cmd := Cmd + Facts[I];
-    end;
-    SendCmd('OPTS MLST ' + Cmd + ';');
+    Entry.Name := Copy(Facts, Space + 1, MaxInt);
+    SetLength(Facts, Space - 1);
   end;
+  { without its last character, which should be a semicolon }
+  Last := Length(Facts);
+  while (Last > 0) and (Ord(Facts[Last]) and $C0 = $80) do
+    Dec(Last);
+  Facts := Copy(Facts, 1, Last - 1) + ';';
+  Start := 1;
+  for I := 1 to Length(Facts) do
+    if Facts[I] = ';' then
+    begin
+      Fact := Copy(Facts, Start, I - Start);
+      Start := I + 1;
+      Eq := Pos('=', Fact + '=');
+      Key := LowerCase(Copy(Fact, 1, Eq - 1));
+      K := 0;
+      while (K < Length(Entry.FactKeys)) and (Entry.FactKeys[K] <> Key) do
+        Inc(K);
+      if K = Length(Entry.FactKeys) then
+      begin
+        SetLength(Entry.FactKeys, K + 1);
+        SetLength(Entry.FactValues, K + 1);
+        Entry.FactKeys[K] := Key;
+      end;
+      Entry.FactValues[K] := Copy(Fact, Eq + 1, MaxInt);
+    end;
+end;
+
+function TFTPClient.Mlsd(const Path: string; const Facts: TStringArray):
+  TFTPMlsdArray;
+var
+  Cmd, Fact: string;
+  Lines: TStringArray;
+  I: Integer;
+begin
+  if Facts <> nil then
+  begin
+    Cmd := 'OPTS MLST ';
+    for Fact in Facts do
+      Cmd := Cmd + Fact + ';';
+    SendCmd(Cmd);
+  end;
+  Cmd := 'MLSD';
   if Path <> '' then
-    Cmd := 'MLSD ' + Path
-  else
-    Cmd := 'MLSD';
-  C := TCollectLines.Create;
-  try
-    RetrLines(Cmd, @C.OnLine);
-    SetLength(Result, System.Length(C.Lines));
-    for I := 0 to High(C.Lines) do
-    begin
-      Line := C.Lines[I];
-      P := Pos(' ', Line);
-      if P < 1 then
-      begin
-        FactsFound := Line;
-        Name := '';
-      end
-      else
-      begin
-        FactsFound := Copy(Line, 1, P - 1);
-        Name := Copy(Line, P + 1, System.Length(Line) - P);
-      end;
-      Rest := FactsFound;
-      Entry.Name := Name;
-      Entry.FactKeys := nil;
-      Entry.FactValues := nil;
-      { facts_found[:-1].split(';') — last char dropped }
-      if System.Length(Rest) > 0 then
-        SetLength(Rest, System.Length(Rest) - 1);
-      J := 1;
-      while J <= System.Length(Rest) + 1 do
-      begin
-        K := '';
-        while (J <= System.Length(Rest)) and
-          (Rest[J] <> ';') and (Rest[J] <> '=') do
-        begin
-          K := K + Rest[J];
-          Inc(J);
-        end;
-        V := '';
-        if (J <= System.Length(Rest)) and (Rest[J] = '=') then
-        begin
-          Inc(J);
-          while (J <= System.Length(Rest)) and
-            (Rest[J] <> ';') do
-          begin
-            V := V + Rest[J];
-            Inc(J);
-          end;
-        end;
-        if J <= System.Length(Rest) then
-          Inc(J);
-        SetLength(Entry.FactKeys,
-          System.Length(Entry.FactKeys) + 1);
-        SetLength(Entry.FactValues,
-          System.Length(Entry.FactValues) + 1);
-        Entry.FactKeys[High(Entry.FactKeys)] :=
-          LowerAsciiF(K);
-        Entry.FactValues[High(Entry.FactValues)] := V;
-        if Rest = '' then
-          Break;
-      end;
-      Result[I] := Entry;
-    end;
-  finally
-    C.Free;
-  end;
+    Cmd := Cmd + ' ' + Path;
+  Lines := RetrLinesAll(Cmd);
+  Result := nil;
+  SetLength(Result, Length(Lines));
+  for I := 0 to High(Lines) do
+    ParseMlsdLine(Lines[I], Result[I]);
 end;
 
-function TFTPClient.Rename(const FromName,
-  ToName: string): string;
-var
-  Resp: string;
+function TFTPClient.Rename(const FromName, ToName: string): string;
 begin
-  Resp := SendCmd('RNFR ' + FromName);
-  if (System.Length(Resp) = 0) or (Resp[1] <> '3') then
-    raise EFtpErrorReply.Create(Resp);
+  Result := SendCmd('RNFR ' + FromName);
+  if Result[1] <> '3' then
+    raise EFtpErrorReply.Create(Result);
   Result := VoidCmd('RNTO ' + ToName);
 end;
 
 function TFTPClient.Delete(const Filename: string): string;
-var
-  Resp: string;
 begin
-  Resp := SendCmd('DELE ' + Filename);
-  if (Copy(Resp, 1, 3) = '250') or
-    (Copy(Resp, 1, 3) = '200') then
-    Result := Resp
-  else
-    raise EFtpErrorReply.Create(Resp);
+  Result := SendCmd('DELE ' + Filename);
+  if (Copy(Result, 1, 3) <> '250') and (Copy(Result, 1, 3) <> '200') then
+    raise EFtpErrorReply.Create(Result);
 end;
 
 function TFTPClient.Cwd(const Dirname: string): string;
 var
-  D: string;
+  Name: string;
 begin
-  D := Dirname;
-  if D = '..' then
-  begin
+  Name := Dirname;
+  if Name = '..' then
     try
-      Result := VoidCmd('CDUP');
-      Exit;
+      Exit(VoidCmd('CDUP'));
     except
       on E: EFtpErrorPerm do
-      begin
         if Copy(E.Message, 1, 3) <> '500' then
           raise;
-      end;
-    end;
-  end
-  else if D = '' then
-    D := '.';
-  Result := VoidCmd('CWD ' + D);
+    end
+  else if Name = '' then
+    Name := '.';  { does nothing, but could return error }
+  Result := VoidCmd('CWD ' + Name);
 end;
 
-function TFTPClient.Size(const Filename: string;
-  out ASize: Int64): Boolean;
+function TFTPClient.Size(const Filename: string; out ASize: Int64): Boolean;
 var
   Resp: string;
-  V: Int64;
 begin
-  Result := False;
-  ASize := 0;
+  { The SIZE command is defined in RFC-3659 }
   Resp := SendCmd('SIZE ' + Filename);
-  if Copy(Resp, 1, 3) = '213' then
-  begin
-    if ParseDecInt(TrimWsF(Copy(Resp, 4, System.Length(Resp) - 3)), V) then
-    begin
-      ASize := V;
-      Result := True;
-    end;
-  end;
+  ASize := 0;
+  Result := Copy(Resp, 1, 3) = '213';
+  if Result then
+    ASize := IntOf(Trim(Copy(Resp, 4, MaxInt)));
 end;
 
 function TFTPClient.Mkd(const Dirname: string): string;
-var
-  Resp: string;
 begin
-  Resp := VoidCmd('MKD ' + Dirname);
-  if Copy(Resp, 1, 3) <> '257' then
+  Result := VoidCmd('MKD ' + Dirname);
+  { fix around non-compliant implementations such as IIS shipped with
+    Windows server 2003 }
+  if Copy(Result, 1, 3) <> '257' then
     Exit('');
-  Result := FtpParse257(Resp);
+  Result := FtpParse257(Result);
 end;
 
 function TFTPClient.Rmd(const Dirname: string): string;
@@ -1335,13 +1252,12 @@ begin
 end;
 
 function TFTPClient.Pwd: string;
-var
-  Resp: string;
 begin
-  Resp := VoidCmd('PWD');
-  if Copy(Resp, 1, 3) <> '257' then
+  Result := VoidCmd('PWD');
+  { as in Mkd }
+  if Copy(Result, 1, 3) <> '257' then
     Exit('');
-  Result := FtpParse257(Resp);
+  Result := FtpParse257(Result);
 end;
 
 function TFTPClient.Quit: string;
@@ -1350,17 +1266,277 @@ begin
   Close;
 end;
 
-procedure TFTPClient.Close;
+{ ---- FTP_TLS ---- }
+
+constructor TFTPTLSClient.Create(const AHost, User, Passwd,
+  AcctName: string; AContext: TSSLContext; const ATimeout: Double;
+  const Encoding: string);
 begin
-  if FClosed then
-    Exit;
-  FClosed := True;
-  CloseDataStream;
-  if FStream <> nil then
+  if AContext = nil then
   begin
-    FStream.Free;
-    FStream := nil;
+    FOwnContext := CreateUnverifiedContext;
+    AContext := FOwnContext;
+  end;
+  FContext := AContext;
+  inherited Create(AHost, User, Passwd, AcctName, ATimeout, Encoding);
+end;
+
+destructor TFTPTLSClient.Destroy;
+begin
+  inherited Destroy;
+  FOwnContext.Free;
+end;
+
+function TFTPTLSClient.PyClass: string;
+begin
+  Result := 'FTP_TLS';
+end;
+
+function TFTPTLSClient.Login(const User, Passwd, AcctName: string): string;
+begin
+  Result := Login(User, Passwd, AcctName, True);
+end;
+
+function TFTPTLSClient.Login(const User, Passwd, AcctName: string;
+  Secure: Boolean): string;
+begin
+  if Secure and not (FSock is TSSLSocket) then
+    Auth;
+  Result := inherited Login(User, Passwd, AcctName);
+end;
+
+function TFTPTLSClient.Auth: string;
+var
+  Wrapped: TPySocket;
+begin
+  if FSock is TSSLSocket then
+    raise EPyValueError.Create('Already using TLS');
+  if FContext.Protocol >= PROTOCOL_TLS then
+    Result := VoidCmd('AUTH TLS')
+  else
+    Result := VoidCmd('AUTH SSL');
+  Wrapped := FContext.WrapSocket(FSock, False, FHost);
+  { what the old file has buffered was not sent under TLS, and goes }
+  FreeAndNil(FFile);
+  FSock.Free;
+  FSock := Wrapped;
+  FFile := FSock.MakeText('r', FEncoding);
+end;
+
+function TFTPTLSClient.Ccc: string;
+begin
+  if not (FSock is TSSLSocket) then
+    raise EPyValueError.Create('not using TLS');
+  Result := VoidCmd('CCC');
+  { the same object, now without TLS }
+  FSock := TSSLSocket(FSock).Unwrap;
+end;
+
+{ PROT defines whether or not the data channel is to be protected. Though
+  RFC-2228 defines four possible protection levels, RFC-4217 only
+  recommends two, Clear and Private. Clear (PROT C) means that no security
+  is to be used on the data-channel, Private (PROT P) means that the
+  data-channel should be protected by TLS. PBSZ command MUST still be
+  issued, but must have a parameter of '0' to indicate that no buffering is
+  taking place and the data connection should not be encapsulated. }
+function TFTPTLSClient.ProtP: string;
+begin
+  VoidCmd('PBSZ 0');
+  Result := VoidCmd('PROT P');
+  FProtP := True;
+end;
+
+function TFTPTLSClient.ProtC: string;
+begin
+  Result := VoidCmd('PROT C');
+  FProtP := False;
+end;
+
+function TFTPTLSClient.NTransferCmd(const Cmd, Rest: string;
+  HasRest: Boolean; out ASize: Int64; out SizeKnown: Boolean): TPySocket;
+var
+  Plain: TPySocket;
+begin
+  Result := inherited NTransferCmd(Cmd, Rest, HasRest, ASize, SizeKnown);
+  if not FProtP then
+    Exit;
+  Plain := Result;
+  try
+    Result := FContext.WrapSocket(Plain, False, FHost);
+  finally
+    Plain.Free;
   end;
 end;
 
+{ TLS has no urgent data }
+function TFTPTLSClient.Abort: string;
+begin
+  if FSock = nil then
+    NoneHasNo('sendall');
+  FSock.SendAllStr('ABOR'#13#10);
+  Result := AbortReply;
+end;
+
+{ ---- answers ---- }
+
+var
+  Re150: TRePattern = nil;
+  Re227: TRePattern = nil;
+
+function FtpParse150(const Resp: string; out ASize: Int64): Boolean;
+var
+  M: TReMatch;
+begin
+  ASize := 0;
+  if Copy(Resp, 1, 3) <> '150' then
+    raise EFtpErrorReply.Create(Resp);
+  if Re150 = nil then
+    Re150 := TRePattern.Create('150 .* \((\d+) bytes\)',
+      RE_IGNORECASE or RE_ASCII);
+  M := Re150.Match(Resp);
+  Result := M <> nil;
+  if Result then
+    try
+      ASize := IntOf(M.Group(1));
+    finally
+      M.Free;
+    end;
+end;
+
+procedure FtpParse227(const Resp: string; out Host: string;
+  out Port: Integer);
+var
+  M: TReMatch;
+begin
+  Host := '';
+  Port := 0;
+  if Copy(Resp, 1, 3) <> '227' then
+    raise EFtpErrorReply.Create(Resp);
+  if Re227 = nil then
+    Re227 := TRePattern.Create('(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)',
+      RE_ASCII);
+  M := Re227.Search(Resp);
+  if M = nil then
+    raise EFtpErrorProto.Create(Resp);
+  try
+    Host := M.Group(1) + '.' + M.Group(2) + '.' + M.Group(3) + '.' +
+      M.Group(4);
+    Port := PortOf(Int64(PortOf(IntOf(M.Group(5)))) * 256 +
+      PortOf(IntOf(M.Group(6))));
+  finally
+    M.Free;
+  end;
+end;
+
+procedure FtpParse229(const Resp, PeerHost: string; out Host: string;
+  out Port: Integer);
+var
+  Left, Right, I, Start, Stop: Integer;
+  Inner, Delim, Fourth: string;
+begin
+  Host := '';
+  Port := 0;
+  if Copy(Resp, 1, 3) <> '229' then
+    raise EFtpErrorReply.Create(Resp);
+  Left := Pos('(', Resp);
+  if Left = 0 then
+    raise EFtpErrorProto.Create(Resp);
+  Right := Pos(')', Resp, Left + 1);
+  { should contain '(|||port|)' }
+  if Right <= Left + 1 then
+    raise EFtpErrorProto.Create(Resp);
+  Inner := Copy(Resp, Left + 1, Right - Left - 1);
+  { the first character, in UTF-8 }
+  Delim := Inner[1];
+  while (Length(Delim) < Length(Inner)) and
+    (Ord(Inner[Length(Delim) + 1]) and $C0 = $80) do
+    Delim := Delim + Inner[Length(Delim) + 1];
+  if Copy(Inner, Length(Inner) - Length(Delim) + 1, MaxInt) <> Delim then
+    raise EFtpErrorProto.Create(Resp);
+  { the fourth of five parts }
+  Start := 1;
+  Fourth := '';
+  for I := 0 to 4 do
+  begin
+    Stop := Pos(Delim, Inner + Delim, Start);
+    if Stop = 0 then
+      raise EFtpErrorProto.Create(Resp);
+    if I = 3 then
+      Fourth := Copy(Inner, Start, Stop - Start);
+    Start := Stop + Length(Delim);
+  end;
+  if Start <= Length(Inner) + 1 then
+    raise EFtpErrorProto.Create(Resp);
+  Host := PeerHost;
+  Port := PortOf(IntOf(Fourth));
+end;
+
+function FtpParse257(const Resp: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  if Copy(Resp, 1, 3) <> '257' then
+    raise EFtpErrorReply.Create(Resp);
+  if Copy(Resp, 4, 2) <> ' "' then
+    Exit;  { Not compliant to RFC 959, but UNIX ftpd does this }
+  I := 6;
+  while I <= Length(Resp) do
+  begin
+    if Resp[I] = '"' then
+    begin
+      Inc(I);
+      if Copy(Resp, I, 1) <> '"' then
+        Break;
+    end;
+    Result := Result + Resp[I];
+    Inc(I);
+  end;
+end;
+
+procedure FtpCopy(Source: TFTPClient; const SourceName: string;
+  Target: TFTPClient; const TargetName, TypeCode: string);
+
+  procedure Start(Client: TFTPClient; const Cmd: string);
+  var
+    Code: string;
+  begin
+    Code := Copy(Client.SendCmd(Cmd), 1, 3);
+    if (Code <> '125') and (Code <> '150') then
+      raise EFtpErrorProto.Create('');  { RFC 959 }
+  end;
+
+var
+  Name, Untrusted, SourceHost: string;
+  SourcePort: Integer;
+begin
+  Name := TargetName;
+  if Name = '' then
+    Name := SourceName;
+  Source.VoidCmd('TYPE ' + TypeCode);
+  Target.VoidCmd('TYPE ' + TypeCode);
+  { Don't trust the IPv4 address the source server advertises in its PASV
+    reply: a malicious source could otherwise point the target's data
+    connection at an arbitrary host. TrustPasvIPv4 of the source allows
+    it, as in MakePasv. }
+  FtpParse227(Source.SendCmd('PASV'), Untrusted, SourcePort);
+  if Source.TrustPasvIPv4 then
+    SourceHost := Untrusted
+  else
+    SourceHost := Source.PeerHost;
+  Target.SendPort(SourceHost, SourcePort);
+  { RFC 959: the user must "listen" [...] BEFORE sending the transfer
+    request. So: STOR before RETR, because here the target is a "user". }
+  Start(Target, 'STOR ' + Name);
+  Start(Source, 'RETR ' + SourceName);
+  Source.VoidResp;
+  Target.VoidResp;
+end;
+
+initialization
+  TFTPClient.DefaultPort := FTP_PORT;
+
+finalization
+  Re150.Free;
+  Re227.Free;
 end.

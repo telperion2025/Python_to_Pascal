@@ -31,6 +31,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/DiffLib/DiffLib \
     units/fpc/ElemTree/ElemTree \
     units/fpc/Email/Email \
+    units/fpc/EmailAddr/EmailAddr \
     units/fpc/Encodings/Encodings \
     units/fpc/Enum/Enum \
     units/fpc/FileCmp/FileCmp \
@@ -183,6 +184,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/DiffLib \
     -Fu./units/fpc/ElemTree \
     -Fu./units/fpc/Email \
+    -Fu./units/fpc/EmailAddr \
     -Fu./units/fpc/Encodings \
     -Fu./units/fpc/Enum \
     -Fu./units/fpc/FileCmp \
