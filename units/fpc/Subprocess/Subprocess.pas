@@ -1089,11 +1089,6 @@ begin
   Result := UTF8Decode(S);
 end;
 
-function US(const W: UnicodeString): string;
-begin
-  Result := UTF8Encode(W);
-end;
-
 function GetOsfHandle(Fd: PtrInt): THandle;
 var
   H: PtrInt;

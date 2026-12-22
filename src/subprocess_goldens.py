@@ -5,7 +5,8 @@
 The steps are those of netscript, "verb|argument|...", with the answer of
 real CPython. The child program is src/subprocess_child.py here and
 test_Subprocess --child in Pascal; in the arguments of a command @child
-stands for it, @tmp for a scratch directory and @fd for the fd that openfd
+stands for it, @tmp for a scratch directory, @sysroot for %SystemRoot%
+(which a Windows program needs in its environment) and @fd for the fd that openfd
 opened. In the answers the child is '<child>' and the directory <tmp>.
 
 The first argument of run, call, check_call, check_output, popen, tofile
@@ -40,6 +41,7 @@ TMP = tempfile.mkdtemp()
 
 def expand(s, fd):
     s = s.replace('@tmp', TMP).replace('@fd', str(fd))
+    s = s.replace('@sysroot', os.environ.get('SystemRoot', ''))
     return s
 
 
@@ -366,7 +368,6 @@ check_output|input=fed|@child|cat
 = timeouts
 call|timeout=0.5|@child|sleep|5000
 cperror|1
-cperror|-9
 cperror|-99|out
 cperror|0
 texpired|0.5
@@ -456,13 +457,14 @@ exit
 popen||@child|exit|0
 exit
 = the environment
-run|capture;env=A=1,B=two|@child|env|A|out|,|env|B|out|,|env|C
-run|capture;env=|@child|env|A
+run|capture;env=A=1,B=two,SystemRoot=@sysroot|@child|env|A|out|,|env|B|out|,|env|C
+run|capture;env=SystemRoot=@sysroot|@child|env|A
 run|capture|@child|env|SUBPROCESS_GOLDEN_UNSET
 = the working directory
 mkdir|work
 run|capture;cwd=@tmp/work|@child|cwd
 = POSIX: timeouts (Unix)
+cperror|-9
 run|capture;timeout=0.5|@child|out|before|sleep|5000
 check_output|timeout=0.5|@child|sleep|5000
 popen|stdout=pipe;stderr=pipe|@child|out|early|sleep|5000|out|late
@@ -548,6 +550,7 @@ run|capture;stdin=devnull|@child|cat
 closefd
 run|passfds=-1|@child
 = POSIX: the child's process state (Unix)
+run|capture;env=|@child|env|A
 run|capture;umask=077|@child|umask
 run|capture;umask=0|@child|umask
 run|capture;newsession|@child|sid

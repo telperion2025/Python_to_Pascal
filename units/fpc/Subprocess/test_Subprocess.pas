@@ -93,12 +93,17 @@ function ChildArgs: TStringArray;
 var
   Argv: PPWideChar;
   N, I: Integer;
+  U: UTF8String;
 begin
   Argv := CommandLineToArgvW(GetCommandLineW, N);
   Result := nil;
   SetLength(Result, N);
   for I := 0 to N - 1 do
-    Result[I] := UTF8Encode(UnicodeString(Argv[I]));
+  begin
+    { the bytes of the UTF-8, not converted to the ANSI code page }
+    U := UTF8Encode(UnicodeString(Argv[I]));
+    SetString(Result[I], PChar(U), Length(U));
+  end;
   LocalFree(HLOCAL(Argv));
 end;
 {$ELSE}
@@ -262,6 +267,8 @@ function Expand(const S: string): string;
 begin
   Result := StringReplace(S, '@tmp', Tmp, [rfReplaceAll]);
   Result := StringReplace(Result, '@fd', IntToStr(OpenedFd), [rfReplaceAll]);
+  Result := StringReplace(Result, '@sysroot',
+    GetEnvironmentVariable('SystemRoot'), [rfReplaceAll]);
 end;
 
 function Norm(const S: string): string;

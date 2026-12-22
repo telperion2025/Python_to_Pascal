@@ -1222,7 +1222,7 @@ required before breadth elsewhere but may be revisited when scheduled.
   _posixsubprocess.c with libc calls only) and Windows (CreateProcessW
   with the handle list and environment block of _winapi.c), communicate
   over a poll selector or reader threads, run/call/check_output, the
-  exceptions and CompletedProcess. 242 CPython steps with a child program
+  exceptions and CompletedProcess. 243 CPython steps with a child program
   that the Pascal runner plays by re-running itself
   (src/subprocess_goldens.py).
 - **http to solid** (2026-12-22): the new unit HttpServer translates
