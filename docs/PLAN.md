@@ -1182,6 +1182,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   (src/threading_goldens.py) plain and checked. OS threads now use
   BeginThread, since FPC's TThread.WaitFor can hang on one CPU.
   threading promoted to solid.
+  **socket 2026-12-22**: new unit SocketX translating Lib/socket.py and
+  Modules/socketmodule.c for Linux and Windows (TCP, UDP, IPv6, Unix
+  sockets, timeouts, makefile over PyIO, sendfile, sendmsg/recvmsg,
+  name services, create_connection, create_server, socketpair). 1215
+  loopback sessions recorded from CPython (src/socket_goldens.py);
+  32137/32137 checks. socket promoted to solid; the mail, FTP, news,
+  telnet, TLS and server ports are to use it.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

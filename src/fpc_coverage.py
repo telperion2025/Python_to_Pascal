@@ -106,7 +106,7 @@ REPO_MODULES = {
     "random": ("RandomX", "subset", "MT19937 bit-identical streams; int/str/bytes/float seeds; any-size getrandbits; generic sequences; no OS seeding/SystemRandom; see NOTICE"),
     "posixpath": ("OsPath", "subset", "pure path functions both flavours; host queries SysUtils-backed; documented gaps"),
     "ntpath": ("OsPath", "subset", "pure path functions both flavours; host queries SysUtils-backed; documented gaps"),
-    "socket": ("NetX + NetXSockets", "subset", "Python-shaped API + real TCP/IPv4; no UDP/TLS; DNS + full socket deferred"),
+    "socket": ("SocketX", "subset", "translation of socket.py and socketmodule.c: TCP, UDP, IPv6, Unix sockets, timeouts, makefile, name services; Linux and Windows"),
     "statistics": ("Statistics", "subset", "incl. NormalDist; scope per NOTICE"),
     "struct": ("Struct", "subset", "binary pack/unpack; documented boundaries"),
     "telnetlib": ("TelnetX", "subset", "telnet protocol + VT100 subset; event model; transports behind NetX"),
@@ -174,7 +174,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io threading""",
+        logging io threading socket""",
     "usable": """abc ast code concurrent
         copy copyreg dataclasses
         email
@@ -183,7 +183,7 @@ for _label, _mods in {
         sqlite3 subprocess
         typing wsgiref xml""",
     "experimental": """asyncio curses ftplib gc imaplib importlib locale
-        multiprocessing nntplib poplib smtplib socket socketserver ssl telnetlib
+        multiprocessing nntplib poplib smtplib socketserver ssl telnetlib
         traceback weakref xmlrpc zipimport""",
 }.items():
     for _m in _mods.split():
@@ -200,7 +200,6 @@ EXPERIMENTAL_WHY = {
     "imaplib": "protocol core over stream seams; no socket/TLS transport wired in",
     "xmlrpc": "marshalling + ServerProxy over a transport seam; no HTTP transport",
     "ssl": "SSLContext configuration only; no TLS handshake; not on Windows",
-    "socket": "TCP/IPv4 only (NetX); no UDP/DNS/TLS; tests not CPython-recorded",
     "socketserver": "11 checks; POSIX only",
     "telnetlib": "own protocol/VT100 model; tests not CPython-recorded",
     "multiprocessing": "fork context only: no spawn/Pool/Queue; not on Windows",
@@ -216,6 +215,7 @@ EXPERIMENTAL_WHY = {
 SUPPORT_UNITS = [
     ("PyTypes", "internal", "shared value model (TJsonValue), errors, Windows stat/error helpers"),
     ("PyErrors", "internal", "Python's built-in exception classes, OSError errno mapping"),
+    ("NetX + NetXSockets", "usable", "portable address and connection model with an in-memory and a TCP transport"),
     ("StreamX", "usable", "small in-memory byte buffer behind NetX and TelnetX"),
     ("TestKit", "internal", "test assertions used by every runner"),
     ("BigNum", "usable", "arbitrary-precision integers behind int/Fraction/Pickle"),

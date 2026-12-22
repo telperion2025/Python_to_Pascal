@@ -135,6 +135,7 @@ type
     { repr() }
     function Repr: string; virtual;
     function HasName: Boolean;
+    function HasMode: Boolean;
     property Closed: Boolean read GetClosed;
     property Name: string read GetName;
     property Mode: string read GetMode;
@@ -937,6 +938,13 @@ var
 begin
   if not TryName(Result, R) then
     NoAttribute('name');
+end;
+
+function TIOBase.HasMode: Boolean;
+var
+  M: string;
+begin
+  Result := TryMode(M);
 end;
 
 function TIOBase.HasName: Boolean;
@@ -4722,7 +4730,13 @@ begin
   if Size < 0 then
   begin
     if not FBuffer.TryRead(-1, Data) then
-      raise EPyTypeError.Create('can''t concat NoneType to bytes');
+      { the UTF decoders are BufferedIncrementalDecoders, which add the
+        input to what they hold; the others hand it to C }
+      if LowerCase(Copy(FEncoding, 1, 1)) = 'u' then
+        raise EPyTypeError.Create('can''t concat NoneType to bytes')
+      else
+        raise EPyTypeError.Create(
+          'a bytes-like object is required, not ''NoneType''');
     Text := FDecoder.Decode(Data, True);
     Result := GetDecodedChars(-1, Count) + Text;
     if FHasSnapshot then
