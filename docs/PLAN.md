@@ -1357,6 +1357,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   inspect's getblock. Equal to CPython on the tokens of the whole
   standard library and on 9,000 broken fragments. Labelled usable:
   untokenize, tokenize() over bytes and detect_encoding are not ported.
+- **inspect to solid** (2026-12-23): Inspect rewritten as a translation
+  of Lib/inspect.py over a model of Python objects that a module's
+  source builds (functions, classes, methods, descriptors, partials,
+  typing forms, the built-ins with their recorded text signatures).
+  signature() follows _signature_from_callable; getsource uses
+  BlockFinder over Tokenize. 684 steps recorded from CPython 3.12. The
+  old SignatureFromAst / JsonValue-descriptor API is gone; no unit used
+  it. Frames, getmembers and getattr_static stay out.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
