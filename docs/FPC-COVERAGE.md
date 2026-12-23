@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 119 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 8 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 120 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 7 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -37,7 +37,7 @@ Total inventoried public module names: **212**.
 
 | Python module | Status | Maturity | FPC / Pascal unit(s) | Notes | Basis |
 | --- | --- | --- | --- | --- | --- |
-| `abc` | subset | usable | Abc | virtual subclass registries + cache token; abstractness compile-time; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `abc` | subset | solid | Abc | _py_abc.py translated over the PyObjects model: register (also as a statement or class decorator in modelled source), __instancecheck__/__subclasscheck__ with caches, get_cache_token, update_abstractmethods, abstract decorators, object() refusing abstract classes, isinstance/issubclass; 200 CPython steps; Python __subclasshook__ bodies not run, per NOTICE | units/fpc + per-unit NOTICE/header |
 | `aifc` | out of scope | — | — | not currently targeted | curated scope |
 | `antigravity` | out of scope | — | — | not currently targeted | curated scope |
 | `argparse` | subset | solid | ArgParse | positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations | units/fpc + per-unit NOTICE/header |

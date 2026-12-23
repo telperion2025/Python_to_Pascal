@@ -1686,9 +1686,12 @@ begin
   J.Spawn := Spawn;
   J.Dir := IncludeTrailingPathDelimiter(GetTempDir) + Format(
     'mptest_%d_%d_%d', [GetProcessID, Number, Ord(Spawn)]);
-  ForceDirectories(J.Dir);
+  { a folder of its own to run in: a program can make a socket there, and
+    the same program runs next to it with the other start method }
+  ForceDirectories(J.Dir + DirectorySeparator + 'cwd');
   J.P := TProcess.Create(nil);
-  J.P.Executable := ParamStr(0);
+  J.P.Executable := ExpandFileName(ParamStr(0));
+  J.P.CurrentDirectory := J.Dir + DirectorySeparator + 'cwd';
   J.P.Parameters.Add('program');
   J.P.Parameters.Add(IntToStr(Number));
   if Spawn then
@@ -1732,6 +1735,7 @@ begin
     Result := Result + '== ' + Names[I] + #10 + ReadAll(R.Name);
     DeleteFile(R.Name);
   end;
+  RemoveDir(J.Dir + DirectorySeparator + 'cwd');
   RemoveDir(J.Dir);
   L.Text := J.Errors;
   J.Errors := '';

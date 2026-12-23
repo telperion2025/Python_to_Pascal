@@ -1406,6 +1406,18 @@ required before breadth elsewhere but may be revisited when scheduled.
   the other ports about Python objects can be translated over it. No
   change of behaviour: Inspect's 684 steps pass over it, and Inspect
   keeps its earlier names for the model's entry points.
+- **abc to solid** (2026-12-23): Abc rewritten as a translation of
+  Lib/_py_abc.py (the C _abc of CPython in Python) and the rest of
+  Lib/abc.py over PyObjects: register, __instancecheck__ and
+  __subclasscheck__ with their caches and the invalidation counter,
+  _abc_registry_clear, _abc_caches_clear, get_cache_token and
+  update_abstractmethods, which modules the model runs can call
+  (PyObjects now runs calls of functions written in Pascal as
+  statements and as class decorators); abstractclassmethod,
+  abstractstaticmethod and abstractproperty; object() refuses an
+  abstract class with CPython's message; isinstance and issubclass.
+  200 steps recorded from CPython 3.12. The TClass API stays as a thin
+  layer, so Numbers is unchanged.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
