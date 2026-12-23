@@ -86,6 +86,7 @@ seams.
 | 2 | csv | Csv | Subset (DictReader/Writer + Sniffer subset; documented gaps) |
 | 2 | struct | Struct | Full (binary pack/unpack) |
 | 3 | datetime (core) | DateTimeX | Partial (naive + fixed-offset core; tz database/DST via ZoneInfo unit; documented ISO scope) |
+| 3 | sys | Sys | Subset (what a compiled program has: argv, exit, streams, hooks, versions, audit; see NOTICE) |
 | 3 | time | TimeX | Full (every clock, sleep, struct_time, calendar functions over the C library, strptime; see NOTICE) |
 | 3 | collections | CollectionsX (+HashMap prereq) | Subset, expanded 2026-12-11 (namedtuple/UserDict/UserList/UserString + Counter/ChainMap/defaultdict completion; see NOTICE) |
 | 3 | fractions | Fractions (BigNum prereq) | Subset (BigNum-backed; documented gaps) |

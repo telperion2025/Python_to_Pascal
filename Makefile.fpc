@@ -133,6 +133,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Stringprep/Stringprep \
     units/fpc/Struct/Struct \
     units/fpc/Subprocess/Subprocess \
+    units/fpc/Sys/Sys \
     units/fpc/Sysconfig/Sysconfig \
     units/fpc/Tables/Tables \
     units/fpc/TarFileX/TarFileX \
@@ -293,6 +294,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Stringprep \
     -Fu./units/fpc/Struct \
     -Fu./units/fpc/Subprocess \
+    -Fu./units/fpc/Sys \
     -Fu./units/fpc/Sysconfig \
     -Fu./units/fpc/Tables \
     -Fu./units/fpc/TarFileX \
