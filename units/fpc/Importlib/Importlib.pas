@@ -19,7 +19,9 @@ unit Importlib;
     marshalled bytes. A .pyc file is written when the code object of
     ImportCompile has such bytes.
   - An extension module of CPython cannot be loaded; ImportCreateDynamic and
-    ImportExecDynamic are the place for something else.
+    ImportExecDynamic are the place for something else. The PascalModules
+    unit sets ImportCreateDynamic to load Pascal libraries (.so, .dll), and
+    makes the ports of units/fpc built-in modules.
 
   - What is in the module sys in Python are the variables Sys... below. sys
     has no search path at the start of the program.

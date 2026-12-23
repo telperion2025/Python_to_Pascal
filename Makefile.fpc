@@ -92,6 +92,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
     units/fpc/PPrint/PPrint \
+    units/fpc/PascalModules/PasDemoApi \
+    units/fpc/PascalModules/PascalModules \
+    units/fpc/PascalModules/pasdemo_lib \
     units/fpc/PathLib/PathLib \
     units/fpc/Pickle/Pickle \
     units/fpc/PickleTools/PickleTools \
@@ -256,6 +259,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
     -Fu./units/fpc/PPrint \
+    -Fu./units/fpc/PascalModules \
     -Fu./units/fpc/PathLib \
     -Fu./units/fpc/Pickle \
     -Fu./units/fpc/PickleTools \

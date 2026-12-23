@@ -272,3 +272,4 @@ Repo units that are not ports of a stdlib module.
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |
+| PascalModules | usable | importlib for Pascal: every port importable by name, and Pascal libraries (.so/.dll) loaded as extension modules |
