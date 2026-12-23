@@ -1456,6 +1456,16 @@ required before breadth elsewhere but may be revisited when scheduled.
   bound methods through _deepcopy_method. 157 steps recorded from
   CPython 3.12 (src/copy_goldens.py); 183/183 tests. The TJsonValue API
   stays. PyObjects gains PyCheckArgs.
+- **typing on the object model, part 1** (2026-12-23): the module typing
+  of the PyObjects model is a translation of CPython 3.12's
+  Lib/typing.py into Pascal (typing_model.inc): the special forms, the
+  aliases of the built-in and collections.abc classes, _GenericAlias and
+  its Union/Callable/Literal/Annotated subclasses with substitution,
+  types.GenericAlias and X | Y, TypeVar, Generic, Protocol, ForwardRef,
+  NewType, get_origin, get_args, get_type_hints, cast, final. 407 steps
+  recorded from CPython 3.12 (src/typing_goldens.py); 466/466 tests.
+  typing stays usable: part 2 is NamedTuple, TypedDict, overload,
+  runtime-checkable protocols and ParamSpec.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

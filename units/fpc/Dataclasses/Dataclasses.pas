@@ -1786,8 +1786,11 @@ var
   CV: TPyObj;
 begin
   CV := GetA(Typing, 'ClassVar');
+  { type(a_type) is typing._GenericAlias: of the Typing unit's forms, or
+    of the model's own typing }
   Result := (AType = CV) or ((AType.Kind = okTyping) and
-    (AType.Name = '_GenericAlias') and (AType.Func = CV));
+    ((AType.TypingForm = 'generic') or (AType.Name = '_GenericAlias')) and
+    (AType.Func = CV));
 end;
 
 function IsInitVar(AType: TPyObj; Dataclasses: TPyObj): Boolean;

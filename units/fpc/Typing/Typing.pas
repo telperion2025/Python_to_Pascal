@@ -1,7 +1,31 @@
 unit Typing;
 
-{ Typing - Pascal port of Python's typing module
-  (subset, data model).
+{ Typing - Pascal port of Python's typing module (subset).
+
+  The object model: the module typing of the PyObjects model is a
+  translation of Lib/typing.py of CPython 3.12.13 over the model
+  (typing_model.inc, which says how the forms are kept): the special
+  forms, the aliases of the built-in and collections.abc classes,
+  _GenericAlias and its Union, Callable, Literal and Annotated
+  subclasses, types.GenericAlias and types.UnionType, TypeVar, Generic,
+  Protocol, ForwardRef, NewType, get_origin, get_args, get_type_hints,
+  cast, assert_type and final. typing_source.inc is the docstring and
+  those defs of typing.py, collections_abc_source.inc the classes of
+  Lib/_collections_abc.py the aliases need (both written by
+  src/typing_goldens.py, without the __class_getitem__ and
+  __abc_tpflags__ assignments the model cannot run). Linking this unit
+  gives the model its typing module (PyTypingSubscript, PyTypingOr,
+  PyMroEntries). Deviations:
+  - the forms are kinds of the model, not instances of typing's classes;
+  - types.UnionType is made here when the model has no module types;
+  - a ForwardRef that is not an expression raises Ast's ESyntaxError;
+  - get_type_hints takes no globalns or localns; it evaluates in the
+    module first, then in the class's namespace, as CPython's swap does;
+  - Protocol has no runtime checks; NamedTuple, TypedDict, overload,
+    ParamSpec, TypeVarTuple, Concatenate, Unpack, Required, NotRequired,
+    override and TypeAliasType are not modelled yet.
+
+  The TTypeExpr data model below (from the 2026-12-13 port):
 
   Ported from CPython 3.12 Lib/typing.py documented
   behaviour: type expressions as data (Any, named types,
@@ -35,7 +59,7 @@ unit Typing;
 interface
 
 uses
-  SysUtils, Json;
+  SysUtils, Json, PyErrors, PyObjects;
 
 type
   ETypingError = class(Exception);
@@ -193,10 +217,25 @@ function ExprEqual(A, B: TTypeExpr): Boolean;
 function MatchesValue(E: TTypeExpr;
   const V: TJsonValue): Boolean;
 
+{ ---- the object model (see the header) ---- }
+
+{ typing as the object model runs it }
+function TypingModule: TPyObj;
+{ typing.get_origin(Tp) and typing.get_args(Tp) }
+function TypingGetOrigin(Tp: TPyObj): TPyObj;
+function TypingGetArgs(Tp: TPyObj): TPyObj;
+{ typing.get_type_hints(Obj, include_extras=IncludeExtras): a dict }
+function TypingGetTypeHints(Obj: TPyObj; IncludeExtras: Boolean): TPyObj;
+{ A == B for the typing forms (and values and objects of the model) }
+function TypingEq(A, B: TPyObj): Boolean;
+
 implementation
 
 uses
-  StringX;
+  StringX, Ast;
+
+{$I typing_model.inc}
+{$I collections_abc_source.inc}
 
 function TTypeExpr.Origin: string;
 begin
@@ -827,6 +866,13 @@ begin
 end;
 
 initialization
+  PyRegisterModuleSource('collections.abc', '_collections_abc.py',
+    COLLECTIONS_ABC_SOURCE);
+  PyRegisterModuleSource('typing', 'typing.py', TYPING_SOURCE,
+    @TypingAfterLoad);
+  PyTypingSubscript := @TypingSubscript;
+  PyTypingOr := @TypingOr;
+  PyMroEntries := @TypingMroEntries;
   GAny := nil;
   GNever := nil;
   GNone := nil;

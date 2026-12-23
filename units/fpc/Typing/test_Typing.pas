@@ -1,14 +1,19 @@
 program test_Typing;
 
 { Console test runner for Typing. Expected values from
-  real CPython 3.12 typing probed 2026-12-13.
+  real CPython 3.12 typing probed 2026-12-13; the steps of
+  typing_goldens.inc have the answers of real CPython 3.12
+  (src/typing_goldens.py) for the object model.
   Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, Typing;
+  SysUtils, PyTypes, PyErrors, Json, StringX, TestKit, ServerKit,
+  PyObjects, Typing;
+
+{$I typing_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -54,6 +59,99 @@ begin
       Result := Result + ', ';
     Result := Result + ExprRepr(Args[I]);
   end;
+end;
+
+{ ---- the object model: typing_goldens.inc ---- }
+
+const
+  DIR = '/tmp/typing_goldens';
+
+var
+  NsMod: TPyObj = nil;
+
+function BoolRepr(B: Boolean): string;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+function Ev(const S: string): TPyObj;
+begin
+  Result := PyEval(S, NsMod);
+end;
+
+procedure SortNs(var NS: TPyNamespace);
+var
+  I, J: Integer;
+  N: string;
+  O: TPyObj;
+begin
+  for I := 1 to High(NS.Names) do
+  begin
+    N := NS.Names[I];
+    O := NS.Objs[I];
+    J := I - 1;
+    while (J >= 0) and (NS.Names[J] > N) do
+    begin
+      NS.Names[J + 1] := NS.Names[J];
+      NS.Objs[J + 1] := NS.Objs[J];
+      Dec(J);
+    end;
+    NS.Names[J + 1] := N;
+    NS.Objs[J + 1] := O;
+  end;
+end;
+
+function Hints(const S: string; Extras: Boolean): string;
+var
+  D: TPyObj;
+begin
+  D := TypingGetTypeHints(Ev(S), Extras);
+  SortNs(D.Dict);
+  Result := PyRepr(D);
+end;
+
+function Step(const Verb: string; const A: TStringArray): string;
+var
+  M: TPyObj;
+begin
+  Result := '';
+  if Verb = '' then
+    Exit;
+  if Verb = 'module' then
+  begin
+    M := PyLoadModule(A[0], DIR + '/' + A[0] + '.py', A[1]);
+    if NsMod = nil then
+      NsMod := M;
+  end
+  else if Verb = 'eval' then
+    Result := PyRepr(Ev(A[0]))
+  else if Verb = 'origin' then
+    Result := PyRepr(TypingGetOrigin(Ev(A[0])))
+  else if Verb = 'args' then
+    Result := PyRepr(TypingGetArgs(Ev(A[0])))
+  else if Verb = 'eq' then
+    Result := BoolRepr(TypingEq(Ev(A[0]), Ev(A[1])))
+  else if Verb = 'attr' then
+    Result := PyRepr(PyGetAttr(Ev(A[0]), A[1]))
+  else if Verb = 'hints' then
+    Result := Hints(A[0], False)
+  else if Verb = 'hintsx' then
+    Result := Hints(A[0], True)
+  else
+    raise Exception.Create('unknown verb ' + Verb);
+end;
+
+procedure TestModel;
+begin
+  TestKit.PassCount := 0;
+  TestKit.FailCount := 0;
+  KitRun(STEPS, @Step);
+  Inc(PassCount, TestKit.PassCount);
+  Inc(FailCount, TestKit.FailCount);
+  PyObjectsReset;
 end;
 
 begin
@@ -180,6 +278,8 @@ begin
     'match sized golden');
   Check(MatchesValue(AnnotatedOf(IntT, [JsonString('m')]),
     JsonInt(4)), 'match annotated golden');
+
+  TestModel;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

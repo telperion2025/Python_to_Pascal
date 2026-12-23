@@ -151,7 +151,7 @@ REPO_MODULES = {
     "gc": ("Gc", "subset", "collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see"),
     "locale": ("Locale", "subset", "full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE"),
     "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE"),
-    "typing": ("Typing", "subset", "type-expression data model with CPython reprs/origins/args; see NOTICE"),
+    "typing": ("Typing", "subset", "typing.py forms, TypeVar, Generic, Protocol, NewType, get_origin/get_args/get_type_hints on the object model, plus a TExpr data model; no NamedTuple/TypedDict/overload/runtime protocols yet; see NOTICE"),
     "sysconfig": ("Sysconfig", "subset", "sysconfig.py translated: install schemes, get_paths/get_path, config vars with _init_posix/_init_non_posix, get_platform, _parse_makefile, parse_config_h, expand_makefile_vars; interpreter state behind host variables and hooks; 879 CPython goldens; no _osx_support/_aix_support"),
     "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
     "zipapp": ("ZipApp", "subset", "create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points"),

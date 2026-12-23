@@ -227,7 +227,7 @@ Total inventoried public module names: **212**.
 | `turtle` | out of scope | — | — | not currently targeted | curated scope |
 | `turtledemo` | out of scope | — | — | not currently targeted | curated scope |
 | `types` | RTL already | — | types | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
-| `typing` | subset | usable | Typing | type-expression data model with CPython reprs/origins/args; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `typing` | subset | usable | Typing | typing.py forms, TypeVar, Generic, Protocol, NewType, get_origin/get_args/get_type_hints on the object model, plus a TExpr data model; no NamedTuple/TypedDict/overload/runtime protocols yet; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `unicodedata` | RTL already | — | unicodedata | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
 | `unittest` | RTL already | — | FPCUnit | test framework; not Python unittest API | curated FPC RTL/FCL |
 | `urllib` | subset | solid | UrlParser | urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred | units/fpc + per-unit NOTICE/header |
