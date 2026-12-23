@@ -1,24 +1,47 @@
 unit ElemTree;
 
-{ ElemTree - Free Pascal port of the core of Python's
-  xml.etree.ElementTree (subset).
+{ ElemTree - Free Pascal port of Python's xml.etree.ElementTree and
+  xml.etree.ElementPath.
 
-  Translated from the documented ElementTree behaviour
-  (CPython 3.12; messages and semantics probed from real
-  CPython 3.12 on 2026-12-11) with an original lightweight
-  parser in this unit: elements with ordered attributes,
-  text/tail model, namespace expansion (uri-expanded tags,
-  xmlns scoping), comments/PIs skipped, CDATA as text, and
-  an ElementPath subset for find/findall (child and
-  descendant axes, wildcards, @attr / @attr="value" /
-  [child] / [position] predicates).
+  Translated from CPython 3.12 Lib/xml/etree/ElementTree.py and
+  ElementPath.py, in source order, over the Expat unit (the translation
+  of pyexpat): Element with its list and attribute protocol, SubElement,
+  Comment, ProcessingInstruction, QName, ElementTree with parse, find*,
+  iter and write, the serializers for xml, html and text with
+  _namespaces and register_namespace, tostring, tostringlist, dump,
+  indent, parse, iterparse, XMLPullParser, XML/fromstring, XMLID,
+  fromstringlist, TreeBuilder, XMLParser, canonicalize and
+  C14NWriterTarget; ElementPath's tokenizer,
+  selectors and find, findall, iterfind and findtext.
 
-  Adaptations: empty text reads as '' (CPython uses None);
-  DTD internal entities are not expanded (undefined-entity
-  errors like expat for unknown names); encoding declarations
-  are ignored (input is treated as UTF-8 bytes); expat error
-  messages are approximated at the same positions. text()
-  predicates raise 'invalid predicate' as in CPython 3.12. }
+  Adaptations:
+  - An element is reference-counted (Pascal has no garbage collector): a
+    parent holds a reference to each child, as do a TElementTree, a
+    TreeBuilder for what it made and an XMLPullParser for the elements
+    of its events. Create gives the caller a reference; Release drops it
+    (Free is right only for an element nobody else holds). Copy shares
+    the children as __copy__ does. What find, findall, iter and [] give
+    is borrowed. XML, parse and TreeBuilder.close give a new reference.
+  - The tag of a comment or a processing instruction is the function
+    Comment or ProcessingInstruction in Python; here the element's Kind
+    says so (ekComment, ekPI), and ekNone is the tag None. A QName is
+    its text: a tag or an attribute name given as a QName is the same as
+    its str, and a QName attribute value or text is not supported.
+  - text and tail are strings that can be None: Text reads '' for None,
+    HasText says which, and TextValue is the TXmlStr.
+  - attrib is an ordered list of name/value pairs with the dict
+    operations of Element (get, set, keys, items) and AttribDelete.
+  - Selectors are evaluated eagerly into arrays, so iterfind is findall;
+    the selector cache is not kept (it changes no result).
+  - An XMLParser target is a TXmlTarget, whose Methods say which of the
+    methods of a Python target exist. The payload of a start-ns event is
+    (prefix, uri) and of an end-ns event None when the target has no
+    start_ns or end_ns; a target's start_ns and end_ns return nothing.
+  - write takes a file name or a PyIO stream; dump writes to a PyIO text
+    stream (stdout without one).
+  - copy.deepcopy of an element is DeepCopy.
+  - canonicalize takes the options as a TC14NOptions record, and an
+    empty list in it is None. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -26,1795 +49,4532 @@ unit ElemTree;
 interface
 
 uses
-  SysUtils, Classes, PyTypes;
+  SysUtils, Classes, PyTypes, PyErrors, PyIO, Expat;
+
+const
+  VERSION = '1.3.0';
 
 type
-  ETreeError = class(Exception);
-  EParseError = class(ETreeError);
-
-  TElement = class;
-
-  TElementArray = array of TElement;
-
-  TElement = class
-  private
-    FAttrNames: TStringArray;
-    FAttrValues: TStringArray;
-    FChildren: array of TElement;
-    function FindAttr(const Name: string): Integer;
+  ESyntaxError = class(EPyError)
   public
-    Tag: string;
-    Text: string;
-    Tail: string;
-    constructor Create(const ATag: string);
-    destructor Destroy; override;
-    function Len: Integer;
-    function ChildAt(Index: Integer): TElement;
-    procedure AppendChild(Child: TElement);
-    procedure ExtendChildren(const Children: array of TElement);
-    procedure InsertChild(Index: Integer; Child: TElement);
-    function RemoveChild(Child: TElement): Boolean;
-    procedure AttribSet(const Name, Value: string);
-    function AttribGet(const Name: string;
-      const Default: string = ''): string;
-    function AttribHas(const Name: string): Boolean;
-    function AttribRemove(const Name: string): Boolean;
-    procedure AttribKeys(out Names: TStringArray);
-    procedure AttribItems(out Names, Values: TStringArray);
-    function FindPath(const Path: string): TElement;
-    function FindPathNs(const Path: string;
-      const NsNames, NsValues: TStringArray): TElement;
-    function FindAllPath(const Path: string): TElementArray;
-    function FindAllPathNs(const Path: string;
-      const NsNames, NsValues: TStringArray): TElementArray;
-    function FindText(const Path: string;
-      const Default: string = ''): string;
-    function IterAll(const TagFilter: string = '*'): TElementArray;
+    function PyName: string; override;
   end;
 
-function NewElement(const Tag: string): TElement;
-function NewElementAttribs(const Tag: string;
-  const AttrNames, AttrValues: TStringArray): TElement;
-function NewSubElement(Parent: TElement;
-  const Tag: string): TElement;
-function NewSubElementAttribs(Parent: TElement;
-  const Tag: string;
-  const AttrNames, AttrValues: TStringArray): TElement;
-function ParseXmlString(const S: string): TElement;
-function ParseXmlFile(const Filename: string): TElement;
-function ElementToString(Elem: TElement;
-  const Encoding: string = 'unicode';
-  ShortEmpty: Boolean = True;
-  XmlDeclaration: Boolean = False): string;
+  { ParseError(SyntaxError), with code and position }
+  EParseError = class(ESyntaxError)
+  public
+    Code: Integer;
+    Line, Column: Int64;
+    function PyName: string; override;
+  end;
+
+  TElementKind = (ekTag, ekNone, ekComment, ekPI);
+
+  TElement = class;
+  TElementArray = array of TElement;
+
+  { xml.etree.ElementTree.Element }
+  TElement = class
+  private
+    FRefCount: Integer;
+    FKind: TElementKind;
+    FTag: string;
+    FText, FTail: TXmlStr;
+    FNames, FValues: TStringArray;
+    FChildren: TElementArray;
+    FCount: Integer;
+    function GetText: string;
+    procedure SetText(const V: string);
+    function GetTail: string;
+    procedure SetTail(const V: string);
+    procedure SetHasText(V: Boolean);
+    procedure SetHasTail(V: Boolean);
+    function GetItem(Index: Integer): TElement;
+    procedure SetItem(Index: Integer; Element: TElement);
+    function AttrIndex(const Key: string): Integer;
+    procedure SliceBounds(Start, Stop: Int64; out Lo, Hi: Integer);
+    procedure IterInto(var List: TElementArray; var N: Integer;
+      const ATag: string; All: Boolean);
+    procedure IterTextInto(var List: TStringArray; var N: Integer);
+  public
+    { Element(tag, attrib): Attrib is name, value, name, value ... }
+    constructor Create(const ATag: string); overload;
+    constructor Create(const ATag: string;
+      const Attrib: array of string); overload;
+    { Element(None) }
+    constructor CreateNone;
+    constructor CreateKind(AKind: TElementKind);
+    destructor Destroy; override;
+    procedure AddRef;
+    procedure Release;
+    function MakeElement(const ATag: string;
+      const Attrib: TStringArray): TElement; virtual;
+    { copy.copy: the children are shared }
+    function Copy: TElement;
+    { copy.deepcopy }
+    function DeepCopy: TElement;
+    function Len: Integer;
+    property Items[Index: Integer]: TElement read GetItem
+      write SetItem; default;
+    function ChildAt(Index: Integer): TElement;
+    { elem[start:stop]; MaxInt for an omitted bound, -MaxInt-1 too }
+    function GetSlice(Start, Stop: Int64): TElementArray;
+    procedure SetSlice(Start, Stop: Int64; const Elements: array of TElement);
+    procedure Delete(Index: Integer);
+    procedure DeleteSlice(Start, Stop: Int64);
+    procedure Append(Subelement: TElement);
+    procedure Extend(const Elements: array of TElement);
+    procedure Insert(Index: Integer; Subelement: TElement);
+    procedure Remove(Subelement: TElement);
+    function Find(const Path: string): TElement; overload;
+    function Find(const Path: string;
+      const Namespaces: array of string): TElement; overload;
+    { findtext(path, default=None) }
+    function FindTextValue(const Path: string; const Default: TXmlStr;
+      const Namespaces: array of string): TXmlStr;
+    function FindText(const Path: string;
+      const Default: string = ''): string; overload;
+    function FindText(const Path: string; const Default: string;
+      const Namespaces: array of string): string; overload;
+    function FindAll(const Path: string): TElementArray; overload;
+    function FindAll(const Path: string;
+      const Namespaces: array of string): TElementArray; overload;
+    function IterFind(const Path: string;
+      const Namespaces: array of string): TElementArray;
+    procedure Clear;
+    { get(key, default=None) }
+    function GetValue(const Key: string): TXmlStr;
+    function Get(const Key: string; const Default: string = ''): string;
+    function HasAttr(const Key: string): Boolean;
+    { set(key, value) }
+    procedure SetAttr(const Key, Value: string);
+    { del elem.attrib[key] }
+    procedure AttribDelete(const Key: string);
+    procedure AttribClear;
+    function Keys: TStringArray;
+    procedure AttribItems(out Names, Values: TStringArray);
+    function AttribCount: Integer;
+    { iter(tag=None); '*' is None too }
+    function Iter: TElementArray; overload;
+    function Iter(const ATag: string): TElementArray; overload;
+    function IterText: TStringArray;
+    property Kind: TElementKind read FKind write FKind;
+    property Tag: string read FTag write FTag;
+    property Text: string read GetText write SetText;
+    property HasText: Boolean read FText.Has write SetHasText;
+    property TextValue: TXmlStr read FText write FText;
+    property Tail: string read GetTail write SetTail;
+    property HasTail: Boolean read FTail.Has write SetHasTail;
+    property TailValue: TXmlStr read FTail write FTail;
+    property RefCount: Integer read FRefCount;
+  end;
+
+  TXmlDeclaration = (xdDefault, xdNo, xdYes);
+
+  { ElementTree }
+  TElementTree = class
+  private
+    FRoot: TElement;
+    procedure SetRoot(Element: TElement);
+  public
+    constructor Create(Element: TElement = nil);
+    destructor Destroy; override;
+    function GetRoot: TElement;
+    function Parse(const FileName: string): TElement; overload;
+    function Parse(Source: TBinaryIOBase): TElement; overload;
+    function Iter(const ATag: string = '*'): TElementArray;
+    function Find(const Path: string): TElement; overload;
+    function Find(const Path: string;
+      const Namespaces: array of string): TElement; overload;
+    function FindText(const Path: string;
+      const Default: string = ''): string;
+    function FindTextValue(const Path: string; const Default: TXmlStr;
+      const Namespaces: array of string): TXmlStr;
+    function FindAll(const Path: string): TElementArray; overload;
+    function FindAll(const Path: string;
+      const Namespaces: array of string): TElementArray; overload;
+    function IterFind(const Path: string;
+      const Namespaces: array of string): TElementArray;
+    procedure Write(const FileName: string; const Encoding: string = '';
+      XmlDeclaration: TXmlDeclaration = xdDefault;
+      const DefaultNamespace: string = ''; const Method: string = '';
+      ShortEmptyElements: Boolean = True); overload;
+    procedure Write(Stream: TIOBase; const Encoding: string = '';
+      XmlDeclaration: TXmlDeclaration = xdDefault;
+      const DefaultNamespace: string = ''; const Method: string = '';
+      ShortEmptyElements: Boolean = True); overload;
+    property Root: TElement read FRoot write SetRoot;
+  end;
+
+  TTargetMethod = (tmStart, tmEnd, tmData, tmComment, tmPI, tmStartNs,
+    tmEndNs, tmDoctype, tmClose);
+  TTargetMethods = set of TTargetMethod;
+
+  { the target of an XMLParser }
+  TXmlTarget = class
+  public
+    { the methods that this target has }
+    function Methods: TTargetMethods; virtual;
+    function Start(const ATag: string;
+      const Attrib: TStringArray): TElement; virtual;
+    function EndTag(const ATag: string): TElement; virtual;
+    procedure Data(const S: string); virtual;
+    function Comment(const AText: TXmlStr): TElement; virtual;
+    function PI(const Target: string; const AText: TXmlStr): TElement;
+      virtual;
+    procedure StartNs(const Prefix, Uri: string); virtual;
+    procedure EndNs(const Prefix: string); virtual;
+    procedure Doctype(const Name: string; const PubId: TXmlStr;
+      const System: string); virtual;
+    { close(): a new reference, or nil }
+    function Close: TElement; virtual;
+  end;
+
+  TElementFactory = function(const ATag: string;
+    const Attrib: TStringArray): TElement of object;
+  TCommentFactory = function(const AText: TXmlStr): TElement of object;
+  TPIFactory = function(const Target: string;
+    const AText: TXmlStr): TElement of object;
+
+  { TreeBuilder }
+  TTreeBuilder = class(TXmlTarget)
+  private
+    FData: TStringArray;
+    FElem: TElementArray;
+    FLast: TElement;
+    FRoot: TElement;
+    FTail: Boolean;
+    FMade: TList;
+    FCommentFactory: TCommentFactory;
+    FPIFactory: TPIFactory;
+    FFactory: TElementFactory;
+    procedure Flush;
+    procedure Made(E: TElement);
+    function HandleSingle(E: TElement; Insert: Boolean): TElement;
+  public
+    InsertComments, InsertPIs: Boolean;
+    constructor Create(ElementFactory: TElementFactory = nil;
+      CommentFactory: TCommentFactory = nil; PIFactory: TPIFactory = nil;
+      AInsertComments: Boolean = False; AInsertPIs: Boolean = False);
+    destructor Destroy; override;
+    function Methods: TTargetMethods; override;
+    function Close: TElement; override;
+    procedure Data(const S: string); override;
+    function Start(const ATag: string;
+      const Attrib: TStringArray): TElement; override;
+    function EndTag(const ATag: string): TElement; override;
+    function Comment(const AText: TXmlStr): TElement; override;
+    function PI(const Target: string; const AText: TXmlStr): TElement;
+      override;
+  end;
+
+  { an event of XMLPullParser and iterparse: (event, elem), or
+    (event, (prefix, uri)) for start-ns, (event, None) for end-ns }
+  TEtEvent = record
+    Event: string;
+    Elem: TElement;
+    Prefix, Uri: string;
+    { an exception that the queue holds in the place of an event }
+    Error: Exception;
+  end;
+
+  TEventQueue = class
+  private
+    FItems: array of TEtEvent;
+    FHead, FCount: Integer;
+  public
+    destructor Destroy; override;
+    procedure Append(const Ev: TEtEvent);
+    procedure AppendError(E: Exception);
+    { False when empty; raises a queued exception }
+    function PopLeft(out Ev: TEtEvent): Boolean;
+    function Count: Integer;
+  end;
+
+  { XMLParser }
+  TXMLParser = class
+  private
+    FParser: TExpatParser;
+    FTarget: TXmlTarget;
+    FOwnsTarget: Boolean;
+    FNames: TObject;
+    FDoctype: TStringArray;
+    FInDoctype: Boolean;
+    FEntityNames, FEntityValues: TStringArray;
+    FVersion: string;
+    FQueue: TEventQueue;
+    FKeep: TList;
+    FEvStart, FEvEnd, FEvStartNs, FEvEndNs, FEvComment, FEvPI: string;
+    function FixName(const Key: string): string;
+    procedure HStart(const Name: string; const Attrs: TStringArray);
+    procedure HEnd(const Name: string);
+    procedure HStartNs(const Prefix, Uri: TXmlStr);
+    procedure HEndNs(const Prefix: TXmlStr);
+    procedure HData(const S: string);
+    procedure HComment(const AData: TXmlStr);
+    procedure HPI(const Target: string; const AData: TXmlStr);
+    procedure HDefault(const S: string);
+    procedure EvStart(const Name: string; const Attrs: TStringArray);
+    procedure EvEnd(const Name: string);
+    procedure EvStartNs(const Prefix, Uri: TXmlStr);
+    procedure EvEndNs(const Prefix: TXmlStr);
+    procedure EvComment(const AData: TXmlStr);
+    procedure EvPI(const Target: string; const AData: TXmlStr);
+    function DoStart(const Name: string;
+      const Attrs: TStringArray): TElement;
+    procedure Push(const Event: string; E: TElement;
+      const Prefix: string = ''; const Uri: string = '');
+    procedure NeedParser;
+  public
+    { XMLParser(target=None, encoding=None); the parser owns a target
+      that it makes, not one it is given }
+    constructor Create(Target: TXmlTarget = nil); overload;
+    constructor Create(Target: TXmlTarget; const Encoding: string);
+      overload;
+    destructor Destroy; override;
+    procedure SetEvents(Queue: TEventQueue;
+      const EventsToReport: array of string);
+    procedure Feed(const Data: string);
+    procedure FeedBytes(const Data: RawByteString);
+    { close(): what target.close() gives }
+    function Close: TElement;
+    procedure Flush;
+    { self.entity[name] = value }
+    procedure SetEntity(const Name, Value: string);
+    property Parser: TExpatParser read FParser;
+    property Target: TXmlTarget read FTarget;
+    property Version: string read FVersion;
+  end;
+
+  { XMLPullParser }
+  TXMLPullParser = class
+  private
+    FQueue: TEventQueue;
+    FParser: TXMLParser;
+    FOwnsParser: Boolean;
+    FRoot: TElement;
+  public
+    constructor Create; overload;
+    constructor Create(const Events: array of string;
+      AParser: TXMLParser = nil); overload;
+    destructor Destroy; override;
+    procedure Feed(const Data: string);
+    procedure FeedBytes(const Data: RawByteString);
+    function CloseAndReturnRoot: TElement;
+    procedure Close;
+    { read_events(): the next event; False when there is none }
+    function ReadEvent(out Ev: TEtEvent): Boolean;
+    procedure Flush;
+    property Root: TElement read FRoot;
+  end;
+
+  { the iterator of iterparse }
+  TIterParse = class
+  private
+    FPull: TXMLPullParser;
+    FSource: TBinaryIOBase;
+    FCloseSource, FDone: Boolean;
+    FRoot: TElement;
+  public
+    constructor Create(const FileName: string;
+      const Events: array of string; AParser: TXMLParser = nil); overload;
+    constructor Create(Source: TBinaryIOBase;
+      const Events: array of string; AParser: TXMLParser = nil); overload;
+    destructor Destroy; override;
+    function Next(out Ev: TEtEvent): Boolean;
+    { it.root: nil until the end }
+    property Root: TElement read FRoot;
+  end;
+
+  { the options of canonicalize and C14NWriterTarget; an empty list is
+    None }
+  TC14NOptions = record
+    WithComments, StripText, RewritePrefixes: Boolean;
+    QNameAwareTags, QNameAwareAttrs, ExcludeAttrs, ExcludeTags: TStringArray;
+  end;
+
+  TC14NWrite = procedure(const S: string) of object;
+
+  TNsPair = record
+    Uri, Prefix: string;
+  end;
+  TNsList = array of TNsPair;
+
+  { C14NWriterTarget }
+  TC14NWriterTarget = class(TXmlTarget)
+  private
+    FWrite: TC14NWrite;
+    FData: TStringArray;
+    FWithComments, FStripText, FRewritePrefixes: Boolean;
+    FExcludeAttrs, FExcludeTags, FQNameAwareTags,
+      FQNameAwareAttrs: TStringArray;
+    FDeclaredNsStack: array of TNsList;
+    FNsStack: array of TNsList;
+    FPrefixUris, FPrefixNames: TStringArray;
+    FPreserveSpace: array of Boolean;
+    FPending: Boolean;
+    FPendingTag: string;
+    FPendingAttrs: TStringArray;
+    FPendingNs: Integer;
+    FRootSeen, FRootDone: Boolean;
+    FIgnoredDepth: Integer;
+    function ResolvePrefixName(const PrefixedName: string): string;
+    procedure QName(const AQName: string; out Full, ATag, Uri: string);
+    procedure Flush;
+    procedure DoStart(const ATag: string; const AttrsIn: TStringArray;
+      NewNs: Integer; const QNameText: TXmlStr);
+  public
+    constructor Create(Write: TC14NWrite; const Options: TC14NOptions);
+    function Methods: TTargetMethods; override;
+    procedure Data(const S: string); override;
+    procedure StartNs(const Prefix, Uri: string); override;
+    function Start(const ATag: string;
+      const Attrib: TStringArray): TElement; override;
+    function EndTag(const ATag: string): TElement; override;
+    function Comment(const AText: TXmlStr): TElement; override;
+    function PI(const Target: string; const AText: TXmlStr): TElement;
+      override;
+  end;
+
+{ SubElement(parent, tag, attrib): the parent holds the element }
+function SubElement(Parent: TElement; const ATag: string): TElement;
+  overload;
+function SubElement(Parent: TElement; const ATag: string;
+  const Attrib: array of string): TElement; overload;
+function Comment: TElement; overload;
+function Comment(const AText: string): TElement; overload;
+function ProcessingInstruction(const Target: string): TElement; overload;
+function ProcessingInstruction(const Target, AText: string): TElement;
+  overload;
+function PI(const Target: string; const AText: string = ''): TElement;
+{ QName(text_or_uri, tag=None).text }
+function QName(const TextOrUri: string; const ATag: string = ''): string;
+function IsElement(E: TObject): Boolean;
 procedure RegisterNamespace(const Prefix, Uri: string);
-procedure ResetNamespaces;
+{ tostring(element, encoding=None, method=None, ...): bytes as a
+  RawByteString unless the encoding is 'unicode' }
+function ToString(Element: TElement; const Encoding: string = '';
+  const Method: string = ''; XmlDeclaration: TXmlDeclaration = xdDefault;
+  const DefaultNamespace: string = '';
+  ShortEmptyElements: Boolean = True): string; overload;
+function ToStringList(Element: TElement; const Encoding: string = '';
+  const Method: string = ''; XmlDeclaration: TXmlDeclaration = xdDefault;
+  const DefaultNamespace: string = '';
+  ShortEmptyElements: Boolean = True): TStringArray;
+procedure Dump(Elem: TElement; Output: TTextIOBase = nil); overload;
+procedure Dump(Tree: TElementTree; Output: TTextIOBase = nil); overload;
+procedure Indent(Tree: TElement; const Space: string = '  ';
+  Level: Integer = 0); overload;
+procedure Indent(Tree: TElementTree; const Space: string = '  ';
+  Level: Integer = 0); overload;
+function Parse(const FileName: string;
+  AParser: TXMLParser = nil): TElementTree; overload;
+function Parse(Source: TBinaryIOBase;
+  AParser: TXMLParser = nil): TElementTree; overload;
+{ XML(text, parser=None): a new reference }
+function XML(const Text: string; AParser: TXMLParser = nil): TElement;
+function XMLBytes(const Text: RawByteString;
+  AParser: TXMLParser = nil): TElement;
+function FromString(const Text: string; AParser: TXMLParser = nil): TElement;
+{ XMLID: Ids is id, element, id, element ... with the elements borrowed }
+function XMLID(const Text: string; out Ids: TStringArray;
+  out IdElements: TElementArray; AParser: TXMLParser = nil): TElement;
+function FromStringList(const Sequence: array of string;
+  AParser: TXMLParser = nil): TElement;
+{ register_namespace._namespace_map: uri, prefix, uri, prefix ... }
+function NamespaceMap: TStringArray;
+function C14NOptions: TC14NOptions;
+{ canonicalize(xml_data, out=None, **options): the text, or '' when Output
+  is given }
+function Canonicalize(const XmlData: string;
+  const Options: TC14NOptions): string; overload;
+function Canonicalize(const XmlData: string; const Options: TC14NOptions;
+  Output: TTextIOBase): string; overload;
+{ canonicalize(from_file=...) }
+function CanonicalizeFile(const FileName: string;
+  const Options: TC14NOptions; Output: TTextIOBase = nil): string;
 
 implementation
 
-{ ---- small helpers ---- }
+uses
+  contnrs, Warnings, StringX, Re;
 
-function LowerAsciiStr(const S: string): string;
+{ ---- errors ---- }
+
+function ESyntaxError.PyName: string;
+begin
+  Result := 'SyntaxError';
+end;
+
+function EParseError.PyName: string;
+begin
+  Result := 'ParseError';
+end;
+
+function NoneStr: TXmlStr;
+begin
+  Result.Has := False;
+  Result.S := '';
+end;
+
+function SomeStr(const S: string): TXmlStr;
+begin
+  Result.Has := True;
+  Result.S := S;
+end;
+
+function PairsOf(const A: array of string): TStringArray;
 var
   I: Integer;
 begin
-  Result := S;
-  for I := 1 to Length(Result) do
-    if (Result[I] >= 'A') and (Result[I] <= 'Z') then
-      Result[I] := Chr(Ord(Result[I]) + 32);
+  Result := nil;
+  SetLength(Result, Length(A));
+  for I := 0 to High(A) do
+    Result[I] := A[I];
 end;
 
-procedure AppendUtf8(var Dest: string; CP: Integer);
+{ ==== ElementPath ==== }
+
+type
+  TToken = record
+    TType, Tag: string;
+  end;
+  TTokenArray = array of TToken;
+
+  TWildKind = (wkAll, wkNoNs, wkAnyNs, wkNs);
+  TSelKind = (skNone, skChild, skChildWild, skStar, skSelf, skDescendant,
+    skDescendantWild, skParent, skAttrExists, skAttrEq, skAttrNe,
+    skHasChild, skChildText, skChildTextNe, skText, skTextNe, skPosition);
+  TSelector = record
+    Kind: TSelKind;
+    Wild: TWildKind;
+    Tag, Suffix, Key, Value: string;
+    Index: Integer;
+  end;
+  TSelectorArray = array of TSelector;
+
+  { a dict of elements: the key is the element's address }
+  TParentMap = class
+  private
+    FTable: TFPDataHashTable;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure AddOrSetValue(K, V: Pointer);
+    procedure Add(K, V: Pointer);
+    function TryGetValue(K: Pointer; out V: Pointer): Boolean;
+    function ContainsKey(K: Pointer): Boolean;
+  end;
+
+  TNameMap = class
+  private
+    FTable: TFPStringHashTable;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Add(const K, V: string);
+    function TryGetValue(const K: string; out V: string): Boolean;
+  end;
+
+  TSelectorContext = class
+    Root: TElement;
+    ParentMap: TParentMap;
+    destructor Destroy; override;
+  end;
+
+  { xpath_tokenizer, lazily }
+  TTokenizer = class
+    Raw: TTokenArray;
+    Pos: Integer;
+    Names: TStringArray;
+    HasNamespaces: Boolean;
+    DefaultNamespace: string;
+    ParsingAttribute: Boolean;
+    { False for StopIteration }
+    function Next(out T: TToken): Boolean;
+  end;
+
+function KeyOf(P: Pointer): string;
 begin
-  if CP < $80 then
-    Dest := Dest + Chr(CP)
-  else if CP < $800 then
-    Dest := Dest + Chr($C0 or (CP shr 6)) +
-      Chr($80 or (CP and $3F))
-  else if CP < $10000 then
-    Dest := Dest + Chr($E0 or (CP shr 12)) +
-      Chr($80 or ((CP shr 6) and $3F)) +
-      Chr($80 or (CP and $3F))
+  Result := HexStr(P);
+end;
+
+constructor TParentMap.Create;
+begin
+  inherited Create;
+  FTable := TFPDataHashTable.Create;
+end;
+
+destructor TParentMap.Destroy;
+begin
+  FTable.Free;
+  inherited Destroy;
+end;
+
+procedure TParentMap.AddOrSetValue(K, V: Pointer);
+var
+  N: THTDataNode;
+begin
+  N := THTDataNode(FTable.Find(KeyOf(K)));
+  if N <> nil then
+    N.Data := V
   else
-    Dest := Dest + Chr($F0 or (CP shr 18)) +
-      Chr($80 or ((CP shr 12) and $3F)) +
-      Chr($80 or ((CP shr 6) and $3F)) +
-      Chr($80 or (CP and $3F));
+    FTable.Add(KeyOf(K), V);
 end;
 
-function IsSpaceCh(C: Char): Boolean;
+procedure TParentMap.Add(K, V: Pointer);
 begin
-  Result := (C = ' ') or (C = Chr(9)) or (C = Chr(10)) or
-    (C = Chr(13));
+  FTable.Add(KeyOf(K), V);
 end;
 
-function IsNameStartByte(B: Byte): Boolean;
+function TParentMap.TryGetValue(K: Pointer; out V: Pointer): Boolean;
+var
+  N: THTDataNode;
 begin
-  Result := ((B >= 65) and (B <= 90)) or
-    ((B >= 97) and (B <= 122)) or (B = 95) or (B >= 128);
+  N := THTDataNode(FTable.Find(KeyOf(K)));
+  Result := N <> nil;
+  if Result then
+    V := N.Data
+  else
+    V := nil;
 end;
 
-function IsNameByte(B: Byte): Boolean;
+function TParentMap.ContainsKey(K: Pointer): Boolean;
 begin
-  Result := IsNameStartByte(B) or
-    ((B >= 48) and (B <= 57)) or (B = 45) or (B = 46) or
-    (B = 58);
+  Result := FTable.Find(KeyOf(K)) <> nil;
 end;
 
-{ ---- Element ---- }
+constructor TNameMap.Create;
+begin
+  inherited Create;
+  FTable := TFPStringHashTable.Create;
+end;
+
+destructor TNameMap.Destroy;
+begin
+  FTable.Free;
+  inherited Destroy;
+end;
+
+procedure TNameMap.Add(const K, V: string);
+begin
+  FTable.Add(K, V);
+end;
+
+function TNameMap.TryGetValue(const K: string; out V: string): Boolean;
+var
+  N: THTStringNode;
+begin
+  N := THTStringNode(FTable.Find(K));
+  Result := N <> nil;
+  if Result then
+    V := N.Data
+  else
+    V := '';
+end;
+
+destructor TSelectorContext.Destroy;
+begin
+  ParentMap.Free;
+  inherited Destroy;
+end;
+
+function InSet(C: Char; const S: string): Boolean;
+begin
+  Result := System.Pos(C, S) > 0;
+end;
+
+function IsSpace(C: Char): Boolean;
+begin
+  { \s of str patterns; the ASCII ones are what XPath paths hold }
+  Result := C in [' ', #9, #10, #11, #12, #13, #28..#31];
+end;
+
+{ xpath_tokenizer_re.findall(pattern) }
+function TokenizeRaw(const Pattern: string): TTokenArray;
+const
+  SINGLES = '/.*:[]()@=';
+  EXCLUDED = '/[]()@!=';
+var
+  I, J, N, L: Integer;
+  T: TToken;
+  Matched: Boolean;
+begin
+  Result := nil;
+  N := 0;
+  L := Length(Pattern);
+  I := 1;
+  while I <= L do
+  begin
+    T.TType := '';
+    T.Tag := '';
+    Matched := True;
+    J := I;
+    { '[^']*' and "[^"]*" }
+    if (Pattern[I] = '''') or (Pattern[I] = '"') then
+    begin
+      J := I + 1;
+      while (J <= L) and (Pattern[J] <> Pattern[I]) do
+        Inc(J);
+      if J <= L then
+      begin
+        T.TType := System.Copy(Pattern, I, J - I + 1);
+        J := J + 1;
+      end
+      else
+        Matched := False;
+    end
+    else
+      Matched := False;
+    if not Matched then
+    begin
+      Matched := True;
+      if System.Copy(Pattern, I, 2) = '::' then
+      begin
+        T.TType := '::';
+        J := I + 2;
+      end
+      else if System.Copy(Pattern, I, 2) = '//' then
+      begin
+        T.TType := '//';
+        J := I + 2;
+      end
+      else if Pattern[I] = '/' then
+      begin
+        T.TType := '/';
+        J := I + 1;
+      end
+      else if System.Copy(Pattern, I, 2) = '..' then
+      begin
+        T.TType := '..';
+        J := I + 2;
+      end
+      else if System.Copy(Pattern, I, 2) = '()' then
+      begin
+        T.TType := '()';
+        J := I + 2;
+      end
+      else if System.Copy(Pattern, I, 2) = '!=' then
+      begin
+        T.TType := '!=';
+        J := I + 2;
+      end
+      else if InSet(Pattern[I], SINGLES) then
+      begin
+        T.TType := Pattern[I];
+        J := I + 1;
+      end
+      else
+        Matched := False;
+    end;
+    if not Matched then
+    begin
+      // ((?:\{[^}]+\})?[^/\[\]\(\)@!=\s]+)
+      J := I;
+      if Pattern[I] = '{' then
+      begin
+        J := I + 1;
+        while (J <= L) and (Pattern[J] <> '}') do
+          Inc(J);
+        if (J <= L) and (J > I + 1) then
+          J := J + 1
+        else
+          J := I;
+      end;
+      N := J;
+      while (N <= L) and not InSet(Pattern[N], EXCLUDED) and
+        not IsSpace(Pattern[N]) do
+        Inc(N);
+      if N > J then
+      begin
+        T.Tag := System.Copy(Pattern, I, N - I);
+        J := N;
+        Matched := True;
+      end
+      else if J > I then
+      begin
+        { the braces alone: back off to the name without them }
+        N := I;
+        while (N <= L) and not InSet(Pattern[N], EXCLUDED) and
+          not IsSpace(Pattern[N]) do
+          Inc(N);
+        if N > I then
+        begin
+          T.Tag := System.Copy(Pattern, I, N - I);
+          J := N;
+          Matched := True;
+        end;
+      end
+      else if IsSpace(Pattern[I]) then
+      begin
+        J := I;
+        while (J <= L) and IsSpace(Pattern[J]) do
+          Inc(J);
+        Matched := True;
+      end;
+    end;
+    if Matched then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := T;
+      I := J;
+    end
+    else
+      Inc(I);
+  end;
+end;
+
+function NsLookup(const Names: TStringArray; const Prefix: string;
+  out Uri: string): Boolean;
+var
+  I: Integer;
+begin
+  I := 0;
+  while I < High(Names) do
+  begin
+    if Names[I] = Prefix then
+    begin
+      Uri := Names[I + 1];
+      Exit(True);
+    end;
+    Inc(I, 2);
+  end;
+  Result := False;
+end;
+
+function TTokenizer.Next(out T: TToken): Boolean;
+var
+  Prefix, Uri, Rest: string;
+  P: Integer;
+begin
+  if Pos > High(Raw) then
+    Exit(False);
+  T := Raw[Pos];
+  Inc(Pos);
+  Result := True;
+  if (T.Tag <> '') and (T.Tag[1] <> '{') then
+  begin
+    if System.Pos(':', T.Tag) > 0 then
+    begin
+      P := System.Pos(':', T.Tag);
+      Prefix := System.Copy(T.Tag, 1, P - 1);
+      Rest := System.Copy(T.Tag, P + 1, MaxInt);
+      if not HasNamespaces or not NsLookup(Names, Prefix, Uri) then
+        raise ESyntaxError.Create('prefix ' + PythonReprStr(Prefix) +
+          ' not found in prefix map');
+      T.Tag := '{' + Uri + '}' + Rest;
+    end
+    else if (DefaultNamespace <> '') and not ParsingAttribute then
+      T.Tag := '{' + DefaultNamespace + '}' + T.Tag;
+    ParsingAttribute := False;
+  end
+  else
+    ParsingAttribute := T.TType = '@';
+end;
+
+procedure AddTo(var List: TElementArray; var N: Integer; E: TElement);
+begin
+  if N >= Length(List) then
+    SetLength(List, N * 2 + 4);
+  List[N] := E;
+  Inc(N);
+end;
+
+function GetParentMap(Context: TSelectorContext): TParentMap;
+var
+  All: TElementArray;
+  P: TElement;
+  I: Integer;
+begin
+  if Context.ParentMap = nil then
+  begin
+    Context.ParentMap := TParentMap.Create;
+    All := Context.Root.Iter;
+    for P in All do
+      for I := 0 to P.FCount - 1 do
+        Context.ParentMap.AddOrSetValue(P.FChildren[I], P);
+  end;
+  Result := Context.ParentMap;
+end;
+
+function IsWildcardTag(const ATag: string): Boolean;
+begin
+  Result := (System.Copy(ATag, 1, 3) = '{*}') or
+    ((Length(ATag) >= 2) and (System.Copy(ATag, Length(ATag) - 1, 2) = '}*'));
+end;
+
+{ _prepare_tag }
+procedure PrepareTag(var S: TSelector; const ATag: string);
+begin
+  if ATag = '{*}*' then
+    S.Wild := wkAll
+  else if ATag = '{}*' then
+    S.Wild := wkNoNs
+  else if System.Copy(ATag, 1, 3) = '{*}' then
+  begin
+    S.Wild := wkAnyNs;
+    S.Suffix := System.Copy(ATag, 3, MaxInt);
+    S.Tag := System.Copy(ATag, 4, MaxInt);
+  end
+  else if System.Copy(ATag, Length(ATag) - 1, 2) = '}*' then
+  begin
+    S.Wild := wkNs;
+    S.Tag := System.Copy(ATag, 1, Length(ATag) - 1);
+  end
+  else
+    raise EPyRuntimeError.Create('internal parser error, got ' + ATag);
+end;
+
+function TagSelects(const S: TSelector; E: TElement): Boolean;
+var
+  T: string;
+begin
+  if E.FKind <> ekTag then
+    Exit(False);
+  T := E.FTag;
+  case S.Wild of
+    wkAll:
+      Result := True;
+    wkNoNs:
+      Result := (T = '') or (T[1] <> '{');
+    wkAnyNs:
+      Result := (T = S.Tag) or ((Length(T) >= Length(S.Suffix)) and
+        (System.Copy(T, Length(T) - Length(S.Suffix) + 1, MaxInt) =
+        S.Suffix));
+  else
+    Result := System.Copy(T, 1, Length(S.Tag)) = S.Tag;
+  end;
+end;
+
+function TagEquals(E: TElement; const ATag: string): Boolean;
+begin
+  Result := (E.FKind = ekTag) and (E.FTag = ATag);
+end;
+
+function IsPositionText(const S: string): Boolean;
+var
+  I, Start: Integer;
+begin
+  { re.match(r"\-?\d+$", ...) }
+  Start := 1;
+  if (S <> '') and (S[1] = '-') then
+    Start := 2;
+  if Start > Length(S) then
+    Exit(False);
+  for I := Start to Length(S) do
+    if not (S[I] in ['0'..'9']) then
+    begin
+      { $ matches before a final newline }
+      if (I = Length(S)) and (S[I] = #10) and (I > Start) then
+        Exit(True);
+      Exit(False);
+    end;
+  Result := True;
+end;
+
+function PyInt(const S: string; out V: Int64): Boolean;
+var
+  T: string;
+  I: Integer;
+begin
+  T := Trim(S);
+  if (T <> '') and (T[1] = '+') then
+    T := System.Copy(T, 2, MaxInt);
+  T := StringReplace(T, '_', '', [rfReplaceAll]);
+  for I := 1 to Length(T) do
+    if not (T[I] in ['0'..'9']) and not ((I = 1) and (T[I] = '-')) then
+      Exit(False);
+  Result := TryStrToInt64(T, V);
+end;
+
+{ the ops; False when the selector is None }
+function PrepareSelector(Tok: TTokenizer; const Token: TToken;
+  out S: TSelector): Boolean;
+var
+  T: TToken;
+  ATag: string;
+  Signature: string;
+  Predicate: TStringArray;
+  Index: Int64;
+begin
+  S.Kind := skNone;
+  S.Tag := '';
+  S.Suffix := '';
+  S.Key := '';
+  S.Value := '';
+  S.Index := 0;
+  S.Wild := wkAll;
+  Result := True;
+  if Token.TType = '' then
+  begin
+    { prepare_child }
+    ATag := Token.Tag;
+    if IsWildcardTag(ATag) then
+    begin
+      S.Kind := skChildWild;
+      PrepareTag(S, ATag);
+    end
+    else
+    begin
+      if System.Copy(ATag, 1, 2) = '{}' then
+        ATag := System.Copy(ATag, 3, MaxInt);
+      S.Kind := skChild;
+      S.Tag := ATag;
+    end;
+  end
+  else if Token.TType = '*' then
+    S.Kind := skStar
+  else if Token.TType = '.' then
+    S.Kind := skSelf
+  else if Token.TType = '..' then
+    S.Kind := skParent
+  else if Token.TType = '//' then
+  begin
+    { prepare_descendant }
+    if not Tok.Next(T) then
+      Exit(False);
+    if T.TType = '*' then
+      ATag := '*'
+    else if T.TType = '' then
+      ATag := T.Tag
+    else
+      raise ESyntaxError.Create('invalid descendant');
+    if IsWildcardTag(ATag) then
+    begin
+      S.Kind := skDescendantWild;
+      PrepareTag(S, ATag);
+    end
+    else
+    begin
+      if System.Copy(ATag, 1, 2) = '{}' then
+        ATag := System.Copy(ATag, 3, MaxInt);
+      S.Kind := skDescendant;
+      S.Tag := ATag;
+    end;
+  end
+  else if Token.TType = '[' then
+  begin
+    { prepare_predicate }
+    Signature := '';
+    Predicate := nil;
+    while True do
+    begin
+      if not Tok.Next(T) then
+        Exit(False);
+      if T.TType = ']' then
+        Break;
+      if (T.TType = '') and (T.Tag = '') then
+        Continue;
+      if (T.TType <> '') and ((T.TType[1] = '''') or (T.TType[1] = '"'))
+      then
+      begin
+        T.Tag := System.Copy(T.TType, 2, Length(T.TType) - 2);
+        T.TType := '''';
+      end;
+      if T.TType <> '' then
+        Signature := Signature + T.TType
+      else
+        Signature := Signature + '-';
+      SetLength(Predicate, Length(Predicate) + 1);
+      Predicate[High(Predicate)] := T.Tag;
+    end;
+    if Signature = '@-' then
+    begin
+      S.Kind := skAttrExists;
+      S.Key := Predicate[1];
+      Exit;
+    end;
+    if (Signature = '@-=''') or (Signature = '@-!=''') then
+    begin
+      S.Key := Predicate[1];
+      S.Value := Predicate[High(Predicate)];
+      if System.Pos('!=', Signature) > 0 then
+        S.Kind := skAttrNe
+      else
+        S.Kind := skAttrEq;
+      Exit;
+    end;
+    if (Signature = '-') and not IsPositionText(Predicate[0]) then
+    begin
+      S.Kind := skHasChild;
+      S.Tag := Predicate[0];
+      Exit;
+    end;
+    if (Signature = '.=''') or (Signature = '.!=''') or
+      (((Signature = '-=''') or (Signature = '-!=''')) and
+      not IsPositionText(Predicate[0])) then
+    begin
+      S.Tag := Predicate[0];
+      S.Value := Predicate[High(Predicate)];
+      if S.Tag <> '' then
+      begin
+        if System.Pos('!=', Signature) > 0 then
+          S.Kind := skChildTextNe
+        else
+          S.Kind := skChildText;
+      end
+      else if System.Pos('!=', Signature) > 0 then
+        S.Kind := skTextNe
+      else
+        S.Kind := skText;
+      Exit;
+    end;
+    if (Signature = '-') or (Signature = '-()') or (Signature = '-()-') then
+    begin
+      if Signature = '-' then
+      begin
+        if not PyInt(Predicate[0], Index) then
+          raise EPyValueError.Create('invalid literal for int() with base 10: '
+            + PythonReprStr(Predicate[0]));
+        Index := Index - 1;
+        if Index < 0 then
+          raise ESyntaxError.Create('XPath position >= 1 expected');
+      end
+      else
+      begin
+        if Predicate[0] <> 'last' then
+          raise ESyntaxError.Create('unsupported function');
+        if Signature = '-()-' then
+        begin
+          if not PyInt(Predicate[2], Index) then
+            raise ESyntaxError.Create('unsupported expression');
+          Index := Index - 1;
+          if Index > -2 then
+            raise ESyntaxError.Create(
+              'XPath offset from last() must be negative');
+        end
+        else
+          Index := -1;
+      end;
+      S.Kind := skPosition;
+      S.Index := Index;
+      Exit;
+    end;
+    raise ESyntaxError.Create('invalid predicate');
+  end
+  else
+    raise EPyKeyError.Create(PythonReprStr(Token.TType));
+end;
+
+function CompilePath(const Path: string;
+  const Namespaces: array of string; out Selectors: TSelectorArray): Boolean;
+var
+  Tok: TTokenizer;
+  T: TToken;
+  S: TSelector;
+  P: string;
+  I: Integer;
+begin
+  Selectors := nil;
+  P := Path;
+  if System.Copy(P, 1, 1) = '/' then
+    raise ESyntaxError.Create('cannot use absolute path on element');
+  Tok := TTokenizer.Create;
+  try
+    Tok.Raw := TokenizeRaw(P);
+    Tok.Names := PairsOf(Namespaces);
+    Tok.HasNamespaces := Length(Namespaces) > 0;
+    Tok.DefaultNamespace := '';
+    if Tok.HasNamespaces then
+    begin
+      I := 0;
+      while I < High(Tok.Names) do
+      begin
+        if Tok.Names[I] = '' then
+          Tok.DefaultNamespace := Tok.Names[I + 1];
+        Inc(I, 2);
+      end;
+    end;
+    if not Tok.Next(T) then
+      Exit(False);
+    while True do
+    begin
+      if not PrepareSelector(Tok, T, S) then
+        S.Kind := skNone;
+      SetLength(Selectors, Length(Selectors) + 1);
+      Selectors[High(Selectors)] := S;
+      if not Tok.Next(T) then
+        Break;
+      if T.TType = '/' then
+        if not Tok.Next(T) then
+        begin
+          { the StopIteration of the second next() inside prepare is
+            "invalid path"; here it ends the loop }
+          Break;
+        end;
+    end;
+  finally
+    Tok.Free;
+  end;
+  Result := True;
+end;
+
+function JoinText(E: TElement): string;
+var
+  Parts: TStringArray;
+  P: string;
+begin
+  Result := '';
+  Parts := E.IterText;
+  for P in Parts do
+    Result := Result + P;
+end;
+
+function ApplySelector(Context: TSelectorContext; const S: TSelector;
+  const Input: TElementArray): TElementArray;
+var
+  N, I: Integer;
+  E, C, Parent: TElement;
+  Sub: TElementArray;
+  Seen: TParentMap;
+  PMap: TParentMap;
+  Pp: Pointer;
+  Idx: Integer;
+begin
+  Result := nil;
+  N := 0;
+  case S.Kind of
+    skNone:
+      raise EPyTypeError.Create('''NoneType'' object is not callable');
+    skChild:
+      for E in Input do
+        for I := 0 to E.FCount - 1 do
+          if TagEquals(E.FChildren[I], S.Tag) then
+            AddTo(Result, N, E.FChildren[I]);
+    skChildWild:
+      for E in Input do
+        for I := 0 to E.FCount - 1 do
+          if TagSelects(S, E.FChildren[I]) then
+            AddTo(Result, N, E.FChildren[I]);
+    skStar:
+      for E in Input do
+        for I := 0 to E.FCount - 1 do
+          AddTo(Result, N, E.FChildren[I]);
+    skSelf:
+      for E in Input do
+        AddTo(Result, N, E);
+    skDescendant:
+      for E in Input do
+      begin
+        Sub := E.Iter(S.Tag);
+        for C in Sub do
+          if C <> E then
+            AddTo(Result, N, C);
+      end;
+    skDescendantWild:
+      for E in Input do
+      begin
+        Sub := E.Iter;
+        for C in Sub do
+          if (C <> E) and TagSelects(S, C) then
+            AddTo(Result, N, C);
+      end;
+    skParent:
+      begin
+        PMap := GetParentMap(Context);
+        Seen := TParentMap.Create;
+        try
+          for E in Input do
+            if PMap.TryGetValue(E, Pp) then
+              if not Seen.ContainsKey(Pp) then
+              begin
+                Seen.Add(Pp, nil);
+                AddTo(Result, N, TElement(Pp));
+              end;
+        finally
+          Seen.Free;
+        end;
+      end;
+    skAttrExists:
+      for E in Input do
+        if E.HasAttr(S.Key) then
+          AddTo(Result, N, E);
+    skAttrEq:
+      for E in Input do
+        if E.HasAttr(S.Key) and (E.Get(S.Key) = S.Value) then
+          AddTo(Result, N, E);
+    skAttrNe:
+      for E in Input do
+        if E.HasAttr(S.Key) and (E.Get(S.Key) <> S.Value) then
+          AddTo(Result, N, E);
+    skHasChild:
+      for E in Input do
+        if E.Find(S.Tag) <> nil then
+          AddTo(Result, N, E);
+    skChildText:
+      for E in Input do
+      begin
+        Sub := E.FindAll(S.Tag);
+        for C in Sub do
+          if JoinText(C) = S.Value then
+          begin
+            AddTo(Result, N, E);
+            Break;
+          end;
+      end;
+    skChildTextNe:
+      for E in Input do
+      begin
+        Sub := E.FindAll(S.Tag);
+        for C in Sub do
+          if JoinText(C) <> S.Value then
+          begin
+            AddTo(Result, N, E);
+            Break;
+          end;
+      end;
+    skText:
+      for E in Input do
+        if JoinText(E) = S.Value then
+          AddTo(Result, N, E);
+    skTextNe:
+      for E in Input do
+        if JoinText(E) <> S.Value then
+          AddTo(Result, N, E);
+    skPosition:
+      begin
+        PMap := GetParentMap(Context);
+        for E in Input do
+        begin
+          if not PMap.TryGetValue(E, Pp) then
+            Continue;
+          Parent := TElement(Pp);
+          case E.FKind of
+            ekNone:
+              raise EPyTypeError.Create(
+                '''NoneType'' object is not subscriptable');
+            ekComment, ekPI:
+              raise EPyTypeError.Create(
+                '''function'' object is not subscriptable');
+          end;
+          Sub := Parent.FindAll(E.FTag);
+          Idx := S.Index;
+          if Idx < 0 then
+            Idx := Length(Sub) + Idx;
+          if (Idx >= 0) and (Idx < Length(Sub)) and (Sub[Idx] = E) then
+            AddTo(Result, N, E);
+        end;
+      end;
+  end;
+  SetLength(Result, N);
+end;
+
+{ ElementPath.iterfind }
+function PathIterFind(Elem: TElement; const Path: string;
+  const Namespaces: array of string): TElementArray;
+var
+  P: string;
+  Selectors: TSelectorArray;
+  Context: TSelectorContext;
+  I: Integer;
+begin
+  P := Path;
+  if System.Copy(P, Length(P), 1) = '/' then
+    P := P + '*';
+  if not CompilePath(P, Namespaces, Selectors) then
+    Exit(nil);
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := Elem;
+  Context := TSelectorContext.Create;
+  try
+    Context.Root := Elem;
+    for I := 0 to High(Selectors) do
+      Result := ApplySelector(Context, Selectors[I], Result);
+  finally
+    Context.Free;
+  end;
+end;
+
+{ ==== Element ==== }
 
 constructor TElement.Create(const ATag: string);
 begin
+  Create(ATag, []);
+end;
+
+constructor TElement.Create(const ATag: string;
+  const Attrib: array of string);
+var
+  I: Integer;
+begin
   inherited Create;
-  Tag := ATag;
-  Text := '';
-  Tail := '';
-  FAttrNames := nil;
-  FAttrValues := nil;
-  FChildren := nil;
+  FRefCount := 1;
+  FKind := ekTag;
+  FTag := ATag;
+  I := 0;
+  while I < High(Attrib) do
+  begin
+    SetAttr(Attrib[I], Attrib[I + 1]);
+    Inc(I, 2);
+  end;
+end;
+
+constructor TElement.CreateNone;
+begin
+  CreateKind(ekNone);
+end;
+
+constructor TElement.CreateKind(AKind: TElementKind);
+begin
+  inherited Create;
+  FRefCount := 1;
+  FKind := AKind;
 end;
 
 destructor TElement.Destroy;
 var
   I: Integer;
 begin
-  for I := 0 to High(FChildren) do
-    FChildren[I].Free;
+  for I := 0 to FCount - 1 do
+    FChildren[I].Release;
+  FCount := 0;
   inherited Destroy;
+end;
+
+procedure TElement.AddRef;
+begin
+  Inc(FRefCount);
+end;
+
+procedure TElement.Release;
+begin
+  if Self = nil then
+    Exit;
+  Dec(FRefCount);
+  if FRefCount <= 0 then
+    Destroy;
+end;
+
+function TElement.GetText: string;
+begin
+  Result := FText.S;
+end;
+
+procedure TElement.SetText(const V: string);
+begin
+  FText := SomeStr(V);
+end;
+
+function TElement.GetTail: string;
+begin
+  Result := FTail.S;
+end;
+
+procedure TElement.SetTail(const V: string);
+begin
+  FTail := SomeStr(V);
+end;
+
+procedure TElement.SetHasText(V: Boolean);
+begin
+  FText.Has := V;
+  if not V then
+    FText.S := '';
+end;
+
+procedure TElement.SetHasTail(V: Boolean);
+begin
+  FTail.Has := V;
+  if not V then
+    FTail.S := '';
+end;
+
+function TElement.MakeElement(const ATag: string;
+  const Attrib: TStringArray): TElement;
+begin
+  Result := TElement(ClassType.NewInstance);
+  Result.Create(ATag, Attrib);
+end;
+
+function TElement.Copy: TElement;
+var
+  I: Integer;
+begin
+  Result := MakeElement(FTag, nil);
+  Result.FKind := FKind;
+  Result.FNames := System.Copy(FNames);
+  Result.FValues := System.Copy(FValues);
+  Result.FText := FText;
+  Result.FTail := FTail;
+  SetLength(Result.FChildren, FCount);
+  for I := 0 to FCount - 1 do
+  begin
+    FChildren[I].AddRef;
+    Result.FChildren[I] := FChildren[I];
+  end;
+  Result.FCount := FCount;
+end;
+
+function TElement.DeepCopy: TElement;
+var
+  I: Integer;
+begin
+  Result := MakeElement(FTag, nil);
+  Result.FKind := FKind;
+  Result.FNames := System.Copy(FNames);
+  Result.FValues := System.Copy(FValues);
+  Result.FText := FText;
+  Result.FTail := FTail;
+  SetLength(Result.FChildren, FCount);
+  for I := 0 to FCount - 1 do
+    Result.FChildren[I] := FChildren[I].DeepCopy;
+  Result.FCount := FCount;
 end;
 
 function TElement.Len: Integer;
 begin
-  Result := Length(FChildren);
+  Result := FCount;
+end;
+
+function TElement.GetItem(Index: Integer): TElement;
+var
+  I: Integer;
+begin
+  I := Index;
+  if I < 0 then
+    I := I + FCount;
+  if (I < 0) or (I >= FCount) then
+    raise EPyIndexError.Create('list index out of range');
+  Result := FChildren[I];
 end;
 
 function TElement.ChildAt(Index: Integer): TElement;
-var
-  Idx: Integer;
 begin
-  Idx := Index;
-  if Idx < 0 then
-    Idx := Idx + Length(FChildren);
-  if (Idx < 0) or (Idx > High(FChildren)) then
-    raise ETreeError.Create('list index out of range');
-  Result := FChildren[Idx];
+  Result := GetItem(Index);
 end;
 
-procedure TElement.AppendChild(Child: TElement);
-begin
-  SetLength(FChildren, Length(FChildren) + 1);
-  FChildren[High(FChildren)] := Child;
-end;
-
-procedure TElement.ExtendChildren(
-  const Children: array of TElement);
+procedure TElement.SetItem(Index: Integer; Element: TElement);
 var
   I: Integer;
 begin
-  for I := 0 to High(Children) do
-    AppendChild(Children[I]);
+  I := Index;
+  if I < 0 then
+    I := I + FCount;
+  if (I < 0) or (I >= FCount) then
+    raise EPyIndexError.Create('list assignment index out of range');
+  Element.AddRef;
+  FChildren[I].Release;
+  FChildren[I] := Element;
 end;
 
-procedure TElement.InsertChild(Index: Integer; Child: TElement);
-var
-  Idx, I: Integer;
+procedure TElement.SliceBounds(Start, Stop: Int64; out Lo, Hi: Integer);
 begin
-  Idx := Index;
-  if Idx < 0 then
-    Idx := Idx + Length(FChildren);
-  if Idx < 0 then
-    Idx := 0;
-  if Idx > Length(FChildren) then
-    Idx := Length(FChildren);
-  SetLength(FChildren, Length(FChildren) + 1);
-  for I := High(FChildren) downto Idx + 1 do
-    FChildren[I] := FChildren[I - 1];
-  FChildren[Idx] := Child;
-end;
-
-function TElement.RemoveChild(Child: TElement): Boolean;
-var
-  Idx, I: Integer;
-begin
-  Result := False;
-  Idx := -1;
-  for I := 0 to High(FChildren) do
-    if FChildren[I] = Child then
-      Idx := I;
-  if Idx < 0 then
-    raise ETreeError.Create('list.remove(x): x not in list');
-  for I := Idx to Length(FChildren) - 2 do
-    FChildren[I] := FChildren[I + 1];
-  SetLength(FChildren, Length(FChildren) - 1);
-  Result := True;
-end;
-
-function TElement.FindAttr(const Name: string): Integer;
-var
-  I: Integer;
-begin
-  Result := -1;
-  for I := 0 to High(FAttrNames) do
-    if FAttrNames[I] = Name then
-      Exit(I);
-end;
-
-procedure TElement.AttribSet(const Name, Value: string);
-var
-  Idx: Integer;
-begin
-  Idx := FindAttr(Name);
-  if Idx >= 0 then
+  if Start < 0 then
   begin
-    FAttrValues[Idx] := Value;
-    Exit;
-  end;
-  SetLength(FAttrNames, Length(FAttrNames) + 1);
-  SetLength(FAttrValues, Length(FAttrValues) + 1);
-  FAttrNames[High(FAttrNames)] := Name;
-  FAttrValues[High(FAttrValues)] := Value;
+    Start := Start + FCount;
+    if Start < 0 then
+      Start := 0;
+  end
+  else if Start > FCount then
+    Start := FCount;
+  if Stop < 0 then
+  begin
+    Stop := Stop + FCount;
+    if Stop < 0 then
+      Stop := 0;
+  end
+  else if Stop > FCount then
+    Stop := FCount;
+  Lo := Start;
+  Hi := Stop;
+  if Hi < Lo then
+    Hi := Lo;
 end;
 
-function TElement.AttribGet(const Name: string;
-  const Default: string = ''): string;
+function TElement.GetSlice(Start, Stop: Int64): TElementArray;
 var
-  Idx: Integer;
+  Lo, Hi, I: Integer;
 begin
-  Idx := FindAttr(Name);
-  if Idx < 0 then
-    Result := Default
+  SliceBounds(Start, Stop, Lo, Hi);
+  Result := nil;
+  SetLength(Result, Hi - Lo);
+  for I := Lo to Hi - 1 do
+    Result[I - Lo] := FChildren[I];
+end;
+
+procedure TElement.SetSlice(Start, Stop: Int64;
+  const Elements: array of TElement);
+var
+  Lo, Hi, I: Integer;
+  Old, New_: TElementArray;
+begin
+  SliceBounds(Start, Stop, Lo, Hi);
+  for I := 0 to High(Elements) do
+    Elements[I].AddRef;
+  Old := System.Copy(FChildren, Lo, Hi - Lo);
+  New_ := nil;
+  SetLength(New_, FCount - (Hi - Lo) + Length(Elements));
+  for I := 0 to Lo - 1 do
+    New_[I] := FChildren[I];
+  for I := 0 to High(Elements) do
+    New_[Lo + I] := Elements[I];
+  for I := Hi to FCount - 1 do
+    New_[Lo + Length(Elements) + I - Hi] := FChildren[I];
+  FChildren := New_;
+  FCount := Length(New_);
+  for I := 0 to High(Old) do
+    Old[I].Release;
+end;
+
+procedure TElement.Delete(Index: Integer);
+var
+  I: Integer;
+  E: TElement;
+begin
+  I := Index;
+  if I < 0 then
+    I := I + FCount;
+  if (I < 0) or (I >= FCount) then
+    raise EPyIndexError.Create('list assignment index out of range');
+  E := FChildren[I];
+  if I < FCount - 1 then
+    System.Move(FChildren[I + 1], FChildren[I],
+      (FCount - 1 - I) * SizeOf(TElement));
+  Dec(FCount);
+  FChildren[FCount] := nil;
+  E.Release;
+end;
+
+procedure TElement.DeleteSlice(Start, Stop: Int64);
+begin
+  SetSlice(Start, Stop, []);
+end;
+
+procedure TElement.Append(Subelement: TElement);
+begin
+  Subelement.AddRef;
+  if FCount >= Length(FChildren) then
+    SetLength(FChildren, FCount * 2 + 4);
+  FChildren[FCount] := Subelement;
+  Inc(FCount);
+end;
+
+procedure TElement.Extend(const Elements: array of TElement);
+var
+  E: TElement;
+begin
+  for E in Elements do
+    Append(E);
+end;
+
+procedure TElement.Insert(Index: Integer; Subelement: TElement);
+var
+  I: Integer;
+begin
+  { list.insert clamps the index }
+  I := Index;
+  if I < 0 then
+  begin
+    I := I + FCount;
+    if I < 0 then
+      I := 0;
+  end
+  else if I > FCount then
+    I := FCount;
+  Subelement.AddRef;
+  if FCount >= Length(FChildren) then
+    SetLength(FChildren, FCount * 2 + 4);
+  if I < FCount then
+    System.Move(FChildren[I], FChildren[I + 1],
+      (FCount - I) * SizeOf(TElement));
+  FChildren[I] := Subelement;
+  Inc(FCount);
+end;
+
+procedure TElement.Remove(Subelement: TElement);
+var
+  I: Integer;
+begin
+  for I := 0 to FCount - 1 do
+    if FChildren[I] = Subelement then
+    begin
+      Delete(I);
+      Exit;
+    end;
+  raise EPyValueError.Create('list.remove(x): x not in list');
+end;
+
+function TElement.Find(const Path: string): TElement;
+begin
+  Result := Find(Path, []);
+end;
+
+function TElement.Find(const Path: string;
+  const Namespaces: array of string): TElement;
+var
+  R: TElementArray;
+begin
+  R := PathIterFind(Self, Path, Namespaces);
+  if Length(R) > 0 then
+    Result := R[0]
   else
-    Result := FAttrValues[Idx];
+    Result := nil;
 end;
 
-function TElement.AttribHas(const Name: string): Boolean;
-begin
-  Result := FindAttr(Name) >= 0;
-end;
-
-function TElement.AttribRemove(const Name: string): Boolean;
+function TElement.FindTextValue(const Path: string; const Default: TXmlStr;
+  const Namespaces: array of string): TXmlStr;
 var
-  Idx, I: Integer;
+  R: TElementArray;
 begin
-  Result := False;
-  Idx := FindAttr(Name);
-  if Idx < 0 then
-    Exit;
-  for I := Idx to Length(FAttrNames) - 2 do
-  begin
-    FAttrNames[I] := FAttrNames[I + 1];
-    FAttrValues[I] := FAttrValues[I + 1];
-  end;
-  SetLength(FAttrNames, Length(FAttrNames) - 1);
-  SetLength(FAttrValues, Length(FAttrValues) - 1);
-  Result := True;
+  R := PathIterFind(Self, Path, Namespaces);
+  if Length(R) = 0 then
+    Exit(Default);
+  if not R[0].FText.Has then
+    Exit(SomeStr(''));
+  Result := R[0].FText;
 end;
 
-procedure TElement.AttribKeys(out Names: TStringArray);
+function TElement.FindText(const Path: string;
+  const Default: string): string;
+begin
+  Result := FindTextValue(Path, SomeStr(Default), []).S;
+end;
+
+function TElement.FindText(const Path: string; const Default: string;
+  const Namespaces: array of string): string;
+begin
+  Result := FindTextValue(Path, SomeStr(Default), Namespaces).S;
+end;
+
+function TElement.FindAll(const Path: string): TElementArray;
+begin
+  Result := PathIterFind(Self, Path, []);
+end;
+
+function TElement.FindAll(const Path: string;
+  const Namespaces: array of string): TElementArray;
+begin
+  Result := PathIterFind(Self, Path, Namespaces);
+end;
+
+function TElement.IterFind(const Path: string;
+  const Namespaces: array of string): TElementArray;
+begin
+  Result := PathIterFind(Self, Path, Namespaces);
+end;
+
+procedure TElement.Clear;
+var
+  I: Integer;
+  Old: TElementArray;
+begin
+  FNames := nil;
+  FValues := nil;
+  Old := System.Copy(FChildren, 0, FCount);
+  FChildren := nil;
+  FCount := 0;
+  FText := NoneStr;
+  FTail := NoneStr;
+  for I := 0 to High(Old) do
+    Old[I].Release;
+end;
+
+function TElement.AttrIndex(const Key: string): Integer;
 var
   I: Integer;
 begin
-  Names := nil;
-  SetLength(Names, Length(FAttrNames));
-  for I := 0 to High(FAttrNames) do
-    Names[I] := FAttrNames[I];
+  for I := 0 to High(FNames) do
+    if FNames[I] = Key then
+      Exit(I);
+  Result := -1;
+end;
+
+function TElement.GetValue(const Key: string): TXmlStr;
+var
+  I: Integer;
+begin
+  I := AttrIndex(Key);
+  if I < 0 then
+    Exit(NoneStr);
+  Result := SomeStr(FValues[I]);
+end;
+
+function TElement.Get(const Key: string; const Default: string): string;
+var
+  I: Integer;
+begin
+  I := AttrIndex(Key);
+  if I < 0 then
+    Exit(Default);
+  Result := FValues[I];
+end;
+
+function TElement.HasAttr(const Key: string): Boolean;
+begin
+  Result := AttrIndex(Key) >= 0;
+end;
+
+procedure TElement.SetAttr(const Key, Value: string);
+var
+  I: Integer;
+begin
+  I := AttrIndex(Key);
+  if I >= 0 then
+    FValues[I] := Value
+  else
+  begin
+    SetLength(FNames, Length(FNames) + 1);
+    SetLength(FValues, Length(FValues) + 1);
+    FNames[High(FNames)] := Key;
+    FValues[High(FValues)] := Value;
+  end;
+end;
+
+procedure TElement.AttribDelete(const Key: string);
+var
+  I: Integer;
+begin
+  I := AttrIndex(Key);
+  if I < 0 then
+    raise EPyKeyError.Create(PythonReprStr(Key));
+  System.Delete(FNames, I, 1);
+  System.Delete(FValues, I, 1);
+end;
+
+procedure TElement.AttribClear;
+begin
+  FNames := nil;
+  FValues := nil;
+end;
+
+function TElement.Keys: TStringArray;
+begin
+  Result := System.Copy(FNames);
 end;
 
 procedure TElement.AttribItems(out Names, Values: TStringArray);
+begin
+  Names := System.Copy(FNames);
+  Values := System.Copy(FValues);
+end;
+
+function TElement.AttribCount: Integer;
+begin
+  Result := Length(FNames);
+end;
+
+procedure TElement.IterInto(var List: TElementArray; var N: Integer;
+  const ATag: string; All: Boolean);
 var
   I: Integer;
 begin
-  SetLength(Names, Length(FAttrNames));
-  SetLength(Values, Length(FAttrValues));
-  for I := 0 to High(FAttrNames) do
+  if All or TagEquals(Self, ATag) then
+    AddTo(List, N, Self);
+  for I := 0 to FCount - 1 do
+    FChildren[I].IterInto(List, N, ATag, All);
+end;
+
+function TElement.Iter: TElementArray;
+var
+  N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  IterInto(Result, N, '', True);
+  SetLength(Result, N);
+end;
+
+function TElement.Iter(const ATag: string): TElementArray;
+var
+  N: Integer;
+begin
+  Result := nil;
+  N := 0;
+  IterInto(Result, N, ATag, ATag = '*');
+  SetLength(Result, N);
+end;
+
+procedure TElement.IterTextInto(var List: TStringArray; var N: Integer);
+var
+  I: Integer;
+  E: TElement;
+  procedure Add(const S: string);
   begin
-    Names[I] := FAttrNames[I];
-    Values[I] := FAttrValues[I];
+    if N >= Length(List) then
+      SetLength(List, N * 2 + 4);
+    List[N] := S;
+    Inc(N);
+  end;
+begin
+  if (FKind = ekComment) or (FKind = ekPI) then
+    Exit;
+  if FText.S <> '' then
+    Add(FText.S);
+  for I := 0 to FCount - 1 do
+  begin
+    E := FChildren[I];
+    E.IterTextInto(List, N);
+    if E.FTail.S <> '' then
+      Add(E.FTail.S);
   end;
 end;
 
-function NewElement(const Tag: string): TElement;
+function TElement.IterText: TStringArray;
+var
+  N: Integer;
 begin
-  Result := TElement.Create(Tag);
+  Result := nil;
+  N := 0;
+  IterTextInto(Result, N);
+  SetLength(Result, N);
 end;
 
-function NewElementAttribs(const Tag: string;
-  const AttrNames, AttrValues: TStringArray): TElement;
+function SubElement(Parent: TElement; const ATag: string): TElement;
+begin
+  Result := SubElement(Parent, ATag, []);
+end;
+
+function SubElement(Parent: TElement; const ATag: string;
+  const Attrib: array of string): TElement;
+begin
+  Result := Parent.MakeElement(ATag, PairsOf(Attrib));
+  Parent.Append(Result);
+  Result.Release;
+end;
+
+function Comment: TElement;
+begin
+  Result := TElement.CreateKind(ekComment);
+end;
+
+function Comment(const AText: string): TElement;
+begin
+  Result := TElement.CreateKind(ekComment);
+  Result.Text := AText;
+end;
+
+function ProcessingInstruction(const Target: string): TElement;
+begin
+  Result := TElement.CreateKind(ekPI);
+  Result.Text := Target;
+end;
+
+function ProcessingInstruction(const Target, AText: string): TElement;
+begin
+  Result := TElement.CreateKind(ekPI);
+  Result.Text := Target;
+  if AText <> '' then
+    Result.Text := Result.Text + ' ' + AText;
+end;
+
+function PI(const Target: string; const AText: string): TElement;
+begin
+  Result := ProcessingInstruction(Target, AText);
+end;
+
+function QName(const TextOrUri: string; const ATag: string): string;
+begin
+  if ATag <> '' then
+    Result := '{' + TextOrUri + '}' + ATag
+  else
+    Result := TextOrUri;
+end;
+
+function IsElement(E: TObject): Boolean;
+begin
+  Result := E is TElement;
+end;
+
+{ ==== serialization ==== }
+
+var
+  NsUris, NsPrefixes: TStringArray;
+
+procedure InitNamespaceMap;
+const
+  INIT: array[0..13] of string = (
+    'http://www.w3.org/XML/1998/namespace', 'xml',
+    'http://www.w3.org/1999/xhtml', 'html',
+    'http://www.w3.org/1999/02/22-rdf-syntax-ns#', 'rdf',
+    'http://schemas.xmlsoap.org/wsdl/', 'wsdl',
+    'http://www.w3.org/2001/XMLSchema', 'xs',
+    'http://www.w3.org/2001/XMLSchema-instance', 'xsi',
+    'http://purl.org/dc/elements/1.1/', 'dc');
 var
   I: Integer;
 begin
-  Result := TElement.Create(Tag);
-  for I := 0 to High(AttrNames) do
+  NsUris := nil;
+  NsPrefixes := nil;
+  SetLength(NsUris, 7);
+  SetLength(NsPrefixes, 7);
+  for I := 0 to 6 do
   begin
-    if I <= High(AttrValues) then
-      Result.AttribSet(AttrNames[I], AttrValues[I])
-    else
-      Result.AttribSet(AttrNames[I], '');
+    NsUris[I] := INIT[2 * I];
+    NsPrefixes[I] := INIT[2 * I + 1];
   end;
 end;
 
-function NewSubElement(Parent: TElement;
-  const Tag: string): TElement;
-begin
-  Result := TElement.Create(Tag);
-  Parent.AppendChild(Result);
-end;
-
-function NewSubElementAttribs(Parent: TElement;
-  const Tag: string;
-  const AttrNames, AttrValues: TStringArray): TElement;
-begin
-  Result := NewElementAttribs(Tag, AttrNames, AttrValues);
-  Parent.AppendChild(Result);
-end;
-
-{ ---- namespace registry ---- }
-
+function NamespaceMapGet(const Uri: string; out Prefix: string): Boolean;
 var
-  RegUris: TStringArray;
-  RegPrefixes: TStringArray;
+  I: Integer;
+begin
+  for I := 0 to High(NsUris) do
+    if NsUris[I] = Uri then
+    begin
+      Prefix := NsPrefixes[I];
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function NamespaceMap: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, 2 * Length(NsUris));
+  for I := 0 to High(NsUris) do
+  begin
+    Result[2 * I] := NsUris[I];
+    Result[2 * I + 1] := NsPrefixes[I];
+  end;
+end;
 
 procedure RegisterNamespace(const Prefix, Uri: string);
 var
   I, J: Integer;
-  IsNsN: Boolean;
+  Digits: Boolean;
 begin
-  IsNsN := (Length(Prefix) >= 3) and
-    (LowerAsciiStr(Copy(Prefix, 1, 2)) = 'ns');
-  if IsNsN then
+  { re.match(r"ns\d+$", prefix) }
+  if (System.Copy(Prefix, 1, 2) = 'ns') and (Length(Prefix) > 2) then
   begin
-    J := 3;
-    while J <= Length(Prefix) do
-    begin
-      if (Prefix[J] < '0') or (Prefix[J] > '9') then
-        IsNsN := False;
-      Inc(J);
-    end;
+    Digits := True;
+    for J := 3 to Length(Prefix) do
+      if not (Prefix[J] in ['0'..'9']) then
+        if not ((J = Length(Prefix)) and (Prefix[J] = #10) and (J > 3)) then
+          Digits := False;
+    if Digits then
+      raise EPyValueError.Create('Prefix format reserved for internal use');
   end;
-  if IsNsN then
-    raise ETreeError.Create(
-      'Prefix format reserved for internal use');
-  for I := 0 to High(RegUris) do
-    if RegUris[I] = Uri then
+  I := 0;
+  while I <= High(NsUris) do
+    if (NsUris[I] = Uri) or (NsPrefixes[I] = Prefix) then
     begin
-      RegPrefixes[I] := Prefix;
-      Exit;
-    end;
-  SetLength(RegUris, Length(RegUris) + 1);
-  SetLength(RegPrefixes, Length(RegPrefixes) + 1);
-  RegUris[High(RegUris)] := Uri;
-  RegPrefixes[High(RegPrefixes)] := Prefix;
+      System.Delete(NsUris, I, 1);
+      System.Delete(NsPrefixes, I, 1);
+    end
+    else
+      Inc(I);
+  SetLength(NsUris, Length(NsUris) + 1);
+  SetLength(NsPrefixes, Length(NsPrefixes) + 1);
+  NsUris[High(NsUris)] := Uri;
+  NsPrefixes[High(NsPrefixes)] := Prefix;
 end;
 
-procedure ResetNamespaces;
+function EscapeCdata(const Text: string): string;
 begin
-  RegUris := nil;
-  RegPrefixes := nil;
+  Result := Text;
+  if System.Pos('&', Result) > 0 then
+    Result := StringReplace(Result, '&', '&amp;', [rfReplaceAll]);
+  if System.Pos('<', Result) > 0 then
+    Result := StringReplace(Result, '<', '&lt;', [rfReplaceAll]);
+  if System.Pos('>', Result) > 0 then
+    Result := StringReplace(Result, '>', '&gt;', [rfReplaceAll]);
 end;
 
-function RegisteredPrefixFor(const Uri: string;
-  out Prefix: string): Boolean;
+function EscapeAttrib(const Text: string): string;
+begin
+  Result := EscapeCdata(Text);
+  if System.Pos('"', Result) > 0 then
+    Result := StringReplace(Result, '"', '&quot;', [rfReplaceAll]);
+  if System.Pos(#13, Result) > 0 then
+    Result := StringReplace(Result, #13, '&#13;', [rfReplaceAll]);
+  if System.Pos(#10, Result) > 0 then
+    Result := StringReplace(Result, #10, '&#10;', [rfReplaceAll]);
+  if System.Pos(#9, Result) > 0 then
+    Result := StringReplace(Result, #9, '&#09;', [rfReplaceAll]);
+end;
+
+function EscapeAttribHtml(const Text: string): string;
+begin
+  Result := Text;
+  if System.Pos('&', Result) > 0 then
+    Result := StringReplace(Result, '&', '&amp;', [rfReplaceAll]);
+  if System.Pos('>', Result) > 0 then
+    Result := StringReplace(Result, '>', '&gt;', [rfReplaceAll]);
+  if System.Pos('"', Result) > 0 then
+    Result := StringReplace(Result, '"', '&quot;', [rfReplaceAll]);
+end;
+
+procedure RaiseSerializationNone;
+begin
+  raise EPyTypeError.Create('cannot serialize None (type NoneType)');
+end;
+
+type
+  TWriteProc = procedure(const S: string) of object;
+
+  { qnames and namespaces of _namespaces }
+  TSerializer = class
+    QKeys, QValues: TStringArray;
+    NsUris, NsPrefixes: TStringArray;
+    Write: TWriteProc;
+    ShortEmpty: Boolean;
+    function QName(const Key: string): string;
+    function HasQName(const Key: string): Boolean;
+    procedure AddQName(const AQName, DefaultNamespace: string);
+    procedure Namespaces(Elem: TElement; const DefaultNamespace: string);
+    procedure SerializeXml(Elem: TElement; WithNs: Boolean);
+    procedure SerializeHtml(Elem: TElement; WithNs: Boolean);
+    procedure SerializeText(Elem: TElement);
+    procedure WriteNamespaces;
+  end;
+
+function TSerializer.HasQName(const Key: string): Boolean;
 var
   I: Integer;
 begin
-  Result := False;
-  Prefix := '';
-  for I := High(RegUris) downto 0 do
-    if RegUris[I] = Uri then
-    begin
-      Prefix := RegPrefixes[I];
+  for I := 0 to High(QKeys) do
+    if QKeys[I] = Key then
       Exit(True);
-    end;
+  Result := False;
 end;
 
-{ ---- parser ---- }
+function TSerializer.QName(const Key: string): string;
+var
+  I: Integer;
+begin
+  for I := 0 to High(QKeys) do
+    if QKeys[I] = Key then
+      Exit(QValues[I]);
+  raise EPyKeyError.Create(PythonReprStr(Key));
+end;
+
+procedure TSerializer.AddQName(const AQName, DefaultNamespace: string);
+var
+  Uri, ATag, Prefix: string;
+  P, I: Integer;
+  Found: Boolean;
+begin
+  SetLength(QKeys, Length(QKeys) + 1);
+  SetLength(QValues, Length(QValues) + 1);
+  QKeys[High(QKeys)] := AQName;
+  if System.Copy(AQName, 1, 1) = '{' then
+  begin
+    // qname[1:].rsplit('}', 1)
+    P := 0;
+    for I := Length(AQName) downto 2 do
+      if AQName[I] = '}' then
+      begin
+        P := I;
+        Break;
+      end;
+    if P = 0 then
+    begin
+      SetLength(QKeys, Length(QKeys) - 1);
+      SetLength(QValues, Length(QValues) - 1);
+      raise EPyValueError.Create(
+        'not enough values to unpack (expected 2, got 1)');
+    end;
+    Uri := System.Copy(AQName, 2, P - 2);
+    ATag := System.Copy(AQName, P + 1, MaxInt);
+    Found := False;
+    for I := 0 to High(NsUris) do
+      if NsUris[I] = Uri then
+      begin
+        Prefix := NsPrefixes[I];
+        Found := True;
+        Break;
+      end;
+    if not Found then
+    begin
+      if not NamespaceMapGet(Uri, Prefix) then
+        Prefix := 'ns' + IntToStr(Length(NsUris));
+      if Prefix <> 'xml' then
+      begin
+        SetLength(NsUris, Length(NsUris) + 1);
+        SetLength(NsPrefixes, Length(NsPrefixes) + 1);
+        NsUris[High(NsUris)] := Uri;
+        NsPrefixes[High(NsPrefixes)] := Prefix;
+      end;
+    end;
+    if Prefix <> '' then
+      QValues[High(QValues)] := Prefix + ':' + ATag
+    else
+      QValues[High(QValues)] := ATag;
+  end
+  else
+  begin
+    if DefaultNamespace <> '' then
+    begin
+      SetLength(QKeys, Length(QKeys) - 1);
+      SetLength(QValues, Length(QValues) - 1);
+      raise EPyValueError.Create(
+        'cannot use non-qualified names with default_namespace option');
+    end;
+    QValues[High(QValues)] := AQName;
+  end;
+end;
+
+procedure TSerializer.Namespaces(Elem: TElement;
+  const DefaultNamespace: string);
+var
+  All: TElementArray;
+  E: TElement;
+  I: Integer;
+begin
+  QKeys := nil;
+  QValues := nil;
+  NsUris := nil;
+  NsPrefixes := nil;
+  if DefaultNamespace <> '' then
+  begin
+    SetLength(NsUris, 1);
+    SetLength(NsPrefixes, 1);
+    NsUris[0] := DefaultNamespace;
+    NsPrefixes[0] := '';
+  end;
+  All := Elem.Iter;
+  for E in All do
+  begin
+    if E.FKind = ekTag then
+      if not HasQName(E.FTag) then
+        AddQName(E.FTag, DefaultNamespace);
+    for I := 0 to High(E.FNames) do
+      if not HasQName(E.FNames[I]) then
+        AddQName(E.FNames[I], DefaultNamespace);
+  end;
+end;
+
+procedure TSerializer.WriteNamespaces;
+var
+  Order: array of Integer;
+  I, J, T: Integer;
+  K: string;
+begin
+  { sorted(namespaces.items(), key=lambda x: x[1]), stable }
+  Order := nil;
+  SetLength(Order, Length(NsUris));
+  for I := 0 to High(Order) do
+    Order[I] := I;
+  for I := 1 to High(Order) do
+  begin
+    T := Order[I];
+    J := I - 1;
+    while (J >= 0) and (NsPrefixes[Order[J]] > NsPrefixes[T]) do
+    begin
+      Order[J + 1] := Order[J];
+      Dec(J);
+    end;
+    Order[J + 1] := T;
+  end;
+  for I := 0 to High(Order) do
+  begin
+    K := NsPrefixes[Order[I]];
+    if K <> '' then
+      K := ':' + K;
+    Write(' xmlns' + K + '="' + EscapeAttrib(NsUris[Order[I]]) + '"');
+  end;
+end;
+
+procedure TSerializer.SerializeXml(Elem: TElement; WithNs: Boolean);
+var
+  ATag: string;
+  I: Integer;
+  TextStr: string;
+begin
+  if Elem.FKind = ekComment then
+  begin
+    if Elem.FText.Has then
+      TextStr := Elem.FText.S
+    else
+      TextStr := 'None';
+    Write('<!--' + TextStr + '-->');
+  end
+  else if Elem.FKind = ekPI then
+  begin
+    if Elem.FText.Has then
+      TextStr := Elem.FText.S
+    else
+      TextStr := 'None';
+    Write('<?' + TextStr + '?>');
+  end
+  else if Elem.FKind = ekNone then
+  begin
+    if Elem.FText.S <> '' then
+      Write(EscapeCdata(Elem.FText.S));
+    for I := 0 to Elem.FCount - 1 do
+      SerializeXml(Elem.FChildren[I], False);
+  end
+  else
+  begin
+    ATag := QName(Elem.FTag);
+    Write('<' + ATag);
+    if (Length(Elem.FNames) > 0) or (WithNs and (Length(NsUris) > 0)) then
+    begin
+      if WithNs and (Length(NsUris) > 0) then
+        WriteNamespaces;
+      for I := 0 to High(Elem.FNames) do
+        Write(' ' + QName(Elem.FNames[I]) + '="' +
+          EscapeAttrib(Elem.FValues[I]) + '"');
+    end;
+    if (Elem.FText.S <> '') or (Elem.FCount > 0) or not ShortEmpty then
+    begin
+      Write('>');
+      if Elem.FText.S <> '' then
+        Write(EscapeCdata(Elem.FText.S));
+      for I := 0 to Elem.FCount - 1 do
+        SerializeXml(Elem.FChildren[I], False);
+      Write('</' + ATag + '>');
+    end
+    else
+      Write(' />');
+  end;
+  if Elem.FTail.S <> '' then
+    Write(EscapeCdata(Elem.FTail.S));
+end;
+
+function IsHtmlEmpty(const T: string): Boolean;
+const
+  HTML_EMPTY: array[0..16] of string = ('area', 'base', 'basefont', 'br',
+    'col', 'embed', 'frame', 'hr', 'img', 'input', 'isindex', 'link',
+    'meta', 'param', 'source', 'track', 'wbr');
+var
+  S: string;
+begin
+  for S in HTML_EMPTY do
+    if S = T then
+      Exit(True);
+  Result := False;
+end;
+
+function PyLower(const S: string): string;
+begin
+  { str.lower of the ASCII letters; others stay }
+  Result := LowerCase(S);
+end;
+
+procedure TSerializer.SerializeHtml(Elem: TElement; WithNs: Boolean);
+var
+  ATag, LTag: string;
+  I: Integer;
+begin
+  if Elem.FKind = ekComment then
+  begin
+    if not Elem.FText.Has then
+      RaiseSerializationNone;
+    Write('<!--' + EscapeCdata(Elem.FText.S) + '-->');
+  end
+  else if Elem.FKind = ekPI then
+  begin
+    if not Elem.FText.Has then
+      RaiseSerializationNone;
+    Write('<?' + EscapeCdata(Elem.FText.S) + '?>');
+  end
+  else if Elem.FKind = ekNone then
+  begin
+    if Elem.FText.S <> '' then
+      Write(EscapeCdata(Elem.FText.S));
+    for I := 0 to Elem.FCount - 1 do
+      SerializeHtml(Elem.FChildren[I], False);
+  end
+  else
+  begin
+    ATag := QName(Elem.FTag);
+    Write('<' + ATag);
+    if (Length(Elem.FNames) > 0) or (WithNs and (Length(NsUris) > 0)) then
+    begin
+      if WithNs and (Length(NsUris) > 0) then
+        WriteNamespaces;
+      for I := 0 to High(Elem.FNames) do
+        Write(' ' + QName(Elem.FNames[I]) + '="' +
+          EscapeAttribHtml(Elem.FValues[I]) + '"');
+    end;
+    Write('>');
+    LTag := PyLower(ATag);
+    if Elem.FText.S <> '' then
+    begin
+      if (LTag = 'script') or (LTag = 'style') then
+        Write(Elem.FText.S)
+      else
+        Write(EscapeCdata(Elem.FText.S));
+    end;
+    for I := 0 to Elem.FCount - 1 do
+      SerializeHtml(Elem.FChildren[I], False);
+    if not IsHtmlEmpty(LTag) then
+      Write('</' + ATag + '>');
+  end;
+  if Elem.FTail.S <> '' then
+    Write(EscapeCdata(Elem.FTail.S));
+end;
+
+procedure TSerializer.SerializeText(Elem: TElement);
+var
+  Parts: TStringArray;
+  P: string;
+begin
+  Parts := Elem.IterText;
+  for P in Parts do
+    Write(P);
+  if Elem.FTail.S <> '' then
+    Write(Elem.FTail.S);
+end;
 
 type
-  TXmlParser = class
-  private
-    Src: string;
-    Len: Integer;
-    P: Integer;
-    Root: TElement;
-    RootAssigned: Boolean;
-    ScopePrefixes: TStringArray;
-    ScopeUris: TStringArray;
-    FrameBase: array of Integer;
-    function LineCol(Offset0: Integer;
-      out LineNo, ColNo: Integer): string;
-    procedure FailAt(const Msg: string; Offset0: Integer);
-    procedure FailHere(const Msg: string);
-    function Eof: Boolean;
-    function PeekCh: Char;
-    procedure SkipWs;
-    procedure SkipPast(const S: string);
-    function ReadName(out NameStart0: Integer): string;
-    procedure DecodeEntitiesInto(var Dest: string;
-      SegStart1, SegEnd1: Integer;
-      ForAttr: Boolean = False);
-    function DecodeEntityAt(var TI: Integer): string;
-    procedure AppendTextNorm(var Dest: string;
-      SegStart1, SegEnd1: Integer);
-    function LookupNs(const Prefix: string;
-      out Uri: string): Boolean;
-    procedure PushScope(const Prefixes, Uris: TStringArray);
-    procedure PopScope;
-    procedure ParseMisc;
-    procedure ParseDoctype;
-    procedure ParseElementInto(Parent: TElement);
+  { _ListDataStream }
+  TListDataStream = class(TBufferedIOBase)
   public
-    constructor Create(const S: string);
-    function Parse: TElement;
+    Lst: TStringList;
+    constructor Create(AList: TStringList);
+    function Writable: Boolean; override;
+    function Seekable: Boolean; override;
+    function WriteBuf(Buf: PByte; Count: SizeInt): SizeInt; override;
+    function Tell: Int64; override;
   end;
 
-constructor TXmlParser.Create(const S: string);
+  { the write of _get_writer }
+  TWriter = class
+    Text: TTextIOBase;
+    List: TStringList;
+    procedure WriteText(const S: string);
+    procedure WriteList(const S: string);
+  end;
+
+constructor TListDataStream.Create(AList: TStringList);
 begin
   inherited Create;
-  Src := S;
-  Len := Length(S);
-  P := 1;
-  Root := nil;
-  RootAssigned := False;
-  ScopePrefixes := nil;
-  ScopeUris := nil;
-  FrameBase := nil;
+  Lst := AList;
 end;
 
-function TXmlParser.LineCol(Offset0: Integer;
-  out LineNo, ColNo: Integer): string;
-var
-  I, LastNL: Integer;
+function TListDataStream.Writable: Boolean;
 begin
-  LineNo := 1;
-  LastNL := -1;
-  for I := 0 to Offset0 - 1 do
-    if (I >= 0) and (I < Len) and (Src[I + 1] = #10) then
-    begin
-      Inc(LineNo);
-      LastNL := I;
-    end;
-  ColNo := Offset0 - LastNL - 1;
-  Result := '';
-end;
-
-procedure TXmlParser.FailAt(const Msg: string; Offset0: Integer);
-var
-  LineNo, ColNo: Integer;
-begin
-  LineCol(Offset0, LineNo, ColNo);
-  raise EParseError.Create(SysUtils.Format(
-    '%s: line %d, column %d', [Msg, LineNo, ColNo]));
-end;
-
-procedure TXmlParser.FailHere(const Msg: string);
-begin
-  FailAt(Msg, P - 1);
-end;
-
-function TXmlParser.Eof: Boolean;
-begin
-  Result := P > Len;
-end;
-
-function TXmlParser.PeekCh: Char;
-begin
-  if Eof then
-    Result := #0
-  else
-    Result := Src[P];
-end;
-
-procedure TXmlParser.SkipWs;
-begin
-  while not Eof and IsSpaceCh(Src[P]) do
-    Inc(P);
-end;
-
-procedure TXmlParser.SkipPast(const S: string);
-var
-  Found: Integer;
-begin
-  Found := Pos(S, Copy(Src, P, Length(Src) - P + 1));
-  if Found = 0 then
-  begin
-    P := Len + 1;
-    FailAt('no element found', Len);
-  end;
-  P := P + Found - 1 + Length(S);
-end;
-
-function TXmlParser.ReadName(
-  out NameStart0: Integer): string;
-var
-  StartPos: Integer;
-begin
-  NameStart0 := P - 1;
-  StartPos := P;
-  Result := '';
-  if Eof or not IsNameStartByte(Byte(Ord(Src[P]))) then
-    Exit;
-  while not Eof and IsNameByte(Byte(Ord(Src[P]))) do
-    Inc(P);
-  Result := Copy(Src, StartPos, P - StartPos);
-end;
-
-procedure TXmlParser.AppendTextNorm(var Dest: string;
-  SegStart1, SegEnd1: Integer);
-var
-  I: Integer;
-begin
-  I := SegStart1;
-  while I <= SegEnd1 do
-  begin
-    if Src[I] = #13 then
-    begin
-      Dest := Dest + #10;
-      if (I < SegEnd1) and (Src[I + 1] = #10) then
-        Inc(I);
-    end
-    else
-      Dest := Dest + Src[I];
-    Inc(I);
-  end;
-end;
-
-function TXmlParser.DecodeEntityAt(var TI: Integer): string;
-var
-  AmpPos, Semi, I, Code, D: Integer;
-  Name: string;
-  IsHex: Boolean;
-begin
-  Result := '';
-  AmpPos := TI;
-  Semi := TI + 1;
-  while (Semi <= Len) and (Src[Semi] <> ';') and
-    (Semi - TI < 34) do
-  begin
-    if not (IsNameByte(Byte(Ord(Src[Semi])))) and
-      (Src[Semi] <> '#') then
-      FailAt('not well-formed (invalid token)', Semi - 1);
-    Inc(Semi);
-  end;
-  if (Semi > Len) or (Src[Semi] <> ';') then
-    FailAt('not well-formed (invalid token)', AmpPos - 1);
-  Name := Copy(Src, TI + 1, Semi - TI - 1);
-  TI := Semi + 1;
-  if Name = 'amp' then
-    Exit('&');
-  if Name = 'lt' then
-    Exit('<');
-  if Name = 'gt' then
-    Exit('>');
-  if Name = 'quot' then
-    Exit('"');
-  if Name = 'apos' then
-    Exit('''');
-  if (Length(Name) >= 2) and (Name[1] = '#') then
-  begin
-    Code := 0;
-    IsHex := (Length(Name) >= 3) and
-      ((Name[2] = 'x') or (Name[2] = 'X'));
-    I := 2;
-    if IsHex then
-      I := 3;
-    if I > Length(Name) then
-      FailAt('reference to invalid character number', AmpPos - 1);
-    while I <= Length(Name) do
-    begin
-      if IsHex then
-      begin
-        if (Name[I] >= '0') and (Name[I] <= '9') then
-          D := Ord(Name[I]) - Ord('0')
-        else if (Name[I] >= 'a') and (Name[I] <= 'f') then
-          D := Ord(Name[I]) - Ord('a') + 10
-        else if (Name[I] >= 'A') and (Name[I] <= 'F') then
-          D := Ord(Name[I]) - Ord('A') + 10
-        else
-          FailAt('reference to invalid character number',
-            AmpPos - 1);
-        Code := Code * 16 + D;
-      end
-      else
-      begin
-        if (Name[I] < '0') or (Name[I] > '9') then
-          FailAt('reference to invalid character number',
-            AmpPos - 1);
-        Code := Code * 10 + (Ord(Name[I]) - Ord('0'));
-      end;
-      if Code > $10FFFF then
-        FailAt('reference to invalid character number', AmpPos - 1);
-      Inc(I);
-    end;
-    if Code = 0 then
-      FailAt('reference to invalid character number', AmpPos - 1);
-    AppendUtf8(Result, Code);
-    Exit;
-  end;
-  for I := 1 to Length(Name) do
-    if not IsNameByte(Byte(Ord(Name[I]))) then
-      FailAt('not well-formed (invalid token)', AmpPos - 1);
-  FailAt('undefined entity', AmpPos - 1);
-end;
-
-procedure TXmlParser.DecodeEntitiesInto(var Dest: string;
-  SegStart1, SegEnd1: Integer;
-  ForAttr: Boolean = False);
-
-  procedure AppendLiteral(SegStart1_, SegEnd1_: Integer);
-  var
-    J: Integer;
-  begin
-    if not ForAttr then
-    begin
-      AppendTextNorm(Dest, SegStart1_, SegEnd1_);
-      Exit;
-    end;
-    { attribute-value normalization: literal tab/LF/CR become
-      spaces (character references are unaffected) }
-    J := SegStart1_;
-    while J <= SegEnd1_ do
-    begin
-      if Src[J] = #13 then
-      begin
-        Dest := Dest + ' ';
-        if (J < SegEnd1_) and (Src[J + 1] = #10) then
-          Inc(J);
-      end
-      else if (Src[J] = #9) or (Src[J] = #10) then
-        Dest := Dest + ' '
-      else
-        Dest := Dest + Src[J];
-      Inc(J);
-    end;
-  end;
-
-var
-  I, SegStart: Integer;
-begin
-  I := SegStart1;
-  SegStart := SegStart1;
-  while I <= SegEnd1 do
-  begin
-    if Src[I] = '&' then
-    begin
-      AppendLiteral(SegStart, I - 1);
-      Dest := Dest + DecodeEntityAt(I);
-      SegStart := I;
-    end
-    else
-      Inc(I);
-  end;
-  AppendLiteral(SegStart, SegEnd1);
-end;
-
-function TXmlParser.LookupNs(const Prefix: string;
-  out Uri: string): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  Uri := '';
-  for I := High(ScopePrefixes) downto 0 do
-    if ScopePrefixes[I] = Prefix then
-    begin
-      Uri := ScopeUris[I];
-      Exit(True);
-    end;
-end;
-
-procedure TXmlParser.PushScope(const Prefixes,
-  Uris: TStringArray);
-var
-  I: Integer;
-begin
-  SetLength(FrameBase, Length(FrameBase) + 1);
-  FrameBase[High(FrameBase)] := Length(ScopePrefixes);
-  for I := 0 to High(Prefixes) do
-  begin
-    SetLength(ScopePrefixes, Length(ScopePrefixes) + 1);
-    SetLength(ScopeUris, Length(ScopeUris) + 1);
-    ScopePrefixes[High(ScopePrefixes)] := Prefixes[I];
-    ScopeUris[High(ScopeUris)] := Uris[I];
-  end;
-end;
-
-procedure TXmlParser.PopScope;
-var
-  Base: Integer;
-begin
-  if Length(FrameBase) = 0 then
-    Exit;
-  Base := FrameBase[High(FrameBase)];
-  SetLength(FrameBase, Length(FrameBase) - 1);
-  SetLength(ScopePrefixes, Base);
-  SetLength(ScopeUris, Base);
-end;
-
-procedure TXmlParser.ParseDoctype;
-var
-  Depth: Integer;
-  Ch: Char;
-begin
-  Depth := 0;
-  while not Eof do
-  begin
-    Ch := Src[P];
-    Inc(P);
-    if Ch = '[' then
-      Inc(Depth)
-    else if Ch = ']' then
-      Dec(Depth)
-    else if (Ch = '>') and (Depth <= 0) then
-      Exit;
-  end;
-  FailAt('no element found', Len);
-end;
-
-procedure TXmlParser.ParseMisc;
-begin
-  while True do
-  begin
-    SkipWs;
-    if Eof then
-      Exit;
-    if (P + 3 <= Len) and (Copy(Src, P, 4) = '<!--') then
-    begin
-      Inc(P, 4);
-      SkipPast('-->');
-      Continue;
-    end;
-    if (P + 1 <= Len) and (Copy(Src, P, 2) = '<?') then
-    begin
-      Inc(P, 2);
-      SkipPast('?>');
-      Continue;
-    end;
-    if (P + 8 <= Len) and (Copy(Src, P, 9) = '<!DOCTYPE') then
-    begin
-      ParseDoctype;
-      Continue;
-    end;
-    Exit;
-  end;
-end;
-
-procedure TXmlParser.ParseElementInto(Parent: TElement);
-type
-  TAttrRec = record
-    QName: string;
-    Value: string;
-    NamePos0: Integer;
-  end;
-var
-  ElemStart0, NameStart0, AttrStart0, I, J: Integer;
-  QName: string;
-  Elem: TElement;
-  Attrs: array of TAttrRec;
-  DeclPrefixes, DeclUris: TStringArray;
-  ColonPos: Integer;
-  IsEmpty: Boolean;
-  TextBuf: string;
-  SegStart: Integer;
-  Expanded, Prefix, Local, UriStr: string;
-  AttrExpanded: string;
-  AttrName, CloseName: string;
-  QuoteCh: Char;
-  ValStart, ValEnd, CDPos, CloseNamePos: Integer;
-begin
-  ElemStart0 := P - 1;
-  Inc(P);
-  QName := ReadName(NameStart0);
-  if QName = '' then
-    FailAt('not well-formed (invalid token)', NameStart0);
-  DeclPrefixes := nil;
-  DeclUris := nil;
-  Attrs := nil;
-  IsEmpty := False;
-  while True do
-  begin
-    SkipWs;
-    if Eof then
-      FailAt('no element found', Len);
-    if (P + 1 <= Len) and (Copy(Src, P, 2) = '/>') then
-    begin
-      Inc(P, 2);
-      IsEmpty := True;
-      Break;
-    end;
-    if PeekCh = '>' then
-    begin
-      Inc(P);
-      Break;
-    end;
-    AttrStart0 := P - 1;
-    AttrName := ReadName(I);
-    if AttrName = '' then
-      FailAt('not well-formed (invalid token)', AttrStart0);
-    for J := 0 to High(Attrs) do
-      if Attrs[J].QName = AttrName then
-        FailAt('duplicate attribute', AttrStart0);
-    SkipWs;
-    if Eof or (PeekCh <> '=') then
-      FailHere('not well-formed (invalid token)');
-    Inc(P);
-    SkipWs;
-    if Eof or ((PeekCh <> '"') and (PeekCh <> '''')) then
-      FailHere('not well-formed (invalid token)');
-    QuoteCh := PeekCh;
-    Inc(P);
-    ValStart := P;
-    while True do
-    begin
-      if Eof then
-        FailAt('no element found', Len);
-      if Src[P] = QuoteCh then
-        Break;
-      if Src[P] = '<' then
-        FailAt('not well-formed (invalid token)', P - 1);
-      Inc(P);
-    end;
-    ValEnd := P - 1;
-    Inc(P);
-    SetLength(Attrs, Length(Attrs) + 1);
-    Attrs[High(Attrs)].QName := AttrName;
-    Attrs[High(Attrs)].NamePos0 := AttrStart0;
-    Attrs[High(Attrs)].Value := '';
-    DecodeEntitiesInto(Attrs[High(Attrs)].Value, ValStart, ValEnd, True);
-  end;
-
-  for I := 0 to High(Attrs) do
-  begin
-    if Attrs[I].QName = 'xmlns' then
-    begin
-      SetLength(DeclPrefixes, Length(DeclPrefixes) + 1);
-      SetLength(DeclUris, Length(DeclUris) + 1);
-      DeclPrefixes[High(DeclPrefixes)] := '';
-      DeclUris[High(DeclUris)] := Attrs[I].Value;
-    end
-    else if Copy(Attrs[I].QName, 1, 6) = 'xmlns:' then
-    begin
-      SetLength(DeclPrefixes, Length(DeclPrefixes) + 1);
-      SetLength(DeclUris, Length(DeclUris) + 1);
-      DeclPrefixes[High(DeclPrefixes)] :=
-        Copy(Attrs[I].QName, 7, Length(Attrs[I].QName) - 6);
-      DeclUris[High(DeclUris)] := Attrs[I].Value;
-    end;
-  end;
-  PushScope(DeclPrefixes, DeclUris);
-
-  ColonPos := Pos(':', QName);
-  if ColonPos > 0 then
-  begin
-    Prefix := Copy(QName, 1, ColonPos - 1);
-    Local := Copy(QName, ColonPos + 1, Length(QName) - ColonPos);
-    if not LookupNs(Prefix, UriStr) then
-      FailAt('unbound prefix', NameStart0);
-    Expanded := '{' + UriStr + '}' + Local;
-  end
-  else
-  begin
-    if LookupNs('', UriStr) and (UriStr <> '') then
-      Expanded := '{' + UriStr + '}' + QName
-    else
-      Expanded := QName;
-  end;
-
-  Elem := TElement.Create(Expanded);
-  for I := 0 to High(Attrs) do
-  begin
-    if (Attrs[I].QName = 'xmlns') or
-      (Copy(Attrs[I].QName, 1, 6) = 'xmlns:') then
-      Continue;
-    ColonPos := Pos(':', Attrs[I].QName);
-    if ColonPos > 0 then
-    begin
-      Prefix := Copy(Attrs[I].QName, 1, ColonPos - 1);
-      Local := Copy(Attrs[I].QName, ColonPos + 1,
-        Length(Attrs[I].QName) - ColonPos);
-      if not LookupNs(Prefix, UriStr) then
-        FailAt('unbound prefix', Attrs[I].NamePos0);
-      AttrExpanded := '{' + UriStr + '}' + Local;
-    end
-    else
-      AttrExpanded := Attrs[I].QName;
-    Elem.AttribSet(AttrExpanded, Attrs[I].Value);
-  end;
-
-  if Parent = nil then
-  begin
-    if RootAssigned then
-    begin
-      Elem.Free;
-      PopScope;
-      FailAt('junk after document element', ElemStart0);
-    end;
-    Root := Elem;
-    RootAssigned := True;
-  end
-  else
-    Parent.AppendChild(Elem);
-
-  if IsEmpty then
-  begin
-    PopScope;
-    Exit;
-  end;
-
-  TextBuf := '';
-  while True do
-  begin
-    if Eof then
-    begin
-      Elem.Free;
-      PopScope;
-      FailAt('no element found', Len);
-    end;
-    if PeekCh = '<' then
-    begin
-      if (P + 1 <= Len) and (Src[P + 1] = '/') then
-      begin
-        Inc(P, 2);
-        CloseName := ReadName(CloseNamePos);
-        if CloseName = '' then
-          FailHere('not well-formed (invalid token)');
-        SkipWs;
-        if Eof or (PeekCh <> '>') then
-          FailHere('not well-formed (invalid token)');
-        Inc(P);
-        if CloseName <> QName then
-        begin
-          Elem.Free;
-          PopScope;
-          FailAt('mismatched tag', CloseNamePos);
-        end;
-        if Elem.Len = 0 then
-          Elem.Text := Elem.Text + TextBuf
-        else
-          Elem.ChildAt(-1).Tail :=
-            Elem.ChildAt(-1).Tail + TextBuf;
-        PopScope;
-        Exit;
-      end
-      else if (P + 3 <= Len) and (Copy(Src, P, 4) = '<!--') then
-      begin
-        Inc(P, 4);
-        SkipPast('-->');
-      end
-      else if (P + 8 <= Len) and
-        (Copy(Src, P, 9) = '<![CDATA[') then
-      begin
-        Inc(P, 9);
-        SegStart := P;
-        CDPos := Pos(']]>', Copy(Src, P, Length(Src) - P + 1));
-        if CDPos = 0 then
-          FailAt('no element found', Len);
-        AppendTextNorm(TextBuf, SegStart, SegStart + CDPos - 2);
-        P := SegStart + CDPos + 2;
-      end
-      else if (P + 1 <= Len) and (Src[P + 1] = '?') then
-      begin
-        Inc(P, 2);
-        SkipPast('?>');
-      end
-      else
-      begin
-        if Elem.Len = 0 then
-          Elem.Text := Elem.Text + TextBuf
-        else
-          Elem.ChildAt(-1).Tail :=
-            Elem.ChildAt(-1).Tail + TextBuf;
-        TextBuf := '';
-        ParseElementInto(Elem);
-      end;
-    end
-    else
-    begin
-      SegStart := P;
-      while not Eof and (PeekCh <> '<') do
-      begin
-        if PeekCh = '&' then
-        begin
-          DecodeEntitiesInto(TextBuf, SegStart, P - 1);
-          TextBuf := TextBuf + DecodeEntityAt(P);
-          SegStart := P;
-        end
-        else
-          Inc(P);
-      end;
-      DecodeEntitiesInto(TextBuf, SegStart, P - 1);
-    end;
-  end;
-end;
-
-function TXmlParser.Parse: TElement;
-begin
-  if (Len >= 3) and (Byte(Ord(Src[1])) = $EF) and
-    (Byte(Ord(Src[2])) = $BB) and (Byte(Ord(Src[3])) = $BF) then
-    P := 4;
-  ParseMisc;
-  if Eof then
-    FailAt('no element found', Len);
-  if PeekCh <> '<' then
-    FailHere('syntax error');
-  if (P + 1 <= Len) and
-    ((Src[P + 1] = '/') or (Src[P + 1] = '!') or
-     (Src[P + 1] = '?')) then
-    FailHere('syntax error');
-  ParseElementInto(nil);
-  ParseMisc;
-  if not Eof then
-    FailHere('junk after document element');
-  Result := Root;
-end;
-
-function ParseXmlString(const S: string): TElement;
-var
-  Parser: TXmlParser;
-begin
-  Parser := TXmlParser.Create(S);
-  try
-    Result := Parser.Parse;
-  except
-    Parser.Free;
-    raise;
-  end;
-  Parser.Free;
-end;
-
-function ParseXmlFile(const Filename: string): TElement;
-var
-  FS: TFileStream;
-  Bytes: TByteArray;
-  Content: string;
-  N: Integer;
-begin
-  FS := TFileStream.Create(Filename, fmOpenRead or fmShareDenyNone);
-  try
-    SetLength(Bytes, FS.Size);
-    if FS.Size > 0 then
-    begin
-      N := FS.Read(Bytes[0], FS.Size);
-      SetLength(Bytes, N);
-    end;
-  finally
-    FS.Free;
-  end;
-  SetLength(Content, Length(Bytes));
-  if Length(Bytes) > 0 then
-    Move(Bytes[0], Content[1], Length(Bytes));
-  Result := ParseXmlString(Content);
-end;
-
-{ ---- serialization ---- }
-
-function EscapeText(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 1 to Length(S) do
-    case S[I] of
-      '&': Result := Result + '&amp;';
-      '<': Result := Result + '&lt;';
-      '>': Result := Result + '&gt;';
-    else
-      Result := Result + S[I];
-    end;
-end;
-
-function EscapeAttr(const S: string): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 1 to Length(S) do
-    case S[I] of
-      '&': Result := Result + '&amp;';
-      '<': Result := Result + '&lt;';
-      '>': Result := Result + '&gt;';
-      '"': Result := Result + '&quot;';
-      #10: Result := Result + '&#10;';
-      #13: Result := Result + '&#13;';
-      #9: Result := Result + '&#9;';
-    else
-      Result := Result + S[I];
-    end;
-end;
-
-function ToAsciiEscaped(const S: string): string;
-var
-  I, CP, Extra, J: Integer;
-  B: Byte;
-begin
-  Result := '';
-  I := 1;
-  while I <= Length(S) do
-  begin
-    B := Byte(Ord(S[I]));
-    if B < 128 then
-    begin
-      Result := Result + S[I];
-      Inc(I);
-    end
-    else
-    begin
-      CP := B;
-      Extra := 0;
-      if (B and $E0) = $C0 then
-      begin
-        CP := B and $1F;
-        Extra := 1;
-      end
-      else if (B and $F0) = $E0 then
-      begin
-        CP := B and $0F;
-        Extra := 2;
-      end
-      else if (B and $F8) = $F0 then
-      begin
-        CP := B and $07;
-        Extra := 3;
-      end;
-      for J := 1 to Extra do
-        if I + J <= Length(S) then
-          CP := (CP shl 6) or
-            (Byte(Ord(S[I + J])) and $3F);
-      Result := Result + '&#' + IntToStr(CP) + ';';
-      Inc(I, Extra + 1);
-    end;
-  end;
-end;
-
-type
-  TUriAssign = record
-    Uri: string;
-    ElemPrefix: string;
-    AttrPrefix: string;
-  end;
-
-function SplitExpanded(const Expanded: string;
-  out Uri, Local: string): Boolean;
-var
-  Cb: Integer;
-begin
-  Result := False;
-  Uri := '';
-  Local := Expanded;
-  if (Length(Expanded) >= 2) and (Expanded[1] = '{') then
-  begin
-    Cb := Pos('}', Expanded);
-    if Cb > 1 then
-    begin
-      Uri := Copy(Expanded, 2, Cb - 2);
-      Local := Copy(Expanded, Cb + 1, Length(Expanded) - Cb);
-      Result := True;
-    end;
-  end;
-end;
-
-procedure CollectUris(Elem: TElement; var Uris: TStringArray);
-
-  procedure Consider(const Expanded: string);
-  var
-    Cb, K: Integer;
-    Uri: string;
-    Found: Boolean;
-  begin
-    if (Length(Expanded) >= 2) and (Expanded[1] = '{') then
-    begin
-      Cb := Pos('}', Expanded);
-      if Cb > 1 then
-      begin
-        Uri := Copy(Expanded, 2, Cb - 2);
-        Found := False;
-        for K := 0 to High(Uris) do
-          if Uris[K] = Uri then
-            Found := True;
-        if not Found then
-        begin
-          SetLength(Uris, Length(Uris) + 1);
-          Uris[High(Uris)] := Uri;
-        end;
-      end;
-    end;
-  end;
-
-var
-  Names: TStringArray;
-  I, J: Integer;
-begin
-  Consider(Elem.Tag);
-  Elem.AttribKeys(Names);
-  for J := 0 to High(Names) do
-    Consider(Names[J]);
-  for I := 0 to Elem.Len - 1 do
-    CollectUris(Elem.ChildAt(I), Uris);
-end;
-
-function ElementToString(Elem: TElement;
-  const Encoding: string = 'unicode';
-  ShortEmpty: Boolean = True;
-  XmlDeclaration: Boolean = False): string;
-var
-  Uris: TStringArray;
-  Assigns: array of TUriAssign;
-  Counter: Integer;
-
-  function FreshPrefix: string;
-  var
-    Cand: string;
-    K: Integer;
-    Taken: Boolean;
-  begin
-    repeat
-      Cand := 'ns' + IntToStr(Counter);
-      Inc(Counter);
-      Taken := False;
-      for K := 0 to High(Assigns) - 1 do
-        if (Assigns[K].ElemPrefix = Cand) or
-          (Assigns[K].AttrPrefix = Cand) then
-          Taken := True;
-    until not Taken;
-    Result := Cand;
-  end;
-
-  function PrefixFor(const AUri: string;
-    ForAttr: Boolean): string;
-  var
-    I: Integer;
-    RegP: string;
-  begin
-    for I := 0 to High(Assigns) do
-      if Assigns[I].Uri = AUri then
-      begin
-        if ForAttr then
-          Exit(Assigns[I].AttrPrefix);
-        Exit(Assigns[I].ElemPrefix);
-      end;
-    SetLength(Assigns, Length(Assigns) + 1);
-    Assigns[High(Assigns)].Uri := AUri;
-    if RegisteredPrefixFor(AUri, RegP) then
-    begin
-      Assigns[High(Assigns)].ElemPrefix := RegP;
-      if RegP = '' then
-        Assigns[High(Assigns)].AttrPrefix := FreshPrefix
-      else
-        Assigns[High(Assigns)].AttrPrefix := RegP;
-    end
-    else
-    begin
-      Assigns[High(Assigns)].ElemPrefix := FreshPrefix;
-      Assigns[High(Assigns)].AttrPrefix :=
-        Assigns[High(Assigns)].ElemPrefix;
-    end;
-    if ForAttr then
-      Result := Assigns[High(Assigns)].AttrPrefix
-    else
-      Result := Assigns[High(Assigns)].ElemPrefix;
-  end;
-
-  function Qualified(const Expanded: string;
-    ForAttr: Boolean): string;
-  var
-    Uri, Local, Pfx: string;
-  begin
-    if SplitExpanded(Expanded, Uri, Local) then
-    begin
-      Pfx := PrefixFor(Uri, ForAttr);
-      if Pfx = '' then
-        Result := Local
-      else
-        Result := Pfx + ':' + Local;
-    end
-    else
-      Result := Expanded;
-  end;
-
-  procedure WriteElem(E: TElement; IsRoot: Boolean);
-  var
-    AttrNames, AttrValues: TStringArray;
-    I: Integer;
-  begin
-    Result := Result + '<' + Qualified(E.Tag, False);
-    if IsRoot then
-    begin
-      for I := 0 to High(Assigns) do
-      begin
-        if Assigns[I].ElemPrefix = '' then
-          Result := Result + ' xmlns="' +
-            EscapeAttr(Assigns[I].Uri) + '"'
-        else
-          Result := Result + ' xmlns:' +
-            Assigns[I].ElemPrefix + '="' +
-            EscapeAttr(Assigns[I].Uri) + '"';
-        if Assigns[I].AttrPrefix <>
-          Assigns[I].ElemPrefix then
-          Result := Result + ' xmlns:' +
-            Assigns[I].AttrPrefix + '="' +
-            EscapeAttr(Assigns[I].Uri) + '"';
-      end;
-    end;
-    E.AttribItems(AttrNames, AttrValues);
-    for I := 0 to High(AttrNames) do
-      Result := Result + ' ' + Qualified(AttrNames[I], True) +
-        '="' + EscapeAttr(AttrValues[I]) + '"';
-    if (E.Len = 0) and (E.Text = '') then
-    begin
-      if ShortEmpty then
-        Result := Result + ' />'
-      else
-        Result := Result + '></' + Qualified(E.Tag, False) + '>';
-      Exit;
-    end;
-    Result := Result + '>';
-    Result := Result + EscapeText(E.Text);
-    for I := 0 to E.Len - 1 do
-    begin
-      WriteElem(E.ChildAt(I), False);
-      Result := Result + EscapeText(E.ChildAt(I).Tail);
-    end;
-    Result := Result + '</' + Qualified(E.Tag, False) + '>';
-  end;
-
-var
-  I: Integer;
-  EncLower: string;
-begin
-  Uris := nil;
-  CollectUris(Elem, Uris);
-  Assigns := nil;
-  Counter := 0;
-  for I := 0 to High(Uris) do
-    PrefixFor(Uris[I], False);
-  Result := '';
-  if XmlDeclaration and
-    (LowerAsciiStr(Encoding) <> 'unicode') then
-    Result := Result + '<?xml version=' + Chr(39) + '1.0' +
-      Chr(39) + ' encoding=' + Chr(39) + Encoding + Chr(39) +
-      '?>' + #10;
-  WriteElem(Elem, True);
-  EncLower := LowerAsciiStr(Encoding);
-  if EncLower = 'us-ascii' then
-    Result := ToAsciiEscaped(Result);
-end;
-
-{ ---- ElementPath ---- }
-
-type
-  TPredKind = (pkNone, pkAttrExists, pkAttrEq, pkChildExists,
-    pkPosition);
-  TPredicate = record
-    Kind: TPredKind;
-    AttrName: string;
-    AttrValue: string;
-    ChildTag: string;
-    Position: Integer;
-  end;
-  TPredicateArray = array of TPredicate;
-
-  TPathStep = record
-    Descendant: Boolean;
-    IsSelf: Boolean;
-    IsEmptyStep: Boolean;
-    Tag: string;
-    Preds: TPredicateArray;
-  end;
-  TPathSteps = array of TPathStep;
-
-function ParsePredicateText(const Inner: string;
-  out Pred: TPredicate): Boolean;
-var
-  EqPos, I: Integer;
-  ValPart: string;
-  AllDigits: Boolean;
-  Q: Char;
-begin
-  Result := False;
-  Pred.Kind := pkNone;
-  Pred.AttrName := '';
-  Pred.AttrValue := '';
-  Pred.ChildTag := '';
-  Pred.Position := 0;
-  if Inner = '' then
-    Exit;
-  AllDigits := True;
-  for I := 1 to Length(Inner) do
-    if (Inner[I] < '0') or (Inner[I] > '9') then
-      AllDigits := False;
-  if AllDigits then
-  begin
-    Pred.Kind := pkPosition;
-    Pred.Position := StrToIntDef(Inner, 0);
-    Exit(True);
-  end;
-  if Inner[1] = '@' then
-  begin
-    EqPos := Pos('=', Inner);
-    if EqPos = 0 then
-    begin
-      Pred.Kind := pkAttrExists;
-      Pred.AttrName := Copy(Inner, 2, Length(Inner) - 1);
-      if Pred.AttrName = '' then
-        Exit(False);
-      Exit(True);
-    end;
-    Pred.Kind := pkAttrEq;
-    Pred.AttrName := Copy(Inner, 2, EqPos - 2);
-    ValPart := Copy(Inner, EqPos + 1, Length(Inner) - EqPos);
-    if (Length(ValPart) >= 2) and
-      ((ValPart[1] = Chr(39)) or (ValPart[1] = '"')) then
-    begin
-      Q := ValPart[1];
-      if ValPart[Length(ValPart)] <> Q then
-        Exit(False);
-      Pred.AttrValue := Copy(ValPart, 2, Length(ValPart) - 2);
-      Exit(True);
-    end;
-    Exit(False);
-  end;
-  for I := 1 to Length(Inner) do
-    if not IsNameByte(Byte(Ord(Inner[I]))) then
-      Exit(False);
-  Pred.Kind := pkChildExists;
-  Pred.ChildTag := Inner;
   Result := True;
 end;
 
-procedure ParsePathSteps(const Path: string;
-  out Steps: TPathSteps);
-var
-  I, SegStart, BracketDepth, BraceDepth: Integer;
-  QuoteCh: Char;
-  Segs: TStringArray;
-  DescNext: Boolean;
+function TListDataStream.Seekable: Boolean;
+begin
+  Result := True;
+end;
 
-  procedure PushStep(const SegText: string;
-    Descendant: Boolean);
-  var
-    St: TPathStep;
-    BPos: Integer;
-    Cur, DEnd: Integer;
-    Inner: string;
-    P: TPredicate;
-    Q2: Char;
+function TListDataStream.WriteBuf(Buf: PByte; Count: SizeInt): SizeInt;
+var
+  S: RawByteString;
+begin
+  S := '';
+  SetLength(S, Count);
+  if Count > 0 then
+    System.Move(Buf^, S[1], Count);
+  Lst.Add(S);
+  Result := Count;
+end;
+
+function TListDataStream.Tell: Int64;
+begin
+  Result := Lst.Count;
+end;
+
+procedure TWriter.WriteText(const S: string);
+begin
+  Text.Write(S);
+end;
+
+procedure TWriter.WriteList(const S: string);
+begin
+  List.Add(S);
+end;
+
+procedure WriteTree(Root: TElement; Stream: TIOBase; const FileName: string;
+  const AEncoding: string; XmlDeclaration: TXmlDeclaration;
+  const DefaultNamespace, AMethod: string; ShortEmptyElements: Boolean);
+var
+  Method, Encoding, Declared: string;
+  Writer: TWriter;
+  Ser: TSerializer;
+  FileText: TTextIOWrapper;
+  Wrapper: TTextIOWrapper;
+  Buffered: TBufferedWriter;
+  Binary: TBinaryIOBase;
+  Write: TWriteProc;
+begin
+  Method := AMethod;
+  if Method = '' then
+    Method := 'xml'
+  else if (Method <> 'xml') and (Method <> 'html') and (Method <> 'text')
+  then
+    raise EPyValueError.Create('unknown method ' + PythonReprStr(Method));
+  Encoding := AEncoding;
+  if Encoding = '' then
   begin
-    St.Descendant := Descendant;
-    St.IsSelf := SegText = '.';
-    St.IsEmptyStep := (SegText = '') and not Descendant;
-    St.Tag := SegText;
-    St.Preds := nil;
-    if not St.IsSelf then
+    if Method = 'c14n' then
+      Encoding := 'utf-8'
+    else
+      Encoding := 'us-ascii';
+  end;
+  Writer := TWriter.Create;
+  Ser := TSerializer.Create;
+  FileText := nil;
+  Wrapper := nil;
+  Buffered := nil;
+  try
+    { _get_writer }
+    if Stream = nil then
     begin
-      BPos := Pos('[', SegText);
-      if BPos > 0 then
+      if LowerCase(Encoding) = 'unicode' then
+        Encoding := 'utf-8';
+      FileText := OpenText(FileName, 'w', Encoding, 'xmlcharrefreplace');
+      Writer.Text := FileText;
+      Write := @Writer.WriteText;
+      Declared := Encoding;
+    end
+    else if LowerCase(Encoding) = 'unicode' then
+    begin
+      if Stream is TTextIOBase then
       begin
-        St.Tag := Copy(SegText, 1, BPos - 1);
-        Cur := BPos;
-        while Cur <= Length(SegText) do
-        begin
-          if SegText[Cur] <> '[' then
-            raise ETreeError.Create('invalid predicate');
-          Q2 := #0;
-          DEnd := Cur + 1;
-          while DEnd <= Length(SegText) do
-          begin
-            if Q2 <> #0 then
-            begin
-              if SegText[DEnd] = Q2 then
-                Q2 := #0;
-            end
-            else if (SegText[DEnd] = Chr(39)) or
-              (SegText[DEnd] = '"') then
-              Q2 := SegText[DEnd]
-            else if SegText[DEnd] = ']' then
-              Break;
-            Inc(DEnd);
-          end;
-          if DEnd > Length(SegText) then
-            raise ETreeError.Create('invalid predicate');
-          Inner := Copy(SegText, Cur + 1, DEnd - Cur - 1);
-          if not ParsePredicateText(Inner, P) then
-            raise ETreeError.Create('invalid predicate');
-          SetLength(St.Preds, Length(St.Preds) + 1);
-          St.Preds[High(St.Preds)] := P;
-          Cur := DEnd + 1;
-        end;
+        Writer.Text := TTextIOBase(Stream);
+        Write := @Writer.WriteText;
+        Declared := TTextIOBase(Stream).Encoding;
+      end
+      else if Stream is TListDataStream then
+      begin
+        Writer.List := TListDataStream(Stream).Lst;
+        Write := @Writer.WriteList;
+        Declared := '';
+      end
+      else
+        raise EPyTypeError.Create(
+          'a bytes-like object is required, not ''str''');
+      if Declared = '' then
+        Declared := 'utf-8';
+    end
+    else
+    begin
+      if Stream is TTextIOBase then
+        raise EPyTypeError.Create(
+          'string argument expected, got ''bytes''');
+      Binary := TBinaryIOBase(Stream);
+      if Binary is TRawIOBase then
+      begin
+        Buffered := TBufferedWriter.Create(Binary);
+        Binary := Buffered;
+      end;
+      Wrapper := TTextIOWrapper.Create(Binary, Encoding,
+        'xmlcharrefreplace', #10);
+      Writer.Text := Wrapper;
+      Write := @Writer.WriteText;
+      Declared := Encoding;
+    end;
+    Ser.Write := Write;
+    Ser.ShortEmpty := ShortEmptyElements;
+    if (Method = 'xml') and ((XmlDeclaration = xdYes) or
+      ((XmlDeclaration = xdDefault) and (LowerCase(Encoding) <> 'unicode')
+      and (LowerCase(Declared) <> 'utf-8') and
+      (LowerCase(Declared) <> 'us-ascii'))) then
+      Write('<?xml version=''1.0'' encoding=''' + Declared + '''?>'#10);
+    if Method = 'text' then
+      Ser.SerializeText(Root)
+    else
+    begin
+      Ser.Namespaces(Root, DefaultNamespace);
+      if Method = 'xml' then
+        Ser.SerializeXml(Root, True)
+      else
+        Ser.SerializeHtml(Root, True);
+    end;
+  finally
+    Ser.Free;
+    Writer.Free;
+    if Wrapper <> nil then
+    begin
+      Wrapper.Detach;
+      Wrapper.Free;
+    end;
+    if Buffered <> nil then
+    begin
+      Buffered.Detach;
+      Buffered.Free;
+    end;
+    if FileText <> nil then
+    begin
+      FileText.Close;
+      FileText.Free;
+    end;
+  end;
+end;
+
+{ ==== ElementTree ==== }
+
+constructor TElementTree.Create(Element: TElement);
+begin
+  inherited Create;
+  SetRoot(Element);
+end;
+
+destructor TElementTree.Destroy;
+begin
+  FRoot.Release;
+  inherited Destroy;
+end;
+
+procedure TElementTree.SetRoot(Element: TElement);
+begin
+  if Element <> nil then
+    Element.AddRef;
+  FRoot.Release;
+  FRoot := Element;
+end;
+
+function TElementTree.GetRoot: TElement;
+begin
+  Result := FRoot;
+end;
+
+function TElementTree.Parse(const FileName: string): TElement;
+var
+  Source: TBinaryIOBase;
+begin
+  Source := OpenBinary(FileName, 'rb');
+  try
+    Result := Parse(Source);
+  finally
+    Source.Close;
+    Source.Free;
+  end;
+end;
+
+function TElementTree.Parse(Source: TBinaryIOBase): TElement;
+var
+  P: TXMLParser;
+  Data: TByteArray;
+  S: RawByteString;
+  R: TElement;
+begin
+  P := TXMLParser.Create;
+  try
+    while True do
+    begin
+      Data := Source.Read(65536);
+      if Length(Data) = 0 then
+        Break;
+      S := '';
+      SetLength(S, Length(Data));
+      System.Move(Data[0], S[1], Length(Data));
+      P.FeedBytes(S);
+    end;
+    R := P.Close;
+    SetRoot(R);
+    R.Release;
+  finally
+    P.Free;
+  end;
+  Result := FRoot;
+end;
+
+function TElementTree.Iter(const ATag: string): TElementArray;
+begin
+  Result := FRoot.Iter(ATag);
+end;
+
+function FixPath(const Path: string): string;
+begin
+  Result := Path;
+  if System.Copy(Result, 1, 1) = '/' then
+  begin
+    Result := '.' + Result;
+    Warn('This search is broken in 1.3 and earlier, and will be fixed in ' +
+      'a future version.  If you rely on the current behaviour, change ' +
+      'it to ' + PythonReprStr(Result), EFutureWarning);
+  end;
+end;
+
+function TElementTree.Find(const Path: string): TElement;
+begin
+  Result := FRoot.Find(FixPath(Path));
+end;
+
+function TElementTree.Find(const Path: string;
+  const Namespaces: array of string): TElement;
+begin
+  Result := FRoot.Find(FixPath(Path), Namespaces);
+end;
+
+function TElementTree.FindText(const Path: string;
+  const Default: string): string;
+begin
+  Result := FRoot.FindText(FixPath(Path), Default);
+end;
+
+function TElementTree.FindTextValue(const Path: string;
+  const Default: TXmlStr; const Namespaces: array of string): TXmlStr;
+begin
+  Result := FRoot.FindTextValue(FixPath(Path), Default, Namespaces);
+end;
+
+function TElementTree.FindAll(const Path: string): TElementArray;
+begin
+  Result := FRoot.FindAll(FixPath(Path));
+end;
+
+function TElementTree.FindAll(const Path: string;
+  const Namespaces: array of string): TElementArray;
+begin
+  Result := FRoot.FindAll(FixPath(Path), Namespaces);
+end;
+
+function TElementTree.IterFind(const Path: string;
+  const Namespaces: array of string): TElementArray;
+begin
+  Result := FRoot.IterFind(FixPath(Path), Namespaces);
+end;
+
+procedure TElementTree.Write(const FileName: string; const Encoding: string;
+  XmlDeclaration: TXmlDeclaration; const DefaultNamespace: string;
+  const Method: string; ShortEmptyElements: Boolean);
+begin
+  WriteTree(FRoot, nil, FileName, Encoding, XmlDeclaration,
+    DefaultNamespace, Method, ShortEmptyElements);
+end;
+
+procedure TElementTree.Write(Stream: TIOBase; const Encoding: string;
+  XmlDeclaration: TXmlDeclaration; const DefaultNamespace: string;
+  const Method: string; ShortEmptyElements: Boolean);
+begin
+  WriteTree(FRoot, Stream, '', Encoding, XmlDeclaration, DefaultNamespace,
+    Method, ShortEmptyElements);
+end;
+
+function ToString(Element: TElement; const Encoding: string;
+  const Method: string; XmlDeclaration: TXmlDeclaration;
+  const DefaultNamespace: string; ShortEmptyElements: Boolean): string;
+var
+  SIO: TStringIO;
+  BIO: TBytesIO;
+  Data: TByteArray;
+  Tree: TElementTree;
+begin
+  Result := '';
+  Tree := TElementTree.Create(Element);
+  try
+    if Encoding = 'unicode' then
+    begin
+      SIO := TStringIO.Create;
+      try
+        Tree.Write(SIO, Encoding, XmlDeclaration, DefaultNamespace, Method,
+          ShortEmptyElements);
+        Result := SIO.GetValue;
+      finally
+        SIO.Free;
+      end;
+    end
+    else
+    begin
+      BIO := TBytesIO.Create;
+      try
+        Tree.Write(BIO, Encoding, XmlDeclaration, DefaultNamespace, Method,
+          ShortEmptyElements);
+        Data := BIO.GetValue;
+        SetLength(Result, Length(Data));
+        if Length(Data) > 0 then
+          System.Move(Data[0], Result[1], Length(Data));
+      finally
+        BIO.Free;
       end;
     end;
-    SetLength(Steps, Length(Steps) + 1);
-    Steps[High(Steps)] := St;
+  finally
+    Tree.Free;
   end;
-
-begin
-  Steps := nil;
-  if (Length(Path) >= 1) and (Path[1] = '/') then
-    raise ETreeError.Create(
-      'cannot use absolute path on element');
-  Segs := nil;
-  SegStart := 1;
-  BracketDepth := 0;
-  BraceDepth := 0;
-  QuoteCh := #0;
-  I := 1;
-  while I <= Length(Path) + 1 do
-  begin
-    if (I > Length(Path)) or
-      ((Path[I] = '/') and (BracketDepth = 0) and
-       (BraceDepth = 0) and (QuoteCh = #0)) then
-    begin
-      SetLength(Segs, Length(Segs) + 1);
-      Segs[High(Segs)] := Copy(Path, SegStart, I - SegStart);
-      SegStart := I + 1;
-    end
-    else if QuoteCh <> #0 then
-    begin
-      if Path[I] = QuoteCh then
-        QuoteCh := #0;
-    end
-    else if (Path[I] = Chr(39)) or (Path[I] = '"') then
-      QuoteCh := Path[I]
-    else if Path[I] = '[' then
-      Inc(BracketDepth)
-    else if Path[I] = ']' then
-      Dec(BracketDepth)
-    else if Path[I] = '{' then
-      Inc(BraceDepth)
-    else if Path[I] = '}' then
-      Dec(BraceDepth);
-    Inc(I);
-  end;
-  DescNext := False;
-  for I := 0 to High(Segs) do
-  begin
-    if Segs[I] = '' then
-    begin
-      if I = High(Segs) then
-        PushStep('', False)
-      else
-        DescNext := True;
-      Continue;
-    end;
-    PushStep(Segs[I], DescNext);
-    DescNext := False;
-  end;
-  if Length(Steps) = 0 then
-    PushStep('', False);
 end;
 
-function StepTagMatches(Elem: TElement;
-  const StepTag: string;
-  const NsNames, NsValues: TStringArray): Boolean;
+function ToStringList(Element: TElement; const Encoding: string;
+  const Method: string; XmlDeclaration: TXmlDeclaration;
+  const DefaultNamespace: string; ShortEmptyElements: Boolean):
+  TStringArray;
 var
-  Uri, Local, Prefix, ExpandedTag: string;
-  Cb, ColonPos, I: Integer;
+  Lst: TStringList;
+  Stream: TListDataStream;
+  Tree: TElementTree;
+  I: Integer;
 begin
-  Result := False;
-  if StepTag = '' then
-    Exit;
-  if StepTag = '*' then
-    Exit(True);
-  if (Length(StepTag) >= 2) and (StepTag[1] = '{') then
-  begin
-    Cb := Pos('}', StepTag);
-    if Cb = 0 then
-      Exit;
-    Uri := Copy(StepTag, 2, Cb - 2);
-    Local := Copy(StepTag, Cb + 1, Length(StepTag) - Cb);
-    if Local = '*' then
-    begin
-      Result := (Length(Elem.Tag) >= 2) and
-        (Elem.Tag[1] = '{') and (Pos('}', Elem.Tag) = Cb) and
-        (Copy(Elem.Tag, 2, Cb - 2) = Uri);
-      Exit;
-    end;
-    Result := Elem.Tag = StepTag;
-    Exit;
+  Lst := TStringList.Create;
+  Stream := TListDataStream.Create(Lst);
+  Tree := TElementTree.Create(Element);
+  try
+    Tree.Write(Stream, Encoding, XmlDeclaration, DefaultNamespace, Method,
+      ShortEmptyElements);
+    Result := nil;
+    SetLength(Result, Lst.Count);
+    for I := 0 to Lst.Count - 1 do
+      Result[I] := Lst[I];
+  finally
+    Tree.Free;
+    Stream.Free;
+    Lst.Free;
   end;
-  ColonPos := Pos(':', StepTag);
-  if ColonPos > 0 then
-  begin
-    Prefix := Copy(StepTag, 1, ColonPos - 1);
-    Local := Copy(StepTag, ColonPos + 1,
-      Length(StepTag) - ColonPos);
-    Uri := '';
-    for I := 0 to High(NsNames) do
-      if NsNames[I] = Prefix then
-        Uri := NsValues[I];
-    if Uri = '' then
-      Exit(False);
-    if Local = '*' then
-    begin
-      Result := (Length(Elem.Tag) >= Length(Uri) + 2) and
-        (Copy(Elem.Tag, 1, Length(Uri) + 2) =
-         '{' + Uri + '}');
-      Exit;
-    end;
-    ExpandedTag := '{' + Uri + '}' + Local;
-    Result := Elem.Tag = ExpandedTag;
-    Exit;
-  end;
-  Result := Elem.Tag = StepTag;
 end;
 
-procedure CollectDescendants(Elem: TElement;
-  var OutList: TElementArray;
-  const StepTag: string;
-  const NsNames, NsValues: TStringArray;
-  IncludeSelf: Boolean);
+procedure Dump(Tree: TElementTree; Output: TTextIOBase);
+var
+  ATail: string;
+  StdOut: TTextIOWrapper;
+  Out_: TTextIOBase;
+begin
+  StdOut := nil;
+  Out_ := Output;
+  if Out_ = nil then
+  begin
+    StdOut := TTextIOWrapper.Create(TFileIO.CreateFd(1, 'w', False),
+      'utf-8', 'strict', #10, True);
+    Out_ := StdOut;
+  end;
+  try
+    Tree.Write(Out_, 'unicode');
+    ATail := Tree.GetRoot.Tail;
+    if (ATail = '') or (ATail[Length(ATail)] <> #10) then
+      Out_.Write(#10);
+  finally
+    if StdOut <> nil then
+    begin
+      StdOut.Flush;
+      StdOut.Free;
+    end;
+  end;
+end;
+
+procedure Dump(Elem: TElement; Output: TTextIOBase);
+var
+  Tree: TElementTree;
+begin
+  Tree := TElementTree.Create(Elem);
+  try
+    Dump(Tree, Output);
+  finally
+    Tree.Free;
+  end;
+end;
+
+procedure Indent(Tree: TElementTree; const Space: string; Level: Integer);
+begin
+  Indent(Tree.GetRoot, Space, Level);
+end;
+
+procedure Indent(Tree: TElement; const Space: string; Level: Integer);
+var
+  Indentations: TStringArray;
+  I: Integer;
+
+  procedure IndentChildren(Elem: TElement; ALevel: Integer);
+  var
+    ChildLevel, K: Integer;
+    ChildIndentation: string;
+    Child: TElement;
+  begin
+    ChildLevel := ALevel + 1;
+    if ChildLevel <= High(Indentations) then
+      ChildIndentation := Indentations[ChildLevel]
+    else
+    begin
+      ChildIndentation := Indentations[ALevel] + Space;
+      SetLength(Indentations, Length(Indentations) + 1);
+      Indentations[High(Indentations)] := ChildIndentation;
+    end;
+    if (Elem.FText.S = '') or (Trim(Elem.FText.S) = '') then
+      Elem.Text := ChildIndentation;
+    Child := nil;
+    for K := 0 to Elem.FCount - 1 do
+    begin
+      Child := Elem.FChildren[K];
+      if Child.FCount > 0 then
+        IndentChildren(Child, ChildLevel);
+      if (Child.FTail.S = '') or (Trim(Child.FTail.S) = '') then
+        Child.Tail := ChildIndentation;
+    end;
+    if Trim(Child.FTail.S) = '' then
+      Child.Tail := Indentations[ALevel];
+  end;
+
+begin
+  if Level < 0 then
+    raise EPyValueError.Create(
+      'Initial indentation level must be >= 0, got ' + IntToStr(Level));
+  if Tree.FCount = 0 then
+    Exit;
+  Indentations := nil;
+  SetLength(Indentations, 1);
+  Indentations[0] := #10;
+  for I := 1 to Level do
+    Indentations[0] := Indentations[0] + Space;
+  IndentChildren(Tree, 0);
+end;
+
+function Parse(const FileName: string; AParser: TXMLParser): TElementTree;
+var
+  Source: TBinaryIOBase;
+begin
+  Source := OpenBinary(FileName, 'rb');
+  try
+    Result := Parse(Source, AParser);
+  finally
+    Source.Close;
+    Source.Free;
+  end;
+end;
+
+function Parse(Source: TBinaryIOBase; AParser: TXMLParser): TElementTree;
+var
+  Data: TByteArray;
+  S: RawByteString;
+  R: TElement;
+begin
+  Result := TElementTree.Create;
+  try
+    if AParser = nil then
+      Result.Parse(Source)
+    else
+    begin
+      while True do
+      begin
+        Data := Source.Read(65536);
+        if Length(Data) = 0 then
+          Break;
+        S := '';
+        SetLength(S, Length(Data));
+        System.Move(Data[0], S[1], Length(Data));
+        AParser.FeedBytes(S);
+      end;
+      R := AParser.Close;
+      Result.SetRoot(R);
+      R.Release;
+    end;
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+{ ==== the parser ==== }
+
+function TXmlTarget.Methods: TTargetMethods;
+begin
+  Result := [];
+end;
+
+function TXmlTarget.Start(const ATag: string;
+  const Attrib: TStringArray): TElement;
+begin
+  Result := nil;
+end;
+
+function TXmlTarget.EndTag(const ATag: string): TElement;
+begin
+  Result := nil;
+end;
+
+procedure TXmlTarget.Data(const S: string);
+begin
+end;
+
+function TXmlTarget.Comment(const AText: TXmlStr): TElement;
+begin
+  Result := nil;
+end;
+
+function TXmlTarget.PI(const Target: string;
+  const AText: TXmlStr): TElement;
+begin
+  Result := nil;
+end;
+
+procedure TXmlTarget.StartNs(const Prefix, Uri: string);
+begin
+end;
+
+procedure TXmlTarget.EndNs(const Prefix: string);
+begin
+end;
+
+procedure TXmlTarget.Doctype(const Name: string; const PubId: TXmlStr;
+  const System: string);
+begin
+end;
+
+function TXmlTarget.Close: TElement;
+begin
+  Result := nil;
+end;
+
+{ TreeBuilder }
+
+constructor TTreeBuilder.Create(ElementFactory: TElementFactory;
+  CommentFactory: TCommentFactory; PIFactory: TPIFactory;
+  AInsertComments: Boolean; AInsertPIs: Boolean);
+begin
+  inherited Create;
+  FMade := TList.Create;
+  FCommentFactory := CommentFactory;
+  InsertComments := AInsertComments;
+  FPIFactory := PIFactory;
+  InsertPIs := AInsertPIs;
+  FFactory := ElementFactory;
+end;
+
+destructor TTreeBuilder.Destroy;
 var
   I: Integer;
 begin
-  if IncludeSelf and StepTagMatches(Elem, StepTag,
-    NsNames, NsValues) then
-  begin
-    SetLength(OutList, Length(OutList) + 1);
-    OutList[High(OutList)] := Elem;
-  end;
-  for I := 0 to Elem.Len - 1 do
-    CollectDescendants(Elem.ChildAt(I), OutList, StepTag,
-      NsNames, NsValues, True);
+  for I := 0 to FMade.Count - 1 do
+    TElement(FMade[I]).Release;
+  FMade.Free;
+  inherited Destroy;
 end;
 
-function ApplyPredicates(Candidates: TElementArray;
-  const Step: TPathStep;
-  const NsNames, NsValues: TStringArray): TElementArray;
-var
-  I, J, P: Integer;
-  Pred: TPredicate;
-  ChildFound: Boolean;
-  Filtered: TElementArray;
+function TTreeBuilder.Methods: TTargetMethods;
 begin
-  Result := Candidates;
-  for P := 0 to High(Step.Preds) do
+  Result := [tmStart, tmEnd, tmData, tmComment, tmPI, tmClose];
+end;
+
+procedure TTreeBuilder.Made(E: TElement);
+begin
+  FMade.Add(E);
+end;
+
+function TTreeBuilder.Close: TElement;
+begin
+  if Length(FElem) <> 0 then
+    raise EPyAssertionError.Create('missing end tags');
+  if FRoot = nil then
+    raise EPyAssertionError.Create('missing toplevel element');
+  FRoot.AddRef;
+  Result := FRoot;
+end;
+
+procedure TTreeBuilder.Flush;
+var
+  AText, P: string;
+begin
+  if Length(FData) > 0 then
   begin
-    Pred := Step.Preds[P];
-    if Pred.Kind = pkPosition then
+    if FLast <> nil then
     begin
-      if (Pred.Position >= 1) and
-        (Pred.Position <= Length(Result)) then
+      AText := '';
+      for P in FData do
+        AText := AText + P;
+      if FTail then
       begin
-        Filtered := nil;
-        SetLength(Filtered, 1);
-        Filtered[0] := Result[Pred.Position - 1];
-        Result := Filtered;
+        if FLast.FTail.Has then
+          raise EPyAssertionError.Create('internal error (tail)');
+        FLast.Tail := AText;
       end
       else
-        Result := nil;
+      begin
+        if FLast.FText.Has then
+          raise EPyAssertionError.Create('internal error (text)');
+        FLast.Text := AText;
+      end;
+    end;
+    FData := nil;
+  end;
+end;
+
+procedure TTreeBuilder.Data(const S: string);
+begin
+  SetLength(FData, Length(FData) + 1);
+  FData[High(FData)] := S;
+end;
+
+function TTreeBuilder.Start(const ATag: string;
+  const Attrib: TStringArray): TElement;
+var
+  Elem: TElement;
+begin
+  Flush;
+  if Assigned(FFactory) then
+    Elem := FFactory(ATag, Attrib)
+  else
+    Elem := TElement.Create(ATag, Attrib);
+  Made(Elem);
+  FLast := Elem;
+  if Length(FElem) > 0 then
+    FElem[High(FElem)].Append(Elem)
+  else if FRoot = nil then
+    FRoot := Elem;
+  SetLength(FElem, Length(FElem) + 1);
+  FElem[High(FElem)] := Elem;
+  FTail := False;
+  Result := Elem;
+end;
+
+function TTreeBuilder.EndTag(const ATag: string): TElement;
+begin
+  Flush;
+  FLast := FElem[High(FElem)];
+  SetLength(FElem, Length(FElem) - 1);
+  if not TagEquals(FLast, ATag) then
+    raise EPyAssertionError.Create('end tag mismatch (expected ' +
+      FLast.FTag + ', got ' + ATag + ')');
+  FTail := True;
+  Result := FLast;
+end;
+
+function TTreeBuilder.HandleSingle(E: TElement; Insert: Boolean): TElement;
+begin
+  Made(E);
+  if Insert then
+  begin
+    Flush;
+    FLast := E;
+    if Length(FElem) > 0 then
+      FElem[High(FElem)].Append(E);
+    FTail := True;
+  end;
+  Result := E;
+end;
+
+function TTreeBuilder.Comment(const AText: TXmlStr): TElement;
+var
+  E: TElement;
+begin
+  if Assigned(FCommentFactory) then
+    E := FCommentFactory(AText)
+  else
+  begin
+    E := TElement.CreateKind(ekComment);
+    E.TextValue := AText;
+  end;
+  Result := HandleSingle(E, InsertComments);
+end;
+
+function TTreeBuilder.PI(const Target: string;
+  const AText: TXmlStr): TElement;
+var
+  E: TElement;
+begin
+  if Assigned(FPIFactory) then
+    E := FPIFactory(Target, AText)
+  else
+    E := ProcessingInstruction(Target, AText.S);
+  Result := HandleSingle(E, InsertPIs);
+end;
+
+{ the event queue }
+
+destructor TEventQueue.Destroy;
+var
+  I: Integer;
+begin
+  for I := FHead to FCount - 1 do
+    FItems[I].Error.Free;
+  inherited Destroy;
+end;
+
+procedure TEventQueue.Append(const Ev: TEtEvent);
+begin
+  if FCount >= Length(FItems) then
+    SetLength(FItems, FCount * 2 + 8);
+  FItems[FCount] := Ev;
+  Inc(FCount);
+end;
+
+procedure TEventQueue.AppendError(E: Exception);
+var
+  Ev: TEtEvent;
+begin
+  Ev.Event := '';
+  Ev.Elem := nil;
+  Ev.Prefix := '';
+  Ev.Uri := '';
+  Ev.Error := E;
+  Append(Ev);
+end;
+
+function TEventQueue.PopLeft(out Ev: TEtEvent): Boolean;
+var
+  E: Exception;
+begin
+  if FHead >= FCount then
+  begin
+    FHead := 0;
+    FCount := 0;
+    Exit(False);
+  end;
+  Ev := FItems[FHead];
+  E := Ev.Error;
+  Ev.Error := nil;
+  FItems[FHead].Error := nil;
+  Inc(FHead);
+  if E <> nil then
+    raise E;
+  Result := True;
+end;
+
+function TEventQueue.Count: Integer;
+begin
+  Result := FCount - FHead;
+end;
+
+{ XMLParser }
+
+constructor TXMLParser.Create(Target: TXmlTarget);
+begin
+  Create(Target, #0);
+end;
+
+constructor TXMLParser.Create(Target: TXmlTarget; const Encoding: string);
+var
+  M: TTargetMethods;
+  Major, Minor, Micro: Integer;
+begin
+  inherited Create;
+  if Encoding = #0 then
+    FParser := TExpatParser.CreateParser('', False, '}', True)
+  else
+    FParser := TExpatParser.CreateParser(Encoding, True, '}', True);
+  if Target = nil then
+  begin
+    Target := TTreeBuilder.Create;
+    FOwnsTarget := True;
+  end;
+  FTarget := Target;
+  FNames := TNameMap.Create;
+  FKeep := TList.Create;
+  FParser.DefaultHandlerExpand := @HDefault;
+  M := Target.Methods;
+  if tmStart in M then
+    FParser.StartElementHandler := @HStart;
+  if tmEnd in M then
+    FParser.EndElementHandler := @HEnd;
+  if tmStartNs in M then
+    FParser.StartNamespaceDeclHandler := @HStartNs;
+  if tmEndNs in M then
+    FParser.EndNamespaceDeclHandler := @HEndNs;
+  if tmData in M then
+    FParser.CharacterDataHandler := @HData;
+  if tmComment in M then
+    FParser.CommentHandler := @HComment;
+  if tmPI in M then
+    FParser.ProcessingInstructionHandler := @HPI;
+  FParser.BufferText := True;
+  FParser.OrderedAttributes := True;
+  FInDoctype := False;
+  VersionInfo(Major, Minor, Micro);
+  FVersion := Format('Expat %d.%d.%d', [Major, Minor, Micro]);
+end;
+
+destructor TXMLParser.Destroy;
+begin
+  FParser.Free;
+  if FOwnsTarget then
+    FTarget.Free;
+  FNames.Free;
+  FKeep.Free;
+  inherited Destroy;
+end;
+
+procedure TXMLParser.NeedParser;
+begin
+  if FParser = nil then
+    raise EPyAttributeError.Create(
+      '''XMLParser'' object has no attribute ''parser''');
+end;
+
+procedure TXMLParser.Push(const Event: string; E: TElement;
+  const Prefix: string; const Uri: string);
+var
+  Ev: TEtEvent;
+begin
+  Ev.Event := Event;
+  Ev.Elem := E;
+  Ev.Prefix := Prefix;
+  Ev.Uri := Uri;
+  Ev.Error := nil;
+  if E <> nil then
+  begin
+    E.AddRef;
+    FKeep.Add(E);
+  end;
+  FQueue.Append(Ev);
+end;
+
+procedure TXMLParser.SetEvents(Queue: TEventQueue;
+  const EventsToReport: array of string);
+var
+  Name: string;
+begin
+  FQueue := Queue;
+  for Name in EventsToReport do
+    if Name = 'start' then
+    begin
+      FParser.OrderedAttributes := True;
+      FEvStart := Name;
+      FParser.StartElementHandler := @EvStart;
+    end
+    else if Name = 'end' then
+    begin
+      FEvEnd := Name;
+      FParser.EndElementHandler := @EvEnd;
+    end
+    else if Name = 'start-ns' then
+    begin
+      FEvStartNs := Name;
+      FParser.StartNamespaceDeclHandler := @EvStartNs;
+    end
+    else if Name = 'end-ns' then
+    begin
+      FEvEndNs := Name;
+      FParser.EndNamespaceDeclHandler := @EvEndNs;
+    end
+    else if Name = 'comment' then
+    begin
+      FEvComment := Name;
+      FParser.CommentHandler := @EvComment;
+    end
+    else if Name = 'pi' then
+    begin
+      FEvPI := Name;
+      FParser.ProcessingInstructionHandler := @EvPI;
+    end
+    else
+      raise EPyValueError.Create('unknown event ' + PythonReprStr(Name));
+end;
+
+function TXMLParser.FixName(const Key: string): string;
+begin
+  if TNameMap(FNames).TryGetValue(Key, Result) then
+    Exit;
+  Result := Key;
+  if System.Pos('}', Result) > 0 then
+    Result := '{' + Result;
+  TNameMap(FNames).Add(Key, Result);
+end;
+
+function TXMLParser.DoStart(const Name: string;
+  const Attrs: TStringArray): TElement;
+var
+  Attrib: TStringArray;
+  I, J, N: Integer;
+  K: string;
+  Found: Boolean;
+begin
+  Attrib := nil;
+  N := 0;
+  I := 0;
+  while I < High(Attrs) do
+  begin
+    K := FixName(Attrs[I]);
+    Found := False;
+    J := 0;
+    while J < N do
+    begin
+      if Attrib[J] = K then
+      begin
+        Attrib[J + 1] := Attrs[I + 1];
+        Found := True;
+        Break;
+      end;
+      Inc(J, 2);
+    end;
+    if not Found then
+    begin
+      SetLength(Attrib, N + 2);
+      Attrib[N] := K;
+      Attrib[N + 1] := Attrs[I + 1];
+      Inc(N, 2);
+    end;
+    Inc(I, 2);
+  end;
+  Result := FTarget.Start(FixName(Name), Attrib);
+end;
+
+procedure TXMLParser.HStart(const Name: string; const Attrs: TStringArray);
+begin
+  DoStart(Name, Attrs);
+end;
+
+procedure TXMLParser.HEnd(const Name: string);
+begin
+  FTarget.EndTag(FixName(Name));
+end;
+
+procedure TXMLParser.HStartNs(const Prefix, Uri: TXmlStr);
+begin
+  FTarget.StartNs(Prefix.S, Uri.S);
+end;
+
+procedure TXMLParser.HEndNs(const Prefix: TXmlStr);
+begin
+  FTarget.EndNs(Prefix.S);
+end;
+
+procedure TXMLParser.HData(const S: string);
+begin
+  FTarget.Data(S);
+end;
+
+procedure TXMLParser.HComment(const AData: TXmlStr);
+begin
+  FTarget.Comment(AData);
+end;
+
+procedure TXMLParser.HPI(const Target: string; const AData: TXmlStr);
+begin
+  FTarget.PI(Target, AData);
+end;
+
+procedure TXMLParser.EvStart(const Name: string; const Attrs: TStringArray);
+begin
+  Push(FEvStart, DoStart(Name, Attrs));
+end;
+
+procedure TXMLParser.EvEnd(const Name: string);
+begin
+  Push(FEvEnd, FTarget.EndTag(FixName(Name)));
+end;
+
+procedure TXMLParser.EvStartNs(const Prefix, Uri: TXmlStr);
+begin
+  if tmStartNs in FTarget.Methods then
+    FTarget.StartNs(Prefix.S, Uri.S);
+  Push(FEvStartNs, nil, Prefix.S, Uri.S);
+end;
+
+procedure TXMLParser.EvEndNs(const Prefix: TXmlStr);
+begin
+  if tmEndNs in FTarget.Methods then
+    FTarget.EndNs(Prefix.S);
+  Push(FEvEndNs, nil);
+end;
+
+procedure TXMLParser.EvComment(const AData: TXmlStr);
+begin
+  Push(FEvComment, FTarget.Comment(AData));
+end;
+
+procedure TXMLParser.EvPI(const Target: string; const AData: TXmlStr);
+begin
+  Push(FEvPI, FTarget.PI(Target, AData));
+end;
+
+procedure TXMLParser.SetEntity(const Name, Value: string);
+var
+  I: Integer;
+begin
+  for I := 0 to High(FEntityNames) do
+    if FEntityNames[I] = Name then
+    begin
+      FEntityValues[I] := Value;
+      Exit;
+    end;
+  SetLength(FEntityNames, Length(FEntityNames) + 1);
+  SetLength(FEntityValues, Length(FEntityValues) + 1);
+  FEntityNames[High(FEntityNames)] := Name;
+  FEntityValues[High(FEntityValues)] := Value;
+end;
+
+procedure TXMLParser.HDefault(const S: string);
+var
+  Prefix, AText, Name, AType, System_: string;
+  PubId: TXmlStr;
+  I, N: Integer;
+  Err: EExpatError;
+begin
+  Prefix := System.Copy(S, 1, 1);
+  if Prefix = '&' then
+  begin
+    if not (tmData in FTarget.Methods) then
+      Exit;
+    Name := System.Copy(S, 2, Length(S) - 2);
+    for I := 0 to High(FEntityNames) do
+      if FEntityNames[I] = Name then
+      begin
+        FTarget.Data(FEntityValues[I]);
+        Exit;
+      end;
+    Err := EExpatError.Create(Format('undefined entity %s: line %d, column %d',
+      [S, FParser.ErrorLineNumber, FParser.ErrorColumnNumber]));
+    Err.Code := 11;
+    Err.Lineno := FParser.ErrorLineNumber;
+    Err.Offset := FParser.ErrorColumnNumber;
+    raise Err;
+  end
+  else if (Prefix = '<') and (System.Copy(S, 1, 9) = '<!DOCTYPE') then
+  begin
+    FDoctype := nil;
+    FInDoctype := True;
+  end
+  else if FInDoctype then
+  begin
+    if Prefix = '>' then
+    begin
+      FDoctype := nil;
+      FInDoctype := False;
+      Exit;
+    end;
+    AText := Trim(S);
+    if AText = '' then
+      Exit;
+    SetLength(FDoctype, Length(FDoctype) + 1);
+    FDoctype[High(FDoctype)] := AText;
+    N := Length(FDoctype);
+    if N > 2 then
+    begin
+      AType := FDoctype[1];
+      if (AType = 'PUBLIC') and (N = 4) then
+      begin
+        Name := FDoctype[0];
+        PubId := SomeStr(FDoctype[2]);
+        if PubId.S <> '' then
+          PubId.S := System.Copy(PubId.S, 2, Length(PubId.S) - 2);
+        System_ := FDoctype[3];
+      end
+      else if (AType = 'SYSTEM') and (N = 3) then
+      begin
+        Name := FDoctype[0];
+        System_ := FDoctype[2];
+        PubId := NoneStr;
+      end
+      else
+        Exit;
+      if tmDoctype in FTarget.Methods then
+        FTarget.Doctype(Name, PubId, System.Copy(System_, 2,
+          Length(System_) - 2));
+      FDoctype := nil;
+      FInDoctype := False;
+    end;
+  end;
+end;
+
+procedure RaiseParseError(V: EExpatError);
+var
+  Err: EParseError;
+begin
+  Err := EParseError.Create(V.Message);
+  Err.Code := V.Code;
+  Err.Line := V.Lineno;
+  Err.Column := V.Offset;
+  raise Err;
+end;
+
+procedure TXMLParser.Feed(const Data: string);
+begin
+  NeedParser;
+  try
+    FParser.Parse(Data, False);
+  except
+    on V: EExpatError do
+      RaiseParseError(V);
+  end;
+end;
+
+procedure TXMLParser.FeedBytes(const Data: RawByteString);
+begin
+  NeedParser;
+  try
+    FParser.ParseBytes(Data, False);
+  except
+    on V: EExpatError do
+      RaiseParseError(V);
+  end;
+end;
+
+function TXMLParser.Close: TElement;
+begin
+  Result := nil;
+  NeedParser;
+  try
+    try
+      FParser.ParseBytes('', True);
+    except
+      on V: EExpatError do
+        RaiseParseError(V);
+    end;
+    if tmClose in FTarget.Methods then
+      Result := FTarget.Close;
+  finally
+    { del self.parser, self._parser; del self.target, self._target }
+    FreeAndNil(FParser);
+    if FOwnsTarget then
+      FreeAndNil(FTarget)
+    else
+      FTarget := nil;
+  end;
+end;
+
+procedure TXMLParser.Flush;
+var
+  WasEnabled: Boolean;
+begin
+  NeedParser;
+  WasEnabled := FParser.GetReparseDeferralEnabled;
+  try
+    try
+      FParser.SetReparseDeferralEnabled(False);
+      FParser.ParseBytes('', False);
+    except
+      on V: EExpatError do
+        RaiseParseError(V);
+    end;
+  finally
+    FParser.SetReparseDeferralEnabled(WasEnabled);
+  end;
+end;
+
+{ XMLPullParser }
+
+constructor TXMLPullParser.Create;
+begin
+  Create(['end']);
+end;
+
+constructor TXMLPullParser.Create(const Events: array of string;
+  AParser: TXMLParser);
+begin
+  inherited Create;
+  FQueue := TEventQueue.Create;
+  if AParser = nil then
+  begin
+    AParser := TXMLParser.Create(TTreeBuilder.Create);
+    AParser.FOwnsTarget := True;
+    FOwnsParser := True;
+  end;
+  FParser := AParser;
+  if Length(Events) = 0 then
+    FParser.SetEvents(FQueue, ['end'])
+  else
+    FParser.SetEvents(FQueue, Events);
+end;
+
+destructor TXMLPullParser.Destroy;
+var
+  Keep: TList;
+  I: Integer;
+begin
+  Keep := nil;
+  if FParser <> nil then
+  begin
+    Keep := FParser.FKeep;
+    FParser.FKeep := nil;
+    if FOwnsParser then
+      FParser.Free;
+  end;
+  FRoot.Release;
+  if Keep <> nil then
+  begin
+    for I := 0 to Keep.Count - 1 do
+      TElement(Keep[I]).Release;
+    Keep.Free;
+  end;
+  FQueue.Free;
+  inherited Destroy;
+end;
+
+procedure TXMLPullParser.Feed(const Data: string);
+begin
+  if FRoot <> nil then
+    raise EPyValueError.Create('feed() called after end of stream');
+  if Data <> '' then
+    try
+      FParser.Feed(Data);
+    except
+      on E: ESyntaxError do
+        FQueue.AppendError(Exception(AcquireExceptionObject));
+    end;
+end;
+
+procedure TXMLPullParser.FeedBytes(const Data: RawByteString);
+begin
+  if FRoot <> nil then
+    raise EPyValueError.Create('feed() called after end of stream');
+  if Data <> '' then
+    try
+      FParser.FeedBytes(Data);
+    except
+      on E: ESyntaxError do
+        FQueue.AppendError(Exception(AcquireExceptionObject));
+    end;
+end;
+
+function TXMLPullParser.CloseAndReturnRoot: TElement;
+begin
+  if FRoot <> nil then
+    raise EPyAttributeError.Create(
+      '''NoneType'' object has no attribute ''close''');
+  FRoot := FParser.Close;
+  Result := FRoot;
+end;
+
+procedure TXMLPullParser.Close;
+begin
+  CloseAndReturnRoot;
+end;
+
+function TXMLPullParser.ReadEvent(out Ev: TEtEvent): Boolean;
+begin
+  Result := FQueue.PopLeft(Ev);
+end;
+
+procedure TXMLPullParser.Flush;
+begin
+  if FRoot <> nil then
+    raise EPyValueError.Create('flush() called after end of stream');
+  FParser.Flush;
+end;
+
+{ iterparse }
+
+constructor TIterParse.Create(const FileName: string;
+  const Events: array of string; AParser: TXMLParser);
+begin
+  FPull := TXMLPullParser.Create(Events, AParser);
+  FSource := OpenBinary(FileName, 'rb');
+  FCloseSource := True;
+end;
+
+constructor TIterParse.Create(Source: TBinaryIOBase;
+  const Events: array of string; AParser: TXMLParser);
+begin
+  FPull := TXMLPullParser.Create(Events, AParser);
+  FSource := Source;
+  FCloseSource := False;
+end;
+
+destructor TIterParse.Destroy;
+begin
+  if FCloseSource and (FSource <> nil) then
+  begin
+    FSource.Close;
+    FSource.Free;
+  end;
+  FPull.Free;
+  inherited Destroy;
+end;
+
+function TIterParse.Next(out Ev: TEtEvent): Boolean;
+var
+  Data: TByteArray;
+  S: RawByteString;
+  R: TElement;
+begin
+  while True do
+  begin
+    if FPull.ReadEvent(Ev) then
+      Exit(True);
+    if FDone then
+    begin
+      if FCloseSource and (FSource <> nil) then
+      begin
+        FSource.Close;
+        FreeAndNil(FSource);
+      end;
+      Exit(False);
+    end;
+    Data := FSource.Read(16 * 1024);
+    if Length(Data) = 0 then
+    begin
+      R := FPull.CloseAndReturnRoot;
+      FDone := True;
+      FRoot := R;
       Continue;
     end;
-    Filtered := nil;
-    for I := 0 to High(Result) do
-    begin
-      ChildFound := False;
-      case Pred.Kind of
-        pkAttrExists:
-          ChildFound := Result[I].AttribHas(Pred.AttrName);
-        pkAttrEq:
-          ChildFound :=
-            Result[I].AttribGet(Pred.AttrName) =
-            Pred.AttrValue;
-        pkChildExists:
-          begin
-            ChildFound := False;
-            for J := 0 to Result[I].Len - 1 do
-              if StepTagMatches(Result[I].ChildAt(J),
-                Pred.ChildTag, NsNames, NsValues) then
-                ChildFound := True;
-          end;
-      else
-        ChildFound := True;
-      end;
-      if ChildFound then
-      begin
-        SetLength(Filtered, Length(Filtered) + 1);
-        Filtered[High(Filtered)] := Result[I];
-      end;
-    end;
-    Result := Filtered;
+    S := '';
+    SetLength(S, Length(Data));
+    System.Move(Data[0], S[1], Length(Data));
+    FPull.FeedBytes(S);
   end;
 end;
 
-function TElement.FindAllPathNs(const Path: string;
-  const NsNames, NsValues: TStringArray): TElementArray;
+{ ==== C14N 2.0 ==== }
+
 var
-  Steps: TPathSteps;
-  Current, Next, Cands, Group: TElementArray;
-  C, I, K: Integer;
-  Step: TPathStep;
+  LooksLikePrefixNameRe: TRePattern;
+
+function LooksLikePrefixName(const S: string): Boolean;
+var
+  M: TReMatch;
 begin
-  ParsePathSteps(Path, Steps);
-  Current := nil;
-  SetLength(Current, 1);
-  Current[0] := Self;
-  for I := 0 to High(Steps) do
+  if LooksLikePrefixNameRe = nil then
+    LooksLikePrefixNameRe := ReCompile('^\w+:\w+$', RE_UNICODE);
+  M := LooksLikePrefixNameRe.Match(S);
+  Result := M <> nil;
+  M.Free;
+end;
+
+function EscapeCdataC14N(const Text: string): string;
+begin
+  Result := EscapeCdata(Text);
+  if System.Pos(#13, Result) > 0 then
+    Result := StringReplace(Result, #13, '&#xD;', [rfReplaceAll]);
+end;
+
+function EscapeAttribC14N(const Text: string): string;
+begin
+  Result := Text;
+  if System.Pos('&', Result) > 0 then
+    Result := StringReplace(Result, '&', '&amp;', [rfReplaceAll]);
+  if System.Pos('<', Result) > 0 then
+    Result := StringReplace(Result, '<', '&lt;', [rfReplaceAll]);
+  if System.Pos('"', Result) > 0 then
+    Result := StringReplace(Result, '"', '&quot;', [rfReplaceAll]);
+  if System.Pos(#9, Result) > 0 then
+    Result := StringReplace(Result, #9, '&#x9;', [rfReplaceAll]);
+  if System.Pos(#10, Result) > 0 then
+    Result := StringReplace(Result, #10, '&#xA;', [rfReplaceAll]);
+  if System.Pos(#13, Result) > 0 then
+    Result := StringReplace(Result, #13, '&#xD;', [rfReplaceAll]);
+end;
+
+function InList(const L: TStringArray; const S: string): Boolean;
+var
+  X: string;
+begin
+  for X in L do
+    if X = S then
+      Exit(True);
+  Result := False;
+end;
+
+function C14NOptions: TC14NOptions;
+begin
+  Result.WithComments := False;
+  Result.StripText := False;
+  Result.RewritePrefixes := False;
+  Result.QNameAwareTags := nil;
+  Result.QNameAwareAttrs := nil;
+  Result.ExcludeAttrs := nil;
+  Result.ExcludeTags := nil;
+end;
+
+procedure NsAppend(var L: TNsList; const Uri, Prefix: string);
+begin
+  SetLength(L, Length(L) + 1);
+  L[High(L)].Uri := Uri;
+  L[High(L)].Prefix := Prefix;
+end;
+
+constructor TC14NWriterTarget.Create(Write: TC14NWrite;
+  const Options: TC14NOptions);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FWrite := Write;
+  FData := nil;
+  FWithComments := Options.WithComments;
+  FStripText := Options.StripText;
+  FExcludeAttrs := System.Copy(Options.ExcludeAttrs);
+  FExcludeTags := System.Copy(Options.ExcludeTags);
+  FRewritePrefixes := Options.RewritePrefixes;
+  FQNameAwareTags := System.Copy(Options.QNameAwareTags);
+  FQNameAwareAttrs := System.Copy(Options.QNameAwareAttrs);
+  { Stack with globally and newly declared namespaces as (uri, prefix)
+    pairs. }
+  SetLength(FDeclaredNsStack, 1);
+  NsAppend(FDeclaredNsStack[0], 'http://www.w3.org/XML/1998/namespace',
+    'xml');
+  { Stack with user declared namespace prefixes as (uri, prefix) pairs. }
+  FNsStack := nil;
+  if not FRewritePrefixes then
   begin
-    Step := Steps[I];
-    Next := nil;
-    if Step.IsEmptyStep then
-    begin
-      Current := nil;
-      Break;
-    end;
-    for C := 0 to High(Current) do
-    begin
-      Cands := nil;
-      if Step.IsSelf then
-      begin
-        SetLength(Cands, 1);
-        Cands[0] := Current[C];
-      end
-      else if Step.Descendant then
-        CollectDescendants(Current[C], Cands, Step.Tag,
-          NsNames, NsValues, False)
-      else
-      begin
-        for K := 0 to Current[C].Len - 1 do
-          if StepTagMatches(Current[C].ChildAt(K), Step.Tag,
-            NsNames, NsValues) then
-          begin
-            SetLength(Cands, Length(Cands) + 1);
-            Cands[High(Cands)] := Current[C].ChildAt(K);
-          end;
-      end;
-      Group := ApplyPredicates(Cands, Step, NsNames, NsValues);
-      if Length(Group) > 0 then
-      begin
-        SetLength(Next, Length(Next) + Length(Group));
-        Move(Group[0], Next[Length(Next) - Length(Group)],
-          Length(Group) * SizeOf(TElement));
-      end;
-    end;
-    Current := Next;
+    SetLength(FNsStack, 1);
+    for I := 0 to High(NsUris) do
+      NsAppend(FNsStack[0], NsUris[I], NsPrefixes[I]);
   end;
-  Result := Current;
+  SetLength(FNsStack, Length(FNsStack) + 1);
+  FPrefixUris := nil;
+  FPrefixNames := nil;
+  SetLength(FPreserveSpace, 1);
+  FPreserveSpace[0] := False;
+  FPending := False;
+  FRootSeen := False;
+  FRootDone := False;
+  FIgnoredDepth := 0;
 end;
 
-function TElement.FindAllPath(const Path: string): TElementArray;
-var
-  Empty: TStringArray;
+function TC14NWriterTarget.Methods: TTargetMethods;
 begin
-  Empty := nil;
-  Result := FindAllPathNs(Path, Empty, Empty);
+  Result := [tmData, tmStartNs, tmStart, tmEnd, tmComment, tmPI];
 end;
 
-function TElement.FindPathNs(const Path: string;
-  const NsNames, NsValues: TStringArray): TElement;
+function TC14NWriterTarget.ResolvePrefixName(
+  const PrefixedName: string): string;
+var
+  Prefix, Name: string;
+  P, I, J: Integer;
+begin
+  P := System.Pos(':', PrefixedName);
+  Prefix := System.Copy(PrefixedName, 1, P - 1);
+  Name := System.Copy(PrefixedName, P + 1, MaxInt);
+  for I := High(FNsStack) downto 0 do
+    for J := 0 to High(FNsStack[I]) do
+      if FNsStack[I][J].Prefix = Prefix then
+        Exit('{' + FNsStack[I][J].Uri + '}' + Name);
+  raise EPyValueError.Create('Prefix ' + Prefix + ' of QName "' +
+    PrefixedName + '" is not declared in scope');
+end;
+
+procedure TC14NWriterTarget.QName(const AQName: string;
+  out Full, ATag, Uri: string);
+var
+  Seen: TStringArray;
+  I, J, K: Integer;
+  Prefix: string;
+  Found: Boolean;
+begin
+  if System.Copy(AQName, 1, 1) = '{' then
+  begin
+    K := 0;
+    for I := Length(AQName) downto 2 do
+      if AQName[I] = '}' then
+      begin
+        K := I;
+        Break;
+      end;
+    if K = 0 then
+      raise EPyValueError.Create(
+        'not enough values to unpack (expected 2, got 1)');
+    Uri := System.Copy(AQName, 2, K - 2);
+    ATag := System.Copy(AQName, K + 1, MaxInt);
+  end
+  else
+  begin
+    Uri := '';
+    ATag := AQName;
+  end;
+  Seen := nil;
+  for I := High(FDeclaredNsStack) downto 0 do
+    for J := 0 to High(FDeclaredNsStack[I]) do
+    begin
+      Prefix := FDeclaredNsStack[I][J].Prefix;
+      if (FDeclaredNsStack[I][J].Uri = Uri) and not InList(Seen, Prefix) then
+      begin
+        if Prefix <> '' then
+          Full := Prefix + ':' + ATag
+        else
+          Full := ATag;
+        Exit;
+      end;
+      SetLength(Seen, Length(Seen) + 1);
+      Seen[High(Seen)] := Prefix;
+    end;
+  { Not declared yet => add new declaration. }
+  if FRewritePrefixes then
+  begin
+    Found := False;
+    for I := 0 to High(FPrefixUris) do
+      if FPrefixUris[I] = Uri then
+      begin
+        Prefix := FPrefixNames[I];
+        Found := True;
+      end;
+    if not Found then
+    begin
+      Prefix := 'n' + IntToStr(Length(FPrefixUris));
+      SetLength(FPrefixUris, Length(FPrefixUris) + 1);
+      SetLength(FPrefixNames, Length(FPrefixNames) + 1);
+      FPrefixUris[High(FPrefixUris)] := Uri;
+      FPrefixNames[High(FPrefixNames)] := Prefix;
+    end;
+    NsAppend(FDeclaredNsStack[High(FDeclaredNsStack)], Uri, Prefix);
+    Full := Prefix + ':' + ATag;
+    Exit;
+  end;
+  if (Uri = '') and not InList(Seen, '') then
+  begin
+    { No default namespace declared => no prefix needed. }
+    Full := ATag;
+    Exit;
+  end;
+  for I := High(FNsStack) downto 0 do
+    for J := 0 to High(FNsStack[I]) do
+      if FNsStack[I][J].Uri = Uri then
+      begin
+        Prefix := FNsStack[I][J].Prefix;
+        NsAppend(FDeclaredNsStack[High(FDeclaredNsStack)], Uri, Prefix);
+        if Prefix <> '' then
+          Full := Prefix + ':' + ATag
+        else
+          Full := ATag;
+        Exit;
+      end;
+  if Uri = '' then
+  begin
+    { As soon as a default namespace is defined, anything that has no
+      namespace (and thus, no prefix) goes there. }
+    Full := ATag;
+    Exit;
+  end;
+  raise EPyValueError.Create('Namespace "' + Uri +
+    '" is not declared in scope');
+end;
+
+procedure TC14NWriterTarget.Data(const S: string);
+begin
+  if FIgnoredDepth = 0 then
+  begin
+    SetLength(FData, Length(FData) + 1);
+    FData[High(FData)] := S;
+  end;
+end;
+
+procedure TC14NWriterTarget.Flush;
+var
+  AData, P: string;
+  QNameText: TXmlStr;
+begin
+  AData := '';
+  for P in FData do
+    AData := AData + P;
+  FData := nil;
+  if FStripText and not FPreserveSpace[High(FPreserveSpace)] then
+    AData := Trim(AData);
+  if FPending then
+  begin
+    FPending := False;
+    if (AData <> '') and LooksLikePrefixName(AData) then
+      QNameText := SomeStr(AData)
+    else
+      QNameText := NoneStr;
+    DoStart(FPendingTag, FPendingAttrs, FPendingNs, QNameText);
+    if QNameText.Has then
+      Exit;
+  end;
+  if (AData <> '') and FRootSeen then
+    FWrite(EscapeCdataC14N(AData));
+end;
+
+procedure TC14NWriterTarget.StartNs(const Prefix, Uri: string);
+begin
+  if FIgnoredDepth > 0 then
+    Exit;
+  { we may have to resolve qnames in text content }
+  if Length(FData) > 0 then
+    Flush;
+  NsAppend(FNsStack[High(FNsStack)], Uri, Prefix);
+end;
+
+function TC14NWriterTarget.Start(const ATag: string;
+  const Attrib: TStringArray): TElement;
+begin
+  Result := nil;
+  if (FExcludeTags <> nil) and ((FIgnoredDepth > 0) or
+    InList(FExcludeTags, ATag)) then
+  begin
+    Inc(FIgnoredDepth);
+    Exit;
+  end;
+  if Length(FData) > 0 then
+    Flush;
+  SetLength(FDeclaredNsStack, Length(FDeclaredNsStack) + 1);
+  if (FQNameAwareTags <> nil) and InList(FQNameAwareTags, ATag) then
+  begin
+    { Need to parse text first to see if it requires a prefix
+      declaration. }
+    FPending := True;
+    FPendingTag := ATag;
+    FPendingAttrs := System.Copy(Attrib);
+    FPendingNs := High(FDeclaredNsStack);
+    Exit;
+  end;
+  DoStart(ATag, Attrib, High(FDeclaredNsStack), NoneStr);
+end;
+
+// sorted(..., key=lambda n: n.split('}', 1))
+function SplitKeyLess(const A, B: string): Boolean;
+var
+  PA, PB: Integer;
+  A1, A2, B1, B2: string;
+  HasA2, HasB2: Boolean;
+begin
+  PA := System.Pos('}', A);
+  PB := System.Pos('}', B);
+  HasA2 := PA > 0;
+  HasB2 := PB > 0;
+  if HasA2 then
+  begin
+    A1 := System.Copy(A, 1, PA - 1);
+    A2 := System.Copy(A, PA + 1, MaxInt);
+  end
+  else
+    A1 := A;
+  if HasB2 then
+  begin
+    B1 := System.Copy(B, 1, PB - 1);
+    B2 := System.Copy(B, PB + 1, MaxInt);
+  end
+  else
+    B1 := B;
+  if A1 <> B1 then
+    Exit(A1 < B1);
+  if not HasA2 then
+    Exit(HasB2);
+  if not HasB2 then
+    Exit(False);
+  Result := A2 < B2;
+end;
+
+procedure TC14NWriterTarget.DoStart(const ATag: string;
+  const AttrsIn: TStringArray; NewNs: Integer; const QNameText: TXmlStr);
+var
+  Attrs: TStringArray;
+  QNames: TStringArray;
+  ResolvedFrom, ResolvedTo: TStringArray;
+  Parsed, ParsedTag, ParsedUri: TStringArray;
+  QAttrs: TStringArray;
+  HasQAttrs: Boolean;
+  AttrK, AttrV: TStringArray;
+  I, J, N: Integer;
+  K, V, T, Q, Full, PTag, PUri, Space: string;
+  Line: string;
+
+  procedure AddQName(const S: string);
+  begin
+    if not InList(QNames, S) then
+    begin
+      SetLength(QNames, Length(QNames) + 1);
+      QNames[High(QNames)] := S;
+    end;
+  end;
+
+  function ParsedIndex(const S: string): Integer;
+  var
+    X: Integer;
+  begin
+    for X := 0 to High(QNames) do
+      if QNames[X] = S then
+        Exit(X);
+    raise EPyKeyError.Create(PythonReprStr(S));
+  end;
+
+  function Resolved(const S: string; out R: string): Boolean;
+  var
+    X: Integer;
+  begin
+    for X := 0 to High(ResolvedFrom) do
+      if ResolvedFrom[X] = S then
+      begin
+        R := ResolvedTo[X];
+        Exit(True);
+      end;
+    Result := False;
+  end;
+
+  procedure AddResolved(const S, R: string);
+  var
+    Dummy: string;
+  begin
+    if Resolved(S, Dummy) then
+      Exit;
+    SetLength(ResolvedFrom, Length(ResolvedFrom) + 1);
+    SetLength(ResolvedTo, Length(ResolvedTo) + 1);
+    ResolvedFrom[High(ResolvedFrom)] := S;
+    ResolvedTo[High(ResolvedTo)] := R;
+  end;
+
+begin
+  Attrs := nil;
+  if (FExcludeAttrs <> nil) and (Length(AttrsIn) > 0) then
+  begin
+    I := 0;
+    while I < High(AttrsIn) do
+    begin
+      if not InList(FExcludeAttrs, AttrsIn[I]) then
+      begin
+        SetLength(Attrs, Length(Attrs) + 2);
+        Attrs[High(Attrs) - 1] := AttrsIn[I];
+        Attrs[High(Attrs)] := AttrsIn[I + 1];
+      end;
+      Inc(I, 2);
+    end;
+  end
+  else
+    Attrs := System.Copy(AttrsIn);
+  QNames := nil;
+  AddQName(ATag);
+  I := 0;
+  while I < High(Attrs) do
+  begin
+    AddQName(Attrs[I]);
+    Inc(I, 2);
+  end;
+  ResolvedFrom := nil;
+  ResolvedTo := nil;
+  if QNameText.Has then
+  begin
+    Q := ResolvePrefixName(QNameText.S);
+    AddResolved(QNameText.S, Q);
+    AddQName(Q);
+  end;
+  HasQAttrs := False;
+  QAttrs := nil;
+  if (FQNameAwareAttrs <> nil) and (Length(Attrs) > 0) then
+  begin
+    I := 0;
+    while I < High(Attrs) do
+    begin
+      if InList(FQNameAwareAttrs, Attrs[I]) then
+      begin
+        SetLength(QAttrs, Length(QAttrs) + 1);
+        QAttrs[High(QAttrs)] := Attrs[I];
+      end;
+      Inc(I, 2);
+    end;
+    if Length(QAttrs) > 0 then
+    begin
+      HasQAttrs := True;
+      for K in QAttrs do
+      begin
+        I := 0;
+        V := '';
+        while I < High(Attrs) do
+        begin
+          if Attrs[I] = K then
+            V := Attrs[I + 1];
+          Inc(I, 2);
+        end;
+        if LooksLikePrefixName(V) then
+        begin
+          Q := ResolvePrefixName(V);
+          AddResolved(V, Q);
+          AddQName(Q);
+        end;
+      end;
+    end;
+  end;
+  // parsed_qnames = {n: parse_qname(n) for n in sorted(qnames, ...)}
+  for I := 1 to High(QNames) do
+  begin
+    T := QNames[I];
+    J := I - 1;
+    while (J >= 0) and SplitKeyLess(T, QNames[J]) do
+    begin
+      QNames[J + 1] := QNames[J];
+      Dec(J);
+    end;
+    QNames[J + 1] := T;
+  end;
+  Parsed := nil;
+  ParsedTag := nil;
+  ParsedUri := nil;
+  SetLength(Parsed, Length(QNames));
+  SetLength(ParsedTag, Length(QNames));
+  SetLength(ParsedUri, Length(QNames));
+  for I := 0 to High(QNames) do
+  begin
+    QName(QNames[I], Full, PTag, PUri);
+    Parsed[I] := Full;
+    ParsedTag[I] := PTag;
+    ParsedUri[I] := PUri;
+  end;
+  { new namespace declarations }
+  AttrK := nil;
+  AttrV := nil;
+  N := Length(FDeclaredNsStack[NewNs]);
+  if N > 0 then
+  begin
+    SetLength(AttrK, N);
+    SetLength(AttrV, N);
+    for I := 0 to N - 1 do
+    begin
+      if FDeclaredNsStack[NewNs][I].Prefix <> '' then
+        AttrK[I] := 'xmlns:' + FDeclaredNsStack[NewNs][I].Prefix
+      else
+        AttrK[I] := 'xmlns';
+      AttrV[I] := FDeclaredNsStack[NewNs][I].Uri;
+    end;
+    { attr_list.sort() }
+    for I := 1 to N - 1 do
+    begin
+      K := AttrK[I];
+      V := AttrV[I];
+      J := I - 1;
+      while (J >= 0) and ((AttrK[J] > K) or ((AttrK[J] = K) and
+        (AttrV[J] > V))) do
+      begin
+        AttrK[J + 1] := AttrK[J];
+        AttrV[J + 1] := AttrV[J];
+        Dec(J);
+      end;
+      AttrK[J + 1] := K;
+      AttrV[J + 1] := V;
+    end;
+  end;
+  if Length(Attrs) > 0 then
+  begin
+    { sorted(attrs.items()) }
+    I := 2;
+    while I < High(Attrs) do
+    begin
+      K := Attrs[I];
+      V := Attrs[I + 1];
+      J := I - 2;
+      while (J >= 0) and (Attrs[J] > K) do
+      begin
+        Attrs[J + 2] := Attrs[J];
+        Attrs[J + 3] := Attrs[J + 1];
+        Dec(J, 2);
+      end;
+      Attrs[J + 2] := K;
+      Attrs[J + 3] := V;
+      Inc(I, 2);
+    end;
+    I := 0;
+    while I < High(Attrs) do
+    begin
+      K := Attrs[I];
+      V := Attrs[I + 1];
+      if HasQAttrs and InList(QAttrs, K) and Resolved(V, Q) then
+        V := Parsed[ParsedIndex(Q)];
+      J := ParsedIndex(K);
+      SetLength(AttrK, Length(AttrK) + 1);
+      SetLength(AttrV, Length(AttrV) + 1);
+      if ParsedUri[J] <> '' then
+        AttrK[High(AttrK)] := Parsed[J]
+      else
+        AttrK[High(AttrK)] := ParsedTag[J];
+      AttrV[High(AttrV)] := V;
+      Inc(I, 2);
+    end;
+  end;
+  { Honour xml:space attributes. }
+  Space := '';
+  I := 0;
+  while I < High(Attrs) do
+  begin
+    if Attrs[I] = '{http://www.w3.org/XML/1998/namespace}space' then
+      Space := Attrs[I + 1];
+    Inc(I, 2);
+  end;
+  SetLength(FPreserveSpace, Length(FPreserveSpace) + 1);
+  if Space <> '' then
+    FPreserveSpace[High(FPreserveSpace)] := Space = 'preserve'
+  else
+    FPreserveSpace[High(FPreserveSpace)] :=
+      FPreserveSpace[High(FPreserveSpace) - 1];
+  { Write the tag. }
+  FWrite('<' + Parsed[ParsedIndex(ATag)]);
+  if Length(AttrK) > 0 then
+  begin
+    Line := '';
+    for I := 0 to High(AttrK) do
+      Line := Line + ' ' + AttrK[I] + '="' + EscapeAttribC14N(AttrV[I]) +
+        '"';
+    FWrite(Line);
+  end;
+  FWrite('>');
+  { Write the resolved qname text content. }
+  if QNameText.Has then
+  begin
+    Resolved(QNameText.S, Q);
+    FWrite(EscapeCdataC14N(Parsed[ParsedIndex(Q)]));
+  end;
+  FRootSeen := True;
+  SetLength(FNsStack, Length(FNsStack) + 1);
+end;
+
+function TC14NWriterTarget.EndTag(const ATag: string): TElement;
+var
+  Full, T, U: string;
+begin
+  Result := nil;
+  if FIgnoredDepth > 0 then
+  begin
+    Dec(FIgnoredDepth);
+    Exit;
+  end;
+  if Length(FData) > 0 then
+    Flush;
+  QName(ATag, Full, T, U);
+  FWrite('</' + Full + '>');
+  SetLength(FPreserveSpace, Length(FPreserveSpace) - 1);
+  FRootDone := Length(FPreserveSpace) = 1;
+  SetLength(FDeclaredNsStack, Length(FDeclaredNsStack) - 1);
+  SetLength(FNsStack, Length(FNsStack) - 1);
+end;
+
+function TC14NWriterTarget.Comment(const AText: TXmlStr): TElement;
+begin
+  Result := nil;
+  if not FWithComments then
+    Exit;
+  if FIgnoredDepth > 0 then
+    Exit;
+  if FRootDone then
+    FWrite(#10)
+  else if FRootSeen and (Length(FData) > 0) then
+    Flush;
+  FWrite('<!--' + EscapeCdataC14N(AText.S) + '-->');
+  if not FRootSeen then
+    FWrite(#10);
+end;
+
+function TC14NWriterTarget.PI(const Target: string;
+  const AText: TXmlStr): TElement;
+begin
+  Result := nil;
+  if FIgnoredDepth > 0 then
+    Exit;
+  if FRootDone then
+    FWrite(#10)
+  else if FRootSeen and (Length(FData) > 0) then
+    Flush;
+  if AText.S <> '' then
+    FWrite('<?' + Target + ' ' + EscapeCdataC14N(AText.S) + '?>')
+  else
+    FWrite('<?' + Target + '?>');
+  if not FRootSeen then
+    FWrite(#10);
+end;
+
+type
+  TC14NSink = class
+    Output: TTextIOBase;
+    Text: string;
+    procedure Write(const S: string);
+  end;
+
+procedure TC14NSink.Write(const S: string);
+begin
+  if Output <> nil then
+    Output.Write(S)
+  else
+    Text := Text + S;
+end;
+
+function Canonicalize(const XmlData: string;
+  const Options: TC14NOptions): string;
+begin
+  Result := Canonicalize(XmlData, Options, nil);
+end;
+
+function Canonicalize(const XmlData: string; const Options: TC14NOptions;
+  Output: TTextIOBase): string;
+var
+  Sink: TC14NSink;
+  Target: TC14NWriterTarget;
+  P: TXMLParser;
+begin
+  Sink := TC14NSink.Create;
+  Sink.Output := Output;
+  Target := TC14NWriterTarget.Create(@Sink.Write, Options);
+  P := TXMLParser.Create(Target);
+  try
+    P.Feed(XmlData);
+    P.Close;
+    Result := Sink.Text;
+  finally
+    P.Free;
+    Target.Free;
+    Sink.Free;
+  end;
+end;
+
+function CanonicalizeFile(const FileName: string;
+  const Options: TC14NOptions; Output: TTextIOBase): string;
+var
+  Sink: TC14NSink;
+  Target: TC14NWriterTarget;
+  P: TXMLParser;
+  Tree: TElementTree;
+begin
+  Sink := TC14NSink.Create;
+  Sink.Output := Output;
+  Target := TC14NWriterTarget.Create(@Sink.Write, Options);
+  P := TXMLParser.Create(Target);
+  try
+    Tree := Parse(FileName, P);
+    Tree.Free;
+    Result := Sink.Text;
+  finally
+    P.Free;
+    Target.Free;
+    Sink.Free;
+  end;
+end;
+
+{ ==== the functions ==== }
+
+function XML(const Text: string; AParser: TXMLParser): TElement;
+var
+  P: TXMLParser;
+begin
+  P := AParser;
+  if P = nil then
+    P := TXMLParser.Create;
+  try
+    P.Feed(Text);
+    Result := P.Close;
+  finally
+    if AParser = nil then
+      P.Free;
+  end;
+end;
+
+function XMLBytes(const Text: RawByteString; AParser: TXMLParser): TElement;
+var
+  P: TXMLParser;
+begin
+  P := AParser;
+  if P = nil then
+    P := TXMLParser.Create;
+  try
+    P.FeedBytes(Text);
+    Result := P.Close;
+  finally
+    if AParser = nil then
+      P.Free;
+  end;
+end;
+
+function FromString(const Text: string; AParser: TXMLParser): TElement;
+begin
+  Result := XML(Text, AParser);
+end;
+
+function XMLID(const Text: string; out Ids: TStringArray;
+  out IdElements: TElementArray; AParser: TXMLParser): TElement;
 var
   All: TElementArray;
+  E: TElement;
+  Id: string;
+  I: Integer;
+  Found: Boolean;
 begin
-  All := FindAllPathNs(Path, NsNames, NsValues);
-  if Length(All) = 0 then
-    Result := nil
-  else
-    Result := All[0];
+  Result := XML(Text, AParser);
+  Ids := nil;
+  IdElements := nil;
+  All := Result.Iter;
+  for E in All do
+  begin
+    Id := E.Get('id');
+    if Id <> '' then
+    begin
+      Found := False;
+      for I := 0 to High(Ids) do
+        if Ids[I] = Id then
+        begin
+          IdElements[I] := E;
+          Found := True;
+        end;
+      if not Found then
+      begin
+        SetLength(Ids, Length(Ids) + 1);
+        SetLength(IdElements, Length(IdElements) + 1);
+        Ids[High(Ids)] := Id;
+        IdElements[High(IdElements)] := E;
+      end;
+    end;
+  end;
 end;
 
-function TElement.FindPath(const Path: string): TElement;
+function FromStringList(const Sequence: array of string;
+  AParser: TXMLParser): TElement;
 var
-  Empty: TStringArray;
+  P: TXMLParser;
+  T: string;
 begin
-  Empty := nil;
-  Result := FindPathNs(Path, Empty, Empty);
+  P := AParser;
+  if P = nil then
+    P := TXMLParser.Create;
+  try
+    for T in Sequence do
+      P.Feed(T);
+    Result := P.Close;
+  finally
+    if AParser = nil then
+      P.Free;
+  end;
 end;
 
-function TElement.FindText(const Path: string;
-  const Default: string = ''): string;
-var
-  Found: TElement;
-begin
-  Found := FindPath(Path);
-  if Found = nil then
-    Result := Default
-  else
-    Result := Found.Text;
-end;
-
-function TElement.IterAll(const TagFilter: string = '*'): TElementArray;
-var
-  Empty: TStringArray;
-begin
-  Empty := nil;
-  Result := nil;
-  CollectDescendants(Self, Result, TagFilter, Empty, Empty, True);
-end;
-
+initialization
+  InitNamespaceMap;
+finalization
+  LooksLikePrefixNameRe.Free;
 end.

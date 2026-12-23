@@ -36,6 +36,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/EmailAddr/EmailAddr \
     units/fpc/Encodings/Encodings \
     units/fpc/Enum/Enum \
+    units/fpc/Expat/Expat \
     units/fpc/FileCmp/FileCmp \
     units/fpc/FileInput/FileInput \
     units/fpc/FnMatch/FnMatch \
@@ -77,6 +78,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Mailbox/Mailbox \
     units/fpc/MathX/MathX \
     units/fpc/Mimetypes/Mimetypes \
+    units/fpc/Minidom/Minidom \
     units/fpc/Mmap/Mmap \
     units/fpc/Multiprocessing/Multiprocessing \
     units/fpc/NDArray/NDArray \
@@ -96,8 +98,10 @@ units=units/fpc/Abc/Abc \
     units/fpc/Platform/Platform \
     units/fpc/PlistLib/PlistLib \
     units/fpc/Poplib/Poplib \
+    units/fpc/PullDom/PullDom \
     units/fpc/PyErrors/PyErrors \
     units/fpc/PyIO/PyIO \
+    units/fpc/PyObjects/PyObjects \
     units/fpc/PyOperator/PyOperator \
     units/fpc/PyTypes/PyTypes \
     units/fpc/Quopri/Quopri \
@@ -108,6 +112,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Re/ReTables \
     units/fpc/Re/ReVM \
     units/fpc/ReprLib/ReprLib \
+    units/fpc/Sax/Sax \
     units/fpc/Sched/Sched \
     units/fpc/Secrets/Secrets \
     units/fpc/Selectors/Select \
@@ -138,6 +143,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/TextWrap/TextWrap \
     units/fpc/Threading/Threading \
     units/fpc/TimeIt/TimeIt \
+    units/fpc/Tokenize/Tokenize \
     units/fpc/TomlLib/TomlLib \
     units/fpc/Traceback/Traceback \
     units/fpc/Typing/Typing \
@@ -197,6 +203,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/EmailAddr \
     -Fu./units/fpc/Encodings \
     -Fu./units/fpc/Enum \
+    -Fu./units/fpc/Expat \
     -Fu./units/fpc/FileCmp \
     -Fu./units/fpc/FileInput \
     -Fu./units/fpc/FnMatch \
@@ -236,6 +243,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Mailbox \
     -Fu./units/fpc/MathX \
     -Fu./units/fpc/Mimetypes \
+    -Fu./units/fpc/Minidom \
     -Fu./units/fpc/Mmap \
     -Fu./units/fpc/Multiprocessing \
     -Fu./units/fpc/NDArray \
@@ -254,14 +262,17 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Platform \
     -Fu./units/fpc/PlistLib \
     -Fu./units/fpc/Poplib \
+    -Fu./units/fpc/PullDom \
     -Fu./units/fpc/PyErrors \
     -Fu./units/fpc/PyIO \
+    -Fu./units/fpc/PyObjects \
     -Fu./units/fpc/PyOperator \
     -Fu./units/fpc/PyTypes \
     -Fu./units/fpc/Quopri \
     -Fu./units/fpc/RandomX \
     -Fu./units/fpc/Re \
     -Fu./units/fpc/ReprLib \
+    -Fu./units/fpc/Sax \
     -Fu./units/fpc/Sched \
     -Fu./units/fpc/Secrets \
     -Fu./units/fpc/Selectors \
@@ -291,6 +302,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/TextWrap \
     -Fu./units/fpc/Threading \
     -Fu./units/fpc/TimeIt \
+    -Fu./units/fpc/Tokenize \
     -Fu./units/fpc/TomlLib \
     -Fu./units/fpc/Traceback \
     -Fu./units/fpc/Typing \
@@ -313,6 +325,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/extras/TorchX \
     -Fu./units/extras/WebServerX \
     -Fu./units/extras/YamlX \
+    -Fu$(UNITSDIR)/fcl-base \
     -Fu$(UNITSDIR)/fcl-image \
     -Fu$(UNITSDIR)/fcl-process \
     -Fu$(UNITSDIR)/fcl-web \

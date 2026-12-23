@@ -8,7 +8,10 @@ program test_Ast;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, Json, Ast;
+  SysUtils, Classes, PyTypes, PyErrors, Json, StringX, TestKit, ServerKit,
+  Ast;
+
+{$I ast_goldens.inc}
 
 type
   TJsonValueArray = array of TJsonValue;
@@ -61,6 +64,519 @@ begin
     EOffset := ESyntaxError(E).Offset;
   end;
 end;
+
+{ ---- the steps of src/ast_goldens.py, with the answers of CPython ---- }
+
+function StripAddress(const S: string): string;
+var
+  P, Q: Integer;
+begin
+  Result := S;
+  repeat
+    P := Pos(' at 0x', Result);
+    if P = 0 then
+      Break;
+    Q := P + 6;
+    while (Q <= Length(Result)) and
+      (Result[Q] in ['0'..'9', 'a'..'f']) do
+      Inc(Q);
+    Delete(Result, P, Q - P);
+  until False;
+end;
+
+function ErrorText(E: Exception): string;
+begin
+  if E is ESyntaxError then
+    Result := Format('SyntaxError: %s @%d:%d', [ESyntaxError(E).Msg,
+      ESyntaxError(E).Lineno, ESyntaxError(E).Offset])
+  else if E is EPyError then
+    Result := EPyError(E).PyName + ': ' + E.Message
+  else
+    Result := E.ClassName + ': ' + E.Message;
+  Result := StripAddress(Result);
+end;
+
+{ the node at a path of fields and list indexes joined with dots }
+function At(const Tree: TJsonValue; const Path: string): TJsonValue;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  Result := Tree;
+  if Path = '' then
+    Exit;
+  Parts := Path.Split(['.']);
+  for I := 0 to High(Parts) do
+    if Parts[I][1] in ['0'..'9'] then
+      Result := Result.Items[StrToInt(Parts[I])]
+    else
+      Result := AstGetField(Result, Parts[I]);
+end;
+
+function ReprOf(const V: TJsonValue): string;
+var
+  I: Integer;
+begin
+  if AstIsNode(V) then
+    Exit(AstNodeType(V));
+  case V.Kind of
+    jkNull: Result := 'None';
+    jkBool:
+      if V.BoolValue then Result := 'True' else Result := 'False';
+    jkString: Result := PythonReprStr(V.StringValue);
+    jkArray:
+      begin
+        Result := '[';
+        for I := 0 to High(V.Items) do
+        begin
+          if I > 0 then
+            Result := Result + ', ';
+          Result := Result + ReprOf(V.Items[I]);
+        end;
+        Result := Result + ']';
+      end;
+  else
+    Result := AstLiteralRepr(V);
+  end;
+end;
+
+{ a field's value as the generator formats it; the value of a Constant
+  is a Python value, which literal_eval gives }
+function FieldText(const Node: TJsonValue; const Name: string;
+  const V: TJsonValue): string;
+begin
+  if (AstNodeType(Node) = 'Constant') and (Name = 'value') then
+    Result := AstLiteralRepr(AstLiteralEvalNode(Node))
+  else
+    Result := ReprOf(V);
+end;
+
+function DumpWith(const Node: TJsonValue; const Opts: string): string;
+var
+  Parts: TStringArray;
+  I: Integer;
+  Annotate, Attrs, HasIndent: Boolean;
+  Indent: string;
+begin
+  Annotate := True;
+  Attrs := False;
+  HasIndent := False;
+  Indent := '';
+  if Opts <> '' then
+  begin
+    Parts := Opts.Split([',']);
+    for I := 0 to High(Parts) do
+      if Parts[I] = 'a' then
+        Attrs := True
+      else if Parts[I] = 'n' then
+        Annotate := False
+      else if Parts[I] = 'it' then
+      begin
+        HasIndent := True;
+        Indent := #9;
+      end
+      else if Parts[I][1] = 'i' then
+      begin
+        HasIndent := True;
+        Indent := StringOfChar(' ', StrToInt(Copy(Parts[I], 2, 9)));
+      end;
+  end;
+  Result := AstDumpOpts(Node, Annotate, Attrs, Indent, HasIndent);
+end;
+
+function DumpA(const Node: TJsonValue): string;
+begin
+  Result := AstDumpOpts(Node, True, True, '', False);
+end;
+
+function NodeNames(const Nodes: TAstNodeArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Nodes) do
+  begin
+    if I > 0 then
+      Result := Result + ' ';
+    Result := Result + AstNodeType(Nodes[I]);
+  end;
+end;
+
+type
+  { the visitors and transformers of the generator }
+  TRecorder = class(TAstNodeVisitor)
+  public
+    Kind, Seen: string;
+    procedure Add(const S: string);
+  published
+    function visit_Name(const Node: TJsonValue): TJsonValue;
+    function visit_FunctionDef(const Node: TJsonValue): TJsonValue;
+  end;
+
+  TLegacy = class(TAstNodeVisitor)
+  public
+    Seen: string;
+    procedure Add(const Node: TJsonValue; const Name: string);
+  published
+    function visit_Num(const Node: TJsonValue): TJsonValue;
+    function visit_Str(const Node: TJsonValue): TJsonValue;
+    function visit_NameConstant(const Node: TJsonValue): TJsonValue;
+    function visit_Bytes(const Node: TJsonValue): TJsonValue;
+    function visit_Ellipsis(const Node: TJsonValue): TJsonValue;
+  end;
+
+  TAll = class(TAstNodeVisitor)
+  public
+    Seen: string;
+    function GenericVisit(const Node: TJsonValue): TJsonValue; override;
+  end;
+
+  TUpper = class(TAstNodeTransformer)
+  published
+    function visit_Name(const Node: TJsonValue): TJsonValue;
+  end;
+
+  TDropExpr = class(TAstNodeTransformer)
+  published
+    function visit_Expr(const Node: TJsonValue): TJsonValue;
+  end;
+
+  TSplitAssign = class(TAstNodeTransformer)
+  published
+    function visit_Assign(const Node: TJsonValue): TJsonValue;
+  end;
+
+  TAddOne = class(TAstNodeTransformer)
+  published
+    function visit_Constant(const Node: TJsonValue): TJsonValue; override;
+  end;
+
+  TDropCall = class(TAstNodeTransformer)
+  published
+    function visit_Return(const Node: TJsonValue): TJsonValue;
+    function visit_Call(const Node: TJsonValue): TJsonValue;
+  end;
+
+procedure TRecorder.Add(const S: string);
+begin
+  if Seen <> '' then
+    Seen := Seen + ' ';
+  Seen := Seen + S;
+end;
+
+function TRecorder.visit_Name(const Node: TJsonValue): TJsonValue;
+begin
+  Add('Name:' + AstGetField(Node, 'id').StringValue);
+  if Kind = 'deep' then
+    GenericVisit(Node);
+  Result := JsonNull;
+end;
+
+function TRecorder.visit_FunctionDef(const Node: TJsonValue): TJsonValue;
+begin
+  Add('def:' + AstGetField(Node, 'name').StringValue);
+  if Kind <> 'shallow' then
+    GenericVisit(Node);
+  Result := JsonNull;
+end;
+
+procedure TLegacy.Add(const Node: TJsonValue; const Name: string);
+begin
+  if Seen <> '' then
+    Seen := Seen + ' ';
+  Seen := Seen + Name;
+  if Name <> 'Ellipsis' then
+    Seen := Seen + ':' + AstLiteralRepr(AstLiteralEvalNode(Node));
+end;
+
+function TLegacy.visit_Num(const Node: TJsonValue): TJsonValue;
+begin
+  Add(Node, 'Num');
+  Result := JsonNull;
+end;
+
+function TLegacy.visit_Str(const Node: TJsonValue): TJsonValue;
+begin
+  Add(Node, 'Str');
+  Result := JsonNull;
+end;
+
+function TLegacy.visit_NameConstant(const Node: TJsonValue): TJsonValue;
+begin
+  Add(Node, 'NameConstant');
+  Result := JsonNull;
+end;
+
+function TLegacy.visit_Bytes(const Node: TJsonValue): TJsonValue;
+begin
+  Add(Node, 'Bytes');
+  Result := JsonNull;
+end;
+
+function TLegacy.visit_Ellipsis(const Node: TJsonValue): TJsonValue;
+begin
+  Add(Node, 'Ellipsis');
+  Result := JsonNull;
+end;
+
+function TAll.GenericVisit(const Node: TJsonValue): TJsonValue;
+begin
+  if Seen <> '' then
+    Seen := Seen + ' ';
+  Seen := Seen + AstNodeType(Node);
+  Result := inherited GenericVisit(Node);
+end;
+
+function TUpper.visit_Name(const Node: TJsonValue): TJsonValue;
+begin
+  Result := Node;
+  AstSetField(Result, 'id',
+    JsonString(UpperCase(AstGetField(Node, 'id').StringValue)));
+end;
+
+function TDropExpr.visit_Expr(const Node: TJsonValue): TJsonValue;
+begin
+  Result := JsonNull;
+end;
+
+function TSplitAssign.visit_Assign(const Node: TJsonValue): TJsonValue;
+begin
+  Result := JsonArray([Node, AstNew('Expr', [],
+    ['value'], [AstNew('Name', [], ['id', 'ctx'],
+    [JsonString('after'), AstNew('Load', [])])])]);
+end;
+
+function TAddOne.visit_Constant(const Node: TJsonValue): TJsonValue;
+var
+  V: TJsonValue;
+begin
+  V := AstGetField(Node, 'value');
+  if (V.Kind = jkNumber) and V.IsInt and
+    not AstHasField(Node, '_ckind') then
+    Result := AstNew('Constant', [], ['value'], [JsonInt(V.IntValue + 1)])
+  else
+    Result := Node;
+end;
+
+function TDropCall.visit_Return(const Node: TJsonValue): TJsonValue;
+begin
+  Result := GenericVisit(Node);
+end;
+
+function TDropCall.visit_Call(const Node: TJsonValue): TJsonValue;
+begin
+  Result := JsonNull;
+end;
+
+{ fix_missing_locations is tried on trees whose nodes lost their
+  positions; the nodes are records that share their arrays, so the
+  positions go by building the changed path anew }
+function NoPos(const Node: TJsonValue): TJsonValue;
+const
+  POS_NAMES: array[0..3] of string = ('lineno', 'col_offset',
+    'end_lineno', 'end_col_offset');
+var
+  I: Integer;
+begin
+  Result := Node;
+  for I := 0 to High(POS_NAMES) do
+    if AstHasField(Result, POS_NAMES[I]) then
+      AstDelField(Result, POS_NAMES[I]);
+end;
+
+function StripAt(const Node: TJsonValue; const Parts: TStringArray;
+  Level: Integer): TJsonValue;
+var
+  K: Integer;
+begin
+  if Level > High(Parts) then
+    Exit(NoPos(Node));
+  Result := Node;
+  if Parts[Level][1] in ['0'..'9'] then
+  begin
+    K := StrToInt(Parts[Level]);
+    Result.Items := Copy(Result.Items);
+    Result.Items[K] := StripAt(Result.Items[K], Parts, Level + 1);
+  end
+  else
+    AstSetField(Result, Parts[Level], StripAt(AstGetField(Result,
+      Parts[Level]), Parts, Level + 1));
+end;
+
+function StripAll(const V: TJsonValue): TJsonValue;
+var
+  Names: TStringArray;
+  Values: TAstNodeArray;
+  I: Integer;
+begin
+  Result := V;
+  if V.Kind = jkArray then
+  begin
+    Result.Items := Copy(V.Items);
+    for I := 0 to High(Result.Items) do
+      Result.Items[I] := StripAll(Result.Items[I]);
+  end
+  else if AstIsNode(V) then
+  begin
+    Result := NoPos(V);
+    AstIterFields(V, Names, Values);
+    for I := 0 to High(Names) do
+      if (Values[I].Kind = jkArray) or AstIsNode(Values[I]) then
+        AstSetField(Result, Names[I], StripAll(Values[I]));
+  end;
+end;
+
+function Step(const Verb: string; const A: TStringArray): string;
+var
+  Tree, N, Nw: TJsonValue;
+  Found: Boolean;
+  S: string;
+  I: Integer;
+  Names, Paths: TStringArray;
+  Values: TAstNodeArray;
+  Pos: array of TJsonValue;
+  V: TAstNodeVisitor;
+begin
+  Result := '';
+  if Verb = 'parse' then
+    Result := DumpWith(AstParse(KitArg(A, 2), KitArg(A, 0)), KitArg(A, 1))
+  else if Verb = 'unparse' then
+    Result := AstUnparse(AstParse(KitArg(A, 1), KitArg(A, 0)))
+  else if Verb = 'leval' then
+    Result := AstLiteralRepr(AstLiteralEval(KitArg(A, 0)), True)
+  else if Verb = 'levalnode' then
+    Result := AstLiteralRepr(AstLiteralEvalNode(
+      At(AstParse(KitArg(A, 0)), KitArg(A, 1))), True)
+  else if Verb = 'doc' then
+  begin
+    S := AstGetDocstring(At(AstParse(KitArg(A, 0)), KitArg(A, 1)),
+      KitArg(A, 2) = '1', Found);
+    if Found then
+      Result := PythonReprStr(S)
+    else
+      Result := 'None';
+  end
+  else if Verb = 'cleandoc' then
+    Result := PythonReprStr(InspectCleandoc(KitArg(A, 0)))
+  else if Verb = 'seg' then
+  begin
+    S := AstGetSourceSegment(KitArg(A, 0),
+      At(AstParse(KitArg(A, 0)), KitArg(A, 1)), KitArg(A, 2) = '1', Found);
+    if Found then
+      Result := PythonReprStr(S)
+    else
+      Result := 'None';
+  end
+  else if Verb = 'walk' then
+    Result := NodeNames(AstWalk(AstParse(KitArg(A, 0))))
+  else if Verb = 'children' then
+    Result := NodeNames(AstIterChildNodes(
+      At(AstParse(KitArg(A, 0)), KitArg(A, 1))))
+  else if Verb = 'fields' then
+  begin
+    N := At(AstParse(KitArg(A, 0)), KitArg(A, 1));
+    AstIterFields(N, Names, Values);
+    for I := 0 to High(Names) do
+    begin
+      if I > 0 then
+        Result := Result + ', ';
+      Result := Result + Names[I] + '=' + FieldText(N, Names[I], Values[I]);
+    end;
+  end
+  else if Verb = 'getattr' then
+  begin
+    N := At(AstParse(KitArg(A, 0)), KitArg(A, 1));
+    Result := FieldText(N, KitArg(A, 2), AstGetField(N, KitArg(A, 2)));
+  end
+  else if Verb = 'fixloc' then
+  begin
+    Tree := AstParse(KitArg(A, 0));
+    if KitArg(A, 1) = '*' then
+      Tree := StripAll(Tree)
+    else
+    begin
+      Paths := KitArg(A, 1).Split([',']);
+      for I := 0 to High(Paths) do
+        if Paths[I] <> '' then
+          Tree := StripAt(Tree, Paths[I].Split(['.']), 0)
+        else
+          Tree := NoPos(Tree);
+    end;
+    Result := DumpA(AstFixMissingLocations(Tree));
+  end
+  else if Verb = 'incr' then
+  begin
+    Tree := AstParse(KitArg(A, 0));
+    Result := DumpA(AstIncrementLineno(Tree, StrToInt(KitArg(A, 1))));
+  end
+  else if Verb = 'copyloc' then
+  begin
+    N := At(AstParse(KitArg(A, 0)), KitArg(A, 1));
+    if KitArg(A, 2) = '1' then
+    begin
+      AstSetField(N, 'end_lineno', JsonNull);
+      AstSetField(N, 'end_col_offset', JsonNull);
+    end;
+    Nw := AstNew('Name', [], ['id', 'ctx'],
+      [JsonString('x'), AstNew('Load', [])]);
+    Result := DumpA(AstCopyLocation(Nw, N));
+  end
+  else if Verb = 'new' then
+  begin
+    SetLength(Pos, Length(A) - 1);
+    for I := 1 to High(A) do
+      Pos[I - 1] := JsonString(A[I]);
+    Result := AstDump(AstNew(A[0], Pos));
+  end
+  else if Verb = 'visit' then
+  begin
+    Tree := AstParse(KitArg(A, 0));
+    S := KitArg(A, 1);
+    if S = 'legacy' then
+      V := TLegacy.Create
+    else if S = 'all' then
+      V := TAll.Create
+    else
+    begin
+      V := TRecorder.Create;
+      TRecorder(V).Kind := S;
+    end;
+    try
+      V.Visit(Tree);
+      if V is TLegacy then
+        Result := TLegacy(V).Seen
+      else if V is TAll then
+        Result := TAll(V).Seen
+      else
+        Result := TRecorder(V).Seen;
+    finally
+      V.Free;
+    end;
+  end
+  else if Verb = 'transform' then
+  begin
+    S := KitArg(A, 1);
+    if S = 'upper' then
+      V := TUpper.Create
+    else if S = 'dropexpr' then
+      V := TDropExpr.Create
+    else if S = 'split' then
+      V := TSplitAssign.Create
+    else if S = 'addone' then
+      V := TAddOne.Create
+    else
+      V := TDropCall.Create;
+    try
+      Tree := V.Visit(AstParse(KitArg(A, 0)));
+    finally
+      V.Free;
+    end;
+    Result := AstUnparse(Tree) + #10 + AstDump(Tree);
+  end
+  else
+    raise Exception.Create('unknown verb ' + Verb);
+end;
+
 
 begin
   PassCount := 0;
@@ -243,11 +759,11 @@ begin
     'dump type error');
   ResetCatch;
   try
-    AstParse('x = 1', 'single');
+    AstParse('x = 1', 'bad');
   except
     on E: Exception do Capture(E);
   end;
-  Check(Caught and (EMsg = 'invalid mode: single'),
+  Check(Caught and (EMsg = 'compile() mode must be ''exec'', ''eval'', ''single'' or ''func_type'''),
     'invalid mode');
 
 
@@ -363,6 +879,9 @@ begin
     on E: Exception do Capture(E);
   end;
   Check(Caught and (EMsg + '@' + IntToStr(ELineno) + ':' + IntToStr(EOffset) = 'f-string: expecting ''!'', or '':'', or ''}''@1:12'), 'fstring error s = f''{x = =}''');
+  KitRun(STEPS, @Step, @ErrorText);
+  Inc(PassCount, TestKit.PassCount);
+  Inc(FailCount, TestKit.FailCount);
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

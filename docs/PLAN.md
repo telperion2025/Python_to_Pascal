@@ -1235,6 +1235,57 @@ required before breadth elsewhere but may be revisited when scheduled.
   (src/wsgiref_goldens.py): in-memory handlers, a real server over a
   socket, and CGI in a child that the Pascal runner plays by re-running
   itself.
+- **pyexpat** (2026-12-22): the new unit Expat translates
+  Modules/pyexpat.c over libexpat loaded at run time: the xmlparser with
+  its 22 handlers as method pointers, the character-data buffer,
+  ordered and specified attributes, namespace triplets, Parse, ParseFile,
+  ExpatError, external entity parsers, the unknown-encoding handler over
+  Codecs and Encodings, and the errors and model constants. 231 CPython
+  steps (src/pyexpat_goldens.py). It is the parser that ElementTree is
+  to be retranslated over; xml stays usable until then.
+- **ElementTree** (2026-12-22): ElemTree rewritten as a translation of
+  Lib/xml/etree/ElementTree.py and ElementPath.py over the Expat unit,
+  replacing the behaviour port and its own parser: Element, SubElement,
+  Comment, PI, QName, ElementTree, the xml/html/text serializers with
+  namespaces and encodings through PyIO, tostring(list), dump, indent,
+  parse, iterparse, XMLPullParser, XML, XMLID, fromstringlist,
+  TreeBuilder, XMLParser, C14N 2.0 (canonicalize, C14NWriterTarget)
+  and every ElementPath selector. Elements are reference-counted. 382
+  CPython steps (src/elementtree_goldens.py). xml stays usable:
+  xml.dom.minidom and xml.sax are not ported.
+- **xml.sax** (2026-12-22): the new unit Sax translates Lib/xml/sax
+  (__init__, _exceptions, handler, xmlreader, saxutils, expatreader) over
+  the Expat unit: the handler classes, the SAX exceptions, Locator,
+  InputSource, AttributesImpl and AttributesNSImpl, XMLReader and
+  IncrementalParser, ExpatParser with namespaces, features, properties,
+  the lexical handler, external entities and incremental feed/flush/close,
+  escape/unescape/quoteattr, XMLGenerator, XMLFilterBase,
+  prepare_input_source, parse, parseString and make_parser. 319 CPython
+  steps (src/sax_goldens.py). xml stays usable until xml.dom (minidom,
+  pulldom) is ported.
+- **xml.dom.minidom** (2026-12-23): the new unit Minidom translates
+  Lib/xml/dom (__init__, minicompat, minidom, expatbuilder) over the Expat
+  unit: the DOM exceptions and constants, NodeList, every minidom node
+  class, DOMImplementation, Document with getElementById, importNode and
+  renameNode, toxml/toprettyxml, and parse/parseString through
+  ExpatBuilder and ExpatBuilderNS with the internal subset, entities,
+  notations, ATTLIST types and IDs. 486 CPython steps
+  (src/minidom_goldens.py). xml stays usable until pulldom is ported.
+- **email to solid** (2026-12-23): Email rewritten as a translation of
+  Lib/email in source order, replacing the behaviour port: the compat32
+  layer (errors, charset, header, utils, quoprimime, base64mime,
+  _encoded_words, _policybase, message, feedparser, parser, generator,
+  iterators, encoders) and the modern one (_header_value_parser,
+  headerregistry, contentmanager, policy, MIMEPart and EmailMessage) plus
+  mime/*. 1,492 CPython steps (src/email_goldens.py), plain, checked and
+  leak-free. Adaptations in the unit header and NOTICE.md.
+- **xml to solid** (2026-12-23): the new unit PullDom translates
+  Lib/xml/dom/pulldom.py over the Sax and Minidom units: PullDOM,
+  DOMEventStream with getEvent and expandNode, SAX2DOM, parse and
+  parseString. 52 CPython steps (src/pulldom_goldens.py). With ElemTree,
+  Expat, Sax, Minidom and PullDom the commonly used xml API is present,
+  so xml is relabelled solid. Not ported: xmlbuilder's DOMBuilder
+  (DOM Level 3 LS), parseFragment and domreg.
 - **subprocess to solid** (2026-12-22): Subprocess rewritten as a
   translation of Lib/subprocess.py, replacing the TProcess wrapper: Popen
   with _get_handles/_execute_child for POSIX (fork, then child_exec of
@@ -1319,6 +1370,42 @@ required before breadth elsewhere but may be revisited when scheduled.
   not solid, because Python code runs only in a program that brings an
   interpreter (ImportCompile, ImportExec), and importlib.metadata and
   importlib.resources are missing. No port is experimental any more.
+- **ast to solid** (2026-12-23): Ast now translates all of Lib/ast.py
+  (literal_eval, unparse, visitors and transformers, locations,
+  docstrings, segments) and its parser covers the whole 3.12 grammar
+  in the four modes, with CPython's tokenizer and its common syntax
+  errors; goldens from CPython 3.12. Dbm reads its index as Latin-1
+  again, as dumb.py does.
+- **code to solid** (2026-12-23): Code rewritten as a translation of
+  Lib/code.py and Lib/codeop.py. compile_command decided incompleteness
+  by heuristics; now it follows _maybe_compile over a compile() that has
+  the parser's incomplete-input flags and the compiler's own
+  SyntaxErrors (future.c, symtable.c, compile.c). The consoles run code
+  through an exec hook. Ast gained compile()'s flags, character offsets
+  and the parser gaps that the comparison with CPython found.
+- **tokenize added** (2026-12-23): Tokenize translates Parser/tokenizer.c
+  in the extra-token mode that tokenize.generate_tokens uses, for
+  inspect's getblock. Equal to CPython on the tokens of the whole
+  standard library and on 9,000 broken fragments. Labelled usable:
+  untokenize, tokenize() over bytes and detect_encoding are not ported.
+- **inspect to solid** (2026-12-23): Inspect rewritten as a translation
+  of Lib/inspect.py over a model of Python objects that a module's
+  source builds (functions, classes, methods, descriptors, partials,
+  typing forms, the built-ins with their recorded text signatures).
+  signature() follows _signature_from_callable; getsource uses
+  BlockFinder over Tokenize. 684 steps recorded from CPython 3.12. The
+  old SignatureFromAst / JsonValue-descriptor API is gone; no unit used
+  it. Frames, getmembers and getattr_static stay out.
+- **tokenize to solid** (2026-12-23): Tokenize gains the rest of
+  Lib/tokenize.py (untokenize in full and compat mode, detect_encoding,
+  tokenize over bytes, TokenInfo repr and exact_type) and Lib/token.py.
+  1264 steps recorded from CPython 3.12; untokenize equals CPython in
+  both modes on all 1,081 standard-library files.
+- **PyObjects** (2026-12-23): the model of Python objects that Inspect
+  was written over is now its own unit, so that abc, copy, numbers and
+  the other ports about Python objects can be translated over it. No
+  change of behaviour: Inspect's 684 steps pass over it, and Inspect
+  keeps its earlier names for the model's entry points.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

@@ -988,6 +988,8 @@ begin
     Exc.TypeName := Copy(S.ClassName, 2, MaxInt);
     Exc.Msg := S.Msg;
     Exc.FileName := '<unknown>';
+    if S.Filename <> '' then
+      Exc.FileName := S.Filename;
     Exc.LineNo := S.Lineno;
     Exc.EndLineNo := S.EndLineno;
     Exc.Offset := S.Offset;
