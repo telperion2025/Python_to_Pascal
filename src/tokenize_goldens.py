@@ -20,9 +20,11 @@ The sources are snippets of every kind of token and tokenizer error, and
 fragments of the standard library, some broken at random (a fixed seed)."""
 
 import glob
+import json
 import os
 import random
 import sys
+import token
 import tokenize
 
 import netscript
@@ -82,15 +84,118 @@ def run(parts):
     return '\n'.join(out)
 
 
+def besc(b):
+    """bytes as a netscript argument"""
+    return ''.join(chr(c) if 32 <= c < 127 and c not in b'\\|' else
+                   '\\x%02x' % c for c in b)
+
+
+def blines_of(b):
+    parts, st = [], 0
+    for i, c in enumerate(b):
+        if c == 10:
+            parts.append(b[st:i + 1])
+            st = i + 1
+    if st < len(b):
+        parts.append(b[st:])
+    return parts
+
+
+def from_json(spec):
+    """tokens from [type, string, [row, col], [row, col], line] or
+    [type, string]"""
+    out = []
+    for t in json.loads(spec):
+        if len(t) == 2:
+            out.append(tuple(t))
+        else:
+            out.append(tokenize.TokenInfo(t[0], t[1], tuple(t[2]),
+                                          tuple(t[3]), t[4]))
+    return out
+
+
+def brun(filename, lines):
+    out = []
+    it = iter(lines)
+
+    class Owner:
+        name = filename
+
+        def readline(self):
+            return next(it)
+    readline = Owner().readline if filename else it.__next__
+    try:
+        for t in tokenize.tokenize(readline):
+            out.append('%s|%s|%d,%d|%d,%d|%s' % (
+                tokenize.tok_name[t.type], aesc(t.string), t.start[0],
+                t.start[1], t.end[0], t.end[1], aesc(t.line)))
+    except tokenize.TokenError as e:
+        out.append('TokenError|%s|%d,%d' % (aesc(e.args[0]), e.args[1][0],
+                                            e.args[1][1]))
+    except IndentationError as e:
+        out.append('%s|%s|%d,%d|%s' % (type(e).__name__, aesc(e.msg),
+                                       e.lineno, e.offset, aesc(e.text)))
+    except SyntaxError as e:
+        out.append('%s|%s' % (type(e).__name__, aesc(e.msg)))
+    return '\n'.join(out)
+
+
 class Runner(netscript.Runner):
     def __init__(self):
         super().__init__(None)
+
+    def error(self, e):
+        return '%s: %s' % (type(e).__name__, e)
 
     def do_tokens(self, src=''):
         return run(lines_of(src))
 
     def do_lines(self, *parts):
         return run(list(parts))
+
+    def do_untok(self, src=''):
+        toks = list(tokenize.generate_tokens(iter(lines_of(src)).__next__))
+        full = tokenize.untokenize(toks)
+        compat = tokenize.untokenize((t.type, t.string) for t in toks)
+        return repr(full) + '\n' + repr(compat)
+
+    def do_untokb(self, src=''):
+        b = src.encode('utf-8', 'surrogateescape')
+        toks = list(tokenize.tokenize(iter(blines_of(b)).__next__))
+        full = tokenize.untokenize(toks)
+        compat = tokenize.untokenize((t.type, t.string) for t in toks)
+        return repr(full) + '\n' + repr(compat)
+
+    def do_untokx(self, spec):
+        return repr(tokenize.untokenize(from_json(spec)))
+
+    def do_detect(self, filename='', *parts):
+        it = iter([p.encode('utf-8', 'surrogateescape') for p in parts])
+
+        class Owner:
+            name = filename
+
+            def readline(self):
+                return next(it)
+        readline = Owner().readline if filename else (lambda: next(it))
+        enc, consumed = tokenize.detect_encoding(readline)
+        return '%s %r' % (enc, consumed)
+
+    def do_tokb(self, filename='', *parts):
+        return brun(filename, [p.encode('utf-8', 'surrogateescape') for p in parts])
+
+    def do_exact(self, src=''):
+        toks = tokenize.generate_tokens(iter(lines_of(src)).__next__)
+        return ' '.join(tokenize.tok_name[t.exact_type] for t in toks)
+
+    def do_repr(self, src=''):
+        toks = tokenize.generate_tokens(iter(lines_of(src)).__next__)
+        return '\n'.join(repr(t) for t in toks)
+
+    def do_tokname(self, n):
+        n = int(n)
+        return '%s %s %s %s' % (tokenize.tok_name[n], token.ISTERMINAL(n),
+                                token.ISNONTERMINAL(n), token.ISEOF(n))
 
 
 SNIPPETS = [
@@ -183,6 +288,116 @@ def fragments(seed, n):
     return out
 
 
+def tokenizes(s):
+    try:
+        list(tokenize.generate_tokens(iter(lines_of(s)).__next__))
+        return True
+    except Exception:
+        return False
+
+
+def btokenizes(b):
+    try:
+        list(tokenize.tokenize(iter(blines_of(b)).__next__))
+        return True
+    except Exception:
+        return False
+
+
+# sources for untokenize beyond the snippets: continuations, indents,
+# f-string braces, consecutive strings
+UNTOK = [
+    'x = 1 \\\n  + 2\n', 'x = 1 \\\r\n  + 2\r\n', 'x = (1 \\\n\\\n 2)\n',
+    'if 1:\n    x = 1\n    if 2:\n        y\n    z\n', 'if 1:\n\tx\n\ty\n',
+    'f"{{x}}"\n', 'f"a{{b}}c{d}e"\n', 'f"\\N{BULLET}{x}"\n',
+    'f"\\\\N{x}"\n', "f'''{{\n}}{x}'''\n", 'f"{x:{{y}}}"\n',
+    'f"{{" f"}}"\n', '"a" "b" f"c" f"d" "e"\n', 'f"{ {1:2} }"\n',
+    'x = 1  # c\n# d\n\n', 'def f(a,\n      b):\n    pass\n',
+    'é = "ü"  \\\n  + "€"\n', 'x = \\\n\\\n  1\n',
+    'class C:\n  def f(self):\n    return 1\n\n  x = 2\n',
+    'x\n\x0c\ny\n', 'a = [\n  1,\n  2,\n]\n', 'f"{x}" "{y}"\n',
+    'rf"\\{x}{{"\n', 'f"{x!r}{y=}"\n', 'x = 1 \t\\\n  2\n',
+    'x = "\xa0" \\\n 1\n', 'f"{{\n"\n', "f'''a{{\nb}}{c}\nd'''\n",
+]
+
+# token sequences made by hand: [type, string] for compat mode, or
+# [type, string, [row, col], [row, col], line]
+UNTOKX = [
+    [[1, 'x'], [54, '='], [2, '1'], [4, '\n']],
+    [[1, 'if'], [2, '1'], [55, ':'], [4, '\n'], [5, '    '], [1, 'x'],
+     [4, '\n'], [6, ''], [1, 'y'], [4, '\n'], [0, '']],
+    [[3, "'a'"], [3, "'b'"], [61, "f'"], [63, "'"], [3, "'c'"]],
+    [[61, "f'"], [55, '{'], [55, '{'], [1, 'x'], [55, '}'], [55, '}'],
+     [63, "'"]],
+    [[61, "f'"], [62, 'a{b}c'], [63, "'"]],
+    [[4, '\n'], [5, '  '], [1, 'x'], [4, '\n']],
+    [[67, 'utf-8'], [1, 'x'], [4, '\n']],
+    [[67, 'latin-1'], [3, "'\xe9'"], [4, '\n']],
+    [[67, 'ascii'], [3, "'\xe9'"], [4, '\n']],
+    [[6, '']], [[1, 'x'], [6, '']],
+    [[1, 'x', [1, 0], [1, 1], 'x y\n'], [1, 'y', [1, 2], [1, 3], 'x y\n']],
+    [[1, 'x', [1, 5], [1, 6], ''], [1, 'y', [1, 2], [1, 3], '']],
+    [[1, 'x', [2, 0], [2, 1], ''], [1, 'y', [1, 0], [1, 1], '']],
+    [[1, 'x', [1, 0], [1, 1], 'x \\\n'], [1, 'y', [3, 4], [3, 5], '']],
+    [[1, 'x', [1, 0], [1, 1], 'x\t\\\r\n'], [1, 'y', [2, 0], [2, 1], '']],
+    [[6, '', [1, 0], [1, 0], '']],
+    [[67, 'utf-8', [0, 0], [0, 0], ''], [1, 'x', [1, 0], [1, 1], 'x\n'],
+     [0, '', [2, 0], [2, 0], '']],
+    [[62, '{x', [1, 2], [1, 4], '']],
+    [[62, '\\N{x}', [1, 2], [1, 8], '']],
+    [[62, 'a{\nb}}', [1, 2], [2, 3], '']],
+    [[5, ' ', [1, 0], [1, 1], ''], [1, 'x', [1, 1], [1, 2], 'x\n'],
+     [4, '\n', [1, 2], [1, 3], ''], [1, 'y', [2, 0], [2, 1], '']],
+    [[5, '  ', [1, 0], [1, 2], ''], [4, '\n', [1, 2], [1, 3], ''],
+     [1, 'y', [2, 4], [2, 5], '']],
+    [[5, '  ', [1, 0], [1, 2], ''], [4, '\n', [1, 2], [1, 3], ''],
+     [1, 'y', [2, 1], [2, 2], '']],
+    [],
+]
+
+BYTES_SRC = [
+    b'', b'x = 1\n', b'\xef\xbb\xbfx = 1\n', b'# coding: latin-1\nx = "\xe9"\n',
+    b'#!/usr/bin/python\n# -*- coding: iso-8859-15 -*-\ns = "\xa4"\n',
+    b'# vim: set fileencoding=cp1252 :\nx = "\x80"\n',
+    b'\n# coding=utf-8\nx = 1\n', b'x = 1\n# coding: latin-1\n',
+    b'\n\n# coding: latin-1\n', b'# coding: ascii\nx = "\xe9"\n',
+    b'x = "\xc3\xa9"\n', b'x = "\xff"\n', b'# c\nx = "\xff"\n',
+    b'\xef\xbb\xbf# coding: utf-8\nx\n', b'\xef\xbb\xbf# coding: latin-1\n',
+    b'# coding: nope\n', b'# coding: UTF_8\n\xc3\xa9 = 1\n',
+    b'# coding: Latin_1-foo\n', b'#coding:utf-8-variant\n',
+    b'  \t# coding: latin1\n', b'x # coding: latin-1\n',
+    b'\x0c# coding: latin-1\n', b'if 1:\n  x = (1,\n', b'"""abc\n',
+    b'\xef\xbb\xbf', b'\r\n# coding: latin-1\r\n',
+    b'# \xff\n# coding: latin-1\n', b'# coding: latin-1\n\xff\xfe = 1\n',
+    b'x = 1', b'def f():\n\tpass\n        x\n',
+]
+
+DETECT = [
+    ('', []), ('', [b'']), ('', [b'x = 1\n']), ('', [b'\xef\xbb\xbf']),
+    ('', [b'\xef\xbb\xbfx\n']), ('', [b'# coding: latin-1\n', b'x\n']),
+    ('', [b'\n', b'# coding: latin-1\n']), ('', [b'#\n', b'#\n']),
+    ('', [b'\n', b'']), ('', [b'\xff\n']), ('m.py', [b'\xff\n']),
+    ('m.py', [b'# coding: nope\n']),
+    ('m.py', [b'\xef\xbb\xbf# coding: latin-1\n']),
+    ('', [b'\xef\xbb\xbf# coding: utf-8\n']),
+    ('', [b'\xef\xbb\xbf\n', b'# coding: latin-1\n']),
+    ('', [b'# coding: utf8\n']), ('', [b'# coding: utf-8-mac\n']),
+    ('', [b'# coding: ISO_8859_1\n']), ('', [b'# coding: iso-latin-1-x\n']),
+    ('', [b'# coding: cp1252\n']), ('', [b'# coding: koi8-r\n']),
+    ('', [b'# codingx latin-1\n']), ('', [b'# coding:latin-1\n']),
+    ('', [b'# coding=  \tlatin-1\n']), ('', [b'# coding: \n']),
+    ('', [b'#!python\n', b'# coding: latin-1\n', b'x\n']),
+    ('', [b'x\n', b'# coding: latin-1\n']), ('', [b'\r\n', b'\xff\n']),
+    ('', [b'\n', b'\xff\n']), ('', [b'\t\x0c\n', b'# -*- coding: euc-jp -*-\n']),
+]
+
+EXACT = [
+    'x = (1 + 2) ** 3 // 4\n', 'a.b[c] -> d := e != f @= g\n',
+    '... ! ~ ^= <<= >>= **= //= %= &= |=\n', 'f"{x!r:>{w}}"\n',
+    'é = "ü"\n', 'if 1:\n\tx\n', 'x = """a\nb"""\n', "x = '\\'\"'\n",
+]
+
+
 def build():
     out = []
 
@@ -201,6 +416,33 @@ def build():
     title('tokens: standard-library fragments, some broken')
     for s in fragments(12, 500):
         step('tokens', esc(s))
+    title('untokenize: full and compat mode')
+    for s in [s for s in SNIPPETS if tokenizes(s)] + UNTOK:
+        step('untok', esc(s))
+    for s in [f for f in fragments(13, 600) if tokenizes(f)][:250]:
+        step('untok', esc(s))
+    title('untokenize: tokens that tokenize() gave from bytes')
+    for b in BYTES_SRC:
+        if btokenizes(b):
+            step('untokb', besc(b))
+    title('untokenize: tokens made by hand')
+    for spec in UNTOKX:
+        step('untokx', esc(json.dumps(spec)))
+    title('detect_encoding')
+    for fn, lines in DETECT:
+        step('detect', fn, *[besc(x) for x in lines])
+    title('tokenize over bytes')
+    for b in BYTES_SRC:
+        step('tokb', '', *[besc(x) for x in blines_of(b)])
+    for fn, lines in DETECT:
+        step('tokb', fn, *[besc(x) for x in lines])
+    title('exact_type and repr of TokenInfo')
+    for s in EXACT:
+        step('exact', esc(s))
+        step('repr', esc(s))
+    title('token')
+    for n in range(68):
+        step('tokname', str(n))
     return '\n'.join(out) + '\n'
 
 

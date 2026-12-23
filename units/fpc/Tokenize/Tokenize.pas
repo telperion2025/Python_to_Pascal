@@ -1,6 +1,7 @@
 unit Tokenize;
 
-{ Tokenize - Pascal port of tokenize.generate_tokens of CPython 3.12.
+{ Tokenize - Pascal port of the tokenize and token modules of CPython
+  3.12.
 
   Translation of CPython 3.12.13 Parser/tokenizer.c (PSF) in the mode
   that Python/Python-tokenize.c gives it for the tokenize module: input
@@ -32,14 +33,28 @@ unit Tokenize;
   - The SyntaxWarning for an invalid escape before a brace in an
     f-string is not issued.
   - Errors are the ESyntaxError, EIndentationError and ETabError of the
-    Ast unit, and ETokenError for TokenError. }
+    Ast unit, and ETokenError for TokenError.
+
+  Lib/tokenize.py is translated beside it: TokenInfo's repr and
+  exact_type, Untokenizer (add_whitespace, add_backslash_continuation,
+  escape_brackets, untokenize and compat) and untokenize,
+  _get_normal_name, detect_encoding (find_cookie with cookie_re and
+  blank_re) and tokenize, whose lines are decoded as tok_readline_string
+  does it (errors="replace"); and Lib/token.py: the token numbers,
+  tok_name, EXACT_TOKEN_TYPES, ISTERMINAL, ISNONTERMINAL and ISEOF.
+  Adaptations: untokenize takes an array of tokens that are all 5-tuples
+  or, with Compat, all (type, string) pairs (Python switches to compat
+  mode when the first token is a pair); its bytes and the lines of
+  tokenize are RawByteStrings; readline.__self__.name is a FileName
+  argument; the encodings are those of the Codecs unit. Not ported:
+  tokenize.open and the command line (main). }
 
 {$mode objfpc}{$H+}
 
 interface
 
 uses
-  SysUtils, PyTypes, Ast;
+  SysUtils, PyTypes, PyErrors, Ast;
 
 const
   { Lib/token.py }
@@ -50,13 +65,69 @@ const
   TOKEN_NEWLINE = 4;
   TOKEN_INDENT = 5;
   TOKEN_DEDENT = 6;
+  TOKEN_LPAR = 7;
+  TOKEN_RPAR = 8;
+  TOKEN_LSQB = 9;
+  TOKEN_RSQB = 10;
+  TOKEN_COLON = 11;
+  TOKEN_COMMA = 12;
+  TOKEN_SEMI = 13;
+  TOKEN_PLUS = 14;
+  TOKEN_MINUS = 15;
+  TOKEN_STAR = 16;
+  TOKEN_SLASH = 17;
+  TOKEN_VBAR = 18;
+  TOKEN_AMPER = 19;
+  TOKEN_LESS = 20;
+  TOKEN_GREATER = 21;
+  TOKEN_EQUAL = 22;
+  TOKEN_DOT = 23;
+  TOKEN_PERCENT = 24;
+  TOKEN_LBRACE = 25;
+  TOKEN_RBRACE = 26;
+  TOKEN_EQEQUAL = 27;
+  TOKEN_NOTEQUAL = 28;
+  TOKEN_LESSEQUAL = 29;
+  TOKEN_GREATEREQUAL = 30;
+  TOKEN_TILDE = 31;
+  TOKEN_CIRCUMFLEX = 32;
+  TOKEN_LEFTSHIFT = 33;
+  TOKEN_RIGHTSHIFT = 34;
+  TOKEN_DOUBLESTAR = 35;
+  TOKEN_PLUSEQUAL = 36;
+  TOKEN_MINEQUAL = 37;
+  TOKEN_STAREQUAL = 38;
+  TOKEN_SLASHEQUAL = 39;
+  TOKEN_PERCENTEQUAL = 40;
+  TOKEN_AMPEREQUAL = 41;
+  TOKEN_VBAREQUAL = 42;
+  TOKEN_CIRCUMFLEXEQUAL = 43;
+  TOKEN_LEFTSHIFTEQUAL = 44;
+  TOKEN_RIGHTSHIFTEQUAL = 45;
+  TOKEN_DOUBLESTAREQUAL = 46;
+  TOKEN_DOUBLESLASH = 47;
+  TOKEN_DOUBLESLASHEQUAL = 48;
+  TOKEN_AT = 49;
+  TOKEN_ATEQUAL = 50;
+  TOKEN_RARROW = 51;
+  TOKEN_ELLIPSIS = 52;
+  TOKEN_COLONEQUAL = 53;
+  TOKEN_EXCLAMATION = 54;
   TOKEN_OP = 55;
+  TOKEN_AWAIT = 56;
+  TOKEN_ASYNC = 57;
+  TOKEN_TYPE_IGNORE = 58;
+  TOKEN_TYPE_COMMENT = 59;
+  TOKEN_SOFT_KEYWORD = 60;
   TOKEN_FSTRING_START = 61;
   TOKEN_FSTRING_MIDDLE = 62;
   TOKEN_FSTRING_END = 63;
   TOKEN_COMMENT = 64;
   TOKEN_NL = 65;
   TOKEN_ERRORTOKEN = 66;
+  TOKEN_ENCODING = 67;
+  TOKEN_N_TOKENS = 68;
+  TOKEN_NT_OFFSET = 256;
 
 type
   ETokenError = class(Exception)
@@ -158,8 +229,80 @@ function GenerateTokens(const Lines: TStringArray): TTokenInfoArray;
 function SourceLinesOf(const Source: string): TStringArray;
 { token.tok_name }
 function TokName(TokType: Integer): string;
+{ token.ISTERMINAL, ISNONTERMINAL and ISEOF }
+function IsTerminal(X: Integer): Boolean;
+function IsNonTerminal(X: Integer): Boolean;
+function IsEof(X: Integer): Boolean;
+{ token.EXACT_TOKEN_TYPES.get(S), -1 when S is not an operator }
+function ExactTokenType(const S: string): Integer;
+{ TokenInfo.exact_type }
+function TokenExactType(const T: TTokenInfo): Integer;
+{ repr(TokenInfo) }
+function TokenInfoRepr(const T: TTokenInfo): string;
+function MakeTokenInfo(TokType: Integer; const Str: string;
+  StartRow, StartCol, EndRow, EndCol: Integer;
+  const Line: string): TTokenInfo;
+
+type
+  { a readline of bytes: False (or an empty line) at the end }
+  TBytesReadLineFunc = function(out Line: RawByteString): Boolean of object;
+
+  { tokenize.tokenize: bytes in, the ENCODING token first, then the
+    tokens of the decoded lines. detect_encoding runs at the first Next. }
+  TBytesTokenizer = class
+  private
+    FReadLine: TBytesReadLineFunc;
+    FLines: array of RawByteString;
+    FLineIndex: Integer;
+    FFileName: string;
+    FConsumed: array of RawByteString;
+    FConsumedIndex: Integer;
+    FEncoding: string;
+    FStarted: Boolean;
+    FAtEnd: Boolean;
+    FInner: TTokenizer;
+    function RawReadLine(out Line: RawByteString): Boolean;
+    function DecodedReadLine(out Line: string): Boolean;
+  public
+    constructor Create(const Lines: array of RawByteString;
+      const FileName: string = ''); overload;
+    constructor Create(ReadLineFunc: TBytesReadLineFunc;
+      const FileName: string = ''); overload;
+    destructor Destroy; override;
+    { as TTokenizer.Next; also raises the SyntaxError of detect_encoding }
+    function Next(out Info: TTokenInfo): Boolean;
+    property Encoding: string read FEncoding;
+  end;
+
+  TRawByteStringArray = array of RawByteString;
+
+{ tokenize.detect_encoding over Lines (bytes) as readline gives them:
+  the encoding, and in Consumed the lines it read (at most two).
+  FileName is readline.__self__.name, '' for none. Raises ESyntaxError. }
+function DetectEncoding(ReadLine: TBytesReadLineFunc;
+  out Consumed: TRawByteStringArray;
+  const FileName: string = ''): string; overload;
+function DetectEncoding(const Lines: array of RawByteString;
+  out Consumed: TRawByteStringArray;
+  const FileName: string = ''): string; overload;
+{ tokenize.tokenize over the lines (bytes), all at once }
+function TokenizeBytes(const Lines: array of RawByteString):
+  TTokenInfoArray;
+
+{ tokenize.untokenize. With Compat, every token is the 2-tuple (type,
+  string) of compat mode; otherwise the 5-tuples of the full mode. When
+  an ENCODING token sets Encoding, the result is the text encoded in it
+  (bytes); otherwise it is the text and Encoding is ''. Raises
+  EPyValueError and EPyIndexError as untokenize does. }
+function Untokenize(const Tokens: array of TTokenInfo; Compat: Boolean;
+  out Encoding: string): RawByteString; overload;
+function Untokenize(const Tokens: array of TTokenInfo;
+  Compat: Boolean = False): RawByteString; overload;
 
 implementation
+
+uses
+  Codecs, Re;
 
 const
   EOF_CH = -1;
@@ -184,26 +327,28 @@ const
   MAXFSTRINGLEVEL = 150;
   MAX_EXPR_NESTING = 3;
 
+const
+  TOK_NAMES: array[0..TOKEN_ENCODING] of string = (
+    'ENDMARKER', 'NAME', 'NUMBER', 'STRING', 'NEWLINE', 'INDENT', 'DEDENT',
+    'LPAR', 'RPAR', 'LSQB', 'RSQB', 'COLON', 'COMMA', 'SEMI', 'PLUS',
+    'MINUS', 'STAR', 'SLASH', 'VBAR', 'AMPER', 'LESS', 'GREATER', 'EQUAL',
+    'DOT', 'PERCENT', 'LBRACE', 'RBRACE', 'EQEQUAL', 'NOTEQUAL',
+    'LESSEQUAL', 'GREATEREQUAL', 'TILDE', 'CIRCUMFLEX', 'LEFTSHIFT',
+    'RIGHTSHIFT', 'DOUBLESTAR', 'PLUSEQUAL', 'MINEQUAL', 'STAREQUAL',
+    'SLASHEQUAL', 'PERCENTEQUAL', 'AMPEREQUAL', 'VBAREQUAL',
+    'CIRCUMFLEXEQUAL', 'LEFTSHIFTEQUAL', 'RIGHTSHIFTEQUAL',
+    'DOUBLESTAREQUAL', 'DOUBLESLASH', 'DOUBLESLASHEQUAL', 'AT', 'ATEQUAL',
+    'RARROW', 'ELLIPSIS', 'COLONEQUAL', 'EXCLAMATION', 'OP', 'AWAIT',
+    'ASYNC', 'TYPE_IGNORE', 'TYPE_COMMENT', 'SOFT_KEYWORD', 'FSTRING_START',
+    'FSTRING_MIDDLE', 'FSTRING_END', 'COMMENT', 'NL', 'ERRORTOKEN',
+    'ENCODING');
+
 function TokName(TokType: Integer): string;
 begin
-  case TokType of
-    TOKEN_ENDMARKER: Result := 'ENDMARKER';
-    TOKEN_NAME: Result := 'NAME';
-    TOKEN_NUMBER: Result := 'NUMBER';
-    TOKEN_STRING: Result := 'STRING';
-    TOKEN_NEWLINE: Result := 'NEWLINE';
-    TOKEN_INDENT: Result := 'INDENT';
-    TOKEN_DEDENT: Result := 'DEDENT';
-    TOKEN_OP: Result := 'OP';
-    TOKEN_FSTRING_START: Result := 'FSTRING_START';
-    TOKEN_FSTRING_MIDDLE: Result := 'FSTRING_MIDDLE';
-    TOKEN_FSTRING_END: Result := 'FSTRING_END';
-    TOKEN_COMMENT: Result := 'COMMENT';
-    TOKEN_NL: Result := 'NL';
-    TOKEN_ERRORTOKEN: Result := 'ERRORTOKEN';
+  if (TokType >= 0) and (TokType <= TOKEN_ENCODING) then
+    Result := TOK_NAMES[TokType]
   else
     Result := IntToStr(TokType);
-  end;
 end;
 
 function SourceLinesOf(const Source: string): TStringArray;
@@ -1593,6 +1738,833 @@ var
 begin
   Result := nil;
   T := TTokenizer.Create(Lines);
+  try
+    while T.Next(Info) do
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Info;
+    end;
+  finally
+    T.Free;
+  end;
+end;
+
+{ ---- Lib/token.py ---- }
+
+function IsTerminal(X: Integer): Boolean;
+begin
+  Result := X < TOKEN_NT_OFFSET;
+end;
+
+function IsNonTerminal(X: Integer): Boolean;
+begin
+  Result := X >= TOKEN_NT_OFFSET;
+end;
+
+function IsEof(X: Integer): Boolean;
+begin
+  Result := X = TOKEN_ENDMARKER;
+end;
+
+const
+  EXACT_OPS: array[TOKEN_LPAR..TOKEN_EXCLAMATION] of string = (
+    '(', ')', '[', ']', ':', ',', ';', '+', '-', '*', '/', '|', '&', '<',
+    '>', '=', '.', '%', '{', '}', '==', '!=', '<=', '>=', '~', '^', '<<',
+    '>>', '**', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '<<=',
+    '>>=', '**=', '//', '//=', '@', '@=', '->', '...', ':=', '!');
+
+function ExactTokenType(const S: string): Integer;
+var
+  I: Integer;
+begin
+  for I := Low(EXACT_OPS) to High(EXACT_OPS) do
+    if EXACT_OPS[I] = S then
+      Exit(I);
+  Result := -1;
+end;
+
+{ ---- Lib/tokenize.py ---- }
+
+function TokenExactType(const T: TTokenInfo): Integer;
+var
+  E: Integer;
+begin
+  if T.TokType = TOKEN_OP then
+  begin
+    E := ExactTokenType(T.Str);
+    if E >= 0 then
+      Exit(E);
+  end;
+  Result := T.TokType;
+end;
+
+{ repr() of a str }
+function StrRepr(const S: string): string;
+var
+  I: Integer;
+  C: Char;
+  Quote: Char;
+begin
+  if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
+    Quote := '"'
+  else
+    Quote := '''';
+  Result := Quote;
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if C = Quote then
+      Result := Result + '\' + C
+    else if C = '\' then
+      Result := Result + '\\'
+    else if C = #10 then
+      Result := Result + '\n'
+    else if C = #13 then
+      Result := Result + '\r'
+    else if C = #9 then
+      Result := Result + '\t'
+    else if (C < ' ') or (C = #127) then
+      Result := Result + '\x' + LowerCase(IntToHex(Ord(C), 2))
+    else
+      Result := Result + C;
+  end;
+  Result := Result + Quote;
+end;
+
+function TokenInfoRepr(const T: TTokenInfo): string;
+var
+  AnnotatedType: string;
+begin
+  AnnotatedType := Format('%d (%s)', [T.TokType, TokName(T.TokType)]);
+  Result := Format('TokenInfo(type=%s, string=%s, start=(%d, %d), ' +
+    'end=(%d, %d), line=%s)', [AnnotatedType, StrRepr(T.Str), T.StartRow,
+    T.StartCol, T.EndRow, T.EndCol, StrRepr(T.Line)]);
+end;
+
+function MakeTokenInfo(TokType: Integer; const Str: string;
+  StartRow, StartCol, EndRow, EndCol: Integer;
+  const Line: string): TTokenInfo;
+begin
+  Result.TokType := TokType;
+  Result.Str := Str;
+  Result.StartRow := StartRow;
+  Result.StartCol := StartCol;
+  Result.EndRow := EndRow;
+  Result.EndCol := EndCol;
+  Result.Line := Line;
+end;
+
+{ len() in code points }
+function CharLen(const S: string): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 1 to Length(S) do
+    if (Ord(S[I]) and $C0) <> $80 then
+      Inc(Result);
+end;
+
+{ the byte length of the code point that ends at byte P (1-based) and
+  its value }
+function LastCodePoint(const S: string; P: Integer; out Cp: Integer):
+  Integer;
+var
+  Q, I: Integer;
+begin
+  Q := P;
+  while (Q > 1) and ((Ord(S[Q]) and $C0) = $80) do
+    Dec(Q);
+  Result := P - Q + 1;
+  Cp := Ord(S[Q]);
+  if Cp >= $F0 then
+    Cp := Cp and $07
+  else if Cp >= $E0 then
+    Cp := Cp and $0F
+  else if Cp >= $C0 then
+    Cp := Cp and $1F;
+  for I := Q + 1 to P do
+    Cp := (Cp shl 6) or (Ord(S[I]) and $3F);
+end;
+
+{ str.isspace of one code point }
+function IsSpaceCp(Cp: Integer): Boolean;
+begin
+  case Cp of
+    9..13, $1C..$20, $85, $A0, $1680, $2000..$200A, $2028, $2029, $202F,
+    $205F, $3000:
+      Result := True;
+  else
+    Result := False;
+  end;
+end;
+
+{ str.splitlines() }
+function SplitLines(const S: string): TStringArray;
+var
+  I, St, N: Integer;
+  C: Char;
+
+  procedure Add(E: Integer);
+  begin
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Copy(S, St, E - St);
+  end;
+
+begin
+  Result := nil;
+  St := 1;
+  I := 1;
+  N := Length(S);
+  while I <= N do
+  begin
+    C := S[I];
+    if C in [#10, #11, #12, #13, #28, #29, #30] then
+    begin
+      Add(I);
+      if (C = #13) and (I < N) and (S[I + 1] = #10) then
+        Inc(I);
+      St := I + 1;
+    end
+    else if (C = #$C2) and (I < N) and (S[I + 1] = #$85) then
+    begin
+      Add(I);
+      Inc(I);
+      St := I + 1;
+    end
+    else if (C = #$E2) and (I + 1 < N) and (S[I + 1] = #$80) and
+      (S[I + 2] in [#$A8, #$A9]) then
+    begin
+      Add(I);
+      Inc(I, 2);
+      St := I + 1;
+    end;
+    Inc(I);
+  end;
+  if St <= N then
+    Add(N + 1);
+end;
+
+function CountOf(const S, Sub: string): Integer;
+var
+  P: Integer;
+begin
+  Result := 0;
+  P := Pos(Sub, S);
+  while P > 0 do
+  begin
+    Inc(Result);
+    P := Pos(Sub, S, P + Length(Sub));
+  end;
+end;
+
+type
+  TUntokenizer = class
+  public
+    Tokens: TStringArray;
+    PrevRow, PrevCol: Integer;
+    PrevType: Integer; { -1 for None }
+    PrevLine: string;
+    Encoding: string; { '' for None }
+    constructor Create;
+    procedure Append(const S: string);
+    procedure AddWhitespace(Row, Col: Integer);
+    procedure AddBackslashContinuation(Row: Integer);
+    function EscapeBrackets(const Token: string): string;
+    function Untokenize(const Toks: array of TTokenInfo): string;
+    procedure Compat(const Toks: array of TTokenInfo);
+  end;
+
+constructor TUntokenizer.Create;
+begin
+  inherited Create;
+  Tokens := nil;
+  PrevRow := 1;
+  PrevCol := 0;
+  PrevType := -1;
+  PrevLine := '';
+  Encoding := '';
+end;
+
+procedure TUntokenizer.Append(const S: string);
+begin
+  SetLength(Tokens, Length(Tokens) + 1);
+  Tokens[High(Tokens)] := S;
+end;
+
+procedure TUntokenizer.AddWhitespace(Row, Col: Integer);
+var
+  ColOffset: Integer;
+begin
+  if (Row < PrevRow) or ((Row = PrevRow) and (Col < PrevCol)) then
+    raise EPyValueError.CreateFmt('start (%d,%d) precedes previous end ' +
+      '(%d,%d)', [Row, Col, PrevRow, PrevCol]);
+  AddBackslashContinuation(Row);
+  ColOffset := Col - PrevCol;
+  if ColOffset <> 0 then
+    Append(StringOfChar(' ', ColOffset));
+end;
+
+{ Add backslash continuation characters if the row has increased
+  without encountering a newline token. This also inserts the correct
+  amount of whitespace before the backslash. }
+procedure TUntokenizer.AddBackslashContinuation(Row: Integer);
+var
+  RowOffset, P, N, Cp, I: Integer;
+  Newline, Line, Ws, Rep: string;
+begin
+  RowOffset := Row - PrevRow;
+  if RowOffset = 0 then
+    Exit;
+  if (Length(PrevLine) >= 2) and
+    (Copy(PrevLine, Length(PrevLine) - 1, 2) = #13#10) then
+    Newline := #13#10
+  else
+    Newline := #10;
+  Line := PrevLine;
+  while (Line <> '') and (Line[Length(Line)] in ['\', #13, #10]) do
+    SetLength(Line, Length(Line) - 1);
+  { ''.join(takewhile(str.isspace, reversed(line))): the trailing white
+    space, last character first }
+  Ws := '';
+  P := Length(Line);
+  while P >= 1 do
+  begin
+    N := LastCodePoint(Line, P, Cp);
+    if not IsSpaceCp(Cp) then
+      Break;
+    Ws := Ws + Copy(Line, P - N + 1, N);
+    Dec(P, N);
+  end;
+  Rep := '';
+  for I := 1 to RowOffset do
+    Rep := Rep + '\' + Newline;
+  Append(Ws + Rep);
+  PrevCol := 0;
+end;
+
+function TUntokenizer.EscapeBrackets(const Token: string): string;
+var
+  Characters: string;
+  ConsumeUntilNextBracket: Boolean;
+  I, J, NBackslashes: Integer;
+  Character: Char;
+begin
+  Characters := '';
+  ConsumeUntilNextBracket := False;
+  for I := 1 to Length(Token) do
+  begin
+    Character := Token[I];
+    if Character = '}' then
+    begin
+      if ConsumeUntilNextBracket then
+        ConsumeUntilNextBracket := False
+      else
+        Characters := Characters + Character;
+    end;
+    if Character = '{' then
+    begin
+      { the backslashes before the last character }
+      NBackslashes := 0;
+      J := Length(Characters) - 1;
+      while (J >= 1) and (Characters[J] = '\') do
+      begin
+        Inc(NBackslashes);
+        Dec(J);
+      end;
+      if NBackslashes mod 2 = 0 then
+        Characters := Characters + Character
+      else if Characters = '' then
+        raise EPyIndexError.Create('list index out of range')
+      else if Characters[Length(Characters)] <> 'N' then
+        Characters := Characters + Character
+      else
+        ConsumeUntilNextBracket := True;
+    end;
+    Characters := Characters + Character;
+  end;
+  Result := Characters;
+end;
+
+function TUntokenizer.Untokenize(const Toks: array of TTokenInfo): string;
+var
+  Indents: TStringArray;
+  StartLine: Boolean;
+  K: Integer;
+  T: TTokenInfo;
+  Token, Indent, LastLine: string;
+  EndRow, EndCol, ExtraChars: Integer;
+  Lines: TStringArray;
+begin
+  Indents := nil;
+  StartLine := False;
+  for K := 0 to High(Toks) do
+  begin
+    T := Toks[K];
+    Token := T.Str;
+    EndRow := T.EndRow;
+    EndCol := T.EndCol;
+    if T.TokType = TOKEN_ENCODING then
+    begin
+      Encoding := Token;
+      Continue;
+    end;
+    if T.TokType = TOKEN_ENDMARKER then
+      Break;
+    if T.TokType = TOKEN_INDENT then
+    begin
+      SetLength(Indents, Length(Indents) + 1);
+      Indents[High(Indents)] := Token;
+      Continue;
+    end
+    else if T.TokType = TOKEN_DEDENT then
+    begin
+      if Length(Indents) = 0 then
+        raise EPyIndexError.Create('pop from empty list');
+      SetLength(Indents, Length(Indents) - 1);
+      PrevRow := EndRow;
+      PrevCol := EndCol;
+      Continue;
+    end
+    else if (T.TokType = TOKEN_NEWLINE) or (T.TokType = TOKEN_NL) then
+      StartLine := True
+    else if StartLine and (Length(Indents) > 0) then
+    begin
+      Indent := Indents[High(Indents)];
+      if T.StartCol >= CharLen(Indent) then
+      begin
+        Append(Indent);
+        PrevCol := CharLen(Indent);
+      end;
+      StartLine := False;
+    end
+    else if T.TokType = TOKEN_FSTRING_MIDDLE then
+    begin
+      if (Pos('{', Token) > 0) or (Pos('}', Token) > 0) then
+      begin
+        Token := EscapeBrackets(Token);
+        Lines := SplitLines(Token);
+        LastLine := Lines[High(Lines)];
+        ExtraChars := CountOf(LastLine, '{{') + CountOf(LastLine, '}}');
+        EndCol := EndCol + ExtraChars;
+      end;
+    end;
+    AddWhitespace(T.StartRow, T.StartCol);
+    Append(Token);
+    PrevRow := EndRow;
+    PrevCol := EndCol;
+    if (T.TokType = TOKEN_NEWLINE) or (T.TokType = TOKEN_NL) then
+    begin
+      Inc(PrevRow);
+      PrevCol := 0;
+    end;
+    PrevType := T.TokType;
+    PrevLine := T.Line;
+  end;
+  Result := string.Join('', Tokens);
+end;
+
+procedure TUntokenizer.Compat(const Toks: array of TTokenInfo);
+var
+  Indents: TStringArray;
+  StartLine, PrevString: Boolean;
+  InFString, K, TokNum: Integer;
+  TokVal: string;
+begin
+  Indents := nil;
+  if Length(Toks) = 0 then
+    Exit;
+  StartLine := (Toks[0].TokType = TOKEN_NEWLINE) or
+    (Toks[0].TokType = TOKEN_NL);
+  PrevString := False;
+  InFString := 0;
+  for K := 0 to High(Toks) do
+  begin
+    TokNum := Toks[K].TokType;
+    TokVal := Toks[K].Str;
+    if TokNum = TOKEN_ENCODING then
+    begin
+      Encoding := TokVal;
+      Continue;
+    end;
+    if (TokNum = TOKEN_NAME) or (TokNum = TOKEN_NUMBER) then
+      TokVal := TokVal + ' ';
+    { Insert a space between two consecutive strings }
+    if TokNum = TOKEN_STRING then
+    begin
+      if PrevString then
+        TokVal := ' ' + TokVal;
+      PrevString := True;
+    end
+    else
+      PrevString := False;
+    if TokNum = TOKEN_FSTRING_START then
+      Inc(InFString)
+    else if TokNum = TOKEN_FSTRING_END then
+      Dec(InFString);
+    if TokNum = TOKEN_INDENT then
+    begin
+      SetLength(Indents, Length(Indents) + 1);
+      Indents[High(Indents)] := TokVal;
+      Continue;
+    end
+    else if TokNum = TOKEN_DEDENT then
+    begin
+      if Length(Indents) = 0 then
+        raise EPyIndexError.Create('pop from empty list');
+      SetLength(Indents, Length(Indents) - 1);
+      Continue;
+    end
+    else if (TokNum = TOKEN_NEWLINE) or (TokNum = TOKEN_NL) then
+      StartLine := True
+    else if StartLine and (Length(Indents) > 0) then
+    begin
+      Append(Indents[High(Indents)]);
+      StartLine := False;
+    end
+    else if TokNum = TOKEN_FSTRING_MIDDLE then
+      TokVal := EscapeBrackets(TokVal);
+    { Insert a space between two consecutive brackets if we are in an
+      f-string }
+    if ((TokVal = '{') or (TokVal = '}')) and (Length(Tokens) > 0) and
+      (Tokens[High(Tokens)] = TokVal) and (InFString <> 0) then
+      TokVal := ' ' + TokVal;
+    { Insert a space between two consecutive f-strings }
+    if ((TokNum = TOKEN_STRING) or (TokNum = TOKEN_FSTRING_START)) and
+      ((PrevType = TOKEN_STRING) or (PrevType = TOKEN_FSTRING_END)) then
+      Append(' ');
+    Append(TokVal);
+    PrevType := TokNum;
+  end;
+end;
+
+function BytesOfRaw(const S: RawByteString): TByteArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  for I := 1 to Length(S) do
+    Result[I - 1] := Byte(S[I]);
+end;
+
+function RawOfBytes(const B: TByteArray): RawByteString;
+var
+  I: Integer;
+begin
+  Result := '';
+  SetLength(Result, Length(B));
+  for I := 0 to High(B) do
+    Result[I + 1] := Char(B[I]);
+end;
+
+function Untokenize(const Tokens: array of TTokenInfo; Compat: Boolean;
+  out Encoding: string): RawByteString;
+var
+  Ut: TUntokenizer;
+  Out_: string;
+begin
+  Ut := TUntokenizer.Create;
+  try
+    if Compat then
+    begin
+      Ut.Compat(Tokens);
+      Out_ := string.Join('', Ut.Tokens);
+    end
+    else
+      Out_ := Ut.Untokenize(Tokens);
+    Encoding := Ut.Encoding;
+    if Encoding <> '' then
+      Result := RawOfBytes(CodecEncodeText(Out_, Encoding))
+    else
+      Result := Out_;
+  finally
+    Ut.Free;
+  end;
+end;
+
+function Untokenize(const Tokens: array of TTokenInfo;
+  Compat: Boolean): RawByteString;
+var
+  Encoding: string;
+begin
+  Result := Untokenize(Tokens, Compat, Encoding);
+end;
+
+{ _get_normal_name: imitates get_normal_name in tokenizer.c }
+function GetNormalName(const OrigEnc: string): string;
+var
+  Enc: string;
+
+  function StartsWith(const P: string): Boolean;
+  begin
+    Result := Copy(Enc, 1, Length(P)) = P;
+  end;
+
+begin
+  { Only care about the first 12 characters. }
+  Enc := StringReplace(LowerCase(Copy(OrigEnc, 1, 12)), '_', '-',
+    [rfReplaceAll]);
+  if (Enc = 'utf-8') or StartsWith('utf-8-') then
+    Exit('utf-8');
+  if (Enc = 'latin-1') or (Enc = 'iso-8859-1') or (Enc = 'iso-latin-1') or
+    StartsWith('latin-1-') or StartsWith('iso-8859-1-') or
+    StartsWith('iso-latin-1-') then
+    Exit('iso-8859-1');
+  Result := OrigEnc;
+end;
+
+function NewSyntaxError(const Msg: string): ESyntaxError;
+begin
+  Result := ESyntaxError.Create(Msg);
+  Result.Msg := Msg;
+end;
+
+type
+  TLineFeeder = class
+    Lines: TRawByteStringArray;
+    Index: Integer;
+    function ReadLine(out Line: RawByteString): Boolean;
+  end;
+
+function TLineFeeder.ReadLine(out Line: RawByteString): Boolean;
+begin
+  Result := Index < Length(Lines);
+  if Result then
+  begin
+    Line := Lines[Index];
+    Inc(Index);
+  end
+  else
+    Line := '';
+end;
+
+{ blank_re: ^[ \t\f]*(?:[#\r\n]|$) }
+function IsBlankLine(const Line: RawByteString): Boolean;
+var
+  I: Integer;
+begin
+  I := 1;
+  while (I <= Length(Line)) and (Line[I] in [' ', #9, #12]) do
+    Inc(I);
+  Result := (I > Length(Line)) or (Line[I] in ['#', #13, #10]);
+end;
+
+function DetectEncoding(ReadLine: TBytesReadLineFunc;
+  out Consumed: TRawByteStringArray; const FileName: string): string;
+var
+  BomFound: Boolean;
+  Default_, Encoding: string;
+  First, Second: RawByteString;
+
+  function ReadOrStop: RawByteString;
+  begin
+    if not ReadLine(Result) then
+      Result := '';
+  end;
+
+  function FindCookie(const Line: RawByteString): string;
+  var
+    LineString, Msg: string;
+    M: TReMatch;
+  begin
+    try
+      { Decode as UTF-8. Either the line is an encoding declaration,
+        in which case it should be pure ASCII, or it must be UTF-8 per
+        default encoding. }
+      LineString := CodecDecodeBytes(BytesOfRaw(Line), 'utf-8');
+    except
+      on ECodecsUnicodeDecodeError do
+      begin
+        Msg := 'invalid or missing encoding declaration';
+        if FileName <> '' then
+          Msg := Format('%s for %s', [Msg, StrRepr(FileName)]);
+        raise NewSyntaxError(Msg);
+      end;
+    end;
+    M := ReMatch('^[ \t\f]*#.*?coding[:=][ \t]*([-\w.]+)', LineString,
+      RE_ASCII);
+    if M = nil then
+      Exit('');
+    try
+      Result := GetNormalName(M.Group(1));
+    finally
+      M.Free;
+    end;
+    try
+      LookupCodec(Result);
+    except
+      on ECodecsLookupError do
+      begin
+        { This behaviour mimics the Python interpreter }
+        if FileName = '' then
+          Msg := 'unknown encoding: ' + Result
+        else
+          Msg := Format('unknown encoding for %s: %s', [StrRepr(FileName),
+            Result]);
+        raise NewSyntaxError(Msg);
+      end;
+    end;
+    if BomFound then
+    begin
+      if Result <> 'utf-8' then
+      begin
+        { This behaviour mimics the Python interpreter }
+        if FileName = '' then
+          Msg := 'encoding problem: utf-8'
+        else
+          Msg := Format('encoding problem for %s: utf-8',
+            [StrRepr(FileName)]);
+        raise NewSyntaxError(Msg);
+      end;
+      Result := Result + '-sig';
+    end;
+  end;
+
+begin
+  BomFound := False;
+  Default_ := 'utf-8';
+  Consumed := nil;
+  First := ReadOrStop;
+  if Copy(First, 1, 3) = #$EF#$BB#$BF then
+  begin
+    BomFound := True;
+    First := Copy(First, 4, MaxInt);
+    Default_ := 'utf-8-sig';
+  end;
+  if First = '' then
+    Exit(Default_);
+  Consumed := [First];
+  Encoding := FindCookie(First);
+  if Encoding <> '' then
+    Exit(Encoding);
+  if not IsBlankLine(First) then
+    Exit(Default_);
+  Second := ReadOrStop;
+  if Second = '' then
+    Exit(Default_);
+  Consumed := [First, Second];
+  Encoding := FindCookie(Second);
+  if Encoding <> '' then
+    Exit(Encoding);
+  Result := Default_;
+end;
+
+function DetectEncoding(const Lines: array of RawByteString;
+  out Consumed: TRawByteStringArray; const FileName: string): string;
+var
+  F: TLineFeeder;
+  I: Integer;
+begin
+  F := TLineFeeder.Create;
+  try
+    SetLength(F.Lines, Length(Lines));
+    for I := 0 to High(Lines) do
+      F.Lines[I] := Lines[I];
+    Result := DetectEncoding(@F.ReadLine, Consumed, FileName);
+  finally
+    F.Free;
+  end;
+end;
+
+{ ---- TBytesTokenizer ---- }
+
+constructor TBytesTokenizer.Create(const Lines: array of RawByteString;
+  const FileName: string);
+var
+  I: Integer;
+begin
+  inherited Create;
+  SetLength(FLines, Length(Lines));
+  for I := 0 to High(Lines) do
+    FLines[I] := Lines[I];
+  FReadLine := nil;
+  FFileName := FileName;
+end;
+
+constructor TBytesTokenizer.Create(ReadLineFunc: TBytesReadLineFunc;
+  const FileName: string);
+begin
+  Create([], FileName);
+  FReadLine := ReadLineFunc;
+end;
+
+destructor TBytesTokenizer.Destroy;
+begin
+  FInner.Free;
+  inherited Destroy;
+end;
+
+function TBytesTokenizer.RawReadLine(out Line: RawByteString): Boolean;
+begin
+  if Assigned(FReadLine) then
+    Exit(FReadLine(Line));
+  Result := FLineIndex < Length(FLines);
+  if Result then
+  begin
+    Line := FLines[FLineIndex];
+    Inc(FLineIndex);
+  end
+  else
+    Line := '';
+end;
+
+{ itertools.chain(consumed, iter(readline, b"")), each line decoded as
+  tok_readline_string does it, with errors="replace" }
+function TBytesTokenizer.DecodedReadLine(out Line: string): Boolean;
+var
+  Raw: RawByteString;
+begin
+  Line := '';
+  if FConsumedIndex < Length(FConsumed) then
+  begin
+    Raw := FConsumed[FConsumedIndex];
+    Inc(FConsumedIndex);
+  end
+  else
+  begin
+    if FAtEnd then
+      Exit(False);
+    if (not RawReadLine(Raw)) or (Raw = '') then
+    begin
+      FAtEnd := True;
+      Exit(False);
+    end;
+  end;
+  Line := CodecDecodeBytes(BytesOfRaw(Raw), FEncoding, 'replace');
+  Result := True;
+end;
+
+function TBytesTokenizer.Next(out Info: TTokenInfo): Boolean;
+var
+  Consumed: TRawByteStringArray;
+  I: Integer;
+begin
+  if not FStarted then
+  begin
+    FStarted := True;
+    FEncoding := DetectEncoding(@RawReadLine, Consumed, FFileName);
+    SetLength(FConsumed, Length(Consumed));
+    for I := 0 to High(Consumed) do
+      FConsumed[I] := Consumed[I];
+    { BOM will already have been stripped. }
+    if FEncoding = 'utf-8-sig' then
+      FEncoding := 'utf-8';
+    FInner := TTokenizer.Create(@DecodedReadLine);
+    Info := MakeTokenInfo(TOKEN_ENCODING, FEncoding, 0, 0, 0, 0, '');
+    Exit(True);
+  end;
+  Result := FInner.Next(Info);
+end;
+
+function TokenizeBytes(const Lines: array of RawByteString):
+  TTokenInfoArray;
+var
+  T: TBytesTokenizer;
+  Info: TTokenInfo;
+begin
+  Result := nil;
+  T := TBytesTokenizer.Create(Lines);
   try
     while T.Next(Info) do
     begin
