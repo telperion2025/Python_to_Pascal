@@ -57,8 +57,9 @@ unit Tables;
     - A comparison with a number goes through float64, so integers
       above 2^53 are compared approximately.
 
-  Not here yet: row labels, MultiIndex columns, time zones, resampling,
-  rolling windows, shift/diff, Excel files.
+  Time series (shifting, moving windows, resampling, date ranges) are in
+  the unit TablesTime. Not here yet: row labels, MultiIndex columns, time
+  zones, Excel files.
 
   Goldens: src/tables_goldens.py (pandas 2.2.3), and the older values
   in the test runner from a pure-Python reference run.
@@ -111,7 +112,11 @@ type
   TTableKeep = (tkFirst, tkLast, tkNone);
   TTableDropHow = (tdAny, tdAll);
   TTableDatePart = (dpYear, dpMonth, dpDay, dpHour, dpMinute, dpSecond,
-    dpQuarter, dpDayOfWeek, dpDayOfYear);   { dpDayOfWeek: Monday = 0 }
+    dpQuarter, dpDayOfWeek, dpDayOfYear,    { dpDayOfWeek: Monday = 0 }
+    dpIsoYear, dpIsoWeek,
+    { the following give tckBool }
+    dpIsMonthStart, dpIsMonthEnd, dpIsQuarterStart, dpIsQuarterEnd,
+    dpIsYearStart, dpIsYearEnd);
 
   { gaCount counts the values that are present, gaSize all rows. }
   TGroupAgg = (gaSum, gaMean, gaMin, gaMax, gaCount, gaSize, gaNUnique,
@@ -385,6 +390,10 @@ function TableColumnCountNonNaN(const T: TTable;
 { Values that are present, any kind }
 function TableColumnCountPresent(const T: TTable;
   const ColName: string): Integer;
+{ idxmax and idxmin: the first row with the highest or lowest value, -1
+  when all are missing }
+function TableRowOfMax(const T: TTable; const ColName: string): Integer;
+function TableRowOfMin(const T: TTable; const ColName: string): Integer;
 function TableColumnMedian(const T: TTable; const ColName: string): Double;
 { Linear interpolation; Q from 0 to 1 }
 function TableColumnQuantile(const T: TTable; const ColName: string;
@@ -415,6 +424,8 @@ function TableQuantiles(const T: TTable; const Qs: array of Double): TTable;
 { Pearson correlation of the numeric columns, over the rows where both
   have a value; first column 'column' }
 function TableCorr(const T: TTable): TTable;
+{ df.cov(), in the same form }
+function TableCov(const T: TTable): TTable;
 
 { ---- Group-by aggregation ---- }
 { Older form: groups in order of appearance, result ValueColumn_agg }
@@ -2392,10 +2403,22 @@ var
   C, N: TTableColumn;
   R, Y, M, D: Integer;
   Days, Rest, V: Int64;
+
+  { the day is the first or, when Last, the last one of Months months }
+  function AtEdge(Months: Integer; Last: Boolean): Integer;
+  begin
+    if Last then
+      CivilFromDays(Days + 1, Y, M, D);
+    Result := Ord((D = 1) and ((M - 1) mod Months = 0));
+  end;
+
 begin
   C := TableColumnOf(T, DateCol);
   RequireKind(C, tckDate);
-  N := NewColumn(NewName, tckInt, T.RowCount);
+  if Part >= dpIsMonthStart then
+    N := NewColumn(NewName, tckBool, T.RowCount)
+  else
+    N := NewColumn(NewName, tckInt, T.RowCount);
   for R := 0 to T.RowCount - 1 do
   begin
     if CellMissing(C, R) then
@@ -2411,14 +2434,29 @@ begin
       dpSecond: V := Rest div 1000000 mod 60;
       dpQuarter: V := (M + 2) div 3;
       dpDayOfWeek: V := ((Days + 3) mod 7 + 7) mod 7;
+      dpIsoYear, dpIsoWeek:
+        begin                            { by the Thursday of the week }
+          Days := Days - ((Days + 3) mod 7 + 7) mod 7 + 3;
+          CivilFromDays(Days, Y, M, D);
+          V := Y;
+          if Part = dpIsoWeek then
+            V := (Days - DaysFromCivil(Y, 1, 1)) div 7 + 1;
+        end;
+      dpIsMonthStart: V := AtEdge(1, False);
+      dpIsMonthEnd: V := AtEdge(1, True);
+      dpIsQuarterStart: V := AtEdge(3, False);
+      dpIsQuarterEnd: V := AtEdge(3, True);
+      dpIsYearStart: V := AtEdge(12, False);
+      dpIsYearEnd: V := AtEdge(12, True);
     else
       V := Days - DaysFromCivil(Y, 1, 1) + 1;
     end;
     N.Ints[R] := V;
   end;
-  for R := 0 to T.RowCount - 1 do
-    if CellMissing(C, R) then
-      MarkMissing(N, R);
+  if N.Kind = tckInt then                { a gap is False otherwise }
+    for R := 0 to T.RowCount - 1 do
+      if CellMissing(C, R) then
+        MarkMissing(N, R);
   TablePutColumn(T, N);
 end;
 
@@ -3912,6 +3950,32 @@ begin
   Result := RequiredAgg(T, ColName, gaMin, 'min');
 end;
 
+{ The first row with the lowest value, or the highest when Highest }
+function RowOfExtreme(const T: TTable; const ColName: string;
+  Highest: Boolean): Integer;
+var
+  X: TTableColumnData;
+  R: Integer;
+begin
+  X := TableColumnValues(T, ColName);
+  Result := -1;
+  for R := 0 to High(X) do
+    if not TableIsNaN(X[R]) and ((Result < 0) or
+      Highest and (X[R] > X[Result]) or
+      not Highest and (X[R] < X[Result])) then
+      Result := R;
+end;
+
+function TableRowOfMax(const T: TTable; const ColName: string): Integer;
+begin
+  Result := RowOfExtreme(T, ColName, True);
+end;
+
+function TableRowOfMin(const T: TTable; const ColName: string): Integer;
+begin
+  Result := RowOfExtreme(T, ColName, False);
+end;
+
 function TableColumnMax(const T: TTable; const ColName: string): Double;
 begin
   Result := RequiredAgg(T, ColName, gaMax, 'max');
@@ -4093,7 +4157,8 @@ begin
     end;
 end;
 
-function Correlation(const A, B: TTableColumn): Double;
+{ The sample covariance, or the correlation when Scaled }
+function Correlation(const A, B: TTableColumn; Scaled: Boolean): Double;
 var
   X: TTableColumnData = nil;
   Y: TTableColumnData = nil;
@@ -4120,6 +4185,8 @@ begin
   SetLength(P, N);
   for R := 0 to N - 1 do
     P[R] := (X[R] - MX) * (Y[R] - MY);
+  if not Scaled then
+    Exit(SumOf(P) / (N - 1));
   SX := CentralSum(X, MX, 2);
   SY := CentralSum(Y, MY, 2);
   if (SX = 0.0) or (SY = 0.0) then
@@ -4128,7 +4195,7 @@ begin
   Result := Max(-1.0, Min(1.0, Result));
 end;
 
-function TableCorr(const T: TTable): TTable;
+function PairTable(const T: TTable; Scaled: Boolean): TTable;
 var
   Names: TTableStringData;
   Cols: TColumnArray;
@@ -4148,9 +4215,19 @@ begin
   begin
     C := NewColumn(Names[I], tckFloat, Length(Cols));
     for K := 0 to High(Cols) do
-      C.Data[K] := Correlation(Cols[K], Cols[I]);
+      C.Data[K] := Correlation(Cols[K], Cols[I], Scaled);
     AppendColumn(Result, C);
   end;
+end;
+
+function TableCorr(const T: TTable): TTable;
+begin
+  Result := PairTable(T, True);
+end;
+
+function TableCov(const T: TTable): TTable;
+begin
+  Result := PairTable(T, False);
 end;
 
 { ---- Group-by aggregation ---- }
