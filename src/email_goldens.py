@@ -19,6 +19,7 @@ from email import (base64mime, charset, errors, header, quoprimime,  # noqa
                    iterators, message, parser, feedparser, generator)
 from email import _header_value_parser as hvp
 from email._policybase import Compat32, compat32
+from email import policy as epolicy, headerregistry, contentmanager  # noqa
 
 BOUNDARY = re.compile(r'={15}\d{19}==')
 
@@ -50,7 +51,7 @@ def drepr(defects):
 def kwargs(args):
     kw = {}
     for name, v in zip(args[::2], args[1::2]):
-        if name in ('linesep', 'cte_type'):
+        if name in ('linesep', 'cte_type', 'refold_source'):
             kw[name] = v
         elif v == 'None':
             kw[name] = None
@@ -601,6 +602,218 @@ class Runner(netscript.Runner):
 
     def do_mkbnd(self, text='-'):
         return repr(generator.Generator._make_boundary(opt(text)))
+
+    # ---- headerregistry
+
+    def hattrs(self, h):
+        out = ['%s(%r)' % (type(h).__name__, str(h)), 'defects=' +
+               drepr(h.defects), 'max_count=%r' % h.max_count]
+        if hasattr(h, 'groups'):
+            out.append('groups=%r' % (h.groups,))
+            out.append('addresses=%r' % (h.addresses,))
+        if hasattr(h, 'datetime'):
+            out.append('datetime=%s' % (None if h.datetime is None else
+                                        h.datetime.isoformat()))
+        if hasattr(h, 'version'):
+            out.append('version=%r major=%r minor=%r' % (h.version, h.major,
+                                                        h.minor))
+        if hasattr(h, 'content_type'):
+            out.append('content_type=%r maintype=%r subtype=%r' % (
+                h.content_type, h.maintype, h.subtype))
+        if hasattr(h, 'content_disposition'):
+            out.append('content_disposition=%r' % (h.content_disposition,))
+        if hasattr(h, 'params'):
+            out.append('params=%r' % (dict(h.params),))
+        if hasattr(h, 'cte'):
+            out.append('cte=%r' % (h.cte,))
+        return ' '.join(out)
+
+    def do_c32(self):
+        self.pol = compat32
+        return ''
+
+    def do_epol(self, base='default', *kw):
+        if base == 'new':
+            self.pol = epolicy.EmailPolicy(**kwargs(kw))
+        else:
+            self.pol = getattr(epolicy, base).clone(**kwargs(kw))
+        return re.sub(r' at 0x[0-9a-f]+', '', repr(self.pol))
+
+    def do_eattrs(self):
+        p = self.pol
+        return repr((p.utf8, p.refold_source, p.linesep, p.max_line_length,
+                     p.message_factory, p.raise_on_defect))
+
+    def do_maxcount(self, name=''):
+        return repr(self.pol.header_max_count(name))
+
+    def do_hdr(self, name='', value=''):
+        return self.hattrs(self.pol.header_factory(name, value))
+
+    def do_hfold(self, name='', value=''):
+        return repr(self.pol.header_factory(name, value).fold(
+            policy=self.pol))
+
+    def addr_of(self, a):
+        """disp;user;domain or disp;;;spec"""
+        p = a.split(';')
+        if len(p) == 4:
+            return headerregistry.Address(p[0], addr_spec=p[3])
+        return headerregistry.Address(*p)
+
+    def group_of(self, g):
+        """a group: name=a1|a2 with name '-' for None"""
+        name, _, rest = g.partition('=')
+        return headerregistry.Group(opt(name), [self.addr_of(a) for a in
+                                                rest.split('+') if a])
+
+    def do_addr(self, a=''):
+        x = self.addr_of(a)
+        return '%r str=%r addr_spec=%r' % (x, str(x), x.addr_spec)
+
+    def do_group(self, g=''):
+        x = self.group_of(g)
+        return '%r str=%r' % (x, str(x))
+
+    def do_addreq(self, a='', b=''):
+        return repr(self.addr_of(a) == self.addr_of(b))
+
+    def value_of(self, kind, v):
+        if kind == 'addr':
+            return self.addr_of(v)
+        if kind == 'group':
+            return self.group_of(v)
+        if kind == 'list':
+            return [self.group_of(x[1:]) if x.startswith('=') else
+                    self.addr_of(x) for x in v.split(',')]
+        if kind == 'dt':
+            import datetime
+            y, mo, d, h, mi, sec, off = v.split(',')
+            tz = None if off == '-' else datetime.timezone(
+                datetime.timedelta(seconds=int(off)))
+            return datetime.datetime(int(y), int(mo), int(d), int(h),
+                                     int(mi), int(sec), tzinfo=tz)
+        return v
+
+    def do_hdrv(self, name='', kind='', v=''):
+        return self.hattrs(self.pol.header_factory(name,
+                                                   self.value_of(kind, v)))
+
+    def do_setv(self, name='', kind='', v=''):
+        self.t()[name] = self.value_of(kind, v)
+        return ''
+
+    def do_hdrget(self, name=''):
+        v = self.t()[name]
+        return 'None' if v is None else self.hattrs(v)
+
+    def do_hdrall(self, name=''):
+        return '[' + ', '.join(self.hattrs(v) for v in
+                               self.t().get_all(name, [])) + ']'
+
+    def do_hdrcopy(self, src='', dst=''):
+        self.t()[dst] = self.t()[src]
+        return ''
+
+    # ---- MIMEPart and EmailMessage
+
+    def do_newe(self, cls='EmailMessage', usepol='0'):
+        c = getattr(message, cls)
+        self.m = c(policy=self.pol) if usepol == '1' else c()
+        self.path = ''
+        return ''
+
+    def do_estr(self):
+        return repr(str(self.t()))
+
+    def do_asstr(self, unixfrom='0', maxheaderlen='-'):
+        return repr(self.t().as_string(unixfrom == '1', None if maxheaderlen
+                                       == '-' else int(maxheaderlen)))
+
+    def do_isatt(self):
+        return repr(self.t().is_attachment())
+
+    def pname(self, p):
+        if p is None:
+            return 'None'
+        path = self.where(self.m, p)
+        return '%s@%s' % (p.get_content_type(), path)
+
+    def where(self, m, p, path=''):
+        if m is p:
+            return path or '.'
+        if m.is_multipart():
+            for i, sub in enumerate(m.get_payload()):
+                r = self.where(sub, p, path + str(i))
+                if r:
+                    return r
+        return ''
+
+    def do_body(self, *prefs):
+        if prefs:
+            return self.pname(self.t().get_body(prefs))
+        return self.pname(self.t().get_body())
+
+    def do_atts(self):
+        return '[' + ', '.join(self.pname(p) for p in
+                               self.t().iter_attachments()) + ']'
+
+    def do_iparts(self):
+        return '[' + ', '.join(self.pname(p) for p in
+                               self.t().iter_parts()) + ']'
+
+    def do_getc(self, errors='-'):
+        kw = {} if errors == '-' else {'errors': errors}
+        c = self.t().get_content(**kw)
+        if isinstance(c, message.Message):
+            return '%s(%s)' % (type(c).__name__, self.pname(c))
+        return repr(c)
+
+    def content_kw(self, args):
+        kw = {}
+        pos = []
+        for a in args:
+            k, _, v = a.partition('=')
+            if k in ('maintype', 'subtype') and not kw:
+                pos.append(v)
+            elif k == 'params':
+                kw['params'] = dict(x.split(':', 1) for x in v.split(',')
+                                    if x)
+            elif k == 'headers':
+                kw['headers'] = v.split('~')
+            else:
+                kw[k] = opt(v)
+        return pos, kw
+
+    def content_obj(self, kind, v):
+        if kind == 'bytes':
+            return data_of(v)
+        if kind == 'msg':
+            return parser.Parser(policy=self.t().policy).parsestr(v)
+        return v
+
+    def do_setc(self, kind='str', v='', *args):
+        pos, kw = self.content_kw(args)
+        self.t().set_content(self.content_obj(kind, v), *pos, **kw)
+        return dump(self.m)
+
+    def do_addc(self, which='', kind='str', v='', *args):
+        pos, kw = self.content_kw(args)
+        getattr(self.t(), 'add_' + which)(self.content_obj(kind, v), *pos,
+                                          **kw)
+        return dump(self.m)
+
+    def do_mkmp(self, which='', boundary='-'):
+        getattr(self.t(), 'make_' + which)(opt(boundary))
+        return dump(self.m)
+
+    def do_clear(self):
+        self.t().clear()
+        return dump(self.m)
+
+    def do_clearc(self):
+        self.t().clear_content()
+        return dump(self.m)
 
     # ---- _header_value_parser
 
@@ -1549,6 +1762,430 @@ hvp|get_ttext|;x
 hvp|get_attrtext|abc*x
 hvp|get_extended_attrtext|a%20b'c
 hvp|get_invalid_parameter|bad <stuff>; rest
+= policy
+epol|default
+eattrs
+epol|strict
+eattrs
+epol|SMTP
+eattrs
+epol|HTTP
+eattrs
+epol|SMTPUTF8
+eattrs
+epol|new
+epol|new|utf8|True|max_line_length|40
+eattrs
+epol|default|refold_source|all|linesep|\r\n
+eattrs
+epol|default|bogus|1
+epol|default
+maxcount|Subject
+maxcount|X-Custom
+maxcount|To
+maxcount|resent-to
+maxcount|content-type
+maxcount|mime-version
+maxcount|message-id
+hsp|Subject: hello\r\n
+hsp|Subject:   multi\r\n| line\r\n
+hsp|Subject:\r\n
+hsp|nocolon
+hsp|X:  a\n|\tb\n
+fold|Subject|short
+fold|Subject|caf\xc3\xa9
+fold|Subject|a very long subject line that goes on and on and on and on and on and on and on and on
+fold|Subject|line one\n line two
+fold|Subject|bad\xe9byte
+fold|To|caf\xc3\xa9 <a@example.com>
+fold|Subject|caf\xc3\xa9|1
+fold|Subject|bad\xe9byte|1
+fetch|Subject|folded\r\n value
+fetch|To|A <a@x>,\n B <b@y>
+epol|SMTPUTF8
+fold|Subject|caf\xc3\xa9
+fold|Subject|caf\xc3\xa9|1
+fold|Subject|bad\xe9byte|1
+epol|default|refold_source|none
+fold|Subject|a very long subject line that goes on and on and on and on and on and on and on and on
+fold|Subject|caf\xc3\xa9
+epol|default|refold_source|all
+fold|Subject|  extra   spaces  
+epol|default|max_line_length|20
+fold|Subject|a fairly long subject that must fold
+epol|HTTP
+fold|Subject|a very long subject line that goes on and on and on and on and on and on and on and on
+= headerregistry: Address and Group
+addr|John Smith;john;example.com
+addr|;john;example.com
+addr|;;
+addr|"Smith, John";j;x.com
+addr|Smith, John;j;x.com
+addr|;john smith;x.com
+addr|;john;
+addr|Name;;;user@example.com
+addr|Name;;;"quoted local"@example.com
+addr|;;;user@
+addr|;;;user
+addr|;;;a@b extra
+addr|;;;a..b@c
+addr|bad\nname;j;x
+addr|n;u;d;spec@x
+addreq|A;a;x|A;a;x
+addreq|A;a;x|B;a;x
+group|Friends=A;a;x+B;b;y
+group|-=A;a;x
+group|-=A;a;x+B;b;y
+group|Empty=
+group|Odd, Name=A;a;x
+group|-=
+= headerregistry: header kinds
+epol|default
+hdr|Subject|Hello world
+hdr|Subject|=?utf-8?q?caf=C3=A9?= au lait
+hdr|Subject|
+hdr|Subject|bad\xe9byte
+hdr|X-Custom|anything at all
+hdr|Comments|=?bogus?q?x?=
+hdr|Date|Fri, 21 Nov 1997 09:55:06 -0600
+hdr|Date|Fri, 21 Nov 1997 09:55:06 GMT
+hdr|Date|21 Nov 97 09:55 +0000
+hdr|Date|not a date
+hdr|Date|
+hdr|Resent-Date|Fri, 21 Nov 1997 09:55:06 -0600
+hdr|Date|Fri, 31 Feb 1997 09:55:06 -0600
+hdrv|Date|dt|2024,1,2,3,4,5,3600
+hdrv|Date|dt|2024,1,2,3,4,5,-
+hdr|To|John Smith <john@example.com>, jane@example.com
+hdr|To|Friends: a@x, b@y;, c@z
+hdr|To|undisclosed-recipients:;
+hdr|To|
+hdr|To|bad@@x
+hdr|To|"Smith, John" <j@x>
+hdr|To|caf\xc3\xa9 <cafe@example.com>
+hdr|To|=?utf-8?q?caf=C3=A9?= <cafe@example.com>
+hdr|To|j@x (comment)
+hdr|Cc|a@x,,b@y
+hdr|From|<>
+hdr|Resent-To|a@x
+hdr|Sender|One <one@x>
+hdr|Sender|one@x, two@y
+hdr|Resent-Sender|one@x
+hdrv|To|addr|John;john;example.com
+hdrv|To|group|Team=A;a;x+B;b;y
+hdrv|To|list|A;a;x,B;b;y,=G=C;c;z
+hdrv|To|list|;a;x
+hdrv|To|addr|Smith, John;j;x
+hdr|MIME-Version|1.0
+hdr|MIME-Version|1.0 (produced by me)
+hdr|MIME-Version|
+hdr|MIME-Version|2
+hdr|MIME-Version|x.y
+hdr|Content-Type|text/plain; charset="utf-8"
+hdr|Content-Type|TEXT/HTML; CHARSET=US-ASCII; Format=Flowed
+hdr|Content-Type|multipart/mixed; boundary="===============123=="
+hdr|Content-Type|
+hdr|Content-Type|garbage
+hdr|Content-Type|text/plain; name*=utf-8''caf%C3%A9
+hdr|Content-Type|text/plain; name="a"; NAME="b"
+hdr|Content-Type|text/plain; name*0*=utf-8''%C3; name*1*=%A9
+hdr|Content-Type|text/plain; name*=unknown-8bit''%E9
+hdr|Content-Disposition|attachment; filename="report.pdf"
+hdr|Content-Disposition|INLINE
+hdr|Content-Disposition|
+hdr|Content-Disposition|@bad
+hdr|Content-Transfer-Encoding|base64
+hdr|Content-Transfer-Encoding|Quoted-Printable
+hdr|Content-Transfer-Encoding|
+hdr|Content-Transfer-Encoding|7bit junk
+hdr|Message-ID|<abc.123@example.com>
+hdr|Message-ID|not an id
+hdr|Message-ID|<abc@example.com
+hdr|Message-ID|
+= headerregistry: folding
+hfold|Subject|Hello world
+hfold|Subject|
+hfold|Subject|caf\xc3\xa9 au lait
+hfold|Subject|=?utf-8?q?caf=C3=A9?= au lait
+hfold|Subject|a very long subject line that goes on and on and on and on and on and on and on and on
+hfold|Subject|averylongwordthatcannotbebrokenanywhereatallbecauseithasnospacesinitwhatsoeverandgoesonandon
+hfold|Subject|caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9
+hfold|Subject|bad\xe9byte
+hfold|Subject|mixed caf\xc3\xa9 and a very long run of plain ascii words that continue for quite some way
+hfold|To|John Smith <john@example.com>, Jane Doe <jane@example.com>, Bob Jones <bob@example.com>
+hfold|To|caf\xc3\xa9 <cafe@example.com>
+hfold|To|"Smith, John" <j@x>
+hfold|To|Friends: a@x, b@y;
+hfold|To|"caf\xc3\xa9, the" <cafe@example.com>
+hfold|Date|Fri, 21 Nov 1997 09:55:06 -0600
+hfold|Content-Type|text/plain; charset="utf-8"
+hfold|Content-Type|text/plain; name="caf\xc3\xa9.txt"
+hfold|Content-Type|application/octet-stream; name="a very long file name that will need to be split across several lines.txt"
+hfold|Content-Type|application/octet-stream; name="caf\xc3\xa9 a very long file name with accents that will need to be split.txt"
+hfold|Content-Disposition|attachment; filename="report.pdf"
+hfold|Message-ID|<abc.123@example.com>
+hfold|Message-ID|<averyveryveryveryveryveryveryveryveryveryveryveryverylongid@example.com>
+hfold|X-Comment|text (a comment) more
+hfold|X-Quoted|"quoted string" and "another one with \\"escapes\\""
+hfold|MIME-Version|1.0
+epol|SMTPUTF8
+hfold|Subject|caf\xc3\xa9 au lait
+hfold|To|caf\xc3\xa9 <caf\xc3\xa9@example.com>
+epol|default|max_line_length|30
+hfold|Subject|a subject that needs folding at thirty
+hfold|Subject|caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9 caf\xc3\xa9
+hfold|Content-Type|text/plain; name="averylongname.txt"; charset=utf-8
+epol|default|max_line_length|10
+hfold|Subject|caf\xc3\xa9 caf\xc3\xa9
+epol|default|max_line_length|0
+hfold|Subject|a very long subject line that goes on and on and on and on and on and on and on and on
+= email messages: parse and headers
+epol|default
+parse|From: A <a@x>\nTo: B <b@y>, C <c@z>\nSubject: =?utf-8?q?caf=C3=A9?=\nDate: Fri, 21 Nov 1997 09:55:06 -0600\nMessage-ID: <1@x>\nMIME-Version: 1.0\nContent-Type: text/plain; charset=utf-8\n\nbody\n
+hdrget|from
+hdrget|to
+hdrget|subject
+hdrget|date
+hdrget|message-id
+hdrget|mime-version
+hdrget|content-type
+hdrget|x-missing
+hdrall|to
+ctype
+param|charset
+str
+estr
+bytes
+gen
+parse|Subject: one\nSubject: two\n\nx\n
+hdrall|subject
+set|Subject|three
+set|To|a@x
+set|To|b@y
+set|X-A|one
+set|X-A|two
+hdrall|x-a
+set|Subject|bad\nvalue
+set|Subject|ok
+dump
+hdrcopy|To|Cc
+hdrget|cc
+setv|Bcc|addr|Blind;blind;example.com
+hdrget|bcc
+setv|Date|dt|2001,2,3,4,5,6,0
+hdrget|date
+gen
+parse|Subject: caf\xc3\xa9\nTo: caf\xc3\xa9 <c@x>\n\nbody\n
+hdrget|subject
+gen
+bgen
+parse|Content-Type: text/plain; charset="utf-8"\nContent-Transfer-Encoding: base64\n\nY2Fmw6k=\n
+payloadd
+getc
+parse|Subject: x\nContent-Type: multipart/mixed; boundary=B\n\n--B\nContent-Type: text/plain\n\nhello\n--B--\n
+dump
+part|0
+hdrget|content-type
+part|
+epol|strict
+parse|Subject: x\n\nbody\n
+parse|From: bad@@x\n\nbody\n
+hdrget|from
+= email messages: content manager
+epol|default
+newe
+setc|str|Hello, world!\n
+str
+getc
+newe
+setc|str|caf\xc3\xa9\n
+getc
+newe
+setc|str|caf\xc3\xa9\n|charset=latin-1
+getc
+newe
+setc|str|caf\xc3\xa9\n|cte=quoted-printable
+newe
+setc|str|caf\xc3\xa9\n|cte=base64
+getc
+newe
+setc|str|plain ascii\n|cte=8bit
+newe
+setc|str|plain\n|cte=7bit
+newe
+setc|str|caf\xc3\xa9\n|cte=7bit
+newe
+setc|str|caf\xc3\xa9\n|cte=bogus
+newe
+setc|str|<p>Hi</p>\n|subtype=html
+newe
+setc|str|line\n|disposition=inline
+newe
+setc|str|data\n|filename=notes.txt
+newe
+setc|str|data\n|filename=caf\xc3\xa9.txt
+newe
+setc|str|data\n|cid=<c1@x>
+newe
+setc|str|data\n|params=format:flowed,delsp:yes
+newe
+setc|str|data\n|headers=X-One: 1~X-Two: two
+newe
+setc|str|data\n|headers=Bad Header
+newe
+setc|str|data\n|headers=To: bad@@x
+newe
+setc|str|a very long line of text that goes on and on and on and on and on and on and on and on and on and on\n
+newe
+setc|str|caf\xc3\xa9 a very long line of text that goes on and on and on and on and on and on and on and on and on and on\n
+newe
+setc|str|\xd0\xbf\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82 \xd0\xbf\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82 \xd0\xbf\xd1\x80\xd0\xb8\xd0\xb2\xd0\xb5\xd1\x82\n
+newe
+setc|str|1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12 caf\xc3\xa9\n
+newe
+setc|str|no newline
+getc
+newe
+setc|str|
+newe
+setc|str|crlf\r\nlines\r\n
+newe
+setc|bytes|GIF89a\x00\x01binary|maintype=image|subtype=gif
+getc
+newe
+setc|bytes|some bytes|maintype=application|subtype=octet-stream|cte=quoted-printable
+newe
+setc|bytes|some bytes\t \n|maintype=application|subtype=x-thing|cte=quoted-printable
+newe
+setc|bytes|ascii|maintype=application|subtype=x|cte=7bit
+newe
+setc|bytes|caf\xc3\xa9|maintype=application|subtype=x|cte=7bit
+newe
+setc|bytes|caf\xc3\xa9|maintype=application|subtype=x|cte=8bit
+newe
+setc|bytes|data|maintype=application|subtype=pdf|filename=r.pdf
+newe
+setc|bytes|data
+newe
+setc|msg|Subject: inner\n\ninner body\n
+getc
+newe
+setc|msg|Subject: inner\n\ninner body\n|subtype=partial
+newe
+setc|msg|Subject: inner\n\ninner body\n|cte=base64
+newe
+setc|msg|Subject: inner\n\ninner body\n|subtype=external-body
+newe
+setc|msg|Subject: inner\n\ninner body\n|subtype=external-body|cte=8bit
+newe
+setc|msg|Subject: inner\n\ninner body\n|subtype=news
+newe|MIMEPart
+setc|str|part text\n
+newe
+setc|str|x\n
+setc|str|y\n
+mkmp|mixed
+setc|str|z\n
+parse|Content-Type: message/delivery-status\n\nReporting-MTA: dns; x\n
+getc
+parse|Content-Type: application/x-thing\n\nabc\n
+getc
+parse|Content-Type: foo/bar\n\nabc\n
+getc
+parse|Content-Type: text/plain; charset=bogus-charset\n\nabc\n
+getc
+parse|Content-Type: text/plain; charset=latin-1\nContent-Transfer-Encoding: quoted-printable\n\ncaf=E9\n
+getc
+getc|strict
+= email messages: multipart construction
+epol|default
+newe
+set|Subject|Multi
+set|From|a@x
+setc|str|plain body\n
+addc|alternative|str|<p>html body</p>\n|subtype=html
+addc|attachment|bytes|PDFDATA|maintype=application|subtype=pdf|filename=report.pdf
+gen
+body
+body|plain
+body|html
+body|related
+body|nothing
+atts
+iparts
+part|0
+iparts
+isatt
+part|1
+isatt
+part|
+newe
+setc|str|text\n
+mkmp|related
+addc|related|bytes|IMG|maintype=image|subtype=png|cid=<img1>
+dump
+body
+atts
+newe
+mkmp|mixed|XYZ
+dump
+mkmp|mixed
+mkmp|alternative
+mkmp|related
+newe
+mkmp|alternative
+mkmp|related
+dump
+newe
+set|Content-Type|text/plain
+set|X-Keep|kept
+mkmp|mixed
+dump
+newe
+addc|attachment|str|notes\n|filename=n.txt
+dump
+clearc
+clear
+parse|Content-Type: multipart/related; boundary=R; start="<b@x>"\n\n--R\nContent-Type: image/png\nContent-ID: <a@x>\n\nAAA\n--R\nContent-Type: text/html\nContent-ID: <b@x>\n\n<p>x</p>\n--R--\n
+body
+atts
+parse|Content-Type: multipart/related; boundary=R; start="<none@x>"\n\n--R\nContent-Type: text/html\n\n<p>x</p>\n--R\nContent-Type: image/png\n\nAAA\n--R--\n
+body
+atts
+parse|Content-Type: multipart/related; boundary=R\n\n--R--\n
+body
+atts
+parse|Content-Type: multipart/mixed; boundary=M\n\n--M\nContent-Type: multipart/alternative; boundary=A\n\n--A\nContent-Type: text/plain\n\nplain\n--A\nContent-Type: text/html\n\nhtml\n--A--\n--M\nContent-Type: text/plain\nContent-Disposition: attachment; filename=a.txt\n\natt\n--M\nContent-Type: text/plain\n\nsecond plain\n--M--\n
+body
+body|plain
+body|html
+atts
+iparts
+part|1
+isatt
+part|
+parse|Content-Type: multipart/mixed; boundary=M\n\n--M\nContent-Type: text/plain\n\none\n--M\nContent-Type: text/plain\n\ntwo\n--M\nContent-Type: text/html\n\nthree\n--M\nContent-Type: text/html\n\nfour\n--M--\n
+atts
+parse|Content-Type: multipart/alternative; boundary=A\n\n--A\nContent-Type: text/plain\n\nx\n--A--\n
+atts
+parse|Content-Type: text/plain\n\nx\n
+atts
+iparts
+body
+parse|Content-Type: text/plain\nContent-Disposition: attachment\n\nx\n
+body
+isatt
+parse|Content-Type: multipart/mixed; boundary=M\n\npreamble only\n
+atts
+body
+newe|MIMEPart
+estr
+newe|EmailMessage
+set|Subject|caf\xc3\xa9
+estr
+asstr
+asstr|0|20
+c32
 = generator
 parse|From: a@example.com\nSubject: Hi\n\nFrom the start\nline\nFrom inside\n
 gen

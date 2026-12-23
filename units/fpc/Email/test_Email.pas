@@ -431,10 +431,11 @@ begin
     Result := 'None'
   else if V.V = nil then
     Result := R(V.S)
+  else if V.V.Obj.IsStr then
+    Result := R(V.V.Obj.Str)
   else
   begin
-    N := V.V.Obj.ClassName;
-    Delete(N, 1, 1);
+    N := V.V.Obj.PyTypeName;
     Result := N + '(' + R(V.V.Obj.Str) + ')';
   end;
 end;
@@ -1311,6 +1312,640 @@ begin
     Handled := False;
 end;
 
+{ ---- headerregistry }
+
+function PyBoolStr(B: Boolean): string;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+function OptIntR(const V: TOptInt): string;
+begin
+  if V.Has then
+    Result := IntToStr(V.V)
+  else
+    Result := 'None';
+end;
+
+function MaxCountR(N: Integer): string;
+begin
+  if N = 0 then
+    Result := 'None'
+  else
+    Result := IntToStr(N);
+end;
+
+function AddrTuple(const A: TAddressArray): string;
+var
+  I: Integer;
+begin
+  Result := '(';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + A[I].Repr;
+  end;
+  if Length(A) = 1 then
+    Result := Result + ',';
+  Result := Result + ')';
+end;
+
+function GroupTuple(const G: TGroupArray): string;
+var
+  I: Integer;
+begin
+  Result := '(';
+  for I := 0 to High(G) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + G[I].Repr;
+  end;
+  if Length(G) = 1 then
+    Result := Result + ',';
+  Result := Result + ')';
+end;
+
+function ParamsDict(const P: TMimeParams): string;
+var
+  I: Integer;
+begin
+  Result := '{';
+  for I := 0 to High(P) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + R(P[I].Name) + ': ' + R(P[I].Value);
+  end;
+  Result := Result + '}';
+end;
+
+function HAttrs(H: TBaseHeader): string;
+var
+  Dt: TDateTimeRec;
+begin
+  Result := H.PyTypeName + '(' + R(H.Str) + ') defects=' +
+    ExcArrayRepr(H.Defects) + ' max_count=' + MaxCountR(H.MaxCount);
+  if H is TAddressHeader then
+    Result := Result + ' groups=' + GroupTuple(TAddressHeader(H).Groups) +
+      ' addresses=' + AddrTuple(TAddressHeader(H).Addresses);
+  if H is TDateHeader then
+  begin
+    if TDateHeader(H).Datetime(Dt) then
+      Result := Result + ' datetime=' + DtIso(Dt)
+    else
+      Result := Result + ' datetime=None';
+  end;
+  if H is TMIMEVersionHeader then
+    with TMIMEVersionHeader(H) do
+      Result := Result + ' version=' + RO(Version) + ' major=' +
+        OptIntR(Major) + ' minor=' + OptIntR(Minor);
+  if H is TContentTypeHeader then
+    with TContentTypeHeader(H) do
+      Result := Result + ' content_type=' + R(ContentType) + ' maintype=' +
+        R(Maintype) + ' subtype=' + R(Subtype);
+  if H is TContentDispositionHeader then
+    Result := Result + ' content_disposition=' +
+      RO(TContentDispositionHeader(H).ContentDisposition);
+  if H is TParameterizedMIMEHeader then
+    Result := Result + ' params=' +
+      ParamsDict(TParameterizedMIMEHeader(H).Params);
+  if H is TContentTransferEncodingHeader then
+    Result := Result + ' cte=' + RO(H.Cte);
+end;
+
+function HAttrsV(const V: TFieldValue): string;
+begin
+  if V.IsNone then
+    Exit('None');
+  if not ((V.V <> nil) and (V.V.Obj is TBaseHeader)) then
+    raise Exception.Create('not a header');
+  Result := HAttrs(TBaseHeader(V.V.Obj));
+end;
+
+function EPol: TEmailPolicy;
+begin
+  if not (Pol is TEmailPolicy) then
+    raise EPyAttributeError.Create('''Compat32'' object has no attribute ' +
+      '''header_factory''');
+  Result := TEmailPolicy(Pol);
+end;
+
+function NamedPolicy(const N: string): TEmailPolicy;
+begin
+  if N = 'default' then
+    Result := policy_default
+  else if N = 'strict' then
+    Result := policy_strict
+  else if N = 'SMTP' then
+    Result := policy_SMTP
+  else if N = 'HTTP' then
+    Result := policy_HTTP
+  else if N = 'SMTPUTF8' then
+    Result := policy_SMTPUTF8
+  else
+    raise Exception.Create('unknown policy ' + N);
+end;
+
+{ disp;user;domain or disp;;;spec; the caller owns it }
+function AddrOf(const X: string): TAddress;
+var
+  P: TStringArray;
+begin
+  P := X.Split([';']);
+  while Length(P) < 3 do
+  begin
+    SetLength(P, Length(P) + 1);
+    P[High(P)] := '';
+  end;
+  if Length(P) = 4 then
+    Result := TAddress.Create(P[0], '', '', OS(P[3]))
+  else
+    Result := TAddress.Create(P[0], P[1], P[2]);
+end;
+
+{ name=a1+a2, '-' for None }
+function GroupOf(const X: string): TGroup;
+var
+  I, K: Integer;
+  Name, Rest: string;
+  Parts: TStringArray;
+  Addrs: array of TAddress;
+begin
+  K := Pos('=', X);
+  if K = 0 then
+  begin
+    Name := X;
+    Rest := '';
+  end
+  else
+  begin
+    Name := Copy(X, 1, K - 1);
+    Rest := Copy(X, K + 1, MaxInt);
+  end;
+  Addrs := nil;
+  if Rest <> '' then
+    Parts := Rest.Split(['+'])
+  else
+    Parts := nil;
+  try
+    for I := 0 to High(Parts) do
+      if Parts[I] <> '' then
+      begin
+        SetLength(Addrs, Length(Addrs) + 1);
+        Addrs[High(Addrs)] := AddrOf(Parts[I]);
+      end;
+    Result := TGroup.Create(Opt(Name), Addrs);
+  finally
+    for I := 0 to High(Addrs) do
+      Addrs[I].Free;
+  end;
+end;
+
+function ValueOf(const Kind, V: string): TFieldValue;
+var
+  Items: TStringArray;
+  Objs: array of TValueObject;
+  I: Integer;
+  P: TStringArray;
+  Dt: TDateTimeRec;
+begin
+  if Kind = 'addr' then
+    Exit(FVObj(AddrOf(V)));
+  if Kind = 'group' then
+    Exit(FVObj(GroupOf(V)));
+  if Kind = 'list' then
+  begin
+    Items := V.Split([',']);
+    Objs := nil;
+    try
+      for I := 0 to High(Items) do
+      begin
+        SetLength(Objs, Length(Objs) + 1);
+        if (Items[I] <> '') and (Items[I][1] = '=') then
+          Objs[High(Objs)] := GroupOf(Copy(Items[I], 2, MaxInt))
+        else
+          Objs[High(Objs)] := AddrOf(Items[I]);
+      end;
+      Result := FVObj(TAddressValues.Create(Objs));
+    finally
+      for I := 0 to High(Objs) do
+        Objs[I].Free;
+    end;
+    Exit;
+  end;
+  if Kind = 'dt' then
+  begin
+    P := V.Split([',']);
+    if P[6] = '-' then
+      Dt := DateTimeCreate(StrToInt(P[0]), StrToInt(P[1]), StrToInt(P[2]),
+        StrToInt(P[3]), StrToInt(P[4]), StrToInt(P[5]), 0)
+    else
+      Dt := DateTimeWithOffset(StrToInt(P[0]), StrToInt(P[1]),
+        StrToInt(P[2]), StrToInt(P[3]), StrToInt(P[4]), StrToInt(P[5]), 0,
+        StrToInt(P[6]));
+    Exit(FVObj(TDatetimeValue.Create(Dt)));
+  end;
+  Result := FVStr(V);
+end;
+
+function Where(X, P: TMessage; const Path: string): string;
+var
+  I: Integer;
+begin
+  if X = P then
+  begin
+    if Path = '' then
+      Exit('.');
+    Exit(Path);
+  end;
+  Result := '';
+  if X.IsMultipart then
+    for I := 0 to X.PartCount - 1 do
+    begin
+      Result := Where(X.GetPayloadItem(I), P, Path + IntToStr(I));
+      if Result <> '' then
+        Exit;
+    end;
+end;
+
+function PName(P: TMessage): string;
+begin
+  if P = nil then
+    Exit('None');
+  Result := P.GetContentType + '@' + Where(M, P, '');
+end;
+
+function PNames(const L: TMessageArray): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(L) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + PName(L[I]);
+  end;
+  Result := Result + ']';
+end;
+
+function ContentRepr(const C: TContent): string;
+begin
+  case C.Kind of
+    ckNone: Result := 'None';
+    ckStr: Result := R(C.S);
+    ckBytes: Result := RB(C.S);
+    ckMessage: Result := C.Msg.PyClassName + '(' + PName(C.Msg) + ')';
+  end;
+end;
+
+{ the keyword arguments k=v of setc and addc }
+function ContentArgsOf(const Kind: string; const A: TStringArray;
+  First: Integer): TContentArgs;
+var
+  I, K: Integer;
+  Key, V: string;
+  Pos_: TStringArray;
+  Any: Boolean;
+  Items, Hs: TStringArray;
+begin
+  Result := ContentArgs;
+  Pos_ := nil;
+  Any := False;
+  for I := First to High(A) do
+  begin
+    Key := S(A, I);
+    K := System.Pos('=', Key);
+    V := Copy(Key, K + 1, MaxInt);
+    Key := Copy(Key, 1, K - 1);
+    if ((Key = 'maintype') or (Key = 'subtype')) and not Any then
+    begin
+      SetLength(Pos_, Length(Pos_) + 1);
+      Pos_[High(Pos_)] := V;
+      Continue;
+    end;
+    Any := True;
+    if Key = 'params' then
+    begin
+      Result.HasParams := True;
+      Items := V.Split([',']);
+      for K := 0 to High(Items) do
+        if Items[K] <> '' then
+        begin
+          SetLength(Result.Params, Length(Result.Params) + 1);
+          Result.Params[High(Result.Params)].Name :=
+            Copy(Items[K], 1, System.Pos(':', Items[K]) - 1);
+          Result.Params[High(Result.Params)].Value :=
+            PV(Copy(Items[K], System.Pos(':', Items[K]) + 1, MaxInt));
+        end;
+    end
+    else if Key = 'headers' then
+    begin
+      Result.HasHeaders := True;
+      Hs := V.Split(['~']);
+      for K := 0 to High(Hs) do
+      begin
+        SetLength(Result.Headers, Length(Result.Headers) + 1);
+        Result.Headers[High(Result.Headers)] := FVStr(Hs[K]);
+      end;
+    end
+    else if Key = 'subtype' then
+      Result.Subtype := Opt(V)
+    else if Key = 'maintype' then
+      Result.Maintype := Opt(V)
+    else if Key = 'charset' then
+      Result.Charset := Opt(V)
+    else if Key = 'cte' then
+      Result.Cte := Opt(V)
+    else if Key = 'disposition' then
+      Result.Disposition := Opt(V)
+    else if Key = 'filename' then
+      Result.Filename := Opt(V)
+    else if Key = 'cid' then
+      Result.Cid := Opt(V)
+    else
+      raise Exception.Create('unknown argument ' + Key);
+  end;
+  if Kind = 'bytes' then
+  begin
+    if Length(Pos_) > 0 then
+      Result.Maintype := OS(Pos_[0]);
+    if Length(Pos_) > 1 then
+      Result.Subtype := OS(Pos_[1]);
+  end
+  else
+  begin
+    if Length(Pos_) > 0 then
+      Result.Subtype := OS(Pos_[0]);
+    if Length(Pos_) > 1 then
+    begin
+      if Kind = 'str' then
+        Result.Charset := OS(Pos_[1])
+      else
+        Result.Cte := OS(Pos_[1]);
+    end;
+  end;
+end;
+
+function ContentObj(const Kind, V: string): TContent;
+var
+  P: TParser;
+begin
+  if Kind = 'bytes' then
+    Exit(ContentBytes(V));
+  if Kind = 'msg' then
+  begin
+    P := TParser.Create(nil, Target.Policy);
+    try
+      Exit(ContentMessage(P.ParseStr(V)));
+    finally
+      P.Free;
+    end;
+  end;
+  Result := ContentStr(V);
+end;
+
+function MIMETarget: TMIMEPart;
+begin
+  if not (Target is TMIMEPart) then
+    raise EPyAttributeError.Create('''Message'' object has no attribute');
+  Result := TMIMEPart(Target);
+end;
+
+procedure DoAdd(const Which: string; const Obj: TContent;
+  const Args: TContentArgs);
+begin
+  try
+    if Which = 'related' then
+      MIMETarget.AddRelated(Obj, Args)
+    else if Which = 'alternative' then
+      MIMETarget.AddAlternative(Obj, Args)
+    else
+      MIMETarget.AddAttachment(Obj, Args);
+  except
+    { set_content did not take the message }
+    if (Obj.Kind = ckMessage) and (Where(M, Obj.Msg, '') = '') then
+      Obj.Msg.Free;
+    raise;
+  end;
+end;
+
+function Step3b(const Verb: string; const A: TStringArray;
+  out Handled: Boolean): string;
+var
+  Kw: TStringArray;
+  P: TEmailPolicy;
+  H: TBaseHeader;
+  X: TAddress;
+  G: TGroup;
+  Y: TAddress;
+  V: TFieldValue;
+  Vs: TFieldValues;
+  I: Integer;
+  Prefs: TStringArray;
+  C: TContent;
+  Args: TContentArgs;
+  T: TMessage;
+  Mp: TPolicy;
+  K: string;
+begin
+  Handled := True;
+  Result := '';
+  if Verb = 'c32' then
+    Pol := compat32
+  else if Verb = 'epol' then
+  begin
+    Kw := ArgsFrom(A, 1);
+    if KitArg(A, 0, 'default') = 'new' then
+      P := TEmailPolicy(Keep(TEmailPolicy.CreateKw(Kw)))
+    else
+      P := TEmailPolicy(Keep(NamedPolicy(KitArg(A, 0, 'default')).Clone(Kw)));
+    Pol := P;
+    Result := P.Repr;
+  end
+  else if Verb = 'eattrs' then
+  begin
+    P := EPol;
+    Result := Tup([PyBoolStr(P.Utf8), R(P.RefoldSource), R(P.Linesep),
+      OptIntR(P.MaxLineLength), '<class ''email.message.' +
+      P.MessageFactory.PyClassName + '''>', PyBoolStr(P.RaiseOnDefect)]);
+  end
+  else if Verb = 'maxcount' then
+    Result := MaxCountR(Pol.HeaderMaxCount(S(A, 0)))
+  else if Verb = 'hdr' then
+  begin
+    H := EPol.HeaderFactory.Call(S(A, 0), FVStr(S(A, 1)));
+    try
+      Result := HAttrs(H);
+    finally
+      H.Free;
+    end;
+  end
+  else if Verb = 'hfold' then
+  begin
+    H := EPol.HeaderFactory.Call(S(A, 0), FVStr(S(A, 1)));
+    try
+      Result := R(H.Fold(Pol));
+    finally
+      H.Free;
+    end;
+  end
+  else if Verb = 'addr' then
+  begin
+    X := AddrOf(S(A, 0));
+    try
+      Result := X.Repr + ' str=' + R(X.Str) + ' addr_spec=' + R(X.AddrSpec);
+    finally
+      X.Free;
+    end;
+  end
+  else if Verb = 'group' then
+  begin
+    G := GroupOf(S(A, 0));
+    try
+      Result := G.Repr + ' str=' + R(G.Str);
+    finally
+      G.Free;
+    end;
+  end
+  else if Verb = 'addreq' then
+  begin
+    X := AddrOf(S(A, 0));
+    Y := nil;
+    try
+      Y := AddrOf(S(A, 1));
+      Result := PyBoolStr(X.Equals(Y));
+    finally
+      X.Free;
+      Y.Free;
+    end;
+  end
+  else if Verb = 'hdrv' then
+  begin
+    H := EPol.HeaderFactory.Call(S(A, 0), ValueOf(S(A, 1), S(A, 2)));
+    try
+      Result := HAttrs(H);
+    finally
+      H.Free;
+    end;
+  end
+  else if Verb = 'setv' then
+    Target.SetItem(S(A, 0), ValueOf(S(A, 1), S(A, 2)))
+  else if Verb = 'hdrget' then
+    Result := HAttrsV(Target.GetItem(S(A, 0)))
+  else if Verb = 'hdrall' then
+  begin
+    if not Target.GetAll(S(A, 0), Vs) then
+      Vs := nil;
+    Result := '[';
+    for I := 0 to High(Vs) do
+    begin
+      if I > 0 then
+        Result := Result + ', ';
+      Result := Result + HAttrsV(Vs[I]);
+    end;
+    Result := Result + ']';
+  end
+  else if Verb = 'hdrcopy' then
+  begin
+    V := Target.GetItem(S(A, 0));
+    Target.SetItem(S(A, 1), V);
+  end
+  else if Verb = 'newe' then
+  begin
+    if KitArg(A, 1, '0') = '1' then
+      Mp := Pol
+    else
+      Mp := nil;
+    if KitArg(A, 0, 'EmailMessage') = 'MIMEPart' then
+      SetRoot(TMIMEPart.Create(Mp))
+    else
+      SetRoot(TEmailMessage.Create(Mp));
+  end
+  else if Verb = 'estr' then
+    Result := R(Target.Str)
+  else if Verb = 'asstr' then
+  begin
+    K := KitArg(A, 1, '-');
+    if K = '-' then
+      I := AS_DEFAULT
+    else
+      I := StrToInt(K);
+    Result := R(Target.AsString(KitArg(A, 0, '0') = '1', I));
+  end
+  else if Verb = 'isatt' then
+    Result := PyBoolStr(MIMETarget.IsAttachment)
+  else if Verb = 'body' then
+  begin
+    if Length(A) = 0 then
+      Result := PName(MIMETarget.GetBody)
+    else
+    begin
+      Prefs := ArgsFrom(A, 0);
+      Result := PName(MIMETarget.GetBody(Prefs));
+    end;
+  end
+  else if Verb = 'atts' then
+    Result := PNames(MIMETarget.IterAttachments)
+  else if Verb = 'iparts' then
+    Result := PNames(MIMETarget.IterParts)
+  else if Verb = 'getc' then
+  begin
+    Args := ContentArgs;
+    if KitArg(A, 0, '-') <> '-' then
+      Args.Errors := OS(S(A, 0));
+    Result := ContentRepr(MIMETarget.GetContent(Args));
+  end
+  else if Verb = 'setc' then
+  begin
+    T := MIMETarget;
+    Args := ContentArgsOf(KitArg(A, 0, 'str'), A, 2);
+    C := ContentObj(KitArg(A, 0, 'str'), S(A, 1));
+    try
+      TMIMEPart(T).SetContent(C, Args);
+    except
+      if (C.Kind = ckMessage) and (Where(M, C.Msg, '') = '') then
+        C.Msg.Free;
+      raise;
+    end;
+    Result := Dump(M);
+  end
+  else if Verb = 'addc' then
+  begin
+    Args := ContentArgsOf(KitArg(A, 1, 'str'), A, 3);
+    C := ContentObj(KitArg(A, 1, 'str'), S(A, 2));
+    DoAdd(S(A, 0), C, Args);
+    Result := Dump(M);
+  end
+  else if Verb = 'mkmp' then
+  begin
+    if S(A, 0) = 'related' then
+      MIMETarget.MakeRelated(OptS(A, 1))
+    else if S(A, 0) = 'alternative' then
+      MIMETarget.MakeAlternative(OptS(A, 1))
+    else
+      MIMETarget.MakeMixed(OptS(A, 1));
+    Result := Dump(M);
+  end
+  else if Verb = 'clear' then
+  begin
+    MIMETarget.Clear;
+    Result := Dump(M);
+  end
+  else if Verb = 'clearc' then
+  begin
+    MIMETarget.ClearContent;
+    Result := Dump(M);
+  end
+  else
+    Handled := False;
+end;
+
 function Step(const Verb: string; const A: TStringArray): string;
 var
   D: TParsedDate;
@@ -1465,6 +2100,8 @@ begin
     Result := Step2(Verb, A, Handled);
     if not Handled then
       Result := Step3(Verb, A, Handled);
+    if not Handled then
+      Result := Step3b(Verb, A, Handled);
     if not Handled then
       raise Exception.Create('unknown verb ' + Verb);
   end;

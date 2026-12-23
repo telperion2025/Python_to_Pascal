@@ -1951,7 +1951,7 @@ function AliasGet(const Name: string): string;
 var
   I: Integer;
 begin
-  I := ALIASES.IndexOf(Name);
+  I := ALIASES.IndexOfName(Name);
   if I >= 0 then
     Result := ALIASES.ValueFromIndex[I]
   else
@@ -13772,8 +13772,9 @@ begin
         for J := 0 to High(Mbs) do
         begin
           Mb := TTkAddressToken(Mbs[J]);
-          AObjs[J] := TAddress.Create(OptStrText(Mb.DisplayName),
-            OptStrText(Mb.LocalPart), OptStrText(Mb.Domain));
+          { mb.display_name or '' }
+          AObjs[J] := TAddress.Create(Mb.DisplayName.S, Mb.LocalPart.S,
+            Mb.Domain.S);
         end;
         FGroups.Add(TGroup.Create(TTkAddressToken(Addrs[I]).DisplayName,
           AObjs));
