@@ -1,46 +1,51 @@
 program test_Code;
 
-{ Console test runner for Code. Expected values from
-  real CPython 3.12 code/codeop probed 2026-12-13.
-  Exits 0 on success, 1 on failure. }
+{ Console test runner for Code. The steps of code_goldens.inc have the
+  answers of real CPython 3.12 (src/code_goldens.py). The consoles run
+  their code with a small runner of their own (TRunner) that does what
+  Python does for the few kinds of statement the goldens use. Exits 0 on
+  success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, Json, Ast, Code;
+  SysUtils, Classes, PyTypes, PyErrors, Json, TestKit, ServerKit, Ast,
+  Traceback, Platform, Code;
+
+{$I code_goldens.inc}
 
 type
+  { exec(code, locals) for the statements of the goldens }
   TRunner = class
-    Reran: Integer;
-    LastMode: string;
-    procedure Run(const C: TJsonValue; const Mode: string);
+  public
+    Out: TStream;
+    procedure Emit(const S: string);
+    function Value(const N: TJsonValue; var Locals: TJsonValue): TJsonValue;
+    function StrOf(const V: TJsonValue): string;
+    procedure Stmt(const S: TJsonValue; Single: Boolean;
+      var Locals: TJsonValue);
+    procedure Exec(Code: TCodeObject; var Locals: TJsonValue);
   end;
 
-procedure TRunner.Run(const C: TJsonValue;
-  const Mode: string);
-var
-  Dump: string;
-begin
-  Inc(Reran);
-  LastMode := Mode;
-  Dump := AstDump(C);
-  if Pos('op=Div()', Dump) > 0 then
-    if Pos('Constant(value=0)', Dump) > 0 then
-      raise ECodeRuntimeError.Create(
-        'ZeroDivisionError', 'division by zero', 1);
-end;
+  { the read function of interact }
+  TLines = class
+  public
+    Lines: TStringArray;
+    Next: Integer;
+    Out: TStream;
+    function Read(const Prompt: string): string;
+  end;
+
+  { sys.excepthook }
+  THook = class
+  public
+    Out: TStream;
+    procedure Hook(Exc: TExcValue);
+  end;
 
 var
   PassCount, FailCount: Integer;
-  Caught: Boolean;
-  EMsg, EClass: string;
-  ELineno, EOffset: Integer;
-  Runner: TRunner;
-  OutS, InS: TStringStream;
-  Con: TInteractiveConsole;
-  Code1: TJsonValue;
-  CC: TCommandCompiler;
 
 procedure Check(Cond: Boolean; const What: string);
 begin
@@ -53,175 +58,380 @@ begin
   end;
 end;
 
-procedure CheckStr(const Expected, Actual: string;
-  const What: string);
+procedure TRunner.Emit(const S: string);
 begin
-  Check(Expected = Actual,
-    What + Format(' (expected [%s], got [%s])',
-      [Expected, Actual]));
+  if S <> '' then
+    Out.WriteBuffer(S[1], Length(S));
 end;
 
-procedure ResetCatch;
+function LineOf(const N: TJsonValue): Integer;
 begin
-  Caught := False;
-  EMsg := '';
-  EClass := '';
-  ELineno := 0;
-  EOffset := 0;
+  Result := JsonGet(N, '_lineno').IntValue;
 end;
 
-procedure Capture(E: Exception);
+function TRunner.Value(const N: TJsonValue;
+  var Locals: TJsonValue): TJsonValue;
+var
+  I: Integer;
+  Name: string;
 begin
-  Caught := True;
-  EMsg := E.Message;
-  EClass := E.ClassName;
+  if AstNodeType(N) = 'Name' then
+  begin
+    Name := AstGetField(N, 'id').StringValue;
+    for I := 0 to High(Locals.Keys) do
+      if Locals.Keys[I] = Name then
+        Exit(Locals.Values[I]);
+    raise ECodeRuntimeError.Create('NameError',
+      Format('name ''%s'' is not defined', [Name]), LineOf(N));
+  end;
+  if (AstNodeType(N) = 'BinOp') and
+    (AstNodeType(AstGetField(N, 'op')) = 'Div') and
+    (AstLiteralRepr(AstLiteralEvalNode(AstGetField(N, 'right'))) = '0') then
+    raise ECodeRuntimeError.Create('ZeroDivisionError', 'division by zero',
+      LineOf(N));
+  Result := AstLiteralEvalNode(N);
+end;
+
+function TRunner.StrOf(const V: TJsonValue): string;
+begin
+  if V.Kind = jkString then
+    Result := V.StringValue
+  else
+    Result := AstLiteralRepr(V);
+end;
+
+function Truthy(const V: TJsonValue): Boolean;
+begin
+  case V.Kind of
+    jkNull: Result := False;
+    jkBool: Result := V.BoolValue;
+    jkNumber: Result := V.NumberValue <> 0;
+    jkString: Result := V.StringValue <> '';
+    jkArray: Result := Length(V.Items) > 0;
+  else
+    Result := True;
+  end;
+end;
+
+procedure TRunner.Stmt(const S: TJsonValue; Single: Boolean;
+  var Locals: TJsonValue);
+var
+  K, Name, Text: string;
+  V, Exc, Args: TJsonValue;
+  I: Integer;
+  Found: Boolean;
+begin
+  K := AstNodeType(S);
+  if K = 'Expr' then
+  begin
+    V := AstGetField(S, 'value');
+    if (AstNodeType(V) = 'Call') and
+      (AstNodeType(AstGetField(V, 'func')) = 'Name') and
+      (AstGetField(AstGetField(V, 'func'), 'id').StringValue = 'print') then
+    begin
+      Args := AstGetField(V, 'args');
+      Text := '';
+      for I := 0 to High(Args.Items) do
+      begin
+        if I > 0 then
+          Text := Text + ' ';
+        Text := Text + StrOf(Value(Args.Items[I], Locals));
+      end;
+      Emit(Text + #10);
+      Exit;
+    end;
+    V := Value(V, Locals);
+    { sys.displayhook }
+    if Single and (V.Kind <> jkNull) then
+      Emit(AstLiteralRepr(V) + #10);
+  end
+  else if K = 'Assign' then
+  begin
+    V := Value(AstGetField(S, 'value'), Locals);
+    Name := AstGetField(AstGetField(S, 'targets').Items[0], 'id').StringValue;
+    Found := False;
+    for I := 0 to High(Locals.Keys) do
+      if Locals.Keys[I] = Name then
+      begin
+        Locals.Values[I] := V;
+        Found := True;
+      end;
+    if not Found then
+    begin
+      SetLength(Locals.Keys, Length(Locals.Keys) + 1);
+      SetLength(Locals.Values, Length(Locals.Values) + 1);
+      Locals.Keys[High(Locals.Keys)] := Name;
+      Locals.Values[High(Locals.Values)] := V;
+    end;
+  end
+  else if K = 'Raise' then
+  begin
+    Exc := AstGetField(S, 'exc');
+    Text := '';
+    if AstNodeType(Exc) = 'Call' then
+    begin
+      Text := AstGetField(AstGetField(Exc, 'args').Items[0],
+        'value').StringValue;
+      Exc := AstGetField(Exc, 'func');
+    end;
+    Name := AstGetField(Exc, 'id').StringValue;
+    if Name = 'SystemExit' then
+      raise ECodeSystemExit.Create(Text);
+    raise ECodeRuntimeError.Create(Name, Text, LineOf(S));
+  end
+  else if K = 'If' then
+  begin
+    if Truthy(Value(AstGetField(S, 'test'), Locals)) then
+      Args := AstGetField(S, 'body')
+    else
+      Args := AstGetField(S, 'orelse');
+    for I := 0 to High(Args.Items) do
+      Stmt(Args.Items[I], Single, Locals);
+  end
+  else if K <> 'Pass' then
+    raise Exception.Create('the test runs no ' + K);
+end;
+
+procedure TRunner.Exec(Code: TCodeObject; var Locals: TJsonValue);
+var
+  Body: TJsonValue;
+  I: Integer;
+begin
+  Body := AstGetField(Code.Tree, 'body');
+  for I := 0 to High(Body.Items) do
+    Stmt(Body.Items[I], Code.Mode = 'single', Locals);
+end;
+
+function TLines.Read(const Prompt: string): string;
+begin
+  if Prompt <> '' then
+    Out.WriteBuffer(Prompt[1], Length(Prompt));
+  if Next > High(Lines) then
+    raise EPyEOFError.Create('');
+  Result := Lines[Next];
+  Inc(Next);
+  if Result = '^C' then
+    raise ECodeKeyboardInterrupt.Create('');
+end;
+
+procedure THook.Hook(Exc: TExcValue);
+var
+  S: string;
+begin
+  S := Exc.Text;
+  if Exc.IsSyntaxError then
+    S := Format('%s (%s, line %d)', [Exc.Msg, Exc.FileName, Exc.LineNo]);
+  S := 'hook: ' + Exc.TypeName + ': ' + S + #10;
+  Out.WriteBuffer(S[1], Length(S));
+end;
+
+function ErrorText(E: Exception): string;
+var
+  S: ESyntaxError;
+begin
   if E is ESyntaxError then
   begin
-    EMsg := ESyntaxError(E).Msg;
-    ELineno := ESyntaxError(E).Lineno;
-    EOffset := ESyntaxError(E).Offset;
+    S := ESyntaxError(E);
+    Result := Format('%s: %s @%d:%d:%d:%d', [Copy(S.ClassName, 2, MaxInt),
+      SyntaxErrorStr(S), S.Lineno, S.Offset, S.EndLineno, S.EndOffset]);
+  end
+  else if E is EPyError then
+    Result := EPyError(E).PyName + ': ' + E.Message
+  else
+    Result := E.ClassName + ': ' + E.Message;
+end;
+
+function CodeText(C: TCodeObject): string;
+begin
+  if C = nil then
+    Exit('None');
+  Result := Format('code %d', [C.Flags]);
+  C.Free;
+end;
+
+function NoneOf(const S: string): string;
+begin
+  if S = 'None' then
+    Result := NoneStr
+  else
+    Result := S;
+end;
+
+function Step(const Verb: string; const A: TStringArray): string;
+var
+  Out: TStringStream;
+  Inp: TStringStream;
+  Runner: TRunner;
+  Console: TInteractiveConsole;
+  Interp: TInteractiveInterpreter;
+  CC: TCommandCompiler;
+  Lines: TLines;
+  Hook: THook;
+  Res: string;
+  I: Integer;
+begin
+  Result := '';
+  if Verb = 'compile' then
+  begin
+    Result := CodeText(CompileSource(KitArg(A, 2), '<i>', KitArg(A, 0),
+      StrToInt(KitArg(A, 1))));
+    { with PyCF_ONLY_AST compile() gives the tree }
+    if (StrToInt(KitArg(A, 1)) and PyCF_ONLY_AST) <> 0 then
+      Result := 'ast';
+    Exit;
   end;
-end;
-
-procedure CheckErr(const ExpMsg, ExpClass,
-  What: string);
-begin
-  Check(Caught and (EMsg = ExpMsg) and
-    (EClass = ExpClass),
-    What + Format(
-      ' (expected [%s] [%s], got [%s] [%s])',
-      [ExpClass, ExpMsg, EClass, EMsg]));
-end;
-
-begin
-  PassCount := 0;
-  FailCount := 0;
+  if Verb = 'command' then
+    Exit(CodeText(CompileCommand(KitArg(A, 1), '<i>', KitArg(A, 0))));
+  if Verb = 'compiler' then
+  begin
+    CC := TCommandCompiler.Create;
+    try
+      Res := '';
+      for I := 1 to High(A) do
+      begin
+        if I > 1 then
+          Res := Res + '; ';
+        try
+          Res := Res + CodeText(CC.Call(A[I], '<i>', A[0]));
+        except
+          on E: Exception do
+            Res := Res + ErrorText(E);
+        end;
+      end;
+      Result := Res + Format(' flags=%d', [CC.Compiler.Flags]);
+    finally
+      CC.Free;
+    end;
+    Exit;
+  end;
+  Out := TStringStream.Create('');
   Runner := TRunner.Create;
-  Runner.Reran := 0;
-  Runner.LastMode := '';
-
-  { compile_command incompleteness (CPython probes) }
-  Check(CompileCommand('x = (1,', '<input>', 'exec').Kind = jkNull,
-    'incomplete paren comma');
-  Check(CompileCommand('x = (1', '<input>', 'exec').Kind = jkNull,
-    'incomplete paren');
-  Check(CompileCommand('x = [1', '<input>', 'exec').Kind = jkNull,
-    'incomplete bracket');
-  Check(CompileCommand('x = {1', '<input>', 'exec').Kind = jkNull,
-    'incomplete brace');
-  Check(CompileCommand('def f():', '<input>', 'exec').Kind = jkNull,
-    'incomplete def');
-  Check(CompileCommand('def f():' + #10, '<input>',
-    'exec').Kind = jkNull, 'incomplete def newline');
-  Check(CompileCommand('x = """abc', '<input>',
-    'exec').Kind = jkNull, 'incomplete triple string');
-  Check(CompileCommand('x = 1 + \' + #10, '<input>',
-    'exec').Kind = jkNull, 'incomplete continuation');
-  Check(CompileCommand('', '<input>', 'exec').Kind = jkObject,
-    'empty compiles');
-  Check(CompileCommand('   ', '<input>', 'single').Kind = jkObject,
-    'blank single compiles');
-  Check(CompileCommand('if x:', '<input>', 'exec').Kind = jkNull,
-    'incomplete if');
-  Check(CompileCommand('if x:' + #10 + '    pass', '<input>',
-    'exec').Kind = jkObject, 'complete if exec');
-  Check(CompileCommand('# comment', '<input>',
-    'exec').Kind = jkObject, 'comment compiles');
-  Check(CompileCommand('f(', '<input>', 'eval').Kind = jkNull,
-    'incomplete call eval');
-
-  ResetCatch;
+  Runner.Out := Out;
+  SysStderr := Out;
   try
-    CompileCommand('x = (1,', '<input>', 'eval');
-  except
-    on E: Exception do Capture(E);
+    if Verb = 'runsource' then
+    begin
+      Interp := TInteractiveInterpreter.Create;
+      try
+        Interp.ErrOutput := Out;
+        Interp.OnExec := @Runner.Exec;
+        if Interp.RunSource(KitArg(A, 1), '<input>', KitArg(A, 0)) then
+          Res := 'True'
+        else
+          Res := 'False';
+      finally
+        Interp.Free;
+      end;
+      Exit(Out.DataString + Res);
+    end;
+    if (Verb = 'console') or (Verb = 'hook') then
+    begin
+      Hook := THook.Create;
+      Hook.Out := Out;
+      Console := TInteractiveConsole.Create;
+      if Verb = 'console' then
+        Inp := TStringStream.Create(KitArg(A, 2))
+      else
+      begin
+        Inp := TStringStream.Create(KitArg(A, 0));
+        ExceptHook := @Hook.Hook;
+      end;
+      Res := '';
+      try
+        Console.Input := Inp;
+        Console.Output := Out;
+        Console.ErrOutput := Out;
+        Console.OnExec := @Runner.Exec;
+        try
+          if Verb = 'console' then
+            Console.Interact(NoneOf(KitArg(A, 0)), NoneOf(KitArg(A, 1)))
+          else
+            Console.Interact('', '');
+        except
+          on E: ECodeSystemExit do
+            Res := 'SystemExit: ' + E.Message;
+        end;
+      finally
+        ExceptHook := nil;
+        Console.Free;
+        Inp.Free;
+        Hook.Free;
+      end;
+      Exit(Out.DataString + Res);
+    end;
+    if Verb = 'interact' then
+    begin
+      Lines := TLines.Create;
+      try
+        Lines.Out := Out;
+        if KitArg(A, 0) <> '' then
+          Lines.Lines := KitArg(A, 0).Split([#10]);
+        DefaultExec := @Runner.Exec;
+        Interact('', @Lines.Read, '');
+      finally
+        DefaultExec := nil;
+        Lines.Free;
+      end;
+      Exit(Out.DataString);
+    end;
+    raise Exception.Create('unknown verb ' + Verb);
+  finally
+    SysStderr := nil;
+    Runner.Free;
+    Out.Free;
   end;
-  Check(Caught and (EMsg = 'invalid syntax') and
-    (ELineno = 1) and (EOffset = 3),
-    'eval assign syntax error');
+end;
 
-  ResetCatch;
+{ what the goldens cannot show: the banner names this build's version }
+procedure TestBanner;
+var
+  Out, Inp: TStringStream;
+  Console: TInteractiveConsole;
+begin
+  Out := TStringStream.Create('');
+  Inp := TStringStream.Create('');
+  Console := TInteractiveConsole.Create;
   try
-    CompileCommand('x = "a', '<input>', 'exec');
-  except
-    on E: Exception do Capture(E);
+    Console.Input := Inp;
+    Console.Output := Out;
+    Console.ErrOutput := Out;
+    Console.Interact;
+    Check(Out.DataString = 'Python ' + SysVersion + ' on ' + SysPlatform +
+      #10'Type "help", "copyright", "credits" or "license" for more ' +
+      'information.'#10'(InteractiveConsole)'#10'>>> '#10 +
+      'now exiting InteractiveConsole...'#10, 'banner None');
+    Check(SysPs1 = '>>> ', 'sys.ps1');
+    Check(SysPs2 = '... ', 'sys.ps2');
+  finally
+    Console.Free;
+    Inp.Free;
+    Out.Free;
   end;
-  Check(Caught and
-    (EMsg = 'unterminated string literal (detected at line 1)'),
-    'unterminated single string raises');
+end;
 
-  ResetCatch;
+{ Compile keeps the __future__ features it has seen }
+procedure TestCompile;
+var
+  C: TCompile;
+begin
+  C := TCompile.Create;
   try
-    CompileCommand('x=1', '<input>', 'bogus');
-  except
-    on E: Exception do Capture(E);
+    Check(C.Flags = PyCF_DONT_IMPLY_DEDENT or PyCF_ALLOW_INCOMPLETE_INPUT,
+      'Compile.flags');
+    C.Call('from __future__ import annotations', '<i>', 'exec').Free;
+    Check(C.Flags = PyCF_DONT_IMPLY_DEDENT or PyCF_ALLOW_INCOMPLETE_INPUT or
+      CO_FUTURE_ANNOTATIONS, 'Compile.flags after annotations');
+  finally
+    C.Free;
   end;
-  CheckErr('compile() mode must be ''exec'', ''eval'' or ''single''',
-    'ECodeValueError', 'invalid mode');
+end;
 
-  CC := TCommandCompiler.Create;
-  Check(CC.Flags = 0, 'compiler flags default');
-  Check(CC.Compile('x=1', '<input>', 'exec').Kind = jkObject,
-    'command compiler compiles');
-  Check(CC.Compile('x = (1,', '<input>',
-    'exec').Kind = jkNull, 'command compiler incomplete');
-
-  { interactive push sequence (CPython transcript) }
-  OutS := TStringStream.Create('');
-  Con := TInteractiveConsole.Create(@Runner.Run, OutS, nil);
-  Check(not Con.Push('x = 1'), 'push assign done');
-  Check(Runner.Reran = 1, 'runner ran assign');
-  Check(Con.Push('def f():'), 'push def more');
-  Check(Runner.Reran = 1, 'runner not yet for def');
-  Check(Con.Push('    return x'), 'push body more');
-  Check(not Con.Push(''), 'push blank finishes');
-  Check(Runner.Reran = 2, 'runner ran def');
-  Check(Runner.LastMode = 'single', 'runner mode single');
-  Check(not Con.Push('1/0'), 'push div0 done');
-  CheckStr(
-    'Traceback (most recent call last):' + #10 +
-    '  File "<console>", line 1, in <module>' + #10 +
-    'ZeroDivisionError: division by zero' + #10,
-    OutS.DataString, 'runtime traceback transcript');
-  OutS.Clear;
-  Check(not Con.Push('x = = 1'), 'push syntax error done');
-  CheckStr(
-    '  File "<console>", line 1' + #10 +
-    '    x = = 1' + #10 +
-    '        ^' + #10 +
-    'SyntaxError: invalid syntax' + #10,
-    OutS.DataString, 'syntax error transcript');
-  Con.Free;
-
-  { interact transcript }
-  OutS.Clear;
-  InS := TStringStream.Create(
-    'x = 1' + #10 +
-    'def f():' + #10 +
-    '    return x' + #10 +
-    #10 +
-    'x = = 1' + #10 +
-    '1/0' + #10);
-  Con := TInteractiveConsole.Create(@Runner.Run, OutS, InS);
-  Con.Interact;
-  CheckStr(
-    '>>> >>> ... ... >>> ' +
-    '  File "<console>", line 1' + #10 +
-    '    x = = 1' + #10 +
-    '        ^' + #10 +
-    'SyntaxError: invalid syntax' + #10 +
-    '>>> ' +
-    'Traceback (most recent call last):' + #10 +
-    '  File "<console>", line 1, in <module>' + #10 +
-    'ZeroDivisionError: division by zero' + #10 +
-    '>>> ' + #10 +
-    'now exiting InteractiveConsole...' + #10,
-    OutS.DataString, 'interact transcript');
-  Con.Free;
-  InS.Free;
-  OutS.Free;
-  CC.Free;
-  Runner.Free;
+begin
+  TestBanner;
+  TestCompile;
+  KitRun(STEPS, @Step, @ErrorText);
+  Inc(PassCount, TestKit.PassCount);
+  Inc(FailCount, TestKit.FailCount);
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

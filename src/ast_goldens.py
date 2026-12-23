@@ -816,6 +816,30 @@ a b
 x = 1 = 2
 f(**)
 for x in : pass
+(*a) = b
+(*a)
+x = (*a)
+(**a)
+(**a b)
+[*a for x in y]
+{*a for x in y}
+(*a for x in y)
+f(*a for x in y)
+{**a for x in y}
+{**a for x in y, }
+[*a for]
+(True := 1)
+(a.b := 1)
+(a[0] := 1)
+(1 if x else 2 := 3)
+(lambda: x := 1)
+(x := y := 1)
+f(in
+(in)
+1: print x
+1: x y
+(a and b):\n if x:\n  y
+a+b: c = 1
 '''
 
 

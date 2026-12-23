@@ -1345,6 +1345,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   in the four modes, with CPython's tokenizer and its common syntax
   errors; goldens from CPython 3.12. Dbm reads its index as Latin-1
   again, as dumb.py does.
+- **code to solid** (2026-12-23): Code rewritten as a translation of
+  Lib/code.py and Lib/codeop.py. compile_command decided incompleteness
+  by heuristics; now it follows _maybe_compile over a compile() that has
+  the parser's incomplete-input flags and the compiler's own
+  SyntaxErrors (future.c, symtable.c, compile.c). The consoles run code
+  through an exec hook. Ast gained compile()'s flags, character offsets
+  and the parser gaps that the comparison with CPython found.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
