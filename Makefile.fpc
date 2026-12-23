@@ -64,6 +64,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Imaplib/Imaplib \
     units/fpc/Importlib/ImportKit \
     units/fpc/Importlib/Importlib \
+    units/fpc/ImportlibResources/ImportlibResources \
     units/fpc/Inspect/Inspect \
     units/fpc/IpAddress/IpAddress \
     units/fpc/IterUtils/IterUtils \
@@ -230,6 +231,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/HttpServer \
     -Fu./units/fpc/Imaplib \
     -Fu./units/fpc/Importlib \
+    -Fu./units/fpc/ImportlibResources \
     -Fu./units/fpc/Inspect \
     -Fu./units/fpc/IpAddress \
     -Fu./units/fpc/IterUtils \

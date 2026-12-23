@@ -3,7 +3,7 @@
   from src/fpc_coverage.py and CPython 3.12.13. Do not edit. }
 
 const
-  PORTED_MODULES: array[0..126] of TPortedModule = (
+  PORTED_MODULES: array[0..127] of TPortedModule = (
     (Name: 'abc'; UnitName: 'Abc'; IsPackage: False),
     (Name: 'argparse'; UnitName: 'ArgParse'; IsPackage: False),
     (Name: 'array'; UnitName: 'ArrayX'; IsPackage: False),
@@ -55,6 +55,7 @@ const
     (Name: 'http'; UnitName: 'Http'; IsPackage: True),
     (Name: 'imaplib'; UnitName: 'Imaplib'; IsPackage: False),
     (Name: 'importlib'; UnitName: 'Importlib'; IsPackage: True),
+    (Name: 'importlib.resources'; UnitName: 'ImportlibResources'; IsPackage: True),
     (Name: 'inspect'; UnitName: 'Inspect'; IsPackage: False),
     (Name: 'io'; UnitName: 'PyIO'; IsPackage: False),
     (Name: 'ipaddress'; UnitName: 'IpAddress'; IsPackage: False),
