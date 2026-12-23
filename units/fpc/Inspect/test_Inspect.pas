@@ -13,7 +13,7 @@ program test_Inspect;
 
 uses
   SysUtils, PyTypes, PyErrors, Json, Ast, StringX, TestKit, ServerKit,
-  Tokenize, Re, Inspect;
+  Tokenize, Re, PyObjects, Inspect;
 
 {$I inspect_goldens.inc}
 

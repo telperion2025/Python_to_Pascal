@@ -1370,6 +1370,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   tokenize over bytes, TokenInfo repr and exact_type) and Lib/token.py.
   1264 steps recorded from CPython 3.12; untokenize equals CPython in
   both modes on all 1,081 standard-library files.
+- **PyObjects** (2026-12-23): the model of Python objects that Inspect
+  was written over is now its own unit, so that abc, copy, numbers and
+  the other ports about Python objects can be translated over it. No
+  change of behaviour: Inspect's 684 steps pass over it, and Inspect
+  keeps its earlier names for the model's entry points.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
