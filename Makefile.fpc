@@ -140,6 +140,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Sys/Sys \
     units/fpc/Sysconfig/Sysconfig \
     units/fpc/Tables/Tables \
+    units/fpc/Tables/TablesText \
     units/fpc/TarFileX/TarFileX \
     units/fpc/TelnetX/TelnetX \
     units/fpc/Telnetlib/Telnetlib \

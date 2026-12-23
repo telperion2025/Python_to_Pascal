@@ -1,0 +1,82 @@
+As read, df.info():
+column   kind   present
+id       int          9
+Station  text         9
+Date     date         9
+Temp     text         8
+Rain     float        7
+Status   text         9
+
+df.isnull().sum():
+column   missing
+id             0
+Station        0
+Date           0
+Temp           1
+Rain           2
+Status         0
+
+Outliers, df.loc[mask]:
+id  station  date        temp  rain  status
+ 8  south    2024-02-06  71.0   0.0  ok
+
+Cleaned:
+id  station  date        temp  rain  status      coldwet
+ 1  north    2024-01-05  3.50   1.2  ok          yes
+ 2  south    2024-01-05  7.10   0.0  ok          no
+ 3  north    2024-01-06  3.75   0.4  sensor off  no
+ 4  south    2024-01-06  6.40   0.0  ok          no
+ 5  north    2024-02-05  4.00   2.2  ok          yes
+ 6  south    2024-02-05  6.75   0.1  no reading  no
+ 7  west     2024-02-06  5.20   0.3  ok          no
+ 8  south    2024-02-06  6.75   0.0  ok          no
+
+df.describe():
+statistic       id      temp      rain
+count      8.00000  8.000000  8.000000
+mean       4.50000  5.431250  0.525000
+std        2.44949  1.505214  0.786947
+min        1.00000  3.500000  0.000000
+25%        2.75000  3.937500  0.000000
+50%        4.50000  5.800000  0.200000
+75%        6.25000  6.750000  0.600000
+max        8.00000  7.100000  2.200000
+
+df.status.value_counts():
+status      count
+ok              6
+sensor off      1
+no reading      1
+
+By month and station:
+month  station   temp  rain  days
+    1  north    3.625   1.6     2
+    1  south    6.750   0.0     2
+    2  north    4.000   2.2     1
+    2  south    6.750   0.1     2
+    2  west     5.200   0.3     1
+
+df.pivot_table(...):
+station    1    2
+north    1.6  2.2
+south    0.0  0.1
+west       -  0.3
+
+pd.merge(..., how='outer', indicator=True):
+station  size  height  opened      _merge
+east        -    80.0  -           right_only
+north     3.0   240.0  1998-03-12  both
+south     4.0    15.0  2005-07-01  both
+west      1.0       -  -           left_only
+
+pd.wide_to_long(...):
+person  year     wage  job
+ann       17  31000.0  clerk
+ann       18  32500.0  clerk
+bob       17  28000.0  cook
+bob       18        -  -
+
+df.to_csv(index=False):
+person,wage17,wage18,job17,job18
+ann,31000,32500.0,clerk,clerk
+bob,28000,,cook,
