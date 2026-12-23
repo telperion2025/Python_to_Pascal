@@ -112,7 +112,8 @@ REPO_MODULES = {
     "struct": ("Struct", "subset", "binary pack/unpack; documented boundaries"),
     "telnetlib": ("Telnetlib", "subset", "the client over a real socket: every read method, option negotiation, expect, interact"),
     "textwrap": ("TextWrap", "full", "TextWrapper wrap/fill + wrap/fill/shorten/dedent/indent on code points with Unicode 15 classes; see NOTICE"),
-    "tokenize": ("Tokenize", "subset", "generate_tokens translated from Parser/tokenizer.c in its extra-token mode and Python-tokenize.c's TokenizerIter: every token, f-strings, positions, lines and errors; 663 CPython steps; no untokenize, tokenize(bytes) or detect_encoding; see NOTICE"),
+    "token": ("Tokenize", "full", "token.py: the token numbers, tok_name, EXACT_TOKEN_TYPES, ISTERMINAL, ISNONTERMINAL, ISEOF; checked against CPython 3.12"),
+    "tokenize": ("Tokenize", "subset", "generate_tokens translated from Parser/tokenizer.c in its extra-token mode, with tokenize.py's untokenize (both modes), detect_encoding, tokenize over bytes and token.py; 1264 CPython steps; no tokenize.open or command line; see NOTICE"),
     "tomllib": ("TomlLib", "subset", "TOML 1.0 core subset; datetimes as canonical text; Int64"),
     "zoneinfo": ("ZoneInfo", "subset", "TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; host TZPATH backend (no tzdata package)"),
     "mimetypes": ("Mimetypes", "subset", "CPython 3.12 tables + guess/add/read; no Windows registry; see NOTICE"),
@@ -177,9 +178,9 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os http subprocess wsgiref sqlite3 pyexpat xml email ast code inspect""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os http subprocess wsgiref sqlite3 pyexpat xml email ast code inspect tokenize token""",
     "usable": """abc
-        copy copyreg dataclasses tokenize
+        copy copyreg dataclasses
         numbers
         typing""",
     "experimental": """asyncio curses gc importlib
@@ -270,7 +271,7 @@ OUT_OF_SCOPE = {
     "py_compile", "pyclbr", "pydoc", "pydoc_data", "readline",
     "resource", "rlcompleter", "runpy", "site", "sndhdr", "spwd", "sre_compile",
     "sre_constants", "sre_parse", "sunau", "symtable", "sys", "syslog",
-    "tabnanny", "termios", "test", "this", "tkinter", "token", "trace",
+    "tabnanny", "termios", "test", "this", "tkinter", "trace",
     "tracemalloc", "tty", "turtle", "turtledemo", "uu", "venv", "webbrowser",
     "winreg", "winsound", "xdrlib",
 }

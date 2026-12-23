@@ -1365,6 +1365,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   BlockFinder over Tokenize. 684 steps recorded from CPython 3.12. The
   old SignatureFromAst / JsonValue-descriptor API is gone; no unit used
   it. Frames, getmembers and getattr_static stay out.
+- **tokenize to solid** (2026-12-23): Tokenize gains the rest of
+  Lib/tokenize.py (untokenize in full and compat mode, detect_encoding,
+  tokenize over bytes, TokenInfo repr and exact_type) and Lib/token.py.
+  1264 steps recorded from CPython 3.12; untokenize equals CPython in
+  both modes on all 1,081 standard-library files.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
