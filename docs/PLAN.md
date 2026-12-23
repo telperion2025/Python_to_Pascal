@@ -1352,6 +1352,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   SyntaxErrors (future.c, symtable.c, compile.c). The consoles run code
   through an exec hook. Ast gained compile()'s flags, character offsets
   and the parser gaps that the comparison with CPython found.
+- **tokenize added** (2026-12-23): Tokenize translates Parser/tokenizer.c
+  in the extra-token mode that tokenize.generate_tokens uses, for
+  inspect's getblock. Equal to CPython on the tokens of the whole
+  standard library and on 9,000 broken fragments. Labelled usable:
+  untokenize, tokenize() over bytes and detect_encoding are not ported.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
