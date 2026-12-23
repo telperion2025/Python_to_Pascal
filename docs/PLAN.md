@@ -1422,7 +1422,7 @@ required before breadth elsewhere but may be revisited when scheduled.
   Lib/numbers.py itself, embedded (numbers_source.inc) and run by the
   PyObjects model at its first import (PyRegisterModuleSource), so the
   tower, its docstrings, abstract methods and registrations are
-  CPython's. 225 steps recorded from CPython 3.12. TNumber ... TIntegral
+  CPython's. 222 steps recorded from CPython 3.12. TNumber ... TIntegral
   stand for the model's classes (AbcBindPascalClass), so the earlier
   Pascal API keeps working. PyObjects gains type_new's __hash__ = None
   for a class defining __eq__.

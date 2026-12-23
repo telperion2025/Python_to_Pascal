@@ -137,7 +137,7 @@ REPO_MODULES = {
     "abc": ("Abc", "subset", "_py_abc.py translated over the PyObjects model: register (also as a statement or class decorator in modelled source), __instancecheck__/__subclasscheck__ with caches, get_cache_token, update_abstractmethods, abstract decorators, object() refusing abstract classes, isinstance/issubclass; 200 CPython steps; Python __subclasshook__ bodies not run, per NOTICE"),
     "enum": ("Enum", "subset", "Enum/IntEnum/StrEnum/Flag/IntFlag translated from 3.12 enum.py (auto, aliases, Flag _missing_/boundaries/iteration); explicit Define API; 1500 CPython goldens"),
     "copyreg": ("CopyReg", "subset", "reduction dispatch table + extension registry; see NOTICE"),
-    "numbers": ("Numbers", "subset", "Lib/numbers.py itself run by the PyObjects model: the tower, docstrings, abstract methods, registrations; isinstance of values; 225 CPython steps; method bodies not run, no complex or Fraction values, per NOTICE"),
+    "numbers": ("Numbers", "subset", "Lib/numbers.py itself run by the PyObjects model: the tower, docstrings, abstract methods, registrations; isinstance of values; 222 CPython steps; method bodies not run, no complex or Fraction values, per NOTICE"),
     "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
     "pickletools": ("PickleTools", "full", "genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE"),
     "timeit": ("TimeIt", "subset", "Timer/timeit/repeat/autorange with injectable clock; callable statements only, no CLI; see NOTICE"),
