@@ -1,14 +1,21 @@
 program test_Dataclasses;
 
-{ Console test runner for Dataclasses. Expected values
-  from real CPython 3.12 dataclasses probed 2026-12-13.
-  Exits 0 on success, 1 on failure. }
+{ Console test runner for Dataclasses. The steps of
+  dataclasses_goldens.inc have the answers of real CPython 3.12
+  (src/dataclasses_goldens.py): the fields, signatures, namespaces,
+  docstrings, parameters, generated methods and errors of dataclasses
+  that modules the object model runs define. The checks of the instance
+  API are from CPython 3.12 dataclasses probed 2026-12-13. Exits 0 on
+  success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, Json, Dataclasses;
+  SysUtils, Classes, PyTypes, Json, StringX, PyErrors, TestKit, ServerKit,
+  PyObjects, Abc, Inspect, Dataclasses;
+
+{$I dataclasses_goldens.inc}
 
 type
   THooks = class
@@ -19,7 +26,6 @@ type
   end;
 
 var
-  PassCount, FailCount: Integer;
   Caught: Boolean;
   EMsg, EClass: string;
   EmptyArr: array of TJsonValue;
@@ -50,10 +56,10 @@ end;
 procedure Check(Cond: Boolean; const What: string);
 begin
   if Cond then
-    Inc(PassCount)
+    Inc(TestKit.PassCount)
   else
   begin
-    Inc(FailCount);
+    Inc(TestKit.FailCount);
     WriteLn('FAIL: ', What);
   end;
 end;
@@ -90,9 +96,119 @@ begin
       [ExpClass, ExpMsg, EClass, EMsg]));
 end;
 
+
+{ ---- the steps of dataclasses_goldens.inc, over the object model ---- }
+
+const
+  DIR = '/tmp/dataclasses_goldens';
+
+function Resolve(const Path: string): TPyObj;
+var
+  Parts: TStringArray;
+  I: Integer;
 begin
-  PassCount := 0;
-  FailCount := 0;
+  Parts := Path.Split(['.']);
+  if Parts[0] = 'builtins' then
+    Result := PyBuiltins
+  else
+    Result := PyModule(Parts[0]);
+  if Result = nil then
+    raise EPyKeyError.Create(PythonReprStr(Parts[0]));
+  for I := 1 to High(Parts) do
+    Result := PyGetAttr(Result, Parts[I]);
+end;
+
+procedure SortStrs(var A: TStringArray);
+var
+  I, J: Integer;
+  T: string;
+begin
+  for I := 1 to High(A) do
+  begin
+    T := A[I];
+    J := I - 1;
+    while (J >= 0) and (A[J] > T) do
+    begin
+      A[J + 1] := A[J];
+      Dec(J);
+    end;
+    A[J + 1] := T;
+  end;
+end;
+
+function BoolRepr(B: Boolean): string;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+function StrList(const A: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(A) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + PythonReprStr(A[I]);
+  end;
+  Result := Result + ']';
+end;
+
+function Step(const Verb: string; const A: TStringArray): string;
+var
+  C: TPyObj;
+  Names: TStringArray;
+  Mro: TPyObjArray;
+  I: Integer;
+begin
+  Result := '';
+  if Verb = 'module' then
+    PyLoadModule(A[0], DIR + '/' + A[0] + '.py', A[1])
+  else if Verb = 'fields' then
+    Result := PyRepr(PyTupleOf(DcFields(Resolve(A[0]))))
+  else if Verb = 'sig' then
+    Result := SignatureStr(Signature(Resolve(A[0])))
+  else if Verb = 'attrs' then
+  begin
+    C := Resolve(A[0]);
+    Names := nil;
+    for I := 0 to High(C.Dict.Names) do
+      if not InStrs(['__module__', '__doc__', '__dict__', '__weakref__'],
+        C.Dict.Names[I]) and (C.Dict.Objs[I].Kind <> okMemberDescriptor) then
+        AddStr(Names, C.Dict.Names[I]);
+    SortStrs(Names);
+    Result := string.Join(' ', Names);
+  end
+  else if Verb = 'doc' then
+    Result := PyRepr(PyGetAttr(Resolve(A[0]), '__doc__'))
+  else if Verb = 'qual' then
+    Result := PyGetAttr(Resolve(A[0]), '__qualname__').Value.StringValue
+  else if Verb = 'repr' then
+    Result := PyRepr(Resolve(A[0]))
+  else if Verb = 'isdc' then
+    Result := BoolRepr(DcIsDataclass(Resolve(A[0])))
+  else if Verb = 'abstracts' then
+    Result := StrList(AbcAbstractMethods(Resolve(A[0])))
+  else if Verb = 'mro' then
+  begin
+    Mro := ComputeMro(Resolve(A[0]));
+    Names := nil;
+    for I := 0 to High(Mro) do
+      AddStr(Names, Mro[I].QualName);
+    Result := string.Join(' ', Names);
+  end
+  else if Verb = 'new' then
+    PyNewInstance(Resolve(A[0]))
+  else
+    raise Exception.Create('unknown verb ' + Verb);
+end;
+
+begin
+  KitRun(STEPS, @Step);
   EmptyArr := nil;
   Hooks := THooks.Create;
   Opts := DCOptionsDefault;
@@ -319,7 +435,7 @@ begin
     'EDcTypeError', 'unexpected keyword');
 
   Hooks.Free;
-  WriteLn('passed: ', PassCount, ' failed: ', FailCount);
-  if FailCount > 0 then
+  WriteLn('passed: ', TestKit.PassCount, ' failed: ', TestKit.FailCount);
+  if TestKit.FailCount > 0 then
     Halt(1);
 end.

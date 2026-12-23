@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 121 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 6 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 122 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 5 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -75,7 +75,7 @@ Total inventoried public module names: **212**.
 | `csv` | full | solid | Csv | reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `ctypes` | RTL already | — | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
 | `curses` | subset | solid | Curses | the module, panels, textpad and ascii, translated over the ncurses library of the system (none on Windows, as in Python); terminfo reader without a library | units/fpc + per-unit NOTICE/header |
-| `dataclasses` | subset | usable | Dataclasses | explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE | units/fpc + per-unit NOTICE/header |
+| `dataclasses` | subset | solid | Dataclasses | _process_class and helpers translated over the PyObjects model, which runs dataclasses.py's definitions: @dataclass/field/fields/is_dataclass/make_dataclass with CPython's signatures, reprs, hash table, frozen/kw_only/slots and errors; 495 CPython steps; plus the TJsonValue instance API; instances of model classes not made, per NOTICE | units/fpc + per-unit NOTICE/header |
 | `datetime` | subset | solid | DateTimeX | naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; glibc C-locale strftime; isocalendar/ctime/combine/aware timestamps/now(); no local-time timestamps; 5000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `dbm` | subset | solid | Dbm | dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
 | `decimal` | subset | solid | DecimalX | translation of Lib/_pydecimal.py: every Decimal and Context method, signals/flags/traps, exp/ln/log10/power, formatting; 9000 CPython goldens; typed operands per NOTICE | units/fpc + per-unit NOTICE/header |

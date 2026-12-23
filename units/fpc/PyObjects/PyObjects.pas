@@ -43,6 +43,12 @@ unit PyObjects;
   of the standard library, which PyModule (and an import) runs the
   first time: the Numbers unit gives it Lib/numbers.py.
 
+  For Dataclasses: a class whose __init__ and __new__ are object's can
+  be called with no arguments; a __repr__ or __class_getitem__ written
+  in Pascal is used; PyExecDef makes a function from the text of a def,
+  PyNewClass is type(name, bases, dict); typing subscriptions keep
+  their __origin__; PyCurrentModule is the module being run.
+
   The built-in module, classes, functions and methods come from a table
   recorded from CPython 3.12 (pyobjects_builtins.inc, written by
   src/inspect_goldens.py) with their __text_signature__; built-in
@@ -201,10 +207,30 @@ function PyIsAbstract(V: TPyObj): Boolean;
 { changes at each PyObjectsReset, so that what holds objects can tell
   they are gone }
 function PyObjectsGeneration: Integer;
+{ functools.update_wrapper(Wrapper, Wrapped) }
+procedure PyUpdateWrapper(Wrapper, Wrapped: TPyObj);
 { the Python source of a module of the standard library that a port
   gives the model: PyModule(Name), and so an import of it, runs it with
   PyLoadModule the first time }
 procedure PyRegisterModuleSource(const Name, FileName, Source: string);
+  overload;
+type
+  TPyModuleHook = procedure(M: TPyObj);
+{ the same, with AfterLoad run on the module once its source has run }
+procedure PyRegisterModuleSource(const Name, FileName, Source: string;
+  AfterLoad: TPyModuleHook); overload;
+{ the module whose source PyLoadModule is running, or nil }
+function PyCurrentModule: TPyObj;
+{ the function the def of Source makes, as exec(Source, Globals, Locals)
+  would, with QualPrefix before its name; Locals is an okDict or nil }
+function PyExecDef(const Source: string; Globals, Locals: TPyObj;
+  const QualPrefix: string): TPyObj;
+{ type(Name, Bases, Dict) with the metaclass Meta (nil: that of the
+  bases), in the module ModuleName: the MRO, __hash__ = None for a class
+  that defines __eq__ only, and abc's abstract methods }
+function PyNewClass(const Name: string; const Bases: TPyObjArray;
+  const Dict: TPyNamespace; const ModuleName: string;
+  Meta: TPyObj): TPyObj;
 { the class attribute Name along the MRO of Cls, unbound }
 function MroLookup(Cls: TPyObj; const Name: string; out O: TPyObj): Boolean;
 { V.__get__(Instance, Owner); Instance nil for a class access }
@@ -609,15 +635,24 @@ begin
 end;
 
 function PyRepr(Obj: TPyObj): string;
+var
+  V, R: TPyObj;
 begin
   if Obj = nil then
-    Result := 'None'
-  else
-    Result := Obj.Repr;
+    Exit('None');
+  { a __repr__ written in Pascal }
+  if (Obj.Kind = okInstance) and MroLookup(Obj.Cls, '__repr__', V) and
+    (V.Kind = okFunction) and Assigned(V.Native) then
+  begin
+    R := V.Native(TPyObjArray.Create(Obj), Default(TPyNamespace));
+    Exit(R.Value.StringValue);
+  end;
+  Result := Obj.Repr;
 end;
 
 var
   Generation: Integer = 0;
+  CurrentModule: TPyObj = nil;
 
 procedure PyObjectsReset;
 var
@@ -634,6 +669,7 @@ begin
   BuiltinsMod := nil;
   ObjectCls := nil;
   TypeCls := nil;
+  CurrentModule := nil;
   Inc(Generation);
 end;
 
@@ -737,6 +773,13 @@ begin
         if NsFind(BuiltinsMod.Dict, BaseNames[J], O) then
           AddObj(C.Bases, O);
     end
+    else if Row.Kind = 'NoneType' then
+    begin
+      { an attribute that is None, such as list.__hash__ }
+      P := Pos('.', Row.Path);
+      NsFind(BuiltinsMod.Dict, Copy(Row.Path, 1, P - 1), Owner);
+      NsSet(Owner.Dict, Copy(Row.Path, P + 1, MaxInt), PyNone);
+    end
     else if Row.Kind <> 'function' then
     begin
       P := Pos('.', Row.Path);
@@ -830,17 +873,25 @@ end;
 type
   TModuleSource = record
     Name, FileName, Source: string;
+    AfterLoad: TPyModuleHook;
   end;
 
 var
   ModuleSources: array of TModuleSource;
 
-procedure PyRegisterModuleSource(const Name, FileName, Source: string);
+procedure PyRegisterModuleSource(const Name, FileName, Source: string;
+  AfterLoad: TPyModuleHook);
 begin
   SetLength(ModuleSources, Length(ModuleSources) + 1);
   ModuleSources[High(ModuleSources)].Name := Name;
   ModuleSources[High(ModuleSources)].FileName := FileName;
   ModuleSources[High(ModuleSources)].Source := Source;
+  ModuleSources[High(ModuleSources)].AfterLoad := AfterLoad;
+end;
+
+procedure PyRegisterModuleSource(const Name, FileName, Source: string);
+begin
+  PyRegisterModuleSource(Name, FileName, Source, nil);
 end;
 
 function PyModule(const Name: string): TPyObj;
@@ -853,8 +904,13 @@ begin
   Result := nil;
   for I := 0 to High(ModuleSources) do
     if ModuleSources[I].Name = Name then
-      Exit(PyLoadModule(Name, ModuleSources[I].FileName,
-        ModuleSources[I].Source));
+    begin
+      Result := PyLoadModule(Name, ModuleSources[I].FileName,
+        ModuleSources[I].Source);
+      if Assigned(ModuleSources[I].AfterLoad) then
+        ModuleSources[I].AfterLoad(Result);
+      Exit;
+    end;
 end;
 
 function BuiltinClass(const Name: string): TPyObj;
@@ -1213,7 +1269,9 @@ begin
     okTyping, okGenericAlias, okUnion:
       begin
         if Name = '__module__' then
-          R := PyStr(Obj.ModuleName);
+          R := PyStr(Obj.ModuleName)
+        else if (Name = '__origin__') and (Obj.Func <> nil) then
+          R := Obj.Func;
         if R <> nil then
           Exit;
       end;
@@ -1456,7 +1514,9 @@ begin
       Exit(NewTyping('typing.Tuple[()]'));
     for I := 0 to High(Args) do
       AddStr(Parts, TypeRepr(Args[I]));
-    Exit(NewTyping(Base.Text + '[' + JoinStr(Parts, ', ') + ']'));
+    Result := NewTyping(Base.Text + '[' + JoinStr(Parts, ', ') + ']');
+    Result.Func := Base;  { __origin__ }
+    Exit;
   end;
   if IsClass(Base) and Base.Builtin then
   begin
@@ -1484,10 +1544,17 @@ end;
 function MakeFunctionObj(const Node: TJsonValue; const Scope: TScope;
   const QualPrefix: string; Nested: Boolean): TPyObj; forward;
 
+{ a function written in Python, or a descriptor of one }
+function IsPythonCallable(V: TPyObj): Boolean;
+begin
+  Result := V.Kind in [okFunction, okStaticMethod, okClassMethod,
+    okPartial, okProperty];
+end;
+
 function EvalCall(const Node: TJsonValue; const Scope: TScope): TPyObj;
 var
   KwNs: TPyNamespace;
-  F: TPyObj;
+  F, V: TPyObj;
   Args: TPyObjArray;
   Kws: TJsonValue;
   I: Integer;
@@ -1523,6 +1590,12 @@ begin
     Result.Func := Args[0];
     Exit;
   end;
+  { object(): a class whose __new__ and __init__ are object's, called
+    with no arguments }
+  if IsClass(F) and (Length(Args) = 0) and (Length(Kws.Items) = 0) and
+    MroLookup(F, '__init__', V) and not IsPythonCallable(V) and
+    MroLookup(F, '__new__', V) and not IsPythonCallable(V) then
+    Exit(PyNewInstance(F));
   if PyIsNative(F) then
   begin
     KwNs := Default(TPyNamespace);
@@ -1566,6 +1639,11 @@ begin
     end
     else
       Items := TPyObjArray.Create(Sl);
+    { a __class_getitem__ written in Pascal }
+    if IsClass(L) and MroLookup(L, '__class_getitem__', R) and
+      (R.Kind = okClassMethod) and PyIsNative(R.Func) then
+      Exit(PyCall(NewMethod(R.Func, L), TPyObjArray.Create(Sl),
+        Default(TPyNamespace)));
     Exit(Subscript(L, Items));
   end;
   if (T = 'BinOp') and (AstNodeType(AstGetField(Node, 'op')) = 'BitOr') then
@@ -1876,6 +1954,11 @@ begin
   NsSet(Wrapper.Dict, '__wrapped__', Wrapped);
 end;
 
+procedure PyUpdateWrapper(Wrapper, Wrapped: TPyObj);
+begin
+  UpdateWrapper(Wrapper, Wrapped);
+end;
+
 function ApplyDecorator(Dec, F: TPyObj; const Scope: TScope): TPyObj;
 var
   R: TPyObj;
@@ -1980,13 +2063,92 @@ begin
   Result := False;
 end;
 
+{ the metaclass of a class: Meta given, or the most derived of those
+  of the bases; nil for type }
+function WinningMeta(Meta: TPyObj; const Bases: TPyObjArray): TPyObj;
+var
+  I: Integer;
+  B: TPyObj;
+begin
+  if Meta = nil then
+    for I := 0 to High(Bases) do
+    begin
+      { the most derived metaclass }
+      B := Bases[I].MetaClass;
+      if (B <> nil) and ((Meta = nil) or InObjs(ComputeMro(B), Meta)) then
+        Meta := B;
+    end;
+  if Meta = TypeCls then
+    Meta := nil;
+  Result := Meta;
+end;
+
+{ what type_new and ABCMeta.__new__ do once the namespace is made }
+procedure FinishClass(C: TPyObj);
+var
+  V: TPyObj;
+  I, J: Integer;
+begin
+  { type_new: a class that defines __eq__ and not __hash__ is unhashable }
+  if NsFind(C.Dict, '__eq__', V) and not NsFind(C.Dict, '__hash__', V) then
+    NsSet(C.Dict, '__hash__', PyNone);
+  { ABCMeta.__new__: the abstract methods }
+  if IsABCMeta(C.MetaClass) then
+  begin
+    C.HasAbstractMethods := True;
+    C.AbstractMethods := nil;
+    for I := 0 to High(C.Dict.Names) do
+      if IsAbstractValue(C.Dict.Objs[I]) then
+        AddStr(C.AbstractMethods, C.Dict.Names[I]);
+    for I := 0 to High(C.Bases) do
+      if C.Bases[I].HasAbstractMethods then
+        for J := 0 to High(C.Bases[I].AbstractMethods) do
+          if MroLookup(C, C.Bases[I].AbstractMethods[J], V) and
+            IsAbstractValue(V) and not
+            InStrs(C.AbstractMethods, C.Bases[I].AbstractMethods[J]) then
+            AddStr(C.AbstractMethods, C.Bases[I].AbstractMethods[J]);
+  end;
+end;
+
+function PyNewClass(const Name: string; const Bases: TPyObjArray;
+  const Dict: TPyNamespace; const ModuleName: string;
+  Meta: TPyObj): TPyObj;
+var
+  V: TPyObj;
+begin
+  PyBuiltins;
+  Result := NewObj(okClass);
+  Result.Name := Name;
+  Result.QualName := Name;
+  Result.ModuleName := ModuleName;
+  Result.Bases := Bases;
+  if Length(Bases) = 0 then
+    Result.Bases := TPyObjArray.Create(ObjectCls);
+  Result.MetaClass := WinningMeta(Meta, Result.Bases);
+  Result.Dict.Names := Copy(Dict.Names);
+  Result.Dict.Objs := Copy(Dict.Objs);
+  { type_new takes __qualname__ and __doc__ out of the namespace }
+  if NsFind(Result.Dict, '__qualname__', V) then
+  begin
+    Result.QualName := V.Value.StringValue;
+    NsDelete(Result.Dict, '__qualname__');
+  end;
+  if NsFind(Result.Dict, '__module__', V) then
+    Result.ModuleName := V.Value.StringValue;
+  NsDelete(Result.Dict, '__module__');
+  if NsFind(Result.Dict, '__doc__', V) then
+    Result.Doc := V;
+  ComputeMro(Result);
+  FinishClass(Result);
+end;
+
 function MakeClassObj(const Node: TJsonValue; const Scope: TScope;
   const QualPrefix: string): TPyObj;
 var
-  C, Meta, V, B: TPyObj;
+  C, Meta, V: TPyObj;
   Bases: TPyObjArray;
   Kws: TJsonValue;
-  I, J: Integer;
+  I: Integer;
   Inner: TScope;
   Decs: TJsonValue;
 begin
@@ -2003,17 +2165,7 @@ begin
   for I := 0 to High(Kws.Items) do
     if AstGetField(Kws.Items[I], 'arg').StringValue = 'metaclass' then
       Meta := EvalNode(AstGetField(Kws.Items[I], 'value'), Scope);
-  if Meta = nil then
-    for I := 0 to High(Bases) do
-    begin
-      { the most derived metaclass }
-      B := Bases[I].MetaClass;
-      if (B <> nil) and ((Meta = nil) or InObjs(ComputeMro(B), Meta)) then
-        Meta := B;
-    end;
-  if Meta = TypeCls then
-    Meta := nil;
-  C.MetaClass := Meta;
+  C.MetaClass := WinningMeta(Meta, Bases);
   C.Doc := DocstringOf(AstGetField(Node, 'body'));
   ComputeMro(C);
   Inner.Local := C;
@@ -2023,25 +2175,7 @@ begin
   ExecBody(AstGetField(Node, 'body'), Inner, C, C.QualName + '.');
   NsDelete(C.Dict, '__module__');
   NsDelete(C.Dict, '__qualname__');
-  { type_new: a class that defines __eq__ and not __hash__ is unhashable }
-  if NsFind(C.Dict, '__eq__', V) and not NsFind(C.Dict, '__hash__', V) then
-    NsSet(C.Dict, '__hash__', PyNone);
-  { ABCMeta.__new__: the abstract methods }
-  if IsABCMeta(Meta) then
-  begin
-    C.HasAbstractMethods := True;
-    C.AbstractMethods := nil;
-    for I := 0 to High(C.Dict.Names) do
-      if IsAbstractValue(C.Dict.Objs[I]) then
-        AddStr(C.AbstractMethods, C.Dict.Names[I]);
-    for I := 0 to High(Bases) do
-      if Bases[I].HasAbstractMethods then
-        for J := 0 to High(Bases[I].AbstractMethods) do
-          if MroLookup(C, Bases[I].AbstractMethods[J], V) and
-            IsAbstractValue(V) and not
-            InStrs(C.AbstractMethods, Bases[I].AbstractMethods[J]) then
-            AddStr(C.AbstractMethods, Bases[I].AbstractMethods[J]);
-  end;
+  FinishClass(C);
   { class decorators: only those written in Pascal can be called }
   Decs := AstGetField(Node, 'decorator_list');
   for I := High(Decs.Items) downto 0 do
@@ -2247,9 +2381,28 @@ begin
     MakeNative(NativeRows[I]);
 end;
 
+function PyExecDef(const Source: string; Globals, Locals: TPyObj;
+  const QualPrefix: string): TPyObj;
+var
+  Scope: TScope;
+  Tree: TJsonValue;
+begin
+  PyBuiltins;
+  Scope.Local := Locals;
+  Scope.Globals := Globals;
+  Tree := AstParse(Source);
+  Result := MakeFunctionObj(AstGetField(Tree, 'body').Items[0], Scope,
+    QualPrefix, False);
+end;
+
+function PyCurrentModule: TPyObj;
+begin
+  Result := CurrentModule;
+end;
+
 function PyLoadModule(const Name, FileName, Source: string): TPyObj;
 var
-  M: TPyObj;
+  M, Outer: TPyObj;
   Tree: TJsonValue;
   Scope: TScope;
 begin
@@ -2263,7 +2416,13 @@ begin
   NsSet(Modules, Name, M);
   Scope.Local := nil;
   Scope.Globals := M;
-  ExecBody(AstGetField(Tree, 'body'), Scope, M, '');
+  Outer := CurrentModule;
+  CurrentModule := M;
+  try
+    ExecBody(AstGetField(Tree, 'body'), Scope, M, '');
+  finally
+    CurrentModule := Outer;
+  end;
   Result := M;
 end;
 
@@ -2296,7 +2455,7 @@ end;
 function PyIsNative(F: TPyObj): Boolean;
 begin
   Result := ((F.Kind = okFunction) and Assigned(F.Native)) or
-    ((F.Kind = okMethod) and (F.Func.Kind = okFunction) and
+    ((F.Kind in [okMethod, okPartial]) and (F.Func.Kind = okFunction) and
     Assigned(F.Func.Native));
 end;
 
@@ -2304,6 +2463,8 @@ function PyCall(F: TPyObj; const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 var
   A: TPyObjArray;
+  Kw: TPyNamespace;
+  I: Integer;
 begin
   if (F.Kind = okFunction) and Assigned(F.Native) then
     Exit(F.Native(Args, Kwargs));
@@ -2312,6 +2473,16 @@ begin
   begin
     A := Concat(TPyObjArray.Create(F.SelfObj), Args);
     Exit(F.Func.Native(A, Kwargs));
+  end;
+  { functools.partial of one: its arguments first, its keywords updated }
+  if (F.Kind = okPartial) and (F.Func.Kind = okFunction) and
+    Assigned(F.Func.Native) then
+  begin
+    Kw.Names := Copy(F.Keywords.Names);
+    Kw.Objs := Copy(F.Keywords.Objs);
+    for I := 0 to High(Kwargs.Names) do
+      NsSet(Kw, Kwargs.Names[I], Kwargs.Objs[I]);
+    Exit(F.Func.Native(Concat(F.Items, Args), Kw));
   end;
   raise EPyObjectsError.CreateFmt('the model cannot call %s', [PyRepr(F)]);
 end;
