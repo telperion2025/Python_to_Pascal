@@ -1,34 +1,61 @@
 unit Code;
 
-{ Code - Pascal port of Python's code module (subset).
+{ Code - Pascal port of Python's code and codeop modules.
 
-  Ported from CPython 3.12 Lib/code.py and Lib/codeop.py
-  documented behaviour: compile_command with CPython's
-  incompleteness detection (unclosed brackets,
-  unterminated triple-quoted strings, trailing line
-  continuation, compound statements awaiting a suite),
-  CommandCompiler, and InteractiveInterpreter /
-  InteractiveConsole driving an injected evaluator
-  (TCodeRunner) with CPython transcript shape: prompts,
-  continuation buffering in push(), and traceback /
-  syntax-error rendering to the output stream.
+  Translated from CPython 3.12 Lib/codeop.py and Lib/code.py:
+  - codeop: _maybe_compile, _compile, compile_command, Compile and
+    CommandCompiler, line by line, over CompileSource, which stands for
+    the built-in compile(): the Ast parser with the PyCF_ALLOW_INCOMPLETE_
+    INPUT and PyCF_DONT_IMPLY_DEDENT flags (see the Ast unit), then the
+    SyntaxErrors of the compiler proper, translated from Python/future.c
+    (future_parse, future_check_features), Python/symtable.c (the
+    definitions and uses of names, global and nonlocal declarations,
+    duplicate parameters, import *, yield in comprehensions, the
+    assignment-expression rules of comprehensions, and analyze_name) and
+    Python/compile.c (return, yield, await, break and continue outside
+    their blocks, async constructs outside async functions, except* and
+    the default except clause, starred assignment targets, __debug__,
+    repeated keyword arguments, and the pattern checks of match).
+  - code: InteractiveInterpreter (runsource, runcode, showsyntaxerror,
+    showtraceback, write), InteractiveConsole (push, resetbuffer,
+    interact, raw_input) and interact(), with tracebacks formatted by the
+    Traceback unit (traceback.format_exception).
 
-  Documented adaptations:
-  - There is no Python execution engine in this port:
-    compiled code is the Ast TJsonValue tree, and
-    evaluation is delegated to the injected runner.
-    Runner exceptions are rendered CPython-style;
-    ECodeRuntimeError carries the display type name
-    and (optional) line number for the frame line.
-  - CompileCommand returns JsonNull for incomplete
-    input (CPython returns None) and the parsed tree
-    otherwise; Filename is accepted for signature
-    parity (Ast errors carry no filename).
-  - Symbol 'single' compiles like 'exec' (interactive
-    echo behaviour belongs to the runner).
-  - interact() reads lines from an injected TStream;
-    EOF writes a trailing newline like CPython, and
-    KeyboardInterrupt handling is not reproduced. }
+  Adaptations:
+  - There is no Python bytecode or interpreter in this port. A code
+    object (TCodeObject) holds the checked Ast tree, the filename, the
+    mode and co_flags' future bits; runcode hands it to OnExec, which
+    stands for exec(code, self.locals). New interpreters take OnExec from
+    the variable DefaultExec (nil runs nothing), so that interact()'s own
+    console can run code. An exception that OnExec raises is shown as a
+    traceback: an ECodeException carries its own TExcValue (type,
+    message, frames, with the code's filename for a frame without one);
+    ECodeRuntimeError is one with a single '<module>' frame at a line;
+    any other exception is shown by its type and message with no frames.
+    SystemExit (an exception whose Python name is SystemExit, such as
+    ECodeSystemExit) passes through.
+  - compile_command and CommandCompiler return nil for None; the caller
+    frees the code objects. With PyCF_ONLY_AST, CompileSource gives a code
+    object whose Tree is the tree compile() would return.
+  - The compiler's SyntaxErrors that are reported here are the ones
+    listed above. "too many statically nested blocks", SyntaxWarnings
+    (which codeop silences) and the errors that need constant folding
+    beyond negative and complex literals are not modelled.
+  - str() of a SyntaxError is SyntaxErrorStr.
+  - sys.ps1, sys.ps2, sys.stdin, sys.stdout, sys.stderr and
+    sys.excepthook are the variables SysPs1/SysPs2 (with SysPs1Set and
+    SysPs2Set for hasattr), the Input and Output streams of the console
+    (nil for the process's own), ErrOutput and SysStderr (nil for
+    standard error) and ExceptHook, which gets the exception as a
+    TExcValue; sys.version and sys.platform come from the Platform unit.
+    sys.last_type, last_value, last_exc and last_traceback are not kept.
+    The traceback of an exception that the excepthook raises has no
+    frames.
+  - KeyboardInterrupt, which a read function may raise, is
+    ECodeKeyboardInterrupt; the EOFError of input() is EPyEOFError.
+  - None for interact()'s banner and exitmsg is the constant NoneStr;
+    interact()'s local is a second overload.
+  - InteractiveConsole.interact does not import readline. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -36,558 +63,2759 @@ unit Code;
 interface
 
 uses
-  SysUtils, Classes, PyTypes, Json, Ast;
+  SysUtils, Classes, PyTypes, PyErrors, Json, Ast, Traceback;
+
+const
+  PyCF_DONT_IMPLY_DEDENT = Ast.PyCF_DONT_IMPLY_DEDENT;
+  PyCF_ONLY_AST = Ast.PyCF_ONLY_AST;
+  PyCF_ALLOW_INCOMPLETE_INPUT = Ast.PyCF_ALLOW_INCOMPLETE_INPUT;
+
+  { the compiler flags of Lib/__future__.py }
+  CO_NESTED = $0010;
+  CO_GENERATOR_ALLOWED = 0;
+  CO_FUTURE_DIVISION = $20000;
+  CO_FUTURE_ABSOLUTE_IMPORT = $40000;
+  CO_FUTURE_WITH_STATEMENT = $80000;
+  CO_FUTURE_PRINT_FUNCTION = $100000;
+  CO_FUTURE_UNICODE_LITERALS = $200000;
+  CO_FUTURE_BARRY_AS_BDFL = $400000;
+  CO_FUTURE_GENERATOR_STOP = $800000;
+  CO_FUTURE_ANNOTATIONS = $1000000;
+  PyCF_MASK = CO_FUTURE_DIVISION or CO_FUTURE_ABSOLUTE_IMPORT or
+    CO_FUTURE_WITH_STATEMENT or CO_FUTURE_PRINT_FUNCTION or
+    CO_FUTURE_UNICODE_LITERALS or CO_FUTURE_BARRY_AS_BDFL or
+    CO_FUTURE_GENERATOR_STOP or CO_FUTURE_ANNOTATIONS;
+
+  { None for a string argument }
+  NoneStr = #0'None'#0;
 
 type
-  ECodeValueError = class(Exception);
-
-  ECodeRuntimeError = class(Exception)
+  { a code object: what compile() made }
+  TCodeObject = class
   public
-    DisplayType: string;
-    LineNo: Integer;
-    constructor Create(const AType,
-      AMsg: string; ALine: Integer = 1);
+    Tree: TJsonValue;
+    Filename: string;
+    Mode: string;
+    { co_flags: the future bits }
+    Flags: Integer;
   end;
 
-  TCodeRunner = procedure(const Code: TJsonValue;
-    const Mode: string) of object;
+  { compile(source, filename, mode, flags, dont_inherit=True) }
+function CompileSource(const Source, Filename, Mode: string;
+  Flags: Integer = 0): TCodeObject;
 
-function CompileCommand(const Source: string;
-  const Filename: string = '<input>';
-  const Symbol: string = 'exec'): TJsonValue;
+{ str() of a SyntaxError: "msg (file, line N)" }
+function SyntaxErrorStr(E: ESyntaxError): string;
 
 type
-  TCommandCompiler = class
+  TCompileFunc = function(const Source, Filename, Symbol: string;
+    IncompleteInput: Boolean): TCodeObject of object;
+
+{ codeop._maybe_compile }
+function MaybeCompile(Compiler: TCompileFunc;
+  const Source, Filename, Symbol: string): TCodeObject;
+
+{ codeop.compile_command; nil when the command is incomplete }
+function CompileCommand(const Source: string;
+  const Filename: string = '<input>';
+  const Symbol: string = 'single'): TCodeObject;
+
+type
+  { codeop.Compile }
+  TCompile = class
   public
     Flags: Integer;
     constructor Create;
-    function Compile(const Source: string;
-      const Filename: string = '<input>';
-      const Symbol: string = 'exec'): TJsonValue;
+    function Call(const Source, Filename, Symbol: string;
+      IncompleteInput: Boolean = True): TCodeObject;
   end;
 
+  { codeop.CommandCompiler }
+  TCommandCompiler = class
+  public
+    Compiler: TCompile;
+    constructor Create;
+    destructor Destroy; override;
+    function Call(const Source: string; const Filename: string = '<input>';
+      const Symbol: string = 'single'): TCodeObject;
+  end;
+
+  { an exception of the code that OnExec ran, as Python sees it }
+  ECodeException = class(Exception)
+  public
+    Exc: TExcValue;
+    constructor Create(AExc: TExcValue);
+    destructor Destroy; override;
+  end;
+
+  { the exception ATypeName(AMsg), raised at line ALine of the code }
+  ECodeRuntimeError = class(ECodeException)
+  public
+    LineNo: Integer;
+    constructor Create(const ATypeName, AMsg: string; ALine: Integer = 1);
+  end;
+
+  ECodeSystemExit = class(EPyError)
+  public
+    function PyName: string; override;
+  end;
+
+  { KeyboardInterrupt, which a read function can raise }
+  ECodeKeyboardInterrupt = class(EPyError)
+  public
+    function PyName: string; override;
+  end;
+
+  { exec(code, locals) }
+  TCodeExecProc = procedure(Code: TCodeObject; var Locals: TJsonValue)
+    of object;
+  { sys.excepthook }
+  TExceptHookProc = procedure(Exc: TExcValue) of object;
+  { InteractiveConsole.raw_input, or interact()'s readfunc }
+  TReadFunc = function(const Prompt: string): string of object;
+
+  { code.InteractiveInterpreter }
   TInteractiveInterpreter = class
+  private
+    FExecCode: TCodeObject;
   protected
-    FBuffer: string;
-    FRunner: TCodeRunner;
-    FOutput: TStream;
-    FFilename: string;
-    procedure WriteOut(const S: string);
-    procedure ShowSyntaxError(E: ESyntaxError;
-      const Source: string);
-    procedure ShowRuntimeError(E: Exception;
-      const Filename: string);
-    function SourceLineAt(const Source: string;
-      LineNo: Integer): string;
+    procedure DoShowTraceback(Exc: TExcValue);
+    function PyClassName: string; virtual;
   public
-    constructor Create(ARunner: TCodeRunner;
-      AOutput: TStream;
-      const AFilename: string = '<console>');
+    Locals: TJsonValue;
+    Compile: TCommandCompiler;
+    OnExec: TCodeExecProc;
+    { sys.stderr for write(); nil is the process's standard error }
+    ErrOutput: TStream;
+    constructor Create; overload;
+    constructor Create(const ALocals: TJsonValue); overload;
+    destructor Destroy; override;
     function RunSource(const Source: string;
-      const Filename: string = '<console>';
+      const Filename: string = '<input>';
       const Symbol: string = 'single'): Boolean;
-    function Push(const Line: string): Boolean;
-    procedure ResetBuffer;
-    property Buffer: string read FBuffer;
-    property Filename: string
-      read FFilename write FFilename;
+    procedure RunCode(Code: TCodeObject); virtual;
+    { E is the exception that just occurred }
+    procedure ShowSyntaxError(E: Exception;
+      const Filename: string = ''); virtual;
+    procedure ShowTraceback(E: Exception); virtual;
+    procedure Write(const Data: string); virtual;
   end;
 
+  { code.InteractiveConsole }
   TInteractiveConsole = class(TInteractiveInterpreter)
-  private
-    FInput: TStream;
-    FBanner: string;
-    FPrompt1: string;
-    FPrompt2: string;
-    function ReadLineRaw(out Line: string): Boolean;
+  protected
+    function PyClassName: string; override;
   public
-    constructor Create(ARunner: TCodeRunner;
-      AOutput: TStream; AInput: TStream;
-      const AFilename: string = '<console>');
-    procedure Interact;
-    property Banner: string
-      read FBanner write FBanner;
-    property Prompt1: string
-      read FPrompt1 write FPrompt1;
-    property Prompt2: string
-      read FPrompt2 write FPrompt2;
+    Filename: string;
+    Buffer: TStringArray;
+    { sys.stdin and sys.stdout for input(); nil is the process's own }
+    Input: TStream;
+    Output: TStream;
+    { replaces raw_input when assigned }
+    ReadFunc: TReadFunc;
+    constructor Create(const AFilename: string = '<console>'); overload;
+    constructor Create(const ALocals: TJsonValue;
+      const AFilename: string = '<console>'); overload;
+    procedure ResetBuffer;
+    procedure Interact(const Banner: string = NoneStr;
+      const ExitMsg: string = NoneStr);
+    function Push(const Line: string): Boolean;
+    function RawInput(const Prompt: string = ''): string; virtual;
   end;
+
+{ code.interact }
+procedure Interact(const Banner: string = NoneStr;
+  ReadFunc: TReadFunc = nil; const ExitMsg: string = NoneStr); overload;
+procedure Interact(const Banner: string; ReadFunc: TReadFunc;
+  const Local: TJsonValue; const ExitMsg: string = NoneStr); overload;
+
+var
+  { exec() for the interpreters that this unit makes, such as interact()'s
+    console: the default of OnExec; nil runs nothing }
+  DefaultExec: TCodeExecProc;
+  SysPs1, SysPs2: string;
+  SysPs1Set, SysPs2Set: Boolean;
+  ExceptHook: TExceptHookProc;
+  { sys.stderr for the excepthook's own errors; nil is standard error }
+  SysStderr: TStream;
 
 implementation
 
-constructor ECodeRuntimeError.Create(const AType,
-  AMsg: string; ALine: Integer);
-begin
-  inherited Create(AMsg);
-  DisplayType := AType;
-  LineNo := ALine;
-end;
+uses
+  Platform;
 
-function EndsWithContinuation(const Source: string): Boolean;
-var
-  I, Count: Integer;
-begin
-  I := Length(Source);
-  while (I >= 1) and
-    ((Source[I] = #10) or (Source[I] = #13) or
-    (Source[I] = ' ') or (Source[I] = #9)) do
-    Dec(I);
-  Count := 0;
-  while (I >= 1) and (Source[I] = '\') do
-  begin
-    Inc(Count);
-    Dec(I);
+{ ---- the compiler's SyntaxErrors (future.c, symtable.c, compile.c) ---- }
+
+const
+  DEF_GLOBAL = 1;
+  DEF_LOCAL = 2;
+  DEF_PARAM = 4;
+  DEF_NONLOCAL = 8;
+  USE = 16;
+  DEF_IMPORT = 128;
+  DEF_ANNOT = 256;
+  DEF_COMP_ITER = 512;
+  DEF_TYPE_PARAM = 1024;
+  DEF_BOUND = DEF_LOCAL or DEF_PARAM or DEF_IMPORT;
+
+type
+  TBlockType = (btModule, btFunction, btClass, btTypeParams);
+
+  TSymEntry = class
+  public
+    BlockType: TBlockType;
+    { ste_comprehension: '' or the kind named in errors }
+    Comprehension: string;
+    Names: TStringList;
+    Flags: array of Integer;
+    DirNames: TStringArray;
+    DirNodes: array of TJsonValue;
+    Children: TList;
+    Parent: TSymEntry;
+    CompIterTarget: Boolean;
+    CompIterExpr: Integer;
+    Coroutine, Generator: Boolean;
+    constructor Create(ABlock: TBlockType; AParent: TSymEntry);
+    destructor Destroy; override;
+    function Lookup(const Name: string): Integer;
   end;
-  Result := (Count mod 2) = 1;
+
+  TUnitKind = (ukModule, ukClass, ukFunction, ukAsyncFunction, ukLambda,
+    ukComprehension);
+  TFBlock = (fbLoop, fbExceptStar, fbOther);
+
+  TCompileChecker = class
+  private
+    FFilename: string;
+    FCur: TSymEntry;
+    FTop: TSymEntry;
+    FKeys: TStringList; { node key -> TSymEntry }
+    FFutureFeatures: Integer;
+    FFutureLine, FFutureEndCol: Integer;
+    FFutureCol: Integer;
+    { the compiler's unit }
+    FUnitKind: TUnitKind;
+    FUnitSte: TSymEntry;
+    FBlocks: array of TFBlock;
+    procedure PushBlock(B: TFBlock);
+    procedure PopBlock;
+    function Err(const Msg: string; const N: TJsonValue): ESyntaxError;
+    function ErrLoc(const Msg: string; L, C, EL, EC: Integer): ESyntaxError;
+    function KeyOf(const N: TJsonValue): string;
+    { future.c }
+    procedure FutureParse(const Body: TJsonValue);
+    { symtable.c }
+    procedure EnterBlock(ABlock: TBlockType; const N: TJsonValue);
+    procedure ExitBlock;
+    procedure AddDefHelper(const Name: string; Flag: Integer;
+      Ste: TSymEntry; const Loc: TJsonValue);
+    procedure AddDef(const Name: string; Flag: Integer;
+      const Loc: TJsonValue);
+    procedure RecordDirective(const Name: string; const Loc: TJsonValue);
+    procedure SymSeq(const V: TJsonValue);
+    procedure SymStmt(const S: TJsonValue);
+    procedure SymExpr(const E: TJsonValue);
+    procedure SymArgs(const A: TJsonValue);
+    procedure SymAnnotations(const A, Returns: TJsonValue);
+    procedure SymTypeParams(const TP: TJsonValue);
+    procedure SymPattern(const P: TJsonValue);
+    procedure SymComprehension(const E: TJsonValue; const Kind: string;
+      const Elt, Value: TJsonValue);
+    procedure SymNamedExpr(const E: TJsonValue);
+    procedure SymAlias(const A: TJsonValue);
+    procedure SymDirective(const S: TJsonValue; Global: Boolean);
+    procedure Analyze(Ste: TSymEntry; Bound: TStringList);
+    { compile.c }
+    function SteOf(const N: TJsonValue): TSymEntry;
+    procedure NameOp(const Name: string; const Ctx: string;
+      const Loc: TJsonValue);
+    procedure CheckDebugArgs(const A: TJsonValue);
+    procedure ValidateKeywords(const Kws: TJsonValue);
+    procedure CSeq(const V: TJsonValue);
+    procedure CStmt(const S: TJsonValue);
+    procedure CExpr(const E: TJsonValue);
+    procedure CBody(const Body: TJsonValue);
+    procedure CFunction(const S: TJsonValue; IsAsync: Boolean);
+    procedure CArgDefaults(const A: TJsonValue);
+    procedure CLoopControl(const S: TJsonValue; const What: string);
+    procedure CComprehension(const E: TJsonValue; IsGenExp: Boolean);
+    procedure CMatch(const S: TJsonValue);
+    procedure CPattern(const P: TJsonValue; var Allow: Boolean;
+      Stores: TStringList);
+    procedure CSubPattern(const P: TJsonValue; var Allow: Boolean;
+      Stores: TStringList);
+    procedure CStoreName(const Name: TJsonValue; const Loc: TJsonValue;
+      Stores: TStringList);
+    procedure CTry(const S: TJsonValue; Star: Boolean);
+    function IsFunctionLike: Boolean;
+  public
+    constructor Create(const AFilename: string; InheritedFlags: Integer);
+    destructor Destroy; override;
+    procedure Check(const Tree: TJsonValue);
+    property FutureFeatures: Integer read FFutureFeatures;
+  end;
+
+function NodeKind(const N: TJsonValue): string;
+begin
+  Result := '';
+  if AstIsNode(N) then
+    Result := AstNodeType(N);
 end;
 
-function RemainderIsWhitespace(const Source: string;
-  E: ESyntaxError;
-  out Lines: TStringArray): Boolean;
-var
-  I, LineStart, Pos: Integer;
-  Cur: string;
+function Fld(const N: TJsonValue; const Name: string): TJsonValue;
 begin
-  Lines := nil;
-  Cur := '';
-  I := 1;
-  while I <= Length(Source) do
+  Result := AstGetField(N, Name);
+end;
+
+function FStr(const N: TJsonValue; const Name: string): string;
+var
+  V: TJsonValue;
+begin
+  V := AstGetField(N, Name);
+  if V.Kind = jkString then
+    Result := V.StringValue
+  else
+    Result := '';
+end;
+
+function IsNull(const V: TJsonValue): Boolean;
+begin
+  Result := V.Kind = jkNull;
+end;
+
+function PosOf(const N: TJsonValue; const Key: string): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(N.Keys) do
+    if N.Keys[I] = Key then
+      Exit(N.Values[I].IntValue);
+  Result := 0;
+end;
+
+function CtxOf(const N: TJsonValue): string;
+begin
+  Result := NodeKind(Fld(N, 'ctx'));
+end;
+
+{ repr() of a name, as %R shows a str }
+function NameRepr(const S: string): string;
+begin
+  if Pos('''', S) > 0 then
+    Result := '"' + S + '"'
+  else
+    Result := '''' + S + '''';
+end;
+
+constructor TSymEntry.Create(ABlock: TBlockType; AParent: TSymEntry);
+begin
+  inherited Create;
+  BlockType := ABlock;
+  Parent := AParent;
+  Names := TStringList.Create;
+  Names.CaseSensitive := True;
+  Children := TList.Create;
+end;
+
+destructor TSymEntry.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to Children.Count - 1 do
+    TSymEntry(Children[I]).Free;
+  Children.Free;
+  Names.Free;
+  inherited Destroy;
+end;
+
+function TSymEntry.Lookup(const Name: string): Integer;
+var
+  I: Integer;
+begin
+  I := Names.IndexOf(Name);
+  if I < 0 then
+    Result := 0
+  else
+    Result := Flags[I];
+end;
+
+{ the '_ckind' mark of a Constant, or '' }
+function CKindOf(const N: TJsonValue): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  if N.Kind <> jkObject then
+    Exit;
+  for I := 0 to High(N.Keys) do
+    if N.Keys[I] = '_ckind' then
+      Exit(N.Values[I].StringValue);
+end;
+
+constructor TCompileChecker.Create(const AFilename: string;
+  InheritedFlags: Integer);
+begin
+  inherited Create;
+  FFilename := AFilename;
+  FKeys := TStringList.Create;
+  FFutureFeatures := InheritedFlags;
+  FFutureLine := -1;
+  FFutureCol := -1;
+  FFutureEndCol := -1;
+end;
+
+destructor TCompileChecker.Destroy;
+begin
+  FTop.Free;
+  FKeys.Free;
+  inherited Destroy;
+end;
+
+function TCompileChecker.ErrLoc(const Msg: string;
+  L, C, EL, EC: Integer): ESyntaxError;
+begin
+  { compiler_error: the source line is read from the file named by the
+    filename (PyErr_ProgramTextObject), so it is None for a string }
+  Result := ESyntaxError.Create(Msg);
+  Result.Msg := Msg;
+  Result.Lineno := L;
+  Result.Offset := C + 1;
+  Result.EndLineno := EL;
+  Result.EndOffset := EC + 1;
+  Result.SourceText := '';
+  Result.Filename := FFilename;
+end;
+
+function TCompileChecker.Err(const Msg: string;
+  const N: TJsonValue): ESyntaxError;
+begin
+  Result := ErrLoc(Msg, PosOf(N, '_lineno'), PosOf(N, '_col'),
+    PosOf(N, '_endlineno'), PosOf(N, '_endcol'));
+end;
+
+function TCompileChecker.KeyOf(const N: TJsonValue): string;
+begin
+  Result := Format('%s %d %d %d %d', [NodeKind(N), PosOf(N, '_lineno'),
+    PosOf(N, '_col'), PosOf(N, '_endlineno'), PosOf(N, '_endcol')]);
+end;
+
+{ ---- future.c ---- }
+
+procedure TCompileChecker.FutureParse(const Body: TJsonValue);
+var
+  I, J: Integer;
+  S, Names, A: TJsonValue;
+  Feature: string;
+begin
+  I := 0;
+  { _PyAST_GetDocString }
+  if (Length(Body.Items) > 0) and (NodeKind(Body.Items[0]) = 'Expr') and
+    (NodeKind(Fld(Body.Items[0], 'value')) = 'Constant') and
+    (Fld(Fld(Body.Items[0], 'value'), 'value').Kind = jkString) and
+    (CKindOf(Fld(Body.Items[0], 'value')) <> 'bytes') then
+    Inc(I);
+  while I <= High(Body.Items) do
   begin
-    if Source[I] = #10 then
+    S := Body.Items[I];
+    { the only things that can precede a future statement are another
+      future statement and a doc string }
+    if NodeKind(S) <> 'ImportFrom' then
+      Exit;
+    if FStr(S, 'module') <> '__future__' then
+      Exit;
+    Names := Fld(S, 'names');
+    for J := 0 to High(Names.Items) do
     begin
-      SetLength(Lines, Length(Lines) + 1);
-      Lines[High(Lines)] := Cur;
-      Cur := '';
-      Inc(I);
+      A := Names.Items[J];
+      Feature := FStr(A, 'name');
+      if (Feature = 'nested_scopes') or (Feature = 'generators') or
+        (Feature = 'division') or (Feature = 'absolute_import') or
+        (Feature = 'with_statement') or (Feature = 'print_function') or
+        (Feature = 'unicode_literals') or (Feature = 'generator_stop') then
+        Continue;
+      if Feature = 'barry_as_FLUFL' then
+        FFutureFeatures := FFutureFeatures or CO_FUTURE_BARRY_AS_BDFL
+      else if Feature = 'annotations' then
+        FFutureFeatures := FFutureFeatures or CO_FUTURE_ANNOTATIONS
+      else if Feature = 'braces' then
+        raise Err('not a chance', A)
+      else
+        raise Err(Format('future feature %s is not defined', [Feature]), A);
+    end;
+    FFutureLine := PosOf(S, '_lineno');
+    FFutureCol := PosOf(S, '_col');
+    FFutureEndCol := PosOf(S, '_endcol');
+    Inc(I);
+  end;
+end;
+
+{ ---- symtable.c ---- }
+
+procedure TCompileChecker.EnterBlock(ABlock: TBlockType;
+  const N: TJsonValue);
+var
+  Ste: TSymEntry;
+begin
+  Ste := TSymEntry.Create(ABlock, FCur);
+  if FCur = nil then
+    FTop := Ste
+  else
+    FCur.Children.Add(Ste);
+  if not IsNull(N) then
+    FKeys.AddObject(KeyOf(N), Ste);
+  FCur := Ste;
+end;
+
+procedure TCompileChecker.ExitBlock;
+begin
+  FCur := FCur.Parent;
+end;
+
+procedure TCompileChecker.AddDefHelper(const Name: string; Flag: Integer;
+  Ste: TSymEntry; const Loc: TJsonValue);
+var
+  I, Val: Integer;
+begin
+  I := Ste.Names.IndexOf(Name);
+  if I >= 0 then
+  begin
+    Val := Ste.Flags[I];
+    if ((Flag and DEF_PARAM) <> 0) and ((Val and DEF_PARAM) <> 0) then
+      raise Err(Format('duplicate argument ''%s'' in function definition',
+        [Name]), Loc);
+    if ((Flag and DEF_TYPE_PARAM) <> 0) and
+      ((Val and DEF_TYPE_PARAM) <> 0) then
+      raise Err(Format('duplicate type parameter ''%s''', [Name]), Loc);
+    Val := Val or Flag;
+  end
+  else
+    Val := Flag;
+  if Ste.CompIterTarget then
+  begin
+    { an iteration variable of a comprehension: no assignment
+      expression may bind it }
+    if (Val and (DEF_GLOBAL or DEF_NONLOCAL)) <> 0 then
+      raise Err(Format('comprehension inner loop cannot rebind ' +
+        'assignment expression target ''%s''', [Name]), Loc);
+    Val := Val or DEF_COMP_ITER;
+  end;
+  if I >= 0 then
+    Ste.Flags[I] := Val
+  else
+  begin
+    Ste.Names.Add(Name);
+    SetLength(Ste.Flags, Ste.Names.Count);
+    Ste.Flags[High(Ste.Flags)] := Val;
+  end;
+end;
+
+procedure TCompileChecker.AddDef(const Name: string; Flag: Integer;
+  const Loc: TJsonValue);
+begin
+  AddDefHelper(Name, Flag, FCur, Loc);
+end;
+
+procedure TCompileChecker.RecordDirective(const Name: string;
+  const Loc: TJsonValue);
+begin
+  SetLength(FCur.DirNames, Length(FCur.DirNames) + 1);
+  FCur.DirNames[High(FCur.DirNames)] := Name;
+  SetLength(FCur.DirNodes, Length(FCur.DirNodes) + 1);
+  FCur.DirNodes[High(FCur.DirNodes)] := Loc;
+end;
+
+procedure TCompileChecker.SymSeq(const V: TJsonValue);
+var
+  I: Integer;
+begin
+  if V.Kind <> jkArray then
+    Exit;
+  for I := 0 to High(V.Items) do
+    if not IsNull(V.Items[I]) then
+    begin
+      if NodeKind(V.Items[I]) = 'keyword' then
+        SymExpr(Fld(V.Items[I], 'value'))
+      else if AstNodeType(V.Items[I]) <> '' then
+      begin
+        case NodeKind(V.Items[I]) of
+          'FunctionDef', 'AsyncFunctionDef', 'ClassDef', 'Return', 'Delete',
+          'Assign', 'TypeAlias', 'AugAssign', 'AnnAssign', 'For',
+          'AsyncFor', 'While', 'If', 'With', 'AsyncWith', 'Match', 'Raise',
+          'Try', 'TryStar', 'Assert', 'Import', 'ImportFrom', 'Global',
+          'Nonlocal', 'Expr', 'Pass', 'Break', 'Continue':
+            SymStmt(V.Items[I]);
+        else
+          SymExpr(V.Items[I]);
+        end;
+      end;
+    end;
+end;
+
+procedure TCompileChecker.SymArgs(const A: TJsonValue);
+
+  procedure Params(const L: TJsonValue);
+  var
+    I: Integer;
+  begin
+    for I := 0 to High(L.Items) do
+      AddDef(FStr(L.Items[I], 'arg'), DEF_PARAM, L.Items[I]);
+  end;
+
+begin
+  Params(Fld(A, 'posonlyargs'));
+  Params(Fld(A, 'args'));
+  Params(Fld(A, 'kwonlyargs'));
+  if not IsNull(Fld(A, 'vararg')) then
+    AddDef(FStr(Fld(A, 'vararg'), 'arg'), DEF_PARAM, Fld(A, 'vararg'));
+  if not IsNull(Fld(A, 'kwarg')) then
+    AddDef(FStr(Fld(A, 'kwarg'), 'arg'), DEF_PARAM, Fld(A, 'kwarg'));
+end;
+
+procedure TCompileChecker.SymAnnotations(const A, Returns: TJsonValue);
+
+  procedure Ann(const L: TJsonValue);
+  var
+    I: Integer;
+  begin
+    for I := 0 to High(L.Items) do
+      if not IsNull(Fld(L.Items[I], 'annotation')) then
+        SymExpr(Fld(L.Items[I], 'annotation'));
+  end;
+
+begin
+  Ann(Fld(A, 'posonlyargs'));
+  Ann(Fld(A, 'args'));
+  if (not IsNull(Fld(A, 'vararg'))) and
+    not IsNull(Fld(Fld(A, 'vararg'), 'annotation')) then
+    SymExpr(Fld(Fld(A, 'vararg'), 'annotation'));
+  if (not IsNull(Fld(A, 'kwarg'))) and
+    not IsNull(Fld(Fld(A, 'kwarg'), 'annotation')) then
+    SymExpr(Fld(Fld(A, 'kwarg'), 'annotation'));
+  Ann(Fld(A, 'kwonlyargs'));
+  if not IsNull(Returns) then
+    SymExpr(Returns);
+end;
+
+procedure TCompileChecker.SymTypeParams(const TP: TJsonValue);
+var
+  I: Integer;
+  P: TJsonValue;
+begin
+  for I := 0 to High(TP.Items) do
+  begin
+    P := TP.Items[I];
+    AddDef(FStr(P, 'name'), DEF_TYPE_PARAM or DEF_LOCAL, P);
+    if (NodeKind(P) = 'TypeVar') and not IsNull(Fld(P, 'bound')) then
+    begin
+      EnterBlock(btTypeParams, JsonNull);
+      SymExpr(Fld(P, 'bound'));
+      ExitBlock;
+    end;
+  end;
+end;
+
+procedure TCompileChecker.SymDirective(const S: TJsonValue;
+  Global: Boolean);
+var
+  I, Cur: Integer;
+  Name, Msg, Kw: string;
+  Names: TJsonValue;
+begin
+  if Global then
+    Kw := 'global'
+  else
+    Kw := 'nonlocal';
+  Names := Fld(S, 'names');
+  for I := 0 to High(Names.Items) do
+  begin
+    Name := Names.Items[I].StringValue;
+    Cur := FCur.Lookup(Name);
+    if (Cur and (DEF_PARAM or DEF_LOCAL or USE or DEF_ANNOT)) <> 0 then
+    begin
+      if (Cur and DEF_PARAM) <> 0 then
+        Msg := 'name ''%s'' is parameter and ' + Kw
+      else if (Cur and USE) <> 0 then
+        Msg := 'name ''%s'' is used prior to ' + Kw + ' declaration'
+      else if (Cur and DEF_ANNOT) <> 0 then
+        Msg := 'annotated name ''%s'' can''t be ' + Kw
+      else
+        Msg := 'name ''%s'' is assigned to before ' + Kw + ' declaration';
+      raise Err(Format(Msg, [Name]), S);
+    end;
+    if Global then
+      AddDef(Name, DEF_GLOBAL, S)
+    else
+      AddDef(Name, DEF_NONLOCAL, S);
+    RecordDirective(Name, S);
+  end;
+end;
+
+procedure TCompileChecker.SymAlias(const A: TJsonValue);
+var
+  Name, StoreName: string;
+  Dot: Integer;
+begin
+  Name := FStr(A, 'name');
+  StoreName := FStr(A, 'asname');
+  if StoreName = '' then
+  begin
+    StoreName := Name;
+    Dot := Pos('.', Name);
+    if Dot > 0 then
+      StoreName := Copy(Name, 1, Dot - 1);
+  end;
+  if Name = '*' then
+  begin
+    if FCur.BlockType <> btModule then
+      raise Err('import * only allowed at module level', A);
+    Exit;
+  end;
+  AddDef(StoreName, DEF_IMPORT, A);
+end;
+
+
+procedure TCompileChecker.SymPattern(const P: TJsonValue);
+var
+  K: string;
+  I: Integer;
+  L: TJsonValue;
+begin
+  K := NodeKind(P);
+  if K = 'MatchValue' then
+    SymExpr(Fld(P, 'value'))
+  else if (K = 'MatchSequence') or (K = 'MatchOr') then
+  begin
+    L := Fld(P, 'patterns');
+    for I := 0 to High(L.Items) do
+      SymPattern(L.Items[I]);
+  end
+  else if K = 'MatchStar' then
+  begin
+    if FStr(P, 'name') <> '' then
+      AddDef(FStr(P, 'name'), DEF_LOCAL, P);
+  end
+  else if K = 'MatchMapping' then
+  begin
+    SymSeq(Fld(P, 'keys'));
+    L := Fld(P, 'patterns');
+    for I := 0 to High(L.Items) do
+      SymPattern(L.Items[I]);
+    if FStr(P, 'rest') <> '' then
+      AddDef(FStr(P, 'rest'), DEF_LOCAL, P);
+  end
+  else if K = 'MatchClass' then
+  begin
+    SymExpr(Fld(P, 'cls'));
+    L := Fld(P, 'patterns');
+    for I := 0 to High(L.Items) do
+      SymPattern(L.Items[I]);
+    L := Fld(P, 'kwd_patterns');
+    for I := 0 to High(L.Items) do
+      SymPattern(L.Items[I]);
+  end
+  else if K = 'MatchAs' then
+  begin
+    if not IsNull(Fld(P, 'pattern')) then
+      SymPattern(Fld(P, 'pattern'));
+    if FStr(P, 'name') <> '' then
+      AddDef(FStr(P, 'name'), DEF_LOCAL, P);
+  end;
+end;
+
+procedure TCompileChecker.SymStmt(const S: TJsonValue);
+var
+  K: string;
+  I: Integer;
+  L, T, A: TJsonValue;
+  Cur: Integer;
+begin
+  K := NodeKind(S);
+  if (K = 'FunctionDef') or (K = 'AsyncFunctionDef') then
+  begin
+    AddDef(FStr(S, 'name'), DEF_LOCAL, S);
+    A := Fld(S, 'args');
+    SymSeq(Fld(A, 'defaults'));
+    SymSeq(Fld(A, 'kw_defaults'));
+    SymSeq(Fld(S, 'decorator_list'));
+    if Length(Fld(S, 'type_params').Items) > 0 then
+    begin
+      EnterBlock(btTypeParams, JsonNull);
+      SymTypeParams(Fld(S, 'type_params'));
+    end;
+    SymAnnotations(A, Fld(S, 'returns'));
+    EnterBlock(btFunction, S);
+    if K = 'AsyncFunctionDef' then
+      FCur.Coroutine := True;
+    SymArgs(A);
+    SymSeq(Fld(S, 'body'));
+    ExitBlock;
+    if Length(Fld(S, 'type_params').Items) > 0 then
+      ExitBlock;
+  end
+  else if K = 'ClassDef' then
+  begin
+    AddDef(FStr(S, 'name'), DEF_LOCAL, S);
+    SymSeq(Fld(S, 'decorator_list'));
+    if Length(Fld(S, 'type_params').Items) > 0 then
+    begin
+      EnterBlock(btTypeParams, JsonNull);
+      SymTypeParams(Fld(S, 'type_params'));
+    end;
+    SymSeq(Fld(S, 'bases'));
+    SymSeq(Fld(S, 'keywords'));
+    EnterBlock(btClass, S);
+    SymSeq(Fld(S, 'body'));
+    ExitBlock;
+    if Length(Fld(S, 'type_params').Items) > 0 then
+      ExitBlock;
+  end
+  else if K = 'TypeAlias' then
+  begin
+    SymExpr(Fld(S, 'name'));
+    if Length(Fld(S, 'type_params').Items) > 0 then
+    begin
+      EnterBlock(btTypeParams, JsonNull);
+      SymTypeParams(Fld(S, 'type_params'));
+    end;
+    EnterBlock(btTypeParams, JsonNull);
+    SymExpr(Fld(S, 'value'));
+    ExitBlock;
+    if Length(Fld(S, 'type_params').Items) > 0 then
+      ExitBlock;
+  end
+  else if K = 'Return' then
+  begin
+    if not IsNull(Fld(S, 'value')) then
+      SymExpr(Fld(S, 'value'));
+  end
+  else if K = 'Delete' then
+    SymSeq(Fld(S, 'targets'))
+  else if K = 'Assign' then
+  begin
+    SymSeq(Fld(S, 'targets'));
+    SymExpr(Fld(S, 'value'));
+  end
+  else if K = 'AnnAssign' then
+  begin
+    T := Fld(S, 'target');
+    if NodeKind(T) = 'Name' then
+    begin
+      Cur := FCur.Lookup(FStr(T, 'id'));
+      if ((Cur and (DEF_GLOBAL or DEF_NONLOCAL)) <> 0) and
+        (FCur.BlockType <> btModule) and (Fld(S, 'simple').IntValue <> 0) then
+      begin
+        if (Cur and DEF_GLOBAL) <> 0 then
+          raise Err(Format('annotated name ''%s'' can''t be global',
+            [FStr(T, 'id')]), S)
+        else
+          raise Err(Format('annotated name ''%s'' can''t be nonlocal',
+            [FStr(T, 'id')]), S);
+      end;
+      if Fld(S, 'simple').IntValue <> 0 then
+        AddDef(FStr(T, 'id'), DEF_ANNOT or DEF_LOCAL, T)
+      else if not IsNull(Fld(S, 'value')) then
+        AddDef(FStr(T, 'id'), DEF_LOCAL, T);
     end
-    else if Source[I] = #13 then
-      Inc(I)
+    else
+      SymExpr(T);
+    SymExpr(Fld(S, 'annotation'));
+    if not IsNull(Fld(S, 'value')) then
+      SymExpr(Fld(S, 'value'));
+  end
+  else if K = 'AugAssign' then
+  begin
+    SymExpr(Fld(S, 'target'));
+    SymExpr(Fld(S, 'value'));
+  end
+  else if (K = 'For') or (K = 'AsyncFor') then
+  begin
+    SymExpr(Fld(S, 'target'));
+    SymExpr(Fld(S, 'iter'));
+    SymSeq(Fld(S, 'body'));
+    SymSeq(Fld(S, 'orelse'));
+  end
+  else if (K = 'While') or (K = 'If') then
+  begin
+    SymExpr(Fld(S, 'test'));
+    SymSeq(Fld(S, 'body'));
+    SymSeq(Fld(S, 'orelse'));
+  end
+  else if K = 'Match' then
+  begin
+    SymExpr(Fld(S, 'subject'));
+    L := Fld(S, 'cases');
+    for I := 0 to High(L.Items) do
+    begin
+      SymPattern(Fld(L.Items[I], 'pattern'));
+      if not IsNull(Fld(L.Items[I], 'guard')) then
+        SymExpr(Fld(L.Items[I], 'guard'));
+      SymSeq(Fld(L.Items[I], 'body'));
+    end;
+  end
+  else if K = 'Raise' then
+  begin
+    if not IsNull(Fld(S, 'exc')) then
+      SymExpr(Fld(S, 'exc'));
+    if not IsNull(Fld(S, 'cause')) then
+      SymExpr(Fld(S, 'cause'));
+  end
+  else if (K = 'Try') or (K = 'TryStar') then
+  begin
+    SymSeq(Fld(S, 'body'));
+    L := Fld(S, 'handlers');
+    for I := 0 to High(L.Items) do
+    begin
+      if not IsNull(Fld(L.Items[I], 'type')) then
+        SymExpr(Fld(L.Items[I], 'type'));
+      if FStr(L.Items[I], 'name') <> '' then
+        AddDef(FStr(L.Items[I], 'name'), DEF_LOCAL, L.Items[I]);
+      SymSeq(Fld(L.Items[I], 'body'));
+    end;
+    SymSeq(Fld(S, 'orelse'));
+    SymSeq(Fld(S, 'finalbody'));
+  end
+  else if K = 'Assert' then
+  begin
+    SymExpr(Fld(S, 'test'));
+    if not IsNull(Fld(S, 'msg')) then
+      SymExpr(Fld(S, 'msg'));
+  end
+  else if (K = 'Import') or (K = 'ImportFrom') then
+  begin
+    L := Fld(S, 'names');
+    for I := 0 to High(L.Items) do
+      SymAlias(L.Items[I]);
+  end
+  else if K = 'Global' then
+    SymDirective(S, True)
+  else if K = 'Nonlocal' then
+    SymDirective(S, False)
+  else if K = 'Expr' then
+    SymExpr(Fld(S, 'value'))
+  else if (K = 'With') or (K = 'AsyncWith') then
+  begin
+    L := Fld(S, 'items');
+    for I := 0 to High(L.Items) do
+    begin
+      SymExpr(Fld(L.Items[I], 'context_expr'));
+      if not IsNull(Fld(L.Items[I], 'optional_vars')) then
+        SymExpr(Fld(L.Items[I], 'optional_vars'));
+    end;
+    SymSeq(Fld(S, 'body'));
+  end;
+end;
+
+{ symtable_raise_if_comprehension_block and the rest of the expression
+  visitor }
+procedure TCompileChecker.SymExpr(const E: TJsonValue);
+var
+  K: string;
+  A: TJsonValue;
+  Children: TAstNodeArray;
+  I: Integer;
+begin
+  K := NodeKind(E);
+  if K = '' then
+    Exit;
+  if K = 'NamedExpr' then
+    SymNamedExpr(E)
+  else if (K = 'Yield') or (K = 'YieldFrom') then
+  begin
+    if not IsNull(Fld(E, 'value')) then
+      SymExpr(Fld(E, 'value'));
+    FCur.Generator := True;
+    if FCur.Comprehension <> '' then
+      raise Err('''yield'' inside ' + FCur.Comprehension, E);
+  end
+  else if K = 'Await' then
+  begin
+    SymExpr(Fld(E, 'value'));
+    FCur.Coroutine := True;
+  end
+  else if K = 'Lambda' then
+  begin
+    A := Fld(E, 'args');
+    SymSeq(Fld(A, 'defaults'));
+    SymSeq(Fld(A, 'kw_defaults'));
+    EnterBlock(btFunction, E);
+    SymArgs(A);
+    SymExpr(Fld(E, 'body'));
+    ExitBlock;
+  end
+  else if K = 'ListComp' then
+    SymComprehension(E, 'list comprehension', Fld(E, 'elt'), JsonNull)
+  else if K = 'SetComp' then
+    SymComprehension(E, 'set comprehension', Fld(E, 'elt'), JsonNull)
+  else if K = 'GeneratorExp' then
+    SymComprehension(E, 'generator expression', Fld(E, 'elt'), JsonNull)
+  else if K = 'DictComp' then
+    SymComprehension(E, 'dict comprehension', Fld(E, 'key'),
+      Fld(E, 'value'))
+  else if K = 'Name' then
+  begin
+    if CtxOf(E) = 'Load' then
+      AddDef(FStr(E, 'id'), USE, E)
+    else
+      AddDef(FStr(E, 'id'), DEF_LOCAL, E);
+  end
+  else
+  begin
+    Children := AstIterChildNodes(E);
+    for I := 0 to High(Children) do
+      if NodeKind(Children[I]) = 'keyword' then
+        SymExpr(Fld(Children[I], 'value'))
+      else
+        SymExpr(Children[I]);
+  end;
+end;
+
+procedure TCompileChecker.SymComprehension(const E: TJsonValue;
+  const Kind: string; const Elt, Value: TJsonValue);
+var
+  Gens, G: TJsonValue;
+  I: Integer;
+  IsGenerator, IsAsync: Boolean;
+begin
+  Gens := Fld(E, 'generators');
+  IsGenerator := NodeKind(E) = 'GeneratorExp';
+  { the outermost iterator is evaluated in the current scope }
+  Inc(FCur.CompIterExpr);
+  SymExpr(Fld(Gens.Items[0], 'iter'));
+  Dec(FCur.CompIterExpr);
+  EnterBlock(btFunction, E);
+  FCur.Comprehension := Kind;
+  if Fld(Gens.Items[0], 'is_async').IntValue <> 0 then
+    FCur.Coroutine := True;
+  { the outermost iterator is received as an argument }
+  AddDef('.0', DEF_PARAM, E);
+  FCur.CompIterTarget := True;
+  SymExpr(Fld(Gens.Items[0], 'target'));
+  FCur.CompIterTarget := False;
+  SymSeq(Fld(Gens.Items[0], 'ifs'));
+  for I := 1 to High(Gens.Items) do
+  begin
+    G := Gens.Items[I];
+    FCur.CompIterTarget := True;
+    SymExpr(Fld(G, 'target'));
+    FCur.CompIterTarget := False;
+    Inc(FCur.CompIterExpr);
+    SymExpr(Fld(G, 'iter'));
+    Dec(FCur.CompIterExpr);
+    SymSeq(Fld(G, 'ifs'));
+    if Fld(G, 'is_async').IntValue <> 0 then
+      FCur.Coroutine := True;
+  end;
+  if not IsNull(Value) then
+    SymExpr(Value);
+  SymExpr(Elt);
+  FCur.Generator := IsGenerator;
+  IsAsync := FCur.Coroutine and not IsGenerator;
+  ExitBlock;
+  if IsAsync then
+    FCur.Coroutine := True;
+end;
+
+procedure TCompileChecker.SymNamedExpr(const E: TJsonValue);
+var
+  Target: TJsonValue;
+  Name: string;
+  Ste: TSymEntry;
+  InScope: Integer;
+begin
+  if FCur.CompIterExpr > 0 then
+    raise Err('assignment expression cannot be used in a comprehension ' +
+      'iterable expression', E);
+  Target := Fld(E, 'target');
+  if FCur.Comprehension <> '' then
+  begin
+    { symtable_extend_namedexpr_scope: the nearest enclosing scope that
+      is not a comprehension }
+    Name := FStr(Target, 'id');
+    Ste := FCur;
+    while Ste <> nil do
+    begin
+      if Ste.Comprehension <> '' then
+      begin
+        InScope := Ste.Lookup(Name);
+        if ((InScope and DEF_COMP_ITER) <> 0) and
+          ((InScope and DEF_LOCAL) <> 0) then
+          raise Err(Format('assignment expression cannot rebind ' +
+            'comprehension iteration variable ''%s''', [Name]), Target);
+        Ste := Ste.Parent;
+        Continue;
+      end;
+      if Ste.BlockType = btFunction then
+      begin
+        if (Ste.Lookup(Name) and DEF_GLOBAL) <> 0 then
+          AddDef(Name, DEF_GLOBAL, Target)
+        else
+          AddDef(Name, DEF_NONLOCAL, Target);
+        RecordDirective(Name, Target);
+        AddDefHelper(Name, DEF_LOCAL, Ste, Target);
+        Break;
+      end;
+      if Ste.BlockType = btModule then
+      begin
+        AddDef(Name, DEF_GLOBAL, Target);
+        RecordDirective(Name, Target);
+        AddDefHelper(Name, DEF_GLOBAL, Ste, Target);
+        Break;
+      end;
+      if Ste.BlockType = btClass then
+        raise Err('assignment expression within a comprehension cannot ' +
+          'be used in a class body', Target);
+      raise Err('assignment expression within a comprehension cannot ' +
+        'be used within the definition of a generic', Target);
+    end;
+  end;
+  SymExpr(Fld(E, 'value'));
+  SymExpr(Target);
+end;
+
+{ analyze_block and analyze_name: the global and nonlocal declarations }
+procedure TCompileChecker.Analyze(Ste: TSymEntry; Bound: TStringList);
+var
+  I, J, Fl: Integer;
+  Name: string;
+  Local, NewBound: TStringList;
+  Child: TSymEntry;
+
+  function Directive: TJsonValue;
+  var
+    D: Integer;
+  begin
+    for D := 0 to High(Ste.DirNames) do
+      if Ste.DirNames[D] = Name then
+        Exit(Ste.DirNodes[D]);
+    Result := JsonNull;
+  end;
+
+begin
+  Local := TStringList.Create;
+  NewBound := TStringList.Create;
+  try
+    Local.CaseSensitive := True;
+    NewBound.CaseSensitive := True;
+    { the class namespace has no effect on the names that nested
+      functions see }
+    if (Ste.BlockType = btClass) and (Bound <> nil) then
+      NewBound.AddStrings(Bound);
+    for I := 0 to Ste.Names.Count - 1 do
+    begin
+      Name := Ste.Names[I];
+      Fl := Ste.Flags[I];
+      if (Fl and DEF_GLOBAL) <> 0 then
+      begin
+        if (Fl and DEF_NONLOCAL) <> 0 then
+          raise Err(Format('name ''%s'' is nonlocal and global', [Name]),
+            Directive);
+        Continue;
+      end;
+      if (Fl and DEF_NONLOCAL) <> 0 then
+      begin
+        if Bound = nil then
+          raise Err('nonlocal declaration not allowed at module level',
+            Directive);
+        if Bound.IndexOf(Name) < 0 then
+          raise Err(Format('no binding for nonlocal ''%s'' found', [Name]),
+            Directive);
+        Continue;
+      end;
+      if (Fl and DEF_BOUND) <> 0 then
+        Local.Add(Name);
+    end;
+    if Ste.BlockType <> btClass then
+    begin
+      if Ste.BlockType in [btFunction, btTypeParams] then
+        NewBound.AddStrings(Local);
+      if Bound <> nil then
+        NewBound.AddStrings(Bound);
+    end
     else
     begin
-      Cur := Cur + Source[I];
-      Inc(I);
+      NewBound.Add('__class__');
+      NewBound.Add('__classdict__');
     end;
-  end;
-  SetLength(Lines, Length(Lines) + 1);
-  Lines[High(Lines)] := Cur;
-  Result := False;
-  if (E.Lineno < 1) or (E.Lineno > Length(Lines)) then
-    Exit;
-  { remainder from error offset (1-based) to end must be
-    whitespace only }
-  LineStart := E.Offset - 1;
-  if LineStart < 0 then
-    LineStart := 0;
-  if LineStart > Length(Lines[E.Lineno - 1]) then
-    LineStart := Length(Lines[E.Lineno - 1]);
-  for I := LineStart + 1 to
-    Length(Lines[E.Lineno - 1]) do
-    if not (Lines[E.Lineno - 1][I] in [' ', #9]) then
-      Exit;
-  for I := E.Lineno to High(Lines) do
-  begin
-    Pos := 1;
-    while Pos <= Length(Lines[I]) do
+    for J := 0 to Ste.Children.Count - 1 do
     begin
-      if not (Lines[I][Pos] in [' ', #9]) then
-        Exit;
-      Inc(Pos);
+      Child := TSymEntry(Ste.Children[J]);
+      Analyze(Child, NewBound);
     end;
+  finally
+    Local.Free;
+    NewBound.Free;
+  end;
+end;
+
+{ ---- compile.c ---- }
+
+function TCompileChecker.SteOf(const N: TJsonValue): TSymEntry;
+var
+  I: Integer;
+begin
+  I := FKeys.IndexOf(KeyOf(N));
+  if I < 0 then
+    Result := nil
+  else
+    Result := TSymEntry(FKeys.Objects[I]);
+end;
+
+function TCompileChecker.IsFunctionLike: Boolean;
+begin
+  Result := FUnitKind in [ukFunction, ukAsyncFunction, ukLambda,
+    ukComprehension];
+end;
+
+{ forbidden_name }
+procedure TCompileChecker.NameOp(const Name: string; const Ctx: string;
+  const Loc: TJsonValue);
+begin
+  if Name <> '__debug__' then
+    Exit;
+  if Ctx = 'Store' then
+    raise Err('cannot assign to __debug__', Loc);
+  if Ctx = 'Del' then
+    raise Err('cannot delete __debug__', Loc);
+end;
+
+procedure TCompileChecker.CheckDebugArgs(const A: TJsonValue);
+
+  procedure Seq(const L: TJsonValue);
+  var
+    I: Integer;
+  begin
+    for I := 0 to High(L.Items) do
+      NameOp(FStr(L.Items[I], 'arg'), 'Store', L.Items[I]);
+  end;
+
+begin
+  Seq(Fld(A, 'posonlyargs'));
+  Seq(Fld(A, 'args'));
+  if not IsNull(Fld(A, 'vararg')) then
+    NameOp(FStr(Fld(A, 'vararg'), 'arg'), 'Store', Fld(A, 'vararg'));
+  Seq(Fld(A, 'kwonlyargs'));
+  if not IsNull(Fld(A, 'kwarg')) then
+    NameOp(FStr(Fld(A, 'kwarg'), 'arg'), 'Store', Fld(A, 'kwarg'));
+end;
+
+procedure TCompileChecker.ValidateKeywords(const Kws: TJsonValue);
+var
+  I, J: Integer;
+  Arg: string;
+begin
+  for I := 0 to High(Kws.Items) do
+  begin
+    Arg := FStr(Kws.Items[I], 'arg');
+    if Arg = '' then
+      Continue;
+    NameOp(Arg, 'Store', Kws.Items[I]);
+    for J := I + 1 to High(Kws.Items) do
+      if FStr(Kws.Items[J], 'arg') = Arg then
+        raise Err('keyword argument repeated: ' + Arg, Kws.Items[J]);
+  end;
+end;
+
+procedure TCompileChecker.CSeq(const V: TJsonValue);
+var
+  I: Integer;
+begin
+  if V.Kind <> jkArray then
+    Exit;
+  for I := 0 to High(V.Items) do
+    if not IsNull(V.Items[I]) then
+      CExpr(V.Items[I]);
+end;
+
+procedure TCompileChecker.CBody(const Body: TJsonValue);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Body.Items) do
+    CStmt(Body.Items[I]);
+end;
+
+procedure TCompileChecker.CArgDefaults(const A: TJsonValue);
+begin
+  CSeq(Fld(A, 'defaults'));
+  CSeq(Fld(A, 'kw_defaults'));
+end;
+
+procedure TCompileChecker.PushBlock(B: TFBlock);
+begin
+  SetLength(FBlocks, Length(FBlocks) + 1);
+  FBlocks[High(FBlocks)] := B;
+end;
+
+procedure TCompileChecker.PopBlock;
+begin
+  SetLength(FBlocks, Length(FBlocks) - 1);
+end;
+
+{ compiler_function: the body is compiled in a unit of its own }
+procedure TCompileChecker.CFunction(const S: TJsonValue; IsAsync: Boolean);
+var
+  A, Returns: TJsonValue;
+  SaveKind: TUnitKind;
+  SaveSte: TSymEntry;
+  SaveBlocks: array of TFBlock;
+
+  procedure Ann(const L: TJsonValue);
+  var
+    I: Integer;
+  begin
+    for I := 0 to High(L.Items) do
+      if not IsNull(Fld(L.Items[I], 'annotation')) then
+        CExpr(Fld(L.Items[I], 'annotation'));
+  end;
+
+begin
+  A := Fld(S, 'args');
+  CheckDebugArgs(A);
+  CSeq(Fld(S, 'decorator_list'));
+  CArgDefaults(A);
+  { compiler_visit_annotations, unless they are strings
+    (from __future__ import annotations) }
+  if (FFutureFeatures and CO_FUTURE_ANNOTATIONS) = 0 then
+  begin
+    Ann(Fld(A, 'args'));
+    Ann(Fld(A, 'posonlyargs'));
+    if (not IsNull(Fld(A, 'vararg'))) and
+      not IsNull(Fld(Fld(A, 'vararg'), 'annotation')) then
+      CExpr(Fld(Fld(A, 'vararg'), 'annotation'));
+    Ann(Fld(A, 'kwonlyargs'));
+    if (not IsNull(Fld(A, 'kwarg'))) and
+      not IsNull(Fld(Fld(A, 'kwarg'), 'annotation')) then
+      CExpr(Fld(Fld(A, 'kwarg'), 'annotation'));
+    Returns := Fld(S, 'returns');
+    if not IsNull(Returns) then
+      CExpr(Returns);
+  end;
+  SaveKind := FUnitKind;
+  SaveSte := FUnitSte;
+  SaveBlocks := FBlocks;
+  if IsAsync then
+    FUnitKind := ukAsyncFunction
+  else
+    FUnitKind := ukFunction;
+  FUnitSte := SteOf(S);
+  FBlocks := nil;
+  CBody(Fld(S, 'body'));
+  FUnitKind := SaveKind;
+  FUnitSte := SaveSte;
+  FBlocks := SaveBlocks;
+  NameOp(FStr(S, 'name'), 'Store', S);
+end;
+
+{ compiler_break and compiler_continue over compiler_unwind_fblock_stack }
+procedure TCompileChecker.CLoopControl(const S: TJsonValue;
+  const What: string);
+var
+  I: Integer;
+begin
+  for I := High(FBlocks) downto 0 do
+  begin
+    if FBlocks[I] = fbExceptStar then
+      raise Err('''break'', ''continue'' and ''return'' cannot appear in ' +
+        'an except* block', S);
+    if FBlocks[I] = fbLoop then
+      Exit;
+  end;
+  if What = 'break' then
+    raise Err('''break'' outside loop', S)
+  else
+    raise Err('''continue'' not properly in loop', S);
+end;
+
+procedure TCompileChecker.CTry(const S: TJsonValue; Star: Boolean);
+var
+  Handlers, H: TJsonValue;
+  I: Integer;
+begin
+  { compiler_try_finally around compiler_try_except: the body, the else
+    block, the handlers, then the finally block }
+  PushBlock(fbOther);
+  CBody(Fld(S, 'body'));
+  PopBlock;
+  CBody(Fld(S, 'orelse'));
+  Handlers := Fld(S, 'handlers');
+  for I := 0 to High(Handlers.Items) do
+  begin
+    H := Handlers.Items[I];
+    if (not Star) and IsNull(Fld(H, 'type')) and (I < High(Handlers.Items))
+      then
+      raise Err('default ''except:'' must be last', H);
+    if not IsNull(Fld(H, 'type')) then
+      CExpr(Fld(H, 'type'));
+    if FStr(H, 'name') <> '' then
+      NameOp(FStr(H, 'name'), 'Store', H);
+    if Star then
+      PushBlock(fbExceptStar)
+    else
+      PushBlock(fbOther);
+    CBody(Fld(H, 'body'));
+    PopBlock;
+  end;
+  PushBlock(fbOther);
+  CBody(Fld(S, 'finalbody'));
+  PopBlock;
+end;
+
+procedure TCompileChecker.CStmt(const S: TJsonValue);
+var
+  K: string;
+  I: Integer;
+  L, T, V: TJsonValue;
+  SaveKind: TUnitKind;
+  SaveSte: TSymEntry;
+  SaveFB: array of TFBlock;
+begin
+  K := NodeKind(S);
+  if K = 'FunctionDef' then
+    CFunction(S, False)
+  else if K = 'AsyncFunctionDef' then
+    CFunction(S, True)
+  else if K = 'ClassDef' then
+  begin
+    CSeq(Fld(S, 'decorator_list'));
+    SaveKind := FUnitKind;
+    SaveSte := FUnitSte;
+    SaveFB := FBlocks;
+    FUnitKind := ukClass;
+    FUnitSte := SteOf(S);
+    FBlocks := nil;
+    CBody(Fld(S, 'body'));
+    FUnitKind := SaveKind;
+    FUnitSte := SaveSte;
+    FBlocks := SaveFB;
+    { compiler_call_helper for the bases and keywords }
+    ValidateKeywords(Fld(S, 'keywords'));
+    CSeq(Fld(S, 'bases'));
+    L := Fld(S, 'keywords');
+    for I := 0 to High(L.Items) do
+      CExpr(Fld(L.Items[I], 'value'));
+    NameOp(FStr(S, 'name'), 'Store', S);
+  end
+  else if K = 'Return' then
+  begin
+    if not IsFunctionLike then
+      raise Err('''return'' outside function', S);
+    V := Fld(S, 'value');
+    if (not IsNull(V)) and (FUnitSte <> nil) and FUnitSte.Coroutine and
+      FUnitSte.Generator then
+      raise Err('''return'' with value in async generator', S);
+    if not IsNull(V) then
+      CExpr(V);
+    for I := High(FBlocks) downto 0 do
+      if FBlocks[I] = fbExceptStar then
+        raise Err('''break'', ''continue'' and ''return'' cannot appear ' +
+          'in an except* block', S);
+  end
+  else if K = 'Delete' then
+    CSeq(Fld(S, 'targets'))
+  else if K = 'Assign' then
+  begin
+    CExpr(Fld(S, 'value'));
+    CSeq(Fld(S, 'targets'));
+  end
+  else if K = 'AugAssign' then
+  begin
+    T := Fld(S, 'target');
+    if NodeKind(T) = 'Name' then
+    begin
+      CExpr(Fld(S, 'value'));
+      NameOp(FStr(T, 'id'), 'Store', T);
+    end
+    else if NodeKind(T) = 'Attribute' then
+    begin
+      CExpr(Fld(T, 'value'));
+      CExpr(Fld(S, 'value'));
+    end
+    else
+    begin
+      CExpr(Fld(T, 'value'));
+      CExpr(Fld(T, 'slice'));
+      CExpr(Fld(S, 'value'));
+    end;
+  end
+  else if K = 'AnnAssign' then
+  begin
+    { compiler_annassign }
+    T := Fld(S, 'target');
+    if not IsNull(Fld(S, 'value')) then
+    begin
+      CExpr(Fld(S, 'value'));
+      CExpr(T);
+    end;
+    if NodeKind(T) = 'Name' then
+    begin
+      NameOp(FStr(T, 'id'), 'Store', S);
+      if (Fld(S, 'simple').IntValue <> 0) and
+        (FUnitKind in [ukModule, ukClass]) and
+        ((FFutureFeatures and CO_FUTURE_ANNOTATIONS) = 0) then
+        CExpr(Fld(S, 'annotation'));
+    end
+    else if NodeKind(T) = 'Attribute' then
+    begin
+      NameOp(FStr(T, 'attr'), 'Store', S);
+      if IsNull(Fld(S, 'value')) then
+        CExpr(Fld(T, 'value'));
+    end
+    else if NodeKind(T) = 'Subscript' then
+    begin
+      if IsNull(Fld(S, 'value')) then
+      begin
+        CExpr(Fld(T, 'value'));
+        CExpr(Fld(T, 'slice'));
+      end;
+    end;
+    { check_annotation: the annotation of a complex target is evaluated
+      in a module or a class }
+    if (Fld(S, 'simple').IntValue = 0) and
+      ((FFutureFeatures and CO_FUTURE_ANNOTATIONS) = 0) and
+      (FUnitKind in [ukModule, ukClass]) then
+      CExpr(Fld(S, 'annotation'));
+  end
+  else if (K = 'For') or (K = 'AsyncFor') then
+  begin
+    if (K = 'AsyncFor') and (FUnitKind <> ukAsyncFunction) then
+      raise Err('''async for'' outside async function', S);
+    CExpr(Fld(S, 'iter'));
+    CExpr(Fld(S, 'target'));
+    PushBlock(fbLoop);
+    CBody(Fld(S, 'body'));
+    PopBlock;
+    CBody(Fld(S, 'orelse'));
+  end
+  else if K = 'While' then
+  begin
+    CExpr(Fld(S, 'test'));
+    PushBlock(fbLoop);
+    CBody(Fld(S, 'body'));
+    PopBlock;
+    CBody(Fld(S, 'orelse'));
+  end
+  else if K = 'If' then
+  begin
+    CExpr(Fld(S, 'test'));
+    CBody(Fld(S, 'body'));
+    CBody(Fld(S, 'orelse'));
+  end
+  else if K = 'Match' then
+    CMatch(S)
+  else if K = 'Raise' then
+  begin
+    if not IsNull(Fld(S, 'exc')) then
+      CExpr(Fld(S, 'exc'));
+    if not IsNull(Fld(S, 'cause')) then
+      CExpr(Fld(S, 'cause'));
+  end
+  else if K = 'Try' then
+    CTry(S, False)
+  else if K = 'TryStar' then
+    CTry(S, True)
+  else if K = 'Assert' then
+  begin
+    CExpr(Fld(S, 'test'));
+    if not IsNull(Fld(S, 'msg')) then
+      CExpr(Fld(S, 'msg'));
+  end
+  else if K = 'Import' then
+  begin
+    L := Fld(S, 'names');
+    for I := 0 to High(L.Items) do
+    begin
+      V := L.Items[I];
+      if FStr(V, 'asname') <> '' then
+        NameOp(FStr(V, 'asname'), 'Store', S)
+      else if Pos('.', FStr(V, 'name')) > 0 then
+        NameOp(Copy(FStr(V, 'name'), 1, Pos('.', FStr(V, 'name')) - 1),
+          'Store', S)
+      else
+        NameOp(FStr(V, 'name'), 'Store', S);
+    end;
+  end
+  else if K = 'ImportFrom' then
+  begin
+    { location_is_after(LOC(s), c->c_future.ff_location) }
+    if (FStr(S, 'module') = '__future__') and
+      ((PosOf(S, '_lineno') > FFutureLine) or
+      ((PosOf(S, '_lineno') = FFutureLine) and
+      (PosOf(S, '_col') > FFutureEndCol))) then
+      raise Err('from __future__ imports must occur at the beginning of ' +
+        'the file', S);
+    L := Fld(S, 'names');
+    for I := 0 to High(L.Items) do
+    begin
+      V := L.Items[I];
+      if (I = 0) and (FStr(V, 'name') = '*') then
+        Break;
+      if FStr(V, 'asname') <> '' then
+        NameOp(FStr(V, 'asname'), 'Store', S)
+      else
+        NameOp(FStr(V, 'name'), 'Store', S);
+    end;
+  end
+  else if K = 'Expr' then
+  begin
+    if NodeKind(Fld(S, 'value')) <> 'Constant' then
+      CExpr(Fld(S, 'value'));
+  end
+  else if K = 'Break' then
+    CLoopControl(S, 'break')
+  else if K = 'Continue' then
+    CLoopControl(S, 'continue')
+  else if (K = 'With') or (K = 'AsyncWith') then
+  begin
+    if (K = 'AsyncWith') and (FUnitKind <> ukAsyncFunction) then
+      raise Err('''async with'' outside async function', S);
+    L := Fld(S, 'items');
+    for I := 0 to High(L.Items) do
+    begin
+      CExpr(Fld(L.Items[I], 'context_expr'));
+      if not IsNull(Fld(L.Items[I], 'optional_vars')) then
+        CExpr(Fld(L.Items[I], 'optional_vars'));
+    end;
+    PushBlock(fbOther);
+    CBody(Fld(S, 'body'));
+    PopBlock;
+  end
+  else if K = 'TypeAlias' then
+    CExpr(Fld(S, 'name'));
+end;
+
+procedure TCompileChecker.CExpr(const E: TJsonValue);
+var
+  K: string;
+  I, N, Star: Integer;
+  L, A, V: TJsonValue;
+  SaveKind: TUnitKind;
+  SaveSte: TSymEntry;
+  SaveFB: array of TFBlock;
+  Children: TAstNodeArray;
+begin
+  K := NodeKind(E);
+  if K = '' then
+    Exit;
+  if K = 'NamedExpr' then
+  begin
+    CExpr(Fld(E, 'value'));
+    NameOp(FStr(Fld(E, 'target'), 'id'), 'Store', Fld(E, 'target'));
+  end
+  else if K = 'Lambda' then
+  begin
+    A := Fld(E, 'args');
+    CheckDebugArgs(A);
+    CArgDefaults(A);
+    SaveKind := FUnitKind;
+    SaveSte := FUnitSte;
+    SaveFB := FBlocks;
+    FUnitKind := ukLambda;
+    FUnitSte := SteOf(E);
+    FBlocks := nil;
+    CExpr(Fld(E, 'body'));
+    FUnitKind := SaveKind;
+    FUnitSte := SaveSte;
+    FBlocks := SaveFB;
+  end
+  else if K = 'Dict' then
+  begin
+    L := Fld(E, 'keys');
+    V := Fld(E, 'values');
+    for I := 0 to High(L.Items) do
+    begin
+      if not IsNull(L.Items[I]) then
+        CExpr(L.Items[I]);
+      CExpr(V.Items[I]);
+    end;
+  end
+  else if (K = 'ListComp') or (K = 'SetComp') or (K = 'DictComp') then
+    CComprehension(E, False)
+  else if K = 'GeneratorExp' then
+    CComprehension(E, True)
+  else if K = 'Await' then
+  begin
+    if not IsFunctionLike then
+      raise Err('''await'' outside function', E);
+    if not (FUnitKind in [ukAsyncFunction, ukComprehension]) then
+      raise Err('''await'' outside async function', E);
+    CExpr(Fld(E, 'value'));
+  end
+  else if K = 'Yield' then
+  begin
+    if not IsFunctionLike then
+      raise Err('''yield'' outside function', E);
+    if not IsNull(Fld(E, 'value')) then
+      CExpr(Fld(E, 'value'));
+  end
+  else if K = 'YieldFrom' then
+  begin
+    if not IsFunctionLike then
+      raise Err('''yield from'' outside function', E);
+    if FUnitKind = ukAsyncFunction then
+      raise Err('''yield from'' inside async function', E);
+    CExpr(Fld(E, 'value'));
+  end
+  else if K = 'Call' then
+  begin
+    ValidateKeywords(Fld(E, 'keywords'));
+    CExpr(Fld(E, 'func'));
+    L := Fld(E, 'args');
+    for I := 0 to High(L.Items) do
+      if NodeKind(L.Items[I]) = 'Starred' then
+        CExpr(Fld(L.Items[I], 'value'))
+      else
+        CExpr(L.Items[I]);
+    L := Fld(E, 'keywords');
+    for I := 0 to High(L.Items) do
+      CExpr(Fld(L.Items[I], 'value'));
+  end
+  else if K = 'Attribute' then
+  begin
+    CExpr(Fld(E, 'value'));
+    if CtxOf(E) = 'Store' then
+      NameOp(FStr(E, 'attr'), 'Store', E);
+  end
+  else if K = 'Starred' then
+  begin
+    { the Starred nodes of displays, calls and unpacking are handled
+      where they stand }
+    if CtxOf(E) = 'Store' then
+      raise Err('starred assignment target must be in a list or tuple', E)
+    else
+      raise Err('can''t use starred expression here', E);
+  end
+  else if K = 'Name' then
+    NameOp(FStr(E, 'id'), CtxOf(E), E)
+  else if (K = 'List') or (K = 'Tuple') or (K = 'Set') then
+  begin
+    L := Fld(E, 'elts');
+    if (K <> 'Set') and (CtxOf(E) = 'Store') then
+    begin
+      { unpack_helper }
+      N := Length(L.Items);
+      Star := -1;
+      for I := 0 to N - 1 do
+        if NodeKind(L.Items[I]) = 'Starred' then
+        begin
+          if Star >= 0 then
+            raise Err('multiple starred expressions in assignment', E);
+          if (I >= 256) or (N - I - 1 >= (High(Integer) shr 8)) then
+            raise Err('too many expressions in star-unpacking assignment',
+              E);
+          Star := I;
+        end;
+    end;
+    for I := 0 to High(L.Items) do
+      if NodeKind(L.Items[I]) = 'Starred' then
+        CExpr(Fld(L.Items[I], 'value'))
+      else
+        CExpr(L.Items[I]);
+  end
+  else if K = 'Constant' then
+  else
+  begin
+    Children := AstIterChildNodes(E);
+    for I := 0 to High(Children) do
+      CExpr(Children[I]);
+  end;
+end;
+
+{ compiler_comprehension }
+procedure TCompileChecker.CComprehension(const E: TJsonValue;
+  IsGenExp: Boolean);
+var
+  Gens, G: TJsonValue;
+  I: Integer;
+  Ste: TSymEntry;
+  SaveKind: TUnitKind;
+  SaveSte: TSymEntry;
+  SaveFB: array of TFBlock;
+begin
+  Gens := Fld(E, 'generators');
+  Ste := SteOf(E);
+  CExpr(Fld(Gens.Items[0], 'iter'));
+  if (Ste <> nil) and Ste.Coroutine and (not IsGenExp) and
+    not (FUnitKind in [ukAsyncFunction, ukComprehension]) then
+    raise Err('asynchronous comprehension outside of an asynchronous ' +
+      'function', E);
+  SaveKind := FUnitKind;
+  SaveSte := FUnitSte;
+  SaveFB := FBlocks;
+  FUnitKind := ukComprehension;
+  FUnitSte := Ste;
+  FBlocks := nil;
+  for I := 0 to High(Gens.Items) do
+  begin
+    G := Gens.Items[I];
+    if I > 0 then
+      CExpr(Fld(G, 'iter'));
+    CExpr(Fld(G, 'target'));
+    CSeq(Fld(G, 'ifs'));
+  end;
+  if NodeKind(E) = 'DictComp' then
+  begin
+    CExpr(Fld(E, 'key'));
+    CExpr(Fld(E, 'value'));
+  end
+  else
+    CExpr(Fld(E, 'elt'));
+  FUnitKind := SaveKind;
+  FUnitSte := SaveSte;
+  FBlocks := SaveFB;
+end;
+
+{ the constant of a mapping pattern's key, folded as the AST optimizer
+  does; Key is a text equal for keys that compare equal }
+function PatternKey(const N: TJsonValue; out Key, Rep: string): Boolean;
+var
+  V: TJsonValue;
+  D: Double;
+begin
+  Result := False;
+  try
+    V := AstLiteralEvalNode(N);
+  except
+    Exit;
+  end;
+  Rep := AstLiteralRepr(V);
+  Key := Rep;
+  if V.Kind = jkBool then
+  begin
+    if V.BoolValue then
+      Key := '1'
+    else
+      Key := '0';
+  end
+  else if (V.Kind = jkNumber) and not V.IsInt then
+  begin
+    D := V.NumberValue;
+    if (Frac(D) = 0) and (Abs(D) < 1e18) then
+      Key := IntToStr(Trunc(D));
   end;
   Result := True;
 end;
 
-function IsIncompleteError(E: ESyntaxError;
-  const Source: string): Boolean;
-var
-  Lines: TStringArray;
+procedure TCompileChecker.CStoreName(const Name: TJsonValue;
+  const Loc: TJsonValue; Stores: TStringList);
 begin
-  Result := False;
-  if Pos('was never closed', E.Msg) > 0 then
-    Exit(True);
-  if Pos('unterminated triple-quoted string literal',
-    E.Msg) > 0 then
-    Exit(True);
-  if Pos('expected an indented block', E.Msg) > 0 then
-    Exit(RemainderIsWhitespace(Source, E, Lines));
+  if Name.Kind <> jkString then
+    Exit;
+  NameOp(Name.StringValue, 'Store', Loc);
+  if Stores.IndexOf(Name.StringValue) >= 0 then
+    raise Err('multiple assignments to name ' + NameRepr(Name.StringValue) +
+      ' in pattern', Loc);
+  Stores.Add(Name.StringValue);
 end;
 
-function SourceEndsInSuite(const Source: string): Boolean;
-{ True when the last code line of Source is indented more
-  than zero outside any triple-quoted string (CPython's
-  PyCF_DONT_IMPLY_DEDENT behaviour for 'single' mode:
-  a suite stays open until a blank line) }
+procedure TCompileChecker.CSubPattern(const P: TJsonValue;
+  var Allow: Boolean; Stores: TStringList);
 var
-  I, LineIndent: Integer;
-  InTriple: Char;
-  Trimmed: string;
-  LineStartedInTriple: Boolean;
-  LineHasCode: Boolean;
-  LastCodeIndent: Integer;
-  AtLineStart: Boolean;
+  Save: Boolean;
 begin
-  Result := False;
-  { a trailing blank line closes any open suite }
-  Trimmed := Source;
-  if (Length(Trimmed) > 0) and
-    (Trimmed[Length(Trimmed)] = #10) then
-    Delete(Trimmed, Length(Trimmed), 1);
-  if (Length(Trimmed) > 0) and
-    (Trimmed[Length(Trimmed)] = #10) then
-    Exit(False);
-  if (Length(Trimmed) > 0) and
-    (Trimmed[Length(Trimmed)] = #13) then
-    Exit(False);
-  LastCodeIndent := 0;
-  InTriple := #0;
-  AtLineStart := True;
-  LineIndent := 0;
-  LineHasCode := False;
-  LineStartedInTriple := False;
-  I := 1;
-  while I <= Length(Source) do
+  Save := Allow;
+  Allow := True;
+  CPattern(P, Allow, Stores);
+  Allow := Save;
+end;
+
+procedure TCompileChecker.CPattern(const P: TJsonValue; var Allow: Boolean;
+  Stores: TStringList);
+var
+  K, Key, Rep: string;
+  I, J, Star: Integer;
+  L, Attrs, Pats: TJsonValue;
+  Seen: TStringList;
+  Control, Alt: TStringList;
+  SaveAllow: Boolean;
+begin
+  K := NodeKind(P);
+  if K = 'MatchValue' then
+    CExpr(Fld(P, 'value'))
+  else if K = 'MatchSingleton' then
+  else if K = 'MatchSequence' then
   begin
-    if AtLineStart then
-    begin
-      LineStartedInTriple := InTriple <> #0;
-      LineIndent := 0;
-      LineHasCode := False;
-      while (I <= Length(Source)) and
-        (Source[I] = ' ') do
+    L := Fld(P, 'patterns');
+    Star := -1;
+    for I := 0 to High(L.Items) do
+      if NodeKind(L.Items[I]) = 'MatchStar' then
       begin
-        Inc(LineIndent);
-        Inc(I);
+        if Star >= 0 then
+          raise Err('multiple starred names in sequence pattern', P);
+        Star := I;
       end;
-      while (I <= Length(Source)) and (Source[I] = #9) do
-      begin
-        LineIndent := LineIndent + 8;
-        Inc(I);
-      end;
-      AtLineStart := False;
-      Continue;
-    end;
-    if Source[I] = #10 then
-    begin
-      if LineHasCode and (not LineStartedInTriple) then
-        LastCodeIndent := LineIndent;
-      AtLineStart := True;
-      Inc(I);
-      Continue;
-    end;
-    if InTriple <> #0 then
-    begin
-      if Source[I] = '\' then
-      begin
-        Inc(I, 2);
-        Continue;
-      end;
-      if (Source[I] = InTriple) and
-        (I + 2 <= Length(Source)) and
-        (Source[I + 1] = InTriple) and
-        (Source[I + 2] = InTriple) then
-      begin
-        InTriple := #0;
-        Inc(I, 3);
-        Continue;
-      end;
-      Inc(I);
-      Continue;
-    end;
-    if (Source[I] = '''') or (Source[I] = '"') then
-    begin
-      LineHasCode := True;
-      if (I + 2 <= Length(Source)) and
-        (Source[I + 1] = Source[I]) and
-        (Source[I + 2] = Source[I]) then
-      begin
-        InTriple := Source[I];
-        Inc(I, 3);
-      end
+    for I := 0 to High(L.Items) do
+      if NodeKind(L.Items[I]) = 'MatchStar' then
+        CStoreName(Fld(L.Items[I], 'name'), L.Items[I], Stores)
       else
+        CSubPattern(L.Items[I], Allow, Stores);
+  end
+  else if K = 'MatchMapping' then
+  begin
+    L := Fld(P, 'keys');
+    Seen := TStringList.Create;
+    try
+      Seen.CaseSensitive := True;
+      for I := 0 to High(L.Items) do
       begin
-        Inc(I);
-        while (I <= Length(Source)) and
-          (Source[I] <> Source[I - 1]) and
-          (Source[I] <> #10) do
+        if NodeKind(L.Items[I]) = 'Attribute' then
         begin
-          if Source[I] = '\' then
-            Inc(I);
-          Inc(I);
+          CExpr(L.Items[I]);
+          Continue;
         end;
-        Inc(I);
+        if not PatternKey(L.Items[I], Key, Rep) then
+          raise Err('mapping pattern keys may only match literals and ' +
+            'attribute lookups', P);
+        if Seen.IndexOf(Key) >= 0 then
+          raise Err('mapping pattern checks duplicate key (' + Rep + ')', P);
+        Seen.Add(Key);
       end;
-      Continue;
+    finally
+      Seen.Free;
     end;
-    if Source[I] = '#' then
+    Pats := Fld(P, 'patterns');
+    for I := 0 to High(Pats.Items) do
+      CSubPattern(Pats.Items[I], Allow, Stores);
+    CStoreName(Fld(P, 'rest'), P, Stores);
+  end
+  else if K = 'MatchClass' then
+  begin
+    Attrs := Fld(P, 'kwd_attrs');
+    Pats := Fld(P, 'kwd_patterns');
+    { validate_kwd_attrs }
+    for I := 0 to High(Attrs.Items) do
     begin
-      while (I <= Length(Source)) and
-        (Source[I] <> #10) do
-        Inc(I);
-      Continue;
+      NameOp(Attrs.Items[I].StringValue, 'Store', Pats.Items[I]);
+      for J := I + 1 to High(Attrs.Items) do
+        if Attrs.Items[J].StringValue = Attrs.Items[I].StringValue then
+          raise Err('attribute name repeated in class pattern: ' +
+            Attrs.Items[I].StringValue, Pats.Items[J]);
     end;
-    if (Source[I] <> ' ') and (Source[I] <> #9) then
-      LineHasCode := True;
-    Inc(I);
+    CExpr(Fld(P, 'cls'));
+    L := Fld(P, 'patterns');
+    for I := 0 to High(L.Items) do
+      CSubPattern(L.Items[I], Allow, Stores);
+    for I := 0 to High(Pats.Items) do
+      CSubPattern(Pats.Items[I], Allow, Stores);
+  end
+  else if K = 'MatchAs' then
+  begin
+    if IsNull(Fld(P, 'pattern')) then
+    begin
+      { an irrefutable match }
+      if not Allow then
+      begin
+        if Fld(P, 'name').Kind = jkString then
+          raise Err('name capture ' + NameRepr(FStr(P, 'name')) +
+            ' makes remaining patterns unreachable', P);
+        raise Err('wildcard makes remaining patterns unreachable', P);
+      end;
+      CStoreName(Fld(P, 'name'), P, Stores);
+    end
+    else
+    begin
+      CPattern(Fld(P, 'pattern'), Allow, Stores);
+      CStoreName(Fld(P, 'name'), P, Stores);
+    end;
+  end
+  else if K = 'MatchOr' then
+  begin
+    L := Fld(P, 'patterns');
+    Control := nil;
+    SaveAllow := Allow;
+    try
+      for I := 0 to High(L.Items) do
+      begin
+        Alt := TStringList.Create;
+        Alt.CaseSensitive := True;
+        Allow := (I = High(L.Items)) and SaveAllow;
+        try
+          CPattern(L.Items[I], Allow, Alt);
+        except
+          Alt.Free;
+          raise;
+        end;
+        if Control = nil then
+          Control := Alt
+        else
+        begin
+          try
+            if Alt.Count <> Control.Count then
+              raise Err('alternative patterns bind different names', P);
+            for J := 0 to Alt.Count - 1 do
+              if Control.IndexOf(Alt[J]) < 0 then
+                raise Err('alternative patterns bind different names', P);
+          finally
+            Alt.Free;
+          end;
+        end;
+      end;
+      Allow := SaveAllow;
+      for J := 0 to Control.Count - 1 do
+      begin
+        if Stores.IndexOf(Control[J]) >= 0 then
+          raise Err('multiple assignments to name ' + NameRepr(Control[J]) +
+            ' in pattern', P);
+        Stores.Add(Control[J]);
+      end;
+    finally
+      Control.Free;
+    end;
   end;
-  if LineHasCode and (not LineStartedInTriple) then
-    LastCodeIndent := LineIndent;
-  Result := LastCodeIndent > 0;
 end;
 
-function CompileCommand(const Source: string;
-  const Filename: string;
-  const Symbol: string): TJsonValue;
+{ compiler_match }
+procedure TCompileChecker.CMatch(const S: TJsonValue);
+var
+  Cases, M, P: TJsonValue;
+  I, N: Integer;
+  HasDefault, Allow: Boolean;
+  Stores: TStringList;
 begin
-  if (Symbol <> 'exec') and (Symbol <> 'eval') and
-    (Symbol <> 'single') then
-    raise ECodeValueError.Create(
-      'compile() mode must be ''exec'', ''eval'' or ''single''');
-  if EndsWithContinuation(Source) then
-    Exit(JsonNull);
-  try
-    if Symbol = 'eval' then
-      Result := AstParse(Source, 'eval')
+  CExpr(Fld(S, 'subject'));
+  Cases := Fld(S, 'cases');
+  N := Length(Cases.Items);
+  P := Fld(Cases.Items[N - 1], 'pattern');
+  HasDefault := (NodeKind(P) = 'MatchAs') and IsNull(Fld(P, 'pattern')) and
+    (Fld(P, 'name').Kind <> jkString) and (N > 1);
+  for I := 0 to N - 1 - Ord(HasDefault) do
+  begin
+    M := Cases.Items[I];
+    Allow := (not IsNull(Fld(M, 'guard'))) or (I = N - 1);
+    Stores := TStringList.Create;
+    try
+      Stores.CaseSensitive := True;
+      CPattern(Fld(M, 'pattern'), Allow, Stores);
+    finally
+      Stores.Free;
+    end;
+    if not IsNull(Fld(M, 'guard')) then
+      CExpr(Fld(M, 'guard'));
+    CBody(Fld(M, 'body'));
+  end;
+  if HasDefault then
+  begin
+    M := Cases.Items[N - 1];
+    if not IsNull(Fld(M, 'guard')) then
+      CExpr(Fld(M, 'guard'));
+    CBody(Fld(M, 'body'));
+  end;
+end;
+
+procedure TCompileChecker.Check(const Tree: TJsonValue);
+var
+  K: string;
+begin
+  K := NodeKind(Tree);
+  if (K = 'Module') or (K = 'Interactive') then
+    FutureParse(Fld(Tree, 'body'));
+  { _PySymtable_Build }
+  EnterBlock(btModule, JsonNull);
+  if K = 'Expression' then
+    SymExpr(Fld(Tree, 'body'))
+  else
+    SymSeq(Fld(Tree, 'body'));
+  Analyze(FTop, nil);
+  { compiler_codegen }
+  FUnitKind := ukModule;
+  FUnitSte := FTop;
+  FBlocks := nil;
+  if K = 'Expression' then
+    CExpr(Fld(Tree, 'body'))
+  else
+    CBody(Fld(Tree, 'body'));
+end;
+
+{ ---- compile() ---- }
+
+const
+  PyCF_TYPE_COMMENTS = $1000;
+  PyCF_ALLOW_TOP_LEVEL_AWAIT = $2000;
+  PyCF_COMPILE_MASK = PyCF_ONLY_AST or PyCF_ALLOW_TOP_LEVEL_AWAIT or
+    PyCF_TYPE_COMMENTS or PyCF_DONT_IMPLY_DEDENT or
+    PyCF_ALLOW_INCOMPLETE_INPUT;
+  PyCF_MASK_OBSOLETE = CO_NESTED;
+
+function CompileSource(const Source, Filename, Mode: string;
+  Flags: Integer): TCodeObject;
+var
+  Tree: TJsonValue;
+  Checker: TCompileChecker;
+  E: ESyntaxError;
+begin
+  { builtin_compile_impl }
+  if (Flags and not (PyCF_MASK or PyCF_MASK_OBSOLETE or PyCF_COMPILE_MASK))
+    <> 0 then
+    raise EValueError.Create('compile(): unrecognised flags');
+  if (Mode = 'func_type') and ((Flags and PyCF_ONLY_AST) = 0) then
+    raise EValueError.Create('compile() mode ''func_type'' requires flag ' +
+      'PyCF_ONLY_AST');
+  if not ((Mode = 'exec') or (Mode = 'eval') or (Mode = 'single') or
+    (Mode = 'func_type')) then
+  begin
+    if (Flags and PyCF_ONLY_AST) <> 0 then
+      raise EValueError.Create('compile() mode must be ''exec'', ''eval'', ' +
+        '''single'' or ''func_type''')
     else
-      Result := AstParse(Source, 'exec');
-    if (Symbol = 'single') and
-      SourceEndsInSuite(Source) then
-      Exit(JsonNull);
+      raise EValueError.Create('compile() mode must be ''exec'', ''eval'' ' +
+        'or ''single''');
+  end;
+  { _Py_SourceAsString }
+  if Pos(#0, Source) > 0 then
+  begin
+    E := ESyntaxError.Create('source code string cannot contain null bytes');
+    E.Msg := E.Message;
+    raise E;
+  end;
+  try
+    Tree := AstParse(Source, Mode, Flags);
   except
-    on E: ESyntaxError do
+    on PE: ESyntaxError do
     begin
-      if IsIncompleteError(E, Source) then
-        Exit(JsonNull);
+      if PE.Filename = '' then
+        PE.Filename := Filename;
       raise;
     end;
   end;
+  if (Flags and PyCF_ONLY_AST) <> 0 then
+  begin
+    Result := TCodeObject.Create;
+    Result.Tree := Tree;
+    Result.Filename := Filename;
+    Result.Mode := Mode;
+    Result.Flags := Flags and PyCF_MASK;
+    Exit;
+  end;
+  Checker := TCompileChecker.Create(Filename, Flags and PyCF_MASK);
+  try
+    Checker.Check(Tree);
+    Result := TCodeObject.Create;
+    Result.Tree := Tree;
+    Result.Filename := Filename;
+    Result.Mode := Mode;
+    Result.Flags := Checker.FutureFeatures and PyCF_MASK;
+  finally
+    Checker.Free;
+  end;
+end;
+
+{ SyntaxError_str }
+function SyntaxErrorStr(E: ESyntaxError): string;
+var
+  Base: string;
+  I: Integer;
+begin
+  Base := E.Filename;
+  { my_basename }
+  for I := Length(Base) downto 1 do
+    if Base[I] = PathDelim then
+    begin
+      Base := Copy(Base, I + 1, MaxInt);
+      Break;
+    end;
+  { an error with a location has a filename here; one without, such as
+    the null bytes error, has neither }
+  if E.Filename <> '' then
+    Result := Format('%s (%s, line %d)', [E.Msg, Base, E.Lineno])
+  else if E.Lineno <> 0 then
+    Result := Format('%s (line %d)', [E.Msg, E.Lineno])
+  else
+    Result := E.Msg;
+end;
+
+{ ---- codeop ---- }
+
+{ str.strip() of a line: the whitespace of str.isspace, in UTF-8 }
+function StripPy(const S: string): string;
+
+  function SpaceAt(I: Integer; out Len: Integer): Boolean;
+  var
+    C, C2, C3: Byte;
+  begin
+    Result := False;
+    Len := 1;
+    C := Ord(S[I]);
+    if C in [9..13, 28..32] then
+      Exit(True);
+    if (C = $C2) and (I < Length(S)) and (Ord(S[I + 1]) in [$85, $A0]) then
+    begin
+      Len := 2;
+      Exit(True);
+    end;
+    if (C in [$E1, $E2, $E3]) and (I + 2 <= Length(S)) then
+    begin
+      C2 := Ord(S[I + 1]);
+      C3 := Ord(S[I + 2]);
+      Len := 3;
+      { U+1680, U+2000..U+200A, U+2028, U+2029, U+202F, U+205F, U+3000 }
+      if (C = $E1) and (C2 = $9A) and (C3 = $80) then
+        Exit(True);
+      if (C = $E2) and (C2 = $80) and ((C3 in [$80..$8A]) or
+        (C3 in [$A8, $A9, $AF])) then
+        Exit(True);
+      if (C = $E2) and (C2 = $81) and (C3 = $9F) then
+        Exit(True);
+      if (C = $E3) and (C2 = $80) and (C3 = $80) then
+        Exit(True);
+      Len := 1;
+    end;
+  end;
+
+var
+  A, B, L, J: Integer;
+begin
+  A := 1;
+  while (A <= Length(S)) and SpaceAt(A, L) do
+    Inc(A, L);
+  B := Length(S);
+  while B >= A do
+  begin
+    { the start of the character that ends at B }
+    J := B;
+    while (J > A) and ((Ord(S[J]) and $C0) = $80) do
+      Dec(J);
+    if SpaceAt(J, L) and (J + L - 1 = B) then
+      B := J - 1
+    else
+      Break;
+  end;
+  Result := Copy(S, A, B - A + 1);
+end;
+
+function MaybeCompile(Compiler: TCompileFunc;
+  const Source, Filename, Symbol: string): TCodeObject;
+var
+  Src, Line: string;
+  Lines: TStringArray;
+  I: Integer;
+  AllBlank: Boolean;
+begin
+  { Check for source consisting of only blank lines and comments. }
+  Src := Source;
+  Lines := Src.Split([#10]);
+  if Src = '' then
+    Lines := [''];
+  AllBlank := True;
+  for I := 0 to High(Lines) do
+  begin
+    Line := StripPy(Lines[I]);
+    if (Line <> '') and (Line[1] <> '#') then
+    begin
+      AllBlank := False;
+      Break;
+    end;
+  end;
+  if AllBlank and (Symbol <> 'eval') then
+    Src := 'pass';
+  try
+    Compiler(Src, Filename, Symbol, True).Free;
+  except
+    on ESyntaxError do
+    begin
+      try
+        Compiler(Src + #10, Filename, Symbol, True).Free;
+        Exit(nil);
+      except
+        on E: ESyntaxError do
+          if Pos('incomplete input', SyntaxErrorStr(E)) > 0 then
+            Exit(nil);
+      end;
+    end;
+  end;
+  Result := Compiler(Src, Filename, Symbol, False);
+end;
+
+type
+  { codeop._compile }
+  TPlainCompile = class
+    function Call(const Source, Filename, Symbol: string;
+      IncompleteInput: Boolean): TCodeObject;
+  end;
+
+function TPlainCompile.Call(const Source, Filename, Symbol: string;
+  IncompleteInput: Boolean): TCodeObject;
+var
+  Flags: Integer;
+begin
+  Flags := 0;
+  if IncompleteInput then
+    Flags := Flags or PyCF_ALLOW_INCOMPLETE_INPUT or PyCF_DONT_IMPLY_DEDENT;
+  Result := CompileSource(Source, Filename, Symbol, Flags);
+end;
+
+function CompileCommand(const Source: string; const Filename: string;
+  const Symbol: string): TCodeObject;
+var
+  C: TPlainCompile;
+begin
+  C := TPlainCompile.Create;
+  try
+    Result := MaybeCompile(@C.Call, Source, Filename, Symbol);
+  finally
+    C.Free;
+  end;
+end;
+
+constructor TCompile.Create;
+begin
+  inherited Create;
+  Flags := PyCF_DONT_IMPLY_DEDENT or PyCF_ALLOW_INCOMPLETE_INPUT;
+end;
+
+function TCompile.Call(const Source, Filename, Symbol: string;
+  IncompleteInput: Boolean): TCodeObject;
+var
+  F: Integer;
+begin
+  F := Flags;
+  if not IncompleteInput then
+  begin
+    F := F and not PyCF_DONT_IMPLY_DEDENT;
+    F := F and not PyCF_ALLOW_INCOMPLETE_INPUT;
+  end;
+  Result := CompileSource(Source, Filename, Symbol, F);
+  { the features of __future__ }
+  Flags := Flags or (Result.Flags and PyCF_MASK);
 end;
 
 constructor TCommandCompiler.Create;
 begin
   inherited Create;
-  Flags := 0;
+  Compiler := TCompile.Create;
 end;
 
-function TCommandCompiler.Compile(const Source: string;
-  const Filename: string;
-  const Symbol: string): TJsonValue;
+destructor TCommandCompiler.Destroy;
 begin
-  Result := CompileCommand(Source, Filename, Symbol);
+  Compiler.Free;
+  inherited Destroy;
 end;
 
-constructor TInteractiveInterpreter.Create(
-  ARunner: TCodeRunner; AOutput: TStream;
-  const AFilename: string);
+function TCommandCompiler.Call(const Source: string; const Filename: string;
+  const Symbol: string): TCodeObject;
 begin
-  inherited Create;
-  FRunner := ARunner;
-  FOutput := AOutput;
-  FFilename := AFilename;
-  FBuffer := '';
+  Result := MaybeCompile(@Compiler.Call, Source, Filename, Symbol);
 end;
 
-procedure TInteractiveInterpreter.WriteOut(const S: string);
+{ ---- code ---- }
+
+constructor ECodeException.Create(AExc: TExcValue);
 begin
-  if FOutput <> nil then
-    FOutput.Write(S[1], Length(S));
+  inherited Create(AExc.Text);
+  Exc := AExc;
 end;
 
-function TInteractiveInterpreter.SourceLineAt(
-  const Source: string; LineNo: Integer): string;
+destructor ECodeException.Destroy;
+begin
+  Exc.Free;
+  inherited Destroy;
+end;
+
+constructor ECodeRuntimeError.Create(const ATypeName, AMsg: string;
+  ALine: Integer);
 var
-  I, CurLine: Integer;
-  Cur: string;
+  E: TExcValue;
+begin
+  E := TExcValue.Create(ATypeName, AMsg);
+  SetLength(E.Stack, 1);
+  E.Stack[0] := FrameSummary('', ALine, '<module>', False);
+  inherited Create(E);
+  LineNo := ALine;
+end;
+
+function ECodeSystemExit.PyName: string;
+begin
+  Result := 'SystemExit';
+end;
+
+function ECodeKeyboardInterrupt.PyName: string;
+begin
+  Result := 'KeyboardInterrupt';
+end;
+
+function PyNameOf(E: Exception): string;
+begin
+  if E is ECodeException then
+    Result := ECodeException(E).Exc.TypeName
+  else if E is EPyError then
+    Result := EPyError(E).PyName
+  else
+    Result := '';
+end;
+
+{ writes to sys.stderr }
+procedure WriteStderr(const Data: string);
+begin
+  if Data = '' then
+    Exit;
+  if SysStderr <> nil then
+    SysStderr.WriteBuffer(Data[1], Length(Data))
+  else
+  begin
+    System.Write(StdErr, Data);
+    Flush(StdErr);
+  end;
+end;
+
+function JoinLines(const Lines: TStringArray): string;
+var
+  I: Integer;
 begin
   Result := '';
-  Cur := '';
-  CurLine := 1;
-  I := 1;
-  while I <= Length(Source) do
-  begin
-    if Source[I] = #10 then
-    begin
-      if CurLine = LineNo then
-        Exit(Cur);
-      Inc(CurLine);
-      Cur := '';
-      Inc(I);
-    end
-    else if Source[I] = #13 then
-      Inc(I)
-    else
-    begin
-      Cur := Cur + Source[I];
-      Inc(I);
-    end;
-  end;
-  if CurLine = LineNo then
-    Result := Cur;
+  for I := 0 to High(Lines) do
+    Result := Result + Lines[I];
 end;
 
-procedure TInteractiveInterpreter.ShowSyntaxError(
-  E: ESyntaxError; const Source: string);
-var
-  LineText, CaretPad, Carets: string;
-  I, Count: Integer;
+{ the exception as code shows it: no frames of this program }
+function ShownExcValue(E: Exception): TExcValue;
 begin
-  LineText := SourceLineAt(Source, E.Lineno);
-  WriteOut(Format('  File "%s", line %d' + #10,
-    [FFilename, E.Lineno]));
-  WriteOut('    ' + LineText + #10);
-  CaretPad := '';
-  for I := 1 to E.Offset - 1 do
-    CaretPad := CaretPad + ' ';
-  Count := E.EndOffset - E.Offset;
-  if Count < 1 then
-    Count := 1;
-  Carets := '';
-  for I := 1 to Count do
-    Carets := Carets + '^';
-  WriteOut('    ' + CaretPad + Carets + #10);
-  WriteOut('SyntaxError: ' + E.Msg + #10);
+  Result := ExcValueOf(E);
+  Result.Stack := nil;
+  Result.Context := nil;
+  if (E is ESyntaxError) and (ESyntaxError(E).Lineno = 0) then
+  begin
+    { a SyntaxError without a location }
+    Result.FileName := '';
+    Result.LineNo := NoLine;
+    Result.EndLineNo := NoLine;
+    Result.Offset := NoLine;
+    Result.EndOffset := NoLine;
+  end;
 end;
 
-procedure TInteractiveInterpreter.ShowRuntimeError(
-  E: Exception; const Filename: string);
-var
-  TypeName: string;
-  LineNo: Integer;
+constructor TInteractiveInterpreter.Create;
 begin
-  TypeName := '';
-  LineNo := 1;
-  if E is ECodeRuntimeError then
-  begin
-    TypeName := ECodeRuntimeError(E).DisplayType;
-    LineNo := ECodeRuntimeError(E).LineNo;
-    if LineNo < 1 then
-      LineNo := 1;
-  end;
-  if TypeName = '' then
-  begin
-    TypeName := E.ClassName;
-    if (Length(TypeName) > 1) and
-      (TypeName[1] = 'E') and
-      (TypeName[2] >= 'A') and (TypeName[2] <= 'Z') then
-      Delete(TypeName, 1, 1);
-  end;
-  WriteOut('Traceback (most recent call last):' + #10);
-  WriteOut(Format('  File "%s", line %d, in <module>' + #10,
-    [Filename, LineNo]));
-  if E.Message <> '' then
-    WriteOut(TypeName + ': ' + E.Message + #10)
-  else
-    WriteOut(TypeName + #10);
+  Create(JsonObject(['__name__', '__doc__'],
+    [JsonString('__console__'), JsonNull]));
 end;
 
-function TInteractiveInterpreter.RunSource(
-  const Source: string;
-  const Filename: string;
-  const Symbol: string): Boolean;
-var
-  Code: TJsonValue;
+constructor TInteractiveInterpreter.Create(const ALocals: TJsonValue);
 begin
-  Result := False;
+  inherited Create;
+  Locals := ALocals;
+  Compile := TCommandCompiler.Create;
+  OnExec := DefaultExec;
+end;
+
+destructor TInteractiveInterpreter.Destroy;
+begin
+  Compile.Free;
+  inherited Destroy;
+end;
+
+function TInteractiveInterpreter.PyClassName: string;
+begin
+  Result := 'InteractiveInterpreter';
+end;
+
+function TInteractiveInterpreter.RunSource(const Source: string;
+  const Filename: string; const Symbol: string): Boolean;
+var
+  Code: TCodeObject;
+begin
   try
-    Code := CompileCommand(Source, Filename, Symbol);
+    Code := Compile.Call(Source, Filename, Symbol);
   except
-    on E: ESyntaxError do
+    on E: Exception do
     begin
-      ShowSyntaxError(E, Source);
+      if not ((E is ESyntaxError) or (E is EPyValueError) or
+        (E is EPyOverflowError)) then
+        raise;
+      { Case 1 }
+      ShowSyntaxError(E, Filename);
       Exit(False);
     end;
   end;
-  if Code.Kind = jkNull then
+  { Case 2 }
+  if Code = nil then
     Exit(True);
+  { Case 3 }
   try
-    if Assigned(TMethod(FRunner).Code) then
-      FRunner(Code, Symbol);
+    RunCode(Code);
+  finally
+    Code.Free;
+  end;
+  Result := False;
+end;
+
+procedure TInteractiveInterpreter.RunCode(Code: TCodeObject);
+begin
+  FExecCode := Code;
+  try
+    try
+      if Assigned(OnExec) then
+        OnExec(Code, Locals);
+    except
+      on E: Exception do
+      begin
+        if PyNameOf(E) = 'SystemExit' then
+          raise;
+        ShowTraceback(E);
+      end;
+    end;
+  finally
+    FExecCode := nil;
+  end;
+end;
+
+procedure TInteractiveInterpreter.ShowSyntaxError(E: Exception;
+  const Filename: string);
+var
+  Exc: TExcValue;
+begin
+  { the args of a SyntaxError that compile() raised are never the
+    (msg, (filename, lineno, offset, line)) that would let the filename
+    be stuffed in, so the error is shown as it is }
+  Exc := ShownExcValue(E);
+  try
+    DoShowTraceback(Exc);
+  finally
+    Exc.Free;
+  end;
+end;
+
+procedure TInteractiveInterpreter.ShowTraceback(E: Exception);
+var
+  Exc: TExcValue;
+  I: Integer;
+begin
+  if E is ECodeException then
+  begin
+    Exc := ECodeException(E).Exc;
+    if FExecCode <> nil then
+      for I := 0 to High(Exc.Stack) do
+        if Exc.Stack[I].FileName = '' then
+          Exc.Stack[I].FileName := FExecCode.Filename;
+    DoShowTraceback(Exc);
+  end
+  else
+  begin
+    Exc := ShownExcValue(E);
+    try
+      DoShowTraceback(Exc);
+    finally
+      Exc.Free;
+    end;
+  end;
+end;
+
+procedure TInteractiveInterpreter.DoShowTraceback(Exc: TExcValue);
+var
+  HookExc: TExcValue;
+begin
+  if not Assigned(ExceptHook) then
+  begin
+    Write(JoinLines(FormatException(Exc)));
+    Exit;
+  end;
+  { If someone has set sys.excepthook, we let that take precedence over
+    self.write }
+  try
+    ExceptHook(Exc);
   except
     on E: Exception do
-      ShowRuntimeError(E, Filename);
+    begin
+      if PyNameOf(E) = 'SystemExit' then
+        raise;
+      if E is ECodeException then
+        HookExc := nil
+      else
+        HookExc := ShownExcValue(E);
+      try
+        WriteStderr('Error in sys.excepthook:' + LineEnding);
+        if HookExc <> nil then
+          WriteStderr(JoinLines(FormatException(HookExc)))
+        else
+          WriteStderr(JoinLines(FormatException(ECodeException(E).Exc)));
+        WriteStderr(#10);
+        WriteStderr('Original exception was:' + #10);
+        WriteStderr(JoinLines(FormatException(Exc)));
+      finally
+        HookExc.Free;
+      end;
+    end;
   end;
 end;
 
-function TInteractiveInterpreter.Push(
-  const Line: string): Boolean;
+procedure TInteractiveInterpreter.Write(const Data: string);
 begin
-  FBuffer := FBuffer + Line + #10;
-  Result := RunSource(FBuffer, FFilename, 'single');
-  if not Result then
-    FBuffer := '';
+  if Data = '' then
+    Exit;
+  if ErrOutput <> nil then
+    ErrOutput.WriteBuffer(Data[1], Length(Data))
+  else
+    WriteStderr(Data);
 end;
 
-procedure TInteractiveInterpreter.ResetBuffer;
+constructor TInteractiveConsole.Create(const AFilename: string);
 begin
-  FBuffer := '';
+  inherited Create;
+  Filename := AFilename;
+  ResetBuffer;
 end;
 
-constructor TInteractiveConsole.Create(
-  ARunner: TCodeRunner; AOutput: TStream;
-  AInput: TStream;
+constructor TInteractiveConsole.Create(const ALocals: TJsonValue;
   const AFilename: string);
 begin
-  inherited Create(ARunner, AOutput, AFilename);
-  FInput := AInput;
-  FBanner := '';
-  FPrompt1 := '>>> ';
-  FPrompt2 := '... ';
+  inherited Create(ALocals);
+  Filename := AFilename;
+  ResetBuffer;
 end;
 
-function TInteractiveConsole.ReadLineRaw(
-  out Line: string): Boolean;
-var
-  Ch: Char;
-  Got: Integer;
+function TInteractiveConsole.PyClassName: string;
 begin
-  Line := '';
-  Result := False;
-  if FInput = nil then
-    Exit;
+  Result := 'InteractiveConsole';
+end;
+
+procedure TInteractiveConsole.ResetBuffer;
+begin
+  Buffer := nil;
+end;
+
+procedure TInteractiveConsole.Interact(const Banner: string;
+  const ExitMsg: string);
+const
+  Cprt = 'Type "help", "copyright", "credits" or "license" for more ' +
+    'information.';
+var
+  More: Boolean;
+  Prompt, Line: string;
+begin
+  if not SysPs1Set then
+  begin
+    SysPs1 := '>>> ';
+    SysPs1Set := True;
+  end;
+  if not SysPs2Set then
+  begin
+    SysPs2 := '... ';
+    SysPs2Set := True;
+  end;
+  if Banner = NoneStr then
+    Write(Format('Python %s on %s'#10'%s'#10'(%s)'#10,
+      [SysVersion, SysPlatform, Cprt, PyClassName]))
+  else if Banner <> '' then
+    Write(Banner + #10);
+  More := False;
   while True do
   begin
-    Got := FInput.Read(Ch, 1);
-    if Got = 0 then
+    try
+      if More then
+        Prompt := SysPs2
+      else
+        Prompt := SysPs1;
+      try
+        if Assigned(ReadFunc) then
+          Line := ReadFunc(Prompt)
+        else
+          Line := RawInput(Prompt);
+      except
+        on E: EPyEOFError do
+        begin
+          Write(#10);
+          Break;
+        end;
+      end;
+      More := Push(Line);
+    except
+      on E: Exception do
+      begin
+        if PyNameOf(E) <> 'KeyboardInterrupt' then
+          raise;
+        Write(#10'KeyboardInterrupt'#10);
+        ResetBuffer;
+        More := False;
+      end;
+    end;
+  end;
+  if ExitMsg = NoneStr then
+    Write(Format('now exiting %s...'#10, [PyClassName]))
+  else if ExitMsg <> '' then
+    Write(ExitMsg + #10);
+end;
+
+function TInteractiveConsole.Push(const Line: string): Boolean;
+var
+  Source: string;
+  I: Integer;
+begin
+  SetLength(Buffer, Length(Buffer) + 1);
+  Buffer[High(Buffer)] := Line;
+  Source := Buffer[0];
+  for I := 1 to High(Buffer) do
+    Source := Source + #10 + Buffer[I];
+  Result := RunSource(Source, Filename);
+  if not Result then
+    ResetBuffer;
+end;
+
+{ input(prompt) }
+function TInteractiveConsole.RawInput(const Prompt: string): string;
+var
+  C: Char;
+  Got: Boolean;
+begin
+  if Prompt <> '' then
+  begin
+    if Output <> nil then
+      Output.WriteBuffer(Prompt[1], Length(Prompt))
+    else
     begin
-      Result := Line <> '';
+      System.Write(System.Output, Prompt);
+      Flush(System.Output);
+    end;
+  end;
+  Result := '';
+  if Input = nil then
+  begin
+    if System.EOF(System.Input) then
+      raise EPyEOFError.Create('EOF when reading a line');
+    System.ReadLn(System.Input, Result);
+    Exit;
+  end;
+  Got := False;
+  while Input.Read(C, 1) = 1 do
+  begin
+    Got := True;
+    if C = #10 then
+      Exit;
+    if C = #13 then
+    begin
+      { universal newlines }
+      if Input.Read(C, 1) = 1 then
+        if C <> #10 then
+          Input.Seek(-1, soCurrent);
       Exit;
     end;
-    if Ch = #10 then
-    begin
-      Result := True;
-      Exit;
-    end;
-    if Ch <> #13 then
-      Line := Line + Ch;
+    Result := Result + C;
+  end;
+  if not Got then
+    raise EPyEOFError.Create('EOF when reading a line');
+end;
+
+procedure Interact(const Banner: string; ReadFunc: TReadFunc;
+  const ExitMsg: string);
+var
+  Console: TInteractiveConsole;
+begin
+  Console := TInteractiveConsole.Create;
+  try
+    Console.ReadFunc := ReadFunc;
+    Console.Interact(Banner, ExitMsg);
+  finally
+    Console.Free;
   end;
 end;
 
-procedure TInteractiveConsole.Interact;
+procedure Interact(const Banner: string; ReadFunc: TReadFunc;
+  const Local: TJsonValue; const ExitMsg: string);
 var
-  Line: string;
-  More: Boolean;
+  Console: TInteractiveConsole;
 begin
-  if FBanner <> '' then
-    WriteOut(FBanner);
-  while True do
-  begin
-    WriteOut(FPrompt1);
-    if not ReadLineRaw(Line) then
-    begin
-      WriteOut(#10 + 'now exiting InteractiveConsole...' + #10);
-      Break;
-    end;
-    More := Push(Line);
-    while More do
-    begin
-      WriteOut(FPrompt2);
-      if not ReadLineRaw(Line) then
-      begin
-        WriteOut(#10 + 'now exiting InteractiveConsole...' + #10);
-        More := False;
-        Break;
-      end;
-      More := Push(Line);
-    end;
+  Console := TInteractiveConsole.Create(Local);
+  try
+    Console.ReadFunc := ReadFunc;
+    Console.Interact(Banner, ExitMsg);
+  finally
+    Console.Free;
   end;
 end;
 
