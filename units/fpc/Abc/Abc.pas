@@ -1,35 +1,53 @@
 unit Abc;
 
-{ Abc - Pascal port of Python's abc module (subset).
+{ Abc - Pascal port of Python's abc module.
 
-  Ported from CPython 3.12 Lib/abc.py over the _abc
-  registry semantics: virtual subclass registration
-  (register() returning the class, transitive through
-  registered bases and real subclasses of registered
-  classes), issubclass/isinstance checks against an ABC
-  with the real class hierarchy, and the global cache
-  token version that changes whenever any registry is
-  mutated (abc.get_cache_token()).
+  Translated from CPython 3.12 Lib/_py_abc.py (the pure-Python ABCMeta
+  that Modules/_abc.c implements in C for Lib/abc.py) and the rest of
+  Lib/abc.py, over the shared object model of the PyObjects unit: the
+  classes are those of modules PyLoadModule ran, or of the modelled
+  modules, and ABCMeta is abc.ABCMeta there.
+
+  - abc.ABCMeta.register, __instancecheck__, __subclasscheck__,
+    _abc_registry_clear and _abc_caches_clear, abc.get_cache_token and
+    abc.update_abstractmethods are functions of the modelled abc module
+    written here in Pascal (PyRegisterNative), so a module the model
+    runs can call them: `X.register(Y)` as a statement and `@X.register`
+    on a class are run.
+  - AbcRegister, AbcInstanceCheck, AbcSubclassCheck, AbcGetCacheToken,
+    AbcRegistryClear, AbcCachesClear and AbcUpdateAbstractMethods are
+    the same for Pascal; PyIsInstance and PyIsSubclass are the
+    built-ins isinstance and issubclass, which call the checks of an
+    ABC.
+  - ABCMeta.__new__ (the abstract methods of a class, and object()
+    refusing to instantiate a class that has some) is in PyObjects;
+    abstractmethod, abstractclassmethod, abstractstaticmethod and
+    abstractproperty are its decorators. AbcAbstractMethods gives
+    __abstractmethods__.
 
   Documented gaps and adaptations:
-  - Registries are TABCMeta instances bound to one base
-    class each (mirroring per-ABC registries in CPython),
-    but all instances share one global (base, sub) pair
-    store and version counter, which is what makes
-    transitive virtual registration work across metas.
-  - Abstractness is compile-time: Pascal abstract virtual
-    methods already prevent instantiation of incomplete
-    subclasses, so __abstractmethods__ computation and
-    the runtime instantiation TypeError are not
-    reproduced. TABC is a plain marker base class (the
-    CPython ABC class is directly instantiable).
-    abstractmethod as a runtime marker is not ported.
-  - __subclasshook__ customization is not ported (no
-    per-class hook dispatch in the Pascal model).
-  - isinstance(None, X) / issubclass(NoneType, X) are
-    modelled with a TObject stand-in: a nil instance
-    counts as an instance of TObject only.
-  - There is no unregister (none exists in 3.12 either). }
+  - The registry and the caches are lists of the classes (WeakSets in
+    CPython; the model's objects live until PyObjectsReset anyway). The
+    state of an ABC is made at its first use, with the counter of then
+    as its negative-cache version: the negative cache is empty at that
+    point either way.
+  - A __subclasshook__ written in Python is not run (the model does not
+    run function bodies): issubclass raises EPyObjectsError for it.
+    AbcSetSubclassHook gives a class a __subclasshook__ written in
+    Pascal; it answers True or False data, or nil for NotImplemented.
+  - get_cache_token is a Python function here (a built-in of _abc in
+    CPython), and _dump_registry is not ported: it prints the reprs of
+    WeakSets, which carry addresses.
+  - An instance is of its class: there is no __class__ that differs
+    from type(instance).
+
+  The Pascal API of the earlier port stays as a thin layer over the
+  model: a Pascal class stands for a model class of the same name, in
+  a module named after its unit, whose base is the class of its
+  ClassParent and whose metaclass is ABCMeta, so that any of them can
+  register virtual subclasses; TObject is object, nil is None (for a
+  class) and an instance of nil is None. TABC is a marker base, as
+  before: a Pascal abstract method already stops instantiation. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -37,11 +55,10 @@ unit Abc;
 interface
 
 uses
-  SysUtils;
+  SysUtils, PyErrors, PyObjects;
 
 type
-  EABCError = class(Exception);
-  EABCTypeError = class(EABCError);
+  EABCTypeError = class(EPyTypeError);
 
   { Marker base mirroring abc.ABC. }
   TABC = class
@@ -59,51 +76,527 @@ type
     property BaseClass: TClass read FBase;
   end;
 
-{ Global cache token (abc.get_cache_token): changes
-  whenever any registry registers a class. }
-function ABCCacheToken: Int64;
+{ ---- abc over the object model ---- }
 
-{ Convenience on a shared default store keyed by base:
-  register Sub as a virtual subclass of Base. }
+{ abc.get_cache_token(): changes with every register() on any ABC }
+function AbcGetCacheToken: Int64;
+{ ABCMeta.register(Cls, Subclass): Subclass }
+function AbcRegister(Cls, Subclass: TPyObj): TPyObj;
+{ ABCMeta.__instancecheck__ and __subclasscheck__ }
+function AbcInstanceCheck(Cls, Instance: TPyObj): Boolean;
+function AbcSubclassCheck(Cls, Subclass: TPyObj): Boolean;
+{ ABCMeta._abc_registry_clear and _abc_caches_clear }
+procedure AbcRegistryClear(Cls: TPyObj);
+procedure AbcCachesClear(Cls: TPyObj);
+{ abc.update_abstractmethods(Cls): Cls }
+function AbcUpdateAbstractMethods(Cls: TPyObj): TPyObj;
+{ sorted(Cls.__abstractmethods__); EPyAttributeError for a class that
+  has none }
+function AbcAbstractMethods(Cls: TPyObj): TStringArray;
+{ gives Cls the classmethod __subclasshook__ Hook }
+procedure AbcSetSubclassHook(Cls: TPyObj; Hook: TPyNativeFunc);
+{ the built-ins isinstance and issubclass; ClassInfo may be a tuple }
+function PyIsInstance(Obj, ClassInfo: TPyObj): Boolean;
+function PyIsSubclass(Cls, ClassInfo: TPyObj): Boolean;
+{ the model class a Pascal class stands for }
+function AbcClassOf(C: TClass): TPyObj;
+
+{ ---- the Pascal API ---- }
+
+{ Global cache token (abc.get_cache_token). }
+function ABCCacheToken: Int64;
+{ Base.register(Sub), issubclass(Sub, Base), isinstance(Obj, Base) }
 function ABCRegister(Base, Sub: TClass): TClass;
 function ABCIsSubclass(Sub, Base: TClass): Boolean;
 function ABCIsInstance(Obj: TObject; Base: TClass): Boolean;
 
 implementation
 
-type
-  TRegPair = record
-    Base: TClass;
-    Sub: TClass;
-  end;
+uses
+  Json;
 
 var
-  GPairs: array of TRegPair;
-  GVersion: Int64 = 0;
+  { ABCMeta._abc_invalidation_counter }
+  InvalidationCounter: Int64 = 0;
 
-function PairExists(Base, Sub: TClass): Boolean;
+function TypeErr(const Msg: string): EABCTypeError;
+begin
+  Result := EABCTypeError.Create(Msg);
+end;
+
+function IsType(O: TPyObj): Boolean;
+begin
+  Result := (O <> nil) and (O.Kind = okClass);
+end;
+
+function IsABC(Cls: TPyObj): Boolean;
 var
+  Mro: TPyObjArray;
   I: Integer;
 begin
   Result := False;
-  for I := 0 to High(GPairs) do
-    if (GPairs[I].Base = Base) and (GPairs[I].Sub = Sub) then
+  if not IsType(Cls) or (Cls.MetaClass = nil) then
+    Exit;
+  Mro := ComputeMro(Cls.MetaClass);
+  for I := 0 to High(Mro) do
+    if (Mro[I].ModuleName = 'abc') and (Mro[I].Name = 'ABCMeta') then
       Exit(True);
 end;
 
-procedure AddPair(Base, Sub: TClass);
+function PyBool(B: Boolean): TPyObj;
 begin
-  if PairExists(Base, Sub) then
+  Result := PyData(JsonBool(B));
+end;
+
+{ _abc_init: the registry and the caches }
+procedure AbcInit(Cls: TPyObj);
+begin
+  if Cls.AbcReady then
     Exit;
-  SetLength(GPairs, Length(GPairs) + 1);
-  GPairs[High(GPairs)].Base := Base;
-  GPairs[High(GPairs)].Sub := Sub;
-  Inc(GVersion);
+  Cls.AbcRegistry := nil;
+  Cls.AbcCache := nil;
+  Cls.AbcNegativeCache := nil;
+  Cls.AbcNegativeCacheVersion := InvalidationCounter;
+  Cls.AbcReady := True;
+end;
+
+function AbcGetCacheToken: Int64;
+begin
+  Result := InvalidationCounter;
+end;
+
+function AbcRegister(Cls, Subclass: TPyObj): TPyObj;
+begin
+  if not IsType(Subclass) then
+    raise TypeErr('Can only register classes');
+  if PyIsSubclass(Subclass, Cls) then
+    Exit(Subclass);  { Already a subclass }
+  { Subtle: test for cycles *after* testing for "already a subclass";
+    this means we allow X.register(X) and interpret it as a no-op. }
+  if PyIsSubclass(Cls, Subclass) then
+    { This would create a cycle, which is bad for the algorithm below }
+    raise EPyRuntimeError.Create('Refusing to create an inheritance cycle');
+  AbcInit(Cls);
+  if not InObjs(Cls.AbcRegistry, Subclass) then
+    AddObj(Cls.AbcRegistry, Subclass);
+  Inc(InvalidationCounter);  { Invalidate negative cache }
+  Result := Subclass;
+end;
+
+{ __instancecheck__ with instance.__class__ = type(instance) = Subclass }
+function InstanceCheckOfType(Cls, Subclass: TPyObj): Boolean;
+begin
+  AbcInit(Cls);
+  { Inline the cache checking }
+  if InObjs(Cls.AbcCache, Subclass) then
+    Exit(True);
+  if (Cls.AbcNegativeCacheVersion = InvalidationCounter) and
+    InObjs(Cls.AbcNegativeCache, Subclass) then
+    Exit(False);
+  { Fall back to the subclass check. }
+  Result := AbcSubclassCheck(Cls, Subclass);
+end;
+
+function AbcInstanceCheck(Cls, Instance: TPyObj): Boolean;
+begin
+  Result := InstanceCheckOfType(Cls, PyTypeOf(Instance));
+end;
+
+{ cls.__subclasshook__(subclass): True, False, or nil for NotImplemented }
+function SubclassHook(Cls, Subclass: TPyObj): TPyObj;
+var
+  Hook: TPyObj;
+begin
+  Hook := PyGetAttrDef(Cls, '__subclasshook__', nil);
+  { object.__subclasshook__ answers NotImplemented }
+  if (Hook = nil) or (Hook.Kind = okBuiltin) then
+    Exit(nil);
+  if not PyIsNative(Hook) then
+    raise EPyObjectsError.CreateFmt('the model cannot call %s',
+      [PyRepr(Hook)]);
+  Result := PyCall(Hook, TPyObjArray.Create(Subclass), Default(TPyNamespace));
+end;
+
+function AbcSubclassCheck(Cls, Subclass: TPyObj): Boolean;
+var
+  Ok: TPyObj;
+  Items: TPyObjArray;
+  I: Integer;
+begin
+  if not IsType(Subclass) then
+    raise TypeErr('issubclass() arg 1 must be a class');
+  AbcInit(Cls);
+  { Check cache }
+  if InObjs(Cls.AbcCache, Subclass) then
+    Exit(True);
+  { Check negative cache; may have to invalidate }
+  if Cls.AbcNegativeCacheVersion < InvalidationCounter then
+  begin
+    { Invalidate the negative cache }
+    Cls.AbcNegativeCache := nil;
+    Cls.AbcNegativeCacheVersion := InvalidationCounter;
+  end
+  else if InObjs(Cls.AbcNegativeCache, Subclass) then
+    Exit(False);
+  { Check the subclass hook }
+  Ok := SubclassHook(Cls, Subclass);
+  if Ok <> nil then
+  begin
+    if (Ok.Kind <> okData) or (Ok.Value.Kind <> jkBool) then
+      raise EPyObjectsError.Create('__subclasshook__ must return a bool ' +
+        'or NotImplemented');
+    Result := Ok.Value.BoolValue;
+    if Result then
+      AddObj(Cls.AbcCache, Subclass)
+    else
+      AddObj(Cls.AbcNegativeCache, Subclass);
+    Exit;
+  end;
+  { Check if it's a direct subclass }
+  if InObjs(ComputeMro(Subclass), Cls) then
+  begin
+    AddObj(Cls.AbcCache, Subclass);
+    Exit(True);
+  end;
+  { Check if it's a subclass of a registered class (recursive) }
+  Items := Copy(Cls.AbcRegistry);
+  for I := 0 to High(Items) do
+    if PyIsSubclass(Subclass, Items[I]) then
+    begin
+      AddObj(Cls.AbcCache, Subclass);
+      Exit(True);
+    end;
+  { Check if it's a subclass of a subclass (recursive) }
+  Items := PySubclasses(Cls);
+  for I := 0 to High(Items) do
+    if PyIsSubclass(Subclass, Items[I]) then
+    begin
+      AddObj(Cls.AbcCache, Subclass);
+      Exit(True);
+    end;
+  { No dice; update negative cache }
+  AddObj(Cls.AbcNegativeCache, Subclass);
+  Result := False;
+end;
+
+procedure AbcRegistryClear(Cls: TPyObj);
+begin
+  AbcInit(Cls);
+  Cls.AbcRegistry := nil;
+end;
+
+procedure AbcCachesClear(Cls: TPyObj);
+begin
+  AbcInit(Cls);
+  Cls.AbcCache := nil;
+  Cls.AbcNegativeCache := nil;
+end;
+
+function AbcUpdateAbstractMethods(Cls: TPyObj): TPyObj;
+var
+  Abstracts: TStringArray;
+  Bases: TPyObjArray;
+  I, J: Integer;
+begin
+  if not IsType(Cls) or not Cls.HasAbstractMethods then
+    Exit(Cls);
+  Abstracts := nil;
+  { Check the existing abstract methods of the parents, keep only the
+    ones that are not implemented. }
+  Bases := Cls.Bases;
+  for I := 0 to High(Bases) do
+    if Bases[I].HasAbstractMethods then
+      for J := 0 to High(Bases[I].AbstractMethods) do
+        if PyIsAbstract(PyGetAttrDef(Cls, Bases[I].AbstractMethods[J],
+          nil)) and not InStrs(Abstracts, Bases[I].AbstractMethods[J]) then
+          AddStr(Abstracts, Bases[I].AbstractMethods[J]);
+  { Also add any other newly added abstract methods. }
+  for I := 0 to High(Cls.Dict.Names) do
+    if PyIsAbstract(Cls.Dict.Objs[I]) and not
+      InStrs(Abstracts, Cls.Dict.Names[I]) then
+      AddStr(Abstracts, Cls.Dict.Names[I]);
+  Cls.AbstractMethods := Abstracts;
+  Result := Cls;
+end;
+
+function AbcAbstractMethods(Cls: TPyObj): TStringArray;
+var
+  I, J: Integer;
+  T: string;
+begin
+  if not IsType(Cls) or not Cls.HasAbstractMethods then
+    raise EPyAttributeError.Create('__abstractmethods__');
+  Result := Copy(Cls.AbstractMethods);
+  for I := 1 to High(Result) do
+  begin
+    T := Result[I];
+    J := I - 1;
+    while (J >= 0) and (Result[J] > T) do
+    begin
+      Result[J + 1] := Result[J];
+      Dec(J);
+    end;
+    Result[J + 1] := T;
+  end;
+end;
+
+procedure AbcSetSubclassHook(Cls: TPyObj; Hook: TPyNativeFunc);
+var
+  Globals, F, CM: TPyObj;
+begin
+  Globals := PyModule(Cls.ModuleName);
+  if Globals = nil then
+    Globals := PyBuiltins;
+  F := PyMakeNative('def __subclasshook__(cls, C):' + #10 + '    pass' +
+    #10, Globals, Cls.QualName + '.', Hook);
+  CM := NewObj(okClassMethod);
+  CM.Func := F;
+  NsSet(Cls.Dict, '__subclasshook__', CM);
+end;
+
+{ ---- isinstance and issubclass ---- }
+
+function IsClassInfo(O: TPyObj): Boolean;
+begin
+  Result := IsType(O) or (O.Kind = okTuple);
+end;
+
+{ object_isinstance and recursive_issubclass of Objects/abstract.c }
+function TypeIsSubclass(Sub, Cls: TPyObj): Boolean;
+begin
+  Result := (Sub = Cls) or InObjs(ComputeMro(Sub), Cls);
+end;
+
+function IsInstanceOfType(Tp, ClassInfo: TPyObj): Boolean;
+var
+  I: Integer;
+begin
+  { Quick test for an exact match }
+  if Tp = ClassInfo then
+    Exit(True);
+  if ClassInfo.Kind = okTuple then
+  begin
+    for I := 0 to High(ClassInfo.Items) do
+      if IsInstanceOfType(Tp, ClassInfo.Items[I]) then
+        Exit(True);
+    Exit(False);
+  end;
+  if IsABC(ClassInfo) then
+    Exit(InstanceCheckOfType(ClassInfo, Tp));
+  if not IsType(ClassInfo) then
+    raise TypeErr('isinstance() arg 2 must be a type, a tuple of types, ' +
+      'or a union');
+  Result := TypeIsSubclass(Tp, ClassInfo);
+end;
+
+function PyIsInstance(Obj, ClassInfo: TPyObj): Boolean;
+begin
+  Result := IsInstanceOfType(PyTypeOf(Obj), ClassInfo);
+end;
+
+function PyIsSubclass(Cls, ClassInfo: TPyObj): Boolean;
+var
+  I: Integer;
+begin
+  if ClassInfo.Kind = okTuple then
+  begin
+    for I := 0 to High(ClassInfo.Items) do
+      if PyIsSubclass(Cls, ClassInfo.Items[I]) then
+        Exit(True);
+    Exit(False);
+  end;
+  if IsABC(ClassInfo) then
+    Exit(AbcSubclassCheck(ClassInfo, Cls));
+  if not IsType(Cls) then
+    raise TypeErr('issubclass() arg 1 must be a class');
+  if not IsClassInfo(ClassInfo) then
+    raise TypeErr('issubclass() arg 2 must be a class, a tuple of ' +
+      'classes, or a union');
+  Result := TypeIsSubclass(Cls, ClassInfo);
+end;
+
+{ ---- the functions of the modelled abc module ---- }
+
+function ArgCount(const Args: TPyObjArray; N: Integer;
+  const Name: string): Boolean;
+begin
+  if Length(Args) <> N then
+    raise TypeErr(Format('%s() takes %d positional arguments but %d were ' +
+      'given', [Name, N, Length(Args)]));
+  Result := True;
+end;
+
+function NativeRegister(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  ArgCount(Args, 2, 'register');
+  Result := AbcRegister(Args[0], Args[1]);
+end;
+
+function NativeInstanceCheck(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  ArgCount(Args, 2, '__instancecheck__');
+  Result := PyBool(AbcInstanceCheck(Args[0], Args[1]));
+end;
+
+function NativeSubclassCheck(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  ArgCount(Args, 2, '__subclasscheck__');
+  Result := PyBool(AbcSubclassCheck(Args[0], Args[1]));
+end;
+
+function NativeRegistryClear(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  ArgCount(Args, 1, '_abc_registry_clear');
+  AbcRegistryClear(Args[0]);
+  Result := PyNone;
+end;
+
+function NativeCachesClear(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  ArgCount(Args, 1, '_abc_caches_clear');
+  AbcCachesClear(Args[0]);
+  Result := PyNone;
+end;
+
+function NativeGetCacheToken(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  ArgCount(Args, 0, 'get_cache_token');
+  Result := PyData(JsonInt(InvalidationCounter));
+end;
+
+function NativeUpdateAbstractMethods(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  ArgCount(Args, 1, 'update_abstractmethods');
+  Result := AbcUpdateAbstractMethods(Args[0]);
+end;
+
+procedure RegisterNatives;
+const
+  NL = #10;
+begin
+  PyRegisterNative('abc.ABCMeta',
+    'def register(cls, subclass):' + NL +
+    '    """Register a virtual subclass of an ABC.' + NL + NL +
+    '    Returns the subclass, to allow usage as a class decorator.' + NL +
+    '    """' + NL, @NativeRegister);
+  PyRegisterNative('abc.ABCMeta',
+    'def __instancecheck__(cls, instance):' + NL +
+    '    """Override for isinstance(instance, cls)."""' + NL,
+    @NativeInstanceCheck);
+  PyRegisterNative('abc.ABCMeta',
+    'def __subclasscheck__(cls, subclass):' + NL +
+    '    """Override for issubclass(subclass, cls)."""' + NL,
+    @NativeSubclassCheck);
+  PyRegisterNative('abc.ABCMeta',
+    'def _abc_registry_clear(cls):' + NL +
+    '    """Clear the registry (for debugging or testing)."""' + NL,
+    @NativeRegistryClear);
+  PyRegisterNative('abc.ABCMeta',
+    'def _abc_caches_clear(cls):' + NL +
+    '    """Clear the caches (for debugging or testing)."""' + NL,
+    @NativeCachesClear);
+  PyRegisterNative('abc',
+    'def get_cache_token():' + NL +
+    '    """Returns the current ABC cache token.' + NL + NL +
+    '    The token is an opaque object (supporting equality testing) ' +
+    'identifying the' + NL +
+    '    current version of the ABC cache for virtual subclasses. The ' +
+    'token changes' + NL +
+    '    with every call to ``register()`` on any ABC.' + NL +
+    '    """' + NL, @NativeGetCacheToken);
+  PyRegisterNative('abc',
+    'def update_abstractmethods(cls):' + NL +
+    '    """Recalculate the set of abstract methods of an abstract ' +
+    'class.' + NL + NL +
+    '    If a class has had one of its abstract methods implemented ' +
+    'after the' + NL +
+    '    class was created, the method will not be considered ' +
+    'implemented until' + NL +
+    '    this function is called. Alternatively, if a new abstract ' +
+    'method has been' + NL +
+    '    added to the class, it will only be considered an abstract ' +
+    'method of the' + NL +
+    '    class after this function is called.' + NL + NL +
+    '    This function should be called before any use is made of the ' +
+    'class,' + NL +
+    '    usually in class decorators that add methods to the subject ' +
+    'class.' + NL + NL +
+    '    Returns cls, to allow usage as a class decorator.' + NL + NL +
+    '    If cls is not an instance of ABCMeta, does nothing.' + NL +
+    '    """' + NL, @NativeUpdateAbstractMethods);
+end;
+
+{ ---- the Pascal classes in the model ---- }
+
+type
+  TClassRow = record
+    C: TClass;
+    O: TPyObj;
+  end;
+
+var
+  ClassRows: array of TClassRow;
+  ClassRowsGeneration: Integer = -1;
+
+function AbcClassOf(C: TClass): TPyObj;
+var
+  I: Integer;
+  Base: TPyObj;
+begin
+  if C = nil then
+    Exit(PyNone);
+  PyBuiltins;
+  if C = TObject then
+    Exit(PyObjectClass);
+  if ClassRowsGeneration <> PyObjectsGeneration then
+  begin
+    ClassRows := nil;
+    ClassRowsGeneration := PyObjectsGeneration;
+  end;
+  for I := 0 to High(ClassRows) do
+    if ClassRows[I].C = C then
+      Exit(ClassRows[I].O);
+  Base := AbcClassOf(C.ClassParent);
+  Result := NewObj(okClass);
+  Result.Name := C.ClassName;
+  Result.QualName := C.ClassName;
+  Result.ModuleName := C.UnitName;
+  Result.Bases := TPyObjArray.Create(Base);
+  Result.MetaClass := PyGetAttr(PyModule('abc'), 'ABCMeta');
+  Result.HasAbstractMethods := True;
+  SetLength(ClassRows, Length(ClassRows) + 1);
+  ClassRows[High(ClassRows)].C := C;
+  ClassRows[High(ClassRows)].O := Result;
 end;
 
 function ABCCacheToken: Int64;
 begin
-  Result := GVersion;
+  Result := AbcGetCacheToken;
+end;
+
+function ABCRegister(Base, Sub: TClass): TClass;
+begin
+  AbcRegister(AbcClassOf(Base), AbcClassOf(Sub));
+  Result := Sub;
+end;
+
+function ABCIsSubclass(Sub, Base: TClass): Boolean;
+begin
+  Result := PyIsSubclass(AbcClassOf(Sub), AbcClassOf(Base));
+end;
+
+function ABCIsInstance(Obj: TObject; Base: TClass): Boolean;
+begin
+  if Obj = nil then
+    Exit(PyIsInstance(PyNone, AbcClassOf(Base)));
+  Result := IsInstanceOfType(AbcClassOf(Obj.ClassType), AbcClassOf(Base));
 end;
 
 constructor TABCMeta.Create(Base: TClass);
@@ -119,99 +612,19 @@ end;
 
 function TABCMeta.RegisterClass(Sub: TClass): TClass;
 begin
-  if Sub = nil then
-    raise EABCTypeError.Create('Can only register classes');
-  AddPair(FBase, Sub);
-  Result := Sub;
-end;
-
-function ABCRegister(Base, Sub: TClass): TClass;
-begin
-  if Sub = nil then
-    raise EABCTypeError.Create('Can only register classes');
-  AddPair(Base, Sub);
-  Result := Sub;
-end;
-
-{ BFS over: real ancestors of Sub, then virtual parents
-  via the global pair store (transitively). }
-function IsSubclassWalk(Sub, Base: TClass): Boolean;
-var
-  Queue: array of TClass;
-  Seen: array of TClass;
-  I, N: Integer;
-  Cur, P: TClass;
-
-  function IsSeen(C: TClass): Boolean;
-  var
-    K: Integer;
-  begin
-    Result := False;
-    for K := 0 to High(Seen) do
-      if Seen[K] = C then
-        Exit(True);
-  end;
-
-  procedure Push(C: TClass);
-  begin
-    if C = nil then
-      Exit;
-    if IsSeen(C) then
-      Exit;
-    SetLength(Seen, Length(Seen) + 1);
-    Seen[High(Seen)] := C;
-    SetLength(Queue, Length(Queue) + 1);
-    Queue[High(Queue)] := C;
-  end;
-
-begin
-  Result := False;
-  Queue := nil;
-  Seen := nil;
-  Push(Sub);
-  N := 0;
-  while N < Length(Queue) do
-  begin
-    Cur := Queue[N];
-    Inc(N);
-    if Cur = Base then
-      Exit(True);
-    P := Cur.ClassParent;
-    Push(P);
-    for I := 0 to High(GPairs) do
-      if GPairs[I].Sub = Cur then
-        Push(GPairs[I].Base);
-  end;
+  Result := ABCRegister(FBase, Sub);
 end;
 
 function TABCMeta.IsSubclass(Sub: TClass): Boolean;
 begin
-  if Sub = nil then
-    raise EABCTypeError.Create(
-      'issubclass() arg 1 must be a class');
-  Result := IsSubclassWalk(Sub, FBase);
+  Result := ABCIsSubclass(Sub, FBase);
 end;
 
 function TABCMeta.IsInstance(Obj: TObject): Boolean;
 begin
-  if Obj = nil then
-    Exit(FBase = TObject);
-  Result := IsSubclassWalk(Obj.ClassType, FBase);
+  Result := ABCIsInstance(Obj, FBase);
 end;
 
-function ABCIsSubclass(Sub, Base: TClass): Boolean;
-begin
-  if Sub = nil then
-    raise EABCTypeError.Create(
-      'issubclass() arg 1 must be a class');
-  Result := IsSubclassWalk(Sub, Base);
-end;
-
-function ABCIsInstance(Obj: TObject; Base: TClass): Boolean;
-begin
-  if Obj = nil then
-    Exit(Base = TObject);
-  Result := IsSubclassWalk(Obj.ClassType, Base);
-end;
-
+initialization
+  RegisterNatives;
 end.

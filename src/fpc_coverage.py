@@ -134,7 +134,7 @@ REPO_MODULES = {
     "reprlib": ("ReprLib", "subset", "Repr over the full value model (tuple/set/frozenset/bytes/datetime) and TJsonValue; no array/deque kinds; see NOTICE"),
     "operator": ("PyOperator", "subset", "all operators incl. bitwise/in-place over TJsonValue; methodcaller via a method registry (list/dict/str built-ins); no str %-formatting; see NOTICE"),
     "warnings": ("Warnings", "subset", "filter list + _warnings.c registries (versioned) + catch recording; explicit call-site params; 1500 CPython goldens"),
-    "abc": ("Abc", "subset", "virtual subclass registries + cache token; abstractness compile-time; see NOTICE"),
+    "abc": ("Abc", "subset", "_py_abc.py translated over the PyObjects model: register (also as a statement or class decorator in modelled source), __instancecheck__/__subclasscheck__ with caches, get_cache_token, update_abstractmethods, abstract decorators, object() refusing abstract classes, isinstance/issubclass; 200 CPython steps; Python __subclasshook__ bodies not run, per NOTICE"),
     "enum": ("Enum", "subset", "Enum/IntEnum/StrEnum/Flag/IntFlag translated from 3.12 enum.py (auto, aliases, Flag _missing_/boundaries/iteration); explicit Define API; 1500 CPython goldens"),
     "copyreg": ("CopyReg", "subset", "reduction dispatch table + extension registry; see NOTICE"),
     "numbers": ("Numbers", "subset", "numeric tower classes + Abc registration + value checks; see NOTICE"),
@@ -178,8 +178,8 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os http subprocess wsgiref sqlite3 pyexpat xml email ast code inspect tokenize token""",
-    "usable": """abc
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os http subprocess wsgiref sqlite3 pyexpat xml email ast code inspect tokenize token abc""",
+    "usable": """
         copy copyreg dataclasses
         numbers
         typing""",
