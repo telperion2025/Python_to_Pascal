@@ -1,86 +1,156 @@
 unit XmlRpc;
 
-{ XmlRpc - Pascal port of CPython 3.12 Lib/xmlrpc/client.py:
-  Marshaller/Unmarshaller (dumps/loads), DateTime and Binary
-  wrappers, Fault/ProtocolError/ResponseError, MultiCall,
-  and ServerProxy over an injected transport seam.
+{ XmlRpc - Pascal port of CPython 3.12 Lib/xmlrpc/client.py: marshalling and
+  unmarshalling (dumps, loads), the wrappers DateTime and Binary, Fault,
+  ProtocolError and ResponseError, Transport and SafeTransport over the
+  HttpClient unit, ServerProxy and MultiCall. The server side,
+  Lib/xmlrpc/server.py, is the unit XmlRpcServer.
 
-  Values are TXmlRpcValue trees (the marshalable subset:
-  None, bool, int as decimal string, float, str, bytes,
-  list, struct, dateTime.iso8601 wrapper, base64 Binary
-  wrapper, bigdecimal, and datetime objects when
-  use_datetime unpacking is requested). Conversion helpers
-  to/from the Pickle unit's TPickleValue are provided.
+    Proxy := TXmlRpcServerProxy.Create('http://localhost:8000');
+    Sum := Proxy['add'].Call([XrMkInt(1), XrMkInt(2)]);
+    Names := Proxy['system']['listMethods'].Call([]);
 
-  Documented gaps:
-  - Transport is a seam: TXmlRpcTransport.RequestRaw
-    returns the raw response body bytes; the built-in
-    HTTP/HTTPS transports (socket backend) are not ported,
-    and a nil transport raises EXmlRpcOSError. ServerProxy
-    therefore needs a caller-supplied transport in this port.
-  - Builtin TypeError/ValueError/OverflowError/IndexError
-    conditions raise EXmlRpc* classes under EXmlRpcError
-    with CPython's message texts.
-  - Malformed XML raises the ElemTree parser's EParseError
-    (CPython propagates xml.parsers.expat.Error with its
-    own message format).
-  - gzip_encode/gzip_decode and the _Method attribute
-    magic are represented by explicit Pascal methods
-    (Method/Call) instead of __getattr__ chaining;
-    GzipDecodedResponse is not ported.
-  - ServerProxy calls return the full parameter array
-    instead of CPython's single-value unwrap.
-  - Text is byte strings (UTF-8 assumed for str). }
+  Python values are TXmlRpcValue records: None, bool, int (any size, as
+  decimal digits), float, str (UTF-8), bytes, list or tuple, dict,
+  Decimal, datetime.datetime and the wrappers of this module.
+
+  Differences from CPython:
+  - Attribute access is spelled as an index: Proxy['a']['b'] or Proxy['a.b']
+    for proxy.a.b. ServerProxy("close") and ("transport") are the method
+    Close and the property Transport.
+  - A tuple is a list here. An object of a class of one's own, which CPython
+    sends as a struct of its attributes, has to be made a struct first.
+    A value cannot contain itself, so "cannot marshal recursive ..." does
+    not arise.
+  - The keys of a struct are strings. CPython takes another value as a key
+    from a malformed document; here that is TypeError "dictionary key must
+    be string".
+  - int() accepts the digits 0 to 9 only and not those of other scripts.
+  - loads takes a str (XmlRpcLoads: the text is UTF-8 whatever it says of
+    its encoding) or bytes (XmlRpcLoadsBytes).
+  - What is printed with Verbose goes to OnVerbose when that is set.
+  - The FastParser hooks and the __main__ demonstration are not ported.
+
+  Exceptions: Python's own as in the unit PyErrors, EXpatError of the unit
+  XmlEvents for a document that is not well-formed, and those below. The
+  message of an EXmlRpcError is its repr(), as in CPython. }
 
 {$mode objfpc}{$H+}
+{$modeswitch advancedrecords}
 {$MINFPCONSTPREC 64}
 
 interface
 
 uses
-  SysUtils, Classes, PyTypes, StringX, Json, ElemTree, Pickle;
+  SysUtils, Classes, PyTypes, PyErrors, HttpClient, Ssl, XmlEvents;
 
 type
-  EXmlRpcError = class(Exception);
+  { how the values of Python are held }
+  TXmlRpcValueKind = (xrNone, xrBool, xrInt, xrFloat, xrStr,
+    xrBytes, xrList, xrStruct, xrDateTime, xrDateTimeObj,
+    xrBinary, xrDecimal);
+
+  TXmlRpcValue = record
+    Kind: TXmlRpcValueKind;
+    BoolValue: Boolean;
+    IntValue: string;          { normalized decimal }
+    FloatValue: Double;
+    StrValue: string;
+    BytesValue: TByteArray;    { xrBytes, xrBinary }
+    Items: array of TXmlRpcValue;
+    StructKeys: TStringArray;
+    StructValues: array of TXmlRpcValue;
+    DateTimeValue: string;     { xrDateTime: DateTime.value }
+    DecimalValue: string;      { xrDecimal: str() of it }
+    { xrDateTimeObj, a datetime.datetime }
+    DTYear, DTMonth, DTDay, DTHour, DTMinute, DTSecond: Integer;
+    function AsInt: Int64;
+    function AsStr: string;
+    function AsBool: Boolean;
+    function AsFloat: Double;
+    function Count: Integer;
+  end;
+
+  TXmlRpcValueArray = array of TXmlRpcValue;
+
+  { Base class for client errors }
+  EXmlRpcError = class(EPyError)
+  public
+    constructor CreateError(const Msg: string = '');
+    function PyName: string; override;
+  end;
+
+  TXmlRpcHeader = record
+    Name, Value: string;
+  end;
+  TXmlRpcHeaders = array of TXmlRpcHeader;
+
+  { Indicates an HTTP protocol error. }
   EXmlRpcProtocolError = class(EXmlRpcError)
   public
     Url: string;
     ErrCode: Integer;
     ErrMsg: string;
-    Headers: string;
-    constructor Create(const AUrl: string;
-      AErrCode: Integer;
-      const AErrMsg, AHeaders: string);
-    function ReprStr: string;
+    Headers: TXmlRpcHeaders;
+    constructor Create(const AUrl: string; AErrCode: Integer;
+      const AErrMsg: string; const AHeaders: TXmlRpcHeaders);
+    function PyName: string; override;
   end;
+
+  { Indicates a broken response package. }
   EXmlRpcResponseError = class(EXmlRpcError)
   public
-    constructor Create(const Msg: string = '');
+    function PyName: string; override;
   end;
+
+  { Indicates an XML-RPC fault package. }
   EXmlRpcFault = class(EXmlRpcError)
   public
-    FaultCode: string; { decimal-normalized when int }
-    FaultCodeIsInt: Boolean;
-    FaultString: string;
-    constructor Create(const ACode, AStr: string;
-      AIsInt: Boolean = True);
-    function ReprStr: string;
+    FaultCode, FaultString: TXmlRpcValue;
+    constructor Create(ACode: Int64; const AText: string); overload;
+    constructor Create(const ACode, AText: TXmlRpcValue); overload;
+    function PyName: string; override;
   end;
-  EXmlRpcTypeError = class(EXmlRpcError);
-  EXmlRpcValueError = class(EXmlRpcError);
-  EXmlRpcOverflowError = class(EXmlRpcError);
-  EXmlRpcIndexError = class(EXmlRpcError);
-  EXmlRpcOSError = class(EXmlRpcError);
-  EXmlRpcAssertionError = class(EXmlRpcError);
+
+  { UnicodeEncodeError, binascii.Error, gzip.BadGzipFile, zlib.error and
+    decimal.InvalidOperation }
+  EXmlRpcEncodeError = class(EPyUnicodeError)
+  public
+    function PyName: string; override;
+  end;
+  EXmlRpcBinasciiError = class(EPyValueError)
+  public
+    function PyName: string; override;
+  end;
+  EXmlRpcBadGzipFile = class(EPyOSError)
+  public
+    function PyName: string; override;
+  end;
+  EXmlRpcZlibError = class(EPyError)
+  public
+    function PyName: string; override;
+  end;
+  { decimal.InvalidOperation }
+  EXmlRpcInvalidOperation = class(EPyError)
+  public
+    function PyName: string; override;
+  end;
 
 const
+  XmlRpcVersion = '3.12';
+
   XmlRpcMaxInt = 2147483647;
   XmlRpcMinInt = -2147483648;
+
+  { error constants (from Dan Libby's specification at
+    http://xmlrpc-epi.sourceforge.net/specs/rfc.fault_codes.php) }
+  { Ranges of errors }
   XmlRpcParseError = -32700;
   XmlRpcServerError = -32600;
   XmlRpcApplicationError = -32500;
   XmlRpcSystemError = -32400;
   XmlRpcTransportError = -32300;
+  { Specific errors }
   XmlRpcNotWellformedError = -32700;
   XmlRpcUnsupportedEncoding = -32701;
   XmlRpcInvalidEncodingChar = -32702;
@@ -89,27 +159,8 @@ const
   XmlRpcInvalidMethodParams = -32602;
   XmlRpcInternalError = -32603;
 
-type
-  TXmlRpcValueKind = (xrNone, xrBool, xrInt, xrFloat, xrStr,
-    xrBytes, xrList, xrStruct, xrDateTime, xrDateTimeObj,
-    xrBinary, xrDecimal);
-
-  TXmlRpcValue = record
-    Kind: TXmlRpcValueKind;
-    BoolValue: Boolean;
-    IntValue: string; { normalized decimal }
-    FloatValue: Double;
-    StrValue: string;
-    BytesValue: TByteArray;
-    Items: array of TXmlRpcValue;
-    StructKeys: TStringArray;
-    StructValues: array of TXmlRpcValue;
-    DateTimeValue: string; { xrDateTime raw string }
-    DecimalValue: string; { xrDecimal raw string }
-    DTYear, DTMonth, DTDay, DTHour, DTMinute, DTSecond: Integer;
-  end;
-
-  TXmlRpcValueArray = array of TXmlRpcValue;
+  { the default of gzip_decode's max_decode }
+  XmlRpcMaxDecode = 20971520;
 
 function XrMkNone: TXmlRpcValue;
 function XrMkBool(V: Boolean): TXmlRpcValue;
@@ -118,376 +169,694 @@ function XrIntStr(const V: string): TXmlRpcValue;
 function XrMkFloat(V: Double): TXmlRpcValue;
 function XrMkStr(const V: string): TXmlRpcValue;
 function XrMkBytes(const V: TByteArray): TXmlRpcValue;
-function XrBytesStr(const V: string): TXmlRpcValue;
-function XrMkList: TXmlRpcValue;
-function XrMkStruct: TXmlRpcValue;
+function XrBytesStr(const V: RawByteString): TXmlRpcValue;
+function XrMkList: TXmlRpcValue; overload;
+function XrMkList(const Items: array of TXmlRpcValue): TXmlRpcValue;
+  overload;
+function XrMkStruct: TXmlRpcValue; overload;
+function XrMkStruct(const Keys: array of string;
+  const Values: array of TXmlRpcValue): TXmlRpcValue; overload;
+{ DateTime(value): a str, or seconds since the epoch in local time, 0 for
+  now }
 function XrDateTimeStr(const V: string): TXmlRpcValue;
+function XrMkDateTime(Seconds: Double = 0): TXmlRpcValue;
+function XrMkDateTimeObj(Y, Mo, D, H, Mi, S: Integer): TXmlRpcValue;
+{ Binary(data) }
 function XrMkBinary(const V: TByteArray): TXmlRpcValue;
 function XrDecimalStr(const V: string): TXmlRpcValue;
-function XrMkDateTimeObj(Y, Mo, D, H, Mi, S: Integer): TXmlRpcValue;
-procedure XrListAppend(var V: TXmlRpcValue;
-  const Item: TXmlRpcValue);
-procedure XrStructSet(var V: TXmlRpcValue;
-  const Key: string; const Val: TXmlRpcValue);
-function XrStructGet(const V: TXmlRpcValue;
-  const Key: string; out Val: TXmlRpcValue): Boolean;
+procedure XrListAppend(var V: TXmlRpcValue; const Item: TXmlRpcValue);
+procedure XrStructSet(var V: TXmlRpcValue; const Key: string;
+  const Val: TXmlRpcValue);
+function XrStructGet(const V: TXmlRpcValue; const Key: string;
+  out Val: TXmlRpcValue): Boolean;
+{ value[key], with KeyError or TypeError }
+function XrStructItem(const V: TXmlRpcValue; const Key: string):
+  TXmlRpcValue;
+{ the elements of a list, as parameters }
+function XrItems(const V: TXmlRpcValue): TXmlRpcValueArray;
+{ a = b }
 function XrEqual(const A, B: TXmlRpcValue): Boolean;
+{ a comparison of DateTime with DateTime, datetime or str: below 0, 0 or
+  above 0; TypeError for another value, which names Op }
+function XrDateTimeCompare(const A, B: TXmlRpcValue; const Op: string = '<'):
+  Integer;
+{ DateTime.timetuple as a datetime; ValueError when it has another form }
+function XrDateTimeTuple(const V: TXmlRpcValue): TXmlRpcValue;
+{ str(type(v)) }
 function XrTypeName(const V: TXmlRpcValue): string;
+{ type(v).__name__ }
+function XrClassName(const V: TXmlRpcValue): string;
+{ repr(v), without the address of a wrapper }
+function XrRepr(const V: TXmlRpcValue): string;
+{ str(v) }
+function XrToStr(const V: TXmlRpcValue): string;
+function XrHeader(const Name, Value: string): TXmlRpcHeader;
 
 function XmlRpcEscape(const S: string): string;
-function XmlRpcDateTimeFormat(const V: TXmlRpcValue): string;
-function XmlRpcDateTimeFromTuple(Y, Mo, D, H, Mi, S: Integer): string;
-function XmlRpcDateTimeParse(const S: string;
-  var Y, Mo, D, H, Mi, Sec: Integer): Boolean;
 
-procedure XrDateTimeCheck(const S: string;
-  out Y, Mo, D, H, Mi, Sec: Integer);
-function XmlRpcDateTimeCompare(const A, B: TXmlRpcValue): Integer;
-function XmlRpcBinaryStr(const V: TXmlRpcValue): string;
-
-function XmlRpcFromPickle(const P: TPickleValue): TXmlRpcValue;
-function XmlRpcToPickle(const V: TXmlRpcValue): TPickleValue;
-
-function XmlRpcDumps(const Params: TXmlRpcValueArray;
-  const MethodName: string = '';
-  MethodResponse: Boolean = False;
-  const Encoding: string = '';
-  AllowNone: Boolean = False): string;
-function XmlRpcDumpsFault(F: EXmlRpcFault;
-  const Encoding: string = ''): string;
+{ Convert a list of parameters or a fault to an XML-RPC packet. A nonempty
+  MethodName makes it a request, MethodResponse a response to one. With
+  AllowNone, None becomes <nil/>; otherwise it is an error. }
+function XmlRpcDumps(const Params: array of TXmlRpcValue;
+  const MethodName: string = ''; MethodResponse: Boolean = False;
+  const Encoding: string = ''; AllowNone: Boolean = False): string; overload;
+function XmlRpcDumps(Fault: EXmlRpcFault; const MethodName: string = '';
+  const Encoding: string = ''; AllowNone: Boolean = False): string; overload;
 
 type
+  { unpacks the events of an XML-RPC packet }
   TXmlRpcUnmarshaller = class
   private
-    FTypeSet: Boolean;
-    FTypeIsFault: Boolean;
+    FType: string;
     FStack: TXmlRpcValueArray;
+    FCount: Integer;
     FMarks: array of Integer;
-    FData: TStringArray;
+    FMarkCount: Integer;
+    FData: string;
+    FDataLength: Integer;
     FValue: Boolean;
     FMethodName: string;
     FHasMethodName: Boolean;
     FUseDateTime: Boolean;
     FUseBytes: Boolean;
-    procedure StartTag(const Tag: string);
-    procedure DataText(const Text: string);
-    procedure EndTag(const Tag: string);
-    procedure EndDispatch(const Tag, Data: string);
-    procedure AppendVal(const V: TXmlRpcValue);
-    function NormalizeTag(const Tag: string): string;
+    procedure Append(const V: TXmlRpcValue);
+    function PopMark: Integer;
+    procedure EndArray;
+    procedure EndStruct;
+    procedure EndBase64(const Data: string);
+    procedure EndDateTime(const Data: string);
   public
-    constructor Create(UseDateTime: Boolean;
-      UseBuiltinTypes: Boolean);
-    function CloseValues: TXmlRpcValueArray;
+    constructor Create(UseDateTime: Boolean = False;
+      UseBuiltinTypes: Boolean = False);
+    { event handlers }
+    procedure Start(const Tag: string); virtual;
+    procedure Data(const Text: string); virtual;
+    procedure EndTag(const Tag: string); virtual;
+    { the values; raises the fault of a fault packet }
+    function Close: TXmlRpcValueArray;
     property MethodName: string read FMethodName;
     property HasMethodName: Boolean read FHasMethodName;
-    procedure FeedElement(Root: TElement);
   end;
 
-function XmlRpcLoads(const Data: string;
-  out MethodName: string;
-  out HasMethodName: Boolean;
-  UseDateTime: Boolean = False;
+  { ExpatParser: feeds a target. IsText: what is fed is a str }
+  TXmlRpcParser = class(TXmlEventParser)
+  public
+    constructor Create(Target: TXmlRpcUnmarshaller; IsText: Boolean = False);
+  end;
+
+{ Convert an XML-RPC packet to unmarshalled data plus a method name (None if
+  not present). If the XML-RPC packet represents a fault condition, this
+  raises EXmlRpcFault. }
+function XmlRpcLoads(const Data: string; out MethodName: string;
+  out HasMethodName: Boolean; UseDateTime: Boolean = False;
+  UseBuiltinTypes: Boolean = False): TXmlRpcValueArray; overload;
+function XmlRpcLoads(const Data: string; UseDateTime: Boolean = False;
+  UseBuiltinTypes: Boolean = False): TXmlRpcValueArray; overload;
+function XmlRpcLoadsBytes(const Data: RawByteString; out MethodName: string;
+  out HasMethodName: Boolean; UseDateTime: Boolean = False;
   UseBuiltinTypes: Boolean = False): TXmlRpcValueArray;
 
+{ Encode data using the gzip content encoding as described in RFC 1952 }
+function XmlRpcGzipEncode(const Data: RawByteString): RawByteString;
+{ ValueError if data is not correctly coded or if it decodes to more than
+  MaxDecode bytes; -1 for no limit }
+function XmlRpcGzipDecode(const Data: RawByteString;
+  MaxDecode: Int64 = XmlRpcMaxDecode): RawByteString;
+
+{ text.encode(encoding, "xmlcharrefreplace") }
+function XmlRpcEncode(const Text, Encoding: string): RawByteString;
+
 type
+  { Handles an HTTP transaction to an XML-RPC server. }
   TXmlRpcTransport = class
+  private
+    FUserAgent: string;
+    FAcceptGzip: Boolean;
+    FEncodeThreshold: Integer;
+    FUseDateTime, FUseBuiltinTypes: Boolean;
+    FHost: string;
+    FConnection: THTTPConnection;
+    FHeaders, FExtraHeaders: TXmlRpcHeaders;
+    FVerbose: Boolean;
+    FOnVerbose: THTTPDebugEvent;
+  protected
+    { the connection to a host without authentication }
+    function NewConnection(const Host: string): THTTPConnection; virtual;
+    procedure Print(const Line: string);
   public
-    function RequestRaw(const Host, Handler: string;
-      const Body: TByteArray;
-      const ExtraHeaders: TStringArray): TByteArray; virtual;
-    procedure CloseTransport; virtual;
+    constructor Create(UseDateTime: Boolean = False;
+      UseBuiltinTypes: Boolean = False;
+      const Headers: TXmlRpcHeaders = nil);
+    destructor Destroy; override;
+    { Send a complete request, and parse the response. Retry request if a
+      cached connection has disconnected. }
+    function Request(const Host, Handler: string; const Body: RawByteString;
+      Verbose: Boolean = False): TXmlRpcValueArray; virtual;
+    function SingleRequest(const Host, Handler: string;
+      const Body: RawByteString; Verbose: Boolean = False):
+      TXmlRpcValueArray; virtual;
+    { get parser and unmarshaller; the caller frees both }
+    procedure GetParser(out Parser: TXmlRpcParser;
+      out Target: TXmlRpcUnmarshaller); virtual;
+    { Get authorization info from host parameter }
+    procedure GetHostInfo(const Host: string; out RealHost: string;
+      out ExtraHeaders: TXmlRpcHeaders); virtual;
+    { return an existing connection if possible. This allows HTTP/1.1
+      keep-alive. }
+    function MakeConnection(const Host: string): THTTPConnection; virtual;
+    { Clear any cached connection object. Used in the event of socket
+      errors. }
+    procedure Close; virtual;
+    function SendRequest(const Host, Handler: string;
+      const Body: RawByteString; Debug: Boolean): THTTPConnection; virtual;
+    procedure SendHeaders(Connection: THTTPConnection;
+      const Headers: TXmlRpcHeaders); virtual;
+    procedure SendContent(Connection: THTTPConnection;
+      const Body: RawByteString); virtual;
+    function ParseResponse(Response: THTTPResponse): TXmlRpcValueArray;
+      virtual;
+    { client identifier (may be overridden) }
+    property UserAgent: string read FUserAgent write FUserAgent;
+    { if true, we'll request gzip encoding }
+    property AcceptGzipEncoding: Boolean read FAcceptGzip write FAcceptGzip;
+    { if at least 0, encode request using gzip if it exceeds this threshold;
+      note that many servers will get confused, so only use it if you know
+      that they can decode such a request }
+    property EncodeThreshold: Integer read FEncodeThreshold
+      write FEncodeThreshold;
+    property OnVerbose: THTTPDebugEvent read FOnVerbose write FOnVerbose;
+  end;
+
+  { Handles an HTTPS transaction to an XML-RPC server. The context stays the
+    caller's; nil for the default. }
+  TXmlRpcSafeTransport = class(TXmlRpcTransport)
+  private
+    FContext: TSSLContext;
+  protected
+    function NewConnection(const Host: string): THTTPConnection; override;
+  public
+    constructor Create(UseDateTime: Boolean = False;
+      UseBuiltinTypes: Boolean = False; const Headers: TXmlRpcHeaders = nil;
+      Context: TSSLContext = nil);
   end;
 
   TXmlRpcServerProxy = class;
 
-  TXmlRpcMethod = class
+  { some magic to bind an XML-RPC method to an RPC server; supports "nested"
+    methods (e.g. examples.getStateName) }
+  TXmlRpcMethod = record
   private
     FProxy: TXmlRpcServerProxy;
     FName: string;
+    function GetMethod(const AName: string): TXmlRpcMethod;
   public
-    constructor Create(P: TXmlRpcServerProxy;
-      const AName: string);
-    function Method(const AName: string): TXmlRpcMethod;
-    function Call(const Args: TXmlRpcValueArray): TXmlRpcValueArray;
+    function Call(const Args: array of TXmlRpcValue): TXmlRpcValue;
     property Name: string read FName;
+    property Methods[const AName: string]: TXmlRpcMethod read GetMethod;
+      default;
   end;
 
+  { A virtual connection to an XML-RPC server. The standard ServerProxy
+    uses TXmlRpcTransport for http and TXmlRpcSafeTransport for https; a
+    transport that is passed in stays the caller's. }
   TXmlRpcServerProxy = class
   private
     FTransport: TXmlRpcTransport;
-    FOwnTransport: Boolean;
+    FOwnsTransport: Boolean;
     FHost, FHandler, FEncoding: string;
-    FAllowNone: Boolean;
-    FUseDateTime, FUseBuiltinTypes: Boolean;
-    FExtraHeaders: TStringArray;
-    function DoRequest(const AMethodName: string;
-      const Params: TXmlRpcValueArray): TXmlRpcValueArray;
+    FVerbose, FAllowNone: Boolean;
+    function GetMethod(const Name: string): TXmlRpcMethod;
   public
-    constructor Create(const Uri: string;
-      Transport: TXmlRpcTransport = nil;
-      const Encoding: string = '';
-      AllowNone: Boolean = False;
-      UseDateTime: Boolean = False;
-      UseBuiltinTypes: Boolean = False;
-      const ExtraHeaders: TStringArray = nil);
+    constructor Create(const Uri: string; ATransport: TXmlRpcTransport = nil;
+      const Encoding: string = ''; Verbose: Boolean = False;
+      AllowNone: Boolean = False; UseDateTime: Boolean = False;
+      UseBuiltinTypes: Boolean = False; const Headers: TXmlRpcHeaders = nil;
+      Context: TSSLContext = nil);
     destructor Destroy; override;
+    { call a method on the remote server }
+    function Request(const Name: string;
+      const Params: array of TXmlRpcValue): TXmlRpcValue; virtual;
+    procedure Close;
+    function Repr: string;
+    property Methods[const Name: string]: TXmlRpcMethod read GetMethod;
+      default;
     property Host: string read FHost;
     property Handler: string read FHandler;
-    property TransportObj: TXmlRpcTransport read FTransport;
-    function Method(const AName: string): TXmlRpcMethod;
-    function CallMethod(const Name: string;
-      const Args: TXmlRpcValueArray): TXmlRpcValueArray;
-    procedure CloseProxy;
-    function ReprStr: string;
+    property Transport: TXmlRpcTransport read FTransport;
   end;
 
-  TXmlRpcMultiCall = class;
-
-  TXmlRpcMultiCallMethod = class
+  { Iterates over the results of a multicall. Exceptions are raised in
+    response to xmlrpc faults. }
+  TXmlRpcMultiCallResult = record
   private
-    FMultiCall: TXmlRpcMultiCall;
-    FName: string;
+    FResults: TXmlRpcValue;
+    function GetItem(I: Integer): TXmlRpcValue;
   public
-    constructor Create(M: TXmlRpcMultiCall;
-      const AName: string);
-    function Method(const AName: string): TXmlRpcMultiCallMethod;
-    function Call(const Args: TXmlRpcValueArray): TXmlRpcValueArray;
-    property Name: string read FName;
+    function Count: Integer;
+    property Items[I: Integer]: TXmlRpcValue read GetItem; default;
   end;
 
+  { boxcars calls: Multi.Add for each, then Execute sends them all as one
+    system.multicall }
   TXmlRpcMultiCall = class
   private
     FProxy: TXmlRpcServerProxy;
-    FNames: TStringArray;
-    FArgsList: array of TXmlRpcValueArray;
+    FCalls: TXmlRpcValueArray;
   public
-    constructor Create(P: TXmlRpcServerProxy);
-    function Method(const AName: string): TXmlRpcMultiCallMethod;
-    procedure AddRecordedCall(const Name: string;
-      const Args: TXmlRpcValueArray);
-    function Execute: TXmlRpcValueArray;
+    constructor Create(Proxy: TXmlRpcServerProxy);
+    procedure Add(const Name: string; const Args: array of TXmlRpcValue);
+    function Execute: TXmlRpcMultiCallResult;
   end;
-
-function XmlRpcMultiCallItem(const Results: TXmlRpcValueArray;
-  I: Integer): TXmlRpcValue;
 
 implementation
 
 uses
-  BigNum, Codecs;
+  Math, StrUtils, zlib, Codecs, Binascii, StringX, Json, Csv, DateTimeX,
+  DecimalX, GzipX, SocketX, UrlParser;
+
+{ ---- small texts ---- }
+
+function RawToBytes(const S: RawByteString): TByteArray;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  if S <> '' then
+    Move(S[1], Result[0], Length(S));
+end;
+
+function BytesToRaw(const B: TByteArray): RawByteString;
+begin
+  Result := '';
+  SetLength(Result, Length(B));
+  if B <> nil then
+    Move(B[0], Result[1], Length(B));
+end;
+
+{ the length of the white space character of str.strip() at S[I], or 0.
+  Those from FS to US are none to int(). }
+function SpaceLength(const S: string; I: Integer): Integer;
+var
+  Cp: Integer;
+begin
+  Result := 0;
+  case S[I] of
+    #9..#13, #28..#32: Result := 1;
+    #$C2:
+      if (I < Length(S)) and (S[I + 1] in [#$85, #$A0]) then
+        Result := 2;
+    #$E1..#$E3:
+      if I + 2 <= Length(S) then
+      begin
+        Cp := (Ord(S[I]) and $F) shl 12 or (Ord(S[I + 1]) and $3F) shl 6 or
+          (Ord(S[I + 2]) and $3F);
+        case Cp of
+          $1680, $2000..$200A, $2028, $2029, $202F, $205F, $3000:
+            Result := 3;
+        end;
+      end;
+  end;
+end;
+
+function Strip(const S: string; ForInt: Boolean = False): string;
+
+  function LengthAt(I: Integer): Integer;
+  begin
+    if ForInt and (S[I] in [#28..#31]) then
+      Result := 0
+    else
+      Result := SpaceLength(S, I);
+  end;
+
+var
+  I, J, K: Integer;
+begin
+  I := 1;
+  while (I <= Length(S)) and (LengthAt(I) > 0) do
+    Inc(I, LengthAt(I));
+  J := Length(S);
+  while J >= I do
+  begin
+    K := J;
+    while (K > I) and (Ord(S[K]) and $C0 = $80) do
+      Dec(K);
+    if (LengthAt(K) = 0) or (K + LengthAt(K) - 1 <> J) then
+      Break;
+    J := K - 1;
+  end;
+  Result := Copy(S, I, J - I + 1);
+end;
 
 { ---- exceptions ---- }
 
-constructor EXmlRpcResponseError.Create(const Msg: string = '');
+constructor EXmlRpcError.CreateError(const Msg: string);
+var
+  Name: string;
 begin
-  inherited Create('');
+  Name := PyName;
+  Name := Copy(Name, RPos('.', Name) + 1, MaxInt);
   if Msg = '' then
-    Message := 'ResponseError()'
+    inherited Create(Name + '()')
   else
-    Message := Format('ResponseError(%s)',
-      [PythonReprStr(Msg)]);
+    inherited Create(Name + '(' + PythonReprStr(Msg) + ')');
+end;
+
+function EXmlRpcError.PyName: string;
+begin
+  Result := 'xmlrpc.client.Error';
 end;
 
 constructor EXmlRpcProtocolError.Create(const AUrl: string;
-  AErrCode: Integer;
-  const AErrMsg, AHeaders: string);
+  AErrCode: Integer; const AErrMsg: string; const AHeaders: TXmlRpcHeaders);
 begin
-  inherited Create('');
+  inherited Create('<ProtocolError for ' + AUrl + ': ' + IntToStr(AErrCode) +
+    ' ' + AErrMsg + '>');
   Url := AUrl;
   ErrCode := AErrCode;
   ErrMsg := AErrMsg;
   Headers := AHeaders;
-  Message := ReprStr;
 end;
 
-function EXmlRpcProtocolError.ReprStr: string;
+function EXmlRpcProtocolError.PyName: string;
 begin
-  Result := Format('<ProtocolError for %s: %d %s>',
-    [Url, ErrCode, ErrMsg]);
+  Result := 'xmlrpc.client.ProtocolError';
 end;
 
-constructor EXmlRpcFault.Create(const ACode, AStr: string;
-  AIsInt: Boolean = True);
+function EXmlRpcResponseError.PyName: string;
 begin
-  inherited Create('');
+  Result := 'xmlrpc.client.ResponseError';
+end;
+
+constructor EXmlRpcFault.Create(ACode: Int64; const AText: string);
+var
+  C, T: TXmlRpcValue;
+begin
+  C := XrMkInt(ACode);
+  T := XrMkStr(AText);
+  Create(C, T);
+end;
+
+constructor EXmlRpcFault.Create(const ACode, AText: TXmlRpcValue);
+begin
+  inherited Create('<Fault ' + XrToStr(ACode) + ': ' + XrRepr(AText) + '>');
   FaultCode := ACode;
-  FaultCodeIsInt := AIsInt;
-  FaultString := AStr;
-  Message := ReprStr;
+  FaultString := AText;
 end;
 
-function EXmlRpcFault.ReprStr: string;
+function EXmlRpcFault.PyName: string;
 begin
-  Result := Format('<Fault %s: %s>',
-    [FaultCode, PythonReprStr(FaultString)]);
+  Result := 'xmlrpc.client.Fault';
 end;
 
-{ ---- value constructors ---- }
-
-function BlankXr(K: TXmlRpcValueKind): TXmlRpcValue;
+function EXmlRpcEncodeError.PyName: string;
 begin
-  Result.Kind := K;
-  Result.BoolValue := False;
-  Result.IntValue := '';
-  Result.FloatValue := 0;
-  Result.StrValue := '';
-  Result.BytesValue := nil;
-  Result.Items := nil;
-  Result.StructKeys := nil;
-  Result.StructValues := nil;
-  Result.DateTimeValue := '';
-  Result.DecimalValue := '';
-  Result.DTYear := 0;
-  Result.DTMonth := 0;
-  Result.DTDay := 0;
-  Result.DTHour := 0;
-  Result.DTMinute := 0;
-  Result.DTSecond := 0;
+  Result := 'UnicodeEncodeError';
+end;
+
+function EXmlRpcBinasciiError.PyName: string;
+begin
+  Result := 'binascii.Error';
+end;
+
+function EXmlRpcBadGzipFile.PyName: string;
+begin
+  Result := 'gzip.BadGzipFile';
+end;
+
+function EXmlRpcZlibError.PyName: string;
+begin
+  Result := 'zlib.error';
+end;
+
+function EXmlRpcInvalidOperation.PyName: string;
+begin
+  Result := 'decimal.InvalidOperation';
+end;
+
+{ ---- values ---- }
+
+function Blank(Kind: TXmlRpcValueKind): TXmlRpcValue;
+begin
+  Result := Default(TXmlRpcValue);
+  Result.Kind := Kind;
+end;
+
+function TXmlRpcValue.AsInt: Int64;
+begin
+  case Kind of
+    xrInt:
+      if not TryStrToInt64(IntValue, Result) then
+        raise EPyOverflowError.Create('int too big to convert');
+    xrBool: Result := Ord(BoolValue);
+  else
+    raise EPyTypeError.Create('''' + XrClassName(Self) +
+      ''' object cannot be interpreted as an integer');
+  end;
+end;
+
+function TXmlRpcValue.AsStr: string;
+begin
+  if Kind <> xrStr then
+    raise EPyTypeError.Create('expected str, not ' + XrClassName(Self));
+  Result := StrValue;
+end;
+
+{ bool(v) }
+function TXmlRpcValue.AsBool: Boolean;
+begin
+  case Kind of
+    xrNone: Result := False;
+    xrBool: Result := BoolValue;
+    xrInt: Result := IntValue <> '0';
+    xrFloat: Result := IsNan(FloatValue) or (FloatValue <> 0);
+    xrStr: Result := StrValue <> '';
+    xrBytes: Result := BytesValue <> nil;
+    xrList: Result := Items <> nil;
+    xrStruct: Result := StructKeys <> nil;
+    xrDecimal: Result := Decimal(DecimalValue).IsTrue;
+  else
+    Result := True;
+  end;
+end;
+
+function TXmlRpcValue.AsFloat: Double;
+begin
+  case Kind of
+    xrFloat: Result := FloatValue;
+    xrBool: Result := Ord(BoolValue);
+    xrInt, xrDecimal: Result := PyFloatFromStr(IntValue + DecimalValue);
+  else
+    raise EPyTypeError.Create('must be real number, not ' +
+      XrClassName(Self));
+  end;
+end;
+
+{ len(v) }
+function TXmlRpcValue.Count: Integer;
+var
+  C: Char;
+begin
+  case Kind of
+    xrList: Result := Length(Items);
+    xrStruct: Result := Length(StructKeys);
+    xrBytes: Result := Length(BytesValue);
+    xrStr:
+      begin
+        Result := 0;
+        for C in StrValue do
+          if Ord(C) and $C0 <> $80 then
+            Inc(Result);
+      end;
+  else
+    raise EPyTypeError.Create('object of type ''' + XrClassName(Self) +
+      ''' has no len()');
+  end;
 end;
 
 function XrMkNone: TXmlRpcValue;
 begin
-  Result := BlankXr(xrNone);
+  Result := Blank(xrNone);
 end;
 
 function XrMkBool(V: Boolean): TXmlRpcValue;
 begin
-  Result := BlankXr(xrBool);
+  Result := Blank(xrBool);
   Result.BoolValue := V;
-end;
-
-function NormalizeDecimalInt(const S: string;
-  out Norm: string): Boolean;
-var
-  T: string;
-  I, Start: Integer;
-  Neg: Boolean;
-begin
-  Result := False;
-  Norm := '';
-  T := S;
-  Neg := False;
-  I := 1;
-  if (System.Length(T) > 0) and
-    ((T[1] = '+') or (T[1] = '-')) then
-  begin
-    Neg := T[1] = '-';
-    I := 2;
-  end;
-  Start := I;
-  while (I <= System.Length(T)) and
-    (T[I] >= '0') and (T[I] <= '9') do
-    Inc(I);
-  if (I - Start) < 1 then
-    Exit;
-  if I <= System.Length(T) then
-    Exit;
-  while (Start < I) and (T[Start] = '0') do
-    Inc(Start);
-  if Start >= I then
-  begin
-    Norm := '0';
-    Result := True;
-    Exit;
-  end;
-  if Neg then
-    Norm := '-' + Copy(T, Start, I - Start)
-  else
-    Norm := Copy(T, Start, I - Start);
-  Result := True;
 end;
 
 function XrMkInt(V: Int64): TXmlRpcValue;
 begin
-  Result := BlankXr(xrInt);
+  Result := Blank(xrInt);
   Result.IntValue := IntToStr(V);
 end;
 
+{ int(text) }
 function XrIntStr(const V: string): TXmlRpcValue;
+const
+  MaxDigits = 4300;
 var
-  N: string;
+  S, Digits: string;
+  I, First: Integer;
+  Negative, WasDigit: Boolean;
+
+  procedure Fail;
+  begin
+    raise EPyValueError.Create('invalid literal for int() with base 10: ' +
+      PythonReprStr(V));
+  end;
+
 begin
-  Result := BlankXr(xrInt);
-  if NormalizeDecimalInt(V, N) then
-    Result.IntValue := N
-  else
-    Result.IntValue := V;
+  S := Strip(V, True);
+  First := 1;
+  Negative := False;
+  if (S <> '') and (S[1] in ['+', '-']) then
+  begin
+    Negative := S[1] = '-';
+    First := 2;
+  end;
+  Digits := '';
+  WasDigit := False;
+  for I := First to Length(S) do
+    if S[I] in ['0'..'9'] then
+    begin
+      Digits := Digits + S[I];
+      WasDigit := True;
+    end
+    else if (S[I] = '_') and WasDigit then
+      WasDigit := False
+    else
+      Fail;
+  if not WasDigit then
+    Fail;
+  if Length(Digits) > MaxDigits then
+    raise EPyValueError.CreateFmt('Exceeds the limit (%d digits) for ' +
+      'integer string conversion: value has %d digits; use ' +
+      'sys.set_int_max_str_digits() to increase the limit',
+      [MaxDigits, Length(Digits)]);
+  I := 1;
+  while (I < Length(Digits)) and (Digits[I] = '0') do
+    Inc(I);
+  Digits := Copy(Digits, I, MaxInt);
+  if Negative and (Digits <> '0') then
+    Digits := '-' + Digits;
+  Result := Blank(xrInt);
+  Result.IntValue := Digits;
 end;
 
 function XrMkFloat(V: Double): TXmlRpcValue;
 begin
-  Result := BlankXr(xrFloat);
+  Result := Blank(xrFloat);
   Result.FloatValue := V;
 end;
 
 function XrMkStr(const V: string): TXmlRpcValue;
 begin
-  Result := BlankXr(xrStr);
+  Result := Blank(xrStr);
   Result.StrValue := V;
-end;
-
-function StrToBytesXr(const S: string): TByteArray;
-var
-  I: Integer;
-begin
-  Result := nil;
-  SetLength(Result, System.Length(S));
-  for I := 1 to System.Length(S) do
-    Result[I - 1] := Byte(S[I]);
-end;
-
-function BytesToStrXr(const B: TByteArray): string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(B) do
-    Result := Result + Chr(B[I]);
 end;
 
 function XrMkBytes(const V: TByteArray): TXmlRpcValue;
 begin
-  Result := BlankXr(xrBytes);
-  Result.BytesValue := System.Copy(V);
+  Result := Blank(xrBytes);
+  Result.BytesValue := Copy(V);
 end;
 
-function XrBytesStr(const V: string): TXmlRpcValue;
+function XrBytesStr(const V: RawByteString): TXmlRpcValue;
 begin
-  Result := XrMkBytes(StrToBytesXr(V));
+  Result := Blank(xrBytes);
+  Result.BytesValue := RawToBytes(V);
 end;
 
 function XrMkList: TXmlRpcValue;
 begin
-  Result := BlankXr(xrList);
+  Result := Blank(xrList);
+end;
+
+function XrMkList(const Items: array of TXmlRpcValue): TXmlRpcValue;
+var
+  I: Integer;
+begin
+  Result := Blank(xrList);
+  SetLength(Result.Items, Length(Items));
+  for I := 0 to High(Items) do
+    Result.Items[I] := Items[I];
 end;
 
 function XrMkStruct: TXmlRpcValue;
 begin
-  Result := BlankXr(xrStruct);
+  Result := Blank(xrStruct);
+end;
+
+function XrMkStruct(const Keys: array of string;
+  const Values: array of TXmlRpcValue): TXmlRpcValue;
+var
+  I: Integer;
+begin
+  Result := Blank(xrStruct);
+  for I := 0 to High(Keys) do
+    XrStructSet(Result, Keys[I], Values[I]);
 end;
 
 function XrDateTimeStr(const V: string): TXmlRpcValue;
 begin
-  Result := BlankXr(xrDateTime);
+  Result := Blank(xrDateTime);
   Result.DateTimeValue := V;
 end;
 
-function XrMkBinary(const V: TByteArray): TXmlRpcValue;
+function DateTimeText(const D: TXmlRpcValue): string;
 begin
-  Result := BlankXr(xrBinary);
-  Result.BytesValue := System.Copy(V);
+  Result := Format('%.4d%.2d%.2dT%.2d:%.2d:%.2d', [D.DTYear, D.DTMonth,
+    D.DTDay, D.DTHour, D.DTMinute, D.DTSecond]);
 end;
 
-function XrDecimalStr(const V: string): TXmlRpcValue;
+function FromDateTimeRec(const D: TDateTimeRec): TXmlRpcValue;
 begin
-  Result := BlankXr(xrDecimal);
-  Result.DecimalValue := V;
+  Result := XrMkDateTimeObj(D.Date.Year, D.Date.Month, D.Date.Day,
+    D.Time.Hour, D.Time.Minute, D.Time.Second);
+end;
+
+type
+  { struct tm }
+  TTmRec = record
+    Sec, Min, Hour, MDay, Mon, Year, WDay, YDay, IsDst: LongInt;
+  end;
+  PTmRec = ^TTmRec;
+
+{ The C runtime's localtime, as CPython's time.localtime uses: libc on
+  Unix, the MSVC runtime's 64-bit form on Windows (same struct tm). }
+{$IFDEF WINDOWS}
+function c_localtime(Timer: PInt64): PTmRec;
+  cdecl; external 'msvcrt.dll' name '_localtime64';
+{$ELSE}
+function c_localtime(Timer: PInt64): PTmRec;
+  cdecl; external 'c' name 'localtime';
+{$ENDIF}
+
+function XrMkDateTime(Seconds: Double): TXmlRpcValue;
+var
+  T: TDateTimeRec;
+  Whole: Int64;
+  Tm: PTmRec;
+begin
+  if Seconds = 0 then
+  begin
+    T := DateTimeNow;
+    Result := FromDateTimeRec(T);
+  end
+  else
+  begin
+    Whole := Floor64(Seconds);
+    Tm := c_localtime(@Whole);
+    if Tm = nil then
+      raise EPyOverflowError.Create('localtime argument out of range');
+    Result := XrMkDateTimeObj(Tm^.Year + 1900, Tm^.Mon + 1, Tm^.MDay,
+      Tm^.Hour, Tm^.Min, Tm^.Sec);
+  end;
+  Result := XrDateTimeStr(DateTimeText(Result));
 end;
 
 function XrMkDateTimeObj(Y, Mo, D, H, Mi, S: Integer): TXmlRpcValue;
 begin
-  Result := BlankXr(xrDateTimeObj);
+  Result := Blank(xrDateTimeObj);
   Result.DTYear := Y;
   Result.DTMonth := Mo;
   Result.DTDay := D;
@@ -496,39 +865,55 @@ begin
   Result.DTSecond := S;
 end;
 
-procedure XrListAppend(var V: TXmlRpcValue;
-  const Item: TXmlRpcValue);
+function XrMkBinary(const V: TByteArray): TXmlRpcValue;
 begin
-  SetLength(V.Items, System.Length(V.Items) + 1);
+  Result := Blank(xrBinary);
+  Result.BytesValue := Copy(V);
+end;
+
+function XrDecimalStr(const V: string): TXmlRpcValue;
+begin
+  Result := Blank(xrDecimal);
+  try
+    Result.DecimalValue := Decimal(V).ToString;
+  except
+    on EDecimalSignal do
+      raise EXmlRpcInvalidOperation.Create(
+        '[<class ''decimal.ConversionSyntax''>]');
+  end;
+end;
+
+procedure XrListAppend(var V: TXmlRpcValue; const Item: TXmlRpcValue);
+begin
+  SetLength(V.Items, Length(V.Items) + 1);
   V.Items[High(V.Items)] := Item;
 end;
 
-procedure XrStructSet(var V: TXmlRpcValue;
-  const Key: string; const Val: TXmlRpcValue);
+procedure XrStructSet(var V: TXmlRpcValue; const Key: string;
+  const Val: TXmlRpcValue);
 var
-  I: Integer;
+  I, N: Integer;
 begin
-  for I := 0 to High(V.StructKeys) do
+  N := Length(V.StructKeys);
+  for I := 0 to N - 1 do
     if V.StructKeys[I] = Key then
     begin
       V.StructValues[I] := Val;
       Exit;
     end;
-  SetLength(V.StructKeys, System.Length(V.StructKeys) + 1);
-  SetLength(V.StructValues, System.Length(V.StructValues) + 1);
-  V.StructKeys[High(V.StructKeys)] := Key;
-  V.StructValues[High(V.StructValues)] := Val;
+  SetLength(V.StructKeys, N + 1);
+  SetLength(V.StructValues, N + 1);
+  V.StructKeys[N] := Key;
+  V.StructValues[N] := Val;
 end;
 
-function XrStructGet(const V: TXmlRpcValue;
-  const Key: string; out Val: TXmlRpcValue): Boolean;
+function XrStructGet(const V: TXmlRpcValue; const Key: string;
+  out Val: TXmlRpcValue): Boolean;
 var
   I: Integer;
 begin
   Result := False;
   Val := XrMkNone;
-  if V.Kind <> xrStruct then
-    Exit;
   for I := 0 to High(V.StructKeys) do
     if V.StructKeys[I] = Key then
     begin
@@ -537,518 +922,450 @@ begin
     end;
 end;
 
-function XrTypeName(const V: TXmlRpcValue): string;
+function XrStructItem(const V: TXmlRpcValue; const Key: string):
+  TXmlRpcValue;
 begin
   case V.Kind of
-    xrNone: Result := '<class ''NoneType''>';
-    xrBool: Result := '<class ''bool''>';
-    xrInt: Result := '<class ''int''>';
-    xrFloat: Result := '<class ''float''>';
-    xrStr: Result := '<class ''str''>';
-    xrBytes: Result := '<class ''bytes''>';
-    xrList: Result := '<class ''list''>';
-    xrStruct: Result := '<class ''dict''>';
-    xrDateTime: Result := '<class ''xmlrpc.client.DateTime''>';
-    xrDateTimeObj: Result := '<class ''datetime.datetime''>';
-    xrBinary: Result := '<class ''xmlrpc.client.Binary''>';
-    xrDecimal: Result := '<class ''decimal.Decimal''>';
+    xrStruct:
+      if not XrStructGet(V, Key, Result) then
+        raise EPyKeyError.Create(PythonReprStr(Key));
+    xrList: raise EPyTypeError.Create('list indices must be integers or ' +
+      'slices, not str');
+    xrStr: raise EPyTypeError.Create('string indices must be integers, ' +
+      'not ''str''');
+    xrBytes: raise EPyTypeError.Create('byte indices must be integers or ' +
+      'slices, not str');
   else
-    Result := '<class ''object''>';
+    raise EPyTypeError.Create('''' + XrClassName(V) +
+      ''' object is not subscriptable');
   end;
 end;
 
-function XmlRpcEscape(const S: string): string;
+function XrItems(const V: TXmlRpcValue): TXmlRpcValueArray;
 var
   I: Integer;
 begin
-  Result := '';
-  for I := 1 to System.Length(S) do
+  Result := nil;
+  SetLength(Result, Length(V.Items));
+  for I := 0 to High(V.Items) do
+    Result[I] := V.Items[I];
+end;
+
+function XrClassName(const V: TXmlRpcValue): string;
+const
+  Names: array[TXmlRpcValueKind] of string = ('NoneType', 'bool', 'int',
+    'float', 'str', 'bytes', 'list', 'dict', 'DateTime',
+    'datetime.datetime', 'Binary', 'decimal.Decimal');
+begin
+  Result := Names[V.Kind];
+end;
+
+function XrTypeName(const V: TXmlRpcValue): string;
+begin
+  Result := XrClassName(V);
+  if V.Kind in [xrDateTime, xrBinary] then
+    Result := 'xmlrpc.client.' + Result;
+  Result := '<class ''' + Result + '''>';
+end;
+
+function XrRepr(const V: TXmlRpcValue): string;
+var
+  I: Integer;
+begin
+  case V.Kind of
+    xrNone: Result := 'None';
+    xrBool: Result := BoolToStr(V.BoolValue, 'True', 'False');
+    xrInt: Result := V.IntValue;
+    xrFloat: Result := PythonFloatRepr(V.FloatValue);
+    xrStr: Result := PythonReprStr(V.StrValue);
+    xrBytes: Result := PythonReprBytes(BytesToRaw(V.BytesValue));
+    xrDateTime:
+      Result := '<DateTime ' + PythonReprStr(V.DateTimeValue) + '>';
+    xrBinary: Result := '<xmlrpc.client.Binary object>';
+    xrDecimal: Result := 'Decimal(''' + V.DecimalValue + ''')';
+    xrDateTimeObj:
+      begin
+        Result := Format('datetime.datetime(%d, %d, %d, %d, %d', [V.DTYear,
+          V.DTMonth, V.DTDay, V.DTHour, V.DTMinute]);
+        if V.DTSecond <> 0 then
+          Result := Result + ', ' + IntToStr(V.DTSecond);
+        Result := Result + ')';
+      end;
+    xrList:
+      begin
+        Result := '[';
+        for I := 0 to High(V.Items) do
+        begin
+          if I > 0 then
+            Result := Result + ', ';
+          Result := Result + XrRepr(V.Items[I]);
+        end;
+        Result := Result + ']';
+      end;
+  else
+    Result := '{';
+    for I := 0 to High(V.StructKeys) do
+    begin
+      if I > 0 then
+        Result := Result + ', ';
+      Result := Result + PythonReprStr(V.StructKeys[I]) + ': ' +
+        XrRepr(V.StructValues[I]);
+    end;
+    Result := Result + '}';
+  end;
+end;
+
+function XrToStr(const V: TXmlRpcValue): string;
+var
+  I: Integer;
+begin
+  case V.Kind of
+    xrStr: Result := V.StrValue;
+    xrDateTime: Result := V.DateTimeValue;
+    xrDecimal: Result := V.DecimalValue;
+    xrBinary:
+      begin
+        Result := '';
+        for I := 0 to High(V.BytesValue) do
+          if V.BytesValue[I] < $80 then
+            Result := Result + Chr(V.BytesValue[I])
+          else
+            Result := Result + Chr($C0 or (V.BytesValue[I] shr 6)) +
+              Chr($80 or (V.BytesValue[I] and $3F));
+      end;
+    xrDateTimeObj:
+      Result := Format('%.4d-%.2d-%.2d %.2d:%.2d:%.2d', [V.DTYear,
+        V.DTMonth, V.DTDay, V.DTHour, V.DTMinute, V.DTSecond]);
+  else
+    Result := XrRepr(V);
+  end;
+end;
+
+function XrHeader(const Name, Value: string): TXmlRpcHeader;
+begin
+  Result.Name := Name;
+  Result.Value := Value;
+end;
+
+const
+  NumberKinds = [xrBool, xrInt, xrFloat, xrDecimal];
+
+function SameNumber(const A, B: TXmlRpcValue): Boolean;
+
+  function Exact(const V: TXmlRpcValue): TDecimal;
   begin
-    case S[I] of
-      '&': Result := Result + '&amp;';
-      '<': Result := Result + '&lt;';
-      '>': Result := Result + '&gt;';
+    case V.Kind of
+      xrBool: Result := Decimal(Int64(Ord(V.BoolValue)));
+      xrFloat: Result := DecimalFromFloat(V.FloatValue);
     else
-      Result := Result + S[I];
+      Result := Decimal(V.IntValue + V.DecimalValue);
     end;
   end;
-end;
 
-function Pad2(V: Integer): string;
-begin
-  Result := Chr(48 + (V div 10) mod 10) +
-    Chr(48 + V mod 10);
-end;
-
-function Pad4(V: Integer): string;
-begin
-  Result := Chr(48 + (V div 1000) mod 10) +
-    Chr(48 + (V div 100) mod 10) +
-    Chr(48 + (V div 10) mod 10) + Chr(48 + V mod 10);
-end;
-
-function XmlRpcDateTimeFormat(const V: TXmlRpcValue): string;
-begin
-  if V.Kind = xrDateTimeObj then
-    Result := Pad4(V.DTYear) + Pad2(V.DTMonth) +
-      Pad2(V.DTDay) + 'T' + Pad2(V.DTHour) + ':' +
-      Pad2(V.DTMinute) + ':' + Pad2(V.DTSecond)
-  else if V.Kind = xrDateTime then
-    Result := V.DateTimeValue
-  else
-    Result := '';
-end;
-
-function XmlRpcDateTimeFromTuple(Y, Mo, D, H, Mi, S: Integer): string;
-begin
-  Result := Pad4(Y) + Pad2(Mo) + Pad2(D) + 'T' +
-    Pad2(H) + ':' + Pad2(Mi) + ':' + Pad2(S);
-end;
-
-function DigitsAt(const S: string; Start, Count: Integer;
-  out V: Integer): Boolean;
 var
-  I: Integer;
+  X, Y: TDecimal;
 begin
-  Result := False;
-  V := 0;
-  if Start + Count - 1 > System.Length(S) then
-    Exit;
-  for I := Start to Start + Count - 1 do
-  begin
-    if (S[I] < '0') or (S[I] > '9') then
-      Exit;
-    V := V * 10 + (Ord(S[I]) - 48);
-  end;
-  Result := True;
+  if (A.Kind = xrInt) and (B.Kind = xrInt) then
+    Exit(A.IntValue = B.IntValue);
+  X := Exact(A);
+  Y := Exact(B);
+  Result := (X.IsNaNCode = 0) and (Y.IsNaNCode = 0) and (X.Cmp(Y) = 0);
 end;
 
-function XmlRpcDateTimeParse(const S: string;
-  var Y, Mo, D, H, Mi, Sec: Integer): Boolean;
+function SameBytes(const A, B: TByteArray): Boolean;
 begin
-  Result := False;
-  Y := 0; Mo := 0; D := 0; H := 0; Mi := 0; Sec := 0;
-  if System.Length(S) <> 17 then
-    Exit;
-  if (S[9] <> 'T') or (S[12] <> ':') or (S[15] <> ':') then
-    Exit;
-  Result := DigitsAt(S, 1, 4, Y) and DigitsAt(S, 5, 2, Mo) and
-    DigitsAt(S, 7, 2, D) and DigitsAt(S, 10, 2, H) and
-    DigitsAt(S, 13, 2, Mi) and DigitsAt(S, 16, 2, Sec);
-end;
-
-procedure XrDateTimeCheck(const S: string;
-  out Y, Mo, D, H, Mi, Sec: Integer);
-begin
-  if not XmlRpcDateTimeParse(S, Y, Mo, D, H, Mi, Sec) then
-    raise EXmlRpcValueError.Create(Format(
-      'time data %s does not match format ''%%Y%%m%%dT%%H:%%M:%%S''',
-      [PythonReprStr(S)]));
-end;
-
-function XmlRpcDateTimeCompare(const A, B: TXmlRpcValue): Integer;
-var
-  SA, SB: string;
-begin
-  SA := XmlRpcDateTimeFormat(A);
-  SB := XmlRpcDateTimeFormat(B);
-  if B.Kind = xrStr then
-    SB := B.StrValue;
-  if A.Kind = xrStr then
-    SA := A.StrValue;
-  if SA < SB then
-    Result := -1
-  else if SA > SB then
-    Result := 1
-  else
-    Result := 0;
-end;
-
-function XmlRpcBinaryStr(const V: TXmlRpcValue): string;
-begin
-  if V.Kind = xrBinary then
-    Result := BytesToStrXr(V.BytesValue)
-  else if V.Kind = xrBytes then
-    Result := BytesToStrXr(V.BytesValue)
-  else
-    Result := '';
+  Result := (Length(A) = Length(B)) and
+    ((A = nil) or (CompareByte(A[0], B[0], Length(A)) = 0));
 end;
 
 function XrEqual(const A, B: TXmlRpcValue): Boolean;
 var
   I: Integer;
+  V: TXmlRpcValue;
 begin
-  if (A.Kind = xrDateTime) and (B.Kind = xrDateTimeObj) then
-    Exit(XmlRpcDateTimeCompare(A, B) = 0);
-  if (B.Kind = xrDateTime) and (A.Kind = xrDateTimeObj) then
-    Exit(XmlRpcDateTimeCompare(A, B) = 0);
-  if ((A.Kind = xrBytes) or (A.Kind = xrBinary)) and
-    ((B.Kind = xrBytes) or (B.Kind = xrBinary)) then
-  begin
-    if System.Length(A.BytesValue) <>
-      System.Length(B.BytesValue) then
-      Exit(False);
-    for I := 0 to High(A.BytesValue) do
-      if A.BytesValue[I] <> B.BytesValue[I] then
-        Exit(False);
-    Exit(True);
-  end;
-  if A.Kind <> B.Kind then
-    Exit(False);
+  if (A.Kind in NumberKinds) and (B.Kind in NumberKinds) then
+    Exit(SameNumber(A, B));
+  { the wrappers compare with what they wrap }
+  if (A.Kind in [xrBytes, xrBinary]) and (B.Kind in [xrBytes, xrBinary]) then
+    Exit(SameBytes(A.BytesValue, B.BytesValue));
+  if (A.Kind = xrDateTime) and (B.Kind in [xrStr, xrDateTimeObj]) or
+    (B.Kind = xrDateTime) and (A.Kind in [xrStr, xrDateTimeObj]) then
+    Exit(XrDateTimeCompare(A, B) = 0);
+  Result := A.Kind = B.Kind;
+  if not Result then
+    Exit;
   case A.Kind of
-    xrNone: Result := True;
-    xrBool: Result := A.BoolValue = B.BoolValue;
-    xrInt: Result := A.IntValue = B.IntValue;
-    xrFloat: Result := A.FloatValue = B.FloatValue;
     xrStr: Result := A.StrValue = B.StrValue;
-    xrBytes, xrBinary:
-      begin
-        if System.Length(A.BytesValue) <>
-          System.Length(B.BytesValue) then
-          Exit(False);
-        for I := 0 to High(A.BytesValue) do
-          if A.BytesValue[I] <> B.BytesValue[I] then
-            Exit(False);
-        Result := True;
-      end;
+    xrDateTime: Result := A.DateTimeValue = B.DateTimeValue;
+    xrDateTimeObj: Result := DateTimeText(A) = DateTimeText(B);
     xrList:
       begin
-        if System.Length(A.Items) <>
-          System.Length(B.Items) then
+        if Length(A.Items) <> Length(B.Items) then
           Exit(False);
         for I := 0 to High(A.Items) do
           if not XrEqual(A.Items[I], B.Items[I]) then
             Exit(False);
-        Result := True;
       end;
     xrStruct:
       begin
-        if System.Length(A.StructKeys) <>
-          System.Length(B.StructKeys) then
+        if Length(A.StructKeys) <> Length(B.StructKeys) then
           Exit(False);
         for I := 0 to High(A.StructKeys) do
-        begin
-          if B.StructKeys[I] <> A.StructKeys[I] then
+          if not XrStructGet(B, A.StructKeys[I], V) or
+            not XrEqual(A.StructValues[I], V) then
             Exit(False);
-          if not XrEqual(A.StructValues[I],
-            B.StructValues[I]) then
-            Exit(False);
-        end;
-        Result := True;
       end;
-    xrDateTime: Result := A.DateTimeValue = B.DateTimeValue;
-    xrDecimal: Result := A.DecimalValue = B.DecimalValue;
-    xrDateTimeObj:
-      Result := XmlRpcDateTimeFormat(A) =
-        XmlRpcDateTimeFormat(B);
-  else
-    Result := False;
   end;
 end;
 
-{ ---- TPickleValue conversions (veneer) ---- }
+function XrDateTimeCompare(const A, B: TXmlRpcValue; const Op: string):
+  Integer;
 
-function PickleKindName(K: TPickleKind): string;
-begin
-  case K of
-    pkNone: Result := 'NoneType';
-    pkBool: Result := 'bool';
-    pkInt: Result := 'int';
-    pkFloat: Result := 'float';
-    pkStr: Result := 'str';
-    pkBytes: Result := 'bytes';
-    pkByteArray: Result := 'bytearray';
-    pkList: Result := 'list';
-    pkTuple: Result := 'tuple';
-    pkDict: Result := 'dict';
-    pkSet: Result := 'set';
-    pkFrozenSet: Result := 'frozenset';
-    pkDateTime: Result := 'datetime.datetime';
-    pkTimedelta: Result := 'datetime.timedelta';
-    pkGlobal: Result := 'global';
-    pkTZOffset: Result := 'tzoffset';
-  else
-    Result := 'object';
+  function TextOf(const V: TXmlRpcValue): string;
+  begin
+    case V.Kind of
+      xrDateTime: Result := V.DateTimeValue;
+      xrDateTimeObj: Result := DateTimeText(V);
+      xrStr: Result := V.StrValue;
+    else
+      raise EPyTypeError.Create('''' + Op + ''' not supported between ' +
+        'instances of ''' + XrClassName(A) + ''' and ''' + XrClassName(B) +
+        '''');
+    end;
   end;
-end;
 
-function XmlRpcFromPickle(const P: TPickleValue): TXmlRpcValue;
 var
-  I: Integer;
+  S, T: string;
 begin
-  case P.Kind of
-    pkNone: Result := XrMkNone;
-    pkBool: Result := XrMkBool(P.BoolValue);
-    pkInt:
-      begin
-        Result := BlankXr(xrInt);
-        Result.IntValue := BigToString(P.IntValue);
-      end;
-    pkFloat: Result := XrMkFloat(P.FloatValue);
-    pkStr: Result := XrMkStr(P.StringValue);
-    pkBytes, pkByteArray: Result := XrMkBytes(P.DataValue);
-    pkList, pkTuple:
-      begin
-        Result := XrMkList;
-        for I := 0 to High(P.Items) do
-          XrListAppend(Result, XmlRpcFromPickle(P.Items[I]));
-      end;
-    pkDict:
-      begin
-        Result := XrMkStruct;
-        for I := 0 to High(P.Keys) do
-        begin
-          if P.Keys[I].Kind <> pkStr then
-            raise EXmlRpcTypeError.Create(
-              'dictionary key must be string');
-          XrStructSet(Result, P.Keys[I].StringValue,
-            XmlRpcFromPickle(P.DictValues[I]));
-        end;
-      end;
-    pkDateTime:
-      if P.DTHasTZ then
-        raise EXmlRpcTypeError.Create(
-          'cannot marshal <class ''datetime.datetime''> objects')
-      else
-        Result := XrMkDateTimeObj(P.DTYear, P.DTMonth, P.DTDay,
-          P.DTHour, P.DTMinute, P.DTSecond);
-  else
-    raise EXmlRpcTypeError.Create(Format(
-      'cannot marshal <class ''%s''> objects',
-      [PickleKindName(P.Kind)]));
+  S := TextOf(A);
+  T := TextOf(B);
+  Result := CompareStr(S, T);
+end;
+
+{ datetime.strptime(text, "%Y%m%dT%H:%M:%S") }
+function ParseDateTime(const Text: string): TXmlRpcValue;
+begin
+  try
+    Result := FromDateTimeRec(DateTimeParse(Text, '%Y%m%dT%H:%M:%S'));
+  except
+    on E: DateTimeX.EDateTimeError do
+      raise EPyValueError.Create(E.Message);
   end;
 end;
 
-function XmlRpcToPickle(const V: TXmlRpcValue): TPickleValue;
-var
-  I: Integer;
-  Y, Mo, D, H, Mi, Sec: Integer;
+function XrDateTimeTuple(const V: TXmlRpcValue): TXmlRpcValue;
 begin
-  case V.Kind of
-    xrNone: Result := PickleNone;
-    xrBool: Result := PickleBool(V.BoolValue);
-    xrInt:
-      Result := PickleBigInt(BigFromString(V.IntValue));
-    xrFloat: Result := PickleFloat(V.FloatValue);
-    xrStr: Result := PickleStr(V.StrValue);
-    xrBytes: Result := PickleBytes(V.BytesValue);
-    xrBinary: Result := PickleBytes(V.BytesValue);
-    xrList:
-      begin
-        Result := PickleList;
-        for I := 0 to High(V.Items) do
-          PickleListAppend(Result,
-            XmlRpcToPickle(V.Items[I]));
-      end;
-    xrStruct:
-      begin
-        Result := PickleDict;
-        for I := 0 to High(V.StructKeys) do
-          PickleDictSet(Result, PickleStr(V.StructKeys[I]),
-            XmlRpcToPickle(V.StructValues[I]));
-      end;
-    xrDateTime:
-      begin
-        Y := 0; Mo := 0; D := 0; H := 0; Mi := 0; Sec := 0;
-        XrDateTimeCheck(V.DateTimeValue, Y, Mo, D, H, Mi, Sec);
-        Result := PickleDateTime(Y, Mo, D, H, Mi, Sec, 0);
-      end;
-    xrDateTimeObj:
-      Result := PickleDateTime(V.DTYear, V.DTMonth, V.DTDay,
-        V.DTHour, V.DTMinute, V.DTSecond, 0);
-    xrDecimal:
-      Result := PickleStr(V.DecimalValue);
-  else
-    Result := PickleNone;
-  end;
+  Result := ParseDateTime(V.DateTimeValue);
 end;
 
 { ---- Marshaller ---- }
 
-function IntExceedsXmlRpc(const Dec: string): Boolean;
+function XmlRpcEscape(const S: string): string;
 var
-  Digits: string;
-  Neg: Boolean;
-begin
-  Digits := Dec;
-  Neg := False;
-  if (System.Length(Digits) > 0) and (Digits[1] = '-') then
+  I, N: Integer;
+  R: PChar;
+
+  procedure Put(const Text: string);
   begin
-    Neg := True;
-    Digits := Copy(Digits, 2, System.Length(Digits) - 1);
+    Move(Text[1], R^, Length(Text));
+    Inc(R, Length(Text));
   end;
-  if System.Length(Digits) > 10 then
-    Exit(True);
-  if System.Length(Digits) < 10 then
-    Exit(False);
-  if Neg then
-    Result := Digits > '2147483648'
-  else
-    Result := Digits > '2147483647';
-end;
 
-function Base64EncodeBytesText(const Data: TByteArray): string;
-var
-  Enc: TByteArray;
 begin
-  Enc := CodecEncodeBytes(Data, 'base64');
-  Result := BytesToStrXr(Enc);
+  N := 0;
+  for I := 1 to Length(S) do
+    case S[I] of
+      '&': Inc(N, 4);
+      '<', '>': Inc(N, 3);
+    end;
+  if N = 0 then
+    Exit(S);
+  Result := '';
+  SetLength(Result, Length(S) + N);
+  R := PChar(Result);
+  for I := 1 to Length(S) do
+    case S[I] of
+      '&': Put('&amp;');
+      '<': Put('&lt;');
+      '>': Put('&gt;');
+    else
+      R^ := S[I];
+      Inc(R);
+    end;
 end;
 
-procedure DumpValueStr(const V: TXmlRpcValue;
-  var Out: string; AllowNone: Boolean);
+type
+  { collects the text of a packet }
+  TWriter = record
+    Text: string;
+    Used: Integer;
+    AllowNone: Boolean;
+    procedure Write(const S: string);
+    procedure Dump(const V: TXmlRpcValue);
+    function Done: string;
+  end;
+
+procedure TWriter.Write(const S: string);
+begin
+  if S = '' then
+    Exit;
+  if Used + Length(S) > Length(Text) then
+    SetLength(Text, (Used + Length(S)) * 2 + 256);
+  Move(S[1], Text[Used + 1], Length(S));
+  Inc(Used, Length(S));
+end;
+
+function TWriter.Done: string;
+begin
+  Result := Copy(Text, 1, Used);
+end;
+
+{ base64.encodebytes }
+function EncodeBase64(const Data: TByteArray): string;
+const
+  BinSize = 57;
 var
   I: Integer;
-  Enc: string;
+begin
+  Result := '';
+  I := 0;
+  while I < Length(Data) do
+  begin
+    Result := Result + BytesToRaw(B2aBase64(Copy(Data, I, BinSize)));
+    Inc(I, BinSize);
+  end;
+end;
+
+procedure TWriter.Dump(const V: TXmlRpcValue);
+var
+  I: Integer;
 begin
   case V.Kind of
     xrNone:
       begin
         if not AllowNone then
-          raise EXmlRpcTypeError.Create(
-            'cannot marshal None unless allow_none is enabled');
-        Out := Out + '<value><nil/></value>';
+          raise EPyTypeError.Create('cannot marshal None unless allow_none ' +
+            'is enabled');
+        Write('<value><nil/></value>');
       end;
     xrBool:
-      begin
-        Out := Out + '<value><boolean>';
-        if V.BoolValue then
-          Out := Out + '1'
-        else
-          Out := Out + '0';
-        Out := Out + '</boolean></value>' + #10;
-      end;
+      if V.BoolValue then
+        Write('<value><boolean>1</boolean></value>'#10)
+      else
+        Write('<value><boolean>0</boolean></value>'#10);
     xrInt:
       begin
-        if IntExceedsXmlRpc(V.IntValue) then
-          raise EXmlRpcOverflowError.Create(
-            'int exceeds XML-RPC limits');
-        Out := Out + '<value><int>' + V.IntValue +
-          '</int></value>' + #10;
+        if (Length(V.IntValue) > 11) or (V.AsInt > XmlRpcMaxInt) or
+          (V.AsInt < XmlRpcMinInt) then
+          raise EPyOverflowError.Create('int exceeds XML-RPC limits');
+        Write('<value><int>' + V.IntValue + '</int></value>'#10);
       end;
     xrFloat:
-      Out := Out + '<value><double>' +
-        PythonFloatRepr(V.FloatValue) +
-        '</double></value>' + #10;
+      Write('<value><double>' + PythonFloatRepr(V.FloatValue) +
+        '</double></value>'#10);
     xrStr:
-      Out := Out + '<value><string>' +
-        XmlRpcEscape(V.StrValue) + '</string></value>' + #10;
-    xrBytes:
       begin
-        Enc := Base64EncodeBytesText(V.BytesValue);
-        Out := Out + '<value><base64>' + #10 + Enc +
-          '</base64></value>' + #10;
+        Write('<value><string>');
+        Write(XmlRpcEscape(V.StrValue));
+        Write('</string></value>'#10);
       end;
-    xrBinary:
+    xrBytes, xrBinary:
       begin
-        Enc := Base64EncodeBytesText(V.BytesValue);
-        Out := Out + '<value><base64>' + #10 + Enc +
-          '</base64></value>' + #10;
+        Write('<value><base64>'#10);
+        Write(EncodeBase64(V.BytesValue));
+        Write('</base64></value>'#10);
       end;
     xrList:
       begin
-        Out := Out + '<value><array><data>' + #10;
+        Write('<value><array><data>'#10);
         for I := 0 to High(V.Items) do
-          DumpValueStr(V.Items[I], Out, AllowNone);
-        Out := Out + '</data></array></value>' + #10;
+          Dump(V.Items[I]);
+        Write('</data></array></value>'#10);
       end;
     xrStruct:
       begin
-        Out := Out + '<value><struct>' + #10;
+        Write('<value><struct>'#10);
         for I := 0 to High(V.StructKeys) do
         begin
-          Out := Out + '<member>' + #10;
-          Out := Out + '<name>' +
-            XmlRpcEscape(V.StructKeys[I]) + '</name>' + #10;
-          DumpValueStr(V.StructValues[I], Out, AllowNone);
-          Out := Out + '</member>' + #10;
+          Write('<member>'#10'<name>' + XmlRpcEscape(V.StructKeys[I]) +
+            '</name>'#10);
+          Dump(V.StructValues[I]);
+          Write('</member>'#10);
         end;
-        Out := Out + '</struct></value>' + #10;
+        Write('</struct></value>'#10);
       end;
     xrDateTime, xrDateTimeObj:
-      Out := Out + '<value><dateTime.iso8601>' +
-        XmlRpcDateTimeFormat(V) +
-        '</dateTime.iso8601></value>' + #10;
+      begin
+        Write('<value><dateTime.iso8601>');
+        if V.Kind = xrDateTime then
+          Write(V.DateTimeValue)
+        else
+          Write(DateTimeText(V));
+        Write('</dateTime.iso8601></value>'#10);
+      end;
     xrDecimal:
-      raise EXmlRpcTypeError.Create(Format(
-        'cannot marshal %s objects', [XrTypeName(V)]));
+      raise EPyTypeError.Create('cannot marshal ' + XrTypeName(V) +
+        ' objects');
   end;
 end;
 
-
-function XmlRpcDumps(const Params: TXmlRpcValueArray;
-  const MethodName: string = '';
-  MethodResponse: Boolean = False;
-  const Encoding: string = '';
-  AllowNone: Boolean = False): string;
-var
-  Data, EncName: string;
-  I: Integer;
+{ the packet around the parameters or the fault }
+function Wrap(const Data, MethodName: string; MethodResponse: Boolean;
+  const Encoding: string): string;
 begin
-  if MethodResponse and (System.Length(Params) <> 1) then
-    raise EXmlRpcAssertionError.Create(
-      'response tuple must be a singleton');
-  Data := '<params>' + #10;
-  for I := 0 to High(Params) do
-  begin
-    Data := Data + '<param>' + #10;
-    DumpValueStr(Params[I], Data, AllowNone);
-    Data := Data + '</param>' + #10;
-  end;
-  Data := Data + '</params>' + #10;
-  EncName := Encoding;
-  if EncName = '' then
-    EncName := 'utf-8';
+  if (Encoding <> '') and (Encoding <> 'utf-8') then
+    Result := '<?xml version=''1.0'' encoding=''' + Encoding + '''?>'#10
+  else
+    Result := '<?xml version=''1.0''?>'#10; { utf-8 is default }
+  { standard XML-RPC wrappings }
   if MethodName <> '' then
-  begin
-    if EncName <> 'utf-8' then
-      Result := Format(
-        '<?xml version=''1.0'' encoding=''%s''?>' + #10,
-        [EncName])
-    else
-      Result := '<?xml version=''1.0''?>' + #10;
-    Result := Result + '<methodCall>' + #10 +
-      '<methodName>' + MethodName + '</methodName>' + #10 +
-      Data + '</methodCall>' + #10;
-  end
+    Result := Result + '<methodCall>'#10'<methodName>' + MethodName +
+      '</methodName>'#10 + Data + '</methodCall>'#10
   else if MethodResponse then
-  begin
-    if EncName <> 'utf-8' then
-      Result := Format(
-        '<?xml version=''1.0'' encoding=''%s''?>' + #10,
-        [EncName])
-    else
-      Result := '<?xml version=''1.0''?>' + #10;
-    Result := Result + '<methodResponse>' + #10 +
-      Data + '</methodResponse>' + #10;
-  end
+    { a method response, or a fault structure }
+    Result := Result + '<methodResponse>'#10 + Data +
+      '</methodResponse>'#10
   else
     Result := Data;
 end;
 
-function XmlRpcDumpsFault(F: EXmlRpcFault;
-  const Encoding: string = ''): string;
+function XmlRpcDumps(const Params: array of TXmlRpcValue;
+  const MethodName: string; MethodResponse: Boolean; const Encoding: string;
+  AllowNone: Boolean): string;
 var
-  S: TXmlRpcValue;
-  Data, EncName: string;
+  W: TWriter;
+  I: Integer;
 begin
-  S := XrMkStruct;
-  XrStructSet(S, 'faultCode', XrIntStr(F.FaultCode));
-  XrStructSet(S, 'faultString', XrMkStr(F.FaultString));
-  Data := '<fault>' + #10;
-  DumpValueStr(S, Data, False);
-  Data := Data + '</fault>' + #10;
-  EncName := Encoding;
-  if EncName = '' then
-    EncName := 'utf-8';
-  if EncName <> 'utf-8' then
-    Result := Format(
-      '<?xml version=''1.0'' encoding=''%s''?>' + #10,
-      [EncName])
-  else
-    Result := '<?xml version=''1.0''?>' + #10;
-  Result := Result + '<methodResponse>' + #10 +
-    Data + '</methodResponse>' + #10;
+  if MethodResponse and (Length(Params) <> 1) then
+    raise EPyAssertionError.Create('response tuple must be a singleton');
+  W := Default(TWriter);
+  W.AllowNone := AllowNone;
+  W.Write('<params>'#10);
+  for I := 0 to High(Params) do
+  begin
+    W.Write('<param>'#10);
+    W.Dump(Params[I]);
+    W.Write('</param>'#10);
+  end;
+  W.Write('</params>'#10);
+  Result := Wrap(W.Done, MethodName, MethodResponse, Encoding);
+end;
+
+function XmlRpcDumps(Fault: EXmlRpcFault; const MethodName: string;
+  const Encoding: string; AllowNone: Boolean): string;
+var
+  W: TWriter;
+  V: TXmlRpcValue;
+begin
+  W := Default(TWriter);
+  W.AllowNone := AllowNone;
+  V := XrMkStruct;
+  XrStructSet(V, 'faultCode', Fault.FaultCode);
+  XrStructSet(V, 'faultString', Fault.FaultString);
+  W.Write('<fault>'#10);
+  W.Dump(V);
+  W.Write('</fault>'#10);
+  Result := Wrap(W.Done, MethodName, True, Encoding);
 end;
 
 { ---- Unmarshaller ---- }
@@ -1057,755 +1374,923 @@ constructor TXmlRpcUnmarshaller.Create(UseDateTime: Boolean;
   UseBuiltinTypes: Boolean);
 begin
   inherited Create;
-  FTypeSet := False;
-  FTypeIsFault := False;
-  FStack := nil;
-  FMarks := nil;
-  FData := nil;
-  FValue := False;
-  FMethodName := '';
-  FHasMethodName := False;
   FUseDateTime := UseBuiltinTypes or UseDateTime;
   FUseBytes := UseBuiltinTypes;
 end;
 
-procedure TXmlRpcUnmarshaller.AppendVal(const V: TXmlRpcValue);
+procedure TXmlRpcUnmarshaller.Append(const V: TXmlRpcValue);
 begin
-  SetLength(FStack, System.Length(FStack) + 1);
-  FStack[High(FStack)] := V;
+  if FCount = Length(FStack) then
+    SetLength(FStack, FCount * 2 + 8);
+  FStack[FCount] := V;
+  Inc(FCount);
 end;
 
-function TXmlRpcUnmarshaller.NormalizeTag(const Tag: string): string;
+{ return response tuple and target method }
+function TXmlRpcUnmarshaller.Close: TXmlRpcValueArray;
 var
-  P: Integer;
-begin
-  Result := Tag;
-  if (System.Length(Result) > 0) and (Result[1] = '{') then
-  begin
-    P := Pos('}', Result);
-    if P > 0 then
-      Result := Copy(Result, P + 1,
-        System.Length(Result) - P);
-  end;
-  P := Pos(':', Result);
-  if P > 0 then
-    Result := Copy(Result, P + 1, System.Length(Result) - P);
-  { CPython split(':')[-1]: take after last ':' }
-  while Pos(':', Result) > 0 do
-  begin
-    P := Pos(':', Result);
-    Result := Copy(Result, P + 1, System.Length(Result) - P);
-  end;
-end;
-
-function IsDispatchTag(const Tag: string): Boolean;
-begin
-  Result := (Tag = 'nil') or (Tag = 'boolean') or
-    (Tag = 'i1') or (Tag = 'i2') or (Tag = 'i4') or
-    (Tag = 'i8') or (Tag = 'int') or
-    (Tag = 'biginteger') or (Tag = 'double') or
-    (Tag = 'float') or (Tag = 'bigdecimal') or
-    (Tag = 'string') or (Tag = 'name') or
-    (Tag = 'array') or (Tag = 'struct') or
-    (Tag = 'base64') or (Tag = 'dateTime.iso8601') or
-    (Tag = 'value') or (Tag = 'params') or
-    (Tag = 'fault') or (Tag = 'methodName');
-end;
-
-procedure TXmlRpcUnmarshaller.StartTag(const Tag: string);
-var
-  NT: string;
-begin
-  NT := NormalizeTag(Tag);
-  if (NT = 'array') or (NT = 'struct') then
-  begin
-    SetLength(FMarks, System.Length(FMarks) + 1);
-    FMarks[High(FMarks)] := System.Length(FStack);
-  end;
-  FData := nil;
-  if FValue and (not IsDispatchTag(NT)) then
-    raise EXmlRpcResponseError.Create(Format(
-      'unknown tag %s', [PythonReprStr(NT)]));
-  FValue := NT = 'value';
-end;
-
-procedure TXmlRpcUnmarshaller.DataText(const Text: string);
-begin
-  SetLength(FData, System.Length(FData) + 1);
-  FData[High(FData)] := Text;
-end;
-
-function JoinData(const Chunks: TStringArray): string;
-var
+  Code, Text: TXmlRpcValue;
+  HasCode, HasText: Boolean;
   I: Integer;
-begin
-  Result := '';
-  for I := 0 to High(Chunks) do
-    Result := Result + Chunks[I];
-end;
-
-function TrimWsSimple(const S: string): string; forward;
-
-function ParsePythonIntStr(const Data: string;
-  out Norm: string): Boolean;
-var
-  T, Clean: string;
-  I: Integer;
-  PrevDigit: Boolean;
-begin
-  Result := False;
-  Norm := '';
-  T := TrimWsSimple(Data);
-  if T = '' then
-    Exit;
-  Clean := '';
-  I := 1;
-  if (T[1] = '+') or (T[1] = '-') then
-  begin
-    Clean := T[1];
-    Inc(I);
-    if I > System.Length(T) then
-      Exit;
-  end;
-  PrevDigit := False;
-  while I <= System.Length(T) do
-  begin
-    if T[I] = '_' then
-    begin
-      if not PrevDigit then
-        Exit;
-      if (I + 1 > System.Length(T)) or
-        (T[I + 1] < '0') or (T[I + 1] > '9') then
-        Exit;
-      PrevDigit := False;
-      Inc(I);
-      Continue;
-    end;
-    if (T[I] < '0') or (T[I] > '9') then
-      Exit;
-    PrevDigit := True;
-    Clean := Clean + T[I];
-    Inc(I);
-  end;
-  if not PrevDigit then
-    Exit;
-  Result := NormalizeDecimalInt(Clean, Norm);
-end;
-
-function TrimWsSimple(const S: string): string;
-var
-  A, B: Integer;
-begin
-  A := 1;
-  B := System.Length(S);
-  while (A <= B) and (S[A] in [' ', #9, #10, #13, #11, #12]) do
-    Inc(A);
-  while (B >= A) and (S[B] in [' ', #9, #10, #13, #11, #12]) do
-    Dec(B);
-  if B < A then
-    Result := ''
-  else
-    Result := Copy(S, A, B - A + 1);
-end;
-
-function Base64DecodeLoose(const S: string): TByteArray;
-var
-  Clean: string;
-  I: Integer;
-  C: Char;
-  V, Acc, AccBits, Rem: Integer;
 begin
   Result := nil;
-  Clean := '';
-  for I := 1 to System.Length(S) do
+  if (FType = '') or (FMarkCount > 0) then
+    raise EXmlRpcResponseError.CreateError;
+  if FType = 'fault' then
   begin
-    C := S[I];
-    if ((C >= 'A') and (C <= 'Z')) or
-      ((C >= 'a') and (C <= 'z')) or
-      ((C >= '0') and (C <= '9')) or
-      (C = '+') or (C = '/') then
-      Clean := Clean + C;
+    { Fault( **self._stack[0]) }
+    if FCount = 0 then
+      raise EPyIndexError.Create('list index out of range');
+    if FStack[0].Kind <> xrStruct then
+      raise EPyTypeError.Create('xmlrpc.client.Fault() argument after ** ' +
+        'must be a mapping, not ' + XrClassName(FStack[0]));
+    HasCode := XrStructGet(FStack[0], 'faultCode', Code);
+    HasText := XrStructGet(FStack[0], 'faultString', Text);
+    if not HasCode and not HasText then
+      raise EPyTypeError.Create('Fault.__init__() missing 2 required ' +
+        'positional arguments: ''faultCode'' and ''faultString''');
+    if not HasCode then
+      raise EPyTypeError.Create('Fault.__init__() missing 1 required ' +
+        'positional argument: ''faultCode''');
+    if not HasText then
+      raise EPyTypeError.Create('Fault.__init__() missing 1 required ' +
+        'positional argument: ''faultString''');
+    raise EXmlRpcFault.Create(Code, Text);
   end;
-  Acc := 0;
-  AccBits := 0;
-  for I := 1 to System.Length(Clean) do
-  begin
-    C := Clean[I];
-    if (C >= 'A') and (C <= 'Z') then
-      V := Ord(C) - 65
-    else if (C >= 'a') and (C <= 'z') then
-      V := Ord(C) - 97 + 26
-    else if (C >= '0') and (C <= '9') then
-      V := Ord(C) - 48 + 52
-    else if C = '+' then
-      V := 62
-    else
-      V := 63;
-    Acc := (Acc shl 6) or V;
-    AccBits := AccBits + 6;
-    if AccBits >= 8 then
-    begin
-      Dec(AccBits, 8);
-      Rem := (Acc shr AccBits) and 255;
-      SetLength(Result, System.Length(Result) + 1);
-      Result[High(Result)] := Byte(Rem);
-    end;
-  end;
+  SetLength(Result, FCount);
+  for I := 0 to FCount - 1 do
+    Result[I] := FStack[I];
 end;
 
-function TryParsePythonFloat(const Data: string;
-  out V: Double): Boolean;
-var
-  T: string;
-  Clean: string;
-  I: Integer;
+function Dispatches(const Tag: string): Boolean;
 begin
-  Result := False;
-  V := 0;
-  T := TrimWsSimple(Data);
-  Clean := '';
-  for I := 1 to System.Length(T) do
-    if T[I] <> '_' then
-      Clean := Clean + T[I];
-  if (Clean = 'inf') or (Clean = '+inf') or
-    (Clean = 'infinity') or (Clean = '+infinity') then
-  begin
-    V := 1.0 / 0.0;
-    Exit(True);
-  end;
-  if (Clean = '-inf') or (Clean = '-infinity') then
-  begin
-    V := -1.0 / 0.0;
-    Exit(True);
-  end;
-  if (Clean = 'nan') or (Clean = '+nan') or (Clean = '-nan') then
-  begin
-    V := 0.0 / 0.0;
-    Exit(True);
-  end;
-  try
-    V := PythonFloatParse(Clean);
-    Result := True;
-  except
+  case Tag of
+    'nil', 'boolean', 'i1', 'i2', 'i4', 'i8', 'int', 'biginteger', 'double',
+    'float', 'bigdecimal', 'string', 'name', 'array', 'struct', 'base64',
+    'dateTime.iso8601', 'value', 'params', 'fault', 'methodName':
+      Result := True;
+  else
     Result := False;
   end;
 end;
 
-procedure TXmlRpcUnmarshaller.EndDispatch(const Tag,
-  Data: string);
+{ prepare to handle this element }
+procedure TXmlRpcUnmarshaller.Start(const Tag: string);
 var
-  NT: string;
-  Mark, I, J: Integer;
+  Name: string;
+begin
+  Name := Copy(Tag, RPos(':', Tag) + 1, MaxInt);
+  if (Name = 'array') or (Name = 'struct') then
+  begin
+    if FMarkCount = Length(FMarks) then
+      SetLength(FMarks, FMarkCount * 2 + 8);
+    FMarks[FMarkCount] := FCount;
+    Inc(FMarkCount);
+  end;
+  FDataLength := 0;
+  if FValue and not Dispatches(Name) then
+    raise EXmlRpcResponseError.CreateError('unknown tag ' +
+      PythonReprStr(Name));
+  FValue := Name = 'value';
+end;
+
+procedure TXmlRpcUnmarshaller.Data(const Text: string);
+begin
+  if Text = '' then
+    Exit;
+  if FDataLength + Length(Text) > Length(FData) then
+    SetLength(FData, (FDataLength + Length(Text)) * 2);
+  Move(Text[1], FData[FDataLength + 1], Length(Text));
+  Inc(FDataLength, Length(Text));
+end;
+
+function TXmlRpcUnmarshaller.PopMark: Integer;
+begin
+  if FMarkCount = 0 then
+    raise EPyIndexError.Create('pop from empty list');
+  Dec(FMarkCount);
+  Result := FMarks[FMarkCount];
+end;
+
+{ map arrays to Python lists }
+procedure TXmlRpcUnmarshaller.EndArray;
+var
+  Mark, I: Integer;
   V: TXmlRpcValue;
-  Norm: string;
-  Flt: Double;
-  Y, Mo, D, H, Mi, Sec: Integer;
-  Raw: TByteArray;
 begin
-  NT := NormalizeTag(Tag);
-  if NT = 'nil' then
+  Mark := PopMark;
+  V := XrMkList;
+  SetLength(V.Items, FCount - Mark);
+  for I := Mark to FCount - 1 do
   begin
-    AppendVal(XrMkNone);
-    FValue := False;
-  end
-  else if NT = 'boolean' then
-  begin
-    if Data = '0' then
-      AppendVal(XrMkBool(False))
-    else if Data = '1' then
-      AppendVal(XrMkBool(True))
-    else
-      raise EXmlRpcTypeError.Create('bad boolean value');
-    FValue := False;
-  end
-  else if (NT = 'i1') or (NT = 'i2') or (NT = 'i4') or
-    (NT = 'i8') or (NT = 'int') or
-    (NT = 'biginteger') then
-  begin
-    if not ParsePythonIntStr(Data, Norm) then
-      raise EXmlRpcValueError.Create(Format(
-        'invalid literal for int() with base 10: %s',
-        [PythonReprStr(Data)]));
-    AppendVal(XrIntStr(Norm));
-    FValue := False;
-  end
-  else if (NT = 'double') or (NT = 'float') then
-  begin
-    if not TryParsePythonFloat(Data, Flt) then
-      raise EXmlRpcValueError.Create(Format(
-        'could not convert string to float: %s',
-        [PythonReprStr(Data)]));
-    AppendVal(XrMkFloat(Flt));
-    FValue := False;
-  end
-  else if NT = 'bigdecimal' then
-  begin
-    AppendVal(XrDecimalStr(TrimWsSimple(Data)));
-    FValue := False;
-  end
-  else if (NT = 'string') or (NT = 'name') then
-  begin
-    AppendVal(XrMkStr(Data));
-    FValue := False;
-  end
-  else if NT = 'array' then
-  begin
-    Mark := FMarks[High(FMarks)];
-    SetLength(FMarks, System.Length(FMarks) - 1);
-    V := XrMkList;
-    for I := Mark to High(FStack) do
-      XrListAppend(V, FStack[I]);
-    SetLength(FStack, Mark + 1);
-    FStack[Mark] := V;
-    FValue := False;
-  end
-  else if NT = 'struct' then
-  begin
-    Mark := FMarks[High(FMarks)];
-    SetLength(FMarks, System.Length(FMarks) - 1);
-    V := XrMkStruct;
-    I := Mark;
-    while I <= High(FStack) do
-    begin
-      if I + 1 > High(FStack) then
-        raise EXmlRpcIndexError.Create(
-          'list index out of range');
-      if FStack[I].Kind <> xrStr then
-        raise EXmlRpcTypeError.Create(
-          'dictionary key must be string');
-      XrStructSet(V, FStack[I].StrValue, FStack[I + 1]);
-      Inc(I, 2);
-    end;
-    SetLength(FStack, Mark + 1);
-    FStack[Mark] := V;
-    FValue := False;
-  end
-  else if NT = 'base64' then
-  begin
-    Raw := Base64DecodeLoose(Data);
-    if FUseBytes then
-      AppendVal(XrMkBytes(Raw))
-    else
-      AppendVal(XrMkBinary(Raw));
-    FValue := False;
-  end
-  else if NT = 'dateTime.iso8601' then
-  begin
-    if FUseDateTime then
-    begin
-      XrDateTimeCheck(TrimWsSimple(Data), Y, Mo, D, H, Mi, Sec);
-      AppendVal(XrMkDateTimeObj(Y, Mo, D, H, Mi, Sec));
-    end
-    else
-      AppendVal(XrDateTimeStr(TrimWsSimple(Data)));
-    FValue := False;
-  end
-  else if NT = 'value' then
-  begin
-    if FValue then
-    begin
-      AppendVal(XrMkStr(Data));
-      FValue := False;
-    end;
-  end
-  else if NT = 'params' then
-  begin
-    FTypeSet := True;
-    FTypeIsFault := False;
-  end
-  else if NT = 'fault' then
-  begin
-    FTypeSet := True;
-    FTypeIsFault := True;
-  end
-  else if NT = 'methodName' then
-  begin
-    FMethodName := Data;
-    FHasMethodName := True;
-    FTypeSet := True;
-    FTypeIsFault := False;
-  end
-  else if (NT = 'methodCall') or (NT = 'methodResponse') or
-    (NT = 'param') or (NT = 'member') or (NT = 'data') then
-  begin
-    { no handler in CPython dispatch: unknown tag ignored }
-  end
-  else
-  begin
-    { unknown tag: ignored (CPython end_dispatch returns) }
+    V.Items[I - Mark] := FStack[I];
+    FStack[I] := Default(TXmlRpcValue);
   end;
+  FCount := Mark;
+  Append(V);
 end;
 
-procedure TXmlRpcUnmarshaller.EndTag(const Tag: string);
-begin
-  EndDispatch(Tag, JoinData(FData));
-end;
-
-procedure TXmlRpcUnmarshaller.FeedElement(Root: TElement);
-
-  procedure Walk(Elem: TElement);
-  var
-    I: Integer;
-    Child: TElement;
-  begin
-    StartTag(Elem.Tag);
-    if Elem.Text <> '' then
-      DataText(Elem.Text);
-    for I := 0 to Elem.Len - 1 do
-    begin
-      Child := Elem.ChildAt(I);
-      Walk(Child);
-      if Child.Tail <> '' then
-        DataText(Child.Tail);
-    end;
-    EndTag(Elem.Tag);
-  end;
-
-begin
-  Walk(Root);
-end;
-
-function TXmlRpcUnmarshaller.CloseValues: TXmlRpcValueArray;
+{ map structs to Python dictionaries }
+procedure TXmlRpcUnmarshaller.EndStruct;
 var
-  V, CodeV, StrV: TXmlRpcValue;
-  CodeStr: string;
-  IsInt: Boolean;
+  Mark, I: Integer;
+  V: TXmlRpcValue;
 begin
-  Result := nil;
-  if (not FTypeSet) or (System.Length(FMarks) > 0) then
-    raise EXmlRpcResponseError.Create('');
-  if FTypeIsFault then
+  Mark := PopMark;
+  V := XrMkStruct;
+  I := Mark;
+  while I < FCount do
   begin
-    if System.Length(FStack) < 1 then
-      raise EXmlRpcIndexError.Create(
-        'list index out of range');
-    V := FStack[0];
-    if V.Kind <> xrStruct then
-      raise EXmlRpcTypeError.Create(Format(
-        'argument of type %s is not a mapping',
-        [XrTypeName(V)]));
-    if not XrStructGet(V, 'faultCode', CodeV) then
-      raise EXmlRpcTypeError.Create(
-        'Fault.__init__() missing 1 required positional argument: ''faultCode''');
-    if not XrStructGet(V, 'faultString', StrV) then
-      raise EXmlRpcTypeError.Create(
-        'Fault.__init__() missing 1 required positional argument: ''faultString''');
-    IsInt := CodeV.Kind = xrInt;
-    if IsInt then
-      CodeStr := CodeV.IntValue
-    else if CodeV.Kind = xrStr then
-      CodeStr := CodeV.StrValue
+    if I + 1 >= FCount then
+      raise EPyIndexError.Create('list index out of range');
+    case FStack[I].Kind of
+      xrStr: ;
+      xrList, xrStruct, xrDateTime, xrBinary:
+        raise EPyTypeError.Create('unhashable type: ''' +
+          XrClassName(FStack[I]) + '''');
     else
-      CodeStr := '';
-    raise EXmlRpcFault.Create(CodeStr,
-      StrV.StrValue, IsInt);
+      raise EPyTypeError.Create('dictionary key must be string');
+    end;
+    XrStructSet(V, FStack[I].StrValue, FStack[I + 1]);
+    Inc(I, 2);
   end;
-  Result := System.Copy(FStack);
+  for I := Mark to FCount - 1 do
+    FStack[I] := Default(TXmlRpcValue);
+  FCount := Mark;
+  Append(V);
 end;
 
-function XmlRpcLoads(const Data: string;
-  out MethodName: string;
-  out HasMethodName: Boolean;
-  UseDateTime: Boolean;
+procedure TXmlRpcUnmarshaller.EndBase64(const Data: string);
+var
+  Bytes: TByteArray;
+begin
+  try
+    Bytes := CodecEncodeText(Data, 'ascii');
+  except
+    on E: ECodecsUnicodeEncodeError do
+      raise EXmlRpcEncodeError.Create(E.Message);
+  end;
+  try
+    Bytes := A2bBase64(Bytes);
+  except
+    on E: EBinasciiError do
+      raise EXmlRpcBinasciiError.Create(E.Message);
+  end;
+  if FUseBytes then
+    Append(XrMkBytes(Bytes))
+  else
+    Append(XrMkBinary(Bytes));
+end;
+
+procedure TXmlRpcUnmarshaller.EndDateTime(const Data: string);
+begin
+  if FUseDateTime then
+    Append(ParseDateTime(Data))
+  else
+    Append(XrDateTimeStr(Strip(Data)));
+end;
+
+{ call the appropriate end tag handler }
+procedure TXmlRpcUnmarshaller.EndTag(const Tag: string);
+var
+  Name, Text: string;
+  F: Double;
+begin
+  Name := Tag;
+  if not Dispatches(Name) then
+    Name := Copy(Tag, RPos(':', Tag) + 1, MaxInt);
+  if not Dispatches(Name) then
+    Exit; { unknown tag ? }
+  Text := Copy(FData, 1, FDataLength);
+  case Name of
+    'nil': Append(XrMkNone);
+    'boolean':
+      if (Text = '0') or (Text = '1') then
+        Append(XrMkBool(Text = '1'))
+      else
+        raise EPyTypeError.Create('bad boolean value');
+    'i1', 'i2', 'i4', 'i8', 'int', 'biginteger': Append(XrIntStr(Text));
+    'double', 'float':
+      begin
+        try
+          F := PyFloatFromStr(Text);
+        except
+          on E: ECsvValueError do
+            raise EPyValueError.Create(E.Message);
+        end;
+        Append(XrMkFloat(F));
+      end;
+    'bigdecimal': Append(XrDecimalStr(Text));
+    'string', 'name': Append(XrMkStr(Text));
+    'array': EndArray;
+    'struct': EndStruct;
+    'base64': EndBase64(Text);
+    'dateTime.iso8601':
+      begin
+        EndDateTime(Text);
+        Exit;
+      end;
+    'value':
+      begin
+        { if we stumble upon a value element with no internal elements,
+          treat it as a string element }
+        if not FValue then
+          Exit;
+        Append(XrMkStr(Text));
+      end;
+    'params', 'fault':
+      begin
+        FType := Name;
+        Exit;
+      end;
+    'methodName':
+      begin
+        FMethodName := Text;
+        FHasMethodName := True;
+        FType := Name; { no params }
+        Exit;
+      end;
+  end;
+  FValue := False;
+end;
+
+constructor TXmlRpcParser.Create(Target: TXmlRpcUnmarshaller;
+  IsText: Boolean);
+begin
+  inherited Create(IsText);
+  OnStart := @Target.Start;
+  OnEnd := @Target.EndTag;
+  OnData := @Target.Data;
+end;
+
+function DoLoads(const Data: RawByteString; IsText: Boolean;
+  out MethodName: string; out HasMethodName: Boolean; UseDateTime,
   UseBuiltinTypes: Boolean): TXmlRpcValueArray;
 var
-  Root: TElement;
-  U: TXmlRpcUnmarshaller;
+  Target: TXmlRpcUnmarshaller;
+  Parser: TXmlRpcParser;
 begin
-  Root := XML(Data);
+  Target := TXmlRpcUnmarshaller.Create(UseDateTime, UseBuiltinTypes);
+  Parser := TXmlRpcParser.Create(Target, IsText);
   try
-    U := TXmlRpcUnmarshaller.Create(UseDateTime,
-      UseBuiltinTypes);
-    try
-      U.FeedElement(Root);
-      Result := U.CloseValues;
-      MethodName := U.MethodName;
-      HasMethodName := U.HasMethodName;
-    finally
-      U.Free;
-    end;
+    Parser.Feed(Data);
+    Parser.Close;
+    Result := Target.Close;
+    MethodName := Target.MethodName;
+    HasMethodName := Target.HasMethodName;
   finally
-    Root.Release;
+    Parser.Free;
+    Target.Free;
   end;
 end;
 
-{ ---- transport seam / ServerProxy / MultiCall ---- }
-
-function TXmlRpcTransport.RequestRaw(const Host,
-  Handler: string; const Body: TByteArray;
-  const ExtraHeaders: TStringArray): TByteArray;
+function XmlRpcLoads(const Data: string; out MethodName: string;
+  out HasMethodName: Boolean; UseDateTime: Boolean;
+  UseBuiltinTypes: Boolean): TXmlRpcValueArray;
 begin
-  Result := nil;
-  raise EXmlRpcOSError.Create(
-    'no XML-RPC transport available (backend required)');
+  Result := DoLoads(Data, True, MethodName, HasMethodName, UseDateTime,
+    UseBuiltinTypes);
 end;
 
-procedure TXmlRpcTransport.CloseTransport;
+function XmlRpcLoads(const Data: string; UseDateTime: Boolean;
+  UseBuiltinTypes: Boolean): TXmlRpcValueArray;
+var
+  Name: string;
+  HasName: Boolean;
 begin
+  Result := DoLoads(Data, True, Name, HasName, UseDateTime,
+    UseBuiltinTypes);
 end;
 
-constructor TXmlRpcMethod.Create(P: TXmlRpcServerProxy;
-  const AName: string);
+function XmlRpcLoadsBytes(const Data: RawByteString; out MethodName: string;
+  out HasMethodName: Boolean; UseDateTime: Boolean;
+  UseBuiltinTypes: Boolean): TXmlRpcValueArray;
+begin
+  Result := DoLoads(Data, False, MethodName, HasMethodName, UseDateTime,
+    UseBuiltinTypes);
+end;
+
+{ ---- gzip ---- }
+
+function XmlRpcGzipEncode(const Data: RawByteString): RawByteString;
+begin
+  Result := BytesToRaw(GzipCompressBytes(RawToBytes(Data), 1));
+end;
+
+{ GzipFile(fileobj=BytesIO(data)).read(Limit), Limit -1 for everything: the
+  _GzipReader of Lib/gzip.py }
+function GunzipSome(const Data: RawByteString; Limit: Int64): RawByteString;
+const
+  FHCRC = 2;
+  FEXTRA = 4;
+  FNAME = 8;
+  FCOMMENT = 16;
+var
+  Position, Used, Start: Integer;
+  Output: RawByteString;
+
+  procedure Truncated;
+  begin
+    raise EPyEOFError.Create('Compressed file ended before the ' +
+      'end-of-stream marker was reached');
+  end;
+
+  { _read_exact, as the position of the bytes }
+  function Exactly(Count: Integer): Integer;
+  begin
+    if Position + Count - 1 > Length(Data) then
+      Truncated;
+    Result := Position;
+    Inc(Position, Count);
+  end;
+
+  function LongAt(P: Integer): LongWord;
+  begin
+    Result := Ord(Data[P]) or (LongWord(Ord(Data[P + 1])) shl 8) or
+      (LongWord(Ord(Data[P + 2])) shl 16) or
+      (LongWord(Ord(Data[P + 3])) shl 24);
+  end;
+
+  procedure SkipText;
+  begin
+    while Position <= Length(Data) do
+    begin
+      Inc(Position);
+      if Data[Position - 1] = #0 then
+        Break;
+    end;
+  end;
+
+  { False at the end of the file }
+  function ReadHeader: Boolean;
+  var
+    P, Flags: Integer;
+  begin
+    Result := Position <= Length(Data);
+    if not Result then
+      Exit;
+    if Copy(Data, Position, 2) <> #$1F#$8B then
+      raise EXmlRpcBadGzipFile.Create('Not a gzipped file (' +
+        PythonReprBytes(Copy(Data, Position, 2)) + ')');
+    Inc(Position, 2);
+    P := Exactly(8);
+    if Data[P] <> #8 then
+      raise EXmlRpcBadGzipFile.Create('Unknown compression method');
+    Flags := Ord(Data[P + 1]);
+    if Flags and FEXTRA <> 0 then
+    begin
+      P := Exactly(2);
+      Exactly(Ord(Data[P]) or (Ord(Data[P + 1]) shl 8));
+    end;
+    if Flags and FNAME <> 0 then
+      SkipText;
+    if Flags and FCOMMENT <> 0 then
+      SkipText;
+    if Flags and FHCRC <> 0 then
+      Exactly(2);
+  end;
+
+  { one deflate stream; False when the limit was reached }
+  function Inflate: Boolean;
+  var
+    Strm: z_stream;
+    Ret, Room: Integer;
+    Text: string;
+  begin
+    FillChar(Strm, SizeOf(Strm), 0);
+    inflateInit2_(Strm, -15, zlibVersion, SizeOf(Strm));
+    try
+      Strm.next_in := Pointer(PChar(Data) + Position - 1);
+      Strm.avail_in := Length(Data) - Position + 1;
+      repeat
+        if Used = Length(Output) then
+          SetLength(Output, Used * 2 + 16384);
+        Room := Length(Output) - Used;
+        if (Limit >= 0) and (Room > Limit - Used) then
+          Room := Limit - Used;
+        if Room = 0 then
+          Exit(False);
+        Strm.next_out := Pointer(PChar(Output) + Used);
+        Strm.avail_out := Room;
+        Ret := zlib.inflate(Strm, Z_SYNC_FLUSH);
+        Inc(Used, Room - Integer(Strm.avail_out));
+        if (Ret <> Z_OK) and (Ret <> Z_STREAM_END) and (Ret <> Z_BUF_ERROR)
+        then
+        begin
+          Text := '';
+          if Strm.msg <> nil then
+            Text := ': ' + StrPas(PChar(Strm.msg));
+          raise EXmlRpcZlibError.CreateFmt('Error %d while decompressing ' +
+            'data%s', [Ret, Text]);
+        end;
+        if (Ret <> Z_STREAM_END) and (Strm.avail_in = 0) and
+          (Strm.avail_out > 0) then
+          Truncated;
+      until Ret = Z_STREAM_END;
+      Position := Length(Data) - Integer(Strm.avail_in) + 1;
+      Result := True;
+    finally
+      inflateEnd(Strm);
+    end;
+  end;
+
+  procedure ReadEof;
+  var
+    P: Integer;
+    Crc, Actual: LongWord;
+  begin
+    { We check that the computed CRC and size of the uncompressed data
+      matches the stored values. }
+    P := Exactly(8);
+    Crc := LongAt(P);
+    Actual := zlib.crc32(0, nil, 0);
+    if Used > Start then
+      Actual := zlib.crc32(Actual, Pointer(PChar(Output) + Start),
+        Used - Start);
+    if Crc <> Actual then
+      raise EXmlRpcBadGzipFile.CreateFmt('CRC check failed 0x%s != 0x%s',
+        [LowerCase(IntToHex(Crc, 1)), LowerCase(IntToHex(Actual, 1))]);
+    if LongAt(P + 4) <> LongWord(Used - Start) then
+      raise EXmlRpcBadGzipFile.Create('Incorrect length of data produced');
+    { Gzip files can be padded with zeroes and still have archives. }
+    while (Position <= Length(Data)) and (Data[Position] = #0) do
+      Inc(Position);
+  end;
+
+begin
+  Output := '';
+  Position := 1;
+  Used := 0;
+  Start := 0;
+  while ((Limit < 0) or (Used < Limit)) and ReadHeader do
+  begin
+    Start := Used;
+    if not Inflate then
+      Break;
+    if (Limit < 0) or (Used < Limit) then
+      ReadEof;
+  end;
+  Result := Copy(Output, 1, Used);
+end;
+
+function XmlRpcGzipDecode(const Data: RawByteString; MaxDecode: Int64):
+  RawByteString;
+begin
+  try
+    if MaxDecode < 0 then { no limit }
+      Result := GunzipSome(Data, -1)
+    else
+      Result := GunzipSome(Data, MaxDecode + 1);
+  except
+    on E: EXmlRpcBadGzipFile do
+      raise EPyValueError.Create('invalid data');
+  end;
+  if (MaxDecode >= 0) and (Length(Result) > MaxDecode) then
+    raise EPyValueError.Create('max gzipped payload length exceeded');
+end;
+
+function XmlRpcEncode(const Text, Encoding: string): RawByteString;
+begin
+  { UTF-8 is what a string has already }
+  if (Encoding = '') or (Encoding = 'utf-8') then
+    Exit(Text);
+  try
+    Result := BytesToRaw(CodecEncodeText(Text, Encoding,
+      'xmlcharrefreplace'));
+  except
+    on E: ECodecsLookupError do
+      raise EPyLookupError.Create(E.Message);
+    on E: ECodecsUnicodeEncodeError do
+      raise EXmlRpcEncodeError.Create(E.Message);
+  end;
+end;
+
+{ ---- Transport ---- }
+
+constructor TXmlRpcTransport.Create(UseDateTime: Boolean;
+  UseBuiltinTypes: Boolean; const Headers: TXmlRpcHeaders);
 begin
   inherited Create;
-  FProxy := P;
-  FName := AName;
+  FUserAgent := 'Python-xmlrpc/' + XmlRpcVersion;
+  FAcceptGzip := True;
+  FEncodeThreshold := -1;
+  FUseDateTime := UseDateTime;
+  FUseBuiltinTypes := UseBuiltinTypes;
+  FHeaders := Headers;
 end;
 
-function TXmlRpcMethod.Method(const AName: string): TXmlRpcMethod;
+destructor TXmlRpcTransport.Destroy;
 begin
-  Result := TXmlRpcMethod.Create(FProxy, FName + '.' + AName);
+  Close;
+  inherited Destroy;
 end;
 
-function TXmlRpcMethod.Call(
-  const Args: TXmlRpcValueArray): TXmlRpcValueArray;
+procedure TXmlRpcTransport.Print(const Line: string);
 begin
-  Result := FProxy.CallMethod(FName, Args);
+  if Assigned(FOnVerbose) then
+    FOnVerbose(Line)
+  else
+    WriteLn(Line);
 end;
 
-function LowerAsciiX(const S: string): string;
+function TXmlRpcTransport.Request(const Host, Handler: string;
+  const Body: RawByteString; Verbose: Boolean): TXmlRpcValueArray;
+begin
+  { retry request once if cached connection has gone cold }
+  try
+    Exit(SingleRequest(Host, Handler, Body, Verbose));
+  except
+    on E: EPyOSError do
+      if not (E is ERemoteDisconnected) and not (E.HasErrno and
+        ((E.Errno = PY_ECONNRESET) or (E.Errno = PY_ECONNABORTED) or
+        (E.Errno = PY_EPIPE))) then
+        raise;
+  end;
+  Result := SingleRequest(Host, Handler, Body, Verbose);
+end;
+
+{ dict(response.getheaders()) }
+function HeadersOf(Response: THTTPResponse): TXmlRpcHeaders;
+var
+  Names, Values: TStringArray;
+  I, J, N: Integer;
+begin
+  Response.GetHeaderList(Names, Values);
+  Result := nil;
+  SetLength(Result, Length(Names));
+  N := 0;
+  for I := 0 to High(Names) do
+  begin
+    J := 0;
+    while (J < N) and (Result[J].Name <> Names[I]) do
+      Inc(J);
+    if J = N then
+      Inc(N);
+    Result[J] := XrHeader(Names[I], Values[I]);
+  end;
+  SetLength(Result, N);
+end;
+
+function TXmlRpcTransport.SingleRequest(const Host, Handler: string;
+  const Body: RawByteString; Verbose: Boolean): TXmlRpcValueArray;
+var
+  Response: THTTPResponse;
+begin
+  Result := nil;
+  Response := nil;
+  try
+    { issue XML-RPC request }
+    try
+      Response := SendRequest(Host, Handler, Body, Verbose).GetResponse;
+      if Response.Status = 200 then
+      begin
+        FVerbose := Verbose;
+        Exit(ParseResponse(Response));
+      end;
+    except
+      on EXmlRpcFault do
+        raise;
+      on Exception do
+      begin
+        { All unexpected errors leave connection in a strange state, so we
+          clear it. }
+        Close;
+        raise;
+      end;
+    end;
+    { We got an error response. Log it and raise an exception }
+    if Response.GetHeader('content-length') <> '' then
+      Response.Read;
+    raise EXmlRpcProtocolError.Create(Host + Handler, Response.Status,
+      Response.Reason, HeadersOf(Response));
+  finally
+    Response.Free;
+  end;
+end;
+
+procedure TXmlRpcTransport.GetParser(out Parser: TXmlRpcParser;
+  out Target: TXmlRpcUnmarshaller);
+begin
+  Target := TXmlRpcUnmarshaller.Create(FUseDateTime, FUseBuiltinTypes);
+  Parser := TXmlRpcParser.Create(Target);
+end;
+
+procedure TXmlRpcTransport.GetHostInfo(const Host: string;
+  out RealHost: string; out ExtraHeaders: TXmlRpcHeaders);
+var
+  At: Integer;
+  Auth: string;
+begin
+  RealHost := Host;
+  ExtraHeaders := nil;
+  At := RPos('@', Host);
+  if At = 0 then
+    Exit;
+  RealHost := Copy(Host, At + 1, MaxInt);
+  if At = 1 then
+    Exit;
+  Auth := EncodeBase64(UnquoteToBytes(Copy(Host, 1, At - 1)));
+  SetLength(ExtraHeaders, 1);
+  { get rid of whitespace }
+  ExtraHeaders[0] := XrHeader('Authorization', 'Basic ' +
+    StringReplace(Auth, #10, '', [rfReplaceAll]));
+end;
+
+function TXmlRpcTransport.NewConnection(const Host: string):
+  THTTPConnection;
+begin
+  Result := THTTPConnection.Create(Host);
+end;
+
+function TXmlRpcTransport.MakeConnection(const Host: string):
+  THTTPConnection;
+var
+  RealHost: string;
+begin
+  if (FConnection = nil) or (Host <> FHost) then
+  begin
+    { create a HTTP connection object from a host descriptor }
+    GetHostInfo(Host, RealHost, FExtraHeaders);
+    FreeAndNil(FConnection);
+    FConnection := NewConnection(RealHost);
+    FConnection.OnDebug := FOnVerbose;
+    FHost := Host;
+  end;
+  Result := FConnection;
+end;
+
+procedure TXmlRpcTransport.Close;
+begin
+  FHost := '';
+  if FConnection <> nil then
+    FConnection.Close;
+  FreeAndNil(FConnection);
+end;
+
+function TXmlRpcTransport.SendRequest(const Host, Handler: string;
+  const Body: RawByteString; Debug: Boolean): THTTPConnection;
+var
+  Headers: TXmlRpcHeaders;
+
+  procedure Add(const Name, Value: string);
+  begin
+    SetLength(Headers, Length(Headers) + 1);
+    Headers[High(Headers)] := XrHeader(Name, Value);
+  end;
+
+begin
+  Result := MakeConnection(Host);
+  Headers := Concat(FHeaders, FExtraHeaders);
+  if Debug then
+    Result.SetDebuglevel(1);
+  if FAcceptGzip then
+  begin
+    Result.PutRequest('POST', Handler, False, True);
+    Add('Accept-Encoding', 'gzip');
+  end
+  else
+    Result.PutRequest('POST', Handler);
+  Add('Content-Type', 'text/xml');
+  Add('User-Agent', FUserAgent);
+  SendHeaders(Result, Headers);
+  SendContent(Result, Body);
+end;
+
+procedure TXmlRpcTransport.SendHeaders(Connection: THTTPConnection;
+  const Headers: TXmlRpcHeaders);
 var
   I: Integer;
 begin
-  Result := S;
-  for I := 1 to System.Length(Result) do
-    if (Result[I] >= 'A') and (Result[I] <= 'Z') then
-      Result[I] := Chr(Ord(Result[I]) + 32);
+  for I := 0 to High(Headers) do
+    Connection.PutHeader(Headers[I].Name, Headers[I].Value);
 end;
 
-function ParseUrlParts(const Uri: string;
-  out Host, Handler: string): Boolean;
+procedure TXmlRpcTransport.SendContent(Connection: THTTPConnection;
+  const Body: RawByteString);
 var
-  Rest, Authority: string;
-  P, Slash: Integer;
+  Data: RawByteString;
 begin
-  P := Pos('://', Uri);
-  if P < 1 then
-    Exit(False);
-  Rest := Copy(Uri, P + 3, System.Length(Uri) - P - 2);
-  Slash := Pos('/', Rest);
-  if Slash < 1 then
+  Data := Body;
+  { optionally encode the request }
+  if (FEncodeThreshold >= 0) and (FEncodeThreshold < Length(Body)) then
   begin
-    Authority := Rest;
-    Handler := '';
-  end
-  else
-  begin
-    Authority := Copy(Rest, 1, Slash - 1);
-    Handler := Copy(Rest, Slash,
-      System.Length(Rest) - Slash + 1);
+    Connection.PutHeader('Content-Encoding', 'gzip');
+    Data := XmlRpcGzipEncode(Body);
   end;
-  Host := Authority;
-  if Handler = '' then
-    Handler := '/RPC2';
-  Result := True;
+  Connection.PutHeader('Content-Length', IntToStr(Length(Data)));
+  Connection.EndHeaders(BytesBody(Data));
+end;
+
+function TXmlRpcTransport.ParseResponse(Response: THTTPResponse):
+  TXmlRpcValueArray;
+var
+  Parser: TXmlRpcParser;
+  Target: TXmlRpcUnmarshaller;
+  Gzipped: Boolean;
+  All, Data: RawByteString;
+  Position: Integer;
+begin
+  { read response data from httpresponse, and parse it. Check for new http
+    response object, otherwise it is a file object. }
+  Gzipped := Response.GetHeader('Content-Encoding') = 'gzip';
+  All := '';
+  Position := 1;
+  if Gzipped then
+    All := GunzipSome(BytesToRaw(Response.Read), -1);
+  GetParser(Parser, Target);
+  try
+    repeat
+      if Gzipped then
+      begin
+        Data := Copy(All, Position, 1024);
+        Inc(Position, 1024);
+      end
+      else
+        Data := BytesToRaw(Response.Read(1024));
+      if Data = '' then
+        Break;
+      if FVerbose then
+        Print('body: ' + PythonReprBytes(Data));
+      Parser.Feed(Data);
+    until False;
+    Parser.Close;
+    Result := Target.Close;
+  finally
+    Parser.Free;
+    Target.Free;
+  end;
+end;
+
+constructor TXmlRpcSafeTransport.Create(UseDateTime: Boolean;
+  UseBuiltinTypes: Boolean; const Headers: TXmlRpcHeaders;
+  Context: TSSLContext);
+begin
+  inherited Create(UseDateTime, UseBuiltinTypes, Headers);
+  FContext := Context;
+end;
+
+function TXmlRpcSafeTransport.NewConnection(const Host: string):
+  THTTPConnection;
+begin
+  Result := THTTPSConnection.Create(Host, -1, TimeoutDefault, FContext);
+end;
+
+{ ---- ServerProxy ---- }
+
+function TXmlRpcMethod.GetMethod(const AName: string): TXmlRpcMethod;
+begin
+  Result.FProxy := FProxy;
+  Result.FName := FName + '.' + AName;
+end;
+
+function TXmlRpcMethod.Call(const Args: array of TXmlRpcValue):
+  TXmlRpcValue;
+begin
+  Result := FProxy.Request(FName, Args);
 end;
 
 constructor TXmlRpcServerProxy.Create(const Uri: string;
-  Transport: TXmlRpcTransport = nil;
-  const Encoding: string = '';
-  AllowNone: Boolean = False;
-  UseDateTime: Boolean = False;
-  UseBuiltinTypes: Boolean = False;
-  const ExtraHeaders: TStringArray = nil);
+  ATransport: TXmlRpcTransport; const Encoding: string; Verbose: Boolean;
+  AllowNone: Boolean; UseDateTime: Boolean; UseBuiltinTypes: Boolean;
+  const Headers: TXmlRpcHeaders; Context: TSSLContext);
 var
-  Scheme: string;
-  P: Integer;
+  P: TSplitResult;
 begin
   inherited Create;
-  P := Pos('://', Uri);
-  if P < 1 then
-    raise EXmlRpcOSError.Create(
-      'unsupported XML-RPC protocol');
-  Scheme := LowerAsciiX(Copy(Uri, 1, P - 1));
-  if (Scheme <> 'http') and (Scheme <> 'https') then
-    raise EXmlRpcOSError.Create(
-      'unsupported XML-RPC protocol');
-  if not ParseUrlParts(Uri, FHost, FHandler) then
-    raise EXmlRpcOSError.Create(
-      'unsupported XML-RPC protocol');
-  FTransport := Transport;
-  FOwnTransport := Transport = nil;
+  { establish a "logical" server connection }
+  P := UrlSplit(Uri);
+  if (P.Scheme <> 'http') and (P.Scheme <> 'https') then
+    raise EPyOSError.Create('unsupported XML-RPC protocol');
+  FHost := P.Netloc;
+  FTransport := ATransport;
+  FOwnsTransport := ATransport = nil;
+  if FOwnsTransport then
+    if P.Scheme = 'https' then
+      FTransport := TXmlRpcSafeTransport.Create(UseDateTime,
+        UseBuiltinTypes, Headers, Context)
+    else
+      FTransport := TXmlRpcTransport.Create(UseDateTime, UseBuiltinTypes,
+        Headers);
+  P.Scheme := '';
+  P.Netloc := '';
+  FHandler := UrlUnsplit(P);
+  if FHandler = '' then
+    FHandler := '/RPC2';
   FEncoding := Encoding;
   if FEncoding = '' then
     FEncoding := 'utf-8';
+  FVerbose := Verbose;
   FAllowNone := AllowNone;
-  FUseDateTime := UseDateTime;
-  FUseBuiltinTypes := UseBuiltinTypes;
-  FExtraHeaders := System.Copy(ExtraHeaders);
 end;
 
 destructor TXmlRpcServerProxy.Destroy;
 begin
-  if FOwnTransport and (FTransport <> nil) then
+  if FOwnsTransport then
     FTransport.Free;
   inherited Destroy;
 end;
 
-function TXmlRpcServerProxy.DoRequest(
-  const AMethodName: string;
-  const Params: TXmlRpcValueArray): TXmlRpcValueArray;
-var
-  BodyText: string;
-  Body: TByteArray;
-  Resp: TByteArray;
-  MName: string;
-  HasMName: Boolean;
-  Headers: TStringArray;
-  I: Integer;
+procedure TXmlRpcServerProxy.Close;
 begin
-  BodyText := XmlRpcDumps(Params, AMethodName, False,
-    FEncoding, FAllowNone);
-  Body := StrToBytesXr(BodyText);
-  Headers := System.Copy(FExtraHeaders);
-  I := System.Length(Headers);
-  { Authorization from userinfo in host is added only by
-    real transports in CPython (make_connection); the seam
-    receives the raw netloc host like Transport.request }
-  if FTransport = nil then
-    raise EXmlRpcOSError.Create(
-      'no XML-RPC transport available (backend required)');
-  Resp := FTransport.RequestRaw(FHost, FHandler, Body, Headers);
-  Result := XmlRpcLoads(BytesToStrXr(Resp),
-    MName, HasMName, FUseDateTime, FUseBuiltinTypes);
-  if System.Length(Result) = 1 then
-  begin
-    SetLength(Result, 1);
+  FTransport.Close;
+end;
+
+function TXmlRpcServerProxy.Request(const Name: string;
+  const Params: array of TXmlRpcValue): TXmlRpcValue;
+var
+  Response: TXmlRpcValueArray;
+  Body: RawByteString;
+begin
+  Body := XmlRpcEncode(XmlRpcDumps(Params, Name, False, FEncoding,
+    FAllowNone), FEncoding);
+  Response := FTransport.Request(FHost, FHandler, Body, FVerbose);
+  if Length(Response) = 1 then
+    Result := Response[0]
+  else
+    Result := XrMkList(Response);
+end;
+
+function TXmlRpcServerProxy.Repr: string;
+begin
+  Result := '<ServerProxy for ' + FHost + FHandler + '>';
+end;
+
+function TXmlRpcServerProxy.GetMethod(const Name: string): TXmlRpcMethod;
+begin
+  { magic method dispatcher }
+  Result.FProxy := Self;
+  Result.FName := Name;
+end;
+
+{ ---- MultiCall ---- }
+
+function TXmlRpcMultiCallResult.Count: Integer;
+begin
+  Result := FResults.Count;
+end;
+
+function TXmlRpcMultiCallResult.GetItem(I: Integer): TXmlRpcValue;
+var
+  Item, Code, Text: TXmlRpcValue;
+  Name: string;
+begin
+  case FResults.Kind of
+    xrStruct: raise EPyKeyError.Create(IntToStr(I));
+    xrList: Name := 'list ';
+    xrStr: Name := 'string ';
+    xrBytes: Name := '';
+  else
+    raise EPyTypeError.Create('''' + XrClassName(FResults) +
+      ''' object is not subscriptable');
+  end;
+  if I < 0 then
+    Inc(I, Count);
+  if (I < 0) or (I >= Count) then
+    raise EPyIndexError.Create(Name + 'index out of range');
+  if FResults.Kind <> xrList then
+    raise EPyValueError.Create('unexpected type in multicall result');
+  Item := FResults.Items[I];
+  case Item.Kind of
+    xrStruct:
+      begin
+        Code := XrStructItem(Item, 'faultCode');
+        Text := XrStructItem(Item, 'faultString');
+        raise EXmlRpcFault.Create(Code, Text);
+      end;
+    xrList:
+      begin
+        if Item.Items = nil then
+          raise EPyIndexError.Create('list index out of range');
+        Result := Item.Items[0];
+      end;
+  else
+    raise EPyValueError.Create('unexpected type in multicall result');
   end;
 end;
 
-function TXmlRpcServerProxy.CallMethod(const Name: string;
-  const Args: TXmlRpcValueArray): TXmlRpcValueArray;
-begin
-  Result := DoRequest(Name, Args);
-end;
-
-function TXmlRpcServerProxy.Method(
-  const AName: string): TXmlRpcMethod;
-begin
-  Result := TXmlRpcMethod.Create(Self, AName);
-end;
-
-procedure TXmlRpcServerProxy.CloseProxy;
-begin
-  if FTransport <> nil then
-    FTransport.CloseTransport;
-end;
-
-function TXmlRpcServerProxy.ReprStr: string;
-begin
-  Result := Format('<%s for %s%s>',
-    [ClassName, FHost, FHandler]);
-end;
-
-function XrListFromArray(const A: TXmlRpcValueArray): TXmlRpcValue; forward;
-
-constructor TXmlRpcMultiCall.Create(P: TXmlRpcServerProxy);
+constructor TXmlRpcMultiCall.Create(Proxy: TXmlRpcServerProxy);
 begin
   inherited Create;
-  FProxy := P;
-  FNames := nil;
-  FArgsList := nil;
+  FProxy := Proxy;
 end;
 
-function TXmlRpcMultiCall.Method(const AName: string): TXmlRpcMultiCallMethod;
-begin
-  Result := TXmlRpcMultiCallMethod.Create(Self, AName);
-end;
-
-constructor TXmlRpcMultiCallMethod.Create(M: TXmlRpcMultiCall;
-  const AName: string);
-begin
-  inherited Create;
-  FMultiCall := M;
-  FName := AName;
-end;
-
-function TXmlRpcMultiCallMethod.Method(const AName: string): TXmlRpcMultiCallMethod;
-begin
-  Result := TXmlRpcMultiCallMethod.Create(FMultiCall,
-    FName + '.' + AName);
-end;
-
-function TXmlRpcMultiCallMethod.Call(
-  const Args: TXmlRpcValueArray): TXmlRpcValueArray;
-begin
-  FMultiCall.AddRecordedCall(FName, Args);
-  Result := nil;
-end;
-
-procedure TXmlRpcMultiCall.AddRecordedCall(const Name: string;
-  const Args: TXmlRpcValueArray);
-begin
-  SetLength(FNames, System.Length(FNames) + 1);
-  SetLength(FArgsList, System.Length(FArgsList) + 1);
-  FNames[High(FNames)] := Name;
-  FArgsList[High(FArgsList)] := System.Copy(Args);
-end;
-
-function TXmlRpcMultiCall.Execute: TXmlRpcValueArray;
+procedure TXmlRpcMultiCall.Add(const Name: string;
+  const Args: array of TXmlRpcValue);
 var
-  Calls, One: TXmlRpcValue;
-  Params: TXmlRpcValueArray;
-  I: Integer;
+  Params: TXmlRpcValue;
 begin
-  Calls := XrMkList;
-  for I := 0 to High(FNames) do
-  begin
-    One := XrMkStruct;
-    XrStructSet(One, 'methodName', XrMkStr(FNames[I]));
-    XrStructSet(One, 'params',
-      XrListFromArray(FArgsList[I]));
-    XrListAppend(Calls, One);
-  end;
-  SetLength(Params, 1);
-  Params[0] := Calls;
-  Result := FProxy.CallMethod('system.multicall', Params);
-  { CPython __request unwraps a single response value;
-    multicall results are that value (a list) }
-  if (System.Length(Result) = 1) and
-    (Result[0].Kind = xrList) then
-    Result := System.Copy(Result[0].Items);
+  Params := XrMkList(Args);
+  SetLength(FCalls, Length(FCalls) + 1);
+  FCalls[High(FCalls)] := XrMkStruct(['methodName', 'params'],
+    [XrMkStr(Name), Params]);
 end;
 
-function XrListFromArray(const A: TXmlRpcValueArray): TXmlRpcValue;
+function TXmlRpcMultiCall.Execute: TXmlRpcMultiCallResult;
 var
-  I: Integer;
+  Calls: TXmlRpcValue;
 begin
-  Result := XrMkList;
-  for I := 0 to High(A) do
-    XrListAppend(Result, A[I]);
-end;
-
-function XmlRpcMultiCallItem(const Results: TXmlRpcValueArray;
-  I: Integer): TXmlRpcValue;
-var
-  Item, CodeV, StrV: TXmlRpcValue;
-  CodeStr: string;
-begin
-  Item := Results[I];
-  if Item.Kind = xrStruct then
-  begin
-    XrStructGet(Item, 'faultCode', CodeV);
-    XrStructGet(Item, 'faultString', StrV);
-    if CodeV.Kind = xrInt then
-      CodeStr := CodeV.IntValue
-    else if CodeV.Kind = xrStr then
-      CodeStr := CodeV.StrValue
-    else
-      CodeStr := '';
-    raise EXmlRpcFault.Create(CodeStr, StrV.StrValue,
-      CodeV.Kind = xrInt);
-  end;
-  if Item.Kind = xrList then
-  begin
-    if System.Length(Item.Items) < 1 then
-      raise EXmlRpcIndexError.Create(
-        'list index out of range');
-    Exit(Item.Items[0]);
-  end;
-  raise EXmlRpcValueError.Create(
-    'unexpected type in multicall result');
+  Calls := XrMkList(FCalls);
+  Result.FResults := FProxy.Request('system.multicall', [Calls]);
 end;
 
 end.

@@ -1339,6 +1339,37 @@ required before breadth elsewhere but may be revisited when scheduled.
   as a full translation. It formatted explicit frames only; now it has the
   stacks of a running program, exception groups and suggestions as well.
   LineCache is a new unit.
+- **curses to solid** (2026-12-22): Curses had a terminfo reader only. Now it
+  has the module, panels, textpad and ascii, translated over the ncurses
+  library of the system and compared with CPython in a pseudo terminal.
+- **asyncio to solid** (2026-12-22): Asyncio had a scheduling core without
+  coroutines. Now a coroutine is a procedure with a stack of its own, and the
+  package is translated with its tasks, locks, queues, groups, transports,
+  TLS, streams, datagrams and subprocesses. 1134 programs give the same logs
+  as in CPython.
+- **multiprocessing to solid** (2026-12-22): Multiprocessing had fork and
+  pipes. Now it is translated with spawn, Windows, locks, queues, shared
+  memory, pools and managers. 185 programs give the same logs as in CPython.
+  Re read freed memory in a class like `[\w]`; found by valgrind and fixed.
+- **xmlrpc to solid** (2026-12-22): XmlRpc could marshal and had no
+  transport. Now client.py is translated with its transports, and server.py
+  is the new unit XmlRpcServer. Under them, XmlEvents translates the part of
+  expat that xmlrpc uses, so that errors have the same text and position.
+- **weakref to solid** (2026-12-22): the old unit had to be told when an
+  object dies. Now a weak reference notices by itself, for objects of any
+  class, through the method table of the class. References, proxies,
+  WeakMethod, the three containers and finalize are translated from C and
+  Python.
+- **gc to solid** (2026-12-22): the old unit had counters and collected
+  nothing. Now there is a collector, translated from gcmodule.c, for
+  objects that interfaces refer to: descendants of TGcObject. It frees the
+  same cycles as CPython, in the same order.
+- **importlib and zipimport to usable** (2026-12-22): the old units found
+  modules and read them. Now the import system of CPython is translated:
+  modules, loaders, finders, hooks, caches, locks and .pyc files. They are
+  not solid, because Python code runs only in a program that brings an
+  interpreter (ImportCompile, ImportExec), and importlib.metadata and
+  importlib.resources are missing. No port is experimental any more.
 - **ast to solid** (2026-12-23): Ast now translates all of Lib/ast.py
   (literal_eval, unparse, visitors and transformers, locations,
   docstrings, segments) and its parser covers the whole 3.12 grammar

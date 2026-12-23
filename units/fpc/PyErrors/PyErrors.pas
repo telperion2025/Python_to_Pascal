@@ -134,7 +134,11 @@ type
   EPyEOFError = class(EPyError)
     function PyName: string; override;
   end;
+  { ImportName and ImportPath are the attributes name and path; '' stands for
+    None }
   EPyImportError = class(EPyError)
+  public
+    ImportName, ImportPath: string;
     function PyName: string; override;
   end;
   EPyModuleNotFoundError = class(EPyImportError)

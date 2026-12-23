@@ -1,1334 +1,1849 @@
+{ Runs the programs of multiprocessing_goldens.inc, which has what CPython
+  3.12 logged for them; src/multiprocessing_goldens.py explains the
+  programs. Each one runs in a process of its own, which is this program
+  with the arguments: program number method directory.
+
+    test_Multiprocessing [number [fork | spawn]]
+
+  shows the logs of one program. }
 program test_Multiprocessing;
 
-{ Console test runner for Multiprocessing. Expected
-  values from real CPython 3.12 multiprocessing (fork
-  context) probed 2026-12-14.
-  Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
-{$MINFPCONSTPREC 64}
-uses {$IFDEF UNIX}cthreads,{$ENDIF} SysUtils, Classes, PyTypes, StringX, Json, BigNum, Pickle,
-  Multiprocessing;
-var Acc: string;
-var PassCount, FailCount: Integer;
-var BigData, BigBack: TByteArray;
-var I: Integer;
-var Ctx: TMpContext;
-var RConn, WConn: TMpConnection;
-var Proc, Proc2: TMpProcess;
-var Pool: TMpPool;
-var AsyncRes: TMpAsyncResult;
-var MapRes: TStringArray;
-var Q: TMpQueue;
-var SQ: TMpSimpleQueue;
-var PVal: TPickleValue;
+{$modeswitch nestedprocvars}
+
+uses
+  {$IFDEF UNIX} cthreads, BaseUnix, {$ELSE} Windows, {$ENDIF}
+  SysUtils, Classes, Process, PyTypes, PyErrors, BigNum, Pickle, Json,
+  Threading, TestKit, Multiprocessing;
+
+{$I multiprocessing_goldens.inc}
+
+const
+  TIME_LIMIT = 90000;     { ms for one program }
+  SLOTS = 4;              { programs at a time }
+
 type
-  TTargets = class
-    Conn: TMpConnection;
-    Q: TMpQueue;
-    SQ: TMpSimpleQueue;
-    procedure TargetSend(const Args: TStringArray);
-    procedure TargetEcho(const Args: TStringArray);
-    procedure TargetList(const Args: TStringArray);
-    procedure TargetSleep(const Args: TStringArray);
-    procedure TargetDaemonChild(const Args: TStringArray);
-    procedure TargetQueuePut(const Args: TStringArray);
-    procedure TargetSimplePut(const Args: TStringArray);
+  TVar = record
+    Name: string;
+    V: TPickleValue;
+    Obj: TObject;
+    Borrowed: Boolean;
   end;
-var Targets: TTargets;
-function StrBytesOf(const S: string): TByteArray;
-var J: Integer;
+
+  { the result of an operation }
+  TRes = record
+    V: TPickleValue;
+    Obj: TObject;
+    Borrowed: Boolean;
+    IsText: Boolean;      { V is logged as it is }
+  end;
+
+  TProgram = class
+  private
+    FSource: string;
+    FSteps: TJsonValue;
+    FVars: array of TVar;
+    function Find(const Name: string): Integer;
+    function VarOf(const Name: string): Integer;
+    procedure Put(const Name: string; const R: TRes);
+    procedure FreeVar(I: Integer);
+    function Value(const J: TJsonValue): TPickleValue;
+    function Call(const Op: string; const A: TJsonValue): TRes;
+    function Func(const Op: string; const A: TJsonValue): TRes;
+    function Item(Obj: TObject; const V, Args: TPickleValue;
+      const How: string): TRes;
+    function Method(Obj: TObject; const Name: string;
+      const Args: TPickleValue): TRes;
+    function PoolMethod(P: TMpPool; const Name: string;
+      const A: TJsonValue): TRes;
+    procedure Step(const S: TJsonValue);
+    procedure OnValue(const V: TPickleValue);
+    procedure OnError(E: Exception);
+  public
+    constructor Create(const ASource: string);
+    procedure Log(const S: string);
+    procedure Run(const Name: string);
+    procedure FreeVars;
+  end;
+
+  EProgram = class(Exception);
+
+var
+  Current: TProgram;
+  LogDir: string;
+  Started: TPickleValue;      { set by Init }
+
+{$IFDEF UNIX}
+procedure ExitNow(Code: LongInt); cdecl; external 'c' name '_exit';
+{$ENDIF}
+
+{ ---- functions for pools and managers ---- }
+
+function Arg(const Args: TPickleValue; I: Integer): TPickleValue;
 begin
-  Result := nil;
-  SetLength(Result, System.Length(S));
-  for J := 1 to System.Length(S) do Result[J-1] := Byte(S[J]);
+  Result := PickleNone;
+  if I < Length(Args.Items) then
+    Result := Args.Items[I];
 end;
-function BytesStrOf(const B: TByteArray): string;
-var J: Integer;
+
+function Sq(const Args: TPickleValue): TPickleValue;
 begin
+  Result := PickleInt(Sqr(MpInt(Arg(Args, 0))));
+end;
+
+function DivOf(const Args: TPickleValue): TPickleValue;
+var
+  A, B, Q: Int64;
+begin
+  A := MpInt(Arg(Args, 0));
+  B := MpInt(Arg(Args, 1));
+  if B = 0 then
+    raise EMpOtherError.CreateNamed('ZeroDivisionError',
+      'integer division or modulo by zero');
+  Q := A div B;
+  if (A mod B <> 0) and ((A < 0) <> (B < 0)) then
+    Dec(Q);
+  Result := PickleInt(Q);
+end;
+
+function Fail(const Args: TPickleValue): TPickleValue;
+begin
+  raise EPyValueError.Create(MpText(Arg(Args, 0)));
+  Result := PickleNone;
+end;
+
+function Slow(const Args: TPickleValue): TPickleValue;
+begin
+  Sleep(Round(MpFloat(Arg(Args, 0)) * 1000));
+  Result := Arg(Args, 1);
+end;
+
+function PidOf(const Args: TPickleValue): TPickleValue;
+begin
+  Result := PickleInt(GetProcessID);
+  Assert(Length(Args.Items) = 1);
+end;
+
+function Daemon(const Args: TPickleValue): TPickleValue;
+begin
+  Result := PickleBool(MpCurrentProcess.Daemon);
+  Assert(Length(Args.Items) = 1);
+end;
+
+function Add(const Args: TPickleValue): TPickleValue;
+var
+  I: Integer;
+  N: Int64;
+begin
+  N := 0;
+  for I := 0 to High(Args.Items) do
+    N := N + MpInt(Args.Items[I]);
+  Result := PickleInt(N);
+end;
+
+procedure Init(const Args: TPickleValue);
+begin
+  Started := Arg(Args, 0);
+end;
+
+procedure BadInit(const Args: TPickleValue);
+begin
+  raise EPyRuntimeError.Create(MpRepr(Arg(Args, 0)));
+end;
+
+function GetInit(const Args: TPickleValue): TPickleValue;
+begin
+  Result := Started;
+  Assert(Length(Args.Items) = 1);
+end;
+
+function Quit(const Args: TPickleValue): TPickleValue;
+var
+  P: TMpProcess;
+begin
+  { os._exit }
+  P := MpCurrentProcess;
+  Result := PickleNone;
+  if P <> nil then
+    {$IFDEF UNIX}
+    ExitNow(MpInt(Arg(Args, 0)));
+    {$ELSE}
+    TerminateProcess(GetCurrentProcess, MpInt(Arg(Args, 0)));
+    {$ENDIF}
+end;
+
+procedure SlowProc(const Args: TPickleValue);
+begin
+  Slow(Args);
+end;
+
+function Nested(const Args: TPickleValue): TPickleValue;
+var
+  P: TMpProcess;
+begin
+  Result := PickleNone;
+  P := TMpProcess.Create(@SlowProc, [Length(Args.Items) - 1]);
+  try
+    try
+      P.Start;
+    except
+      on E: EPyAssertionError do
+        Result := PickleStr(E.Message);
+    end;
+  finally
+    P.Free;
+  end;
+end;
+
+procedure Action(const Args: TPickleValue);
+begin
+  Assert(Args.Items = nil);
+  Current.Log('action');
+end;
+
+type
+  TCounter = class(TMpManaged)
+  private
+    FLock: TThrLock;
+    FN: Int64;
+  public
+    constructor Create(const Args, Kwds: TPickleValue); override;
+    destructor Destroy; override;
+    function Exposed: TStringArray; override;
+    function Call(const Method: string; const Args, Kwds: TPickleValue):
+      TPickleValue; override;
+    function Repr: string; override;
+  end;
+
+constructor TCounter.Create(const Args, Kwds: TPickleValue);
+begin
+  inherited Create(Args, Kwds);
+  FLock := TThrLock.Create;
+  if Args.Items <> nil then
+    FN := MpInt(Args.Items[0]);
+end;
+
+destructor TCounter.Destroy;
+begin
+  FLock.Free;
+  inherited Destroy;
+end;
+
+function TCounter.Exposed: TStringArray;
+begin
+  Result := ['step', 'fail'];
+end;
+
+function TCounter.Call(const Method: string; const Args,
+  Kwds: TPickleValue): TPickleValue;
+begin
+  if Method = 'fail' then
+    raise EPyRuntimeError.Create(MpText(Args.Items[0]));
+  FLock.Acquire;
+  if Args.Items = nil then
+    Inc(FN)
+  else
+    FN := FN + MpInt(Args.Items[0]);
+  Result := PickleInt(FN);
+  FLock.Release;
+end;
+
+function TCounter.Repr: string;
+begin
+  Result := 'Counter(' + IntToStr(FN) + ')';
+end;
+
+var
+  SharedCounter: TCounter = nil;
+
+function TheCounter(const Args: TPickleValue): TMpManaged;
+begin
+  if SharedCounter = nil then
+    SharedCounter := TCounter.Create(MpArgs([100]), PickleDict);
+  Result := SharedCounter;
+  Assert(Args.Items = nil);
+end;
+
+function FuncOf(const Name: string): TMpFunc;
+begin
+  case Name of
+    'sq': Result := @Sq;
+    'div': Result := @DivOf;
+    'fail': Result := @Fail;
+    'slow': Result := @Slow;
+    'pid': Result := @PidOf;
+    'daemon': Result := @Daemon;
+    'add': Result := @Add;
+    'getinit': Result := @GetInit;
+    'quit': Result := @Quit;
+    'nested': Result := @Nested;
+  else
+    raise EProgram.Create('function ' + Name);
+  end;
+end;
+
+function InitOf(const Name: string): TMpProc;
+begin
+  case Name of
+    '': Result := nil;
+    'init': Result := @Init;
+    'badinit': Result := @BadInit;
+  else
+    raise EProgram.Create('initializer ' + Name);
+  end;
+end;
+
+{ ---- the programs ---- }
+
+{ the target of the processes: directory, program, section, names, values }
+procedure Section(const Args: TPickleValue);
+var
+  I: Integer;
+  R: TRes;
+begin
+  LogDir := MpText(Args.Items[0]);
+  Current := TProgram.Create(MpText(Args.Items[1]));
+  for I := 0 to High(Args.Items[3].Items) do
+  begin
+    R := Default(TRes);
+    R.V := Args.Items[4 + I];
+    if MpIsObj(R.V) then
+      R.Obj := MpObj(R.V);
+    R.Borrowed := True;
+    Current.Put(MpText(Args.Items[3].Items[I]), R);
+  end;
+  Current.Run(MpText(Args.Items[2]));
+end;
+
+constructor TProgram.Create(const ASource: string);
+begin
+  inherited Create;
+  FSource := ASource;
+  FSteps := JsonParse(ASource);
+end;
+
+procedure TProgram.Log(const S: string);
+var
+  F: TFileStream;
+  Name, Line: string;
+begin
+  { in a directory for the logs a colon would not do on Windows }
+  Name := LogDir + DirectorySeparator +
+    StringReplace(MpCurrentProcess.Name, ':', '+', [rfReplaceAll]);
+  Line := S + #10;
+  if FileExists(Name) then
+    F := TFileStream.Create(Name, fmOpenWrite or fmShareDenyNone)
+  else
+    F := TFileStream.Create(Name, fmCreate or fmShareDenyNone);
+  try
+    F.Seek(0, soEnd);
+    F.WriteBuffer(Line[1], Length(Line));
+  finally
+    F.Free;
+  end;
+end;
+
+function TProgram.Find(const Name: string): Integer;
+begin
+  for Result := 0 to High(FVars) do
+    if FVars[Result].Name = Name then
+      Exit;
+  Result := -1;
+end;
+
+function TProgram.VarOf(const Name: string): Integer;
+begin
+  Result := Find(Name);
+  if Result < 0 then
+    raise EPyKeyError.Create('''' + Name + '''');
+end;
+
+procedure TProgram.Put(const Name: string; const R: TRes);
+var
+  I: Integer;
+  Old: TVar;
+begin
+  I := Find(Name);
+  if I < 0 then
+  begin
+    I := Length(FVars);
+    SetLength(FVars, I + 1);
+    FVars[I].Borrowed := True;
+    FVars[I].Name := Name;
+  end;
+  Old := FVars[I];
+  FVars[I].V := R.V;
+  FVars[I].Obj := R.Obj;
+  FVars[I].Borrowed := R.Borrowed;
+  if not Old.Borrowed then
+    Old.Obj.Free;
+end;
+
+procedure TProgram.FreeVar(I: Integer);
+var
+  Old: TVar;
+begin
+  Old := FVars[I];
+  Delete(FVars, I, 1);
+  if not Old.Borrowed then
+    Old.Obj.Free;
+end;
+
+procedure TProgram.FreeVars;
+begin
+  while FVars <> nil do
+    FreeVar(High(FVars));
+end;
+
+{ UTF-8 to the bytes of Latin-1 }
+function Latin1(const S: string): RawByteString;
+var
+  U: UnicodeString;
+  I: Integer;
+begin
+  U := UTF8Decode(S);
   Result := '';
-  for J := 0 to High(B) do Result := Result + Chr(B[J]);
+  SetLength(Result, Length(U));
+  for I := 1 to Length(U) do
+    Result[I] := Chr(Ord(U[I]) and $FF);
 end;
-function Hex2(V: Integer): string;
-const HD: string = '0123456789abcdef';
+
+function TProgram.Value(const J: TJsonValue): TPickleValue;
+var
+  I: Integer;
+  K, V: TPickleValue;
 begin
-  Result := HD[(V shr 4) + 1] + HD[(V and 15) + 1];
-end;
-function BytesReprOfStr(const B: string): string;
-var J, V: Integer; Q: Char; HasSq, HasDq: Boolean;
-begin
-  HasSq := False; HasDq := False;
-  for J := 1 to System.Length(B) do
-  begin
-    if B[J] = Chr(39) then HasSq := True;
-    if B[J] = '"' then HasDq := True;
-  end;
-  if HasSq and (not HasDq) then Q := '"' else Q := Chr(39);
-  Result := 'b' + Q;
-  for J := 1 to System.Length(B) do
-  begin
-    V := Byte(B[J]);
-    if V = Byte(Q) then Result := Result + '\' + Q
-    else if V = 92 then Result := Result + '\\'
-    else if V = 10 then Result := Result + '\n'
-    else if V = 13 then Result := Result + '\r'
-    else if V = 9 then Result := Result + '\t'
-    else if (V >= 32) and (V < 127) then Result := Result + Chr(V)
-    else Result := Result + '\x' + Hex2(V);
-  end;
-  Result := Result + Q;
-end;
-procedure TTargets.TargetSend(const Args: TStringArray);
-begin
-  Conn.Send(PickleStr('hello'));
-end;
-procedure TTargets.TargetEcho(const Args: TStringArray);
-begin
-  Conn.Send(PickleStr(Args[0] + '|' + Args[1]));
-end;
-procedure TTargets.TargetList(const Args: TStringArray);
-var L, Inner: TPickleValue;
-begin
-  Inner := PickleList;
-  PickleListAppend(Inner, PickleStr('n'));
-  L := PickleList;
-  PickleListAppend(L, PickleInt(1));
-  PickleListAppend(L, PickleStr('x'));
-  PickleListAppend(L, PickleBool(True));
-  PickleListAppend(L, PickleNone);
-  PickleListAppend(L, PickleFloat(2.5));
-  PickleListAppend(L, Inner);
-  Conn.Send(L);
-end;
-procedure TTargets.TargetSleep(const Args: TStringArray);
-begin
-  Sleep(30000);
-end;
-procedure TTargets.TargetDaemonChild(const Args: TStringArray);
-var C2: TMpContext; P2: TMpProcess;
-begin
-  C2 := TMpContext.CreateMethod('fork');
-  P2 := C2.NewProcess(@TargetSend);
-  P2.Start;
-  P2.Join;
-  C2.Free;
-end;
-procedure TTargets.TargetQueuePut(const Args: TStringArray);
-begin
-  Q.Put(PickleStr(Args[0]));
-end;
-procedure TTargets.TargetSimplePut(const Args: TStringArray);
-begin
-  SQ.Put(PickleStr(Args[0]));
-end;
-function PickleReprOf(const V: TPickleValue): string;
-var J: Integer;
-begin
-  case V.Kind of
-    pkNone: Result := 'None';
-    pkBool: if V.BoolValue then Result := 'True' else Result := 'False';
-    pkInt: Result := BigToString(V.IntValue);
-    pkFloat: Result := PythonFloatRepr(V.FloatValue);
-    pkStr: Result := PythonReprStr(V.StringValue);
-    pkBytes: Result := BytesReprOfStr(BytesStrOf(V.DataValue));
-    pkList:
+  Result := PickleNone;
+  case J.Kind of
+    jkBool: Result := PickleBool(J.BoolValue);
+    jkNumber:
+      if J.IsInt then
+        Result := PickleInt(J.IntValue)
+      else
+        Result := PickleFloat(J.NumberValue);
+    jkString: Result := PickleStr(J.StringValue);
+    jkArray:
       begin
-        Result := '[';
-        for J := 0 to High(V.Items) do
-        begin
-          if J > 0 then Result := Result + ', ';
-          Result := Result + PickleReprOf(V.Items[J]);
-        end;
-        Result := Result + ']';
+        Result := PickleList;
+        for I := 0 to High(J.Items) do
+          PickleListAppend(Result, Value(J.Items[I]));
       end;
-    pkTuple:
-      begin
-        Result := '(';
-        for J := 0 to High(V.Items) do
-        begin
-          if J > 0 then Result := Result + ', ';
-          Result := Result + PickleReprOf(V.Items[J]);
-        end;
-        if System.Length(V.Items) = 1 then Result := Result + ',';
-        Result := Result + ')';
+    jkObject:
+      case J.Keys[0] of
+        't':
+          begin
+            Result := PickleTuple;
+            for I := 0 to High(J.Values[0].Items) do
+              PickleListAppend(Result, Value(J.Values[0].Items[I]));
+          end;
+        'b': Result := MpBytes(Latin1(J.Values[0].StringValue));
+        'i': Result := PickleBigInt(BigFromString(
+            J.Values[0].StringValue));
+        'd':
+          begin
+            Result := PickleDict;
+            for I := 0 to High(J.Values[0].Items) do
+            begin
+              K := Value(J.Values[0].Items[I].Items[0]);
+              V := Value(J.Values[0].Items[I].Items[1]);
+              PickleDictSet(Result, K, V);
+            end;
+          end;
+        'v': Result := FVars[VarOf(J.Values[0].StringValue)].V;
       end;
-    pkDict:
-      begin
-        Result := '{';
-        for J := 0 to High(V.Keys) do
-        begin
-          if J > 0 then Result := Result + ', ';
-          Result := Result + PickleReprOf(V.Keys[J]) + ': ' +
-            PickleReprOf(V.DictValues[J]);
-        end;
-        Result := Result + '}';
-      end;
-  else
-    Result := '<pickle>';
   end;
 end;
-function MapClassName(const CN: string): string;
+
+procedure TProgram.OnValue(const V: TPickleValue);
 begin
-  if CN = 'ETestValueError' then
-    Result := 'ValueError'
-  else
-    Result := CN;
+  Log('callback ' + MpRepr(V));
 end;
-function ErrCat(E: Exception): string;
-var PE: EMpPoolTaskError;
+
+procedure TProgram.OnError(E: Exception);
 begin
-  if E is EMpPoolTaskError then
+  Log('error ' + MpExcRepr(E));
+end;
+
+{ the last line of the traceback in a RemoteError }
+function LastLine(const S: string): string;
+var
+  L: TStringList;
+  I, J: Integer;
+begin
+  L := TStringList.Create;
+  L.Text := S;
+  Result := '';
+  for I := 0 to L.Count - 1 do
+    for J := 1 to Length(L[I]) do
+      if L[I][J] <> '-' then
+      begin
+        Result := L[I];
+        Break;
+      end;
+  L.Free;
+end;
+
+procedure TProgram.Step(const S: TJsonValue);
+var
+  Op, Target, T: string;
+  A: TJsonValue;
+  I, J: Integer;
+  Free_: Boolean;
+  R: TRes;
+begin
+  Op := S.Items[0].StringValue;
+  A := S;
+  A.Items := Copy(S.Items, 1, Length(S.Items));
+  if Op = 'repeat' then
   begin
-    PE := EMpPoolTaskError(E);
-    Result := MapClassName(PE.ErrorClass) + ' ' +
-      PE.ErrorMessageText;
+    for I := 1 to A.Items[0].IntValue do
+      for J := 0 to High(A.Items[1].Items) do
+        Step(A.Items[1].Items[J]);
     Exit;
   end;
-  if E is EMpTimeoutError then Result := 'TimeoutError ' + E.Message
-  else if E is EMpProcessError then Result := 'ProcessError ' + E.Message
-  else if E is EMpValueError then Result := 'ValueError ' + E.Message
-  else if E is EMpRuntimeError then Result := 'RuntimeError ' + E.Message
-  else if E is EMpAssertionError then Result := 'AssertionError ' + E.Message
-  else if E is EMpEOFError then Result := 'EOFError ' + E.Message
-  else if E is EMpOSError then Result := 'OSError ' + E.Message
-  else if E is EMpEmptyError then Result := 'Empty ' + E.Message
-  else if E is EMpFullError then Result := 'Full ' + E.Message
-  else Result := 'Other ' + E.ClassName + ' ' + E.Message;
-end;
-procedure AddLog(const S: string);
-begin
-  if Acc <> '' then Acc := Acc + #10;
-  Acc := Acc + S;
-end;
-procedure Chk(const Got, Exp: string);
-begin
-  if Got <> Exp then
+  if Op = 'until' then
   begin
-    Inc(FailCount);
-    WriteLn('FAIL');
-    WriteLn(' exp=[', Exp, ']');
-    WriteLn(' got=[', Got, ']');
+    T := MpRepr(Value(A.Items[1]));
+    Op := A.Items[0].StringValue;
+    A.Items := nil;
+    while MpRepr(Call(Op, A).V) <> T do
+      Sleep(10);
+    Exit;
+  end;
+  Free_ := Op[1] = '!';
+  if Free_ then
+    Delete(Op, 1, 1);
+  Target := '';
+  I := Pos('=', Op);
+  if I > 0 then
+  begin
+    Target := Copy(Op, 1, I - 1);
+    Delete(Op, 1, I);
+  end;
+  try
+    R := Call(Op, A);
+    if Target = '' then
+    begin
+      if R.IsText then
+        T := R.V.StringValue
+      else
+        T := MpRepr(R.V);
+      Log(Op + ': ' + T);
+      if (R.Obj <> nil) and not R.Borrowed then
+        R.Obj.Free;
+    end
+    else if Pos(',', Target) = 0 then
+      Put(Target, R);
+    { Pipe puts its variables itself }
+  except
+    on E: Exception do
+    begin
+      if Free_ or (E is EMpSystemExit) then
+        raise;
+      if E is EMpRemoteError then
+        T := 'RemoteError ' + LastLine(E.Message)
+      else
+        T := MpExcRepr(E);
+      Log(Op + ': ' + T);
+    end;
+  end;
+end;
+
+procedure TProgram.Run(const Name: string);
+var
+  L: TJsonValue;
+  I: Integer;
+begin
+  L := JsonGet(FSteps, Name);
+  for I := 0 to High(L.Items) do
+    Step(L.Items[I]);
+end;
+
+{ ---- results ---- }
+
+function None: TRes;
+begin
+  Result := Default(TRes);
+  Result.V := PickleNone;
+end;
+
+function Val(const V: TPickleValue): TRes;
+begin
+  Result := Default(TRes);
+  Result.V := V;
+  if MpIsObj(V) then
+    Result.Obj := MpObj(V);
+end;
+
+function Bool(B: Boolean): TRes;
+begin
+  Result := Val(PickleBool(B));
+end;
+
+function Int(N: Int64): TRes;
+begin
+  Result := Val(PickleInt(N));
+end;
+
+function Str(const S: string): TRes;
+begin
+  Result := Val(PickleStr(S));
+end;
+
+function Text_(const S: string): TRes;
+begin
+  Result := Str(S);
+  Result.IsText := True;
+end;
+
+{ a new object }
+function Obj_(O: TObject): TRes;
+begin
+  Result := Default(TRes);
+  Result.Obj := O;
+  if O is TMpObject then
+    Result.V := MpRef(TMpObject(O));
+end;
+
+{ None or left out is Default_ }
+function FloatArg(const Args: TPickleValue; I: Integer;
+  Default_: Double = MP_NONE): Double;
+begin
+  Result := Default_;
+  if Arg(Args, I).Kind <> pkNone then
+    Result := MpFloat(Arg(Args, I));
+end;
+
+function IntArg(const Args: TPickleValue; I: Integer;
+  Default_: Int64): Int64;
+begin
+  Result := Default_;
+  if Arg(Args, I).Kind <> pkNone then
+    Result := MpInt(Arg(Args, I));
+end;
+
+function BoolArg(const Args: TPickleValue; I: Integer;
+  Default_: Boolean = True): Boolean;
+begin
+  Result := Default_;
+  if I < Length(Args.Items) then
+    Result := Args.Items[I].BoolValue;
+end;
+
+function TextArg(const Args: TPickleValue; I: Integer): string;
+begin
+  Result := '';
+  if Arg(Args, I).Kind <> pkNone then
+    Result := MpText(Arg(Args, I));
+end;
+
+function SortedText(const V: TPickleValue): TPickleValue;
+var
+  I, J: Integer;
+  T: TPickleValue;
+begin
+  Result := V;
+  Result.Items := Copy(V.Items);
+  for I := 1 to High(Result.Items) do
+    for J := I downto 1 do
+      if MpLess(Result.Items[J], Result.Items[J - 1]) then
+      begin
+        T := Result.Items[J];
+        Result.Items[J] := Result.Items[J - 1];
+        Result.Items[J - 1] := T;
+      end;
+end;
+
+{ ---- calls ---- }
+
+function TProgram.Call(const Op: string; const A: TJsonValue): TRes;
+var
+  I: Integer;
+  O: TObject;
+  Name, How: string;
+begin
+  I := Pos('[', Op);
+  if I > 0 then
+  begin
+    Name := Copy(Op, 1, I - 1);
+    How := Copy(Op, I + 1, MaxInt);
+    I := VarOf(Name);
+    Exit(Item(FVars[I].Obj, FVars[I].V, Value(A), How));
+  end;
+  I := Pos('.', Op);
+  if I = 0 then
+    Exit(Func(Op, A));
+  Name := Copy(Op, 1, I - 1);
+  How := Copy(Op, I + 1, MaxInt);
+  O := FVars[VarOf(Name)].Obj;
+  if (O is TMpPool) and (A.Items <> nil) then
+    Result := PoolMethod(TMpPool(O), How, A)
+  else
+    Result := Method(O, How, Value(A));
+end;
+
+function TProgram.PoolMethod(P: TMpPool; const Name: string;
+  const A: TJsonValue): TRes;
+var
+  F: TMpFunc;
+  Args: TPickleValue;
+  Chunk: Int64;
+begin
+  F := FuncOf(A.Items[0].StringValue);
+  Args := PickleTuple;
+  if Length(A.Items) > 1 then
+    Args := Value(A.Items[1]);
+  Chunk := 0;
+  if (Length(A.Items) > 2) and (A.Items[2].Kind <> jkNull) then
+  begin
+    Chunk := A.Items[2].IntValue;
+  end;
+  case Name of
+    'apply': Result := Val(P.Apply(F, Args));
+    'map': Result := Val(P.Map(F, Args, Chunk));
+    'starmap': Result := Val(P.StarMap(F, Args, Chunk));
+    'apply_async': Result := Obj_(P.ApplyAsync(F, Args));
+    'map_async': Result := Obj_(P.MapAsync(F, Args, Chunk));
+    'starmap_async': Result := Obj_(P.StarMapAsync(F, Args, Chunk));
+    'imap', 'imap_unordered':
+      begin
+        if Length(A.Items) < 3 then
+          Chunk := 1;
+        if Name = 'imap' then
+          Result := Obj_(P.IMap(F, Args, Chunk))
+        else
+          Result := Obj_(P.IMapUnordered(F, Args, Chunk));
+      end;
+  else
+    raise EProgram.Create('pool.' + Name);
+  end;
+end;
+
+{ obj[..], and with How '!' or '~' setting and deleting; ':' for slices }
+function TProgram.Item(Obj: TObject; const V, Args: TPickleValue;
+  const How: string): TRes;
+var
+  Slice: Boolean;
+  A, B, C, I: Int64;
+  X: TPickleValue;
+begin
+  Result := None;
+  Slice := How[1] = ':';
+  A := 0;
+  B := 0;
+  C := 1;
+  I := 0;
+  X := PickleNone;
+  if Slice then
+  begin
+    A := IntArg(Args, 0, MP_DEFAULT);
+    B := IntArg(Args, 1, MP_DEFAULT);
+    C := IntArg(Args, 2, 1);
+    X := Arg(Args, 3);
   end
   else
-    Inc(PassCount);
-end;
-function BoolStr(B: Boolean): string;
-begin
-  if B then Result := 'True' else Result := 'False';
-end;
-
-function ExitRepr(P: TMpProcess): string;
-begin
-  if P.HasExitCode then
-    Result := IntToStr(P.ExitCodeValue)
+    X := Arg(Args, 1);
+  if Obj is TMpDictProxy then
+  begin
+    case How[Length(How)] of
+      '!': TMpDictProxy(Obj)[Args.Items[0]] := X;
+      '~': TMpDictProxy(Obj).Delete(Args.Items[0]);
+    else
+      Result := Val(TMpDictProxy(Obj)[Args.Items[0]]);
+    end;
+    Exit;
+  end;
+  if not Slice then
+  begin
+    { an index that is not an integer can only be given to Call }
+    if (Obj is TMpListProxy) and not (Args.Items[0].Kind in
+      [pkInt, pkBool]) then
+      Exit(Val(TMpProxy(Obj).Call('__getitem__', [@Args.Items[0]])));
+    I := MpInt(Args.Items[0]);
+  end;
+  if Obj is TMpListProxy then
+    case How of
+      ']': Result := Val(TMpListProxy(Obj)[I]);
+      ']!': TMpListProxy(Obj)[I] := X;
+      ']~': TMpListProxy(Obj).Delete(I);
+      ':]': Result := Val(TMpListProxy(Obj).Slice(A, B, C));
+      ':]!': TMpListProxy(Obj).SetSlice(A, B, C, X);
+      ':]~': TMpListProxy(Obj).DeleteSlice(A, B, C);
+    end
+  else if Obj is TMpArrayProxy then
+    case How of
+      ']': Result := Val(TMpArrayProxy(Obj)[I]);
+      ']!': TMpArrayProxy(Obj)[I] := X;
+    end
+  else if Obj is TMpArray then
+    case How of
+      ']': Result := Val(TMpArray(Obj)[I]);
+      ']!': TMpArray(Obj)[I] := X;
+      ':]': Result := Val(TMpArray(Obj).Slice(A, B, C));
+      ':]!': TMpArray(Obj).SetSlice(A, B, C, X);
+    end
+  else if Obj is TMpRawArray then
+    case How of
+      ']': Result := Val(TMpRawArray(Obj)[I]);
+      ']!': TMpRawArray(Obj)[I] := X;
+      ':]': Result := Val(TMpRawArray(Obj).Slice(A, B, C));
+      ':]!': TMpRawArray(Obj).SetSlice(A, B, C, X);
+    end
+  else if Obj is TMpShareableList then
+    case How of
+      ']': Result := Val(TMpShareableList(Obj)[I]);
+      ']!': TMpShareableList(Obj)[I] := X;
+    end
   else
-    Result := 'None';
+    raise EProgram.Create('item of ' + MpRepr(V));
 end;
-var MethodNoneRepr: string;
-var CurrentPidMp: Int64;
-function c_getpid_mp: Longint; cdecl; external 'c' name 'getpid';
 
-function TargetOf(const Name: string): TProcessTargetMethod;
+function TProgram.Func(const Op: string; const A: TJsonValue): TRes;
+var
+  Args, V: TPickleValue;
+  O: TObject;
+  P, Q: TMpConnection;
+  M: TMpManager;
+  D: TMpDaemon;
+  Children: TMpProcessArray;
+  Objs: array of TObject;
+  Ready: TMpObjects;
+  I, J, Limit: Integer;
+  Waited: TMpValue;
+  WaitedProxy: TMpValueProxy;
+  L: TMpSemLock;
+  C: TMpProc;
+  Data: TByteArray;
+
+  function Named(K: Integer): TObject;
+  begin
+    Result := FVars[VarOf(A.Items[K].StringValue)].Obj;
+  end;
+
+  function Reached: Boolean;
+  begin
+    if Waited <> nil then
+      Result := Waited.AsInt >= Limit
+    else
+      Result := MpInt(WaitedProxy.Value) >= Limit;
+  end;
+
+  function Character: Char;
+  begin
+    Result := A.Items[0].StringValue[1];
+  end;
+
 begin
-  if Name = 'echo' then Result := @Targets.TargetEcho
-  else if Name = 'list' then Result := @Targets.TargetList
-  else if Name = 'sleep' then Result := @Targets.TargetSleep
-  else if Name = 'daemon_child' then Result := @Targets.TargetDaemonChild
-  else Result := @Targets.TargetSend;
+  Args := PickleNone;
+  if Op <> 'callback' then
+    Args := Value(A);
+  Result := None;
+  case Op of
+    'Process':
+      begin
+        V := PickleTuple;
+        PickleListAppend(V, PickleStr(LogDir));
+        PickleListAppend(V, PickleStr(FSource));
+        PickleListAppend(V, Args.Items[0]);
+        if Length(Args.Items) < 2 then
+          PickleListAppend(V, PickleList)
+        else
+          PickleListAppend(V, Args.Items[1]);
+        for I := 0 to High(V.Items[3].Items) do
+          PickleListAppend(V, FVars[VarOf(MpText(V.Items[3].Items[I]))].V);
+        D := mdInherit;
+        if Arg(Args, 3).Kind = pkBool then
+          if Arg(Args, 3).BoolValue then
+            D := mdTrue
+          else
+            D := mdFalse;
+        Result := Obj_(TMpProcess.CreateTuple(@Section, V,
+          TextArg(Args, 2), D));
+      end;
+    'Pipe':
+      begin
+        MpPipe(P, Q, BoolArg(Args, 0));
+        { the names are those of the program: a, b or c, d or r, w }
+        if not BoolArg(Args, 0) then
+        begin
+          Put('r', Obj_(P));
+          Put('w', Obj_(Q));
+        end
+        else if Find('a') < 0 then
+        begin
+          Put('a', Obj_(P));
+          Put('b', Obj_(Q));
+        end
+        else
+        begin
+          Put('c', Obj_(P));
+          Put('d', Obj_(Q));
+        end;
+      end;
+    'Queue': Result := Obj_(TMpQueue.Create(IntArg(Args, 0, 0)));
+    'JoinableQueue':
+      Result := Obj_(TMpJoinableQueue.Create(IntArg(Args, 0, 0)));
+    'SimpleQueue': Result := Obj_(TMpSimpleQueue.Create);
+    'Lock': Result := Obj_(TMpLock.Create);
+    'RLock': Result := Obj_(TMpRLock.Create);
+    'Semaphore': Result := Obj_(TMpSemaphore.Create(IntArg(Args, 0, 1)));
+    'BoundedSemaphore':
+      Result := Obj_(TMpBoundedSemaphore.Create(IntArg(Args, 0, 1)));
+    'Event': Result := Obj_(TMpEvent.Create);
+    'Condition':
+      begin
+        L := nil;
+        if A.Items <> nil then
+          L := TMpSemLock(Named(0));
+        Result := Obj_(TMpCondition.Create(L));
+      end;
+    'Barrier':
+      begin
+        C := nil;
+        if BoolArg(Args, 2, False) then
+          C := @Action;
+        Result := Obj_(TMpBarrier.Create(MpInt(Args.Items[0]), C,
+          FloatArg(Args, 1)));
+      end;
+    'Value': Result := Obj_(TMpValue.Create(Character, Args.Items[1]));
+    'Array': Result := Obj_(TMpArray.Create(Character, Args.Items[1]));
+    'RawValue':
+      Result := Obj_(TMpRawValue.Create(Character, Args.Items[1]));
+    'RawArray':
+      Result := Obj_(TMpRawArray.Create(Character, Args.Items[1]));
+    'SharedMemory': Result := Obj_(TMpSharedMemory.Create(
+        TextArg(Args, 0), Args.Items[1].BoolValue, MpInt(Args.Items[2])));
+    'ShareableList':
+      if Args.Items[0].Kind = pkNone then
+        Result := Obj_(TMpShareableList.Create(TextArg(Args, 1)))
+      else
+        Result := Obj_(TMpShareableList.Create(Args.Items[0],
+          TextArg(Args, 1)));
+    'Pool':
+      if (Length(Args.Items) < 2) or (Args.Items[2].Items = nil) then
+        Result := Obj_(TMpPool.Create(MpInt(Args.Items[0]), nil, [],
+          IntArg(Args, 3, 0)))
+      else
+        Result := Obj_(TMpPool.Create(MpInt(Args.Items[0]),
+          InitOf(TextArg(Args, 1)), [@Args.Items[2].Items[0]],
+          IntArg(Args, 3, 0)));
+    'ThreadPool':
+      if Length(Args.Items) < 2 then
+        Result := Obj_(TMpThreadPool.Create(MpInt(Args.Items[0])))
+      else
+        Result := Obj_(TMpThreadPool.Create(MpInt(Args.Items[0]),
+          InitOf(TextArg(Args, 1)), [@Args.Items[2].Items[0]]));
+    'Manager':
+      begin
+        M := TMpManager.Create(Arg(Args, 0), TextArg(Args, 1));
+        try
+          if Arg(Args, 2).Kind = pkStr then
+            M.Start(InitOf(TextArg(Args, 2)), [5])
+          else if Arg(Args, 2).Kind = pkNone then
+            M.Start;
+        except
+          M.Free;
+          raise;
+        end;
+        Result := Obj_(M);
+      end;
+    'Listener':
+      begin
+        Result := Obj_(TMpListener.Create(Arg(Args, 0), '', 1,
+          TextArg(Args, 1)));
+        Result.V := PickleStr('<multiprocessing.connection.Listener ' +
+          'object at 0x1>');
+        Result.IsText := True;
+      end;
+    'Client':
+      Result := Obj_(MpClient(Args.Items[0], '', TextArg(Args, 1)));
+    'bytes': Result := Val(MpBytes(TMpSharedMemory(Named(0)).ReadBytes(
+        MpInt(Args.Items[1]), MpInt(Args.Items[2]))));
+    'write': TMpSharedMemory(Named(0)).WriteBytes(MpInt(Args.Items[1]),
+        MpText(Args.Items[2]));
+    'method': Result := Str(MpGetStartMethod);
+    'current': Result := Val(MpArgs([MpCurrentProcess.Name,
+        MpCurrentProcess.Daemon]));
+    'parent':
+      if MpParentProcess <> nil then
+        Result := Val(MpArgs([MpParentProcess.Name,
+          MpParentProcess.IsAlive]));
+    'children':
+      begin
+        Children := MpActiveChildren;
+        V := PickleList;
+        for I := 0 to High(Children) do
+          PickleListAppend(V, PickleStr(Children[I].Name));
+        Result := Val(SortedText(V));
+      end;
+    'wait':
+      begin
+        Objs := nil;
+        SetLength(Objs, Length(Args.Items[0].Items));
+        for I := 0 to High(Objs) do
+          Objs[I] := FVars[VarOf(MpText(Args.Items[0].Items[I]))].Obj;
+        Ready := MpWait(Objs, FloatArg(Args, 1));
+        V := PickleList;
+        for I := 0 to High(Objs) do
+          for J := 0 to High(Ready) do
+            if Ready[J] = Objs[I] then
+              PickleListAppend(V, Args.Items[0].Items[I]);
+        Result := Val(V);
+      end;
+    'waitfor':
+      begin
+        Limit := MpInt(Args.Items[2]);
+        Waited := nil;
+        WaitedProxy := nil;
+        if Named(1) is TMpValue then
+          Waited := TMpValue(Named(1))
+        else
+          WaitedProxy := TMpValueProxy(Named(1));
+        O := Named(0);
+        if O is TMpCondition then
+          Result := Bool(TMpCondition(O).WaitFor(@Reached,
+            FloatArg(Args, 3)))
+        else
+          Result := Bool(TMpConditionProxy(O).WaitFor(@Reached,
+            FloatArg(Args, 3)));
+      end;
+    'sleep': Sleep(Round(MpFloat(Args.Items[0]) * 1000));
+    'raise':
+      case MpText(Args.Items[0]) of
+        'ValueError': raise EPyValueError.Create(TextArg(Args, 1));
+        'KeyError': raise EPyKeyError.Create(MpRepr(Args.Items[1]));
+        'RuntimeError': raise EPyRuntimeError.Create('');
+        'OSError': raise PyOSErrorText(MpInt(Args.Items[1]),
+            TextArg(Args, 2));
+      end;
+    'exit':
+      if Args.Items = nil then
+        MpExit
+      else if Args.Items[0].Kind = pkStr then
+        MpExit(MpText(Args.Items[0]))
+      else
+        MpExit(MpInt(Args.Items[0]));
+    'log':
+      begin
+        Args.Kind := pkList;
+        Result := Val(Args);
+      end;
+    'repr':
+      begin
+        O := Named(0);
+        if O is TMpPool then
+          Result := Text_(TMpPool(O).Repr)
+        else
+          Result := Text_(TMpObject(O).Repr);
+      end;
+    'str': Result := Str(TMpProxy(Named(0)).Str);
+    'len':
+      begin
+        O := Named(0);
+        if O is TMpListProxy then
+          Result := Int(TMpListProxy(O).Len)
+        else if O is TMpDictProxy then
+          Result := Int(TMpDictProxy(O).Len)
+        else if O is TMpArrayProxy then
+          Result := Int(TMpArrayProxy(O).Len)
+        else if O is TMpArray then
+          Result := Int(TMpArray(O).Len)
+        else if O is TMpShareableList then
+          Result := Int(TMpShareableList(O).Len)
+        else
+        begin
+          V := FVars[VarOf(A.Items[0].StringValue)].V;
+          Result := Int(Length(V.Items) + Length(V.StringValue) +
+            Length(V.DataValue));
+        end;
+      end;
+    'in':
+      begin
+        O := Named(1);
+        if O is TMpDictProxy then
+          Result := Bool(TMpDictProxy(O).Contains(Args.Items[0]))
+        else
+          Result := Bool(TMpListProxy(O).Contains(Args.Items[0]));
+      end;
+    'list':
+      begin
+        O := Named(0);
+        V := PickleList;
+        if O is TMpDictProxy then
+        begin
+          O := TMpDictProxy(O).Iterate;
+          try
+            while TMpIteratorProxy(O).Next(Args) do
+              PickleListAppend(V, Args);
+          finally
+            O.Free;
+          end;
+        end
+        else if O is TMpArray then
+          for I := 0 to TMpArray(O).Len - 1 do
+            PickleListAppend(V, TMpArray(O)[I])
+        else if O is TMpRawArray then
+          for I := 0 to TMpRawArray(O).Len - 1 do
+            PickleListAppend(V, TMpRawArray(O)[I])
+        else
+          V := TMpShareableList(O).AsList;
+        Result := Val(V);
+      end;
+    'all', 'sorted':
+      begin
+        O := Named(0);
+        V := PickleList;
+        try
+          while TMpIMapIterator(O).Next(Args) do
+            PickleListAppend(V, Args);
+        except
+          on E: Exception do
+            PickleListAppend(V, PickleStr(MpExcRepr(E)));
+        end;
+        if Op = 'sorted' then
+          V := SortedText(V);
+        Result := Val(V);
+      end;
+    'free':
+      for I := 0 to High(A.Items) do
+        FreeVar(VarOf(A.Items[I].StringValue));
+    'dumps':
+      begin
+        V := PickleNone;
+        V.Kind := pkBytes;
+        V.DataValue := MpDumps(Args.Items[0]);
+        Result := Val(V);
+      end;
+    'loads':
+      begin
+        Data := Args.Items[0].DataValue;
+        Result := Val(MpLoads(Data));
+      end;
+    'add':
+      begin
+        O := Named(0);
+        TMpValue(O).Acquire;
+        try
+          if TMpValue(O).Obj.TypeCode = 'd' then
+            TMpValue(O).AsFloat := TMpValue(O).AsFloat +
+              MpFloat(Args.Items[1])
+          else
+            TMpValue(O).AsInt := TMpValue(O).AsInt + MpInt(Args.Items[1]);
+        finally
+          TMpValue(O).Release;
+        end;
+      end;
+    'sum': TMpValueProxy(Named(1)).Value :=
+        PickleInt(MpInt(FVars[VarOf(A.Items[0].StringValue)].V) + 1);
+    'distinct':
+      begin
+        V := SortedText(FVars[VarOf(A.Items[0].StringValue)].V);
+        J := Ord(V.Items <> nil);
+        for I := 1 to High(V.Items) do
+          if not MpEqual(V.Items[I], V.Items[I - 1]) then
+            Inc(J);
+        Result := Int(J);
+      end;
+    'callback':
+      begin
+        O := Named(0);
+        V := Value(A.Items[2]);
+        if Length(A.Items) < 4 then
+          O := TMpPool(O).ApplyAsync(FuncOf(A.Items[1].StringValue), V,
+            @OnValue, @OnError)
+        else
+          O := TMpPool(O).MapAsync(FuncOf(A.Items[1].StringValue), V,
+            A.Items[3].IntValue, @OnValue, @OnError);
+        try
+          TMpAsyncResult(O).Wait;
+          Sleep(50);
+          Result := Bool(TMpAsyncResult(O).Successful);
+        finally
+          O.Free;
+        end;
+      end;
+  else
+    raise EProgram.Create('function ' + Op);
+  end;
 end;
-function ProcOf(const Name: string): TMpProcess;
+
+{ ---- methods ---- }
+
+function ConnectionMethod(C: TMpConnection; const Name: string;
+  const Args: TPickleValue): TRes;
+var
+  V: TPickleValue;
 begin
-  if Name = 'Q' then Result := Proc2 else Result := Proc;
+  Result := None;
+  case Name of
+    'readable': Result := Bool(C.Readable);
+    'writable': Result := Bool(C.Writable);
+    'closed': Result := Bool(C.Closed);
+    'fileno': Result := Int(C.Fileno);
+    'close': C.Close;
+    'send': C.Send(Args.Items[0]);
+    'recv': Result := Val(C.Recv);
+    'poll':
+      if Args.Items = nil then
+        Result := Bool(C.Poll)
+      else
+        Result := Bool(C.Poll(FloatArg(Args, 0)));
+    'send_bytes':
+      case Length(Args.Items) of
+        1: C.SendBytes(MpText(Args.Items[0]));
+        2: C.SendBytes(Args.Items[0].DataValue, MpInt(Args.Items[1]));
+      else
+        C.SendBytes(Args.Items[0].DataValue, MpInt(Args.Items[1]),
+          MpInt(Args.Items[2]));
+      end;
+    'recv_bytes':
+      begin
+        V := PickleNone;
+        V.Kind := pkBytes;
+        if Args.Items = nil then
+          V.DataValue := C.RecvBytes
+        else
+          V.DataValue := C.RecvBytes(MpInt(Args.Items[0]));
+        Result := Val(V);
+      end;
+  else
+    raise EProgram.Create('connection.' + Name);
+  end;
 end;
+
+function ProcessMethod(P: TMpProcess; const Name: string;
+  const Args: TPickleValue): TRes;
+var
+  Code: Integer;
+begin
+  Result := None;
+  case Name of
+    'start': P.Start;
+    'join': P.Join(FloatArg(Args, 0));
+    'terminate': P.Terminate;
+    'kill': P.Kill;
+    'close': P.Close;
+    'is_alive': Result := Bool(P.IsAlive);
+    'name': Result := Str(P.Name);
+    'name!': P.Name := MpText(Args.Items[0]);
+    'daemon': Result := Bool(P.Daemon);
+    'daemon!': P.Daemon := Args.Items[0].BoolValue;
+    'pid':
+      if P.Pid <> 0 then
+        Result := Int(P.Pid);
+    'sentinel': Result := Int(P.Sentinel);
+    'exitcode':
+      if P.GetExitCode(Code) then
+        Result := Int(Code);
+  else
+    raise EProgram.Create('process.' + Name);
+  end;
+end;
+
+function QueueMethod(Q: TMpQueue; const Name: string;
+  const Args: TPickleValue): TRes;
+begin
+  Result := None;
+  case Name of
+    'put': Q.Put(Args.Items[0], BoolArg(Args, 1), FloatArg(Args, 2));
+    'put_nowait': Q.PutNowait(Args.Items[0]);
+    'get': Result := Val(Q.Get(BoolArg(Args, 0), FloatArg(Args, 1)));
+    'get_nowait': Result := Val(Q.GetNowait);
+    'qsize': Result := Int(Q.QSize);
+    'empty': Result := Bool(Q.Empty);
+    'full': Result := Bool(Q.Full);
+    'close': Q.Close;
+    'join_thread': Q.JoinThread;
+    'cancel_join_thread': Q.CancelJoinThread;
+    'task_done': (Q as TMpJoinableQueue).TaskDone;
+    'join': (Q as TMpJoinableQueue).Join;
+  else
+    raise EProgram.Create('queue.' + Name);
+  end;
+end;
+
+{ locks, events and so on }
+function SyncMethod(O: TObject; const Name: string;
+  const Args: TPickleValue): TRes;
+begin
+  Result := None;
+  if O is TMpSemLock then
+    case Name of
+      'acquire': Result := Bool(TMpSemLock(O).Acquire(BoolArg(Args, 0),
+          FloatArg(Args, 1)));
+      'release': TMpSemLock(O).Release;
+    else
+      raise EProgram.Create('lock.' + Name);
+    end
+  else if O is TMpCondition then
+    case Name of
+      'acquire': Result := Bool(TMpCondition(O).Acquire(BoolArg(Args, 0),
+          FloatArg(Args, 1)));
+      'release': TMpCondition(O).Release;
+      'wait': Result := Bool(TMpCondition(O).Wait(FloatArg(Args, 0)));
+      'notify': TMpCondition(O).Notify(IntArg(Args, 0, 1));
+      'notify_all': TMpCondition(O).NotifyAll;
+    else
+      raise EProgram.Create('condition.' + Name);
+    end
+  else if O is TMpEvent then
+    case Name of
+      'is_set': Result := Bool(TMpEvent(O).IsSet);
+      'set': TMpEvent(O).SetEvent;
+      'clear': TMpEvent(O).Clear;
+      'wait': Result := Bool(TMpEvent(O).Wait(FloatArg(Args, 0)));
+    else
+      raise EProgram.Create('event.' + Name);
+    end
+  else
+    case Name of
+      'wait': Result := Int(TMpBarrier(O).Wait(FloatArg(Args, 0)));
+      'reset': TMpBarrier(O).Reset;
+      'abort': TMpBarrier(O).Abort;
+      'parties': Result := Int(TMpBarrier(O).Parties);
+      'n_waiting': Result := Int(TMpBarrier(O).Waiting);
+      'broken': Result := Bool(TMpBarrier(O).Broken);
+    else
+      raise EProgram.Create('barrier.' + Name);
+    end;
+end;
+
+function SharedMethod(O: TObject; const Name: string;
+  const Args: TPickleValue): TRes;
+begin
+  Result := None;
+  if (O is TMpSynchronized) and (Name = 'acquire') then
+  begin
+    TMpSynchronized(O).Acquire;
+    Result := Bool(True);
+  end
+  else if (O is TMpSynchronized) and (Name = 'release') then
+    TMpSynchronized(O).Release
+  else if O is TMpValue then
+    case Name of
+      'value': Result := Val(TMpValue(O).Value);
+      'value!': TMpValue(O).Value := Args.Items[0];
+    end
+  else if O is TMpRawValue then
+    case Name of
+      'value': Result := Val(TMpRawValue(O).Value);
+      'value!': TMpRawValue(O).Value := Args.Items[0];
+    end
+  else if O is TMpArray then
+    case Name of
+      'value': Result := Val(TMpArray(O).Value);
+      'value!': TMpArray(O).Value := Args.Items[0];
+      'raw': Result := Val(TMpArray(O).Raw);
+      'raw!': TMpArray(O).Raw := Args.Items[0];
+    end
+  else if O is TMpRawArray then
+    case Name of
+      'value': Result := Val(TMpRawArray(O).Value);
+      'value!': TMpRawArray(O).Value := Args.Items[0];
+      'raw': Result := Val(TMpRawArray(O).Raw);
+      'raw!': TMpRawArray(O).Raw := Args.Items[0];
+    end
+  else if O is TMpSharedMemory then
+    case Name of
+      'name': Result := Str(TMpSharedMemory(O).Name);
+      'close': TMpSharedMemory(O).Close;
+      'unlink': TMpSharedMemory(O).Unlink;
+    end
+  else
+    case Name of
+      'format': Result := Str(TMpShareableList(O).Format);
+      'count': Result := Int(TMpShareableList(O).CountOf(Args.Items[0]));
+      'index': Result := Int(TMpShareableList(O).IndexOf(Args.Items[0]));
+      'shm':
+        begin
+          Result := Obj_(TMpShareableList(O).Shm);
+          Result.Borrowed := True;
+        end;
+    end;
+end;
+
+function ResultMethod(O: TObject; const Name: string;
+  const Args: TPickleValue): TRes;
+var
+  V: TPickleValue;
+begin
+  Result := None;
+  if O is TMpIMapIterator then
+  begin
+    Assert(Name = 'next');
+    if not TMpIMapIterator(O).Next(V, FloatArg(Args, 0)) then
+      raise EMpOtherError.CreateNamed('StopIteration', '');
+    Exit(Val(V));
+  end;
+  case Name of
+    'get': Result := Val(TMpAsyncResult(O).Get(FloatArg(Args, 0)));
+    'wait': TMpAsyncResult(O).Wait(FloatArg(Args, 0));
+    'ready': Result := Bool(TMpAsyncResult(O).Ready);
+    'successful': Result := Bool(TMpAsyncResult(O).Successful);
+  end;
+end;
+
+function ManagerMethod(M: TMpManager; const Name: string;
+  const Args: TPickleValue): TRes;
+begin
+  Result := None;
+  case Name of
+    'start': M.Start;
+    'connect': M.Connect;
+    'shutdown': M.Shutdown;
+    'get_server': Result := Obj_(M.GetServer);
+    'address': Result := Val(M.Address);
+    '_number_of_objects': Result := Int(M.NumberOfObjects);
+    'list':
+      if Args.Items = nil then
+        Result := Obj_(M.NewList)
+      else
+        Result := Obj_(M.NewList(Args.Items[0]));
+    'dict':
+      if Args.Items = nil then
+        Result := Obj_(M.NewDict)
+      else
+        Result := Obj_(M.NewDict(Args.Items[0]));
+    'Namespace': Result := Obj_(M.NewNamespace);
+    'Value': Result := Obj_(M.NewValue(Args.Items[0].StringValue[1],
+        Args.Items[1]));
+    'Array': Result := Obj_(M.NewArray(Args.Items[0].StringValue[1],
+        Args.Items[1]));
+    'Queue': Result := Obj_(M.NewQueue(IntArg(Args, 0, 0)));
+    'JoinableQueue':
+      Result := Obj_(M.NewJoinableQueue(IntArg(Args, 0, 0)));
+    'Lock': Result := Obj_(M.NewLock);
+    'RLock': Result := Obj_(M.NewRLock);
+    'Semaphore': Result := Obj_(M.NewSemaphore(IntArg(Args, 0, 1)));
+    'BoundedSemaphore':
+      Result := Obj_(M.NewBoundedSemaphore(IntArg(Args, 0, 1)));
+    'Event': Result := Obj_(M.NewEvent);
+    'Condition': Result := Obj_(M.NewCondition);
+    'Barrier': Result := Obj_(M.NewBarrier(MpInt(Args.Items[0])));
+  else
+    Result := Obj_(M.NewTuple(Name, Args, PickleDict));
+  end;
+end;
+
+function ListMethod(L: TMpListProxy; const Name: string;
+  const Args: TPickleValue): TRes;
+begin
+  Result := None;
+  case Name of
+    'append': L.Append(Args.Items[0]);
+    'extend': L.Extend(Args.Items[0]);
+    'insert': L.Insert(MpInt(Args.Items[0]), Args.Items[1]);
+    'pop': Result := Val(L.Pop(IntArg(Args, 0, -1)));
+    'remove': L.Remove(Args.Items[0]);
+    'index': Result := Int(L.IndexOf(Args.Items[0]));
+    'count': Result := Int(L.CountOf(Args.Items[0]));
+    'reverse': L.Reverse;
+    'sort': L.Sort;
+    '__add__': Result := Val(L.Add(Args.Items[0]));
+    '__mul__': Result := Val(L.Mul(MpInt(Args.Items[0])));
+    '__imul__':
+      begin
+        L.IMul(MpInt(Args.Items[0]));
+        Result := Obj_(L);
+        Result.Borrowed := True;
+      end;
+  else
+    raise EProgram.Create('list.' + Name);
+  end;
+end;
+
+function DictMethod(D: TMpDictProxy; const Name: string;
+  const Args: TPickleValue): TRes;
+begin
+  Result := None;
+  case Name of
+    'get':
+      if Length(Args.Items) < 2 then
+        Result := Val(D.Get(Args.Items[0]))
+      else
+        Result := Val(D.Get(Args.Items[0], Args.Items[1]));
+    'pop':
+      if Length(Args.Items) < 2 then
+        Result := Val(D.Pop(Args.Items[0]))
+      else
+        Result := Val(D.Pop(Args.Items[0], Args.Items[1]));
+    'popitem': Result := Val(D.PopItem);
+    'setdefault': Result := Val(D.SetDefault(Args.Items[0],
+        Arg(Args, 1)));
+    'update': D.Update(Args.Items[0]);
+    'clear': D.Clear;
+    'copy': Result := Val(D.Copy);
+    'keys': Result := Val(D.Keys);
+    'values': Result := Val(D.Values);
+    'items': Result := Val(D.Pairs);
+  else
+    raise EProgram.Create('dict.' + Name);
+  end;
+end;
+
+function ProxyMethod(O: TObject; const Name: string;
+  const Args: TPickleValue): TRes;
+begin
+  Result := None;
+  if O is TMpListProxy then
+    Exit(ListMethod(TMpListProxy(O), Name, Args));
+  if O is TMpDictProxy then
+    Exit(DictMethod(TMpDictProxy(O), Name, Args));
+  if O is TMpNamespaceProxy then
+    if Name[Length(Name)] = '!' then
+      TMpNamespaceProxy(O)[Copy(Name, 1, Length(Name) - 1)] :=
+        Args.Items[0]
+    else
+      Result := Val(TMpNamespaceProxy(O)[Name])
+  else if O is TMpValueProxy then
+    case Name of
+      'value', 'get': Result := Val(TMpValueProxy(O).Value);
+      'value!', 'set': TMpValueProxy(O).Value := Args.Items[0];
+    end
+  else if O is TMpQueueProxy then
+    case Name of
+      'put': TMpQueueProxy(O).Put(Args.Items[0], BoolArg(Args, 1),
+          FloatArg(Args, 2));
+      'put_nowait': TMpQueueProxy(O).PutNowait(Args.Items[0]);
+      'get': Result := Val(TMpQueueProxy(O).Get(BoolArg(Args, 0),
+          FloatArg(Args, 1)));
+      'get_nowait': Result := Val(TMpQueueProxy(O).GetNowait);
+      'qsize': Result := Int(TMpQueueProxy(O).QSize);
+      'empty': Result := Bool(TMpQueueProxy(O).Empty);
+      'full': Result := Bool(TMpQueueProxy(O).Full);
+      'task_done': TMpQueueProxy(O).TaskDone;
+      'join': TMpQueueProxy(O).Join;
+    end
+  else if (O is TMpAcquirerProxy) and (Name = 'acquire') then
+    Result := Bool(TMpAcquirerProxy(O).Acquire(BoolArg(Args, 0),
+      FloatArg(Args, 1)))
+  else if (O is TMpAcquirerProxy) and (Name = 'release') then
+    TMpAcquirerProxy(O).Release
+  else if O is TMpConditionProxy then
+    case Name of
+      'wait': Result := Bool(TMpConditionProxy(O).Wait(
+          FloatArg(Args, 0)));
+      'notify': TMpConditionProxy(O).Notify(IntArg(Args, 0, 1));
+      'notify_all': TMpConditionProxy(O).NotifyAll;
+    end
+  else if O is TMpEventProxy then
+    case Name of
+      'is_set': Result := Bool(TMpEventProxy(O).IsSet);
+      'set': TMpEventProxy(O).SetEvent;
+      'clear': TMpEventProxy(O).Clear;
+      'wait': Result := Bool(TMpEventProxy(O).Wait(FloatArg(Args, 0)));
+    end
+  else if O is TMpBarrierProxy then
+    case Name of
+      'wait': Result := Int(TMpBarrierProxy(O).Wait(FloatArg(Args, 0)));
+      'reset': TMpBarrierProxy(O).Reset;
+      'abort': TMpBarrierProxy(O).Abort;
+      'parties': Result := Int(TMpBarrierProxy(O).Parties);
+      'n_waiting': Result := Int(TMpBarrierProxy(O).Waiting);
+      'broken': Result := Bool(TMpBarrierProxy(O).Broken);
+    end
+  else
+    Result := Val(TMpProxy(O).CallMethod(Name, Args, PickleDict));
+end;
+
+function TProgram.Method(Obj: TObject; const Name: string;
+  const Args: TPickleValue): TRes;
+var
+  L: TMpListener;
+  S: TMpSimpleQueue;
+begin
+  Result := None;
+  if Obj is TMpConnection then
+    Result := ConnectionMethod(TMpConnection(Obj), Name, Args)
+  else if Obj is TMpProcess then
+    Result := ProcessMethod(TMpProcess(Obj), Name, Args)
+  else if Obj is TMpQueue then
+    Result := QueueMethod(TMpQueue(Obj), Name, Args)
+  else if Obj is TMpProxy then
+    Result := ProxyMethod(Obj, Name, Args)
+  else if Obj is TMpManager then
+    Result := ManagerMethod(TMpManager(Obj), Name, Args)
+  else if Obj is TMpPoolJob then
+    Result := ResultMethod(Obj, Name, Args)
+  else if (Obj is TMpSynchronized) or (Obj is TMpRaw) or
+    (Obj is TMpSharedMemory) or (Obj is TMpShareableList) then
+    Result := SharedMethod(Obj, Name, Args)
+  else if (Obj is TMpSemLock) or (Obj is TMpCondition) or
+    (Obj is TMpEvent) or (Obj is TMpBarrier) then
+    Result := SyncMethod(Obj, Name, Args)
+  else if Obj is TMpSimpleQueue then
+  begin
+    S := TMpSimpleQueue(Obj);
+    case Name of
+      'put': S.Put(Args.Items[0]);
+      'get': Result := Val(S.Get);
+      'empty': Result := Bool(S.Empty);
+      'close': S.Close;
+    end;
+  end
+  else if Obj is TMpPool then
+    case Name of
+      'close': TMpPool(Obj).Close;
+      'terminate': TMpPool(Obj).Terminate;
+      'join': TMpPool(Obj).Join;
+    end
+  else if Obj is TMpListener then
+  begin
+    L := TMpListener(Obj);
+    case Name of
+      'accept': Result := Obj_(L.Accept);
+      'close': L.Close;
+      'address': Result := Val(L.Address);
+      'last_accepted': Result := Val(L.LastAccepted);
+    end;
+  end
+  else
+    raise EProgram.Create('method ' + Name);
+end;
+
+{ ---- running them ---- }
 
 type
-  ETestValueError = class(Exception);
-  TPoolTargets = class
-    procedure Double_(const Args: TStringArray;
-      out Result: string);
-    procedure Upper_(const Args: TStringArray;
-      out Result: string);
-    procedure Fail_(const Args: TStringArray;
-      out Result: string);
-    procedure Sleepy_(const Args: TStringArray;
-      out Result: string);
+  TJob = record
+    P: TProcess;
+    Number: Integer;
+    Spawn: Boolean;
+    Dir: string;
+    Errors: string;
+    Deadline: QWord;
   end;
-procedure TPoolTargets.Double_(const Args: TStringArray;
-  out Result: string);
-begin
-  Result := IntToStr(StrToInt64Def(Args[0], 0) * 2);
-end;
-procedure TPoolTargets.Upper_(const Args: TStringArray;
-  out Result: string);
-begin
-  Result := UpperCase(Args[0]);
-end;
-procedure TPoolTargets.Fail_(const Args: TStringArray;
-  out Result: string);
-begin
-  raise ETestValueError.Create('bad');
-end;
-procedure TPoolTargets.Sleepy_(const Args: TStringArray;
-  out Result: string);
-begin
-  Sleep(500);
-  Result := 'slept';
-end;
-var PoolTargets: TPoolTargets;
-function StrListRepr2(const A: TStringArray): string;
-var J: Integer;
-begin
-  Result := '[';
-  for J := 0 to High(A) do
+
+var
+  Jobs: array[0..SLOTS - 1] of TJob;
+  JobCount: Integer = 0;
+
+{ ids and addresses as N }
+function Neutral(const S: string): string;
+var
+  I: Integer;
+
+  function At(const Word: string): Boolean;
   begin
-    if J > 0 then Result := Result + ', ';
-    Result := Result + PythonReprStr(A[J]);
+    Result := (Copy(S, I, Length(Word)) = Word) and
+      (I + Length(Word) <= Length(S)) and
+      (S[I + Length(Word)] in ['0'..'9', 'a'..'f']);
+    if not Result then
+      Exit;
+    Neutral := Neutral + Word + 'N';
+    I := I + Length(Word);
+    while (I <= Length(S)) and (S[I] in ['0'..'9', 'a'..'f']) do
+      Inc(I);
   end;
-  Result := Result + ']';
+
+begin
+  Neutral := '';
+  I := 1;
+  while I <= Length(S) do
+    if not (At('pid=') or At('parent=') or At('0x')) then
+    begin
+      Neutral := Neutral + S[I];
+      Inc(I);
+    end;
 end;
+
+function ReadAll(const Name: string): string;
+var
+  F: TFileStream;
+begin
+  F := TFileStream.Create(Name, fmOpenRead or fmShareDenyNone);
+  try
+    Result := '';
+    SetLength(Result, F.Size);
+    if Result <> '' then
+      F.ReadBuffer(Result[1], Length(Result));
+  finally
+    F.Free;
+  end;
+end;
+
+procedure ReadErrors(var J: TJob);
+var
+  Buf: array[0..4095] of Char;
+  N: Integer;
+  S: string;
+begin
+  while J.P.Stderr.NumBytesAvailable > 0 do
+  begin
+    N := J.P.Stderr.Read(Buf, SizeOf(Buf));
+    if N <= 0 then
+      Break;
+    SetString(S, @Buf[0], N);
+    J.Errors := J.Errors + S;
+  end;
+end;
+
+procedure StartJob(Number: Integer; Spawn: Boolean);
+var
+  J: TJob;
+begin
+  J := Default(TJob);
+  J.Number := Number;
+  J.Spawn := Spawn;
+  J.Dir := IncludeTrailingPathDelimiter(GetTempDir) + Format(
+    'mptest_%d_%d_%d', [GetProcessID, Number, Ord(Spawn)]);
+  { a folder of its own to run in: a program can make a socket there, and
+    the same program runs next to it with the other start method }
+  ForceDirectories(J.Dir + DirectorySeparator + 'cwd');
+  J.P := TProcess.Create(nil);
+  J.P.Executable := ExpandFileName(ParamStr(0));
+  J.P.CurrentDirectory := J.Dir + DirectorySeparator + 'cwd';
+  J.P.Parameters.Add('program');
+  J.P.Parameters.Add(IntToStr(Number));
+  if Spawn then
+    J.P.Parameters.Add('spawn')
+  else
+    J.P.Parameters.Add('fork');
+  J.P.Parameters.Add(J.Dir);
+  J.P.Options := [poUsePipes];
+  J.P.Execute;
+  J.Deadline := GetTickCount64 + TIME_LIMIT;
+  Jobs[JobCount] := J;
+  Inc(JobCount);
+end;
+
+{ the answer of the program that has ended }
+function Collect(var J: TJob): string;
+var
+  Names, L: TStringList;
+  R: TSearchRec;
+  I: Integer;
+begin
+  ReadErrors(J);
+  Names := TStringList.Create;
+  L := TStringList.Create;
+  Names.CaseSensitive := True;
+  Names.UseLocale := False;
+  Result := '';
+  if FindFirst(J.Dir + DirectorySeparator + '*', faAnyFile, R) = 0 then
+  begin
+    repeat
+      if R.Attr and faDirectory = 0 then
+        Names.Add(StringReplace(R.Name, '+', ':', [rfReplaceAll]));
+    until FindNext(R) <> 0;
+    FindClose(R);
+  end;
+  Names.Sort;
+  for I := 0 to Names.Count - 1 do
+  begin
+    R.Name := J.Dir + DirectorySeparator +
+      StringReplace(Names[I], ':', '+', [rfReplaceAll]);
+    Result := Result + '== ' + Names[I] + #10 + ReadAll(R.Name);
+    DeleteFile(R.Name);
+  end;
+  RemoveDir(J.Dir + DirectorySeparator + 'cwd');
+  RemoveDir(J.Dir);
+  L.Text := J.Errors;
+  J.Errors := '';
+  for I := 0 to L.Count - 1 do
+    if (L[I] <> '') and (Copy(L[I], 1, 2) <> '  ') then
+      J.Errors := J.Errors + L[I] + #10;
+  if J.Errors <> '' then
+    Result := Result + '== stderr'#10 + J.Errors;
+  Result := Neutral(Result) + 'exit ' + IntToStr(J.P.ExitCode);
+  L.Free;
+  Names.Free;
+end;
+
+{ waits until less than Limit programs run }
+procedure WaitJobs(Limit: Integer);
+var
+  I: Integer;
+  Got, Want, Title: string;
+begin
+  while JobCount >= Limit do
+  begin
+    Sleep(5);
+    for I := JobCount - 1 downto 0 do
+    begin
+      ReadErrors(Jobs[I]);
+      if Jobs[I].P.Running then
+      begin
+        if GetTickCount64 < Jobs[I].Deadline then
+          Continue;
+        Jobs[I].P.Terminate(9);
+        Jobs[I].Errors := Jobs[I].Errors + 'TIMEOUT'#10;
+      end;
+      Got := Collect(Jobs[I]);
+      Want := STEPS[Jobs[I].Number].F;
+      Title := IntToStr(Jobs[I].Number) + ' fork ';
+      if Jobs[I].Spawn then
+      begin
+        Title := IntToStr(Jobs[I].Number) + ' spawn ';
+        if STEPS[Jobs[I].Number].S <> '' then
+          Want := STEPS[Jobs[I].Number].S;
+      end;
+      if ParamCount > 0 then
+        WriteLn(STEPS[Jobs[I].Number].C, #10, Got);
+      CheckStr(Want, Got, Title + Copy(STEPS[Jobs[I].Number].C, 1, 60));
+      Jobs[I].P.Free;
+      Dec(JobCount);
+      Jobs[I] := Jobs[JobCount];
+    end;
+  end;
+end;
+
+procedure RunAll;
+var
+  I: Integer;
+  Spawn: Boolean;
+begin
+  for I := 0 to High(STEPS) do
+    for Spawn := False to True do
+    begin
+      if (ParamCount > 0) and (IntToStr(I) <> ParamStr(1)) then
+        Continue;
+      if (ParamCount > 1) and ((ParamStr(2) = 'spawn') <> Spawn) then
+        Continue;
+      {$IFNDEF UNIX}
+      if not Spawn or (Pos('"posix":1', STEPS[I].C) > 0) then
+        Continue;
+      {$ENDIF}
+      WaitJobs(SLOTS);
+      StartJob(I, Spawn);
+    end;
+  WaitJobs(1);
+end;
+
 procedure RegisterAll;
 begin
-  Pool.RegisterFunc('double', @PoolTargets.Double_);
-  Pool.RegisterFunc('upper', @PoolTargets.Upper_);
-  Pool.RegisterFunc('fail', @PoolTargets.Fail_);
-  Pool.RegisterFunc('sleepy', @PoolTargets.Sleepy_);
+  MpRegister('section', @Section);
+  MpRegister('sq', @Sq);
+  MpRegister('div', @DivOf);
+  MpRegister('fail', @Fail);
+  MpRegister('slow', @Slow);
+  MpRegister('pid', @PidOf);
+  MpRegister('daemon', @Daemon);
+  MpRegister('add', @Add);
+  MpRegister('getinit', @GetInit);
+  MpRegister('quit', @Quit);
+  MpRegister('nested', @Nested);
+  MpRegister('init', @Init);
+  MpRegister('badinit', @BadInit);
+  MpRegister('action', @Action);
+  MpRegister('slowproc', @SlowProc);
+  MpRegisterManaged('Counter', TCounter);
+  MpRegisterManaged('TheCounter', @TheCounter);
 end;
-begin
-  PassCount := 0;
-  FailCount := 0;
-  CurrentPidMp := c_getpid_mp;
-  if MpGetStartMethod(True) = '' then MethodNoneRepr := 'None' else MethodNoneRepr := PythonReprStr(MpGetStartMethod(True));
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    AddLog('method_none ' + MethodNoneRepr);
-    try
-      Ctx := MpGetContext('bogus');
-      AddLog('bogus ok');
-    except on E: Exception do AddLog('bogus ' + ErrCat(E));
-    end;
-    MpSetStartMethod('fork');
-    AddLog('method ' + PythonReprStr(MpGetStartMethod(False)));
-    try
-      MpSetStartMethod('fork');
-      AddLog('twice ok');
-    except on E: Exception do AddLog('twice ' + ErrCat(E));
-    end;
-    MpSetStartMethod('fork', True);
-    AddLog('forced ' + PythonReprStr(MpGetStartMethod(False)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'method_none None' + Chr(10) + 'bogus ValueError cannot find context for ''bogus''' + Chr(10) + 'method ''fork''' + Chr(10) + 'twice RuntimeError context has already been set' + Chr(10) + 'forced ''fork''');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    MpPipe(False, RConn, WConn);
-    Targets.Conn := WConn;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(TargetOf('send'), 'Worker1', [], False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('state alive=' + BoolStr(ProcOf('P').IsAlive) + ' haspid=' + BoolStr(ProcOf('P').HasPid) + ' exit=' + ExitRepr(ProcOf('P')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Start;
-    AddLog('started ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('alive alive=' + BoolStr(ProcOf('P').IsAlive) + ' haspid=' + BoolStr(ProcOf('P').HasPid));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := RConn.Recv;
-    AddLog('recv ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('info name=' + PythonReprStr(ProcOf('P').Name) + ' daemon=' + BoolStr(ProcOf('P').Daemon) + ' pidpos=' + BoolStr(ProcOf('P').PidValue > 0) + ' alive=' + BoolStr(ProcOf('P').IsAlive) + ' exit=' + ExitRepr(ProcOf('P')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'state alive=False haspid=False exit=None' + Chr(10) + 'started ok' + Chr(10) + 'alive alive=True haspid=True' + Chr(10) + 'recv ''hello''' + Chr(10) + 'joined ok' + Chr(10) + 'info name=''Worker1'' daemon=False pidpos=True alive=False exit=0' + Chr(10) + 'close ok' + Chr(10) + 'ERR ValueError process object is closed');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    MpPipe(False, RConn, WConn);
-    Targets.Conn := WConn;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(TargetOf('echo'), 'Echo', ['a1', 'b2'], False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Start;
-    AddLog('started ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := RConn.Recv;
-    AddLog('recv ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('info name=' + PythonReprStr(ProcOf('P').Name) + ' daemon=' + BoolStr(ProcOf('P').Daemon) + ' pidpos=' + BoolStr(ProcOf('P').PidValue > 0) + ' alive=' + BoolStr(ProcOf('P').IsAlive) + ' exit=' + ExitRepr(ProcOf('P')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'started ok' + Chr(10) + 'recv ''a1|b2''' + Chr(10) + 'joined ok' + Chr(10) + 'info name=''Echo'' daemon=False pidpos=True alive=False exit=0');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    MpPipe(False, RConn, WConn);
-    Targets.Conn := WConn;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(TargetOf('list'), 'Lister', [], False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Start;
-    AddLog('started ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := RConn.Recv;
-    AddLog('recv ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('info name=' + PythonReprStr(ProcOf('P').Name) + ' daemon=' + BoolStr(ProcOf('P').Daemon) + ' pidpos=' + BoolStr(ProcOf('P').PidValue > 0) + ' alive=' + BoolStr(ProcOf('P').IsAlive) + ' exit=' + ExitRepr(ProcOf('P')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'started ok' + Chr(10) + 'recv [1, ''x'', True, None, 2.5, [''n'']]' + Chr(10) + 'joined ok' + Chr(10) + 'info name=''Lister'' daemon=False pidpos=True alive=False exit=0');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    MpPipe(False, RConn, WConn);
-    Targets.Conn := WConn;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('poll ' + BoolStr(RConn.Poll(0.0)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    WConn.SendBytes(StrBytesOf('raw-bytes'));
-    AddLog('sentb ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('poll ' + BoolStr(RConn.Poll(0.0)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('recv_bytes ' + BytesReprOfStr(BytesStrOf(RConn.RecvBytes)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    WConn.Close;
-    AddLog('close_w ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('recv_bytes ' + BytesReprOfStr(BytesStrOf(RConn.RecvBytes)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    RConn.Close;
-    AddLog('close_r ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'poll False' + Chr(10) + 'sentb ok' + Chr(10) + 'poll True' + Chr(10) + 'recv_bytes b''raw-bytes''' + Chr(10) + 'close_w ok' + Chr(10) + 'ERR EOFError ' + Chr(10) + 'close_r ok');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    MpPipe(False, RConn, WConn);
-    Targets.Conn := WConn;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(TargetOf('sleep'), 'Sleeper', [], False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Start;
-    AddLog('started ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Join(200);
-    AddLog('jointimeout ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('info name=' + PythonReprStr(ProcOf('P').Name) + ' daemon=' + BoolStr(ProcOf('P').Daemon) + ' pidpos=' + BoolStr(ProcOf('P').PidValue > 0) + ' alive=' + BoolStr(ProcOf('P').IsAlive) + ' exit=' + ExitRepr(ProcOf('P')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Terminate;
-    AddLog('terminate ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('info name=' + PythonReprStr(ProcOf('P').Name) + ' daemon=' + BoolStr(ProcOf('P').Daemon) + ' pidpos=' + BoolStr(ProcOf('P').PidValue > 0) + ' alive=' + BoolStr(ProcOf('P').IsAlive) + ' exit=' + ExitRepr(ProcOf('P')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'started ok' + Chr(10) + 'jointimeout ok' + Chr(10) + 'info name=''Sleeper'' daemon=False pidpos=True alive=True exit=None' + Chr(10) + 'terminate ok' + Chr(10) + 'joined ok' + Chr(10) + 'info name=''Sleeper'' daemon=False pidpos=True alive=False exit=-15');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    MpPipe(False, RConn, WConn);
-    Targets.Conn := WConn;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(TargetOf('sleep'), 'Sleeper', [], False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Start;
-    AddLog('started ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog(Format('active %d', [System.Length(MpActiveChildren)]));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Terminate;
-    AddLog('terminate ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog(Format('active %d', [System.Length(MpActiveChildren)]));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'started ok' + Chr(10) + 'active 1' + Chr(10) + 'terminate ok' + Chr(10) + 'joined ok' + Chr(10) + 'active 0');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    MpPipe(False, RConn, WConn);
-    Targets.Conn := WConn;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(TargetOf('sleep'), 'Sleeper', [], False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'ERR AssertionError can only join a started process');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    AddLog('current name=' + PythonReprStr(MpCurrentProcess.Name) + ' daemon=' + BoolStr(MpCurrentProcess.Daemon) + ' pidself=' + BoolStr(MpCurrentProcess.PidValue = CurrentPidMp) + ' authlen=' + IntToStr(System.Length(MpCurrentProcess.Authkey)) + ' main=' + BoolStr(MpCurrentProcess.IsMainProcess));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('cpu>=1 ' + BoolStr(MpCpuCount >= 1));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'current name=''MainProcess'' daemon=False pidself=True authlen=32 main=True' + Chr(10) + 'cpu>=1 True');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    MpPipe(False, RConn, WConn);
-    Targets.Conn := WConn;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(TargetOf('sleep'), 'Sleeper', [], False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Start;
-    AddLog('started ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Terminate;
-    AddLog('terminate ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('state alive=' + BoolStr(ProcOf('P').IsAlive) + ' haspid=' + BoolStr(ProcOf('P').HasPid) + ' exit=' + ExitRepr(ProcOf('P')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'started ok' + Chr(10) + 'ERR ValueError Cannot close a process while it is still running. You should first call join() or terminate().' + Chr(10) + 'terminate ok' + Chr(10) + 'joined ok' + Chr(10) + 'close ok' + Chr(10) + 'ERR ValueError process object is closed');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    MpPipe(False, RConn, WConn);
-    Targets.Conn := WConn;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(TargetOf('send'), 'Worker1', [], False);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Start;
-    AddLog('started ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := RConn.Recv;
-    AddLog('recv ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('P').Start;
-    AddLog('start_again ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'started ok' + Chr(10) + 'recv ''hello''' + Chr(10) + 'joined ok' + Chr(10) + 'ERR AssertionError cannot start a process twice');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  RConn := nil; WConn := nil; Proc := nil; Proc2 := nil;
-  try
-    MpPipe(False, RConn, WConn);
-    Targets.Conn := WConn;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(TargetOf('send'), 'DaemonParent', [], True);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc2 := Ctx.NewProcess(TargetOf('daemon_child'), 'DaemonChild', [], True);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('Q').Start;
-    AddLog('started ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    ProcOf('Q').Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('info name=' + PythonReprStr(ProcOf('Q').Name) + ' daemon=' + BoolStr(ProcOf('Q').Daemon) + ' pidpos=' + BoolStr(ProcOf('Q').PidValue > 0) + ' alive=' + BoolStr(ProcOf('Q').IsAlive) + ' exit=' + ExitRepr(ProcOf('Q')));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'started ok' + Chr(10) + 'joined ok' + Chr(10) + 'info name=''DaemonChild'' daemon=True pidpos=True alive=False exit=1');
-  if Proc <> nil then Proc.Free;
-  if Proc2 <> nil then Proc2.Free;
-  if RConn <> nil then RConn.Free;
-  if WConn <> nil then WConn.Free;
-  Targets.Free;
-  Ctx.Free;
 
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
-  try
-    SQ := Ctx.NewSimpleQueue;
-    Targets.SQ := SQ;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('sqempty ' + BoolStr(SQ.Empty));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    SQ.Put(PickleStr('a'));
-    AddLog('sqput ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('sqempty ' + BoolStr(SQ.Empty));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := SQ.Get;
-    AddLog('sqget ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('sqempty ' + BoolStr(SQ.Empty));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    SQ.Close;
-    AddLog('sqclose ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    SQ.Put(PickleStr('x'));
-    AddLog('sqput ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'sqempty True' + Chr(10) + 'sqput ok' + Chr(10) + 'sqempty False' + Chr(10) + 'sqget ''a''' + Chr(10) + 'sqempty True' + Chr(10) + 'sqclose ok' + Chr(10) + 'ERR OSError handle is closed');
-  if Proc <> nil then Proc.Free;
-  if Q <> nil then Q.Free;
-  if SQ <> nil then SQ.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
-  try
-    SQ := Ctx.NewSimpleQueue;
-    Targets.SQ := SQ;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(@Targets.TargetSimplePut, 'SQWorker', ['from-child']);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc.Start;
-    AddLog('started ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := SQ.Get;
-    AddLog('sqget ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc.Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('info name=' + PythonReprStr(Proc.Name) + ' exit=' + ExitRepr(Proc));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'started ok' + Chr(10) + 'sqget ''from-child''' + Chr(10) + 'joined ok' + Chr(10) + 'info name=''SQWorker'' exit=0');
-  if Proc <> nil then Proc.Free;
-  if Q <> nil then Q.Free;
-  if SQ <> nil then SQ.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
-  try
-    Q := Ctx.NewQueue(0);
-    Targets.Q := Q;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc := Ctx.NewProcess(@Targets.TargetQueuePut, 'QWorker', ['from-child']);
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc.Start;
-    AddLog('started ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.Get(True, 5000);
-    AddLog('get ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Proc.Join;
-    AddLog('joined ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.JoinThread;
-    AddLog('jointhread ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'started ok' + Chr(10) + 'get ''from-child''' + Chr(10) + 'joined ok' + Chr(10) + 'close ok' + Chr(10) + 'jointhread ok');
-  if Proc <> nil then Proc.Free;
-  if Q <> nil then Q.Free;
-  if SQ <> nil then SQ.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
-  try
-    Q := Ctx.NewQueue(0);
-    Targets.Q := Q;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.Get(True, 200);
-    AddLog('get ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.GetNowait;
-    AddLog('getnowait ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.PutNowait(PickleStr('x'));
-    AddLog('putnowait ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.Get(True, 5000);
-    AddLog('get ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('empty ' + BoolStr(Q.Empty));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'ERR Empty ' + Chr(10) + 'ERR Empty ' + Chr(10) + 'putnowait ok' + Chr(10) + 'get ''x''' + Chr(10) + 'empty True');
-  if Proc <> nil then Proc.Free;
-  if Q <> nil then Q.Free;
-  if SQ <> nil then SQ.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
-  try
-    Q := Ctx.NewQueue(0);
-    Targets.Q := Q;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.Put(PickleStr('one'));
-    AddLog('put ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.Put(PickleStr('two'));
-    AddLog('put ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.Put(PickleStr('three'));
-    AddLog('put ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.Get;
-    AddLog('get ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.Get;
-    AddLog('get ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.Get;
-    AddLog('get ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.JoinThread;
-    AddLog('jointhread ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'put ok' + Chr(10) + 'put ok' + Chr(10) + 'put ok' + Chr(10) + 'get ''one''' + Chr(10) + 'get ''two''' + Chr(10) + 'get ''three''' + Chr(10) + 'close ok' + Chr(10) + 'jointhread ok');
-  if Proc <> nil then Proc.Free;
-  if Q <> nil then Q.Free;
-  if SQ <> nil then SQ.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
-  try
-    Q := Ctx.NewQueue(2);
-    Targets.Q := Q;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.PutNowait(PickleStr('a'));
-    AddLog('putnowait ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.PutNowait(PickleStr('b'));
-    AddLog('putnowait ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.PutNowait(PickleStr('c'));
-    AddLog('putnowait ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.GetNowait;
-    AddLog('getnowait ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.PutNowait(PickleStr('c'));
-    AddLog('putnowait ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.Get;
-    AddLog('get ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.Get;
-    AddLog('get ' + PickleReprOf(PVal));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.JoinThread;
-    AddLog('jointhread ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'putnowait ok' + Chr(10) + 'putnowait ok' + Chr(10) + 'ERR Full ' + Chr(10) + 'ERR Empty ' + Chr(10) + 'ERR Full ' + Chr(10) + 'get ''a''' + Chr(10) + 'get ''b''' + Chr(10) + 'close ok' + Chr(10) + 'jointhread ok');
-  if Proc <> nil then Proc.Free;
-  if Q <> nil then Q.Free;
-  if SQ <> nil then SQ.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  Q := nil; SQ := nil; Proc := nil; Targets.Q := nil; Targets.SQ := nil;
-  try
-    Q := Ctx.NewQueue(0);
-    Targets.Q := Q;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.Put(PickleStr('a'));
-    AddLog('put ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Q.Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    PVal := Q.Get;
-    AddLog('getclosed ok');
-  except on E: Exception do AddLog('ERR ValueError closed-queue');
-  end;
-  try
-    Q.JoinThread;
-    AddLog('jointhread ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'put ok' + Chr(10) + 'close ok' + Chr(10) + 'ERR ValueError closed-queue' + Chr(10) + 'jointhread ok');
-  if Proc <> nil then Proc.Free;
-  if Q <> nil then Q.Free;
-  if SQ <> nil then SQ.Free;
-  Targets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  PoolTargets := TPoolTargets.Create;
-  Pool := nil; AsyncRes := nil;
-  try
-    Pool := Ctx.NewPool(2);
-    RegisterAll;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('apply ' + PythonReprStr(Pool.Apply('double', ['21'])));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('apply ' + PythonReprStr(Pool.Apply('upper', ['aBc'])));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AsyncRes := Pool.ApplyAsync('double', ['5']);
-    AddLog('get ' + PythonReprStr(AsyncRes.Get(5000)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('ready ' + BoolStr(AsyncRes.Ready) + ' successful ' + BoolStr(AsyncRes.Successful));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    MapRes := Pool.Map('double', [['1'], ['2'], ['3']]);
-    AddLog('map ' + StrListRepr2(MapRes));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Join;
-    AddLog('join ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'apply ''42''' + Chr(10) + 'apply ''ABC''' + Chr(10) + 'get ''10''' + Chr(10) + 'ready True successful True' + Chr(10) + 'map [''2'', ''4'', ''6'']' + Chr(10) + 'close ok' + Chr(10) + 'join ok');
-  if Pool <> nil then Pool.Free;
-  PoolTargets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  PoolTargets := TPoolTargets.Create;
-  Pool := nil; AsyncRes := nil;
-  try
-    Pool := Ctx.NewPool(2);
-    RegisterAll;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('apply ' + PythonReprStr(Pool.Apply('fail', ['x'])));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Join;
-    AddLog('join ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'ERR ValueError bad' + Chr(10) + 'close ok' + Chr(10) + 'join ok');
-  if Pool <> nil then Pool.Free;
-  PoolTargets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  PoolTargets := TPoolTargets.Create;
-  Pool := nil; AsyncRes := nil;
-  try
-    Pool := Ctx.NewPool(1);
-    RegisterAll;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AsyncRes := Pool.ApplyAsync('sleepy', ['x']);
-    AddLog('get ' + PythonReprStr(AsyncRes.Get(50)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('get ' + PythonReprStr(AsyncRes.Get(5000)));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('ready ' + BoolStr(AsyncRes.Ready) + ' successful ' + BoolStr(AsyncRes.Successful));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Join;
-    AddLog('join ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'ERR TimeoutError ' + Chr(10) + 'get ''slept''' + Chr(10) + 'ready True successful True' + Chr(10) + 'close ok' + Chr(10) + 'join ok');
-  if Pool <> nil then Pool.Free;
-  PoolTargets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  PoolTargets := TPoolTargets.Create;
-  Pool := nil; AsyncRes := nil;
-  try
-    Pool := Ctx.NewPool(2);
-    RegisterAll;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('apply ' + PythonReprStr(Pool.Apply('double', ['3'])));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Close;
-    AddLog('close ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AddLog('apply ' + PythonReprStr(Pool.Apply('double', ['4'])));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Join;
-    AddLog('join ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'apply ''6''' + Chr(10) + 'close ok' + Chr(10) + 'ERR ValueError Pool not running' + Chr(10) + 'join ok');
-  if Pool <> nil then Pool.Free;
-  PoolTargets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  PoolTargets := TPoolTargets.Create;
-  Pool := nil; AsyncRes := nil;
-  try
-    Pool := Ctx.NewPool(2);
-    RegisterAll;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Join;
-    AddLog('join ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Terminate;
-    AddLog('terminate ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Join;
-    AddLog('join ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'ERR ValueError Pool is still running' + Chr(10) + 'terminate ok' + Chr(10) + 'join ok');
-  if Pool <> nil then Pool.Free;
-  PoolTargets.Free;
-  Ctx.Free;
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  PoolTargets := TPoolTargets.Create;
-  Pool := nil; AsyncRes := nil;
-  try
-    Pool := Ctx.NewPool(1);
-    RegisterAll;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    AsyncRes := Pool.ApplyAsync('sleepy', ['x']);
-    AddLog('submit ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Terminate;
-    AddLog('terminate ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  try
-    Pool.Join;
-    AddLog('join ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'submit ok' + Chr(10) + 'terminate ok' + Chr(10) + 'join ok');
-  if Pool <> nil then Pool.Free;
-  PoolTargets.Free;
-  Ctx.Free;
-  { Manual: Kill() sends SIGKILL; exitcode is -9. }
-  Acc := '';
-  Ctx := MpGetContext('fork');
-  Targets := TTargets.Create;
-  MpPipe(False, RConn, WConn);
-  Targets.Conn := WConn;
-  Proc := Ctx.NewProcess(@Targets.TargetSleep, 'Sleeper');
-  try
-    Proc.Start;
-    Proc.Kill;
-    Proc.Join;
-    AddLog('exit ' + ExitRepr(Proc));
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'exit -9');
-  Proc.Free;
-  RConn.Free;
-  WConn.Free;
-  Targets.Free;
-  Ctx.Free;
-  { Manual: large SendBytes/RecvBytes roundtrip (>16384). }
-  Acc := '';
-  MpPipe(False, RConn, WConn);
-  SetLength(BigData, 20000);
-  for I := 0 to High(BigData) do
-    BigData[I] := Byte((I * 7) mod 251);
-  WConn.SendBytes(BigData);
-  BigBack := RConn.RecvBytes;
-  AddLog('len=' + IntToStr(System.Length(BigBack)) +
-    ' first=' + IntToStr(BigBack[0]) +
-    ' mid=' + IntToStr(BigBack[10000]) +
-    ' last=' + IntToStr(BigBack[19999]));
-  Chk(Acc, 'len=20000 first=0 mid=222 last=186');
-  RConn.Free;
-  WConn.Free;
-  { Manual: spawn context is unavailable in this build. }
-  Acc := '';
-  try
-    Ctx := MpGetContext('spawn');
-    AddLog('spawn ok');
-    Ctx.Free;
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'ERR ProcessError start method not available in this build: spawn');
-  WriteLn('passed: ', PassCount, ' failed: ', FailCount);
-  if FailCount > 0 then
-    Halt(1);
+begin
+  Started := PickleInt(0);
+  RegisterAll;
+  MpFreezeSupport;
+  if ParamStr(1) = 'program' then
+  begin
+    LogDir := ParamStr(4);
+    MpSetStartMethod(ParamStr(3));
+    Current := TProgram.Create(STEPS[StrToInt(ParamStr(2))].C);
+    Current.Run('main');
+    if Pos('"keep":1', Current.FSource) = 0 then
+      Current.FreeVars;
+    Halt(0);
+  end;
+  RunAll;
+  Halt(TestFinish);
 end.

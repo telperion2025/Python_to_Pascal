@@ -15,9 +15,9 @@ unit ContextVars;
   CPython 3.12.13 (src/contextvars_goldens.py).
 
   Documented gaps and adaptations:
-  - A single process-global current context is used
-    (no per-thread/per-coroutine contexts; the model is
-    single-threaded explicit-context programming).
+  - Each thread has a current context of its own, as in
+    CPython. That of a thread other than the main one is
+    made at its first use and freed when the program ends.
   - Values are TJsonValue; variable identity is object
     identity.
   - Token/ContextVar/Context reprs omit the CPython hex
@@ -128,14 +128,37 @@ implementation
 uses
   StringX;
 
+threadvar
+  GCurrent: TContext;
+
 var
-  GCurrent: TContext = nil;
+  { the first contexts of all threads }
+  GFirst: array of TContext;
+  GLock: TRTLCriticalSection;
 
 function GetCurrent: TContext;
 begin
-  if GCurrent = nil then
-    GCurrent := TContext.Create;
   Result := GCurrent;
+  if Result <> nil then
+    Exit;
+  Result := TContext.Create;
+  GCurrent := Result;
+  EnterCriticalSection(GLock);
+  try
+    SetLength(GFirst, Length(GFirst) + 1);
+    GFirst[High(GFirst)] := Result;
+  finally
+    LeaveCriticalSection(GLock);
+  end;
+end;
+
+procedure FreeFirst;
+var
+  I: Integer;
+begin
+  for I := 0 to High(GFirst) do
+    GFirst[I].Free;
+  GFirst := nil;
 end;
 
 function CurrentContext: TContext;
@@ -404,9 +427,10 @@ begin
 end;
 
 initialization
-  GCurrent := TContext.Create;
+  InitCriticalSection(GLock);
 
 finalization
-  GCurrent.Free;
+  FreeFirst;
+  DoneCriticalSection(GLock);
 
 end.

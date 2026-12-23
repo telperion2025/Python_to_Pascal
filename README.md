@@ -33,8 +33,8 @@ as CPython compatibility.
 - **FPC coverage inventory.** See [docs/FPC-COVERAGE.md](docs/FPC-COVERAGE.md)
   for CPython 3.12 stdlib vs FPC / FPC-RTL / repo classifications:
   `full`, `subset`, `missing`, `RTL already`, `needs backend`, `out of scope`.
-  Each repo port also carries a maturity label — `solid` (30), `usable` (73)
-  or `experimental` (20) — saying how far a caller can rely on it today.
+  Each repo port also carries a maturity label — `solid`, `usable` or
+  `experimental` — saying how far a caller can rely on it today.
   Regenerate `python3 src/fpc_coverage.py`. Breadth + useful coverage take
   priority over finishing dialect down-ports.
 - **Portable core + ergonomic veneer.** Faithful CPython-derived portable

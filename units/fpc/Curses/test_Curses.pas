@@ -2,11 +2,18 @@ program test_Curses;
 
 { Console test runner for Curses. Expected values
   from real CPython 3.12 curses (ncurses) probed
-  2026-12-14 against the embedded xterm entry.
+  2026-12-14 against the embedded xterm entry. The steps in
+  curses_goldens.inc, for the parts that need the library, ran in real
+  CPython 3.12 first; src/curses_goldens.py explains them. They run on
+  Linux, each script in a process with a terminal of its own.
   Exits 0 on success, 1 on failure. }
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
-uses SysUtils, Classes, PyTypes, StringX, Curses;
+uses
+  {$IFDEF LINUX} BaseUnix, Unix, {$ENDIF} SysUtils, Classes, PyTypes,
+  PyErrors, StringX, ServerKit, Locale, Curses;
+{$I curses_goldens.inc}
+
 var Acc: string;
 var PassCount, FailCount: Integer;
 var Term2: TTerminfo;
@@ -80,6 +87,1029 @@ begin
   else
     Inc(PassCount);
 end;
+
+
+{ ---- what needs the library ---- }
+
+type
+  TNamed = record
+    Name: string;
+    Obj: TObject;
+  end;
+
+var
+  Named: array of TNamed;
+  Master: LongInt = -1;
+  WrapText: string;
+
+function Lookup(const Name: string): TObject;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to High(Named) do
+    if Named[I].Name = Name then
+      Result := Named[I].Obj;
+  if Result = nil then
+    raise Exception.Create('nothing named ' + Name);
+end;
+
+procedure Keep(const Name: string; Obj: TObject);
+var
+  I: Integer;
+begin
+  for I := High(Named) downto 0 do
+    if Named[I].Name = Name then
+    begin
+      Named[I].Obj.Free;
+      Delete(Named, I, 1);
+    end;
+  if Obj = nil then
+    Exit;
+  SetLength(Named, Length(Named) + 1);
+  Named[High(Named)].Name := Name;
+  Named[High(Named)].Obj := Obj;
+end;
+
+{ the module's variables }
+function Variable(const Name: string): Int64;
+begin
+  case Name of
+    'LINES': Result := LINES;
+    'COLS': Result := COLS;
+    'COLORS': Result := COLORS;
+    'COLOR_PAIRS': Result := COLOR_PAIRS;
+    'A_BOLD': Result := A_BOLD;
+    'ACS_ULCORNER': Result := ACS_ULCORNER;
+    'ACS_LLCORNER': Result := ACS_LLCORNER;
+    'ACS_URCORNER': Result := ACS_URCORNER;
+    'ACS_LRCORNER': Result := ACS_LRCORNER;
+    'ACS_LTEE': Result := ACS_LTEE;
+    'ACS_RTEE': Result := ACS_RTEE;
+    'ACS_BTEE': Result := ACS_BTEE;
+    'ACS_TTEE': Result := ACS_TTEE;
+    'ACS_HLINE': Result := ACS_HLINE;
+    'ACS_VLINE': Result := ACS_VLINE;
+    'ACS_PLUS': Result := ACS_PLUS;
+    'ACS_S1': Result := ACS_S1;
+    'ACS_S3': Result := ACS_S3;
+    'ACS_S7': Result := ACS_S7;
+    'ACS_S9': Result := ACS_S9;
+    'ACS_DIAMOND': Result := ACS_DIAMOND;
+    'ACS_CKBOARD': Result := ACS_CKBOARD;
+    'ACS_DEGREE': Result := ACS_DEGREE;
+    'ACS_PLMINUS': Result := ACS_PLMINUS;
+    'ACS_BULLET': Result := ACS_BULLET;
+    'ACS_LARROW': Result := ACS_LARROW;
+    'ACS_RARROW': Result := ACS_RARROW;
+    'ACS_DARROW': Result := ACS_DARROW;
+    'ACS_UARROW': Result := ACS_UARROW;
+    'ACS_BOARD': Result := ACS_BOARD;
+    'ACS_LANTERN': Result := ACS_LANTERN;
+    'ACS_BLOCK': Result := ACS_BLOCK;
+    'ACS_LEQUAL': Result := ACS_LEQUAL;
+    'ACS_GEQUAL': Result := ACS_GEQUAL;
+    'ACS_PI': Result := ACS_PI;
+    'ACS_NEQUAL': Result := ACS_NEQUAL;
+    'ACS_STERLING': Result := ACS_STERLING;
+    'ACS_BSSB': Result := ACS_BSSB;
+    'ACS_SSBB': Result := ACS_SSBB;
+    'ACS_BBSS': Result := ACS_BBSS;
+    'ACS_SBBS': Result := ACS_SBBS;
+    'ACS_SBSS': Result := ACS_SBSS;
+    'ACS_SSSB': Result := ACS_SSSB;
+    'ACS_SSBS': Result := ACS_SSBS;
+    'ACS_BSSS': Result := ACS_BSSS;
+    'ACS_BSBS': Result := ACS_BSBS;
+    'ACS_SBSB': Result := ACS_SBSB;
+    'ACS_SSSS': Result := ACS_SSSS;
+  else
+    raise Exception.Create('unknown variable ' + Name);
+  end;
+end;
+
+{ numbers and variables with + between them }
+function Number(const S: string): Int64;
+var
+  Part: string;
+begin
+  Result := 0;
+  for Part in S.Split(['+']) do
+    if (Part <> '') and (Part[1] in ['A'..'Z']) then
+      Result := Result + Variable(Part)
+    else
+      Result := Result + StrToInt64(Part);
+end;
+
+{ an argument of a step }
+function Value(const S: string): TCursesArg;
+begin
+  if Copy(S, 1, 1) = '''' then
+    Result := Copy(S, 2, MaxInt)
+  else if Copy(S, 1, 1) = '"' then
+    Result := CursesBytes(Copy(S, 2, MaxInt))
+  else
+    Result := Number(S);
+end;
+
+{ ---- results as Python writes them ---- }
+
+function BoolText(B: Boolean): string;
+begin
+  Result := KitBool(B);
+end;
+
+function PairText(Y, X: Integer): string;
+begin
+  Result := '(' + IntToStr(Y) + ', ' + IntToStr(X) + ')';
+end;
+
+function WideText(const Key: TCursesArg): string;
+begin
+  if Key.Kind = caInt then
+    Result := IntToStr(Key.Number)
+  else
+    Result := PythonReprStr(Key.Text);
+end;
+
+function PanelText(P: TCursesPanel): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(Named) do
+    if Named[I].Obj = P then
+      Result := '@' + Named[I].Name;
+end;
+
+{ ---- methods ---- }
+
+function ShotOf(W: TCursesWindow): string;
+var
+  Y, X, Rows, Cols2, I: Integer;
+  Row: string;
+  Lines2: TStringArray;
+begin
+  W.GetYx(Y, X);
+  W.GetMaxYx(Rows, Cols2);
+  Lines2 := nil;
+  SetLength(Lines2, Rows);
+  for I := 0 to Rows - 1 do
+  begin
+    Row := W.InStr(I, 0);
+    while (Row <> '') and (Row[Length(Row)] = ' ') do
+      SetLength(Row, Length(Row) - 1);
+    Lines2[I] := Row;
+  end;
+  W.Move(Y, X);
+  while (Length(Lines2) > 1) and (Trim(Lines2[High(Lines2)]) = '') do
+    SetLength(Lines2, Length(Lines2) - 1);
+  Result := '';
+  for Row in Lines2 do
+    Result := Result + Row + '|'#10;
+  Result := PythonReprStr(Result);
+end;
+
+function CellsOf(W: TCursesWindow; Y, X, N: Integer): string;
+var
+  Row, Col, I: Integer;
+begin
+  W.GetYx(Row, Col);
+  Result := '';
+  for I := 0 to N - 1 do
+    Result := Result + ' ' + LowerCase(IntToHex(W.InCh(Y, X + I), 1));
+  W.Move(Row, Col);
+  Result := PythonReprStr(Copy(Result, 2, MaxInt));
+end;
+
+{ methods with a character or string: addch(y, x, ch, attr) and others. N is
+  the number of arguments without a place and attributes. }
+function WindowText(W: TCursesWindow; const Verb: string;
+  const A: TStringArray; N: Integer): Boolean;
+var
+  Ch: TCursesArg;
+  Y, X, Count: Integer;
+  Attr: Int64;
+  Place, HasAttr: Boolean;
+  First: Integer;
+begin
+  Result := True;
+  Place := Length(A) >= N + 2;
+  HasAttr := Odd(Length(A) - N);
+  Y := 0;
+  X := 0;
+  First := 0;
+  if Place then
+  begin
+    Y := StrToInt(A[0]);
+    X := StrToInt(A[1]);
+    First := 2;
+  end;
+  Ch := Value(A[First]);
+  Count := 0;
+  if N = 2 then
+    Count := StrToInt(A[First + 1]);
+  Attr := 0;
+  if HasAttr then
+    Attr := Number(A[High(A)]);
+  case Verb of
+    'addch':
+      if Place and HasAttr then W.AddCh(Y, X, Ch, Attr)
+      else if Place then W.AddCh(Y, X, Ch)
+      else if HasAttr then W.AddCh(Ch, Attr)
+      else W.AddCh(Ch);
+    'insch':
+      if Place and HasAttr then W.InsCh(Y, X, Ch, Attr)
+      else if Place then W.InsCh(Y, X, Ch)
+      else if HasAttr then W.InsCh(Ch, Attr)
+      else W.InsCh(Ch);
+    'addstr':
+      if Place and HasAttr then W.AddStr(Y, X, Ch, Attr)
+      else if Place then W.AddStr(Y, X, Ch)
+      else if HasAttr then W.AddStr(Ch, Attr)
+      else W.AddStr(Ch);
+    'insstr':
+      if Place and HasAttr then W.InsStr(Y, X, Ch, Attr)
+      else if Place then W.InsStr(Y, X, Ch)
+      else if HasAttr then W.InsStr(Ch, Attr)
+      else W.InsStr(Ch);
+    'addnstr':
+      if Place and HasAttr then W.AddNStr(Y, X, Ch, Count, Attr)
+      else if Place then W.AddNStr(Y, X, Ch, Count)
+      else if HasAttr then W.AddNStr(Ch, Count, Attr)
+      else W.AddNStr(Ch, Count);
+    'insnstr':
+      if Place and HasAttr then W.InsNStr(Y, X, Ch, Count, Attr)
+      else if Place then W.InsNStr(Y, X, Ch, Count)
+      else if HasAttr then W.InsNStr(Ch, Count, Attr)
+      else W.InsNStr(Ch, Count);
+    'hline':
+      if Place and HasAttr then W.HLine(Y, X, Ch, Count, Attr)
+      else if Place then W.HLine(Y, X, Ch, Count)
+      else if HasAttr then W.HLine(Ch, Count, Attr)
+      else W.HLine(Ch, Count);
+    'vline':
+      if Place and HasAttr then W.VLine(Y, X, Ch, Count, Attr)
+      else if Place then W.VLine(Y, X, Ch, Count)
+      else if HasAttr then W.VLine(Ch, Count, Attr)
+      else W.VLine(Ch, Count);
+    'echochar': W.EchoChar(Ch, Attr);
+    'bkgd': W.Bkgd(Ch, Attr);
+    'bkgdset': W.BkgdSet(Ch, Attr);
+  else
+    Result := False;
+  end;
+end;
+
+{ Made is a new window }
+function WindowStep(W: TCursesWindow; const Verb: string;
+  const A: TStringArray; out Made: TObject): string;
+var
+  N: array[0..8] of Int64;
+  I, Y, X, Count: Integer;
+  C: array[0..7] of TCursesArg;
+
+  function I0(K: Integer): Integer;
+  begin
+    Result := N[K];
+  end;
+
+  function Flag: Boolean;
+  begin
+    Result := N[0] <> 0;
+  end;
+
+begin
+  Result := '';
+  Made := nil;
+  Count := Length(A);
+  case Verb of
+    'addch', 'insch', 'addstr', 'insstr', 'echochar', 'bkgd', 'bkgdset':
+      begin
+        WindowText(W, Verb, A, 1);
+        Exit;
+      end;
+    'addnstr', 'insnstr', 'hline', 'vline':
+      begin
+        WindowText(W, Verb, A, 2);
+        Exit;
+      end;
+    'border', 'box':
+      begin
+        for I := 0 to 7 do
+          C[I] := 0;
+        for I := 0 to High(A) do
+          C[I] := Value(A[I]);
+        if (Verb = 'box') and (Count = 0) then
+          W.Box
+        else if Verb = 'box' then
+          W.Box(C[0], C[1])
+        else if Count = 0 then
+          W.Border
+        else
+          W.Border(C[0], C[1], C[2], C[3], C[4], C[5], C[6], C[7]);
+        Exit;
+      end;
+    'overlay', 'overwrite':
+      begin
+        for I := 1 to High(A) do
+          N[I] := Number(A[I]);
+        Made := Lookup(Copy(A[0], 2, 10));
+        if (Verb = 'overlay') and (Count = 1) then
+          W.Overlay(TCursesWindow(Made))
+        else if Verb = 'overlay' then
+          W.Overlay(TCursesWindow(Made), I0(1), I0(2), I0(3), I0(4), I0(5),
+            I0(6))
+        else if Count = 1 then
+          W.Overwrite(TCursesWindow(Made))
+        else
+          W.Overwrite(TCursesWindow(Made), I0(1), I0(2), I0(3), I0(4),
+            I0(5), I0(6));
+        Made := nil;
+        Exit;
+      end;
+    'set_encoding':
+      begin
+        W.Encoding := A[0];
+        Exit;
+      end;
+  end;
+  for I := 0 to High(N) do
+    N[I] := 0;
+  for I := 0 to High(A) do
+    N[I] := Number(A[I]);
+  case Verb of
+    'shot': Result := ShotOf(W);
+    'cells': Result := CellsOf(W, I0(0), I0(1), I0(2));
+    'encoding': Result := PythonReprStr(W.Encoding);
+    'attroff': W.AttrOff(N[0]);
+    'attron': W.AttrOn(N[0]);
+    'attrset': W.AttrSet(N[0]);
+    'chgat':
+      case Count of
+        1: W.ChgAt(N[0]);
+        2: W.ChgAt(I0(0), N[1]);
+        3: W.ChgAt(I0(0), I0(1), N[2]);
+      else
+        W.ChgAt(I0(0), I0(1), I0(2), N[3]);
+      end;
+    'clear': W.Clear;
+    'clearok': W.ClearOk(Flag);
+    'clrtobot': W.ClrToBot;
+    'clrtoeol': W.ClrToEol;
+    'cursyncup': W.CurSyncUp;
+    'delch':
+      if Count = 0 then W.DelCh else W.DelCh(I0(0), I0(1));
+    'deleteln': W.DeleteLn;
+    'derwin':
+      if Count = 2 then Made := W.DerWin(I0(0), I0(1))
+      else Made := W.DerWin(I0(0), I0(1), I0(2), I0(3));
+    'subwin':
+      if Count = 2 then Made := W.SubWin(I0(0), I0(1))
+      else Made := W.SubWin(I0(0), I0(1), I0(2), I0(3));
+    'subpad':
+      if Count = 2 then Made := W.SubPad(I0(0), I0(1))
+      else Made := W.SubPad(I0(0), I0(1), I0(2), I0(3));
+    'enclose': Result := BoolText(W.Enclose(I0(0), I0(1)));
+    'erase': W.Erase;
+    'getbegyx', 'getmaxyx', 'getparyx', 'getyx':
+      begin
+        case Verb of
+          'getbegyx': W.GetBegYx(Y, X);
+          'getmaxyx': W.GetMaxYx(Y, X);
+          'getparyx': W.GetParYx(Y, X);
+        else
+          W.GetYx(Y, X);
+        end;
+        Result := PairText(Y, X);
+      end;
+    'getbkgd': Result := IntToStr(W.GetBkgd);
+    'getch':
+      if Count = 0 then Result := IntToStr(W.GetCh)
+      else Result := IntToStr(W.GetCh(I0(0), I0(1)));
+    'getkey':
+      if Count = 0 then Result := PythonReprStr(W.GetKey)
+      else Result := PythonReprStr(W.GetKey(I0(0), I0(1)));
+    'get_wch':
+      if Count = 0 then Result := WideText(W.GetWch)
+      else Result := WideText(W.GetWch(I0(0), I0(1)));
+    'getstr':
+      case Count of
+        0: Result := PythonReprBytes(W.GetStr);
+        1: Result := PythonReprBytes(W.GetStr(I0(0)));
+        2: Result := PythonReprBytes(W.GetStr(I0(0), I0(1)));
+      else
+        Result := PythonReprBytes(W.GetStr(I0(0), I0(1), I0(2)));
+      end;
+    'instr':
+      case Count of
+        0: Result := PythonReprBytes(W.InStr);
+        1: Result := PythonReprBytes(W.InStr(I0(0)));
+        2: Result := PythonReprBytes(W.InStr(I0(0), I0(1)));
+      else
+        Result := PythonReprBytes(W.InStr(I0(0), I0(1), I0(2)));
+      end;
+    'idcok': W.IdcOk(Flag);
+    'idlok': W.IdlOk(Flag);
+    'immedok': W.ImmedOk(Flag);
+    'insdelln': W.InsDelLn(I0(0));
+    'insertln': W.InsertLn;
+    'is_linetouched': Result := BoolText(W.IsLineTouched(I0(0)));
+    'is_wintouched': Result := BoolText(W.IsWinTouched);
+    'keypad': W.Keypad(Flag);
+    'leaveok': W.LeaveOk(Flag);
+    'move': W.Move(I0(0), I0(1));
+    'mvderwin': W.MvDerWin(I0(0), I0(1));
+    'mvwin': W.MvWin(I0(0), I0(1));
+    'nodelay': W.NoDelay(Flag);
+    'notimeout': W.NoTimeout(Flag);
+    'noutrefresh':
+      if Count = 0 then W.NoutRefresh
+      else W.NoutRefresh(I0(0), I0(1), I0(2), I0(3), I0(4), I0(5));
+    'redrawln': W.RedrawLn(I0(0), I0(1));
+    'redrawwin': W.RedrawWin;
+    'refresh':
+      if Count = 0 then W.Refresh
+      else W.Refresh(I0(0), I0(1), I0(2), I0(3), I0(4), I0(5));
+    'resize': W.Resize(I0(0), I0(1));
+    'scroll':
+      if Count = 0 then W.Scroll else W.Scroll(I0(0));
+    'scrollok': W.ScrollOk(Flag);
+    'setscrreg': W.SetScrReg(I0(0), I0(1));
+    'standend': W.StandEnd;
+    'standout': W.StandOut;
+    'syncdown': W.SyncDown;
+    'syncok': W.SyncOk(Flag);
+    'syncup': W.SyncUp;
+    'timeout': W.Timeout(I0(0));
+    'touchline':
+      if Count = 2 then W.TouchLine(I0(0), I0(1))
+      else W.TouchLine(I0(0), I0(1), N[2] <> 0);
+    'touchwin': W.TouchWin;
+    'untouchwin': W.UntouchWin;
+  else
+    Result := 'unknown method';
+  end;
+end;
+
+function PanelStep(P: TCursesPanel; const Verb: string;
+  const A: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  case Verb of
+    'above': Result := PanelText(P.Above);
+    'below': Result := PanelText(P.Below);
+    'bottom': P.Bottom;
+    'hidden': Result := BoolText(P.Hidden);
+    'hide': P.Hide;
+    'move': P.Move(StrToInt(A[0]), StrToInt(A[1]));
+    'replace': P.Replace(Lookup(Copy(A[0], 2, 10)) as TCursesWindow);
+    'show': P.Show;
+    'top': P.Top;
+    'userptr': P.UserPtr;
+    'window':
+      for I := 0 to High(Named) do
+        if Named[I].Obj = P.Window then
+          Result := '@' + Named[I].Name;
+  else
+    Result := 'unknown method';
+  end;
+end;
+
+function TextboxStep(T: TTextbox; const Verb: string;
+  const A: TStringArray): string;
+begin
+  Result := '';
+  case Verb of
+    'do_command': Result := IntToStr(Ord(T.DoCommand(StrToInt(A[0]))));
+    'edit': Result := PythonReprStr(T.Edit);
+    'gather': Result := PythonReprStr(T.Gather);
+    'insert_mode': T.InsertMode := A[0] <> '0';
+    'stripspaces': T.StripSpaces := A[0] <> '0';
+    'lastcmd':
+      if T.LastCmd >= 0 then
+        Result := IntToStr(T.LastCmd);
+  else
+    Result := 'unknown method';
+  end;
+end;
+
+{ ---- functions ---- }
+
+procedure Wrapped(StdScr: TCursesWindow);
+begin
+  StdScr.AddStr(0, 0, 'wrapped');
+  WrapText := '((' + PythonReprBytes(StdScr.InStr(0, 0, 7)) + ', ' +
+    IntToStr(StdScr.GetCh) + '), 5, ';
+  if Named <> nil then
+    raise EPyValueError.Create(Named[0].Name);
+end;
+
+function DoWrap(const Text: string): string;
+begin
+  if Text <> '' then
+    Keep(Text, TObject.Create);
+  try
+    Wrapper(@Wrapped);
+  finally
+    if Text <> '' then
+      Keep(Text, nil);
+  end;
+  Result := WrapText + BoolText(IsEndWin) + ')';
+end;
+
+function CopyOf(W: TCursesWindow): TCursesWindow;
+var
+  S: TMemoryStream;
+begin
+  S := TMemoryStream.Create;
+  try
+    W.PutWin(S);
+    S.Position := 0;
+    Result := GetWin(S);
+  finally
+    S.Free;
+  end;
+end;
+
+procedure DoType(const Text: string);
+begin
+  {$IFDEF UNIX}
+  if FpWrite(Master, PChar(Text)^, Length(Text)) <> Length(Text) then
+    raise Exception.Create('cannot type');
+  {$ENDIF}
+end;
+
+function CharBytes(C: Char): string;
+begin
+  Result := PythonReprBytes(C);
+end;
+
+function FunctionStep(const Verb: string; const A: TStringArray;
+  out Made: TObject): string;
+var
+  N: array[0..9] of Int64;
+  I, X, Y, Z: Integer;
+  Text, S: string;
+  M: TMouseEvent;
+  Avail, Old: LongWord;
+
+  function I0(K: Integer): Integer;
+  begin
+    Result := N[K];
+  end;
+
+  function Flag: Boolean;
+  begin
+    Result := (A = nil) or (N[0] <> 0);
+  end;
+
+begin
+  Result := '';
+  Made := nil;
+  Text := KitArg(A, 0);
+  { the functions with a text or an object }
+  case Verb of
+    'type': DoType(Text);
+    'get': Result := IntToStr(Variable(Text));
+    'wrap': Result := DoWrap(Text);
+    'copy': Made := CopyOf(Lookup(Copy(Text, 2, 10)) as TCursesWindow);
+    'del': Keep(Text, nil);
+    'setupterm':
+      if A = nil then SetupTerm else SetupTerm(Copy(Text, 2, MaxInt));
+    'tigetflag': Result := IntToStr(TigetFlag(Copy(Text, 2, MaxInt)));
+    'tigetnum': Result := IntToStr(TigetNum(Copy(Text, 2, MaxInt)));
+    'tigetstr':
+      if TigetStr(Copy(Text, 2, MaxInt), S) then
+        Result := PythonReprBytes(S);
+    'putp': PutP(Copy(Text, 2, MaxInt));
+    'unctrl': Result := PythonReprBytes(UnCtrl(Value(Text)));
+    'ungetch': UngetCh(Value(Text));
+    'unget_wch': UngetWch(Value(Text));
+    'new_panel':
+      Made := NewPanel(Lookup(Copy(Text, 2, 10)) as TCursesWindow);
+    'textbox':
+      Made := TTextbox.Create(Lookup(Copy(Text, 2, 10)) as TCursesWindow,
+        Length(A) > 1);
+    'rectangle':
+      TextRectangle(Lookup(Copy(Text, 2, 10)) as TCursesWindow,
+        StrToInt(A[1]), StrToInt(A[2]), StrToInt(A[3]), StrToInt(A[4]));
+    'tparm':
+      begin
+        for I := 0 to High(N) do
+          N[I] := Number(KitArg(A, I + 1, '0'));
+        Result := PythonReprBytes(TParm(Copy(Text, 2, MaxInt), I0(0), I0(1),
+          I0(2), I0(3), I0(4), I0(5), I0(6), I0(7), I0(8)));
+      end;
+  else
+    for I := 0 to High(N) do
+      N[I] := Number(KitArg(A, I, '0'));
+    case Verb of
+      'initscr': Made := InitScr;
+      'endwin': EndWin;
+      'newwin':
+        if Length(A) = 2 then Made := NewWin(I0(0), I0(1))
+        else Made := NewWin(I0(0), I0(1), I0(2), I0(3));
+      'newpad': Made := NewPad(I0(0), I0(1));
+      'baudrate': Result := IntToStr(BaudRate);
+      'beep': Curses.Beep;
+      'can_change_color': Result := BoolText(CanChangeColor);
+      'cbreak': CBreak(Flag);
+      'color_content':
+        begin
+          ColorContent(I0(0), X, Y, Z);
+          Result := '(' + IntToStr(X) + ', ' + IntToStr(Y) + ', ' +
+            IntToStr(Z) + ')';
+        end;
+      'color_pair': Result := IntToStr(ColorPair(I0(0)));
+      'curs_set': Result := IntToStr(CursSet(I0(0)));
+      'def_prog_mode': DefProgMode;
+      'def_shell_mode': DefShellMode;
+      'delay_output': DelayOutput(I0(0));
+      'doupdate': DoUpdate;
+      'echo': Echo(Flag);
+      'erasechar': Result := CharBytes(EraseChar);
+      'filter': Filter;
+      'flash': Flash;
+      'flushinp': FlushInp;
+      'get_escdelay': Result := IntToStr(GetEscDelay);
+      'getmouse':
+        begin
+          M := GetMouse;
+          Result := '(' + IntToStr(M.Id) + ', ' + IntToStr(M.X) + ', ' +
+            IntToStr(M.Y) + ', ' + IntToStr(M.Z) + ', ' +
+            IntToStr(M.BState) + ')';
+        end;
+      'getsyx':
+        begin
+          GetSyx(Y, X);
+          Result := PairText(Y, X);
+        end;
+      'get_tabsize': Result := IntToStr(GetTabSize);
+      'halfdelay': HalfDelay(N[0]);
+      'has_colors': Result := BoolText(HasColors);
+      'has_extended_color_support':
+        Result := BoolText(HasExtendedColorSupport);
+      'has_ic': Result := BoolText(HasIc);
+      'has_il': Result := BoolText(HasIl);
+      'has_key': Result := BoolText(HasKey(I0(0)));
+      'init_color': InitColor(I0(0), I0(1), I0(2), I0(3));
+      'init_pair': InitPair(I0(0), I0(1), I0(2));
+      'intrflush': IntrFlush(Flag);
+      'isendwin': Result := BoolText(IsEndWin);
+      'is_term_resized':
+        Result := BoolText(IsTermResized(I0(0), I0(1)));
+      'keyname': Result := PythonReprBytes(KeyName(I0(0)));
+      'killchar': Result := CharBytes(KillChar);
+      'longname': Result := PythonReprBytes(LongName);
+      'meta': Meta(Flag);
+      'mouseinterval': MouseInterval(I0(0));
+      'mousemask':
+        begin
+          MouseMask(N[0], Avail, Old);
+          Result := '(' + IntToStr(Avail) + ', ' + IntToStr(Old) + ')';
+        end;
+      'napms': Result := IntToStr(NapMs(I0(0)));
+      'nl': Nl(Flag);
+      'nocbreak': NoCBreak;
+      'noecho': NoEcho;
+      'nonl': NoNl;
+      'noqiflush': NoQiFlush;
+      'noraw': NoRaw;
+      'pair_content':
+        begin
+          PairContent(I0(0), X, Y);
+          Result := PairText(X, Y);
+        end;
+      'pair_number': Result := IntToStr(PairNumber(N[0]));
+      'qiflush': QiFlush(Flag);
+      'raw': Raw(Flag);
+      'reset_prog_mode': ResetProgMode;
+      'reset_shell_mode': ResetShellMode;
+      'resetty': ResetTty;
+      'resizeterm': ResizeTerm(N[0], N[1]);
+      'resize_term': ResizeTermOnly(N[0], N[1]);
+      'savetty': SaveTty;
+      'set_escdelay': SetEscDelay(I0(0));
+      'set_tabsize': SetTabSize(I0(0));
+      'setsyx': SetSyx(I0(0), I0(1));
+      'start_color': StartColor;
+      'termattrs': Result := IntToStr(TermAttrs);
+      'termname': Result := PythonReprBytes(TermName);
+      'typeahead': TypeAhead(I0(0));
+      'ungetmouse': UngetMouse(I0(0), I0(1), I0(2), I0(3), N[4]);
+      'update_lines_cols': UpdateLinesCols;
+      'use_default_colors': UseDefaultColors;
+      'use_env': UseEnv(Flag);
+      'top_panel': Result := PanelText(TopPanel);
+      'bottom_panel': Result := PanelText(BottomPanel);
+      'update_panels': UpdatePanels;
+    else
+      Result := 'unknown function';
+    end;
+  end;
+end;
+
+function LibraryStep(const Step: string; const A: TStringArray): string;
+var
+  Verb, New: string;
+  Obj, Made: TObject;
+  P: Integer;
+begin
+  Verb := Step;
+  P := Pos('=', Verb);
+  New := Copy(Verb, 1, P - 1);
+  Delete(Verb, 1, P);
+  P := Pos('.', Verb);
+  Made := nil;
+  if P = 0 then
+    Result := FunctionStep(Verb, A, Made)
+  else
+  begin
+    Obj := Lookup(Copy(Verb, 1, P - 1));
+    Delete(Verb, 1, P);
+    if Obj is TCursesWindow then
+      Result := WindowStep(TCursesWindow(Obj), Verb, A, Made)
+    else if Obj is TCursesPanel then
+      Result := PanelStep(TCursesPanel(Obj), Verb, A)
+    else
+      Result := TextboxStep(Obj as TTextbox, Verb, A);
+  end;
+  if New <> '' then
+    Keep(New, Made)
+  else if Made <> nil then
+  begin
+    Result := '<window>';
+    Made.Free;
+  end;
+end;
+
+function LibraryError(E: Exception): string;
+begin
+  Result := '';
+  if (E is ECursesError) or (E is ECursesPanelError) then
+    Result := 'error: ' + E.Message;
+end;
+
+procedure Compare(const Title, Step, Want, Got: string);
+begin
+  if Got = Want then
+    Inc(PassCount)
+  else
+  begin
+    Inc(FailCount);
+    WriteLn('FAIL ', Title, ': ', Step);
+    WriteLn('  got:  ', Got);
+    WriteLn('  want: ', Want);
+  end;
+end;
+
+function AsciiStep(const Name: string): string;
+var
+  I: Integer;
+
+  function One: string;
+  begin
+    case Name of
+      'isalnum': Result := KitBool(AsciiIsAlnum(I));
+      'isalpha': Result := KitBool(AsciiIsAlpha(I));
+      'isascii': Result := KitBool(AsciiIsAscii(I));
+      'isblank': Result := KitBool(AsciiIsBlank(I));
+      'iscntrl': Result := KitBool(AsciiIsCntrl(I));
+      'isctrl': Result := KitBool(AsciiIsCtrl(I));
+      'isdigit': Result := KitBool(AsciiIsDigit(I));
+      'isgraph': Result := KitBool(AsciiIsGraph(I));
+      'islower': Result := KitBool(AsciiIsLower(I));
+      'ismeta': Result := KitBool(AsciiIsMeta(I));
+      'isprint': Result := KitBool(AsciiIsPrint(I));
+      'ispunct': Result := KitBool(AsciiIsPunct(I));
+      'isspace': Result := KitBool(AsciiIsSpace(I));
+      'isupper': Result := KitBool(AsciiIsUpper(I));
+      'isxdigit': Result := KitBool(AsciiIsXDigit(I));
+      'ascii': Result := IntToStr(AsciiAscii(I));
+      'ctrl': Result := IntToStr(AsciiCtrl(I));
+      'alt': Result := IntToStr(AsciiAlt(I));
+      'unctrl': Result := AsciiUnCtrl(I);
+    else
+      Result := '?';
+    end;
+  end;
+
+begin
+  Result := '';
+  for I := -1 to 299 do
+    Result := Result + ' ' + One;
+  Result := PythonReprStr(Copy(Result, 2, MaxInt));
+end;
+
+procedure TestAscii;
+var
+  I: Integer;
+begin
+  for I := 0 to High(STEPS) do
+    if Copy(STEPS[I].C, 1, 6) = 'ascii|' then
+      Compare('ASCII', STEPS[I].C, STEPS[I].R,
+        AsciiStep(Copy(STEPS[I].C, 7, 100)));
+end;
+
+{$IFDEF LINUX}
+function c_setenv(Name, Text: PChar; Overwrite: LongInt): LongInt; cdecl;
+  external 'c' name 'setenv';
+function c_unsetenv(Name: PChar): LongInt; cdecl;
+  external 'c' name 'unsetenv';
+
+procedure SendText(Fd: LongInt; const S: string);
+var
+  N: LongInt;
+begin
+  N := Length(S);
+  FpWrite(Fd, N, SizeOf(N));
+  if N > 0 then
+    FpWrite(Fd, S[1], N);
+end;
+
+{ the process of a script: runs the steps and sends the answers }
+procedure RunChild(First, Last: Integer; const Term, Dir: string;
+  Slave, Dest: LongInt);
+var
+  Size: array[0..3] of Word;
+  I: Integer;
+begin
+  FpSetsid;
+  FpIOCtl(Slave, $540E { TIOCSCTTY }, nil);
+  Size[0] := 24;
+  Size[1] := 80;
+  Size[2] := 0;
+  Size[3] := 0;
+  FpIOCtl(Slave, $5414 { TIOCSWINSZ }, @Size);
+  for I := 0 to 2 do
+    FpDup2(Slave, I);
+  c_setenv('TERM', PChar(Term), 1);
+  c_setenv('TERMINFO', PChar(Dir), 1);
+  c_setenv('LC_ALL', 'C.UTF-8', 1);
+  c_unsetenv('LINES');
+  c_unsetenv('COLUMNS');
+  c_unsetenv('ESCDELAY');
+  c_unsetenv('NCURSES_NO_UTF8_ACS');
+  { as Python does at its start }
+  SetLocale(LC_CTYPE, '');
+  for I := First to Last do
+    SendText(Dest, KitRunStep(STEPS[I].C, @LibraryStep, @LibraryError));
+end;
+
+function OpenTerminal(out Slave: LongInt): LongInt;
+var
+  Unlock, Number: LongInt;
+begin
+  Result := FpOpen('/dev/ptmx', O_RDWR or O_NOCTTY);
+  Unlock := 0;
+  FpIOCtl(Result, $40045431 { TIOCSPTLCK }, @Unlock);
+  Number := 0;
+  FpIOCtl(Result, $80045430 { TIOCGPTN },
+    @Number);
+  Slave := FpOpen('/dev/pts/' + IntToStr(Number), O_RDWR or O_NOCTTY);
+end;
+
+procedure RunScript(First, Last: Integer; const Title, Term, Dir: string);
+var
+  Slave, Count, Used: LongInt;
+  Pipes: TFilDes;
+  Pid: TPid;
+  Status: cint;
+  Fds: array[0..1] of TPollFd;
+  Buf: array[0..4095] of Char;
+  Data, Got: string;
+  I: Integer;
+begin
+  Master := OpenTerminal(Slave);
+  if (Master < 0) or (Slave < 0) then
+  begin
+    Compare(Title, 'a terminal', 'opened', 'none');
+    Exit;
+  end;
+  FpPipe(Pipes);
+  Flush(Output);
+  Pid := FpFork;
+  if Pid = 0 then
+  begin
+    FpClose(Pipes[0]);
+    try
+      RunChild(First, Last, Term, Dir, Slave, Pipes[1]);
+    except
+      FpExit(1);
+    end;
+    FpExit(0);
+  end;
+  FpClose(Pipes[1]);
+  FpClose(Slave);
+  { what the script writes on the terminal is dropped }
+  Data := '';
+  Fds[0].fd := Pipes[0];
+  Fds[0].events := POLLIN;
+  Fds[1].fd := Master;
+  Fds[1].events := POLLIN;
+  while True do
+  begin
+    Fds[0].revents := 0;
+    Fds[1].revents := 0;
+    if FpPoll(@Fds[0], 2, 30000) <= 0 then
+    begin
+      FpKill(Pid, SIGKILL);
+      Break;
+    end;
+    if Fds[1].revents <> 0 then
+      if FpRead(Master, Buf, SizeOf(Buf)) <= 0 then
+        Fds[1].fd := -1;
+    if Fds[0].revents = 0 then
+      Continue;
+    Count := FpRead(Pipes[0], Buf, SizeOf(Buf));
+    if Count <= 0 then
+      Break;
+    SetString(Got, PChar(@Buf), Count);
+    Data := Data + Got;
+  end;
+  FpClose(Pipes[0]);
+  FpClose(Master);
+  Status := 0;
+  FpWaitPid(Pid, Status, 0);
+  Used := 0;
+  for I := First to Last do
+  begin
+    Got := '(the script stopped)';
+    if Used + 4 <= Length(Data) then
+    begin
+      Move(Data[Used + 1], Count, 4);
+      Got := Copy(Data, Used + 5, Count);
+      Inc(Used, 4 + Count);
+    end;
+    Compare(Title, STEPS[I].C, STEPS[I].R, Got);
+  end;
+end;
+
+procedure TestLibrary;
+var
+  I, First: Integer;
+  Dir, Title, Term, Name: string;
+  F: TFileStream;
+  Major, Minor, Patch: Integer;
+begin
+  if not CursesAvailable then
+  begin
+    WriteLn('  skipped: what needs the library, there is no libncursesw');
+    Exit;
+  end;
+  NCursesVersion(Major, Minor, Patch);
+  Chk(BoolToStr((Major >= 6) and (Patch > 20000000), 'yes', 'no'), 'yes');
+  Dir := GetTempFileName('', 'terms');
+  DeleteFile(Dir);
+  for I := 0 to High(TERMINFO) do
+  begin
+    Name := Dir + '/' + TERMINFO[I].C[1];
+    ForceDirectories(Name);
+    F := TFileStream.Create(Name + '/' + TERMINFO[I].C, fmCreate);
+    F.WriteBuffer(TERMINFO[I].R[1], Length(TERMINFO[I].R));
+    F.Free;
+  end;
+  I := 0;
+  while I <= High(STEPS) do
+  begin
+    Title := STEPS[I].R;
+    First := I + 1;
+    I := First;
+    while (I <= High(STEPS)) and (STEPS[I].C <> '') do
+      Inc(I);
+    Term := 'xterm-256color';
+    if Title[Length(Title)] = ')' then
+      Term := Copy(Title, Pos('(', Title) + 1,
+        Length(Title) - Pos('(', Title) - 1);
+    if Title <> 'ASCII' then
+      RunScript(First, I - 1, Title, Term, Dir);
+  end;
+  for I := 0 to High(TERMINFO) do
+  begin
+    DeleteFile(Dir + '/' + TERMINFO[I].C[1] + '/' + TERMINFO[I].C);
+    RemoveDir(Dir + '/' + TERMINFO[I].C[1]);
+  end;
+  RemoveDir(Dir);
+end;
+{$ELSE}
+{ as in Python for Windows, but with a reason }
+procedure TestNoLibrary;
+begin
+  {$IFDEF WINDOWS}
+  Chk(BoolToStr(CursesAvailable, 'yes', 'no'), 'no');
+  Compare('No library', 'initscr', 'error: there is no curses library',
+    KitRunStep('initscr', @LibraryStep, @LibraryError));
+  Compare('No library', 'beep', 'error: must call initscr() first',
+    KitRunStep('beep', @LibraryStep, @LibraryError));
+  Compare('No library', 'tigetnum',
+    'error: must call (at least) setupterm() first',
+    KitRunStep('tigetnum|''cols', @LibraryStep, @LibraryError));
+  {$ENDIF}
+end;
+{$ENDIF}
 
 begin
   PassCount := 0;
@@ -392,14 +1422,6 @@ begin
   Chk(Acc, 'tparm b''a-b''');
   { Manual: names field carries the full alias list. }
   Chk(Copy(Term.Names, 1, 5), 'xterm');
-  { Manual: SetupTermByName has no database backend. }
-  Acc := '';
-  try
-    SetupTermByName('xterm', -1);
-    AddLog('setupterm ok');
-  except on E: Exception do AddLog('ERR ' + ErrCat(E));
-  end;
-  Chk(Acc, 'ERR error setupterm: terminfo database lookup not available');
   { Manual: truncated terminfo data is rejected. }
   Acc := '';
   try
@@ -410,6 +1432,12 @@ begin
   end;
   Chk(Acc, 'ERR error invalid terminfo data');
   Term.Free;
+  TestAscii;
+  {$IFDEF LINUX}
+  TestLibrary;
+  {$ELSE}
+  TestNoLibrary;
+  {$ENDIF}
   WriteLn('passed: ', PassCount, ' failed: ', FailCount);
   if FailCount > 0 then
     Halt(1);

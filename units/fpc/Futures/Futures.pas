@@ -50,6 +50,8 @@ unit Futures;
     owner, and freeing it shuts it down and waits for its threads (the
     weakref callback's job), so a worker's executor_reference() is
     always the executor.
+  - The futures of an executor are freed with it, or, with AutoFree
+    set, after their work.
   - The callback-failure log message is formatted before logging
     (record.msg holds the Future's repr instead of %r with an args
     tuple); the logged text is the same.
@@ -155,6 +157,7 @@ type
     FException: TFutExc;
     FWaiters: TList;
     FDoneCallbacks: array of TFutCallback;
+    FAutoFree: Boolean;
     procedure InvokeCallbacks;
     function GetResultInner: TJsonValue;
     function StateIn(const A, B: string; const C: string = '';
@@ -177,6 +180,9 @@ type
     procedure SetException(const APyType, AMessage: string); overload;
     procedure SetException(E: TObject); overload;
     property State: string read FState;
+    { the executor frees the future when its work item is finished, and not
+      only with itself: for futures nobody looks at after their callbacks }
+    property AutoFree: Boolean read FAutoFree write FAutoFree;
     property Condition: TThrCondition read FCondition;
   end;
 
@@ -298,6 +304,7 @@ type
     FFutures: TList;            { every future submitted, freed with us }
     procedure AdjustThreadCount;
     procedure InitializerFailed;
+    procedure Finished(F: TFuture);
   public
     { max_workers <= 0 is an error; FUT_DEFAULT_WORKERS stands for None }
     constructor Create(AMaxWorkers: Integer = Low(Integer);
@@ -1534,6 +1541,7 @@ procedure TFutWorkerThread.Run;
 var
   WorkItem: TObject;
   Executor: TThreadPoolExecutor;
+  F: TFuture;
 begin
   if Assigned(FInitializer) then
   begin
@@ -1562,11 +1570,13 @@ begin
       end;
       if WorkItem <> nil then
       begin
+        F := TFutWorkItem(WorkItem).Future;
         try
           TFutWorkItem(WorkItem).Run;
         finally
           WorkItem.Free;
         end;
+        FExecutor.Finished(F);
         Continue;
       end;
       Executor := FExecutor;
@@ -1664,6 +1674,20 @@ begin
   FIdleSemaphore.Free;
   FShutdownLock.Free;
   inherited Destroy;
+end;
+
+{ a worker is done with F }
+procedure TThreadPoolExecutor.Finished(F: TFuture);
+begin
+  if not F.FAutoFree then
+    Exit;
+  FShutdownLock.Acquire;
+  try
+    FFutures.Remove(F);
+  finally
+    FShutdownLock.Release;
+  end;
+  F.Free;
 end;
 
 function TThreadPoolExecutor.Submit(Fn: TFutFn; const Args: TJsonValue;
