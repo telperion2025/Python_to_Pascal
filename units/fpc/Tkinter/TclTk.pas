@@ -289,12 +289,13 @@ begin
     Exit(TLibHandle(LoadLibraryExW(PWideChar(UTF8Decode(Name)), 0,
       LOAD_WITH_ALTERED_SEARCH_PATH)));
   {$ENDIF}
-  Result := LoadLibrary(Name);
+  { DynLibs, because the unit Windows has functions of the same names }
+  Result := DynLibs.LoadLibrary(Name);
 end;
 
 function Sym(Lib: TLibHandle; const Name: string): Pointer;
 begin
-  Result := GetProcAddress(Lib, Name);
+  Result := DynLibs.GetProcAddress(Lib, Name);
   if Result = nil then
     raise EPyImportError.Create('the Tcl/Tk library is missing ' + Name);
 end;
