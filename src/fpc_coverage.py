@@ -141,6 +141,7 @@ REPO_MODULES = {
     "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
     "pickletools": ("PickleTools", "full", "genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE"),
     "sys": ("Sys", "subset", "argv, exit and SystemExit, the standard streams, exc_info, excepthook, unraisablehook, audit hooks, recursion limit, intern, version_info/implementation/float_info/flags and their kin; a program ends as in Python; nothing about the interpreter (settrace, frames, monitoring); see NOTICE"),
+    "types": ("TypesX", "subset", "Lib/types.py over the PyObjects model: every name of the module, new_class/prepare_class/resolve_bases/get_original_bases, coroutine, DynamicClassAttribute, SimpleNamespace, MappingProxyType and the other constructors; metaclass hooks and exec_body in Pascal; no code, frame or generator objects; see NOTICE"),
     "time": ("TimeX", "full", "timemodule.c translated: every clock with get_clock_info, sleep, struct_time, gmtime/localtime/mktime/strftime over the C library, _strptime.py; 5941 CPython goldens; see NOTICE for the changed names"),
     "timeit": ("TimeIt", "subset", "Timer/timeit/repeat/autorange with injectable clock; callable statements only, no CLI; see NOTICE"),
     "platform": ("Platform", "subset", "platform.py translated: uname/processor, libc_ver, win32_ver/edition, mac_ver, architecture, _sys_version/python_*, platform(), os-release; host sources behind hooks; 1200 CPython goldens; no _wmi"),
@@ -180,7 +181,7 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sys sysconfig stringprep struct tempfile textwrap time timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg copy typing""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg copy types typing""",
     "usable": """importlib zipimport""",
     "experimental": "",
 }.items():
@@ -214,7 +215,6 @@ FPC_RTL_MODULES = {
     # These four were found by the shipped-unit .ppu scan; curated here so the
     # inventory does not change when regenerated on a machine without FPC.
     "gettext": ("gettext", "FPC shipped unit name match; API parity not claimed"),
-    "types": ("types", "FPC shipped unit name match; API parity not claimed"),
     "unicodedata": ("unicodedata", "FPC shipped unit name match; API parity not claimed"),
     "zlib": ("zlib", "FPC shipped unit name match; API parity not claimed"),
     "atexit": ("SysUtils", "AddExitProc; no Python atexit register/unregister API match"),

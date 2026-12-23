@@ -148,6 +148,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Tokenize/Tokenize \
     units/fpc/TomlLib/TomlLib \
     units/fpc/Traceback/Traceback \
+    units/fpc/TypesX/TypesX \
     units/fpc/Typing/Typing \
     units/fpc/UrlParser/UrlParser \
     units/fpc/UrlRequest/UrlRequest \
@@ -310,6 +311,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Tokenize \
     -Fu./units/fpc/TomlLib \
     -Fu./units/fpc/Traceback \
+    -Fu./units/fpc/TypesX \
     -Fu./units/fpc/Typing \
     -Fu./units/fpc/UrlParser \
     -Fu./units/fpc/UrlRequest \

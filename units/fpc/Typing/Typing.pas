@@ -23,7 +23,7 @@ unit Typing;
   gives the model its typing module (PyTypingSubscript, PyTypingOr,
   PyMroEntries). Deviations:
   - the forms are kinds of the model, not instances of typing's classes;
-  - types.UnionType is made here when the model has no module types;
+  - types.UnionType is the model's own class;
   - a ForwardRef that is not an expression raises Ast's ESyntaxError;
   - get_type_hints takes no globalns or localns; it evaluates in the
     module first, then in the class's namespace, as CPython's swap does;
@@ -246,6 +246,8 @@ function TypingGetOrigin(Tp: TPyObj): TPyObj;
 function TypingGetArgs(Tp: TPyObj): TPyObj;
 { typing.get_type_hints(Obj, include_extras=IncludeExtras): a dict }
 function TypingGetTypeHints(Obj: TPyObj; IncludeExtras: Boolean): TPyObj;
+{ types.GenericAlias(Origin, Args), Args a tuple or one argument }
+function TypingGenericAlias(Origin, Args: TPyObj): TPyObj;
 { A == B for the typing forms (and values and objects of the model) }
 function TypingEq(A, B: TPyObj): Boolean;
 

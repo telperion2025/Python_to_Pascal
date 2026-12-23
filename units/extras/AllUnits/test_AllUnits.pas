@@ -40,7 +40,7 @@ uses
   SocketX, Sqlite3, Ssl, Stat, Statistics, StreamX, StringX, Stringprep,
   Struct, Subprocess, Sys, Sysconfig, Tables, TarFileX, TelnetX, Telnetlib,
   Tempfile, TestKit, TextWrap, Threading, TimeIt, TimeX, Tokenize, TomlLib,
-  Traceback, Typing, UrlParser, UrlRequest, Warnings, WaveX, Weakref,
+  Traceback, TypesX, Typing, UrlParser, UrlRequest, Warnings, WaveX, Weakref,
   Wsgiref, XmlEvents, XmlRpc, XmlRpcValues, XmlRpcServer, ZipApp, ZipFileX,
   ZipImport, ZoneInfo, ImageX, MarkdownX, PlotX, RequestsX, TerminalX,
   TorchX, WebServerX, YamlX;
