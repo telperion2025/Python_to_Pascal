@@ -1196,7 +1196,7 @@ type
   public
     constructor Create; override;
     class function PyClassName: string; override;
-    { False for {} }
+    { False for an empty dict }
     function Params(out P: TMimeParams): Boolean;
   end;
   TTkContentType = class(TTkParameterizedHeaderValue)
@@ -4537,6 +4537,7 @@ end;
 
 function TPolicy.GetUtf8: Boolean;
 begin
+  Result := False;
   raise EPyAttributeError.Create('''' + PyClassName + ''' object has no ' +
     'attribute ''utf8''');
 end;
@@ -8373,41 +8374,49 @@ end;
 
 function TTkAddressToken.DisplayName: TOptStr;
 begin
+  Result := ONone;
   raise NoAttribute(PyClassName, 'display_name');
 end;
 
 function TTkAddressToken.LocalPart: TOptStr;
 begin
+  Result := ONone;
   raise NoAttribute(PyClassName, 'local_part');
 end;
 
 function TTkAddressToken.Domain: TOptStr;
 begin
+  Result := ONone;
   raise NoAttribute(PyClassName, 'domain');
 end;
 
 function TTkAddressToken.Route: TStringArray;
 begin
+  Result := nil;
   raise NoAttribute(PyClassName, 'route');
 end;
 
 function TTkAddressToken.HasRoute: Boolean;
 begin
+  Result := False;
   raise NoAttribute(PyClassName, 'route');
 end;
 
 function TTkAddressToken.AddrSpec: TOptStr;
 begin
+  Result := ONone;
   raise NoAttribute(PyClassName, 'addr_spec');
 end;
 
 function TTkAddressToken.Mailboxes: TMailboxArray;
 begin
+  Result := nil;
   raise NoAttribute(PyClassName, 'mailboxes');
 end;
 
 function TTkAddressToken.AllMailboxes: TMailboxArray;
 begin
+  Result := nil;
   raise NoAttribute(PyClassName, 'all_mailboxes');
 end;
 
@@ -9773,6 +9782,7 @@ end;
 
 function TTerminal.Value: string;
 begin
+  Result := '';
   raise NoAttribute(PyClassName, 'value');
 end;
 
@@ -9788,6 +9798,7 @@ end;
 
 function TTerminal.StartswithFws: Boolean;
 begin
+  Result := False;
   raise NoAttribute(PyClassName, 'startswith_fws');
 end;
 
@@ -11894,6 +11905,8 @@ begin
       Param.Extended := True;
     end;
   end;
+  if V = '' then
+    raise EPyIndexError.Create('string index out of range');
   if V[1] <> '=' then
     raise HPE('Parameter not followed by ''=''');
   Param.Append(VT('=', 'parameter-separator'));

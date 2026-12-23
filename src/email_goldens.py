@@ -17,6 +17,7 @@ import io
 from email import (base64mime, charset, errors, header, quoprimime,  # noqa
                    utils, _encoded_words as ew, _parseaddr, encoders,
                    iterators, message, parser, feedparser, generator)
+from email import _header_value_parser as hvp
 from email._policybase import Compat32, compat32
 
 BOUNDARY = re.compile(r'={15}\d{19}==')
@@ -600,6 +601,40 @@ class Runner(netscript.Runner):
 
     def do_mkbnd(self, text='-'):
         return repr(generator.Generator._make_boundary(opt(text)))
+
+    # ---- _header_value_parser
+
+    def do_hvp(self, fn='', value='', *extra):
+        r = getattr(hvp, fn)(value, *extra)
+        if isinstance(r, tuple):
+            tok, rest = r
+            return '\n'.join(tok._pp()) + '\nrest=%r' % rest
+        return '\n'.join(r._pp())
+
+    def do_hvpa(self, fn='', value='', *attrs):
+        if fn == 'get_invalid_mailbox':
+            r = hvp.get_invalid_mailbox(value, attrs[0])
+            attrs = attrs[1:]
+        else:
+            r = getattr(hvp, fn)(value)
+        tok = r[0] if isinstance(r, tuple) else r
+        out = []
+        for a in attrs:
+            try:
+                v = getattr(tok, a)
+                if a in ('mailboxes', 'all_mailboxes', 'addresses'):
+                    v = [str(x) for x in v]
+                elif a == 'params':
+                    v = None if v is None else list(v)
+                elif a == 'all_defects':
+                    v = drepr(v)
+                elif a == 'route' and v is not None:
+                    v = list(v)
+                out.append('%s=%r' % (a, v) if a != 'all_defects'
+                           else '%s=%s' % (a, v))
+            except Exception as e:
+                out.append('%s: %s' % (a, self.error(e)))
+        return ' '.join(out)
 
 
 SCRIPTS = r'''
@@ -1310,6 +1345,210 @@ set|X-New|added
 part|
 copy
 gen
+= header value parser: unstructured and words
+hvp|get_unstructured|hello world
+hvp|get_unstructured|
+hvp|get_unstructured|  leading and trailing  
+hvp|get_unstructured|=?utf-8?q?caf=C3=A9?= au lait
+hvp|get_unstructured|=?utf-8?q?a?= =?utf-8?q?b?=
+hvp|get_unstructured|=?utf-8?b?w6k=?=x
+hvp|get_unstructured|=?bogus?q?x?=
+hvp|get_unstructured|=?utf-8?q?bad\x00?=
+hvp|get_unstructured|=?utf-8?x?abc?=
+hvp|get_unstructured|tab\there
+hvp|get_unstructured|caf\xc3\xa9 direct
+hvp|get_unstructured|bad\xe9byte
+hvp|get_unstructured|=?iso-8859-1*en?q?caf=E9?=
+hvp|get_unstructured|=?utf-8?q?no_end
+hvp|get_qp_ctext|abc def)
+hvp|get_qcontent|abc"rest
+hvp|get_atext|abc def
+hvp|get_atext|(x
+hvp|get_bare_quoted_string|"quoted \\"inner\\" text" rest
+hvp|get_bare_quoted_string|"unterminated
+hvp|get_bare_quoted_string|nope
+hvp|get_bare_quoted_string|"=?utf-8?q?ew?="
+hvp|get_comment|(a comment (nested) here) rest
+hvp|get_comment|(unterminated
+hvp|get_cfws| (c1) \t(c2) x
+hvp|get_quoted_string| (c) "qs" (d) rest
+hvp|get_atom| (c) atom (d) rest
+hvp|get_atom|=?utf-8?q?ew?= rest
+hvp|get_atom|@
+hvp|get_dot_atom_text|a.b.c rest
+hvp|get_dot_atom_text|a..b
+hvp|get_dot_atom_text|.a
+hvp|get_dot_atom| a.b (c)
+hvp|get_dot_atom|=?utf-8?q?a?=.b
+hvp|get_word|"q" rest
+hvp|get_word|(c) w
+hvp|get_word|
+hvp|get_phrase|John Q. Public <x>
+hvp|get_phrase|"Smith, John" (c) Jr
+hvp|get_phrase|.leading
+hvp|get_phrase|a..b
+hvpa|get_phrase|John (comment) Smith|value|comments|all_defects|token_type
+= header value parser: addresses
+hvp|get_local_part|john.smith@example.com
+hvp|get_local_part|"john smith"@example.com
+hvp|get_local_part|john..smith@x
+hvp|get_local_part|caf\xc3\xa9@x
+hvp|get_local_part|@x
+hvp|get_local_part|john smith@x
+hvp|get_obs_local_part|a.."b".c@x
+hvp|get_dtext|1.2.3.4]
+hvp|get_domain_literal|[1.2.3.4] rest
+hvp|get_domain_literal|[1.2.3.4
+hvp|get_domain_literal|[]
+hvp|get_domain|example.com
+hvp|get_domain| (c) example . com (d)
+hvp|get_domain|[127.0.0.1]
+hvp|get_domain|a..b
+hvp|get_domain|@
+hvp|get_addr_spec|john@example.com rest
+hvp|get_addr_spec|john
+hvp|get_addr_spec|"j s"@[1.2.3.4]
+hvp|get_addr_spec|john@
+hvp|get_obs_route|@a.com,@b.com:j@x
+hvp|get_obs_route|,,@a.com,,@b.com:x
+hvp|get_obs_route|@a.com x
+hvp|get_angle_addr|<john@example.com> rest
+hvp|get_angle_addr|<>
+hvp|get_angle_addr|<john@example.com
+hvp|get_angle_addr|<@a.com:john@example.com>
+hvp|get_angle_addr|<john>
+hvp|get_angle_addr|john
+hvp|get_display_name|John Smith <j@x>
+hvp|get_display_name|"Smith, John" <j@x>
+hvp|get_name_addr|John Smith <j@x>, rest
+hvp|get_name_addr|<j@x>
+hvp|get_mailbox|John Smith <j@example.com>
+hvp|get_mailbox|j@example.com (John)
+hvp|get_mailbox|j\xc3\xa9@example.com
+hvp|get_mailbox|
+hvp|get_invalid_mailbox|a@b@c, rest|,
+hvp|get_mailbox_list|a@x, B <b@y>; rest
+hvp|get_mailbox_list|a@x,,b@y
+hvp|get_mailbox_list|a@b@c, d@e
+hvp|get_mailbox_list|a@x, (comment)
+hvp|get_group_list|a@x, b@y;
+hvp|get_group_list|;
+hvp|get_group_list| (c) ;
+hvp|get_group|Friends: a@x, b@y; rest
+hvp|get_group|Empty:;
+hvp|get_group|Unterminated: a@x
+hvp|get_group|NoColon a@x
+hvp|get_address|Friends: a@x;
+hvp|get_address|John <j@x>
+hvp|get_address_list|a@x, John <j@y>, Group: c@z;, "Q, R" <q@r>
+hvp|get_address_list|a@x, , b@y
+hvp|get_address_list|bad@@x, good@y
+hvp|get_address_list|a@x b@y
+hvp|get_address_list|
+hvp|get_address_list|undisclosed-recipients:;
+hvpa|get_address_list|a@x, John <j@y>, G: c@z, d@w;|addresses|mailboxes|all_mailboxes|all_defects
+hvpa|get_mailbox|"John Q." <@r.com:john@example.com>|display_name|local_part|domain|route|addr_spec
+hvpa|get_mailbox|john.smith@example.com|display_name|local_part|domain|route|addr_spec
+hvpa|get_mailbox|"has space"@example.com|local_part|addr_spec
+hvpa|get_mailbox|j@[1.2.3.4]|domain|addr_spec
+hvpa|get_address|G: a@x, b@y;|display_name|mailboxes|all_mailboxes
+hvpa|get_address|J <j@x>|display_name|mailboxes
+hvpa|get_domain_literal|[1.2.3.4]|domain|ip
+hvpa|get_domain_literal|[IPv6:::1]|domain|ip
+hvpa|get_invalid_mailbox|bad stuff|,|display_name|local_part|domain|route|addr_spec
+= header value parser: message-id and mime-version
+hvp|parse_message_id|<abc.def@example.com>
+hvp|parse_message_id| (c) <abc@example.com> (d)
+hvp|parse_message_id|<abc@example.com
+hvp|parse_message_id|<abc>
+hvp|parse_message_id|<a..b@x>
+hvp|parse_message_id|<abc@[1.2.3.4]>
+hvp|parse_message_id|<abc@x..y>
+hvp|parse_message_id|abc@example.com
+hvp|parse_message_id|<abc@example.com> extra
+hvp|parse_message_id|
+hvp|get_msg_id|<a@b> rest
+hvp|parse_mime_version|1.0
+hvp|parse_mime_version| 1 . 0 (comment)
+hvp|parse_mime_version|
+hvp|parse_mime_version|(c)
+hvp|parse_mime_version|x.0
+hvp|parse_mime_version|1
+hvp|parse_mime_version|1.
+hvp|parse_mime_version|1.x
+hvp|parse_mime_version|1.0 extra
+hvpa|parse_mime_version|1.0|major|minor
+hvpa|parse_mime_version|2|major|minor
+= header value parser: parameters and content headers
+hvp|parse_content_type_header|text/plain
+hvp|parse_content_type_header|text/plain; charset="utf-8"; format=flowed
+hvp|parse_content_type_header|TEXT/HTML ; Charset=US-ASCII
+hvp|parse_content_type_header|
+hvp|parse_content_type_header|text
+hvp|parse_content_type_header|text/
+hvp|parse_content_type_header|/plain
+hvp|parse_content_type_header|text/plain junk
+hvp|parse_content_type_header|text/plain;
+hvp|parse_content_type_header|text/plain; ;charset=x
+hvp|parse_content_type_header|text/plain; charset
+hvp|parse_content_type_header|text/plain; bad stuff=x
+hvp|parse_content_type_header|text/plain; a=b c
+hvp|parse_content_type_header|application/x-stuff; title*=us-ascii'en-us'This%20is%20%2A%2A%2Afun%2A%2A%2A
+hvp|parse_content_type_header|application/x-stuff; title*0*=us-ascii'en'This%20is%20even%20more%20; title*1*=%2A%2A%2Afun%2A%2A%2A%20; title*2="isn't it!"
+hvp|parse_content_type_header|text/plain; name*="utf-8''caf%C3%A9"
+hvp|parse_content_type_header|text/plain; name*=utf-8''caf%C3%A9
+hvp|parse_content_type_header|text/plain; name*0=a; name*1=b; name*3=d
+hvp|parse_content_type_header|text/plain; name*00=a
+hvp|parse_content_type_header|text/plain; name*=bogus''x%FF
+hvp|parse_content_type_header|text/plain; name*=''x
+hvp|parse_content_type_header|text/plain; name*=x
+hvp|parse_content_type_header|text/plain; name="a"; name="b"
+hvp|parse_content_type_header|text/plain; name*0*=utf-8''%C3; name*1*=%A9
+hvp|parse_content_type_header|multipart/mixed; boundary="===============123=="
+hvpa|parse_content_type_header|text/plain; charset="utf-8"; format=flowed|maintype|subtype|params|all_defects
+hvpa|parse_content_type_header|application/x-stuff; title*0*=us-ascii'en'This%20is%20even%20more%20; title*1*=%2A%2A%2Afun%2A%2A%2A%20; title*2="isn't it!"|params
+hvpa|parse_content_type_header|text/plain; name*0=a; name*1=b; name*3=d|params|all_defects
+hvpa|parse_content_type_header|text/plain; name*=bogus''x%FF|params
+hvpa|parse_content_type_header|text/plain; name*0*=utf-8''%C3; name*1*=%A9|params
+hvpa|parse_content_type_header|text/plain; name*=''x%e9|params
+hvpa|parse_content_type_header|junk|maintype|subtype|params
+hvpa|parse_content_type_header||maintype|subtype|params
+hvp|parse_content_disposition_header|attachment; filename="report.pdf"
+hvp|parse_content_disposition_header|inline
+hvp|parse_content_disposition_header|
+hvp|parse_content_disposition_header|@bad
+hvp|parse_content_disposition_header|attachment junk
+hvpa|parse_content_disposition_header|Attachment; filename=r.pdf; size=10|content_disposition|params
+hvpa|parse_content_disposition_header|@bad|content_disposition|params
+hvp|parse_content_transfer_encoding_header|base64
+hvp|parse_content_transfer_encoding_header| Quoted-Printable (c)
+hvp|parse_content_transfer_encoding_header|
+hvp|parse_content_transfer_encoding_header|@
+hvp|parse_content_transfer_encoding_header|7bit junk here
+hvpa|parse_content_transfer_encoding_header| Base64 |cte
+hvpa|parse_content_transfer_encoding_header|@|cte
+hvp|parse_mime_parameters|a=1; b="two"; c
+hvp|parse_mime_parameters|; a=1
+hvp|parse_mime_parameters|(c)
+hvp|get_parameter|name="value"; rest
+hvp|get_parameter|name*=utf-8'en'v%20x
+hvp|get_parameter|name*
+hvp|get_parameter|name x
+hvp|get_section|*12rest
+hvp|get_section|*x
+hvp|get_section|x
+hvp|get_token| tok (c)
+hvp|get_token|;
+hvp|get_attribute| attr=v
+hvp|get_attribute|*x
+hvp|get_value|"qs"
+hvp|get_value|(c) tok
+hvp|get_value|
+hvp|get_ttext|abc def
+hvp|get_ttext|;x
+hvp|get_attrtext|abc*x
+hvp|get_extended_attrtext|a%20b'c
+hvp|get_invalid_parameter|bad <stuff>; rest
 = generator
 parse|From: a@example.com\nSubject: Hi\n\nFrom the start\nline\nFrom inside\n
 gen

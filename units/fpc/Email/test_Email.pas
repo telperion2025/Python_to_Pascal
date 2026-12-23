@@ -1027,6 +1027,290 @@ begin
     Handled := False;
 end;
 
+{ ---- _header_value_parser }
+
+function CallHvp(const Fn, Value: string; const A: TStringArray;
+  out Rest: string; out HasRest: Boolean): TToken;
+begin
+  HasRest := True;
+  Rest := '';
+  if Fn = 'get_unstructured' then
+  begin
+    HasRest := False;
+    Exit(GetUnstructured(Value));
+  end;
+  if Fn = 'parse_message_id' then
+  begin
+    HasRest := False;
+    Exit(ParseMessageId(Value));
+  end;
+  if Fn = 'parse_mime_version' then
+  begin
+    HasRest := False;
+    Exit(ParseMimeVersion(Value));
+  end;
+  if Fn = 'parse_mime_parameters' then
+  begin
+    HasRest := False;
+    Exit(ParseMimeParameters(Value));
+  end;
+  if Fn = 'parse_content_type_header' then
+  begin
+    HasRest := False;
+    Exit(ParseContentTypeHeader(Value));
+  end;
+  if Fn = 'parse_content_disposition_header' then
+  begin
+    HasRest := False;
+    Exit(ParseContentDispositionHeader(Value));
+  end;
+  if Fn = 'parse_content_transfer_encoding_header' then
+  begin
+    HasRest := False;
+    Exit(ParseContentTransferEncodingHeader(Value));
+  end;
+  if Fn = 'get_qp_ctext' then Exit(GetQpCtext(Value, Rest));
+  if Fn = 'get_qcontent' then Exit(GetQcontent(Value, Rest));
+  if Fn = 'get_atext' then Exit(GetAtext(Value, Rest));
+  if Fn = 'get_bare_quoted_string' then Exit(GetBareQuotedString(Value, Rest));
+  if Fn = 'get_comment' then Exit(GetComment(Value, Rest));
+  if Fn = 'get_cfws' then Exit(GetCfws(Value, Rest));
+  if Fn = 'get_quoted_string' then Exit(GetQuotedString(Value, Rest));
+  if Fn = 'get_atom' then Exit(GetAtom(Value, Rest));
+  if Fn = 'get_dot_atom_text' then Exit(GetDotAtomText(Value, Rest));
+  if Fn = 'get_dot_atom' then Exit(GetDotAtom(Value, Rest));
+  if Fn = 'get_word' then Exit(GetWord(Value, Rest));
+  if Fn = 'get_phrase' then Exit(GetPhrase(Value, Rest));
+  if Fn = 'get_local_part' then Exit(GetLocalPart(Value, Rest));
+  if Fn = 'get_obs_local_part' then Exit(GetObsLocalPart(Value, Rest));
+  if Fn = 'get_dtext' then Exit(GetDtext(Value, Rest));
+  if Fn = 'get_domain_literal' then Exit(GetDomainLiteral(Value, Rest));
+  if Fn = 'get_domain' then Exit(GetDomain(Value, Rest));
+  if Fn = 'get_addr_spec' then Exit(GetAddrSpec(Value, Rest));
+  if Fn = 'get_obs_route' then Exit(GetObsRoute(Value, Rest));
+  if Fn = 'get_angle_addr' then Exit(GetAngleAddr(Value, Rest));
+  if Fn = 'get_display_name' then Exit(GetDisplayName(Value, Rest));
+  if Fn = 'get_name_addr' then Exit(GetNameAddr(Value, Rest));
+  if Fn = 'get_mailbox' then Exit(GetMailbox(Value, Rest));
+  if Fn = 'get_invalid_mailbox' then
+    Exit(GetInvalidMailbox(Value, S(A, 2), Rest));
+  if Fn = 'get_mailbox_list' then Exit(GetMailboxList(Value, Rest));
+  if Fn = 'get_group_list' then Exit(GetGroupList(Value, Rest));
+  if Fn = 'get_group' then Exit(GetGroup(Value, Rest));
+  if Fn = 'get_address' then Exit(GetAddress(Value, Rest));
+  if Fn = 'get_address_list' then Exit(GetAddressList(Value, Rest));
+  if Fn = 'get_msg_id' then Exit(GetMsgId(Value, Rest));
+  if Fn = 'get_no_fold_literal' then Exit(GetNoFoldLiteral(Value, Rest));
+  if Fn = 'get_parameter' then Exit(GetParameter(Value, Rest));
+  if Fn = 'get_section' then Exit(GetSection(Value, Rest));
+  if Fn = 'get_token' then Exit(GetToken(Value, Rest));
+  if Fn = 'get_attribute' then Exit(GetAttribute(Value, Rest));
+  if Fn = 'get_value' then Exit(GetValue(Value, Rest));
+  if Fn = 'get_ttext' then Exit(GetTtext(Value, Rest));
+  if Fn = 'get_attrtext' then Exit(GetAttrtext(Value, Rest));
+  if Fn = 'get_extended_attrtext' then
+    Exit(GetExtendedAttrtext(Value, Rest));
+  if Fn = 'get_invalid_parameter' then
+    Exit(GetInvalidParameter(Value, Rest));
+  raise Exception.Create('unknown parser function ' + Fn);
+end;
+
+function MailboxesRepr(const L: TMailboxArray): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(L) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + R(L[I].Str);
+  end;
+  Result := Result + ']';
+end;
+
+function OptIntRepr(const V: TOptInt): string;
+begin
+  if V.Has then
+    Result := IntToStr(V.V)
+  else
+    Result := 'None';
+end;
+
+function MimeParamsRepr(const P: TMimeParams): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(P) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + '(' + R(P[I].Name) + ', ' + R(P[I].Value) + ')';
+  end;
+  Result := Result + ']';
+end;
+
+function ExcArrayRepr(const D: TExceptionArray): string;
+var
+  I: Integer;
+  T: string;
+begin
+  Result := '[';
+  for I := 0 to High(D) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    T := DefectStr(D[I]);
+    Result := Result + DefectName(D[I]);
+    if T <> '' then
+      Result := Result + '(' + R(T) + ')';
+  end;
+  Result := Result + ']';
+end;
+
+function AddrTok(T: TToken; const Name: string): TTkAddressToken;
+begin
+  if not (T is TTkAddressToken) then
+    raise EPyAttributeError.Create('''' + T.PyClassName +
+      ''' object has no attribute ''' + Name + '''');
+  Result := TTkAddressToken(T);
+end;
+
+function TokAttr(T: TToken; const Name: string): string;
+var
+  P: TMimeParams;
+  Rt: TStringArray;
+begin
+  if Name = 'value' then
+    Result := R(T.Value)
+  else if Name = 'comments' then
+    Result := StrList(T.Comments)
+  else if Name = 'all_defects' then
+    Result := ExcArrayRepr(T.AllDefects)
+  else if Name = 'token_type' then
+    Result := R(T.TokenType)
+  else if Name = 'addresses' then
+  begin
+    if not (T is TTkAddressList) then
+      AddrTok(nil, Name);
+    Result := MailboxesRepr(TTkAddressList(T).Addresses);
+  end
+  else if Name = 'mailboxes' then
+    Result := MailboxesRepr(AddrTok(T, Name).Mailboxes)
+  else if Name = 'all_mailboxes' then
+    Result := MailboxesRepr(AddrTok(T, Name).AllMailboxes)
+  else if Name = 'display_name' then
+    Result := RO(AddrTok(T, Name).DisplayName)
+  else if Name = 'local_part' then
+    Result := RO(AddrTok(T, Name).LocalPart)
+  else if Name = 'domain' then
+  begin
+    if T is TTkDomainLiteral then
+      Result := R(TTkDomainLiteral(T).Domain)
+    else
+      Result := RO(AddrTok(T, Name).Domain);
+  end
+  else if Name = 'route' then
+  begin
+    if AddrTok(T, Name).HasRoute then
+    begin
+      Rt := AddrTok(T, Name).Route;
+      Result := StrList(Rt);
+    end
+    else
+      Result := 'None';
+  end
+  else if Name = 'addr_spec' then
+    Result := RO(AddrTok(T, Name).AddrSpec)
+  else if Name = 'ip' then
+  begin
+    { the ValueTerminal itself }
+    if TTkDomainLiteral(T).Ip.Has then
+      Result := 'ValueTerminal(' + R(TTkDomainLiteral(T).Ip.S) + ')'
+    else
+      Result := 'None';
+  end
+  else if Name = 'major' then
+    Result := OptIntRepr(TTkMIMEVersion(T).Major)
+  else if Name = 'minor' then
+    Result := OptIntRepr(TTkMIMEVersion(T).Minor)
+  else if Name = 'maintype' then
+    Result := R(TTkContentType(T).Maintype)
+  else if Name = 'subtype' then
+    Result := R(TTkContentType(T).Subtype)
+  else if Name = 'content_disposition' then
+    Result := RO(TTkContentDisposition(T).ContentDisposition)
+  else if Name = 'cte' then
+    Result := R(TTkContentTransferEncoding(T).Cte)
+  else if Name = 'params' then
+  begin
+    if not TTkParameterizedHeaderValue(T).Params(P) then
+      P := nil;
+    Result := MimeParamsRepr(P);
+  end
+  else
+    raise Exception.Create('unknown attribute ' + Name);
+end;
+
+function Step3(const Verb: string; const A: TStringArray;
+  out Handled: Boolean): string;
+var
+  Pool: TTokenPool;
+  T: TToken;
+  Rest: string;
+  HasRest: Boolean;
+  I, First: Integer;
+  Parts: TStringArray;
+begin
+  Handled := True;
+  Result := '';
+  if (Verb = 'hvp') or (Verb = 'hvpa') then
+  begin
+    Pool := TTokenPool.Create;
+    Pool.Enter;
+    try
+      T := CallHvp(S(A, 0), S(A, 1), A, Rest, HasRest);
+      if Verb = 'hvp' then
+      begin
+        Result := T.PpStr;
+        if HasRest then
+          Result := Result + #10'rest=' + R(Rest);
+      end
+      else
+      begin
+        First := 2;
+        if S(A, 0) = 'get_invalid_mailbox' then
+          First := 3;
+        Parts := nil;
+        for I := First to High(A) do
+        begin
+          SetLength(Parts, Length(Parts) + 1);
+          try
+            if S(A, I) = 'all_defects' then
+              Parts[High(Parts)] := S(A, I) + '=' + TokAttr(T, S(A, I))
+            else
+              Parts[High(Parts)] := S(A, I) + '=' + TokAttr(T, S(A, I));
+          except
+            on E: Exception do
+              Parts[High(Parts)] := S(A, I) + ': ' + ErrorText(E);
+          end;
+        end;
+        for I := 0 to High(Parts) do
+        begin
+          if I > 0 then
+            Result := Result + ' ';
+          Result := Result + Parts[I];
+        end;
+      end;
+    finally
+      Pool.Free;
+    end;
+  end
+  else
+    Handled := False;
+end;
+
 function Step(const Verb: string; const A: TStringArray): string;
 var
   D: TParsedDate;
@@ -1179,6 +1463,8 @@ begin
   else
   begin
     Result := Step2(Verb, A, Handled);
+    if not Handled then
+      Result := Step3(Verb, A, Handled);
     if not Handled then
       raise Exception.Create('unknown verb ' + Verb);
   end;
