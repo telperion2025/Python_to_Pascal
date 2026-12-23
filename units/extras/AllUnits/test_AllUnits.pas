@@ -1,0 +1,149 @@
+program test_AllUnits;
+
+{ Compiles every unit of the repository into one program, together with
+  the Free Pascal units they are used beside. Each port's own test links
+  only that port and what it depends on, so it cannot show that two ports
+  do not fit into one program: the port of base64 was once a unit named
+  Base64, which hid FPC's own Base64 from fphttpclient, and RequestsX and
+  WebServerX could then not be used with Email, Ssl and others.
+
+  At run time it checks that the uses clause below names every unit in
+  units/fpc and units/extras, so a new port has to be added here.
+  Runs from its own directory. Exits 0 on success, 1 on failure. }
+
+{$mode objfpc}{$H+}
+
+uses
+{$IFDEF UNIX}
+  cthreads,
+{$ENDIF}
+  { units of Free Pascal }
+  SysUtils, Classes, Types, DateUtils, StrUtils, Math, Base64, fphttpclient,
+  { the ports }
+  Abc, ArgParse, ArrayX, Ast, AsyncNet, Asyncio, Fibers, Base64X,
+  BigNum, Binascii, Bisect, CMath, Calendar, Cmd, Code, Codecs,
+  CollectionsX, ColorSys, ConfigParserX, ContextLib, ContextVars, Copy,
+  CopyReg, Csv, Curses, Dataclasses, DateTimeX, Dbm, DecimalX, DiffLib,
+  ElemTree, Email, EmailAddr, Encodings, Enum, Expat, FileCmp,
+  FileInput, FnMatch, FormatX, Fractions, Ftplib, FunctUtils, Futures,
+  Gc, GenericPath, Getpass, Glob, GraphLib, GzipX, HarnessX, HashLib,
+  HashMap, Heap, Html, HtmlTables, HtmlParser, Http, HttpClient,
+  HttpServer, Imaplib, ImportKit, Importlib, Inspect, IpAddress,
+  IterUtils, Json, LineCache, Locale, Logging, LoggingConfig,
+  LoggingHandlers, Lzma, MachineX, Mailbox, MathX, Mimetypes, Minidom,
+  Mmap, Multiprocessing, NDArray, NetX, NetXSockets, Netrc, Nntplib,
+  NtUrl2Path, Numbers, OnnxRuntime, Os, OsPath, PPrint, PasDemoApi,
+  PascalModules, PathLib, Pickle,
+  PickleTools, Platform, PlistLib, Poplib, PullDom, PyErrors, PyIO,
+  PyObjects, PyOperator, PyTypes, Quopri, RandomX, Re, ReCompiler,
+  ReParser, ReTables, ReVM, ReprLib, Sax, Sched, Secrets, Select,
+  Selectors, ServerKit, Shlex, Shutil, Signal, Smtplib, SocketServer,
+  SocketX, Sqlite3, Ssl, Stat, Statistics, StreamX, StringX, Stringprep,
+  Struct, Subprocess, Sys, Sysconfig, Tables, TarFileX, TelnetX, Telnetlib,
+  Tempfile, TestKit, TextWrap, Threading, TimeIt, TimeX, Tokenize, TomlLib,
+  Traceback, TypesX, Typing, UrlParser, UrlRequest, Warnings, WaveX, Weakref,
+  Wsgiref, XmlEvents, XmlRpc, XmlRpcValues, XmlRpcServer, ZipApp, ZipFileX,
+  ZipImport, ZoneInfo, ImageX, MarkdownX, PlotX, RequestsX, TerminalX,
+  TorchX, WebServerX, YamlX;
+
+var
+  PassCount: Integer = 0;
+  FailCount: Integer = 0;
+
+procedure Check(Cond: Boolean; const What: string);
+begin
+  if Cond then
+    Inc(PassCount)
+  else
+  begin
+    Inc(FailCount);
+    WriteLn('FAIL: ', What);
+  end;
+end;
+
+{ (System.Copy, because the unit Copy hides the function here.) }
+
+{ the uses clause of this file, as ',name,name,...,' in lower case }
+function OwnUses: string;
+var
+  Source: TStringList;
+  P: Integer;
+begin
+  Source := TStringList.Create;
+  try
+    Source.LoadFromFile('test_AllUnits.pas');
+    Result := LowerCase(Source.Text);
+  finally
+    Source.Free;
+  end;
+  P := Pos('{ the ports }', Result);
+  Delete(Result, 1, P + Length('{ the ports }') - 1);
+  SetLength(Result, Pos(';', Result) - 1);
+  Result := StringReplace(Result, ' ', '', [rfReplaceAll]);
+  Result := StringReplace(Result, #13, '', [rfReplaceAll]);
+  Result := StringReplace(Result, #10, '', [rfReplaceAll]);
+  Result := ',' + Result + ',';
+end;
+
+{ whether the first word of the file, after its comments, is 'unit' }
+function IsUnit(const FileName: string): Boolean;
+var
+  Source: TStringList;
+  S: string;
+begin
+  Source := TStringList.Create;
+  try
+    Source.LoadFromFile(FileName);
+    S := TrimLeft(Source.Text);
+  finally
+    Source.Free;
+  end;
+  while (S <> '') and (S[1] = '{') do
+    S := TrimLeft(System.Copy(S, Pos('}', S) + 1, MaxInt));
+  Result := SameText(System.Copy(S, 1, 5), 'unit ');
+end;
+
+procedure CheckTree(const Root, Names: string);
+var
+  Dirs, Files: TSearchRec;
+  Name: string;
+begin
+  if SysUtils.FindFirst(Root + '*', faDirectory, Dirs) = 0 then
+    repeat
+      if (Dirs.Name = '.') or (Dirs.Name = '..') then
+        Continue;
+      if SysUtils.FindFirst(Root + Dirs.Name + '/*.pas', faAnyFile,
+        Files) = 0 then
+        repeat
+          Name := ChangeFileExt(Files.Name, '');
+          if (LowerCase(System.Copy(Name, 1, 5)) <> 'test_') and
+            IsUnit(Root + Dirs.Name + '/' + Files.Name) then
+            Check(Pos(',' + LowerCase(Name) + ',', Names) > 0,
+              Name + ' is missing from the uses clause of test_AllUnits');
+        until SysUtils.FindNext(Files) <> 0;
+      SysUtils.FindClose(Files);
+    until SysUtils.FindNext(Dirs) <> 0;
+  SysUtils.FindClose(Dirs);
+end;
+
+var
+  Names: string;
+  Data: PyTypes.TByteArray;
+begin
+  Names := OwnUses;
+  CheckTree('../../fpc/', Names);
+  CheckTree('../', Names);
+  Check(PassCount > 160, 'the unit directories were found');
+
+  { both base64 units in one program }
+  Data := nil;
+  SetLength(Data, 2);
+  Data[0] := Ord('h');
+  Data[1] := Ord('i');
+  Check(Base64X.B64Encode(Data) = 'aGk=', 'Base64X.B64Encode');
+  Check(Base64.EncodeStringBase64('hi') = 'aGk=', 'FPC''s Base64');
+
+  WriteLn('AllUnits: ', PassCount, ' passed, ', FailCount, ' failed');
+  if FailCount > 0 then
+    Halt(1);
+end.

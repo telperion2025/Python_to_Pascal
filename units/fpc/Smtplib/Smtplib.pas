@@ -302,7 +302,7 @@ function SmtpFixEols(const Data: string): string;
 implementation
 
 uses
-  Codecs, HashLib, StringX, EmailAddr, Base64, Binascii;
+  Codecs, HashLib, StringX, EmailAddr, Base64X, Binascii;
 
 { ---- helpers ---- }
 

@@ -3,15 +3,21 @@ unit CollectionsX;
 { CollectionsX - Free Pascal port of Python's collections container types.
 
   Translated from CPython Lib/collections/__init__.py (3.12 branch,
-  SHA 40533a4): deque, Counter, defaultdict, ChainMap and the
+  SHA 40533a4) and Modules/_collectionsmodule.c (v3.12.13): deque, Counter, defaultdict, ChainMap and the
   OrderedDict operations HashMap already provides, per the
   Python_to_Pascal doctrine. See NOTICE.md for attribution and the
   change summary (PSF-2.0; full license text in LICENSE-PSF.txt).
 
   v0.2 scope / adaptations:
-    - deque holds Doubles in a normalised array (AppendLeft/PopLeft
-      are O(n) shifts; documented complexity deviation from CPython's
-      block deque, observable order identical).
+    - deque comes in two forms. TPyDeque<T> (2026-12-23) holds elements
+      of any type: Modules/_collectionsmodule.c translated as a class
+      over a ring buffer in place of its linked blocks, so that both
+      ends are O(1) and indexing is too. It has every method and
+      operator but pickling and __class_getitem__, raises the exceptions
+      of PyErrors, and compares and prints elements with functions the
+      caller may set (Python: their ==, < and repr). The caller frees it.
+      The record TDeque of v0.1 holds Doubles in a normalised array
+      (AppendLeft/PopLeft are O(n) shifts).
     - Counter comes in Double-key (CounterD) and string-key
       (CounterS) forms over HashMap; counts are stored as Doubles in
       the map (exact to 2^53). Full operation set in both forms:
@@ -43,9 +49,10 @@ unit CollectionsX;
       byte; ASCII case operations), consistent with the repo's
       string handling. format/format_map are deferred (no
       brace-format core yet); %-formatting delegates to FormatX.
-    - Errors map to ECollectionsError with CPython 3.12 messages.
+    - Errors map to ECollectionsError with CPython 3.12 messages
+      (TPyDeque: to the exceptions of PyErrors).
 
-  Layers: this unit is entirely portable core. The FPC veneer is deferred.
+  Layers: portable core, but for TPyDeque, which uses generics (FPC only).
   Down-port seams:
     - open-array parameters -> pointer+count parameters
     - default parameter values -> explicit overloads
@@ -58,7 +65,7 @@ unit CollectionsX;
 interface
 
 uses
-  SysUtils, HashMap, PyTypes, FormatX;
+  SysUtils, TypInfo, HashMap, PyTypes, FormatX, PyErrors, IterUtils;
 
 type
   ECollectionsError = class(EArgumentException);
@@ -87,6 +94,138 @@ procedure DequeReverse(var D: TDeque);
 function DequeGet(const D: TDeque; Index: Integer): Double;
 function DequeCount(const D: TDeque; V: Double): Integer;
 procedure DequeRemove(var D: TDeque; V: Double);
+
+{ ---- deque of any type (see the header) ---- }
+
+const
+  { maxlen=None }
+  DequeUnbounded = Low(SizeInt);
+
+type
+  { collections.deque with elements of type T:
+
+      type
+        TNames = specialize TPyDeque<string>;
+      var
+        D: TNames;
+      ...
+      D := TNames.Create(['a', 'b'], 10);
+      D.AppendLeft('c');
+      for S in D do
+
+    It is a class, as Python's deque is an object: two variables can hold
+    the same deque, and the last user frees it. It does not free elements
+    that are objects. OnEqual, OnCompare and OnRepr are the elements'
+    ==, < and repr(); they need only be set for the types that Free
+    Pascal cannot compare by value, such as records. }
+  generic TPyDeque<T> = class
+  public type
+    TItems = specialize TArray<T>;
+    IIter = specialize IPyIterator<T>;
+    TEqual = function(const A, B: T): Boolean;
+    TCompare = function(const A, B: T): Integer;
+    TRepr = function(const X: T): string;
+  private
+    FItems: TItems;       { a ring: FCount items from FLeft on }
+    FLeft, FCount, FMaxLen: SizeInt;
+    FState: QWord;        { changes when an iterator becomes invalid }
+    FOnEqual: TEqual;
+    FOnCompare: TCompare;
+    FOnRepr: TRepr;
+    function Slot(I: SizeInt): SizeInt;
+    procedure Grow;
+    function CheckedIndex(I: SizeInt): SizeInt;
+    function GetItem(I: SizeInt): T;
+    procedure SetItem(I: SizeInt; const V: T);
+    function ItemsEqual(const A, B: T): Boolean;
+    function ItemsCompare(const A, B: T): Integer;
+    function ItemRepr(const V: T): string;
+    procedure CheckState(State: QWord);
+    function FirstDifference(Other: specialize TPyDeque<T>): SizeInt;
+  public
+    { deque(maxlen=MaxLen); a negative MaxLen other than DequeUnbounded
+      raises EPyValueError }
+    constructor Create(AMaxLen: SizeInt = DequeUnbounded); overload;
+    constructor Create(const Items: array of T;
+      AMaxLen: SizeInt = DequeUnbounded); overload;
+    constructor Create(const Items: IIter;
+      AMaxLen: SizeInt = DequeUnbounded); overload;
+
+    procedure Append(const V: T);
+    procedure AppendLeft(const V: T);
+    function Pop: T;
+    function PopLeft: T;
+    procedure Extend(const Items: array of T); overload;
+    procedure Extend(const Items: IIter); overload;
+    procedure Extend(Other: specialize TPyDeque<T>); overload;
+    procedure ExtendLeft(const Items: array of T); overload;
+    procedure ExtendLeft(const Items: IIter); overload;
+    procedure Clear;
+    procedure Rotate(N: Int64 = 1);
+    procedure Reverse;
+    procedure Insert(Index: SizeInt; const V: T);
+    { del d[Index] }
+    procedure Delete(Index: SizeInt);
+    procedure Remove(const V: T);
+    { d *= N }
+    procedure IMul(N: Int64);
+
+    { len(d) }
+    function Len: SizeInt;
+    function Count(const V: T): SizeInt;
+    function Index(const V: T; Start: SizeInt = 0;
+      Stop: SizeInt = High(SizeInt)): SizeInt;
+    { V in d }
+    function Contains(const V: T): Boolean;
+    { d.copy(), d + Other and d * N: new deques, which the caller frees }
+    function Copy: specialize TPyDeque<T>;
+    function Add(Other: specialize TPyDeque<T>): specialize TPyDeque<T>;
+    function Mul(N: Int64): specialize TPyDeque<T>;
+    { the comparisons ==, <, <=, > and >= }
+    function Eq(Other: specialize TPyDeque<T>): Boolean;
+    function Lt(Other: specialize TPyDeque<T>): Boolean;
+    function Le(Other: specialize TPyDeque<T>): Boolean;
+    function Gt(Other: specialize TPyDeque<T>): Boolean;
+    function Ge(Other: specialize TPyDeque<T>): Boolean;
+
+    { iter(d) and reversed(d); the deque must outlive them, and changing
+      it makes the next MoveNext raise EPyRuntimeError }
+    function Iter: IIter;
+    function Reversed: IIter;
+    function GetEnumerator: IIter;
+    { list(d) }
+    function ToArray: TItems;
+    function Repr: string;
+
+    property Items[I: SizeInt]: T read GetItem write SetItem; default;
+    property MaxLen: SizeInt read FMaxLen;
+    property OnEqual: TEqual read FOnEqual write FOnEqual;
+    property OnCompare: TCompare read FOnCompare write FOnCompare;
+    property OnRepr: TRepr read FOnRepr write FOnRepr;
+  end;
+
+  generic TDequeIterator<T> = class(specialize TPyIterator<T>)
+  public type
+    TDequeT = specialize TPyDeque<T>;
+  private
+    FDeque: TDequeT;
+    FState: QWord;
+    FIndex, FCounter: SizeInt;
+    FReversed: Boolean;
+  protected
+    function GetNext(out Value: T): Boolean; override;
+  public
+    constructor Create(ADeque: TDequeT; AReversed: Boolean);
+  end;
+
+  TStrDeque = specialize TPyDeque<string>;
+  TIntDeque = specialize TPyDeque<Int64>;
+  TObjDeque = specialize TPyDeque<TObject>;
+
+{ repr() of a value given by its type: str, int, float and bool as in
+  Python, None for a nil object, an object's ToString, and <type name>
+  for the types that need a function of their own }
+function ValueRepr(Info: PTypeInfo; Value: Pointer): string;
 
 { ---- Counter (Double keys) ---- }
 
@@ -4302,6 +4441,615 @@ begin
       NamedValueRepr(N.Values[I]);
   end;
   Result := Result + ')';
+end;
+
+// ---- deque of any type ------------------------------------------------------
+
+function ValueRepr(Info: PTypeInfo; Value: Pointer): string;
+var
+  Obj: TObject;
+begin
+  case Info^.Kind of
+    tkAString, tkLString:
+      Result := PyReprStr(PAnsiString(Value)^);
+    tkUString:
+      Result := PyReprStr(UTF8Encode(PUnicodeString(Value)^));
+    tkChar:
+      Result := PyReprStr(PAnsiChar(Value)^);
+    tkInt64:
+      Result := IntToStr(PInt64(Value)^);
+    tkQWord:
+      Result := IntToStr(PQWord(Value)^);
+    tkInteger:
+      case GetTypeData(Info)^.OrdType of
+        otSByte: Result := IntToStr(PShortInt(Value)^);
+        otUByte: Result := IntToStr(PByte(Value)^);
+        otSWord: Result := IntToStr(PSmallInt(Value)^);
+        otUWord: Result := IntToStr(PWord(Value)^);
+        otULong: Result := IntToStr(PLongWord(Value)^);
+      else
+        Result := IntToStr(PLongInt(Value)^);
+      end;
+    tkBool:
+      if PByte(Value)^ <> 0 then
+        Result := 'True'
+      else
+        Result := 'False';
+    tkFloat:
+      case GetTypeData(Info)^.FloatType of
+        ftDouble: Result := Json.PythonFloatRepr(PDouble(Value)^);
+        ftSingle: Result := Json.PythonFloatRepr(PSingle(Value)^);
+      else
+        Result := '<' + Info^.Name + '>';
+      end;
+    tkClass:
+      begin
+        Obj := TObject(PPointer(Value)^);
+        if Obj = nil then
+          Result := 'None'
+        else
+          Result := Obj.ToString;
+      end;
+  else
+    Result := '<' + Info^.Name + '>';
+  end;
+end;
+
+constructor TPyDeque.Create(AMaxLen: SizeInt);
+begin
+  inherited Create;
+  if (AMaxLen < 0) and (AMaxLen <> DequeUnbounded) then
+    { DOWNPORT: raise -> error code }
+    raise EPyValueError.Create('maxlen must be non-negative');
+  FMaxLen := AMaxLen;
+end;
+
+constructor TPyDeque.Create(const Items: array of T; AMaxLen: SizeInt);
+begin
+  Create(AMaxLen);
+  Extend(Items);
+end;
+
+constructor TPyDeque.Create(const Items: IIter; AMaxLen: SizeInt);
+begin
+  Create(AMaxLen);
+  Extend(Items);
+end;
+
+function TPyDeque.Slot(I: SizeInt): SizeInt;
+begin
+  Result := FLeft + I;
+  if Result >= Length(FItems) then
+    Dec(Result, Length(FItems));
+end;
+
+procedure TPyDeque.Grow;
+var
+  Bigger: TItems;
+  I: SizeInt;
+begin
+  Bigger := nil;
+  SetLength(Bigger, Length(FItems) * 2 + 8);
+  for I := 0 to FCount - 1 do
+    Bigger[I] := FItems[Slot(I)];
+  FItems := Bigger;
+  FLeft := 0;
+end;
+
+procedure TPyDeque.Append(const V: T);
+var
+  Item: T;
+begin
+  Item := V;    { V may be an item of the deque }
+  Inc(FState);
+  if FMaxLen = 0 then
+    Exit;
+  if FCount = FMaxLen then
+    PopLeft;
+  if FCount = Length(FItems) then
+    Grow;
+  Inc(FCount);
+  FItems[Slot(FCount - 1)] := Item;
+end;
+
+procedure TPyDeque.AppendLeft(const V: T);
+var
+  Item: T;
+begin
+  Item := V;
+  Inc(FState);
+  if FMaxLen = 0 then
+    Exit;
+  if FCount = FMaxLen then
+    Pop;
+  if FCount = Length(FItems) then
+    Grow;
+  if FLeft = 0 then
+    FLeft := Length(FItems);
+  Dec(FLeft);
+  Inc(FCount);
+  FItems[FLeft] := Item;
+end;
+
+function TPyDeque.Pop: T;
+var
+  I: SizeInt;
+begin
+  if FCount = 0 then
+    { DOWNPORT: raise -> error code }
+    raise EPyIndexError.Create('pop from an empty deque');
+  I := Slot(FCount - 1);
+  Result := FItems[I];
+  FItems[I] := Default(T);
+  Dec(FCount);
+  Inc(FState);
+end;
+
+function TPyDeque.PopLeft: T;
+begin
+  if FCount = 0 then
+    { DOWNPORT: raise -> error code }
+    raise EPyIndexError.Create('pop from an empty deque');
+  Result := FItems[FLeft];
+  FItems[FLeft] := Default(T);
+  FLeft := Slot(1);
+  Dec(FCount);
+  Inc(FState);
+end;
+
+procedure TPyDeque.Extend(const Items: array of T);
+var
+  I: SizeInt;
+begin
+  if FMaxLen <> 0 then
+    for I := 0 to High(Items) do
+      Append(Items[I]);
+end;
+
+procedure TPyDeque.Extend(const Items: IIter);
+begin
+  while Items.MoveNext do
+    if FMaxLen <> 0 then
+      Append(Items.Current);
+end;
+
+procedure TPyDeque.Extend(Other: specialize TPyDeque<T>);
+begin
+  if Other = Self then
+    Extend(ToArray)
+  else
+    Extend(Other.Iter);
+end;
+
+procedure TPyDeque.ExtendLeft(const Items: array of T);
+var
+  I: SizeInt;
+begin
+  if FMaxLen <> 0 then
+    for I := 0 to High(Items) do
+      AppendLeft(Items[I]);
+end;
+
+procedure TPyDeque.ExtendLeft(const Items: IIter);
+begin
+  while Items.MoveNext do
+    if FMaxLen <> 0 then
+      AppendLeft(Items.Current);
+end;
+
+procedure TPyDeque.Clear;
+begin
+  if FCount = 0 then
+    Exit;
+  FItems := nil;
+  FLeft := 0;
+  FCount := 0;
+  Inc(FState);
+end;
+
+procedure TPyDeque.Rotate(N: Int64);
+var
+  HalfLen, I, J: SizeInt;
+begin
+  if FCount <= 1 then
+    Exit;
+  HalfLen := FCount shr 1;
+  if (N > HalfLen) or (N < -HalfLen) then
+  begin
+    N := N mod FCount;
+    if N > HalfLen then
+      Dec(N, FCount)
+    else if N < -HalfLen then
+      Inc(N, FCount);
+  end;
+  Inc(FState);
+  if FCount = Length(FItems) then
+  begin
+    { the ring is full: only its start moves }
+    FLeft := FLeft - N;
+    if FLeft < 0 then
+      Inc(FLeft, FCount)
+    else if FLeft >= FCount then
+      Dec(FLeft, FCount);
+    Exit;
+  end;
+  while N > 0 do
+  begin
+    I := Slot(FCount - 1);
+    if FLeft = 0 then
+      FLeft := Length(FItems);
+    Dec(FLeft);
+    FItems[FLeft] := FItems[I];
+    FItems[I] := Default(T);
+    Dec(N);
+  end;
+  while N < 0 do
+  begin
+    I := FLeft;
+    J := Slot(FCount);
+    FItems[J] := FItems[I];
+    FItems[I] := Default(T);
+    FLeft := Slot(1);
+    Inc(N);
+  end;
+end;
+
+procedure TPyDeque.Reverse;
+var
+  I, A, B: SizeInt;
+  Tmp: T;
+begin
+  for I := 0 to FCount shr 1 - 1 do
+  begin
+    A := Slot(I);
+    B := Slot(FCount - 1 - I);
+    Tmp := FItems[A];
+    FItems[A] := FItems[B];
+    FItems[B] := Tmp;
+  end;
+end;
+
+procedure TPyDeque.Insert(Index: SizeInt; const V: T);
+var
+  Item: T;
+begin
+  if FCount = FMaxLen then
+    { DOWNPORT: raise -> error code }
+    raise EPyIndexError.Create('deque already at its maximum size');
+  Item := V;
+  if Index >= FCount then
+    Append(Item)
+  else if (Index <= -FCount) or (Index = 0) then
+    AppendLeft(Item)
+  else
+  begin
+    Rotate(-Index);
+    if Index < 0 then
+      Append(Item)
+    else
+      AppendLeft(Item);
+    Rotate(Index);
+  end;
+end;
+
+procedure TPyDeque.Delete(Index: SizeInt);
+begin
+  Index := CheckedIndex(Index);
+  Rotate(-Index);
+  PopLeft;
+  Rotate(Index);
+end;
+
+procedure TPyDeque.CheckState(State: QWord);
+begin
+  if State <> FState then
+    { DOWNPORT: raise -> error code }
+    raise EPyRuntimeError.Create('deque mutated during iteration');
+end;
+
+procedure TPyDeque.Remove(const V: T);
+var
+  I: SizeInt;
+  State: QWord;
+  Found: Boolean;
+begin
+  State := FState;
+  for I := 0 to FCount - 1 do
+  begin
+    Found := ItemsEqual(FItems[Slot(I)], V);
+    if State <> FState then
+      { an IndexError here, unlike in index() and count()
+        DOWNPORT: raise -> error code }
+      raise EPyIndexError.Create('deque mutated during iteration');
+    if Found then
+    begin
+      Delete(I);
+      Exit;
+    end;
+  end;
+  { DOWNPORT: raise -> error code }
+  raise EPyValueError.Create(ItemRepr(V) + ' is not in deque');
+end;
+
+procedure TPyDeque.IMul(N: Int64);
+var
+  Seq: TItems;
+  I, Size: Int64;
+begin
+  Size := FCount;
+  if (Size = 0) or (N = 1) then
+    Exit;
+  if N <= 0 then
+  begin
+    Clear;
+    Exit;
+  end;
+  if Size > High(SizeInt) div N then
+    { DOWNPORT: raise -> error code }
+    raise EPyMemoryError.Create('');
+  Seq := ToArray;
+  if (FMaxLen >= 0) and (N * Size > FMaxLen) then
+    N := (FMaxLen + Size - 1) div Size;
+  for I := 1 to N - 1 do
+    Extend(Seq);
+end;
+
+function TPyDeque.Len: SizeInt;
+begin
+  Result := FCount;
+end;
+
+function TPyDeque.Count(const V: T): SizeInt;
+var
+  I: SizeInt;
+  State: QWord;
+begin
+  Result := 0;
+  State := FState;
+  for I := 0 to FCount - 1 do
+  begin
+    if ItemsEqual(FItems[Slot(I)], V) then
+      Inc(Result);
+    CheckState(State);
+  end;
+end;
+
+function TPyDeque.Index(const V: T; Start, Stop: SizeInt): SizeInt;
+var
+  I: SizeInt;
+  State: QWord;
+begin
+  State := FState;
+  if Start < 0 then
+  begin
+    Inc(Start, FCount);
+    if Start < 0 then
+      Start := 0;
+  end;
+  if Stop < 0 then
+  begin
+    Inc(Stop, FCount);
+    if Stop < 0 then
+      Stop := 0;
+  end;
+  if Stop > FCount then
+    Stop := FCount;
+  for I := Start to Stop - 1 do
+  begin
+    if ItemsEqual(FItems[Slot(I)], V) then
+      Exit(I);
+    CheckState(State);
+  end;
+  { DOWNPORT: raise -> error code }
+  raise EPyValueError.Create(ItemRepr(V) + ' is not in deque');
+end;
+
+function TPyDeque.Contains(const V: T): Boolean;
+var
+  I: SizeInt;
+  State: QWord;
+begin
+  State := FState;
+  for I := 0 to FCount - 1 do
+  begin
+    if ItemsEqual(FItems[Slot(I)], V) then
+      Exit(True);
+    CheckState(State);
+  end;
+  Result := False;
+end;
+
+function TPyDeque.Copy: specialize TPyDeque<T>;
+begin
+  Result := specialize TPyDeque<T>.Create(FMaxLen);
+  Result.FOnEqual := FOnEqual;
+  Result.FOnCompare := FOnCompare;
+  Result.FOnRepr := FOnRepr;
+  Result.Extend(Self);
+end;
+
+function TPyDeque.Add(
+  Other: specialize TPyDeque<T>): specialize TPyDeque<T>;
+begin
+  Result := Self.Copy;
+  Result.Extend(Other);
+end;
+
+function TPyDeque.Mul(N: Int64): specialize TPyDeque<T>;
+begin
+  Result := Self.Copy;
+  try
+    Result.IMul(N);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function TPyDeque.CheckedIndex(I: SizeInt): SizeInt;
+begin
+  if I < 0 then
+    Inc(I, FCount);
+  if (I < 0) or (I >= FCount) then
+    { DOWNPORT: raise -> error code }
+    raise EPyIndexError.Create('deque index out of range');
+  Result := I;
+end;
+
+function TPyDeque.GetItem(I: SizeInt): T;
+begin
+  Result := FItems[Slot(CheckedIndex(I))];
+end;
+
+procedure TPyDeque.SetItem(I: SizeInt; const V: T);
+begin
+  FItems[Slot(CheckedIndex(I))] := V;
+end;
+
+function TPyDeque.ItemsEqual(const A, B: T): Boolean;
+begin
+  if Assigned(FOnEqual) then
+    Result := FOnEqual(A, B)
+  else
+    Result := specialize TIterDefault<T>.Equal(A, B);
+end;
+
+function TPyDeque.ItemsCompare(const A, B: T): Integer;
+begin
+  if Assigned(FOnCompare) then
+    Result := FOnCompare(A, B)
+  else
+    Result := specialize TIterDefault<T>.Compare(A, B);
+end;
+
+function TPyDeque.ItemRepr(const V: T): string;
+begin
+  if Assigned(FOnRepr) then
+    Result := FOnRepr(V)
+  else
+    Result := ValueRepr(TypeInfo(T), @V);
+end;
+
+function TPyDeque.FirstDifference(
+  Other: specialize TPyDeque<T>): SizeInt;
+begin
+  Result := 0;
+  while (Result < FCount) and (Result < Other.FCount) and
+    ItemsEqual(FItems[Slot(Result)],
+      Other.FItems[Other.Slot(Result)]) do
+    Inc(Result);
+end;
+
+function TPyDeque.Eq(Other: specialize TPyDeque<T>): Boolean;
+begin
+  Result := (Other = Self) or ((FCount = Other.FCount) and
+    (FirstDifference(Other) = FCount));
+end;
+
+function TPyDeque.Lt(Other: specialize TPyDeque<T>): Boolean;
+var
+  I: SizeInt;
+begin
+  I := FirstDifference(Other);
+  if (I < FCount) and (I < Other.FCount) then
+    Result := ItemsCompare(Self[I], Other[I]) < 0
+  else
+    Result := FCount < Other.FCount;
+end;
+
+function TPyDeque.Le(Other: specialize TPyDeque<T>): Boolean;
+var
+  I: SizeInt;
+begin
+  I := FirstDifference(Other);
+  if (I < FCount) and (I < Other.FCount) then
+    Result := ItemsCompare(Self[I], Other[I]) <= 0
+  else
+    Result := FCount <= Other.FCount;
+end;
+
+function TPyDeque.Gt(Other: specialize TPyDeque<T>): Boolean;
+begin
+  Result := Other.Lt(Self);
+end;
+
+function TPyDeque.Ge(Other: specialize TPyDeque<T>): Boolean;
+begin
+  Result := Other.Le(Self);
+end;
+
+function TPyDeque.Iter: IIter;
+begin
+  Result := specialize TDequeIterator<T>.Create(Self, False);
+end;
+
+function TPyDeque.Reversed: IIter;
+begin
+  Result := specialize TDequeIterator<T>.Create(Self, True);
+end;
+
+function TPyDeque.GetEnumerator: IIter;
+begin
+  Result := Iter;
+end;
+
+function TPyDeque.ToArray: TItems;
+var
+  I: SizeInt;
+begin
+  Result := nil;
+  SetLength(Result, FCount);
+  for I := 0 to FCount - 1 do
+    Result[I] := FItems[Slot(I)];
+end;
+
+function TPyDeque.Repr: string;
+var
+  I: SizeInt;
+begin
+  Result := 'deque([';
+  for I := 0 to FCount - 1 do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + ItemRepr(FItems[Slot(I)]);
+  end;
+  Result := Result + ']';
+  if FMaxLen >= 0 then
+    Result := Result + ', maxlen=' + IntToStr(FMaxLen);
+  Result := Result + ')';
+end;
+
+constructor TDequeIterator.Create(ADeque: TDequeT; AReversed: Boolean);
+begin
+  inherited Create;
+  FDeque := ADeque;
+  FState := ADeque.FState;
+  FCounter := ADeque.FCount;
+  FReversed := AReversed;
+  if AReversed then
+    FIndex := FCounter - 1;
+end;
+
+function TDequeIterator.GetNext(out Value: T): Boolean;
+begin
+  Value := Default(T);
+  { dequereviter_next looks at the counter first, dequeiter_next at the
+    state }
+  if FReversed and (FCounter = 0) then
+    Exit(False);
+  if FDeque.FState <> FState then
+    FCounter := 0;
+  FDeque.CheckState(FState);
+  if FCounter = 0 then
+    Exit(False);
+  Value := FDeque.FItems[FDeque.Slot(FIndex)];
+  if FReversed then
+    Dec(FIndex)
+  else
+    Inc(FIndex);
+  Dec(FCounter);
+  Result := True;
 end;
 
 end.

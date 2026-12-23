@@ -3,13 +3,14 @@ program test_IterUtils;
 { Console test runner for the IterUtils unit.
   Golden values were generated from real CPython 3.12 (itertools) on
   2026-12-06, plus 3000 recorded cases in itertools_goldens.inc
-  (src/itertools_goldens.py). Exits 0 on success, 1 on failure. }
+  (src/itertools_goldens.py) and 3000 in iterators_goldens.inc for the
+  iterators over any type (src/iterators_goldens.py). Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, MathX, Json, PyTypes, IterUtils;
+  SysUtils, MathX, Json, PyTypes, PyErrors, IterUtils;
 
 var
   PassCount, FailCount: Integer;
@@ -461,6 +462,510 @@ begin
     Result := 'BAD OP ' + F[0];
 end;
 
+{ ---- TIterTools: the cases of src/iterators_goldens.py ---- }
+
+{$I iterators_goldens.inc}
+
+type
+  TStrings = specialize TArray<string>;
+  TTools = TStrIterTools;
+  TStrIter = specialize IPyIterator<string>;
+  TRowIter = specialize IPyIterator<TStrings>;
+
+  { an iterator that logs what it is asked, as class Source there }
+  generic TSource<T> = class(specialize TPyIterator<T>)
+  public type
+    TShow = function(const X: T): string;
+  private
+    FName: string;
+    FItems: specialize TArray<T>;
+    FIndex: Integer;
+    FShow: TShow;
+  protected
+    function GetNext(out Value: T): Boolean; override;
+  public
+    constructor Create(const Name: string; const Items: array of T;
+      Show: TShow);
+  end;
+
+var
+  Trace: string;
+
+procedure Log(const S: string);
+begin
+  if Trace <> '' then
+    Trace := Trace + ' ';
+  Trace := Trace + S;
+end;
+
+constructor TSource.Create(const Name: string; const Items: array of T;
+  Show: TShow);
+var
+  I: Integer;
+begin
+  inherited Create;
+  FName := Name;
+  SetLength(FItems, Length(Items));
+  for I := 0 to High(Items) do
+    FItems[I] := Items[I];
+  FShow := Show;
+end;
+
+function TSource.GetNext(out Value: T): Boolean;
+begin
+  Value := Default(T);
+  Result := FIndex < Length(FItems);
+  if not Result then
+  begin
+    Log(FName + '<!');
+    Exit;
+  end;
+  Value := FItems[FIndex];
+  Inc(FIndex);
+  Log(FName + '<' + FShow(Value));
+end;
+
+type
+  TStrSource = specialize TSource<string>;
+
+function ShowStr(const S: string): string;
+begin
+  Result := S;
+end;
+
+function ShowBool(const B: Boolean): string;
+begin
+  if B then
+    Result := '1'
+  else
+    Result := '0';
+end;
+
+var
+  SourceCount: Integer;
+
+{ the sources of chain.from_iterable are named a, b, ... in order }
+function ShowSource(const S: TStrIter): string;
+begin
+  Result := Chr(Ord('a') + SourceCount);
+  Inc(SourceCount);
+end;
+
+function ShowRow(const R: TStrings): string;
+begin
+  Result := '(' + string.Join(',', R) + ')';
+end;
+
+function JoinPlus(const A, B: string): string;
+begin
+  Result := A + '+' + B;
+end;
+
+function IsLong(const S: string): Boolean;
+begin
+  Result := Length(S) > 1;
+end;
+
+function KeyLen(const S: string): Integer;
+begin
+  Result := Length(S);
+end;
+
+type
+  { callbacks that are methods }
+  TCallbacks = class
+    Separator: string;
+    function Join(const A, B: string): string;
+    function HasA(const S: string): Boolean;
+    function First(const S: string): string;
+    function JoinAll(const Args: array of string): string;
+  end;
+
+function TCallbacks.Join(const A, B: string): string;
+begin
+  Result := A + Separator + B;
+end;
+
+function TCallbacks.HasA(const S: string): Boolean;
+begin
+  Result := Pos('a', S) > 0;
+end;
+
+function TCallbacks.First(const S: string): string;
+begin
+  Result := Copy(S, 1, 1);
+end;
+
+function TCallbacks.JoinAll(const Args: array of string): string;
+begin
+  Result := string.Join(Separator, Args);
+end;
+
+procedure Pull(const It: TStrIter);
+begin
+  if It.MoveNext then
+    Log('>' + It.Current)
+  else
+    Log('>!');
+end;
+
+procedure PullRow(const It: TRowIter);
+begin
+  if It.MoveNext then
+    Log('>' + ShowRow(It.Current))
+  else
+    Log('>!');
+end;
+
+{ 'n:x,y,...' }
+function ReadList(const S: string): TStrings;
+var
+  P: Integer;
+begin
+  P := Pos(':', S);
+  if Copy(S, 1, P - 1) = '0' then
+    Exit(nil);
+  { TStringHelper.Split leaves out a last empty part }
+  Result := Copy(S, P + 1, MaxInt).Split([',']);
+  if Length(Result) < StrToInt(Copy(S, 1, P - 1)) then
+    SetLength(Result, StrToInt(Copy(S, 1, P - 1)));
+end;
+
+function ReadSources(const S: string): TTools.TIters;
+var
+  Parts: TStrings;
+  I: Integer;
+begin
+  Result := nil;
+  if S = '' then
+    Exit;
+  Parts := S.Split([';']);
+  SetLength(Result, Length(Parts));
+  for I := 0 to High(Parts) do
+    Result[I] := TStrSource.Create(Chr(Ord('a') + I), ReadList(Parts[I]),
+      @ShowStr);
+end;
+
+function ReadNum(const S: string): Int64;
+begin
+  if S = 'N' then
+    Result := IterNone
+  else
+    Result := StrToInt64(S);
+end;
+
+{ the script of a groupby case: g is next() of the groupby, i and p of
+  the last group and of the one before }
+type
+  generic TShowKey<K> = function(const X: K): string;
+
+generic procedure RunGroupBy<K>(const Script: string;
+  const Groups: specialize IPyIterator<specialize TIterGroup<string, K>>;
+  ShowKey: specialize TShowKey<K>);
+var
+  Ch: Char;
+  Group, Prev: TStrIter;
+begin
+  Group := nil;
+  Prev := nil;
+  for Ch in Script do
+    if Ch = 'g' then
+    begin
+      if Groups.MoveNext then
+      begin
+        Log('>' + ShowKey(Groups.Current.Key) + ':');
+        Prev := Group;
+        Group := Groups.Current.Group;
+      end
+      else
+        Log('>!');
+    end
+    else if (Ch = 'i') and (Group <> nil) then
+      Pull(Group)
+    else if (Ch = 'p') and (Prev <> nil) then
+      Pull(Prev);
+end;
+
+function ShowInt(const I: Integer): string;
+begin
+  Result := IntToStr(I);
+end;
+
+procedure RunIterCase(const Op: string; Calls: TCallbacks);
+type
+  TIterSource = specialize TSource<TStrIter>;
+  TBoolSource = specialize TSource<Boolean>;
+  TByLen = specialize TGroupByTools<string, Integer>;
+  TByFirst = specialize TGroupByTools<string, string>;
+var
+  F: TStrings;
+  Src, It: TStrIter;
+  Rows: TRowIter;
+  Sources, Tees: TTools.TIters;
+  Outer: specialize IPyIterator<TStrIter>;
+  Flags: array of Boolean;
+  Selectors: specialize IPyIterator<Boolean>;
+  I: Integer;
+  Ch: Char;
+begin
+  F := Op.Split([#1]);
+  if Length(F) < 4 then
+    SetLength(F, 4);
+  Src := nil;
+  It := nil;
+  Rows := nil;
+  case F[0] of
+    'repeat', 'chain', 'chain_from', 'product', 'zip_longest':
+      Sources := nil;
+  else
+    Src := TStrSource.Create('a', ReadList(F[2]), @ShowStr);
+  end;
+  case F[0] of
+    'chain', 'chain_from', 'product', 'zip_longest':
+      Sources := ReadSources(F[2]);
+  end;
+  case F[0] of
+    'cycle':
+      It := TTools.Cycle(Src);
+    'repeat':
+      if F[3] = 'N' then
+        It := TTools.RepeatValue(F[2])
+      else
+        It := TTools.RepeatValue(F[2], StrToInt(F[3]));
+    'accumulate':
+      It := TTools.Accumulate(Src, @JoinPlus);
+    'accumulate_initial':
+      It := TTools.Accumulate(Src, @Calls.Join, F[3]);
+    'chain':
+      It := TTools.Chain(Sources);
+    'chain_from':
+      begin
+        SourceCount := 0;
+        Outer := TIterSource.Create('S', Sources, @ShowSource);
+        It := TTools.ChainFromIterable(Outer);
+      end;
+    'combinations':
+      Rows := TTools.Combinations(Src, ReadNum(F[3]));
+    'combinations_wr':
+      Rows := TTools.CombinationsWithReplacement(Src, ReadNum(F[3]));
+    'permutations':
+      if F[3] = 'N' then
+        Rows := TTools.Permutations(Src)
+      else
+        Rows := TTools.Permutations(Src, ReadNum(F[3]));
+    'product':
+      Rows := TTools.Product(Sources, StrToInt(F[3]));
+    'compress':
+      begin
+        Flags := nil;
+        SetLength(Flags, Length(F[3]));
+        for I := 0 to High(Flags) do
+          Flags[I] := F[3][I + 1] = '1';
+        Selectors := TBoolSource.Create('s', Flags, @ShowBool);
+        It := TTools.Compress(Src, Selectors);
+      end;
+    'dropwhile':
+      if F[3] = 'long' then
+        It := TTools.DropWhile(@IsLong, Src)
+      else
+        It := TTools.DropWhile(@Calls.HasA, Src);
+    'takewhile':
+      if F[3] = 'long' then
+        It := TTools.TakeWhile(@IsLong, Src)
+      else
+        It := TTools.TakeWhile(@Calls.HasA, Src);
+    'filterfalse':
+      if F[3] = 'long' then
+        It := TTools.FilterFalse(@IsLong, Src)
+      else
+        It := TTools.FilterFalse(@Calls.HasA, Src);
+    'islice':
+      It := TTools.Islice(Src, ReadNum(F[3]));
+    'islice3':
+      It := TTools.Islice(Src, ReadNum(F[3]), ReadNum(F[4]),
+        ReadNum(F[5]));
+    'pairwise':
+      Rows := TTools.Pairwise(Src);
+    'batched':
+      Rows := TTools.Batched(Src, StrToInt(F[3]));
+    'zip_longest':
+      Rows := TTools.ZipLongest(Sources, F[3]);
+    'tee':
+      begin
+        Tees := TTools.Tee(Src, StrToInt(F[3]));
+        for Ch in F[1] do
+          Pull(Tees[Ord(Ch) - Ord('0')]);
+        Exit;
+      end;
+    'groupby_len':
+      begin
+        specialize RunGroupBy<Integer>(F[1],
+          TByLen.GroupBy(Src, @KeyLen), @ShowInt);
+        Exit;
+      end;
+    'groupby_first':
+      begin
+        specialize RunGroupBy<string>(F[1],
+          TByFirst.GroupBy(Src, @Calls.First), @ShowStr);
+        Exit;
+      end;
+  else
+    raise Exception.Create('unknown operation ' + F[0]);
+  end;
+  for I := 1 to StrToInt(F[1]) do
+    if It <> nil then
+      Pull(It)
+    else
+      PullRow(Rows);
+end;
+
+procedure TestIterGoldens;
+var
+  I: Integer;
+  Calls: TCallbacks;
+begin
+  Calls := TCallbacks.Create;
+  Calls.Separator := '+';
+  for I := 0 to IterGoldenCount - 1 do
+  begin
+    Trace := '';
+    try
+      RunIterCase(IterGoldenOps[I], Calls);
+    except
+      on E: EPyValueError do
+        Log('ERR ' + E.Message);
+    end;
+    Check(Trace = IterGoldenExpected[I], 'iterator golden ' +
+      StringReplace(IterGoldenOps[I], #1, ' ', [rfReplaceAll]) + ': ' +
+      Trace + ' <> ' + IterGoldenExpected[I]);
+  end;
+  Calls.Free;
+end;
+
+{ ---- TIterTools with other element types ---- }
+
+type
+  TPoint = record
+    Name: string;
+    X: Integer;
+  end;
+  TPointTools = specialize TIterTools<TPoint>;
+  TByPoint = specialize TGroupByTools<Int64, TPoint>;
+
+function PointOf(const N: Int64): TPoint;
+begin
+  Result.Name := 'p' + IntToStr(N div 2);
+  Result.X := N div 2;
+end;
+
+function SamePoint(const A, B: TPoint): Boolean;
+begin
+  Result := (A.Name = B.Name) and (A.X = B.X);
+end;
+
+function AddInts(const A, B: Int64): Int64;
+begin
+  Result := A + B;
+end;
+
+procedure TestIterTypes;
+var
+  Calls: TCallbacks;
+  Objs: array[0..2] of TObject;
+  O: TObject;
+  Row: specialize TArray<TObject>;
+  Points: TPointTools.IIter;
+  P: TPoint;
+  G: TByPoint.TGroup;
+  N: Int64;
+  D: Double;
+  S: string;
+  Ts: TIntIterTools.TIters;
+  Count: Integer;
+begin
+  { for S in ...; the function a method of an object }
+  Calls := TCallbacks.Create;
+  Calls.Separator := '-';
+  S := '';
+  for S in TTools.Starmap(@Calls.JoinAll,
+    TTools.Pairwise(TTools.Iter(['a', 'b', 'c']))) do
+    Log(S);
+  Check(S = 'b-c', 'starmap with a method');
+  Calls.Free;
+
+  { objects: the same objects come out, and stay the caller's }
+  for Count := 0 to 2 do
+    Objs[Count] := TObject.Create;
+  Count := 0;
+  for O in TObjIterTools.Chain([TObjIterTools.Iter(Objs),
+    TObjIterTools.Iter([Objs[1]])]) do
+  begin
+    Check(O = Objs[Count - 2 * Ord(Count = 3)], 'chain of objects');
+    Inc(Count);
+  end;
+  Check(Count = 4, 'chain of objects: length');
+  Count := 0;
+  for Row in TObjIterTools.Combinations(TObjIterTools.Iter(Objs), 2) do
+  begin
+    Check(Row[0] <> Row[1], 'combinations of objects');
+    Inc(Count);
+  end;
+  Check(Count = 3, 'combinations of objects: length');
+  for Count := 0 to 2 do
+    Objs[Count].Free;
+
+  { records }
+  Points := TPointTools.Cycle(TPointTools.Iter([PointOf(2),
+    PointOf(4)]));
+  S := '';
+  for P in TPointTools.Islice(Points, 1, 4) do
+    S := S + P.Name + ' ';
+  Check(S = 'p2 p1 p2 ', 'islice of cycle of records');
+  S := '';
+  for G in TByPoint.GroupBy(TIntIterTools.Islice(CountInt(1), 4),
+    @PointOf, @SamePoint) do
+    S := S + G.Key.Name + ':' + IntToStr(Length(G.Group.ToArray)) + ' ';
+  Check(S = 'p0:1 p1:2 p2:1 ', 'groupby with a record key');
+  S := '';
+  try
+    for G in TByPoint.GroupBy(TIntIterTools.Iter([1, 2]), @PointOf) do
+      S := S + G.Key.Name;
+  except
+    on E: EPyTypeError do
+      S := E.Message;
+  end;
+  Check(S = 'this type needs a function that compares it',
+    'a record key without a comparison');
+
+  { count }
+  S := '';
+  for N in TIntIterTools.Accumulate(TIntIterTools.Islice(
+    CountInt(10, -3), 4), @AddInts) do
+    S := S + IntToStr(N) + ' ';
+  Check(S = '10 17 21 22 ', 'accumulate(islice(count(10, -3), 4))');
+  S := '';
+  for D in TFloatIterTools.Islice(CountFloat(0.1, 0.1), 4) do
+    S := S + PythonFloatRepr(D) + ' ';
+  Check(S = '0.1 0.2 0.30000000000000004 0.4 ', 'count(0.1, 0.1)');
+  S := '';
+  try
+    for N in CountInt(High(Int64) - 1) do
+      S := S + IntToStr(N) + ' ';
+  except
+    on E: EPyOverflowError do
+      S := S + '!';
+  end;
+  Check(S = '9223372036854775806 9223372036854775807 !',
+    'count past Int64');
+
+  { a tee whose iterators are far apart }
+  Ts := TIntIterTools.Tee(TIntIterTools.Islice(CountInt, 300000));
+  N := 0;
+  for N in Ts[0] do ;
+  Check(N = 299999, 'tee, first');
+  Check(Length(Ts[1].ToArray) = 300000, 'tee, second');
+end;
+
 procedure TestGoldens;
 var
   N: Integer;
@@ -667,6 +1172,8 @@ begin
   end;
 
   TestGoldens;
+  TestIterGoldens;
+  TestIterTypes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

@@ -3,13 +3,13 @@
   from src/fpc_coverage.py and CPython 3.12.13. Do not edit. }
 
 const
-  PORTED_MODULES: array[0..126] of TPortedModule = (
+  PORTED_MODULES: array[0..129] of TPortedModule = (
     (Name: 'abc'; UnitName: 'Abc'; IsPackage: False),
     (Name: 'argparse'; UnitName: 'ArgParse'; IsPackage: False),
     (Name: 'array'; UnitName: 'ArrayX'; IsPackage: False),
     (Name: 'ast'; UnitName: 'Ast'; IsPackage: False),
     (Name: 'asyncio'; UnitName: 'Asyncio'; IsPackage: True),
-    (Name: 'base64'; UnitName: 'Base64'; IsPackage: False),
+    (Name: 'base64'; UnitName: 'Base64X'; IsPackage: False),
     (Name: 'binascii'; UnitName: 'Binascii'; IsPackage: False),
     (Name: 'bisect'; UnitName: 'Bisect'; IsPackage: False),
     (Name: 'calendar'; UnitName: 'Calendar'; IsPackage: False),
@@ -108,17 +108,20 @@ const
     (Name: 'stringprep'; UnitName: 'Stringprep'; IsPackage: False),
     (Name: 'struct'; UnitName: 'Struct'; IsPackage: False),
     (Name: 'subprocess'; UnitName: 'Subprocess'; IsPackage: False),
+    (Name: 'sys'; UnitName: 'Sys'; IsPackage: False),
     (Name: 'sysconfig'; UnitName: 'Sysconfig'; IsPackage: False),
     (Name: 'tarfile'; UnitName: 'TarFileX'; IsPackage: False),
     (Name: 'telnetlib'; UnitName: 'Telnetlib'; IsPackage: False),
     (Name: 'tempfile'; UnitName: 'Tempfile'; IsPackage: False),
     (Name: 'textwrap'; UnitName: 'TextWrap'; IsPackage: False),
     (Name: 'threading'; UnitName: 'Threading'; IsPackage: False),
+    (Name: 'time'; UnitName: 'TimeX'; IsPackage: False),
     (Name: 'timeit'; UnitName: 'TimeIt'; IsPackage: False),
     (Name: 'token'; UnitName: 'Tokenize'; IsPackage: False),
     (Name: 'tokenize'; UnitName: 'Tokenize'; IsPackage: False),
     (Name: 'tomllib'; UnitName: 'TomlLib'; IsPackage: True),
     (Name: 'traceback'; UnitName: 'Traceback'; IsPackage: False),
+    (Name: 'types'; UnitName: 'TypesX'; IsPackage: False),
     (Name: 'typing'; UnitName: 'Typing'; IsPackage: False),
     (Name: 'urllib'; UnitName: 'UrlParser'; IsPackage: True),
     (Name: 'warnings'; UnitName: 'Warnings'; IsPackage: False),

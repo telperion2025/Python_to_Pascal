@@ -641,7 +641,7 @@ implementation
 
 uses
   {$IFDEF UNIX} BaseUnix, {$ENDIF} ctypes, DynLibs, StringX, Codecs, Encodings,
-  Base64, Calendar;
+  Base64X, Calendar;
 
 {$I sslerrors.inc}
 

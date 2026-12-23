@@ -15,7 +15,7 @@ unit Quopri;
   CRLF handling), and CPython's observable behavior is the C one.
 
   Documented FPC adaptations:
-    - Python bytes become TByteArray (PyTypes, as in Base64);
+    - Python bytes become TByteArray (PyTypes, as in Base64X);
       string-returning helpers (QuoteByte) return ASCII strings.
     - encodestring/decodestring map to EncodeString/DecodeString;
       the stream forms encode/decode map to EncodeStream/
