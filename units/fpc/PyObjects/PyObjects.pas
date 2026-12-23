@@ -50,13 +50,17 @@ unit PyObjects;
   a native __init_subclass__ of a base called when a class is made,
   calls of a class with a native __new__ and of an instance with a native
   __call__, lists of objects (IsList), and the model's own typing module
-  only when no Typing unit gives one.
+  only when no Typing unit gives one; a metaclass whose __new__ is written
+  in Pascal makes the classes of a class statement (with the namespace
+  and the class keywords), a metaclass's native __call__ is what calling
+  its classes calls, and sets and frozensets of objects (SetType).
 
   For Dataclasses: a class whose __init__ and __new__ are object's can
   be called with no arguments; a __repr__ or __class_getitem__ written
   in Pascal is used; PyExecDef makes a function from the text of a def,
   PyNewClass is type(name, bases, dict); typing subscriptions keep
-  their __origin__; PyCurrentModule is the module being run.
+  their __origin__; PyCurrentModule is the module being run (or the
+  module PyEval evaluates in).
 
   The built-in module, classes, functions and methods come from a table
   recorded from CPython 3.12 (pyobjects_builtins.inc, written by
@@ -147,6 +151,9 @@ type
     Params, Metadata: TPyObjArray;
     { a tuple of objects that is a list (Callable's arguments) }
     IsList: Boolean;
+    { a tuple of objects that is a set or a frozenset ('set',
+      'frozenset'): typing's __required_keys__ and __protocol_attrs__ }
+    SetType: string;
     function Repr: string;
     function TypeName: string;
   end;
@@ -567,6 +574,8 @@ begin
     okTuple:
       if IsList then
         Result := 'list'
+      else if SetType <> '' then
+        Result := SetType
       else
         Result := 'tuple';
     okDict: Result := 'dict';
@@ -576,7 +585,12 @@ begin
         Result := 'type'
       else
         Result := MetaClass.Name;
-    okInstance: Result := Cls.Name;
+    okInstance:
+      { a built-in class of another module: its tp_name has the module }
+      if Cls.Builtin and (Cls.ModuleName <> 'builtins') then
+        Result := Cls.ModuleName + '.' + Cls.Name
+      else
+        Result := Cls.Name;
     okFunction: Result := 'function';
     okCode: Result := 'code';
     okMethod: Result := 'method';
@@ -624,6 +638,12 @@ begin
           AddStr(Parts, PyRepr(Items[I]));
         if IsList then
           Result := '[' + JoinStr(Parts, ', ') + ']'
+        else if (SetType <> '') and (Length(Parts) = 0) then
+          Result := SetType + '()'
+        else if SetType = 'set' then
+          Result := '{' + JoinStr(Parts, ', ') + '}'
+        else if SetType <> '' then
+          Result := SetType + '({' + JoinStr(Parts, ', ') + '})'
         else if Length(Parts) = 1 then
           Result := '(' + Parts[0] + ',)'
         else
@@ -1048,6 +1068,8 @@ begin
     okTuple:
       if Obj.IsList then
         Result := BuiltinClass('list')
+      else if Obj.SetType <> '' then
+        Result := BuiltinClass(Obj.SetType)
       else
         Result := BuiltinClass('tuple');
     okDict: Result := BuiltinClass('dict');
@@ -1682,6 +1704,20 @@ begin
         EvalNode(AstGetField(Kws.Items[I], 'value'), Scope));
     Exit(PyCall(V, Concat(TPyObjArray.Create(F), Args), KwNs));
   end;
+  { a class whose metaclass has a __call__ written in Pascal (a function
+    or a staticmethod) }
+  if IsClass(F) and (F.MetaClass <> nil) and
+    MroLookup(F.MetaClass, '__call__', V) and (PyIsNative(V) or
+    ((V.Kind = okStaticMethod) and PyIsNative(V.Func))) then
+  begin
+    KwNs := Default(TPyNamespace);
+    for I := 0 to High(Kws.Items) do
+      NsSet(KwNs, AstGetField(Kws.Items[I], 'arg').StringValue,
+        EvalNode(AstGetField(Kws.Items[I], 'value'), Scope));
+    if V.Kind = okStaticMethod then
+      Exit(PyCall(V.Func, Args, KwNs));
+    Exit(PyCall(V, Concat(TPyObjArray.Create(F), Args), KwNs));
+  end;
   { a class whose __new__ is written in Pascal }
   if IsClass(F) and MroLookup(F, '__new__', V) and
     (V.Kind = okStaticMethod) and PyIsNative(V.Func) then
@@ -1707,6 +1743,28 @@ begin
     Exit(PyCall(F, Args, KwNs));
   end;
   raise EPyObjectsError.CreateFmt('the model cannot call %s', [PyRepr(F)]);
+end;
+
+{ a dict display of str constant keys: an okDict }
+function EvalDictDisplay(const Node: TJsonValue; const Scope: TScope): TPyObj;
+var
+  Keys, Values: TJsonValue;
+  K: TJsonValue;
+  I: Integer;
+begin
+  Keys := AstGetField(Node, 'keys');
+  Values := AstGetField(Node, 'values');
+  Result := NewObj(okDict);
+  for I := 0 to High(Keys.Items) do
+  begin
+    K := Keys.Items[I];
+    if (K.Kind = jkNull) or (AstNodeType(K) <> 'Constant') or
+      (AstGetField(K, 'value').Kind <> jkString) then
+      raise EPyObjectsError.CreateFmt('the model cannot evaluate %s',
+        [AstUnparse(Node)]);
+    NsSet(Result.Dict, AstGetField(K, 'value').StringValue,
+      EvalNode(Values.Items[I], Scope));
+  end;
 end;
 
 function EvalNode(const Node: TJsonValue; const Scope: TScope): TPyObj;
@@ -1785,8 +1843,13 @@ begin
     V := AstLiteralEvalNode(Node);
   except
     on E: Exception do
+    begin
+      { a dict display of str keys and objects }
+      if T = 'Dict' then
+        Exit(EvalDictDisplay(Node, Scope));
       raise EPyObjectsError.CreateFmt('the model cannot evaluate %s',
         [AstUnparse(Node)]);
+    end;
   end;
   Result := PyData(V);
 end;
@@ -2273,13 +2336,14 @@ end;
 function MakeClassObj(const Node: TJsonValue; const Scope: TScope;
   const QualPrefix: string): TPyObj;
 var
-  C, Meta, V: TPyObj;
+  C, Meta, V, MetaNew: TPyObj;
   Bases, OrigBases, NewBases: TPyObjArray;
   Resolved: Boolean;
   Kws: TJsonValue;
   I: Integer;
   Inner: TScope;
   Decs: TJsonValue;
+  ClassKw, NS: TPyNamespace;
 begin
   C := NewObj(okClass);
   C.Name := AstGetField(Node, 'name').StringValue;
@@ -2308,10 +2372,14 @@ begin
     Bases := TPyObjArray.Create(ObjectCls);
   C.Bases := Bases;
   Meta := nil;
+  ClassKw := Default(TPyNamespace);
   Kws := AstGetField(Node, 'keywords');
   for I := 0 to High(Kws.Items) do
     if AstGetField(Kws.Items[I], 'arg').StringValue = 'metaclass' then
-      Meta := EvalNode(AstGetField(Kws.Items[I], 'value'), Scope);
+      Meta := EvalNode(AstGetField(Kws.Items[I], 'value'), Scope)
+    else
+      NsSet(ClassKw, AstGetField(Kws.Items[I], 'arg').StringValue,
+        EvalNode(AstGetField(Kws.Items[I], 'value'), Scope));
   C.MetaClass := WinningMeta(Meta, Bases);
   C.Doc := DocstringOf(AstGetField(Node, 'body'));
   ComputeMro(C);
@@ -2322,10 +2390,27 @@ begin
   if Resolved then
     NsSet(C.Dict, '__orig_bases__', PyTupleOf(OrigBases));
   ExecBody(AstGetField(Node, 'body'), Inner, C, C.QualName + '.');
-  NsDelete(C.Dict, '__module__');
-  NsDelete(C.Dict, '__qualname__');
-  FinishClass(C);
-  InitSubclass(C);
+  { a metaclass whose __new__ is written in Pascal makes the class:
+    Meta.__new__(Meta, name, bases, namespace, **kwds) }
+  if (C.MetaClass <> nil) and MroLookup(C.MetaClass, '__new__', MetaNew) and
+    (MetaNew.Kind = okStaticMethod) and PyIsNative(MetaNew.Func) then
+  begin
+    NS := C.Dict;
+    if C.Doc <> nil then
+      NsSet(NS, '__doc__', C.Doc);
+    V := C;
+    C := PyCall(MetaNew.Func, TPyObjArray.Create(C.MetaClass,
+      PyStr(C.Name), PyTupleOf(Bases), PyDictOf(NS)), ClassKw);
+    { the class the body ran in is no subclass of anything }
+    V.Bases := nil;
+  end
+  else
+  begin
+    NsDelete(C.Dict, '__module__');
+    NsDelete(C.Dict, '__qualname__');
+    FinishClass(C);
+    InitSubclass(C);
+  end;
   { class decorators: only those written in Pascal can be called }
   Decs := AstGetField(Node, 'decorator_list');
   for I := High(Decs.Items) downto 0 do
@@ -2631,11 +2716,20 @@ end;
 function PyEval(const Source: string; Module: TPyObj): TPyObj;
 var
   Scope: TScope;
+  Outer: TPyObj;
 begin
   PyBuiltins;
   Scope.Local := nil;
   Scope.Globals := Module;
-  Result := EvalString(Source, Scope);
+  { the code runs in Module: it is the caller's module of what it calls }
+  Outer := CurrentModule;
+  if (Module <> nil) and (Module.Kind = okModule) then
+    CurrentModule := Module;
+  try
+    Result := EvalString(Source, Scope);
+  finally
+    CurrentModule := Outer;
+  end;
 end;
 
 function PySubclasses(Cls: TPyObj): TPyObjArray;

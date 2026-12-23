@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 124 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 3 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 125 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 2 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -227,7 +227,7 @@ Total inventoried public module names: **212**.
 | `turtle` | out of scope | — | — | not currently targeted | curated scope |
 | `turtledemo` | out of scope | — | — | not currently targeted | curated scope |
 | `types` | RTL already | — | types | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
-| `typing` | subset | usable | Typing | typing.py forms, TypeVar, Generic, Protocol, NewType, get_origin/get_args/get_type_hints on the object model, plus a TExpr data model; no NamedTuple/TypedDict/overload/runtime protocols yet; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `typing` | subset | solid | Typing | typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, NewType, get_origin/get_args/get_type_hints, plus a TExpr data model; no TypeVarTuple/Unpack/override; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `unicodedata` | RTL already | — | unicodedata | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
 | `unittest` | RTL already | — | FPCUnit | test framework; not Python unittest API | curated FPC RTL/FCL |
 | `urllib` | subset | solid | UrlParser | urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred | units/fpc + per-unit NOTICE/header |

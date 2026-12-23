@@ -28,7 +28,42 @@ const
     'Cs.'#10#10 +
     'Any name not present in __all__ is an implementation detail'#10 +
     'that may be changed without notice. Use at your own risk!'#10 +
-    '"""'#10#10'def cast(typ, val):'#10 +
+    '"""'#10#10'def runtime_checkable(cls):'#10 +
+    '    """Mark a protocol class as a runtime protocol.'#10#10 +
+    '    Such protocol can be used with isinstance() and issubclas' +
+    's().'#10 +
+    '    Raise TypeError if applied to a non-protocol class.'#10 +
+    '    This allows a simple-minded structural check very similar' +
+    ' to'#10 +
+    '    one trick ponies in collections.abc such as Iterable.'#10 +
+    #10'    For example::'#10#10'        @runtime_checkable'#10 +
+    '        class Closable(Protocol):'#10 +
+    '            def close(self): ...'#10#10 +
+    '        assert isinstance(open(''/some/file''), Closable)'#10 +
+    #10 +
+    '    Warning: this will check only the presence of the require' +
+    'd methods,'#10'    not their type signatures!'#10'    """'#10 +
+    '    if not issubclass(cls, Generic) or not getattr(cls, ''_is' +
+    '_protocol'', False):'#10 +
+    '        raise TypeError(''@runtime_checkable can be only appl' +
+    'ied to protocol classes,'''#10 +
+    '                        '' got %r'' % cls)'#10 +
+    '    cls._is_runtime_protocol = True'#10 +
+    '    # PEP 544 prohibits using issubclass()'#10 +
+    '    # with protocols that have non-method members.'#10 +
+    '    # See gh-113320 for why we compute this attribute here,'#10 +
+    '    # rather than in `_ProtocolMeta.__init__`'#10 +
+    '    cls.__non_callable_proto_members__ = set()'#10 +
+    '    for attr in cls.__protocol_attrs__:'#10'        try:'#10 +
+    '            is_callable = callable(getattr(cls, attr, None))' +
+    #10'        except Exception as e:'#10 +
+    '            raise TypeError('#10 +
+    '                f"Failed to determine whether protocol member' +
+    ' {attr!r} "'#10'                "is a method member"'#10 +
+    '            ) from e'#10'        else:'#10 +
+    '            if not is_callable:'#10 +
+    '                cls.__non_callable_proto_members__.add(attr)' +
+    #10'    return cls'#10#10#10'def cast(typ, val):'#10 +
     '    """Cast a value to a type.'#10#10 +
     '    This returns the value unchanged.  To the type checker th' +
     'is'#10 +
@@ -198,7 +233,66 @@ const
     '            res = (list(res[:-1]), res[-1])'#10 +
     '        return res'#10'    if isinstance(tp, types.UnionType):' +
     #10'        return tp.__args__'#10'    return ()'#10#10#10 +
-    'def final(f):'#10 +
+    'def is_typeddict(tp):'#10 +
+    '    """Check if an annotation is a TypedDict class.'#10#10 +
+    '    For example::'#10#10 +
+    '        >>> from typing import TypedDict'#10 +
+    '        >>> class Film(TypedDict):'#10 +
+    '        ...     title: str'#10'        ...     year: int'#10 +
+    '        ...'#10'        >>> is_typeddict(Film)'#10 +
+    '        True'#10'        >>> is_typeddict(dict)'#10 +
+    '        False'#10'    """'#10 +
+    '    return isinstance(tp, _TypedDictMeta)'#10#10#10 +
+    'def _overload_dummy(*args, **kwds):'#10 +
+    '    """Helper for @overload to raise when called."""'#10 +
+    '    raise NotImplementedError('#10 +
+    '        "You should not call an overloaded function. "'#10 +
+    '        "A series of @overload-decorated functions "'#10 +
+    '        "outside a stub module should always be followed "'#10 +
+    '        "by an implementation that is not @overload-ed.")'#10 +
+    #10#10'def overload(func):'#10 +
+    '    """Decorator for overloaded functions/methods.'#10#10 +
+    '    In a stub file, place two or more stub definitions for th' +
+    'e same'#10 +
+    '    function in a row, each decorated with @overload.'#10#10 +
+    '    For example::'#10#10'        @overload'#10 +
+    '        def utf8(value: None) -> None: ...'#10 +
+    '        @overload'#10 +
+    '        def utf8(value: bytes) -> bytes: ...'#10 +
+    '        @overload'#10 +
+    '        def utf8(value: str) -> bytes: ...'#10#10 +
+    '    In a non-stub file (i.e. a regular .py file), do the same' +
+    ' but'#10 +
+    '    follow it with an implementation.  The implementation sho' +
+    'uld *not*'#10'    be decorated with @overload::'#10#10 +
+    '        @overload'#10 +
+    '        def utf8(value: None) -> None: ...'#10 +
+    '        @overload'#10 +
+    '        def utf8(value: bytes) -> bytes: ...'#10 +
+    '        @overload'#10 +
+    '        def utf8(value: str) -> bytes: ...'#10 +
+    '        def utf8(value):'#10 +
+    '            ...  # implementation goes here'#10#10 +
+    '    The overloads for a function can be retrieved at runtime ' +
+    'using the'#10'    get_overloads() function.'#10'    """'#10 +
+    '    # classmethod and staticmethod'#10 +
+    '    f = getattr(func, "__func__", func)'#10'    try:'#10 +
+    '        _overload_registry[f.__module__][f.__qualname__][f.__' +
+    'code__.co_firstlineno] = func'#10'    except AttributeError:' +
+    #10'        # Not a normal function; ignore.'#10'        pass' +
+    #10'    return _overload_dummy'#10#10#10 +
+    'def get_overloads(func):'#10 +
+    '    """Return all defined overloads for *func* as a sequence.' +
+    '"""'#10'    # classmethod and staticmethod'#10 +
+    '    f = getattr(func, "__func__", func)'#10 +
+    '    if f.__module__ not in _overload_registry:'#10 +
+    '        return []'#10 +
+    '    mod_dict = _overload_registry[f.__module__]'#10 +
+    '    if f.__qualname__ not in mod_dict:'#10'        return []' +
+    #10'    return list(mod_dict[f.__qualname__].values())'#10#10#10 +
+    'def clear_overloads():'#10 +
+    '    """Clear all overloads in the registry."""'#10 +
+    '    _overload_registry.clear()'#10#10#10'def final(f):'#10 +
     '    """Decorator to indicate final methods and final classes.' +
     #10#10 +
     '    Use this decorator to indicate to type checkers that the ' +
@@ -224,4 +318,92 @@ const
     '        # AttributeError happens if the object has __slots__ ' +
     'or a'#10 +
     '        # read-only property, TypeError if it''s a builtin cl' +
-    'ass.'#10'        pass'#10'    return f'#10#10;
+    'ass.'#10'        pass'#10'    return f'#10#10#10 +
+    'def NamedTuple(typename, fields=None, /, **kwargs):'#10 +
+    '    """Typed version of namedtuple.'#10#10'    Usage::'#10#10 +
+    '        class Employee(NamedTuple):'#10'            name: str' +
+    #10'            id: int'#10#10'    This is equivalent to::'#10 +
+    #10 +
+    '        Employee = collections.namedtuple(''Employee'', [''na' +
+    'me'', ''id''])'#10#10 +
+    '    The resulting class has an extra __annotations__ attribut' +
+    'e, giving a'#10 +
+    '    dict that maps field names to types.  (The field names ar' +
+    'e also in'#10 +
+    '    the _fields attribute, which is part of the namedtuple AP' +
+    'I.)'#10 +
+    '    An alternative equivalent functional syntax is also accep' +
+    'ted::'#10#10 +
+    '        Employee = NamedTuple(''Employee'', [(''name'', str),' +
+    ' (''id'', int)])'#10'    """'#10'    if fields is None:'#10 +
+    '        fields = kwargs.items()'#10'    elif kwargs:'#10 +
+    '        raise TypeError("Either list of fields or keywords"'#10 +
+    '                        " can be provided to NamedTuple, not ' +
+    'both")'#10 +
+    '    nt = _make_nmtuple(typename, fields, module=_caller())'#10 +
+    '    nt.__orig_bases__ = (NamedTuple,)'#10'    return nt'#10#10 +
+    #10 +
+    'def TypedDict(typename, fields=None, /, *, total=True, **kwar' +
+    'gs):'#10 +
+    '    """A simple typed namespace. At runtime it is equivalent ' +
+    'to a plain dict.'#10#10 +
+    '    TypedDict creates a dictionary type such that a type chec' +
+    'ker will expect all'#10 +
+    '    instances to have a certain set of keys, where each key i' +
+    's'#10 +
+    '    associated with a value of a consistent type. This expect' +
+    'ation'#10'    is not checked at runtime.'#10#10'    Usage::'#10 +
+    #10'        >>> class Point2D(TypedDict):'#10 +
+    '        ...     x: int'#10'        ...     y: int'#10 +
+    '        ...     label: str'#10'        ...'#10 +
+    '        >>> a: Point2D = {''x'': 1, ''y'': 2, ''label'': ''go' +
+    'od''}  # OK'#10 +
+    '        >>> b: Point2D = {''z'': 3, ''label'': ''bad''}      ' +
+    '     # Fails type check'#10 +
+    '        >>> Point2D(x=1, y=2, label=''first'') == dict(x=1, y' +
+    '=2, label=''first'')'#10'        True'#10#10 +
+    '    The type info can be accessed via the Point2D.__annotatio' +
+    'ns__ dict, and'#10 +
+    '    the Point2D.__required_keys__ and Point2D.__optional_keys' +
+    '__ frozensets.'#10 +
+    '    TypedDict supports an additional equivalent form::'#10#10 +
+    '        Point2D = TypedDict(''Point2D'', {''x'': int, ''y'': ' +
+    'int, ''label'': str})'#10#10 +
+    '    By default, all keys must be present in a TypedDict. It i' +
+    's possible'#10'    to override this by specifying totality::' +
+    #10#10'        class Point2D(TypedDict, total=False):'#10 +
+    '            x: int'#10'            y: int'#10#10 +
+    '    This means that a Point2D TypedDict can have any of the k' +
+    'eys omitted. A type'#10 +
+    '    checker is only expected to support a literal False or Tr' +
+    'ue as the value of'#10 +
+    '    the total argument. True is the default, and makes all it' +
+    'ems defined in the'#10'    class body be required.'#10#10 +
+    '    The Required and NotRequired special forms can also be us' +
+    'ed to mark'#10 +
+    '    individual keys as being required or not required::'#10#10 +
+    '        class Point2D(TypedDict):'#10 +
+    '            x: int               # the "x" key must always be' +
+    ' present (Required is the default)'#10 +
+    '            y: NotRequired[int]  # the "y" key can be omitted' +
+    #10#10 +
+    '    See PEP 655 for more details on Required and NotRequired.' +
+    #10'    """'#10'    if fields is None:'#10 +
+    '        fields = kwargs'#10'    elif kwargs:'#10 +
+    '        raise TypeError("TypedDict takes either a dict or key' +
+    'word arguments,"'#10'                        " but not both")' +
+    #10'    if kwargs:'#10'        warnings.warn('#10 +
+    '            "The kwargs-based syntax for TypedDict definition' +
+    's is deprecated "'#10 +
+    '            "in Python 3.11, will be removed in Python 3.13, ' +
+    'and may not be "'#10 +
+    '            "understood by third-party type checkers.",'#10 +
+    '            DeprecationWarning,'#10'            stacklevel=2,' +
+    #10'        )'#10#10 +
+    '    ns = {''__annotations__'': dict(fields)}'#10 +
+    '    module = _caller()'#10'    if module is not None:'#10 +
+    '        # Setting correct module is necessary to make typed d' +
+    'ict classes pickleable.'#10 +
+    '        ns[''__module__''] = module'#10#10 +
+    '    td = _TypedDictMeta(typename, (), ns, total=total)'#10 +
+    '    td.__orig_bases__ = (TypedDict,)'#10'    return td'#10#10;

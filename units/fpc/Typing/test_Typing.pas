@@ -11,7 +11,7 @@ program test_Typing;
 
 uses
   SysUtils, PyTypes, PyErrors, Json, StringX, TestKit, ServerKit,
-  PyObjects, Typing;
+  PyObjects, Abc, Typing;
 
 {$I typing_goldens.inc}
 
@@ -113,6 +113,23 @@ begin
   Result := PyRepr(D);
 end;
 
+{ repr(sorted(S)) of a set of str }
+function SortedRepr(S: TPyObj): string;
+var
+  NS: TPyNamespace;
+  Parts: TStringArray;
+  I: Integer;
+begin
+  NS := Default(TPyNamespace);
+  for I := 0 to High(S.Items) do
+    NsSet(NS, S.Items[I].Value.StringValue, S.Items[I]);
+  SortNs(NS);
+  Parts := nil;
+  for I := 0 to High(NS.Names) do
+    AddStr(Parts, PyRepr(NS.Objs[I]));
+  Result := '[' + JoinStr(Parts, ', ') + ']';
+end;
+
 function Step(const Verb: string; const A: TStringArray): string;
 var
   M: TPyObj;
@@ -123,8 +140,7 @@ begin
   if Verb = 'module' then
   begin
     M := PyLoadModule(A[0], DIR + '/' + A[0] + '.py', A[1]);
-    if NsMod = nil then
-      NsMod := M;
+    NsMod := M;
   end
   else if Verb = 'eval' then
     Result := PyRepr(Ev(A[0]))
@@ -140,6 +156,14 @@ begin
     Result := Hints(A[0], False)
   else if Verb = 'hintsx' then
     Result := Hints(A[0], True)
+  else if Verb = 'sorted' then
+    Result := SortedRepr(Ev(A[0]))
+  else if Verb = 'type' then
+    Result := PyRepr(PyTypeOf(Ev(A[0])))
+  else if Verb = 'isinst' then
+    Result := BoolRepr(PyIsInstance(Ev(A[0]), Ev(A[1])))
+  else if Verb = 'issub' then
+    Result := BoolRepr(PyIsSubclass(Ev(A[0]), Ev(A[1])))
   else
     raise Exception.Create('unknown verb ' + Verb);
 end;
