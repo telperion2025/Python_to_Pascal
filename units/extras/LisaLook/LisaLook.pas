@@ -7,6 +7,14 @@ unit LisaLook;
   of Apple: every shape is computed here for the size of a pixel, and the
   text is in a plain font of the computer.
 
+  It is a homage to the Lisa, which showed in 1983 that Pascal is a language
+  for graphical programs. The applications of the Office System were written
+  mainly in Clascal, Apple's Pascal with classes. From Clascal came Object
+  Pascal, which Larry Tesler's team at Apple designed with the advice of
+  Niklaus Wirth, and Object Pascal is what Free Pascal compiles today.
+  (computerhistory.org/blog/the-lisa-apples-most-influential-failure,
+  en.wikipedia.org/wiki/Clascal, en.wikipedia.org/wiki/Object_Pascal)
+
     Root := TTk.Create;
     UseLisaLook(Root);       before the widgets are made
 

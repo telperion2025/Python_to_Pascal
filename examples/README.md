@@ -59,6 +59,10 @@ header of `units/fpc/Tkinter/TclTk.pas` has the other systems):
 
 ![The form, in the look of the Apple Lisa](lisa_form.png)
 
+The look is a homage to the Apple Lisa of 1983, whose applications were
+written mainly in Clascal, the Pascal with classes that Object Pascal came
+from.
+
 Sample output (`torch_demo`):
 
 ```
