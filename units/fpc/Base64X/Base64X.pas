@@ -1,6 +1,6 @@
-unit Base64;
+unit Base64X;
 
-{ Base64 - Free Pascal port of Python's base64 module (core subset).
+{ Base64X - Free Pascal port of Python's base64 module (core subset).
 
   Translated from CPython Lib/base64.py (3.12 branch), per the
   Python_to_Pascal doctrine: translate the source as closely as the

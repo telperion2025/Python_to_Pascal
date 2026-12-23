@@ -80,7 +80,7 @@ seams.
 | 1 | array | ArrayX | Subset (bounded typecode arrays; documented omissions) |
 | 2 | itertools | IterUtils | Subset (eager bounded/materialised + documented gaps) |
 | 2 | argparse | ArgParse | Subset (FPC core + ergonomic output; see NOTICE documented gaps) |
-| 2 | base64 | Base64 | Partial (b64/b32/b32hex/b16; no a85/b85, no legacy uu/xx, no file helpers) |
+| 2 | base64 | Base64X | Partial (b64/b32/b32hex/b16; no a85/b85, no legacy uu/xx, no file helpers) |
 | 2 | functools | FunctUtils | Partial (reduce/partial/lru_cache/cmp_to_key/total_ordering/singledispatch/update_wrapper; no cached_property/partialmethod) |
 | 2 | json | Json | Partial (parse/dump core) |
 | 2 | csv | Csv | Subset (DictReader/Writer + Sniffer subset; documented gaps) |

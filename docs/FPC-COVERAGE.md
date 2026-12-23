@@ -46,7 +46,7 @@ Total inventoried public module names: **212**.
 | `asyncio` | subset | solid | Asyncio | event loop, coroutines, tasks, groups, timeouts, locks, queues, threads, signals, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes and subprocesses (Unix) | units/fpc + per-unit NOTICE/header |
 | `atexit` | RTL already | — | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
 | `audioop` | out of scope | — | — | not currently targeted | curated scope |
-| `base64` | subset | solid | Base64 | b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers | units/fpc + per-unit NOTICE/header |
+| `base64` | subset | solid | Base64X | b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers | units/fpc + per-unit NOTICE/header |
 | `bdb` | out of scope | — | — | not currently targeted | curated scope |
 | `binascii` | full | solid | Binascii | all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `bisect` | full | solid | Bisect | Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE | units/fpc + per-unit NOTICE/header |

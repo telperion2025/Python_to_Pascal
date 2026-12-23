@@ -119,6 +119,7 @@ These cost real time in December 2026. `HANDOVER.md` section 5 holds the older t
 | x86-only directives | `{$asmmode intel}` stops the build on AArch64 | Guard with `{$ifdef cpux86_64}` |
 | `Windows` unit shadowing | Adding `Windows` to `uses` hides SysUtils' `GetEnvironmentVariable`, `DeleteFile`, `FindClose` | Write `SysUtils.X` explicitly |
 | Dangling `if` across `{$IFDEF}` | `if … then` followed by a guarded statement binds to the next statement on the other platform | Put the whole `if` inside the guard |
+| Unit named like one of FPC's | A port named Base64 hid FPC's Base64 from fphttpclient, and `Identifier not found` came up in a unit that was fine | Give the port another name (`Base64X`); `units/extras/AllUnits` compiles every unit into one program, so add new units to its uses clause |
 | Folder ≠ test name | The suite prints `SKIP X (no test_X.pas)` and moves on | Folder name = unit name = test suffix |
 | Generators without FPC | `fpc_coverage.py` and `gen_package_files.py` read a local FPC install | Keep only intended hunks; four modules are now curated so the coverage doc is stable |
 | Windows file sharing | Reading a file another handle has open fails on Windows | Open with `fmOpenRead or fmShareDenyNone` |

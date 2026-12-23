@@ -35,7 +35,7 @@ REPO_MODULES = {
     "glob": ("Glob", "subset", "line-by-line _iglob translation: root_dir/recursive/hidden/escape; 6814 CPython goldens; no dir_fd/bytes"),
     "graphlib": ("GraphLib", "full", "TopologicalSorter for any node type (generic, hash/eq/repr functions) + CycleError; materialized static_order; see NOTICE"),
     "shlex": ("Shlex", "full", "whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE"),
-    "base64": ("Base64", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
+    "base64": ("Base64X", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
     "binascii": ("Binascii", "full", "all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE"),
     "codecs": ("Codecs", "subset", "registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib/quopri/uu/bz2; stateful incremental codecs; CPython error-handler semantics; 4000 CPython goldens; namereplace and full \\N names are gaps per NOTICE"),
     "encodings": ("Encodings", "subset", "all 68 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc_jp/euc_kr/iso2022_jp/gb2312/gbk/big5/hz/johab); 5000 CPython goldens; other CJK codecs per NOTICE"),

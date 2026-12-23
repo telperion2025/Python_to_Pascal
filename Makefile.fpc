@@ -8,7 +8,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Asyncio/AsyncNet \
     units/fpc/Asyncio/Asyncio \
     units/fpc/Asyncio/Fibers \
-    units/fpc/Base64/Base64 \
+    units/fpc/Base64X/Base64X \
     units/fpc/BigNum/BigNum \
     units/fpc/Binascii/Binascii \
     units/fpc/Bisect/Bisect \
@@ -175,7 +175,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ArrayX \
     -Fu./units/fpc/Ast \
     -Fu./units/fpc/Asyncio \
-    -Fu./units/fpc/Base64 \
+    -Fu./units/fpc/Base64X \
     -Fu./units/fpc/BigNum \
     -Fu./units/fpc/Binascii \
     -Fu./units/fpc/Bisect \
