@@ -43,6 +43,9 @@ unit PyObjects;
   of the standard library, which PyModule (and an import) runs the
   first time: the Numbers unit gives it Lib/numbers.py.
 
+  For CopyReg: type(None) is the class NoneType, which is not a name of
+  the builtins.
+
   For Dataclasses: a class whose __init__ and __new__ are object's can
   be called with no arguments; a __repr__ or __class_getitem__ written
   in Pascal is used; PyExecDef makes a function from the text of a def,
@@ -301,6 +304,8 @@ var
   Modules: TPyNamespace;
   BuiltinsMod: TPyObj = nil;
   ObjectCls, TypeCls: TPyObj;
+  { type(None), which is not a name of the builtins }
+  NoneTypeCls: TPyObj;
 
 { V[Key], None when V is not an object or has no such key }
 function JGet(const V: TJsonValue; const Key: string): TJsonValue;
@@ -762,6 +767,9 @@ begin
   end;
   NsFind(BuiltinsMod.Dict, 'object', ObjectCls);
   NsFind(BuiltinsMod.Dict, 'type', TypeCls);
+  NoneTypeCls := NewClass('NoneType', 'NoneType', 'builtins');
+  NoneTypeCls.Builtin := True;
+  NoneTypeCls.Bases := TPyObjArray.Create(ObjectCls);
   for I := 0 to High(BUILTIN_ROWS) do
   begin
     Row := BUILTIN_ROWS[I];
@@ -915,6 +923,11 @@ end;
 
 function BuiltinClass(const Name: string): TPyObj;
 begin
+  if Name = 'NoneType' then
+  begin
+    PyBuiltins;
+    Exit(NoneTypeCls);
+  end;
   if not NsFind(PyBuiltins.Dict, Name, Result) then
     Result := ObjectCls;
 end;

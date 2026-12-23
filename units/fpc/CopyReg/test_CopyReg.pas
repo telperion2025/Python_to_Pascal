@@ -1,16 +1,20 @@
 program test_CopyReg;
 
 { Console test runner for CopyReg. Expected values from
-  real CPython 3.12 copyreg probed 2026-12-12. Exits 0 on
+  real CPython 3.12 copyreg probed 2026-12-12; the steps of
+  copyreg_model_goldens.inc have the answers of real CPython 3.12
+  (src/copyreg_model_goldens.py) for the object model. Exits 0 on
   success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Json, CopyReg;
+  SysUtils, PyErrors, Json, StringX, TestKit, ServerKit, PyObjects,
+  CopyReg;
 
 {$I copyreg_goldens.inc}
+{$I copyreg_model_goldens.inc}
 
 type
   EMyType = class(Exception);
@@ -175,6 +179,143 @@ begin
   ClearExtensionCache;
 end;
 
+{ ---- the object model: copyreg_model_goldens.inc ---- }
+
+const
+  DIR = '/tmp/copyreg_goldens';
+
+var
+  Vars: TPyNamespace;
+
+function Resolve(const Path: string): TPyObj;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  Parts := Path.Split(['.']);
+  if Parts[0] = 'builtins' then
+    Result := PyBuiltins
+  else
+    Result := PyModule(Parts[0]);
+  if Result = nil then
+    raise EPyKeyError.Create(PythonReprStr(Parts[0]));
+  for I := 1 to High(Parts) do
+    Result := PyGetAttr(Result, Parts[I]);
+end;
+
+function GetVar(const Name: string): TPyObj;
+begin
+  if not NsFind(Vars, Name, Result) then
+    raise EPyKeyError.Create(PythonReprStr(Name));
+end;
+
+function Literal(const S: string): TPyObj;
+begin
+  Result := PyEval(S);
+end;
+
+function ReprOrNone(O: TPyObj): string;
+begin
+  if O = nil then
+    Result := 'None'
+  else
+    Result := PyRepr(O);
+end;
+
+function KeepType(const Name: string; O: TPyObj): string;
+begin
+  NsSet(Vars, Name, O);
+  Result := PyRepr(PyTypeOf(O));
+end;
+
+function Step(const Verb: string; const A: TStringArray): string;
+var
+  C, V: TPyObj;
+  Kw: TPyNamespace;
+  Args: TPyObjArray;
+  I: Integer;
+begin
+  Result := '';
+  if Verb = '' then
+    Exit;
+  if Verb = 'module' then
+    PyLoadModule(A[0], DIR + '/' + A[0] + '.py', A[1])
+  else if Verb = 'slotnames' then
+  begin
+    C := Resolve(A[0]);
+    Result := PyRepr(CrSlotNames(C));
+    if NsFind(C.Dict, '__slotnames__', V) then
+      Result := Result + #10 + PyRepr(V)
+    else
+      Result := Result + #10 + 'None';
+  end
+  else if Verb = 'new' then
+    Result := KeepType(A[0], CrNewObj(Resolve(A[1]), nil))
+  else if Verb = 'newex' then
+    Result := KeepType(A[0], CrNewObjEx(Resolve(A[1]), nil,
+      Default(TPyNamespace)))
+  else if Verb = 'newa' then
+  begin
+    Args := TPyObjArray.Create(Resolve(A[1]));
+    V := Literal(A[2]);
+    for I := 0 to High(V.Value.Items) do
+      AddObj(Args, PyData(V.Value.Items[I]));
+    Result := KeepType(A[0], PyCall(PyGetAttr(CopyRegModule,
+      '__newobj__'), Args, Default(TPyNamespace)));
+  end
+  else if Verb = 'newexa' then
+  begin
+    Kw := Default(TPyNamespace);
+    if A[3] <> '' then
+      NsSet(Kw, A[3], Literal('1'));
+    Result := KeepType(A[0], PyCall(PyGetAttr(CopyRegModule,
+      '__newobj_ex__'), TPyObjArray.Create(Resolve(A[1]), Literal(A[2]),
+      PyDictOf(Kw)), Default(TPyNamespace)));
+  end
+  else if Verb = 'recon' then
+    Result := KeepType(A[0], CrReconstructor(Resolve(A[1]), Resolve(A[2]),
+      PyNone))
+  else if Verb = 'set' then
+    NsSet(GetVar(A[0]).Dict, A[1], Literal(A[2]))
+  else if Verb = 'reduce' then
+    Result := PyRepr(CrReduceEx(GetVar(A[0]), StrToInt(A[1])))
+  else if Verb = 'reducev' then
+    Result := PyRepr(PyCall(PyGetAttr(CopyRegModule, '_reduce_ex'),
+      TPyObjArray.Create(Literal(A[0]), Literal(A[1])),
+      Default(TPyNamespace)))
+  else if Verb = 'getstate' then
+    Result := PyRepr(CrObjectGetState(GetVar(A[0])))
+  else if Verb = 'dispatch' then
+    Result := ReprOrNone(CrDispatchGet(Resolve(A[0])))
+  else if Verb = 'pickle' then
+    PyCall(PyGetAttr(CopyRegModule, 'pickle'),
+      TPyObjArray.Create(Resolve(A[0]), Resolve(A[1])),
+      Default(TPyNamespace))
+  else if Verb = 'constructor' then
+    PyCall(PyGetAttr(CopyRegModule, 'constructor'),
+      TPyObjArray.Create(Resolve(A[0])), Default(TPyNamespace))
+  else if Verb = 'nargs' then
+  begin
+    Args := nil;
+    for I := 1 to StrToInt(A[1]) do
+      AddObj(Args, PyNone);
+    PyCall(PyGetAttr(CopyRegModule, A[0]), Args, Default(TPyNamespace));
+  end
+  else
+    raise Exception.Create('unknown verb ' + Verb);
+end;
+
+procedure TestModel;
+begin
+  TestKit.PassCount := 0;
+  TestKit.FailCount := 0;
+  Vars := Default(TPyNamespace);
+  KitRun(STEPS, @Step);
+  Inc(PassCount, TestKit.PassCount);
+  Inc(FailCount, TestKit.FailCount);
+  PyObjectsReset;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -273,6 +414,7 @@ begin
   R.Free;
 
   TestGoldens;
+  TestModel;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

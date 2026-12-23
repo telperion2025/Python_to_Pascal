@@ -1,7 +1,6 @@
 unit CopyReg;
 
-{ CopyReg - Pascal port of Python's copyreg module
-  (subset).
+{ CopyReg - Pascal port of Python's copyreg module.
 
   Ported from CPython 3.12 Lib/copyreg.py: the dispatch
   table for pickle reduction functions
@@ -10,17 +9,34 @@ unit CopyReg;
   remove_extension/clear_extension_cache with CPython
   error messages).
 
-  Documented gaps and adaptations:
-  - Reduction functions are method pointers taking and
-    returning TJsonValue (the reduce tuple encoded as a
-    JsonArray [callable-name, args, state?]); the
+  The object model: the module copyreg of the PyObjects model is
+  Lib/copyreg.py of CPython 3.12.13 (copyreg_source.inc, written by
+  src/copyreg_model_goldens.py), and its functions pickle, constructor,
+  _reconstructor, _reduce_ex, __newobj__, __newobj_ex__ and _slotnames
+  are translated below over the model (CrPickle ... CrSlotNames), with
+  object.__getstate__'s default (CrObjectGetState) and object.__new__'s
+  checks of excess arguments and non-types. Deviations:
+  - the model's dispatch_table is kept here (CrDispatchGet): the
+    module's dispatch_table stays {} (the value model has no dict
+    with class keys);
+  - pickle(complex, pickle_complex, complex), _HEAPTYPE and _new_type
+    are set after the source runs (the model runs no calls of Python
+    functions and no 1<<9); pickle_union is not registered (no class
+    for types.UnionType);
+  - base.__flags__ & _HEAPTYPE is read as the class's Builtin flag;
+  - _reconstructor with a base other than object and _reduce_ex of an
+    instance of a subclass of a built-in other than object raise
+    EPyObjectsError (base.__new__(cls, state), base(self));
+  - a model instance keeps its slot values in its namespace, so
+    object.__getstate__ takes the names of _slotnames as the slots and
+    the rest as the __dict__.
+
+  Documented gaps and adaptations of the Pascal API:
+  - Reduction functions of RegisterPickleReducer are method
+    pointers taking and returning TJsonValue (the reduce tuple
+    encoded as a JsonArray [callable-name, args, state?]); the
     constructor_ob argument of pickle() is represented by
     RegisterConstructor(Ok) validation only.
-  - _reconstructor, _reduce_ex, __newobj__/__newobj_ex__
-    and _slotnames are not ported (no __new__/__slots__
-    instantiation protocol in the value model); the
-    built-in complex/union registrations have no value
-    kinds to attach to.
   - The extension cache populated by CPython's pickle
     module is modelled with CacheExtensionObject /
     GetExtensionCached helpers (documented additions);
@@ -34,7 +50,8 @@ unit CopyReg;
     module dicts directly).
   The extension registry is checked against 1500 scripted
   goldens recorded from CPython 3.12.13
-  (src/copyreg_goldens.py). }
+  (src/copyreg_goldens.py), the object model against 117 steps
+  (src/copyreg_model_goldens.py). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -42,7 +59,7 @@ unit CopyReg;
 interface
 
 uses
-  SysUtils, Json;
+  SysUtils, Json, PyErrors, PyObjects;
 
 type
   ECopyRegError = class(Exception);
@@ -85,6 +102,32 @@ procedure CacheExtensionObject(Code: Int64;
   const V: TJsonValue);
 function GetExtensionCached(Code: Int64;
   out V: TJsonValue): Boolean;
+
+{ ---- the object model (see the header) ---- }
+
+{ copyreg as the object model runs it: Lib/copyreg.py, with the
+  functions below in place of its Python ones }
+function CopyRegModule: TPyObj;
+{ copyreg._slotnames(Cls): a list of str (cached in Cls.__slotnames__) }
+function CrSlotNames(Cls: TPyObj): TPyObj;
+{ copyreg.__newobj__(Cls, *Args) }
+function CrNewObj(Cls: TPyObj; const Args: TPyObjArray): TPyObj;
+{ copyreg.__newobj_ex__(Cls, Args, Kwargs) }
+function CrNewObjEx(Cls: TPyObj; const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+{ copyreg._reconstructor(Cls, Base, State) }
+function CrReconstructor(Cls, Base, State: TPyObj): TPyObj;
+{ copyreg._reduce_ex(Obj, Proto): the tuple (_reconstructor, args) or
+  (_reconstructor, args, state) }
+function CrReduceEx(Obj: TPyObj; Proto: Int64): TPyObj;
+{ object.__getstate__(Obj) of the model: None, the __dict__, or
+  (dict-or-None, slots) }
+function CrObjectGetState(Obj: TPyObj): TPyObj;
+{ copyreg.pickle(ObType, Func) and copyreg.constructor(Obj) }
+procedure CrPickle(ObType, Func: TPyObj);
+procedure CrConstructor(Obj: TPyObj);
+{ copyreg.dispatch_table.get(ObType), nil when it has none }
+function CrDispatchGet(ObType: TPyObj): TPyObj;
 
 implementation
 
@@ -388,5 +431,543 @@ begin
       Exit(True);
     end;
 end;
+
+{ ---- the object model ---- }
+
+{$I copyreg_source.inc}
+
+const
+  NL = #10;
+
+var
+  CrMod: TPyObj = nil;
+  CrGeneration: Integer = -1;
+  { dispatch_table of the model: classes and their reduction functions }
+  DispatchKeys, DispatchFuncs: TPyObjArray;
+
+function TypeErr(const Msg: string): EPyTypeError;
+begin
+  Result := EPyTypeError.Create(Msg);
+end;
+
+function ModelErr(const Msg: string): EPyObjectsError;
+begin
+  Result := EPyObjectsError.Create(Msg);
+end;
+
+function Truth(O: TPyObj): Boolean;
+begin
+  if (O = nil) or IsNone(O) then
+    Exit(False);
+  if O.Kind = okData then
+    case O.Value.Kind of
+      jkBool: Exit(O.Value.BoolValue);
+      jkNull: Exit(False);
+      jkNumber: Exit(O.Value.NumberValue <> 0);
+      jkString: Exit(O.Value.StringValue <> '');
+      jkArray: Exit(Length(O.Value.Items) > 0);
+      jkObject: Exit(Length(O.Value.Keys) > 0);
+    end;
+  if O.Kind = okTuple then
+    Exit(Length(O.Items) > 0);
+  if O.Kind in [okDict, okMappingProxy] then
+    Exit(Length(O.Dict.Names) > 0);
+  Result := True;
+end;
+
+function ObjectAttr(const Name: string): TPyObj;
+begin
+  if not NsFind(PyObjectClass.Dict, Name, Result) then
+    raise ModelErr('no object.' + Name);
+end;
+
+procedure EnsureModule;
+begin
+  if (CrMod = nil) or (CrGeneration <> PyObjectsGeneration) then
+    PyModule('copyreg');
+end;
+
+function CopyRegModule: TPyObj;
+begin
+  EnsureModule;
+  Result := CrMod;
+end;
+
+function ModFunc(const Name: string): TPyObj;
+begin
+  EnsureModule;
+  Result := PyGetAttr(CrMod, Name);
+end;
+
+{ the positional parameters of a function written here: Names, the
+  first Required of them without a default; CPython's messages }
+function NameList(const Names: array of string; First, Last: Integer):
+  string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := First to Last do
+  begin
+    if I > First then
+      if Last - First = 1 then
+        Result := Result + ' and '
+      else if I = Last then
+        Result := Result + ', and '
+      else
+        Result := Result + ', ';
+    Result := Result + '''' + Names[I] + '''';
+  end;
+end;
+
+procedure CheckArgs(const Fn: string; const Args: TPyObjArray;
+  const Kwargs: TPyNamespace; const Names: array of string;
+  Required: Integer; VarArgs: Boolean);
+var
+  N, Missing: Integer;
+  S: string;
+begin
+  if Length(Kwargs.Names) > 0 then
+    raise TypeErr(Format('%s() got an unexpected keyword argument ''%s''',
+      [Fn, Kwargs.Names[0]]));
+  N := Length(Args);
+  if N < Required then
+  begin
+    Missing := Required - N;
+    S := 'arguments';
+    if Missing = 1 then
+      S := 'argument';
+    raise TypeErr(Format('%s() missing %d required positional %s: %s',
+      [Fn, Missing, S, NameList(Names, N, Required - 1)]));
+  end;
+  if not VarArgs and (N > Length(Names)) then
+  begin
+    if Required < Length(Names) then
+      S := Format('from %d to %d positional arguments', [Required,
+        Length(Names)])
+    else if Required = 1 then
+      S := '1 positional argument'
+    else
+      S := Format('%d positional arguments', [Required]);
+    raise TypeErr(Format('%s() takes %s but %d were given', [Fn, S, N]));
+  end;
+end;
+
+{ ---- dispatch_table, pickle, constructor ---- }
+
+function CrDispatchGet(ObType: TPyObj): TPyObj;
+var
+  I: Integer;
+begin
+  EnsureModule;
+  for I := 0 to High(DispatchKeys) do
+    if DispatchKeys[I] = ObType then
+      Exit(DispatchFuncs[I]);
+  Result := nil;
+end;
+
+procedure DispatchSet(ObType, Func: TPyObj);
+var
+  I: Integer;
+begin
+  for I := 0 to High(DispatchKeys) do
+    if DispatchKeys[I] = ObType then
+    begin
+      DispatchFuncs[I] := Func;
+      Exit;
+    end;
+  AddObj(DispatchKeys, ObType);
+  AddObj(DispatchFuncs, Func);
+end;
+
+procedure CrConstructor(Obj: TPyObj);
+begin
+  if not PyCallable(Obj) then
+    raise TypeErr('constructors must be callable');
+end;
+
+procedure CrPickle(ObType, Func: TPyObj);
+begin
+  EnsureModule;
+  if not PyCallable(Func) then
+    raise TypeErr('reduction functions must be callable');
+  DispatchSet(ObType, Func);
+end;
+
+function Pickle_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  CheckArgs('pickle', Args, Kwargs, ['ob_type', 'pickle_function',
+    'constructor_ob'], 2, False);
+  CrPickle(Args[0], Args[1]);
+  { The constructor_ob function is a vestige of safe for unpickling.
+    There is no reason for the caller to pass it anymore. }
+  if (Length(Args) > 2) and not IsNone(Args[2]) then
+    CrConstructor(Args[2]);
+  Result := PyNone;
+end;
+
+function Constructor_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  CheckArgs('constructor', Args, Kwargs, ['object'], 1, False);
+  CrConstructor(Args[0]);
+  Result := PyNone;
+end;
+
+{ ---- object.__new__ of the model ---- }
+
+{ X.__new__(Cls, *Args, **Kwargs), X the class of the MRO of Cls (or of
+  type(Cls)) that defines __new__ }
+function CallNew(Cls: TPyObj; const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  New, Init, T, C: TPyObj;
+  Mro: TPyObjArray;
+  All: TPyObjArray;
+  I: Integer;
+begin
+  if Cls.Kind <> okClass then
+  begin
+    { cls.__new__ of an object that is not a class: the static __new__ of
+      its type, which refuses it }
+    T := PyTypeOf(Cls);
+    Mro := ComputeMro(T);
+    for C in Mro do
+      if NsFind(C.Dict, '__new__', New) then
+        raise TypeErr(Format('%s.__new__(X): X is not a type object (%s)',
+          [C.Name, T.Name]));
+    raise TypeErr(Format('''%s'' object has no attribute ''__new__''',
+      [T.Name]));
+  end;
+  if not MroLookup(Cls, '__new__', New) then
+    raise ModelErr('no __new__');
+  if New = ObjectAttr('__new__') then
+  begin
+    { object_new: excess arguments need an __init__ of the class }
+    if (Length(Args) > 0) or (Length(Kwargs.Names) > 0) then
+      if MroLookup(Cls, '__init__', Init) and
+        (Init = ObjectAttr('__init__')) then
+        raise TypeErr(Format('%s() takes no arguments', [Cls.Name]));
+    Exit(PyNewInstance(Cls));
+  end;
+  if New.Kind = okBuiltin then
+    raise ModelErr(Format('the model cannot make instances of %s',
+      [Cls.Name]));
+  if New.Kind = okStaticMethod then
+    New := New.Func;
+  All := TPyObjArray.Create(Cls);
+  for I := 0 to High(Args) do
+    AddObj(All, Args[I]);
+  Result := PyCall(New, All, Kwargs);
+end;
+
+function CrNewObj(Cls: TPyObj; const Args: TPyObjArray): TPyObj;
+begin
+  Result := CallNew(Cls, Args, Default(TPyNamespace));
+end;
+
+function CrNewObjEx(Cls: TPyObj; const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := CallNew(Cls, Args, Kwargs);
+end;
+
+function ItemsOf(O: TPyObj): TPyObjArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if O.Kind = okTuple then
+    Exit(Copy(O.Items));
+  if (O.Kind = okData) and (O.Value.Kind = jkArray) then
+  begin
+    for I := 0 to High(O.Value.Items) do
+      AddObj(Result, PyData(O.Value.Items[I]));
+    Exit;
+  end;
+  raise TypeErr(Format('''%s'' object is not iterable', [O.TypeName]));
+end;
+
+function NewObj_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  CheckArgs('__newobj__', Args, Kwargs, ['cls'], 1, True);
+  Result := CrNewObj(Args[0], Copy(Args, 1, MaxInt));
+end;
+
+function NewObjEx_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  Kw: TPyNamespace;
+  I: Integer;
+begin
+  CheckArgs('__newobj_ex__', Args, Kwargs, ['cls', 'args', 'kwargs'], 3,
+    False);
+  Kw := Default(TPyNamespace);
+  if Args[2].Kind = okDict then
+    Kw := Args[2].Dict
+  else if (Args[2].Kind = okData) and (Args[2].Value.Kind = jkObject) then
+    for I := 0 to High(Args[2].Value.Keys) do
+      NsSet(Kw, Args[2].Value.Keys[I], PyData(Args[2].Value.Values[I]))
+  else
+    raise TypeErr(Format('argument after ** must be a mapping, not %s',
+      [Args[2].TypeName]));
+  Result := CrNewObjEx(Args[0], ItemsOf(Args[1]), Kw);
+end;
+
+{ ---- _reconstructor ---- }
+
+function CrReconstructor(Cls, Base, State: TPyObj): TPyObj;
+var
+  New: TPyObj;
+begin
+  if Base = PyObjectClass then
+  begin
+    { obj = object.__new__(cls) }
+    if Cls.Kind <> okClass then
+      raise TypeErr(Format('object.__new__(X): X is not a type object (%s)',
+        [PyTypeOf(Cls).Name]));
+    if MroLookup(Cls, '__new__', New) and (New.Kind = okBuiltin) and
+      (New <> ObjectAttr('__new__')) then
+      raise TypeErr(Format('object.__new__(%s) is not safe, use %s.__new__()',
+        [Cls.Name, New.SelfObj.Name]));
+    Result := PyNewInstance(Cls);
+  end
+  else
+    { obj = base.__new__(cls, state); base.__init__(obj, state) }
+    raise ModelErr(Format('the model cannot make a %s from a %s',
+      [Cls.Name, Base.Name]));
+end;
+
+function Reconstructor_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  CheckArgs('_reconstructor', Args, Kwargs, ['cls', 'base', 'state'], 3,
+    False);
+  Result := CrReconstructor(Args[0], Args[1], Args[2]);
+end;
+
+{ ---- _slotnames ---- }
+
+function CrSlotNames(Cls: TPyObj): TPyObj;
+var
+  Names: array of TJsonValue;
+  Slots: TPyObjArray;
+  Mro: TPyObjArray;
+  C, S, Cached: TPyObj;
+  Name, Stripped: string;
+begin
+  { Get the value from a cache in the class if possible }
+  if NsFind(Cls.Dict, '__slotnames__', Cached) and not IsNone(Cached) then
+    Exit(Cached);
+  { Not cached -- calculate the value }
+  Names := nil;
+  if PyHasAttr(Cls, '__slots__') then
+  begin
+    { Slots found -- gather slot names from all base classes }
+    Mro := ComputeMro(Cls);
+    for C in Mro do
+      if NsFind(C.Dict, '__slots__', S) then
+      begin
+        { if class has a single slot, it can be given as a string }
+        if IsStrObj(S) then
+          Slots := TPyObjArray.Create(S)
+        else
+          Slots := ItemsOf(S);
+        for S in Slots do
+        begin
+          Name := S.Value.StringValue;
+          { special descriptors }
+          if (Name = '__dict__') or (Name = '__weakref__') then
+            Continue
+          { mangled names }
+          else if Name.StartsWith('__') and not Name.EndsWith('__') then
+          begin
+            Stripped := C.Name;
+            while (Stripped <> '') and (Stripped[1] = '_') do
+              Delete(Stripped, 1, 1);
+            if Stripped <> '' then
+            begin
+              SetLength(Names, Length(Names) + 1);
+              Names[High(Names)] := JsonString('_' + Stripped + Name);
+            end
+            else
+            begin
+              SetLength(Names, Length(Names) + 1);
+              Names[High(Names)] := JsonString(Name);
+            end;
+          end
+          else
+          begin
+            SetLength(Names, Length(Names) + 1);
+            Names[High(Names)] := JsonString(Name);
+          end;
+        end;
+      end;
+  end;
+  Result := PyData(JsonArray(Names));
+  { Cache the outcome in the class if at all possible: a built-in class
+    refuses it }
+  if not Cls.Builtin then
+    NsSet(Cls.Dict, '__slotnames__', Result);
+end;
+
+function SlotNames_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  CheckArgs('_slotnames', Args, Kwargs, ['cls'], 1, False);
+  Result := CrSlotNames(Args[0]);
+end;
+
+{ ---- object.__getstate__ and _reduce_ex ---- }
+
+function InNames(const Names: TPyObjArray; const S: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Names) do
+    if Names[I].Value.StringValue = S then
+      Exit(True);
+  Result := False;
+end;
+
+function CrObjectGetState(Obj: TPyObj): TPyObj;
+var
+  SlotNames: TPyObjArray;
+  State, V: TPyObj;
+  Dict, Slots: TPyNamespace;
+  I: Integer;
+begin
+  { object_getstate_default: the instance's attributes that are not
+    slots are its __dict__ }
+  if Obj.Kind <> okInstance then
+    Exit(PyNone);
+  SlotNames := ItemsOf(CrSlotNames(Obj.Cls));
+  Dict := Default(TPyNamespace);
+  Slots := Default(TPyNamespace);
+  for I := 0 to High(Obj.Dict.Names) do
+    if not InNames(SlotNames, Obj.Dict.Names[I]) then
+      NsSet(Dict, Obj.Dict.Names[I], Obj.Dict.Objs[I]);
+  if Length(Dict.Names) = 0 then
+    State := PyNone
+  else
+    State := PyDictOf(Dict);
+  for I := 0 to High(SlotNames) do
+    if NsFind(Obj.Dict, SlotNames[I].Value.StringValue, V) then
+      NsSet(Slots, SlotNames[I].Value.StringValue, V);
+  if Length(Slots.Names) > 0 then
+    State := PyTupleOf(TPyObjArray.Create(State, PyDictOf(Slots)));
+  Result := State;
+end;
+
+function CrReduceEx(Obj: TPyObj; Proto: Int64): TPyObj;
+var
+  Cls, Base, New, State, GetState, Dict, Own, Rec: TPyObj;
+  Mro: TPyObjArray;
+  Found: Boolean;
+begin
+  EnsureModule;
+  if not (Proto < 2) then
+    raise EPyAssertionError.Create('');
+  Cls := PyTypeOf(Obj);
+  Mro := ComputeMro(Cls);
+  Found := False;
+  Base := nil;
+  for Base in Mro do
+  begin
+    { hasattr(base, '__flags__') and not base.__flags__ & _HEAPTYPE }
+    if Base.Builtin then
+    begin
+      Found := True;
+      Break;
+    end;
+    New := PyGetAttr(Base, '__new__');
+    if (New.Kind = okBuiltin) and (New.SelfObj = Base) then
+    begin
+      Found := True;
+      Break;
+    end;
+  end;
+  if not Found then
+    Base := PyObjectClass; { not really reachable }
+  if Base = PyObjectClass then
+    State := PyNone
+  else
+  begin
+    if Base = Cls then
+      raise TypeErr(Format('cannot pickle %s object',
+        [PythonReprStr(Cls.Name)]));
+    { state = base(self) }
+    raise ModelErr(Format('the model cannot call %s with a %s',
+      [Base.Name, Cls.Name]));
+  end;
+  { getstate = self.__getstate__: object's in 3.12, or the class's }
+  if not MroLookup(Cls, '__getstate__', GetState) then
+    raise ModelErr('no __getstate__');
+  if (GetState = ObjectAttr('__getstate__')) and
+    Truth(PyGetAttrDef(Obj, '__slots__', PyNone)) then
+    raise TypeErr('a class that defines __slots__ without ' +
+      'defining __getstate__ cannot be pickled');
+  if GetState = ObjectAttr('__getstate__') then
+    Dict := CrObjectGetState(Obj)
+  else
+    Dict := PyCall(PyGetAttr(Obj, '__getstate__'), nil,
+      Default(TPyNamespace));
+  Own := PyTupleOf(TPyObjArray.Create(Cls, Base, State));
+  Rec := ModFunc('_reconstructor');
+  if Truth(Dict) then
+    Result := PyTupleOf(TPyObjArray.Create(Rec, Own, Dict))
+  else
+    Result := PyTupleOf(TPyObjArray.Create(Rec, Own));
+end;
+
+function ReduceEx_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  CheckArgs('_reduce_ex', Args, Kwargs, ['self', 'proto'], 2, False);
+  if (Args[1].Kind <> okData) or (Args[1].Value.Kind <> jkNumber) then
+    raise ModelErr('the model compares only numbers');
+  Result := CrReduceEx(Args[0], Trunc(Args[1].Value.NumberValue));
+end;
+
+{ ---- the module ---- }
+
+procedure SetNative(Owner: TPyObj; const Name: string;
+  Func: TPyNativeFunc);
+var
+  F: TPyObj;
+begin
+  if not NsFind(Owner.Dict, Name, F) then
+    raise ModelErr(Format('no %s in %s', [Name, Owner.Name]));
+  F.Native := Func;
+end;
+
+procedure AfterLoad(M: TPyObj);
+var
+  IntNew: TPyObj;
+begin
+  CrMod := M;
+  CrGeneration := PyObjectsGeneration;
+  DispatchKeys := nil;
+  DispatchFuncs := nil;
+  SetNative(M, 'pickle', @Pickle_);
+  SetNative(M, 'constructor', @Constructor_);
+  SetNative(M, '_reconstructor', @Reconstructor_);
+  SetNative(M, '_reduce_ex', @ReduceEx_);
+  SetNative(M, '__newobj__', @NewObj_);
+  SetNative(M, '__newobj_ex__', @NewObjEx_);
+  SetNative(M, '_slotnames', @SlotNames_);
+  { pickle(complex, pickle_complex, complex) }
+  CrPickle(PyGetAttr(PyBuiltins, 'complex'), PyGetAttr(M, 'pickle_complex'));
+  { _HEAPTYPE = 1<<9; _new_type = type(int.__new__) }
+  NsSet(M.Dict, '_HEAPTYPE', PyData(JsonInt(1 shl 9)));
+  IntNew := PyGetAttr(PyGetAttr(PyBuiltins, 'int'), '__new__');
+  NsSet(M.Dict, '_new_type', PyTypeOf(IntNew));
+end;
+
+initialization
+  PyRegisterModuleSource('copyreg', 'copyreg.py', COPYREG_SOURCE,
+    @AfterLoad);
 
 end.
