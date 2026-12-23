@@ -13,7 +13,8 @@ unit ZipImport;
     "zlib UNAVAILABLE". Its errors are EZipImportZlibError, zlib.error.
   - Text is UTF-8.
   - load_module() does not set __builtins__.
-  - get_resource_reader is not there: importlib.resources is not ported. }
+  - get_resource_reader is LoaderResourceReader of the unit
+    ImportlibResources, which gives a ZipReader. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}

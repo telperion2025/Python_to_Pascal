@@ -44,7 +44,8 @@ REPO_MODULES = {
     "weakref": ("Weakref", "subset", "ref/proxy/WeakMethod, WeakKeyDictionary/WeakValueDictionary/WeakSet and finalize for any TObject, whose destruction is noticed through its method table; no forwarding of members by proxies"),
     "code": ("Code", "subset", "code.py and codeop.py translated over a compile() with the parser's incomplete-input flags and the compiler's SyntaxErrors; code runs through an exec hook; 1220 CPython steps; see NOTICE"),
     "inspect": ("Inspect", "subset", "inspect.py translated over a model of Python objects built from module source: signature machinery, Parameter/Signature/BoundArguments, getfullargspec, getcallargs, predicates, getsource/getblock, getdoc, getmodule, get_annotations; 684 CPython steps; no frames, getmembers or getattr_static per NOTICE"),
-    "importlib": ("Importlib", "subset", "the import system of Lib/importlib translated: specs, modules, loaders, finders, path hooks and caches, .pyc headers, LazyLoader, import_module, reload; running code needs the hooks ImportCompile and ImportExec; no metadata or resources"),
+    "importlib": ("Importlib", "subset", "the import system of Lib/importlib translated: specs, modules, loaders, finders, path hooks and caches, .pyc headers, LazyLoader, import_module, reload; running code needs the hooks ImportCompile and ImportExec; no metadata"),
+    "importlib.resources": ("ImportlibResources", "subset", "Lib/importlib/resources translated: files, as_file, the readers of directories, archives and namespace packages, MultiplexedPath, CompatibilityFiles, the functions of _legacy, and the zipfile.Path that a Traversable needs; 265 CPython steps; no files() without an anchor; simple.py (broken in 3.12.13) not ported"),
     "email": ("Email", "subset", "Lib/email translated: Message/EmailMessage/MIMEPart, feedparser/parser, generators, header, charset, utils, _header_value_parser, headerregistry, contentmanager, policy, mime/*; 1492 CPython steps; adaptations per NOTICE"),
     "http": ("Http/HttpClient/HttpServer", "subset", "HTTPStatus/HTTPMethod + cookies (Http); http.client over real sockets and TLS (HttpClient); http.server HTTPServer/ThreadingHTTPServer/BaseHTTPRequestHandler/SimpleHTTPRequestHandler (HttpServer); no http.cookiejar or CGIHTTPRequestHandler per NOTICE"),
     "dbm": ("Dbm", "subset", "dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE"),
@@ -182,7 +183,7 @@ for _label, _mods in {
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sys sysconfig stringprep struct tempfile textwrap time timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
         logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg copy types typing""",
-    "usable": """importlib zipimport""",
+    "usable": """importlib importlib.resources zipimport""",
     "experimental": "",
 }.items():
     for _m in _mods.split():

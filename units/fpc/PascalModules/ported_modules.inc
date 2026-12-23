@@ -1,9 +1,9 @@
 { The modules of the standard library that units of units/fpc
   port, and the unit of each; written by src/pascal_modules.py
-  from src/fpc_coverage.py and CPython 3.12.13. Do not edit. }
+  from src/fpc_coverage.py and CPython 3.13.18. Do not edit. }
 
 const
-  PORTED_MODULES: array[0..129] of TPortedModule = (
+  PORTED_MODULES: array[0..130] of TPortedModule = (
     (Name: 'abc'; UnitName: 'Abc'; IsPackage: False),
     (Name: 'argparse'; UnitName: 'ArgParse'; IsPackage: False),
     (Name: 'array'; UnitName: 'ArrayX'; IsPackage: False),
@@ -55,6 +55,7 @@ const
     (Name: 'http'; UnitName: 'Http'; IsPackage: True),
     (Name: 'imaplib'; UnitName: 'Imaplib'; IsPackage: False),
     (Name: 'importlib'; UnitName: 'Importlib'; IsPackage: True),
+    (Name: 'importlib.resources'; UnitName: 'ImportlibResources'; IsPackage: True),
     (Name: 'inspect'; UnitName: 'Inspect'; IsPackage: False),
     (Name: 'io'; UnitName: 'PyIO'; IsPackage: False),
     (Name: 'ipaddress'; UnitName: 'IpAddress'; IsPackage: False),
@@ -76,7 +77,7 @@ const
     (Name: 'numbers'; UnitName: 'Numbers'; IsPackage: False),
     (Name: 'operator'; UnitName: 'PyOperator'; IsPackage: False),
     (Name: 'os'; UnitName: 'Os'; IsPackage: False),
-    (Name: 'pathlib'; UnitName: 'PathLib'; IsPackage: False),
+    (Name: 'pathlib'; UnitName: 'PathLib'; IsPackage: True),
     (Name: 'pickle'; UnitName: 'Pickle'; IsPackage: False),
     (Name: 'pickletools'; UnitName: 'PickleTools'; IsPackage: False),
     (Name: 'platform'; UnitName: 'Platform'; IsPackage: False),
@@ -109,7 +110,7 @@ const
     (Name: 'struct'; UnitName: 'Struct'; IsPackage: False),
     (Name: 'subprocess'; UnitName: 'Subprocess'; IsPackage: False),
     (Name: 'sys'; UnitName: 'Sys'; IsPackage: False),
-    (Name: 'sysconfig'; UnitName: 'Sysconfig'; IsPackage: False),
+    (Name: 'sysconfig'; UnitName: 'Sysconfig'; IsPackage: True),
     (Name: 'tarfile'; UnitName: 'TarFileX'; IsPackage: False),
     (Name: 'telnetlib'; UnitName: 'Telnetlib'; IsPackage: False),
     (Name: 'tempfile'; UnitName: 'Tempfile'; IsPackage: False),
