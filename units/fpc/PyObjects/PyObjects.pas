@@ -25,8 +25,18 @@ unit PyObjects;
   staticmethod, classmethod, property, abc.abstractmethod,
   functools.wraps(f), and module functions whose body defines an inner
   function (optionally decorated with functools.wraps of the parameter)
-  and returns it. Other code is not run, and a construct the model
-  cannot evaluate raises EPyObjectsError when the module is loaded.
+  and returns it, abc's abstractclassmethod, abstractstaticmethod and
+  abstractproperty, and functions written in Pascal. Other code is not
+  run, and a construct the model cannot evaluate raises EPyObjectsError
+  when the module is loaded.
+
+  Functions written in Pascal (PyRegisterNative, PyMakeNative) are the
+  functions of modelled modules that a port gives the model, such as
+  abc.ABCMeta.register of the Abc unit: PyCall calls them, and a module
+  the model runs calls them in an expression statement (X.register(Y)),
+  as a decorator of a function or a class, and in default values.
+  object.__new__ (PyNewInstance) refuses a class with abstract methods,
+  with CPython's message; PySubclasses is type.__subclasses__.
 
   The built-in module, classes, functions and methods come from a table
   recorded from CPython 3.12 (pyobjects_builtins.inc, written by
@@ -64,6 +74,11 @@ type
     Objs: TPyObjArray;
   end;
 
+  { a function of a modelled module written in Pascal: the positional
+    arguments (a bound method's self first) and the keyword arguments }
+  TPyNativeFunc = function(const Args: TPyObjArray;
+    const Kwargs: TPyNamespace): TPyObj;
+
   TPyObj = class
   public
     Kind: TPyKind;
@@ -98,6 +113,13 @@ type
                                   None, its repr names the class }
     Callable: Boolean;          { an instance whose class has __call__ }
     Node: TJsonValue;           { the Ast of a def or lambda }
+    Native: TPyNativeFunc;      { a function written in Pascal, or nil }
+    { the state of an ABC (_abc_registry, _abc_cache,
+      _abc_negative_cache, _abc_negative_cache_version), made at its
+      first use; see the Abc unit }
+    AbcReady: Boolean;
+    AbcRegistry, AbcCache, AbcNegativeCache: TPyObjArray;
+    AbcNegativeCacheVersion: Int64;
     function Repr: string;
     function TypeName: string;
   end;
@@ -150,6 +172,30 @@ function PyCallable(Obj: TPyObj): Boolean;
 function PyRepr(Obj: TPyObj): string;
 { type.mro(Cls), by C3 linearization }
 function ComputeMro(Cls: TPyObj): TPyObjArray;
+{ type.__subclasses__(Cls): the classes with Cls among their bases, in
+  the order they were made }
+function PySubclasses(Cls: TPyObj): TPyObjArray;
+{ registers a function written in Pascal: DefSource is its def (the
+  signature and docstring), Owner the dotted path of the class or
+  module of a modelled module it belongs to, such as 'abc.ABCMeta'.
+  It is made each time the built-ins are. }
+procedure PyRegisterNative(const Owner, DefSource: string;
+  Func: TPyNativeFunc);
+{ calls F, a function written in Pascal or a method bound to one }
+function PyCall(F: TPyObj; const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+function PyIsNative(F: TPyObj): Boolean;
+{ a function written in Pascal with the signature and docstring of the
+  def DefSource, made in the module Globals with the qualified-name
+  prefix QualPrefix (such as 'C.') }
+function PyMakeNative(const DefSource: string; Globals: TPyObj;
+  const QualPrefix: string; Func: TPyNativeFunc): TPyObj;
+{ getattr(V, '__isabstractmethod__', False) for a value of a class
+  namespace or one got from a class }
+function PyIsAbstract(V: TPyObj): Boolean;
+{ changes at each PyObjectsReset, so that what holds objects can tell
+  they are gone }
+function PyObjectsGeneration: Integer;
 { the class attribute Name along the MRO of Cls, unbound }
 function MroLookup(Cls: TPyObj; const Name: string; out O: TPyObj): Boolean;
 { V.__get__(Instance, Owner); Instance nil for a class access }
@@ -561,6 +607,9 @@ begin
     Result := Obj.Repr;
 end;
 
+var
+  Generation: Integer = 0;
+
 procedure PyObjectsReset;
 var
   I: Integer;
@@ -576,6 +625,12 @@ begin
   BuiltinsMod := nil;
   ObjectCls := nil;
   TypeCls := nil;
+  Inc(Generation);
+end;
+
+function PyObjectsGeneration: Integer;
+begin
+  Result := Generation;
 end;
 
 { ---- the built-in objects ---- }
@@ -595,6 +650,37 @@ begin
   Result.Builtin := IsBuiltin;
   NsSet(Modules, Name, Result);
 end;
+
+const
+  { the deprecated abc.abstractclassmethod, abstractstaticmethod and
+    abstractproperty }
+  ABSTRACT_DECORATORS: array[0..2] of string = ('abstractclassmethod',
+    'abstractstaticmethod', 'abstractproperty');
+
+type
+  TNativeRow = record
+    Owner, DefSource: string;
+    Func: TPyNativeFunc;
+  end;
+
+var
+  NativeRows: array of TNativeRow;
+
+procedure MakeNative(const Row: TNativeRow); forward;
+
+procedure PyRegisterNative(const Owner, DefSource: string;
+  Func: TPyNativeFunc);
+begin
+  SetLength(NativeRows, Length(NativeRows) + 1);
+  NativeRows[High(NativeRows)].Owner := Owner;
+  NativeRows[High(NativeRows)].DefSource := DefSource;
+  NativeRows[High(NativeRows)].Func := Func;
+  { built-ins made already get it now }
+  if BuiltinsMod <> nil then
+    MakeNative(NativeRows[High(NativeRows)]);
+end;
+
+procedure MakeNatives; forward;
 
 procedure MakeBuiltins;
 var
@@ -699,6 +785,12 @@ begin
   O := NewObj(okWraps);
   O.Name := 'abstractmethod';
   NsSet(MD.Dict, 'abstractmethod', O);
+  for J := 0 to 2 do
+  begin
+    O := NewObj(okWraps);
+    O.Name := ABSTRACT_DECORATORS[J];
+    NsSet(MD.Dict, O.Name, O);
+  end;
   MD := NewModule('typing', False);
   Names := ['Any', 'List', 'Dict', 'Set', 'FrozenSet', 'Tuple', 'Type',
     'Optional', 'Union', 'Callable', 'Iterable', 'Iterator', 'Sequence',
@@ -716,6 +808,7 @@ begin
   NsSet(MD.Dict, 'maxsize', PyData(JsonInt(High(Int64))));
   MD := NewModule('os', False);
   NsSet(MD.Dict, 'sep', PyStr(PathDelim));
+  MakeNatives;
 end;
 
 function PyBuiltins: TPyObj;
@@ -1126,6 +1219,40 @@ begin
   end;
 end;
 
+{ the message of object_new for an abstract class: the names sorted }
+function AbstractInstantiationMessage(Cls: TPyObj): string;
+var
+  Names: TStringArray;
+  I, J: Integer;
+  T, Joined: string;
+begin
+  Names := Copy(Cls.AbstractMethods);
+  for I := 1 to High(Names) do
+  begin
+    T := Names[I];
+    J := I - 1;
+    while (J >= 0) and (Names[J] > T) do
+    begin
+      Names[J + 1] := Names[J];
+      Dec(J);
+    end;
+    Names[J + 1] := T;
+  end;
+  Joined := '';
+  for I := 0 to High(Names) do
+  begin
+    if I > 0 then
+      Joined := Joined + ', ';
+    Joined := Joined + PythonReprStr(Names[I]);
+  end;
+  if Length(Names) = 1 then
+    T := ''
+  else
+    T := 's';
+  Result := Format('Can''t instantiate abstract class %s without an ' +
+    'implementation for abstract method%s %s', [Cls.Name, T, Joined]);
+end;
+
 function PyNewInstance(Cls: TPyObj): TPyObj;
 var
   V: TPyObj;
@@ -1143,6 +1270,9 @@ begin
     if Cls.Name = 'int' then
       Exit(PyData(JsonInt(0)));
   end;
+  { object_new: a class with abstract methods cannot be instantiated }
+  if Cls.HasAbstractMethods and (Length(Cls.AbstractMethods) > 0) then
+    raise EPyTypeError.Create(AbstractInstantiationMessage(Cls));
   Result := NewObj(okInstance);
   Result.Cls := Cls;
   Result.Callable := MroLookup(Cls, '__call__', V) and
@@ -1324,6 +1454,7 @@ function MakeFunctionObj(const Node: TJsonValue; const Scope: TScope;
 
 function EvalCall(const Node: TJsonValue; const Scope: TScope): TPyObj;
 var
+  KwNs: TPyNamespace;
   F: TPyObj;
   Args: TPyObjArray;
   Kws: TJsonValue;
@@ -1359,6 +1490,14 @@ begin
     Result.Name := 'wraps()';
     Result.Func := Args[0];
     Exit;
+  end;
+  if PyIsNative(F) then
+  begin
+    KwNs := Default(TPyNamespace);
+    for I := 0 to High(Kws.Items) do
+      NsSet(KwNs, AstGetField(Kws.Items[I], 'arg').StringValue,
+        EvalNode(AstGetField(Kws.Items[I], 'value'), Scope));
+    Exit(PyCall(F, Args, KwNs));
   end;
   raise EPyObjectsError.CreateFmt('the model cannot call %s', [PyRepr(F)]);
 end;
@@ -1735,6 +1874,31 @@ begin
     F.IsAbstractMethod := True;
     Exit(F);
   end;
+  { abstractclassmethod, abstractstaticmethod and abstractproperty:
+    callable.__isabstractmethod__ = True, then the descriptor }
+  if (Dec.Kind = okWraps) and (Dec.Name = ABSTRACT_DECORATORS[0]) then
+  begin
+    F.IsAbstractMethod := True;
+    R := NewObj(okClassMethod);
+    R.Func := F;
+    Exit(R);
+  end;
+  if (Dec.Kind = okWraps) and (Dec.Name = ABSTRACT_DECORATORS[1]) then
+  begin
+    F.IsAbstractMethod := True;
+    R := NewObj(okStaticMethod);
+    R.Func := F;
+    Exit(R);
+  end;
+  if (Dec.Kind = okWraps) and (Dec.Name = ABSTRACT_DECORATORS[2]) then
+  begin
+    F.IsAbstractMethod := True;
+    R := NewObj(okProperty);
+    R.Func := F;
+    Exit(R);
+  end;
+  if PyIsNative(Dec) then
+    Exit(PyCall(Dec, TPyObjArray.Create(F), Default(TPyNamespace)));
   if (Dec.Kind = okWraps) and (Dec.Name = 'wraps()') then
   begin
     UpdateWrapper(F, Dec.Func);
@@ -1759,6 +1923,15 @@ begin
   else
     Result := False;
   end;
+end;
+
+function PyIsAbstract(V: TPyObj): Boolean;
+begin
+  if V = nil then
+    Exit(False);
+  if V.Kind = okMethod then
+    V := V.Func;
+  Result := IsAbstractValue(V);
 end;
 
 function IsABCMeta(Meta: TPyObj): Boolean;
@@ -1834,9 +2007,15 @@ begin
             InStrs(C.AbstractMethods, Bases[I].AbstractMethods[J]) then
             AddStr(C.AbstractMethods, Bases[I].AbstractMethods[J]);
   end;
+  { class decorators: only those written in Pascal can be called }
   Decs := AstGetField(Node, 'decorator_list');
-  if Length(Decs.Items) > 0 then
-    raise EPyObjectsError.Create('the model cannot apply class decorators');
+  for I := High(Decs.Items) downto 0 do
+  begin
+    V := EvalNode(Decs.Items[I], Scope);
+    if not PyIsNative(V) then
+      raise EPyObjectsError.Create('the model cannot apply class decorators');
+    C := PyCall(V, TPyObjArray.Create(C), Default(TPyNamespace));
+  end;
   Result := C;
 end;
 
@@ -1878,6 +2057,22 @@ begin
     V := PyGetAttr(M, Name);
     NsSet(Target.Dict, AsName, V);
   end;
+end;
+
+{ a Call node whose function is one written in Pascal }
+function IsNativeCall(const Node: TJsonValue; const Scope: TScope): Boolean;
+var
+  F: TPyObj;
+begin
+  if AstNodeType(Node) <> 'Call' then
+    Exit(False);
+  try
+    F := EvalNode(AstGetField(Node, 'func'), Scope);
+  except
+    on Exception do
+      Exit(False);
+  end;
+  Result := PyIsNative(F);
 end;
 
 procedure ExecBody(const Body: TJsonValue; const Scope: TScope;
@@ -1959,14 +2154,62 @@ begin
       else
         ExecBody(AstGetField(S, 'orelse'), Scope, Target, QualPrefix);
     end
+    else if (T = 'Expr') and IsNativeCall(AstGetField(S, 'value'), Scope)
+    then
+      { a call of a function written in Pascal, such as ABC.register(C) }
+      EvalNode(AstGetField(S, 'value'), Scope)
     else if (T = 'Expr') or (T = 'Pass') then
     begin
-      { a docstring or an expression statement: not run }
+      { a docstring or another expression statement: not run }
     end
     else
       raise EPyObjectsError.CreateFmt('the model does not run %s statements',
         [T]);
   end;
+end;
+
+function PyMakeNative(const DefSource: string; Globals: TPyObj;
+  const QualPrefix: string; Func: TPyNativeFunc): TPyObj;
+var
+  Scope: TScope;
+  Tree: TJsonValue;
+begin
+  Scope.Local := nil;
+  Scope.Globals := Globals;
+  Tree := AstParse(DefSource);
+  Result := MakeFunctionObj(AstGetField(Tree, 'body').Items[0], Scope,
+    QualPrefix, False);
+  Result.Native := Func;
+end;
+
+procedure MakeNative(const Row: TNativeRow);
+var
+  Parts: TStringArray;
+  Owner, Globals, F: TPyObj;
+  I: Integer;
+  Prefix: string;
+begin
+  Parts := Row.Owner.Split(['.']);
+  Owner := PyModule(Parts[0]);
+  if Owner = nil then
+    raise EPyObjectsError.CreateFmt('no modelled module %s', [Parts[0]]);
+  Globals := Owner;
+  Prefix := '';
+  for I := 1 to High(Parts) do
+  begin
+    Owner := PyGetAttr(Owner, Parts[I]);
+    Prefix := Prefix + Parts[I] + '.';
+  end;
+  F := PyMakeNative(Row.DefSource, Globals, Prefix, Row.Func);
+  NsSet(Owner.Dict, F.Name, F);
+end;
+
+procedure MakeNatives;
+var
+  I: Integer;
+begin
+  for I := 0 to High(NativeRows) do
+    MakeNative(NativeRows[I]);
 end;
 
 function PyLoadModule(const Name, FileName, Source: string): TPyObj;
@@ -1997,6 +2240,45 @@ begin
   Scope.Local := nil;
   Scope.Globals := Module;
   Result := EvalString(Source, Scope);
+end;
+
+function PySubclasses(Cls: TPyObj): TPyObjArray;
+var
+  I: Integer;
+  O: TPyObj;
+begin
+  Result := nil;
+  if AllObjs = nil then
+    Exit;
+  for I := 0 to AllObjs.Count - 1 do
+  begin
+    O := TPyObj(AllObjs[I]);
+    if (O.Kind = okClass) and InObjs(O.Bases, Cls) then
+      AddObj(Result, O);
+  end;
+end;
+
+function PyIsNative(F: TPyObj): Boolean;
+begin
+  Result := ((F.Kind = okFunction) and Assigned(F.Native)) or
+    ((F.Kind = okMethod) and (F.Func.Kind = okFunction) and
+    Assigned(F.Func.Native));
+end;
+
+function PyCall(F: TPyObj; const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  A: TPyObjArray;
+begin
+  if (F.Kind = okFunction) and Assigned(F.Native) then
+    Exit(F.Native(Args, Kwargs));
+  if (F.Kind = okMethod) and (F.Func.Kind = okFunction) and
+    Assigned(F.Func.Native) then
+  begin
+    A := Concat(TPyObjArray.Create(F.SelfObj), Args);
+    Exit(F.Func.Native(A, Kwargs));
+  end;
+  raise EPyObjectsError.CreateFmt('the model cannot call %s', [PyRepr(F)]);
 end;
 
 function PyModules: TPyNamespace;

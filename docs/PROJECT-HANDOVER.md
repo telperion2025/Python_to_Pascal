@@ -26,7 +26,7 @@ This handover is for a Claude project. Put this doc in the project's knowledge, 
 | Measure | Value | Where it comes from |
 | --- | --- | --- |
 | Stdlib modules inventoried | 212 | `docs/FPC-COVERAGE.md` |
-| Repo ports with a maturity label | 127: 113 solid, 6 usable, 8 experimental | `src/fpc_coverage.py` |
+| Repo ports with a maturity label | 127: 114 solid, 5 usable, 8 experimental | `src/fpc_coverage.py` |
 | FPC RTL already covers | 13 modules | same |
 | Out of scope | 73 modules | same |
 | Units passing on Linux x64 and arm64 | all 146 | CI |
