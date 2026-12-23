@@ -36,7 +36,12 @@ unit PyObjects;
   the model runs calls them in an expression statement (X.register(Y)),
   as a decorator of a function or a class, and in default values.
   object.__new__ (PyNewInstance) refuses a class with abstract methods,
-  with CPython's message; PySubclasses is type.__subclasses__.
+  with CPython's message; PySubclasses is type.__subclasses__; a class
+  that defines __eq__ and not __hash__ gets __hash__ = None.
+
+  PyRegisterModuleSource gives the model the Python source of a module
+  of the standard library, which PyModule (and an import) runs the
+  first time: the Numbers unit gives it Lib/numbers.py.
 
   The built-in module, classes, functions and methods come from a table
   recorded from CPython 3.12 (pyobjects_builtins.inc, written by
@@ -196,6 +201,10 @@ function PyIsAbstract(V: TPyObj): Boolean;
 { changes at each PyObjectsReset, so that what holds objects can tell
   they are gone }
 function PyObjectsGeneration: Integer;
+{ the Python source of a module of the standard library that a port
+  gives the model: PyModule(Name), and so an import of it, runs it with
+  PyLoadModule the first time }
+procedure PyRegisterModuleSource(const Name, FileName, Source: string);
 { the class attribute Name along the MRO of Cls, unbound }
 function MroLookup(Cls: TPyObj; const Name: string; out O: TPyObj): Boolean;
 { V.__get__(Instance, Owner); Instance nil for a class access }
@@ -818,11 +827,34 @@ begin
   Result := BuiltinsMod;
 end;
 
+type
+  TModuleSource = record
+    Name, FileName, Source: string;
+  end;
+
+var
+  ModuleSources: array of TModuleSource;
+
+procedure PyRegisterModuleSource(const Name, FileName, Source: string);
+begin
+  SetLength(ModuleSources, Length(ModuleSources) + 1);
+  ModuleSources[High(ModuleSources)].Name := Name;
+  ModuleSources[High(ModuleSources)].FileName := FileName;
+  ModuleSources[High(ModuleSources)].Source := Source;
+end;
+
 function PyModule(const Name: string): TPyObj;
+var
+  I: Integer;
 begin
   PyBuiltins;
-  if not NsFind(Modules, Name, Result) then
-    Result := nil;
+  if NsFind(Modules, Name, Result) then
+    Exit;
+  Result := nil;
+  for I := 0 to High(ModuleSources) do
+    if ModuleSources[I].Name = Name then
+      Exit(PyLoadModule(Name, ModuleSources[I].FileName,
+        ModuleSources[I].Source));
 end;
 
 function BuiltinClass(const Name: string): TPyObj;
@@ -1991,6 +2023,9 @@ begin
   ExecBody(AstGetField(Node, 'body'), Inner, C, C.QualName + '.');
   NsDelete(C.Dict, '__module__');
   NsDelete(C.Dict, '__qualname__');
+  { type_new: a class that defines __eq__ and not __hash__ is unhashable }
+  if NsFind(C.Dict, '__eq__', V) and not NsFind(C.Dict, '__hash__', V) then
+    NsSet(C.Dict, '__hash__', PyNone);
   { ABCMeta.__new__: the abstract methods }
   if IsABCMeta(Meta) then
   begin

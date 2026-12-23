@@ -46,7 +46,9 @@ unit Abc;
   a module named after its unit, whose base is the class of its
   ClassParent and whose metaclass is ABCMeta, so that any of them can
   register virtual subclasses; TObject is object, nil is None (for a
-  class) and an instance of nil is None. TABC is a marker base, as
+  class) and an instance of nil is None. AbcBindPascalClass makes a
+  Pascal class stand for a given model class instead (the Numbers unit
+  binds TReal to numbers.Real). TABC is a marker base, as
   before: a Pascal abstract method already stops instantiation. }
 
 {$mode objfpc}{$H+}
@@ -100,6 +102,13 @@ function PyIsInstance(Obj, ClassInfo: TPyObj): Boolean;
 function PyIsSubclass(Cls, ClassInfo: TPyObj): Boolean;
 { the model class a Pascal class stands for }
 function AbcClassOf(C: TClass): TPyObj;
+
+type
+  TAbcClassResolver = function: TPyObj;
+
+{ makes the Pascal class C stand for the model class Resolve gives,
+  such as numbers.Real for TReal of the Numbers unit }
+procedure AbcBindPascalClass(C: TClass; Resolve: TAbcClassResolver);
 
 { ---- the Pascal API ---- }
 
@@ -541,9 +550,22 @@ type
     O: TPyObj;
   end;
 
+  TBindRow = record
+    C: TClass;
+    Resolve: TAbcClassResolver;
+  end;
+
 var
   ClassRows: array of TClassRow;
   ClassRowsGeneration: Integer = -1;
+  BindRows: array of TBindRow;
+
+procedure AbcBindPascalClass(C: TClass; Resolve: TAbcClassResolver);
+begin
+  SetLength(BindRows, Length(BindRows) + 1);
+  BindRows[High(BindRows)].C := C;
+  BindRows[High(BindRows)].Resolve := Resolve;
+end;
 
 function AbcClassOf(C: TClass): TPyObj;
 var
@@ -563,6 +585,15 @@ begin
   for I := 0 to High(ClassRows) do
     if ClassRows[I].C = C then
       Exit(ClassRows[I].O);
+  for I := 0 to High(BindRows) do
+    if BindRows[I].C = C then
+    begin
+      Result := BindRows[I].Resolve();
+      SetLength(ClassRows, Length(ClassRows) + 1);
+      ClassRows[High(ClassRows)].C := C;
+      ClassRows[High(ClassRows)].O := Result;
+      Exit;
+    end;
   Base := AbcClassOf(C.ClassParent);
   Result := NewObj(okClass);
   Result.Name := C.ClassName;

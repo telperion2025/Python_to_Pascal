@@ -1418,6 +1418,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   abstract class with CPython's message; isinstance and issubclass.
   200 steps recorded from CPython 3.12. The TClass API stays as a thin
   layer, so Numbers is unchanged.
+- **numbers to solid** (2026-12-23): Numbers is now CPython 3.12's
+  Lib/numbers.py itself, embedded (numbers_source.inc) and run by the
+  PyObjects model at its first import (PyRegisterModuleSource), so the
+  tower, its docstrings, abstract methods and registrations are
+  CPython's. 222 steps recorded from CPython 3.12. TNumber ... TIntegral
+  stand for the model's classes (AbcBindPascalClass), so the earlier
+  Pascal API keeps working. PyObjects gains type_new's __hash__ = None
+  for a class defining __eq__.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
