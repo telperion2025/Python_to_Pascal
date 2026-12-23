@@ -40,11 +40,14 @@ uses
   Selectors, ServerKit, Shlex, Shutil, Signal, Smtplib, SocketServer,
   SocketX, Sqlite3, Ssl, Stat, Statistics, StreamX, StringX, Stringprep,
   Struct, Subprocess, Sys, Sysconfig, Tables, TablesText, TarFileX,
-  TelnetX, Telnetlib, Tempfile, TestKit, TextWrap, Threading, TimeIt, TimeX, Tokenize, TomlLib,
+  TclTk, TelnetX, Telnetlib, Tempfile, TestKit, TextWrap, Threading, TimeIt, TimeX,
+  TkColorChooser, TkCommonDialog, TkConstants, TkDialog, TkDnd,
+  TkFileDialog, TkFont, TkMessageBox, TkScrolledText, TkSimpleDialog,
+  TkTtk, Tkinter, Tokenize, TomlLib,
   Traceback, TypesX, Typing, UrlParser, UrlRequest, Warnings, WaveX, Weakref,
   Wsgiref, XmlEvents, XmlRpc, XmlRpcValues, XmlRpcServer, ZipApp, ZipFileX,
-  ZipImport, ZoneInfo, ImageX, MarkdownX, PlotX, RequestsX, TerminalX,
-  TorchX, WebServerX, YamlX;
+  ZipImport, ZoneInfo, ImageX, LisaLook, MarkdownX, PlotX, RequestsX,
+  TerminalX, TorchX, WebServerX, YamlX;
 
 var
   PassCount: Integer = 0;

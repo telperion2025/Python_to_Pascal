@@ -47,6 +47,10 @@ B := JsonArray([JsonInt(2)]);
 R := OpAdd(A, B);            { not OpAdd(JsonArray(..), JsonArray(..)) }
 ```
 
+Declaring the parameters `const` avoids it too: the Tkinter test on arm64 had
+the wrong second value only where both were passed by value (2026-12-23). So
+pass managed records as `const` in new units.
+
 No short-string APIs in new FPC units. FPC can use Unicode/AnsiString,
 classes, generics, exceptions, overloads, operators, defaults, dynamic
 arrays, procedural types. `RTTI` only where justified. Use FPC `SysUtils`,

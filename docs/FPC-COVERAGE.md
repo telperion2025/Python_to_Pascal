@@ -16,16 +16,16 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 14 | repo port documents complete in-scope API |
-| subset | 115 | partial repo port; documented gaps remain |
+| subset | 116 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 11 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
-| out of scope | 72 | not currently targeted |
+| out of scope | 71 | not currently targeted |
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
 | solid | 128 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 4 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| usable | 5 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -216,7 +216,7 @@ Total inventoried public module names: **212**.
 | `threading` | subset | solid | Threading | translation of threading.py over the _thread primitives (lock, RLock, _local); method targets; no settrace/setprofile or fork support | units/fpc + per-unit NOTICE/header |
 | `time` | full | solid | TimeX | timemodule.c translated: every clock with get_clock_info, sleep, struct_time, gmtime/localtime/mktime/strftime over the C library, _strptime.py; 5941 CPython goldens; see NOTICE for the changed names | units/fpc + per-unit NOTICE/header |
 | `timeit` | subset | solid | TimeIt | Timer/timeit/repeat/autorange with injectable clock; callable statements only, no CLI; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `tkinter` | out of scope | — | — | not currently targeted | curated scope |
+| `tkinter` | subset | usable | Tkinter | _tkinter and Lib/tkinter translated over the Tcl/Tk 8.6 libraries of the system: all widgets, ttk, font, the dialogs, scrolledtext, dnd; 890 steps recorded from CPython 3.12 on Linux; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `token` | full | solid | Tokenize | token.py: the token numbers, tok_name, EXACT_TOKEN_TYPES, ISTERMINAL, ISNONTERMINAL, ISEOF; checked against CPython 3.12 | units/fpc + per-unit NOTICE/header |
 | `tokenize` | subset | solid | Tokenize | generate_tokens translated from Parser/tokenizer.c in its extra-token mode, with tokenize.py's untokenize (both modes), detect_encoding, tokenize over bytes and token.py; 1264 CPython steps; no tokenize.open or command line; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tomllib` | subset | solid | TomlLib | TOML 1.0 core subset; datetimes as canonical text; Int64 | units/fpc + per-unit NOTICE/header |
