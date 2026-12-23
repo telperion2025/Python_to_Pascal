@@ -2,7 +2,7 @@
 """Generate packaging files (Makefile.fpc + PythonToPascal.lpk).
 
 Scans units/fpc/*/*.pas and units/extras/*/*.pas (excluding test
-runners and programs), maps external FPC units to their packages
+runners, programs and libraries), maps external FPC units to their packages
 by scanning the local FPC installation's unit directories, and
 writes:
 
@@ -49,9 +49,11 @@ def used_units(path):
 
 
 def is_program(path):
+    """a program or a library: no unit to compile into the package"""
     text = strip_comments_and_strings(
         path.read_text(encoding='utf-8', errors='replace'))
-    return re.search(r'^\s*program\s+\w+', text, re.I | re.M) is not None
+    return re.search(r'^\s*(program|library)\s+\w+', text,
+                     re.I | re.M) is not None
 
 
 def find_fpc_units_dir():

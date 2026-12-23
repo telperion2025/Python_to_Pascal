@@ -23,7 +23,7 @@ unit Email;
     them. MultipartConversionError is a MessageError only (not also a
     TypeError).
   - QP, BASE64 and SHORTEST are ENC_QP, ENC_BASE64 and ENC_SHORTEST (the
-    unit Base64 has the name), and None is ENC_NONE.
+    unit Base64 of FPC has the name), and None is ENC_NONE.
   - Charset.get_body_encoding returns '' for the encode_7or8bit function.
   - Header.__init__ and append take a str; AppendBytes takes bytes. A
     header_name of '' is None.
@@ -1949,7 +1949,7 @@ function AudioWhat(const Data: RawByteString): TOptStr;
 implementation
 
 uses
-  Re, Base64, SocketX, Quopri;
+  Re, Base64X, SocketX, Quopri;
 
 {$I EmailBase.inc}
 

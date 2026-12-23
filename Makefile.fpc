@@ -8,7 +8,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Asyncio/AsyncNet \
     units/fpc/Asyncio/Asyncio \
     units/fpc/Asyncio/Fibers \
-    units/fpc/Base64/Base64 \
+    units/fpc/Base64X/Base64X \
     units/fpc/BigNum/BigNum \
     units/fpc/Binascii/Binascii \
     units/fpc/Bisect/Bisect \
@@ -93,6 +93,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
     units/fpc/PPrint/PPrint \
+    units/fpc/PascalModules/PasDemoApi \
     units/fpc/PascalModules/PascalModules \
     units/fpc/PathLib/PathLib \
     units/fpc/Pickle/Pickle \
@@ -135,6 +136,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Stringprep/Stringprep \
     units/fpc/Struct/Struct \
     units/fpc/Subprocess/Subprocess \
+    units/fpc/Sys/Sys \
     units/fpc/Sysconfig/Sysconfig \
     units/fpc/Tables/Tables \
     units/fpc/TarFileX/TarFileX \
@@ -145,11 +147,14 @@ units=units/fpc/Abc/Abc \
     units/fpc/TextWrap/TextWrap \
     units/fpc/Threading/Threading \
     units/fpc/TimeIt/TimeIt \
+    units/fpc/TimeX/TimeX \
     units/fpc/Tokenize/Tokenize \
     units/fpc/TomlLib/TomlLib \
     units/fpc/Traceback/Traceback \
+    units/fpc/TypesX/TypesX \
     units/fpc/Typing/Typing \
     units/fpc/UrlParser/UrlParser \
+    units/fpc/UrlRequest/UrlRequest \
     units/fpc/Warnings/Warnings \
     units/fpc/WaveX/WaveX \
     units/fpc/Weakref/Weakref \
@@ -177,7 +182,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ArrayX \
     -Fu./units/fpc/Ast \
     -Fu./units/fpc/Asyncio \
-    -Fu./units/fpc/Base64 \
+    -Fu./units/fpc/Base64X \
     -Fu./units/fpc/BigNum \
     -Fu./units/fpc/Binascii \
     -Fu./units/fpc/Bisect \
@@ -296,6 +301,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Stringprep \
     -Fu./units/fpc/Struct \
     -Fu./units/fpc/Subprocess \
+    -Fu./units/fpc/Sys \
     -Fu./units/fpc/Sysconfig \
     -Fu./units/fpc/Tables \
     -Fu./units/fpc/TarFileX \
@@ -306,11 +312,14 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/TextWrap \
     -Fu./units/fpc/Threading \
     -Fu./units/fpc/TimeIt \
+    -Fu./units/fpc/TimeX \
     -Fu./units/fpc/Tokenize \
     -Fu./units/fpc/TomlLib \
     -Fu./units/fpc/Traceback \
+    -Fu./units/fpc/TypesX \
     -Fu./units/fpc/Typing \
     -Fu./units/fpc/UrlParser \
+    -Fu./units/fpc/UrlRequest \
     -Fu./units/fpc/Warnings \
     -Fu./units/fpc/WaveX \
     -Fu./units/fpc/Weakref \

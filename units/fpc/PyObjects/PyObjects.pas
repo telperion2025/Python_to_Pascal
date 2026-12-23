@@ -62,6 +62,20 @@ unit PyObjects;
   their __origin__; PyCurrentModule is the module being run (or the
   module PyEval evaluates in).
 
+  For TypesX: PyTypeOf gives every kind of object its class (function,
+  code, method, module, the descriptors, mappingproxy, GenericAlias,
+  UnionType, ...), and PyKindClass the classes that are no names of the
+  builtins; a class whose __init__ is written in Pascal can be called and
+  used as a decorator, as can a built-in class that has a constructor
+  (Native), and so can a built-in method that has one; an instance whose
+  class has a __get__ written in Pascal is a descriptor; a mappingproxy
+  made of a dict (Func) shows what the dict has now; code objects have
+  co_flags and the counts of their arguments.
+  The attributes of those classes are recorded too (pyobjects_kinds.inc,
+  written by src/typesx_goldens.py), and an object of one of them finds
+  them there; a getset descriptor the model has no value for is no
+  attribute of an object.
+
   The built-in module, classes, functions and methods come from a table
   recorded from CPython 3.12 (pyobjects_builtins.inc, written by
   src/inspect_goldens.py) with their __text_signature__; built-in
@@ -137,7 +151,8 @@ type
                                   None, its repr names the class }
     Callable: Boolean;          { an instance whose class has __call__ }
     Node: TJsonValue;           { the Ast of a def or lambda }
-    Native: TPyNativeFunc;      { a function written in Pascal, or nil }
+    Native: TPyNativeFunc;      { a function written in Pascal, or nil;
+                                  a built-in class's constructor }
     { the state of an ABC (_abc_registry, _abc_cache,
       _abc_negative_cache, _abc_negative_cache_version), made at its
       first use; see the Abc unit }
@@ -202,6 +217,13 @@ function PyHasAttr(Obj: TPyObj; const Name: string): Boolean;
 { object.__new__(Cls) }
 function PyNewInstance(Cls: TPyObj): TPyObj;
 function PyTypeOf(Obj: TPyObj): TPyObj;
+{ type(...) of an object the builtins have no name for, by its __name__:
+  'function', 'method', 'generator', 'UnionType', ... }
+function PyKindClass(const Name: string): TPyObj;
+{ tp_name of a class: what messages call it }
+function PyTpName(Cls: TPyObj): string;
+{ the builtin NotImplemented }
+function PyNotImplemented: TPyObj;
 function PyCallable(Obj: TPyObj): Boolean;
 function PyRepr(Obj: TPyObj): string;
 { type.mro(Cls), by C3 linearization }
@@ -215,7 +237,8 @@ function PySubclasses(Cls: TPyObj): TPyObjArray;
   It is made each time the built-ins are. }
 procedure PyRegisterNative(const Owner, DefSource: string;
   Func: TPyNativeFunc);
-{ calls F, a function written in Pascal or a method bound to one }
+{ calls F: a function written in Pascal, a method bound to one, a partial
+  of one, or a class with a constructor or an __init__ written in Pascal }
 function PyCall(F: TPyObj; const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 function PyIsNative(F: TPyObj): Boolean;
@@ -318,16 +341,24 @@ end;
 
 { hasattr(type(object), "__get__") and hasattr(tp, "__set__") }
 function TypeHasGet(O: TPyObj): Boolean;
+var
+  V: TPyObj;
 begin
   Result := O.Kind in [okFunction, okMethodDescriptor,
     okClassMethodDescriptor, okWrapperDescriptor, okStaticMethod,
     okClassMethod, okProperty, okGetSetDescriptor, okMemberDescriptor,
     okMethod];
+  if O.Kind = okInstance then
+    Result := MroLookup(O.Cls, '__get__', V);
 end;
 
 function TypeHasSet(O: TPyObj): Boolean;
+var
+  V: TPyObj;
 begin
   Result := O.Kind in [okProperty, okGetSetDescriptor, okMemberDescriptor];
+  if O.Kind = okInstance then
+    Result := MroLookup(O.Cls, '__set__', V);
 end;
 
 type
@@ -336,6 +367,7 @@ type
   end;
 
 {$I pyobjects_builtins.inc}
+{$I pyobjects_kinds.inc}
 
 const
   PARTIAL_DOC = 'partial(func, *args, **keywords) - new function with ' +
@@ -348,6 +380,9 @@ var
   ObjectCls, TypeCls: TPyObj;
   { type(None), which is not a name of the builtins }
   NoneTypeCls: TPyObj;
+  { the other classes that are not }
+  KindClasses: TPyNamespace;
+  NotImplementedObj: TPyObj;
 
 { V[Key], None when V is not an object or has no such key }
 function JGet(const V: TJsonValue; const Key: string): TJsonValue;
@@ -567,6 +602,15 @@ begin
     Result := O.ModuleName + '.' + O.QualName;
 end;
 
+function PyTpName(Cls: TPyObj): string;
+begin
+  { a built-in class of another module: its tp_name has the module }
+  if Cls.Builtin and (Cls.ModuleName <> 'builtins') then
+    Result := Cls.ModuleName + '.' + Cls.Name
+  else
+    Result := Cls.Name;
+end;
+
 function TPyObj.TypeName: string;
 begin
   case Kind of
@@ -585,12 +629,7 @@ begin
         Result := 'type'
       else
         Result := MetaClass.Name;
-    okInstance:
-      { a built-in class of another module: its tp_name has the module }
-      if Cls.Builtin and (Cls.ModuleName <> 'builtins') then
-        Result := Cls.ModuleName + '.' + Cls.Name
-      else
-        Result := Cls.Name;
+    okInstance: Result := PyTpName(Cls);
     okFunction: Result := 'function';
     okCode: Result := 'code';
     okMethod: Result := 'method';
@@ -606,8 +645,8 @@ begin
     okStaticMethod: Result := 'staticmethod';
     okClassMethod: Result := 'classmethod';
     okTyping: Result := Name;
-    okGenericAlias: Result := 'GenericAlias';
-    okUnion: Result := 'UnionType';
+    okGenericAlias: Result := 'types.GenericAlias';
+    okUnion: Result := 'types.UnionType';
     okMappingProxy: Result := 'mappingproxy';
     okWraps: Result := 'partial';
   end;
@@ -622,6 +661,20 @@ begin
   for I := 0 to High(NS.Names) do
     AddStr(Parts, PythonReprStr(NS.Names[I]) + ': ' + PyRepr(NS.Objs[I]));
   Result := '{' + JoinStr(Parts, ', ') + '}';
+end;
+
+{ method_repr of Objects/classobject.c }
+function MethodFuncName(Func: TPyObj): string;
+var
+  N: TPyObj;
+begin
+  N := PyGetAttrDef(Func, '__qualname__', nil);
+  if N = nil then
+    N := PyGetAttrDef(Func, '__name__', nil);
+  if (N <> nil) and IsStrObj(N) then
+    Result := N.Value.StringValue
+  else
+    Result := '?';
 end;
 
 function TPyObj.Repr: string;
@@ -653,16 +706,22 @@ begin
     okModule:
       if Builtin then
         Result := Format('<module %s (built-in)>', [PythonReprStr(Name)])
+      else if FileName = '' then
+        Result := Format('<module %s>', [PythonReprStr(Name)])
       else
         Result := Format('<module %s from %s>', [PythonReprStr(Name),
           PythonReprStr(FileName)]);
     okClass: Result := Format('<class ''%s''>', [ModuleQual(Self)]);
-    okInstance: Result := Format('<%s object at 0x?>', [ModuleQual(Cls)]);
+    okInstance:
+      if Self = NotImplementedObj then
+        Result := 'NotImplemented'
+      else
+        Result := Format('<%s object at 0x?>', [ModuleQual(Cls)]);
     okFunction: Result := Format('<function %s at 0x?>', [QualName]);
     okCode: Result := Format('<code object %s at 0x?, file "%s", line %d>',
       [Name, FileName, FirstLineno]);
     okMethod: Result := Format('<bound method %s of %s>',
-      [PyGetAttr(Func, '__qualname__').Value.StringValue, PyRepr(SelfObj)]);
+      [MethodFuncName(Func), PyRepr(SelfObj)]);
     okBuiltin:
       if (SelfObj = nil) or (SelfObj.Kind = okModule) then
         Result := Format('<built-in function %s>', [Name])
@@ -670,18 +729,20 @@ begin
         Result := Format('<built-in method %s of %s object at 0x?>',
           [Name, SelfObj.TypeName]);
     okMethodDescriptor, okClassMethodDescriptor:
-      Result := Format('<method ''%s'' of ''%s'' objects>', [Name, Cls.Name]);
+      Result := Format('<method ''%s'' of ''%s'' objects>',
+        [Name, PyTpName(Cls)]);
     okWrapperDescriptor:
       Result := Format('<slot wrapper ''%s'' of ''%s'' objects>',
-        [Name, Cls.Name]);
+        [Name, PyTpName(Cls)]);
     okMethodWrapper:
       Result := Format('<method-wrapper ''%s'' of %s object at 0x?>',
         [Name, SelfObj.TypeName]);
     okGetSetDescriptor:
       Result := Format('<attribute ''%s'' of ''%s'' objects>',
-        [Name, Cls.Name]);
+        [Name, PyTpName(Cls)]);
     okMemberDescriptor:
-      Result := Format('<member ''%s'' of ''%s'' objects>', [Name, Cls.Name]);
+      Result := Format('<member ''%s'' of ''%s'' objects>',
+        [Name, PyTpName(Cls)]);
     okPartial, okWraps:
       begin
         Parts := nil;
@@ -696,7 +757,11 @@ begin
     okStaticMethod: Result := '<staticmethod(' + PyRepr(Func) + ')>';
     okClassMethod: Result := '<classmethod(' + PyRepr(Func) + ')>';
     okTyping, okGenericAlias, okUnion: Result := Text;
-    okMappingProxy: Result := 'mappingproxy(' + DictRepr(Dict) + ')';
+    okMappingProxy:
+      if Func <> nil then
+        Result := 'mappingproxy(' + PyRepr(Func) + ')'
+      else
+        Result := 'mappingproxy(' + DictRepr(Dict) + ')';
   end;
 end;
 
@@ -708,7 +773,7 @@ begin
     Exit('None');
   { a __repr__ written in Pascal }
   if (Obj.Kind = okInstance) and MroLookup(Obj.Cls, '__repr__', V) and
-    (V.Kind = okFunction) and Assigned(V.Native) then
+    PyIsNative(V) then
   begin
     R := V.Native(TPyObjArray.Create(Obj), Default(TPyNamespace));
     Exit(R.Value.StringValue);
@@ -735,6 +800,8 @@ begin
   BuiltinsMod := nil;
   ObjectCls := nil;
   TypeCls := nil;
+  KindClasses := Default(TPyNamespace);
+  NotImplementedObj := nil;
   CurrentModule := nil;
   Inc(Generation);
 end;
@@ -795,6 +862,83 @@ procedure MakeNatives; forward;
 
 function SourceRegistered(const Name: string): Boolean; forward;
 
+{ puts the descriptor Name of a built-in class into its __dict__; Kind is
+  the __name__ of the descriptor's type }
+procedure AddMember(Owner: TPyObj; const Name, Kind, TextSig: string);
+var
+  O: TPyObj;
+begin
+  if Kind = 'NoneType' then
+  begin
+    { an attribute that is None, such as list.__hash__ }
+    NsSet(Owner.Dict, Name, PyNone);
+    Exit;
+  end;
+  if Kind = 'method_descriptor' then
+    O := NewObj(okMethodDescriptor)
+  else if Kind = 'classmethod_descriptor' then
+    O := NewObj(okClassMethodDescriptor)
+  else if Kind = 'wrapper_descriptor' then
+    O := NewObj(okWrapperDescriptor)
+  else if Kind = 'builtin_function_or_method' then
+  begin
+    O := NewObj(okBuiltin);
+    O.SelfObj := Owner;
+  end
+  else if Kind = 'staticmethod' then
+  begin
+    { a staticmethod of a built-in function, as getattr gives it }
+    O := NewObj(okBuiltin);
+    O.SelfObj := Owner;
+    O.StaticSelf := True;
+  end
+  else if Kind = 'getset_descriptor' then
+    O := NewObj(okGetSetDescriptor)
+  else
+    O := NewObj(okMemberDescriptor);
+  O.Name := Name;
+  O.QualName := Owner.Name + '.' + Name;
+  O.ModuleName := 'builtins';
+  O.Cls := Owner;
+  O.TextSig := TextSig;
+  NsSet(Owner.Dict, Name, O);
+end;
+
+{ the classes that are no names of the builtins }
+procedure MakeKindClasses;
+var
+  I, P: Integer;
+  Row: TBuiltinRow;
+  C: TPyObj;
+begin
+  NsSet(KindClasses, 'NoneType', NoneTypeCls);
+  for I := 0 to High(KIND_ROWS) do
+  begin
+    Row := KIND_ROWS[I];
+    if Row.Kind = 'class' then
+    begin
+      if NsFind(KindClasses, Row.Path, C) then
+        Continue;
+      { Bases is the module of the class }
+      C := NewClass(Row.Path, Row.Path, Row.Bases);
+      C.Builtin := True;
+      C.TextSig := Row.TextSig;
+      C.Bases := TPyObjArray.Create(ObjectCls);
+      NsSet(KindClasses, Row.Path, C);
+    end
+    else
+    begin
+      P := Pos('.', Row.Path);
+      NsFind(KindClasses, Copy(Row.Path, 1, P - 1), C);
+      AddMember(C, Copy(Row.Path, P + 1, MaxInt), Row.Kind, Row.TextSig);
+    end;
+  end;
+  NotImplementedObj := NewObj(okInstance);
+  NsFind(KindClasses, 'NotImplementedType', NotImplementedObj.Cls);
+  NsSet(BuiltinsMod.Dict, 'NotImplemented', NotImplementedObj);
+  NsSet(BuiltinsMod.Dict, 'Ellipsis', PyData(AstLiteralEval('...')));
+end;
+
 procedure MakeBuiltins;
 var
   I, P, J: Integer;
@@ -833,6 +977,7 @@ begin
   NoneTypeCls := NewClass('NoneType', 'NoneType', 'builtins');
   NoneTypeCls.Builtin := True;
   NoneTypeCls.Bases := TPyObjArray.Create(ObjectCls);
+  MakeKindClasses;
   for I := 0 to High(BUILTIN_ROWS) do
   begin
     Row := BUILTIN_ROWS[I];
@@ -844,45 +989,12 @@ begin
         if NsFind(BuiltinsMod.Dict, BaseNames[J], O) then
           AddObj(C.Bases, O);
     end
-    else if Row.Kind = 'NoneType' then
-    begin
-      { an attribute that is None, such as list.__hash__ }
-      P := Pos('.', Row.Path);
-      NsFind(BuiltinsMod.Dict, Copy(Row.Path, 1, P - 1), Owner);
-      NsSet(Owner.Dict, Copy(Row.Path, P + 1, MaxInt), PyNone);
-    end
     else if Row.Kind <> 'function' then
     begin
       P := Pos('.', Row.Path);
       NsFind(BuiltinsMod.Dict, Copy(Row.Path, 1, P - 1), Owner);
-      if Row.Kind = 'method_descriptor' then
-        O := NewObj(okMethodDescriptor)
-      else if Row.Kind = 'classmethod_descriptor' then
-        O := NewObj(okClassMethodDescriptor)
-      else if Row.Kind = 'wrapper_descriptor' then
-        O := NewObj(okWrapperDescriptor)
-      else if Row.Kind = 'builtin_function_or_method' then
-      begin
-        O := NewObj(okBuiltin);
-        O.SelfObj := Owner;
-      end
-      else if Row.Kind = 'staticmethod' then
-      begin
-        { a staticmethod of a built-in function, as getattr gives it }
-        O := NewObj(okBuiltin);
-        O.SelfObj := Owner;
-        O.StaticSelf := True;
-      end
-      else if Row.Kind = 'getset_descriptor' then
-        O := NewObj(okGetSetDescriptor)
-      else
-        O := NewObj(okMemberDescriptor);
-      O.Name := Copy(Row.Path, P + 1, MaxInt);
-      O.QualName := Owner.Name + '.' + O.Name;
-      O.ModuleName := 'builtins';
-      O.Cls := Owner;
-      O.TextSig := Row.TextSig;
-      NsSet(Owner.Dict, O.Name, O);
+      AddMember(Owner, Copy(Row.Path, P + 1, MaxInt), Row.Kind,
+        Row.TextSig);
     end;
   end;
   { the modelled standard modules }
@@ -1004,8 +1116,20 @@ begin
     PyBuiltins;
     Exit(NoneTypeCls);
   end;
-  if not NsFind(PyBuiltins.Dict, Name, Result) then
+  if not NsFind(PyBuiltins.Dict, Name, Result) and
+    not NsFind(KindClasses, Name, Result) then
     Result := ObjectCls;
+end;
+
+function PyKindClass(const Name: string): TPyObj;
+begin
+  Result := BuiltinClass(Name);
+end;
+
+function PyNotImplemented: TPyObj;
+begin
+  PyBuiltins;
+  Result := NotImplementedObj;
 end;
 
 { ---- C3 linearization (type.mro) ---- }
@@ -1015,10 +1139,17 @@ var
   Seqs: array of TPyObjArray;
   I, J, K: Integer;
   Cand: TPyObj;
+  Left: TPyObjArray;
+  Msg: string;
   Found, InTail: Boolean;
 begin
   Result := nil;
   AddObj(Result, Cls);
+  { mro_check_duplicates }
+  for I := 1 to High(Cls.Bases) do
+    for J := 0 to I - 1 do
+      if Cls.Bases[I] = Cls.Bases[J] then
+        raise TypeErr('duplicate base class ' + Cls.Bases[I].Name);
   Seqs := nil;
   for I := 0 to High(Cls.Bases) do
   begin
@@ -1051,7 +1182,21 @@ begin
       Cand := nil;
     end;
     if Cand = nil then
-      raise TypeErr('Cannot create a consistent method resolution order (MRO)');
+    begin
+      { set_mro_error: the first class of each list that is left }
+      Left := nil;
+      Msg := '';
+      for I := 0 to High(Seqs) do
+        if (Length(Seqs[I]) > 0) and not InObjs(Left, Seqs[I][0]) then
+        begin
+          AddObj(Left, Seqs[I][0]);
+          if Msg <> '' then
+            Msg := Msg + ',';
+          Msg := Msg + ' ' + Seqs[I][0].Name;
+        end;
+      raise TypeErr('Cannot create a consistent method resolution' + #10 +
+        'order (MRO) for bases' + Msg);
+    end;
     AddObj(Result, Cand);
     for I := 0 to High(Seqs) do
       if (Length(Seqs[I]) > 0) and (Seqs[I][0] = Cand) then
@@ -1084,8 +1229,14 @@ begin
     okClassMethod: Result := BuiltinClass('classmethod');
     okPartial:
       Result := PyGetAttr(PyModule('functools'), 'partial');
+    okGenericAlias: Result := BuiltinClass('GenericAlias');
+    okUnion: Result := BuiltinClass('UnionType');
   else
-    Result := ObjectCls;
+    { ObjectCls for the forms of typing }
+    if Obj.Kind in [okTyping, okWraps] then
+      Result := ObjectCls
+    else
+      Result := BuiltinClass(Obj.TypeName);
   end;
 end;
 
@@ -1119,12 +1270,13 @@ begin
   Result.SelfObj := SelfObj;
   Result.TextSig := Desc.TextSig;
   Result.Cls := Desc.Cls;
+  Result.Native := Desc.Native;
 end;
 
 { descriptor.__get__(instance, owner); Instance nil for a class access }
 function DescriptorGet(V, Instance, Owner: TPyObj): TPyObj;
 var
-  W: TPyObj;
+  W, Inst: TPyObj;
 begin
   Result := V;
   case V.Kind of
@@ -1151,7 +1303,23 @@ begin
         W.SelfObj := Instance;
         W.Cls := V.Cls;
         W.TextSig := V.TextSig;
+        W.Native := V.Native;
         Result := W;
+      end;
+    okGetSetDescriptor, okMemberDescriptor:
+      { one whose getter is written in Pascal }
+      if (Instance <> nil) and Assigned(V.Native) then
+        Result := V.Native(TPyObjArray.Create(Instance),
+          Default(TPyNamespace));
+    okInstance:
+      { a descriptor whose __get__ is written in Pascal }
+      if MroLookup(V.Cls, '__get__', W) and PyIsNative(W) then
+      begin
+        Inst := Instance;
+        if Inst = nil then
+          Inst := PyNone;
+        Result := PyCall(W, TPyObjArray.Create(V, Inst, Owner),
+          Default(TPyNamespace));
       end;
   end;
 end;
@@ -1170,16 +1338,30 @@ begin
 end;
 
 function TryGetAttr(Obj: TPyObj; const Name: string; out R: TPyObj): Boolean;
+const
+  { attr_exceptions of Objects/genericaliasobject.c }
+  GA_ATTR_EXCEPTIONS: array of string = ('__class__', '__origin__',
+    '__args__', '__unpacked__', '__parameters__',
+    '__typing_unpacked_tuple_args__', '__mro_entries__', '__reduce_ex__',
+    '__reduce__', '__copy__', '__deepcopy__');
 var
   V, C: TPyObj;
 begin
   R := nil;
   Result := True;
+  if (Name = '__class__') and not (Obj.Kind in [okTyping, okWraps]) then
+  begin
+    R := PyTypeOf(Obj);
+    Exit;
+  end;
   case Obj.Kind of
     okModule:
       begin
         if Name = '__name__' then
-          Exit(TryGetAttr(PyStr(Obj.Name), '', R) or True)
+        begin
+          R := PyStr(Obj.Name);
+          Exit;
+        end
         else if NsFind(Obj.Dict, Name, R) then
           Exit(True);
         if Name = '__doc__' then
@@ -1243,6 +1425,11 @@ begin
         end;
         if (Obj.Kind = okInstance) and NsFind(Obj.Dict, Name, R) then
           Exit;
+        if (Obj.Kind = okInstance) and (Name = '__dict__') then
+        begin
+          R := PyDictOf(Obj.Dict);
+          Exit;
+        end;
         if (Name = '__doc__') or (Name = '__module__') then
           Exit(TryGetAttr(C, Name, R));
         if MroLookup(C, Name, V) then
@@ -1258,7 +1445,12 @@ begin
         else if Name = '__qualname__' then
           R := PyStr(Obj.QualName)
         else if Name = '__module__' then
-          R := PyStr(Obj.ModuleName)
+        begin
+          if Obj.ModuleName = '' then
+            R := PyNone
+          else
+            R := PyStr(Obj.ModuleName);
+        end
         else if Name = '__doc__' then
         begin
           R := Obj.Doc;
@@ -1357,13 +1549,24 @@ begin
         else if Name = 'co_filename' then
           R := PyStr(Obj.FileName)
         else if Name = 'co_name' then
-          R := PyStr(Obj.Name);
+          R := PyStr(Obj.Name)
+        else if Name = 'co_qualname' then
+          R := PyStr(Obj.QualName)
+        else if Name = 'co_flags' then
+          R := PyData(JsonInt(Obj.Flags))
+        else if Name = 'co_argcount' then
+          R := PyData(JsonInt(Obj.ArgCount))
+        else if Name = 'co_posonlyargcount' then
+          R := PyData(JsonInt(Obj.PosOnlyCount))
+        else if Name = 'co_kwonlyargcount' then
+          R := PyData(JsonInt(Obj.KwOnlyCount));
         if R <> nil then
           Exit;
       end;
     okTyping, okGenericAlias, okUnion:
       begin
-        if Name = '__module__' then
+        if (Name = '__module__') and ((Obj.Kind <> okGenericAlias) or
+          (Obj.Func = nil)) then
           R := PyStr(Obj.ModuleName)
         else if (Name = '__origin__') and (Obj.Func <> nil) then
           R := Obj.Func
@@ -1375,10 +1578,30 @@ begin
           (Obj.TypingForm <> 'special') then
           R := PyTupleOf(Obj.Params)
         else if (Obj.TypingForm = 'annotated') and (Name = '__metadata__') then
-          R := PyTupleOf(Obj.Metadata);
+          R := PyTupleOf(Obj.Metadata)
+        { ga_getattro: the other attributes are the origin's }
+        else if (Obj.Kind = okGenericAlias) and (Obj.Func <> nil) and
+          not InStrs(GA_ATTR_EXCEPTIONS, Name) then
+        begin
+          R := PyGetAttr(Obj.Func, Name);
+          Exit;
+        end;
         if R <> nil then
           Exit;
       end;
+  end;
+  { the attributes of the object's class }
+  if not (Obj.Kind in [okClass, okTyping, okWraps]) then
+  begin
+    C := PyTypeOf(Obj);
+    if MroLookup(C, Name, V) then
+    begin
+      R := DescriptorGet(V, Obj, C);
+      Result := not (R.Kind in [okGetSetDescriptor, okMemberDescriptor]);
+      if not Result then
+        R := nil;
+      Exit;
+    end;
   end;
   Result := False;
 end;
@@ -1655,6 +1878,34 @@ begin
     okPartial, okProperty];
 end;
 
+{ the class C has object's __new__ and __init__ }
+function HasObjectNew(C: TPyObj): Boolean;
+var
+  V: TPyObj;
+begin
+  Result := MroLookup(C, '__new__', V) and (V.SelfObj = ObjectCls) and
+    MroLookup(C, '__init__', V) and (V.Cls = ObjectCls);
+end;
+
+{ a built-in class whose tp_new is NULL, such as generator }
+function HasNoNew(C: TPyObj): Boolean;
+var
+  V: TPyObj;
+begin
+  Result := C.Builtin and InObjs(KindClasses.Objs, C) and
+    not NsFind(C.Dict, '__new__', V);
+end;
+
+{ calling the class C runs a constructor or an __init__ written in Pascal }
+function HasNativeInit(C: TPyObj): Boolean;
+var
+  V: TPyObj;
+begin
+  Result := Assigned(C.Native) or (MroLookup(C, '__init__', V) and
+    PyIsNative(V) and MroLookup(C, '__new__', V) and
+    not IsPythonCallable(V));
+end;
+
 function EvalCall(const Node: TJsonValue; const Scope: TScope): TPyObj;
 var
   KwNs: TPyNamespace;
@@ -1693,6 +1944,18 @@ begin
     Result.Name := 'wraps()';
     Result.Func := Args[0];
     Exit;
+  end;
+  if IsClass(F) and HasNoNew(F) then
+    raise TypeErr(Format('cannot create ''%s'' instances', [PyTpName(F)]));
+  { a built-in class with a constructor, or one whose __init__ is written
+    in Pascal }
+  if IsClass(F) and HasNativeInit(F) then
+  begin
+    KwNs := Default(TPyNamespace);
+    for I := 0 to High(Kws.Items) do
+      NsSet(KwNs, AstGetField(Kws.Items[I], 'arg').StringValue,
+        EvalNode(AstGetField(Kws.Items[I], 'value'), Scope));
+    Exit(PyCall(F, Args, KwNs));
   end;
   { an instance whose class has a __call__ written in Pascal }
   if (F.Kind = okInstance) and MroLookup(F.Cls, '__call__', V) and
@@ -1734,6 +1997,8 @@ begin
     MroLookup(F, '__init__', V) and not IsPythonCallable(V) and
     MroLookup(F, '__new__', V) and not IsPythonCallable(V) then
     Exit(PyNewInstance(F));
+  if IsClass(F) and HasObjectNew(F) then
+    raise TypeErr(F.Name + '() takes no arguments');
   if PyIsNative(F) then
   begin
     KwNs := Default(TPyNamespace);
@@ -2040,6 +2305,7 @@ begin
         Scope));
     F.Doc := DocstringOf(Body);
   end;
+  Code.Doc := F.Doc;
   F.Annotations := PyDictOf(Anns);
   Result := F;
 end;
@@ -2121,6 +2387,15 @@ begin
   end
   else
   begin
+    V := PyGetAttrDef(Wrapped, '__module__', nil);
+    if IsStrObj(V) then
+      Wrapper.ModuleName := V.Value.StringValue;
+    V := PyGetAttrDef(Wrapped, '__name__', nil);
+    if IsStrObj(V) then
+      Wrapper.Name := V.Value.StringValue;
+    V := PyGetAttrDef(Wrapped, '__qualname__', nil);
+    if IsStrObj(V) then
+      Wrapper.QualName := V.Value.StringValue;
     V := PyGetAttrDef(Wrapped, '__doc__', nil);
     Wrapper.Doc := V;
   end;
@@ -2185,7 +2460,7 @@ begin
     R.Func := F;
     Exit(R);
   end;
-  if PyIsNative(Dec) then
+  if PyIsNative(Dec) or (IsClass(Dec) and HasNativeInit(Dec)) then
     Exit(PyCall(Dec, TPyObjArray.Create(F), Default(TPyNamespace)));
   if (Dec.Kind = okWraps) and (Dec.Name = 'wraps()') then
   begin
@@ -2203,11 +2478,16 @@ procedure ExecBody(const Body: TJsonValue; const Scope: TScope;
   Target: TPyObj; const QualPrefix: string); forward;
 
 function IsAbstractValue(V: TPyObj): Boolean;
+var
+  A: TPyObj;
 begin
   case V.Kind of
     okFunction: Result := V.IsAbstractMethod;
     okStaticMethod, okClassMethod, okProperty:
       Result := V.Func.IsAbstractMethod;
+    okInstance:
+      Result := NsFind(V.Dict, '__isabstractmethod__', A) and
+        (A.Kind = okData) and (A.Value.Kind = jkBool) and A.Value.BoolValue;
   else
     Result := False;
   end;
@@ -2750,35 +3030,59 @@ end;
 
 function PyIsNative(F: TPyObj): Boolean;
 begin
-  Result := ((F.Kind = okFunction) and Assigned(F.Native)) or
-    ((F.Kind in [okMethod, okPartial]) and (F.Func.Kind = okFunction) and
-    Assigned(F.Func.Native));
+  if F.Kind in [okMethod, okPartial] then
+    Exit(PyIsNative(F.Func));
+  Result := (F.Kind in [okFunction, okBuiltin, okMethodDescriptor,
+    okWrapperDescriptor, okMethodWrapper]) and Assigned(F.Native);
 end;
 
 function PyCall(F: TPyObj; const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 var
-  A: TPyObjArray;
   Kw: TPyNamespace;
   I: Integer;
+  Init: TPyObj;
 begin
-  if (F.Kind = okFunction) and Assigned(F.Native) then
-    Exit(F.Native(Args, Kwargs));
-  if (F.Kind = okMethod) and (F.Func.Kind = okFunction) and
-    Assigned(F.Func.Native) then
+  if (F.Kind in [okFunction, okBuiltin, okMethodDescriptor,
+    okWrapperDescriptor, okMethodWrapper]) and Assigned(F.Native) then
   begin
-    A := Concat(TPyObjArray.Create(F.SelfObj), Args);
-    Exit(F.Func.Native(A, Kwargs));
+    { a bound method of a built-in class: its self first }
+    if (F.Kind in [okBuiltin, okMethodWrapper]) and (F.Cls <> nil) then
+      Exit(F.Native(Concat(TPyObjArray.Create(F.SelfObj), Args), Kwargs));
+    Exit(F.Native(Args, Kwargs));
   end;
+  if (F.Kind = okMethod) and PyIsNative(F.Func) then
+    Exit(PyCall(F.Func, Concat(TPyObjArray.Create(F.SelfObj), Args),
+      Kwargs));
   { functools.partial of one: its arguments first, its keywords updated }
-  if (F.Kind = okPartial) and (F.Func.Kind = okFunction) and
-    Assigned(F.Func.Native) then
+  if (F.Kind = okPartial) and PyIsNative(F.Func) then
   begin
     Kw.Names := Copy(F.Keywords.Names);
     Kw.Objs := Copy(F.Keywords.Objs);
     for I := 0 to High(Kwargs.Names) do
       NsSet(Kw, Kwargs.Names[I], Kwargs.Objs[I]);
-    Exit(F.Func.Native(Concat(F.Items, Args), Kw));
+    Exit(PyCall(F.Func, Concat(F.Items, Args), Kw));
+  end;
+  if IsClass(F) then
+  begin
+    if HasNoNew(F) then
+      raise TypeErr(Format('cannot create ''%s'' instances',
+        [PyTpName(F)]));
+    if Assigned(F.Native) then
+      Exit(F.Native(Args, Kwargs));
+    { type.__call__ }
+    if HasNativeInit(F) and MroLookup(F, '__init__', Init) then
+    begin
+      Result := PyNewInstance(F);
+      PyCall(Init, Concat(TPyObjArray.Create(Result), Args), Kwargs);
+      Exit;
+    end;
+    if HasObjectNew(F) then
+    begin
+      if (Length(Args) > 0) or (Length(Kwargs.Names) > 0) then
+        raise TypeErr(F.Name + '() takes no arguments');
+      Exit(PyNewInstance(F));
+    end;
   end;
   raise EPyObjectsError.CreateFmt('the model cannot call %s', [PyRepr(F)]);
 end;

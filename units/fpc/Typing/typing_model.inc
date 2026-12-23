@@ -492,6 +492,9 @@ end;
 
 { ga_repr of Objects/genericaliasobject.c }
 function GaItemRepr(O: TPyObj): string;
+var
+  Parts: TStringArray;
+  I: Integer;
 begin
   if IsEllipsis(O) then
     Exit('...');
@@ -502,6 +505,20 @@ begin
     if O.ModuleName = 'builtins' then
       Exit(O.QualName);
     Exit(O.ModuleName + '.' + O.QualName);
+  end;
+  if O.Kind in [okFunction, okBuiltin] then
+  begin
+    if (O.ModuleName = '') or (O.ModuleName = 'builtins') then
+      Exit(O.QualName);
+    Exit(O.ModuleName + '.' + O.QualName);
+  end;
+  { ga_repr_items_list }
+  if (O.Kind = okTuple) and O.IsList then
+  begin
+    Parts := nil;
+    for I := 0 to High(O.Items) do
+      AddStr(Parts, GaItemRepr(O.Items[I]));
+    Exit('[' + JoinStr(Parts, ', ') + ']');
   end;
   Result := PyRepr(O);
 end;
@@ -1863,7 +1880,7 @@ end;
 procedure TypingAfterLoad(M: TPyObj);
 var
   Abc, B: TPyObj;
-  Types, ABCMeta, Check: TPyObj;
+  ABCMeta, Check: TPyObj;
 begin
   TyMod := M;
   TyGeneration := PyObjectsGeneration;
@@ -2019,14 +2036,7 @@ begin
   NsSet(NewTypeCls.Dict, '__call__', MethodNative(NewTypeCls,
     'def __call__(self, x):' + #10 + '    pass' + #10, @NewTypeCall_));
   { types.UnionType }
-  Types := PyModule('types');
-  if (Types <> nil) and NsFind(Types.Dict, 'UnionType', UnionTypeCls) then
-  else
-  begin
-    UnionTypeCls := PyNewClass('UnionType', nil, Default(TPyNamespace),
-      'types', nil);
-    UnionTypeCls.Builtin := True;
-  end;
+  UnionTypeCls := PyKindClass('UnionType');
   NsSet(M.Dict, 'TYPE_CHECKING', PyData(JsonBool(False)));
   { Some unconstrained type variables, and AnyStr }
   NewTypeVar(M, 'T', nil, False, False, nil);
@@ -2071,6 +2081,15 @@ end;
 function TypingGetTypeHints(Obj: TPyObj; IncludeExtras: Boolean): TPyObj;
 begin
   Result := TyGetTypeHints(Obj, IncludeExtras);
+end;
+
+function TypingGenericAlias(Origin, Args: TPyObj): TPyObj;
+begin
+  TyEnsure;
+  if IsTupleObj(Args) then
+    Result := GANew(Origin, SeqItems(Args))
+  else
+    Result := GANew(Origin, TPyObjArray.Create(Args));
 end;
 
 function TypingEq(A, B: TPyObj): Boolean;
