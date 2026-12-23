@@ -4465,11 +4465,13 @@ var
 begin
   if Disabled then
     Exit(False);
-  for I := 0 to High(FCacheLevels) do
-    if FCacheLevels[I] = ALevel then
-      Exit(FCacheValues[I]);
+  { CPython reads the cache without the lock, because its interpreter lock
+    makes that safe. Here another thread may be growing the arrays. }
   AcquireLock;
   try
+    for I := 0 to High(FCacheLevels) do
+      if FCacheLevels[I] = ALevel then
+        Exit(FCacheValues[I]);
     if Manager.Disable >= ALevel then
       Result := False
     else

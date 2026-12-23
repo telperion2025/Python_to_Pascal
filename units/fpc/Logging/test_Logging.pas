@@ -1091,6 +1091,71 @@ begin
     L.Info('t%d', [I]);
 end;
 
+type
+  { Asks for the level at the moment when the cache is empty. Once a thread
+    saw an entry that another had only half made, and lost a line. }
+  TLevelThread = class(TThread)
+    L: TLogLogger;
+    procedure Execute; override;
+  end;
+
+const
+  CACHE_ROUNDS = 20000;
+
+var
+  CacheReady: LongInt = 0;
+  CacheRound: LongInt = 0;
+  CacheWrong: LongInt = 0;
+
+procedure TLevelThread.Execute;
+var
+  Round: Integer;
+begin
+  for Round := 1 to CACHE_ROUNDS do
+  begin
+    InterlockedIncrement(CacheReady);
+    while InterlockedExchangeAdd(CacheRound, 0) < Round do
+      ThreadSwitch;
+    try
+      if not L.IsEnabledFor(LOG_INFO) then
+        InterlockedIncrement(CacheWrong);
+    except
+      InterlockedIncrement(CacheWrong);
+    end;
+  end;
+end;
+
+procedure TestCacheThreads;
+var
+  L: TLogLogger;
+  T: array[0..2] of TLevelThread;
+  I, Round: Integer;
+begin
+  LogResetForTests;
+  L := LogGetLogger('cache');
+  for I := 0 to High(T) do
+  begin
+    T[I] := TLevelThread.Create(True);
+    T[I].L := L;
+    T[I].Start;
+  end;
+  for Round := 1 to CACHE_ROUNDS do
+  begin
+    while InterlockedExchangeAdd(CacheReady, 0) < Length(T) * Round do
+      ThreadSwitch;
+    L.SetLevel(LOG_INFO);
+    InterlockedIncrement(CacheRound);
+  end;
+  for I := 0 to High(T) do
+  begin
+    T[I].WaitFor;
+    T[I].Free;
+  end;
+  Check(CacheWrong = 0, 'threads and the level cache: ' +
+    IntToStr(CacheWrong) + ' wrong');
+  LogResetForTests;
+end;
+
 procedure TestThreads;
 var
   L: TLogLogger;
@@ -1159,6 +1224,7 @@ begin
     TestFindCaller;
     TestFileHandler;
     TestCaptureWarnings;
+    TestCacheThreads;
     TestThreads;
     TestValues;
   end;
