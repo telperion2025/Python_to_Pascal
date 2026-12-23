@@ -1,14 +1,19 @@
 program test_Copy;
 
 { Console test runner for Copy. Expected values from real
-  CPython 3.12 copy output probed 2026-12-12. Exits 0 on
+  CPython 3.12 copy output probed 2026-12-12; the steps of
+  copy_goldens.inc have the answers of real CPython 3.12
+  (src/copy_goldens.py) for the object model. Exits 0 on
   success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, Copy;
+  SysUtils, PyTypes, PyErrors, Json, StringX, TestKit, ServerKit,
+  PyObjects, CopyReg, Copy;
+
+{$I copy_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -47,6 +52,113 @@ end;
 function Dump(const V: TJsonValue): string;
 begin
   Result := JsonDump(V, -1, True);
+end;
+
+{ ---- the object model: copy_goldens.inc ---- }
+
+const
+  DIR = '/tmp/copy_goldens';
+
+var
+  Vars: TPyNamespace;
+
+function BoolRepr(B: Boolean): string;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+function Resolve(const Path: string): TPyObj;
+var
+  Parts: TStringArray;
+  I, N: Integer;
+begin
+  Parts := Path.Split(['.']);
+  if NsFind(Vars, Parts[0], Result) then
+  else if Parts[0] = 'builtins' then
+    Result := PyBuiltins
+  else
+    Result := PyModule(Parts[0]);
+  if Result = nil then
+    raise EPyKeyError.Create(PythonReprStr(Parts[0]));
+  for I := 1 to High(Parts) do
+    if TryStrToInt(Parts[I], N) then
+    begin
+      if Result.Kind = okTuple then
+        Result := Result.Items[N]
+      else
+        Result := PyData(Result.Value.Items[N]);
+    end
+    else
+      Result := PyGetAttr(Result, Parts[I]);
+end;
+
+function Step(const Verb: string; const A: TStringArray): string;
+var
+  X, Y: TPyObj;
+  Items: TPyObjArray;
+  I: Integer;
+begin
+  Result := '';
+  if Verb = '' then
+    Exit;
+  if Verb = 'module' then
+    PyLoadModule(A[0], DIR + '/' + A[0] + '.py', A[1])
+  else if Verb = 'new' then
+    NsSet(Vars, A[0], PyNewInstance(Resolve(A[1])))
+  else if Verb = 'set' then
+    NsSet(Resolve(A[0]).Dict, A[1], PyEval(A[2]))
+  else if Verb = 'setp' then
+    NsSet(Resolve(A[0]).Dict, A[1], Resolve(A[2]))
+  else if Verb = 'lit' then
+    NsSet(Vars, A[0], PyEval(A[1]))
+  else if Verb = 'tuple' then
+  begin
+    Items := nil;
+    for I := 1 to High(A) do
+      AddObj(Items, Resolve(A[I]));
+    NsSet(Vars, A[0], PyTupleOf(Items));
+  end
+  else if (Verb = 'copy') or (Verb = 'deep') then
+  begin
+    X := Resolve(A[1]);
+    if Verb = 'copy' then
+      Y := PyCall(PyGetAttr(CopyModule, 'copy'), TPyObjArray.Create(X),
+        Default(TPyNamespace))
+    else
+      Y := PyCall(PyGetAttr(CopyModule, 'deepcopy'), TPyObjArray.Create(X),
+        Default(TPyNamespace));
+    NsSet(Vars, A[0], Y);
+    Result := PyRepr(Y) + #10 + BoolRepr(X = Y);
+  end
+  else if Verb = 'get' then
+    Result := PyRepr(Resolve(A[0]))
+  else if Verb = 'same' then
+    Result := BoolRepr(Resolve(A[0]) = Resolve(A[1]))
+  else if Verb = 'reduce' then
+    Result := PyRepr(CrObjectReduceEx(Resolve(A[0]), StrToInt(A[1])))
+  else if Verb = 'nargs' then
+  begin
+    Items := nil;
+    for I := 1 to StrToInt(A[1]) do
+      AddObj(Items, PyNone);
+    PyCall(PyGetAttr(CopyModule, A[0]), Items, Default(TPyNamespace));
+  end
+  else
+    raise Exception.Create('unknown verb ' + Verb);
+end;
+
+procedure TestModel;
+begin
+  TestKit.PassCount := 0;
+  TestKit.FailCount := 0;
+  Vars := Default(TPyNamespace);
+  KitRun(STEPS, @Step);
+  Inc(PassCount, TestKit.PassCount);
+  Inc(FailCount, TestKit.FailCount);
+  PyObjectsReset;
 end;
 
 begin
@@ -120,6 +232,8 @@ begin
      JsonObject(SA(['z']), [JsonString('s')])]);
   CheckStr(Dump(V), Dump(DeepCopyValue(V)), 'deepcopy mixed eq');
   CheckStr(Dump(V), Dump(CopyValue(V)), 'copy mixed eq');
+
+  TestModel;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

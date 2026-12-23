@@ -44,7 +44,8 @@ unit PyObjects;
   first time: the Numbers unit gives it Lib/numbers.py.
 
   For CopyReg: type(None) is the class NoneType, which is not a name of
-  the builtins.
+  the builtins. For Copy: PyCheckArgs checks the arguments of a Pascal
+  function with CPython's messages.
 
   For Dataclasses: a class whose __init__ and __new__ are object's can
   be called with no arguments; a __repr__ or __class_getitem__ written
@@ -204,6 +205,13 @@ function PyIsNative(F: TPyObj): Boolean;
   prefix QualPrefix (such as 'C.') }
 function PyMakeNative(const DefSource: string; Globals: TPyObj;
   const QualPrefix: string; Func: TPyNativeFunc): TPyObj;
+{ checks the arguments of a function written in Pascal against its
+  positional parameters Names, the first Required of them without a
+  default, and *args when VarArgs, with CPython's messages (missing,
+  too many, unexpected keyword) }
+procedure PyCheckArgs(const Fn: string; const Args: TPyObjArray;
+  const Kwargs: TPyNamespace; const Names: array of string;
+  Required: Integer; VarArgs: Boolean);
 { getattr(V, '__isabstractmethod__', False) for a value of a class
   namespace or one got from a class }
 function PyIsAbstract(V: TPyObj): Boolean;
@@ -2347,6 +2355,58 @@ begin
     else
       raise EPyObjectsError.CreateFmt('the model does not run %s statements',
         [T]);
+  end;
+end;
+
+function ArgNameList(const Names: array of string; First, Last: Integer):
+  string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := First to Last do
+  begin
+    if I > First then
+      if Last - First = 1 then
+        Result := Result + ' and '
+      else if I = Last then
+        Result := Result + ', and '
+      else
+        Result := Result + ', ';
+    Result := Result + '''' + Names[I] + '''';
+  end;
+end;
+
+procedure PyCheckArgs(const Fn: string; const Args: TPyObjArray;
+  const Kwargs: TPyNamespace; const Names: array of string;
+  Required: Integer; VarArgs: Boolean);
+var
+  N, Missing: Integer;
+  S: string;
+begin
+  if Length(Kwargs.Names) > 0 then
+    raise TypeErr(Format('%s() got an unexpected keyword argument ''%s''',
+      [Fn, Kwargs.Names[0]]));
+  N := Length(Args);
+  if N < Required then
+  begin
+    Missing := Required - N;
+    S := 'arguments';
+    if Missing = 1 then
+      S := 'argument';
+    raise TypeErr(Format('%s() missing %d required positional %s: %s',
+      [Fn, Missing, S, ArgNameList(Names, N, Required - 1)]));
+  end;
+  if not VarArgs and (N > Length(Names)) then
+  begin
+    if Required < Length(Names) then
+      S := Format('from %d to %d positional arguments', [Required,
+        Length(Names)])
+    else if Required = 1 then
+      S := '1 positional argument'
+    else
+      S := Format('%d positional arguments', [Required]);
+    raise TypeErr(Format('%s() takes %s but %d were given', [Fn, S, N]));
   end;
 end;
 

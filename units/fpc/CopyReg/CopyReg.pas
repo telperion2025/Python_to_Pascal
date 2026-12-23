@@ -15,7 +15,9 @@ unit CopyReg;
   _reconstructor, _reduce_ex, __newobj__, __newobj_ex__ and _slotnames
   are translated below over the model (CrPickle ... CrSlotNames), with
   object.__getstate__'s default (CrObjectGetState) and object.__new__'s
-  checks of excess arguments and non-types. Deviations:
+  checks of excess arguments and non-types. For Copy, CrObjectReduceEx
+  is object.__reduce_ex__: copyreg._reduce_ex below protocol 2 and
+  reduce_newobj of Objects/typeobject.c from 2. Deviations:
   - the model's dispatch_table is kept here (CrDispatchGet): the
     module's dispatch_table stays the empty dict (the value model has
     no dict with class keys);
@@ -123,6 +125,11 @@ function CrReduceEx(Obj: TPyObj; Proto: Int64): TPyObj;
 { object.__getstate__(Obj) of the model: None, the __dict__, or
   (dict-or-None, slots) }
 function CrObjectGetState(Obj: TPyObj): TPyObj;
+{ object.__reduce_ex__(Obj, Proto) of the model: copyreg._reduce_ex
+  for protocols 0 and 1, reduce_newobj's (copyreg.__newobj__, (cls,),
+  state, None, None) from 2; a bound method's __reduce__ gives
+  (getattr, (self, name)) }
+function CrObjectReduceEx(Obj: TPyObj; Proto: Int64): TPyObj;
 { copyreg.pickle(ObType, Func) and copyreg.constructor(Obj) }
 procedure CrPickle(ObType, Func: TPyObj);
 procedure CrConstructor(Obj: TPyObj);
@@ -499,60 +506,6 @@ begin
   Result := PyGetAttr(CrMod, Name);
 end;
 
-{ the positional parameters of a function written here: Names, the
-  first Required of them without a default; CPython's messages }
-function NameList(const Names: array of string; First, Last: Integer):
-  string;
-var
-  I: Integer;
-begin
-  Result := '';
-  for I := First to Last do
-  begin
-    if I > First then
-      if Last - First = 1 then
-        Result := Result + ' and '
-      else if I = Last then
-        Result := Result + ', and '
-      else
-        Result := Result + ', ';
-    Result := Result + '''' + Names[I] + '''';
-  end;
-end;
-
-procedure CheckArgs(const Fn: string; const Args: TPyObjArray;
-  const Kwargs: TPyNamespace; const Names: array of string;
-  Required: Integer; VarArgs: Boolean);
-var
-  N, Missing: Integer;
-  S: string;
-begin
-  if Length(Kwargs.Names) > 0 then
-    raise TypeErr(Format('%s() got an unexpected keyword argument ''%s''',
-      [Fn, Kwargs.Names[0]]));
-  N := Length(Args);
-  if N < Required then
-  begin
-    Missing := Required - N;
-    S := 'arguments';
-    if Missing = 1 then
-      S := 'argument';
-    raise TypeErr(Format('%s() missing %d required positional %s: %s',
-      [Fn, Missing, S, NameList(Names, N, Required - 1)]));
-  end;
-  if not VarArgs and (N > Length(Names)) then
-  begin
-    if Required < Length(Names) then
-      S := Format('from %d to %d positional arguments', [Required,
-        Length(Names)])
-    else if Required = 1 then
-      S := '1 positional argument'
-    else
-      S := Format('%d positional arguments', [Required]);
-    raise TypeErr(Format('%s() takes %s but %d were given', [Fn, S, N]));
-  end;
-end;
-
 { ---- dispatch_table, pickle, constructor ---- }
 
 function CrDispatchGet(ObType: TPyObj): TPyObj;
@@ -597,7 +550,7 @@ end;
 function Pickle_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
-  CheckArgs('pickle', Args, Kwargs, ['ob_type', 'pickle_function',
+  PyCheckArgs('pickle', Args, Kwargs, ['ob_type', 'pickle_function',
     'constructor_ob'], 2, False);
   CrPickle(Args[0], Args[1]);
   { The constructor_ob function is a vestige of safe for unpickling.
@@ -610,7 +563,7 @@ end;
 function Constructor_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
-  CheckArgs('constructor', Args, Kwargs, ['object'], 1, False);
+  PyCheckArgs('constructor', Args, Kwargs, ['object'], 1, False);
   CrConstructor(Args[0]);
   Result := PyNone;
 end;
@@ -692,7 +645,7 @@ end;
 function NewObj_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
-  CheckArgs('__newobj__', Args, Kwargs, ['cls'], 1, True);
+  PyCheckArgs('__newobj__', Args, Kwargs, ['cls'], 1, True);
   Result := CrNewObj(Args[0], Copy(Args, 1, MaxInt));
 end;
 
@@ -702,7 +655,7 @@ var
   Kw: TPyNamespace;
   I: Integer;
 begin
-  CheckArgs('__newobj_ex__', Args, Kwargs, ['cls', 'args', 'kwargs'], 3,
+  PyCheckArgs('__newobj_ex__', Args, Kwargs, ['cls', 'args', 'kwargs'], 3,
     False);
   Kw := Default(TPyNamespace);
   if Args[2].Kind = okDict then
@@ -743,7 +696,7 @@ end;
 function Reconstructor_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
-  CheckArgs('_reconstructor', Args, Kwargs, ['cls', 'base', 'state'], 3,
+  PyCheckArgs('_reconstructor', Args, Kwargs, ['cls', 'base', 'state'], 3,
     False);
   Result := CrReconstructor(Args[0], Args[1], Args[2]);
 end;
@@ -816,7 +769,7 @@ end;
 function SlotNames_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
-  CheckArgs('_slotnames', Args, Kwargs, ['cls'], 1, False);
+  PyCheckArgs('_slotnames', Args, Kwargs, ['cls'], 1, False);
   Result := CrSlotNames(Args[0]);
 end;
 
@@ -922,10 +875,59 @@ begin
     Result := PyTupleOf(TPyObjArray.Create(Rec, Own));
 end;
 
+{ reduce_newobj of Objects/typeobject.c, for an object without
+  __getnewargs_ex__ and __getnewargs__ }
+function ReduceNewObj(Obj: TPyObj): TPyObj;
+var
+  Cls, G, State: TPyObj;
+begin
+  if Obj.Kind <> okInstance then
+  begin
+    if Obj.Kind = okModule then
+      { object_getstate with required: a module is bigger than object }
+      raise TypeErr(Format('cannot pickle %s object',
+        [PythonReprStr(Obj.TypeName)]));
+    raise ModelErr(Format('the model cannot reduce a %s', [Obj.TypeName]));
+  end;
+  Cls := Obj.Cls;
+  if MroLookup(Cls, '__getnewargs_ex__', G) or
+    MroLookup(Cls, '__getnewargs__', G) then
+    raise ModelErr(Format('the model cannot call %s', [PyRepr(G)]));
+  { state = object_getstate(obj, required) }
+  if not MroLookup(Cls, '__getstate__', G) then
+    raise ModelErr('no __getstate__');
+  if G = ObjectAttr('__getstate__') then
+    State := CrObjectGetState(Obj)
+  else
+    State := PyCall(PyGetAttr(Obj, '__getstate__'), nil,
+      Default(TPyNamespace));
+  Result := PyTupleOf(TPyObjArray.Create(ModFunc('__newobj__'),
+    PyTupleOf(TPyObjArray.Create(Cls)), State, PyNone, PyNone));
+end;
+
+function CrObjectReduceEx(Obj: TPyObj; Proto: Int64): TPyObj;
+var
+  R: TPyObj;
+begin
+  EnsureModule;
+  if Obj.Kind = okMethod then
+    { method.__reduce__: (getattr, (self, name)) }
+    Exit(PyTupleOf(TPyObjArray.Create(PyGetAttr(PyBuiltins, 'getattr'),
+      PyTupleOf(TPyObjArray.Create(Obj.SelfObj, PyStr(Obj.Func.Name))))));
+  { a class's own __reduce__ is called }
+  if (Obj.Kind = okInstance) and MroLookup(Obj.Cls, '__reduce__', R) and
+    (R <> ObjectAttr('__reduce__')) then
+    Exit(PyCall(PyGetAttr(Obj, '__reduce__'), nil, Default(TPyNamespace)));
+  if Proto >= 2 then
+    Result := ReduceNewObj(Obj)
+  else
+    Result := CrReduceEx(Obj, Proto);
+end;
+
 function ReduceEx_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
-  CheckArgs('_reduce_ex', Args, Kwargs, ['self', 'proto'], 2, False);
+  PyCheckArgs('_reduce_ex', Args, Kwargs, ['self', 'proto'], 2, False);
   if (Args[1].Kind <> okData) or (Args[1].Value.Kind <> jkNumber) then
     raise ModelErr('the model compares only numbers');
   Result := CrReduceEx(Args[0], Trunc(Args[1].Value.NumberValue));
