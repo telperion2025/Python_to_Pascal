@@ -1455,7 +1455,8 @@ function IdnaBytes(const Host: string): RawByteString;
 var
   B: TByteArray;
 begin
-  RegisterEncodings;
+  { the Encodings unit registers 'idna' when the program starts; doing it
+    here would change the shared codec list while other threads read it }
   try
     B := CodecEncodeText(Host, 'idna');
   except
