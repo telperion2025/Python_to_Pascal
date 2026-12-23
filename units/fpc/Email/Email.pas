@@ -441,6 +441,8 @@ type
     procedure RegisterDefect(Obj: TMessage; Defect: EMessageDefect); virtual;
     { 0 is None }
     function HeaderMaxCount(const Name: string): Integer; virtual;
+    { policy.utf8: Compat32 has no such attribute }
+    function GetUtf8: Boolean; virtual;
     function HeaderSourceParse(const SourceLines: TStringArray): TField;
       virtual; abstract;
     function HeaderStoreParse(const Name: string;
@@ -827,6 +829,559 @@ procedure EncodeBase64(Msg: TMessage);
 procedure EncodeQuopri(Msg: TMessage);
 procedure Encode7or8bit(Msg: TMessage);
 procedure EncodeNoop(Msg: TMessage);
+
+{ ==== _header_value_parser.py ==== }
+
+type
+  TTokenArray = array of TObject;
+  TExceptionArray = array of Exception;
+
+  { the tokens of a parse; a pool owns every token made while it is the
+    current one, and a token list does not own its tokens (Python shares
+    them between lists) }
+  TTokenPool = class
+  private
+    FTokens: TList;
+    FPrev: TTokenPool;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    procedure Add(T: TObject);
+    { make this the current pool, and back }
+    procedure Enter;
+    procedure Leave;
+  end;
+
+  TToken = class
+  protected
+    FTokenType: string;
+    FAsEwAllowed, FSyntacticBreak, FEwCombineAllowed: Boolean;
+  public
+    Defects: TDefectList;
+    constructor Create; virtual;
+    destructor Destroy; override;
+    class function PyClassName: string; virtual;
+    function TokenType: string; virtual;
+    procedure SetTokenType(const T: string);
+    function Str: string; virtual; abstract;
+    function Value: string; virtual; abstract;
+    function Repr: string; virtual; abstract;
+    function AllDefects: TExceptionArray; virtual; abstract;
+    function StartswithFws: Boolean; virtual; abstract;
+    function AsEwAllowed: Boolean; virtual;
+    procedure SetAsEwAllowed(B: Boolean);
+    function SyntacticBreak: Boolean; virtual;
+    procedure SetSyntacticBreak(B: Boolean);
+    function EwCombineAllowed: Boolean; virtual;
+    function Comments: TStringArray; virtual; abstract;
+    { isinstance(x, TokenList); hasattr(x, 'encode') is a str terminal }
+    function IsList: Boolean; virtual;
+    function HasEncode: Boolean; virtual;
+    function Pp(const Indent: string): TStringArray; virtual; abstract;
+    function PpStr(const Indent: string = ''): string;
+  end;
+  TTokenClass = class of TToken;
+
+  TTokenList = class(TToken)
+  protected
+    FItems: TList;
+    function GetItem(I: Integer): TToken;
+    procedure PutItem(I: Integer; T: TToken);
+  public
+    constructor Create; override;
+    constructor CreateFrom(const A: array of TToken);
+    constructor CreateFromList(L: TTokenList; From: Integer = 0;
+      Upto: Integer = MaxInt);
+    destructor Destroy; override;
+    function Count: Integer;
+    property Items[I: Integer]: TToken read GetItem write PutItem; default;
+    function Last: TToken;
+    procedure Append(T: TToken);
+    procedure Extend(L: TTokenList);
+    procedure Insert(I: Integer; T: TToken);
+    procedure Delete(I: Integer);
+    procedure Clear;
+    function Str: string; override;
+    function Value: string; override;
+    function Repr: string; override;
+    function AllDefects: TExceptionArray; override;
+    function StartswithFws: Boolean; override;
+    function AsEwAllowed: Boolean; override;
+    function Comments: TStringArray; override;
+    function IsList: Boolean; override;
+    function HasEncode: Boolean; override;
+    function Fold(Policy: TPolicy): string; virtual;
+    function Pp(const Indent: string): TStringArray; override;
+  end;
+
+  TTkWhiteSpaceTokenList = class(TTokenList)
+  public
+    class function PyClassName: string; override;
+    function Value: string; override;
+    function Comments: TStringArray; override;
+  end;
+  TTkUnstructuredTokenList = class(TTokenList)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkPhrase = class(TTokenList)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkWord = class(TTokenList)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkCFWSList = class(TTkWhiteSpaceTokenList)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkAtom = class(TTokenList)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkToken = class(TTokenList)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkEncodedWord = class(TTokenList)
+  public
+    Cte, Charset, Lang: TOptStr;
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkQuotedString = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function Content: TOptStr;
+    function QuotedValue: string;
+    function StrippedValue: TOptStr; virtual;
+  end;
+  TTkBareQuotedString = class(TTkQuotedString)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function Str: string; override;
+    function Value: string; override;
+  end;
+  TTkComment = class(TTkWhiteSpaceTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function Str: string; override;
+    function QuoteItem(T: TToken): string;
+    function Content: string;
+    function Comments: TStringArray; override;
+  end;
+
+  TTkMailbox = class;
+  TMailboxArray = array of TTokenList;
+
+  { the address tokens answer these; the others raise AttributeError }
+  TTkAddressToken = class(TTokenList)
+  public
+    function DisplayName: TOptStr; virtual;
+    function LocalPart: TOptStr; virtual;
+    function Domain: TOptStr; virtual;
+    function Route: TStringArray; virtual;
+    function HasRoute: Boolean; virtual;
+    function AddrSpec: TOptStr; virtual;
+    function Mailboxes: TMailboxArray; virtual;
+    function AllMailboxes: TMailboxArray; virtual;
+  end;
+
+  TTkAddressList = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function Addresses: TMailboxArray;
+    function Mailboxes: TMailboxArray; override;
+    function AllMailboxes: TMailboxArray; override;
+  end;
+  TTkAddress = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function DisplayName: TOptStr; override;
+    function Mailboxes: TMailboxArray; override;
+    function AllMailboxes: TMailboxArray; override;
+  end;
+  TTkMailboxList = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function Mailboxes: TMailboxArray; override;
+    function AllMailboxes: TMailboxArray; override;
+  end;
+  TTkGroupList = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function Mailboxes: TMailboxArray; override;
+    function AllMailboxes: TMailboxArray; override;
+  end;
+  TTkGroup = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function Mailboxes: TMailboxArray; override;
+    function AllMailboxes: TMailboxArray; override;
+    function DisplayName: TOptStr; override;
+  end;
+  TTkNameAddr = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function DisplayName: TOptStr; override;
+    function LocalPart: TOptStr; override;
+    function Domain: TOptStr; override;
+    function Route: TStringArray; override;
+    function HasRoute: Boolean; override;
+    function AddrSpec: TOptStr; override;
+  end;
+  TTkAngleAddr = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function LocalPart: TOptStr; override;
+    function Domain: TOptStr; override;
+    function Route: TStringArray; override;
+    function HasRoute: Boolean; override;
+    function AddrSpec: TOptStr; override;
+  end;
+  TTkObsRoute = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function Domains: TStringArray;
+  end;
+  TTkMailbox = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function DisplayName: TOptStr; override;
+    function LocalPart: TOptStr; override;
+    function Domain: TOptStr; override;
+    function Route: TStringArray; override;
+    function HasRoute: Boolean; override;
+    function AddrSpec: TOptStr; override;
+  end;
+  TTkInvalidMailbox = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function DisplayName: TOptStr; override;
+    function LocalPart: TOptStr; override;
+    function Domain: TOptStr; override;
+    function Route: TStringArray; override;
+    function HasRoute: Boolean; override;
+    function AddrSpec: TOptStr; override;
+  end;
+  TTkDomain = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+    function Domain: string;
+  end;
+  TTkDotAtom = class(TTokenList)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkDotAtomText = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+  end;
+  TTkNoFoldLiteral = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+  end;
+  TTkAddrSpec = class(TTkAddressToken)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+    function LocalPart: TOptStr; override;
+    function Domain: TOptStr; override;
+    function Value: string; override;
+    function AddrSpec: TOptStr; override;
+  end;
+  TTkObsLocalPart = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+  end;
+  TTkDisplayName = class(TTkPhrase)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function DisplayName: string;
+    function Value: string; override;
+  end;
+  TTkLocalPart = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+    function Value: string; override;
+    function LocalPart: string;
+  end;
+  TTkDomainLiteral = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+    function Domain: string;
+    function Ip: TOptStr;
+  end;
+  TTkMIMEVersion = class(TTokenList)
+  public
+    Major, Minor: TOptInt;
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkParameter = class(TTokenList)
+  public
+    Sectioned, Extended: Boolean;
+    Charset: string;
+    Lang: TOptStr;
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function SectionNumber: Integer;
+    function ParamValue: string;
+  end;
+  TTkInvalidParameter = class(TTkParameter)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkAttribute = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function StrippedValue: TOptStr;
+  end;
+  TTkSection = class(TTokenList)
+  public
+    Number: Integer;
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkValue = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function StrippedValue: TOptStr;
+  end;
+
+  TMimeParam = record
+    Name, Value: string;
+  end;
+  TMimeParams = array of TMimeParam;
+
+  TTkMimeParameters = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    { params; adds the defects it finds to the parameters }
+    function Params: TMimeParams;
+    function Str: string; override;
+  end;
+  TTkParameterizedHeaderValue = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    { False for {} }
+    function Params(out P: TMimeParams): Boolean;
+  end;
+  TTkContentType = class(TTkParameterizedHeaderValue)
+  public
+    { after `del ctype.maintype, ctype.subtype` the class attributes text
+      and plain come back }
+    Maintype, Subtype: string;
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+  end;
+  TTkContentDisposition = class(TTkParameterizedHeaderValue)
+  public
+    ContentDisposition: TOptStr;
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+  end;
+  TTkContentTransferEncoding = class(TTokenList)
+  public
+    Cte: string;
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+  end;
+  TTkHeaderLabel = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+  end;
+  TTkMsgID = class(TTokenList)
+  public
+    constructor Create; override;
+    class function PyClassName: string; override;
+    function AsEwAllowed: Boolean; override;
+    function Fold(Policy: TPolicy): string; override;
+  end;
+  TTkMessageID = class(TTkMsgID)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkInvalidMessageID = class(TTkMessageID)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+  TTkHeader = class(TTokenList)
+    constructor Create; override;
+    class function PyClassName: string; override;
+  end;
+
+  { Terminal(str) }
+  TTerminal = class(TToken)
+  public
+    Text: string;
+    constructor Create; override;
+    constructor CreateText(const AText, ATokenType: string);
+    class function PyClassName: string; override;
+    function Str: string; override;
+    function Value: string; override;
+    function Repr: string; override;
+    function AllDefects: TExceptionArray; override;
+    function StartswithFws: Boolean; override;
+    function Comments: TStringArray; override;
+    function HasEncode: Boolean; override;
+    function Pp(const Indent: string): TStringArray; override;
+  end;
+  TWhiteSpaceTerminal = class(TTerminal)
+  public
+    class function PyClassName: string; override;
+    function Value: string; override;
+    function StartswithFws: Boolean; override;
+  end;
+  TValueTerminal = class(TTerminal)
+  public
+    class function PyClassName: string; override;
+    function Value: string; override;
+    function StartswithFws: Boolean; override;
+  end;
+  TEWWhiteSpaceTerminal = class(TWhiteSpaceTerminal)
+  public
+    class function PyClassName: string; override;
+    function Value: string; override;
+    function Str: string; override;
+  end;
+
+  { a defect that _check_for_early_dl_end appends to a domain-literal as
+    if it were a token: str() is the defect's, and anything else raises
+    AttributeError, as in CPython }
+  TDefectItem = class(TToken)
+  private
+    FDefect: Exception;
+    procedure NoAttr(const Name: string);
+  public
+    constructor CreateDefect(D: Exception);
+    destructor Destroy; override;
+    function TokenType: string; override;
+    function Str: string; override;
+    function Value: string; override;
+    function Repr: string; override;
+    function AllDefects: TExceptionArray; override;
+    function StartswithFws: Boolean; override;
+    function AsEwAllowed: Boolean; override;
+    function SyntacticBreak: Boolean; override;
+    function EwCombineAllowed: Boolean; override;
+    function Comments: TStringArray; override;
+    function Pp(const Indent: string): TStringArray; override;
+  end;
+
+  EInvalidEwError = class(EHeaderParseError);
+
+var
+  DOT, ListSeparator, RouteComponentMarker: TValueTerminal;
+
+function QuoteString(const Value: string): string;
+function MakeQuotedPairs(const Value: string): string;
+function GetFws(const Value: string; out Rest: string): TToken;
+function GetEncodedWord(const Value: string; out Rest: string;
+  const TerminalType: string = 'vtext'): TTkEncodedWord;
+function GetUnstructured(const Value: string): TTkUnstructuredTokenList;
+function GetQpCtext(const Value: string; out Rest: string): TToken;
+function GetQcontent(const Value: string; out Rest: string): TToken;
+function GetAtext(const Value: string; out Rest: string): TToken;
+function GetBareQuotedString(const Value: string;
+  out Rest: string): TTkBareQuotedString;
+function GetComment(const Value: string; out Rest: string): TTkComment;
+function GetCfws(const Value: string; out Rest: string): TTkCFWSList;
+function GetQuotedString(const Value: string;
+  out Rest: string): TTkQuotedString;
+function GetAtom(const Value: string; out Rest: string): TTkAtom;
+function GetDotAtomText(const Value: string; out Rest: string):
+  TTkDotAtomText;
+function GetDotAtom(const Value: string; out Rest: string): TTkDotAtom;
+function GetWord(const Value: string; out Rest: string): TTokenList;
+function GetPhrase(const Value: string; out Rest: string): TTkPhrase;
+function GetLocalPart(const Value: string; out Rest: string): TTkLocalPart;
+function GetObsLocalPart(const Value: string;
+  out Rest: string): TTkObsLocalPart;
+function GetDtext(const Value: string; out Rest: string): TToken;
+function GetDomainLiteral(const Value: string;
+  out Rest: string): TTkDomainLiteral;
+function GetDomain(const Value: string; out Rest: string): TTkDomain;
+function GetAddrSpec(const Value: string; out Rest: string): TTkAddrSpec;
+function GetObsRoute(const Value: string; out Rest: string): TTkObsRoute;
+function GetAngleAddr(const Value: string; out Rest: string): TTkAngleAddr;
+function GetDisplayName(const Value: string;
+  out Rest: string): TTkDisplayName;
+function GetNameAddr(const Value: string; out Rest: string): TTkNameAddr;
+function GetMailbox(const Value: string; out Rest: string): TTkMailbox;
+function GetInvalidMailbox(const Value: string; const EndChars: string;
+  out Rest: string): TTkInvalidMailbox;
+function GetMailboxList(const Value: string;
+  out Rest: string): TTkMailboxList;
+function GetGroupList(const Value: string; out Rest: string): TTkGroupList;
+function GetGroup(const Value: string; out Rest: string): TTkGroup;
+function GetAddress(const Value: string; out Rest: string): TTkAddress;
+function GetAddressList(const Value: string;
+  out Rest: string): TTkAddressList;
+function GetNoFoldLiteral(const Value: string;
+  out Rest: string): TTkNoFoldLiteral;
+function GetMsgId(const Value: string; out Rest: string): TTkMsgID;
+function ParseMessageId(const Value: string): TTkMessageID;
+function ParseMimeVersion(const Value: string): TTkMIMEVersion;
+function GetInvalidParameter(const Value: string;
+  out Rest: string): TTkInvalidParameter;
+function GetTtext(const Value: string; out Rest: string): TToken;
+function GetToken(const Value: string; out Rest: string): TTkToken;
+function GetAttrtext(const Value: string; out Rest: string): TToken;
+function GetAttribute(const Value: string; out Rest: string): TTkAttribute;
+function GetExtendedAttrtext(const Value: string; out Rest: string): TToken;
+function GetExtendedAttribute(const Value: string;
+  out Rest: string): TTkAttribute;
+function GetSection(const Value: string; out Rest: string): TTkSection;
+function GetValue(const Value: string; out Rest: string): TTkValue;
+function GetParameter(const Value: string; out Rest: string): TTkParameter;
+function ParseMimeParameters(const Value: string): TTkMimeParameters;
+function ParseContentTypeHeader(const Value: string): TTkContentType;
+function ParseContentDispositionHeader(const Value: string):
+  TTkContentDisposition;
+function ParseContentTransferEncodingHeader(const Value: string):
+  TTkContentTransferEncoding;
+function RefoldParseTree(ParseTree: TTokenList; Policy: TPolicy):
+  string;
+
+
 
 implementation
 
@@ -3978,6 +4533,12 @@ end;
 procedure TPolicy.RegisterDefect(Obj: TMessage; Defect: EMessageDefect);
 begin
   Obj.Defects.Add(Defect);
+end;
+
+function TPolicy.GetUtf8: Boolean;
+begin
+  raise EPyAttributeError.Create('''' + PyClassName + ''' object has no ' +
+    'attribute ''utf8''');
 end;
 
 function TPolicy.HeaderMaxCount(const Name: string): Integer;
@@ -7149,14 +7710,5065 @@ procedure EncodeNoop(Msg: TMessage);
 begin
 end;
 
+{ ==== _header_value_parser.py ==== }
+
+type
+  TChSet = set of Char;
+
+const
+  WSP: TChSet = [' ', #9];
+  CFWS_LEADER: TChSet = [' ', #9, '('];
+  SPECIALS: TChSet = ['(', ')', '<', '>', '@', ',', ':', ';', '.', '\',
+    '"', '[', ']'];
+  ATOM_ENDS: TChSet = ['(', ')', '<', '>', '@', ',', ':', ';', '.', '\',
+    '"', '[', ']', ' ', #9];
+  DOT_ATOM_ENDS: TChSet = ['(', ')', '<', '>', '@', ',', ':', ';', '\',
+    '"', '[', ']', ' ', #9];
+  PHRASE_ENDS: TChSet = [')', '<', '>', '@', ',', ':', ';', '\', '[',
+    ']'];
+  TSPECIALS: TChSet = ['(', ')', '<', '>', '@', ',', ':', ';', '\', '"',
+    '[', ']', '/', '?', '='];
+  TOKEN_ENDS: TChSet = ['(', ')', '<', '>', '@', ',', ':', ';', '\', '"',
+    '[', ']', '/', '?', '=', ' ', #9];
+  ATTRIBUTE_ENDS: TChSet = ['(', ')', '<', '>', '@', ',', ':', ';', '\',
+    '"', '[', ']', '/', '?', '=', '*', '''', '%', ' ', #9];
+  EXTENDED_ATTRIBUTE_ENDS: TChSet = ['(', ')', '<', '>', '@', ',', ':',
+    ';', '\', '"', '[', ']', '/', '?', '=', '*', '''', ' ', #9];
+  NLSET: TChSet = [#10, #13];
+  SPECIALSNL: TChSet = ['(', ')', '<', '>', '@', ',', ':', ';', '.', '\',
+    '"', '[', ']', #10, #13];
+
+threadvar
+  CurPool: TTokenPool;
+
+{ value[0] in Chars, for a value that may be empty; the sets hold ASCII
+  characters, so the first byte stands for the first code point }
+function StartsIn(const V: string; const Chars: TChSet): Boolean; inline;
+begin
+  Result := (V <> '') and (V[1] in Chars);
+end;
+
+{ value[0] where Python would raise IndexError on '' }
+function C0(const V: string): Char;
+begin
+  if V = '' then
+    raise EPyIndexError.Create('string index out of range');
+  Result := V[1];
+end;
+
+function AnyIn(const S: string; const Chars: TChSet): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to Length(S) do
+    if S[I] in Chars then
+      Exit(True);
+  Result := False;
+end;
+
+function DefectRepr(E: Exception): string;
+var
+  I: Integer;
+begin
+  if E is ENonPrintableDefect then
+  begin
+    Result := '';
+    with ENonPrintableDefect(E) do
+      for I := 0 to High(NonPrintables) do
+      begin
+        if I > 0 then
+          Result := Result + ', ';
+        Result := Result + PythonReprStr(NonPrintables[I]);
+      end;
+    Exit(DefectName(E) + '([' + Result + '])');
+  end;
+  if (E is EMessageDefect) and not EMessageDefect(E).Line.Has then
+    Exit(DefectName(E) + '()');
+  Result := DefectName(E) + '(' + PythonReprStr(E.Message) + ')';
+end;
+
+function DefectsRepr(const D: array of Exception): string;
+var
+  I: Integer;
+begin
+  Result := '[';
+  for I := 0 to High(D) do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + DefectRepr(D[I]);
+  end;
+  Result := Result + ']';
+end;
+
+function DefectListArray(L: TDefectList): TExceptionArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, L.Count);
+  for I := 0 to L.Count - 1 do
+    Result[I] := L.Defect(I);
+end;
+
+procedure AddExceptions(var A: TExceptionArray; const B: TExceptionArray);
+var
+  I, N: Integer;
+begin
+  N := Length(A);
+  SetLength(A, N + Length(B));
+  for I := 0 to High(B) do
+    A[N + I] := B[I];
+end;
+
+procedure AddStrings(var A: TStringArray; const B: TStringArray);
+var
+  I, N: Integer;
+begin
+  N := Length(A);
+  SetLength(A, N + Length(B));
+  for I := 0 to High(B) do
+    A[N + I] := B[I];
+end;
+
+function NoAttribute(const Cls, Name: string): EPyAttributeError;
+begin
+  Result := EPyAttributeError.Create('''' + Cls + ''' object has no ' +
+    'attribute ''' + Name + '''');
+end;
+
+{ ---- the pool }
+
+constructor TTokenPool.Create;
+begin
+  inherited Create;
+  FTokens := TList.Create;
+end;
+
+destructor TTokenPool.Destroy;
+var
+  I: Integer;
+begin
+  if CurPool = Self then
+    Leave;
+  for I := FTokens.Count - 1 downto 0 do
+    TObject(FTokens[I]).Free;
+  FTokens.Free;
+  inherited Destroy;
+end;
+
+procedure TTokenPool.Add(T: TObject);
+begin
+  FTokens.Add(T);
+end;
+
+procedure TTokenPool.Enter;
+begin
+  FPrev := CurPool;
+  CurPool := Self;
+end;
+
+procedure TTokenPool.Leave;
+begin
+  CurPool := FPrev;
+  FPrev := nil;
+end;
+
+{ ---- TToken }
+
+constructor TToken.Create;
+begin
+  inherited Create;
+  FTokenType := '';
+  FAsEwAllowed := True;
+  FSyntacticBreak := True;
+  FEwCombineAllowed := True;
+  Defects := TDefectList.Create;
+  if CurPool <> nil then
+    CurPool.Add(Self);
+end;
+
+destructor TToken.Destroy;
+begin
+  Defects.Free;
+  inherited Destroy;
+end;
+
+class function TToken.PyClassName: string;
+begin
+  Result := 'TokenList';
+end;
+
+function TToken.TokenType: string;
+begin
+  Result := FTokenType;
+end;
+
+procedure TToken.SetTokenType(const T: string);
+begin
+  FTokenType := T;
+end;
+
+function TToken.AsEwAllowed: Boolean;
+begin
+  Result := FAsEwAllowed;
+end;
+
+procedure TToken.SetAsEwAllowed(B: Boolean);
+begin
+  FAsEwAllowed := B;
+end;
+
+function TToken.SyntacticBreak: Boolean;
+begin
+  Result := FSyntacticBreak;
+end;
+
+procedure TToken.SetSyntacticBreak(B: Boolean);
+begin
+  FSyntacticBreak := B;
+end;
+
+function TToken.EwCombineAllowed: Boolean;
+begin
+  Result := FEwCombineAllowed;
+end;
+
+function TToken.IsList: Boolean;
+begin
+  Result := False;
+end;
+
+function TToken.HasEncode: Boolean;
+begin
+  Result := False;
+end;
+
+function TToken.PpStr(const Indent: string): string;
+begin
+  Result := JoinStr(#10, Pp(Indent));
+end;
+
+{ ---- TTokenList }
+
+constructor TTokenList.Create;
+begin
+  inherited Create;
+  FItems := TList.Create;
+end;
+
+constructor TTokenList.CreateFrom(const A: array of TToken);
+var
+  I: Integer;
+begin
+  Create;
+  for I := 0 to High(A) do
+    FItems.Add(A[I]);
+end;
+
+constructor TTokenList.CreateFromList(L: TTokenList; From, Upto: Integer);
+var
+  I: Integer;
+begin
+  Create;
+  if Upto > L.Count then
+    Upto := L.Count;
+  for I := From to Upto - 1 do
+    FItems.Add(L.FItems[I]);
+end;
+
+destructor TTokenList.Destroy;
+begin
+  FItems.Free;
+  inherited Destroy;
+end;
+
+function TTokenList.Count: Integer;
+begin
+  Result := FItems.Count;
+end;
+
+function TTokenList.GetItem(I: Integer): TToken;
+begin
+  if I < 0 then
+    Inc(I, FItems.Count);
+  if (I < 0) or (I >= FItems.Count) then
+    raise EPyIndexError.Create('list index out of range');
+  Result := TToken(FItems[I]);
+end;
+
+procedure TTokenList.PutItem(I: Integer; T: TToken);
+begin
+  if I < 0 then
+    Inc(I, FItems.Count);
+  if (I < 0) or (I >= FItems.Count) then
+    raise EPyIndexError.Create('list assignment index out of range');
+  FItems[I] := T;
+end;
+
+function TTokenList.Last: TToken;
+begin
+  Result := GetItem(-1);
+end;
+
+procedure TTokenList.Append(T: TToken);
+begin
+  FItems.Add(T);
+end;
+
+procedure TTokenList.Extend(L: TTokenList);
+var
+  I, N: Integer;
+begin
+  N := L.Count;
+  for I := 0 to N - 1 do
+    FItems.Add(L.FItems[I]);
+end;
+
+procedure TTokenList.Insert(I: Integer; T: TToken);
+begin
+  FItems.Insert(I, T);
+end;
+
+procedure TTokenList.Delete(I: Integer);
+begin
+  if I < 0 then
+    Inc(I, FItems.Count);
+  if (I < 0) or (I >= FItems.Count) then
+    raise EPyIndexError.Create('pop index out of range');
+  FItems.Delete(I);
+end;
+
+procedure TTokenList.Clear;
+begin
+  FItems.Clear;
+end;
+
+function TTokenList.Str: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to FItems.Count - 1 do
+    Result := Result + TToken(FItems[I]).Str;
+end;
+
+function TTokenList.Value: string;
+var
+  I: Integer;
+  V: string;
+begin
+  Result := '';
+  for I := 0 to FItems.Count - 1 do
+  begin
+    V := TToken(FItems[I]).Value;
+    if V <> '' then
+      Result := Result + V;
+  end;
+end;
+
+function TTokenList.Repr: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to FItems.Count - 1 do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + TToken(FItems[I]).Repr;
+  end;
+  Result := PyClassName + '([' + Result + '])';
+end;
+
+function TTokenList.AllDefects: TExceptionArray;
+var
+  I: Integer;
+begin
+  Result := DefectListArray(Defects);
+  for I := 0 to FItems.Count - 1 do
+    AddExceptions(Result, TToken(FItems[I]).AllDefects);
+end;
+
+function TTokenList.StartswithFws: Boolean;
+begin
+  Result := GetItem(0).StartswithFws;
+end;
+
+function TTokenList.AsEwAllowed: Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to FItems.Count - 1 do
+    if not TToken(FItems[I]).AsEwAllowed then
+      Exit(False);
+  Result := True;
+end;
+
+function TTokenList.Comments: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to FItems.Count - 1 do
+    AddStrings(Result, TToken(FItems[I]).Comments);
+end;
+
+function TTokenList.IsList: Boolean;
+begin
+  Result := True;
+end;
+
+function TTokenList.HasEncode: Boolean;
+begin
+  Result := False;
+end;
+
+function TTokenList.Fold(Policy: TPolicy): string;
+begin
+  Result := RefoldParseTree(Self, Policy);
+end;
+
+function TokenTypeText(T: TToken): string;
+begin
+  Result := T.TokenType;
+  if Result = '' then
+    Result := 'None';
+end;
+
+function TTokenList.Pp(const Indent: string): TStringArray;
+var
+  I: Integer;
+  Extra: string;
+begin
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := Indent + PyClassName + '/' + TokenTypeText(Self) + '(';
+  for I := 0 to FItems.Count - 1 do
+    if TObject(FItems[I]) is TDefectItem then
+      AddStrings(Result, [Indent + '    !! invalid element in token list: ' +
+        TToken(FItems[I]).Repr])
+    else
+      AddStrings(Result, TToken(FItems[I]).Pp(Indent + '    '));
+  if Defects.Count > 0 then
+    Extra := ' Defects: ' + DefectsRepr(DefectListArray(Defects))
+  else
+    Extra := '';
+  AddStrings(Result, [Indent + ')' + Extra]);
+end;
+
+{ ---- the token lists }
+
+class function TTkWhiteSpaceTokenList.PyClassName: string;
+begin
+  Result := 'WhiteSpaceTokenList';
+end;
+
+function TTkWhiteSpaceTokenList.Value: string;
+begin
+  Result := ' ';
+end;
+
+function TTkWhiteSpaceTokenList.Comments: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'comment' then
+      AddStrings(Result, [TTkComment(Items[I]).Content]);
+end;
+
+constructor TTkUnstructuredTokenList.Create;
+begin
+  inherited Create;
+  FTokenType := 'unstructured';
+end;
+
+class function TTkUnstructuredTokenList.PyClassName: string;
+begin
+  Result := 'UnstructuredTokenList';
+end;
+
+constructor TTkPhrase.Create;
+begin
+  inherited Create;
+  FTokenType := 'phrase';
+end;
+
+class function TTkPhrase.PyClassName: string;
+begin
+  Result := 'Phrase';
+end;
+
+constructor TTkWord.Create;
+begin
+  inherited Create;
+  FTokenType := 'word';
+end;
+
+class function TTkWord.PyClassName: string;
+begin
+  Result := 'Word';
+end;
+
+constructor TTkCFWSList.Create;
+begin
+  inherited Create;
+  FTokenType := 'cfws';
+end;
+
+class function TTkCFWSList.PyClassName: string;
+begin
+  Result := 'CFWSList';
+end;
+
+constructor TTkAtom.Create;
+begin
+  inherited Create;
+  FTokenType := 'atom';
+end;
+
+class function TTkAtom.PyClassName: string;
+begin
+  Result := 'Atom';
+end;
+
+constructor TTkToken.Create;
+begin
+  inherited Create;
+  FTokenType := 'token';
+end;
+
+class function TTkToken.PyClassName: string;
+begin
+  Result := 'Token';
+end;
+
+constructor TTkEncodedWord.Create;
+begin
+  inherited Create;
+  FTokenType := 'encoded-word';
+  Cte := ONone;
+  Charset := ONone;
+  Lang := ONone;
+end;
+
+class function TTkEncodedWord.PyClassName: string;
+begin
+  Result := 'EncodedWord';
+end;
+
+constructor TTkQuotedString.Create;
+begin
+  inherited Create;
+  FTokenType := 'quoted-string';
+end;
+
+class function TTkQuotedString.PyClassName: string;
+begin
+  Result := 'QuotedString';
+end;
+
+function TTkQuotedString.Content: TOptStr;
+var
+  I: Integer;
+begin
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'bare-quoted-string' then
+      Exit(OS(Items[I].Value));
+  Result := ONone;
+end;
+
+function TTkQuotedString.QuotedValue: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'bare-quoted-string' then
+      Result := Result + Items[I].Str
+    else
+      Result := Result + Items[I].Value;
+end;
+
+function TTkQuotedString.StrippedValue: TOptStr;
+var
+  I: Integer;
+begin
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'bare-quoted-string' then
+      Exit(OS(Items[I].Value));
+  Result := ONone;
+end;
+
+constructor TTkBareQuotedString.Create;
+begin
+  inherited Create;
+  FTokenType := 'bare-quoted-string';
+end;
+
+class function TTkBareQuotedString.PyClassName: string;
+begin
+  Result := 'BareQuotedString';
+end;
+
+function TTkBareQuotedString.Str: string;
+begin
+  Result := QuoteString(inherited Str);
+end;
+
+function TTkBareQuotedString.Value: string;
+begin
+  Result := inherited Str;
+end;
+
+constructor TTkComment.Create;
+begin
+  inherited Create;
+  FTokenType := 'comment';
+end;
+
+class function TTkComment.PyClassName: string;
+begin
+  Result := 'Comment';
+end;
+
+function TTkComment.QuoteItem(T: TToken): string;
+begin
+  if T.TokenType = 'comment' then
+    Exit(T.Str);
+  Result := StringReplace(T.Str, '\', '\\', [rfReplaceAll]);
+  Result := StringReplace(Result, '(', '\(', [rfReplaceAll]);
+  Result := StringReplace(Result, ')', '\)', [rfReplaceAll]);
+end;
+
+function TTkComment.Str: string;
+var
+  I: Integer;
+begin
+  Result := '(';
+  for I := 0 to Count - 1 do
+    Result := Result + QuoteItem(Items[I]);
+  Result := Result + ')';
+end;
+
+function TTkComment.Content: string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to Count - 1 do
+    Result := Result + Items[I].Str;
+end;
+
+function TTkComment.Comments: TStringArray;
+begin
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := Content;
+end;
+
+{ ---- the address tokens }
+
+function TTkAddressToken.DisplayName: TOptStr;
+begin
+  raise NoAttribute(PyClassName, 'display_name');
+end;
+
+function TTkAddressToken.LocalPart: TOptStr;
+begin
+  raise NoAttribute(PyClassName, 'local_part');
+end;
+
+function TTkAddressToken.Domain: TOptStr;
+begin
+  raise NoAttribute(PyClassName, 'domain');
+end;
+
+function TTkAddressToken.Route: TStringArray;
+begin
+  raise NoAttribute(PyClassName, 'route');
+end;
+
+function TTkAddressToken.HasRoute: Boolean;
+begin
+  raise NoAttribute(PyClassName, 'route');
+end;
+
+function TTkAddressToken.AddrSpec: TOptStr;
+begin
+  raise NoAttribute(PyClassName, 'addr_spec');
+end;
+
+function TTkAddressToken.Mailboxes: TMailboxArray;
+begin
+  raise NoAttribute(PyClassName, 'mailboxes');
+end;
+
+function TTkAddressToken.AllMailboxes: TMailboxArray;
+begin
+  raise NoAttribute(PyClassName, 'all_mailboxes');
+end;
+
+{ the address token at I of L }
+function AT(L: TTokenList; I: Integer): TTkAddressToken;
+var
+  T: TToken;
+begin
+  T := L[I];
+  if not (T is TTkAddressToken) then
+    raise NoAttribute(T.PyClassName, 'mailboxes');
+  Result := TTkAddressToken(T);
+end;
+
+procedure AddMailbox(var A: TMailboxArray; T: TTokenList);
+begin
+  SetLength(A, Length(A) + 1);
+  A[High(A)] := T;
+end;
+
+procedure AddMailboxes(var A: TMailboxArray; const B: TMailboxArray);
+var
+  I: Integer;
+begin
+  for I := 0 to High(B) do
+    AddMailbox(A, B[I]);
+end;
+
+constructor TTkAddressList.Create;
+begin
+  inherited Create;
+  FTokenType := 'address-list';
+end;
+
+class function TTkAddressList.PyClassName: string;
+begin
+  Result := 'AddressList';
+end;
+
+function TTkAddressList.Addresses: TMailboxArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'address' then
+      AddMailbox(Result, TTokenList(Items[I]));
+end;
+
+function TTkAddressList.Mailboxes: TMailboxArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'address' then
+      AddMailboxes(Result, AT(Self, I).Mailboxes);
+end;
+
+function TTkAddressList.AllMailboxes: TMailboxArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'address' then
+      AddMailboxes(Result, AT(Self, I).AllMailboxes);
+end;
+
+constructor TTkAddress.Create;
+begin
+  inherited Create;
+  FTokenType := 'address';
+end;
+
+class function TTkAddress.PyClassName: string;
+begin
+  Result := 'Address';
+end;
+
+function TTkAddress.DisplayName: TOptStr;
+begin
+  if Items[0].TokenType = 'group' then
+    Result := AT(Self, 0).DisplayName
+  else
+    Result := ONone;
+end;
+
+function TTkAddress.Mailboxes: TMailboxArray;
+begin
+  Result := nil;
+  if Items[0].TokenType = 'mailbox' then
+    AddMailbox(Result, TTokenList(Items[0]))
+  else if Items[0].TokenType = 'invalid-mailbox' then
+  else
+    Result := AT(Self, 0).Mailboxes;
+end;
+
+function TTkAddress.AllMailboxes: TMailboxArray;
+begin
+  Result := nil;
+  if (Items[0].TokenType = 'mailbox') or
+    (Items[0].TokenType = 'invalid-mailbox') then
+    AddMailbox(Result, TTokenList(Items[0]))
+  else
+    Result := AT(Self, 0).AllMailboxes;
+end;
+
+constructor TTkMailboxList.Create;
+begin
+  inherited Create;
+  FTokenType := 'mailbox-list';
+end;
+
+class function TTkMailboxList.PyClassName: string;
+begin
+  Result := 'MailboxList';
+end;
+
+function TTkMailboxList.Mailboxes: TMailboxArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'mailbox' then
+      AddMailbox(Result, TTokenList(Items[I]));
+end;
+
+function TTkMailboxList.AllMailboxes: TMailboxArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Count - 1 do
+    if (Items[I].TokenType = 'mailbox') or
+      (Items[I].TokenType = 'invalid-mailbox') then
+      AddMailbox(Result, TTokenList(Items[I]));
+end;
+
+constructor TTkGroupList.Create;
+begin
+  inherited Create;
+  FTokenType := 'group-list';
+end;
+
+class function TTkGroupList.PyClassName: string;
+begin
+  Result := 'GroupList';
+end;
+
+function TTkGroupList.Mailboxes: TMailboxArray;
+begin
+  if (Count = 0) or (Items[0].TokenType <> 'mailbox-list') then
+    Exit(nil);
+  Result := AT(Self, 0).Mailboxes;
+end;
+
+function TTkGroupList.AllMailboxes: TMailboxArray;
+begin
+  if (Count = 0) or (Items[0].TokenType <> 'mailbox-list') then
+    Exit(nil);
+  Result := AT(Self, 0).AllMailboxes;
+end;
+
+constructor TTkGroup.Create;
+begin
+  inherited Create;
+  FTokenType := 'group';
+end;
+
+class function TTkGroup.PyClassName: string;
+begin
+  Result := 'Group';
+end;
+
+function TTkGroup.Mailboxes: TMailboxArray;
+begin
+  if Items[2].TokenType <> 'group-list' then
+    Exit(nil);
+  Result := AT(Self, 2).Mailboxes;
+end;
+
+function TTkGroup.AllMailboxes: TMailboxArray;
+begin
+  if Items[2].TokenType <> 'group-list' then
+    Exit(nil);
+  Result := AT(Self, 2).AllMailboxes;
+end;
+
+function TTkGroup.DisplayName: TOptStr;
+begin
+  Result := OS(TTkDisplayName(Items[0]).DisplayName);
+end;
+
+constructor TTkNameAddr.Create;
+begin
+  inherited Create;
+  FTokenType := 'name-addr';
+end;
+
+class function TTkNameAddr.PyClassName: string;
+begin
+  Result := 'NameAddr';
+end;
+
+function TTkNameAddr.DisplayName: TOptStr;
+begin
+  if Count = 1 then
+    Exit(ONone);
+  Result := OS(TTkDisplayName(Items[0]).DisplayName);
+end;
+
+function TTkNameAddr.LocalPart: TOptStr;
+begin
+  Result := AT(Self, -1).LocalPart;
+end;
+
+function TTkNameAddr.Domain: TOptStr;
+begin
+  Result := AT(Self, -1).Domain;
+end;
+
+function TTkNameAddr.Route: TStringArray;
+begin
+  Result := AT(Self, -1).Route;
+end;
+
+function TTkNameAddr.HasRoute: Boolean;
+begin
+  Result := AT(Self, -1).HasRoute;
+end;
+
+function TTkNameAddr.AddrSpec: TOptStr;
+begin
+  Result := AT(Self, -1).AddrSpec;
+end;
+
+constructor TTkAngleAddr.Create;
+begin
+  inherited Create;
+  FTokenType := 'angle-addr';
+end;
+
+class function TTkAngleAddr.PyClassName: string;
+begin
+  Result := 'AngleAddr';
+end;
+
+function TTkAngleAddr.LocalPart: TOptStr;
+var
+  I: Integer;
+begin
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'addr-spec' then
+      Exit(AT(Self, I).LocalPart);
+  Result := ONone;
+end;
+
+function TTkAngleAddr.Domain: TOptStr;
+var
+  I: Integer;
+begin
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'addr-spec' then
+      Exit(AT(Self, I).Domain);
+  Result := ONone;
+end;
+
+function TTkAngleAddr.Route: TStringArray;
+var
+  I: Integer;
+begin
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'obs-route' then
+      Exit(TTkObsRoute(Items[I]).Domains);
+  Result := nil;
+end;
+
+function TTkAngleAddr.HasRoute: Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'obs-route' then
+      Exit(True);
+  Result := False;
+end;
+
+function TTkAngleAddr.AddrSpec: TOptStr;
+var
+  I: Integer;
+  X: TTkAddressToken;
+  LP: TOptStr;
+begin
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'addr-spec' then
+    begin
+      X := AT(Self, I);
+      LP := X.LocalPart;
+      if LP.Has and (LP.S <> '') then
+        Exit(X.AddrSpec)
+      else
+        Exit(OS(QuoteString(OptStrText(LP)) + X.AddrSpec.S));
+    end;
+  Result := OS('<>');
+end;
+
+constructor TTkObsRoute.Create;
+begin
+  inherited Create;
+  FTokenType := 'obs-route';
+end;
+
+class function TTkObsRoute.PyClassName: string;
+begin
+  Result := 'ObsRoute';
+end;
+
+function TTkObsRoute.Domains: TStringArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'domain' then
+      AddStrings(Result, [TTkDomain(Items[I]).Domain]);
+end;
+
+constructor TTkMailbox.Create;
+begin
+  inherited Create;
+  FTokenType := 'mailbox';
+end;
+
+class function TTkMailbox.PyClassName: string;
+begin
+  Result := 'Mailbox';
+end;
+
+function TTkMailbox.DisplayName: TOptStr;
+begin
+  if Items[0].TokenType = 'name-addr' then
+    Result := AT(Self, 0).DisplayName
+  else
+    Result := ONone;
+end;
+
+function TTkMailbox.LocalPart: TOptStr;
+begin
+  Result := AT(Self, 0).LocalPart;
+end;
+
+function TTkMailbox.Domain: TOptStr;
+begin
+  Result := AT(Self, 0).Domain;
+end;
+
+function TTkMailbox.Route: TStringArray;
+begin
+  if Items[0].TokenType = 'name-addr' then
+    Result := AT(Self, 0).Route
+  else
+    Result := nil;
+end;
+
+function TTkMailbox.HasRoute: Boolean;
+begin
+  if Items[0].TokenType = 'name-addr' then
+    Result := AT(Self, 0).HasRoute
+  else
+    Result := False;
+end;
+
+function TTkMailbox.AddrSpec: TOptStr;
+begin
+  Result := AT(Self, 0).AddrSpec;
+end;
+
+constructor TTkInvalidMailbox.Create;
+begin
+  inherited Create;
+  FTokenType := 'invalid-mailbox';
+end;
+
+class function TTkInvalidMailbox.PyClassName: string;
+begin
+  Result := 'InvalidMailbox';
+end;
+
+function TTkInvalidMailbox.DisplayName: TOptStr;
+begin
+  Result := ONone;
+end;
+
+function TTkInvalidMailbox.LocalPart: TOptStr;
+begin
+  Result := ONone;
+end;
+
+function TTkInvalidMailbox.Domain: TOptStr;
+begin
+  Result := ONone;
+end;
+
+function TTkInvalidMailbox.Route: TStringArray;
+begin
+  Result := nil;
+end;
+
+function TTkInvalidMailbox.HasRoute: Boolean;
+begin
+  Result := False;
+end;
+
+function TTkInvalidMailbox.AddrSpec: TOptStr;
+begin
+  Result := ONone;
+end;
+
+constructor TTkDomain.Create;
+begin
+  inherited Create;
+  FTokenType := 'domain';
+end;
+
+class function TTkDomain.PyClassName: string;
+begin
+  Result := 'Domain';
+end;
+
+function TTkDomain.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+function TTkDomain.Domain: string;
+begin
+  Result := JoinStr('', PySplitWs(inherited Value));
+end;
+
+constructor TTkDotAtom.Create;
+begin
+  inherited Create;
+  FTokenType := 'dot-atom';
+end;
+
+class function TTkDotAtom.PyClassName: string;
+begin
+  Result := 'DotAtom';
+end;
+
+constructor TTkDotAtomText.Create;
+begin
+  inherited Create;
+  FTokenType := 'dot-atom-text';
+end;
+
+class function TTkDotAtomText.PyClassName: string;
+begin
+  Result := 'DotAtomText';
+end;
+
+function TTkDotAtomText.AsEwAllowed: Boolean;
+begin
+  Result := True;
+end;
+
+constructor TTkNoFoldLiteral.Create;
+begin
+  inherited Create;
+  FTokenType := 'no-fold-literal';
+end;
+
+class function TTkNoFoldLiteral.PyClassName: string;
+begin
+  Result := 'NoFoldLiteral';
+end;
+
+function TTkNoFoldLiteral.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+constructor TTkAddrSpec.Create;
+begin
+  inherited Create;
+  FTokenType := 'addr-spec';
+end;
+
+class function TTkAddrSpec.PyClassName: string;
+begin
+  Result := 'AddrSpec';
+end;
+
+function TTkAddrSpec.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+function TTkAddrSpec.LocalPart: TOptStr;
+begin
+  if not (Items[0] is TTkLocalPart) then
+    raise NoAttribute(Items[0].PyClassName, 'local_part');
+  Result := OS(TTkLocalPart(Items[0]).LocalPart);
+end;
+
+function TTkAddrSpec.Domain: TOptStr;
+begin
+  if Count < 3 then
+    Exit(ONone);
+  if not (Items[-1] is TTkDomain) then
+    raise NoAttribute(Items[-1].PyClassName, 'domain');
+  Result := OS(TTkDomain(Items[-1]).Domain);
+end;
+
+function TTkAddrSpec.Value: string;
+begin
+  if Count < 3 then
+    Exit(Items[0].Value);
+  Result := PyRStrip(Items[0].Value) + Items[1].Value +
+    PyLStrip(Items[2].Value);
+end;
+
+function TTkAddrSpec.AddrSpec: TOptStr;
+var
+  LP: string;
+  D: TOptStr;
+begin
+  LP := LocalPart.S;
+  if AnyIn(LP, DOT_ATOM_ENDS) then
+    LP := QuoteString(LP);
+  D := Domain;
+  if D.Has then
+    Result := OS(LP + '@' + D.S)
+  else
+    Result := OS(LP);
+end;
+
+constructor TTkObsLocalPart.Create;
+begin
+  inherited Create;
+  FTokenType := 'obs-local-part';
+end;
+
+class function TTkObsLocalPart.PyClassName: string;
+begin
+  Result := 'ObsLocalPart';
+end;
+
+function TTkObsLocalPart.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+{ an element of the working lists of DisplayName.display_name and
+  LocalPart.local_part: a token, or TokenList(Tok[From:Upto]) }
+type
+  TElem = record
+    Tok: TToken;
+    Sub: Boolean;
+    From, Upto: Integer;
+  end;
+  TElems = array of TElem;
+
+function Elem(T: TToken): TElem;
+begin
+  Result.Tok := T;
+  Result.Sub := False;
+  Result.From := 0;
+  Result.Upto := 0;
+end;
+
+function ElemCount(const E: TElem): Integer;
+begin
+  if E.Sub then
+    Result := E.Upto - E.From
+  else
+    Result := TTokenList(E.Tok).Count;
+end;
+
+function ElemIsList(const E: TElem): Boolean;
+begin
+  Result := E.Sub or E.Tok.IsList;
+end;
+
+function ElemType(const E: TElem): string;
+begin
+  if E.Sub then
+    Result := ''
+  else
+    Result := E.Tok.TokenType;
+end;
+
+{ e[i] of a list element }
+function ElemItem(const E: TElem; I: Integer): TToken;
+var
+  N: Integer;
+begin
+  N := ElemCount(E);
+  if I < 0 then
+    Inc(I, N);
+  if (I < 0) or (I >= N) then
+    raise EPyIndexError.Create('list index out of range');
+  if E.Sub then
+    Result := TTokenList(E.Tok)[E.From + I]
+  else
+    Result := TTokenList(E.Tok)[I];
+end;
+
+{ TokenList(e[a:b]) of a list element, with 0 <= a <= b <= len }
+function ElemSlice(const E: TElem; A, B: Integer): TElem;
+var
+  N: Integer;
+begin
+  N := ElemCount(E);
+  if B > N then
+    B := N;
+  if A > B then
+    A := B;
+  Result.Sub := True;
+  Result.Tok := E.Tok;
+  if E.Sub then
+  begin
+    Result.From := E.From + A;
+    Result.Upto := E.From + B;
+  end
+  else
+  begin
+    Result.From := A;
+    Result.Upto := B;
+  end;
+end;
+
+function ElemValue(const E: TElem): string;
+var
+  I: Integer;
+  V: string;
+begin
+  if not E.Sub then
+    Exit(E.Tok.Value);
+  Result := '';
+  for I := E.From to E.Upto - 1 do
+  begin
+    V := TTokenList(E.Tok)[I].Value;
+    if V <> '' then
+      Result := Result + V;
+  end;
+end;
+
+function ElemsValue(const A: TElems; From, Upto: Integer): string;
+var
+  I: Integer;
+  V: string;
+begin
+  Result := '';
+  for I := From to Upto - 1 do
+  begin
+    V := ElemValue(A[I]);
+    if V <> '' then
+      Result := Result + V;
+  end;
+end;
+
+constructor TTkDisplayName.Create;
+begin
+  inherited Create;
+  FTokenType := 'display-name';
+  FEwCombineAllowed := False;
+end;
+
+class function TTkDisplayName.PyClassName: string;
+begin
+  Result := 'DisplayName';
+end;
+
+function TTkDisplayName.DisplayName: string;
+var
+  Res: TElems;
+  I: Integer;
+begin
+  Res := nil;
+  SetLength(Res, Count);
+  for I := 0 to Count - 1 do
+    Res[I] := Elem(Items[I]);
+  if Length(Res) = 0 then
+    Exit('');
+  if ElemType(Res[0]) = 'cfws' then
+    Res := Copy(Res, 1, MaxInt)
+  else if ElemIsList(Res[0]) and (ElemItem(Res[0], 0).TokenType = 'cfws') then
+    Res[0] := ElemSlice(Res[0], 1, ElemCount(Res[0]));
+  if Length(Res) = 0 then
+    raise EPyIndexError.Create('list index out of range');
+  if ElemType(Res[High(Res)]) = 'cfws' then
+    SetLength(Res, Length(Res) - 1)
+  else if ElemIsList(Res[High(Res)]) and
+    (ElemItem(Res[High(Res)], -1).TokenType = 'cfws') then
+    Res[High(Res)] := ElemSlice(Res[High(Res)], 0,
+      ElemCount(Res[High(Res)]) - 1);
+  Result := ElemsValue(Res, 0, Length(Res));
+end;
+
+function TTkDisplayName.Value: string;
+var
+  Quote: Boolean;
+  I: Integer;
+  Pre, Post: string;
+begin
+  Quote := False;
+  if Defects.Count > 0 then
+    Quote := True
+  else
+    for I := 0 to Count - 1 do
+      if Items[I].TokenType = 'quoted-string' then
+        Quote := True;
+  if (Count <> 0) and Quote then
+  begin
+    Pre := '';
+    Post := '';
+    if (Items[0].TokenType = 'cfws') or (Items[0].IsList and
+      (TTokenList(Items[0])[0].TokenType = 'cfws')) then
+      Pre := ' ';
+    if (Items[-1].TokenType = 'cfws') or (Items[-1].IsList and
+      (TTokenList(Items[-1])[-1].TokenType = 'cfws')) then
+      Post := ' ';
+    Result := Pre + QuoteString(DisplayName) + Post;
+  end
+  else
+    Result := inherited Value;
+end;
+
+constructor TTkLocalPart.Create;
+begin
+  inherited Create;
+  FTokenType := 'local-part';
+end;
+
+class function TTkLocalPart.PyClassName: string;
+begin
+  Result := 'LocalPart';
+end;
+
+function TTkLocalPart.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+function TTkLocalPart.Value: string;
+begin
+  if Items[0].TokenType = 'quoted-string' then
+    Result := TTkQuotedString(Items[0]).QuotedValue
+  else
+    Result := Items[0].Value;
+end;
+
+function TTkLocalPart.LocalPart: string;
+var
+  Res: TElems;
+  LastE, Tok: TElem;
+  LastIsTl, IsTl: Boolean;
+  Src: TTokenList;
+  I, N: Integer;
+begin
+  Res := nil;
+  SetLength(Res, 1);
+  Res[0] := Elem(DOT);
+  LastE := Res[0];
+  LastIsTl := False;
+  if not Items[0].IsList then
+    raise EPyTypeError.Create('can only concatenate str (not "list") to str');
+  Src := TTokenList(Items[0]);
+  N := Src.Count;
+  for I := 0 to N do
+  begin
+    if I < N then
+      Tok := Elem(Src[I])
+    else
+      Tok := Elem(DOT);
+    if ElemType(Tok) = 'cfws' then
+      Continue;
+    if LastIsTl and (ElemType(Tok) = 'dot') and
+      (ElemItem(LastE, -1).TokenType = 'cfws') then
+      Res[High(Res)] := ElemSlice(LastE, 0, ElemCount(LastE) - 1);
+    IsTl := ElemIsList(Tok);
+    SetLength(Res, Length(Res) + 1);
+    if IsTl and (ElemType(LastE) = 'dot') and
+      (ElemItem(Tok, 0).TokenType = 'cfws') then
+      Res[High(Res)] := ElemSlice(Tok, 1, ElemCount(Tok))
+    else
+      Res[High(Res)] := Tok;
+    LastE := Res[High(Res)];
+    LastIsTl := IsTl;
+  end;
+  Result := ElemsValue(Res, 1, Length(Res) - 1);
+end;
+
+constructor TTkDomainLiteral.Create;
+begin
+  inherited Create;
+  FTokenType := 'domain-literal';
+end;
+
+class function TTkDomainLiteral.PyClassName: string;
+begin
+  Result := 'DomainLiteral';
+end;
+
+function TTkDomainLiteral.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+function TTkDomainLiteral.Domain: string;
+begin
+  Result := JoinStr('', PySplitWs(inherited Value));
+end;
+
+function TTkDomainLiteral.Ip: TOptStr;
+var
+  I: Integer;
+begin
+  for I := 0 to Count - 1 do
+    if Items[I].TokenType = 'ptext' then
+      Exit(OS(Items[I].Value));
+  Result := ONone;
+end;
+
+constructor TTkMIMEVersion.Create;
+begin
+  inherited Create;
+  FTokenType := 'mime-version';
+  Major.Has := False;
+  Major.V := 0;
+  Minor := Major;
+end;
+
+class function TTkMIMEVersion.PyClassName: string;
+begin
+  Result := 'MIMEVersion';
+end;
+
+constructor TTkParameter.Create;
+begin
+  inherited Create;
+  FTokenType := 'parameter';
+  Sectioned := False;
+  Extended := False;
+  Charset := 'us-ascii';
+  Lang := ONone;
+end;
+
+class function TTkParameter.PyClassName: string;
+begin
+  Result := 'Parameter';
+end;
+
+function TTkParameter.SectionNumber: Integer;
+begin
+  if Sectioned then
+    Result := TTkSection(Items[1]).Number
+  else
+    Result := 0;
+end;
+
+function TTkParameter.ParamValue: string;
+var
+  I, J, K: Integer;
+  T, T2, T3: TToken;
+begin
+  for I := 0 to Count - 1 do
+  begin
+    T := Items[I];
+    if T.TokenType = 'value' then
+      Exit(OptStrText(TTkValue(T).StrippedValue));
+    if T.TokenType = 'quoted-string' then
+      for J := 0 to TTokenList(T).Count - 1 do
+      begin
+        T2 := TTokenList(T)[J];
+        if T2.TokenType = 'bare-quoted-string' then
+          for K := 0 to TTokenList(T2).Count - 1 do
+          begin
+            T3 := TTokenList(T2)[K];
+            if T3.TokenType = 'value' then
+              Exit(OptStrText(TTkValue(T3).StrippedValue));
+          end;
+      end;
+  end;
+  Result := '';
+end;
+
+constructor TTkInvalidParameter.Create;
+begin
+  inherited Create;
+  FTokenType := 'invalid-parameter';
+end;
+
+class function TTkInvalidParameter.PyClassName: string;
+begin
+  Result := 'InvalidParameter';
+end;
+
+constructor TTkAttribute.Create;
+begin
+  inherited Create;
+  FTokenType := 'attribute';
+end;
+
+class function TTkAttribute.PyClassName: string;
+begin
+  Result := 'Attribute';
+end;
+
+function TTkAttribute.StrippedValue: TOptStr;
+var
+  I: Integer;
+begin
+  for I := 0 to Count - 1 do
+    if EndsWith(Items[I].TokenType, 'attrtext') then
+      Exit(OS(Items[I].Value));
+  Result := ONone;
+end;
+
+constructor TTkSection.Create;
+begin
+  inherited Create;
+  FTokenType := 'section';
+  Number := 0;
+end;
+
+class function TTkSection.PyClassName: string;
+begin
+  Result := 'Section';
+end;
+
+constructor TTkValue.Create;
+begin
+  inherited Create;
+  FTokenType := 'value';
+end;
+
+class function TTkValue.PyClassName: string;
+begin
+  Result := 'Value';
+end;
+
+function TTkValue.StrippedValue: TOptStr;
+var
+  T: TToken;
+  TT: string;
+begin
+  T := Items[0];
+  if T.TokenType = 'cfws' then
+    T := Items[1];
+  TT := T.TokenType;
+  if EndsWith(TT, 'quoted-string') then
+    Exit(TTkQuotedString(T).StrippedValue);
+  if EndsWith(TT, 'attribute') then
+  begin
+    if T is TTkAttribute then
+      Exit(TTkAttribute(T).StrippedValue);
+    raise NoAttribute(T.PyClassName, 'stripped_value');
+  end;
+  if EndsWith(TT, 'extended-attribute') then
+    raise NoAttribute(T.PyClassName, 'stripped_value');
+  Result := OS(Value);
+end;
+
+{ urllib.parse.unquote_to_bytes of a str }
+function UnquoteToBytes(const S: string): RawByteString;
+var
+  B: RawByteString;
+  I: Integer;
+  H: string;
+begin
+  B := EncodeStr(S, 'utf-8');
+  Result := '';
+  I := 1;
+  while I <= Length(B) do
+  begin
+    if (B[I] = '%') and (I + 2 <= Length(B)) then
+    begin
+      H := Copy(B, I + 1, 2);
+      if (H[1] in ['0'..'9', 'a'..'f', 'A'..'F']) and
+        (H[2] in ['0'..'9', 'a'..'f', 'A'..'F']) then
+      begin
+        Result := Result + Chr(StrToInt('$' + H));
+        Inc(I, 3);
+        Continue;
+      end;
+    end;
+    Result := Result + B[I];
+    Inc(I);
+  end;
+end;
+
+{ urllib.parse.unquote(s, encoding='latin-1') }
+function UnquoteLatin1(const S: string): string;
+var
+  I, J: Integer;
+begin
+  if Pos('%', S) = 0 then
+    Exit(S);
+  Result := '';
+  I := 1;
+  while I <= Length(S) do
+  begin
+    J := I;
+    if Ord(S[I]) < $80 then
+    begin
+      while (J <= Length(S)) and (Ord(S[J]) < $80) do
+        Inc(J);
+      Result := Result + Latin1Str(UnquoteToBytes(Copy(S, I, J - I)));
+    end
+    else
+    begin
+      while (J <= Length(S)) and (Ord(S[J]) >= $80) do
+        Inc(J);
+      Result := Result + Copy(S, I, J - I);
+    end;
+    I := J;
+  end;
+end;
+
+{ urllib.parse.quote(s, safe='', errors=Errors) }
+function UrlQuoteErr(const S, Errors: string): string;
+var
+  B: RawByteString;
+  I: Integer;
+begin
+  B := EncodeStr(S, 'utf-8', Errors);
+  Result := '';
+  for I := 1 to Length(B) do
+    if B[I] in ['A'..'Z', 'a'..'z', '0'..'9', '_', '.', '-', '~'] then
+      Result := Result + B[I]
+    else
+      Result := Result + '%' + IntToHex(Ord(B[I]), 2);
+end;
+
+constructor TTkMimeParameters.Create;
+begin
+  inherited Create;
+  FTokenType := 'mime-parameters';
+  FSyntacticBreak := False;
+end;
+
+class function TTkMimeParameters.PyClassName: string;
+begin
+  Result := 'MimeParameters';
+end;
+
+function TTkMimeParameters.Params: TMimeParams;
+type
+  TPart = record
+    Section: Integer;
+    Param: TTkParameter;
+  end;
+var
+  Names: TStringList;
+  Parts: array of array of TPart;
+  I, J, K, N, Idx, SecI: Integer;
+  T: TToken;
+  P: TTkParameter;
+  Name, Charset, Val, ValueParts: string;
+  Tmp: TPart;
+  BValue: RawByteString;
+  Encoded: Boolean;
+begin
+  Result := nil;
+  Names := TStringList.Create;
+  try
+    Names.CaseSensitive := True;
+    Parts := nil;
+    for I := 0 to Count - 1 do
+    begin
+      T := Items[I];
+      if not EndsWith(T.TokenType, 'parameter') then
+        Continue;
+      if TTokenList(T)[0].TokenType <> 'attribute' then
+        Continue;
+      Name := PyStrip(TTokenList(T)[0].Value);
+      Idx := Names.IndexOf(Name);
+      if Idx < 0 then
+      begin
+        Idx := Names.Add(Name);
+        SetLength(Parts, Idx + 1);
+        Parts[Idx] := nil;
+      end;
+      N := Length(Parts[Idx]);
+      SetLength(Parts[Idx], N + 1);
+      Parts[Idx][N].Section := TTkParameter(T).SectionNumber;
+      Parts[Idx][N].Param := TTkParameter(T);
+    end;
+    for Idx := 0 to Names.Count - 1 do
+    begin
+      { sorted(parts, key=itemgetter(0)): a stable insertion sort }
+      for J := 1 to High(Parts[Idx]) do
+      begin
+        Tmp := Parts[Idx][J];
+        K := J - 1;
+        while (K >= 0) and (Parts[Idx][K].Section > Tmp.Section) do
+        begin
+          Parts[Idx][K + 1] := Parts[Idx][K];
+          Dec(K);
+        end;
+        Parts[Idx][K + 1] := Tmp;
+      end;
+      P := Parts[Idx][0].Param;
+      Charset := P.Charset;
+      if (not P.Extended) and (Length(Parts[Idx]) > 1) then
+        if Parts[Idx][1].Section = 0 then
+        begin
+          Parts[Idx][1].Param.Defects.Add(EInvalidHeaderDefect.Create(
+            'duplicate parameter name; duplicate(s) ignored'));
+          SetLength(Parts[Idx], 1);
+        end;
+      ValueParts := '';
+      SecI := 0;
+      for J := 0 to High(Parts[Idx]) do
+      begin
+        P := Parts[Idx][J].Param;
+        if Parts[Idx][J].Section <> SecI then
+        begin
+          if not P.Extended then
+          begin
+            P.Defects.Add(EInvalidHeaderDefect.Create(
+              'duplicate parameter name; duplicate ignored'));
+            Continue;
+          end
+          else
+            P.Defects.Add(EInvalidHeaderDefect.Create(
+              'inconsistent RFC2231 parameter numbering'));
+        end;
+        Inc(SecI);
+        Val := P.ParamValue;
+        if P.Extended then
+        begin
+          Encoded := True;
+          try
+            BValue := UnquoteToBytes(Val);
+          except
+            on ECodecsUnicodeEncodeError do
+              Encoded := False;
+          end;
+          if not Encoded then
+            Val := UnquoteLatin1(Val)
+          else
+          begin
+            try
+              Val := DecodeBytes(BValue, Charset, 'surrogateescape');
+            except
+              on ECodecsLookupError do
+                Val := DecodeBytes(BValue, 'us-ascii', 'surrogateescape');
+              on ECodecsUnicodeEncodeError do
+                Val := DecodeBytes(BValue, 'us-ascii', 'surrogateescape');
+            end;
+            if HasSurrogates(Val) then
+              P.Defects.Add(EUndecodableBytesDefect.Create);
+          end;
+        end;
+        ValueParts := ValueParts + Val;
+      end;
+      N := Length(Result);
+      SetLength(Result, N + 1);
+      Result[N].Name := Names[Idx];
+      Result[N].Value := ValueParts;
+    end;
+  finally
+    Names.Free;
+  end;
+end;
+
+function TTkMimeParameters.Str: string;
+var
+  P: TMimeParams;
+  I: Integer;
+begin
+  P := Params;
+  Result := '';
+  for I := 0 to High(P) do
+  begin
+    if I > 0 then
+      Result := Result + '; ';
+    if P[I].Value <> '' then
+      Result := Result + P[I].Name + '=' + QuoteString(P[I].Value)
+    else
+      Result := Result + P[I].Name;
+  end;
+  if Result <> '' then
+    Result := ' ' + Result;
+end;
+
+constructor TTkParameterizedHeaderValue.Create;
+begin
+  inherited Create;
+  FSyntacticBreak := False;
+end;
+
+class function TTkParameterizedHeaderValue.PyClassName: string;
+begin
+  Result := 'ParameterizedHeaderValue';
+end;
+
+function TTkParameterizedHeaderValue.Params(out P: TMimeParams): Boolean;
+var
+  I: Integer;
+begin
+  P := nil;
+  for I := Count - 1 downto 0 do
+    if Items[I].TokenType = 'mime-parameters' then
+    begin
+      P := TTkMimeParameters(Items[I]).Params;
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+constructor TTkContentType.Create;
+begin
+  inherited Create;
+  FTokenType := 'content-type';
+  Maintype := 'text';
+  Subtype := 'plain';
+end;
+
+class function TTkContentType.PyClassName: string;
+begin
+  Result := 'ContentType';
+end;
+
+function TTkContentType.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+constructor TTkContentDisposition.Create;
+begin
+  inherited Create;
+  FTokenType := 'content-disposition';
+  ContentDisposition := ONone;
+end;
+
+class function TTkContentDisposition.PyClassName: string;
+begin
+  Result := 'ContentDisposition';
+end;
+
+function TTkContentDisposition.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+constructor TTkContentTransferEncoding.Create;
+begin
+  inherited Create;
+  FTokenType := 'content-transfer-encoding';
+  Cte := '7bit';
+end;
+
+class function TTkContentTransferEncoding.PyClassName: string;
+begin
+  Result := 'ContentTransferEncoding';
+end;
+
+function TTkContentTransferEncoding.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+constructor TTkHeaderLabel.Create;
+begin
+  inherited Create;
+  FTokenType := 'header-label';
+end;
+
+class function TTkHeaderLabel.PyClassName: string;
+begin
+  Result := 'HeaderLabel';
+end;
+
+function TTkHeaderLabel.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+constructor TTkMsgID.Create;
+begin
+  inherited Create;
+  FTokenType := 'msg-id';
+end;
+
+class function TTkMsgID.PyClassName: string;
+begin
+  Result := 'MsgID';
+end;
+
+function TTkMsgID.AsEwAllowed: Boolean;
+begin
+  Result := False;
+end;
+
+function TTkMsgID.Fold(Policy: TPolicy): string;
+begin
+  Result := Str + Policy.Linesep;
+end;
+
+constructor TTkMessageID.Create;
+begin
+  inherited Create;
+  FTokenType := 'message-id';
+end;
+
+class function TTkMessageID.PyClassName: string;
+begin
+  Result := 'MessageID';
+end;
+
+constructor TTkInvalidMessageID.Create;
+begin
+  inherited Create;
+  FTokenType := 'invalid-message-id';
+end;
+
+class function TTkInvalidMessageID.PyClassName: string;
+begin
+  Result := 'InvalidMessageID';
+end;
+
+constructor TTkHeader.Create;
+begin
+  inherited Create;
+  FTokenType := 'header';
+end;
+
+class function TTkHeader.PyClassName: string;
+begin
+  Result := 'Header';
+end;
+
+{ ---- the terminals }
+
+constructor TTerminal.Create;
+begin
+  inherited Create;
+  Text := '';
+end;
+
+constructor TTerminal.CreateText(const AText, ATokenType: string);
+begin
+  Create;
+  Text := AText;
+  FTokenType := ATokenType;
+end;
+
+class function TTerminal.PyClassName: string;
+begin
+  Result := 'Terminal';
+end;
+
+function TTerminal.Str: string;
+begin
+  Result := Text;
+end;
+
+function TTerminal.Value: string;
+begin
+  raise NoAttribute(PyClassName, 'value');
+end;
+
+function TTerminal.Repr: string;
+begin
+  Result := PyClassName + '(' + PythonReprStr(Text) + ')';
+end;
+
+function TTerminal.AllDefects: TExceptionArray;
+begin
+  Result := DefectListArray(Defects);
+end;
+
+function TTerminal.StartswithFws: Boolean;
+begin
+  raise NoAttribute(PyClassName, 'startswith_fws');
+end;
+
+function TTerminal.Comments: TStringArray;
+begin
+  Result := nil;
+end;
+
+function TTerminal.HasEncode: Boolean;
+begin
+  Result := True;
+end;
+
+function TTerminal.Pp(const Indent: string): TStringArray;
+var
+  Extra: string;
+begin
+  if Defects.Count = 0 then
+    Extra := ''
+  else
+    Extra := ' ' + DefectsRepr(DefectListArray(Defects));
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := Indent + PyClassName + '/' + TokenTypeText(Self) + '(' +
+    PythonReprStr(Text) + ')' + Extra;
+end;
+
+class function TWhiteSpaceTerminal.PyClassName: string;
+begin
+  Result := 'WhiteSpaceTerminal';
+end;
+
+function TWhiteSpaceTerminal.Value: string;
+begin
+  Result := ' ';
+end;
+
+function TWhiteSpaceTerminal.StartswithFws: Boolean;
+begin
+  Result := StartsIn(Text, WSP);
+end;
+
+class function TValueTerminal.PyClassName: string;
+begin
+  Result := 'ValueTerminal';
+end;
+
+function TValueTerminal.Value: string;
+begin
+  Result := Text;
+end;
+
+function TValueTerminal.StartswithFws: Boolean;
+begin
+  Result := False;
+end;
+
+class function TEWWhiteSpaceTerminal.PyClassName: string;
+begin
+  Result := 'EWWhiteSpaceTerminal';
+end;
+
+function TEWWhiteSpaceTerminal.Value: string;
+begin
+  Result := '';
+end;
+
+function TEWWhiteSpaceTerminal.Str: string;
+begin
+  Result := '';
+end;
+
+constructor TDefectItem.CreateDefect(D: Exception);
+begin
+  Create;
+  FDefect := D;
+end;
+
+destructor TDefectItem.Destroy;
+begin
+  FDefect.Free;
+  inherited Destroy;
+end;
+
+procedure TDefectItem.NoAttr(const Name: string);
+begin
+  raise NoAttribute(DefectName(FDefect), Name);
+end;
+
+function TDefectItem.TokenType: string;
+begin
+  NoAttr('token_type');
+  Result := '';
+end;
+
+function TDefectItem.Str: string;
+begin
+  Result := DefectStr(FDefect);
+end;
+
+function TDefectItem.Value: string;
+begin
+  NoAttr('value');
+  Result := '';
+end;
+
+function TDefectItem.Repr: string;
+begin
+  Result := DefectRepr(FDefect);
+end;
+
+function TDefectItem.AllDefects: TExceptionArray;
+begin
+  NoAttr('all_defects');
+  Result := nil;
+end;
+
+function TDefectItem.StartswithFws: Boolean;
+begin
+  NoAttr('startswith_fws');
+  Result := False;
+end;
+
+function TDefectItem.AsEwAllowed: Boolean;
+begin
+  NoAttr('as_ew_allowed');
+  Result := False;
+end;
+
+function TDefectItem.SyntacticBreak: Boolean;
+begin
+  NoAttr('syntactic_break');
+  Result := False;
+end;
+
+function TDefectItem.EwCombineAllowed: Boolean;
+begin
+  NoAttr('ew_combine_allowed');
+  Result := False;
+end;
+
+function TDefectItem.Comments: TStringArray;
+begin
+  NoAttr('comments');
+  Result := nil;
+end;
+
+function TDefectItem.Pp(const Indent: string): TStringArray;
+begin
+  Result := nil;
+  SetLength(Result, 1);
+  Result[0] := Indent + '    !! invalid element in token list: ' + Repr;
+end;
+
+{ ---- the parser }
+
+function VT(const S, TokenType: string): TValueTerminal;
+begin
+  Result := TValueTerminal.CreateText(S, TokenType);
+end;
+
+function WT(const S, TokenType: string): TWhiteSpaceTerminal;
+begin
+  Result := TWhiteSpaceTerminal.CreateText(S, TokenType);
+end;
+
+function HPE(const Msg: string): EHeaderParseError;
+begin
+  Result := EHeaderParseError.Create(Msg);
+end;
+
+function ExcRepr(E: Exception): string;
+var
+  N: string;
+begin
+  if E is EPyError then
+    N := EPyError(E).PyName
+  else
+    N := E.ClassName;
+  Result := N + '(' + PythonReprStr(E.Message) + ')';
+end;
+
+function MakeQuotedPairs(const Value: string): string;
+begin
+  Result := StringReplace(Value, '\', '\\', [rfReplaceAll]);
+  Result := StringReplace(Result, '"', '\"', [rfReplaceAll]);
+end;
+
+function MakeParenthesisPairs(const Value: string): string;
+begin
+  Result := StringReplace(Value, '\', '\\', [rfReplaceAll]);
+  Result := StringReplace(Result, '(', '\(', [rfReplaceAll]);
+  Result := StringReplace(Result, ')', '\)', [rfReplaceAll]);
+end;
+
+function QuoteString(const Value: string): string;
+begin
+  Result := '"' + MakeQuotedPairs(Value) + '"';
+end;
+
+{ _wsp_splitter(value, 1): Fragment, and the rest from the whitespace on }
+procedure WspSplit(const Value: string; out Fragment, Remainder: string);
+var
+  I: Integer;
+begin
+  I := 1;
+  while (I <= Length(Value)) and not (Value[I] in WSP) do
+    Inc(I);
+  Fragment := Copy(Value, 1, I - 1);
+  Remainder := Copy(Value, I, MaxInt);
+end;
+
+{ the length of the match of '[^chars]+' at the start, 0 for none }
+function NonEndMatch(const Value: string; const Ends: TChSet): Integer;
+begin
+  Result := 0;
+  while (Result < Length(Value)) and not (Value[Result + 1] in Ends) do
+    Inc(Result);
+end;
+
+procedure ValidateXtext(X: TToken);
+var
+  NonPrintables: TStringArray;
+  I: Integer;
+  S: string;
+begin
+  S := TTerminal(X).Text;
+  NonPrintables := nil;
+  for I := 1 to Length(S) do
+    if (Ord(S[I]) <= $20) or (S[I] = #$7F) then
+      AddStrings(NonPrintables, [S[I]]);
+  if Length(NonPrintables) > 0 then
+    X.Defects.Add(ENonPrintableDefect.CreateChars(NonPrintables));
+  if HasSurrogates(S) then
+    X.Defects.Add(EUndecodableBytesDefect.Create(
+      'Non-ASCII characters found in header token'));
+end;
+
+procedure GetPtextToEndchars(const Value: string; const EndChars: TChSet;
+  out VChars, Rest: string; out HadQp: Boolean);
+var
+  Fragment, Remainder: string;
+  P: Integer;
+  Escape: Boolean;
+begin
+  WspSplit(Value, Fragment, Remainder);
+  VChars := '';
+  Escape := False;
+  HadQp := False;
+  P := 1;
+  while P <= Length(Fragment) do
+  begin
+    if Fragment[P] = '\' then
+    begin
+      if Escape then
+      begin
+        Escape := False;
+        HadQp := True;
+      end
+      else
+      begin
+        Escape := True;
+        Inc(P);
+        Continue;
+      end;
+    end;
+    if Escape then
+      Escape := False
+    else if Fragment[P] in EndChars then
+      Break;
+    VChars := VChars + Fragment[P];
+    Inc(P);
+  end;
+  Rest := Copy(Fragment, P, MaxInt) + Remainder;
+end;
+
+function GetFws(const Value: string; out Rest: string): TToken;
+var
+  NewValue: string;
+begin
+  NewValue := PyLStrip(Value);
+  Result := WT(Copy(Value, 1, Length(Value) - Length(NewValue)), 'fws');
+  Rest := NewValue;
+end;
+
+function GetEncodedWord(const Value: string; out Rest: string;
+  const TerminalType: string): TTkEncodedWord;
+var
+  Ew: TTkEncodedWord;
+  Parts, Parts2: TStringArray;
+  Tok, RemStr, Remainder, Text, Chars, R2, V: string;
+  Decoded: TEwDecoded;
+  Token: TToken;
+  HasRemainder: Boolean;
+begin
+  Ew := TTkEncodedWord.Create;
+  if not StartsWith(Value, '=?') then
+    raise HPE('expected encoded word but found ' + Value);
+  V := Copy(Value, 3, MaxInt);
+  Parts := PySplitSep(V, '?=', 1);
+  Tok := Parts[0];
+  if Tok = V then
+    raise HPE('expected encoded word but found ' + Value);
+  HasRemainder := Length(Parts) > 1;
+  if HasRemainder then
+    RemStr := Parts[1]
+  else
+    RemStr := '';
+  Remainder := RemStr;
+  if (Length(RemStr) > 1) and (RemStr[1] in ['0'..'9', 'a'..'f', 'A'..'F'])
+    and (RemStr[2] in ['0'..'9', 'a'..'f', 'A'..'F']) and
+    (PyCount(Tok, '?', 0, MaxInt) < 2) then
+  begin
+    Parts2 := PySplitSep(RemStr, '?=', 1);
+    Tok := Tok + '?=' + Parts2[0];
+    if Length(Parts2) > 1 then
+      Remainder := Parts2[1]
+    else
+      Remainder := '';
+  end;
+  if Length(PySplitWs(Tok)) > 1 then
+    Ew.Defects.Add(EInvalidHeaderDefect.Create(
+      'whitespace inside encoded word'));
+  Ew.Cte := OS(Value);
+  Rest := Remainder;
+  try
+    Decoded := EwDecode('=?' + Tok + '?=', Ew.Defects);
+  except
+    on E: Exception do
+      if (E is EPyValueError) or (E is EPyKeyError) or
+        (E is ECodecsUnicodeError) then
+        raise EInvalidEwError.Create('encoded word format invalid: ''' +
+          Ew.Cte.S + '''')
+      else
+        raise;
+  end;
+  Ew.Charset := OS(Decoded.Charset);
+  Ew.Lang := OS(Decoded.Lang);
+  Text := Decoded.Str;
+  while Text <> '' do
+  begin
+    if Text[1] in WSP then
+    begin
+      Token := GetFws(Text, R2);
+      Text := R2;
+      Ew.Append(Token);
+      Continue;
+    end;
+    WspSplit(Text, Chars, R2);
+    Token := VT(Chars, TerminalType);
+    ValidateXtext(Token);
+    Ew.Append(Token);
+    Text := R2;
+  end;
+  if (Rest <> '') and not (Rest[1] in WSP) then
+    Ew.Defects.Add(EInvalidHeaderDefect.Create(
+      'missing trailing whitespace after encoded-word'));
+  Result := Ew;
+end;
+
+{ rfc2047_matcher.search: '=\?[^?]*\?[qQbB]\?.*?\?=' }
+function Rfc2047Search(const S: string): Boolean;
+var
+  I, J: Integer;
+begin
+  I := 1;
+  while I < Length(S) do
+  begin
+    if (S[I] = '=') and (S[I + 1] = '?') then
+    begin
+      J := I + 2;
+      while (J <= Length(S)) and (S[J] <> '?') do
+        Inc(J);
+      if (J + 2 <= Length(S)) and (S[J + 1] in ['q', 'Q', 'b', 'B']) and
+        (S[J + 2] = '?') then
+      begin
+        J := J + 3;
+        while (J < Length(S)) and (S[J] <> #10) do
+        begin
+          if (S[J] = '?') and (S[J + 1] = '=') then
+            Exit(True);
+          Inc(J);
+        end;
+      end;
+    end;
+    Inc(I);
+  end;
+  Result := False;
+end;
+
+function GetUnstructured(const Value: string): TTkUnstructuredTokenList;
+var
+  Unstructured: TTkUnstructuredTokenList;
+  V, R, Tok, Remainder: string;
+  Token: TToken;
+  ValidEw, HaveWs, Done: Boolean;
+  P: Integer;
+begin
+  Unstructured := TTkUnstructuredTokenList.Create;
+  V := Value;
+  while V <> '' do
+  begin
+    if V[1] in WSP then
+    begin
+      Token := GetFws(V, R);
+      V := R;
+      Unstructured.Append(Token);
+      Continue;
+    end;
+    ValidEw := True;
+    if StartsWith(V, '=?') then
+    begin
+      Done := False;
+      try
+        Token := GetEncodedWord(V, R, 'utext');
+        Done := True;
+      except
+        on EInvalidEwError do
+          ValidEw := False;
+        on EHeaderParseError do
+          ;
+      end;
+      if Done then
+      begin
+        V := R;
+        HaveWs := True;
+        if Unstructured.Count > 0 then
+          if Unstructured[-1].TokenType <> 'fws' then
+          begin
+            Unstructured.Defects.Add(EInvalidHeaderDefect.Create(
+              'missing whitespace before encoded word'));
+            HaveWs := False;
+          end;
+        if HaveWs and (Unstructured.Count > 1) then
+          if Unstructured[-2].TokenType = 'encoded-word' then
+            Unstructured[-1] := TEWWhiteSpaceTerminal.CreateText(
+              Unstructured[-1].Str, 'fws');
+        Unstructured.Append(Token);
+        Continue;
+      end;
+    end;
+    WspSplit(V, Tok, Remainder);
+    if ValidEw and Rfc2047Search(Tok) then
+    begin
+      P := Pos('=?', V);
+      Tok := Copy(V, 1, P - 1);
+      Remainder := Copy(V, P, MaxInt);
+    end;
+    Token := VT(Tok, 'utext');
+    ValidateXtext(Token);
+    Unstructured.Append(Token);
+    V := Remainder;
+  end;
+  Result := Unstructured;
+end;
+
+function GetQpCtext(const Value: string; out Rest: string): TToken;
+var
+  PText: string;
+  HadQp: Boolean;
+begin
+  GetPtextToEndchars(Value, ['(', ')'], PText, Rest, HadQp);
+  Result := WT(PText, 'ptext');
+  ValidateXtext(Result);
+end;
+
+function GetQcontent(const Value: string; out Rest: string): TToken;
+var
+  PText: string;
+  HadQp: Boolean;
+begin
+  GetPtextToEndchars(Value, ['"'], PText, Rest, HadQp);
+  Result := VT(PText, 'ptext');
+  ValidateXtext(Result);
+end;
+
+function GetAtext(const Value: string; out Rest: string): TToken;
+var
+  N: Integer;
+begin
+  N := NonEndMatch(Value, ATOM_ENDS);
+  if N = 0 then
+    raise HPE('expected atext but found ''' + Value + '''');
+  Rest := Copy(Value, N + 1, MaxInt);
+  Result := VT(Copy(Value, 1, N), 'atext');
+  ValidateXtext(Result);
+end;
+
+function GetBareQuotedString(const Value: string;
+  out Rest: string): TTkBareQuotedString;
+var
+  Bqs: TTkBareQuotedString;
+  V, R: string;
+  Token: TToken;
+  ValidEw: Boolean;
+begin
+  if (Value = '') or (Value[1] <> '"') then
+    raise HPE('expected ''"'' but found ''' + Value + '''');
+  Bqs := TTkBareQuotedString.Create;
+  V := Copy(Value, 2, MaxInt);
+  if StartsIn(V, ['"']) then
+  begin
+    Token := GetQcontent(V, R);
+    V := R;
+    Bqs.Append(Token);
+  end;
+  while (V <> '') and (V[1] <> '"') do
+  begin
+    if V[1] in WSP then
+    begin
+      Token := GetFws(V, R);
+      V := R;
+    end
+    else if Copy(V, 1, 2) = '=?' then
+    begin
+      ValidEw := False;
+      try
+        Token := GetEncodedWord(V, R);
+        V := R;
+        Bqs.Defects.Add(EInvalidHeaderDefect.Create(
+          'encoded word inside quoted string'));
+        ValidEw := True;
+      except
+        on EHeaderParseError do
+        begin
+          Token := GetQcontent(V, R);
+          V := R;
+        end;
+      end;
+      if ValidEw and (Bqs.Count > 1) then
+        if (Bqs[-1].TokenType = 'fws') and
+          (Bqs[-2].TokenType = 'encoded-word') then
+          Bqs[-1] := TEWWhiteSpaceTerminal.CreateText(Bqs[-1].Str, 'fws');
+    end
+    else
+    begin
+      Token := GetQcontent(V, R);
+      V := R;
+    end;
+    Bqs.Append(Token);
+  end;
+  if V = '' then
+  begin
+    Bqs.Defects.Add(EInvalidHeaderDefect.Create(
+      'end of header inside quoted string'));
+    Rest := V;
+    Exit(Bqs);
+  end;
+  Rest := Copy(V, 2, MaxInt);
+  Result := Bqs;
+end;
+
+function GetComment(const Value: string; out Rest: string): TTkComment;
+var
+  Comment: TTkComment;
+  V, R: string;
+  Token: TToken;
+begin
+  if (Value <> '') and (Value[1] <> '(') then
+    raise HPE('expected ''('' but found ''' + Value + '''');
+  Comment := TTkComment.Create;
+  V := CpRest(Value);
+  while (V <> '') and (V[1] <> ')') do
+  begin
+    if V[1] in WSP then
+      Token := GetFws(V, R)
+    else if V[1] = '(' then
+      Token := GetComment(V, R)
+    else
+      Token := GetQpCtext(V, R);
+    V := R;
+    Comment.Append(Token);
+  end;
+  if V = '' then
+  begin
+    Comment.Defects.Add(EInvalidHeaderDefect.Create(
+      'end of header inside comment'));
+    Rest := V;
+    Exit(Comment);
+  end;
+  Rest := Copy(V, 2, MaxInt);
+  Result := Comment;
+end;
+
+function GetCfws(const Value: string; out Rest: string): TTkCFWSList;
+var
+  V, R: string;
+  Token: TToken;
+begin
+  Result := TTkCFWSList.Create;
+  V := Value;
+  while StartsIn(V, CFWS_LEADER) do
+  begin
+    if V[1] in WSP then
+      Token := GetFws(V, R)
+    else
+      Token := GetComment(V, R);
+    V := R;
+    Result.Append(Token);
+  end;
+  Rest := V;
+end;
+
+function GetQuotedString(const Value: string;
+  out Rest: string): TTkQuotedString;
+var
+  V, R: string;
+begin
+  Result := TTkQuotedString.Create;
+  V := Value;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Result.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Result.Append(GetBareQuotedString(V, R));
+  V := R;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Result.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Rest := V;
+end;
+
+function GetAtom(const Value: string; out Rest: string): TTkAtom;
+var
+  Atom: TTkAtom;
+  V, R: string;
+  Token: TToken;
+begin
+  Atom := TTkAtom.Create;
+  V := Value;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Atom.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if StartsIn(V, ATOM_ENDS) then
+    raise HPE('expected atom but found ''' + V + '''');
+  if StartsWith(V, '=?') then
+  begin
+    try
+      Token := GetEncodedWord(V, R);
+    except
+      on EHeaderParseError do
+        Token := GetAtext(V, R);
+    end;
+  end
+  else
+    Token := GetAtext(V, R);
+  V := R;
+  Atom.Append(Token);
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Atom.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Rest := V;
+  Result := Atom;
+end;
+
+function GetDotAtomText(const Value: string; out Rest: string):
+  TTkDotAtomText;
+var
+  Dat: TTkDotAtomText;
+  V, R: string;
+begin
+  Dat := TTkDotAtomText.Create;
+  if (Value = '') or (Value[1] in ATOM_ENDS) then
+    raise HPE('expected atom at a start of dot-atom-text but found ''' +
+      Value + '''');
+  V := Value;
+  while (V <> '') and not (V[1] in ATOM_ENDS) do
+  begin
+    Dat.Append(GetAtext(V, R));
+    V := R;
+    if StartsIn(V, ['.']) then
+    begin
+      Dat.Append(DOT);
+      V := Copy(V, 2, MaxInt);
+    end;
+  end;
+  if Dat[-1] = DOT then
+    raise HPE('expected atom at end of dot-atom-text but found ''' +
+      '.' + V + '''');
+  Rest := V;
+  Result := Dat;
+end;
+
+function GetDotAtom(const Value: string; out Rest: string): TTkDotAtom;
+var
+  Da: TTkDotAtom;
+  V, R: string;
+  Token: TToken;
+begin
+  Da := TTkDotAtom.Create;
+  V := Value;
+  if C0(V) in CFWS_LEADER then
+  begin
+    Da.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if StartsWith(V, '=?') then
+  begin
+    try
+      Token := GetEncodedWord(V, R);
+    except
+      on EHeaderParseError do
+        Token := GetDotAtomText(V, R);
+    end;
+  end
+  else
+    Token := GetDotAtomText(V, R);
+  V := R;
+  Da.Append(Token);
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Da.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Rest := V;
+  Result := Da;
+end;
+
+function GetWord(const Value: string; out Rest: string): TTokenList;
+var
+  Leader: TToken;
+  V, R: string;
+begin
+  V := Value;
+  if C0(V) in CFWS_LEADER then
+  begin
+    Leader := GetCfws(V, R);
+    V := R;
+  end
+  else
+    Leader := nil;
+  if V = '' then
+    raise HPE('Expected ''atom'' or ''quoted-string'' but found nothing.');
+  if V[1] = '"' then
+    Result := GetQuotedString(V, R)
+  else if V[1] in SPECIALS then
+    raise HPE('Expected ''atom'' or ''quoted-string'' but found ''' + V +
+      '''')
+  else
+    Result := GetAtom(V, R);
+  V := R;
+  if Leader <> nil then
+    Result.Insert(0, Leader);
+  Rest := V;
+end;
+
+function GetPhrase(const Value: string; out Rest: string): TTkPhrase;
+var
+  Phrase: TTkPhrase;
+  V, R: string;
+  Token: TToken;
+begin
+  Phrase := TTkPhrase.Create;
+  V := Value;
+  try
+    Token := GetWord(V, R);
+    V := R;
+    Phrase.Append(Token);
+  except
+    on EHeaderParseError do
+      Phrase.Defects.Add(EInvalidHeaderDefect.Create(
+        'phrase does not start with word'));
+  end;
+  while (V <> '') and not (V[1] in PHRASE_ENDS) do
+  begin
+    if V[1] = '.' then
+    begin
+      Phrase.Append(DOT);
+      Phrase.Defects.Add(EObsoleteHeaderDefect.Create('period in ''phrase'''));
+      V := Copy(V, 2, MaxInt);
+    end
+    else
+    begin
+      try
+        Token := GetWord(V, R);
+        V := R;
+      except
+        on EHeaderParseError do
+        begin
+          if V[1] in CFWS_LEADER then
+          begin
+            Token := GetCfws(V, R);
+            V := R;
+            Phrase.Defects.Add(EObsoleteHeaderDefect.Create(
+              'comment found without atom'));
+          end
+          else
+            raise;
+        end;
+      end;
+      Phrase.Append(Token);
+    end;
+  end;
+  Rest := V;
+  Result := Phrase;
+end;
+
+function GetLocalPart(const Value: string; out Rest: string): TTkLocalPart;
+var
+  LocalPart: TTkLocalPart;
+  Leader: TToken;
+  Token: TTokenList;
+  ObsLocalPart: TTkObsLocalPart;
+  V, R: string;
+begin
+  LocalPart := TTkLocalPart.Create;
+  Leader := nil;
+  V := Value;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Leader := GetCfws(V, R);
+    V := R;
+  end;
+  if V = '' then
+    raise HPE('expected local-part but found ''' + V + '''');
+  try
+    Token := GetDotAtom(V, R);
+    V := R;
+  except
+    on EHeaderParseError do
+    begin
+      try
+        Token := GetWord(V, R);
+        V := R;
+      except
+        on EHeaderParseError do
+        begin
+          if (V[1] <> '\') and (V[1] in PHRASE_ENDS) then
+            raise;
+          Token := TTokenList.Create;
+        end;
+      end;
+    end;
+  end;
+  if Leader <> nil then
+    Token.Insert(0, Leader);
+  LocalPart.Append(Token);
+  if (V <> '') and ((V[1] = '\') or not (V[1] in PHRASE_ENDS)) then
+  begin
+    ObsLocalPart := GetObsLocalPart(LocalPart.Str + V, R);
+    V := R;
+    if ObsLocalPart.TokenType = 'invalid-obs-local-part' then
+      LocalPart.Defects.Add(EInvalidHeaderDefect.Create('local-part is not ' +
+        'dot-atom, quoted-string, or obs-local-part'))
+    else
+      LocalPart.Defects.Add(EObsoleteHeaderDefect.Create('local-part is not ' +
+        'a dot-atom (contains CFWS)'));
+    LocalPart[0] := ObsLocalPart;
+  end;
+  if not CanEncode(LocalPart.Value, 'ascii') then
+    LocalPart.Defects.Add(ENonASCIILocalPartDefect.Create(
+      'local-part contains non-ASCII characters)'));
+  Rest := V;
+  Result := LocalPart;
+end;
+
+function GetObsLocalPart(const Value: string;
+  out Rest: string): TTkObsLocalPart;
+var
+  Olp: TTkObsLocalPart;
+  LastNonWsWasDot: Boolean;
+  V, R: string;
+  Token: TToken;
+begin
+  Olp := TTkObsLocalPart.Create;
+  LastNonWsWasDot := False;
+  V := Value;
+  while (V <> '') and ((V[1] = '\') or not (V[1] in PHRASE_ENDS)) do
+  begin
+    if V[1] = '.' then
+    begin
+      if LastNonWsWasDot then
+        Olp.Defects.Add(EInvalidHeaderDefect.Create('invalid repeated ''.'''));
+      Olp.Append(DOT);
+      LastNonWsWasDot := True;
+      V := Copy(V, 2, MaxInt);
+      Continue;
+    end
+    else if V[1] = '\' then
+    begin
+      Olp.Append(VT(V[1], 'misplaced-special'));
+      V := Copy(V, 2, MaxInt);
+      Olp.Defects.Add(EInvalidHeaderDefect.Create('''\'' character outside ' +
+        'of quoted-string/ccontent'));
+      LastNonWsWasDot := False;
+      Continue;
+    end;
+    if (Olp.Count > 0) and (Olp[-1].TokenType <> 'dot') then
+      Olp.Defects.Add(EInvalidHeaderDefect.Create(
+        'missing ''.'' between words'));
+    try
+      Token := GetWord(V, R);
+      V := R;
+      LastNonWsWasDot := False;
+    except
+      on EHeaderParseError do
+      begin
+        if not (V[1] in CFWS_LEADER) then
+          raise;
+        Token := GetCfws(V, R);
+        V := R;
+      end;
+    end;
+    Olp.Append(Token);
+  end;
+  if Olp.Count = 0 then
+    raise HPE('expected obs-local-part but found ''' + V + '''');
+  if (Olp[0].TokenType = 'dot') or ((Olp[0].TokenType = 'cfws') and
+    (Olp.Count > 1) and (Olp[1].TokenType = 'dot')) then
+    Olp.Defects.Add(EInvalidHeaderDefect.Create(
+      'Invalid leading ''.'' in local part'));
+  if (Olp[-1].TokenType = 'dot') or ((Olp[-1].TokenType = 'cfws') and
+    (Olp.Count > 1) and (Olp[-2].TokenType = 'dot')) then
+    Olp.Defects.Add(EInvalidHeaderDefect.Create(
+      'Invalid trailing ''.'' in local part'));
+  if Olp.Defects.Count > 0 then
+    Olp.SetTokenType('invalid-obs-local-part');
+  Rest := V;
+  Result := Olp;
+end;
+
+function GetDtext(const Value: string; out Rest: string): TToken;
+var
+  PText: string;
+  HadQp: Boolean;
+begin
+  GetPtextToEndchars(Value, ['[', ']'], PText, Rest, HadQp);
+  Result := VT(PText, 'ptext');
+  if HadQp then
+    Result.Defects.Add(EObsoleteHeaderDefect.Create(
+      'quoted printable found in domain-literal'));
+  ValidateXtext(Result);
+end;
+
+function CheckForEarlyDlEnd(const Value: string;
+  DomainLiteral: TTkDomainLiteral): Boolean;
+begin
+  if Value <> '' then
+    Exit(False);
+  DomainLiteral.Append(TDefectItem.CreateDefect(EInvalidHeaderDefect.Create(
+    'end of input inside domain-literal')));
+  DomainLiteral.Append(VT(']', 'domain-literal-end'));
+  Result := True;
+end;
+
+function GetDomainLiteral(const Value: string;
+  out Rest: string): TTkDomainLiteral;
+var
+  Dl: TTkDomainLiteral;
+  V, R: string;
+begin
+  Dl := TTkDomainLiteral.Create;
+  V := Value;
+  if C0(V) in CFWS_LEADER then
+  begin
+    Dl.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if V = '' then
+    raise HPE('expected domain-literal');
+  if V[1] <> '[' then
+    raise HPE('expected ''['' at start of domain-literal but found ''' + V +
+      '''');
+  V := Copy(V, 2, MaxInt);
+  Rest := V;
+  if CheckForEarlyDlEnd(V, Dl) then
+    Exit(Dl);
+  Dl.Append(VT('[', 'domain-literal-start'));
+  if V[1] in WSP then
+  begin
+    Dl.Append(GetFws(V, R));
+    V := R;
+  end;
+  Dl.Append(GetDtext(V, R));
+  V := R;
+  Rest := V;
+  if CheckForEarlyDlEnd(V, Dl) then
+    Exit(Dl);
+  if V[1] in WSP then
+  begin
+    Dl.Append(GetFws(V, R));
+    V := R;
+  end;
+  Rest := V;
+  if CheckForEarlyDlEnd(V, Dl) then
+    Exit(Dl);
+  if V[1] <> ']' then
+    raise HPE('expected '']'' at end of domain-literal but found ''' + V +
+      '''');
+  Dl.Append(VT(']', 'domain-literal-end'));
+  V := Copy(V, 2, MaxInt);
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Dl.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Rest := V;
+  Result := Dl;
+end;
+
+function GetDomain(const Value: string; out Rest: string): TTkDomain;
+var
+  Domain: TTkDomain;
+  Leader: TToken;
+  Token: TTokenList;
+  V, R: string;
+  Inner: TTokenList;
+  I: Integer;
+begin
+  Domain := TTkDomain.Create;
+  Leader := nil;
+  V := Value;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Leader := GetCfws(V, R);
+    V := R;
+  end;
+  if V = '' then
+    raise HPE('expected domain but found ''' + V + '''');
+  if V[1] = '[' then
+  begin
+    Token := GetDomainLiteral(V, R);
+    V := R;
+    if Leader <> nil then
+      Token.Insert(0, Leader);
+    Domain.Append(Token);
+    Rest := V;
+    Exit(Domain);
+  end;
+  try
+    Token := GetDotAtom(V, R);
+  except
+    on EHeaderParseError do
+      Token := GetAtom(V, R);
+  end;
+  V := R;
+  if StartsIn(V, ['@']) then
+    raise HPE('Invalid Domain');
+  if Leader <> nil then
+    Token.Insert(0, Leader);
+  Domain.Append(Token);
+  if StartsIn(V, ['.']) then
+  begin
+    Domain.Defects.Add(EObsoleteHeaderDefect.Create(
+      'domain is not a dot-atom (contains CFWS)'));
+    if Domain[0].TokenType = 'dot-atom' then
+    begin
+      Inner := TTokenList(Domain[0]);
+      Domain.Clear;
+      for I := 0 to Inner.Count - 1 do
+        Domain.Append(Inner[I]);
+    end;
+    while StartsIn(V, ['.']) do
+    begin
+      Domain.Append(DOT);
+      Domain.Append(GetAtom(Copy(V, 2, MaxInt), R));
+      V := R;
+    end;
+  end;
+  Rest := V;
+  Result := Domain;
+end;
+
+function GetAddrSpec(const Value: string; out Rest: string): TTkAddrSpec;
+var
+  AddrSpec: TTkAddrSpec;
+  V, R: string;
+begin
+  AddrSpec := TTkAddrSpec.Create;
+  AddrSpec.Append(GetLocalPart(Value, R));
+  V := R;
+  if (V = '') or (V[1] <> '@') then
+  begin
+    AddrSpec.Defects.Add(EInvalidHeaderDefect.Create(
+      'addr-spec local part with no domain'));
+    Rest := V;
+    Exit(AddrSpec);
+  end;
+  AddrSpec.Append(VT('@', 'address-at-symbol'));
+  AddrSpec.Append(GetDomain(Copy(V, 2, MaxInt), R));
+  Rest := R;
+  Result := AddrSpec;
+end;
+
+function GetObsRoute(const Value: string; out Rest: string): TTkObsRoute;
+var
+  ObsRoute: TTkObsRoute;
+  V, R: string;
+begin
+  ObsRoute := TTkObsRoute.Create;
+  V := Value;
+  while (V <> '') and ((V[1] = ',') or (V[1] in CFWS_LEADER)) do
+  begin
+    if V[1] in CFWS_LEADER then
+    begin
+      ObsRoute.Append(GetCfws(V, R));
+      V := R;
+    end
+    else if V[1] = ',' then
+    begin
+      ObsRoute.Append(ListSeparator);
+      V := Copy(V, 2, MaxInt);
+    end;
+  end;
+  if (V = '') or (V[1] <> '@') then
+    raise HPE('expected obs-route domain but found ''' + V + '''');
+  ObsRoute.Append(RouteComponentMarker);
+  ObsRoute.Append(GetDomain(Copy(V, 2, MaxInt), R));
+  V := R;
+  while StartsIn(V, [',']) do
+  begin
+    ObsRoute.Append(ListSeparator);
+    V := Copy(V, 2, MaxInt);
+    if V = '' then
+      Break;
+    if V[1] in CFWS_LEADER then
+    begin
+      ObsRoute.Append(GetCfws(V, R));
+      V := R;
+    end;
+    if V = '' then
+      Break;
+    if V[1] = '@' then
+    begin
+      ObsRoute.Append(RouteComponentMarker);
+      ObsRoute.Append(GetDomain(Copy(V, 2, MaxInt), R));
+      V := R;
+    end;
+  end;
+  if V = '' then
+    raise HPE('end of header while parsing obs-route');
+  if V[1] <> ':' then
+    raise HPE('expected '':'' marking end of obs-route but found ''' + V +
+      '''');
+  ObsRoute.Append(VT(':', 'end-of-obs-route-marker'));
+  Rest := Copy(V, 2, MaxInt);
+  Result := ObsRoute;
+end;
+
+function GetAngleAddr(const Value: string; out Rest: string): TTkAngleAddr;
+var
+  Aa: TTkAngleAddr;
+  V, R: string;
+  Token: TToken;
+begin
+  Aa := TTkAngleAddr.Create;
+  V := Value;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Aa.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if (V = '') or (V[1] <> '<') then
+    raise HPE('expected angle-addr but found ''' + V + '''');
+  Aa.Append(VT('<', 'angle-addr-start'));
+  V := Copy(V, 2, MaxInt);
+  if StartsIn(V, ['>']) then
+  begin
+    Aa.Append(VT('>', 'angle-addr-end'));
+    Aa.Defects.Add(EInvalidHeaderDefect.Create(
+      'null addr-spec in angle-addr'));
+    Rest := Copy(V, 2, MaxInt);
+    Exit(Aa);
+  end;
+  try
+    Token := GetAddrSpec(V, R);
+    V := R;
+  except
+    on EHeaderParseError do
+    begin
+      try
+        Token := GetObsRoute(V, R);
+        V := R;
+        Aa.Defects.Add(EObsoleteHeaderDefect.Create(
+          'obsolete route specification in angle-addr'));
+      except
+        on EHeaderParseError do
+          raise HPE('expected addr-spec or obs-route but found ''' + V +
+            '''');
+      end;
+      Aa.Append(Token);
+      Token := GetAddrSpec(V, R);
+      V := R;
+    end;
+  end;
+  Aa.Append(Token);
+  if StartsIn(V, ['>']) then
+    V := Copy(V, 2, MaxInt)
+  else
+    Aa.Defects.Add(EInvalidHeaderDefect.Create(
+      'missing trailing ''>'' on angle-addr'));
+  Aa.Append(VT('>', 'angle-addr-end'));
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Aa.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Rest := V;
+  Result := Aa;
+end;
+
+function GetDisplayName(const Value: string;
+  out Rest: string): TTkDisplayName;
+var
+  Dn: TTkDisplayName;
+  Token: TTkPhrase;
+  I: Integer;
+begin
+  Dn := TTkDisplayName.Create;
+  Token := GetPhrase(Value, Rest);
+  Dn.Extend(Token);
+  for I := 0 to Token.Defects.Count - 1 do
+    Dn.Defects.Add(CopyDefect(Token.Defects.Defect(I)));
+  Result := Dn;
+end;
+
+function GetNameAddr(const Value: string; out Rest: string): TTkNameAddr;
+var
+  Na: TTkNameAddr;
+  Leader: TToken;
+  V, R: string;
+  Token: TTokenList;
+begin
+  Na := TTkNameAddr.Create;
+  Leader := nil;
+  V := Value;
+  if V = '' then
+    raise HPE('expected name-addr but found ''' + V + '''');
+  if V[1] in CFWS_LEADER then
+  begin
+    Leader := GetCfws(V, R);
+    V := R;
+    if V = '' then
+      raise HPE('expected name-addr but found ''' + Leader.Str + '''');
+  end;
+  if V[1] <> '<' then
+  begin
+    if V[1] in PHRASE_ENDS then
+      raise HPE('expected name-addr but found ''' + V + '''');
+    Token := GetDisplayName(V, R);
+    V := R;
+    if V = '' then
+      raise HPE('expected name-addr but found ''' + Token.Str + '''');
+    if Leader <> nil then
+    begin
+      if Token[0].IsList then
+        TTokenList(Token[0]).Insert(0, Leader)
+      else
+        Token.Insert(0, Leader);
+      Leader := nil;
+    end;
+    Na.Append(Token);
+  end;
+  Token := GetAngleAddr(V, R);
+  V := R;
+  if Leader <> nil then
+    Token.Insert(0, Leader);
+  Na.Append(Token);
+  Rest := V;
+  Result := Na;
+end;
+
+function GetMailbox(const Value: string; out Rest: string): TTkMailbox;
+var
+  Mailbox: TTkMailbox;
+  Token: TTokenList;
+  V, R: string;
+  D: TExceptionArray;
+  I: Integer;
+begin
+  Mailbox := TTkMailbox.Create;
+  V := Value;
+  try
+    Token := GetNameAddr(V, R);
+    V := R;
+  except
+    on EHeaderParseError do
+    begin
+      try
+        Token := GetAddrSpec(V, R);
+        V := R;
+      except
+        on EHeaderParseError do
+          raise HPE('expected mailbox but found ''' + V + '''');
+      end;
+    end;
+  end;
+  D := Token.AllDefects;
+  for I := 0 to High(D) do
+    if D[I] is EInvalidHeaderDefect then
+    begin
+      Mailbox.SetTokenType('invalid-mailbox');
+      Break;
+    end;
+  Mailbox.Append(Token);
+  Rest := V;
+  Result := Mailbox;
+end;
+
+function GetInvalidMailbox(const Value: string; const EndChars: string;
+  out Rest: string): TTkInvalidMailbox;
+var
+  V, R: string;
+begin
+  Result := TTkInvalidMailbox.Create;
+  V := Value;
+  while (V <> '') and (Pos(V[1], EndChars) = 0) do
+  begin
+    if V[1] in PHRASE_ENDS then
+    begin
+      Result.Append(VT(V[1], 'misplaced-special'));
+      V := Copy(V, 2, MaxInt);
+    end
+    else
+    begin
+      Result.Append(GetPhrase(V, R));
+      V := R;
+    end;
+  end;
+  Rest := V;
+end;
+
+function GetMailboxList(const Value: string;
+  out Rest: string): TTkMailboxList;
+var
+  Ml: TTkMailboxList;
+  V, R: string;
+  Token: TTokenList;
+  Leader: TToken;
+  Mailbox: TTokenList;
+  Done: Boolean;
+begin
+  Ml := TTkMailboxList.Create;
+  V := Value;
+  while (V <> '') and (V[1] <> ';') do
+  begin
+    Done := False;
+    try
+      Token := GetMailbox(V, R);
+      V := R;
+      Ml.Append(Token);
+      Done := True;
+    except
+      on EHeaderParseError do
+        ;
+    end;
+    if not Done then
+    begin
+      Leader := nil;
+      if V[1] in CFWS_LEADER then
+      begin
+        Leader := GetCfws(V, R);
+        V := R;
+        if (V = '') or (V[1] in [',', ';']) then
+        begin
+          Ml.Append(Leader);
+          Ml.Defects.Add(EObsoleteHeaderDefect.Create(
+            'empty element in mailbox-list'));
+        end
+        else
+        begin
+          Token := GetInvalidMailbox(V, ',;', R);
+          V := R;
+          if Leader <> nil then
+            Token.Insert(0, Leader);
+          Ml.Append(Token);
+          Ml.Defects.Add(EInvalidHeaderDefect.Create(
+            'invalid mailbox in mailbox-list'));
+        end;
+      end
+      else if V[1] = ',' then
+        Ml.Defects.Add(EObsoleteHeaderDefect.Create(
+          'empty element in mailbox-list'))
+      else
+      begin
+        Token := GetInvalidMailbox(V, ',;', R);
+        V := R;
+        if Leader <> nil then
+          Token.Insert(0, Leader);
+        Ml.Append(Token);
+        Ml.Defects.Add(EInvalidHeaderDefect.Create(
+          'invalid mailbox in mailbox-list'));
+      end;
+    end;
+    if (V <> '') and not (V[1] in [',', ';']) then
+    begin
+      Mailbox := TTokenList(Ml[-1]);
+      Mailbox.SetTokenType('invalid-mailbox');
+      Token := GetInvalidMailbox(V, ',;', R);
+      V := R;
+      Mailbox.Extend(Token);
+      Ml.Defects.Add(EInvalidHeaderDefect.Create(
+        'invalid mailbox in mailbox-list'));
+    end;
+    if StartsIn(V, [',']) then
+    begin
+      Ml.Append(ListSeparator);
+      V := Copy(V, 2, MaxInt);
+    end;
+  end;
+  Rest := V;
+  Result := Ml;
+end;
+
+function GetGroupList(const Value: string; out Rest: string): TTkGroupList;
+var
+  Gl: TTkGroupList;
+  Leader: TToken;
+  V, R: string;
+  Token: TTkMailboxList;
+begin
+  Gl := TTkGroupList.Create;
+  V := Value;
+  Rest := V;
+  if V = '' then
+  begin
+    Gl.Defects.Add(EInvalidHeaderDefect.Create(
+      'end of header before group-list'));
+    Exit(Gl);
+  end;
+  Leader := nil;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Leader := GetCfws(V, R);
+    V := R;
+    Rest := V;
+    if V = '' then
+    begin
+      Gl.Defects.Add(EInvalidHeaderDefect.Create(
+        'end of header in group-list'));
+      Gl.Append(Leader);
+      Exit(Gl);
+    end;
+    if V[1] = ';' then
+    begin
+      Gl.Append(Leader);
+      Exit(Gl);
+    end;
+  end;
+  Token := GetMailboxList(V, R);
+  V := R;
+  Rest := V;
+  if Length(Token.AllMailboxes) = 0 then
+  begin
+    if Leader <> nil then
+      Gl.Append(Leader);
+    Gl.Extend(Token);
+    Gl.Defects.Add(EObsoleteHeaderDefect.Create(
+      'group-list with empty entries'));
+    Exit(Gl);
+  end;
+  if Leader <> nil then
+    Token.Insert(0, Leader);
+  Gl.Append(Token);
+  Result := Gl;
+end;
+
+function GetGroup(const Value: string; out Rest: string): TTkGroup;
+var
+  Group: TTkGroup;
+  V, R: string;
+  Token: TTokenList;
+begin
+  Group := TTkGroup.Create;
+  Token := GetDisplayName(Value, R);
+  V := R;
+  if (V = '') or (V[1] <> ':') then
+    raise HPE('expected '':'' at end of group display name but found ''' +
+      V + '''');
+  Group.Append(Token);
+  Group.Append(VT(':', 'group-display-name-terminator'));
+  V := Copy(V, 2, MaxInt);
+  if StartsIn(V, [';']) then
+  begin
+    Group.Append(VT(';', 'group-terminator'));
+    Rest := Copy(V, 2, MaxInt);
+    Exit(Group);
+  end;
+  Group.Append(GetGroupList(V, R));
+  V := R;
+  if V = '' then
+    Group.Defects.Add(EInvalidHeaderDefect.Create('end of header in group'))
+  else if V[1] <> ';' then
+    raise HPE('expected '';'' at end of group but found ' + V);
+  Group.Append(VT(';', 'group-terminator'));
+  V := Copy(V, 2, MaxInt);
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Group.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Rest := V;
+  Result := Group;
+end;
+
+function GetAddress(const Value: string; out Rest: string): TTkAddress;
+var
+  Address: TTkAddress;
+  Token: TTokenList;
+  R: string;
+begin
+  Address := TTkAddress.Create;
+  try
+    Token := GetGroup(Value, R);
+  except
+    on EHeaderParseError do
+    begin
+      try
+        Token := GetMailbox(Value, R);
+      except
+        on EHeaderParseError do
+          raise HPE('expected address but found ''' + Value + '''');
+      end;
+    end;
+  end;
+  Address.Append(Token);
+  Rest := R;
+  Result := Address;
+end;
+
+function GetAddressList(const Value: string;
+  out Rest: string): TTkAddressList;
+var
+  Al: TTkAddressList;
+  V, R: string;
+  Token: TTokenList;
+  Leader: TToken;
+  Mailbox: TTokenList;
+  Done: Boolean;
+begin
+  Al := TTkAddressList.Create;
+  V := Value;
+  while V <> '' do
+  begin
+    Done := False;
+    try
+      Token := GetAddress(V, R);
+      V := R;
+      Al.Append(Token);
+      Done := True;
+    except
+      on EHeaderParseError do
+        ;
+    end;
+    if not Done then
+    begin
+      Leader := nil;
+      if V[1] in CFWS_LEADER then
+      begin
+        Leader := GetCfws(V, R);
+        V := R;
+        if (V = '') or (V[1] = ',') then
+        begin
+          Al.Append(Leader);
+          Al.Defects.Add(EObsoleteHeaderDefect.Create(
+            'address-list entry with no content'));
+        end
+        else
+        begin
+          Token := GetInvalidMailbox(V, ',', R);
+          V := R;
+          if Leader <> nil then
+            Token.Insert(0, Leader);
+          Al.Append(TTkAddress.CreateFrom([Token]));
+          Al.Defects.Add(EInvalidHeaderDefect.Create(
+            'invalid address in address-list'));
+        end;
+      end
+      else if V[1] = ',' then
+        Al.Defects.Add(EObsoleteHeaderDefect.Create(
+          'empty element in address-list'))
+      else
+      begin
+        Token := GetInvalidMailbox(V, ',', R);
+        V := R;
+        if Leader <> nil then
+          Token.Insert(0, Leader);
+        Al.Append(TTkAddress.CreateFrom([Token]));
+        Al.Defects.Add(EInvalidHeaderDefect.Create(
+          'invalid address in address-list'));
+      end;
+    end;
+    if (V <> '') and (V[1] <> ',') then
+    begin
+      if not Al[-1].IsList then
+        raise EPyTypeError.Create('''' + Al[-1].PyClassName +
+          ''' object is not subscriptable');
+      Mailbox := TTokenList(TTokenList(Al[-1])[0]);
+      Mailbox.SetTokenType('invalid-mailbox');
+      Token := GetInvalidMailbox(V, ',', R);
+      V := R;
+      Mailbox.Extend(Token);
+      Al.Defects.Add(EInvalidHeaderDefect.Create(
+        'invalid address in address-list'));
+    end;
+    if V <> '' then
+    begin
+      Al.Append(ListSeparator);
+      V := CpRest(V);
+    end;
+  end;
+  Rest := V;
+  Result := Al;
+end;
+
+function GetNoFoldLiteral(const Value: string;
+  out Rest: string): TTkNoFoldLiteral;
+var
+  Nfl: TTkNoFoldLiteral;
+  V, R: string;
+begin
+  Nfl := TTkNoFoldLiteral.Create;
+  if Value = '' then
+    raise HPE('expected no-fold-literal but found ''' + Value + '''');
+  if Value[1] <> '[' then
+    raise HPE('expected ''['' at the start of no-fold-literal but found ''' +
+      Value + '''');
+  Nfl.Append(VT('[', 'no-fold-literal-start'));
+  V := Copy(Value, 2, MaxInt);
+  Nfl.Append(GetDtext(V, R));
+  V := R;
+  if (V = '') or (V[1] <> ']') then
+    raise HPE('expected '']'' at the end of no-fold-literal but found ''' +
+      V + '''');
+  Nfl.Append(VT(']', 'no-fold-literal-end'));
+  Rest := Copy(V, 2, MaxInt);
+  Result := Nfl;
+end;
+
+function GetMsgId(const Value: string; out Rest: string): TTkMsgID;
+var
+  MsgId: TTkMsgID;
+  V, R: string;
+  Token: TToken;
+begin
+  MsgId := TTkMsgID.Create;
+  V := Value;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    MsgId.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if (V = '') or (V[1] <> '<') then
+    raise HPE('expected msg-id but found ''' + V + '''');
+  MsgId.Append(VT('<', 'msg-id-start'));
+  V := Copy(V, 2, MaxInt);
+  try
+    Token := GetDotAtomText(V, R);
+    V := R;
+  except
+    on EHeaderParseError do
+    begin
+      try
+        Token := GetObsLocalPart(V, R);
+        V := R;
+        MsgId.Defects.Add(EObsoleteHeaderDefect.Create(
+          'obsolete id-left in msg-id'));
+      except
+        on EHeaderParseError do
+          raise HPE('expected dot-atom-text or obs-id-left but found ''' + V +
+            '''');
+      end;
+    end;
+  end;
+  MsgId.Append(Token);
+  if (V = '') or (V[1] <> '@') then
+  begin
+    MsgId.Defects.Add(EInvalidHeaderDefect.Create('msg-id with no id-right'));
+    if StartsIn(V, ['>']) then
+    begin
+      MsgId.Append(VT('>', 'msg-id-end'));
+      V := Copy(V, 2, MaxInt);
+    end;
+    Rest := V;
+    Exit(MsgId);
+  end;
+  MsgId.Append(VT('@', 'address-at-symbol'));
+  V := Copy(V, 2, MaxInt);
+  try
+    Token := GetDotAtomText(V, R);
+    V := R;
+  except
+    on EHeaderParseError do
+    begin
+      try
+        Token := GetNoFoldLiteral(V, R);
+        V := R;
+      except
+        on EHeaderParseError do
+        begin
+          try
+            Token := GetDomain(V, R);
+            V := R;
+            MsgId.Defects.Add(EObsoleteHeaderDefect.Create(
+              'obsolete id-right in msg-id'));
+          except
+            on EHeaderParseError do
+              raise HPE('expected dot-atom-text, no-fold-literal or ' +
+                'obs-id-right but found ''' + V + '''');
+          end;
+        end;
+      end;
+    end;
+  end;
+  MsgId.Append(Token);
+  if StartsIn(V, ['>']) then
+    V := Copy(V, 2, MaxInt)
+  else
+    MsgId.Defects.Add(EInvalidHeaderDefect.Create(
+      'missing trailing ''>'' on msg-id'));
+  MsgId.Append(VT('>', 'msg-id-end'));
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    MsgId.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Rest := V;
+  Result := MsgId;
+end;
+
+function ParseMessageId(const Value: string): TTkMessageID;
+var
+  Token: TTokenList;
+  R: string;
+  Msg: string;
+begin
+  Result := TTkMessageID.Create;
+  Msg := '';
+  try
+    Token := GetMsgId(Value, R);
+    Result.Append(Token);
+  except
+    on E: EHeaderParseError do
+      Msg := ExcRepr(E);
+  end;
+  if Msg <> '' then
+  begin
+    Token := GetUnstructured(Value);
+    Result := TTkInvalidMessageID.Create;
+    Result.Extend(Token);
+    Result.Defects.Add(EInvalidHeaderDefect.Create('Invalid msg-id: ' + Msg));
+  end
+  else if R <> '' then
+    Result.Defects.Add(EInvalidHeaderDefect.Create('Unexpected ' +
+      PythonReprStr(R)));
+end;
+
+function IsDigits(const S: string): Boolean;
+var
+  I: Integer;
+begin
+  if S = '' then
+    Exit(False);
+  for I := 1 to Length(S) do
+    if not (S[I] in ['0'..'9']) then
+      Exit(False);
+  Result := True;
+end;
+
+function OptI(V: Int64): TOptInt;
+begin
+  Result.Has := True;
+  Result.V := V;
+end;
+
+function ParseMimeVersion(const Value: string): TTkMIMEVersion;
+var
+  Mv: TTkMIMEVersion;
+  V, R, Digits: string;
+begin
+  Mv := TTkMIMEVersion.Create;
+  Result := Mv;
+  V := Value;
+  if V = '' then
+  begin
+    Mv.Defects.Add(EHeaderMissingRequiredValue.Create(
+      'Missing MIME version number (eg: 1.0)'));
+    Exit;
+  end;
+  if V[1] in CFWS_LEADER then
+  begin
+    Mv.Append(GetCfws(V, R));
+    V := R;
+    if V = '' then
+      Mv.Defects.Add(EHeaderMissingRequiredValue.Create(
+        'Expected MIME version number but found only CFWS'));
+  end;
+  Digits := '';
+  while (V <> '') and (V[1] <> '.') and not (V[1] in CFWS_LEADER) do
+  begin
+    Digits := Digits + CpFirst(V);
+    V := CpRest(V);
+  end;
+  if not IsDigits(Digits) then
+  begin
+    Mv.Defects.Add(EInvalidHeaderDefect.Create('Expected MIME major version ' +
+      'number but found ' + PythonReprStr(Digits)));
+    Mv.Append(VT(Digits, 'xtext'));
+  end
+  else
+  begin
+    Mv.Major := OptI(StrToInt64(Digits));
+    Mv.Append(VT(Digits, 'digits'));
+  end;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Mv.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if (V = '') or (V[1] <> '.') then
+  begin
+    if Mv.Major.Has then
+      Mv.Defects.Add(EInvalidHeaderDefect.Create(
+        'Incomplete MIME version; found only major number'));
+    if V <> '' then
+      Mv.Append(VT(V, 'xtext'));
+    Exit;
+  end;
+  Mv.Append(VT('.', 'version-separator'));
+  V := Copy(V, 2, MaxInt);
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Mv.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if V = '' then
+  begin
+    if Mv.Major.Has then
+      Mv.Defects.Add(EInvalidHeaderDefect.Create(
+        'Incomplete MIME version; found only major number'));
+    Exit;
+  end;
+  Digits := '';
+  while (V <> '') and not (V[1] in CFWS_LEADER) do
+  begin
+    Digits := Digits + CpFirst(V);
+    V := CpRest(V);
+  end;
+  if not IsDigits(Digits) then
+  begin
+    Mv.Defects.Add(EInvalidHeaderDefect.Create('Expected MIME minor version ' +
+      'number but found ' + PythonReprStr(Digits)));
+    Mv.Append(VT(Digits, 'xtext'));
+  end
+  else
+  begin
+    Mv.Minor := OptI(StrToInt64(Digits));
+    Mv.Append(VT(Digits, 'digits'));
+  end;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Mv.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if V <> '' then
+  begin
+    Mv.Defects.Add(EInvalidHeaderDefect.Create(
+      'Excess non-CFWS text after MIME version'));
+    Mv.Append(VT(V, 'xtext'));
+  end;
+end;
+
+function GetInvalidParameter(const Value: string;
+  out Rest: string): TTkInvalidParameter;
+var
+  V, R: string;
+begin
+  Result := TTkInvalidParameter.Create;
+  V := Value;
+  while (V <> '') and (V[1] <> ';') do
+  begin
+    if V[1] in PHRASE_ENDS then
+    begin
+      Result.Append(VT(V[1], 'misplaced-special'));
+      V := Copy(V, 2, MaxInt);
+    end
+    else
+    begin
+      Result.Append(GetPhrase(V, R));
+      V := R;
+    end;
+  end;
+  Rest := V;
+end;
+
+function GetTtext(const Value: string; out Rest: string): TToken;
+var
+  N: Integer;
+begin
+  N := NonEndMatch(Value, TOKEN_ENDS);
+  if N = 0 then
+    raise HPE('expected ttext but found ''' + Value + '''');
+  Rest := Copy(Value, N + 1, MaxInt);
+  Result := VT(Copy(Value, 1, N), 'ttext');
+  ValidateXtext(Result);
+end;
+
+function GetToken(const Value: string; out Rest: string): TTkToken;
+var
+  MToken: TTkToken;
+  V, R: string;
+begin
+  MToken := TTkToken.Create;
+  V := Value;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    MToken.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if StartsIn(V, TOKEN_ENDS) then
+    raise HPE('expected token but found ''' + V + '''');
+  MToken.Append(GetTtext(V, R));
+  V := R;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    MToken.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Rest := V;
+  Result := MToken;
+end;
+
+function GetAttrtext(const Value: string; out Rest: string): TToken;
+var
+  N: Integer;
+begin
+  N := NonEndMatch(Value, ATTRIBUTE_ENDS);
+  if N = 0 then
+    raise HPE('expected attrtext but found ' + PythonReprStr(Value));
+  Rest := Copy(Value, N + 1, MaxInt);
+  Result := VT(Copy(Value, 1, N), 'attrtext');
+  ValidateXtext(Result);
+end;
+
+function GetAttribute(const Value: string; out Rest: string): TTkAttribute;
+var
+  Attribute: TTkAttribute;
+  V, R: string;
+begin
+  Attribute := TTkAttribute.Create;
+  V := Value;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Attribute.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if StartsIn(V, ATTRIBUTE_ENDS) then
+    raise HPE('expected token but found ''' + V + '''');
+  Attribute.Append(GetAttrtext(V, R));
+  V := R;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Attribute.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Rest := V;
+  Result := Attribute;
+end;
+
+function GetExtendedAttrtext(const Value: string; out Rest: string): TToken;
+var
+  N: Integer;
+begin
+  N := NonEndMatch(Value, EXTENDED_ATTRIBUTE_ENDS);
+  if N = 0 then
+    raise HPE('expected extended attrtext but found ' +
+      PythonReprStr(Value));
+  Rest := Copy(Value, N + 1, MaxInt);
+  Result := VT(Copy(Value, 1, N), 'extended-attrtext');
+  ValidateXtext(Result);
+end;
+
+function GetExtendedAttribute(const Value: string;
+  out Rest: string): TTkAttribute;
+var
+  Attribute: TTkAttribute;
+  V, R: string;
+begin
+  Attribute := TTkAttribute.Create;
+  V := Value;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Attribute.Append(GetCfws(V, R));
+    V := R;
+  end;
+  if StartsIn(V, EXTENDED_ATTRIBUTE_ENDS) then
+    raise HPE('expected token but found ''' + V + '''');
+  Attribute.Append(GetExtendedAttrtext(V, R));
+  V := R;
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Attribute.Append(GetCfws(V, R));
+    V := R;
+  end;
+  Rest := V;
+  Result := Attribute;
+end;
+
+function GetSection(const Value: string; out Rest: string): TTkSection;
+var
+  Section: TTkSection;
+  V, Digits: string;
+begin
+  Section := TTkSection.Create;
+  if (Value = '') or (Value[1] <> '*') then
+    raise HPE('Expected section but found ' + Value);
+  Section.Append(VT('*', 'section-marker'));
+  V := Copy(Value, 2, MaxInt);
+  if (V = '') or not (V[1] in ['0'..'9']) then
+    raise HPE('Expected section number but found ' + V);
+  Digits := '';
+  while StartsIn(V, ['0'..'9']) do
+  begin
+    Digits := Digits + V[1];
+    V := Copy(V, 2, MaxInt);
+  end;
+  if (Digits[1] = '0') and (Digits <> '0') then
+    Section.Defects.Add(EInvalidHeaderDefect.Create(
+      'section number has an invalid leading 0'));
+  Section.Number := StrToInt(Digits);
+  Section.Append(VT(Digits, 'digits'));
+  Rest := V;
+  Result := Section;
+end;
+
+function GetValue(const Value: string; out Rest: string): TTkValue;
+var
+  V: TTkValue;
+  Leader: TToken;
+  S, R: string;
+  Token: TTokenList;
+begin
+  V := TTkValue.Create;
+  if Value = '' then
+    raise HPE('Expected value but found end of string');
+  Leader := nil;
+  S := Value;
+  if S[1] in CFWS_LEADER then
+  begin
+    Leader := GetCfws(S, R);
+    S := R;
+  end;
+  if S = '' then
+    raise HPE('Expected value but found only ' + Leader.Str);
+  if S[1] = '"' then
+    Token := GetQuotedString(S, R)
+  else
+    Token := GetExtendedAttribute(S, R);
+  S := R;
+  if Leader <> nil then
+    Token.Insert(0, Leader);
+  V.Append(Token);
+  Rest := S;
+  Result := V;
+end;
+
+function GetParameter(const Value: string; out Rest: string): TTkParameter;
+var
+  Param: TTkParameter;
+  V, R, Remainder, InnerValue, IRest: string;
+  HasRemainder, SemiValid, Ok: Boolean;
+  Token: TToken;
+  QString: TTkQuotedString;
+  AppendTo: TTokenList;
+  I: Integer;
+  T: TToken;
+  VTok: TTkValue;
+begin
+  Param := TTkParameter.Create;
+  Token := GetAttribute(Value, R);
+  V := R;
+  Param.Append(Token);
+  if (V = '') or (V[1] = ';') then
+  begin
+    Param.Defects.Add(EInvalidHeaderDefect.Create('Parameter contains name (' +
+      Token.Str + ') but no value'));
+    Rest := V;
+    Exit(Param);
+  end;
+  if V[1] = '*' then
+  begin
+    try
+      Token := GetSection(V, R);
+      V := R;
+      Param.Sectioned := True;
+      Param.Append(Token);
+    except
+      on EHeaderParseError do
+        ;
+    end;
+    if V = '' then
+      raise HPE('Incomplete parameter');
+    if V[1] = '*' then
+    begin
+      Param.Append(VT('*', 'extended-parameter-marker'));
+      V := Copy(V, 2, MaxInt);
+      Param.Extended := True;
+    end;
+  end;
+  if V[1] <> '=' then
+    raise HPE('Parameter not followed by ''=''');
+  Param.Append(VT('=', 'parameter-separator'));
+  V := Copy(V, 2, MaxInt);
+  if StartsIn(V, CFWS_LEADER) then
+  begin
+    Param.Append(GetCfws(V, R));
+    V := R;
+  end;
+  HasRemainder := False;
+  Remainder := '';
+  AppendTo := Param;
+  if Param.Extended and StartsIn(V, ['"']) then
+  begin
+    QString := GetQuotedString(V, Remainder);
+    HasRemainder := True;
+    InnerValue := OptStrText(QString.StrippedValue);
+    SemiValid := False;
+    if Param.SectionNumber = 0 then
+    begin
+      if StartsIn(InnerValue, ['''']) then
+        SemiValid := True
+      else
+      begin
+        GetAttrtext(InnerValue, IRest);
+        if StartsIn(IRest, ['''']) then
+          SemiValid := True;
+      end;
+    end
+    else
+    begin
+      Ok := True;
+      try
+        GetExtendedAttrtext(InnerValue, IRest);
+      except
+        Ok := False;
+      end;
+      if Ok and (IRest = '') then
+        SemiValid := True;
+    end;
+    if SemiValid then
+    begin
+      Param.Defects.Add(EInvalidHeaderDefect.Create(
+        'Quoted string value for extended parameter is invalid'));
+      Param.Append(QString);
+      for I := 0 to QString.Count - 1 do
+      begin
+        T := QString[I];
+        if T.TokenType = 'bare-quoted-string' then
+        begin
+          TTokenList(T).Clear;
+          AppendTo := TTokenList(T);
+          Break;
+        end;
+      end;
+      V := InnerValue;
+    end
+    else
+    begin
+      HasRemainder := False;
+      Remainder := '';
+      Param.Defects.Add(EInvalidHeaderDefect.Create('Parameter marked as ' +
+        'extended but appears to have a quoted string value that is ' +
+        'non-encoded'));
+    end;
+  end;
+  if StartsIn(V, ['''']) then
+    Token := nil
+  else
+  begin
+    Token := GetValue(V, R);
+    V := R;
+  end;
+  if (not Param.Extended) or (Param.SectionNumber > 0) then
+  begin
+    if (V = '') or (V[1] <> '''') then
+    begin
+      AppendTo.Append(Token);
+      if HasRemainder then
+      begin
+        if V <> '' then
+          raise EPyAssertionError.Create(V);
+        V := Remainder;
+      end;
+      Rest := V;
+      Exit(Param);
+    end;
+    Param.Defects.Add(EInvalidHeaderDefect.Create('Apparent ' +
+      'initial-extended-value but attribute was not marked as extended or ' +
+      'was not initial section'));
+  end;
+  if V = '' then
+  begin
+    Param.Defects.Add(EInvalidHeaderDefect.Create(
+      'Missing required charset/lang delimiters'));
+    AppendTo.Append(Token);
+    if not HasRemainder then
+    begin
+      Rest := V;
+      Exit(Param);
+    end;
+  end
+  else
+  begin
+    if Token <> nil then
+    begin
+      T := nil;
+      for I := 0 to TTokenList(Token).Count - 1 do
+      begin
+        T := TTokenList(Token)[I];
+        if T.TokenType = 'extended-attrtext' then
+          Break;
+      end;
+      AppendTo.Append(T);
+      Param.Charset := T.Value;
+    end;
+    if V[1] <> '''' then
+      raise HPE('Expected RFC2231 char/lang encoding delimiter, but found ' +
+        PythonReprStr(V));
+    AppendTo.Append(VT('''', 'RFC2231-delimiter'));
+    V := Copy(V, 2, MaxInt);
+    if (V <> '') and (V[1] <> '''') then
+    begin
+      Token := GetAttrtext(V, R);
+      V := R;
+      AppendTo.Append(Token);
+      Param.Lang := OS(Token.Value);
+      if (V = '') or (V[1] <> '''') then
+        raise HPE('Expected RFC2231 char/lang encoding delimiter, but found ' +
+          V);
+    end;
+    AppendTo.Append(VT('''', 'RFC2231-delimiter'));
+    V := Copy(V, 2, MaxInt);
+  end;
+  if HasRemainder then
+  begin
+    VTok := TTkValue.Create;
+    while V <> '' do
+    begin
+      if V[1] in WSP then
+      begin
+        Token := GetFws(V, R);
+        V := R;
+      end
+      else if V[1] = '"' then
+      begin
+        Token := VT('"', 'DQUOTE');
+        V := Copy(V, 2, MaxInt);
+      end
+      else
+      begin
+        Token := GetQcontent(V, R);
+        V := R;
+      end;
+      VTok.Append(Token);
+    end;
+    Token := VTok;
+  end
+  else
+  begin
+    Token := GetValue(V, R);
+    V := R;
+  end;
+  AppendTo.Append(Token);
+  if HasRemainder then
+  begin
+    if V <> '' then
+      raise EPyAssertionError.Create(V);
+    V := Remainder;
+  end;
+  Rest := V;
+  Result := Param;
+end;
+
+function ParseMimeParameters(const Value: string): TTkMimeParameters;
+var
+  Mp: TTkMimeParameters;
+  V, R: string;
+  Token: TTokenList;
+  Leader: TToken;
+  Param: TTokenList;
+  Done: Boolean;
+begin
+  Mp := TTkMimeParameters.Create;
+  V := Value;
+  while V <> '' do
+  begin
+    Done := False;
+    try
+      Token := GetParameter(V, R);
+      V := R;
+      Mp.Append(Token);
+      Done := True;
+    except
+      on EHeaderParseError do
+        ;
+    end;
+    if not Done then
+    begin
+      Leader := nil;
+      if V[1] in CFWS_LEADER then
+      begin
+        Leader := GetCfws(V, R);
+        V := R;
+      end;
+      if V = '' then
+      begin
+        Mp.Append(Leader);
+        Exit(Mp);
+      end;
+      if V[1] = ';' then
+      begin
+        if Leader <> nil then
+          Mp.Append(Leader);
+        Mp.Defects.Add(EInvalidHeaderDefect.Create(
+          'parameter entry with no content'));
+      end
+      else
+      begin
+        Token := GetInvalidParameter(V, R);
+        V := R;
+        if (Leader <> nil) and (TTokenList(Leader).Count > 0) then
+          Token.Insert(0, Leader);
+        Mp.Append(Token);
+        Mp.Defects.Add(EInvalidHeaderDefect.Create('invalid parameter ' +
+          Token.Repr));
+      end;
+    end;
+    if (V <> '') and (V[1] <> ';') then
+    begin
+      Param := TTokenList(Mp[-1]);
+      Param.SetTokenType('invalid-parameter');
+      Token := GetInvalidParameter(V, R);
+      V := R;
+      Param.Extend(Token);
+      Mp.Defects.Add(EInvalidHeaderDefect.Create(
+        'parameter with invalid trailing text ' + Token.Repr));
+    end;
+    if V <> '' then
+    begin
+      Mp.Append(VT(';', 'parameter-separator'));
+      V := Copy(V, 2, MaxInt);
+    end;
+  end;
+  Result := Mp;
+end;
+
+procedure FindMimeParameters(TokenList: TTokenList; const Value: string);
+var
+  V, R: string;
+begin
+  V := Value;
+  while (V <> '') and (V[1] <> ';') do
+  begin
+    if V[1] in PHRASE_ENDS then
+    begin
+      TokenList.Append(VT(V[1], 'misplaced-special'));
+      V := Copy(V, 2, MaxInt);
+    end
+    else
+    begin
+      TokenList.Append(GetPhrase(V, R));
+      V := R;
+    end;
+  end;
+  if V = '' then
+    Exit;
+  TokenList.Append(VT(';', 'parameter-separator'));
+  TokenList.Append(ParseMimeParameters(Copy(V, 2, MaxInt)));
+end;
+
+function ParseContentTypeHeader(const Value: string): TTkContentType;
+var
+  CType: TTkContentType;
+  Token: TTokenList;
+  V, R: string;
+begin
+  CType := TTkContentType.Create;
+  Result := CType;
+  if Value = '' then
+  begin
+    CType.Defects.Add(EHeaderMissingRequiredValue.Create(
+      'Missing content type specification'));
+    Exit;
+  end;
+  V := Value;
+  try
+    Token := GetToken(V, R);
+    V := R;
+  except
+    on EHeaderParseError do
+    begin
+      CType.Defects.Add(EInvalidHeaderDefect.Create('Expected content ' +
+        'maintype but found ' + PythonReprStr(V)));
+      FindMimeParameters(CType, V);
+      Exit;
+    end;
+  end;
+  CType.Append(Token);
+  if (V = '') or (V[1] <> '/') then
+  begin
+    CType.Defects.Add(EInvalidHeaderDefect.Create('Invalid content type'));
+    if V <> '' then
+      FindMimeParameters(CType, V);
+    Exit;
+  end;
+  CType.Maintype := PyLower(PyStrip(Token.Value));
+  CType.Append(VT('/', 'content-type-separator'));
+  V := Copy(V, 2, MaxInt);
+  try
+    Token := GetToken(V, R);
+    V := R;
+  except
+    on EHeaderParseError do
+    begin
+      CType.Defects.Add(EInvalidHeaderDefect.Create('Expected content ' +
+        'subtype but found ' + PythonReprStr(V)));
+      FindMimeParameters(CType, V);
+      Exit;
+    end;
+  end;
+  CType.Append(Token);
+  CType.Subtype := PyLower(PyStrip(Token.Value));
+  if V = '' then
+    Exit;
+  if V[1] <> ';' then
+  begin
+    CType.Defects.Add(EInvalidHeaderDefect.Create('Only parameters are ' +
+      'valid after content type, but found ' + PythonReprStr(V)));
+    CType.Maintype := 'text';
+    CType.Subtype := 'plain';
+    FindMimeParameters(CType, V);
+    Exit;
+  end;
+  CType.Append(VT(';', 'parameter-separator'));
+  CType.Append(ParseMimeParameters(Copy(V, 2, MaxInt)));
+end;
+
+function ParseContentDispositionHeader(const Value: string):
+  TTkContentDisposition;
+var
+  Disp: TTkContentDisposition;
+  Token: TTokenList;
+  V, R: string;
+begin
+  Disp := TTkContentDisposition.Create;
+  Result := Disp;
+  if Value = '' then
+  begin
+    Disp.Defects.Add(EHeaderMissingRequiredValue.Create(
+      'Missing content disposition'));
+    Exit;
+  end;
+  V := Value;
+  try
+    Token := GetToken(V, R);
+    V := R;
+  except
+    on EHeaderParseError do
+    begin
+      Disp.Defects.Add(EInvalidHeaderDefect.Create('Expected content ' +
+        'disposition but found ' + PythonReprStr(V)));
+      FindMimeParameters(Disp, V);
+      Exit;
+    end;
+  end;
+  Disp.Append(Token);
+  Disp.ContentDisposition := OS(PyLower(PyStrip(Token.Value)));
+  if V = '' then
+    Exit;
+  if V[1] <> ';' then
+  begin
+    Disp.Defects.Add(EInvalidHeaderDefect.Create('Only parameters are ' +
+      'valid after content disposition, but found ' + PythonReprStr(V)));
+    FindMimeParameters(Disp, V);
+    Exit;
+  end;
+  Disp.Append(VT(';', 'parameter-separator'));
+  Disp.Append(ParseMimeParameters(Copy(V, 2, MaxInt)));
+end;
+
+function ParseContentTransferEncodingHeader(const Value: string):
+  TTkContentTransferEncoding;
+var
+  Cte: TTkContentTransferEncoding;
+  Token: TTokenList;
+  V, R: string;
+  Ok: Boolean;
+begin
+  Cte := TTkContentTransferEncoding.Create;
+  Result := Cte;
+  if Value = '' then
+  begin
+    Cte.Defects.Add(EHeaderMissingRequiredValue.Create(
+      'Missing content transfer encoding'));
+    Exit;
+  end;
+  V := Value;
+  Ok := True;
+  try
+    Token := GetToken(V, R);
+    V := R;
+  except
+    on EHeaderParseError do
+    begin
+      Ok := False;
+      Cte.Defects.Add(EInvalidHeaderDefect.Create('Expected content ' +
+        'transfer encoding but found ' + PythonReprStr(V)));
+    end;
+  end;
+  if Ok then
+  begin
+    Cte.Append(Token);
+    Cte.Cte := PyLower(PyStrip(Token.Value));
+  end;
+  if V = '' then
+    Exit;
+  while V <> '' do
+  begin
+    Cte.Defects.Add(EInvalidHeaderDefect.Create(
+      'Extra text after content transfer encoding'));
+    if V[1] in PHRASE_ENDS then
+    begin
+      Cte.Append(VT(V[1], 'misplaced-special'));
+      V := Copy(V, 2, MaxInt);
+    end
+    else
+    begin
+      Cte.Append(GetPhrase(V, R));
+      V := R;
+    end;
+  end;
+end;
+
+{ ---- folding }
+
+function StealTrailingWSPIfExists(var Lines: TStringArray): string;
+var
+  L: string;
+begin
+  Result := '';
+  if Length(Lines) > 0 then
+  begin
+    L := Lines[High(Lines)];
+    if (L <> '') and (L[Length(L)] in WSP) then
+    begin
+      Result := L[Length(L)];
+      Lines[High(Lines)] := Copy(L, 1, Length(L) - 1);
+    end;
+  end;
+end;
+
+function FoldAsEw(const AToEncode: string; var Lines: TStringArray;
+  MaxLen: Int64; LastEw: Integer; HasLastEw: Boolean;
+  EwCombineAllowed: Boolean; const Charset: string;
+  const ALeadingWhitespace: string; out NewHasLastEw: Boolean): Integer;
+var
+  ToEncode, LeadingWsp, TrailingWsp, EncodeAs, ToEncodeWord,
+    EncodedWord, LeadingWhitespace: string;
+  NewLastEw, ChromeLen: Integer;
+  RemainingSpace, TextSpace, Excess: Int64;
+  Pool: TTokenPool;
+begin
+  ToEncode := AToEncode;
+  LeadingWhitespace := ALeadingWhitespace;
+  if HasLastEw and EwCombineAllowed then
+  begin
+    Pool := TTokenPool.Create;
+    Pool.Enter;
+    try
+      ToEncode := GetUnstructured(CpSlice(Lines[High(Lines)], LastEw) +
+        ToEncode).Str;
+    finally
+      Pool.Free;
+    end;
+    Lines[High(Lines)] := CpSlice(Lines[High(Lines)], 0, LastEw);
+  end
+  else if StartsIn(ToEncode, WSP) then
+  begin
+    LeadingWsp := ToEncode[1];
+    ToEncode := Copy(ToEncode, 2, MaxInt);
+    if CpLen(Lines[High(Lines)]) = MaxLen then
+    begin
+      SetLength(Lines, Length(Lines) + 1);
+      Lines[High(Lines)] := '';
+      Lines[High(Lines)] := StealTrailingWSPIfExists(Lines);
+    end;
+    Lines[High(Lines)] := Lines[High(Lines)] + LeadingWsp;
+  end;
+  TrailingWsp := '';
+  if C0(CpLast(ToEncode)) in WSP then
+  begin
+    TrailingWsp := CpLast(ToEncode);
+    ToEncode := CpAllButLast(ToEncode);
+  end;
+  if HasLastEw then
+    NewLastEw := LastEw
+  else
+    NewLastEw := CpLen(Lines[High(Lines)]);
+  if Charset = 'us-ascii' then
+    EncodeAs := 'utf-8'
+  else
+    EncodeAs := Charset;
+  ChromeLen := Length(EncodeAs) + 7;
+  if ChromeLen + 1 >= MaxLen then
+    raise HPE('max_line_length is too small to fit an encoded word');
+  while ToEncode <> '' do
+  begin
+    RemainingSpace := MaxLen - CpLen(Lines[High(Lines)]);
+    TextSpace := RemainingSpace - ChromeLen - CpLen(LeadingWhitespace);
+    if TextSpace <= 0 then
+    begin
+      SetLength(Lines, Length(Lines) + 1);
+      Lines[High(Lines)] := ' ';
+      Continue;
+    end;
+    if (Length(Lines) > 1) and (CpLen(Lines[High(Lines)]) = 1) and
+      (LeadingWhitespace <> '') then
+    begin
+      EncodedWord := EwEncode(LeadingWhitespace, EncodeAs);
+      Lines[High(Lines)] := Lines[High(Lines)] + EncodedWord;
+      LeadingWhitespace := '';
+    end;
+    ToEncodeWord := CpSlice(ToEncode, 0, TextSpace);
+    EncodedWord := EwEncode(ToEncodeWord, EncodeAs);
+    Excess := CpLen(EncodedWord) - RemainingSpace;
+    while Excess > 0 do
+    begin
+      ToEncodeWord := CpAllButLast(ToEncodeWord);
+      EncodedWord := EwEncode(ToEncodeWord, EncodeAs);
+      Excess := CpLen(EncodedWord) - RemainingSpace;
+    end;
+    Lines[High(Lines)] := Lines[High(Lines)] + EncodedWord;
+    ToEncode := CpSlice(ToEncode, CpLen(ToEncodeWord));
+    LeadingWhitespace := '';
+    if ToEncode <> '' then
+    begin
+      SetLength(Lines, Length(Lines) + 1);
+      Lines[High(Lines)] := ' ';
+      NewLastEw := CpLen(Lines[High(Lines)]);
+    end;
+  end;
+  Lines[High(Lines)] := Lines[High(Lines)] + TrailingWsp;
+  NewHasLastEw := EwCombineAllowed;
+  if EwCombineAllowed then
+    Result := NewLastEw
+  else
+    Result := 0;
+end;
+
+procedure FoldMimeParameters(Part: TTkMimeParameters;
+  var Lines: TStringArray; AMaxLen: Int64; const Encoding: string);
+var
+  P: TMimeParams;
+  I, Section: Integer;
+  Name, Value, Charset, ErrorHandler, EncodedValue, TStr, ExtraChrome,
+    Partial: string;
+  EncodingRequired: Boolean;
+  MaxLen, ChromeLen, SplitPoint, MaxChars: Int64;
+begin
+  MaxLen := AMaxLen;
+  P := Part.Params;
+  for I := 0 to High(P) do
+  begin
+    Name := P[I].Name;
+    Value := P[I].Value;
+    if not EndsWith(PyRStrip(Lines[High(Lines)]), ';') then
+      Lines[High(Lines)] := Lines[High(Lines)] + ';';
+    Charset := Encoding;
+    ErrorHandler := 'strict';
+    if CanEncode(Value, Encoding) then
+      EncodingRequired := False
+    else
+    begin
+      EncodingRequired := True;
+      if HasSurrogates(Value) then
+      begin
+        Charset := 'unknown-8bit';
+        ErrorHandler := 'surrogateescape';
+      end
+      else
+        Charset := 'utf-8';
+    end;
+    if EncodingRequired then
+    begin
+      EncodedValue := UrlQuoteErr(Value, ErrorHandler);
+      TStr := Name + '*=' + Charset + '''''' + EncodedValue;
+    end
+    else
+      TStr := Name + '=' + QuoteString(Value);
+    if CpLen(Lines[High(Lines)]) + CpLen(TStr) + 1 < MaxLen then
+    begin
+      Lines[High(Lines)] := Lines[High(Lines)] + ' ' + TStr;
+      Continue;
+    end
+    else if CpLen(TStr) + 2 <= MaxLen then
+    begin
+      SetLength(Lines, Length(Lines) + 1);
+      Lines[High(Lines)] := ' ' + TStr;
+      Continue;
+    end;
+    Section := 0;
+    ExtraChrome := Charset + '''''';
+    while Value <> '' do
+    begin
+      ChromeLen := CpLen(Name) + Length(IntToStr(Section)) + 3 +
+        CpLen(ExtraChrome);
+      if MaxLen <= ChromeLen + 3 then
+        MaxLen := 78;
+      MaxChars := MaxLen - ChromeLen - 2;
+      SplitPoint := MaxChars;
+      while True do
+      begin
+        Partial := CpSlice(Value, 0, SplitPoint);
+        EncodedValue := UrlQuoteErr(Partial, ErrorHandler);
+        if Length(EncodedValue) <= MaxChars then
+          Break;
+        Dec(SplitPoint);
+      end;
+      SetLength(Lines, Length(Lines) + 1);
+      Lines[High(Lines)] := ' ' + Name + '*' + IntToStr(Section) + '*=' +
+        ExtraChrome + EncodedValue;
+      ExtraChrome := '';
+      Inc(Section);
+      Value := CpSlice(Value, SplitPoint);
+      if Value <> '' then
+        Lines[High(Lines)] := Lines[High(Lines)] + ';';
+    end;
+  end;
+end;
+
+function RefoldParseTree(ParseTree: TTokenList; Policy: TPolicy): string;
+var
+  MaxLen: Int64;
+  Encoding, LeadingWhitespace, LastCharset, Charset, TStr, EncodedPart,
+    NewLine, Ws: string;
+  Lines: TStringArray;
+  LastEw: Integer;
+  HasLastEw, WantEncoding, Undecodable: Boolean;
+  WrapAsEwBlocked: Integer;
+  EndEwNotAllowed: TTerminal;
+  Parts, NewParts: TTokenArray;
+  Part: TToken;
+  D: TExceptionArray;
+  I, K: Integer;
+  Pool: TTokenPool;
+
+  procedure PartsPrepend(const A: TTokenArray);
+  var
+    Old: TTokenArray;
+    J: Integer;
+  begin
+    Old := Parts;
+    Parts := nil;
+    SetLength(Parts, Length(A) + Length(Old));
+    for J := 0 to High(A) do
+      Parts[J] := A[J];
+    for J := 0 to High(Old) do
+      Parts[Length(A) + J] := Old[J];
+  end;
+
+  function ListItems(L: TToken): TTokenArray;
+  var
+    J: Integer;
+  begin
+    Result := nil;
+    SetLength(Result, TTokenList(L).Count);
+    for J := 0 to TTokenList(L).Count - 1 do
+      Result[J] := TTokenList(L)[J];
+  end;
+
+  procedure AddLine(const S: string);
+  begin
+    SetLength(Lines, Length(Lines) + 1);
+    Lines[High(Lines)] := S;
+  end;
+
+begin
+  if Policy.MaxLineLength.Has and (Policy.MaxLineLength.V <> 0) then
+    MaxLen := Policy.MaxLineLength.V
+  else
+    MaxLen := High(Int64);
+  if Policy.GetUtf8 then
+    Encoding := 'utf-8'
+  else
+    Encoding := 'us-ascii';
+  Lines := nil;
+  AddLine('');
+  LeadingWhitespace := '';
+  LastEw := 0;
+  HasLastEw := False;
+  LastCharset := '';
+  WrapAsEwBlocked := 0;
+  WantEncoding := False;
+  Pool := TTokenPool.Create;
+  Pool.Enter;
+  try
+    EndEwNotAllowed := TTerminal.CreateText('', 'wrap_as_ew_blocked');
+    Parts := ListItems(ParseTree);
+    while Length(Parts) > 0 do
+    begin
+      Part := TToken(Parts[0]);
+      Parts := Copy(Parts, 1, MaxInt);
+      if Part = EndEwNotAllowed then
+      begin
+        Dec(WrapAsEwBlocked);
+        Continue;
+      end;
+      TStr := Part.Str;
+      if not WantEncoding then
+      begin
+        if (Part.TokenType = 'ptext') or (Part.TokenType = 'vtext') then
+          WantEncoding := AnyIn(TStr, SPECIALSNL)
+        else
+          WantEncoding := AnyIn(TStr, NLSET);
+      end;
+      if CanEncode(TStr, Encoding) then
+        Charset := Encoding
+      else
+      begin
+        D := Part.AllDefects;
+        Undecodable := False;
+        for I := 0 to High(D) do
+          if D[I] is EUndecodableBytesDefect then
+            Undecodable := True;
+        if Undecodable then
+          Charset := 'unknown-8bit'
+        else
+          Charset := 'utf-8';
+        WantEncoding := True;
+      end;
+      if Part.TokenType = 'mime-parameters' then
+      begin
+        FoldMimeParameters(TTkMimeParameters(Part), Lines, MaxLen, Encoding);
+        Continue;
+      end;
+      if WantEncoding and (WrapAsEwBlocked = 0) then
+      begin
+        if not Part.AsEwAllowed then
+        begin
+          WantEncoding := False;
+          HasLastEw := False;
+          if Part.SyntacticBreak then
+          begin
+            if not Part.IsList then
+              raise NoAttribute(Part.PyClassName, 'fold');
+            EncodedPart := TTokenList(Part).Fold(Policy);
+            EncodedPart := CpSlice(EncodedPart, 0,
+              CpLen(EncodedPart) - CpLen(Policy.Linesep));
+            if Pos(Policy.Linesep, EncodedPart) = 0 then
+            begin
+              if CpLen(EncodedPart) > MaxLen - CpLen(Lines[High(Lines)]) then
+              begin
+                NewLine := StealTrailingWSPIfExists(Lines);
+                AddLine(NewLine);
+              end;
+              Lines[High(Lines)] := Lines[High(Lines)] + EncodedPart;
+              Continue;
+            end;
+          end;
+        end;
+        if not Part.HasEncode then
+        begin
+          PartsPrepend(ListItems(Part));
+          WantEncoding := False;
+          Continue;
+        end
+        else if Part.AsEwAllowed then
+        begin
+          if HasLastEw and (Charset <> LastCharset) and
+            ((LastCharset = 'unknown-8bit') or ((LastCharset = 'utf-8') and
+            (Charset <> 'us-ascii'))) then
+            HasLastEw := False;
+          LastEw := FoldAsEw(TStr, Lines, MaxLen, LastEw, HasLastEw,
+            Part.EwCombineAllowed, Charset, LeadingWhitespace, HasLastEw);
+          LeadingWhitespace := '';
+          LastCharset := Charset;
+          WantEncoding := False;
+          Continue;
+        end
+        else
+        begin
+          HasLastEw := False;
+          WantEncoding := False;
+        end;
+      end;
+      if CpLen(TStr) <= MaxLen - CpLen(Lines[High(Lines)]) then
+      begin
+        Lines[High(Lines)] := Lines[High(Lines)] + TStr;
+        Continue;
+      end;
+      LeadingWhitespace := '';
+      if Part.SyntacticBreak and (CpLen(TStr) + 1 <= MaxLen) then
+      begin
+        NewLine := StealTrailingWSPIfExists(Lines);
+        if (NewLine <> '') or Part.StartswithFws then
+        begin
+          AddLine(NewLine + TStr);
+          Ws := '';
+          for K := 1 to Length(Lines[High(Lines)]) do
+          begin
+            if not (Lines[High(Lines)][K] in WSP) then
+              Break;
+            Ws := Ws + Lines[High(Lines)][K];
+          end;
+          LeadingWhitespace := Ws;
+          HasLastEw := False;
+          Continue;
+        end;
+      end;
+      if not Part.HasEncode then
+      begin
+        NewParts := ListItems(Part);
+        if Part.TokenType = 'bare-quoted-string' then
+        begin
+          for K := 0 to High(NewParts) do
+            NewParts[K] := VT(MakeQuotedPairs(TToken(NewParts[K]).Str),
+              'ptext');
+          NewParts := Concat([TObject(VT('"', 'ptext'))], NewParts,
+            [TObject(VT('"', 'ptext'))]);
+        end;
+        if Part.TokenType = 'comment' then
+        begin
+          for K := 0 to High(NewParts) do
+            if TToken(NewParts[K]).TokenType = 'ptext' then
+              NewParts[K] := VT(MakeParenthesisPairs(TToken(NewParts[K]).Str),
+                'ptext');
+          NewParts := Concat([TObject(VT('(', 'ptext'))], NewParts,
+            [TObject(VT(')', 'ptext'))]);
+        end;
+        if not Part.AsEwAllowed then
+        begin
+          Inc(WrapAsEwBlocked);
+          SetLength(NewParts, Length(NewParts) + 1);
+          NewParts[High(NewParts)] := EndEwNotAllowed;
+        end;
+        PartsPrepend(NewParts);
+        Continue;
+      end;
+      if Part.AsEwAllowed and (WrapAsEwBlocked = 0) then
+      begin
+        PartsPrepend([Part]);
+        WantEncoding := True;
+        Continue;
+      end;
+      NewLine := StealTrailingWSPIfExists(Lines);
+      if (NewLine <> '') or Part.StartswithFws then
+        AddLine(NewLine + TStr)
+      else
+        Lines[High(Lines)] := Lines[High(Lines)] + TStr;
+    end;
+  finally
+    Pool.Free;
+  end;
+  Result := JoinStr(Policy.Linesep, Lines) + Policy.Linesep;
+end;
+
+
+
 initialization
   InitCharsets;
   InitQuopri;
   USASCII := TCharset.Create('us-ascii');
   UTF8 := TCharset.Create('utf-8');
   compat32 := TCompat32.Create;
+  DOT := TValueTerminal.CreateText('.', 'dot');
+  ListSeparator := TValueTerminal.CreateText(',', 'list-separator');
+  ListSeparator.SetAsEwAllowed(False);
+  ListSeparator.SetSyntacticBreak(False);
+  RouteComponentMarker := TValueTerminal.CreateText('@', 'route-component-marker');
 
 finalization
+  DOT.Free;
+  ListSeparator.Free;
+  RouteComponentMarker.Free;
   compat32.Free;
   USASCII.Free;
   UTF8.Free;
