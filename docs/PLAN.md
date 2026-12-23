@@ -1271,6 +1271,14 @@ required before breadth elsewhere but may be revisited when scheduled.
   ExpatBuilder and ExpatBuilderNS with the internal subset, entities,
   notations, ATTLIST types and IDs. 486 CPython steps
   (src/minidom_goldens.py). xml stays usable until pulldom is ported.
+- **email to solid** (2026-12-23): Email rewritten as a translation of
+  Lib/email in source order, replacing the behaviour port: the compat32
+  layer (errors, charset, header, utils, quoprimime, base64mime,
+  _encoded_words, _policybase, message, feedparser, parser, generator,
+  iterators, encoders) and the modern one (_header_value_parser,
+  headerregistry, contentmanager, policy, MIMEPart and EmailMessage) plus
+  mime/*. 1,492 CPython steps (src/email_goldens.py), plain, checked and
+  leak-free. Adaptations in the unit header and NOTICE.md.
 - **xml to solid** (2026-12-23): the new unit PullDom translates
   Lib/xml/dom/pulldom.py over the Sax and Minidom units: PullDOM,
   DOMEventStream with getEvent and expandNode, SAX2DOM, parse and

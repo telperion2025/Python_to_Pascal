@@ -2,18 +2,22 @@ unit Email;
 
 { Email - Free Pascal port of Python's email package.
 
-  WORK IN PROGRESS (2026-12-23): a translation in source order of Lib/email
-  (CPython v3.12.13) replaces the earlier behaviour port. Translated so
-  far: errors.py, charset.py, base64mime.py, quoprimime.py,
-  _encoded_words.py, the date functions and quote of _parseaddr.py (the
-  address parser is the EmailAddr unit's), utils.py and header.py.
+  A translation in source order of Lib/email (CPython v3.12.13): errors,
+  charset, base64mime, quoprimime, _encoded_words, the date functions and
+  quote of _parseaddr (the address parser is the EmailAddr unit's), utils,
+  header, _policybase, message (Message, MIMEPart, EmailMessage),
+  feedparser, parser, generator, iterators, encoders,
+  _header_value_parser, headerregistry, contentmanager, policy and
+  mime/* (MIMEBase, MIMENonMultipart, MIMEMultipart, MIMEText, MIMEImage,
+  MIMEAudio, MIMEApplication, MIMEMessage). email.message_from_string and
+  the other module functions are MessageFromString and so on.
 
   Adaptations:
   - str is a UTF-8 Pascal string of code points (a lone surrogate, as
     surrogateescape makes them, in its three-byte form); bytes are
     RawByteString. str.lower() and upper() map ASCII letters only, and
     isdigit() knows ASCII digits only.
-  - A str that can be None is a TOptStr.
+  - A str that can be None is a TOptStr, an int a TOptInt.
   - The defects are exceptions (EMessageDefect and its subclasses, with
     CharsetError among them as in _encoded_words); a list of defects owns
     them. MultipartConversionError is a MessageError only (not also a
@@ -22,7 +26,51 @@ unit Email;
     unit Base64 has the name), and None is ENC_NONE.
   - Charset.get_body_encoding returns '' for the encode_7or8bit function.
   - Header.__init__ and append take a str; AppendBytes takes bytes. A
-    header_name of '' is None. }
+    header_name of '' is None.
+  - A header value is a TFieldValue: None, a str, or a TValueObject (a
+    Header, a headerregistry header, an Address, a Group, a list of them
+    or a datetime) shared by reference count, as Python shares objects.
+  - A message owns its parts and defects but not its policy; the caller
+    owns a policy it makes and the policies clone() returns. attach takes
+    ownership of the part, also when it raises. Positional and keyword
+    arguments that Python takes as *args/**kw are records or overloads
+    (THeaderParam for add_header, TContent and TContentArgs for
+    get_content, set_content and the add_* methods); generators such as
+    walk, iter_parts and iter_attachments return arrays.
+  - as_string's default maxheaderlen is AS_DEFAULT (0 for Message, None
+    for MIMEPart, which overrides it); -1 is None.
+  - FeedParser keeps what feed() gets and parses it at close(), so a
+    policy with raise_on_defect raises from close(). The boundary and
+    header regular expressions of feedparser are matched by hand-written
+    scanners with the same results.
+  - _header_value_parser: the token classes are TTk* (TokenList is
+    TTokenList, the terminals TTerminal and its subclasses), and
+    PyClassName gives the Python class name. Every token belongs to the
+    TTokenPool that was current when it was made; a token list does not
+    own its tokens, as Python shares them between lists. DOT,
+    ListSeparator and RouteComponentMarker are made once, outside any
+    pool. A defect that _check_for_early_dl_end appends to a
+    domain-literal is a TDefectItem, which answers like the exception
+    object it is in CPython.
+  - headerregistry: each header class is a Pascal class (TUnstructuredHeader,
+    TUniqueUnstructuredHeader and so on), and PyTypeName gives the name of
+    the class HeaderRegistry makes ('_UniqueUnstructuredHeader'). The
+    registry maps names to these classes (MapToType takes a THeaderClass);
+    base_class is always BaseHeader. A header owns the tokens of its parse
+    tree, and Group and AddressHeader keep copies of the Address objects
+    they are given. params is a list of name/value pairs in dict order.
+  - policy: default, strict, SMTP, HTTP and SMTPUTF8 are policy_default,
+    policy_strict, policy_SMTP, policy_HTTP and policy_SMTPUTF8 (default
+    is an intrinsic in Pascal). header_factory and content_manager are
+    set with SetHeaderFactory and SetContentManager; clones share the
+    registry by reference count. repr of a header_factory shows no
+    address.
+  - contentmanager: handlers are functions of TGetHandler and TSetHandler;
+    a set handler's type key is written as its repr ("<class 'str'>"),
+    and None as 'None'.
+  - mime: the constructors are CreateBase, CreateMultipart, CreateText,
+    CreateImage, CreateAudio, CreateApplication and CreateMessage, with
+    an encoder as a TEncoder procedure (nil is encode_base64). }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}

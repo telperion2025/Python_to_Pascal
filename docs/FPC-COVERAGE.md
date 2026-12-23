@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 107 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 10 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 108 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 9 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 8 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -82,7 +82,7 @@ Total inventoried public module names: **212**.
 | `difflib` | full | solid | DiffLib | SequenceMatcher, get_close_matches, Differ/ndiff/restore, unified/context_diff, diff_bytes, HtmlDiff; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `dis` | out of scope | — | — | not currently targeted | curated scope |
 | `doctest` | out of scope | — | — | not currently targeted | curated scope |
-| `email` | subset | usable | Email | headers/addresses/dates/RFC2047/RFC2231-continuations/multipart/transfer-decode/building per NOTICE; defect collection gaps | units/fpc + per-unit NOTICE/header |
+| `email` | subset | solid | Email | Lib/email translated: Message/EmailMessage/MIMEPart, feedparser/parser, generators, header, charset, utils, _header_value_parser, headerregistry, contentmanager, policy, mime/*; 1492 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
 | `encodings` | subset | solid | Encodings | all 68 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc_jp/euc_kr/iso2022_jp/gb2312/gbk/big5/hz/johab); 5000 CPython goldens; other CJK codecs per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ensurepip` | out of scope | — | — | not currently targeted | curated scope |
 | `enum` | subset | solid | Enum | Enum/IntEnum/StrEnum/Flag/IntFlag translated from 3.12 enum.py (auto, aliases, Flag _missing_/boundaries/iteration); explicit Define API; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
