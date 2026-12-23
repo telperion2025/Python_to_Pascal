@@ -234,7 +234,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   statistics, CSV, text and dates), checked against pandas 2.2.3. Time
   series followed the same day (TablesTime: shifting, moving windows,
   resampling, date ranges, as-of merging). Not yet covered: time zones,
-  Excel files.
+  Excel files. **Statistics added 2026-12-23** (StatsModels, StatsTime,
+  TablesStats): regression, rolling regression, tests, seasonal
+  decomposition and stationarity, checked against statsmodels 0.14.6 and
+  SciPy. Not yet covered: forecasting models (exponential smoothing,
+  ARIMA).
   Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
   NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md), now
   tested over the NetXSockets TCP backend.
