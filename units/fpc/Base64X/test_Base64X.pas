@@ -1,19 +1,19 @@
-program test_Base64;
+program test_Base64X;
 
-{ Console test runner for the Base64 unit.
+{ Console test runner for the Base64X unit.
   Goldens come from a real CPython 3.12 base64 run on 2026-12-10
   (/opt/local/bin/python3.12; RFC 4648 test vectors where they exist;
   see NOTICE.md). Randomized differential testing (4,456 decode cases +
   1,010 encode cases across b64/b32/b32hex/b16, lenient/strict,
   casefold, altchars, map01) was run separately against CPython 3.12.
-  Build: fpc Base64.pas, then test.
+  Build: fpc Base64X.pas, then test.
   Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Base64;
+  SysUtils, Base64X;
 
 var
   PassCount, FailCount: Integer;

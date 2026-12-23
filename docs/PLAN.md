@@ -78,14 +78,18 @@ seams.
 | 1 | bisect | Bisect | Subset (Double arrays; documented probe behavior; key= status per NOTICE) |
 | 1 | math | MathX | Subset (full FPC scope with documented BigNum/overload gaps; not universal Python full) |
 | 1 | array | ArrayX | Subset (bounded typecode arrays; documented omissions) |
-| 2 | itertools | IterUtils | Subset (eager bounded/materialised + documented gaps) |
+| 2 | itertools | IterUtils | Subset (every function as a lazy iterator over any element type, plus the eager Double routines; see NOTICE) |
 | 2 | argparse | ArgParse | Subset (FPC core + ergonomic output; see NOTICE documented gaps) |
-| 2 | base64 | Base64 | Partial (b64/b32/b32hex/b16; no a85/b85, no legacy uu/xx, no file helpers) |
+| 2 | base64 | Base64X | Partial (b64/b32/b32hex/b16; no a85/b85, no legacy uu/xx, no file helpers) |
 | 2 | functools | FunctUtils | Partial (reduce/partial/lru_cache/cmp_to_key/total_ordering/singledispatch/update_wrapper; no cached_property/partialmethod) |
 | 2 | json | Json | Partial (parse/dump core) |
 | 2 | csv | Csv | Subset (DictReader/Writer + Sniffer subset; documented gaps) |
 | 2 | struct | Struct | Full (binary pack/unpack) |
 | 3 | datetime (core) | DateTimeX | Partial (naive + fixed-offset core; tz database/DST via ZoneInfo unit; documented ISO scope) |
+| 3 | sys | Sys | Subset (what a compiled program has: argv, exit, streams, hooks, versions, audit; see NOTICE) |
+| 3 | urllib.request, urllib.error, urllib.response | UrlRequest | Full (openers and every handler, password managers, proxies, urlretrieve; without the deprecated URLopener and macOS system proxies; see NOTICE) |
+| 3 | types | TypesX | Subset (over the PyObjects model: every name of types.py; hooks written in Pascal; see NOTICE) |
+| 3 | time | TimeX | Full (every clock, sleep, struct_time, calendar functions over the C library, strptime; see NOTICE) |
 | 3 | collections | CollectionsX (+HashMap prereq) | Subset, expanded 2026-12-11 (namedtuple/UserDict/UserList/UserString + Counter/ChainMap/defaultdict completion; see NOTICE) |
 | 3 | fractions | Fractions (BigNum prereq) | Subset (BigNum-backed; documented gaps) |
 | 3 | decimal | DecimalX | Subset (see NOTICE.md documented gaps) |
@@ -1466,6 +1470,28 @@ required before breadth elsewhere but may be revisited when scheduled.
   recorded from CPython 3.12 (src/typing_goldens.py); 466/466 tests.
   typing stays usable: part 2 is NamedTuple, TypedDict, overload,
   runtime-checkable protocols and ParamSpec.
+- **typing to solid, part 2** (2026-12-23): ParamSpec (P.args, P.kwargs,
+  Callable[P, R], Generic[P] and their substitution), Concatenate,
+  runtime_checkable protocols (_ProtocolMeta's isinstance/issubclass,
+  __protocol_attrs__, _proto_hook), TypedDict (total, Required,
+  NotRequired, is_typeddict), NamedTuple (class and functional forms,
+  defaults, _make/_replace/_asdict), overload with get_overloads and
+  clear_overloads. PyObjects gains a hook for a metaclass's native
+  __new__ and __call__, dict displays of objects and sets; Abc calls a
+  metaclass's native __instancecheck__/__subclasscheck__. 801 steps
+  (394 new) recorded from CPython 3.12; 860/860 tests. typing is solid.
+- **PascalModules** (2026-12-23, FPC addition): importlib for libraries
+  written in Pascal. RegisterPortedModules makes the 130 ported modules
+  built-in modules by name (ImportModule('json') finds it, with
+  __pascal_unit__ naming the unit; packages get __path__, so html.parser
+  imports); RegisterPascalModule gives a module its own filler.
+  InstallPascalLibraries sets ImportCreateDynamic, so a Pascal library
+  compiled as a .so or .dll on sys.path is loaded by ExtensionFileLoader
+  and filled by its exported PascalInit_<name> (as CPython calls
+  PyInit_<name>), with CPython's ImportError messages. The test builds the
+  demonstration library pasdemo_lib.pas with fpc and imports it,
+  including an interface it exports; 37/37 tests. Table written by
+  src/pascal_modules.py from src/fpc_coverage.py.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

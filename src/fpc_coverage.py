@@ -35,7 +35,7 @@ REPO_MODULES = {
     "glob": ("Glob", "subset", "line-by-line _iglob translation: root_dir/recursive/hidden/escape; 6814 CPython goldens; no dir_fd/bytes"),
     "graphlib": ("GraphLib", "full", "TopologicalSorter for any node type (generic, hash/eq/repr functions) + CycleError; materialized static_order; see NOTICE"),
     "shlex": ("Shlex", "full", "whole shlex class (streams, push_source/sourcehook, punctuation_chars, debug) + split/quote/join; see NOTICE"),
-    "base64": ("Base64", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
+    "base64": ("Base64X", "subset", "b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers"),
     "binascii": ("Binascii", "full", "all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE"),
     "codecs": ("Codecs", "subset", "registry + utf-8/16/32/ascii/latin-1/cp1252/escapes/utf-7/rot13/base64/hex/zlib/quopri/uu/bz2; stateful incremental codecs; CPython error-handler semantics; 4000 CPython goldens; namereplace and full \\N names are gaps per NOTICE"),
     "encodings": ("Encodings", "subset", "all 68 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc_jp/euc_kr/iso2022_jp/gb2312/gbk/big5/hz/johab); 5000 CPython goldens; other CJK codecs per NOTICE"),
@@ -65,7 +65,7 @@ REPO_MODULES = {
     "multiprocessing": ("Multiprocessing", "subset", "processes by fork and spawn, locks, queues, pipes and listeners, shared memory, Pool/ThreadPool, managers with proxies"),
     "curses": ("Curses", "subset", "the module, panels, textpad and ascii, translated over the ncurses library of the system (none on Windows, as in Python); terminfo reader without a library"),
     "bisect": ("Bisect", "full", "Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE"),
-    "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
+    "collections": ("CollectionsX", "subset", "deque of any type (TPyDeque<T>, 4005 CPython steps); Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "full", "reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE"),
     "datetime": ("DateTimeX", "subset", "naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; glibc C-locale strftime; isocalendar/ctime/combine/aware timestamps/now(); no local-time timestamps; 5000 CPython goldens"),
     "decimal": ("DecimalX", "subset", "translation of Lib/_pydecimal.py: every Decimal and Context method, signals/flags/traps, exp/ln/log10/power, formatting; 9000 CPython goldens; typed operands per NOTICE"),
@@ -93,7 +93,7 @@ REPO_MODULES = {
     "concurrent": ("Futures", "subset", "translation of futures/_base.py and thread.py over Threading: Future, wait, as_completed, map, ThreadPoolExecutor; method callables; no ProcessPoolExecutor"),
     "hmac": ("HashLib", "subset", "HMAC + compare_digest over THashState"),
     "io": ("PyIO", "subset", "translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO"),
-    "itertools": ("IterUtils", "subset", "eager materialised over Double arrays; infinite/lazy forms bounded; 3000 CPython goldens"),
+    "itertools": ("IterUtils", "subset", "every function as a lazy iterator over any element type (TIterTools<T>), 3000 CPython traces; plus eager routines over Double arrays, 3000 CPython goldens; no default accumulate function; see NOTICE"),
     "json": ("Json", "subset", "parse/dump core; documented gaps"),
     "logging": ("Logging", "subset", "translation of logging/__init__.py; logging.handlers in LoggingHandlers (no network handlers); logging.config (dictConfig, fileConfig) in LoggingConfig (no listen())"),
     "re": ("Re", "subset", "parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \\N names)"),
@@ -102,7 +102,7 @@ REPO_MODULES = {
     "html": ("Html", "subset", "escape/unescape full table; byte-counted candidate limit"),
     "html.parser": ("HtmlParser", "full", "HTMLParser transliterated from 3.12.13 (RAWTEXT/RCDATA, scripting, CDATA toggle, getpos); naive tree builder; see NOTICE"),
     "ipaddress": ("IpAddress", "subset", "addresses, networks, interfaces; lazy iter/hosts/subnets, indexing, address arithmetic, collapse/summarize; Hi/Lo ints; see NOTICE"),
-    "urllib": ("UrlParser", "subset", "urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred"),
+    "urllib": ("UrlParser/UrlRequest", "subset", "urllib.parse subset (split/parse/join/quote/qsl); urllib.request, error and response with every handler, against 464 CPython steps; no robotparser, no URLopener"),
     "math": ("MathX", "subset", "full scope with documented BigNum/overload deviations"),
     "random": ("RandomX", "subset", "MT19937 bit-identical streams; int/str/bytes/float seeds; any-size getrandbits; generic sequences; no OS seeding/SystemRandom; see NOTICE"),
     "posixpath": ("OsPath", "subset", "pure path functions both flavours; host queries SysUtils-backed; documented gaps"),
@@ -140,6 +140,9 @@ REPO_MODULES = {
     "numbers": ("Numbers", "subset", "Lib/numbers.py itself run by the PyObjects model: the tower, docstrings, abstract methods, registrations; isinstance of values; 222 CPython steps; method bodies not run, no complex or Fraction values, per NOTICE"),
     "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
     "pickletools": ("PickleTools", "full", "genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE"),
+    "sys": ("Sys", "subset", "argv, exit and SystemExit, the standard streams, exc_info, excepthook, unraisablehook, audit hooks, recursion limit, intern, version_info/implementation/float_info/flags and their kin; a program ends as in Python; nothing about the interpreter (settrace, frames, monitoring); see NOTICE"),
+    "types": ("TypesX", "subset", "Lib/types.py over the PyObjects model: every name of the module, new_class/prepare_class/resolve_bases/get_original_bases, coroutine, DynamicClassAttribute, SimpleNamespace, MappingProxyType and the other constructors; metaclass hooks and exec_body in Pascal; no code, frame or generator objects; see NOTICE"),
+    "time": ("TimeX", "full", "timemodule.c translated: every clock with get_clock_info, sleep, struct_time, gmtime/localtime/mktime/strftime over the C library, _strptime.py; 5941 CPython goldens; see NOTICE for the changed names"),
     "timeit": ("TimeIt", "subset", "Timer/timeit/repeat/autorange with injectable clock; callable statements only, no CLI; see NOTICE"),
     "platform": ("Platform", "subset", "platform.py translated: uname/processor, libc_ver, win32_ver/edition, mac_ver, architecture, _sys_version/python_*, platform(), os-release; host sources behind hooks; 1200 CPython goldens; no _wmi"),
     "selectors": ("Selectors", "subset", "selectors.py translated: SelectSelector, PollSelector, EpollSelector, DefaultSelector, _SelectorMapping; fd-based file objects; 900 CPython goldens; no kqueue/devpoll"),
@@ -151,7 +154,7 @@ REPO_MODULES = {
     "gc": ("Gc", "subset", "collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see"),
     "locale": ("Locale", "subset", "full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE"),
     "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE"),
-    "typing": ("Typing", "subset", "typing.py forms, TypeVar, Generic, Protocol, NewType, get_origin/get_args/get_type_hints on the object model, plus a TExpr data model; no NamedTuple/TypedDict/overload/runtime protocols yet; see NOTICE"),
+    "typing": ("Typing", "subset", "typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, NewType, get_origin/get_args/get_type_hints, plus a TExpr data model; no TypeVarTuple/Unpack/override; see NOTICE"),
     "sysconfig": ("Sysconfig", "subset", "sysconfig.py translated: install schemes, get_paths/get_path, config vars with _init_posix/_init_non_posix, get_platform, _parse_makefile, parse_config_h, expand_makefile_vars; interpreter state behind host variables and hooks; 879 CPython goldens; no _osx_support/_aix_support"),
     "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
     "zipapp": ("ZipApp", "subset", "create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points"),
@@ -177,10 +180,9 @@ for _label, _mods in {
     "solid": """argparse array base64 binascii bisect calendar cmath cmd codecs collections colorsys configparser contextlib contextvars csv datetime dbm difflib encodings enum filecmp fileinput fnmatch fractions
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
-        decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg copy""",
-    "usable": """typing
-        importlib zipimport""",
+        decimal mailbox mmap pathlib platform select selectors shutil signal sys sysconfig stringprep struct tempfile textwrap time timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg copy types typing""",
+    "usable": """importlib zipimport""",
     "experimental": "",
 }.items():
     for _m in _mods.split():
@@ -207,13 +209,13 @@ SUPPORT_UNITS = [
     ("OnnxRuntime", "experimental", "binding to ONNX Runtime 1.20 C API; 17 checks"),
     ("MachineX", "experimental", "simulated MicroPython machine HAL"),
     ("HarnessX", "experimental", "telnet harness session layer"),
+    ("PascalModules", "usable", "importlib for Pascal: every port importable by name, and Pascal libraries (.so/.dll) loaded as extension modules"),
 ]
 
 FPC_RTL_MODULES = {
     # These four were found by the shipped-unit .ppu scan; curated here so the
     # inventory does not change when regenerated on a machine without FPC.
     "gettext": ("gettext", "FPC shipped unit name match; API parity not claimed"),
-    "types": ("types", "FPC shipped unit name match; API parity not claimed"),
     "unicodedata": ("unicodedata", "FPC shipped unit name match; API parity not claimed"),
     "zlib": ("zlib", "FPC shipped unit name match; API parity not claimed"),
     "atexit": ("SysUtils", "AddExitProc; no Python atexit register/unregister API match"),
@@ -233,7 +235,6 @@ FPC_RTL_MODULES = {
     "string": ("StrUtils/SysUtils", "string helpers shipped; Python string templates + full API not matched"),
     "subprocess": ("Process", "process launching; no Python subprocess match"),
     "tempfile": ("SysUtils", "temp name pieces; not full tempfile"),
-    "time": ("SysUtils/DateUtils + Time", "time primitives shipped; no unified Python time API match"),
     "threading": ("Threads", "FPC threads; Python threading API differs"),
     "unittest": ("FPCUnit", "test framework; not Python unittest API"),
     "uuid": ("UUID/SysUtils", "FPC UUID + GUID helpers; not full Python uuid API"),
@@ -258,7 +259,7 @@ OUT_OF_SCOPE = {
     "pdb", "pipes", "pkgutil", "posix", "profile", "pstats", "pty", "pwd",
     "py_compile", "pyclbr", "pydoc", "pydoc_data", "readline",
     "resource", "rlcompleter", "runpy", "site", "sndhdr", "spwd", "sre_compile",
-    "sre_constants", "sre_parse", "sunau", "symtable", "sys", "syslog",
+    "sre_constants", "sre_parse", "sunau", "symtable", "syslog",
     "tabnanny", "termios", "test", "this", "tkinter", "trace",
     "tracemalloc", "tty", "turtle", "turtledemo", "uu", "venv", "webbrowser",
     "winreg", "winsound", "xdrlib",

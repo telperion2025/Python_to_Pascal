@@ -6,10 +6,16 @@ unit Typing;
   translation of Lib/typing.py of CPython 3.12.13 over the model
   (typing_model.inc, which says how the forms are kept): the special
   forms, the aliases of the built-in and collections.abc classes,
-  _GenericAlias and its Union, Callable, Literal and Annotated
-  subclasses, types.GenericAlias and types.UnionType, TypeVar, Generic,
-  Protocol, ForwardRef, NewType, get_origin, get_args, get_type_hints,
-  cast, assert_type and final. typing_source.inc is the docstring and
+  _GenericAlias and its Union, Callable, Literal, Annotated and
+  Concatenate subclasses, types.GenericAlias and types.UnionType,
+  TypeVar, ParamSpec (with P.args, P.kwargs and its substitution),
+  Generic, Protocol with _ProtocolMeta's runtime checks and
+  runtime_checkable, TypedDict (_TypedDictMeta, Required, NotRequired,
+  is_typeddict), NamedTuple (NamedTupleMeta and the namedtuple it makes),
+  overload, get_overloads, clear_overloads, ForwardRef, NewType,
+  get_origin, get_args, get_type_hints, cast, assert_type and final
+  (typing_classes.inc has ParamSpec, TypedDict, NamedTuple, the protocol
+  checks and overload). typing_source.inc is the docstring and
   those defs of typing.py, collections_abc_source.inc the classes of
   Lib/_collections_abc.py the aliases need (both written by
   src/typing_goldens.py, without the __class_getitem__ and
@@ -17,13 +23,27 @@ unit Typing;
   gives the model its typing module (PyTypingSubscript, PyTypingOr,
   PyMroEntries). Deviations:
   - the forms are kinds of the model, not instances of typing's classes;
-  - types.UnionType is made here when the model has no module types;
+  - types.UnionType is the model's own class;
   - a ForwardRef that is not an expression raises Ast's ESyntaxError;
   - get_type_hints takes no globalns or localns; it evaluates in the
     module first, then in the class's namespace, as CPython's swap does;
-  - Protocol has no runtime checks; NamedTuple, TypedDict, overload,
-    ParamSpec, TypeVarTuple, Concatenate, Unpack, Required, NotRequired,
-    override and TypeAliasType are not modelled yet.
+  - the metaclasses _TypedDictMeta and NamedTupleMeta make the classes
+    of class statements through the model's hook for a metaclass's
+    native __new__; _ProtocolMeta.__new__'s check and __init__ (the
+    __protocol_attrs__) run in Protocol.__init_subclass__, and a
+    protocol's __init__ is not replaced (the model runs no __init__);
+  - _allow_reckless_class_checks is true while an ABCMeta subclass check
+    runs (Abc's AbcInCheck), where CPython looks at the caller's module;
+    getattr_static looks into the instance's dict, then along the MRO;
+  - a namedtuple made here has __new__, __repr__, _make, _replace and
+    _asdict, its fields kept in the instance (no _tuplegetter
+    descriptors, __getnewargs__ or indexing); TypedDict's kwargs form
+    gives no DeprecationWarning;
+  - P.args and P.kwargs are made once with P (CPython makes them at each
+    access; they compare equal either way);
+  - TypeVarTuple, Unpack, override, TypeAliasType, assert_never,
+    reveal_type, no_type_check and dataclass_transform are not
+    modelled.
 
   The TTypeExpr data model below (from the 2026-12-13 port):
 
@@ -226,13 +246,15 @@ function TypingGetOrigin(Tp: TPyObj): TPyObj;
 function TypingGetArgs(Tp: TPyObj): TPyObj;
 { typing.get_type_hints(Obj, include_extras=IncludeExtras): a dict }
 function TypingGetTypeHints(Obj: TPyObj; IncludeExtras: Boolean): TPyObj;
+{ types.GenericAlias(Origin, Args), Args a tuple or one argument }
+function TypingGenericAlias(Origin, Args: TPyObj): TPyObj;
 { A == B for the typing forms (and values and objects of the model) }
 function TypingEq(A, B: TPyObj): Boolean;
 
 implementation
 
 uses
-  StringX, Ast;
+  StringX, Ast, Abc;
 
 {$I typing_model.inc}
 {$I collections_abc_source.inc}
