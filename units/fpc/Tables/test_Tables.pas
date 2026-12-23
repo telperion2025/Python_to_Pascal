@@ -1,16 +1,21 @@
 program test_Tables;
 
-{ Console test runner for the Tables unit.
-  Goldens from a real Python 3 reference run on 2026-12-06 (pure
-  Python implementation of the stated pandas-shaped semantics).
-  Build: fpc -Fu../HashMap -Fu../NDArray Tables.pas, then test.
+{ Console test runner for the units Tables and TablesText.
+  The first part has goldens from a real Python 3 reference run on
+  2026-12-06 (pure Python implementation of the stated pandas-shaped
+  semantics). The second part runs the cases of tables_goldens.inc,
+  recorded from pandas by src/tables_goldens.py, and the third part
+  checks what pandas has no equal for.
+  Build: fpc -Fu../* test_Tables.pas
   Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, HashMap, NDArray, Tables;
+  SysUtils, Math, NDArray, Json, Tables, TablesText;
+
+{$I tables_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -90,6 +95,951 @@ var
   Mask: array of Boolean;
   Raised: Boolean;
   A: TNDArray;
+
+{ ---- Goldens from pandas ---- }
+
+type
+  TDoubles = array of Double;
+  TBooleans = array of Boolean;
+
+const
+  cKeepNames: array[TTableKeep] of string = ('first', 'last', 'none');
+  cJoinNames: array[TJoinKind] of string =
+    ('inner', 'left', 'right', 'outer');
+  cCompareNames: array[TTableCompare] of string =
+    ('eq', 'ne', 'lt', 'le', 'gt', 'ge');
+  cOpNames: array[TTableOp] of string = ('add', 'sub', 'mul', 'div');
+  cAggNames: array[gaSum..gaKurtosis] of string = ('sum', 'mean', 'min',
+    'max', 'count', 'size', 'nunique', 'first', 'last', 'median', 'std',
+    'var', 'skew', 'kurtosis');
+  cSpread = 'iqr';
+
+var
+  Fixtures: array of TTable;
+
+function Spread(const Values: TTableColumnData): Double;
+begin
+  Result := TableAggregate(Values, gaQuantile, 0.75) -
+    TableAggregate(Values, gaQuantile, 0.25);
+end;
+
+function NameIndex(const Name: string;
+  const Names: array of string): Integer;
+begin
+  for Result := 0 to High(Names) do
+    if Names[Result] = Name then
+      Exit;
+  raise Exception.Create('unknown name in a golden case: ' + Name);
+end;
+
+function KindOf(const Name: string): TTableColumnKind;
+begin
+  for Result := Low(TTableColumnKind) to High(TTableColumnKind) do
+    if TableKindName(Result) = Name then
+      Exit;
+  raise Exception.Create('unknown kind in a golden case: ' + Name);
+end;
+
+function FixtureTable(const Text: string): TTable;
+var
+  Options: TTableCsvOptions;
+  Header: string;
+  C: Char;
+begin
+  Options := TableCsvOptions;
+  Header := ',' + Copy(Text, 1, Pos(#10, Text) - 1) + ',';
+  for C := 'd' to 'e' do
+    if Pos(',' + C + ',', Header) > 0 then
+    begin
+      SetLength(Options.ParseDates, Length(Options.ParseDates) + 1);
+      Options.ParseDates[High(Options.ParseDates)] := C;
+    end;
+  Result := TableFromCsv(Text, Options);
+end;
+
+{ A one-column table 'r' }
+function MaskTable(const Mask: TTableMask): TTable;
+begin
+  Result := TableCreate;
+  TableAddBoolColumn(Result, 'r', Mask);
+end;
+
+function NumberTable(Value: Double): TTable;
+begin
+  Result := TableCreate;
+  TableAddColumn(Result, 'r', [Value]);
+end;
+
+function TextTable(const Items: TJsonValue): TTable;
+var
+  Data: TTableStringData;
+  I: Integer;
+begin
+  Data := nil;
+  SetLength(Data, Length(Items.Items));
+  Result := TableCreate;
+  for I := 0 to High(Data) do
+    Data[I] := Items.Items[I].StringValue;
+  TableAddStringColumn(Result, 'r', Data);
+  for I := 0 to High(Data) do
+    if Items.Items[I].Kind = jkNull then
+      TableSetMissing(Result, I, 'r');
+end;
+
+function StringsOf(const V: TJsonValue): TTableStringData;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(V.Items));
+  for I := 0 to High(Result) do
+    Result[I] := V.Items[I].StringValue;
+end;
+
+function DoublesOf(const V: TJsonValue): TDoubles;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(V.Items));
+  for I := 0 to High(Result) do
+    Result[I] := V.Items[I].NumberValue;
+end;
+
+function BooleansOf(const V: TJsonValue): TBooleans;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(V.Items));
+  for I := 0 to High(Result) do
+    Result[I] := V.Items[I].BoolValue;
+end;
+
+function CsvOptionsOf(const V: TJsonValue): TTableCsvOptions;
+var
+  I: Integer;
+  Item: TJsonValue;
+begin
+  Result := TableCsvOptions;
+  for I := 0 to High(V.Values) do
+  begin
+    Item := V.Values[I];
+    case V.Keys[I] of
+      'sep': Result.Delimiter := Item.StringValue[1];
+      'header': Result.HasHeader := Item.BoolValue;
+      'names': Result.Names := StringsOf(Item);
+      'skiprows': Result.SkipRows := Item.IntValue;
+      'footer': Result.SkipFooter := Item.IntValue;
+      'usecols': Result.Columns := StringsOf(Item);
+      'na': Result.MissingWords := StringsOf(Item);
+      'text': Result.AsText := StringsOf(Item);
+      'dates': Result.ParseDates := StringsOf(Item);
+      'ragged': ;
+    else
+      raise Exception.Create('unknown CSV option: ' + V.Keys[I]);
+    end;
+  end;
+end;
+
+{ Runs one operation; the operations are defined in the generator. }
+function RunCase(const J: TJsonValue): TTable;
+var
+  T: TTable;
+
+  function Str(N: Integer): string;
+  begin
+    Result := J.Items[N].StringValue;
+  end;
+
+  function Int(N: Integer): Integer;
+  begin
+    Result := Integer(J.Items[N].IntValue);
+  end;
+
+  function Num(N: Integer): Double;
+  begin
+    Result := J.Items[N].NumberValue;
+  end;
+
+  function Bool(N: Integer): Boolean;
+  begin
+    Result := J.Items[N].BoolValue;
+  end;
+
+  function IsText(N: Integer): Boolean;
+  begin
+    Result := J.Items[N].Kind = jkString;
+  end;
+
+  function IsTextList(N: Integer): Boolean;
+  begin
+    Result := J.Items[N].Items[0].Kind = jkString;
+  end;
+
+  function Strs(N: Integer): TTableStringData;
+  begin
+    Result := StringsOf(J.Items[N]);
+  end;
+
+  function Nums(N: Integer): TDoubles;
+  begin
+    Result := DoublesOf(J.Items[N]);
+  end;
+
+  function Keep(N: Integer): TTableKeep;
+  begin
+    Result := TTableKeep(NameIndex(Str(N), cKeepNames));
+  end;
+
+  function Compare(N: Integer): TTableCompare;
+  begin
+    Result := TTableCompare(NameIndex(Str(N), cCompareNames));
+  end;
+
+  function Join(N: Integer): TJoinKind;
+  begin
+    Result := TJoinKind(NameIndex(Str(N), cJoinNames));
+  end;
+
+  function Agg(const Name: string): TGroupAgg;
+  begin
+    Result := TGroupAgg(NameIndex(Name, cAggNames));
+  end;
+
+  { The columns First and then Names }
+  function Cols(const First: string;
+    const Names: TTableStringData): TTableStringData;
+  var
+    I: Integer;
+  begin
+    Result := nil;
+    SetLength(Result, Length(Names) + 1);
+    Result[0] := First;
+    for I := 0 to High(Names) do
+      Result[I + 1] := Names[I];
+  end;
+
+  function OnlyR: TTable;
+  begin
+    Result := TableSelectColumns(T, ['r']);
+  end;
+
+  function Where: TTableMask;
+  begin
+    if IsText(4) then
+      Result := TableWhere(T, Str(2), Compare(3), Str(4))
+    else
+      Result := TableWhere(T, Str(2), Compare(3), Num(4));
+  end;
+
+  function Reduce(const C, How: string): Double;
+  begin
+    case How of
+      'sum': Result := TableColumnSum(T, C);
+      'mean': Result := TableColumnMean(T, C);
+      'min': Result := TableColumnMin(T, C);
+      'max': Result := TableColumnMax(T, C);
+      'median': Result := TableColumnMedian(T, C);
+      'std': Result := TableColumnStd(T, C);
+      'var': Result := TableColumnVar(T, C);
+      'skew': Result := TableColumnSkew(T, C);
+      'kurt': Result := TableColumnKurtosis(T, C);
+      'count': Result := TableColumnCountPresent(T, C);
+    else
+      raise Exception.Create('unknown reduction: ' + How);
+    end;
+  end;
+
+  procedure TextCase;
+  var
+    How: string;
+  begin
+    How := Str(2);
+    case How of
+      'lower': TableTextLower(T, 'r', 'h');
+      'upper': TableTextUpper(T, 'r', 'h');
+      'strip': TableTextStrip(T, 'r', 'h');
+      'len': TableTextLength(T, 'r', 'h');
+      'count': TableTextCount(T, 'r', 'h', Str(3));
+      'match': TableTextMatch(T, 'r', 'h', Str(3), Int(4));
+      'replace': TableTextReplace(T, 'r', 'h', Str(3), Str(4), Bool(5));
+      'slice':
+        if J.Items[4].Kind = jkNull then
+          TableTextSlice(T, 'r', 'h', Int(3))
+        else
+          TableTextSlice(T, 'r', 'h', Int(3), Int(4));
+    else
+      raise Exception.Create('unknown text operation: ' + How);
+    end;
+  end;
+
+  procedure DateParts;
+  const
+    cParts: array[TTableDatePart] of string = ('year', 'month', 'day',
+      'hour', 'minute', 'second', 'quarter', 'dow', 'doy');
+  var
+    P: TTableDatePart;
+  begin
+    for P := Low(P) to High(P) do
+      TableAddDatePart(T, cParts[P], Str(2), P);
+  end;
+
+  function AggsOf(N: Integer): TTableAggs;
+  var
+    I: Integer;
+    C, How, NewName: string;
+  begin
+    Result := nil;
+    for I := 0 to High(J.Items[N].Items) do
+    begin
+      C := J.Items[N].Items[I].Items[0].StringValue;
+      How := J.Items[N].Items[I].Items[1].StringValue;
+      NewName := J.Items[N].Items[I].Items[2].StringValue;
+      if How = cSpread then
+        TableAggAddCustom(Result, C, @Spread, NewName)
+      else if How[1] = 'q' then
+        TableAggAddQuantile(Result, C, StrToFloat(Copy(How, 2)), NewName)
+      else
+        TableAggAdd(Result, C, Agg(How), NewName);
+    end;
+  end;
+
+  function GroupAggs: TTable;
+  var
+    Aggs: array of TGroupAgg;
+    Names: TTableStringData;
+    I: Integer;
+  begin
+    Names := Strs(4);
+    Aggs := nil;
+    SetLength(Aggs, Length(Names));
+    for I := 0 to High(Names) do
+      Aggs[I] := Agg(Names[I]);
+    Result := TableGroupAgg(T, Strs(2), Strs(3), Aggs);
+  end;
+
+  function LeftPart: TTable;
+  begin
+    Result := TableSelectColumns(T, ['i', 'g', 'k', 'x']);
+  end;
+
+  function MergeCase: TTable;
+  var
+    L: TTable;
+  begin
+    L := LeftPart;
+    if Str(0) = 'merge' then
+      Result := TableMerge(L, Fixtures[Int(2)], Strs(3), Join(4), Bool(5))
+    else
+      Result := TableMergeOn(L, Fixtures[Int(2)], Strs(3), Strs(4), Join(5),
+        '_l', '_r');
+  end;
+
+  function ConcatCase: TTable;
+  var
+    L: TTable;
+  begin
+    L := TableSelectColumns(T, Strs(3));
+    Result := TableConcat([L, Fixtures[Int(2)]]);
+  end;
+
+  { The rows with a mean for each group fill the gaps }
+  function FillGroupMean: TTable;
+  begin
+    Result := TableFilterRows(T, TableNotNull(T, Str(2)));
+    TableGroupTransform(Result, 'mean', [Str(2)], Str(3), gaMean);
+    TableFillMissingFrom(Result, Str(3), 'mean');
+    Result := TableSelectColumns(Result, ['i', Str(2), Str(3)]);
+  end;
+
+  procedure SelectCase;
+  var
+    Masks: array of TTableMask;
+    Limits: TDoubles;
+    I: Integer;
+  begin
+    Limits := Nums(2);
+    Masks := nil;
+    SetLength(Masks, Length(Limits));
+    for I := 0 to High(Masks) do
+      Masks[I] := TableWhere(T, 'y', tcGreater, Limits[I]);
+    TableAddSelect(T, 'r', Masks, Strs(3), Str(4));
+  end;
+
+  function WideToLong: TTable;
+  var
+    First: TTableStringData;
+    I: Integer;
+  begin
+    Result := TableWideToLong(T, Strs(2), Strs(3), 'year');
+    First := Cols('year', Strs(3));
+    for I := 0 to High(First) - 1 do
+      First[I] := First[I + 1];
+    First[High(First)] := 'year';
+    Result := TableSortByColumns(Result, First, [True]);
+  end;
+
+var
+  Name: string;
+  Values: TTableIntData;
+  I: Integer;
+begin
+  Name := Str(0);
+  if J.Items[1].Kind = jkNumber then
+    T := TableCopy(Fixtures[Int(1)]);
+  Result := T;
+  case Name of
+    'load': ;
+    'where':
+      begin
+        Result := TableFilterRows(T, Where);
+        Result := TableSelectColumns(Result, ['i', Str(2)]);
+      end;
+    'wherecols':
+      Result := MaskTable(TableWhereColumns(T, Str(2), Compare(3), Str(4)));
+    'between':
+      if IsText(3) then
+        Result := MaskTable(TableBetween(T, Str(2), Str(3), Str(4)))
+      else
+        Result := MaskTable(TableBetween(T, Str(2), Num(3), Num(4)));
+    'isin':
+      if IsTextList(3) then
+        Result := MaskTable(TableIsIn(T, Str(2), Strs(3)))
+      else
+        Result := MaskTable(TableIsIn(T, Str(2), Nums(3)));
+    'sort':
+      begin
+        Result := TableSortByColumns(T, Strs(2), BooleansOf(J.Items[3]));
+        Result := TableSelectColumns(Result, Cols('i', Strs(2)));
+      end;
+    'nlargest':
+      begin
+        Result := TableNLargest(T, Int(2), Str(3));
+        Result := TableSelectColumns(Result, ['i', Str(3)]);
+      end;
+    'nsmallest':
+      begin
+        Result := TableNSmallest(T, Int(2), Str(3));
+        Result := TableSelectColumns(Result, ['i', Str(3)]);
+      end;
+    'slice':
+      begin
+        Result := TableSlice(T, Int(2), Int(3));
+        Result := TableSelectColumns(Result, ['i', 'g']);
+      end;
+    'head':
+      begin
+        Result := TableHead(T, Int(2));
+        Result := TableSelectColumns(Result, ['i', 'x']);
+      end;
+    'tail':
+      begin
+        Result := TableTail(T, Int(2));
+        Result := TableSelectColumns(Result, ['i', 'd']);
+      end;
+    'duplicated':
+      Result := MaskTable(TableDuplicated(T, Strs(2), Keep(3)));
+    'dropdup':
+      begin
+        Result := TableDropDuplicates(T, Strs(2), Keep(3));
+        Result := TableSelectColumns(Result, Cols('i', Strs(2)));
+      end;
+    'missing': Result := TableMissingCounts(T);
+    'rowmissing':
+      begin
+        Values := TableRowMissingCounts(T, Strs(2));
+        Result := TableCreate;
+        TableAddIntColumn(Result, 'r', Values);
+      end;
+    'dropna':
+      begin
+        if Str(3) = 'any' then
+          Result := TableDropMissing(T, Strs(2), tdAny)
+        else
+          Result := TableDropMissing(T, Strs(2), tdAll);
+        Result := TableSelectColumns(Result, Cols('i', Strs(2)));
+      end;
+    'dropthresh':
+      begin
+        Result := TableDropMissingThresh(T, Strs(2), Int(3));
+        Result := TableSelectColumns(Result, Strs(2));
+      end;
+    'fill', 'ffill', 'bfill':
+      begin
+        if Name = 'ffill' then
+          TableFillForward(T, Str(2))
+        else if Name = 'bfill' then
+          TableFillBackward(T, Str(2))
+        else if IsText(3) then
+          TableFillMissing(T, Str(2), Str(3))
+        else
+          TableFillMissing(T, Str(2), Num(3));
+        Result := TableSelectColumns(T, ['i', Str(2)]);
+      end;
+    'fillgroupmean': Result := FillGroupMean;
+    'setwhere':
+      begin
+        if IsText(6) then
+          TableSetWhere(T, Where, Str(5), Str(6))
+        else
+          TableSetWhere(T, Where, Str(5), Num(6));
+        if Str(2) = Str(5) then
+          Result := TableSelectColumns(T, ['i', Str(2)])
+        else
+          Result := TableSelectColumns(T, ['i', Str(2), Str(5)]);
+      end;
+    'replace':
+      begin
+        if IsTextList(3) then
+          TableReplace(T, Str(2), Strs(3), Strs(4))
+        else
+          TableReplace(T, Str(2), Nums(3), Nums(4));
+        Result := TableSelectColumns(T, [Str(2)]);
+      end;
+    'select': begin SelectCase; Result := OnlyR; end;
+    'compute':
+      begin
+        I := NameIndex(Str(3), cOpNames);
+        if IsText(4) then
+          TableAddComputedColumn(T, 'r', Str(2), Str(4), TTableOp(I))
+        else
+          TableAddScaledColumn(T, 'r', Str(2), TTableOp(I), Num(4));
+        Result := OnlyR;
+      end;
+    'datepart':
+      begin
+        DateParts;
+        Result := TableSelectColumns(T, ['year', 'month', 'day', 'hour',
+          'minute', 'second', 'quarter', 'dow', 'doy']);
+      end;
+    'days':
+      begin
+        TableAddComputedColumn(T, 'span', Str(2), Str(3), toSub);
+        TableAddDays(T, 'r', 'span');
+        Result := OnlyR;
+      end;
+    'fromparts':
+      begin
+        TableAddDatePart(T, 'year', 'd', dpYear);
+        TableAddDatePart(T, 'month', 'd', dpMonth);
+        TableAddDateFromParts(T, 'r', 'year', 'month', '', Int(2));
+        Result := OnlyR;
+      end;
+    'strftime':
+      begin
+        TableFormatDates(T, 'r', Str(2), Str(3));
+        Result := OnlyR;
+      end;
+    'todates':
+      begin
+        Result := TextTable(J.Items[1]);
+        TableToDates(Result, 'r', Str(2), Bool(3));
+      end;
+    'tonumeric':
+      begin
+        Result := TextTable(J.Items[1]);
+        TableToNumeric(Result, 'r', Bool(2));
+      end;
+    'astype':
+      begin
+        TableConvert(T, Str(2), KindOf(Str(3)));
+        Result := TableSelectColumns(T, [Str(2)]);
+        TableRenameColumn(Result, Str(2), 'r');
+      end;
+    'reduce': Result := NumberTable(Reduce(Str(2), Str(3)));
+    'quantile': Result := NumberTable(TableColumnQuantile(T, Str(2), Num(3)));
+    'quantiles':
+      begin
+        T := TableSelectColumns(T, Strs(2));
+        Result := TableQuantiles(T, Nums(3));
+      end;
+    'nunique': Result := NumberTable(TableColumnNUnique(T, Str(2)));
+    'unique': Result := TableUnique(T, Str(2));
+    'describe':
+      begin
+        T := TableSelectColumns(T, ['k', 'x', 'y']);
+        Result := TableDescribe(T);
+      end;
+    'describetext': Result := TableDescribeText(T);
+    'corr':
+      begin
+        T := TableSelectColumns(T, ['k', 'x', 'y']);
+        Result := TableCorr(T);
+      end;
+    'valuecounts': Result := TableValueCounts(T, Str(2), Bool(3), Bool(4));
+    'groupagg': Result := GroupAggs;
+    'grouplist':
+      Result := TableGroupAggList(T, Strs(2), AggsOf(3), True, Bool(4));
+    'groupsize': Result := TableGroupSize(T, Strs(2), Bool(3));
+    'transform':
+      begin
+        TableGroupTransform(T, 'r', Strs(2), Str(3), Agg(Str(4)));
+        Result := OnlyR;
+      end;
+    'merge', 'mergeon': Result := MergeCase;
+    'concat': Result := ConcatCase;
+    'melt': Result := TableMelt(T, Strs(2), Strs(3));
+    'pivot': Result := TablePivot(T, Strs(2), Str(3), Str(4));
+    'pivottable':
+      Result := TablePivotTable(T, Strs(2), Str(3), Str(4), Agg(Str(5)));
+    'crosstab': Result := TableCrossTab(T, Str(2), Str(3));
+    'widetolong': Result := WideToLong;
+    'dummies':
+      begin
+        T := TableSelectColumns(T, ['i', Str(2)]);
+        Result := TableGetDummies(T, Str(2), Bool(3));
+      end;
+    'qcut': begin TableQCut(T, 'r', Str(2), Strs(3)); Result := OnlyR; end;
+    'cut':
+      begin
+        TableCut(T, 'r', Str(2), Nums(3), Strs(4), Bool(5));
+        Result := OnlyR;
+      end;
+    'text': begin TextCase; Result := OnlyR; end;
+    'textmask':
+      case Str(2) of
+        'startswith': Result := MaskTable(TableTextStartsWith(T, 'h', Str(3)));
+        'endswith': Result := MaskTable(TableTextEndsWith(T, 'h', Str(3)));
+      else
+        Result := MaskTable(TableTextContains(T, 'h', Str(3), Bool(4)));
+      end;
+    'readcsv': Result := TableFromCsv(Str(1), CsvOptionsOf(J.Items[2]));
+    'tocsv':
+      begin
+        T := TableSelectColumns(T, Strs(2));
+        Result := TableCreate;
+        TableAddStringColumn(Result, 'r', [TableToCsv(T)]);
+      end;
+  else
+    raise Exception.Create('unknown golden operation: ' + Name);
+  end;
+end;
+
+function CellMatches(const T: TTable; Row: Integer; const C: TTableColumn;
+  const E: TJsonValue): Boolean;
+var
+  V, W: Double;
+begin
+  if (E.Kind = jkNull) or TableIsMissing(T, Row, C.Name) then
+    Exit((E.Kind = jkNull) and TableIsMissing(T, Row, C.Name));
+  case C.Kind of
+    tckFloat:
+      begin
+        V := C.Data[Row];
+        if E.Kind = jkString then
+        begin
+          if E.StringValue = 'inf' then
+            Exit(V = Infinity);
+          Exit((E.StringValue = '-inf') and (V = NegInfinity));
+        end;
+        if IsInfinite(V) then
+          Exit(False);
+        W := E.NumberValue;
+        Result := Abs(V - W) <= 1.0e-11 * Max(1.0, Max(Abs(V), Abs(W)));
+      end;
+    tckInt: Result := (E.Kind = jkNumber) and (C.Ints[Row] = E.IntValue);
+    tckBool: Result := (E.Kind = jkBool) and
+      ((C.Ints[Row] <> 0) = E.BoolValue);
+  else
+    Result := (E.Kind = jkString) and
+      (TableCellText(T, Row, C.Name) = E.StringValue);
+  end;
+end;
+
+{ '' when T is the table that Expected describes, else the difference }
+function Difference(const T: TTable; const Expected: TJsonValue): string;
+var
+  Col, Row: Integer;
+  E: TJsonValue;
+  C: TTableColumn;
+  Names: string;
+begin
+  Names := '';
+  for Col := 0 to High(T.Columns) do
+    Names := Names + ' ' + T.Columns[Col].Name;
+  if Length(T.Columns) <> Length(Expected.Items) then
+    Exit('columns are' + Names);
+  for Col := 0 to High(T.Columns) do
+  begin
+    C := T.Columns[Col];
+    E := Expected.Items[Col];
+    if C.Name <> E.Items[0].StringValue then
+      Exit('columns are' + Names);
+    if TableKindName(C.Kind) <> E.Items[1].StringValue then
+      Exit(C.Name + ' is ' + TableKindName(C.Kind));
+    if T.RowCount <> Length(E.Items[2].Items) then
+      Exit(IntToStr(T.RowCount) + ' rows');
+    for Row := 0 to T.RowCount - 1 do
+      if not CellMatches(T, Row, C, E.Items[2].Items[Row]) then
+        Exit(Format('%s, row %d is <%s>', [C.Name, Row,
+          TableCellText(T, Row, C.Name)]));
+    if C.Kind = tckCategory then
+    begin
+      if Length(C.Categories) <> Length(E.Items[3].Items) then
+        Exit(C.Name + ' categories');
+      for Row := 0 to High(C.Categories) do
+        if C.Categories[Row] <> E.Items[3].Items[Row].StringValue then
+          Exit(C.Name + ' category ' + C.Categories[Row]);
+    end;
+  end;
+  Result := '';
+end;
+
+procedure RunGolden(const Spec, Expected: string);
+var
+  J, E: TJsonValue;
+  T: TTable;
+  Got: string;
+begin
+  J := JsonParse(Spec);
+  E := JsonParse(Expected);
+  try
+    T := RunCase(J);
+    if E.Kind = jkString then
+      Got := 'no error raised'
+    else
+      Got := Difference(T, E);
+  except
+    on X: ETableError do
+      if E.Kind = jkString then
+        Got := ''
+      else
+        Got := 'raised ' + X.Message;
+    on X: Exception do
+      Got := 'raised ' + X.ClassName + ': ' + X.Message;
+  end;
+  Check(Got = '', Spec + ': ' + Got + ', expected ' + Expected);
+end;
+
+procedure RunGoldens;
+var
+  I: Integer;
+begin
+  SetLength(Fixtures, Length(TablesFixtures));
+  for I := 0 to High(TablesFixtures) do
+    Fixtures[I] := FixtureTable(TablesFixtures[I]);
+  for I := 0 to High(TablesCases) do
+    RunGolden(TablesCases[I], TablesExpected[I]);
+end;
+
+{ ---- What pandas has no equal for, and the small accessors ---- }
+
+function Doubled(const T: TTable; Row: Integer): Double;
+begin
+  if TableIsMissing(T, Row, 'x') then
+    Exit(TableNaN);
+  Result := 2.0 * TableGet(T, Row, 'x');
+end;
+
+function RowLabel(const T: TTable; Row: Integer): string;
+begin
+  Result := TableGetString(T, Row, 'name') + '#' + IntToStr(Row);
+end;
+
+function Bracketed(const S: string): string;
+begin
+  Result := '[' + S + ']';
+end;
+
+procedure CheckNames(const Expected: array of string;
+  const Got: TTableStringData; const What: string);
+var
+  I: Integer;
+  Same: Boolean;
+begin
+  Same := Length(Got) = Length(Expected);
+  if Same then
+    for I := 0 to High(Got) do
+      Same := Same and (Got[I] = Expected[I]);
+  Check(Same, What);
+end;
+
+{ name, n, x, ok, day: three rows, the last one with gaps }
+function SmallTable: TTable;
+begin
+  Result := TableCreate;
+  TableAddStringColumn(Result, 'name', ['ann', 'bob', '']);
+  TableSetMissing(Result, 2, 'name');
+  TableAddIntColumn(Result, 'n', [3, 1, 2]);
+  TableAddColumn(Result, 'x', [0.5, 1.5, TableNaN]);
+  TableAddBoolColumn(Result, 'ok', [True, False, True]);
+  TableAddDateColumn(Result, 'day', ['2024-02-29', '1969-12-31 18:30', '']);
+end;
+
+procedure TestAccess;
+var
+  T, U: TTable;
+begin
+  T := SmallTable;
+  Check(TableGetInt(T, 0, 'n') = 3, 'int cell');
+  Check(TableGet(T, 0, 'n') = 3.0, 'int cell as a number');
+  Check(TableGetBool(T, 0, 'ok') and not TableGetBool(T, 1, 'ok'),
+    'bool cells');
+  Check(TableGetDateTime(T, 0, 'day') = EncodeDate(2024, 2, 29),
+    'date cell');
+  Check(TableCellText(T, 1, 'day') = '1969-12-31 18:30:00',
+    'date before 1970 as text');
+  Check(TableIsMissing(T, 2, 'day') and TableIsMissing(T, 2, 'x') and
+    TableIsMissing(T, 2, 'name'), 'missing cells');
+  Check(TableCellText(T, 2, 'name') = '', 'missing cell as text');
+  Check(TableFindRow(T, 'name', 'bob') = 1, 'find a row');
+  Check(TableFindRow(T, 'name', 'eve') = -1, 'find no row');
+  TableSetDateTime(T, 2, 'day', EncodeDate(2001, 1, 2) +
+    EncodeTime(3, 4, 5, 0));
+  Check(TableCellText(T, 2, 'day') = '2001-01-02 03:04:05', 'set a date');
+  CheckNames(['name', 'n', 'x', 'ok', 'day'], TableColumnNames(T), 'names');
+  CheckNames(['name', 'n'], TableColumnsLike(T, 'n'), 'names with n');
+  CheckNames(['name', 'day'], TableColumnsMatching(T, '^.a'),
+    'names that match');
+  CheckNames(['n', 'x'], TableColumnsOfKind(T, cTableNumericKinds),
+    'numeric columns');
+
+  { a copy keeps its values when the original changes }
+  U := T;
+  TableSet(T, 0, 'n', 9);
+  TableSetString(T, 0, 'name', 'amy');
+  TableSetMissing(T, 1, 'day');
+  Check((TableGetInt(U, 0, 'n') = 3) and
+    (TableGetString(U, 0, 'name') = 'ann') and
+    not TableIsMissing(U, 1, 'day'), 'setters leave a copy alone');
+  TableSet(T, 1, 'n', 0.5);
+  Check(TableColumnKindOf(T, 'n') = tckFloat, 'a fraction makes it float');
+  Check(TableColumnKindOf(U, 'n') = tckInt, 'but not in the copy');
+  U := SmallTable;
+  TableSetMissing(U, 0, 'n');
+  Check((TableColumnKindOf(U, 'n') = tckFloat) and
+    TableIsMissing(U, 0, 'n'), 'a gap makes an int column float');
+end;
+
+procedure TestColumns;
+var
+  T, U: TTable;
+  M: TTableMask;
+  Groups: TTableRowGroups;
+begin
+  T := SmallTable;
+  TableApply(T, 'twice', @Doubled);
+  CheckCol([1.0, 3.0, TableNaN], T, 'twice', 'apply');
+  TableApplyText(T, 'label', @RowLabel);
+  CheckStrCol(['ann#0', 'bob#1', '#2'], T, 'label', 'apply for text');
+  TableTextMap(T, 'name', 'name', @Bracketed);
+  CheckStrCol(['[ann]', '[bob]', ''], T, 'name', 'map text');
+  Check(TableIsMissing(T, 2, 'name'), 'map keeps a gap');
+  TableRenameWith(T, @Bracketed);
+  Check(TableColumnName(T, 1) = '[n]', 'rename with a function');
+  TableDropColumns(T, ['[twice]', '[label]']);
+  U := SmallTable;
+  TableDropColumn(U, 'x');
+  TableRenameColumn(T, '[n]', 'n');
+  CheckNames(['[day]', '[name]', '[ok]', '[x]', 'day', 'name', 'ok'],
+    TableColumnDifference(T, U), 'names in one table only');
+
+  T := SmallTable;
+  TableSetCategories(T, 'name', ['bob', 'ann'], True);
+  U := TableSortBy(T, 'name', True);
+  CheckStrCol(['bob', 'ann', ''], U, 'name', 'sort by category order');
+  M := TableWhere(T, 'name', tcGreater, 'bob');
+  Check(M[0] and not M[1] and not M[2], 'compare an ordered category');
+  M := MaskOr(TableIsNull(T, 'x'), TableWhere(T, 'n', tcEqual, 3));
+  Check(M[0] and not M[1] and M[2], 'or');
+  Check(MaskCount(M) = 2, 'count a mask');
+  M := MaskAnd(MaskNot(M), TableNotNull(T, 'x'));
+  Check(MaskAny(M) and not MaskAll(M) and M[1], 'and, not');
+  Check(MaskCount(TableMaskOf(T, 'ok')) = 2, 'bool column as a mask');
+  TableSetMissingWhere(T, M, 'x');
+  Check(TableColumnCountPresent(T, 'x') = 1, 'set missing by mask');
+  Groups := TableGroupRows(T, ['ok']);
+  Check((Length(Groups) = 2) and (Length(Groups[0]) = 1) and
+    (Groups[0][0] = 1) and (Groups[1][1] = 2), 'rows of groups');
+end;
+
+procedure TestFilesAndPrinting;
+var
+  T, U: TTable;
+  FileName: string;
+  Options: TTableCsvOptions;
+begin
+  T := SmallTable;
+  FileName := GetTempFileName('', 'tab');
+  TableWriteCsv(T, FileName, ';');
+  try
+    Options := TableCsvOptions;
+    Options.Delimiter := ';';
+    Options.ParseDates := ['day'];
+    U := TableReadCsv(FileName, Options);
+  finally
+    DeleteFile(FileName);
+  end;
+  Check(TableToCsv(U) = TableToCsv(T), 'CSV file there and back');
+  Check(TableToCsv(T) = 'name,n,x,ok,day'#10 +
+    'ann,3,0.5,True,2024-02-29 00:00:00'#10 +
+    'bob,1,1.5,False,1969-12-31 18:30:00'#10',2,,True,'#10, 'CSV text');
+  U := TableInfo(T);
+  CheckStrCol(['text', 'int', 'float', 'bool', 'date'], U, 'kind',
+    'info: kinds');
+  CheckCol([2.0, 3.0, 2.0, 3.0, 2.0], U, 'present', 'info: values');
+  WriteLn(TableToText(T));
+  U := TableFromCsv('a'#10'99999999999999999999'#10'1'#10);
+  Check(TableColumnKindOf(U, 'a') = tckFloat, 'beyond 64 bits is float');
+end;
+
+procedure TestSample;
+var
+  T, U: TTable;
+begin
+  { random.Random(7).sample(range(10), 4) }
+  T := TableCreate;
+  TableAddIntColumn(T, 'n', [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  U := TableSample(T, 4, 7);
+  CheckCol([5.0, 2.0, 6.0, 9.0], U, 'n', 'sample');
+end;
+
+procedure TestErrors;
+type
+  TBad = (bdNoColumn, bdRow, bdLength, bdDuplicate, bdKind, bdKeys,
+    bdQuantile, bdLabels, bdMask, bdSample);
+var
+  Bad: TBad;
+  T: TTable;
+  Raised: Boolean;
+  Name: string;
+begin
+  for Bad := Low(TBad) to High(TBad) do
+  begin
+    T := SmallTable;
+    Raised := False;
+    WriteStr(Name, Bad);
+    try
+      case Bad of
+        bdNoColumn: TableColumnSum(T, 'none');
+        bdRow: TableGet(T, 3, 'x');
+        bdLength: TableAddColumn(T, 'z', [1.0]);
+        bdDuplicate: TableAddColumn(T, 'x', [1.0, 2.0, 3.0]);
+        bdKind: TableColumnMean(T, 'name');
+        bdKeys: TableGroupSize(T, []);
+        bdQuantile: TableColumnQuantile(T, 'x', 1.5);
+        bdLabels: TableCut(T, 'c', 'x', [0.0, 1.0], ['a', 'b']);
+        bdMask: TableFilterRows(T, [True]);
+        bdSample: TableSample(T, 4, 1);
+      end;
+    except
+      on ETableError do
+        Raised := True;
+    end;
+    Check(Raised, 'raises: ' + Name);
+  end;
+end;
+
+procedure TestOwnRules;
+begin
+  TestAccess;
+  TestColumns;
+  TestFilesAndPrinting;
+  TestSample;
+  TestErrors;
+end;
+
 
 begin
   PassCount := 0;
@@ -360,6 +1310,9 @@ begin
     'left join missing numeric golden');
   Check((TableRowCount(TableJoin(L, J, 'dept', 'dept', jkInner)) = 3),
     'inner join drops unmatched golden');
+
+  RunGoldens;
+  TestOwnRules;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

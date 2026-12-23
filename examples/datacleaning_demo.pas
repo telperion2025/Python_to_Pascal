@@ -1,0 +1,138 @@
+program datacleaning_demo;
+
+{ A small data-cleaning job with Tables and TablesText, in the order in
+  which one does it with pandas: read the files, look for trouble, repair
+  text, dates and numbers, fill the gaps, combine and reshape. The data
+  are made up. Every step names its pandas counterpart. }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+uses
+  SysUtils, Tables, TablesText;
+
+const
+  Readings =
+    'id,Station,Date,Temp,Rain,Status'#10 +
+    '1, north ,2024-01-05,3.5,1.2,ok'#10 +
+    '2,South,2024-01-05,7.1,0.0,ok'#10 +
+    '3,north,2024-01-06,n.a.,0.4,sensor off'#10 +
+    '4,south,2024-01-06,6.4,,ok'#10 +
+    '4,south,2024-01-06,6.4,,ok'#10 +
+    '5,NORTH,2024-02-05,4.0,2.2,ok'#10 +
+    '6,South,2024-02-05,,0.1,no reading'#10 +
+    '7,west,2024-02-06,5.2,0.3,ok'#10 +
+    '8,south,2024-02-06,71.0,0.0,ok'#10;
+  Stations =
+    'station;height;opened'#10 +
+    'north;240;12 March 1998'#10 +
+    'south;15;1 July 2005'#10 +
+    'east;80;not known'#10;
+  Wages =
+    'person,wage17,wage18,job17,job18'#10 +
+    'ann,31000,32500,clerk,clerk'#10 +
+    'bob,28000,,cook,'#10;
+
+procedure Show(const Title: string; const T: TTable);
+begin
+  WriteLn(Title);
+  WriteLn(TableToText(T));
+end;
+
+function IsColdAndWet(const T: TTable; Row: Integer): string;
+begin
+  Result := 'no';
+  if (TableGet(T, Row, 'temp') < 5.0) and (TableGet(T, Row, 'rain') > 1.0) then
+    Result := 'yes';
+end;
+
+procedure CleanReadings(out T: TTable);
+var
+  Middle, Spread: Double;
+  Outliers: TTableMask;
+begin
+  { pd.read_csv(..., parse_dates=['Date']) }
+  T := TableFromCsv(Readings);
+  TableToDates(T, 'Date');
+  Show('As read, df.info():', TableInfo(T));
+  Show('df.isnull().sum():', TableMissingCounts(T));
+
+  { df.columns = df.columns.str.lower(); df.drop_duplicates() }
+  TableRenameWith(T, @LowerCase);
+  T := TableDropDuplicates(T, []);
+
+  { df.station.str.strip().str.lower() }
+  TableTextStrip(T, 'station', 'station');
+  TableTextLower(T, 'station', 'station');
+  { pd.to_numeric(df.temp, errors='coerce') }
+  TableToNumeric(T, 'temp', True);
+
+  { more than two interquartile ranges from the median: missing }
+  Spread := TableColumnQuantile(T, 'temp', 0.75) -
+    TableColumnQuantile(T, 'temp', 0.25);
+  Middle := TableColumnMedian(T, 'temp');
+  Outliers := MaskNot(TableBetween(T, 'temp', Middle - 2.0 * Spread,
+    Middle + 2.0 * Spread));
+  Outliers := MaskAnd(Outliers, TableNotNull(T, 'temp'));
+  Show('Outliers, df.loc[mask]:', TableFilterRows(T, Outliers));
+  TableSetMissingWhere(T, Outliers, 'temp');
+
+  { df.temp.fillna(df.groupby('station').temp.transform('mean')) }
+  TableGroupTransform(T, 'mean', ['station'], 'temp', gaMean);
+  TableFillMissingFrom(T, 'temp', 'mean');
+  TableDropColumn(T, 'mean');
+  TableFillMissing(T, 'rain', 0.0);
+  TableApplyText(T, 'coldwet', @IsColdAndWet);
+  Show('Cleaned:', T);
+end;
+
+procedure Summarise(const T: TTable);
+var
+  Specs: TTableAggs;
+  Monthly: TTable;
+begin
+  Show('df.describe():', TableDescribe(T));
+  Show('df.status.value_counts():', TableValueCounts(T, 'status'));
+
+  { df.groupby(['month', 'station']).agg(dict) }
+  Monthly := TableCopy(T);
+  TableAddDatePart(Monthly, 'month', 'date', dpMonth);
+  Specs := nil;
+  TableAggAdd(Specs, 'temp', gaMean, 'temp');
+  TableAggAdd(Specs, 'rain', gaSum, 'rain');
+  TableAggAdd(Specs, 'id', gaCount, 'days');
+  Show('By month and station:',
+    TableGroupAggList(Monthly, ['month', 'station'], Specs));
+  Show('df.pivot_table(...):',
+    TablePivotTable(Monthly, ['station'], 'month', 'rain', gaSum));
+end;
+
+procedure Combine(const T: TTable);
+var
+  Options: TTableCsvOptions;
+  Places, Sizes: TTable;
+begin
+  Options := TableCsvOptions;
+  Options.Delimiter := ';';
+  Places := TableFromCsv(Stations, Options);
+  { pd.to_datetime(df.opened, format='%d %B %Y', errors='coerce') }
+  TableToDates(Places, 'opened', '%d %B %Y', True);
+  Sizes := TableGroupSize(T, ['station']);
+  Places := TableMerge(Sizes, Places, ['station'],
+    jkOuter, True);
+  Show('pd.merge(..., how=''outer'', indicator=True):', Places);
+end;
+
+var
+  T: TTable;
+
+begin
+  CleanReadings(T);
+  Summarise(T);
+  Combine(T);
+  T := TableFromCsv(Wages);
+  Show('pd.wide_to_long(...):',
+    TableWideToLong(T, ['wage', 'job'], ['person'], 'year'));
+  WriteLn('df.to_csv(index=False):');
+  Write(TableToCsv(T));
+end.
