@@ -1480,6 +1480,18 @@ required before breadth elsewhere but may be revisited when scheduled.
   __new__ and __call__, dict displays of objects and sets; Abc calls a
   metaclass's native __instancecheck__/__subclasscheck__. 801 steps
   (394 new) recorded from CPython 3.12; 860/860 tests. typing is solid.
+- **PascalModules** (2026-12-23, FPC addition): importlib for libraries
+  written in Pascal. RegisterPortedModules makes the 130 ported modules
+  built-in modules by name (ImportModule('json') finds it, with
+  __pascal_unit__ naming the unit; packages get __path__, so html.parser
+  imports); RegisterPascalModule gives a module its own filler.
+  InstallPascalLibraries sets ImportCreateDynamic, so a Pascal library
+  compiled as a .so or .dll on sys.path is loaded by ExtensionFileLoader
+  and filled by its exported PascalInit_<name> (as CPython calls
+  PyInit_<name>), with CPython's ImportError messages. The test builds the
+  demonstration library pasdemo_lib.pas with fpc and imports it,
+  including an interface it exports; 37/37 tests. Table written by
+  src/pascal_modules.py from src/fpc_coverage.py.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
