@@ -220,6 +220,7 @@ type
     function Repr: string; override;
     function TypeName: string; override;
     property At: string read FAt;
+    property Root: TZipRoot read FRoot;
   end;
 
   TFileReader = class(TTraversableResources)
