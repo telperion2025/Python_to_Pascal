@@ -20,6 +20,9 @@ from email import (base64mime, charset, errors, header, quoprimime,  # noqa
 from email import _header_value_parser as hvp
 from email._policybase import Compat32, compat32
 from email import policy as epolicy, headerregistry, contentmanager  # noqa
+from email.mime import (base as mbase, nonmultipart, multipart,  # noqa
+                        text as mtext, image as mimage, audio as maudio,
+                        application as mapp, message as mmessage)
 
 BOUNDARY = re.compile(r'={15}\d{19}==')
 
@@ -814,6 +817,61 @@ class Runner(netscript.Runner):
     def do_clearc(self):
         self.t().clear_content()
         return dump(self.m)
+
+    # ---- mime
+
+    def mime_kw(self, args):
+        kw = {}
+        for a in args:
+            k, _, v = a.partition('=')
+            if k == '@pol':
+                kw['policy'] = self.pol
+            elif k == '@enc':
+                kw['_encoder'] = getattr(encoders, 'encode_' + v)
+            else:
+                kw[k] = pvalue(v)
+        return kw
+
+    def do_mime(self, kind='', *args):
+        if kind == 'base':
+            m = mbase.MIMEBase(args[0], args[1], **self.mime_kw(args[2:]))
+        elif kind == 'nonmulti':
+            m = nonmultipart.MIMENonMultipart(args[0], args[1],
+                                              **self.mime_kw(args[2:]))
+        elif kind == 'text':
+            m = mtext.MIMEText(args[0], args[1], opt(args[2]),
+                               **self.mime_kw(args[3:]))
+        elif kind == 'image':
+            m = mimage.MIMEImage(data_of(args[0]), opt(args[1]),
+                                 **self.mime_kw(args[2:]))
+        elif kind == 'audio':
+            m = maudio.MIMEAudio(data_of(args[0]), opt(args[1]),
+                                 **self.mime_kw(args[2:]))
+        elif kind == 'app':
+            m = mapp.MIMEApplication(data_of(args[0]), opt(args[1]),
+                                     **self.mime_kw(args[2:]))
+        elif kind == 'msg':
+            inner = parser.Parser(policy=self.pol).parsestr(args[0])
+            m = mmessage.MIMEMessage(inner, args[1],
+                                     **self.mime_kw(args[2:]))
+        elif kind == 'multi':
+            n = int(args[2])
+            parts = [mtext.MIMEText('part %d\n' % i) for i in range(n)]
+            m = multipart.MIMEMultipart(args[0], opt(args[1]), parts,
+                                        **self.mime_kw(args[3:]))
+        self.m = m
+        self.path = ''
+        return type(m).__name__ + ' ' + dump(m)
+
+    def do_mattach(self, text=''):
+        self.t().attach(mtext.MIMEText(text))
+        return dump(self.m)
+
+    def do_imgwhat(self, b=''):
+        return repr(mimage._what(data_of(b)))
+
+    def do_audwhat(self, b=''):
+        return repr(maudio._what(data_of(b)))
 
     # ---- _header_value_parser
 
@@ -2185,6 +2243,89 @@ set|Subject|caf\xc3\xa9
 estr
 asstr
 asstr|0|20
+c32
+= mime
+c32
+mime|base|text|plain
+gen
+mime|base|application|x-thing|name=thing.bin|@pol
+mime|base|text|plain|charset=*utf-8''caf\xc3\xa9
+mime|nonmulti|text|plain
+mattach|nope
+mime|text|hello world\n|plain|-
+gen
+mime|text|caf\xc3\xa9\n|plain|-
+gen
+bgen
+mime|text|caf\xc3\xa9\n|html|iso-8859-1
+gen
+mime|text|plain\n|plain|utf-8
+gen
+mime|text|caf\xc3\xa9\n|plain|us-ascii
+mime|text|bad\xe9\n|plain|-
+mime|text|x\n|plain|-|@pol
+mattach|nope
+mime|image|GIF89a\x01\x00\x01\x00\x80\x00\x00|-
+gen
+mime|image|\x89PNG\r\n\x1a\n0000|-
+mime|image|\xff\xd8\xff\xe0\x00\x10JFIF\x00|-
+mime|image|\xff\xd8\xff\xdbxx|-
+mime|image|BMxxxx|-|name=x.bmp
+mime|image|unknown data|-
+mime|image|unknown data|png
+mime|image|abc|png|@enc=noop
+gen
+mime|image|abc|png|@enc=quopri
+mime|image|abc|png|@enc=7or8bit
+imgwhat|MMxx
+imgwhat|IIxx
+imgwhat|\x01\xdaxx
+imgwhat|P1 rest
+imgwhat|P5\nrest
+imgwhat|P6\trest
+imgwhat|P7 rest
+imgwhat|Y\xa6j\x95rest
+imgwhat|#define x
+imgwhat|RIFFxxxxWEBPrest
+imgwhat|v/1\x01rest
+imgwhat|GIF87a
+imgwhat|
+imgwhat|xxxxxxExifxx
+audwhat|FORMxxxxAIFFrest
+audwhat|FORMxxxxAIFCrest
+audwhat|FORMxxxxXXXXrest
+audwhat|.snd rest
+audwhat|RIFFxxxxWAVEfmt rest
+audwhat|RIFFxxxxWAVEdata
+audwhat|nothing
+mime|audio|.snd\x00\x00|-
+gen
+mime|audio|nothing|-
+mime|audio|nothing|mpeg|@enc=noop
+mime|app|\x00\x01\x02binary|octet-stream
+gen
+mime|app|data|-
+mime|app|data|pdf|name=r.pdf
+mime|app|data|json|@enc=7or8bit
+mime|app|caf\xc3\xa9|json|@enc=7or8bit
+mime|msg|Subject: inner\n\nbody\n|rfc822
+gen
+mattach|nope
+mime|msg|Subject: inner\n\nbody\n|rfc822|@pol
+mime|multi|mixed|-|2
+gen
+mime|multi|alternative|BOUNDARY|0
+gen
+mattach|added part\n
+gen
+mime|multi|related|B|1|type=text/html
+gen
+epol|default
+mime|text|caf\xc3\xa9\n|plain|-|@pol
+gen
+estr
+mime|multi|mixed|B|2|@pol
+gen
 c32
 = generator
 parse|From: a@example.com\nSubject: Hi\n\nFrom the start\nline\nFrom inside\n

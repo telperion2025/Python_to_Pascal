@@ -543,8 +543,10 @@ type
     function IsMultipart: Boolean;
     procedure SetUnixFrom(const UnixFrom: TOptStr);
     function GetUnixFrom: TOptStr;
-    { attach takes ownership of Payload }
-    procedure Attach(Payload: TMessage);
+    { attach takes ownership of Payload, also when it raises }
+    procedure Attach(Payload: TMessage); virtual;
+    { Message.attach, whatever the class }
+    procedure DoAttach(Payload: TMessage);
     function PayloadKind: TPayloadKind;
     { get_payload() of a payload that is not a list: a str or None }
     function GetPayload: TOptStr;
@@ -1810,6 +1812,90 @@ var
 
 { isinstance(value, str): a str, or a headerregistry header }
 function FVIsStrLike(const V: TFieldValue): Boolean;
+
+
+{ ==== mime/*.py ==== }
+
+type
+  { an encoder of email.encoders }
+  TEncoder = procedure(Msg: TMessage);
+
+  TMIMEBase = class(TMessage)
+  public
+    { MIMEBase(_maintype, _subtype, policy=None, **_params); APolicy nil is
+      compat32 }
+    constructor CreateBase(const Maintype, Subtype: string;
+      APolicy: TPolicy; const Params: array of THeaderParam);
+    class function PyClassName: string; override;
+  end;
+
+  TMIMENonMultipart = class(TMIMEBase)
+  public
+    class function PyClassName: string; override;
+    procedure Attach(Payload: TMessage); override;
+  end;
+
+  TMIMEMultipart = class(TMIMEBase)
+  public
+    { the message takes the subparts }
+    constructor CreateMultipart(const Subtype: string;
+      const Boundary: TOptStr; const Subparts: array of TMessage;
+      APolicy: TPolicy; const Params: array of THeaderParam); overload;
+    constructor CreateMultipart(const Subtype: string = 'mixed'); overload;
+    class function PyClassName: string; override;
+  end;
+
+  TMIMEText = class(TMIMENonMultipart)
+  public
+    { Charset None guesses us-ascii or utf-8 }
+    constructor CreateText(const Text: string; const Subtype: string;
+      const Charset: TOptStr; APolicy: TPolicy = nil); overload;
+    constructor CreateText(const Text: string;
+      const Subtype: string = 'plain'); overload;
+    class function PyClassName: string; override;
+  end;
+
+  TMIMEImage = class(TMIMENonMultipart)
+  public
+    { Subtype None guesses it; Encoder nil is encode_base64 }
+    constructor CreateImage(const ImageData: RawByteString;
+      const Subtype: TOptStr; Encoder: TEncoder; APolicy: TPolicy;
+      const Params: array of THeaderParam); overload;
+    constructor CreateImage(const ImageData: RawByteString); overload;
+    class function PyClassName: string; override;
+  end;
+
+  TMIMEAudio = class(TMIMENonMultipart)
+  public
+    constructor CreateAudio(const AudioData: RawByteString;
+      const Subtype: TOptStr; Encoder: TEncoder; APolicy: TPolicy;
+      const Params: array of THeaderParam); overload;
+    constructor CreateAudio(const AudioData: RawByteString); overload;
+    class function PyClassName: string; override;
+  end;
+
+  TMIMEApplication = class(TMIMENonMultipart)
+  public
+    { Subtype None raises TypeError }
+    constructor CreateApplication(const Data: RawByteString;
+      const Subtype: TOptStr; Encoder: TEncoder; APolicy: TPolicy;
+      const Params: array of THeaderParam); overload;
+    constructor CreateApplication(const Data: RawByteString;
+      const Subtype: string = 'octet-stream'); overload;
+    class function PyClassName: string; override;
+  end;
+
+  TMIMEMessage = class(TMIMENonMultipart)
+  public
+    { the message takes Msg }
+    constructor CreateMessage(Msg: TMessage; const Subtype: string = 'rfc822';
+      APolicy: TPolicy = nil);
+    class function PyClassName: string; override;
+  end;
+
+{ mime.image._what and mime.audio._what }
+function ImageWhat(const Data: RawByteString): TOptStr;
+function AudioWhat(const Data: RawByteString): TOptStr;
 
 
 implementation
@@ -5625,6 +5711,11 @@ begin
 end;
 
 procedure TMessage.Attach(Payload: TMessage);
+begin
+  DoAttach(Payload);
+end;
+
+procedure TMessage.DoAttach(Payload: TMessage);
 begin
   if FPayloadKind = pkNone then
   begin
@@ -15494,6 +15585,242 @@ begin
   policy_strict.Free;
   policy_default.Free;
   ClassHeaderFactory.Release;
+end;
+
+
+
+{ ==== mime/*.py ==== }
+
+constructor TMIMEBase.CreateBase(const Maintype, Subtype: string;
+  APolicy: TPolicy; const Params: array of THeaderParam);
+begin
+  Create(APolicy);
+  AddHeader('Content-Type', OS(Maintype + '/' + Subtype), Params);
+  SetItem('MIME-Version', FVStr('1.0'));
+end;
+
+class function TMIMEBase.PyClassName: string;
+begin
+  Result := 'MIMEBase';
+end;
+
+class function TMIMENonMultipart.PyClassName: string;
+begin
+  Result := 'MIMENonMultipart';
+end;
+
+procedure TMIMENonMultipart.Attach(Payload: TMessage);
+begin
+  Payload.Free;
+  raise EMultipartConversionError.Create(
+    'Cannot attach additional subparts to non-multipart/*');
+end;
+
+constructor TMIMEMultipart.CreateMultipart(const Subtype: string;
+  const Boundary: TOptStr; const Subparts: array of TMessage;
+  APolicy: TPolicy; const Params: array of THeaderParam);
+var
+  I: Integer;
+begin
+  CreateBase('multipart', Subtype, APolicy, Params);
+  SetRawPayload(ONone);
+  SetPartsPayload;
+  for I := 0 to High(Subparts) do
+    Attach(Subparts[I]);
+  if Boundary.Has and (Boundary.S <> '') then
+    SetBoundary(Boundary.S);
+end;
+
+constructor TMIMEMultipart.CreateMultipart(const Subtype: string);
+begin
+  CreateMultipart(Subtype, ONone, [], nil, []);
+end;
+
+class function TMIMEMultipart.PyClassName: string;
+begin
+  Result := 'MIMEMultipart';
+end;
+
+constructor TMIMEText.CreateText(const Text: string; const Subtype: string;
+  const Charset: TOptStr; APolicy: TPolicy);
+var
+  Cs: string;
+begin
+  if Charset.Has then
+    Cs := Charset.S
+  else if CanEncode(Text, 'us-ascii') then
+    Cs := 'us-ascii'
+  else
+    Cs := 'utf-8';
+  CreateBase('text', Subtype, APolicy, [HP('charset', Cs)]);
+  SetPayload(OS(Text), Cs);
+end;
+
+constructor TMIMEText.CreateText(const Text: string; const Subtype: string);
+begin
+  CreateText(Text, Subtype, ONone, nil);
+end;
+
+class function TMIMEText.PyClassName: string;
+begin
+  Result := 'MIMEText';
+end;
+
+function BytesAt(const B: RawByteString; From, Upto: Integer): RawByteString;
+begin
+  Result := Copy(B, From + 1, Upto - From);
+end;
+
+function ImageWhat(const Data: RawByteString): TOptStr;
+var
+  H: RawByteString;
+begin
+  H := Data;
+  if (BytesAt(H, 6, 10) = 'JFIF') or (BytesAt(H, 6, 10) = 'Exif') then
+    Exit(OS('jpeg'));
+  if BytesAt(H, 0, 4) = #$ff#$d8#$ff#$db then
+    Exit(OS('jpeg'));
+  if StartsWith(H, #$89'PNG'#13#10#$1a#10) then
+    Exit(OS('png'));
+  if (BytesAt(H, 0, 6) = 'GIF87a') or (BytesAt(H, 0, 6) = 'GIF89a') then
+    Exit(OS('gif'));
+  if (BytesAt(H, 0, 2) = 'MM') or (BytesAt(H, 0, 2) = 'II') then
+    Exit(OS('tiff'));
+  if StartsWith(H, #$01#$da) then
+    Exit(OS('rgb'));
+  if (Length(H) >= 3) and (H[1] = 'P') and (H[3] in [' ', #9, #10, #13]) then
+  begin
+    if H[2] in ['1', '4'] then
+      Exit(OS('pbm'));
+    if H[2] in ['2', '5'] then
+      Exit(OS('pgm'));
+    if H[2] in ['3', '6'] then
+      Exit(OS('ppm'));
+  end;
+  if StartsWith(H, 'Y'#$a6'j'#$95) then
+    Exit(OS('rast'));
+  if StartsWith(H, '#define ') then
+    Exit(OS('xbm'));
+  if StartsWith(H, 'BM') then
+    Exit(OS('bmp'));
+  if StartsWith(H, 'RIFF') and (BytesAt(H, 8, 12) = 'WEBP') then
+    Exit(OS('webp'));
+  if StartsWith(H, 'v/1'#$01) then
+    Exit(OS('exr'));
+  Result := ONone;
+end;
+
+function AudioWhat(const Data: RawByteString): TOptStr;
+var
+  H: RawByteString;
+begin
+  H := Copy(Data, 1, 512);
+  if StartsWith(H, 'FORM') and ((BytesAt(H, 8, 12) = 'AIFC') or
+    (BytesAt(H, 8, 12) = 'AIFF')) then
+    Exit(OS('x-aiff'));
+  if StartsWith(H, '.snd') then
+    Exit(OS('basic'));
+  if StartsWith(H, 'RIFF') and (BytesAt(H, 8, 12) = 'WAVE') and
+    (BytesAt(H, 12, 16) = 'fmt ') then
+    Exit(OS('x-wav'));
+  Result := ONone;
+end;
+
+constructor TMIMEImage.CreateImage(const ImageData: RawByteString;
+  const Subtype: TOptStr; Encoder: TEncoder; APolicy: TPolicy;
+  const Params: array of THeaderParam);
+var
+  St: TOptStr;
+begin
+  if Subtype.Has then
+    St := Subtype
+  else
+    St := ImageWhat(ImageData);
+  if not St.Has then
+    raise EPyTypeError.Create('Could not guess image MIME subtype');
+  CreateBase('image', St.S, APolicy, Params);
+  SetPayloadBytes(ImageData);
+  if Encoder = nil then
+    Encoder := @EncodeBase64;
+  Encoder(Self);
+end;
+
+constructor TMIMEImage.CreateImage(const ImageData: RawByteString);
+begin
+  CreateImage(ImageData, ONone, nil, nil, []);
+end;
+
+class function TMIMEImage.PyClassName: string;
+begin
+  Result := 'MIMEImage';
+end;
+
+constructor TMIMEAudio.CreateAudio(const AudioData: RawByteString;
+  const Subtype: TOptStr; Encoder: TEncoder; APolicy: TPolicy;
+  const Params: array of THeaderParam);
+var
+  St: TOptStr;
+begin
+  St := Subtype;
+  if not St.Has then
+    St := AudioWhat(AudioData);
+  if not St.Has then
+    raise EPyTypeError.Create('Could not find audio MIME subtype');
+  CreateBase('audio', St.S, APolicy, Params);
+  SetPayloadBytes(AudioData);
+  if Encoder = nil then
+    Encoder := @EncodeBase64;
+  Encoder(Self);
+end;
+
+constructor TMIMEAudio.CreateAudio(const AudioData: RawByteString);
+begin
+  CreateAudio(AudioData, ONone, nil, nil, []);
+end;
+
+class function TMIMEAudio.PyClassName: string;
+begin
+  Result := 'MIMEAudio';
+end;
+
+constructor TMIMEApplication.CreateApplication(const Data: RawByteString;
+  const Subtype: TOptStr; Encoder: TEncoder; APolicy: TPolicy;
+  const Params: array of THeaderParam);
+begin
+  if not Subtype.Has then
+    raise EPyTypeError.Create('Invalid application MIME subtype');
+  CreateBase('application', Subtype.S, APolicy, Params);
+  SetPayloadBytes(Data);
+  if Encoder = nil then
+    Encoder := @EncodeBase64;
+  Encoder(Self);
+end;
+
+constructor TMIMEApplication.CreateApplication(const Data: RawByteString;
+  const Subtype: string);
+begin
+  CreateApplication(Data, OS(Subtype), nil, nil, []);
+end;
+
+class function TMIMEApplication.PyClassName: string;
+begin
+  Result := 'MIMEApplication';
+end;
+
+constructor TMIMEMessage.CreateMessage(Msg: TMessage; const Subtype: string;
+  APolicy: TPolicy);
+begin
+  CreateBase('message', Subtype, APolicy, []);
+  if Msg = nil then
+    raise EPyTypeError.Create('Argument is not an instance of Message');
+  { Message.attach(self, _msg) }
+  DoAttach(Msg);
+  SetDefaultType('message/rfc822');
+end;
+
+class function TMIMEMessage.PyClassName: string;
+begin
+  Result := 'MIMEMessage';
 end;
 
 

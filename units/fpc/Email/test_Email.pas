@@ -1946,6 +1946,157 @@ begin
     Handled := False;
 end;
 
+{ ---- mime }
+
+type
+  THeaderParamArray = array of THeaderParam;
+
+
+procedure MimeKw(const A: TStringArray; First: Integer; out P: TPolicy;
+  out Enc: TEncoder; out Params: THeaderParamArray);
+var
+  I, K: Integer;
+  Key, V: string;
+  Pv: TParamValue;
+begin
+  P := nil;
+  Enc := nil;
+  Params := nil;
+  for I := First to High(A) do
+  begin
+    Key := S(A, I);
+    K := Pos('=', Key);
+    if K = 0 then
+      K := Length(Key) + 1;
+    V := Copy(Key, K + 1, MaxInt);
+    Key := Copy(Key, 1, K - 1);
+    if Key = '@pol' then
+      P := Pol
+    else if Key = '@enc' then
+    begin
+      if V = 'base64' then
+        Enc := @EncodeBase64
+      else if V = 'quopri' then
+        Enc := @EncodeQuopri
+      else if V = '7or8bit' then
+        Enc := @Encode7or8bit
+      else
+        Enc := @EncodeNoop;
+    end
+    else
+    begin
+      SetLength(Params, Length(Params) + 1);
+      Pv := PValue(V);
+      if Pv.IsTuple then
+        Params[High(Params)] := HPTuple(Key, Pv.Charset, Pv.Language,
+          Pv.Value)
+      else
+        Params[High(Params)] := HP(Key, Pv.Value);
+    end;
+  end;
+end;
+
+function DoMime(const A: TStringArray): string;
+var
+  Kind: string;
+  P: TPolicy;
+  Enc: TEncoder;
+  Params: THeaderParamArray;
+  X: TMessage;
+  Inner: TMessage;
+  Parts: array of TMessage;
+  I, N: Integer;
+  Ps: TParser;
+begin
+  Kind := S(A, 0);
+  X := nil;
+  if Kind = 'base' then
+  begin
+    MimeKw(A, 3, P, Enc, Params);
+    X := TMIMEBase.CreateBase(S(A, 1), S(A, 2), P, Params);
+  end
+  else if Kind = 'nonmulti' then
+  begin
+    MimeKw(A, 3, P, Enc, Params);
+    X := TMIMENonMultipart.CreateBase(S(A, 1), S(A, 2), P, Params);
+  end
+  else if Kind = 'text' then
+  begin
+    MimeKw(A, 4, P, Enc, Params);
+    X := TMIMEText.CreateText(S(A, 1), S(A, 2), OptS(A, 3), P);
+  end
+  else if Kind = 'image' then
+  begin
+    MimeKw(A, 3, P, Enc, Params);
+    X := TMIMEImage.CreateImage(B(A, 1), OptS(A, 2), Enc, P, Params);
+  end
+  else if Kind = 'audio' then
+  begin
+    MimeKw(A, 3, P, Enc, Params);
+    X := TMIMEAudio.CreateAudio(B(A, 1), OptS(A, 2), Enc, P, Params);
+  end
+  else if Kind = 'app' then
+  begin
+    MimeKw(A, 3, P, Enc, Params);
+    X := TMIMEApplication.CreateApplication(B(A, 1), OptS(A, 2), Enc, P,
+      Params);
+  end
+  else if Kind = 'msg' then
+  begin
+    MimeKw(A, 3, P, Enc, Params);
+    Ps := TParser.Create(nil, Pol);
+    try
+      Inner := Ps.ParseStr(S(A, 1));
+    finally
+      Ps.Free;
+    end;
+    try
+      X := TMIMEMessage.CreateMessage(Inner, S(A, 2), P);
+    except
+      Inner.Free;
+      raise;
+    end;
+  end
+  else if Kind = 'multi' then
+  begin
+    MimeKw(A, 4, P, Enc, Params);
+    N := StrToInt(S(A, 3));
+    Parts := nil;
+    SetLength(Parts, N);
+    for I := 0 to N - 1 do
+      Parts[I] := TMIMEText.CreateText('part ' + IntToStr(I) + #10);
+    X := TMIMEMultipart.CreateMultipart(S(A, 1), OptS(A, 2), Parts, P,
+      Params);
+  end
+  else
+    raise Exception.Create('unknown mime kind ' + Kind);
+  SetRoot(X);
+  Result := X.PyClassName + ' ' + Dump(X);
+end;
+
+function Step3c(const Verb: string; const A: TStringArray;
+  out Handled: Boolean): string;
+var
+  X: TMessage;
+begin
+  Handled := True;
+  Result := '';
+  if Verb = 'mime' then
+    Result := DoMime(A)
+  else if Verb = 'mattach' then
+  begin
+    X := TMIMEText.CreateText(S(A, 0));
+    Target.Attach(X);
+    Result := Dump(M);
+  end
+  else if Verb = 'imgwhat' then
+    Result := RO(ImageWhat(B(A, 0)))
+  else if Verb = 'audwhat' then
+    Result := RO(AudioWhat(B(A, 0)))
+  else
+    Handled := False;
+end;
+
 function Step(const Verb: string; const A: TStringArray): string;
 var
   D: TParsedDate;
@@ -2102,6 +2253,8 @@ begin
       Result := Step3(Verb, A, Handled);
     if not Handled then
       Result := Step3b(Verb, A, Handled);
+    if not Handled then
+      Result := Step3c(Verb, A, Handled);
     if not Handled then
       raise Exception.Create('unknown verb ' + Verb);
   end;
