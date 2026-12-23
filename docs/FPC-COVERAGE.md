@@ -16,16 +16,16 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Status | Count | Meaning |
 | --- | ---: | --- |
 | full | 12 | repo port documents complete in-scope API |
-| subset | 112 | partial repo port; documented gaps remain |
+| subset | 113 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
 | RTL already | 13 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
-| out of scope | 75 | not currently targeted |
+| out of scope | 74 | not currently targeted |
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
 | solid | 110 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 7 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| usable | 8 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 8 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -218,7 +218,7 @@ Total inventoried public module names: **212**.
 | `timeit` | subset | solid | TimeIt | Timer/timeit/repeat/autorange with injectable clock; callable statements only, no CLI; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tkinter` | out of scope | — | — | not currently targeted | curated scope |
 | `token` | out of scope | — | — | not currently targeted | curated scope |
-| `tokenize` | out of scope | — | — | not currently targeted | curated scope |
+| `tokenize` | subset | usable | Tokenize | generate_tokens translated from Parser/tokenizer.c in its extra-token mode and Python-tokenize.c's TokenizerIter: every token, f-strings, positions, lines and errors; 663 CPython steps; no untokenize, tokenize(bytes) or detect_encoding; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `tomllib` | subset | solid | TomlLib | TOML 1.0 core subset; datetimes as canonical text; Int64 | units/fpc + per-unit NOTICE/header |
 | `trace` | out of scope | — | — | not currently targeted | curated scope |
 | `traceback` | subset | solid | Traceback | full module with stacks of the running program, exception groups, carets and suggestions; see NOTICE | units/fpc + per-unit NOTICE/header |
