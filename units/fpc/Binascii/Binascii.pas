@@ -12,7 +12,7 @@ unit Binascii;
   results as the zlib build).
 
   Documented FPC adaptations:
-    - Python bytes are TByteArray (PyTypes, as in Base64 and
+    - Python bytes are TByteArray (PyTypes, as in Base64X and
       Quopri). The a2b_* functions also accept an ASCII str
       (CPython's ascii_buffer_converter): the string overloads
       take a Pascal string as UTF-8 text and raise

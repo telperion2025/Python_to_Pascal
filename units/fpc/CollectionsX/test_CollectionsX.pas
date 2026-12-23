@@ -2,13 +2,15 @@ program test_CollectionsX;
 
 { Console test runner for the CollectionsX unit.
   Golden values were generated from real CPython 3.12 (collections) on
-  2026-12-06. Exits 0 on success, 1 on failure. }
+  2026-12-06, plus 4005 steps on deques of strings and ints in
+  deque_goldens.inc (src/deque_goldens.py). Exits 0 on success, 1 on failure. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, HashMap, CollectionsX, FormatX;
+  SysUtils, Math, HashMap, PyTypes, PyErrors, IterUtils, CollectionsX,
+  FormatX;
 
 var
   PassCount, FailCount: Integer;
@@ -76,6 +78,314 @@ end;
 function FortyTwo: Double;
 begin
   Result := 42;
+end;
+
+{ ---- TPyDeque: the sessions of src/deque_goldens.py ---- }
+
+{$I deque_goldens.inc}
+
+type
+  { the deques d and e of a session, and the iterator of d }
+  generic TDequeSession<T> = class
+  public type
+    TDequeT = specialize TPyDeque<T>;
+    TParse = function(const S: string): T;
+  private
+    FD, FE: TDequeT;
+    FIter: specialize IPyIterator<T>;
+    FParse: TParse;
+    function ReprOf(const V: T): string;
+    function ReprAndFree(D: TDequeT): string;
+    function Apply(const F: TStringArray): string;
+  public
+    constructor Create(Parse: TParse);
+    destructor Destroy; override;
+    { the step's result, or its exception, and the repr of d }
+    function Step(const F: TStringArray): string;
+  end;
+
+function BoolRepr(B: Boolean): string;
+begin
+  if B then
+    Result := 'True'
+  else
+    Result := 'False';
+end;
+
+constructor TDequeSession.Create(Parse: TParse);
+begin
+  inherited Create;
+  FParse := Parse;
+end;
+
+destructor TDequeSession.Destroy;
+begin
+  FIter := nil;
+  FD.Free;
+  FE.Free;
+  inherited Destroy;
+end;
+
+function TDequeSession.ReprOf(const V: T): string;
+begin
+  Result := ValueRepr(TypeInfo(T), @V);
+end;
+
+function TDequeSession.ReprAndFree(D: TDequeT): string;
+begin
+  Result := D.Repr;
+  D.Free;
+end;
+
+function TDequeSession.Apply(const F: TStringArray): string;
+var
+  Values: specialize TArray<T>;
+  I, First: Integer;
+  MaxLen: SizeInt;
+  D: TDequeT;
+begin
+  Result := '';
+  case F[0] of
+    'ds', 'es', 'di', 'ei': First := 2;
+    'extend', 'extendleft': First := 1;
+  else
+    First := Length(F);
+  end;
+  Values := nil;
+  SetLength(Values, Length(F) - First);
+  for I := First to High(F) do
+    Values[I - First] := FParse(F[I]);
+  case F[0] of
+    'ds', 'es', 'di', 'ei':
+      begin
+        if F[1] = 'N' then
+          MaxLen := DequeUnbounded
+        else
+          MaxLen := StrToInt(F[1]);
+        D := TDequeT.Create(Values, MaxLen);
+        if F[0][1] = 'd' then
+        begin
+          FIter := nil;
+          FD.Free;
+          FD := D;
+        end
+        else
+        begin
+          FE.Free;
+          FE := D;
+        end;
+      end;
+    'append': FD.Append(FParse(F[1]));
+    'appendleft': FD.AppendLeft(FParse(F[1]));
+    'pop': Result := ReprOf(FD.Pop);
+    'popleft': Result := ReprOf(FD.PopLeft);
+    'extend': FD.Extend(Values);
+    'extendleft': FD.ExtendLeft(Values);
+    'extend_e': FD.Extend(FE);
+    'extend_self': FD.Extend(FD);
+    'rotate': FD.Rotate(StrToInt(F[1]));
+    'reverse': FD.Reverse;
+    'insert': FD.Insert(StrToInt(F[1]), FParse(F[2]));
+    'remove': FD.Remove(FParse(F[1]));
+    'index': Result := IntToStr(FD.Index(FParse(F[1])));
+    'index3': Result := IntToStr(FD.Index(FParse(F[1]), StrToInt(F[2]),
+      StrToInt(F[3])));
+    'count': Result := IntToStr(FD.Count(FParse(F[1])));
+    'in': Result := BoolRepr(FD.Contains(FParse(F[1])));
+    'get': Result := ReprOf(FD[StrToInt(F[1])]);
+    'set': FD[StrToInt(F[1])] := FParse(F[2]);
+    'del': FD.Delete(StrToInt(F[1]));
+    'mul': Result := ReprAndFree(FD.Mul(StrToInt(F[1])));
+    'imul':
+      if FD.Len < 60 then
+        FD.IMul(StrToInt(F[1]));
+    'add': Result := ReprAndFree(FD.Add(FE));
+    'compare': Result := '[' + BoolRepr(FD.Eq(FE)) + ', ' +
+      BoolRepr(not FD.Eq(FE)) + ', ' + BoolRepr(FD.Lt(FE)) + ', ' +
+      BoolRepr(FD.Le(FE)) + ', ' + BoolRepr(FD.Gt(FE)) + ', ' +
+      BoolRepr(FD.Ge(FE)) + ']';
+    'iter': FIter := FD.Iter;
+    'reversed': FIter := FD.Reversed;
+    'next':
+      if FIter.MoveNext then
+        Result := ReprOf(FIter.Current)
+      else
+        Result := 'StopIteration';
+    'copy': Result := ReprAndFree(FD.Copy);
+    'clear': FD.Clear;
+  else
+    Result := 'unknown step ' + F[0];
+  end;
+end;
+
+function TDequeSession.Step(const F: TStringArray): string;
+begin
+  try
+    Result := Apply(F);
+  except
+    on E: EPyError do
+      Result := E.PyName + ': ' + E.Message;
+  end;
+  Result := Result + ' ' + FD.Repr;
+end;
+
+function ParseStr(const S: string): string;
+begin
+  Result := S;
+end;
+
+function ParseInt(const S: string): Int64;
+begin
+  Result := StrToInt64(S);
+end;
+
+{ S split at the bytes #1, keeping empty parts }
+function SplitFields(const S: string): TStringArray;
+var
+  I, Start: Integer;
+begin
+  Result := nil;
+  Start := 1;
+  for I := 1 to Length(S) + 1 do
+    if (I > Length(S)) or (S[I] = #1) then
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Copy(S, Start, I - Start);
+      Start := I + 1;
+    end;
+end;
+
+procedure TestDequeGoldens;
+type
+  TStrSession = specialize TDequeSession<string>;
+  TIntSession = specialize TDequeSession<Int64>;
+var
+  Strs: TStrSession;
+  Ints: TIntSession;
+  UseInts: Boolean;
+  F: TStringArray;
+  I: Integer;
+  Got: string;
+begin
+  Strs := TStrSession.Create(@ParseStr);
+  Ints := TIntSession.Create(@ParseInt);
+  UseInts := False;
+  for I := 0 to DequeGoldenCount - 1 do
+  begin
+    F := SplitFields(DequeGoldenOps[I]);
+    if (F[0] = 'ds') or (F[0] = 'di') then
+      UseInts := F[0] = 'di';
+    if UseInts then
+      Got := Ints.Step(F)
+    else
+      Got := Strs.Step(F);
+    Check(Got = DequeGoldenExpected[I], 'deque golden ' + IntToStr(I) +
+      ' ' + StringReplace(DequeGoldenOps[I], #1, ' ', [rfReplaceAll]) +
+      ': ' + Got + ' <> ' + DequeGoldenExpected[I]);
+  end;
+  Strs.Free;
+  Ints.Free;
+end;
+
+{ ---- TPyDeque with other element types ---- }
+
+type
+  TPoint = record
+    Name: string;
+    X: Integer;
+  end;
+  TPointDeque = specialize TPyDeque<TPoint>;
+  TFloatDeque = specialize TPyDeque<Double>;
+
+function PointOf(const Name: string; X: Integer): TPoint;
+begin
+  Result.Name := Name;
+  Result.X := X;
+end;
+
+function SamePoint(const A, B: TPoint): Boolean;
+begin
+  Result := (A.Name = B.Name) and (A.X = B.X);
+end;
+
+function ComparePoints(const A, B: TPoint): Integer;
+begin
+  Result := A.X - B.X;
+end;
+
+function PointRepr(const P: TPoint): string;
+begin
+  Result := P.Name + '@' + IntToStr(P.X);
+end;
+
+procedure TestDequeTypes;
+var
+  Points, More: TPointDeque;
+  Objs: TObjDeque;
+  Floats: TFloatDeque;
+  A, B: TObject;
+  Msg, S: string;
+  P: TPoint;
+  I: Integer;
+begin
+  { records, with functions of their own }
+  Points := TPointDeque.Create([PointOf('p', 1), PointOf('q', 2)], 3);
+  Msg := '';
+  try
+    Points.Index(PointOf('q', 2));
+  except
+    on E: EPyTypeError do
+      Msg := E.Message;
+  end;
+  Check(Msg = 'this type needs a function that compares it',
+    'deque of records without OnEqual');
+  Check(Points.Repr = 'deque([<TPoint>, <TPoint>], maxlen=3)',
+    'deque of records without OnRepr');
+  Points.OnEqual := @SamePoint;
+  Points.OnCompare := @ComparePoints;
+  Points.OnRepr := @PointRepr;
+  Check(Points.Index(PointOf('q', 2)) = 1, 'deque of records: index');
+  More := Points.Copy;
+  More.Append(PointOf('r', 3));
+  More.Append(PointOf('s', 4));
+  Check(More.Repr = 'deque([q@2, r@3, s@4], maxlen=3)',
+    'deque of records: a copy keeps the functions');
+  Check(Points.Lt(More) and More.Gt(Points), 'deque of records: <');
+  S := '';
+  for P in More do
+    S := S + P.Name;
+  Check(S = 'qrs', 'deque of records: for ... in');
+  { an item of the deque as the argument, while the deque grows }
+  for I := 1 to 20 do
+    Points.Append(Points[0]);
+  Check(Points.Repr = 'deque([q@2, p@1, p@1], maxlen=3)',
+    'append of an own item');
+  More.Free;
+  Points.Free;
+
+  { objects: compared as objects, and not freed }
+  A := TObject.Create;
+  B := TObject.Create;
+  Objs := TObjDeque.Create([A, B, nil, A]);
+  Check(Objs.Count(A) = 2, 'deque of objects: count');
+  Objs.Remove(A);
+  Check((Objs.Len = 3) and (Objs[0] = B) and (Objs[2] = A),
+    'deque of objects: remove');
+  Check(Objs.Repr = 'deque([TObject, None, TObject])',
+    'deque of objects: repr');
+  Objs.Free;
+  A.Free;
+  B.Free;
+
+  { from an iterator of itertools, and floats }
+  Floats := TFloatDeque.Create(TFloatIterTools.Islice(CountFloat(0.5), 4),
+    2);
+  Check(Floats.Repr = 'deque([2.5, 3.5], maxlen=2)',
+    'deque of an iterator');
+  Floats.Append(Math.NaN);
+  Check(Floats.Count(Floats[1]) = 0, 'nan is not equal to itself');
+  Check(Floats.Repr = 'deque([3.5, nan], maxlen=2)', 'deque of floats');
+  Floats.Free;
 end;
 
 var
@@ -861,6 +1171,9 @@ begin
   CheckStrEq('Samp(s=' + Chr(39) + 'a"b' + Chr(39) + ', v=1.5)',
     NamedTupleRepr(Pnt), 'namedtuple string repr golden');
 
+
+  TestDequeGoldens;
+  TestDequeTypes;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

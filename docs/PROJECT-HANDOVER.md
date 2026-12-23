@@ -26,9 +26,9 @@ This handover is for a Claude project. Put this doc in the project's knowledge, 
 | Measure | Value | Where it comes from |
 | --- | --- | --- |
 | Stdlib modules inventoried | 212 | `docs/FPC-COVERAGE.md` |
-| Repo ports with a maturity label | 129: 125 solid, 4 usable, 0 experimental | `src/fpc_coverage.py` |
-| FPC RTL already covers | 13 modules | same |
-| Out of scope | 73 modules | same |
+| Repo ports with a maturity label | 132: 128 solid, 4 usable, 0 experimental | `src/fpc_coverage.py` |
+| FPC RTL already covers | 11 modules | same |
+| Out of scope | 72 modules | same |
 | Units passing on Linux x64 and arm64 | all 150 | CI |
 | Units passing on Windows x64 | 150, all of them | CI, `.github/scripts/windows_skip.txt` |
 | Extras | ImageX, MarkdownX, PlotX, RequestsX, TerminalX, TorchX, WebServerX, YamlX | `units/extras` |
@@ -119,6 +119,7 @@ These cost real time in December 2026. `HANDOVER.md` section 5 holds the older t
 | x86-only directives | `{$asmmode intel}` stops the build on AArch64 | Guard with `{$ifdef cpux86_64}` |
 | `Windows` unit shadowing | Adding `Windows` to `uses` hides SysUtils' `GetEnvironmentVariable`, `DeleteFile`, `FindClose` | Write `SysUtils.X` explicitly |
 | Dangling `if` across `{$IFDEF}` | `if … then` followed by a guarded statement binds to the next statement on the other platform | Put the whole `if` inside the guard |
+| Unit named like one of FPC's | A port named Base64 hid FPC's Base64 from fphttpclient, and `Identifier not found` came up in a unit that was fine | Give the port another name (`Base64X`); `units/extras/AllUnits` compiles every unit into one program, so add new units to its uses clause |
 | Folder ≠ test name | The suite prints `SKIP X (no test_X.pas)` and moves on | Folder name = unit name = test suffix |
 | Generators without FPC | `fpc_coverage.py` and `gen_package_files.py` read a local FPC install | Keep only intended hunks; four modules are now curated so the coverage doc is stable |
 | Windows file sharing | Reading a file another handle has open fails on Windows | Open with `fmOpenRead or fmShareDenyNone` |

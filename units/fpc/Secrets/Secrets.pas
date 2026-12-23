@@ -100,7 +100,7 @@ function CompareDigest(const A, B: string): Boolean; overload;
 implementation
 
 uses
-  Math, HashLib, Base64
+  Math, HashLib, Base64X
   {$IFDEF WINDOWS}, DynLibs{$ENDIF};
 
 { ---- OS entropy backend ---- }
