@@ -1351,6 +1351,77 @@ begin
   A.Free;
 end;
 
+type
+  { looks a host up again and again, beside other threads that do }
+  TLookup = class(TThread)
+  public
+    Failure: string;
+    procedure Execute; override;
+  end;
+
+procedure TLookup.Execute;
+var
+  I: Integer;
+begin
+  try
+    for I := 1 to 25 do
+      if Length(GetAddrInfo('127.0.0.1', 80)) = 0 then
+        Failure := 'no address';
+  except
+    on E: Exception do
+      Failure := E.ClassName + ': ' + E.Message;
+  end;
+end;
+
+{ A host lookup leaves the codec list alone. Each one used to register
+  every encoding again: the heap grew without end, and two lookups at once
+  corrupted it, so that the program crashed or hung. }
+procedure TestLookupThreads;
+const
+  NThreads = 8;
+  WaitMs = 60000;
+var
+  T: array[1..NThreads] of TLookup;
+  I, Waited: Integer;
+  Before, After: PtrUInt;
+  AllDone: Boolean;
+begin
+  GetAddrInfo('127.0.0.1', 80);
+  Before := GetFPCHeapStatus.CurrHeapUsed;
+  for I := 1 to 20 do
+    GetAddrInfo('127.0.0.1', 80);
+  After := GetFPCHeapStatus.CurrHeapUsed;
+  CheckBool(True, After < Before + 65536, 'lookups do not grow the heap');
+  for I := 1 to NThreads do
+    T[I] := TLookup.Create(True);
+  for I := 1 to NThreads do
+    T[I].Start;
+  Waited := 0;
+  repeat
+    Sleep(10);
+    Inc(Waited, 10);
+    AllDone := True;
+    for I := 1 to NThreads do
+      AllDone := AllDone and T[I].Finished;
+  until AllDone or (Waited >= WaitMs);
+  if not AllDone then
+  begin
+    { a hung lookup can hold the heap lock: end without using the heap }
+    WriteLn('FAIL: lookups from several threads hang');
+    Flush(Output);
+    {$IFDEF UNIX}
+    fpKill(fpGetPid, SIGKILL);
+    {$ENDIF}
+    Halt(1);
+  end;
+  for I := 1 to NThreads do
+  begin
+    T[I].WaitFor;
+    CheckStr('', T[I].Failure, 'lookup thread ' + IntToStr(I));
+    T[I].Free;
+  end;
+end;
+
 { a send to a closed peer must not kill the program }
 procedure TestNoSigPipe(const Dir: string);
 {$IFDEF UNIX}
@@ -1416,6 +1487,7 @@ begin
   TestBig(True, True);
   TestSendRealFile(TempDir + PathDelim);
   TestNoSigPipe(TempDir + PathDelim);
+  TestLookupThreads;
   RemoveDir(TempDir);
   Halt(TestFinish);
 end.
