@@ -87,8 +87,14 @@ type
 
   EValueError = class(EPyValueError);
 
+const
+  { compile() flags of Include/cpython/compile.h that AstParse takes }
+  PyCF_DONT_IMPLY_DEDENT = $0200;
+  PyCF_ONLY_AST = $0400;
+  PyCF_ALLOW_INCOMPLETE_INPUT = $4000;
+
 function AstParse(const Source: string;
-  const Mode: string = 'exec'): TJsonValue;
+  const Mode: string = 'exec'; Flags: Integer = 0): TJsonValue;
 function AstDump(const Node: TJsonValue): string;
 function AstDumpOpts(const Node: TJsonValue;
   AnnotateFields: Boolean;
@@ -220,6 +226,17 @@ begin
   Result.EndLineno := Line;
   Result.EndOffset := Col + 1;
   Result.SourceText := '';
+end;
+
+function MakeIndentationError(E: ESyntaxError): EIndentationError;
+begin
+  Result := EIndentationError.Create(E.Msg);
+  Result.Msg := E.Msg;
+  Result.Lineno := E.Lineno;
+  Result.Offset := E.Offset;
+  Result.EndLineno := E.EndLineno;
+  Result.EndOffset := E.EndOffset;
+  Result.SourceText := E.SourceText;
 end;
 
 function IsOptionalField(const NodeType, Field: string): Boolean;
@@ -753,6 +770,9 @@ type
     EndLine: Integer;
     EndCol: Integer;
     Level: Integer; { the bracket depth after the token (tok->level) }
+    { the tokenizer read past the end of the source to make the token
+      (tok->done is E_EOF once it is fetched) }
+    AtEnd: Boolean;
   end;
 
   TTokenArray = array of TToken;
@@ -775,6 +795,16 @@ type
     BStackCh: TStringArray;
     BStackLine: array of Integer;
     BStackCol: array of Integer;
+    { exec input has a newline added at its end (translate_newlines);
+      other modes read the text as it is }
+    ExecInput: Boolean;
+    FNoNl: Boolean; { the source does not end with a newline }
+    { the error ended the tokenizer at the end of the source: E_EOF,
+      E_EOFS or E_EOLS }
+    ErrAtEnd: Boolean;
+    { the indentation levels still open at the end (tok->indent), when
+      the source does not end with a newline outside exec mode }
+    EofIndents: Integer;
     function ColAt(P: Integer): Integer;
     function Cur: Char;
     function Peek(Off: Integer): Char;
@@ -807,12 +837,12 @@ type
     procedure ScanOp;
     procedure Run;
   public
-    constructor Create(const Source: string);
+    constructor Create(const Source: string; AExecInput: Boolean = True);
     function Tokens: TTokenArray;
     function SourceLines: TStringArray;
   end;
 
-constructor TLexer.Create(const Source: string);
+constructor TLexer.Create(const Source: string; AExecInput: Boolean);
 var
   I: Integer;
   CurLine: string;
@@ -854,6 +884,10 @@ begin
     Lines[High(Lines)] := CurLine;
     Src := Src + CurLine;
   end;
+  ExecInput := AExecInput;
+  FNoNl := (Src <> '') and (Src[Length(Src)] <> #10);
+  ErrAtEnd := False;
+  EofIndents := 0;
   Toks := nil;
   LastWasComma := False;
   BStackCh := nil;
@@ -933,6 +967,10 @@ begin
   Toks[High(Toks)].EndLine := ELine;
   Toks[High(Toks)].EndCol := ECol;
   Toks[High(Toks)].Level := Depth;
+  { a name, number or operator is ended by reading the character after
+    it, which is the end itself when no newline follows }
+  Toks[High(Toks)].AtEnd := (not ExecInput) and (Pos > Length(Src)) and
+    (AKind in [tkName, tkNumber, tkOp]);
 end;
 
 procedure TLexer.AddTokHere(AKind: TTokKind;
@@ -955,7 +993,32 @@ procedure TLexer.LexError(const Msg: string;
   ELine, ECol: Integer);
 var
   E: ESyntaxError;
+  I, N: Integer;
 begin
+  { tokenizer.c sets E_EOFS or E_EOLS for a string that the end of the
+    source leaves open, and E_EOF after a line continuation; an exec
+    source has its own newline at the end, where a single-quoted
+    string stops unless a backslash goes before the newline }
+  if Copy(Msg, 1, 26) = 'unterminated triple-quoted' then
+    ErrAtEnd := True
+  else if (Copy(Msg, 1, 27) = 'unterminated string literal') and AtEof then
+  begin
+    if ExecInput and FNoNl then
+    begin
+      N := 0;
+      I := Length(Src);
+      while (I >= 1) and (Src[I] = '\') do
+      begin
+        Inc(N);
+        Dec(I);
+      end;
+      ErrAtEnd := Odd(N);
+    end
+    else
+      ErrAtEnd := True;
+  end
+  else if Msg = 'unexpected EOF while parsing' then
+    ErrAtEnd := True;
   E := MakeSyntaxError(Msg, ELine, ECol);
   if (ELine >= 1) and (ELine <= Length(Lines)) then
     E.SourceText := Lines[ELine - 1] + #10;
@@ -1013,7 +1076,10 @@ begin
   Rest := #0;
   if P <= Length(Src) then
     Rest := Src[P];
-  if (Rest = #0) or (Rest = #10) or (Rest = #13) or (Rest = '#') then
+  { the end of the source is not a blank line when no newline ends the
+    last line outside exec mode: its indentation counts }
+  if ((Rest = #0) and (ExecInput or not FNoNl or (P = StartPos))) or
+    (Rest = #10) or (Rest = #13) or (Rest = '#') then
   begin
     { blank/comment-only line: skip whole line }
     while (Pos <= Length(Src)) and (Src[Pos] <> #10) do
@@ -1054,9 +1120,12 @@ begin
         'unindent does not match any outer indentation level');
       E.Msg := 'unindent does not match any outer indentation level';
       E.Lineno := Line;
-      E.Offset := Length(Lines[Line - 1]) + 1;
+      { where the tokenizer stands: after the line and its newline }
+      E.Offset := Length(Lines[Line - 1]);
+      if ExecInput or (Line < Length(Lines)) or not FNoNl then
+        Inc(E.Offset);
       E.EndLineno := Line;
-      E.EndOffset := Length(Lines[Line - 1]) + 1;
+      E.EndOffset := E.Offset;
       if (Line >= 1) and (Line <= Length(Lines)) then
         E.SourceText := Lines[Line - 1] + #10;
       raise E;
@@ -1082,6 +1151,7 @@ begin
       if (I > Length(Lines[L - 1])) or
         ((Byte(Lines[L - 1][I]) and $C0) <> $80) then
         Inc(C);
+  ErrAtEnd := True;
   E := MakeSyntaxError(Format('''%s'' was never closed', [BStackCh[K]]),
     L, C);
   E.EndOffset := 0;
@@ -1127,7 +1197,7 @@ begin
   if Triple then
     LexError(Format(
       'unterminated triple-quoted f-string literal (detected at line %d)',
-      [Line]), StartLine, StartCol)
+      [Length(Lines)]), StartLine, StartCol)
   else
     LexError(Format(
       'unterminated f-string literal (detected at line %d)',
@@ -1187,7 +1257,7 @@ begin
       if Tri then
         LexError(Format(
           'unterminated triple-quoted string literal (detected at line %d)',
-          [Line]), SL, SC)
+          [Length(Lines)]), SL, SC)
       else
         LexError(Format(
           'unterminated string literal (detected at line %d)',
@@ -1260,6 +1330,7 @@ var
     K: Integer;
   begin
     { tokenizer.c at EOF with open brackets }
+    ErrAtEnd := True;
     K := Length(StCh);
     E := MakeSyntaxError(Format('''%s'' was never closed',
       [StCh[K]]), StLine[K - 1], StCol[K - 1]);
@@ -1505,7 +1576,7 @@ begin
       if Triple then
         LexError(Format(
           'unterminated triple-quoted string literal (detected at line %d)',
-          [StartLine]), StartLine, StartCol)
+          [Length(Lines)]), StartLine, StartCol)
       else
         LexError(Format(
           'unterminated string literal (detected at line %d)',
@@ -2081,6 +2152,14 @@ begin
       LineHasTokens := True;
       AtLineStart := False;
     end;
+    '$', '?', '`':
+    begin
+      { PyToken_OneChar gives OP for them; no rule takes one }
+      Inc(Pos);
+      AddTokHere(tkOp, Copy(Src, StartPos, 1), StartPos);
+      LineHasTokens := True;
+      AtLineStart := False;
+    end;
   else
     LexError('invalid syntax', Line, ColAt(Pos));
   end;
@@ -2089,7 +2168,20 @@ end;
 procedure TLexer.Run;
 var
   C: Char;
+  CommentCol: Integer;
+
+  procedure AddNewline;
+  var
+    C0: Integer;
+  begin
+    C0 := ColAt(Pos);
+    if CommentCol >= 0 then
+      C0 := CommentCol;
+    AddTok(tkNewline, '', Line, C0, Line, ColAt(Pos) + 1);
+  end;
+
 begin
+  CommentCol := -1;
   while True do
   begin
     if AtLineStart and (Depth = 0) and
@@ -2103,22 +2195,34 @@ begin
       { E_EOF inside brackets: raise_unclosed_parentheses_error }
       if Length(BStackCh) > 0 then
         UnclosedError;
+      if FNoNl and not ExecInput then
+      begin
+        { no newline to end the last line: the ENDMARKER comes at once }
+        EofIndents := Length(Indents) - 1;
+        AddTok(tkEOF, '', Length(Lines), -1, Length(Lines), -1);
+        Toks[High(Toks)].AtEnd := True;
+        Exit;
+      end;
       if LineHasTokens and (Depth = 0) then
-        AddTok(tkNewline, '', Line, ColAt(Pos), Line, ColAt(Pos));
+        AddNewline;
       while Length(Indents) > 1 do
       begin
         SetLength(Indents, Length(Indents) - 1);
-        AddTok(tkDedent, '', Line, 0, Line, 0);
+        AddTok(tkDedent, '', Length(Lines), -1, Length(Lines), -1);
+        Toks[High(Toks)].AtEnd := True;
       end;
-      AddTok(tkEOF, '', Line, ColAt(Pos), Line, ColAt(Pos));
+      { the ENDMARKER is on the last line read, with no position on it
+        (col_offset -1) }
+      AddTok(tkEOF, '', Length(Lines), -1, Length(Lines), -1);
+      Toks[High(Toks)].AtEnd := True;
       Exit;
     end;
     C := Cur;
     if C = #10 then
     begin
       if (Depth = 0) and LineHasTokens then
-        AddTok(tkNewline, '', Line, ColAt(Pos),
-          Line, ColAt(Pos));
+        AddNewline;
+      CommentCol := -1;
       AdvanceLine;
       InContinuation := False;
       Continue;
@@ -2130,6 +2234,8 @@ begin
     end;
     if C = '#' then
     begin
+      { tok->start stays at the comment, so the NEWLINE starts there }
+      CommentCol := ColAt(Pos);
       while (not AtEof) and (Cur <> #10) do
         Inc(Pos);
       Continue;
@@ -2147,8 +2253,13 @@ begin
         AtLineStart := False;
         Continue;
       end;
-      if Pos + 1 > Length(Src) then
+      if (Pos + 1 > Length(Src)) and ExecInput then
         LexError('unexpected EOF while parsing', Line, CharCol(Pos + 1));
+      { E_LINECONT: the column is where the tokenizer stands, less one;
+        at the end of the source it stands on the backslash's end }
+      if Pos + 1 > Length(Src) then
+        LexError('unexpected character after line continuation character',
+          Line, CharCol(Pos));
       LexError('unexpected character after line continuation character',
         Line, CharCol(Pos + 1));
     end;
@@ -2194,6 +2305,10 @@ end;
 
 { ---- parser ---- }
 
+const
+  MultipleStatementsMsg =
+    'multiple statements found while compiling a single statement';
+
 type
   TBinOpInfo = record
     Tok: string;
@@ -2205,6 +2320,14 @@ type
     Toks: TTokenArray;
     P: Integer;
     FMaxP: Integer; { the furthest token read }
+    FSeen: Integer; { the furthest token looked at (p->fill - 1) }
+    FSeenAll: Integer; { the same, with the invalid_* checks }
+    FExecInput: Boolean; { exec mode: the source has a newline at its end }
+    { inside the checks of the invalid_* rules, which CPython's first
+      parser pass does not run: what they read is not counted in FSeen }
+    FFrozen: Integer;
+    { the token that stands for the tokenizer's error, or -1 }
+    FErrTok: Integer;
     Lines: TStringArray;
     FAllowWalrus: Boolean;
     FSrcEndsNl: Boolean; { the source text ends with a newline }
@@ -2225,6 +2348,7 @@ type
     function ErrAt(const Tok: TToken;
       const Msg: string): ESyntaxError;
     function ErrHere(const Msg: string): ESyntaxError;
+    function ErrLast(const Tok: TToken; const Msg: string): ESyntaxError;
     procedure ExpectOp(const S: string);
     procedure PushBracket(const Tok: TToken);
     procedure RaiseUnclosed;
@@ -2362,10 +2486,15 @@ begin
   Lines := ALines;
   P := 0;
   FAllowWalrus := True;
+  FErrTok := -1;
 end;
 
 function TParser.Cur: TToken;
 begin
+  if P > FSeenAll then
+    FSeenAll := P;
+  if (P > FSeen) and (FFrozen = 0) then
+    FSeen := P;
   if P <= High(Toks) then
     Result := Toks[P]
   else
@@ -2385,6 +2514,10 @@ var
   I: Integer;
 begin
   I := P + Off;
+  if I > FSeenAll then
+    FSeenAll := I;
+  if (I > FSeen) and (FFrozen = 0) then
+    FSeen := I;
   if I <= High(Toks) then
     Result := Toks[I]
   else
@@ -2441,6 +2574,40 @@ end;
 function TParser.ErrHere(const Msg: string): ESyntaxError;
 begin
   Result := ErrAt(Cur, Msg);
+end;
+
+{ _PyPegen_raise_error: RAISE_SYNTAX_ERROR with no location, at the last
+  token read; a token with no column (the ENDMARKER, a DEDENT at the end)
+  puts the offset where the tokenizer stopped, after the last line and
+  its newline }
+function TParser.ErrLast(const Tok: TToken; const Msg: string): ESyntaxError;
+var
+  I, N: Integer;
+begin
+  Result := ErrAt(Tok, Msg);
+  if (Tok.Kind = tkDedent) and not Tok.AtEnd then
+  begin
+    { a DEDENT has no column: the tokenizer stands after the
+      indentation of the line }
+    Result.Offset := Length(Tok.Text);
+    Result.EndOffset := -1;
+    Exit;
+  end;
+  if Tok.Col = -1 then
+  begin
+    N := 0;
+    if (Tok.Line >= 1) and (Tok.Line <= Length(Lines)) then
+    begin
+      for I := 1 to Length(Lines[Tok.Line - 1]) do
+        if (Byte(Lines[Tok.Line - 1][I]) and $C0) <> $80 then
+          Inc(N);
+      if FExecInput or FSrcEndsNl then
+        Inc(N);
+    end;
+    Result.Offset := N;
+  end;
+  if Tok.EndCol = -1 then
+    Result.EndOffset := -1;
 end;
 
 procedure TParser.PushBracket(const Tok: TToken);
@@ -3851,6 +4018,8 @@ var
   Starts, Fires, Legacy: Boolean;
   StartTok: TToken;
 begin
+  Inc(FFrozen);
+  try
   StartTok := Toks[StartP];
   case Cur.Kind of
     tkNumber, tkString:
@@ -3898,6 +4067,9 @@ begin
     raise NodeRangeError(A, B, Format('Missing parentheses in call to ' +
       '''%s''. Did you mean %s(...)?', [StartTok.Text, StartTok.Text]));
   raise NodeRangeError(A, B, 'invalid syntax. Perhaps you forgot a comma?');
+  finally
+    Dec(FFrozen);
+  end;
 end;
 
 function TParser.NodeRangeError(const A, B: TJsonValue;
@@ -3905,6 +4077,8 @@ function TParser.NodeRangeError(const A, B: TJsonValue;
 var
   EB: ESyntaxError;
 begin
+  Inc(FFrozen);
+  try
   Result := NodeError(A, Msg);
   EB := NodeError(B, Msg);
   try
@@ -3913,16 +4087,24 @@ begin
   finally
     EB.Free;
   end;
+  finally
+    Dec(FFrozen);
+  end;
 end;
 
 { the value after a dictionary key's ':' (invalid_double_starred_kvpairs
   and invalid_kvpair) }
 procedure TParser.CheckKvValue;
 begin
+  Inc(FFrozen);
+  try
   if AtOp('*') then
     raise ErrHere('cannot use a starred expression in a dictionary value');
   if AtOp('}') or AtOp(',') then
     raise ErrAt(Prev, 'expression expected after dictionary key and '':''');
+  finally
+    Dec(FFrozen);
+  end;
 end;
 
 { a key: value pair after a ',' of a dict display }
@@ -4618,9 +4800,14 @@ end;
 function TParser.TokRangeError(const A, B: TToken;
   const Msg: string): ESyntaxError;
 begin
+  Inc(FFrozen);
+  try
   Result := ErrAt(A, Msg);
   Result.EndLineno := B.EndLine;
   Result.EndOffset := B.EndCol + 1;
+  finally
+    Dec(FFrozen);
+  end;
 end;
 
 function TParser.ParseComprehensions(
@@ -4854,6 +5041,8 @@ function TParser.NodeError(const Node: TJsonValue;
 var
   NL, NEL: Integer;
 begin
+  Inc(FFrozen);
+  try
   NL := JsonGet(Node, '_lineno').IntValue;
   NEL := JsonGet(Node, '_endlineno').IntValue;
   Result := MakeSyntaxError(Msg, NL,
@@ -4862,6 +5051,9 @@ begin
   Result.EndOffset := CharOffset(NEL, JsonGet(Node, '_endcol').IntValue) + 1;
   if (NL >= 1) and (NL <= Length(Lines)) then
     Result.SourceText := Lines[NL - 1] + #10;
+  finally
+    Dec(FFrozen);
+  end;
 end;
 
 { the errors of a failed assignment statement, in the order of the
@@ -4879,6 +5071,8 @@ var
   Bare, IsBitOr, Fires: Boolean;
   E: ESyntaxError;
 begin
+  Inc(FFrozen);
+  try
   A := Chunks[0];
   Bare := (NodeTypeOf(A) = 'Tuple') and (Length(JsonGet(A, 'elts').Items) > 0)
     and (JsonGet(A, '_col').IntValue =
@@ -4950,6 +5144,9 @@ begin
     if Toks[ChunkToks[I]].Text = 'yield' then
       raise NodeError(Chunks[I], 'assignment to yield expression not possible');
     RebuildCtx(Chunks[I], 'Store');
+  end;
+  finally
+    Dec(FFrozen);
   end;
 end;
 
@@ -5562,17 +5759,17 @@ function TParser.TryBlockError: ESyntaxError;
 var
   K: Integer;
 begin
+  Inc(FFrozen);
+  try
   if AtSourceEnd then
-  begin
-    K := P - 1;
-    while (K > 0) and (Toks[K].Kind <> tkNewline) do
-      Dec(K);
-    Exit(ErrAt(Toks[K], 'expected ''except'' or ''finally'' block'));
-  end;
+    Exit(ErrLast(Cur, 'expected ''except'' or ''finally'' block'));
   K := P;
   while Toks[K].Kind = tkDedent do
     Inc(K);
   Result := ErrAt(Toks[K], 'expected ''except'' or ''finally'' block');
+  finally
+    Dec(FFrozen);
+  end;
 end;
 
 { only DEDENTs and the end follow }
@@ -5583,7 +5780,9 @@ begin
   K := P;
   while (K < High(Toks)) and (Toks[K].Kind = tkDedent) do
     Inc(K);
-  Result := (K > High(Toks)) or (Toks[K].Kind = tkEOF);
+  { or the NEWLINE that single mode reads for the ENDMARKER }
+  Result := (K > High(Toks)) or (Toks[K].Kind = tkEOF) or
+    ((Toks[K].Kind = tkNewline) and (Toks[K].Col = -1));
 end;
 
 { _PyPegen_expect_forced_token: ':' must follow }
@@ -5623,8 +5822,12 @@ begin
           end of the source it stands at the end of the last line }
         if AtSourceEnd then
         begin
-          E.Lineno := Prev.Line;
-          E.Offset := Prev.Col + 1;
+          with ErrLast(Cur, '') do
+          begin
+            E.Lineno := Lineno;
+            E.Offset := Offset;
+            Free;
+          end;
         end
         else if Cur.Kind = tkDedent then
           E.Offset := Length(Cur.Text)
@@ -5639,7 +5842,8 @@ begin
       end;
       Advance;
       Result := ParseStatements;
-      if Cur.Kind <> tkDedent then
+      { block: NEWLINE INDENT statements DEDENT, statements: statement+ }
+      if (Result = nil) or (Cur.Kind <> tkDedent) then
         raise ErrHere('invalid syntax');
       Advance;
     end
@@ -5660,8 +5864,9 @@ begin
     end;
   end
   else if Cur.Kind = tkNewline then
-    { the invalid_*_stmt rules: the header ends at the line end }
-    raise ErrHere('expected '':''')
+    { the invalid_*_stmt rules: the header ends at the line end
+      (RAISE_SYNTAX_ERROR, at the last token) }
+    raise ErrLast(Cur, 'expected '':''')
   else
     raise ErrHere('invalid syntax');
 end;
@@ -5725,6 +5930,10 @@ begin
   Result := nil;
   while (Cur.Kind <> tkEOF) and (Cur.Kind <> tkDedent) do
   begin
+    { no statement starts with the NEWLINE that single mode reads for
+      the ENDMARKER }
+    if (Cur.Kind = tkNewline) and (Cur.Col = -1) then
+      Break;
     if Cur.Kind = tkNewline then
     begin
       Advance;
@@ -6425,8 +6634,11 @@ begin
         if not AcceptOp(';') then
           Break;
       end;
+      { simple_stmts: simple_stmt (';' simple_stmt)* [';'] NEWLINE }
       if Cur.Kind = tkNewline then
-        Advance;
+        Advance
+      else if not (Cur.Kind in [tkEOF, tkDedent]) then
+        raise ErrHere('invalid syntax');
     end
     else
       raise ErrHere('invalid syntax');
@@ -6553,15 +6765,17 @@ begin
   if AtName('from') then
   begin
     Advance;
+    { import_from: 'from' ('.' | '...')* dotted_name 'import' ... |
+      'from' ('.' | '...')+ 'import' ... }
     Level := 0;
-    while AcceptOp('.') do
-      Inc(Level);
-    if (Cur.Kind = tkOp) and (Cur.Text = '...') then
+    while AtOp('.') or AtOp('...') do
     begin
-      Level := Level + 3;
+      Level := Level + Length(Cur.Text);
       Advance;
     end;
     Value := JsonNull;
+    if (Level = 0) and not AtIdent then
+      raise ErrHere('invalid syntax');
     if AtIdent then
     begin
       NameStr := Cur.Text;
@@ -7203,66 +7417,51 @@ end;
 function TParser.ParseInteractive: TJsonValue;
 var
   Body: TJsonValueArray;
-  E: ESyntaxError;
-  WasCompound: Boolean;
-  K: Integer;
+  Kind: string;
+  I, K: Integer;
 begin
-  { interactive: statement_newline (Grammar/python.gram), with
-    pegen's bad_single_statement check on what follows }
-  while Cur.Kind = tkNewline do
-    Advance;
+  { interactive: statement_newline (Grammar/python.gram)
+      compound_stmt NEWLINE | simple_stmts | NEWLINE | ENDMARKER
+    where the ENDMARKER alternative is _PyPegen_interactive_exit, which
+    fails }
   if Cur.Kind = tkEOF then
+    raise ErrHere('invalid syntax');
+  if Cur.Kind = tkNewline then
   begin
-    E := MakeSyntaxError('invalid syntax', Length(Lines), -1);
-    if (Length(Lines) >= 1) then
-      E.SourceText := Lines[High(Lines)] + #10;
-    raise E;
-  end;
-  WasCompound := (Cur.Kind = tkName) and
-    ((Cur.Text = 'if') or (Cur.Text = 'while') or (Cur.Text = 'for') or
-    (Cur.Text = 'try') or (Cur.Text = 'with') or (Cur.Text = 'def') or
-    (Cur.Text = 'class') or (Cur.Text = 'async') or
-    ((Cur.Kind = tkOp) and (Cur.Text = '@')));
-  if (Cur.Kind = tkOp) and (Cur.Text = '@') then
-    WasCompound := True;
-  Body := ParseStatement;
-  if WasCompound then
-  begin
-    while (Cur.Kind = tkNewline) or (Cur.Kind = tkDedent) do
-      Advance;
-    if Cur.Kind <> tkEOF then
-      raise ErrHere('invalid syntax');
-    { compound_stmt NEWLINE: a statement whose last line holds its
-      body inline needs the source's own final newline }
-    if (not FSrcEndsNl) and (Length(Lines) > 0) and
-      (Length(Lines[High(Lines)]) > 0) and
-      not (Lines[High(Lines)][1] in [' ', #9, #12]) then
-    begin
-      E := MakeSyntaxError('invalid syntax', Length(Lines), -1);
-      E.SourceText := Lines[High(Lines)] + #10;
-      raise E;
-    end;
+    SetLength(Body, 1);
+    Body[0] := MkNode('Pass', [], [], Cur.Line, Cur.Col, Cur.EndLine,
+      Cur.EndCol);
+    Advance;
   end
   else
   begin
-    while (Cur.Kind = tkNewline) or (Cur.Kind = tkDedent) do
-      Advance;
-    if Cur.Kind <> tkEOF then
+    Body := ParseStatement;
+    Kind := '';
+    if (Length(Body) = 1) and HasNodeKey(Body[0], '_node') then
+      Kind := JsonGet(Body[0], '_node').StringValue;
+    if (Kind = 'If') or (Kind = 'While') or (Kind = 'For') or
+      (Kind = 'AsyncFor') or (Kind = 'Try') or (Kind = 'TryStar') or
+      (Kind = 'With') or (Kind = 'AsyncWith') or (Kind = 'FunctionDef') or
+      (Kind = 'AsyncFunctionDef') or (Kind = 'ClassDef') or
+      (Kind = 'Match') then
     begin
-      { at the NEWLINE that ends the first statement }
-      K := P;
-      while (P > 0) and (Toks[P - 1].Kind <> tkNewline) do
-        Dec(P);
-      if P = 0 then
-        P := K;
-      E := MakeSyntaxError(
-        'multiple statements found while compiling a single statement',
-        Toks[P - 1].Line, Toks[P - 1].Col);
-      if (E.Lineno >= 1) and (E.Lineno <= Length(Lines)) then
-        E.SourceText := Lines[E.Lineno - 1] + #10;
-      raise E;
+      if Cur.Kind <> tkNewline then
+        raise ErrHere('invalid syntax');
+      Advance;
     end;
   end;
+  { _PyPegen_run_parser: bad_single_statement looks at the text after
+    the last token read; anything but whitespace and comments is a
+    second statement, reported at that token }
+  for I := FSeen + 1 to High(Toks) do
+    if (I = FErrTok) or not ((Toks[I].Kind in [tkNewline, tkEOF]) or
+      ((Toks[I].Kind = tkDedent) and Toks[I].AtEnd)) then
+    begin
+      K := FSeen;
+      if K > High(Toks) then
+        K := High(Toks);
+      raise ErrLast(Toks[K], MultipleStatementsMsg);
+    end;
   Result := MkNode('Interactive', ['body'], [JsonArray(Body)],
     1, 0, 1, 0);
 end;
@@ -7338,17 +7537,19 @@ begin
 end;
 
 function AstParse(const Source: string;
-  const Mode: string): TJsonValue;
+  const Mode: string; Flags: Integer): TJsonValue;
 var
   Lx: TLexer;
   Parser: TParser;
   Toks: TTokenArray;
   Lines: TStringArray;
   LexErr: ESyntaxError;
-  N: Integer;
+  LexAtEnd: Boolean;
+  EofIndents, N, I, K, Seen: Integer;
 
   function ParseMode: TJsonValue;
   begin
+    Parser.FExecInput := Mode = 'exec';
     Parser.FSrcEndsNl := (Source <> '') and
       (Source[Length(Source)] in [#10, #13]);
     if Mode = 'eval' then
@@ -7361,6 +7562,66 @@ var
       Result := Parser.ParseFuncType;
   end;
 
+  { _PyPegen_run_parser: with PyCF_ALLOW_INCOMPLETE_INPUT, a parse that
+    fails once the tokenizer has reached the end of the source (E_EOF,
+    E_EOFS, E_EOLS) is "incomplete input" }
+  procedure CheckIncomplete(PE: ESyntaxError);
+  var
+    S: Integer;
+    AtEnd: Boolean;
+  begin
+    if (Flags and PyCF_ALLOW_INCOMPLETE_INPUT) = 0 then
+      Exit;
+    if PE.Msg = MultipleStatementsMsg then
+      Exit;
+    S := Parser.FSeen;
+    if S > High(Parser.Toks) then
+      S := High(Parser.Toks);
+    if (LexErr <> nil) and (S >= N) then
+      AtEnd := LexAtEnd
+    else
+      AtEnd := Parser.Toks[S].AtEnd;
+    if not AtEnd then
+      Exit;
+    LexErr.Free;
+    LexErr := nil;
+    raise Parser.ErrLast(Parser.Toks[S], 'incomplete input');
+  end;
+
+  { _PyPegen_set_syntax_error: a generic error whose last token is a
+    DEDENT is an unexpected unindent }
+  procedure CheckUnindent(PE: ESyntaxError);
+  var
+    S: Integer;
+    IE: ESyntaxError;
+  begin
+    if (PE.ClassType <> ESyntaxError) or (PE.Msg <> 'invalid syntax') then
+      Exit;
+    S := Parser.FSeen;
+    if S > High(Parser.Toks) then
+      S := High(Parser.Toks);
+    if Parser.Toks[S].Kind = tkIndent then
+    begin
+      IE := Parser.ErrLast(Parser.Toks[S], 'unexpected indent');
+      { the offset is at the end of the indentation }
+      IE.Offset := Length(Parser.Toks[S].Text);
+      IE.EndOffset := -1;
+      try
+        raise MakeIndentationError(IE);
+      finally
+        IE.Free;
+      end;
+    end;
+    if Parser.Toks[S].Kind <> tkDedent then
+      Exit;
+    IE := Parser.ErrLast(Parser.Toks[S], 'unexpected unindent');
+    try
+      raise MakeIndentationError(IE);
+    finally
+      IE.Free;
+    end;
+  end;
+
 begin
   if (Mode <> 'eval') and (Mode <> 'exec') and (Mode <> 'single') and
     (Mode <> 'func_type') then
@@ -7368,7 +7629,7 @@ begin
       'compile() mode must be ''exec'', ''eval'', ''single'' or ' +
       '''func_type''');
   LexErr := nil;
-  Lx := TLexer.Create(Source);
+  Lx := TLexer.Create(Source, Mode = 'exec');
   try
     try
       Lx.Run;
@@ -7378,14 +7639,52 @@ begin
     end;
     Toks := Lx.Tokens;
     Lines := Lx.SourceLines;
+    LexAtEnd := Lx.ErrAtEnd;
+    EofIndents := Lx.EofIndents;
   finally
     Lx.Free;
   end;
   if LexErr = nil then
   begin
+    { _PyPegen_fill_token: in single mode an ENDMARKER after the first
+      token is read as a NEWLINE, and the indentation still open is
+      closed with DEDENTs (unless PyCF_DONT_IMPLY_DEDENT), after which
+      the next ENDMARKER is a NEWLINE once more }
+    N := High(Toks);
+    if (Mode = 'single') and (N > 0) then
+    begin
+      K := EofIndents;
+      if (Flags and PyCF_DONT_IMPLY_DEDENT) <> 0 then
+        K := 0;
+      if K > 0 then
+        SetLength(Toks, Length(Toks) + K + 2)
+      else
+        SetLength(Toks, Length(Toks) + 1);
+      Toks[High(Toks)] := Toks[N];
+      Toks[N].Kind := tkNewline;
+      for I := 1 to K do
+      begin
+        Toks[N + I] := Toks[N];
+        Toks[N + I].Kind := tkDedent;
+      end;
+      if K > 0 then
+      begin
+        Toks[N + K + 1] := Toks[N];
+        Toks[N + K + 1].Kind := tkNewline;
+      end;
+    end;
     Parser := TParser.Create(Toks, Lines);
     try
-      Result := ParseMode;
+      try
+        Result := ParseMode;
+      except
+        on PE: ESyntaxError do
+        begin
+          CheckIncomplete(PE);
+          CheckUnindent(PE);
+          raise;
+        end;
+      end;
     finally
       Parser.Free;
     end;
@@ -7402,6 +7701,7 @@ begin
   SetLength(Toks, N + 1);
   Toks[N].Kind := tkEOF;
   Toks[N].Text := '';
+  Toks[N].AtEnd := LexAtEnd;
   if N > 0 then
   begin
     Toks[N].Line := Toks[N - 1].EndLine;
@@ -7412,15 +7712,59 @@ begin
     Toks[N].Line := 1;
     Toks[N].Col := 0;
   end;
+  if LexAtEnd then
+  begin
+    { the ERRORTOKEN at the end of the source: an open string is
+      reported from its quote, the rest where the tokenizer stopped }
+    if Copy(LexErr.Msg, 1, 12) = 'unterminated' then
+    begin
+      Toks[N].Line := LexErr.Lineno;
+      Toks[N].Col := LexErr.Offset - 1;
+    end
+    else
+    begin
+      Toks[N].Line := Length(Lines);
+      Toks[N].Col := -1;
+    end;
+  end;
   Toks[N].EndLine := Toks[N].Line;
   Toks[N].EndCol := Toks[N].Col;
   Parser := TParser.Create(Toks, Lines);
   try
+    Parser.FErrTok := N;
     try
       Result := ParseMode;
+      Seen := Parser.FSeen;
     except
       on PE: ESyntaxError do
-        if (Parser.FMaxP < N) and ((PE.Msg = 'unexpected indent') or
+      begin
+        Seen := Parser.FSeen;
+        { found after a parse that succeeded, before the tokenizer's
+          error was reached }
+        if PE.Msg = MultipleStatementsMsg then
+        begin
+          LexErr.Free;
+          raise;
+        end;
+        CheckIncomplete(PE);
+        try
+          CheckUnindent(PE);
+        except
+          on IE: EIndentationError do
+          begin
+            { set_syntax_error returns before the rest of the source is
+              tokenized }
+            if (Parser.FMaxP < N) and (Parser.FSeenAll < N) then
+            begin
+              LexErr.Free;
+              raise;
+            end;
+            IE.Free;
+          end;
+        end;
+        { a token the parser fetched raised the tokenizer's error }
+        if (Parser.FMaxP < N) and (Parser.FSeenAll < N) and
+          ((PE.Msg = 'unexpected indent') or
           IsDoneCodeError(LexErr) and
           not ((Copy(LexErr.Msg, Length(LexErr.Msg) - 15, 16) =
           'was never closed') and
@@ -7429,9 +7773,25 @@ begin
           LexErr.Free;
           raise;
         end;
+      end;
     end;
   finally
     Parser.Free;
+  end;
+  { the parser read up to the tokenizer's error }
+  if ((Flags and PyCF_ALLOW_INCOMPLETE_INPUT) <> 0) and LexAtEnd and
+    (Seen >= N) then
+  begin
+    LexErr.Free;
+    Parser := TParser.Create(Toks, Lines);
+    try
+      Parser.FExecInput := Mode = 'exec';
+      Parser.FSrcEndsNl := (Source <> '') and
+        (Source[Length(Source)] in [#10, #13]);
+      raise Parser.ErrLast(Toks[N], 'incomplete input');
+    finally
+      Parser.Free;
+    end;
   end;
   raise LexErr;
 end;
