@@ -268,7 +268,7 @@ Repo units that are not ports of a stdlib module.
 | FormatX | usable | string builder + %-formatting subset |
 | HashMap | usable | insertion-ordered hash map behind CollectionsX |
 | NDArray | usable | NumPy-shaped float64 N-d arrays (own design, not NumPy) |
-| Tables | usable | pandas-shaped tables: missing values, merge, group-by, reshape, statistics, CSV, text and dates (own design without a row index, checked against pandas) |
+| Tables | usable | pandas-shaped tables: missing values, merge, group-by, reshape, statistics, time series, CSV, text and dates (own design without a row index, checked against pandas) |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |

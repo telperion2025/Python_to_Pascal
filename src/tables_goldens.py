@@ -885,6 +885,338 @@ every(some(6), ('tocsv', ['i', 'g', 'h', 'x']), ('tocsv', ['y', 'b', 'd']),
       ('tocsv', ['e', 'k']), ('tocsv', ['h']))
 
 
+# ---- time series (TablesTime) ----------------------------------------------
+
+def eighths(lo, hi):
+    """a number that sums exactly, whatever the order: pandas carries the
+    rounding errors of a moving window along"""
+    return R.randint(lo * 8, hi * 8) / 8
+
+
+def series_frame(n, seconds, repeat):
+    """d sorted date, s series, n int, x float with gaps, y float"""
+    t = pd.Timestamp(day() + (' 07:41:30' if seconds < 86400 else ''))
+    dates = []
+    for _ in range(n):
+        dates.append(t)
+        t += pd.Timedelta(seconds=seconds * R.choice(
+            [0, 1, 1, 2, 5] if repeat else [1, 1, 2, 5]))
+    df = pd.DataFrame({
+        'd': dates, 's': [maybe(R.choice('pq'), 0.1) for _ in range(n)],
+        'n': [R.randint(-4, 9) for _ in range(n)],
+        'x': [maybe(eighths(1, 40)) for _ in range(n)],
+        'y': [eighths(-9, 30) for _ in range(n)]})
+    df.loc[0, ['s', 'x']] = ['p', 2.5]
+    return df
+
+
+DAY = 86400
+UNIQUE = [add_fixture(series_frame(n, s, False)) for n, s in
+          ((1, DAY), (3, DAY), (12, DAY), (17, DAY), (14, 600), (20, 3600),
+           (10, 9 * DAY), (15, 5400), (9, 30 * DAY), (8, 75 * DAY))]
+REPEATED = [add_fixture(series_frame(n, s, True)) for n, s in
+            ((4, DAY), (13, DAY), (25, 420), (18, 7 * DAY), (12, 20 * DAY))]
+SERIES = UNIQUE + REPEATED
+
+
+def by(df, keys, f):
+    """f of the frame, or of each group with the rows put back in place"""
+    if not keys:
+        return f(df)
+    parts = [f(g) for _, g in df.groupby(keys)]
+    return pd.concat(parts).reindex(df.index) if parts else f(df)
+
+
+def r_table(s):
+    return pd.DataFrame({'r': s})
+
+
+@op
+def shift(i, c, n, keys):
+    df = frame(i)
+    return r_table((df.groupby(keys) if keys else df)[c].shift(n))
+
+
+@op
+def diff(i, c, n, keys):
+    df = frame(i)
+    return r_table((df.groupby(keys) if keys else df)[c].diff(n))
+
+
+@op
+def pctchange(i, c, n, keys):
+    df = frame(i)
+    return r_table((df.groupby(keys) if keys else df)[c].pct_change(
+        n, fill_method=None))
+
+
+@op
+def cumulate(i, c, how, keys):
+    df = frame(i)
+    return r_table(getattr((df.groupby(keys) if keys else df)[c], how)())
+
+
+@op
+def cumcount(i, keys):
+    df = frame(i)
+    r = df.groupby(keys).cumcount()
+    # a missing key gives a number in pandas; Tables leaves it out
+    return r_table(r.where(df[keys].notnull().all(axis=1))
+                   if df[keys].isnull().any(axis=None) else r)
+
+
+@op
+def rank(i, c, method, asc, pct, keys):
+    df = frame(i)
+    return r_table((df.groupby(keys) if keys else df)[c].rank(
+        method=method, ascending=asc, pct=pct))
+
+
+def window(df, w):
+    if w.get('expanding'):
+        return df.expanding(w['min'])
+    if 'span' in w:
+        return df.rolling(w['span'], on='d', min_periods=w.get('min'))
+    return df.rolling(w['size'], min_periods=w.get('min'),
+                      center=w.get('center', False))
+
+
+def aggregate(r, how):
+    if how == 'iqr':
+        return r.apply(lambda v: np.nanquantile(v, 0.75)
+                       - np.nanquantile(v, 0.25), raw=True)
+    if how[0] == 'q':
+        return r.quantile(float(how[1:]))
+    return getattr(r, how)()
+
+
+@op
+def rolling(i, c, w, how, keys):
+    return r_table(by(frame(i), keys,
+                      lambda g: aggregate(window(g, w)[c], how)))
+
+
+@op
+def seasonal(i, c, size, step, how):
+    """a window over every step-th row"""
+    df = frame(i)
+    g = df.groupby(np.arange(len(df)) % step, group_keys=False)[c]
+    return r_table(g.apply(lambda s: getattr(s.rolling(size), how)())
+                   .reindex(df.index))
+
+
+@op
+def rollingrank(i, c, w, pct, keys):
+    return r_table(by(frame(i), keys, lambda g: window(g, w)[c].rank(
+        pct=pct)))
+
+
+@op
+def rollingpair(i, a, b, w, how, keys):
+    return r_table(by(frame(i), keys, lambda g: getattr(
+        window(g, w)[a], how)(g[b])))
+
+
+@op
+def ewm(i, c, kw, how, keys):
+    return r_table(by(frame(i), keys,
+                      lambda g: getattr(g[c].ewm(**kw), how)()))
+
+
+@op
+def daterange(start, stop, freq):
+    if isinstance(stop, int):
+        return r_table(pd.date_range(start, periods=stop, freq=freq))
+    return r_table(pd.date_range(start, stop, freq=freq))
+
+
+@op
+def floordates(i, freq):
+    d = frame(i).d.dt
+    if freq[0] not in 'WMQY':
+        return r_table(d.floor(freq))
+    return r_table(d.to_period(freq.replace('ME', 'M').replace(
+        'QE', 'Q').replace('YE', 'Y')).dt.start_time)
+
+
+@op
+def addtime(i, span):
+    return r_table(frame(i).d + pd.Timedelta(span))
+
+
+@op
+def moredateparts(i):
+    d = frame(i).d.dt
+    iso = d.isocalendar()
+    return pd.DataFrame({
+        'isoyear': iso.year.astype('int64'),
+        'isoweek': iso.week.astype('int64'),
+        **{c: getattr(d, 'is_' + c) for c in (
+            'month_start', 'month_end', 'quarter_start', 'quarter_end',
+            'year_start', 'year_end')}})
+
+
+@op
+def resample(i, freq, specs, keys, closed, label):
+    df = frame(i)
+    r = (df.groupby(keys) if keys else df).resample(
+        freq, on='d', closed=closed, label=label)
+    out = {}
+    for c, how, new in specs:
+        out[new] = r.size() if how == 'size' else getattr(r[c], how)()
+        if isinstance(out[new], pd.DataFrame):      # one group only
+            out[new] = out[new].stack()
+    return pd.DataFrame(out).reset_index()
+
+
+@op
+def ohlc(i, freq):
+    return frame(i).resample(freq, on='d').x.ohlc().reset_index()
+
+
+@op
+def asfreq(i, freq):
+    return frame(i).set_index('d').asfreq(freq).reset_index()
+
+
+@op
+def interpolate(i, c, method, keys):
+    df = frame(i)
+
+    def fill(g):
+        s = g[c].reset_index(drop=True)
+        if method == 'time':
+            s.index = g.d
+        r = s.interpolate(method=method)
+        r.index = g.index
+        return r
+    return r_table(by(df, keys, fill))
+
+
+@op
+def mergeasof(i, j, keys, direction, tolerance, exact):
+    return pd.merge_asof(
+        frame(i), frame(j), on='d', by=keys or None, direction=direction,
+        tolerance=pd.Timedelta(tolerance) if tolerance else None,
+        allow_exact_matches=exact)
+
+
+@op
+def cov(i):
+    df = frame(i)[['n', 'x', 'y']].cov()
+    df.index.name = 'column'
+    return df.reset_index()
+
+
+@op
+def extremes(i, c):
+    s = frame(i)[c]
+    return pd.DataFrame({'max': [int(s.idxmax())], 'min': [int(s.idxmin())]})
+
+
+line = lambda n=3: R.sample(SERIES, n)
+
+for keys in ([], ['s']):
+    for n in (1, 2, -1, 30) if keys else (0, 1, 2, -1, 30):
+        every(line(), ('shift', 'x', n, keys), ('shift', 'n', n, keys),
+              ('shift', 'd', n, keys), ('shift', 's', n, []),
+              ('diff', 'x', n, keys), ('diff', 'n', n, keys),
+              ('pctchange', 'y', n, keys), ('pctchange', 'n', n, keys))
+    every(line(), ('diff', 'd', 1, []), ('diff', 'd', -2, []))
+    for how in ('cumsum', 'cumprod', 'cummax', 'cummin'):
+        every(line(), ('cumulate', 'x', how, keys),
+              ('cumulate', 'n', how, keys))
+    for method in ('average', 'min', 'max', 'first', 'dense'):
+        for asc in (True, False):
+            every(line(2), ('rank', 'n', method, asc, False, keys),
+                  ('rank', 'x', method, asc, True, keys),
+                  ('rank', 'd', method, asc, False, []))
+every(line(6), ('cumcount', ['s']), ('cumcount', ['n']), ('moredateparts',),
+      ('cov',), ('extremes', 'x'), ('extremes', 'n'))
+every(MAIN[-6:], ('extremes', 'y'))
+
+HOWS = ('sum', 'mean', 'min', 'max', 'count', 'median', 'std', 'var', 'skew',
+        'kurt', 'q0.3', 'iqr')
+WINDOWS = ({'size': 3}, {'size': 1}, {'size': 5, 'min': 2},
+           {'size': 4, 'min': 1, 'center': True}, {'size': 5, 'center': True},
+           {'size': 40}, {'size': 6, 'min': 4}, {'span': '3D'},
+           {'span': '2h', 'min': 2}, {'span': '35min'},
+           {'expanding': True, 'min': 1}, {'expanding': True, 'min': 3})
+for w in WINDOWS:
+    for how in HOWS:
+        every(line(1), ('rolling', 'x', w, how, []),
+              ('rolling', 'n', w, how, ['s']))
+        if how != 'iqr':
+            every(line(1), ('rolling', 'x', w, how, ['s']))
+    if not w.get('center'):
+        every(line(2), ('rollingrank', 'x', w, True, []),
+              ('rollingrank', 'n', w, False, ['s']))
+    if 'span' not in w:
+        every(line(2), ('rollingpair', 'x', 'y', w, 'cov', []),
+              ('rollingpair', 'n', 'y', w, 'corr', []),
+              ('rollingpair', 'x', 'n', w, 'corr', ['s']))
+for size, step in ((2, 3), (3, 2), (1, 7)):
+    every(line(), ('seasonal', 'y', size, step, 'mean'),
+          ('seasonal', 'n', size, step, 'max'))
+for kw in ({'alpha': 0.3}, {'span': 5}, {'com': 1.5}, {'halflife': 2},
+           {'alpha': 0.5, 'adjust': False}, {'alpha': 1.0},
+           {'span': 3, 'ignore_na': True, 'min_periods': 3},
+           {'com': 0.5, 'adjust': False, 'ignore_na': True}):
+    for how in ('mean', 'var', 'std'):
+        every(line(2), ('ewm', 'x', kw, how, []), ('ewm', 'n', kw, how, []),
+              ('ewm', 'x', kw, how, ['s']))
+
+ANCHORED = ('B', 'W', 'W-WED', 'W-MON', 'MS', 'ME', 'QS', 'QE', 'YS', 'YE')
+for freq in ANCHORED + ('D', '3D', '2B', '2W', '3MS', '2ME', '2QE', '2YS'):
+    for start in ('2023-12-31', '2024-02-29', '1969-11-29 06:30'):
+        case('daterange', start, 5, freq)
+    case('daterange', '2023-01-14', '2023-04-01', freq)
+for freq, stop in (('90min', '2024-03-01 12:00'), ('h', '2024-03-01 07:15'),
+                   ('30s', '2024-03-01 05:01'), ('250ms',
+                                                 '2024-03-01 05:00:01')):
+    case('daterange', '2024-03-01 05:00', stop, freq)
+case('daterange', '2024-03-02', '2024-03-01', 'D')
+case('daterange', '2024-03-02', 0, 'ME')
+for freq in ('D', 'h', '15min', '7D', '10s', 'W', 'W-WED', 'ME', 'QE', 'YE'):
+    every(line(), ('floordates', freq))
+every(line(), ('addtime', '3D'), ('addtime', '-90min'))
+
+SPECS = [['x', 'mean', 'avg'], ['n', 'sum', 'n'], ['x', 'count', 'seen'],
+         ['x', 'size', 'rows'], ['n', 'max', 'top'], ['x', 'sum', 'total'],
+         ['x', 'last', 'last'], ['y', 'std', 'dev'], ['s', 'first', 's1']]
+# the larger the unit, the more time the fixture has to cover
+COARSE = [i for i in SERIES if (lambda d: d.iloc[-1] - d.iloc[0])(
+    frame(i).d) > pd.Timedelta(days=5)] + UNIQUE[:2]
+FINE = [i for i in SERIES if i not in COARSE] + UNIQUE[:1]
+for freq in ANCHORED + ('D', '2D', '5D', '2B', '2W', '3MS', '2ME', '2QE'):
+    every(R.sample(COARSE, 3), ('resample', freq, SPECS, [], None, None))
+    every(R.sample(COARSE, 2), ('resample', freq, SPECS[:8], ['s'], None,
+                                None))
+for freq in ('h', '90min', '7h', 'D', '45min'):
+    for closed in (None, 'right', 'left'):
+        for label in (None, 'right'):
+            every(R.sample(FINE, 2), ('resample', freq, SPECS[:4], [],
+                                      closed, label))
+            every(R.sample(FINE, 1), ('resample', freq, SPECS[:3], ['s'],
+                                      closed, label))
+    every(R.sample(FINE, 2), ('ohlc', freq))
+for freq in ('D', '2D', 'B', 'W', 'ME', 'MS'):
+    every([i for i in UNIQUE if i in COARSE][:7], ('asfreq', freq))
+every([i for i in UNIQUE if i in FINE], ('asfreq', 'h'), ('asfreq', '30min'))
+every(REPEATED, ('asfreq', 'D'))
+for method in ('linear', 'nearest', 'cubicspline', 'time'):
+    for keys in ([], ['s']) if method in ('linear', 'time') else ([],):
+        every(line(8), ('interpolate', 'x', method, keys))
+for direction in ('backward', 'forward', 'nearest'):
+    for tolerance in ('', '1D', '20min'):
+        for exact in (True, False):
+            i = R.choice(SERIES)
+            case('mergeasof', i, i, [], direction, tolerance, exact)
+            for keys in ([], ['s']):
+                i, j = R.sample(COARSE if tolerance == '1D' else SERIES, 2)
+                case('mergeasof', i, j, keys, direction, tolerance, exact)
+
+
 # ---- output ----------------------------------------------------------------
 
 def lit(s, indent='    '):

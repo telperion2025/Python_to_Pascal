@@ -4,7 +4,7 @@
   TablesExpected[i] its pandas result. }
 
 const
-  TablesFixtures: array[0..21] of string = (
+  TablesFixtures: array[0..36] of string = (
     'i,g,h,k,x,y,b,d,e'#10'1,u,ab,-2,0.5,1.321118,True,2024-02-29,2023-09-28 16:34:02'#10,
     'i,g,h,k,x,y,b,d,e'#10'1,u,ab,5,0.5,-49.7253513,False,2024-02-29,2024-10-04 18:38:08'#10'2,u,"x,y",-3,7.75,47.024107,False,,2023-07-16 17:15:24'#10,
     'i,g,h,k,x,y,b,d,e'#10'1,u,ab,0,0.5,-25.029118075,True,2024-02-29,2023-12-17 23:59:07'#10'2,w,3 to 5,-3,1.5,17.060942,True,1999-07-17,2024-11-21 08:44:19'#10 +
@@ -102,9 +102,49 @@ const
     'g,k,x,z'#10'u,-2,1.5,z0'#10'q,2,3.0,z1'#10'q,-2,,z2'#10'v,-3,,z3'#10'q,1,,z4'#10'u,-2,1.5,z5'#10'q,3,0.5,z6'#10'v,0,,z7'#10'w,-3,1.5,z8'#10,
     'id,who,ww17,ww18,ww20,col17,col18,col19'#10'10,c,23.0,49.0,10.0,z,y,y'#10,
     'id,who,ww17,ww18,ww20,col17,col18,col19'#10'10,a,30.0,31.0,44.0,y,y,x'#10'11,c,48.0,2.0,48.0,y,y,z'#10'12,b,1.0,20.0,19.0,y,z,x'#10,
-    'id,who,ww17,ww18,ww20,col17,col18,col19'#10'10,a,22.0,39.0,13.0,x,z,z'#10'11,a,35.0,12.0,38.0,x,z,z'#10'12,b,46.0,48.0,44.0,z,y,y'#10'13,b,52.0,51.0,16.0,x,y,z'#10'14,b,5.0,34.0,40.0,z,y,x'#10
+    'id,who,ww17,ww18,ww20,col17,col18,col19'#10'10,a,22.0,39.0,13.0,x,z,z'#10'11,a,35.0,12.0,38.0,x,z,z'#10'12,b,46.0,48.0,44.0,z,y,y'#10'13,b,52.0,51.0,16.0,x,y,z'#10'14,b,5.0,34.0,40.0,z,y,x'#10,
+    'd,s,n,x,y'#10'2000-05-25,p,5,2.5,-4.25'#10,
+    'd,s,n,x,y'#10'2023-12-25,p,-3,2.5,-4.375'#10'2023-12-26,,3,12.625,6.125'#10'2023-12-27,q,3,12.75,6.625'#10,
+    'd,s,n,x,y'#10'2000-05-18,p,-2,2.5,12.0'#10'2000-05-19,q,9,5.0,9.125'#10'2000-05-20,p,-1,,12.25'#10'2000-05-22,p,8,37.875,21.5'#10'2000-05-23,q,4,9.125,21.875'#10'2000-05-24,p,9,12.75,7.0'#10 +
+    '2000-05-25,p,0,7.375,-4.875'#10'2000-05-26,p,8,24.75,2.75'#10'2000-05-31,,7,,17.25'#10'2000-06-05,q,5,12.25,6.875'#10'2000-06-07,q,4,12.0,14.25'#10'2000-06-09,p,-3,17.375,12.125'#10,
+    'd,s,n,x,y'#10'2000-01-08,p,0,2.5,-7.125'#10'2000-01-13,q,-1,15.875,6.75'#10'2000-01-18,p,-1,37.75,18.125'#10'2000-01-20,q,7,36.375,28.625'#10'2000-01-21,q,9,28.75,16.75'#10 +
+    '2000-01-22,q,1,32.375,21.75'#10'2000-01-27,p,2,34.25,7.375'#10'2000-02-01,p,6,34.5,9.625'#10'2000-02-06,p,-1,16.875,28.5'#10'2000-02-07,,7,25.125,7.875'#10'2000-02-09,q,2,,19.875'#10 +
+    '2000-02-10,q,2,4.5,17.875'#10'2000-02-11,q,6,4.5,-7.625'#10'2000-02-12,p,3,11.875,23.875'#10'2000-02-13,p,8,12.625,6.75'#10'2000-02-18,q,-2,16.125,29.75'#10'2000-02-23,p,8,21.625,-1.875'#10,
+    'd,s,n,x,y'#10'1999-11-08 07:41:30,p,3,2.5,1.25'#10'1999-11-08 08:01:30,p,8,32.375,23.375'#10'1999-11-08 08:21:30,p,5,25.875,6.5'#10'1999-11-08 09:11:30,,-2,,12.0'#10 +
+    '1999-11-08 09:21:30,q,7,34.375,21.25'#10'1999-11-08 10:11:30,p,-1,25.625,24.75'#10'1999-11-08 10:21:30,q,6,,28.375'#10'1999-11-08 10:31:30,q,4,12.5,28.875'#10'1999-11-08 10:41:30,q,0,20.625,12.0'#10 +
+    '1999-11-08 11:01:30,q,-3,28.75,0.75'#10'1999-11-08 11:21:30,q,-3,,21.0'#10'1999-11-08 12:11:30,q,7,5.75,-4.5'#10'1999-11-08 12:21:30,p,5,30.625,15.375'#10'1999-11-08 13:11:30,p,4,11.625,11.875'#10,
+    'd,s,n,x,y'#10'1969-03-01 07:41:30,p,5,2.5,10.625'#10'1969-03-01 08:41:30,p,2,29.0,8.625'#10'1969-03-01 09:41:30,p,5,13.0,13.875'#10'1969-03-01 14:41:30,,2,15.375,23.875'#10 +
+    '1969-03-01 15:41:30,q,-2,29.875,3.875'#10'1969-03-01 16:41:30,q,5,14.0,7.75'#10'1969-03-01 21:41:30,,4,13.5,-1.875'#10'1969-03-01 22:41:30,p,-1,19.875,16.75'#10'1969-03-02 00:41:30,q,-1,37.5,12.125' +
+    #10'1969-03-02 01:41:30,q,2,25.375,13.375'#10'1969-03-02 03:41:30,p,4,25.0,13.5'#10'1969-03-02 08:41:30,,4,26.875,27.625'#10'1969-03-02 13:41:30,q,3,32.875,-1.875'#10 +
+    '1969-03-02 14:41:30,q,-1,12.125,-0.25'#10'1969-03-02 15:41:30,q,6,4.625,1.625'#10'1969-03-02 16:41:30,p,3,34.125,7.75'#10'1969-03-02 17:41:30,p,2,15.125,6.0'#10'1969-03-02 18:41:30,,8,25.25,-7.0'#10 +
+    '1969-03-02 19:41:30,q,8,38.5,17.125'#10'1969-03-02 20:41:30,q,5,22.625,19.375'#10,
+    'd,s,n,x,y'#10'2023-06-19,p,4,2.5,21.875'#10'2023-06-28,q,-3,27.25,30.0'#10'2023-08-12,q,3,3.375,21.5'#10'2023-09-26,q,1,,11.875'#10'2023-10-05,q,-4,34.125,2.75'#10'2023-10-14,q,4,32.875,-5.625'#10 +
+    '2023-10-23,p,4,,-3.5'#10'2023-11-10,q,0,27.25,10.375'#10'2023-11-19,p,-4,5.75,12.375'#10'2023-11-28,q,8,,6.0'#10,
+    'd,s,n,x,y'#10'1969-05-06 07:41:30,p,0,2.5,22.0'#10'1969-05-06 09:11:30,p,7,30.375,-0.5'#10'1969-05-06 16:41:30,p,5,39.25,0.625'#10'1969-05-06 18:11:30,p,-4,20.375,-8.5'#10 +
+    '1969-05-06 21:11:30,p,8,16.25,9.125'#10'1969-05-06 22:41:30,p,7,,26.25'#10'1969-05-07 00:11:30,p,3,15.625,28.5'#10'1969-05-07 03:11:30,q,6,20.125,-8.5'#10'1969-05-07 10:41:30,p,0,6.5,6.25'#10 +
+    '1969-05-07 18:11:30,p,3,32.125,-1.875'#10'1969-05-07 19:41:30,p,3,,18.5'#10'1969-05-07 22:41:30,q,8,19.125,12.5'#10'1969-05-08 00:11:30,q,1,5.375,24.5'#10'1969-05-08 01:41:30,p,4,10.25,18.125'#10 +
+    '1969-05-08 03:11:30,p,-4,20.375,-4.375'#10,
+    'd,s,n,x,y'#10'2023-01-03,p,-2,2.5,-3.625'#10'2023-02-02,,6,,-5.625'#10'2023-04-03,p,6,9.875,13.625'#10'2023-05-03,q,6,14.25,2.625'#10'2023-06-02,q,-4,18.875,25.0'#10'2023-07-02,p,1,33.375,21.5'#10 +
+    '2023-11-29,p,-2,9.375,-4.5'#10'2023-12-29,p,3,9.875,-4.25'#10'2024-05-27,p,5,,11.0'#10,
+    'd,s,n,x,y'#10'2023-02-09,p,7,2.5,-2.625'#10'2023-04-25,p,6,22.875,21.375'#10'2023-09-22,q,-2,18.25,19.25'#10'2023-12-06,p,-4,15.5,12.75'#10'2024-02-19,p,2,,27.0'#10'2024-05-04,q,7,19.625,-1.75'#10 +
+    '2024-07-18,q,2,2.625,10.5'#10'2025-07-28,q,8,34.0,3.625'#10,
+    'd,s,n,x,y'#10'1999-12-22,p,1,2.5,6.375'#10'1999-12-23,p,4,3.875,13.0'#10'1999-12-24,p,-4,28.0,1.375'#10'1999-12-29,q,2,22.125,29.625'#10,
+    'd,s,n,x,y'#10'2000-08-22,p,2,2.5,-3.875'#10'2000-08-22,p,0,23.75,-1.0'#10'2000-08-22,p,3,39.5,24.5'#10'2000-08-24,p,7,5.75,21.875'#10'2000-08-26,p,-1,27.0,1.75'#10'2000-08-27,q,3,38.75,26.5'#10 +
+    '2000-08-29,q,9,,19.625'#10'2000-08-30,p,0,34.25,21.5'#10'2000-09-04,p,2,10.75,4.5'#10'2000-09-05,p,-2,,26.75'#10'2000-09-07,q,8,39.375,-7.5'#10'2000-09-08,q,-2,39.5,-3.5'#10'2000-09-09,p,5,35.0,11.5' +
+    #10,
+    'd,s,n,x,y'#10'2023-09-15 07:41:30,p,3,2.5,28.125'#10'2023-09-15 08:16:30,p,1,7.875,17.625'#10'2023-09-15 08:23:30,p,-3,,13.875'#10'2023-09-15 08:37:30,p,6,27.625,17.875'#10 +
+    '2023-09-15 08:37:30,p,4,38.0,-1.875'#10'2023-09-15 08:44:30,q,9,10.875,-5.5'#10'2023-09-15 09:19:30,p,6,37.375,-2.0'#10'2023-09-15 09:26:30,p,-1,36.75,12.875'#10'2023-09-15 09:26:30,p,-3,13.75,-8.75' +
+    #10'2023-09-15 09:26:30,p,-1,10.5,13.75'#10'2023-09-15 09:26:30,p,8,,16.25'#10'2023-09-15 09:33:30,p,6,,16.125'#10'2023-09-15 09:40:30,q,3,27.25,30.0'#10'2023-09-15 09:40:30,p,-2,35.25,1.0'#10 +
+    '2023-09-15 09:40:30,p,1,36.75,-7.375'#10'2023-09-15 09:47:30,q,-4,17.75,6.5'#10'2023-09-15 09:54:30,q,1,33.5,-6.25'#10'2023-09-15 10:08:30,q,8,4.25,2.625'#10'2023-09-15 10:22:30,p,-3,15.25,17.625'#10 +
+    '2023-09-15 10:29:30,q,5,3.875,21.125'#10'2023-09-15 10:36:30,p,-4,1.875,22.5'#10'2023-09-15 11:11:30,p,5,27.625,-4.5'#10'2023-09-15 11:25:30,q,-2,3.25,16.125'#10'2023-09-15 11:32:30,q,0,7.0,6.5'#10 +
+    '2023-09-15 11:32:30,p,1,2.875,24.25'#10,
+    'd,s,n,x,y'#10'2024-08-16,p,-3,2.5,17.75'#10'2024-08-16,p,7,35.875,21.625'#10'2024-09-20,q,-2,29.875,10.5'#10'2024-09-27,q,2,29.375,-7.625'#10'2024-10-11,,1,,8.0'#10'2024-10-25,,-3,5.375,22.25'#10 +
+    '2024-11-29,q,-3,26.375,8.75'#10'2024-12-06,p,0,,1.875'#10'2024-12-20,p,-2,21.625,23.125'#10'2025-01-03,p,-3,,19.5'#10'2025-01-03,q,-1,,29.375'#10'2025-01-10,q,6,35.125,27.875'#10 +
+    '2025-01-24,q,1,25.75,21.75'#10'2025-01-31,q,5,9.625,-7.625'#10'2025-01-31,q,4,,17.5'#10'2025-01-31,p,-1,,0.0'#10'2025-03-07,p,-1,27.0,15.625'#10'2025-03-14,q,-4,,16.75'#10,
+    'd,s,n,x,y'#10'2000-01-08,p,5,2.5,0.875'#10'2000-02-17,p,0,25.0,16.375'#10'2000-03-08,q,-1,,7.0'#10'2000-03-28,q,1,3.625,29.375'#10'2000-04-17,q,-4,31.875,16.75'#10'2000-05-07,p,2,,12.625'#10 +
+    '2000-06-16,p,0,,24.0'#10'2000-07-06,q,7,,29.75'#10'2000-07-06,p,0,14.625,-7.875'#10'2000-07-26,p,7,,11.375'#10'2000-09-04,q,7,32.625,-7.125'#10'2000-09-24,,8,,5.5'#10
   );
-  TablesCases: array[0..1803] of string = (
+  TablesCases: array[0..3378] of string = (
     '["load",0]',
     '["load",1]',
     '["load",2]',
@@ -1908,9 +1948,1638 @@ const
     '["tocsv",9,["i","g","h","x"]]',
     '["tocsv",9,["y","b","d"]]',
     '["tocsv",9,["e","k"]]',
-    '["tocsv",9,["h"]]'
+    '["tocsv",9,["h"]]',
+    '["shift",25,"x",0,[]]',
+    '["shift",25,"n",0,[]]',
+    '["shift",25,"d",0,[]]',
+    '["shift",25,"s",0,[]]',
+    '["diff",25,"x",0,[]]',
+    '["diff",25,"n",0,[]]',
+    '["pctchange",25,"y",0,[]]',
+    '["pctchange",25,"n",0,[]]',
+    '["shift",30,"x",0,[]]',
+    '["shift",30,"n",0,[]]',
+    '["shift",30,"d",0,[]]',
+    '["shift",30,"s",0,[]]',
+    '["diff",30,"x",0,[]]',
+    '["diff",30,"n",0,[]]',
+    '["pctchange",30,"y",0,[]]',
+    '["pctchange",30,"n",0,[]]',
+    '["shift",22,"x",0,[]]',
+    '["shift",22,"n",0,[]]',
+    '["shift",22,"d",0,[]]',
+    '["shift",22,"s",0,[]]',
+    '["diff",22,"x",0,[]]',
+    '["diff",22,"n",0,[]]',
+    '["pctchange",22,"y",0,[]]',
+    '["pctchange",22,"n",0,[]]',
+    '["shift",35,"x",1,[]]',
+    '["shift",35,"n",1,[]]',
+    '["shift",35,"d",1,[]]',
+    '["shift",35,"s",1,[]]',
+    '["diff",35,"x",1,[]]',
+    '["diff",35,"n",1,[]]',
+    '["pctchange",35,"y",1,[]]',
+    '["pctchange",35,"n",1,[]]',
+    '["shift",24,"x",1,[]]',
+    '["shift",24,"n",1,[]]',
+    '["shift",24,"d",1,[]]',
+    '["shift",24,"s",1,[]]',
+    '["diff",24,"x",1,[]]',
+    '["diff",24,"n",1,[]]',
+    '["pctchange",24,"y",1,[]]',
+    '["pctchange",24,"n",1,[]]',
+    '["shift",34,"x",1,[]]',
+    '["shift",34,"n",1,[]]',
+    '["shift",34,"d",1,[]]',
+    '["shift",34,"s",1,[]]',
+    '["diff",34,"x",1,[]]',
+    '["diff",34,"n",1,[]]',
+    '["pctchange",34,"y",1,[]]',
+    '["pctchange",34,"n",1,[]]',
+    '["shift",35,"x",2,[]]',
+    '["shift",35,"n",2,[]]',
+    '["shift",35,"d",2,[]]',
+    '["shift",35,"s",2,[]]',
+    '["diff",35,"x",2,[]]',
+    '["diff",35,"n",2,[]]',
+    '["pctchange",35,"y",2,[]]',
+    '["pctchange",35,"n",2,[]]',
+    '["shift",31,"x",2,[]]',
+    '["shift",31,"n",2,[]]',
+    '["shift",31,"d",2,[]]',
+    '["shift",31,"s",2,[]]',
+    '["diff",31,"x",2,[]]',
+    '["diff",31,"n",2,[]]',
+    '["pctchange",31,"y",2,[]]',
+    '["pctchange",31,"n",2,[]]',
+    '["shift",34,"x",2,[]]',
+    '["shift",34,"n",2,[]]',
+    '["shift",34,"d",2,[]]',
+    '["shift",34,"s",2,[]]',
+    '["diff",34,"x",2,[]]',
+    '["diff",34,"n",2,[]]',
+    '["pctchange",34,"y",2,[]]',
+    '["pctchange",34,"n",2,[]]',
+    '["shift",28,"x",-1,[]]',
+    '["shift",28,"n",-1,[]]',
+    '["shift",28,"d",-1,[]]',
+    '["shift",28,"s",-1,[]]',
+    '["diff",28,"x",-1,[]]',
+    '["diff",28,"n",-1,[]]',
+    '["pctchange",28,"y",-1,[]]',
+    '["pctchange",28,"n",-1,[]]',
+    '["shift",22,"x",-1,[]]',
+    '["shift",22,"n",-1,[]]',
+    '["shift",22,"d",-1,[]]',
+    '["shift",22,"s",-1,[]]',
+    '["diff",22,"x",-1,[]]',
+    '["diff",22,"n",-1,[]]',
+    '["pctchange",22,"y",-1,[]]',
+    '["pctchange",22,"n",-1,[]]',
+    '["shift",25,"x",-1,[]]',
+    '["shift",25,"n",-1,[]]',
+    '["shift",25,"d",-1,[]]',
+    '["shift",25,"s",-1,[]]',
+    '["diff",25,"x",-1,[]]',
+    '["diff",25,"n",-1,[]]',
+    '["pctchange",25,"y",-1,[]]',
+    '["pctchange",25,"n",-1,[]]',
+    '["shift",30,"x",30,[]]',
+    '["shift",30,"n",30,[]]',
+    '["shift",30,"d",30,[]]',
+    '["shift",30,"s",30,[]]',
+    '["diff",30,"x",30,[]]',
+    '["diff",30,"n",30,[]]',
+    '["pctchange",30,"y",30,[]]',
+    '["pctchange",30,"n",30,[]]',
+    '["shift",27,"x",30,[]]',
+    '["shift",27,"n",30,[]]',
+    '["shift",27,"d",30,[]]',
+    '["shift",27,"s",30,[]]',
+    '["diff",27,"x",30,[]]',
+    '["diff",27,"n",30,[]]',
+    '["pctchange",27,"y",30,[]]',
+    '["pctchange",27,"n",30,[]]',
+    '["shift",32,"x",30,[]]',
+    '["shift",32,"n",30,[]]',
+    '["shift",32,"d",30,[]]',
+    '["shift",32,"s",30,[]]',
+    '["diff",32,"x",30,[]]',
+    '["diff",32,"n",30,[]]',
+    '["pctchange",32,"y",30,[]]',
+    '["pctchange",32,"n",30,[]]',
+    '["diff",23,"d",1,[]]',
+    '["diff",23,"d",-2,[]]',
+    '["diff",36,"d",1,[]]',
+    '["diff",36,"d",-2,[]]',
+    '["diff",30,"d",1,[]]',
+    '["diff",30,"d",-2,[]]',
+    '["cumulate",27,"x","cumsum",[]]',
+    '["cumulate",27,"n","cumsum",[]]',
+    '["cumulate",29,"x","cumsum",[]]',
+    '["cumulate",29,"n","cumsum",[]]',
+    '["cumulate",36,"x","cumsum",[]]',
+    '["cumulate",36,"n","cumsum",[]]',
+    '["cumulate",32,"x","cumprod",[]]',
+    '["cumulate",32,"n","cumprod",[]]',
+    '["cumulate",30,"x","cumprod",[]]',
+    '["cumulate",30,"n","cumprod",[]]',
+    '["cumulate",36,"x","cumprod",[]]',
+    '["cumulate",36,"n","cumprod",[]]',
+    '["cumulate",23,"x","cummax",[]]',
+    '["cumulate",23,"n","cummax",[]]',
+    '["cumulate",34,"x","cummax",[]]',
+    '["cumulate",34,"n","cummax",[]]',
+    '["cumulate",36,"x","cummax",[]]',
+    '["cumulate",36,"n","cummax",[]]',
+    '["cumulate",24,"x","cummin",[]]',
+    '["cumulate",24,"n","cummin",[]]',
+    '["cumulate",36,"x","cummin",[]]',
+    '["cumulate",36,"n","cummin",[]]',
+    '["cumulate",31,"x","cummin",[]]',
+    '["cumulate",31,"n","cummin",[]]',
+    '["rank",35,"n","average",true,false,[]]',
+    '["rank",35,"x","average",true,true,[]]',
+    '["rank",35,"d","average",true,false,[]]',
+    '["rank",33,"n","average",true,false,[]]',
+    '["rank",33,"x","average",true,true,[]]',
+    '["rank",33,"d","average",true,false,[]]',
+    '["rank",22,"n","average",false,false,[]]',
+    '["rank",22,"x","average",false,true,[]]',
+    '["rank",22,"d","average",false,false,[]]',
+    '["rank",32,"n","average",false,false,[]]',
+    '["rank",32,"x","average",false,true,[]]',
+    '["rank",32,"d","average",false,false,[]]',
+    '["rank",34,"n","min",true,false,[]]',
+    '["rank",34,"x","min",true,true,[]]',
+    '["rank",34,"d","min",true,false,[]]',
+    '["rank",32,"n","min",true,false,[]]',
+    '["rank",32,"x","min",true,true,[]]',
+    '["rank",32,"d","min",true,false,[]]',
+    '["rank",22,"n","min",false,false,[]]',
+    '["rank",22,"x","min",false,true,[]]',
+    '["rank",22,"d","min",false,false,[]]',
+    '["rank",26,"n","min",false,false,[]]',
+    '["rank",26,"x","min",false,true,[]]',
+    '["rank",26,"d","min",false,false,[]]',
+    '["rank",30,"n","max",true,false,[]]',
+    '["rank",30,"x","max",true,true,[]]',
+    '["rank",30,"d","max",true,false,[]]',
+    '["rank",25,"n","max",true,false,[]]',
+    '["rank",25,"x","max",true,true,[]]',
+    '["rank",25,"d","max",true,false,[]]',
+    '["rank",30,"n","max",false,false,[]]',
+    '["rank",30,"x","max",false,true,[]]',
+    '["rank",30,"d","max",false,false,[]]',
+    '["rank",36,"n","max",false,false,[]]',
+    '["rank",36,"x","max",false,true,[]]',
+    '["rank",36,"d","max",false,false,[]]',
+    '["rank",29,"n","first",true,false,[]]',
+    '["rank",29,"x","first",true,true,[]]',
+    '["rank",29,"d","first",true,false,[]]',
+    '["rank",23,"n","first",true,false,[]]',
+    '["rank",23,"x","first",true,true,[]]',
+    '["rank",23,"d","first",true,false,[]]',
+    '["rank",28,"n","first",false,false,[]]',
+    '["rank",28,"x","first",false,true,[]]',
+    '["rank",28,"d","first",false,false,[]]',
+    '["rank",30,"n","first",false,false,[]]',
+    '["rank",30,"x","first",false,true,[]]',
+    '["rank",30,"d","first",false,false,[]]',
+    '["rank",35,"n","dense",true,false,[]]',
+    '["rank",35,"x","dense",true,true,[]]',
+    '["rank",35,"d","dense",true,false,[]]',
+    '["rank",36,"n","dense",true,false,[]]',
+    '["rank",36,"x","dense",true,true,[]]',
+    '["rank",36,"d","dense",true,false,[]]',
+    '["rank",29,"n","dense",false,false,[]]',
+    '["rank",29,"x","dense",false,true,[]]',
+    '["rank",29,"d","dense",false,false,[]]',
+    '["rank",30,"n","dense",false,false,[]]',
+    '["rank",30,"x","dense",false,true,[]]',
+    '["rank",30,"d","dense",false,false,[]]',
+    '["shift",27,"x",1,["s"]]',
+    '["shift",27,"n",1,["s"]]',
+    '["shift",27,"d",1,["s"]]',
+    '["shift",27,"s",1,[]]',
+    '["diff",27,"x",1,["s"]]',
+    '["diff",27,"n",1,["s"]]',
+    '["pctchange",27,"y",1,["s"]]',
+    '["pctchange",27,"n",1,["s"]]',
+    '["shift",25,"x",1,["s"]]',
+    '["shift",25,"n",1,["s"]]',
+    '["shift",25,"d",1,["s"]]',
+    '["shift",25,"s",1,[]]',
+    '["diff",25,"x",1,["s"]]',
+    '["diff",25,"n",1,["s"]]',
+    '["pctchange",25,"y",1,["s"]]',
+    '["pctchange",25,"n",1,["s"]]',
+    '["shift",30,"x",1,["s"]]',
+    '["shift",30,"n",1,["s"]]',
+    '["shift",30,"d",1,["s"]]',
+    '["shift",30,"s",1,[]]',
+    '["diff",30,"x",1,["s"]]',
+    '["diff",30,"n",1,["s"]]',
+    '["pctchange",30,"y",1,["s"]]',
+    '["pctchange",30,"n",1,["s"]]',
+    '["shift",28,"x",2,["s"]]',
+    '["shift",28,"n",2,["s"]]',
+    '["shift",28,"d",2,["s"]]',
+    '["shift",28,"s",2,[]]',
+    '["diff",28,"x",2,["s"]]',
+    '["diff",28,"n",2,["s"]]',
+    '["pctchange",28,"y",2,["s"]]',
+    '["pctchange",28,"n",2,["s"]]',
+    '["shift",26,"x",2,["s"]]',
+    '["shift",26,"n",2,["s"]]',
+    '["shift",26,"d",2,["s"]]',
+    '["shift",26,"s",2,[]]',
+    '["diff",26,"x",2,["s"]]',
+    '["diff",26,"n",2,["s"]]',
+    '["pctchange",26,"y",2,["s"]]',
+    '["pctchange",26,"n",2,["s"]]',
+    '["shift",32,"x",2,["s"]]',
+    '["shift",32,"n",2,["s"]]',
+    '["shift",32,"d",2,["s"]]',
+    '["shift",32,"s",2,[]]',
+    '["diff",32,"x",2,["s"]]',
+    '["diff",32,"n",2,["s"]]',
+    '["pctchange",32,"y",2,["s"]]',
+    '["pctchange",32,"n",2,["s"]]',
+    '["shift",28,"x",-1,["s"]]',
+    '["shift",28,"n",-1,["s"]]',
+    '["shift",28,"d",-1,["s"]]',
+    '["shift",28,"s",-1,[]]',
+    '["diff",28,"x",-1,["s"]]',
+    '["diff",28,"n",-1,["s"]]',
+    '["pctchange",28,"y",-1,["s"]]',
+    '["pctchange",28,"n",-1,["s"]]',
+    '["shift",25,"x",-1,["s"]]',
+    '["shift",25,"n",-1,["s"]]',
+    '["shift",25,"d",-1,["s"]]',
+    '["shift",25,"s",-1,[]]',
+    '["diff",25,"x",-1,["s"]]',
+    '["diff",25,"n",-1,["s"]]',
+    '["pctchange",25,"y",-1,["s"]]',
+    '["pctchange",25,"n",-1,["s"]]',
+    '["shift",22,"x",-1,["s"]]',
+    '["shift",22,"n",-1,["s"]]',
+    '["shift",22,"d",-1,["s"]]',
+    '["shift",22,"s",-1,[]]',
+    '["diff",22,"x",-1,["s"]]',
+    '["diff",22,"n",-1,["s"]]',
+    '["pctchange",22,"y",-1,["s"]]',
+    '["pctchange",22,"n",-1,["s"]]',
+    '["shift",34,"x",30,["s"]]',
+    '["shift",34,"n",30,["s"]]',
+    '["shift",34,"d",30,["s"]]',
+    '["shift",34,"s",30,[]]',
+    '["diff",34,"x",30,["s"]]',
+    '["diff",34,"n",30,["s"]]',
+    '["pctchange",34,"y",30,["s"]]',
+    '["pctchange",34,"n",30,["s"]]',
+    '["shift",35,"x",30,["s"]]',
+    '["shift",35,"n",30,["s"]]',
+    '["shift",35,"d",30,["s"]]',
+    '["shift",35,"s",30,[]]',
+    '["diff",35,"x",30,["s"]]',
+    '["diff",35,"n",30,["s"]]',
+    '["pctchange",35,"y",30,["s"]]',
+    '["pctchange",35,"n",30,["s"]]',
+    '["shift",28,"x",30,["s"]]',
+    '["shift",28,"n",30,["s"]]',
+    '["shift",28,"d",30,["s"]]',
+    '["shift",28,"s",30,[]]',
+    '["diff",28,"x",30,["s"]]',
+    '["diff",28,"n",30,["s"]]',
+    '["pctchange",28,"y",30,["s"]]',
+    '["pctchange",28,"n",30,["s"]]',
+    '["diff",30,"d",1,[]]',
+    '["diff",30,"d",-2,[]]',
+    '["diff",34,"d",1,[]]',
+    '["diff",34,"d",-2,[]]',
+    '["diff",24,"d",1,[]]',
+    '["diff",24,"d",-2,[]]',
+    '["cumulate",24,"x","cumsum",["s"]]',
+    '["cumulate",24,"n","cumsum",["s"]]',
+    '["cumulate",35,"x","cumsum",["s"]]',
+    '["cumulate",35,"n","cumsum",["s"]]',
+    '["cumulate",29,"x","cumsum",["s"]]',
+    '["cumulate",29,"n","cumsum",["s"]]',
+    '["cumulate",24,"x","cumprod",["s"]]',
+    '["cumulate",24,"n","cumprod",["s"]]',
+    '["cumulate",36,"x","cumprod",["s"]]',
+    '["cumulate",36,"n","cumprod",["s"]]',
+    '["cumulate",30,"x","cumprod",["s"]]',
+    '["cumulate",30,"n","cumprod",["s"]]',
+    '["cumulate",32,"x","cummax",["s"]]',
+    '["cumulate",32,"n","cummax",["s"]]',
+    '["cumulate",28,"x","cummax",["s"]]',
+    '["cumulate",28,"n","cummax",["s"]]',
+    '["cumulate",31,"x","cummax",["s"]]',
+    '["cumulate",31,"n","cummax",["s"]]',
+    '["cumulate",28,"x","cummin",["s"]]',
+    '["cumulate",28,"n","cummin",["s"]]',
+    '["cumulate",22,"x","cummin",["s"]]',
+    '["cumulate",22,"n","cummin",["s"]]',
+    '["cumulate",23,"x","cummin",["s"]]',
+    '["cumulate",23,"n","cummin",["s"]]',
+    '["rank",33,"n","average",true,false,["s"]]',
+    '["rank",33,"x","average",true,true,["s"]]',
+    '["rank",33,"d","average",true,false,[]]',
+    '["rank",32,"n","average",true,false,["s"]]',
+    '["rank",32,"x","average",true,true,["s"]]',
+    '["rank",32,"d","average",true,false,[]]',
+    '["rank",24,"n","average",false,false,["s"]]',
+    '["rank",24,"x","average",false,true,["s"]]',
+    '["rank",24,"d","average",false,false,[]]',
+    '["rank",36,"n","average",false,false,["s"]]',
+    '["rank",36,"x","average",false,true,["s"]]',
+    '["rank",36,"d","average",false,false,[]]',
+    '["rank",33,"n","min",true,false,["s"]]',
+    '["rank",33,"x","min",true,true,["s"]]',
+    '["rank",33,"d","min",true,false,[]]',
+    '["rank",35,"n","min",true,false,["s"]]',
+    '["rank",35,"x","min",true,true,["s"]]',
+    '["rank",35,"d","min",true,false,[]]',
+    '["rank",32,"n","min",false,false,["s"]]',
+    '["rank",32,"x","min",false,true,["s"]]',
+    '["rank",32,"d","min",false,false,[]]',
+    '["rank",26,"n","min",false,false,["s"]]',
+    '["rank",26,"x","min",false,true,["s"]]',
+    '["rank",26,"d","min",false,false,[]]',
+    '["rank",26,"n","max",true,false,["s"]]',
+    '["rank",26,"x","max",true,true,["s"]]',
+    '["rank",26,"d","max",true,false,[]]',
+    '["rank",31,"n","max",true,false,["s"]]',
+    '["rank",31,"x","max",true,true,["s"]]',
+    '["rank",31,"d","max",true,false,[]]',
+    '["rank",25,"n","max",false,false,["s"]]',
+    '["rank",25,"x","max",false,true,["s"]]',
+    '["rank",25,"d","max",false,false,[]]',
+    '["rank",34,"n","max",false,false,["s"]]',
+    '["rank",34,"x","max",false,true,["s"]]',
+    '["rank",34,"d","max",false,false,[]]',
+    '["rank",33,"n","first",true,false,["s"]]',
+    '["rank",33,"x","first",true,true,["s"]]',
+    '["rank",33,"d","first",true,false,[]]',
+    '["rank",22,"n","first",true,false,["s"]]',
+    '["rank",22,"x","first",true,true,["s"]]',
+    '["rank",22,"d","first",true,false,[]]',
+    '["rank",26,"n","first",false,false,["s"]]',
+    '["rank",26,"x","first",false,true,["s"]]',
+    '["rank",26,"d","first",false,false,[]]',
+    '["rank",30,"n","first",false,false,["s"]]',
+    '["rank",30,"x","first",false,true,["s"]]',
+    '["rank",30,"d","first",false,false,[]]',
+    '["rank",32,"n","dense",true,false,["s"]]',
+    '["rank",32,"x","dense",true,true,["s"]]',
+    '["rank",32,"d","dense",true,false,[]]',
+    '["rank",35,"n","dense",true,false,["s"]]',
+    '["rank",35,"x","dense",true,true,["s"]]',
+    '["rank",35,"d","dense",true,false,[]]',
+    '["rank",31,"n","dense",false,false,["s"]]',
+    '["rank",31,"x","dense",false,true,["s"]]',
+    '["rank",31,"d","dense",false,false,[]]',
+    '["rank",30,"n","dense",false,false,["s"]]',
+    '["rank",30,"x","dense",false,true,["s"]]',
+    '["rank",30,"d","dense",false,false,[]]',
+    '["cumcount",30,["s"]]',
+    '["cumcount",30,["n"]]',
+    '["moredateparts",30]',
+    '["cov",30]',
+    '["extremes",30,"x"]',
+    '["extremes",30,"n"]',
+    '["cumcount",25,["s"]]',
+    '["cumcount",25,["n"]]',
+    '["moredateparts",25]',
+    '["cov",25]',
+    '["extremes",25,"x"]',
+    '["extremes",25,"n"]',
+    '["cumcount",27,["s"]]',
+    '["cumcount",27,["n"]]',
+    '["moredateparts",27]',
+    '["cov",27]',
+    '["extremes",27,"x"]',
+    '["extremes",27,"n"]',
+    '["cumcount",35,["s"]]',
+    '["cumcount",35,["n"]]',
+    '["moredateparts",35]',
+    '["cov",35]',
+    '["extremes",35,"x"]',
+    '["extremes",35,"n"]',
+    '["cumcount",29,["s"]]',
+    '["cumcount",29,["n"]]',
+    '["moredateparts",29]',
+    '["cov",29]',
+    '["extremes",29,"x"]',
+    '["extremes",29,"n"]',
+    '["cumcount",33,["s"]]',
+    '["cumcount",33,["n"]]',
+    '["moredateparts",33]',
+    '["cov",33]',
+    '["extremes",33,"x"]',
+    '["extremes",33,"n"]',
+    '["extremes",7,"y"]',
+    '["extremes",8,"y"]',
+    '["extremes",9,"y"]',
+    '["extremes",10,"y"]',
+    '["extremes",11,"y"]',
+    '["extremes",12,"y"]',
+    '["rolling",36,"x",{"size":3},"sum",[]]',
+    '["rolling",36,"n",{"size":3},"sum",["s"]]',
+    '["rolling",36,"x",{"size":3},"sum",["s"]]',
+    '["rolling",32,"x",{"size":3},"mean",[]]',
+    '["rolling",32,"n",{"size":3},"mean",["s"]]',
+    '["rolling",31,"x",{"size":3},"mean",["s"]]',
+    '["rolling",27,"x",{"size":3},"min",[]]',
+    '["rolling",27,"n",{"size":3},"min",["s"]]',
+    '["rolling",32,"x",{"size":3},"min",["s"]]',
+    '["rolling",36,"x",{"size":3},"max",[]]',
+    '["rolling",36,"n",{"size":3},"max",["s"]]',
+    '["rolling",22,"x",{"size":3},"max",["s"]]',
+    '["rolling",23,"x",{"size":3},"count",[]]',
+    '["rolling",23,"n",{"size":3},"count",["s"]]',
+    '["rolling",35,"x",{"size":3},"count",["s"]]',
+    '["rolling",32,"x",{"size":3},"median",[]]',
+    '["rolling",32,"n",{"size":3},"median",["s"]]',
+    '["rolling",26,"x",{"size":3},"median",["s"]]',
+    '["rolling",25,"x",{"size":3},"std",[]]',
+    '["rolling",25,"n",{"size":3},"std",["s"]]',
+    '["rolling",24,"x",{"size":3},"std",["s"]]',
+    '["rolling",35,"x",{"size":3},"var",[]]',
+    '["rolling",35,"n",{"size":3},"var",["s"]]',
+    '["rolling",23,"x",{"size":3},"var",["s"]]',
+    '["rolling",26,"x",{"size":3},"skew",[]]',
+    '["rolling",26,"n",{"size":3},"skew",["s"]]',
+    '["rolling",25,"x",{"size":3},"skew",["s"]]',
+    '["rolling",36,"x",{"size":3},"kurt",[]]',
+    '["rolling",36,"n",{"size":3},"kurt",["s"]]',
+    '["rolling",32,"x",{"size":3},"kurt",["s"]]',
+    '["rolling",35,"x",{"size":3},"q0.3",[]]',
+    '["rolling",35,"n",{"size":3},"q0.3",["s"]]',
+    '["rolling",29,"x",{"size":3},"q0.3",["s"]]',
+    '["rolling",28,"x",{"size":3},"iqr",[]]',
+    '["rolling",28,"n",{"size":3},"iqr",["s"]]',
+    '["rollingrank",25,"x",{"size":3},true,[]]',
+    '["rollingrank",25,"n",{"size":3},false,["s"]]',
+    '["rollingrank",36,"x",{"size":3},true,[]]',
+    '["rollingrank",36,"n",{"size":3},false,["s"]]',
+    '["rollingpair",34,"x","y",{"size":3},"cov",[]]',
+    '["rollingpair",34,"n","y",{"size":3},"corr",[]]',
+    '["rollingpair",34,"x","n",{"size":3},"corr",["s"]]',
+    '["rollingpair",26,"x","y",{"size":3},"cov",[]]',
+    '["rollingpair",26,"n","y",{"size":3},"corr",[]]',
+    '["rollingpair",26,"x","n",{"size":3},"corr",["s"]]',
+    '["rolling",24,"x",{"size":1},"sum",[]]',
+    '["rolling",24,"n",{"size":1},"sum",["s"]]',
+    '["rolling",24,"x",{"size":1},"sum",["s"]]',
+    '["rolling",30,"x",{"size":1},"mean",[]]',
+    '["rolling",30,"n",{"size":1},"mean",["s"]]',
+    '["rolling",36,"x",{"size":1},"mean",["s"]]',
+    '["rolling",28,"x",{"size":1},"min",[]]',
+    '["rolling",28,"n",{"size":1},"min",["s"]]',
+    '["rolling",31,"x",{"size":1},"min",["s"]]',
+    '["rolling",28,"x",{"size":1},"max",[]]',
+    '["rolling",28,"n",{"size":1},"max",["s"]]',
+    '["rolling",22,"x",{"size":1},"max",["s"]]',
+    '["rolling",22,"x",{"size":1},"count",[]]',
+    '["rolling",22,"n",{"size":1},"count",["s"]]',
+    '["rolling",26,"x",{"size":1},"count",["s"]]',
+    '["rolling",29,"x",{"size":1},"median",[]]',
+    '["rolling",29,"n",{"size":1},"median",["s"]]',
+    '["rolling",31,"x",{"size":1},"median",["s"]]',
+    '["rolling",22,"x",{"size":1},"std",[]]',
+    '["rolling",22,"n",{"size":1},"std",["s"]]',
+    '["rolling",31,"x",{"size":1},"std",["s"]]',
+    '["rolling",35,"x",{"size":1},"var",[]]',
+    '["rolling",35,"n",{"size":1},"var",["s"]]',
+    '["rolling",22,"x",{"size":1},"var",["s"]]',
+    '["rolling",32,"x",{"size":1},"skew",[]]',
+    '["rolling",32,"n",{"size":1},"skew",["s"]]',
+    '["rolling",29,"x",{"size":1},"skew",["s"]]',
+    '["rolling",27,"x",{"size":1},"kurt",[]]',
+    '["rolling",27,"n",{"size":1},"kurt",["s"]]',
+    '["rolling",25,"x",{"size":1},"kurt",["s"]]',
+    '["rolling",31,"x",{"size":1},"q0.3",[]]',
+    '["rolling",31,"n",{"size":1},"q0.3",["s"]]',
+    '["rolling",24,"x",{"size":1},"q0.3",["s"]]',
+    '["rolling",23,"x",{"size":1},"iqr",[]]',
+    '["rolling",23,"n",{"size":1},"iqr",["s"]]',
+    '["rollingrank",27,"x",{"size":1},true,[]]',
+    '["rollingrank",27,"n",{"size":1},false,["s"]]',
+    '["rollingrank",36,"x",{"size":1},true,[]]',
+    '["rollingrank",36,"n",{"size":1},false,["s"]]',
+    '["rollingpair",36,"x","y",{"size":1},"cov",[]]',
+    '["rollingpair",36,"n","y",{"size":1},"corr",[]]',
+    '["rollingpair",36,"x","n",{"size":1},"corr",["s"]]',
+    '["rollingpair",28,"x","y",{"size":1},"cov",[]]',
+    '["rollingpair",28,"n","y",{"size":1},"corr",[]]',
+    '["rollingpair",28,"x","n",{"size":1},"corr",["s"]]',
+    '["rolling",26,"x",{"size":5,"min":2},"sum",[]]',
+    '["rolling",26,"n",{"size":5,"min":2},"sum",["s"]]',
+    '["rolling",32,"x",{"size":5,"min":2},"sum",["s"]]',
+    '["rolling",22,"x",{"size":5,"min":2},"mean",[]]',
+    '["rolling",22,"n",{"size":5,"min":2},"mean",["s"]]',
+    '["rolling",23,"x",{"size":5,"min":2},"mean",["s"]]',
+    '["rolling",35,"x",{"size":5,"min":2},"min",[]]',
+    '["rolling",35,"n",{"size":5,"min":2},"min",["s"]]',
+    '["rolling",34,"x",{"size":5,"min":2},"min",["s"]]',
+    '["rolling",36,"x",{"size":5,"min":2},"max",[]]',
+    '["rolling",36,"n",{"size":5,"min":2},"max",["s"]]',
+    '["rolling",27,"x",{"size":5,"min":2},"max",["s"]]',
+    '["rolling",22,"x",{"size":5,"min":2},"count",[]]',
+    '["rolling",22,"n",{"size":5,"min":2},"count",["s"]]',
+    '["rolling",27,"x",{"size":5,"min":2},"count",["s"]]',
+    '["rolling",27,"x",{"size":5,"min":2},"median",[]]',
+    '["rolling",27,"n",{"size":5,"min":2},"median",["s"]]',
+    '["rolling",30,"x",{"size":5,"min":2},"median",["s"]]',
+    '["rolling",33,"x",{"size":5,"min":2},"std",[]]',
+    '["rolling",33,"n",{"size":5,"min":2},"std",["s"]]',
+    '["rolling",36,"x",{"size":5,"min":2},"std",["s"]]',
+    '["rolling",31,"x",{"size":5,"min":2},"var",[]]',
+    '["rolling",31,"n",{"size":5,"min":2},"var",["s"]]',
+    '["rolling",28,"x",{"size":5,"min":2},"var",["s"]]',
+    '["rolling",23,"x",{"size":5,"min":2},"skew",[]]',
+    '["rolling",23,"n",{"size":5,"min":2},"skew",["s"]]',
+    '["rolling",29,"x",{"size":5,"min":2},"skew",["s"]]',
+    '["rolling",27,"x",{"size":5,"min":2},"kurt",[]]',
+    '["rolling",27,"n",{"size":5,"min":2},"kurt",["s"]]',
+    '["rolling",23,"x",{"size":5,"min":2},"kurt",["s"]]',
+    '["rolling",25,"x",{"size":5,"min":2},"q0.3",[]]',
+    '["rolling",25,"n",{"size":5,"min":2},"q0.3",["s"]]',
+    '["rolling",24,"x",{"size":5,"min":2},"q0.3",["s"]]',
+    '["rolling",23,"x",{"size":5,"min":2},"iqr",[]]',
+    '["rolling",23,"n",{"size":5,"min":2},"iqr",["s"]]',
+    '["rollingrank",24,"x",{"size":5,"min":2},true,[]]',
+    '["rollingrank",24,"n",{"size":5,"min":2},false,["s"]]',
+    '["rollingrank",35,"x",{"size":5,"min":2},true,[]]',
+    '["rollingrank",35,"n",{"size":5,"min":2},false,["s"]]',
+    '["rollingpair",28,"x","y",{"size":5,"min":2},"cov",[]]',
+    '["rollingpair",28,"n","y",{"size":5,"min":2},"corr",[]]',
+    '["rollingpair",28,"x","n",{"size":5,"min":2},"corr",["s"]]',
+    '["rollingpair",24,"x","y",{"size":5,"min":2},"cov",[]]',
+    '["rollingpair",24,"n","y",{"size":5,"min":2},"corr",[]]',
+    '["rollingpair",24,"x","n",{"size":5,"min":2},"corr",["s"]]',
+    '["rolling",28,"x",{"size":4,"min":1,"center":true},"sum",[]]',
+    '["rolling",28,"n",{"size":4,"min":1,"center":true},"sum",["s"]]',
+    '["rolling",29,"x",{"size":4,"min":1,"center":true},"sum",["s"]]',
+    '["rolling",34,"x",{"size":4,"min":1,"center":true},"mean",[]]',
+    '["rolling",34,"n",{"size":4,"min":1,"center":true},"mean",["s"]]',
+    '["rolling",22,"x",{"size":4,"min":1,"center":true},"mean",["s"]]',
+    '["rolling",24,"x",{"size":4,"min":1,"center":true},"min",[]]',
+    '["rolling",24,"n",{"size":4,"min":1,"center":true},"min",["s"]]',
+    '["rolling",36,"x",{"size":4,"min":1,"center":true},"min",["s"]]',
+    '["rolling",26,"x",{"size":4,"min":1,"center":true},"max",[]]',
+    '["rolling",26,"n",{"size":4,"min":1,"center":true},"max",["s"]]',
+    '["rolling",25,"x",{"size":4,"min":1,"center":true},"max",["s"]]',
+    '["rolling",30,"x",{"size":4,"min":1,"center":true},"count",[]]',
+    '["rolling",30,"n",{"size":4,"min":1,"center":true},"count",["s"]]',
+    '["rolling",33,"x",{"size":4,"min":1,"center":true},"count",["s"]]',
+    '["rolling",30,"x",{"size":4,"min":1,"center":true},"median",[]]',
+    '["rolling",30,"n",{"size":4,"min":1,"center":true},"median",["s"]]',
+    '["rolling",25,"x",{"size":4,"min":1,"center":true},"median",["s"]]',
+    '["rolling",24,"x",{"size":4,"min":1,"center":true},"std",[]]',
+    '["rolling",24,"n",{"size":4,"min":1,"center":true},"std",["s"]]',
+    '["rolling",29,"x",{"size":4,"min":1,"center":true},"std",["s"]]',
+    '["rolling",25,"x",{"size":4,"min":1,"center":true},"var",[]]',
+    '["rolling",25,"n",{"size":4,"min":1,"center":true},"var",["s"]]',
+    '["rolling",25,"x",{"size":4,"min":1,"center":true},"var",["s"]]',
+    '["rolling",25,"x",{"size":4,"min":1,"center":true},"skew",[]]',
+    '["rolling",25,"n",{"size":4,"min":1,"center":true},"skew",["s"]]',
+    '["rolling",27,"x",{"size":4,"min":1,"center":true},"skew",["s"]]',
+    '["rolling",31,"x",{"size":4,"min":1,"center":true},"kurt",[]]',
+    '["rolling",31,"n",{"size":4,"min":1,"center":true},"kurt",["s"]]',
+    '["rolling",31,"x",{"size":4,"min":1,"center":true},"kurt",["s"]]',
+    '["rolling",33,"x",{"size":4,"min":1,"center":true},"q0.3",[]]',
+    '["rolling",33,"n",{"size":4,"min":1,"center":true},"q0.3",["s"]]',
+    '["rolling",23,"x",{"size":4,"min":1,"center":true},"q0.3",["s"]]',
+    '["rolling",22,"x",{"size":4,"min":1,"center":true},"iqr",[]]',
+    '["rolling",22,"n",{"size":4,"min":1,"center":true},"iqr",["s"]]',
+    '["rollingpair",34,"x","y",{"size":4,"min":1,"center":true},"cov",[]]',
+    '["rollingpair",34,"n","y",{"size":4,"min":1,"center":true},"corr",[]]',
+    '["rollingpair",34,"x","n",{"size":4,"min":1,"center":true},"corr",["s"]]',
+    '["rollingpair",27,"x","y",{"size":4,"min":1,"center":true},"cov",[]]',
+    '["rollingpair",27,"n","y",{"size":4,"min":1,"center":true},"corr",[]]',
+    '["rollingpair",27,"x","n",{"size":4,"min":1,"center":true},"corr",["s"]]',
+    '["rolling",34,"x",{"size":5,"center":true},"sum",[]]',
+    '["rolling",34,"n",{"size":5,"center":true},"sum",["s"]]',
+    '["rolling",28,"x",{"size":5,"center":true},"sum",["s"]]',
+    '["rolling",30,"x",{"size":5,"center":true},"mean",[]]',
+    '["rolling",30,"n",{"size":5,"center":true},"mean",["s"]]',
+    '["rolling",30,"x",{"size":5,"center":true},"mean",["s"]]',
+    '["rolling",25,"x",{"size":5,"center":true},"min",[]]',
+    '["rolling",25,"n",{"size":5,"center":true},"min",["s"]]',
+    '["rolling",26,"x",{"size":5,"center":true},"min",["s"]]',
+    '["rolling",25,"x",{"size":5,"center":true},"max",[]]',
+    '["rolling",25,"n",{"size":5,"center":true},"max",["s"]]',
+    '["rolling",29,"x",{"size":5,"center":true},"max",["s"]]',
+    '["rolling",26,"x",{"size":5,"center":true},"count",[]]',
+    '["rolling",26,"n",{"size":5,"center":true},"count",["s"]]',
+    '["rolling",33,"x",{"size":5,"center":true},"count",["s"]]',
+    '["rolling",23,"x",{"size":5,"center":true},"median",[]]',
+    '["rolling",23,"n",{"size":5,"center":true},"median",["s"]]',
+    '["rolling",24,"x",{"size":5,"center":true},"median",["s"]]',
+    '["rolling",33,"x",{"size":5,"center":true},"std",[]]',
+    '["rolling",33,"n",{"size":5,"center":true},"std",["s"]]',
+    '["rolling",23,"x",{"size":5,"center":true},"std",["s"]]',
+    '["rolling",35,"x",{"size":5,"center":true},"var",[]]',
+    '["rolling",35,"n",{"size":5,"center":true},"var",["s"]]',
+    '["rolling",23,"x",{"size":5,"center":true},"var",["s"]]',
+    '["rolling",30,"x",{"size":5,"center":true},"skew",[]]',
+    '["rolling",30,"n",{"size":5,"center":true},"skew",["s"]]',
+    '["rolling",35,"x",{"size":5,"center":true},"skew",["s"]]',
+    '["rolling",33,"x",{"size":5,"center":true},"kurt",[]]',
+    '["rolling",33,"n",{"size":5,"center":true},"kurt",["s"]]',
+    '["rolling",34,"x",{"size":5,"center":true},"kurt",["s"]]',
+    '["rolling",26,"x",{"size":5,"center":true},"q0.3",[]]',
+    '["rolling",26,"n",{"size":5,"center":true},"q0.3",["s"]]',
+    '["rolling",29,"x",{"size":5,"center":true},"q0.3",["s"]]',
+    '["rolling",23,"x",{"size":5,"center":true},"iqr",[]]',
+    '["rolling",23,"n",{"size":5,"center":true},"iqr",["s"]]',
+    '["rollingpair",25,"x","y",{"size":5,"center":true},"cov",[]]',
+    '["rollingpair",25,"n","y",{"size":5,"center":true},"corr",[]]',
+    '["rollingpair",25,"x","n",{"size":5,"center":true},"corr",["s"]]',
+    '["rollingpair",34,"x","y",{"size":5,"center":true},"cov",[]]',
+    '["rollingpair",34,"n","y",{"size":5,"center":true},"corr",[]]',
+    '["rollingpair",34,"x","n",{"size":5,"center":true},"corr",["s"]]',
+    '["rolling",24,"x",{"size":40},"sum",[]]',
+    '["rolling",24,"n",{"size":40},"sum",["s"]]',
+    '["rolling",33,"x",{"size":40},"sum",["s"]]',
+    '["rolling",36,"x",{"size":40},"mean",[]]',
+    '["rolling",36,"n",{"size":40},"mean",["s"]]',
+    '["rolling",32,"x",{"size":40},"mean",["s"]]',
+    '["rolling",24,"x",{"size":40},"min",[]]',
+    '["rolling",24,"n",{"size":40},"min",["s"]]',
+    '["rolling",30,"x",{"size":40},"min",["s"]]',
+    '["rolling",28,"x",{"size":40},"max",[]]',
+    '["rolling",28,"n",{"size":40},"max",["s"]]',
+    '["rolling",36,"x",{"size":40},"max",["s"]]',
+    '["rolling",28,"x",{"size":40},"count",[]]',
+    '["rolling",28,"n",{"size":40},"count",["s"]]',
+    '["rolling",36,"x",{"size":40},"count",["s"]]',
+    '["rolling",24,"x",{"size":40},"median",[]]',
+    '["rolling",24,"n",{"size":40},"median",["s"]]',
+    '["rolling",23,"x",{"size":40},"median",["s"]]',
+    '["rolling",36,"x",{"size":40},"std",[]]',
+    '["rolling",36,"n",{"size":40},"std",["s"]]',
+    '["rolling",31,"x",{"size":40},"std",["s"]]',
+    '["rolling",31,"x",{"size":40},"var",[]]',
+    '["rolling",31,"n",{"size":40},"var",["s"]]',
+    '["rolling",33,"x",{"size":40},"var",["s"]]',
+    '["rolling",28,"x",{"size":40},"skew",[]]',
+    '["rolling",28,"n",{"size":40},"skew",["s"]]',
+    '["rolling",32,"x",{"size":40},"skew",["s"]]',
+    '["rolling",26,"x",{"size":40},"kurt",[]]',
+    '["rolling",26,"n",{"size":40},"kurt",["s"]]',
+    '["rolling",35,"x",{"size":40},"kurt",["s"]]',
+    '["rolling",31,"x",{"size":40},"q0.3",[]]',
+    '["rolling",31,"n",{"size":40},"q0.3",["s"]]',
+    '["rolling",27,"x",{"size":40},"q0.3",["s"]]',
+    '["rolling",22,"x",{"size":40},"iqr",[]]',
+    '["rolling",22,"n",{"size":40},"iqr",["s"]]',
+    '["rollingrank",27,"x",{"size":40},true,[]]',
+    '["rollingrank",27,"n",{"size":40},false,["s"]]',
+    '["rollingrank",34,"x",{"size":40},true,[]]',
+    '["rollingrank",34,"n",{"size":40},false,["s"]]',
+    '["rollingpair",35,"x","y",{"size":40},"cov",[]]',
+    '["rollingpair",35,"n","y",{"size":40},"corr",[]]',
+    '["rollingpair",35,"x","n",{"size":40},"corr",["s"]]',
+    '["rollingpair",30,"x","y",{"size":40},"cov",[]]',
+    '["rollingpair",30,"n","y",{"size":40},"corr",[]]',
+    '["rollingpair",30,"x","n",{"size":40},"corr",["s"]]',
+    '["rolling",26,"x",{"size":6,"min":4},"sum",[]]',
+    '["rolling",26,"n",{"size":6,"min":4},"sum",["s"]]',
+    '["rolling",25,"x",{"size":6,"min":4},"sum",["s"]]',
+    '["rolling",34,"x",{"size":6,"min":4},"mean",[]]',
+    '["rolling",34,"n",{"size":6,"min":4},"mean",["s"]]',
+    '["rolling",26,"x",{"size":6,"min":4},"mean",["s"]]',
+    '["rolling",35,"x",{"size":6,"min":4},"min",[]]',
+    '["rolling",35,"n",{"size":6,"min":4},"min",["s"]]',
+    '["rolling",31,"x",{"size":6,"min":4},"min",["s"]]',
+    '["rolling",24,"x",{"size":6,"min":4},"max",[]]',
+    '["rolling",24,"n",{"size":6,"min":4},"max",["s"]]',
+    '["rolling",36,"x",{"size":6,"min":4},"max",["s"]]',
+    '["rolling",26,"x",{"size":6,"min":4},"count",[]]',
+    '["rolling",26,"n",{"size":6,"min":4},"count",["s"]]',
+    '["rolling",25,"x",{"size":6,"min":4},"count",["s"]]',
+    '["rolling",24,"x",{"size":6,"min":4},"median",[]]',
+    '["rolling",24,"n",{"size":6,"min":4},"median",["s"]]',
+    '["rolling",24,"x",{"size":6,"min":4},"median",["s"]]',
+    '["rolling",32,"x",{"size":6,"min":4},"std",[]]',
+    '["rolling",32,"n",{"size":6,"min":4},"std",["s"]]',
+    '["rolling",28,"x",{"size":6,"min":4},"std",["s"]]',
+    '["rolling",27,"x",{"size":6,"min":4},"var",[]]',
+    '["rolling",27,"n",{"size":6,"min":4},"var",["s"]]',
+    '["rolling",34,"x",{"size":6,"min":4},"var",["s"]]',
+    '["rolling",26,"x",{"size":6,"min":4},"skew",[]]',
+    '["rolling",26,"n",{"size":6,"min":4},"skew",["s"]]',
+    '["rolling",29,"x",{"size":6,"min":4},"skew",["s"]]',
+    '["rolling",28,"x",{"size":6,"min":4},"kurt",[]]',
+    '["rolling",28,"n",{"size":6,"min":4},"kurt",["s"]]',
+    '["rolling",32,"x",{"size":6,"min":4},"kurt",["s"]]',
+    '["rolling",33,"x",{"size":6,"min":4},"q0.3",[]]',
+    '["rolling",33,"n",{"size":6,"min":4},"q0.3",["s"]]',
+    '["rolling",23,"x",{"size":6,"min":4},"q0.3",["s"]]',
+    '["rolling",27,"x",{"size":6,"min":4},"iqr",[]]',
+    '["rolling",27,"n",{"size":6,"min":4},"iqr",["s"]]',
+    '["rollingrank",28,"x",{"size":6,"min":4},true,[]]',
+    '["rollingrank",28,"n",{"size":6,"min":4},false,["s"]]',
+    '["rollingrank",26,"x",{"size":6,"min":4},true,[]]',
+    '["rollingrank",26,"n",{"size":6,"min":4},false,["s"]]',
+    '["rollingpair",32,"x","y",{"size":6,"min":4},"cov",[]]',
+    '["rollingpair",32,"n","y",{"size":6,"min":4},"corr",[]]',
+    '["rollingpair",32,"x","n",{"size":6,"min":4},"corr",["s"]]',
+    '["rollingpair",33,"x","y",{"size":6,"min":4},"cov",[]]',
+    '["rollingpair",33,"n","y",{"size":6,"min":4},"corr",[]]',
+    '["rollingpair",33,"x","n",{"size":6,"min":4},"corr",["s"]]',
+    '["rolling",30,"x",{"span":"3D"},"sum",[]]',
+    '["rolling",30,"n",{"span":"3D"},"sum",["s"]]',
+    '["rolling",23,"x",{"span":"3D"},"sum",["s"]]',
+    '["rolling",28,"x",{"span":"3D"},"mean",[]]',
+    '["rolling",28,"n",{"span":"3D"},"mean",["s"]]',
+    '["rolling",35,"x",{"span":"3D"},"mean",["s"]]',
+    '["rolling",30,"x",{"span":"3D"},"min",[]]',
+    '["rolling",30,"n",{"span":"3D"},"min",["s"]]',
+    '["rolling",34,"x",{"span":"3D"},"min",["s"]]',
+    '["rolling",36,"x",{"span":"3D"},"max",[]]',
+    '["rolling",36,"n",{"span":"3D"},"max",["s"]]',
+    '["rolling",22,"x",{"span":"3D"},"max",["s"]]',
+    '["rolling",23,"x",{"span":"3D"},"count",[]]',
+    '["rolling",23,"n",{"span":"3D"},"count",["s"]]',
+    '["rolling",34,"x",{"span":"3D"},"count",["s"]]',
+    '["rolling",27,"x",{"span":"3D"},"median",[]]',
+    '["rolling",27,"n",{"span":"3D"},"median",["s"]]',
+    '["rolling",26,"x",{"span":"3D"},"median",["s"]]',
+    '["rolling",27,"x",{"span":"3D"},"std",[]]',
+    '["rolling",27,"n",{"span":"3D"},"std",["s"]]',
+    '["rolling",30,"x",{"span":"3D"},"std",["s"]]',
+    '["rolling",27,"x",{"span":"3D"},"var",[]]',
+    '["rolling",27,"n",{"span":"3D"},"var",["s"]]',
+    '["rolling",25,"x",{"span":"3D"},"var",["s"]]',
+    '["rolling",23,"x",{"span":"3D"},"skew",[]]',
+    '["rolling",23,"n",{"span":"3D"},"skew",["s"]]',
+    '["rolling",31,"x",{"span":"3D"},"skew",["s"]]',
+    '["rolling",26,"x",{"span":"3D"},"kurt",[]]',
+    '["rolling",26,"n",{"span":"3D"},"kurt",["s"]]',
+    '["rolling",23,"x",{"span":"3D"},"kurt",["s"]]',
+    '["rolling",30,"x",{"span":"3D"},"q0.3",[]]',
+    '["rolling",30,"n",{"span":"3D"},"q0.3",["s"]]',
+    '["rolling",27,"x",{"span":"3D"},"q0.3",["s"]]',
+    '["rolling",30,"x",{"span":"3D"},"iqr",[]]',
+    '["rolling",30,"n",{"span":"3D"},"iqr",["s"]]',
+    '["rollingrank",25,"x",{"span":"3D"},true,[]]',
+    '["rollingrank",25,"n",{"span":"3D"},false,["s"]]',
+    '["rollingrank",36,"x",{"span":"3D"},true,[]]',
+    '["rollingrank",36,"n",{"span":"3D"},false,["s"]]',
+    '["rolling",23,"x",{"span":"2h","min":2},"sum",[]]',
+    '["rolling",23,"n",{"span":"2h","min":2},"sum",["s"]]',
+    '["rolling",24,"x",{"span":"2h","min":2},"sum",["s"]]',
+    '["rolling",34,"x",{"span":"2h","min":2},"mean",[]]',
+    '["rolling",34,"n",{"span":"2h","min":2},"mean",["s"]]',
+    '["rolling",31,"x",{"span":"2h","min":2},"mean",["s"]]',
+    '["rolling",34,"x",{"span":"2h","min":2},"min",[]]',
+    '["rolling",34,"n",{"span":"2h","min":2},"min",["s"]]',
+    '["rolling",22,"x",{"span":"2h","min":2},"min",["s"]]',
+    '["rolling",24,"x",{"span":"2h","min":2},"max",[]]',
+    '["rolling",24,"n",{"span":"2h","min":2},"max",["s"]]',
+    '["rolling",30,"x",{"span":"2h","min":2},"max",["s"]]',
+    '["rolling",35,"x",{"span":"2h","min":2},"count",[]]',
+    '["rolling",35,"n",{"span":"2h","min":2},"count",["s"]]',
+    '["rolling",24,"x",{"span":"2h","min":2},"count",["s"]]',
+    '["rolling",36,"x",{"span":"2h","min":2},"median",[]]',
+    '["rolling",36,"n",{"span":"2h","min":2},"median",["s"]]',
+    '["rolling",23,"x",{"span":"2h","min":2},"median",["s"]]',
+    '["rolling",23,"x",{"span":"2h","min":2},"std",[]]',
+    '["rolling",23,"n",{"span":"2h","min":2},"std",["s"]]',
+    '["rolling",36,"x",{"span":"2h","min":2},"std",["s"]]',
+    '["rolling",30,"x",{"span":"2h","min":2},"var",[]]',
+    '["rolling",30,"n",{"span":"2h","min":2},"var",["s"]]',
+    '["rolling",27,"x",{"span":"2h","min":2},"var",["s"]]',
+    '["rolling",34,"x",{"span":"2h","min":2},"skew",[]]',
+    '["rolling",34,"n",{"span":"2h","min":2},"skew",["s"]]',
+    '["rolling",29,"x",{"span":"2h","min":2},"skew",["s"]]',
+    '["rolling",36,"x",{"span":"2h","min":2},"kurt",[]]',
+    '["rolling",36,"n",{"span":"2h","min":2},"kurt",["s"]]',
+    '["rolling",34,"x",{"span":"2h","min":2},"kurt",["s"]]',
+    '["rolling",27,"x",{"span":"2h","min":2},"q0.3",[]]',
+    '["rolling",27,"n",{"span":"2h","min":2},"q0.3",["s"]]',
+    '["rolling",31,"x",{"span":"2h","min":2},"q0.3",["s"]]',
+    '["rolling",32,"x",{"span":"2h","min":2},"iqr",[]]',
+    '["rolling",32,"n",{"span":"2h","min":2},"iqr",["s"]]',
+    '["rollingrank",35,"x",{"span":"2h","min":2},true,[]]',
+    '["rollingrank",35,"n",{"span":"2h","min":2},false,["s"]]',
+    '["rollingrank",32,"x",{"span":"2h","min":2},true,[]]',
+    '["rollingrank",32,"n",{"span":"2h","min":2},false,["s"]]',
+    '["rolling",34,"x",{"span":"35min"},"sum",[]]',
+    '["rolling",34,"n",{"span":"35min"},"sum",["s"]]',
+    '["rolling",34,"x",{"span":"35min"},"sum",["s"]]',
+    '["rolling",24,"x",{"span":"35min"},"mean",[]]',
+    '["rolling",24,"n",{"span":"35min"},"mean",["s"]]',
+    '["rolling",31,"x",{"span":"35min"},"mean",["s"]]',
+    '["rolling",24,"x",{"span":"35min"},"min",[]]',
+    '["rolling",24,"n",{"span":"35min"},"min",["s"]]',
+    '["rolling",24,"x",{"span":"35min"},"min",["s"]]',
+    '["rolling",36,"x",{"span":"35min"},"max",[]]',
+    '["rolling",36,"n",{"span":"35min"},"max",["s"]]',
+    '["rolling",35,"x",{"span":"35min"},"max",["s"]]',
+    '["rolling",34,"x",{"span":"35min"},"count",[]]',
+    '["rolling",34,"n",{"span":"35min"},"count",["s"]]',
+    '["rolling",25,"x",{"span":"35min"},"count",["s"]]',
+    '["rolling",33,"x",{"span":"35min"},"median",[]]',
+    '["rolling",33,"n",{"span":"35min"},"median",["s"]]',
+    '["rolling",28,"x",{"span":"35min"},"median",["s"]]',
+    '["rolling",23,"x",{"span":"35min"},"std",[]]',
+    '["rolling",23,"n",{"span":"35min"},"std",["s"]]',
+    '["rolling",24,"x",{"span":"35min"},"std",["s"]]',
+    '["rolling",24,"x",{"span":"35min"},"var",[]]',
+    '["rolling",24,"n",{"span":"35min"},"var",["s"]]',
+    '["rolling",25,"x",{"span":"35min"},"var",["s"]]',
+    '["rolling",28,"x",{"span":"35min"},"skew",[]]',
+    '["rolling",28,"n",{"span":"35min"},"skew",["s"]]',
+    '["rolling",36,"x",{"span":"35min"},"skew",["s"]]',
+    '["rolling",22,"x",{"span":"35min"},"kurt",[]]',
+    '["rolling",22,"n",{"span":"35min"},"kurt",["s"]]',
+    '["rolling",26,"x",{"span":"35min"},"kurt",["s"]]',
+    '["rolling",25,"x",{"span":"35min"},"q0.3",[]]',
+    '["rolling",25,"n",{"span":"35min"},"q0.3",["s"]]',
+    '["rolling",24,"x",{"span":"35min"},"q0.3",["s"]]',
+    '["rolling",32,"x",{"span":"35min"},"iqr",[]]',
+    '["rolling",32,"n",{"span":"35min"},"iqr",["s"]]',
+    '["rollingrank",32,"x",{"span":"35min"},true,[]]',
+    '["rollingrank",32,"n",{"span":"35min"},false,["s"]]',
+    '["rollingrank",35,"x",{"span":"35min"},true,[]]',
+    '["rollingrank",35,"n",{"span":"35min"},false,["s"]]',
+    '["rolling",26,"x",{"expanding":true,"min":1},"sum",[]]',
+    '["rolling",26,"n",{"expanding":true,"min":1},"sum",["s"]]',
+    '["rolling",35,"x",{"expanding":true,"min":1},"sum",["s"]]',
+    '["rolling",27,"x",{"expanding":true,"min":1},"mean",[]]',
+    '["rolling",27,"n",{"expanding":true,"min":1},"mean",["s"]]',
+    '["rolling",28,"x",{"expanding":true,"min":1},"mean",["s"]]',
+    '["rolling",28,"x",{"expanding":true,"min":1},"min",[]]',
+    '["rolling",28,"n",{"expanding":true,"min":1},"min",["s"]]',
+    '["rolling",24,"x",{"expanding":true,"min":1},"min",["s"]]',
+    '["rolling",28,"x",{"expanding":true,"min":1},"max",[]]',
+    '["rolling",28,"n",{"expanding":true,"min":1},"max",["s"]]',
+    '["rolling",27,"x",{"expanding":true,"min":1},"max",["s"]]',
+    '["rolling",27,"x",{"expanding":true,"min":1},"count",[]]',
+    '["rolling",27,"n",{"expanding":true,"min":1},"count",["s"]]',
+    '["rolling",34,"x",{"expanding":true,"min":1},"count",["s"]]',
+    '["rolling",36,"x",{"expanding":true,"min":1},"median",[]]',
+    '["rolling",36,"n",{"expanding":true,"min":1},"median",["s"]]',
+    '["rolling",35,"x",{"expanding":true,"min":1},"median",["s"]]',
+    '["rolling",31,"x",{"expanding":true,"min":1},"std",[]]',
+    '["rolling",31,"n",{"expanding":true,"min":1},"std",["s"]]',
+    '["rolling",30,"x",{"expanding":true,"min":1},"std",["s"]]',
+    '["rolling",36,"x",{"expanding":true,"min":1},"var",[]]',
+    '["rolling",36,"n",{"expanding":true,"min":1},"var",["s"]]',
+    '["rolling",24,"x",{"expanding":true,"min":1},"var",["s"]]',
+    '["rolling",34,"x",{"expanding":true,"min":1},"skew",[]]',
+    '["rolling",34,"n",{"expanding":true,"min":1},"skew",["s"]]',
+    '["rolling",22,"x",{"expanding":true,"min":1},"skew",["s"]]',
+    '["rolling",32,"x",{"expanding":true,"min":1},"kurt",[]]',
+    '["rolling",32,"n",{"expanding":true,"min":1},"kurt",["s"]]',
+    '["rolling",25,"x",{"expanding":true,"min":1},"kurt",["s"]]',
+    '["rolling",35,"x",{"expanding":true,"min":1},"q0.3",[]]',
+    '["rolling",35,"n",{"expanding":true,"min":1},"q0.3",["s"]]',
+    '["rolling",23,"x",{"expanding":true,"min":1},"q0.3",["s"]]',
+    '["rolling",34,"x",{"expanding":true,"min":1},"iqr",[]]',
+    '["rolling",34,"n",{"expanding":true,"min":1},"iqr",["s"]]',
+    '["rollingrank",24,"x",{"expanding":true,"min":1},true,[]]',
+    '["rollingrank",24,"n",{"expanding":true,"min":1},false,["s"]]',
+    '["rollingrank",25,"x",{"expanding":true,"min":1},true,[]]',
+    '["rollingrank",25,"n",{"expanding":true,"min":1},false,["s"]]',
+    '["rollingpair",34,"x","y",{"expanding":true,"min":1},"cov",[]]',
+    '["rollingpair",34,"n","y",{"expanding":true,"min":1},"corr",[]]',
+    '["rollingpair",34,"x","n",{"expanding":true,"min":1},"corr",["s"]]',
+    '["rollingpair",23,"x","y",{"expanding":true,"min":1},"cov",[]]',
+    '["rollingpair",23,"n","y",{"expanding":true,"min":1},"corr",[]]',
+    '["rollingpair",23,"x","n",{"expanding":true,"min":1},"corr",["s"]]',
+    '["rolling",32,"x",{"expanding":true,"min":3},"sum",[]]',
+    '["rolling",32,"n",{"expanding":true,"min":3},"sum",["s"]]',
+    '["rolling",36,"x",{"expanding":true,"min":3},"sum",["s"]]',
+    '["rolling",23,"x",{"expanding":true,"min":3},"mean",[]]',
+    '["rolling",23,"n",{"expanding":true,"min":3},"mean",["s"]]',
+    '["rolling",35,"x",{"expanding":true,"min":3},"mean",["s"]]',
+    '["rolling",29,"x",{"expanding":true,"min":3},"min",[]]',
+    '["rolling",29,"n",{"expanding":true,"min":3},"min",["s"]]',
+    '["rolling",24,"x",{"expanding":true,"min":3},"min",["s"]]',
+    '["rolling",26,"x",{"expanding":true,"min":3},"max",[]]',
+    '["rolling",26,"n",{"expanding":true,"min":3},"max",["s"]]',
+    '["rolling",25,"x",{"expanding":true,"min":3},"max",["s"]]',
+    '["rolling",30,"x",{"expanding":true,"min":3},"count",[]]',
+    '["rolling",30,"n",{"expanding":true,"min":3},"count",["s"]]',
+    '["rolling",33,"x",{"expanding":true,"min":3},"count",["s"]]',
+    '["rolling",24,"x",{"expanding":true,"min":3},"median",[]]',
+    '["rolling",24,"n",{"expanding":true,"min":3},"median",["s"]]',
+    '["rolling",30,"x",{"expanding":true,"min":3},"median",["s"]]',
+    '["rolling",35,"x",{"expanding":true,"min":3},"std",[]]',
+    '["rolling",35,"n",{"expanding":true,"min":3},"std",["s"]]',
+    '["rolling",26,"x",{"expanding":true,"min":3},"std",["s"]]',
+    '["rolling",35,"x",{"expanding":true,"min":3},"var",[]]',
+    '["rolling",35,"n",{"expanding":true,"min":3},"var",["s"]]',
+    '["rolling",27,"x",{"expanding":true,"min":3},"var",["s"]]',
+    '["rolling",28,"x",{"expanding":true,"min":3},"skew",[]]',
+    '["rolling",28,"n",{"expanding":true,"min":3},"skew",["s"]]',
+    '["rolling",23,"x",{"expanding":true,"min":3},"skew",["s"]]',
+    '["rolling",31,"x",{"expanding":true,"min":3},"kurt",[]]',
+    '["rolling",31,"n",{"expanding":true,"min":3},"kurt",["s"]]',
+    '["rolling",28,"x",{"expanding":true,"min":3},"kurt",["s"]]',
+    '["rolling",27,"x",{"expanding":true,"min":3},"q0.3",[]]',
+    '["rolling",27,"n",{"expanding":true,"min":3},"q0.3",["s"]]',
+    '["rolling",28,"x",{"expanding":true,"min":3},"q0.3",["s"]]',
+    '["rolling",36,"x",{"expanding":true,"min":3},"iqr",[]]',
+    '["rolling",36,"n",{"expanding":true,"min":3},"iqr",["s"]]',
+    '["rollingrank",23,"x",{"expanding":true,"min":3},true,[]]',
+    '["rollingrank",23,"n",{"expanding":true,"min":3},false,["s"]]',
+    '["rollingrank",22,"x",{"expanding":true,"min":3},true,[]]',
+    '["rollingrank",22,"n",{"expanding":true,"min":3},false,["s"]]',
+    '["rollingpair",28,"x","y",{"expanding":true,"min":3},"cov",[]]',
+    '["rollingpair",28,"n","y",{"expanding":true,"min":3},"corr",[]]',
+    '["rollingpair",28,"x","n",{"expanding":true,"min":3},"corr",["s"]]',
+    '["rollingpair",25,"x","y",{"expanding":true,"min":3},"cov",[]]',
+    '["rollingpair",25,"n","y",{"expanding":true,"min":3},"corr",[]]',
+    '["rollingpair",25,"x","n",{"expanding":true,"min":3},"corr",["s"]]',
+    '["seasonal",29,"y",2,3,"mean"]',
+    '["seasonal",29,"n",2,3,"max"]',
+    '["seasonal",22,"y",2,3,"mean"]',
+    '["seasonal",22,"n",2,3,"max"]',
+    '["seasonal",23,"y",2,3,"mean"]',
+    '["seasonal",23,"n",2,3,"max"]',
+    '["seasonal",35,"y",3,2,"mean"]',
+    '["seasonal",35,"n",3,2,"max"]',
+    '["seasonal",23,"y",3,2,"mean"]',
+    '["seasonal",23,"n",3,2,"max"]',
+    '["seasonal",26,"y",3,2,"mean"]',
+    '["seasonal",26,"n",3,2,"max"]',
+    '["seasonal",32,"y",1,7,"mean"]',
+    '["seasonal",32,"n",1,7,"max"]',
+    '["seasonal",34,"y",1,7,"mean"]',
+    '["seasonal",34,"n",1,7,"max"]',
+    '["seasonal",30,"y",1,7,"mean"]',
+    '["seasonal",30,"n",1,7,"max"]',
+    '["ewm",35,"x",{"alpha":0.3},"mean",[]]',
+    '["ewm",35,"n",{"alpha":0.3},"mean",[]]',
+    '["ewm",35,"x",{"alpha":0.3},"mean",["s"]]',
+    '["ewm",24,"x",{"alpha":0.3},"mean",[]]',
+    '["ewm",24,"n",{"alpha":0.3},"mean",[]]',
+    '["ewm",24,"x",{"alpha":0.3},"mean",["s"]]',
+    '["ewm",22,"x",{"alpha":0.3},"var",[]]',
+    '["ewm",22,"n",{"alpha":0.3},"var",[]]',
+    '["ewm",22,"x",{"alpha":0.3},"var",["s"]]',
+    '["ewm",31,"x",{"alpha":0.3},"var",[]]',
+    '["ewm",31,"n",{"alpha":0.3},"var",[]]',
+    '["ewm",31,"x",{"alpha":0.3},"var",["s"]]',
+    '["ewm",22,"x",{"alpha":0.3},"std",[]]',
+    '["ewm",22,"n",{"alpha":0.3},"std",[]]',
+    '["ewm",22,"x",{"alpha":0.3},"std",["s"]]',
+    '["ewm",36,"x",{"alpha":0.3},"std",[]]',
+    '["ewm",36,"n",{"alpha":0.3},"std",[]]',
+    '["ewm",36,"x",{"alpha":0.3},"std",["s"]]',
+    '["ewm",36,"x",{"span":5},"mean",[]]',
+    '["ewm",36,"n",{"span":5},"mean",[]]',
+    '["ewm",36,"x",{"span":5},"mean",["s"]]',
+    '["ewm",30,"x",{"span":5},"mean",[]]',
+    '["ewm",30,"n",{"span":5},"mean",[]]',
+    '["ewm",30,"x",{"span":5},"mean",["s"]]',
+    '["ewm",35,"x",{"span":5},"var",[]]',
+    '["ewm",35,"n",{"span":5},"var",[]]',
+    '["ewm",35,"x",{"span":5},"var",["s"]]',
+    '["ewm",26,"x",{"span":5},"var",[]]',
+    '["ewm",26,"n",{"span":5},"var",[]]',
+    '["ewm",26,"x",{"span":5},"var",["s"]]',
+    '["ewm",22,"x",{"span":5},"std",[]]',
+    '["ewm",22,"n",{"span":5},"std",[]]',
+    '["ewm",22,"x",{"span":5},"std",["s"]]',
+    '["ewm",34,"x",{"span":5},"std",[]]',
+    '["ewm",34,"n",{"span":5},"std",[]]',
+    '["ewm",34,"x",{"span":5},"std",["s"]]',
+    '["ewm",28,"x",{"com":1.5},"mean",[]]',
+    '["ewm",28,"n",{"com":1.5},"mean",[]]',
+    '["ewm",28,"x",{"com":1.5},"mean",["s"]]',
+    '["ewm",22,"x",{"com":1.5},"mean",[]]',
+    '["ewm",22,"n",{"com":1.5},"mean",[]]',
+    '["ewm",22,"x",{"com":1.5},"mean",["s"]]',
+    '["ewm",29,"x",{"com":1.5},"var",[]]',
+    '["ewm",29,"n",{"com":1.5},"var",[]]',
+    '["ewm",29,"x",{"com":1.5},"var",["s"]]',
+    '["ewm",33,"x",{"com":1.5},"var",[]]',
+    '["ewm",33,"n",{"com":1.5},"var",[]]',
+    '["ewm",33,"x",{"com":1.5},"var",["s"]]',
+    '["ewm",31,"x",{"com":1.5},"std",[]]',
+    '["ewm",31,"n",{"com":1.5},"std",[]]',
+    '["ewm",31,"x",{"com":1.5},"std",["s"]]',
+    '["ewm",24,"x",{"com":1.5},"std",[]]',
+    '["ewm",24,"n",{"com":1.5},"std",[]]',
+    '["ewm",24,"x",{"com":1.5},"std",["s"]]',
+    '["ewm",25,"x",{"halflife":2},"mean",[]]',
+    '["ewm",25,"n",{"halflife":2},"mean",[]]',
+    '["ewm",25,"x",{"halflife":2},"mean",["s"]]',
+    '["ewm",36,"x",{"halflife":2},"mean",[]]',
+    '["ewm",36,"n",{"halflife":2},"mean",[]]',
+    '["ewm",36,"x",{"halflife":2},"mean",["s"]]',
+    '["ewm",35,"x",{"halflife":2},"var",[]]',
+    '["ewm",35,"n",{"halflife":2},"var",[]]',
+    '["ewm",35,"x",{"halflife":2},"var",["s"]]',
+    '["ewm",25,"x",{"halflife":2},"var",[]]',
+    '["ewm",25,"n",{"halflife":2},"var",[]]',
+    '["ewm",25,"x",{"halflife":2},"var",["s"]]',
+    '["ewm",29,"x",{"halflife":2},"std",[]]',
+    '["ewm",29,"n",{"halflife":2},"std",[]]',
+    '["ewm",29,"x",{"halflife":2},"std",["s"]]',
+    '["ewm",22,"x",{"halflife":2},"std",[]]',
+    '["ewm",22,"n",{"halflife":2},"std",[]]',
+    '["ewm",22,"x",{"halflife":2},"std",["s"]]',
+    '["ewm",35,"x",{"alpha":0.5,"adjust":false},"mean",[]]',
+    '["ewm",35,"n",{"alpha":0.5,"adjust":false},"mean",[]]',
+    '["ewm",35,"x",{"alpha":0.5,"adjust":false},"mean",["s"]]',
+    '["ewm",28,"x",{"alpha":0.5,"adjust":false},"mean",[]]',
+    '["ewm",28,"n",{"alpha":0.5,"adjust":false},"mean",[]]',
+    '["ewm",28,"x",{"alpha":0.5,"adjust":false},"mean",["s"]]',
+    '["ewm",29,"x",{"alpha":0.5,"adjust":false},"var",[]]',
+    '["ewm",29,"n",{"alpha":0.5,"adjust":false},"var",[]]',
+    '["ewm",29,"x",{"alpha":0.5,"adjust":false},"var",["s"]]',
+    '["ewm",30,"x",{"alpha":0.5,"adjust":false},"var",[]]',
+    '["ewm",30,"n",{"alpha":0.5,"adjust":false},"var",[]]',
+    '["ewm",30,"x",{"alpha":0.5,"adjust":false},"var",["s"]]',
+    '["ewm",26,"x",{"alpha":0.5,"adjust":false},"std",[]]',
+    '["ewm",26,"n",{"alpha":0.5,"adjust":false},"std",[]]',
+    '["ewm",26,"x",{"alpha":0.5,"adjust":false},"std",["s"]]',
+    '["ewm",29,"x",{"alpha":0.5,"adjust":false},"std",[]]',
+    '["ewm",29,"n",{"alpha":0.5,"adjust":false},"std",[]]',
+    '["ewm",29,"x",{"alpha":0.5,"adjust":false},"std",["s"]]',
+    '["ewm",26,"x",{"alpha":1.0},"mean",[]]',
+    '["ewm",26,"n",{"alpha":1.0},"mean",[]]',
+    '["ewm",26,"x",{"alpha":1.0},"mean",["s"]]',
+    '["ewm",34,"x",{"alpha":1.0},"mean",[]]',
+    '["ewm",34,"n",{"alpha":1.0},"mean",[]]',
+    '["ewm",34,"x",{"alpha":1.0},"mean",["s"]]',
+    '["ewm",28,"x",{"alpha":1.0},"var",[]]',
+    '["ewm",28,"n",{"alpha":1.0},"var",[]]',
+    '["ewm",28,"x",{"alpha":1.0},"var",["s"]]',
+    '["ewm",29,"x",{"alpha":1.0},"var",[]]',
+    '["ewm",29,"n",{"alpha":1.0},"var",[]]',
+    '["ewm",29,"x",{"alpha":1.0},"var",["s"]]',
+    '["ewm",27,"x",{"alpha":1.0},"std",[]]',
+    '["ewm",27,"n",{"alpha":1.0},"std",[]]',
+    '["ewm",27,"x",{"alpha":1.0},"std",["s"]]',
+    '["ewm",22,"x",{"alpha":1.0},"std",[]]',
+    '["ewm",22,"n",{"alpha":1.0},"std",[]]',
+    '["ewm",22,"x",{"alpha":1.0},"std",["s"]]',
+    '["ewm",31,"x",{"span":3,"ignore_na":true,"min_periods":3},"mean",[]]',
+    '["ewm",31,"n",{"span":3,"ignore_na":true,"min_periods":3},"mean",[]]',
+    '["ewm",31,"x",{"span":3,"ignore_na":true,"min_periods":3},"mean",["s"]]',
+    '["ewm",24,"x",{"span":3,"ignore_na":true,"min_periods":3},"mean",[]]',
+    '["ewm",24,"n",{"span":3,"ignore_na":true,"min_periods":3},"mean",[]]',
+    '["ewm",24,"x",{"span":3,"ignore_na":true,"min_periods":3},"mean",["s"]]',
+    '["ewm",23,"x",{"span":3,"ignore_na":true,"min_periods":3},"var",[]]',
+    '["ewm",23,"n",{"span":3,"ignore_na":true,"min_periods":3},"var",[]]',
+    '["ewm",23,"x",{"span":3,"ignore_na":true,"min_periods":3},"var",["s"]]',
+    '["ewm",31,"x",{"span":3,"ignore_na":true,"min_periods":3},"var",[]]',
+    '["ewm",31,"n",{"span":3,"ignore_na":true,"min_periods":3},"var",[]]',
+    '["ewm",31,"x",{"span":3,"ignore_na":true,"min_periods":3},"var",["s"]]',
+    '["ewm",32,"x",{"span":3,"ignore_na":true,"min_periods":3},"std",[]]',
+    '["ewm",32,"n",{"span":3,"ignore_na":true,"min_periods":3},"std",[]]',
+    '["ewm",32,"x",{"span":3,"ignore_na":true,"min_periods":3},"std",["s"]]',
+    '["ewm",22,"x",{"span":3,"ignore_na":true,"min_periods":3},"std",[]]',
+    '["ewm",22,"n",{"span":3,"ignore_na":true,"min_periods":3},"std",[]]',
+    '["ewm",22,"x",{"span":3,"ignore_na":true,"min_periods":3},"std",["s"]]',
+    '["ewm",28,"x",{"com":0.5,"adjust":false,"ignore_na":true},"mean",[]]',
+    '["ewm",28,"n",{"com":0.5,"adjust":false,"ignore_na":true},"mean",[]]',
+    '["ewm",28,"x",{"com":0.5,"adjust":false,"ignore_na":true},"mean",["s"]]',
+    '["ewm",25,"x",{"com":0.5,"adjust":false,"ignore_na":true},"mean",[]]',
+    '["ewm",25,"n",{"com":0.5,"adjust":false,"ignore_na":true},"mean",[]]',
+    '["ewm",25,"x",{"com":0.5,"adjust":false,"ignore_na":true},"mean",["s"]]',
+    '["ewm",24,"x",{"com":0.5,"adjust":false,"ignore_na":true},"var",[]]',
+    '["ewm",24,"n",{"com":0.5,"adjust":false,"ignore_na":true},"var",[]]',
+    '["ewm",24,"x",{"com":0.5,"adjust":false,"ignore_na":true},"var",["s"]]',
+    '["ewm",35,"x",{"com":0.5,"adjust":false,"ignore_na":true},"var",[]]',
+    '["ewm",35,"n",{"com":0.5,"adjust":false,"ignore_na":true},"var",[]]',
+    '["ewm",35,"x",{"com":0.5,"adjust":false,"ignore_na":true},"var",["s"]]',
+    '["ewm",35,"x",{"com":0.5,"adjust":false,"ignore_na":true},"std",[]]',
+    '["ewm",35,"n",{"com":0.5,"adjust":false,"ignore_na":true},"std",[]]',
+    '["ewm",35,"x",{"com":0.5,"adjust":false,"ignore_na":true},"std",["s"]]',
+    '["ewm",36,"x",{"com":0.5,"adjust":false,"ignore_na":true},"std",[]]',
+    '["ewm",36,"n",{"com":0.5,"adjust":false,"ignore_na":true},"std",[]]',
+    '["ewm",36,"x",{"com":0.5,"adjust":false,"ignore_na":true},"std",["s"]]',
+    '["daterange","2023-12-31",5,"B"]',
+    '["daterange","2024-02-29",5,"B"]',
+    '["daterange","1969-11-29 06:30",5,"B"]',
+    '["daterange","2023-01-14","2023-04-01","B"]',
+    '["daterange","2023-12-31",5,"W"]',
+    '["daterange","2024-02-29",5,"W"]',
+    '["daterange","1969-11-29 06:30",5,"W"]',
+    '["daterange","2023-01-14","2023-04-01","W"]',
+    '["daterange","2023-12-31",5,"W-WED"]',
+    '["daterange","2024-02-29",5,"W-WED"]',
+    '["daterange","1969-11-29 06:30",5,"W-WED"]',
+    '["daterange","2023-01-14","2023-04-01","W-WED"]',
+    '["daterange","2023-12-31",5,"W-MON"]',
+    '["daterange","2024-02-29",5,"W-MON"]',
+    '["daterange","1969-11-29 06:30",5,"W-MON"]',
+    '["daterange","2023-01-14","2023-04-01","W-MON"]',
+    '["daterange","2023-12-31",5,"MS"]',
+    '["daterange","2024-02-29",5,"MS"]',
+    '["daterange","1969-11-29 06:30",5,"MS"]',
+    '["daterange","2023-01-14","2023-04-01","MS"]',
+    '["daterange","2023-12-31",5,"ME"]',
+    '["daterange","2024-02-29",5,"ME"]',
+    '["daterange","1969-11-29 06:30",5,"ME"]',
+    '["daterange","2023-01-14","2023-04-01","ME"]',
+    '["daterange","2023-12-31",5,"QS"]',
+    '["daterange","2024-02-29",5,"QS"]',
+    '["daterange","1969-11-29 06:30",5,"QS"]',
+    '["daterange","2023-01-14","2023-04-01","QS"]',
+    '["daterange","2023-12-31",5,"QE"]',
+    '["daterange","2024-02-29",5,"QE"]',
+    '["daterange","1969-11-29 06:30",5,"QE"]',
+    '["daterange","2023-01-14","2023-04-01","QE"]',
+    '["daterange","2023-12-31",5,"YS"]',
+    '["daterange","2024-02-29",5,"YS"]',
+    '["daterange","1969-11-29 06:30",5,"YS"]',
+    '["daterange","2023-01-14","2023-04-01","YS"]',
+    '["daterange","2023-12-31",5,"YE"]',
+    '["daterange","2024-02-29",5,"YE"]',
+    '["daterange","1969-11-29 06:30",5,"YE"]',
+    '["daterange","2023-01-14","2023-04-01","YE"]',
+    '["daterange","2023-12-31",5,"D"]',
+    '["daterange","2024-02-29",5,"D"]',
+    '["daterange","1969-11-29 06:30",5,"D"]',
+    '["daterange","2023-01-14","2023-04-01","D"]',
+    '["daterange","2023-12-31",5,"3D"]',
+    '["daterange","2024-02-29",5,"3D"]',
+    '["daterange","1969-11-29 06:30",5,"3D"]',
+    '["daterange","2023-01-14","2023-04-01","3D"]',
+    '["daterange","2023-12-31",5,"2B"]',
+    '["daterange","2024-02-29",5,"2B"]',
+    '["daterange","1969-11-29 06:30",5,"2B"]',
+    '["daterange","2023-01-14","2023-04-01","2B"]',
+    '["daterange","2023-12-31",5,"2W"]',
+    '["daterange","2024-02-29",5,"2W"]',
+    '["daterange","1969-11-29 06:30",5,"2W"]',
+    '["daterange","2023-01-14","2023-04-01","2W"]',
+    '["daterange","2023-12-31",5,"3MS"]',
+    '["daterange","2024-02-29",5,"3MS"]',
+    '["daterange","1969-11-29 06:30",5,"3MS"]',
+    '["daterange","2023-01-14","2023-04-01","3MS"]',
+    '["daterange","2023-12-31",5,"2ME"]',
+    '["daterange","2024-02-29",5,"2ME"]',
+    '["daterange","1969-11-29 06:30",5,"2ME"]',
+    '["daterange","2023-01-14","2023-04-01","2ME"]',
+    '["daterange","2023-12-31",5,"2QE"]',
+    '["daterange","2024-02-29",5,"2QE"]',
+    '["daterange","1969-11-29 06:30",5,"2QE"]',
+    '["daterange","2023-01-14","2023-04-01","2QE"]',
+    '["daterange","2023-12-31",5,"2YS"]',
+    '["daterange","2024-02-29",5,"2YS"]',
+    '["daterange","1969-11-29 06:30",5,"2YS"]',
+    '["daterange","2023-01-14","2023-04-01","2YS"]',
+    '["daterange","2024-03-01 05:00","2024-03-01 12:00","90min"]',
+    '["daterange","2024-03-01 05:00","2024-03-01 07:15","h"]',
+    '["daterange","2024-03-01 05:00","2024-03-01 05:01","30s"]',
+    '["daterange","2024-03-01 05:00","2024-03-01 05:00:01","250ms"]',
+    '["daterange","2024-03-02","2024-03-01","D"]',
+    '["daterange","2024-03-02",0,"ME"]',
+    '["floordates",23,"D"]',
+    '["floordates",30,"D"]',
+    '["floordates",29,"D"]',
+    '["floordates",25,"h"]',
+    '["floordates",33,"h"]',
+    '["floordates",26,"h"]',
+    '["floordates",27,"15min"]',
+    '["floordates",31,"15min"]',
+    '["floordates",23,"15min"]',
+    '["floordates",33,"7D"]',
+    '["floordates",32,"7D"]',
+    '["floordates",35,"7D"]',
+    '["floordates",28,"10s"]',
+    '["floordates",27,"10s"]',
+    '["floordates",23,"10s"]',
+    '["floordates",27,"W"]',
+    '["floordates",25,"W"]',
+    '["floordates",34,"W"]',
+    '["floordates",26,"W-WED"]',
+    '["floordates",24,"W-WED"]',
+    '["floordates",32,"W-WED"]',
+    '["floordates",28,"ME"]',
+    '["floordates",27,"ME"]',
+    '["floordates",25,"ME"]',
+    '["floordates",36,"QE"]',
+    '["floordates",28,"QE"]',
+    '["floordates",27,"QE"]',
+    '["floordates",29,"YE"]',
+    '["floordates",34,"YE"]',
+    '["floordates",36,"YE"]',
+    '["addtime",27,"3D"]',
+    '["addtime",27,"-90min"]',
+    '["addtime",23,"3D"]',
+    '["addtime",23,"-90min"]',
+    '["addtime",28,"3D"]',
+    '["addtime",28,"-90min"]',
+    '["resample",31,"B",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null,' +
+    'null]',
+    '["resample",33,"B",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null,' +
+    'null]',
+    '["resample",35,"B",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null,' +
+    'null]',
+    '["resample",28,"B",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",33,"B",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",23,"W",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null,' +
+    'null]',
+    '["resample",24,"W",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null,' +
+    'null]',
+    '["resample",30,"W",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null,' +
+    'null]',
+    '["resample",32,"W",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",24,"W",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",36,"W-WED",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],n' +
+    'ull,null]',
+    '["resample",22,"W-WED",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],n' +
+    'ull,null]',
+    '["resample",25,"W-WED",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],n' +
+    'ull,null]',
+    '["resample",24,"W-WED",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",35,"W-WED",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",28,"W-MON",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],n' +
+    'ull,null]',
+    '["resample",31,"W-MON",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],n' +
+    'ull,null]',
+    '["resample",22,"W-MON",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],n' +
+    'ull,null]',
+    '["resample",32,"W-MON",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",23,"W-MON",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",33,"MS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",31,"MS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",23,"MS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",32,"MS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",25,"MS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",30,"ME",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",28,"ME",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",25,"ME",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",31,"ME",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",32,"ME",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",30,"QS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",35,"QS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",32,"QS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",30,"QS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",33,"QS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",22,"QE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",33,"QE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",31,"QE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",28,"QE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",23,"QE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",23,"YS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",31,"YS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",28,"YS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",25,"YS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",23,"YS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",36,"YE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",22,"YE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",31,"YE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",23,"YE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",33,"YE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",24,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null,' +
+    'null]',
+    '["resample",35,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null,' +
+    'null]',
+    '["resample",25,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null,' +
+    'null]',
+    '["resample",36,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",22,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",35,"2D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",24,"2D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",22,"2D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",22,"2D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",24,"2D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",32,"5D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",31,"5D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",35,"5D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",24,"5D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",30,"5D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",30,"2B",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",31,"2B",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",25,"2B",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",36,"2B",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",31,"2B",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",36,"2W",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",22,"2W",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",25,"2W",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],null' +
+    ',null]',
+    '["resample",35,"2W",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",28,"2W",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",25,"3MS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],nul' +
+    'l,null]',
+    '["resample",24,"3MS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],nul' +
+    'l,null]',
+    '["resample",31,"3MS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],nul' +
+    'l,null]',
+    '["resample",24,"3MS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",22,"3MS",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",23,"2ME",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],nul' +
+    'l,null]',
+    '["resample",31,"2ME",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],nul' +
+    'l,null]',
+    '["resample",32,"2ME",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],nul' +
+    'l,null]',
+    '["resample",22,"2ME",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",30,"2ME",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",33,"2QE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],nul' +
+    'l,null]',
+    '["resample",24,"2QE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],nul' +
+    'l,null]',
+    '["resample",31,"2QE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"],["s","first","s1"]],[],nul' +
+    'l,null]',
+    '["resample",35,"2QE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",24,"2QE",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"],["n","max","top"],["x","sum","total"],["x","last","last"],["y","std","dev"]],["s"],null,null]',
+    '["resample",29,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,null]',
+    '["resample",22,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,null]',
+    '["resample",26,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],null,null]',
+    '["resample",22,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,"right"]',
+    '["resample",34,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,"right"]',
+    '["resample",26,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],null,"right"]',
+    '["resample",29,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right",null]',
+    '["resample",34,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right",null]',
+    '["resample",29,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"right",null]',
+    '["resample",27,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right","right"]',
+    '["resample",29,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right","right"]',
+    '["resample",29,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"right","right"]',
+    '["resample",27,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left",null]',
+    '["resample",34,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left",null]',
+    '["resample",27,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"left",null]',
+    '["resample",34,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left","right"]',
+    '["resample",27,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left","right"]',
+    '["resample",34,"h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"left","right"]',
+    '["ohlc",27,"h"]',
+    '["ohlc",26,"h"]',
+    '["resample",27,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,null]',
+    '["resample",34,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,null]',
+    '["resample",27,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],null,null]',
+    '["resample",26,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,"right"]',
+    '["resample",34,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,"right"]',
+    '["resample",27,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],null,"right"]',
+    '["resample",29,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right",null]',
+    '["resample",27,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right",null]',
+    '["resample",22,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"right",null]',
+    '["resample",29,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right","right"]',
+    '["resample",34,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right","right"]',
+    '["resample",27,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"right","right"]',
+    '["resample",29,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left",null]',
+    '["resample",26,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left",null]',
+    '["resample",34,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"left",null]',
+    '["resample",26,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left","right"]',
+    '["resample",22,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left","right"]',
+    '["resample",34,"90min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"left","right"]',
+    '["ohlc",27,"90min"]',
+    '["ohlc",26,"90min"]',
+    '["resample",27,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,null]',
+    '["resample",29,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,null]',
+    '["resample",26,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],null,null]',
+    '["resample",22,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,"right"]',
+    '["resample",34,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,"right"]',
+    '["resample",26,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],null,"right"]',
+    '["resample",34,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right",null]',
+    '["resample",29,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right",null]',
+    '["resample",22,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"right",null]',
+    '["resample",29,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right","right"]',
+    '["resample",22,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right","right"]',
+    '["resample",22,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"right","right"]',
+    '["resample",34,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left",null]',
+    '["resample",26,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left",null]',
+    '["resample",22,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"left",null]',
+    '["resample",22,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left","right"]',
+    '["resample",29,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left","right"]',
+    '["resample",22,"7h",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"left","right"]',
+    '["ohlc",27,"7h"]',
+    '["ohlc",22,"7h"]',
+    '["resample",26,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,null]',
+    '["resample",34,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,null]',
+    '["resample",27,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],null,null]',
+    '["resample",34,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,"right"]',
+    '["resample",29,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,"right"]',
+    '["resample",27,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],null,"right"]',
+    '["resample",22,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right",null]',
+    '["resample",26,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right",null]',
+    '["resample",27,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"right",null]',
+    '["resample",29,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right","right"]',
+    '["resample",22,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right","right"]',
+    '["resample",34,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"right","right"]',
+    '["resample",29,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left",null]',
+    '["resample",22,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left",null]',
+    '["resample",26,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"left",null]',
+    '["resample",22,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left","right"]',
+    '["resample",29,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left","right"]',
+    '["resample",22,"D",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"left","right"]',
+    '["ohlc",26,"D"]',
+    '["ohlc",34,"D"]',
+    '["resample",34,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,null]',
+    '["resample",27,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,null]',
+    '["resample",26,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],null,null]',
+    '["resample",29,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,"right"]',
+    '["resample",22,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],null,"right"]',
+    '["resample",34,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],null,"right"]',
+    '["resample",26,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right",null]',
+    '["resample",27,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right",null]',
+    '["resample",22,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"right",null]',
+    '["resample",29,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right","right"]',
+    '["resample",22,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"right","right"]',
+    '["resample",26,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"right","right"]',
+    '["resample",22,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left",null]',
+    '["resample",27,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left",null]',
+    '["resample",34,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"left",null]',
+    '["resample",26,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left","right"]',
+    '["resample",29,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"],["x","size","rows"]],[],"left","right"]',
+    '["resample",22,"45min",[["x","mean","avg"],["n","sum","n"],["x","count","seen"]],["s"],"left","right"]',
+    '["ohlc",22,"45min"]',
+    '["ohlc",27,"45min"]',
+    '["asfreq",22,"D"]',
+    '["asfreq",23,"D"]',
+    '["asfreq",24,"D"]',
+    '["asfreq",25,"D"]',
+    '["asfreq",28,"D"]',
+    '["asfreq",30,"D"]',
+    '["asfreq",31,"D"]',
+    '["asfreq",22,"2D"]',
+    '["asfreq",23,"2D"]',
+    '["asfreq",24,"2D"]',
+    '["asfreq",25,"2D"]',
+    '["asfreq",28,"2D"]',
+    '["asfreq",30,"2D"]',
+    '["asfreq",31,"2D"]',
+    '["asfreq",22,"B"]',
+    '["asfreq",23,"B"]',
+    '["asfreq",24,"B"]',
+    '["asfreq",25,"B"]',
+    '["asfreq",28,"B"]',
+    '["asfreq",30,"B"]',
+    '["asfreq",31,"B"]',
+    '["asfreq",22,"W"]',
+    '["asfreq",23,"W"]',
+    '["asfreq",24,"W"]',
+    '["asfreq",25,"W"]',
+    '["asfreq",28,"W"]',
+    '["asfreq",30,"W"]',
+    '["asfreq",31,"W"]',
+    '["asfreq",22,"ME"]',
+    '["asfreq",23,"ME"]',
+    '["asfreq",24,"ME"]',
+    '["asfreq",25,"ME"]',
+    '["asfreq",28,"ME"]',
+    '["asfreq",30,"ME"]',
+    '["asfreq",31,"ME"]',
+    '["asfreq",22,"MS"]',
+    '["asfreq",23,"MS"]',
+    '["asfreq",24,"MS"]',
+    '["asfreq",25,"MS"]',
+    '["asfreq",28,"MS"]',
+    '["asfreq",30,"MS"]',
+    '["asfreq",31,"MS"]',
+    '["asfreq",22,"h"]',
+    '["asfreq",22,"30min"]',
+    '["asfreq",26,"h"]',
+    '["asfreq",26,"30min"]',
+    '["asfreq",27,"h"]',
+    '["asfreq",27,"30min"]',
+    '["asfreq",29,"h"]',
+    '["asfreq",29,"30min"]',
+    '["asfreq",32,"D"]',
+    '["asfreq",33,"D"]',
+    '["asfreq",34,"D"]',
+    '["asfreq",35,"D"]',
+    '["asfreq",36,"D"]',
+    '["interpolate",23,"x","linear",[]]',
+    '["interpolate",26,"x","linear",[]]',
+    '["interpolate",28,"x","linear",[]]',
+    '["interpolate",27,"x","linear",[]]',
+    '["interpolate",22,"x","linear",[]]',
+    '["interpolate",31,"x","linear",[]]',
+    '["interpolate",24,"x","linear",[]]',
+    '["interpolate",30,"x","linear",[]]',
+    '["interpolate",23,"x","linear",["s"]]',
+    '["interpolate",30,"x","linear",["s"]]',
+    '["interpolate",28,"x","linear",["s"]]',
+    '["interpolate",33,"x","linear",["s"]]',
+    '["interpolate",27,"x","linear",["s"]]',
+    '["interpolate",36,"x","linear",["s"]]',
+    '["interpolate",24,"x","linear",["s"]]',
+    '["interpolate",25,"x","linear",["s"]]',
+    '["interpolate",23,"x","nearest",[]]',
+    '["interpolate",35,"x","nearest",[]]',
+    '["interpolate",25,"x","nearest",[]]',
+    '["interpolate",28,"x","nearest",[]]',
+    '["interpolate",27,"x","nearest",[]]',
+    '["interpolate",31,"x","nearest",[]]',
+    '["interpolate",36,"x","nearest",[]]',
+    '["interpolate",32,"x","nearest",[]]',
+    '["interpolate",35,"x","cubicspline",[]]',
+    '["interpolate",32,"x","cubicspline",[]]',
+    '["interpolate",23,"x","cubicspline",[]]',
+    '["interpolate",27,"x","cubicspline",[]]',
+    '["interpolate",22,"x","cubicspline",[]]',
+    '["interpolate",34,"x","cubicspline",[]]',
+    '["interpolate",26,"x","cubicspline",[]]',
+    '["interpolate",29,"x","cubicspline",[]]',
+    '["interpolate",28,"x","time",[]]',
+    '["interpolate",25,"x","time",[]]',
+    '["interpolate",27,"x","time",[]]',
+    '["interpolate",30,"x","time",[]]',
+    '["interpolate",29,"x","time",[]]',
+    '["interpolate",36,"x","time",[]]',
+    '["interpolate",31,"x","time",[]]',
+    '["interpolate",33,"x","time",[]]',
+    '["interpolate",36,"x","time",["s"]]',
+    '["interpolate",22,"x","time",["s"]]',
+    '["interpolate",35,"x","time",["s"]]',
+    '["interpolate",27,"x","time",["s"]]',
+    '["interpolate",29,"x","time",["s"]]',
+    '["interpolate",33,"x","time",["s"]]',
+    '["interpolate",25,"x","time",["s"]]',
+    '["interpolate",34,"x","time",["s"]]',
+    '["mergeasof",34,34,[],"backward","",true]',
+    '["mergeasof",31,32,[],"backward","",true]',
+    '["mergeasof",27,23,["s"],"backward","",true]',
+    '["mergeasof",33,33,[],"backward","",false]',
+    '["mergeasof",23,24,[],"backward","",false]',
+    '["mergeasof",28,35,["s"],"backward","",false]',
+    '["mergeasof",31,31,[],"backward","1D",true]',
+    '["mergeasof",32,31,[],"backward","1D",true]',
+    '["mergeasof",22,28,["s"],"backward","1D",true]',
+    '["mergeasof",31,31,[],"backward","1D",false]',
+    '["mergeasof",28,30,[],"backward","1D",false]',
+    '["mergeasof",22,31,["s"],"backward","1D",false]',
+    '["mergeasof",30,30,[],"backward","20min",true]',
+    '["mergeasof",36,27,[],"backward","20min",true]',
+    '["mergeasof",32,33,["s"],"backward","20min",true]',
+    '["mergeasof",28,28,[],"backward","20min",false]',
+    '["mergeasof",28,33,[],"backward","20min",false]',
+    '["mergeasof",23,26,["s"],"backward","20min",false]',
+    '["mergeasof",34,34,[],"forward","",true]',
+    '["mergeasof",35,24,[],"forward","",true]',
+    '["mergeasof",36,24,["s"],"forward","",true]',
+    '["mergeasof",30,30,[],"forward","",false]',
+    '["mergeasof",33,35,[],"forward","",false]',
+    '["mergeasof",23,30,["s"],"forward","",false]',
+    '["mergeasof",31,31,[],"forward","1D",true]',
+    '["mergeasof",22,31,[],"forward","1D",true]',
+    '["mergeasof",33,25,["s"],"forward","1D",true]',
+    '["mergeasof",27,27,[],"forward","1D",false]',
+    '["mergeasof",23,24,[],"forward","1D",false]',
+    '["mergeasof",23,24,["s"],"forward","1D",false]',
+    '["mergeasof",30,30,[],"forward","20min",true]',
+    '["mergeasof",23,31,[],"forward","20min",true]',
+    '["mergeasof",29,31,["s"],"forward","20min",true]',
+    '["mergeasof",28,28,[],"forward","20min",false]',
+    '["mergeasof",32,34,[],"forward","20min",false]',
+    '["mergeasof",24,36,["s"],"forward","20min",false]',
+    '["mergeasof",34,34,[],"nearest","",true]',
+    '["mergeasof",35,33,[],"nearest","",true]',
+    '["mergeasof",22,28,["s"],"nearest","",true]',
+    '["mergeasof",34,34,[],"nearest","",false]',
+    '["mergeasof",36,30,[],"nearest","",false]',
+    '["mergeasof",32,24,["s"],"nearest","",false]',
+    '["mergeasof",25,25,[],"nearest","1D",true]',
+    '["mergeasof",30,28,[],"nearest","1D",true]',
+    '["mergeasof",33,25,["s"],"nearest","1D",true]',
+    '["mergeasof",27,27,[],"nearest","1D",false]',
+    '["mergeasof",28,22,[],"nearest","1D",false]',
+    '["mergeasof",36,28,["s"],"nearest","1D",false]',
+    '["mergeasof",34,34,[],"nearest","20min",true]',
+    '["mergeasof",33,27,[],"nearest","20min",true]',
+    '["mergeasof",36,30,["s"],"nearest","20min",true]',
+    '["mergeasof",33,33,[],"nearest","20min",false]',
+    '["mergeasof",25,34,[],"nearest","20min",false]',
+    '["mergeasof",25,33,["s"],"nearest","20min",false]'
   );
-  TablesExpected: array[0..1803] of string = (
+  TablesExpected: array[0..3378] of string = (
     '[["i","int",[1]],["g","text",["u"]],["h","text",["ab"]],["k","int",[-2]],["x","float",[0.5]],["y","float",[1.321118]],["b","bool",[true]],["d","date",["2024-02-29"]],["e","date",["2023-09-28 16:34:02"' +
     ']]]',
     '[["i","int",[1,2]],["g","text",["u","u"]],["h","text",["ab","x,y"]],["k","int",[5,-3]],["x","float",[0.5,7.75]],["y","float",[-49.7253513,47.024107]],["b","bool",[false,false]],["d","date",["2024-02-2' +
@@ -4301,5 +5970,3932 @@ const
     '[["r","text",["y,b,d\n12.8001,True,2024-02-29\n-28.6999,True,1969-11-08\n1.12226304,False,1969-09-03\n43.200100000000006,True,2024-08-25\n-10.892900000000001,False,2024-03-18\n-45.9999,False,\n18.9491' +
     ',False,\n"]]]',
     '[["r","text",["e,k\n2023-08-05 16:05:33,5\n2023-08-24 16:21:52,0\n2023-01-22 04:04:38,-1\n2023-07-21 01:59:40,0\n2023-03-26 03:36:28,3\n2024-03-12 10:13:29,-3\n1999-09-11 11:11:30,0\n"]]]',
-    '[["r","text",["h\nab\nbq\na b\n'#195#137't'#195#169'\n\"say \"\"hi\"\"\"\n\"\"\n\"\"\n"]]]'
+    '[["r","text",["h\nab\nbq\na b\n'#195#137't'#195#169'\n\"say \"\"hi\"\"\"\n\"\"\n\"\"\n"]]]',
+    '[["r","float",[2.5,15.875,37.75,36.375,28.75,32.375,34.25,34.5,16.875,25.125,null,4.5,4.5,11.875,12.625,16.125,21.625]]]',
+    '[["r","int",[0,-1,-1,7,9,1,2,6,-1,7,2,2,6,3,8,-2,8]]]',
+    '[["r","date",["2000-01-08","2000-01-13","2000-01-18","2000-01-20","2000-01-21","2000-01-22","2000-01-27","2000-02-01","2000-02-06","2000-02-07","2000-02-09","2000-02-10","2000-02-11","2000-02-12","200' +
+    '0-02-13","2000-02-18","2000-02-23"]]]',
+    '[["r","text",["p","q","p","q","q","q","p","p","p",null,"q","q","q","p","p","q","p"]]]',
+    '[["r","float",[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,null,0.0,0.0,0.0,0.0,0.0,0.0]]]',
+    '[["r","float",[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]]',
+    '[["r","float",[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]]',
+    '[["r","float",[null,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]]',
+    '[["r","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]]]',
+    '[["r","int",[-2,6,6,6,-4,1,-2,3,5]]]',
+    '[["r","date",["2023-01-03","2023-02-02","2023-04-03","2023-05-03","2023-06-02","2023-07-02","2023-11-29","2023-12-29","2024-05-27"]]]',
+    '[["r","text",["p",null,"p","q","q","p","p","p","p"]]]',
+    '[["r","float",[0.0,null,0.0,0.0,0.0,0.0,0.0,0.0,null]]]',
+    '[["r","float",[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]]',
+    '[["r","float",[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]]',
+    '[["r","float",[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]]',
+    '[["r","float",[2.5]]]',
+    '[["r","int",[5]]]',
+    '[["r","date",["2000-05-25"]]]',
+    '[["r","text",["p"]]]',
+    '[["r","float",[0.0]]]',
+    '[["r","float",[0.0]]]',
+    '[["r","float",[0.0]]]',
+    '[["r","float",[0.0]]]',
+    '[["r","float",[null,2.5,35.875,29.875,29.375,null,5.375,26.375,null,21.625,null,null,35.125,25.75,9.625,null,null,27.0]]]',
+    '[["r","float",[null,-3.0,7.0,-2.0,2.0,1.0,-3.0,-3.0,0.0,-2.0,-3.0,-1.0,6.0,1.0,5.0,4.0,-1.0,-1.0]]]',
+    '[["r","date",[null,"2024-08-16","2024-08-16","2024-09-20","2024-09-27","2024-10-11","2024-10-25","2024-11-29","2024-12-06","2024-12-20","2025-01-03","2025-01-03","2025-01-10","2025-01-24","2025-01-31"' +
+    ',"2025-01-31","2025-01-31","2025-03-07"]]]',
+    '[["r","text",[null,"p","p","q","q",null,null,"q","p","p","p","q","q","q","q","q","p","p"]]]',
+    '[["r","float",[null,33.375,-6.0,-0.5,null,null,21.0,null,null,null,null,null,-9.375,-16.125,null,null,null,null]]]',
+    '[["r","float",[null,10.0,-9.0,4.0,-1.0,-4.0,0.0,3.0,-2.0,-1.0,2.0,7.0,-5.0,4.0,-1.0,-5.0,0.0,-3.0]]]',
+    '[["r","float",[null,0.2183098591549295,-0.5144508670520231,-1.7261904761904763,-2.0491803278688527,1.78125,-0.6067415730337078,-0.7857142857142857,11.333333333333334,-0.1567567567567567,0.506410256410' +
+    '2564,-0.051063829787234005,-0.21973094170403584,-1.3505747126436782,-3.2950819672131146,-1.0,"inf",0.07200000000000006]]]',
+    '[["r","float",[null,-3.3333333333333335,-1.2857142857142856,-2.0,-0.5,-4.0,0.0,-1.0,"-inf",0.5,-0.6666666666666667,-7.0,-0.8333333333333334,4.0,-0.19999999999999996,-1.25,0.0,3.0]]]',
+    '[["r","float",[null,2.5,5.0,null,37.875,9.125,12.75,7.375,24.75,null,12.25,12.0]]]',
+    '[["r","float",[null,-2.0,9.0,-1.0,8.0,4.0,9.0,0.0,8.0,7.0,5.0,4.0]]]',
+    '[["r","date",[null,"2000-05-18","2000-05-19","2000-05-20","2000-05-22","2000-05-23","2000-05-24","2000-05-25","2000-05-26","2000-05-31","2000-06-05","2000-06-07"]]]',
+    '[["r","text",[null,"p","q","p","p","q","p","p","p",null,"q","q"]]]',
+    '[["r","float",[null,2.5,null,null,-28.75,3.625,-5.375,17.375,null,null,-0.25,5.375]]]',
+    '[["r","float",[null,11.0,-10.0,9.0,-4.0,5.0,-9.0,8.0,-1.0,-2.0,-1.0,-7.0]]]',
+    '[["r","float",[null,-0.23958333333333337,0.34246575342465757,0.7551020408163265,0.01744186046511631,-0.6799999999999999,-1.6964285714285714,-1.564102564102564,5.2727272727272725,-0.6014492753623188,1.' +
+    '0727272727272728,-0.14912280701754388]]]',
+    '[["r","float",[null,-5.5,-1.1111111111111112,-9.0,-0.5,1.25,-1.0,"inf",-0.125,-0.2857142857142857,-0.19999999999999996,-1.75]]]',
+    '[["r","float",[null,2.5,7.875,null,27.625,38.0,10.875,37.375,36.75,13.75,10.5,null,null,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25,7.0]]]',
+    '[["r","float",[null,3.0,1.0,-3.0,6.0,4.0,9.0,6.0,-1.0,-3.0,-1.0,8.0,6.0,3.0,-2.0,1.0,-4.0,1.0,8.0,-3.0,5.0,-4.0,5.0,-2.0,0.0]]]',
+    '[["r","date",[null,"2023-09-15 07:41:30","2023-09-15 08:16:30","2023-09-15 08:23:30","2023-09-15 08:37:30","2023-09-15 08:37:30","2023-09-15 08:44:30","2023-09-15 09:19:30","2023-09-15 09:26:30","2023' +
+    '-09-15 09:26:30","2023-09-15 09:26:30","2023-09-15 09:26:30","2023-09-15 09:33:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:47:30","2023-09-15 09:54:30","2023-0' +
+    '9-15 10:08:30","2023-09-15 10:22:30","2023-09-15 10:29:30","2023-09-15 10:36:30","2023-09-15 11:11:30","2023-09-15 11:25:30","2023-09-15 11:32:30"]]]',
+    '[["r","text",[null,"p","p","p","p","p","q","p","p","p","p","p","p","q","p","p","q","q","q","p","q","p","p","q","q"]]]',
+    '[["r","float",[null,5.375,null,null,10.375,-27.125,26.5,-0.625,-23.0,-3.25,null,null,null,8.0,1.5,-19.0,15.75,-29.25,11.0,-11.375,-2.0,25.75,-24.375,3.75,-4.125]]]',
+    '[["r","float",[null,-2.0,-4.0,9.0,-2.0,5.0,-3.0,-7.0,-2.0,2.0,9.0,-2.0,-3.0,-5.0,3.0,-5.0,5.0,7.0,-11.0,8.0,-9.0,9.0,-7.0,2.0,1.0]]]',
+    '[["r","float",[null,-0.3733333333333333,-0.21276595744680848,0.28828828828828823,-1.104895104895105,1.9333333333333331,-0.6363636363636364,-7.4375,-1.679611650485437,-2.571428571428571,0.1818181818181' +
+    '8188,-0.007692307692307665,0.8604651162790697,-0.9666666666666667,-8.375,-1.8813559322033897,-1.9615384615384617,-1.42,5.714285714285714,0.198581560283688,0.06508875739644981,-1.2,-4.583333333333334,-' +
+    '0.5968992248062015,2.730769230769231]]]',
+    '[["r","float",[null,-0.6666666666666667,-4.0,-3.0,-0.33333333333333337,1.25,-0.33333333333333337,-1.1666666666666667,2.0,-0.6666666666666667,-9.0,-0.25,-0.5,-1.6666666666666665,-1.5,-5.0,-1.25,7.0,-1.' +
+    '375,-2.666666666666667,-1.8,-2.25,-1.4,-1.0,"inf"]]]',
+    '[["r","float",[null,null,2.5,35.875,29.875,29.375,null,5.375,26.375,null,21.625,null,null,35.125,25.75,9.625,null,null]]]',
+    '[["r","float",[null,null,-3.0,7.0,-2.0,2.0,1.0,-3.0,-3.0,0.0,-2.0,-3.0,-1.0,6.0,1.0,5.0,4.0,-1.0]]]',
+    '[["r","date",[null,null,"2024-08-16","2024-08-16","2024-09-20","2024-09-27","2024-10-11","2024-10-25","2024-11-29","2024-12-06","2024-12-20","2025-01-03","2025-01-03","2025-01-10","2025-01-24","2025-0' +
+    '1-31","2025-01-31","2025-01-31"]]]',
+    '[["r","text",[null,null,"p","p","q","q",null,null,"q","p","p","p","q","q","q","q","q","p"]]]',
+    '[["r","float",[null,null,27.375,-6.5,null,-24.0,null,null,-4.75,null,null,null,null,-25.5,null,null,null,null]]]',
+    '[["r","float",[null,null,1.0,-5.0,3.0,-5.0,-4.0,3.0,1.0,-3.0,1.0,9.0,2.0,-1.0,3.0,-6.0,-5.0,-3.0]]]',
+    '[["r","float",[null,null,-0.4084507042253521,-1.352601156069364,-0.23809523809523814,-3.918032786885246,0.09375,-0.9157303370786517,1.6428571428571428,9.4,0.2702702702702702,0.4294871794871795,-0.2595' +
+    '744680851064,-1.273542600896861,-0.1954022988505747,-1.0,-0.1071428571428571,"inf"]]]',
+    '[["r","float",[null,null,-0.33333333333333337,-0.7142857142857143,-1.5,-2.5,-4.0,-1.0,-0.33333333333333337,"-inf",-0.5,-3.0,-2.0,-0.16666666666666663,3.0,-1.2,-1.25,3.0]]]',
+    '[["r","float",[null,null,2.5,22.875,18.25,15.5,null,19.625]]]',
+    '[["r","float",[null,null,7.0,6.0,-2.0,-4.0,2.0,7.0]]]',
+    '[["r","date",[null,null,"2023-02-09","2023-04-25","2023-09-22","2023-12-06","2024-02-19","2024-05-04"]]]',
+    '[["r","text",[null,null,"p","p","q","p","p","q"]]]',
+    '[["r","float",[null,null,15.75,-7.375,null,4.125,null,14.375]]]',
+    '[["r","float",[null,null,-9.0,-10.0,4.0,11.0,0.0,1.0]]]',
+    '[["r","float",[null,null,-8.333333333333332,-0.4035087719298246,0.4025974025974026,-1.1372549019607843,-0.6111111111111112,-3.0714285714285716]]]',
+    '[["r","float",[null,null,-1.2857142857142856,-1.6666666666666665,-2.0,-2.75,0.0,0.1428571428571428]]]',
+    '[["r","float",[null,null,2.5,7.875,null,27.625,38.0,10.875,37.375,36.75,13.75,10.5,null,null,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25]]]',
+    '[["r","float",[null,null,3.0,1.0,-3.0,6.0,4.0,9.0,6.0,-1.0,-3.0,-1.0,8.0,6.0,3.0,-2.0,1.0,-4.0,1.0,8.0,-3.0,5.0,-4.0,5.0,-2.0]]]',
+    '[["r","date",[null,null,"2023-09-15 07:41:30","2023-09-15 08:16:30","2023-09-15 08:23:30","2023-09-15 08:37:30","2023-09-15 08:37:30","2023-09-15 08:44:30","2023-09-15 09:19:30","2023-09-15 09:26:30",' +
+    '"2023-09-15 09:26:30","2023-09-15 09:26:30","2023-09-15 09:26:30","2023-09-15 09:33:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:47:30","2023-09-15 09:54:30","2' +
+    '023-09-15 10:08:30","2023-09-15 10:22:30","2023-09-15 10:29:30","2023-09-15 10:36:30","2023-09-15 11:11:30","2023-09-15 11:25:30"]]]',
+    '[["r","text",[null,null,"p","p","p","p","p","q","p","p","p","p","p","p","q","p","p","q","q","q","p","q","p","p","q"]]]',
+    '[["r","float",[null,null,null,19.75,null,-16.75,-0.625,25.875,-23.625,-26.25,null,null,null,null,9.5,-17.5,-3.25,-13.5,-18.25,-0.375,-13.375,23.75,1.375,-20.625,-0.375]]]',
+    '[["r","float",[null,null,-6.0,5.0,7.0,3.0,2.0,-10.0,-9.0,0.0,11.0,7.0,-5.0,-8.0,-2.0,-2.0,0.0,12.0,-4.0,-3.0,-1.0,0.0,2.0,-5.0,3.0]]]',
+    '[["r","float",[null,null,-0.5066666666666666,0.014184397163120588,-1.135135135135135,-1.3076923076923077,0.06666666666666665,-3.340909090909091,3.375,0.06796116504854366,-2.857142857142857,0.172727272' +
+    '72727262,0.8461538461538463,-0.937984496124031,-1.2458333333333333,5.5,-0.15254237288135597,-0.5961538461538461,-3.82,7.0476190476190474,0.27659574468085113,-1.21301775147929,-0.2833333333333333,-2.44' +
+    '44444444444446,0.5038759689922481]]]',
+    '[["r","float",[null,null,-2.0,5.0,-2.333333333333333,0.5,0.5,-1.1111111111111112,-1.5,0.0,-3.6666666666666665,-7.0,-0.625,-1.3333333333333333,-0.6666666666666667,1.0,0.0,-3.0,-4.0,-0.375,0.33333333333' +
+    '333326,0.0,-0.5,-1.0,-1.5]]]',
+    '[["r","float",[27.25,3.375,null,34.125,32.875,null,27.25,5.75,null,null]]]',
+    '[["r","float",[-3.0,3.0,1.0,-4.0,4.0,4.0,0.0,-4.0,8.0,null]]]',
+    '[["r","date",["2023-06-28","2023-08-12","2023-09-26","2023-10-05","2023-10-14","2023-10-23","2023-11-10","2023-11-19","2023-11-28",null]]]',
+    '[["r","text",["q","q","q","q","q","p","q","p","q",null]]]',
+    '[["r","float",[-24.75,23.875,null,null,1.25,null,null,21.5,null,null]]]',
+    '[["r","float",[7.0,-6.0,2.0,5.0,-8.0,0.0,4.0,4.0,-12.0,null]]]',
+    '[["r","float",[-0.27083333333333337,0.39534883720930236,0.8105263157894738,3.3181818181818183,-1.488888888888889,0.6071428571428572,-1.3373493975903614,-0.16161616161616166,1.0625,null]]]',
+    '[["r","float",[-2.333333333333333,-2.0,2.0,-1.25,-2.0,0.0,"inf",-1.0,-1.5,null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","date",[null]]]',
+    '[["r","text",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[15.875,37.75,36.375,28.75,32.375,34.25,34.5,16.875,25.125,null,4.5,4.5,11.875,12.625,16.125,21.625,null]]]',
+    '[["r","float",[-1.0,-1.0,7.0,9.0,1.0,2.0,6.0,-1.0,7.0,2.0,2.0,6.0,3.0,8.0,-2.0,8.0,null]]]',
+    '[["r","date",["2000-01-13","2000-01-18","2000-01-20","2000-01-21","2000-01-22","2000-01-27","2000-02-01","2000-02-06","2000-02-07","2000-02-09","2000-02-10","2000-02-11","2000-02-12","2000-02-13","200' +
+    '0-02-18","2000-02-23",null]]]',
+    '[["r","text",["q","p","q","q","q","p","p","p",null,"q","q","q","p","p","q","p",null]]]',
+    '[["r","float",[-13.375,-21.875,1.375,7.625,-3.625,-1.875,-0.25,17.625,-8.25,null,null,0.0,-7.375,-0.75,-3.5,-5.5,null]]]',
+    '[["r","float",[1.0,0.0,-8.0,-2.0,8.0,-1.0,-4.0,7.0,-8.0,5.0,0.0,-4.0,3.0,-5.0,10.0,-10.0,null]]]',
+    '[["r","float",[-2.0555555555555554,-0.6275862068965516,-0.3668122270742358,0.708955223880597,-0.22988505747126442,1.9491525423728815,-0.23376623376623373,-0.6622807017543859,2.619047619047619,-0.60377' +
+    '35849056604,0.11188811188811187,-3.3442622950819674,-1.3193717277486912,2.537037037037037,-0.773109243697479,-16.866666666666667,null]]]',
+    '[["r","float",[-1.0,0.0,-1.1428571428571428,-0.2222222222222222,8.0,-0.5,-0.6666666666666667,-7.0,-1.1428571428571428,2.5,0.0,-0.6666666666666667,1.0,-0.625,-5.0,-1.25,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","date",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","text",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","date",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","text",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","date",[null,null,null,null]]]',
+    '[["r","text",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","duration",[null,"1 days 00:00:00","1 days 00:00:00"]]]',
+    '[["r","duration",["-2 days +00:00:00",null,null]]]',
+    '[["r","duration",[null,"40 days 00:00:00","20 days 00:00:00","20 days 00:00:00","20 days 00:00:00","20 days 00:00:00","40 days 00:00:00","20 days 00:00:00","0 days 00:00:00","20 days 00:00:00","40 day' +
+    's 00:00:00","20 days 00:00:00"]]]',
+    '[["r","duration",["-60 days +00:00:00","-40 days +00:00:00","-40 days +00:00:00","-40 days +00:00:00","-60 days +00:00:00","-60 days +00:00:00","-20 days +00:00:00","-20 days +00:00:00","-60 days +00:' +
+    '00:00","-60 days +00:00:00",null,null]]]',
+    '[["r","duration",[null,"30 days 00:00:00","60 days 00:00:00","30 days 00:00:00","30 days 00:00:00","30 days 00:00:00","150 days 00:00:00","30 days 00:00:00","150 days 00:00:00"]]]',
+    '[["r","duration",["-90 days +00:00:00","-90 days +00:00:00","-60 days +00:00:00","-60 days +00:00:00","-180 days +00:00:00","-180 days +00:00:00","-180 days +00:00:00",null,null]]]',
+    '[["r","float",[2.5,31.5,44.5,59.875,89.75,103.75,117.25,137.125,174.625,200.0,225.0,251.875,284.75,296.875,301.5,335.625,350.75,376.0,414.5,437.125]]]',
+    '[["r","int",[5,7,12,14,12,17,21,20,19,21,25,29,32,31,37,40,42,50,58,63]]]',
+    '[["r","float",[2.5,32.875,72.125,92.5,108.75,null,124.375,144.5,151.0,183.125,null,202.25,207.625,217.875,238.25]]]',
+    '[["r","int",[0,7,12,8,16,23,26,32,32,35,38,46,47,51,47]]]',
+    '[["r","float",[2.5,27.5,null,31.125,63.0,null,null,null,77.625,null,110.25,null]]]',
+    '[["r","int",[5,5,4,5,1,3,3,10,10,17,24,32]]]',
+    '[["r","float",[2.5,9.6875,271.25,6001.40625]]]',
+    '[["r","int",[1,4,-16,-32]]]',
+    '[["r","float",[2.5,null,24.6875,351.796875,6640.166015625,221615.54077148438,2077645.694732666,20516751.235485077,null]]]',
+    '[["r","int",[-2,-12,-72,-432,1728,1728,-3456,-10368,-51840]]]',
+    '[["r","float",[2.5,62.5,null,226.5625,7221.6796875,null,null,null,105617.0654296875,null,3445756.7596435547,null]]]',
+    '[["r","int",[5,0,0,0,0,0,0,0,0,0,0,0]]]',
+    '[["r","float",[2.5,12.625,12.75]]]',
+    '[["r","int",[-3,3,3]]]',
+    '[["r","float",[2.5,7.875,null,27.625,38.0,38.0,38.0,38.0,38.0,38.0,null,null,38.0,38.0,38.0,38.0,38.0,38.0,38.0,38.0,38.0,38.0,38.0,38.0,38.0]]]',
+    '[["r","int",[3,3,3,6,6,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9]]]',
+    '[["r","float",[2.5,25.0,null,25.0,31.875,null,null,null,31.875,null,32.625,null]]]',
+    '[["r","int",[5,5,5,5,5,5,5,7,7,7,7,8]]]',
+    '[["r","float",[2.5,2.5,null,2.5,2.5,2.5,2.5,2.5,null,2.5,2.5,2.5]]]',
+    '[["r","int",[-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-3]]]',
+    '[["r","float",[2.5,2.5,null,2.5,2.5,null,null,null,2.5,null,2.5,null]]]',
+    '[["r","int",[5,0,-1,-1,-4,-4,-4,-4,-4,-4,-4,-4]]]',
+    '[["r","float",[2.5,2.5,2.5,2.5,null,2.5,2.5,2.5]]]',
+    '[["r","int",[7,6,-2,-4,-4,-4,-4,-4]]]',
+    '[["r","float",[3.5,18.0,6.5,14.0,12.5,3.5,3.5,11.0,6.5,3.5,9.0,17.0,12.5,16.0,15.0,9.0,9.0,1.0]]]',
+    '[["r","float",[0.09090909090909091,1.0,0.8181818181818182,0.7272727272727273,null,0.18181818181818182,0.5454545454545454,null,0.36363636363636365,null,null,0.9090909090909091,0.45454545454545453,0.272' +
+    '7272727272727,null,null,0.6363636363636364,null]]]',
+    '[["r","float",[1.5,1.5,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.5,10.5,12.0,13.0,15.0,15.0,15.0,17.0,18.0]]]',
+    '[["r","float",[6.5,4.5,8.5,11.0,3.0,8.5,13.0,4.5,6.5,1.5,12.0,1.5,10.0]]]',
+    '[["r","float",[0.09090909090909091,0.36363636363636365,0.9545454545454546,0.18181818181818182,0.45454545454545453,0.7272727272727273,null,0.5454545454545454,0.2727272727272727,null,0.8181818181818182,' +
+    '0.9545454545454546,0.6363636363636364]]]',
+    '[["r","float",[2.0,2.0,2.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[3.0,1.0,4.0,2.0]]]',
+    '[["r","float",[1.0,0.75,0.25,0.5]]]',
+    '[["r","float",[4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[15.0,11.0,3.0,20.0,17.0,25.0,20.0,8.0,3.0,8.0,23.0,20.0,15.0,6.0,11.0,1.0,11.0,23.0,3.0,18.0,1.0,18.0,6.0,10.0,11.0]]]',
+    '[["r","float",[0.09090909090909091,0.36363636363636365,null,0.6818181818181818,1.0,0.45454545454545453,0.9545454545454546,0.8636363636363636,0.5,0.4090909090909091,null,null,0.6363636363636364,0.81818' +
+    '18181818182,0.8636363636363636,0.5909090909090909,0.7727272727272727,0.2727272727272727,0.5454545454545454,0.22727272727272727,0.045454545454545456,0.6818181818181818,0.18181818181818182,0.31818181818' +
+    '18182,0.13636363636363635]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0,4.0,6.0,7.0,8.0,8.0,8.0,8.0,12.0,13.0,13.0,13.0,16.0,17.0,18.0,19.0,20.0,21.0,22.0,23.0,24.0,24.0]]]',
+    '[["r","float",[2.0,4.0,1.0,3.0]]]',
+    '[["r","float",[0.25,0.5,1.0,0.75]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[9.0,1.0,5.0,12.0,2.0,11.0,4.0,7.0,10.0,13.0,13.0,2.0,5.0,7.0]]]',
+    '[["r","float",[1.0,0.18181818181818182,0.45454545454545453,null,0.09090909090909091,0.5454545454545454,null,0.7272727272727273,0.6363636363636364,0.36363636363636365,null,0.9090909090909091,0.27272727' +
+    '27272727,0.8181818181818182]]]',
+    '[["r","float",[14.0,13.0,12.0,11.0,10.0,9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[3.0,9.0,9.0,9.0,1.0,4.0,3.0,5.0,6.0]]]',
+    '[["r","float",[0.14285714285714285,null,0.5714285714285714,0.7142857142857143,0.8571428571428571,1.0,0.2857142857142857,0.5714285714285714,null]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0]]]',
+    '[["r","float",[5.0,4.0,4.0,14.0,17.0,6.0,9.0,12.0,4.0,14.0,9.0,9.0,12.0,10.0,16.0,1.0,16.0]]]',
+    '[["r","float",[0.0625,0.375,1.0,0.9375,0.6875,0.75,0.8125,0.875,0.5,0.625,null,0.1875,0.1875,0.25,0.3125,0.4375,0.5625]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0,14.0,15.0,16.0,17.0]]]',
+    '[["r","float",[8.0,3.0,3.0,3.0,9.0,6.0,8.0,5.0,4.0]]]',
+    '[["r","float",[1.0,null,0.7142857142857143,0.42857142857142855,0.2857142857142857,0.14285714285714285,0.8571428571428571,0.7142857142857143,null]]]',
+    '[["r","float",[9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[5.0,10.0,11.0,7.0,12.0,6.0,10.0,4.0,10.0,4.0,4.0,1.0]]]',
+    '[["r","float",[1.0,0.5,null,0.8333333333333334,0.3333333333333333,null,null,null,0.6666666666666666,null,0.16666666666666666,null]]]',
+    '[["r","float",[12.0,11.0,10.0,9.0,8.0,7.0,6.0,5.0,5.0,3.0,2.0,1.0]]]',
+    '[["r","float",[3.0,12.0,10.0,1.0,14.0,13.0,6.0,11.0,4.0,7.0,8.0,15.0,5.0,9.0,2.0]]]',
+    '[["r","float",[0.07692307692307693,0.8461538461538461,1.0,0.6923076923076923,0.46153846153846156,null,0.38461538461538464,0.6153846153846154,0.23076923076923078,0.9230769230769231,null,0.5384615384615' +
+    '384,0.15384615384615385,0.3076923076923077,0.7692307692307693]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0,14.0,15.0]]]',
+    '[["r","float",[1.0,2.0,3.0]]]',
+    '[["r","float",[0.3333333333333333,0.6666666666666666,1.0]]]',
+    '[["r","float",[1.0,2.0,3.0]]]',
+    '[["r","float",[2.0,8.0,5.0,6.0,9.0,3.0,4.0,7.0,10.0,1.0]]]',
+    '[["r","float",[1.0,0.42857142857142855,0.8571428571428571,null,0.14285714285714285,0.2857142857142857,null,0.5714285714285714,0.7142857142857143,null]]]',
+    '[["r","float",[10.0,9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[7.0,1.0,2.0,3.0,9.0,6.0,8.0,5.0,4.0]]]',
+    '[["r","float",[1.0,null,0.5714285714285714,0.42857142857142855,0.2857142857142857,0.14285714285714285,0.8571428571428571,0.7142857142857143,null]]]',
+    '[["r","float",[9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[2.0,11.0,3.0,7.0,6.0,2.0,2.0,5.0,3.0,2.0,4.0,10.0,6.0,9.0,8.0,4.0,4.0,1.0]]]',
+    '[["r","float",[0.09090909090909091,1.0,0.8181818181818182,0.7272727272727273,null,0.18181818181818182,0.5454545454545454,null,0.36363636363636365,null,null,0.9090909090909091,0.45454545454545453,0.272' +
+    '7272727272727,null,null,0.6363636363636364,null]]]',
+    '[["r","float",[1.0,1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,9.0,10.0,11.0,12.0,12.0,12.0,13.0,14.0]]]',
+    '[["r","float",[6.0,3.0,2.0,4.0,1.0,5.0,3.0,7.0,3.0,7.0,7.0,8.0]]]',
+    '[["r","float",[0.16666666666666666,0.6666666666666666,null,0.3333333333333333,0.8333333333333334,null,null,null,0.5,null,1.0,null]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,8.0,9.0,10.0,11.0]]]',
+    '[["r","float",[8.0,2.0,4.0,9.0,1.0,2.0,6.0,3.0,8.0,6.0,6.0,1.0,7.0,5.0,9.0]]]',
+    '[["r","float",[1.0,0.25,0.08333333333333333,0.3333333333333333,0.5833333333333334,null,0.6666666666666666,0.4166666666666667,0.8333333333333334,0.16666666666666666,null,0.5,0.9166666666666666,0.75,0.3' +
+    '333333333333333]]]',
+    '[["r","float",[15.0,14.0,13.0,12.0,11.0,10.0,9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[5.0,1.0,1.0,1.0,6.0,4.0,5.0,3.0,2.0]]]',
+    '[["r","float",[1.0,null,0.6666666666666666,0.5,0.3333333333333333,0.16666666666666666,0.8333333333333334,0.6666666666666666,null]]]',
+    '[["r","float",[9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[null,2.5,29.0,null,null,29.875,null,13.0,14.0,37.5,19.875,null,25.375,32.875,12.125,25.0,34.125,null,4.625,38.5]]]',
+    '[["r","float",[null,5.0,2.0,null,null,-2.0,null,5.0,5.0,-1.0,-1.0,null,2.0,3.0,-1.0,4.0,3.0,null,6.0,8.0]]]',
+    '[["r","date",[null,"1969-03-01 07:41:30","1969-03-01 08:41:30",null,null,"1969-03-01 15:41:30",null,"1969-03-01 09:41:30","1969-03-01 16:41:30","1969-03-02 00:41:30","1969-03-01 22:41:30",null,"1969-0' +
+    '3-02 01:41:30","1969-03-02 13:41:30","1969-03-02 14:41:30","1969-03-02 03:41:30","1969-03-02 16:41:30",null,"1969-03-02 15:41:30","1969-03-02 19:41:30"]]]',
+    '[["r","text",[null,"p","p","p",null,"q","q",null,"p","q","q","p",null,"q","q","q","p","p",null,"q"]]]',
+    '[["r","float",[null,26.5,-16.0,null,null,-15.875,null,6.875,23.5,-12.125,5.125,null,7.5,-20.75,-7.5,9.125,-19.0,null,33.875,-15.875]]]',
+    '[["r","float",[null,-3.0,3.0,null,null,7.0,null,-6.0,-6.0,3.0,5.0,null,1.0,-4.0,7.0,-1.0,-1.0,null,2.0,-3.0]]]',
+    '[["r","float",[null,-0.18823529411764706,0.6086956521739131,null,null,1.0,null,0.2072072072072073,0.564516129032258,0.10309278350515472,-0.19402985074626866,null,-1.1401869158878504,-0.866666666666666' +
+    '7,-7.5,-0.42592592592592593,-0.22580645161290325,null,9.538461538461538,0.13138686131386867]]]',
+    '[["r","float",[null,-0.6,1.5,null,null,-3.5,null,-1.2,-1.2,-3.0,-5.0,null,0.5,-1.3333333333333333,-7.0,-0.25,-0.33333333333333337,null,0.33333333333333326,-0.375]]]',
+    '[["r","float",[null,null,2.5,15.875,36.375,28.75,37.75,34.25,34.5,null,32.375,null,4.5,16.875,11.875,4.5,12.625]]]',
+    '[["r","float",[null,null,0.0,-1.0,7.0,9.0,-1.0,2.0,6.0,null,1.0,2.0,2.0,-1.0,3.0,6.0,8.0]]]',
+    '[["r","date",[null,null,"2000-01-08","2000-01-13","2000-01-20","2000-01-21","2000-01-18","2000-01-27","2000-02-01",null,"2000-01-22","2000-02-09","2000-02-10","2000-02-06","2000-02-12","2000-02-11","2' +
+    '000-02-13"]]]',
+    '[["r","text",[null,"p","q","p","q","q","q","p","p","p",null,"q","q","q","p","p","q"]]]',
+    '[["r","float",[null,null,35.25,20.5,-7.625,3.625,-3.5,0.25,-17.625,null,null,null,0.0,-5.0,0.75,11.625,9.0]]]',
+    '[["r","float",[null,null,-1.0,8.0,2.0,-8.0,3.0,4.0,-7.0,null,1.0,0.0,4.0,4.0,5.0,-8.0,0.0]]]',
+    '[["r","float",[null,null,-3.543859649122807,3.2407407407407405,-0.41484716157205237,0.29850746268656714,-0.5931034482758621,0.30508474576271194,1.9610389610389611,null,-0.08620689655172409,-0.10062893' +
+    '081761004,-1.4265734265734267,-0.16228070175438591,-0.7172774869109948,-4.9016393442622945,-1.2777777777777777]]]',
+    '[["r","float",[null,null,"-inf",-8.0,0.2857142857142858,-0.8888888888888888,-3.0,2.0,-1.1666666666666667,null,1.0,0.0,2.0,-4.0,1.6666666666666665,-1.3333333333333333,0.0]]]',
+    '[["r","float",[null,null,2.5,null,14.25,9.875,33.375,9.375,9.875]]]',
+    '[["r","float",[null,null,-2.0,null,6.0,6.0,1.0,-2.0,3.0]]]',
+    '[["r","date",[null,null,"2023-01-03",null,"2023-05-03","2023-04-03","2023-07-02","2023-11-29","2023-12-29"]]]',
+    '[["r","text",[null,"p",null,"p","q","q","p","p","p"]]]',
+    '[["r","float",[null,null,7.375,null,4.625,23.5,-24.0,0.5,null]]]',
+    '[["r","float",[null,null,8.0,null,-10.0,-5.0,-3.0,5.0,2.0]]]',
+    '[["r","float",[null,null,-4.758620689655173,null,8.523809523809524,0.5779816513761469,-1.2093023255813953,-0.05555555555555558,-3.588235294117647]]]',
+    '[["r","float",[null,null,-4.0,null,-1.6666666666666665,-0.8333333333333334,-3.0,-2.5,0.6666666666666667]]]',
+    '[["r","float",[null,null,null,27.25,3.375,null,null,34.125,2.5,32.875]]]',
+    '[["r","float",[null,null,null,-3.0,3.0,1.0,null,-4.0,4.0,4.0]]]',
+    '[["r","date",[null,null,null,"2023-06-28","2023-08-12","2023-09-26",null,"2023-10-05","2023-06-19","2023-10-14"]]]',
+    '[["r","text",[null,null,"p","q","q","q","q","q","p","q"]]]',
+    '[["r","float",[null,null,null,null,30.75,null,null,-6.875,3.25,null]]]',
+    '[["r","float",[null,null,null,4.0,-7.0,3.0,null,4.0,-8.0,4.0]]]',
+    '[["r","float",[null,null,null,-0.6041666666666667,-0.872093023255814,-1.4736842105263157,null,2.772727272727273,-0.4342857142857143,-2.0666666666666664]]]',
+    '[["r","float",[null,null,null,-1.3333333333333333,-2.333333333333333,3.0,null,-1.0,-2.0,1.0]]]',
+    '[["r","float",[null,null,2.5,null,null,32.375,null,34.375,null,12.5,20.625,28.75,25.875,25.625]]]',
+    '[["r","float",[null,null,3.0,null,null,8.0,null,7.0,6.0,4.0,0.0,-3.0,5.0,-1.0]]]',
+    '[["r","date",[null,null,"1999-11-08 07:41:30",null,null,"1999-11-08 08:01:30",null,"1999-11-08 09:21:30","1999-11-08 10:21:30","1999-11-08 10:31:30","1999-11-08 10:41:30","1999-11-08 11:01:30","1999-1' +
+    '1-08 08:21:30","1999-11-08 10:11:30"]]]',
+    '[["r","text",[null,null,"p","p","p",null,"q","p","q","q","q","q","q","q"]]]',
+    '[["r","float",[null,null,23.375,null,null,-6.75,null,-21.875,null,16.25,null,-23.0,4.75,-14.0]]]',
+    '[["r","float",[null,null,2.0,null,null,-9.0,null,-3.0,-6.0,-7.0,-3.0,10.0,0.0,5.0]]]',
+    '[["r","float",[null,null,4.2,null,null,0.05882352941176472,null,0.35882352941176476,-0.5770925110132159,-0.974025974025974,0.75,-7.0,1.3653846153846154,-0.5202020202020202]]]',
+    '[["r","float",[null,null,0.6666666666666667,null,null,-1.125,null,-0.4285714285714286,-1.0,-1.75,"-inf",-3.3333333333333335,0.0,-5.0]]]',
+    '[["r","float",[null,null,2.5,null]]]',
+    '[["r","float",[null,null,1.0,null]]]',
+    '[["r","date",[null,null,"1999-12-22",null]]]',
+    '[["r","text",[null,null,"p","p"]]]',
+    '[["r","float",[null,null,25.5,null]]]',
+    '[["r","float",[null,null,-5.0,null]]]',
+    '[["r","float",[null,null,-0.7843137254901961,null]]]',
+    '[["r","float",[null,null,-5.0,null]]]',
+    '[["r","float",[null,3.375,null,34.125,32.875,27.25,5.75,null,null,null]]]',
+    '[["r","float",[4.0,3.0,1.0,-4.0,4.0,0.0,-4.0,8.0,null,null]]]',
+    '[["r","date",["2023-10-23","2023-08-12","2023-09-26","2023-10-05","2023-10-14","2023-11-10","2023-11-19","2023-11-28",null,null]]]',
+    '[["r","text",["q","q","q","q","q","p","q","p","q",null]]]',
+    '[["r","float",[null,23.875,null,null,1.25,5.625,null,null,null,null]]]',
+    '[["r","float",[0.0,-6.0,2.0,5.0,-8.0,4.0,8.0,-8.0,null,null]]]',
+    '[["r","float",[-7.25,0.39534883720930236,0.8105263157894738,3.3181818181818183,-1.488888888888889,-1.5421686746987953,-1.2828282828282829,0.7291666666666667,null,null]]]',
+    '[["r","float",[0.0,-2.0,2.0,-1.25,-2.0,"inf",-2.0,-1.0,null,null]]]',
+    '[["r","float",[37.75,36.375,34.25,28.75,32.375,null,34.5,16.875,11.875,null,4.5,4.5,16.125,12.625,21.625,null,null]]]',
+    '[["r","float",[-1.0,7.0,2.0,9.0,1.0,2.0,6.0,-1.0,3.0,null,2.0,6.0,-2.0,8.0,8.0,null,null]]]',
+    '[["r","date",["2000-01-18","2000-01-20","2000-01-27","2000-01-21","2000-01-22","2000-02-09","2000-02-01","2000-02-06","2000-02-12",null,"2000-02-10","2000-02-11","2000-02-18","2000-02-13","2000-02-23"' +
+    ',null,null]]]',
+    '[["r","text",["q","p","q","q","q","p","p","p",null,"q","q","q","p","p","q","p",null]]]',
+    '[["r","float",[-35.25,-20.5,3.5,7.625,-3.625,null,-0.25,17.625,5.0,null,null,0.0,-11.625,-0.75,-9.0,null,null]]]',
+    '[["r","float",[1.0,-8.0,-3.0,-2.0,8.0,-1.0,-4.0,7.0,-4.0,null,0.0,-4.0,8.0,-5.0,0.0,null,null]]]',
+    '[["r","float",[-1.3931034482758622,-0.7641921397379913,1.457627118644068,0.708955223880597,-0.22988505747126442,0.09433962264150941,-0.23376623376623373,-0.6622807017543859,0.19371727748691092,null,0.' +
+    '11188811188811187,-3.3442622950819674,-1.2563025210084033,2.537037037037037,-4.6,null,null]]]',
+    '[["r","float",[-1.0,-1.1428571428571428,-1.5,-0.2222222222222222,8.0,-0.5,-0.6666666666666667,-7.0,-1.3333333333333333,null,0.0,-0.6666666666666667,-4.0,-0.625,0.0,null,null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","date",[null]]]',
+    '[["r","text",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","date",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","text",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","date",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","text",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","date",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","text",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","duration",[null,"30 days 00:00:00","60 days 00:00:00","30 days 00:00:00","30 days 00:00:00","30 days 00:00:00","150 days 00:00:00","30 days 00:00:00","150 days 00:00:00"]]]',
+    '[["r","duration",["-90 days +00:00:00","-90 days +00:00:00","-60 days +00:00:00","-60 days +00:00:00","-180 days +00:00:00","-180 days +00:00:00","-180 days +00:00:00",null,null]]]',
+    '[["r","duration",[null,"0 days 00:35:00","0 days 00:07:00","0 days 00:14:00","0 days 00:00:00","0 days 00:07:00","0 days 00:35:00","0 days 00:07:00","0 days 00:00:00","0 days 00:00:00","0 days 00:00:0' +
+    '0","0 days 00:07:00","0 days 00:07:00","0 days 00:00:00","0 days 00:00:00","0 days 00:07:00","0 days 00:07:00","0 days 00:14:00","0 days 00:14:00","0 days 00:07:00","0 days 00:07:00","0 days 00:35:00"' +
+    ',"0 days 00:14:00","0 days 00:07:00","0 days 00:00:00"]]]',
+    '[["r","duration",["-1 days +23:18:00","-1 days +23:39:00","-1 days +23:46:00","-1 days +23:53:00","-1 days +23:18:00","-1 days +23:18:00","-1 days +23:53:00","0 days 00:00:00","0 days 00:00:00","-1 da' +
+    'ys +23:53:00","-1 days +23:46:00","-1 days +23:53:00","0 days 00:00:00","-1 days +23:53:00","-1 days +23:46:00","-1 days +23:39:00","-1 days +23:32:00","-1 days +23:39:00","-1 days +23:46:00","-1 days' +
+    ' +23:18:00","-1 days +23:11:00","-1 days +23:39:00","-1 days +23:53:00",null,null]]]',
+    '[["r","duration",[null,"1 days 00:00:00","1 days 00:00:00","2 days 00:00:00","1 days 00:00:00","1 days 00:00:00","1 days 00:00:00","1 days 00:00:00","5 days 00:00:00","5 days 00:00:00","2 days 00:00:0' +
+    '0","2 days 00:00:00"]]]',
+    '[["r","duration",["-2 days +00:00:00","-3 days +00:00:00","-3 days +00:00:00","-2 days +00:00:00","-2 days +00:00:00","-2 days +00:00:00","-6 days +00:00:00","-10 days +00:00:00","-7 days +00:00:00","' +
+    '-4 days +00:00:00",null,null]]]',
+    '[["r","float",[2.5,5.0,null,40.375,14.125,53.125,60.5,85.25,null,26.375,38.375,102.625]]]',
+    '[["r","float",[-2.0,9.0,-3.0,5.0,13.0,14.0,14.0,22.0,null,18.0,22.0,19.0]]]',
+    '[["r","float",[2.5,38.375,29.875,59.25,null,null,85.625,null,60.0,null,null,120.75,146.5,156.125,null,null,87.0,null]]]',
+    '[["r","float",[-3.0,4.0,-2.0,0.0,null,null,-3.0,4.0,2.0,-1.0,-4.0,2.0,3.0,8.0,12.0,-2.0,-3.0,8.0]]]',
+    '[["r","float",[2.5,32.875,72.125,92.5,108.75,null,124.375,20.125,130.875,163.0,null,39.25,44.625,173.25,193.625]]]',
+    '[["r","int",[0,7,12,8,16,23,26,6,26,29,32,14,15,36,32]]]',
+    '[["r","float",[2.5,5.0,null,94.6875,45.625,1207.265625,8903.583984375,220363.70361328125,null,558.90625,6706.875,3828819.3502807617]]]',
+    '[["r","float",[-2.0,9.0,2.0,16.0,36.0,144.0,0.0,0.0,null,180.0,720.0,-0.0]]]',
+    '[["r","float",[2.5,62.5,null,3.625,115.546875,null,null,null,914.0625,null,3769.716796875,null]]]',
+    '[["r","float",[5.0,0.0,-1.0,-1.0,4.0,0.0,0.0,28.0,0.0,0.0,196.0,null]]]',
+    '[["r","float",[2.5,null,24.6875,14.25,268.96875,823.9453125,7724.4873046875,76279.31213378906,null]]]',
+    '[["r","float",[-2.0,null,-12.0,6.0,-24.0,-12.0,24.0,72.0,360.0]]]',
+    '[["r","float",[2.5,3.875,28.0,22.125]]]',
+    '[["r","int",[1,4,4,2]]]',
+    '[["r","float",[2.5,27.25,27.25,null,34.125,34.125,null,34.125,5.75,null]]]',
+    '[["r","int",[4,-3,3,3,3,4,4,4,4,8]]]',
+    '[["r","float",[2.5,22.875,18.25,22.875,null,19.625,19.625,34.0]]]',
+    '[["r","int",[7,7,-2,7,7,7,7,8]]]',
+    '[["r","float",[2.5,27.25,3.375,null,3.375,3.375,null,3.375,2.5,null]]]',
+    '[["r","int",[4,-3,-3,-3,-4,-4,4,-4,-4,-4]]]',
+    '[["r","float",[2.5]]]',
+    '[["r","int",[5]]]',
+    '[["r","float",[2.5,null,12.75]]]',
+    '[["r","float",[-3.0,null,3.0]]]',
+    '[["r","float",[5.5,3.5,7.0,9.0,2.0,2.0,4.0,3.5,5.5,1.0,3.0,1.0,8.0]]]',
+    '[["r","float",[0.125,0.5,1.0,0.25,0.625,0.3333333333333333,null,0.75,0.375,null,0.6666666666666666,1.0,0.875]]]',
+    '[["r","float",[2.0,2.0,2.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0]]]',
+    '[["r","float",[2.0,3.0,1.0,1.0]]]',
+    '[["r","float",[0.3333333333333333,0.6666666666666666,1.0,1.0]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0]]]',
+    '[["r","float",[6.0,1.0,5.0,2.5,3.5,1.0,4.0,2.5,null,2.0,3.5,7.0]]]',
+    '[["r","float",[1.0,1.0,null,0.16666666666666666,0.75,0.6666666666666666,0.8333333333333334,0.3333333333333333,null,0.25,0.5,0.5]]]',
+    '[["r","float",[12.0,11.0,10.0,9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[2.0,5.0,4.0,3.0,5.0,3.0,5.0,1.5,5.0,1.0,1.5,null]]]',
+    '[["r","float",[1.0,0.3333333333333333,null,1.0,0.6666666666666666,null,null,null,0.6666666666666666,null,0.3333333333333333,null]]]',
+    '[["r","float",[12.0,11.0,10.0,9.0,8.0,7.0,6.0,4.5,4.5,3.0,2.0,1.0]]]',
+    '[["r","float",[5.0,3.0,7.0,9.0,2.0,2.0,4.0,3.0,5.0,1.0,3.0,1.0,8.0]]]',
+    '[["r","float",[0.125,0.5,1.0,0.25,0.625,0.3333333333333333,null,0.75,0.375,null,0.6666666666666666,1.0,0.875]]]',
+    '[["r","float",[1.0,1.0,1.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0]]]',
+    '[["r","float",[1.0,7.0,3.0,6.0,null,null,2.0,6.0,3.0,1.0,4.0,9.0,5.0,8.0,7.0,4.0,4.0,1.0]]]',
+    '[["r","float",[0.25,1.0,0.8333333333333334,0.6666666666666666,null,null,0.5,null,0.5,null,null,1.0,0.3333333333333333,0.16666666666666666,null,null,0.75,null]]]',
+    '[["r","float",[1.0,1.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,10.0,12.0,13.0,14.0,14.0,14.0,17.0,18.0]]]',
+    '[["r","float",[2.0,1.0,3.0,1.0]]]',
+    '[["r","float",[1.0,0.6666666666666666,0.3333333333333333,1.0]]]',
+    '[["r","float",[4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[5.0,1.0,2.0,null,1.0,6.0,3.0,4.0,5.0,6.0,6.0,1.0,2.0,4.0]]]',
+    '[["r","float",[1.0,0.16666666666666666,0.5,null,0.2,0.6666666666666666,null,0.8,0.6,0.4,null,1.0,0.3333333333333333,0.8333333333333334]]]',
+    '[["r","float",[14.0,13.0,12.0,11.0,10.0,9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[2.0,6.0,5.0,null,7.0,1.0,5.0,4.0,3.0,2.0,2.0,7.0,5.0,3.0]]]',
+    '[["r","float",[0.16666666666666666,1.0,0.6666666666666666,null,1.0,0.5,null,0.4,0.6,0.8,null,0.2,0.8333333333333334,0.3333333333333333]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0,14.0]]]',
+    '[["r","float",[4.0,3.0,1.0,1.0,2.0,3.0,2.0,4.0]]]',
+    '[["r","float",[0.3333333333333333,1.0,0.5,0.6666666666666666,null,0.75,0.25,1.0]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0]]]',
+    '[["r","float",[6.0,7.0,8.0,2.0,1.0,6.0,5.0,3.0,8.0,null,5.0,5.0,3.0,4.0,2.0,8.0,2.0]]]',
+    '[["r","float",[1.0,0.7142857142857143,0.125,0.14285714285714285,0.42857142857142855,0.2857142857142857,0.375,0.25,0.625,null,null,1.0,1.0,0.875,0.75,0.5714285714285714,0.5]]]',
+    '[["r","float",[17.0,16.0,15.0,14.0,13.0,12.0,11.0,10.0,9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[7.0,10.0,16.0,4.0,6.0,1.0,4.0,12.0,16.0,12.0,1.0,4.0,4.0,13.0,10.0,8.0,5.0,2.0,16.0,3.0,17.0,5.0,7.0,6.0,10.0]]]',
+    '[["r","float",[0.9285714285714286,0.7857142857142857,null,0.5,0.07142857142857142,0.5,0.14285714285714285,0.2857142857142857,0.6428571428571429,0.7142857142857143,null,null,0.25,0.35714285714285715,0.' +
+    '2857142857142857,0.375,0.125,0.75,0.5714285714285714,0.875,1.0,0.5,1.0,0.625,0.8571428571428571]]]',
+    '[["r","float",[25.0,24.0,23.0,22.0,22.0,20.0,19.0,18.0,18.0,18.0,18.0,14.0,13.0,13.0,13.0,10.0,9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,2.0]]]',
+    '[["r","float",[5.0,3.0,7.0,9.0,2.0,2.0,4.0,4.0,6.0,1.0,3.0,1.0,8.0]]]',
+    '[["r","float",[0.125,0.5,1.0,0.25,0.625,0.3333333333333333,null,0.75,0.375,null,0.6666666666666666,1.0,0.875]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[5.0,1.0,2.0,null,1.0,6.0,3.0,4.0,5.0,6.0,7.0,2.0,3.0,4.0]]]',
+    '[["r","float",[1.0,0.16666666666666666,0.5,null,0.2,0.6666666666666666,null,0.8,0.6,0.4,null,1.0,0.3333333333333333,0.8333333333333334]]]',
+    '[["r","float",[14.0,13.0,12.0,11.0,10.0,9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[5.0,null,1.0,1.0,2.0,4.0,6.0,3.0,2.0]]]',
+    '[["r","float",[1.0,null,0.4,1.0,0.5,0.2,0.8,0.6,null]]]',
+    '[["r","float",[9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[2.0,3.0,1.0,1.0]]]',
+    '[["r","float",[0.3333333333333333,0.6666666666666666,1.0,1.0]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0]]]',
+    '[["r","float",[1.0,5.0,3.0,6.0,null,null,2.0,4.0,2.0,1.0,4.0,9.0,5.0,8.0,7.0,3.0,3.0,1.0]]]',
+    '[["r","float",[0.25,1.0,0.8333333333333334,0.6666666666666666,null,null,0.5,null,0.5,null,null,1.0,0.3333333333333333,0.16666666666666666,null,null,0.75,null]]]',
+    '[["r","float",[1.0,1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,9.0,10.0,11.0,12.0,12.0,12.0,13.0,14.0]]]',
+    '[["r","float",[1.0,2.0,4.0,4.0,3.0,2.0,3.0,1.0]]]',
+    '[["r","float",[1.0,0.3333333333333333,0.75,0.6666666666666666,null,0.5,1.0,0.25]]]',
+    '[["r","float",[8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[5.0,null,1.0,1.0,2.0,4.0,5.0,3.0,2.0]]]',
+    '[["r","float",[1.0,null,0.5,1.0,0.5,0.25,0.75,0.5,null]]]',
+    '[["r","float",[9.0,8.0,7.0,6.0,5.0,4.0,3.0,2.0,1.0]]]',
+    '[["r","float",[0.0,null,1.0,0.0,1.0,2.0,3.0,4.0,5.0]]]',
+    '[["r","int",[0,0,1,2,0,0,1,0,0]]]',
+    '[["isoyear","int",[2023,2023,2023,2023,2023,2023,2023,2023,2024]],["isoweek","int",[1,5,14,18,22,26,48,52,22]],["month_start","bool",[false,false,false,false,false,false,false,false,false]],["month_en' +
+    'd","bool",[false,false,false,false,false,false,false,false,false]],["quarter_start","bool",[false,false,false,false,false,false,false,false,false]],["quarter_end","bool",[false,false,false,false,false' +
+    ',false,false,false,false]],["year_start","bool",[false,false,false,false,false,false,false,false,false]],["year_end","bool",[false,false,false,false,false,false,false,false,false]]]',
+    '[["column","text",["n","x","y"]],["n","float",[15.861111111111114,-0.6071428571428568,-9.243055555555557]],["x","float",[-0.6071428571428568,97.81473214285715,93.67038690476191]],["y","float",[-9.2430' +
+    '55555555557,93.67038690476191,142.31684027777777]]]',
+    '[["max","int",[5]],["min","int",[0]]]',
+    '[["max","int",[1]],["min","int",[4]]]',
+    '[["r","float",[0.0,0.0,1.0,1.0,2.0,3.0,2.0,3.0,4.0,null,4.0,5.0,6.0,5.0,6.0,7.0,7.0]]]',
+    '[["r","int",[0,0,1,0,0,0,0,0,2,1,1,2,1,0,0,0,1]]]',
+    '[["isoyear","int",[2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000]],["isoweek","int",[1,2,3,3,3,3,4,5,5,6,6,6,6,6,6,7,8]],["month_start","bool",[false,false,false' +
+    ',false,false,false,false,true,false,false,false,false,false,false,false,false,false]],["month_end","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,fal' +
+    'se,false]],["quarter_start","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]],["quarter_end","bool",[false,false,false,false,false,false,f' +
+    'alse,false,false,false,false,false,false,false,false,false,false]],["year_start","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]],["year_' +
+    'end","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]]]',
+    '[["column","text",["n","x","y"]],["n","float",[13.970588235294121,7.151041666666667,-13.709558823529413]],["x","float",[7.151041666666667,145.9212890625,51.72343749999998]],["y","float",[-13.709558823' +
+    '529413,51.72343749999998,141.76275275735293]]]',
+    '[["max","int",[2]],["min","int",[0]]]',
+    '[["max","int",[4]],["min","int",[15]]]',
+    '[["r","float",[0.0,1.0,2.0,null,0.0,1.0,null,3.0,2.0,3.0,4.0,null,4.0,5.0,6.0,5.0,6.0,null,7.0,8.0]]]',
+    '[["r","int",[0,0,1,1,0,2,0,0,1,2,1,2,0,2,0,1,3,0,1,3]]]',
+    '[["isoyear","int",[1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969]],["isoweek","int",[9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9]],["month_start","boo' +
+    'l",[true,true,true,true,true,true,true,true,false,false,false,false,false,false,false,false,false,false,false,false]],["month_end","bool",[false,false,false,false,false,false,false,false,false,false,f' +
+    'alse,false,false,false,false,false,false,false,false,false]],["quarter_start","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,' +
+    'false]],["quarter_end","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]],["year_start","bool",[false,false,false,false,f' +
+    'alse,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]],["year_end","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false' +
+    ',false,false,false,false,false,false]]]',
+    '[["column","text",["n","x","y"]],["n","float",[8.13421052631579,-3.977302631578946,-0.8779605263157888]],["x","float",[-3.977302631578946,107.16163651315787,12.287376644736842]],["y","float",[-0.87796' +
+    '05263157888,12.287376644736842,81.06130756578948]]]',
+    '[["max","int",[18]],["min","int",[0]]]',
+    '[["max","int",[17]],["min","int",[4]]]',
+    '[["r","float",[0.0,1.0,0.0,1.0,null,null,2.0,2.0,3.0,4.0,3.0,4.0,5.0,6.0,7.0,5.0,6.0,8.0]]]',
+    '[["r","int",[0,0,0,0,0,1,2,0,1,3,0,0,1,0,0,1,2,0]]]',
+    '[["isoyear","int",[2024,2024,2024,2024,2024,2024,2024,2024,2024,2025,2025,2025,2025,2025,2025,2025,2025,2025]],["isoweek","int",[33,33,38,39,41,43,48,49,51,1,1,2,4,5,5,5,10,11]],["month_start","bool",' +
+    '[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]],["month_end","bool",[false,false,false,false,false,false,false,false,false,false,false,fa' +
+    'lse,false,true,true,true,false,false]],["quarter_start","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]],["quarter_end","bool",[fal' +
+    'se,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]],["year_start","bool",[false,false,false,false,false,false,false,false,false,false,false,false' +
+    ',false,false,false,false,false,false]],["year_end","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]]]',
+    '[["column","text",["n","x","y"]],["n","float",[11.441176470588237,20.361363636363635,-3.5392156862745083]],["x","float",[20.361363636363635,134.5471590909091,16.8984375]],["y","float",[-3.539215686274' +
+    '5083,16.8984375,124.58374183006535]]]',
+    '[["max","int",[1]],["min","int",[0]]]',
+    '[["max","int",[1]],["min","int",[17]]]',
+    '[["r","int",[0,1,2,3,4,5,6,0,7,8,9,1,2,10,11]]]',
+    '[["r","int",[0,0,0,0,0,1,0,0,1,1,2,1,0,0,1]]]',
+    '[["isoyear","int",[1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969,1969]],["isoweek","int",[19,19,19,19,19,19,19,19,19,19,19,19,19,19,19]],["month_start","bool",[false,false,fals' +
+    'e,false,false,false,false,false,false,false,false,false,false,false,false]],["month_end","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]],["quarter_s' +
+    'tart","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]],["quarter_end","bool",[false,false,false,false,false,false,false,false,false,false,false,false' +
+    ',false,false,false]],["year_start","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false,false,false]],["year_end","bool",[false,false,false,false,false,false,false,fal' +
+    'se,false,false,false,false,false,false,false]]]',
+    '[["column","text",["n","x","y"]],["n","float",[15.409523809523806,13.429487179487177,10.16845238095238]],["x","float",[13.429487179487177,118.37900641025641,-86.02323717948718]],["y","float",[10.16845' +
+    '238095238,-86.02323717948718,167.61264880952382]]]',
+    '[["max","int",[2]],["min","int",[0]]]',
+    '[["max","int",[4]],["min","int",[3]]]',
+    '[["r","int",[0,1,2,3,4,0,1,5,6,7,2,3,8]]]',
+    '[["r","int",[0,0,0,0,0,1,0,1,1,0,0,1,0]]]',
+    '[["isoyear","int",[2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000]],["isoweek","int",[34,34,34,34,34,34,35,35,36,36,36,36,36]],["month_start","bool",[false,false,false,false,false,fa' +
+    'lse,false,false,false,false,false,false,false]],["month_end","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false]],["quarter_start","bool",[false,false,false,false,fa' +
+    'lse,false,false,false,false,false,false,false,false]],["quarter_end","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false]],["year_start","bool",[false,false,false,fal' +
+    'se,false,false,false,false,false,false,false,false,false]],["year_end","bool",[false,false,false,false,false,false,false,false,false,false,false,false,false]]]',
+    '[["column","text",["n","x","y"]],["n","float",[13.756410256410255,-4.135227272727272,5.019230769230771]],["x","float",[-4.135227272727272,204.66335227272725,29.681250000000016]],["y","float",[5.019230' +
+    '769230771,29.681250000000016,168.27383814102564]]]',
+    '[["max","int",[2]],["min","int",[0]]]',
+    '[["max","int",[6]],["min","int",[9]]]',
+    '[["max","int",[7]],["min","int",[10]]]',
+    '[["max","int",[4]],["min","int",[3]]]',
+    '[["max","int",[3]],["min","int",[5]]]',
+    '[["max","int",[4]],["min","int",[6]]]',
+    '[["max","int",[0]],["min","int",[1]]]',
+    '[["max","int",[15]],["min","int",[5]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,-4.0,7.0,2.0,4.0,2.0,7.0,10.0,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,11.458333333333334,18.0]]]',
+    '[["r","float",[null,null,0.3333333333333333,null]]]',
+    '[["r","float",[null,null,null,13.625,null,null,13.5,18.75]]]',
+    '[["r","float",[null,null,2.5,13.0,13.0,14.0,13.5,13.5,13.5,19.875,25.0,25.0,25.0,12.125,4.625,4.625,4.625,15.125,15.125,22.625]]]',
+    '[["r","float",[null,null,2.0,null,null,null,null,-1.0,-2.0,-1.0,-1.0,null,-1.0,-1.0,-1.0,-1.0,2.0,null,-1.0,5.0]]]',
+    '[["r","float",[null,null,2.5,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,1.0,5.0,2.0,7.0,2.0,7.0,7.0,null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,3.0]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,3.0,2.0,2.0,1.0,2.0,2.0,2.0,3.0,2.0,1.0,1.0,1.0]]]',
+    '[["r","float",[null,null,3.875,22.125]]]',
+    '[["r","float",[null,null,1.0,null]]]',
+    '[["r","float",[null,null,25.875,null,null,25.875,null,null,null,20.625,null,null,25.875,25.625]]]',
+    '[["r","float",[null,null,17.794984077917388,12.251913115917851,4.848217026220379,3.8140365755980716,2.7960165116345808,1.161446655397121,10.104402918200227,8.818482012228637,null,null,null,4.257958235' +
+    '273557,4.490151259516079,2.26844293146945,4.536885862938765]]]',
+    '[["r","float",[null,null,null,null,5.291502622129181,4.163331998932265,1.5275252316519465,3.5118845842842465,3.5118845842842465,null,4.358898943540673,0.5773502691896228,2.3094010767585025,3.511884584' +
+    '2842465,4.509249752822894,3.9999999999999996,2.8867513459481295]]]',
+    '[["r","float",[null,null,null,null,null,null,16.280900108204502,8.895516192629481,null,3.636476087276436,1.7365554986812266,8.720485938294951]]]',
+    '[["r","float",[null,null,316.546875,13.083333333333332,null,null,null,null,null,null,null,null,null,166.359375,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,7.0,26.333333333333332,22.33333333333333,2.3333333333333375,6.333333333333333,22.333333333333336,13.000000000000004,7.0000000000000036,4.333333333333337,1.' +
+    '0000000000000047,1.3333333333333377,24.333333333333336]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,-1.4045613306290134,null,null,null,null,null,null,0.0,null,null,null,1.3427636967817052]]]',
+    '[["r","float",[null,null,0.5855827262813871,null,null,-0.9352195295828245,null,-0.9352195295828197,-0.9352195295828245,0.42327316026800654,1.7320508075688767,1.7320508075688765,-1.7320508075688767,-1.' +
+    '5453925256950212]]]',
+    '[["r","float",[null,null,null,null,-0.7383493496436817,0.1473231312334636,-1.6689746500401546,1.7001618482895158,-1.730858072026643,null,null,null,null,1.3936111192514222,1.582523205353345,1.732050807' +
+    '568877,1.694891425508362]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,18.925,29.675,null,null,null,null,null,null,null,null,null,19.299999999999997,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,-2.4,-1.2000000000000002,-0.8,-2.4,-1.8,-1.8,0.19999999999999996,3.4,2.8,-2.4,-1.8,0.7999999999999998]]]',
+    '[["r","float",[null,null,19.224999999999998,26.375,18.725,null,null,null,null,11.975,null,null,13.625,null,null]]]',
+    '[["r","float",[null,null,12.375,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,3.0,3.5,4.0,null,4.0,4.0,4.0]]]',
+    '[["r","float",[null,null,1.0,0.6666666666666666,0.3333333333333333,0.6666666666666666,1.0,1.0,0.3333333333333333,0.6666666666666666,null,null,null,1.0,1.0,1.0,1.0]]]',
+    '[["r","float",[null,null,null,null,3.0,1.0,3.0,3.0,1.0,null,2.0,2.5,3.0,2.0,3.0,1.0,2.5]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,1.0,2.0,1.5,3.0,1.5,3.0,2.5,null]]]',
+    '[["r","float",[null,null,null,null,null,47.49218749999999,31.859374999999993,93.15104166666666,107.92447916666669,66.88020833333336,null,null,null,null,-99.9375,-62.072916666666664,-78.015625,-68.0156' +
+    '25,-88.38541666666669,19.70833333333333,-17.960937500000014,-217.76562499999997,-201.12499999999997,-127.6171875,-18.7265625]]]',
+    '[["r","float",[null,null,0.8973451269593887,0.8618721584092334,-0.11737403531560871,-0.2566338255999908,-0.9293085031558025,-0.9932450784143249,-0.00039844735911626907,0.9994106763279678,0.70754043291' +
+    '22804,0.9857815122018709,-0.9145206085150557,0.6379451829320636,0.657182492038222,-0.99999157711502,-0.9973326699838947,-0.20357813390669977,-0.49207251400857765,-0.5741206246918314,0.1445029206746415' +
+    '2,-0.5386410968455793,-0.9998932966821228,-0.9792452482695706,0.2808903359831325]]]',
+    '[["r","float",[null,null,null,null,null,null,-0.5457948180241929,0.6933752452815521,0.6889417069200094,0.39842118982424357,null,null,null,null,null,-0.3773443450399105,0.773750005994305,-0.54395736901' +
+    '17402,0.7370434740955016,-0.899427624835622,0.9801127331190513,0.9028337741401012,0.9965064265344791,-0.08627959628145751,0.8507548498747429]]]',
+    '[["r","float",[null,null,148.8984375,null,null,null,null,null,null,-114.2578125,null,null,null,109.515625]]]',
+    '[["r","float",[null,null,0.9839206450214297,0.47502980656112226,0.3512995103466745,0.3487649583400862,-0.10464040565585166,0.9240251276649615,0.936068213344033,0.9994664294862466,0.06401843996644813,-' +
+    '0.6592355574189397,-0.7987592045390162,-0.8779790666120352]]]',
+    '[["r","float",[null,null,0.908880689633233,null,null,0.7769084047531886,null,null,null,-0.9966158955401241,null,null,0.5379312955574881,-0.11055081730070095]]]',
+    '[["r","float",[2.5,5.0,null,37.875,9.125,12.75,7.375,24.75,null,12.25,12.0,17.375]]]',
+    '[["r","float",[-2.0,9.0,-1.0,8.0,4.0,9.0,0.0,8.0,null,5.0,4.0,-3.0]]]',
+    '[["r","float",[2.5,5.0,null,37.875,9.125,12.75,7.375,24.75,null,12.25,12.0,17.375]]]',
+    '[["r","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]]]',
+    '[["r","float",[-2.0,null,6.0,6.0,-4.0,1.0,-2.0,3.0,5.0]]]',
+    '[["r","float",[2.5,25.0,null,3.625,31.875,null,null,null,14.625,null,32.625,null]]]',
+    '[["r","float",[2.5,27.25,3.375,null,34.125,32.875,null,27.25,5.75,null]]]',
+    '[["r","float",[4.0,-3.0,3.0,1.0,-4.0,4.0,4.0,0.0,-4.0,8.0]]]',
+    '[["r","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,34.0]]]',
+    '[["r","float",[2.5,27.25,3.375,null,34.125,32.875,null,27.25,5.75,null]]]',
+    '[["r","float",[4.0,-3.0,3.0,1.0,-4.0,4.0,4.0,0.0,-4.0,8.0]]]',
+    '[["r","float",[2.5]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[1.0]]]',
+    '[["r","float",[1.0,1.0,1.0,null,1.0,1.0,0.0,1.0,1.0,1.0,0.0,1.0,1.0,1.0]]]',
+    '[["r","float",[2.5,30.375,39.25,20.375,16.25,null,15.625,20.125,6.5,32.125,null,19.125,5.375,10.25,20.375]]]',
+    '[["r","float",[0.0,7.0,5.0,-4.0,8.0,7.0,3.0,6.0,0.0,3.0,3.0,8.0,1.0,4.0,-4.0]]]',
+    '[["r","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,34.0]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,34.0]]]',
+    '[["r","float",[7.0,6.0,-2.0,-4.0,2.0,7.0,2.0,8.0]]]',
+    '[["r","float",[2.5,5.0,null,37.875,9.125,12.75,7.375,24.75,null,12.25,12.0,17.375]]]',
+    '[["r","float",[0.0,0.0,0.0]]]',
+    '[["r","float",[0.0,null,0.0]]]',
+    '[["r","float",[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0]]]',
+    '[["r","float",[1.0,1.0,1.0,null,1.0,1.0,null,1.0,1.0,1.0,1.0,null,1.0,1.0,1.0,1.0,1.0,null,1.0,1.0]]]',
+    '[["r","float",[1.0,1.0,null,1.0,1.0,null,null,null,1.0,null,1.0,null]]]',
+    '[["r","float",[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,34.875,60.75,60.75,95.125,118.25,85.875,72.5,93.125,87.5,61.875,67.625,85.75,76.75]]]',
+    '[["r","float",[null,11.0,16.0,null,null,15.0,13.0,17.0,17.0,14.0,4.0,5.0,20.0,21.0]]]',
+    '[["r","float",[null,6.375,34.375,null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,2.5,2.5,2.5,2.5,5.375,5.375,5.375,5.375,5.375,21.625,21.625,21.625,9.625,9.625,9.625,9.625,9.625]]]',
+    '[["r","float",[null,-3.0,null,-2.0,null,null,-3.0,-3.0,-3.0,-3.0,-3.0,-3.0,-3.0,-3.0,-1.0,-3.0,-3.0,-4.0]]]',
+    '[["r","float",[null,2.5,2.5,2.5,2.5,null,7.875,27.625,13.75,10.5,10.5,10.5,10.875,10.5,10.5,10.875,10.875,4.25,15.25,3.875,1.875,1.875,3.25,3.25,1.875]]]',
+    '[["r","float",[null,25.0,25.0,25.0,31.875,31.875,31.875,31.875,31.875,null,32.625,32.625]]]',
+    '[["r","float",[null,5.0,null,1.0,1.0,5.0,5.0,7.0,5.0,7.0,7.0,null]]]',
+    '[["r","float",[null,29.0,29.0,null,null,29.875,null,29.0,37.5,37.5,29.0,null,37.5,37.5,37.5,34.125,34.125,null,38.5,38.5]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,2.0,3.0,null,null,2.0,null,4.0,3.0,4.0,5.0,null,5.0,5.0,5.0,5.0,5.0,null,5.0,5.0]]]',
+    '[["r","float",[null,15.75,13.0,14.1875,15.375,15.375,14.0,15.375,19.875,19.875,25.0,25.375,26.875,25.375,25.0,26.875,15.125,15.125,25.25,25.25]]]',
+    '[["r","float",[null,3.5,5.0,null,null,1.5,null,3.5,-1.0,0.5,4.0,null,2.0,2.0,2.0,3.0,3.0,null,3.0,5.0]]]',
+    '[["r","float",[null,null,6.1875,null,16.5625,9.875,9.625,9.875,9.875]]]',
+    '[["r","float",[null,15.026019100214135,18.568005636937247,17.181021506301654,15.428666501029827,13.751590817065493,15.744046493833789,14.616450492510143,12.285450405527127,15.036067748362047,15.263825' +
+    '70000064,13.699290964012212,13.764149916237713]]]',
+    '[["r","float",[null,1.4142135623730951,1.5275252316519468,2.9439202887759492,3.1144823004794877,null,4.242640687119285,3.2710854467592254,3.1144823004794877,3.5637059362410928,3.214550253664318,5.0662' +
+    '28051190222,2.774887385102322]]]',
+    '[["r","float",[null,15.90990257669732,null,null,19.97576656851997,15.90990257669732,15.90990257669732,19.97576656851997,11.26133688037674,7.33623285481043,16.53090539968496,null]]]',
+    '[["r","float",[null,207.5703125,114.09895833333334,76.29557291666667,76.29557291666667,9.401041666666677,60.447916666666686,167.08854166666666]]]',
+    '[["r","float",[null,0.5,null,37.0,24.916666666666668,40.5,20.333333333333332,21.583333333333332]]]',
+    '[["r","float",[null,null,285.0078125,285.0078125,260.47395833333337,205.52473958333337,null,205.52473958333337,5.28125,13.411458333333371]]]',
+    '[["r","float",[null,null,-1.73117087433446]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,-1.3241064299818048,-0.7182423737804875,-0.1978474554337728,0.46212728382780505,1.796370491037092,null,-1.198947835970671,0.9182400999535927,0.8212228613902612,null,-1.7034132' +
+    '080029738,1.3849369893319963,0.7319328186214054]]]',
+    '[["r","float",[null,null,null,1.3677969577983298,-1.4979615720607409,-3.2347836259106555,4.688054378132006,2.231191171247904,-1.5934618152426918,0.659556083293778,1.146615442370063,2.671579185112497,-' +
+    '1.0917835818738861,2.6492780311178556,-1.5812516215624608,-2.1590858378604545,-2.560985205227876,-0.852897466362266,-1.3597880402812013,-1.2732498158169285]]]',
+    '[["r","float",[null,null,null,null,null,null,null,-1.2892561983471076,null,-1.6999999999999993,0.5798816568047324,null,-1.8043257366816583,-1.8122837370242237,-0.7966706302021412,1.1285154859380562,1.' +
+    '1285154859380562,null,-0.8744794765020826,0.6991014683322341]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,6.5125,10.525,14.5375,18.45,29.475,32.75,32.75,29.475,26.575,24.299999999999997,15.6375,4.5,4.5,4.5,5.975,12.025]]]',
+    '[["r","float",[null,null,-0.7,1.4,3.8,0.7999999999999998,-0.4,-0.10000000000000009,-0.8,null,1.2,2.0,2.0,-0.40000000000000013,2.2,1.2,3.5999999999999996]]]',
+    '[["r","float",[null,null,null,13.112499999999999,6.2375,8.649999999999999,6.887499999999999,12.212499999999999,null,7.475,8.712499999999999,13.675]]]',
+    '[["r","float",[null,5.0625,5.125]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,1.0,null,1.0,0.75,0.75,0.25,0.8,null,0.5,0.5,0.75]]]',
+    '[["r","float",[null,null,2.0,3.0,1.0,4.0,3.0,3.5,null,2.0,1.5,1.0]]]',
+    '[["r","float",[null,1.0,0.6666666666666666,0.5,null,0.25,0.5,null,0.6666666666666666,null,null,1.0,0.6666666666666666,0.3333333333333333,null,null,1.0,null]]]',
+    '[["r","float",[null,2.0,null,2.0,null,null,1.0,2.0,2.0,1.5,3.0,5.0,3.0,4.0,3.0,3.0,3.5,1.0]]]',
+    '[["r","float",[null,100.546875,67.28385416666674,67.28385416666674,-80.41927083333333,-129.25651041666666,-227.71354166666666,-21.992187500000004,-78.02604166666666,-103.54166666666666]]]',
+    '[["r","float",[null,-1.0,-0.9853292781642928,-0.4747498100228885,0.30264400862485696,-0.2918895003064798,-0.09444983147031848,-0.4913219699601075,-0.7539841891437727,-0.5745914466198603]]]',
+    '[["r","float",[null,null,-1.0,-1.0,-0.9966251044035314,-0.43640810195156937,null,-0.44053327510193063,-1.0,-0.17066403719657203]]]',
+    '[["r","float",[null,-3.59375,-3.59375,122.61718749999994,70.24479166666666,61.88020833333333,101.22395833333333,62.171875000000014,-13.385416666666666,12.591145833333332,6.515625,-21.140625]]]',
+    '[["r","float",[null,-1.0,-0.9881137869205827,0.2757435158342002,0.24428372482716432,-0.19762882311607013,0.39273281095130885,0.3639650307920216,0.2965322171977424,0.629532885418171,0.5426461171436344,' +
+    '-0.25740075012869973]]]',
+    '[["r","float",[null,null,null,1.0,-1.0,0.6644369502201739,0.7082231232609467,0.5775314344679376,null,-0.805511873450919,-0.8428093346042921,0.47202886369955965]]]',
+    '[["r","float",[29.75,33.125,33.125,64.75,70.375,67.0,94.25,65.875,33.0,33.0]]]',
+    '[["r","float",[8.0,0.0,1.0,-3.0,4.0,1.0,4.0,8.0,4.0,12.0]]]',
+    '[["r","float",[32.875,72.125,92.5,106.25,75.875,52.25,38.375,39.25,54.25,54.25,48.875,44.625,44.625,62.75,30.625]]]',
+    '[["r","float",[5.1875,5.1875,12.666666666666666,24.5,25.5,28.46875,30.75,24.6875,24.59375,20.333333333333332,12.125,18.875,31.25,33.083333333333336,29.25,30.8125,23.0625,17.6875,14.21875,6.3125,12.156' +
+    '25,9.15625,9.9375,10.1875,4.375]]]',
+    '[["r","float",[2.0,0.3333333333333333,1.75,2.0,3.25,6.0,3.75,1.5,0.25,0.75,2.5,2.75,2.6666666666666665,3.25,0.5,2.25,2.0,2.5,-2.0,3.0,-0.25,-0.25,2.75,1.0,0.6666666666666666]]]',
+    '[["r","float",[2.5]]]',
+    '[["r","float",[2.5,2.5,2.5,5.0,9.125,7.375,7.375,7.375,7.375,12.0,12.0,12.0]]]',
+    '[["r","float",[-2.0,4.0,-2.0,-2.0,4.0,-1.0,0.0,-3.0,null,4.0,4.0,-3.0]]]',
+    '[["r","float",[2.5,2.5,3.625,3.625,3.625,2.5,14.625,3.625,14.625,14.625,31.875,null]]]',
+    '[["r","float",[32.375,32.375,32.375,34.375,34.375,34.375,34.375,25.625,28.75,28.75,28.75,30.625,30.625,30.625]]]',
+    '[["r","float",[8.0,8.0,8.0,null,7.0,8.0,7.0,7.0,6.0,4.0,7.0,7.0,5.0,5.0]]]',
+    '[["r","float",[37.75,36.375,37.75,36.375,36.375,36.375,37.75,37.75,34.5,null,32.375,32.375,16.125,34.5,21.625,16.125,21.625]]]',
+    '[["r","float",[1.0,2.0,3.0,3.0,4.0,4.0,4.0,3.0,2.0]]]',
+    '[["r","float",[2.0,null,3.0,2.0,2.0,4.0,4.0,4.0,3.0]]]',
+    '[["r","float",[2.0,3.0,4.0,4.0,4.0,1.0,2.0,4.0,3.0,3.0,3.0,2.0,2.0]]]',
+    '[["r","float",[2.5,6.1875,9.875,14.25,16.5625,16.5625,14.375,9.875,9.625]]]',
+    '[["r","float",[2.0,null,1.0,1.0,1.0,-0.5,2.0,2.0,3.0]]]',
+    '[["r","float",[20.125,26.125,34.25,28.75,30.5625,32.375,34.375,34.375,25.5625,null,28.75,4.5,4.5,14.75,14.75,4.5,12.625]]]',
+    '[["r","float",[1.7677669529663689,1.7677669529663689,19.741691290261834,17.90876763859907,15.657632590316243,14.239533802644898,7.826903389378629,8.895516192629483,8.96201474744007,7.2901188833470565,' +
+    '3.033665274877897,3.033665274877897]]]',
+    '[["r","float",[0.7071067811865476,3.5355339059327378,5.507570547286102,5.802298395176403,2.6457513110645907,5.228129047119374,4.193248541803041,5.916079783099616,null,2.3804761428476167,0.577350269189' +
+    '6247,5.686240703077327]]]',
+    '[["r","float",[19.71060152557501,19.176129910212158,15.764213163576121,10.330224666805009,12.26296083062053,2.5809801109914354,5.457697163945007,0.7071067811865476,12.98817571229052,12.98817571229052,' +
+    '13.839669733535311,8.242420760917268,8.242420760917268,10.947554902047003,7.159456159513797]]]',
+    '[["r","float",[89.4453125,316.6614583333333,289.1354166666667,100.46354166666667,16.58854166666667,10.463541666666671,7.045572916666672,71.73958333333336,70.98437500000001,77.76562500000003,107.765625' +
+    '00000003,141.79687500000003,18.13020833333336,20.114583333333353,23.868489583333353,19.76562500000002,20.583333333333364]]]',
+    '[["r","float",[0.5,32.0,2.333333333333333,28.0,22.666666666666668,14.916666666666666,9.583333333333334,11.0,8.333333333333332,null,13.666666666666666,4.916666666666668,10.66666666666667,15.33333333333' +
+    '3334,19.0,16.000000000000004,8.333333333333336]]]',
+    '[["r","float",[621.28125,210.125,377.14583333333337,107.359375,78.79557291666667,14.546875,274.7916666666667,89.2643229166667,137.5104166666667,null,229.703125,259.00520833333337,45.04687500000004,112' +
+    '.05598958333336,20.187500000000025,45.04687500000004,29.437500000000036]]]',
+    '[["r","float",[null,0.6983299869845889,-0.5017717517738783,-1.2002231598128794,-0.5411573625394196,-0.6052079937106468,-1.3330635996992841,-1.9270223287164685,-0.7603762851412141,0.1910134261875958,-0' +
+    '.5855827262813875,1.732050807568877,1.7320508075689183,0.02416171028354282,-1.1180179664317236,1.119086577105419,0.6469685949215203]]]',
+    '[["r","float",[null,null,0.9352195295828197,-1.4578629673213044,0.0,0.16923763134384154,1.1376243669576889,1.0964048893736857,0.0,null,1.9001038154942962,1.7198680301759643,0.0,-0.599580686882249,-0.6' +
+    '761726893027084,0.0,-1.7320508075688796]]]',
+    '[["r","float",[null,0.6065507988592981,-0.16095645001376765,null,null,-0.9778937214492733,null,-0.5006967242875909,-0.5254053554772568,-0.7755646361399735,0.33533012277250634,null,-0.930121529917604,0' +
+    '.0,-0.07865764421626723,0.6806577016009967,-0.11830836602786478,null,0.6866359877133891,-0.18774008541557088]]]',
+    '[["r","float",[null,null,2.0676534418646693,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,-0.0017449469245303106,null,null,-2.478138370030262,null]]]',
+    '[["r","float",[null,null,null,null,null,null,1.4545516305385569,null]]]',
+    '[["r","float",[8.875,15.25,5.425,21.95,24.874999999999996,18.5,31.35,24.85,17.8,24.85,27.925,37.625,37.625]]]',
+    '[["r","float",[0.6,1.2,1.7999999999999998,-0.10000000000000009,-0.10000000000000009,4.8,6.0,-0.10000000000000009,-1.1,-0.20000000000000018,2.5,4.0,0.3999999999999999]]]',
+    '[["r","float",[2.5,null,12.75]]]',
+    '[["r","float",[0.0]]]',
+    '[["r","float",[0.0]]]',
+    '[["r","float",[-28.21875,-28.21875,-51.50520833333327,-131.234375,47.49218749999999,15.333333333333332,53.23958333333333,100.53385416666666,10.680989583333332,66.88020833333336,-36.5625,136.09375,-116' +
+    '.0,-99.9375,-61.354166666666664,-47.018229166666664,-83.36458333333333,-58.885416666666664,-115.67057291666666,0.2578125,-140.45052083333331,-151.24739583333331,-129.30989583333331,-129.4609375,-18.72' +
+    '65625]]]',
+    '[["r","float",[1.0,0.8973451269593887,0.46220079778595263,-0.17530632930904047,-0.504886727142292,-0.22618404015645202,-0.9471085798261587,-0.23868992769711503,-0.1238693364795767,0.6065721131714549,0' +
+    '.7535671621957702,-0.017249598058726587,0.4987756744568225,0.5860328649839894,0.46611793902688325,-0.9974281324719109,-0.11851450122832038,-0.45995986542123607,-0.15780335356230762,-0.6916053339253138' +
+    ',-0.5485012406428755,-0.536046133995618,-0.9862659693071648,-0.6651613743876756,0.28089033598313357]]]',
+    '[["r","float",[-1.0,-1.0,0.8178128278983906,0.7286413983887287,-0.5457948180241929,-1.0,-0.3872033628268965,0.7340419700616602,0.6490620770045545,0.39842118982424424,-1.000000000000006,-1.000000000000' +
+    '0024,-0.3773443450399105,1.0000000000000002,0.7370434740955017,-0.36482348713737806,-0.46005578714375994,-0.6068826032271725,0.8397605651181963,-0.27676390497534586,0.7592622003548724,0.66655899833361' +
+    '46,-0.1608854365242813,-0.08627959628145712,0.8507548498747431]]]',
+    '[["r","float",[-26.5,-17.145833333333357,-9.692708333333332,-60.91145833333333,-40.0390625,-15.174479166666666,6.692708333333333,44.4765625,43.3828125,-12.427083333333332,-12.434895833333332,-30.38671' +
+    '875,23.572916666666664,55.5,18.505208333333332,36.713541666666664,6.772135416666666,54.4375,36.953125,35.78385416666657]]]',
+    '[["r","float",[1.0,0.7898653305191243,-0.34104364505559,0.523491425011614,0.28452638601060365,-0.04295757902060447,-0.4003908383838966,-0.7660078081348825,-0.8282771857112569,-0.26698356781988103,0.56' +
+    '16531442868459,0.4217273796565049,0.6267346388140855,0.27153455739500876,0.21197478242761406,0.23069858245882394,-0.9331696866280897,-0.09534624357074971,-0.1367716365035788,-0.5651513586440471]]]',
+    '[["r","float",[-1.0,-0.919362253778876,-0.637200234285837,null,-1.0,-0.8977877808004412,null,-0.2564381078742849,-0.8928945722617204,-0.845733752969477,-0.07834174878464423,null,0.2748492387107881,-0.' +
+    '20395373041315404,0.3659100177077213,0.4648486423147181,0.5196019214499974,null,0.5060701584611232,0.626864782584067]]]',
+    '[["r","float",[null,null,null,null,null,150.625,136.75,109.25,null,null,null,null,null,null,150.5,127.5,107.5,74.625,58.75,52.875,51.875,43.625,42.625,null,null]]]',
+    '[["r","float",[null,null,11.0,14.0,12.0,null,12.0,5.0,9.0,9.0,8.0,12.0,null,10.0,-2.0,17.0,13.0,8.0,-3.0,12.0,0.0,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,17.15,17.15,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,1.2,2.6,null,null]]]',
+    '[["r","float",[null,null,null,null,null,13.0,null,null,null]]]',
+    '[["r","float",[null,null,2.5,15.875,28.75,28.75,16.875,16.875,null,null,null,null,null,4.5,4.5,null,null]]]',
+    '[["r","float",[null,null,null,null,-1.0,1.0,-1.0,-1.0,-1.0,null,1.0,-2.0,null,-1.0,null,null,null]]]',
+    '[["r","float",[null,null,2.5,null,null,11.625,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,37.75,37.75,37.75,36.375,34.5,34.5,null,null,null,null,null,16.125,21.625,null,null]]]',
+    '[["r","float",[null,null,null,null,9.0,9.0,6.0,6.0,8.0,null,9.0,6.0,null,8.0,null,null,null]]]',
+    '[["r","float",[null,null,39.25,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,4.0,4.0,3.0,3.0,4.0,4.0,3.0,4.0,4.0,4.0,null,null]]]',
+    '[["r","float",[null,null,5.0,null,null,5.0,null,5.0,5.0,5.0,null,null,null,null]]]',
+    '[["r","float",[null,null,5.0,5.0,5.0,null,null,4.0,4.0,null,null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,17.375,null,null,null,null,null]]]',
+    '[["r","float",[null,null,15.428666501029827,13.751590817065493,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,3.1144823004794877,3.2710854467592254,3.1144823004794877,null,null,3.5637059362410928,2.774887385102322,null,null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,13.299999999999999,17.7,15.7,1.3,11.5,14.8,8.5,16.3,null,null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,1.481491093423774,1.481491093423774,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,0.5297330486982629,-0.6080512986543732,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,-1.7748934903552243,0.6090569819267687,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,0.7620363481772768,0.9057559612193214,0.7620363481772768,null,null,1.7837435674871358,0.12987012987012983,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,1.5511955364166272,-3.1452466320656995,null,null,null,null,null,null,null,-1.6517876537928977,-2.4752608479153224,0.7379345791416595,-0.8136349810997826,4.' +
+    '748191582965968,-2.077670273789001,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,3.4,null,null,4.2,null,0.7999999999999998,-2.4000000000000004,-2.4000000000000004,null,null,null,null]]]',
+    '[["r","float",[null,null,17.075,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,191.39453125000003,59.40703124999999,5.944531250000011,3.61328125,-53.521875000000065,-45.71093749999996,null,null,null,null,null,48.40624999999999,23.60312499999999,null,null' +
+    ']]]',
+    '[["r","float",[null,null,0.5752387395808112,0.481308262558837,0.27575288881976595,0.20907405914693103,-0.492676781957506,-0.805806133833601,-0.7881729434921788,-0.9901345045553475,-0.8659003495350212,' +
+    '-0.7675021890433735,-0.7291600803470238,-0.8058205684323865,-0.8383919578691867,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,0.39226930726866455,0.09384749241666755,-0.007480930762586257,null,null,null,null,0.22395517188526604,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,29.304687499999993,72.6546875,33.990624999999994,null,null,null,null,null,null,-57.729687500000026,-57.34375,-91.8203125,-88.36406249999999,-120.62109375000003,' +
+    '-87.05468749999997,-108.78906249999999,-110.28203124999999,-116.88984375000001,null,null]]]',
+    '[["r","float",[null,null,-0.04199082735650223,-0.5626436875082,-0.5328807729604008,-0.5021024411733472,-0.2430816744748661,-0.3772707159646083,0.2765995910993159,0.6577621280060456,0.5969770042133339,' +
+    '0.47729959518618886,0.5540324750391473,0.5010177606282777,0.31528089180268754,-0.16488590952265103,-0.4106839180541437,-0.07324646806150598,-0.39608925654248484,-0.6534603606298586,-0.5472659163724842' +
+    ',-0.47848155173374546,-0.7408766151264901,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,0.5534295210320763,0.7157712458248049,null,null,null,null,null,null,null,-0.5632397022285547,-0.5306147247476097,-0.34905055450013284,0.5644692504485298,-0' +
+    '.2100713582594827,0.5648633403135238,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,95.125,120.75,118.25,98.375,93.125,121.875,87.5,67.625,98.25,97.375]]]',
+    '[["r","float",[null,null,null,null,null,15.0,null,null,17.0,14.0,11.0,11.0,20.0,24.0]]]',
+    '[["r","float",[null,null,null,null,null,113.375,null,109.0,125.875,null,113.375,117.875,106.5,137.75,147.875,86.25,131.75]]]',
+    '[["r","float",[null,null,null,null,19.0,17.375,24.35,30.125,27.395833333333332,24.541666666666668,21.85,24.59375,22.0625,21.6875,27.4375,29.25,30.1,25.791666666666668,23.791666666666668,18.5625,12.75,' +
+    '14.395833333333334,9.354166666666666,9.8125,7.75]]]',
+    '[["r","float",[null,null,null,1.75,2.2,null,2.8333333333333335,2.1666666666666665,1.5,1.8333333333333333,2.1666666666666665,2.5,null,1.1666666666666667,1.5,null,2.25,3.4,1.5,3.6666666666666665,1.0,0.5' +
+    ',1.8333333333333333,1.3333333333333333,-0.3333333333333333]]]',
+    '[["r","float",[null,null,null,null,null,21.59375,null,null,null,24.0625,24.0625,16.90625,23.4,21.4375]]]',
+    '[["r","float",[null,null,null,2.5,2.5,2.5,5.375,5.375,5.375,null,null,null,null,9.625,null,null,9.625,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,-3.0,-3.0,-3.0,-3.0,-3.0,-3.0,-3.0,-3.0,-3.0,-4.0]]]',
+    '[["r","float",[null,null,null,null,null,null,null,2.625]]]',
+    '[["r","float",[null,null,null,null,37.875,37.875,37.875,37.875,37.875,24.75,24.75,24.75]]]',
+    '[["r","float",[null,null,null,null,null,9.0,9.0,9.0,null,null,9.0,9.0]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,3.0,4.0,5.0,4.0,4.0,4.0,5.0,4.0,4.0,5.0,5.0]]]',
+    '[["r","float",[null,null,null,null,null,4.0,null,null,4.0,5.0,6.0,6.0,5.0,6.0]]]',
+    '[["r","float",[null,null,null,null,null,4.0,null,4.0,5.0,null,4.0,5.0,5.0,6.0,6.0,5.0,6.0]]]',
+    '[["r","float",[null,null,null,null,7.0625,9.125,9.125,12.75,12.75,12.25,12.25,12.25]]]',
+    '[["r","float",[null,null,null,null,null,3.5,0.0,4.0,null,null,4.5,4.0]]]',
+    '[["r","float",[null,null,null,null,null,null,10.0625,12.75,null,null,10.5625,17.375]]]',
+    '[["r","float",[null,null,null,12.867514004914339]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,14.336134052921429,null,12.480422168340302,null,14.336134052921429]]]',
+    '[["r","float",[null,null,null,118.79557291666667,133.5359375,109.42916666666665,64.51249999999999,42.34635416666664,97.26718749999998,88.68385416666665,79.92916666666665,63.5671875,39.42916666666669,7' +
+    '4.36875000000002,111.49010416666667,139.0526041666667,145.84166666666667,142.4359375,175.13125,153.60625]]]',
+    '[["r","float",[null,null,null,null,null,null,null,8.25,null,9.999999999999998,6.5,null,8.299999999999999,7.599999999999999,8.666666666666666,5.2,4.3,null,13.366666666666664,10.166666666666663]]]',
+    '[["r","float",[null,null,null,null,277.1354166666667,null,275.3796875,164.4953125,107.80156250000003,154.2479166666667,192.78437500000004,209.11848958333337,null,192.14062500000003,192.14062500000003,' +
+    'null,100.38932291666667,140.76875,182.39062500000003,149.36875,281.12890625,216.5578125,175.45260416666665,144.40260416666666,243.1171875]]]',
+    '[["r","float",[null,null,null,null,-1.656936855412887,-1.7281849169352868,0.1671175208163215,-0.7512605066076363,0.09212279040013975,-0.46697868147139077,-0.8386530734218541,0.1607715596613668,-0.3420' +
+    '134012441998,-0.2969153617895314]]]',
+    '[["r","float",[null,null,null,null,null,-0.3578561105052925,null,null,-1.1376243669576889,-0.6069858057083921,-0.039446813482603524,-0.039446813482603524,-0.6852530558585537,-0.6895225866101341]]]',
+    '[["r","float",[null,null,null,-0.7182423737804875,-0.1978474554337728,-0.1978474554337728,0.8793358309954566,null,1.23316122589853,0.5751426565159151,0.9182400999535927,null,null,1.3849369893319963,0.' +
+    '8655283933231923]]]',
+    '[["r","float",[null,null,null,null,-5.113708251801343,-3.1907455133835962,3.0538058298979713,3.0538058298979713,2.876444792479788,2.876444792479788]]]',
+    '[["r","float",[null,null,null,null,-3.869005302721286,-2.6802653605307207,null,-1.6256920182746566,null,0.5844735276621051]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,5.425,9.35,14.75,24.4,28.45,14.0,25.375,31.9,31.9,34.4]]]',
+    '[["r","float",[null,null,null,1.7999999999999998,0.3999999999999999,null,null,0.0,0.0,-0.5,null,2.5,-0.5]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,8.40625,16.0,12.34375,11.96875,5.125,13.03125,13.28125,9.8125,5.34375,6.28125,6.28125,11.15625,16.03125,18.5,18.09375,19.03125,14.90625]]]',
+    '[["r","float",[null,null,null,null,null,null,null,3.75,null,4.0,3.0,null,4.0,3.75,4.75,2.5,1.75,null,5.5,3.5]]]',
+    '[["r","float",[null,null,null,null,1.0,0.8,null,0.5,0.25,null]]]',
+    '[["r","float",[null,null,null,null,1.0,5.0,null,3.0,null,6.0]]]',
+    '[["r","float",[null,null,null,null,1.0,0.4,null,0.25,0.5,0.8,null,0.25,1.0,0.4]]]',
+    '[["r","float",[null,null,null,null,null,1.0,null,null,1.0,1.0,1.5,6.0,3.5,3.0]]]',
+    '[["r","float",[null,null,null,16.239583333333332]]]',
+    '[["r","float",[null,null,null,0.5913915428640333]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,106.09375,63.8296875,107.7375,39.928124999999994,27.89999999999992,52.73593749999996,118.94270833333333,43.71875,-37.78125,-22.087499999999984]]]',
+    '[["r","float",[null,null,null,0.7181492729928287,0.72789091902175,0.6786816047704608,0.662752162983467,0.43745538927775407,0.48376803908889343,0.1166777820956707,-0.5082266154380658,-0.212447531070034' +
+    '22,-0.5029737310812861]]]',
+    '[["r","float",[null,null,null,-0.33445659480585554,-0.4159529588724873,null,null,-0.4849525946243714,-0.5479028091905936,-0.5726932746997035,null,null,-0.4581345122163856]]]',
+    '[["r","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]]]',
+    '[["r","float",[-2.0,null,6.0,6.0,-4.0,1.0,-2.0,3.0,5.0]]]',
+    '[["r","float",[2.5,null,12.75]]]',
+    '[["r","float",[2.5,27.25,3.375,null,34.125,32.875,null,27.25,5.75,null]]]',
+    '[["r","float",[4.0,-3.0,3.0,1.0,-4.0,4.0,4.0,0.0,-4.0,8.0]]]',
+    '[["r","float",[2.5,19.1875,29.875,29.375,null,null,26.375,null,21.625,null,null,35.125,25.75,9.625,9.625,null,27.0,null]]]',
+    '[["r","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]]]',
+    '[["r","float",[-2.0,null,6.0,6.0,-4.0,1.0,-2.0,3.0,5.0]]]',
+    '[["r","float",[2.5,2.5,2.5,2.5,2.5,10.875,2.5,2.5,2.5,2.5,2.5,2.5,10.875,2.5,2.5,10.875,10.875,4.25,2.5,3.875,1.875,1.875,3.25,3.25,1.875]]]',
+    '[["r","float",[2.5,25.0,null,3.625,31.875,null,null,null,14.625,null,32.625,null]]]',
+    '[["r","float",[5.0,0.0,-1.0,1.0,-4.0,2.0,0.0,7.0,0.0,7.0,7.0,null]]]',
+    '[["r","float",[2.5]]]',
+    '[["r","float",[1.0,2.0,3.0]]]',
+    '[["r","float",[1.0,null,1.0]]]',
+    '[["r","float",[1.0,2.0,2.0,3.0,4.0,1.0,5.0,6.0,7.0,8.0,8.0,8.0,2.0,9.0,10.0,3.0,4.0,5.0,11.0,6.0,12.0,13.0,7.0,8.0,14.0]]]',
+    '[["r","float",[2.5,15.75,13.0,14.1875,15.375,14.6875,14.0,14.6875,15.375,17.625,19.875,22.4375,25.0,22.4375,19.875,22.4375,19.875,22.4375,25.0,23.8125]]]',
+    '[["r","float",[5.0,3.5,5.0,null,-2.0,1.5,null,3.5,-1.0,0.5,4.0,null,2.0,0.5,2.0,3.5,3.0,null,2.5,3.0]]]',
+    '[["r","float",[2.5,17.4375,25.875,null,34.375,25.75,34.375,23.4375,20.625,24.6875,24.6875,20.625,25.875,25.75]]]',
+    '[["r","float",[null,18.738329701443508,13.344786747390659,10.89933818709497,11.555775071365831,10.460839673117386,9.65633427687063,9.008041422410152,10.819321868511189,10.373912258909632,9.95635361328' +
+    '269,9.672250950371879,9.829689541097368,9.799014759007804,10.367703975050874,10.612121484219513,10.372690875209145,10.12167600565236,10.633931574492765,10.351890480156651]]]',
+    '[["r","float",[null,2.1213203435596424,1.7320508075688772,null,null,4.949747468305833,null,2.8722813232690143,3.7859388972001824,3.162277660168379,2.5495097567963922,null,2.8809720581775866,2.75680975' +
+    '0418044,3.1471831698777724,2.280350850198276,2.1157009420498154,null,3.664501525251617,3.527668414752787]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,351.125,178.08333333333334,118.79557291666667,133.5359375,109.42916666666665,93.24479166666664,81.14481026785712,117.05772569444444,107.61805555555556,99.12897727272727,93.55243844' +
+    '69697,96.62279647435899,96.02069024725276,107.48928571428571,112.61712239583333,107.59271599264706,102.44832516339869,113.08050073099416,107.1616365131579]]]',
+    '[["r","float",[null,4.5,3.0,null,null,24.5,null,8.25,14.333333333333332,9.999999999999998,6.5,null,8.299999999999999,7.599999999999999,9.904761904761903,5.2,4.476190476190476,null,13.428571428571427,1' +
+    '2.444444444444443]]]',
+    '[["r","float",[null,null,null,null,29.0703125,14.546875,null,null,null,null,null,null,0.0,null,0.28125,null,null]]]',
+    '[["r","float",[null,null,-1.73117087433446]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,2.6760712826361797,3.270461778996058,3.270461778996058,-0.4000153423608393,0.04356357326674356,0.5833752353426045,0.5833752353426045,-1.0942036684005902,-0.805367055' +
+    '4105778,-1.2472913567126558]]]',
+    '[["r","float",[null,null,null,null,null,0.25730994152046804,null,null,0.7576559546313799,-1.5713875323183,-2.41817835398366,-2.1312438008331682,1.1322314049586784,1.7407024793388441]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]]]',
+    '[["r","float",[-2.0,null,6.0,6.0,-4.0,1.0,-2.0,3.0,5.0]]]',
+    '[["r","float",[2.5,10.45,8.8,null,29.875,18.7625,null,11.95,23.525,24.237499999999997,14.375,null,26.275,19.6875,13.625,16.4375,14.7,null,15.137500000000001,17.45]]]',
+    '[["r","float",[0.0,null,0.0,0.0,0.0,0.0,0.0,0.0,null]]]',
+    '[["r","float",[0.0,null,0.0,0.0,0.0,0.0,0.0,0.0,0.0]]]',
+    '[["r","float",[1.0,1.0,1.0,0.5,0.5,0.6666666666666666,1.0,1.0,1.0,1.0,null,1.0,0.75,1.0,1.0,1.0,1.0]]]',
+    '[["r","float",[1.0,1.0,1.0,1.0,2.0,1.0,1.0,1.0,1.0,null,1.0,1.5,3.0,1.0,2.0,1.0,1.0]]]',
+    '[["r","float",[1.0,1.0,null,1.0,1.0,null,null,null,1.0,null,1.0,null]]]',
+    '[["r","float",[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,5.1875,5.1875,12.666666666666666,19.0,17.375,20.708333333333332,23.0,21.84375,20.583333333333332,20.583333333333332,20.583333333333332,21.25,22.522727272727273,23.708333333333332,2' +
+    '4.979166666666668,25.634615384615383,24.107142857142858,24.633928571428573,23.25,21.9140625,21.553571428571427,19.116071428571427,17.802083333333332,16.653846153846153]]]',
+    '[["r","float",[null,2.0,0.3333333333333333,1.75,2.2,null,2.8333333333333335,2.2857142857142856,1.625,1.3333333333333333,2.0,2.3636363636363638,6.0,2.0,1.9230769230769231,2.6666666666666665,2.25,3.4,1.' +
+    '5,3.6666666666666665,1.4166666666666667,1.0909090909090908,1.8333333333333333,1.5714285714285714,0.5714285714285714]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,7.875,7.875,4.25,4.25,3.875,1.875,1.875,1.875,1.875,1.875]]]',
+    '[["r","float",[null,1.0,-3.0,-3.0,-3.0,null,-3.0,-3.0,-3.0,-3.0,-3.0,-3.0,3.0,-3.0,-3.0,-4.0,-4.0,-4.0,-3.0,-4.0,-4.0,-4.0,-4.0,-4.0,-4.0]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,2.0,null,null,null,null,null,null,null,null,0.0,null,null,null,1.0,1.0,null,null]]]',
+    '[["r","float",[null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,351.125,128.0,null,null,126.0078125,null,null,null,73.5078125,null,null,null,215.28125,28.125,null,180.5,null,null,126.0078125]]]',
+    '[["r","float",[null,null,null,1.4160158936525884,0.23576797216880022,0.688047910156207,0.08127791825372574,-0.30268716140731194,-0.0206599538131724,0.24191111716672925,0.24191111716672925,0.2419111171' +
+    '6672925,0.07301911702755172,-0.14622616785450193,-0.3201821315529675,-0.2587640930326391,-0.41050240742845545,-0.30684399552679953,-0.3244183272162648,-0.2241259793398741,-0.1401693493269963,-0.177276' +
+    '41577565353,0.09222914536069798,0.1778870844880917,0.32945403978314]]]',
+    '[["r","float",[null,null,-0.9352195295828245,-0.3578561105052925,-0.8445743889623242,null,-1.0372613810063829,-0.4396104049724031,-0.12294939457590216,0.1364978905439068,0.10637510175591842,-0.1170271' +
+    '2678639976,null,0.08323288600895071,0.1546132778977667,-0.22993688673998366,0.26527822914985855,-0.4045178025280211,0.31570351895383775,-0.6348687361861708,0.2604842542376305,0.4606710824339422,0.0424' +
+    '81183750495886,0.2885858399783775,0.35875919953216256]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,-3.72217407872224,null,-2.789523960160878,-1.7306216111737545,-2.0837769007706113,-2.1731179822497944,-2.1731179822497944,-2.1731179822497944,null,-2.038172447130725' +
+    '7,-1.8100185595970584,null,-2.315180069081956,-1.6517876537928977,-1.6807775808801058,-1.5998970448326293,-1.3865107030729038,-1.6024186826111175,-1.9800861044144575,-1.2388654504529881,-2.34120647203' +
+    '38024]]]',
+    '[["r","float",[null,10.45,17.8,null,19.725,18.7625,null,15.4125,null,29.0125,null,null,null,18.35,6.875,13.475,20.825,18.1625,29.225,27.3875]]]',
+    '[["r","float",[null,2.9,2.9,null,null,0.10000000000000009,null,null,null,-0.10000000000000009,null,null,null,0.19999999999999996,1.1,null,2.3,null,null,5.9]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,1.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[2.5,7.875,7.875,35.5,73.5,84.375,37.375,74.125,87.875,98.375,98.375,98.375,125.625,160.875,197.625,215.375,211.5,154.75,53.0,23.375,25.25,27.625,30.875,37.875,40.75]]]',
+    '[["r","float",[3.0,1.0,-2.0,4.0,8.0,9.0,6.0,5.0,2.0,1.0,9.0,15.0,3.0,13.0,14.0,-1.0,0.0,8.0,-3.0,13.0,-7.0,5.0,-2.0,-2.0,6.0]]]',
+    '[["r","float",[2.5,7.875,7.875,35.5,73.5,10.875,37.375,74.125,87.875,98.375,98.375,98.375,27.25,133.625,170.375,45.0,78.5,82.75,15.25,8.125,17.125,27.625,3.25,10.25,30.5]]]',
+    '[["r","float",[2.5,5.0,null,37.875,9.125,12.75,7.375,24.75,null,12.25,12.0,17.375]]]',
+    '[["r","float",[-2.0,9.0,-1.0,8.0,4.0,9.0,0.0,8.0,null,5.0,4.0,-3.0]]]',
+    '[["r","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,34.0]]]',
+    '[["r","float",[2.5,5.0,null,37.875,9.125,12.75,7.375,24.75,null,12.25,12.0,17.375]]]',
+    '[["r","float",[-2.0,9.0,-1.0,8.0,4.0,9.0,0.0,8.0,null,5.0,4.0,-3.0]]]',
+    '[["r","float",[2.5,5.0,null,37.875,9.125,12.75,7.375,24.75,null,12.25,12.0,17.375]]]',
+    '[["r","float",[2.5,25.0,null,3.625,31.875,null,null,null,14.625,null,32.625,null]]]',
+    '[["r","float",[5.0,0.0,-1.0,1.0,-4.0,2.0,0.0,7.0,0.0,7.0,7.0,null]]]',
+    '[["r","float",[2.5,35.875,29.875,29.375,null,null,26.375,null,21.625,null,null,35.125,25.75,9.625,9.625,null,27.0,null]]]',
+    '[["r","float",[1.0,1.0,1.0,2.0,3.0,4.0,1.0,2.0,3.0,4.0,4.0,4.0,5.0,6.0,7.0,8.0,8.0,6.0,3.0,3.0,4.0,1.0,2.0,3.0,4.0]]]',
+    '[["r","float",[1.0,1.0,2.0,3.0,4.0,1.0,1.0,2.0,3.0,4.0,5.0,6.0,1.0,7.0,8.0,2.0,3.0,4.0,1.0,2.0,2.0,1.0,1.0,2.0,2.0]]]',
+    '[["r","float",[1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,null,0.0,1.0,1.0,1.0,1.0,1.0,1.0]]]',
+    '[["r","float",[2.5,13.125,23.75,5.75,27.0,38.75,null,34.25,10.75,null,39.375,39.5,35.0]]]',
+    '[["r","float",[2.0,1.0,2.0,7.0,-1.0,3.0,9.0,0.0,2.0,-2.0,8.0,-2.0,5.0]]]',
+    '[["r","float",[2.5,27.25,3.375,null,34.125,32.875,null,27.25,5.75,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[2.5,15.875,37.75,36.375,28.75,32.375,34.25,34.5,16.875,25.125,null,4.5,4.5,11.875,12.625,16.125,21.625]]]',
+    '[["r","float",[0.0,-1.0,-1.0,7.0,9.0,1.0,2.0,6.0,-1.0,null,2.0,2.0,6.0,3.0,8.0,-2.0,8.0]]]',
+    '[["r","float",[2.5,5.0,null,37.875,9.125,12.75,7.375,24.75,null,12.25,12.0,17.375]]]',
+    '[["r","float",[0.0,0.0,0.0,0.0]]]',
+    '[["r","float",[0.0,0.0,0.0,0.0]]]',
+    '[["r","float",[1.0,1.0,1.0,1.0]]]',
+    '[["r","float",[1.0,1.0,1.0,1.0]]]',
+    '[["r","float",[1.0,1.0,1.0,1.0,null,1.0,1.0,null,1.0,null,null,1.0,1.0,1.0,null,null,1.0,null]]]',
+    '[["r","float",[1.0,2.0,1.0,1.0,null,null,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0,1.0]]]',
+    '[["r","float",[2.5,34.875,60.75,60.75,95.125,120.75,120.75,133.25,153.875,182.625,182.625,188.375,219.0,230.625]]]',
+    '[["r","float",[3.0,11.0,16.0,null,7.0,15.0,13.0,17.0,17.0,14.0,11.0,18.0,20.0,24.0]]]',
+    '[["r","float",[2.5,38.375,29.875,59.25,null,null,85.625,38.375,60.0,60.0,85.625,120.75,146.5,156.125,156.125,60.0,87.0,156.125]]]',
+    '[["r","float",[2.5,15.75,14.833333333333334,14.96875,17.95,17.291666666666668,16.75,17.140625,19.40277777777778,20.0,20.454545454545453,20.989583333333332,21.903846153846153,21.205357142857142,20.1,20' +
+    '.9765625,20.63235294117647,20.88888888888889,21.81578947368421,21.85625]]]',
+    '[["r","float",[5.0,3.5,4.0,null,-2.0,1.5,null,2.75,0.6666666666666666,1.0,3.0,null,1.4,1.0,1.7142857142857142,3.0,2.857142857142857,null,2.5,2.7777777777777777]]]',
+    '[["r","float",[2.5,27.25,15.3125,15.3125,21.583333333333332,24.40625,2.5,24.975,4.125,24.975]]]',
+    '[["r","float",[2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5]]]',
+    '[["r","float",[4.0,-3.0,-3.0,-3.0,-4.0,-4.0,4.0,-4.0,-4.0,-4.0]]]',
+    '[["r","float",[2.5,5.0,2.5,2.5,5.0,2.5,2.5,2.5,null,5.0,5.0,2.5]]]',
+    '[["r","float",[2.5,27.25,27.25,27.25,34.125,34.125,34.125,34.125,34.125,34.125]]]',
+    '[["r","float",[4.0,-3.0,3.0,3.0,3.0,4.0,4.0,4.0,4.0,8.0]]]',
+    '[["r","float",[2.5,29.0,29.0,null,29.875,29.875,null,29.0,37.5,37.5,29.0,null,37.5,37.5,37.5,34.125,34.125,null,38.5,38.5]]]',
+    '[["r","float",[1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0,10.0,11.0,12.0,13.0,14.0,15.0,16.0,17.0,18.0,19.0,20.0]]]',
+    '[["r","float",[1.0,2.0,3.0,null,1.0,2.0,null,4.0,3.0,4.0,5.0,null,5.0,6.0,7.0,6.0,7.0,null,8.0,9.0]]]',
+    '[["r","float",[1.0,2.0,2.0,3.0,4.0,1.0,5.0,6.0,7.0,8.0,8.0,8.0,2.0,9.0,10.0,3.0,4.0,5.0,11.0,6.0,12.0,13.0,7.0,8.0,14.0]]]',
+    '[["r","float",[2.5,13.75,13.75,3.625,14.3125,14.3125,14.3125,14.3125,14.625,14.625,19.8125,19.8125]]]',
+    '[["r","float",[5.0,2.5,-1.0,0.0,-1.0,2.0,1.0,0.0,0.0,1.0,1.0,null]]]',
+    '[["r","float",[2.5,19.1875,29.875,29.625,null,null,29.375,19.1875,21.625,21.625,29.375,29.625,29.375,27.875,27.875,21.625,24.3125,27.875]]]',
+    '[["r","float",[null,14.407300666675907,10.681711395339857,8.734733706110717,8.734733706110717,7.8685489450088575,8.845461406845885,11.174615152636077]]]',
+    '[["r","float",[null,0.7071067811865476,null,6.082762530298219,4.9916597106239795,6.363961030678928,4.509249752822894,4.645786621588784]]]',
+    '[["r","float",[null,null,5.214912511250788,null,3.2703688629877825,16.124030978635584,13.48895188354776,11.81167325149151,11.81167325149151]]]',
+    '[["r","float",[null,253.125,253.125,160.734375,222.71875,222.71875,222.71875,222.71875,167.2921875,167.2921875,182.56875,182.56875]]]',
+    '[["r","float",[null,12.5,null,2.0,6.333333333333334,6.333333333333333,5.583333333333333,21.583333333333332,4.8,9.066666666666666,24.0,null]]]',
+    '[["r","float",[null,null,null,625.6953125,8.5078125,331.2864583333333,247.55208333333334,204.1921875,null,13.223958333333336,11.38932291666667,163.37135416666666]]]',
+    '[["r","float",[null,null,null,1.4160158936525884,0.23576797216880022,0.688047910156207,0.08127791825372574,-0.30268716140731194,-0.0206599538131724,0.24191111716672925,0.24191111716672925,0.2419111171' +
+    '6672925,0.07301911702755172,-0.14622616785450193,-0.3201821315529675,-0.20681190595226973,-0.3521549386708281,-0.20748791389863375,-0.09885818885429425,0.008724322740982539,0.09021767359870525,0.00209' +
+    '0284975838211,0.09589404545033763,0.19434993197844516,0.2716481444472451]]]',
+    '[["r","float",[null,null,-0.9352195295828245,-0.3578561105052925,-0.8445743889623242,null,-1.0372613810063829,-0.4396104049724031,-0.12294939457590216,0.1364978905439068,0.10637510175591842,-0.1170271' +
+    '2678639976,null,0.08323288600895071,0.1546132778977667,-0.22993688673998366,0.26527822914985855,-0.4045178025280211,0.26830358689021255,-0.6348687361861708,0.325760185299637,0.1676156938318162,-0.1320' +
+    '6270147168733,0.13825580156603431,0.19396217568667495]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,null,-4.932798442040756]]]',
+    '[["r","float",[null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,1.8521877692661803,null,3.828799875385183,-0.5583710812722072,null,1.8521877692661803,-0.9059877584580379,-2.378464936295542,-1.9731360136325506,-1.963050193940' +
+    '2578,-1.8280108758867257,-1.463195883322572]]]',
+    '[["r","float",[2.5,12.5125,18.925,26.687499999999996,26.687499999999996,10.174999999999999,15.875,15.875,18.374999999999996,18.374999999999996,18.374999999999996,22.1,23.275,18.025,18.025,18.025,21.62' +
+    '5,21.625]]]',
+    '[["r","float",[-3.0,0.0,-2.0,-0.8,null,null,-2.4,-1.2000000000000002,-2.1,-2.8,-2.1,-1.8,-1.5,-1.2000000000000002,-0.7999999999999998,-2.5,-2.2,-1.6]]]',
+    '[["r","float",[2.5,null,12.75]]]',
+    '[["r","float",[0.0,2.6875,2.6875,12.5625,23.6875,19.75,26.3125,27.6875,26.78125,26.25,26.25,26.25,23.875,25.3125,25.96875,25.875,24.78125,25.3125,24.84375,24.75,26.28125,25.1875,26.96875,26.5,27.09375' +
+    ']]]',
+    '[["r","float",[0.0,1.0,3.0,3.75,3.0,0.0,4.0,5.0,6.0,5.0,6.5,7.0,3.0,7.25,7.0,6.5,4.75,7.0,7.25,5.75,7.5,7.5,7.0,6.25,7.0]]]',
+    '[["r","float",[1.0,1.0,null,1.0,0.75,0.8,0.5,0.8571428571428571,null,0.625,0.5555555555555556,0.8]]]',
+    '[["r","float",[1.0,1.0,2.0,3.0,1.0,4.0,3.0,4.5,null,2.0,1.5,1.0]]]',
+    '[["r","float",[1.0,1.0,1.0,0.75,0.6,0.6666666666666666,0.7142857142857143,0.75,0.3333333333333333,0.4,null,0.18181818181818182,0.20833333333333334,0.3076923076923077,0.35714285714285715,0.466666666666' +
+    '6667,0.5625]]]',
+    '[["r","float",[1.0,1.0,1.0,2.0,3.0,2.0,3.0,4.0,1.5,null,3.0,3.5,5.0,5.0,7.0,1.0,7.5]]]',
+    '[["r","float",[null,-28.21875,-28.21875,-51.50520833333327,-180.53125,-101.375,-125.26666666666664,-95.60416666666666,-60.74162946428571,-61.282552083333336,-61.282552083333336,-61.282552083333336,-39' +
+    '.815972222222214,-47.55937500000002,-63.094696969696955,-57.15885416666666,-63.096497252747234,-53.02232142857142,-54.60963541666666,-66.138671875,-77.66860702614382,-78.68494152046783,-81.37993421052' +
+    '63,-76.06655505952382,-84.00155573593074]]]',
+    '[["r","float",[null,1.0,0.8973451269593887,0.46220079778595263,-0.04199082735650223,-0.4632405337814455,-0.5136400930352629,-0.5033913824490475,-0.1484330926521238,-0.18053461342976657,-0.080953716218' +
+    '4633,-0.03805802829083601,-0.0313118303147735,0.044581697657983706,0.07893729779789298,0.09622841319559321,0.11085396478055246,0.0656904815882606,0.00872120647161557,0.04544962270185693,-0.03442395755' +
+    '4474326,-0.0721231692223101,-0.09443258640917142,-0.08913848345535287,-0.09601488571304509]]]',
+    '[["r","float",[null,-1.0,-1.0,0.8178128278983906,0.6456631195297544,null,0.7376983926637012,0.20393668151033717,0.3343576102346994,0.40460271698372335,0.40460271698372335,0.40460271698372335,-1.0,0.24' +
+    '008457913064798,0.2161199985787408,-0.3773443450399105,-0.36482348713737806,-0.5632397022285547,0.2751043371555521,-0.5519792055152797,0.4038976327480568,0.4151934306929352,-0.2769794022632643,-0.2141' +
+    '0240569140265,0.3853970636605522]]]',
+    '[["r","float",[null,53.15625,36.52083333333334]]]',
+    '[["r","float",[null,1.0,0.9991897365313721]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,34.375,56.5]]]',
+    '[["r","float",[null,null,1.0,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,42.125,42.125,68.125,null]]]',
+    '[["r","float",[null,null,9.291666666666666]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,28.541666666666668,null,20.0,20.0,28.541666666666668,30.1875,29.3,26.020833333333332,26.020833333333332,20.0,21.75,26.020833333333332]]]',
+    '[["r","float",[null,null,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5]]]',
+    '[["r","float",[null,null,0.0,-4.0,-4.0,-4.0,-4.0,null,-4.0,-4.0,-4.0,null,1.0,-4.0,-4.0]]]',
+    '[["r","float",[null,null,null,null,null,2.5,2.5,2.5,null,5.0,5.0,2.5]]]',
+    '[["r","float",[null,null,32.375,32.375,34.375,34.375,34.375,34.375,34.375,34.375,34.375,34.375,34.375,34.375]]]',
+    '[["r","float",[null,null,8.0,null,null,8.0,null,7.0,7.0,7.0,7.0,7.0,8.0,8.0]]]',
+    '[["r","float",[null,null,null,null,36.375,36.375,37.75,37.75,37.75,null,36.375,36.375,36.375,37.75,37.75,36.375,37.75]]]',
+    '[["r","float",[null,null,2.0,3.0,4.0,5.0,6.0,7.0,7.0]]]',
+    '[["r","float",[null,null,null,null,null,3.0,4.0,5.0,6.0]]]',
+    '[["r","float",[null,null,3.0,4.0,5.0,null,null,6.0,7.0,7.0,2.0,3.0,8.0]]]',
+    '[["r","float",[null,null,null,5.0,7.0625,9.125,8.25,9.125,9.125,10.6875,12.0,12.125]]]',
+    '[["r","float",[null,null,null,-1.0,null,3.5,0.0,4.0,null,5.0,4.5,0.0]]]',
+    '[["r","float",[null,null,null,null,null,9.875,9.625,9.875,9.875]]]',
+    '[["r","float",[null,null,17.791764246414687,14.899795510341745,14.899795510341745,15.457704389721005,14.025367642240257,14.025367642240257,12.803372184144077,12.803372184144077,12.803372184144077,12.7' +
+    '85566202753792,11.988438440847915,12.129337712065459,12.129337712065459,12.129337712065459,11.599446499333885,11.599446499333885]]]',
+    '[["r","float",[null,null,null,null,null,null,2.6457513110645907,5.131601439446884,4.509249752822894,4.207136793592526,2.160246899469287,3.6469165057620936,3.271085446759225,3.4364987719368982,3.338091' +
+    '8415851206,3.777124126457412,3.4572215654165053,3.6209268304000717]]]',
+    '[["r","float",[null,null,15.711759131300353,null,null,13.107081021976887,null,null,11.057378758096332,9.553849573165085,9.553849573165085,11.641587627982705,12.048210448029202,11.799827858913876]]]',
+    '[["r","float",[null,null,316.546875,222.00390625,222.00390625,238.940625,196.7109375,196.7109375,163.92633928571428,163.92633928571428,163.92633928571428,163.470703125,143.72265625,147.12083333333334,' +
+    '147.12083333333334,147.12083333333334,134.5471590909091,134.5471590909091]]]',
+    '[["r","float",[null,null,null,null,null,null,7.0,26.333333333333332,20.333333333333332,17.7,4.666666666666667,13.299999999999999,10.7,11.809523809523808,11.14285714285714,14.266666666666666,11.9523809' +
+    '5238095,13.11111111111111]]]',
+    '[["r","float",[null,null,178.08333333333334,null,null,null,null,125.07682291666667,143.734375,96.58854166666667,109.671875,null,80.0984375,105.68541666666667,149.08705357142858,131.74791666666667,114.' +
+    '04613095238096,null,160.43498883928572,140.71484375]]]',
+    '[["r","float",[null,null,1.724489552452493,1.724489552452493,0.14982109889933665,-0.4946380663617392,-0.4946380663617392,-0.8054834583384605,-0.2675776981608325,-0.2675776981608325]]]',
+    '[["r","float",[null,null,null,-0.9352195295828245,0.22872775858729694,-0.27176875823526203,null,-0.22622132885439294,-1.7320508075688774,0.3233575910902699]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,2.0676534418646693,2.0676534418646693,2.977299724347939,-1.8298646368938865,-0.28103398393886253]]]',
+    '[["r","float",[null,null,null,null,-0.0017449469245303106,null,null,-2.478138370030262]]]',
+    '[["r","float",[null,null,null,null,null,3.0538058298979713,null,3.779803335525093,null,3.779803335525093]]]',
+    '[["r","float",[null,null,8.8,11.95,13.475,13.5,13.4,13.55,13.7,13.85,14.0,14.4125,14.825,13.95,13.6,13.75,13.9,14.112499999999999,14.45,14.7875]]]',
+    '[["r","float",[null,null,3.8,null,null,null,null,1.6999999999999997,-1.4,-1.1,2.4,null,-0.40000000000000013,-1.0,-1.0,2.5,2.0,null,-0.6999999999999997,0.19999999999999973]]]',
+    '[["r","float",[null,null,null,null,17.7,24.862499999999997,null,27.25,null,27.25]]]',
+    '[["r","float",[null,null,null,11.25,23.375,23.375,23.375,23.375,21.375,21.375,23.78125,23.78125]]]',
+    '[["r","float",[null,null,null,null,2.5,2.5,2.75,4.25,2.0,4.25,8.0,null]]]',
+    '[["r","float",[null,null,1.0]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,67.28385416666674,67.28385416666674,-80.41927083333333,-139.52265624999995,-139.52265624999995,-116.10364583333335,-94.31138392857143,-94.31138392857143]]]',
+    '[["r","float",[null,null,-0.9853292781642928,-0.4747498100228885,0.30264400862485696,-0.11954674504397922,-0.2624384889121019,-0.25626481412747554,-0.2396058431177346,-0.27803906701989817]]]',
+    '[["r","float",[null,null,null,null,-0.9966251044035314,-0.43640810195156937,null,-0.4341364128359815,null,-0.4341364128359815]]]',
+    '[["r","float",[null,null,220.74479166666669,247.45833333333331,191.39453125000003,165.47239583333328,129.53087797619048,107.62360491071428,75.03841145833337,67.66493055555563,67.66493055555563,52.8214' +
+    '4886363642,84.27982954545456,67.60867387820512,66.74029876373623,56.149776785714266,51.723437499999996]]]',
+    '[["r","float",[null,null,-0.8931490396249837,0.6609642068160377,0.5752387395808112,0.4922047029996664,0.49022209622075597,0.4239895457106128,0.20452878006823885,0.11777425661395825,0.1033375302041901,' +
+    '0.0960780254852185,-0.0574670061316401,-0.05558741986406321,-0.10991085021364336,-0.22525931792395104,-0.30805982483952593]]]',
+    '[["r","float",[null,null,null,null,0.843553698945575,0.6024003711107959,0.0997250028378154,0.30529277534229987,0.39226930726866455,null,0.6024003711107959,0.5162457334300475,0.2778175398254064,0.25040' +
+    '662887581566,-0.026440770403008178,0.29933194403844193,-0.020557182209200747]]]',
+    '[["r","float",[null,null,null,6.75,4.3125,13.4375,10.0,0.3125,16.25,13.3125,5.0,9.375,11.3125,18.3125,4.0625]]]',
+    '[["r","float",[null,null,null,0.0,8.0,7.0,3.0,8.0,7.0,3.0,6.0,8.0,3.0,4.0,8.0]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,12.083333333333334,12.083333333333334,9.083333333333334,5.5,13.291666666666666,14.541666666666666,20.416666666666668,16.416666666666668,24.75,13.25,22.875,6.75,18.29' +
+    '1666666666668,3.0416666666666665]]]',
+    '[["r","float",[null,null,null,null,1.0,7.0,1.0,2.0,1.0,0.0,-1.0,6.0,1.0,6.0,4.0,6.0,4.0,5.0]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,null,null,9.666666666666666,20.041666666666668,18.708333333333332,21.875,20.541666666666668,18.125,20.458333333333332,8.375,16.125,2.7083333333333335]]]',
+    '[["r","float",[null,null,null,null,7.0,8.0,7.0,4.0,7.0,4.0,6.0,7.0,5.0,7.0]]]',
+    '[["r","float",[6.375,13.0,1.375,29.625]]]',
+    '[["r","float",[1.0,4.0,-4.0,2.0]]]',
+    '[["r","float",[28.125,17.625,13.875,17.875,-1.875,-5.5,-2.0,12.875,-8.75,13.75,16.25,16.125,30.0,1.0,-7.375,6.5,-6.25,2.625,17.625,21.125,22.5,-4.5,16.125,6.5,24.25]]]',
+    '[["r","float",[3.0,1.0,-3.0,6.0,4.0,9.0,6.0,-1.0,-3.0,-1.0,8.0,6.0,3.0,-2.0,1.0,-4.0,1.0,8.0,-3.0,5.0,-4.0,5.0,-2.0,0.0,1.0]]]',
+    '[["r","float",[-3.625,-5.625,13.625,2.625,25.0,21.5,-4.5,-4.25,11.0]]]',
+    '[["r","float",[-2.0,6.0,6.0,6.0,-4.0,1.0,-2.0,3.0,5.0]]]',
+    '[["r","float",[2.5,22.13235294117647,25.66780821917808,27.131365969206474,27.131365969206474,17.423773073885513,20.908342024097458,20.908342024097458,21.225626840391392,21.225626840391392,21.225626840' +
+    '391392,29.057400577420438,27.58240946452031,20.594066258569264,20.594066258569264,20.594066258569264,23.99897704538163,23.99897704538163]]]',
+    '[["r","float",[-3.0,2.882352941176471,0.6529680365296805,1.184761152783261,1.1181349392376763,-0.28203402047484505,-1.1706011372362994,-0.7979374776934466,-1.1737204320425139,-1.7375305425656333,-1.51' +
+    '1808109767271,0.7733640472925035,0.8420200341674353,2.0979319080203256,2.6712743139526505,1.5662195991054426,0.7945586004263437,-0.64615505741268]]]',
+    '[["r","float",[2.5,22.13235294117647,29.875,29.580882352941174,null,null,28.11700913242009,22.13235294117647,21.85556464811784,21.85556464811784,28.11700913242009,31.497449471805503,29.15267147933435,' +
+    '21.96232798467055,21.96232798467055,21.85556464811784,25.01414224921549,21.96232798467055]]]',
+    '[["r","float",[2.5,3.9705882352941178,3.9705882352941178,22.467266775777414,16.623341071350353,15.13254521451637,12.38039247615672,16.54089625812867,16.54089625812867,14.794372222780801,13.76694428978' +
+    '5384,15.0094552745664]]]',
+    '[["r","float",[-2.0,4.470588235294118,1.9726027397260275,4.352151598894592,4.22516317478634,5.848611266944788,3.936562444525159,5.23016746640499,5.783443927350853,5.541578653808772,5.0697759771667075,' +
+    '2.614864042881085]]]',
+    '[["r","float",[2.5,5.0,2.5,26.241610738255034,7.426470588235294,19.637787567302983,14.591580593391214,18.352467725753126,null,9.628995433789953,10.565041452822738,18.014331233877446]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,207.5703125,90.97106877853878,49.59824175055928,49.59824175055927,32.18977722776401,90.59724869022058,204.83612770789705]]]',
+    '[["r","float",[null,0.5,27.66894977168949,29.523014924458334,19.122448794373753,23.674182701856164,15.823912800520848,18.63064962803138]]]',
+    '[["r","float",[null,207.5703125,null,85.86975599315068,85.86975599315068,0.9453125,105.21115154109589,226.225653663311]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,15.90990257669732,15.909902576697318,12.431115261792982,16.22347531512299,16.22347531512299,16.22347531512299,16.22347531512299,11.191987610148862,11.191987610148862,12.70223098783' +
+    '9531,12.702230987839533]]]',
+    '[["r","float",[null,3.5355339059327378,2.9628599043467085,2.192803623095264,3.155786077072042,2.975764046420415,2.4177539603420652,4.126977149919192,3.6005856472893782,4.086596503382557,3.903129345067' +
+    '7893,3.734742326218747]]]',
+    '[["r","float",[null,15.90990257669732,null,null,19.97576656851997,15.909902576697318,15.909902576697316,19.975766568519965,9.251428835213284,9.251428835213284,14.53301419495618,null]]]',
+    '[["r","float",[2.5,16.0,16.0,8.890957446808512,19.529285714285713,19.529285714285713,19.529285714285713,19.529285714285713,16.091937293024248,16.091937293024248,26.209363632595107,26.209363632595107]]' +
+    ']',
+    '[["r","float",[5.0,2.0000000000000004,0.578947368421053,0.753846153846154,-1.0710900473933644,0.051127819548872265,0.033025740650801425,2.4496431403647896,1.6112878827395547,3.4392244722102543,4.64003' +
+    '2210349574,5.768720666736197]]]',
+    '[["r","float",[2.5,16.0,null,3.625,20.575,16.0,16.0,20.575,15.079545454545455,15.079545454545455,27.497340425531917,null]]]',
+    '[["r","float",[2.5,2.5,7.605769230769229,10.99056603773585,14.405748663101605,21.87662074554295,17.233889454915946,14.601157369540326,14.601157369540326]]]',
+    '[["r","float",[-2.0,2.7999999999999994,4.31578947368421,5.015384615384615,1.554502369668247,1.3518796992481208,0.16512870325400725,1.1484536082474228,2.466590162224193]]]',
+    '[["r","float",[2.5,null,6.925000000000001,14.25,17.025,19.45394736842105,15.267307692307691,13.197274881516586,13.197274881516586]]]',
+    '[["r","float",[null,556.9453125000001,244.1027960526316,132.40270748987857,132.40270748987857,246.35348190857616,167.9584404158595,167.95844041585954,90.19022508280175,90.19022508280173,90.19022508280' +
+    '173,121.44753702153088,61.35579290464605,147.62669318538693,147.62669318538696,147.62669318538693,89.64995428189471,89.64995428189471]]]',
+    '[["r","float",[null,50.0,29.868421052631575,16.368421052631582,9.582026977761576,11.080604354488115,9.05157259345547,6.342757603896781,4.5162263283356845,3.8390958819096364,2.7359451051140335,17.80372' +
+    '8093268916,11.823158103638455,12.349737596258285,8.995947291201041,10.195019595806729,8.656406420292958,11.975421210301345]]]',
+    '[["r","float",[null,556.9453125000001,null,0.125,null,null,4.092105263157901,556.9453124999999,197.90182783018872,197.90182783018872,4.092105263157901,21.18914473684212,23.585950494123175,137.35444255' +
+    '906046,137.35444255906046,197.90182783018872,86.04867550221093,137.35444255906046]]]',
+    '[["r","float",[null,446.25781250000006,190.2277960526316,190.2277960526316,139.6719454887219,76.79348180129739,76.79348180129738,122.40856195625418,66.9352719238056,62.21807191688686,62.21807191688686' +
+    ',146.59661663424865,162.18202308972863,128.58328998627977]]]',
+    '[["r","float",[null,12.5,5.394736842105263,22.447368421052627,19.892271235873125,20.382175818693653,17.021181535675034,11.041938084246684,11.192708174118566,15.781470417122339,14.082816292374362,25.54' +
+    '4956245881902,19.567307374811904,13.30715789381459]]]',
+    '[["r","float",[null,446.25781250000006,190.2277960526316,null,null,102.49316801619437,null,239.25781249999994,83.82230718085108,69.63551456766919,69.63551456766918,155.72133724410023,73.56334305504926' +
+    ',113.62211809143712]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,3.800698948877693,3.800698948877693,14.447560919042147,15.578278493357272,15.018831134947575,14.914613468659573,12.912625730903818,13.75380991976707,13.41539041539756,13.4153904153' +
+    '97558,13.415390415397558,10.92070975233121,10.458813188716864,9.0965705907597,10.665087267964429,9.230752680662736,15.34739657904092,12.672781038876032,12.924824895297515,12.20038100340228,13.75970933' +
+    '6718675,12.99440488201863,10.85742007289183,9.621413768820604]]]',
+    '[["r","float",[null,1.4142135623730951,3.1455900626281963,4.4401097845419795,3.5417925642238353,4.365525895216105,3.5096296504054023,4.46493693720361,4.898964029287529,4.124390872167625,5.251527981813' +
+    '449,4.570361839774421,3.759697543450483,4.276216546122985,3.511359040427065,4.079242730283823,3.4028108402833848,5.001168745090405,5.0827652330527355,4.696378689260429,5.0445044884570525,4.84870127693' +
+    '7556,4.428075977596377,3.625374349788357,2.980466286292636]]]',
+    '[["r","float",[null,3.800698948877693,3.800698948877693,14.447560919042147,15.578278493357272,null,12.901597961660203,10.369712561758424,13.590668669096358,13.828102775258373,13.828102775258373,13.828' +
+    '10277525837,11.578873541929717,13.507158371618008,10.896773859317143,7.55402689751771,9.990291339727367,14.09805925616627,12.776018853280982,13.273276561632828,16.474674709642763,14.374122330397183,11' +
+    '.661366249469904,9.439973843462708,14.953160437900763]]]',
+    '[["r","float",[2.5,17.96875,10.52295918367347,10.52295918367347,24.360928705440898,28.56881622647477,28.56881622647477,27.805793256413292,16.978450204280147,16.978450204280147]]]',
+    '[["r","float",[4.0,-0.37500000000000006,1.3469387755102042,1.1875,-1.0624566273421234,1.0616272824919444,2.270826200321315,1.3469786285619068,-0.81358633980228,2.733294830226437]]]',
+    '[["r","float",[2.5,27.25,12.328124999999998,12.328124999999998,26.158629441624363,29.61071134868421,2.5,28.521500812047837,4.889705882352942,28.521500812047837]]]',
+    '[["r","float",[2.5]]]',
+    '[["r","float",[5.0]]]',
+    '[["r","float",[2.5]]]',
+    '[["r","float",[null,388.5078124999999,298.1705994897959,178.58448379351734,125.94396220710695,125.94396220710696,76.23133122074621,39.19614862510563,77.18186011127483,160.09112099250606,160.0911209925' +
+    '0603,83.76192058903162,122.8108430096939,68.9647855949609,63.17822480417761]]]',
+    '[["r","float",[null,24.499999999999993,9.346938775510203,32.366146458583415,35.99008041801036,23.678392347479193,15.308919914569916,9.968240599228706,13.93512591630868,8.304645188984226,4.962691156884' +
+    '085,11.023763182084947,11.72533573197598,7.1457054480404425,22.962906943692165]]]',
+    '[["r","float",[null,388.5078124999999,298.1705994897959,178.58448379351734,125.94396220710695,125.94396220710696,76.23133122074621,null,89.19193777080633,180.65555795158195,180.65555795158193,0.499999' +
+    '9999999999,81.62244897959184,136.83271292241432,77.46845692064547]]]',
+    '[["r","float",[null,225.78124999999994,314.2920918367347,334.032487995198,210.4618103747397,216.29772727738603,216.29772727738603,122.19090454853506,223.80103405581875,223.80103405581875,228.700182760' +
+    '0174,131.9443066753302,69.42983951766628]]]',
+    '[["r","float",[null,1.9999999999999996,2.8163265306122454,10.94957983193277,15.454504633220392,9.108427358671289,19.621097928297495,20.06815752434863,12.250156873613133,14.162703520834116,25.303001340' +
+    '12479,25.440075527836157,19.406968402664152]]]',
+    '[["r","float",[null,225.78124999999994,314.2920918367347,334.032487995198,210.4618103747397,null,null,171.70891125497644,186.47948717541612,186.47948717541612,0.19531250000000006,0.09597081218273903,1' +
+    '78.95921260443438]]]',
+    '[["r","float",[null,14.407300666675903,9.030542704102132,6.367020124485726,6.367020124485726,4.897034097690661,10.078699735084093,15.709846842527314]]]',
+    '[["r","float",[null,0.7071067811865475,5.368084065158839,5.272894970369447,4.190434584768699,4.925170636682393,3.815928683773231,4.203617718895509]]]',
+    '[["r","float",[null,14.407300666675903,null,8.824265738084192,8.824265738084192,0.9722718241315027,10.548297570350064,15.940743761652712]]]',
+    '[["r","float",[null,1.7677669529663687,1.7677669529663687,22.464791346021094,17.734525124440538,12.759325066178148,10.428993485862005,10.883957759750599,10.883957759750599,8.379832569223613,6.15151675' +
+    '4245899,5.106865702639643]]]',
+    '[["r","float",[null,7.778174593052022,6.0642815076546075,5.638574057947876,4.165127554519035,4.117408188733208,4.796944333818918,4.415576084358443,3.511306928156024,2.779480435992955,2.342727257057081' +
+    ',4.872252961701069]]]',
+    '[["r","float",[null,null,null,25.01390238447412,2.916815472394508,17.263526477713082,13.970574350058614,12.003407466960727,null,3.478386252038055,2.7301142095045723,8.990265090093606]]]',
+    '[["r","float",[2.5,10.334893603259854,22.75618043470246,28.074660299928617,28.314938262683444,29.67398346362514,31.144219401510412,32.19263047470865,27.49875859041332,26.781073125399395,26.78107312539' +
+    '9395,18.385032906131922,13.557960403194445,13.003257759655027,12.88299850178804,13.888550873716364,16.24738041530763]]]',
+    '[["r","float",[0.0,-0.585786437626905,-0.7734590803390136,2.262265521467858,4.659472606899869,3.4345186514775166,2.9736197761776064,3.919119770960238,2.4117248754824034,3.798950341311207,3.26014393333' +
+    '3132,2.8851977869944037,3.8076944779064723,3.5692635004431628,4.874205027095016,2.852901272132719,4.364627178430732]]]',
+    '[["r","float",[2.5,15.875,23.148971926348402,27.883621971351552,28.276162122119736,29.876857881382204,28.178646144323327,30.647288381720617,25.7472693328153,null,29.876857881382204,18.748268192368496,' +
+    '13.294253830554066,21.103733770374824,18.37958734348232,14.28844979928964,19.39351732678406]]]',
+    '[["r","float",[2.5,15.680194846605362,15.680194846605362,9.176365548897994,18.99980680102207,18.99980680102207,18.99980680102207,18.99980680102207,16.226843794339857,16.226843794339857,25.393803813694' +
+    '827,25.393803813694827]]]',
+    '[["r","float",[5.0,2.0710678118654755,0.6796227589829593,0.804737854124365,-0.9047316514266438,0.06758400934554487,0.04586983095996779,2.2184752381683657,1.5386547813661564,3.1898454705399626,4.331030' +
+    '76549559,5.4227043744571395]]]',
+    '[["r","float",[2.5,15.680194846605362,null,3.625,20.173466862960066,15.680194846605362,15.680194846605362,20.173466862960066,15.022159477907744,15.022159477907744,26.8911223673718,null]]]',
+    '[["r","float",[null,556.9453125,254.37022684318896,143.8807182210022,143.88071822100224,241.9239349908355,168.27830036889046,168.27830036889046,97.48362829374595,97.48362829374597,97.48362829374595,12' +
+    '4.15835120549313,67.94939577524104,142.02151682990186,142.02151682990186,142.02151682990183,90.09584124011322,90.09584124011322]]]',
+    '[["r","float",[null,50.000000000000014,29.837049096097747,16.919770847399995,10.322180723966698,11.492086256279523,9.70235380397123,6.932331807534253,5.152888013998592,4.450348277480024,3.235248520271' +
+    '438,16.553235531780636,11.646194459934495,12.618671366589531,9.851982565107376,10.243987280853537,8.871404145808894,12.052183812493961]]]',
+    '[["r","float",[null,556.9453125,null,0.12500000000000003,null,null,4.0294964931358805,556.9453125000001,207.58339310317334,207.58339310317334,4.0294964931358805,20.0859713496788,22.06110289335334,130.' +
+    '14934639449993,130.14934639449996,207.58339310317336,97.33149708503328,130.14934639449993]]]',
+    '[["r","float",[null,89.44531250000001,327.7107658833844,241.05505142870518,147.0557036626666,99.44474831284865,71.89965678024399,51.80190045708338,96.98761104612406,68.72124897270689,68.72124897270689' +
+    ',192.59029988466884,180.85484905172876,120.84467393002387,81.65918096107816,58.658183877987504,56.08150807368272]]]',
+    '[["r","float",[null,0.5000000000000001,0.2734590803390136,20.291781761808068,26.153724625998834,20.67474680373107,14.318525432106018,12.160496598320938,14.690467359595878,15.621624283478521,11.7258980' +
+    '55340107,8.617148257472437,8.505777812501034,6.151037380482029,9.27037386166742,18.40006305360244,19.631176088113293]]]',
+    '[["r","float",[null,null,621.28125,210.12500000000006,87.32690819741202,53.36082932540951,305.0008932703446,180.13036574213157,167.38668504275998,null,53.360829325409526,250.79498761079265,213.2210462' +
+    '620565,162.8152773168504,128.03007723953704,136.42817757985898,89.70380239170515]]]',
+    '[["r","float",[null,19.710601525575015,17.949966519465683,14.000474638946951,11.962409465922834,11.962409465922834,9.893386002884014,7.772155855729034,9.408493776908074,11.786262692641849,11.786262692' +
+    '641849,9.352084419945548,10.92931565210311,9.15821453316783,8.360643962596347]]]',
+    '[["r","float",[null,4.949747468305833,3.234367283264398,5.4635477358510265,5.682920591509769,4.908021706864359,4.106113970320239,3.510327786128851,3.7917984449955093,3.161393335442323,2.64264004899860' +
+    '97,3.2984386007326205,3.301360752605463,2.77986588506105,4.496676324412957]]]',
+    '[["r","float",[null,19.710601525575015,17.949966519465683,14.000474638946951,11.962409465922834,11.962409465922834,9.893386002884014,null,10.51071005606959,12.653329834472165,12.653329834472165,0.7071' +
+    '067811865476,8.82013037503532,11.485384218322036,9.338440986626724]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[2.5,19.1875,24.53125,26.953125,26.953125,12.567708333333334,19.471354166666668,19.471354166666668,20.907118055555557,20.907118055555557,20.907118055555557,32.28142361111111,29.015711805' +
+    '555554,19.320355902777777,19.320355902777777,19.320355902777777,25.464071180555557,25.464071180555557]]]',
+    '[["r","float",[-3.0,2.0,0.0,1.0,1.0,-1.0,-2.0,-1.0,-1.5,-2.25,-1.625,2.1875,1.59375,3.296875,3.6484375,1.32421875,0.162109375,-1.9189453125]]]',
+    '[["r","float",[2.5,19.1875,29.875,29.625,null,null,28.0,19.1875,20.8125,20.8125,28.0,32.75,29.25,19.4375,19.4375,20.8125,25.7625,19.4375]]]',
+    '[["r","float",[2.5,14.875,9.125,9.125,25.791666666666668,29.333333333333336,29.333333333333336,27.944444444444446,16.84722222222222,16.84722222222222]]]',
+    '[["r","float",[4.0,0.5,1.75,1.375,-1.3125,1.34375,2.671875,1.3359375,-1.33203125,3.333984375]]]',
+    '[["r","float",[2.5,27.25,15.3125,15.3125,27.854166666666668,30.364583333333336,2.5,28.807291666666668,4.666666666666667,28.807291666666668]]]',
+    '[["r","float",[null,388.5078125,363.56718750000005,194.37760416666666,119.2999080882353,119.2999080882353,59.85300198911222,28.165069695794553,69.47929497297187,178.31900363789018,178.31900363789018,8' +
+    '0.64307536701095,120.452046363451,60.12415343771569,59.264594149627406]]]',
+    '[["r","float",[null,24.5,10.700000000000001,31.023809523809522,38.6764705882353,22.520527859237536,13.655311355311355,7.95449551364219,13.856878004119936,6.998861308522447,3.517045990987769,11.5444245' +
+    '4443563,13.184140901812368,6.818526585676173,25.134578614065717]]]',
+    '[["r","float",[null,388.5078125,363.56718750000005,194.37760416666666,119.2999080882353,119.2999080882353,59.85300198911222,null,69.61775842381937,190.10203575039196,190.10203575039196,0.5,81.42500000' +
+    '000001,139.517005849933,72.7116281680938]]]',
+    '[["r","float",[null,null,27.1953125,28.991477272727266,38.337101063829785,148.17392015706804,155.37414439374183,95.31470815695212,95.31470815695212]]]',
+    '[["r","float",[null,32.0,19.200000000000003,10.666666666666666,35.76470588235294,17.923753665689148,11.791941391941393,10.822926203991942,10.861982146944381]]]',
+    '[["r","float",[null,null,27.1953125,null,10.6953125,306.5421875,187.22581845238093,100.83887867647059,100.83887867647059]]]',
+    '[["r","float",[null,21.124815087948107,14.386788644447378,14.386788644447378,12.404185145410466,8.42604476119606,8.42604476119606,11.45149609030635,7.564480296661844,7.912271690536511,7.91227169053651' +
+    '1,12.98317566760739,14.48708912144313,11.639456567487645]]]',
+    '[["r","float",[null,3.5355339059327378,2.2583179581272432,4.738394343275046,4.68727940657415,4.641866092544503,4.224080626936131,2.9884567031158564,3.195352398601354,3.784134611462762,3.07627355416327' +
+    '44,5.789059452631826,4.34527493461257,3.0747797742595826]]]',
+    '[["r","float",[null,21.124815087948107,14.386788644447378,null,null,10.225562477252314,null,15.467960838455728,9.342747551881182,8.294568525322857,8.294568525322857,13.40676413706401,8.36844014384858,' +
+    '11.188630879621087]]]',
+    '[["r","float",[null,19.71060152557501,19.067437885043706,13.941936887199951,10.922449729261073,10.922449729261073,7.736472192744715,5.307077321444879,8.33542410276597,13.353613879317097,13.35361387931' +
+    '7097,8.980148961292956,10.975064754408104,7.7539766209162435,7.698350092690473]]]',
+    '[["r","float",[null,4.949747468305833,3.2710854467592254,5.56990211079239,6.219040970136416,4.7455798232921484,3.695309372070403,2.820371520499062,3.7224827741871334,2.6455361098504113,1.8753788926475' +
+    '015,3.3977087197750824,3.630997232415961,2.611230856449918,5.013439798587963]]]',
+    '[["r","float",[null,19.71060152557501,19.067437885043706,13.941936887199951,10.922449729261073,10.922449729261073,7.736472192744715,null,8.343725692028674,13.787749480984631,13.787749480984631,0.70710' +
+    '67811865476,9.02358022073279,11.811731704112358,8.527111361304824]]]',
+    '[["r","float",[2.5,32.375,25.875,25.875,34.375,25.625,25.625,12.5,20.625,28.75,28.75,5.75,30.625,11.625]]]',
+    '[["r","float",[3.0,8.0,5.0,-2.0,7.0,-1.0,6.0,4.0,0.0,-3.0,-3.0,7.0,5.0,4.0]]]',
+    '[["r","float",[2.5,32.375,25.875,null,34.375,25.625,34.375,12.5,20.625,28.75,28.75,5.75,30.625,11.625]]]',
+    '[["r","float",[2.5,7.875,7.875,27.625,38.0,10.875,37.375,36.75,13.75,10.5,10.5,10.5,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25,7.0,2.875]]]',
+    '[["r","float",[3.0,1.0,-3.0,6.0,4.0,9.0,6.0,-1.0,-3.0,-1.0,8.0,6.0,3.0,-2.0,1.0,-4.0,1.0,8.0,-3.0,5.0,-4.0,5.0,-2.0,0.0,1.0]]]',
+    '[["r","float",[2.5,7.875,7.875,27.625,38.0,10.875,37.375,36.75,13.75,10.5,10.5,10.5,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25,7.0,2.875]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null,null,17.321428571428573,16.35,16.35,18.04032258064516,10.21031746031746,22.198818897637796]]]',
+    '[["r","float",[null,null,1.5714285714285714,-1.4,0.3548387096774194,3.7301587301587302,2.858267716535433,5.43921568627451]]]',
+    '[["r","float",[null,null,null,15.75,15.75,null,9.714285714285714,22.666666666666668]]]',
+    '[["r","float",[null,null,null,23.428571428571427,15.8,14.225806451612904,10.746031746031745,17.80314960629921,17.80314960629921,15.015686274509804,13.504892367906066,15.441837732160312]]]',
+    '[["r","float",[null,null,1.7142857142857142,5.066666666666666,4.516129032258065,6.7936507936507935,3.37007874015748,5.694117647058824,6.348336594911937,5.6735092864125125,4.836345872007817,0.917216117' +
+    '2161172]]]',
+    '[["r","float",[null,null,null,null,null,18.464285714285715,12.55,18.846774193548388,null,10.321428571428571,11.216666666666667,18.099206349206348]]]',
+    '[["r","float",[null,null,22.3359375]]]',
+    '[["r","float",[null,null,7.7142857142857135]]]',
+    '[["r","float",[null,null,null]]]',
+    '[["r","float",[null,null,71.20200892857143,31.842187500000005,31.842187500000005,19.011542338709674,99.72567444316435,262.97334610517436]]]',
+    '[["r","float",[null,null,29.928571428571423,25.242857142857144,16.254838709677422,24.687403993855604,13.27915260592426,16.540203798054655]]]',
+    '[["r","float",[null,null,null,69.3359375,69.3359375,null,117.58370535714286,286.3113839285715]]]',
+    '[["r","float",[null,null,16.103356183017965,10.946470810918273]]]',
+    '[["r","float",[null,null,4.743416490252569,3.6390736654892195]]]',
+    '[["r","float",[null,null,16.103356183017965,null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[null]]]',
+    '[["r","float",[2.5,18.999999999999996,8.583333333333332,8.583333333333332,25.61111111111111,30.453703703703702,30.453703703703702,28.3179012345679,13.272633744855966,13.272633744855966]]]',
+    '[["r","float",[4.0,-0.6666666666666665,1.7777777777777777,1.2592592592592593,-2.2469135802469133,1.9176954732510287,3.305898491083676,1.1019661636945588,-2.2993446121018137,4.566885129299395]]]',
+    '[["r","float",[2.5,27.25,11.333333333333334,11.333333333333334,26.52777777777778,30.75925925925926,2.5,28.419753086419753,4.666666666666666,28.419753086419753]]]',
+    '[["r","float",[2.5,11.416666666666666,28.97222222222222,33.907407407407405,30.469135802469133,31.739711934156375,33.41323731138546,34.13774577046182,22.629248590153942,24.293082863384647,24.2930828633' +
+    '84647,11.097694287794884,6.6992314292649615,10.149743809754987,11.799914603251661,14.683304867750554,19.311101622583518]]]',
+    '[["r","float",[0.0,-0.6666666666666666,-0.8888888888888888,4.370370370370369,7.4567901234567895,3.152263374485597,2.3840877914951992,4.7946959304984,0.9315653101661335,4.977188436722044,2.992396145574' +
+    '015,2.3307987151913383,4.77693290506378,3.5923109683545933,6.530770322784864,0.8435901075949552,5.614530035864985]]]',
+    '[["r","float",[2.5,15.875,25.999999999999996,29.541666666666668,29.013888888888886,31.254629629629626,31.5,33.5,22.416666666666668,null,31.254629629629626,13.41820987654321,7.472736625514404,15.388888' +
+    '88888889,13.546296296296298,13.240912208504803,18.932098765432098]]]',
+    '[["r","float",[null,3.125,3.125,512.2507812499999,305.3883928571429,103.84885670731711,51.21834037562663,121.62264354866025,121.62264354866025,64.7965560427124,24.868931301560266,17.173347467300182]]]',
+    '[["r","float",[null,60.50000000000001,36.2,33.05494505494506,12.295121951219516,12.828410784446556,29.427239199157015,23.216651250855126,8.045664245731151,4.001415815675707,2.4354003591389244,25.97730' +
+    '313657674]]]',
+    '[["r","float",[null,null,null,625.6953125000001,8.5078125,267.70859375000003,131.16844093406593,132.06617759146343,null,11.66484375,4.540951236263737,47.19495897405501]]]',
+    '[["r","float",[null,556.9453125,178.90312500000007,59.62886332417585,59.62886332417585,267.3692835365854,165.78288108826717,165.78288108826717,55.32160403808521,55.32160403808521,55.32160403808521,97.' +
+    '95969674321468,43.3955548863537,154.71037934724552,154.71037934724552,154.71037934724552,109.87599363474408,109.87599363474408]]]',
+    '[["r","float",[null,50.0,29.449999999999996,11.692307692307692,3.9317073170731716,8.777130470126,3.755291284058408,4.129493653313173,1.9661231331911004,1.5066086437844768,1.5544523922958935,25.6041985' +
+    '08809,11.302966182611215,8.228479768747677,2.7442220198615592,11.94299470220083,5.206359792835108,7.3475518880670005]]]',
+    '[["r","float",[null,556.9453125,null,0.125,null,null,4.549999999999993,556.9453125,171.47812500000003,171.47812500000003,4.549999999999993,27.849244505494493,29.887623856707307,160.35409222158242,160.' +
+    '35409222158242,171.47812500000003,64.88839285714288,160.35409222158242]]]',
+    '[["r","float",[null,23.599688822101022,13.375467281556935,7.721972761165106,7.721972761165106,16.35143062660223,12.875670121910828,12.875670121910828,7.437849422923619,7.437849422923619,7.437849422923' +
+    '619,9.897459105407544,6.5875302569592575,12.438262714191461,12.438262714191461,12.438262714191461,10.482175043126501,10.482175043126501]]]',
+    '[["r","float",[null,7.0710678118654755,5.426785420486054,3.4194016570604413,1.982853327171017,2.962622228723399,1.9378573951811853,2.0321155610134904,1.4021851280023978,1.2274398737960555,1.2467768013' +
+    '144507,5.060059140841044,3.3619884269002496,2.86853268566835,1.656569352566188,3.45586381418609,2.2817449009113853,2.7106368048978826]]]',
+    '[["r","float",[null,23.599688822101022,null,0.3535533905932738,null,null,2.1330729007701525,23.599688822101022,13.094965635693743,13.094965635693743,2.1330729007701525,5.2772383407891,5.46695745883460' +
+    '4,12.663099629300183,12.663099629300183,13.094965635693743,8.055333193427996,12.663099629300183]]]',
+    '[["r","float",[null,15.90990257669732,15.90990257669732,12.750275732312614,17.37807803394398,17.37807803394398,17.37807803394398,17.37807803394398,11.815733442471382,11.815733442471382,12.036312716291' +
+    '587,12.036312716291587]]]',
+    '[["r","float",[null,3.5355339059327378,2.6362852652928135,1.6854255666327544,3.236227855344447,3.509803947540283,2.0551847690033465,4.704451569110055,4.158706834327164,4.341326738796891,2.781357060061' +
+    '3544,1.9288449870896454]]]',
+    '[["r","float",[null,15.90990257669732,null,null,19.97576656851997,15.90990257669732,15.90990257669732,19.97576656851997,8.925078781164904,8.925078781164904,12.892706271376852,null]]]',
+    '[["r","date",["2024-01-01","2024-01-02","2024-01-03","2024-01-04","2024-01-05"]]]',
+    '[["r","date",["2024-02-29","2024-03-01","2024-03-04","2024-03-05","2024-03-06"]]]',
+    '[["r","date",["1969-12-01 06:30:00","1969-12-02 06:30:00","1969-12-03 06:30:00","1969-12-04 06:30:00","1969-12-05 06:30:00"]]]',
+    '[["r","date",["2023-01-16","2023-01-17","2023-01-18","2023-01-19","2023-01-20","2023-01-23","2023-01-24","2023-01-25","2023-01-26","2023-01-27","2023-01-30","2023-01-31","2023-02-01","2023-02-02","202' +
+    '3-02-03","2023-02-06","2023-02-07","2023-02-08","2023-02-09","2023-02-10","2023-02-13","2023-02-14","2023-02-15","2023-02-16","2023-02-17","2023-02-20","2023-02-21","2023-02-22","2023-02-23","2023-02-' +
+    '24","2023-02-27","2023-02-28","2023-03-01","2023-03-02","2023-03-03","2023-03-06","2023-03-07","2023-03-08","2023-03-09","2023-03-10","2023-03-13","2023-03-14","2023-03-15","2023-03-16","2023-03-17","' +
+    '2023-03-20","2023-03-21","2023-03-22","2023-03-23","2023-03-24","2023-03-27","2023-03-28","2023-03-29","2023-03-30","2023-03-31"]]]',
+    '[["r","date",["2023-12-31","2024-01-07","2024-01-14","2024-01-21","2024-01-28"]]]',
+    '[["r","date",["2024-03-03","2024-03-10","2024-03-17","2024-03-24","2024-03-31"]]]',
+    '[["r","date",["1969-11-30 06:30:00","1969-12-07 06:30:00","1969-12-14 06:30:00","1969-12-21 06:30:00","1969-12-28 06:30:00"]]]',
+    '[["r","date",["2023-01-15","2023-01-22","2023-01-29","2023-02-05","2023-02-12","2023-02-19","2023-02-26","2023-03-05","2023-03-12","2023-03-19","2023-03-26"]]]',
+    '[["r","date",["2024-01-03","2024-01-10","2024-01-17","2024-01-24","2024-01-31"]]]',
+    '[["r","date",["2024-03-06","2024-03-13","2024-03-20","2024-03-27","2024-04-03"]]]',
+    '[["r","date",["1969-12-03 06:30:00","1969-12-10 06:30:00","1969-12-17 06:30:00","1969-12-24 06:30:00","1969-12-31 06:30:00"]]]',
+    '[["r","date",["2023-01-18","2023-01-25","2023-02-01","2023-02-08","2023-02-15","2023-02-22","2023-03-01","2023-03-08","2023-03-15","2023-03-22","2023-03-29"]]]',
+    '[["r","date",["2024-01-01","2024-01-08","2024-01-15","2024-01-22","2024-01-29"]]]',
+    '[["r","date",["2024-03-04","2024-03-11","2024-03-18","2024-03-25","2024-04-01"]]]',
+    '[["r","date",["1969-12-01 06:30:00","1969-12-08 06:30:00","1969-12-15 06:30:00","1969-12-22 06:30:00","1969-12-29 06:30:00"]]]',
+    '[["r","date",["2023-01-16","2023-01-23","2023-01-30","2023-02-06","2023-02-13","2023-02-20","2023-02-27","2023-03-06","2023-03-13","2023-03-20","2023-03-27"]]]',
+    '[["r","date",["2024-01-01","2024-02-01","2024-03-01","2024-04-01","2024-05-01"]]]',
+    '[["r","date",["2024-03-01","2024-04-01","2024-05-01","2024-06-01","2024-07-01"]]]',
+    '[["r","date",["1969-12-01 06:30:00","1970-01-01 06:30:00","1970-02-01 06:30:00","1970-03-01 06:30:00","1970-04-01 06:30:00"]]]',
+    '[["r","date",["2023-02-01","2023-03-01","2023-04-01"]]]',
+    '[["r","date",["2023-12-31","2024-01-31","2024-02-29","2024-03-31","2024-04-30"]]]',
+    '[["r","date",["2024-02-29","2024-03-31","2024-04-30","2024-05-31","2024-06-30"]]]',
+    '[["r","date",["1969-11-30 06:30:00","1969-12-31 06:30:00","1970-01-31 06:30:00","1970-02-28 06:30:00","1970-03-31 06:30:00"]]]',
+    '[["r","date",["2023-01-31","2023-02-28","2023-03-31"]]]',
+    '[["r","date",["2024-01-01","2024-04-01","2024-07-01","2024-10-01","2025-01-01"]]]',
+    '[["r","date",["2024-04-01","2024-07-01","2024-10-01","2025-01-01","2025-04-01"]]]',
+    '[["r","date",["1970-01-01 06:30:00","1970-04-01 06:30:00","1970-07-01 06:30:00","1970-10-01 06:30:00","1971-01-01 06:30:00"]]]',
+    '[["r","date",["2023-04-01"]]]',
+    '[["r","date",["2023-12-31","2024-03-31","2024-06-30","2024-09-30","2024-12-31"]]]',
+    '[["r","date",["2024-03-31","2024-06-30","2024-09-30","2024-12-31","2025-03-31"]]]',
+    '[["r","date",["1969-12-31 06:30:00","1970-03-31 06:30:00","1970-06-30 06:30:00","1970-09-30 06:30:00","1970-12-31 06:30:00"]]]',
+    '[["r","date",["2023-03-31"]]]',
+    '[["r","date",["2024-01-01","2025-01-01","2026-01-01","2027-01-01","2028-01-01"]]]',
+    '[["r","date",["2025-01-01","2026-01-01","2027-01-01","2028-01-01","2029-01-01"]]]',
+    '[["r","date",["1970-01-01 06:30:00","1971-01-01 06:30:00","1972-01-01 06:30:00","1973-01-01 06:30:00","1974-01-01 06:30:00"]]]',
+    '[["r","date",[]]]',
+    '[["r","date",["2023-12-31","2024-12-31","2025-12-31","2026-12-31","2027-12-31"]]]',
+    '[["r","date",["2024-12-31","2025-12-31","2026-12-31","2027-12-31","2028-12-31"]]]',
+    '[["r","date",["1969-12-31 06:30:00","1970-12-31 06:30:00","1971-12-31 06:30:00","1972-12-31 06:30:00","1973-12-31 06:30:00"]]]',
+    '[["r","date",[]]]',
+    '[["r","date",["2023-12-31","2024-01-01","2024-01-02","2024-01-03","2024-01-04"]]]',
+    '[["r","date",["2024-02-29","2024-03-01","2024-03-02","2024-03-03","2024-03-04"]]]',
+    '[["r","date",["1969-11-29 06:30:00","1969-11-30 06:30:00","1969-12-01 06:30:00","1969-12-02 06:30:00","1969-12-03 06:30:00"]]]',
+    '[["r","date",["2023-01-14","2023-01-15","2023-01-16","2023-01-17","2023-01-18","2023-01-19","2023-01-20","2023-01-21","2023-01-22","2023-01-23","2023-01-24","2023-01-25","2023-01-26","2023-01-27","202' +
+    '3-01-28","2023-01-29","2023-01-30","2023-01-31","2023-02-01","2023-02-02","2023-02-03","2023-02-04","2023-02-05","2023-02-06","2023-02-07","2023-02-08","2023-02-09","2023-02-10","2023-02-11","2023-02-' +
+    '12","2023-02-13","2023-02-14","2023-02-15","2023-02-16","2023-02-17","2023-02-18","2023-02-19","2023-02-20","2023-02-21","2023-02-22","2023-02-23","2023-02-24","2023-02-25","2023-02-26","2023-02-27","' +
+    '2023-02-28","2023-03-01","2023-03-02","2023-03-03","2023-03-04","2023-03-05","2023-03-06","2023-03-07","2023-03-08","2023-03-09","2023-03-10","2023-03-11","2023-03-12","2023-03-13","2023-03-14","2023-' +
+    '03-15","2023-03-16","2023-03-17","2023-03-18","2023-03-19","2023-03-20","2023-03-21","2023-03-22","2023-03-23","2023-03-24","2023-03-25","2023-03-26","2023-03-27","2023-03-28","2023-03-29","2023-03-30' +
+    '","2023-03-31","2023-04-01"]]]',
+    '[["r","date",["2023-12-31","2024-01-03","2024-01-06","2024-01-09","2024-01-12"]]]',
+    '[["r","date",["2024-02-29","2024-03-03","2024-03-06","2024-03-09","2024-03-12"]]]',
+    '[["r","date",["1969-11-29 06:30:00","1969-12-02 06:30:00","1969-12-05 06:30:00","1969-12-08 06:30:00","1969-12-11 06:30:00"]]]',
+    '[["r","date",["2023-01-14","2023-01-17","2023-01-20","2023-01-23","2023-01-26","2023-01-29","2023-02-01","2023-02-04","2023-02-07","2023-02-10","2023-02-13","2023-02-16","2023-02-19","2023-02-22","202' +
+    '3-02-25","2023-02-28","2023-03-03","2023-03-06","2023-03-09","2023-03-12","2023-03-15","2023-03-18","2023-03-21","2023-03-24","2023-03-27","2023-03-30"]]]',
+    '[["r","date",["2024-01-01","2024-01-03","2024-01-05","2024-01-09","2024-01-11"]]]',
+    '[["r","date",["2024-02-29","2024-03-04","2024-03-06","2024-03-08","2024-03-12"]]]',
+    '[["r","date",["1969-12-01 06:30:00","1969-12-03 06:30:00","1969-12-05 06:30:00","1969-12-09 06:30:00","1969-12-11 06:30:00"]]]',
+    '[["r","date",["2023-01-16","2023-01-18","2023-01-20","2023-01-24","2023-01-26","2023-01-30","2023-02-01","2023-02-03","2023-02-07","2023-02-09","2023-02-13","2023-02-15","2023-02-17","2023-02-21","202' +
+    '3-02-23","2023-02-27","2023-03-01","2023-03-03","2023-03-07","2023-03-09","2023-03-13","2023-03-15","2023-03-17","2023-03-21","2023-03-23","2023-03-27","2023-03-29","2023-03-31"]]]',
+    '[["r","date",["2023-12-31","2024-01-14","2024-01-28","2024-02-11","2024-02-25"]]]',
+    '[["r","date",["2024-03-03","2024-03-17","2024-03-31","2024-04-14","2024-04-28"]]]',
+    '[["r","date",["1969-11-30 06:30:00","1969-12-14 06:30:00","1969-12-28 06:30:00","1970-01-11 06:30:00","1970-01-25 06:30:00"]]]',
+    '[["r","date",["2023-01-15","2023-01-29","2023-02-12","2023-02-26","2023-03-12","2023-03-26"]]]',
+    '[["r","date",["2024-01-01","2024-04-01","2024-07-01","2024-10-01","2025-01-01"]]]',
+    '[["r","date",["2024-03-01","2024-06-01","2024-09-01","2024-12-01","2025-03-01"]]]',
+    '[["r","date",["1969-12-01 06:30:00","1970-03-01 06:30:00","1970-06-01 06:30:00","1970-09-01 06:30:00","1970-12-01 06:30:00"]]]',
+    '[["r","date",["2023-02-01"]]]',
+    '[["r","date",["2023-12-31","2024-02-29","2024-04-30","2024-06-30","2024-08-31"]]]',
+    '[["r","date",["2024-02-29","2024-04-30","2024-06-30","2024-08-31","2024-10-31"]]]',
+    '[["r","date",["1969-11-30 06:30:00","1970-01-31 06:30:00","1970-03-31 06:30:00","1970-05-31 06:30:00","1970-07-31 06:30:00"]]]',
+    '[["r","date",["2023-01-31","2023-03-31"]]]',
+    '[["r","date",["2023-12-31","2024-06-30","2024-12-31","2025-06-30","2025-12-31"]]]',
+    '[["r","date",["2024-03-31","2024-09-30","2025-03-31","2025-09-30","2026-03-31"]]]',
+    '[["r","date",["1969-12-31 06:30:00","1970-06-30 06:30:00","1970-12-31 06:30:00","1971-06-30 06:30:00","1971-12-31 06:30:00"]]]',
+    '[["r","date",["2023-03-31"]]]',
+    '[["r","date",["2024-01-01","2026-01-01","2028-01-01","2030-01-01","2032-01-01"]]]',
+    '[["r","date",["2025-01-01","2027-01-01","2029-01-01","2031-01-01","2033-01-01"]]]',
+    '[["r","date",["1970-01-01 06:30:00","1972-01-01 06:30:00","1974-01-01 06:30:00","1976-01-01 06:30:00","1978-01-01 06:30:00"]]]',
+    '[["r","date",[]]]',
+    '[["r","date",["2024-03-01 05:00:00","2024-03-01 06:30:00","2024-03-01 08:00:00","2024-03-01 09:30:00","2024-03-01 11:00:00"]]]',
+    '[["r","date",["2024-03-01 05:00:00","2024-03-01 06:00:00","2024-03-01 07:00:00"]]]',
+    '[["r","date",["2024-03-01 05:00:00","2024-03-01 05:00:30","2024-03-01 05:01:00"]]]',
+    '[["r","date",["2024-03-01 05:00:00","2024-03-01 05:00:00.250000","2024-03-01 05:00:00.500000","2024-03-01 05:00:00.750000","2024-03-01 05:00:01"]]]',
+    '[["r","date",[]]]',
+    '[["r","date",[]]]',
+    '[["r","date",["2023-12-25","2023-12-26","2023-12-27"]]]',
+    '[["r","date",["2023-01-03","2023-02-02","2023-04-03","2023-05-03","2023-06-02","2023-07-02","2023-11-29","2023-12-29","2024-05-27"]]]',
+    '[["r","date",["1969-05-06","1969-05-06","1969-05-06","1969-05-06","1969-05-06","1969-05-06","1969-05-07","1969-05-07","1969-05-07","1969-05-07","1969-05-07","1969-05-07","1969-05-08","1969-05-08","196' +
+    '9-05-08"]]]',
+    '[["r","date",["2000-01-08","2000-01-13","2000-01-18","2000-01-20","2000-01-21","2000-01-22","2000-01-27","2000-02-01","2000-02-06","2000-02-07","2000-02-09","2000-02-10","2000-02-11","2000-02-12","200' +
+    '0-02-13","2000-02-18","2000-02-23"]]]',
+    '[["r","date",["2000-08-22","2000-08-22","2000-08-22","2000-08-24","2000-08-26","2000-08-27","2000-08-29","2000-08-30","2000-09-04","2000-09-05","2000-09-07","2000-09-08","2000-09-09"]]]',
+    '[["r","date",["1999-11-08 07:00:00","1999-11-08 08:00:00","1999-11-08 08:00:00","1999-11-08 09:00:00","1999-11-08 09:00:00","1999-11-08 10:00:00","1999-11-08 10:00:00","1999-11-08 10:00:00","1999-11-0' +
+    '8 10:00:00","1999-11-08 11:00:00","1999-11-08 11:00:00","1999-11-08 12:00:00","1999-11-08 12:00:00","1999-11-08 13:00:00"]]]',
+    '[["r","date",["1969-03-01 07:30:00","1969-03-01 08:30:00","1969-03-01 09:30:00","1969-03-01 14:30:00","1969-03-01 15:30:00","1969-03-01 16:30:00","1969-03-01 21:30:00","1969-03-01 22:30:00","1969-03-0' +
+    '2 00:30:00","1969-03-02 01:30:00","1969-03-02 03:30:00","1969-03-02 08:30:00","1969-03-02 13:30:00","1969-03-02 14:30:00","1969-03-02 15:30:00","1969-03-02 16:30:00","1969-03-02 17:30:00","1969-03-02 ' +
+    '18:30:00","1969-03-02 19:30:00","1969-03-02 20:30:00"]]]',
+    '[["r","date",["2023-02-09","2023-04-25","2023-09-22","2023-12-06","2024-02-19","2024-05-04","2024-07-18","2025-07-28"]]]',
+    '[["r","date",["2023-12-25","2023-12-26","2023-12-27"]]]',
+    '[["r","date",["2000-08-17","2000-08-17","2000-08-17","2000-08-24","2000-08-24","2000-08-24","2000-08-24","2000-08-24","2000-08-31","2000-08-31","2000-09-07","2000-09-07","2000-09-07"]]]',
+    '[["r","date",["1999-12-16","1999-12-23","1999-12-23","1999-12-23"]]]',
+    '[["r","date",["2024-08-15","2024-08-15","2024-09-19","2024-09-26","2024-10-10","2024-10-24","2024-11-28","2024-12-05","2024-12-19","2025-01-02","2025-01-02","2025-01-09","2025-01-23","2025-01-30","202' +
+    '5-01-30","2025-01-30","2025-03-06","2025-03-13"]]]',
+    '[["r","date",["2023-06-19","2023-06-28","2023-08-12","2023-09-26","2023-10-05","2023-10-14","2023-10-23","2023-11-10","2023-11-19","2023-11-28"]]]',
+    '[["r","date",["1969-03-01 07:41:30","1969-03-01 08:41:30","1969-03-01 09:41:30","1969-03-01 14:41:30","1969-03-01 15:41:30","1969-03-01 16:41:30","1969-03-01 21:41:30","1969-03-01 22:41:30","1969-03-0' +
+    '2 00:41:30","1969-03-02 01:41:30","1969-03-02 03:41:30","1969-03-02 08:41:30","1969-03-02 13:41:30","1969-03-02 14:41:30","1969-03-02 15:41:30","1969-03-02 16:41:30","1969-03-02 17:41:30","1969-03-02 ' +
+    '18:41:30","1969-03-02 19:41:30","1969-03-02 20:41:30"]]]',
+    '[["r","date",["2023-12-25","2023-12-26","2023-12-27"]]]',
+    '[["r","date",["1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","196' +
+    '9-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24","1969-02-24"]]]',
+    '[["r","date",["2000-01-03","2000-01-10","2000-01-17","2000-01-17","2000-01-17","2000-01-17","2000-01-24","2000-01-31","2000-01-31","2000-02-07","2000-02-07","2000-02-07","2000-02-07","2000-02-07","200' +
+    '0-02-07","2000-02-14","2000-02-21"]]]',
+    '[["r","date",["2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","202' +
+    '3-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11","2023-09-11"]]]',
+    '[["r","date",["1999-11-04","1999-11-04","1999-11-04","1999-11-04","1999-11-04","1999-11-04","1999-11-04","1999-11-04","1999-11-04","1999-11-04","1999-11-04","1999-11-04","1999-11-04","1999-11-04"]]]',
+    '[["r","date",["2000-05-18","2000-05-18","2000-05-18","2000-05-18","2000-05-18","2000-05-18","2000-05-25","2000-05-25","2000-05-25","2000-06-01","2000-06-01","2000-06-08"]]]',
+    '[["r","date",["1999-12-16","1999-12-23","1999-12-23","1999-12-23"]]]',
+    '[["r","date",["2023-06-01","2023-06-01","2023-08-01","2023-09-01","2023-10-01","2023-10-01","2023-10-01","2023-11-01","2023-11-01","2023-11-01"]]]',
+    '[["r","date",["1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","196' +
+    '9-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01","1969-03-01"]]]',
+    '[["r","date",["2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-02-01","2000-02-01","2000-02-01","2000-02-01","2000-02-01","2000-02-01","2000-02-01","200' +
+    '0-02-01","2000-02-01","2000-02-01"]]]',
+    '[["r","date",["2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-04-01","2000-04-01","2000-04-01","2000-07-01","2000-07-01","2000-07-01","2000-07-01","2000-07-01"]]]',
+    '[["r","date",["2023-04-01","2023-04-01","2023-07-01","2023-07-01","2023-10-01","2023-10-01","2023-10-01","2023-10-01","2023-10-01","2023-10-01"]]]',
+    '[["r","date",["1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","196' +
+    '9-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01"]]]',
+    '[["r","date",["1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","1969-01-01","196' +
+    '9-01-01"]]]',
+    '[["r","date",["2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","202' +
+    '3-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01","2023-01-01"]]]',
+    '[["r","date",["2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01","2000-01-01"]]]',
+    '[["r","date",["1969-03-04 07:41:30","1969-03-04 08:41:30","1969-03-04 09:41:30","1969-03-04 14:41:30","1969-03-04 15:41:30","1969-03-04 16:41:30","1969-03-04 21:41:30","1969-03-04 22:41:30","1969-03-0' +
+    '5 00:41:30","1969-03-05 01:41:30","1969-03-05 03:41:30","1969-03-05 08:41:30","1969-03-05 13:41:30","1969-03-05 14:41:30","1969-03-05 15:41:30","1969-03-05 16:41:30","1969-03-05 17:41:30","1969-03-05 ' +
+    '18:41:30","1969-03-05 19:41:30","1969-03-05 20:41:30"]]]',
+    '[["r","date",["1969-03-01 06:11:30","1969-03-01 07:11:30","1969-03-01 08:11:30","1969-03-01 13:11:30","1969-03-01 14:11:30","1969-03-01 15:11:30","1969-03-01 20:11:30","1969-03-01 21:11:30","1969-03-0' +
+    '1 23:11:30","1969-03-02 00:11:30","1969-03-02 02:11:30","1969-03-02 07:11:30","1969-03-02 12:11:30","1969-03-02 13:11:30","1969-03-02 14:11:30","1969-03-02 15:11:30","1969-03-02 16:11:30","1969-03-02 ' +
+    '17:11:30","1969-03-02 18:11:30","1969-03-02 19:11:30"]]]',
+    '[["r","date",["2023-12-28","2023-12-29","2023-12-30"]]]',
+    '[["r","date",["2023-12-24 22:30:00","2023-12-25 22:30:00","2023-12-26 22:30:00"]]]',
+    '[["r","date",["2023-06-22","2023-07-01","2023-08-15","2023-09-29","2023-10-08","2023-10-17","2023-10-26","2023-11-13","2023-11-22","2023-12-01"]]]',
+    '[["r","date",["2023-06-18 22:30:00","2023-06-27 22:30:00","2023-08-11 22:30:00","2023-09-25 22:30:00","2023-10-04 22:30:00","2023-10-13 22:30:00","2023-10-22 22:30:00","2023-11-09 22:30:00","2023-11-1' +
+    '8 22:30:00","2023-11-27 22:30:00"]]]',
+    '[["d","date",["2023-02-09","2023-02-10","2023-02-13","2023-02-14","2023-02-15","2023-02-16","2023-02-17","2023-02-20","2023-02-21","2023-02-22","2023-02-23","2023-02-24","2023-02-27","2023-02-28","202' +
+    '3-03-01","2023-03-02","2023-03-03","2023-03-06","2023-03-07","2023-03-08","2023-03-09","2023-03-10","2023-03-13","2023-03-14","2023-03-15","2023-03-16","2023-03-17","2023-03-20","2023-03-21","2023-03-' +
+    '22","2023-03-23","2023-03-24","2023-03-27","2023-03-28","2023-03-29","2023-03-30","2023-03-31","2023-04-03","2023-04-04","2023-04-05","2023-04-06","2023-04-07","2023-04-10","2023-04-11","2023-04-12","' +
+    '2023-04-13","2023-04-14","2023-04-17","2023-04-18","2023-04-19","2023-04-20","2023-04-21","2023-04-24","2023-04-25","2023-04-26","2023-04-27","2023-04-28","2023-05-01","2023-05-02","2023-05-03","2023-' +
+    '05-04","2023-05-05","2023-05-08","2023-05-09","2023-05-10","2023-05-11","2023-05-12","2023-05-15","2023-05-16","2023-05-17","2023-05-18","2023-05-19","2023-05-22","2023-05-23","2023-05-24","2023-05-25' +
+    '","2023-05-26","2023-05-29","2023-05-30","2023-05-31","2023-06-01","2023-06-02","2023-06-05","2023-06-06","2023-06-07","2023-06-08","2023-06-09","2023-06-12","2023-06-13","2023-06-14","2023-06-15","20' +
+    '23-06-16","2023-06-19","2023-06-20","2023-06-21","2023-06-22","2023-06-23","2023-06-26","2023-06-27","2023-06-28","2023-06-29","2023-06-30","2023-07-03","2023-07-04","2023-07-05","2023-07-06","2023-07' +
+    '-07","2023-07-10","2023-07-11","2023-07-12","2023-07-13","2023-07-14","2023-07-17","2023-07-18","2023-07-19","2023-07-20","2023-07-21","2023-07-24","2023-07-25","2023-07-26","2023-07-27","2023-07-28",' +
+    '"2023-07-31","2023-08-01","2023-08-02","2023-08-03","2023-08-04","2023-08-07","2023-08-08","2023-08-09","2023-08-10","2023-08-11","2023-08-14","2023-08-15","2023-08-16","2023-08-17","2023-08-18","2023' +
+    '-08-21","2023-08-22","2023-08-23","2023-08-24","2023-08-25","2023-08-28","2023-08-29","2023-08-30","2023-08-31","2023-09-01","2023-09-04","2023-09-05","2023-09-06","2023-09-07","2023-09-08","2023-09-1' +
+    '1","2023-09-12","2023-09-13","2023-09-14","2023-09-15","2023-09-18","2023-09-19","2023-09-20","2023-09-21","2023-09-22","2023-09-25","2023-09-26","2023-09-27","2023-09-28","2023-09-29","2023-10-02","2' +
+    '023-10-03","2023-10-04","2023-10-05","2023-10-06","2023-10-09","2023-10-10","2023-10-11","2023-10-12","2023-10-13","2023-10-16","2023-10-17","2023-10-18","2023-10-19","2023-10-20","2023-10-23","2023-1' +
+    '0-24","2023-10-25","2023-10-26","2023-10-27","2023-10-30","2023-10-31","2023-11-01","2023-11-02","2023-11-03","2023-11-06","2023-11-07","2023-11-08","2023-11-09","2023-11-10","2023-11-13","2023-11-14"' +
+    ',"2023-11-15","2023-11-16","2023-11-17","2023-11-20","2023-11-21","2023-11-22","2023-11-23","2023-11-24","2023-11-27","2023-11-28","2023-11-29","2023-11-30","2023-12-01","2023-12-04","2023-12-05","202' +
+    '3-12-06","2023-12-07","2023-12-08","2023-12-11","2023-12-12","2023-12-13","2023-12-14","2023-12-15","2023-12-18","2023-12-19","2023-12-20","2023-12-21","2023-12-22","2023-12-25","2023-12-26","2023-12-' +
+    '27","2023-12-28","2023-12-29","2024-01-01","2024-01-02","2024-01-03","2024-01-04","2024-01-05","2024-01-08","2024-01-09","2024-01-10","2024-01-11","2024-01-12","2024-01-15","2024-01-16","2024-01-17","' +
+    '2024-01-18","2024-01-19","2024-01-22","2024-01-23","2024-01-24","2024-01-25","2024-01-26","2024-01-29","2024-01-30","2024-01-31","2024-02-01","2024-02-02","2024-02-05","2024-02-06","2024-02-07","2024-' +
+    '02-08","2024-02-09","2024-02-12","2024-02-13","2024-02-14","2024-02-15","2024-02-16","2024-02-19","2024-02-20","2024-02-21","2024-02-22","2024-02-23","2024-02-26","2024-02-27","2024-02-28","2024-02-29' +
+    '","2024-03-01","2024-03-04","2024-03-05","2024-03-06","2024-03-07","2024-03-08","2024-03-11","2024-03-12","2024-03-13","2024-03-14","2024-03-15","2024-03-18","2024-03-19","2024-03-20","2024-03-21","20' +
+    '24-03-22","2024-03-25","2024-03-26","2024-03-27","2024-03-28","2024-03-29","2024-04-01","2024-04-02","2024-04-03","2024-04-04","2024-04-05","2024-04-08","2024-04-09","2024-04-10","2024-04-11","2024-04' +
+    '-12","2024-04-15","2024-04-16","2024-04-17","2024-04-18","2024-04-19","2024-04-22","2024-04-23","2024-04-24","2024-04-25","2024-04-26","2024-04-29","2024-04-30","2024-05-01","2024-05-02","2024-05-03",' +
+    '"2024-05-06","2024-05-07","2024-05-08","2024-05-09","2024-05-10","2024-05-13","2024-05-14","2024-05-15","2024-05-16","2024-05-17","2024-05-20","2024-05-21","2024-05-22","2024-05-23","2024-05-24","2024' +
+    '-05-27","2024-05-28","2024-05-29","2024-05-30","2024-05-31","2024-06-03","2024-06-04","2024-06-05","2024-06-06","2024-06-07","2024-06-10","2024-06-11","2024-06-12","2024-06-13","2024-06-14","2024-06-1' +
+    '7","2024-06-18","2024-06-19","2024-06-20","2024-06-21","2024-06-24","2024-06-25","2024-06-26","2024-06-27","2024-06-28","2024-07-01","2024-07-02","2024-07-03","2024-07-04","2024-07-05","2024-07-08","2' +
+    '024-07-09","2024-07-10","2024-07-11","2024-07-12","2024-07-15","2024-07-16","2024-07-17","2024-07-18","2024-07-19","2024-07-22","2024-07-23","2024-07-24","2024-07-25","2024-07-26","2024-07-29","2024-0' +
+    '7-30","2024-07-31","2024-08-01","2024-08-02","2024-08-05","2024-08-06","2024-08-07","2024-08-08","2024-08-09","2024-08-12","2024-08-13","2024-08-14","2024-08-15","2024-08-16","2024-08-19","2024-08-20"' +
+    ',"2024-08-21","2024-08-22","2024-08-23","2024-08-26","2024-08-27","2024-08-28","2024-08-29","2024-08-30","2024-09-02","2024-09-03","2024-09-04","2024-09-05","2024-09-06","2024-09-09","2024-09-10","202' +
+    '4-09-11","2024-09-12","2024-09-13","2024-09-16","2024-09-17","2024-09-18","2024-09-19","2024-09-20","2024-09-23","2024-09-24","2024-09-25","2024-09-26","2024-09-27","2024-09-30","2024-10-01","2024-10-' +
+    '02","2024-10-03","2024-10-04","2024-10-07","2024-10-08","2024-10-09","2024-10-10","2024-10-11","2024-10-14","2024-10-15","2024-10-16","2024-10-17","2024-10-18","2024-10-21","2024-10-22","2024-10-23","' +
+    '2024-10-24","2024-10-25","2024-10-28","2024-10-29","2024-10-30","2024-10-31","2024-11-01","2024-11-04","2024-11-05","2024-11-06","2024-11-07","2024-11-08","2024-11-11","2024-11-12","2024-11-13","2024-' +
+    '11-14","2024-11-15","2024-11-18","2024-11-19","2024-11-20","2024-11-21","2024-11-22","2024-11-25","2024-11-26","2024-11-27","2024-11-28","2024-11-29","2024-12-02","2024-12-03","2024-12-04","2024-12-05' +
+    '","2024-12-06","2024-12-09","2024-12-10","2024-12-11","2024-12-12","2024-12-13","2024-12-16","2024-12-17","2024-12-18","2024-12-19","2024-12-20","2024-12-23","2024-12-24","2024-12-25","2024-12-26","20' +
+    '24-12-27","2024-12-30","2024-12-31","2025-01-01","2025-01-02","2025-01-03","2025-01-06","2025-01-07","2025-01-08","2025-01-09","2025-01-10","2025-01-13","2025-01-14","2025-01-15","2025-01-16","2025-01' +
+    '-17","2025-01-20","2025-01-21","2025-01-22","2025-01-23","2025-01-24","2025-01-27","2025-01-28","2025-01-29","2025-01-30","2025-01-31","2025-02-03","2025-02-04","2025-02-05","2025-02-06","2025-02-07",' +
+    '"2025-02-10","2025-02-11","2025-02-12","2025-02-13","2025-02-14","2025-02-17","2025-02-18","2025-02-19","2025-02-20","2025-02-21","2025-02-24","2025-02-25","2025-02-26","2025-02-27","2025-02-28","2025' +
+    '-03-03","2025-03-04","2025-03-05","2025-03-06","2025-03-07","2025-03-10","2025-03-11","2025-03-12","2025-03-13","2025-03-14","2025-03-17","2025-03-18","2025-03-19","2025-03-20","2025-03-21","2025-03-2' +
+    '4","2025-03-25","2025-03-26","2025-03-27","2025-03-28","2025-03-31","2025-04-01","2025-04-02","2025-04-03","2025-04-04","2025-04-07","2025-04-08","2025-04-09","2025-04-10","2025-04-11","2025-04-14","2' +
+    '025-04-15","2025-04-16","2025-04-17","2025-04-18","2025-04-21","2025-04-22","2025-04-23","2025-04-24","2025-04-25","2025-04-28","2025-04-29","2025-04-30","2025-05-01","2025-05-02","2025-05-05","2025-0' +
+    '5-06","2025-05-07","2025-05-08","2025-05-09","2025-05-12","2025-05-13","2025-05-14","2025-05-15","2025-05-16","2025-05-19","2025-05-20","2025-05-21","2025-05-22","2025-05-23","2025-05-26","2025-05-27"' +
+    ',"2025-05-28","2025-05-29","2025-05-30","2025-06-02","2025-06-03","2025-06-04","2025-06-05","2025-06-06","2025-06-09","2025-06-10","2025-06-11","2025-06-12","2025-06-13","2025-06-16","2025-06-17","202' +
+    '5-06-18","2025-06-19","2025-06-20","2025-06-23","2025-06-24","2025-06-25","2025-06-26","2025-06-27","2025-06-30","2025-07-01","2025-07-02","2025-07-03","2025-07-04","2025-07-07","2025-07-08","2025-07-' +
+    '09","2025-07-10","2025-07-11","2025-07-14","2025-07-15","2025-07-16","2025-07-17","2025-07-18","2025-07-21","2025-07-22","2025-07-23","2025-07-24","2025-07-25","2025-07-28"]],["avg","float",[2.5,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,22.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.' +
+    '25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,15.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19' +
+    '.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,34.0]],["n","int",[7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,1]],["rows","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["top","float",[7.0,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,-4.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,7.0,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,8.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.' +
+    '0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,22.875,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,18.25,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,15.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,19.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,2.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,34.0]],["last","float",[2.5,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,22.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.25,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,15.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19.625,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.0]],["dev","f' +
+    'loat",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null]],["s1","text",["p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,"q"]]]',
+    '[["d","date",["2000-08-22","2000-08-23","2000-08-24","2000-08-25","2000-08-28","2000-08-29","2000-08-30","2000-08-31","2000-09-01","2000-09-04","2000-09-05","2000-09-06","2000-09-07","2000-09-08"]],["' +
+    'avg","float",[21.916666666666668,null,5.75,32.875,null,null,34.25,null,null,10.75,null,null,39.375,37.25]],["n","int",[5,0,7,2,0,9,0,0,0,2,-2,0,8,3]],["seen","int",[3,0,1,2,0,0,1,0,0,1,0,0,1,2]],["row' +
+    's","int",[3,0,1,2,0,1,1,0,0,1,1,0,1,2]],["top","float",[3.0,null,7.0,3.0,null,9.0,0.0,null,null,2.0,-2.0,null,8.0,5.0]],["total","float",[65.75,0.0,5.75,65.75,0.0,0.0,34.25,0.0,0.0,10.75,0.0,0.0,39.37' +
+    '5,74.5]],["last","float",[39.5,null,5.75,38.75,null,null,34.25,null,null,10.75,null,null,39.375,35.0]],["dev","float",[15.618665382590581,null,null,17.50089283436705,null,null,null,null,null,null,null' +
+    ',null,null,10.606601717798213]],["s1","text",["p",null,"p","p",null,"q","p",null,null,"p","p",null,"q","q"]]]',
+    '[["d","date",["2024-08-16","2024-08-19","2024-08-20","2024-08-21","2024-08-22","2024-08-23","2024-08-26","2024-08-27","2024-08-28","2024-08-29","2024-08-30","2024-09-02","2024-09-03","2024-09-04","202' +
+    '4-09-05","2024-09-06","2024-09-09","2024-09-10","2024-09-11","2024-09-12","2024-09-13","2024-09-16","2024-09-17","2024-09-18","2024-09-19","2024-09-20","2024-09-23","2024-09-24","2024-09-25","2024-09-' +
+    '26","2024-09-27","2024-09-30","2024-10-01","2024-10-02","2024-10-03","2024-10-04","2024-10-07","2024-10-08","2024-10-09","2024-10-10","2024-10-11","2024-10-14","2024-10-15","2024-10-16","2024-10-17","' +
+    '2024-10-18","2024-10-21","2024-10-22","2024-10-23","2024-10-24","2024-10-25","2024-10-28","2024-10-29","2024-10-30","2024-10-31","2024-11-01","2024-11-04","2024-11-05","2024-11-06","2024-11-07","2024-' +
+    '11-08","2024-11-11","2024-11-12","2024-11-13","2024-11-14","2024-11-15","2024-11-18","2024-11-19","2024-11-20","2024-11-21","2024-11-22","2024-11-25","2024-11-26","2024-11-27","2024-11-28","2024-11-29' +
+    '","2024-12-02","2024-12-03","2024-12-04","2024-12-05","2024-12-06","2024-12-09","2024-12-10","2024-12-11","2024-12-12","2024-12-13","2024-12-16","2024-12-17","2024-12-18","2024-12-19","2024-12-20","20' +
+    '24-12-23","2024-12-24","2024-12-25","2024-12-26","2024-12-27","2024-12-30","2024-12-31","2025-01-01","2025-01-02","2025-01-03","2025-01-06","2025-01-07","2025-01-08","2025-01-09","2025-01-10","2025-01' +
+    '-13","2025-01-14","2025-01-15","2025-01-16","2025-01-17","2025-01-20","2025-01-21","2025-01-22","2025-01-23","2025-01-24","2025-01-27","2025-01-28","2025-01-29","2025-01-30","2025-01-31","2025-02-03",' +
+    '"2025-02-04","2025-02-05","2025-02-06","2025-02-07","2025-02-10","2025-02-11","2025-02-12","2025-02-13","2025-02-14","2025-02-17","2025-02-18","2025-02-19","2025-02-20","2025-02-21","2025-02-24","2025' +
+    '-02-25","2025-02-26","2025-02-27","2025-02-28","2025-03-03","2025-03-04","2025-03-05","2025-03-06","2025-03-07","2025-03-10","2025-03-11","2025-03-12","2025-03-13","2025-03-14"]],["avg","float",[19.18' +
+    '75,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,29.875,null,null,null,null,29.375,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,5.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,26.375,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,21.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,35.125,null,null,null,null,null,null,null,null,null,25.75,null,null,' +
+    'null,null,9.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,27.0,null,null,null,null,null]],["n","int",[4,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,2,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,-3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,0,0,0,0,-4,0,0,0,0,6,0,0' +
+    ',0,0,0,0,0,0,0,1,0,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1,0,0,0,0,-4]],["seen","int",[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,' +
+    '0,0,0,0]],["rows","int",[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0' +
+    ',0,0,1,0,0,0,0,0,0,0,0,0,2,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1]],["top","float",[7.0,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,null,2.0,null,null,null,null,null,null,null,null,null,1.0,null,null,null,null,null,null,null,null,null,-3.0,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-3.0,null,null,null,null,0.0,null,null,null,null,null,null,null,null,null,-2.0,null' +
+    ',null,null,null,null,null,null,null,null,-1.0,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,1.0,null,null,null,null,5.0,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,-1.0,null,null,null,null,-4.0]],["total","float",[38.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,29.875,0.0,0.0,0.0,0.0,29.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,26.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,21.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,35.125,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,25.75,0' +
+    '.0,0.0,0.0,0.0,9.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,27.0,0.0,0.0,0.0,0.0,0.0]],["last","float",[35.875,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,29.875,null,null,null,null,29.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,5.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,26.375,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,21.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,35.125,null,null,null,null,null,null,null,null,null,25.75,null,null,null,null,9.625,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,27.0,null,null,null,null,null]],["dev","float",[2.7400387770978716,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,6.982679464217157,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,12.881875186995616,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["s1","text",["p",null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,"p",null,null,null,null,null,null,null,null' +
+    ',null,"p",null,null,null,null,null,null,null,null,null,"p",null,null,null,null,"q",null,null,null,null,null,null,null,null,null,"q",null,null,null,null,"q",null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,"q"]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["2023-06-19","2023-06-20","2023-06-21","2023-06-22","2023-06-23","2023-06-26","2023-06-27",' +
+    '"2023-06-28","2023-06-29","2023-06-30","2023-07-03","2023-07-04","2023-07-05","2023-07-06","2023-07-07","2023-07-10","2023-07-11","2023-07-12","2023-07-13","2023-07-14","2023-07-17","2023-07-18","2023' +
+    '-07-19","2023-07-20","2023-07-21","2023-07-24","2023-07-25","2023-07-26","2023-07-27","2023-07-28","2023-07-31","2023-08-01","2023-08-02","2023-08-03","2023-08-04","2023-08-07","2023-08-08","2023-08-0' +
+    '9","2023-08-10","2023-08-11","2023-08-14","2023-08-15","2023-08-16","2023-08-17","2023-08-18","2023-08-21","2023-08-22","2023-08-23","2023-08-24","2023-08-25","2023-08-28","2023-08-29","2023-08-30","2' +
+    '023-08-31","2023-09-01","2023-09-04","2023-09-05","2023-09-06","2023-09-07","2023-09-08","2023-09-11","2023-09-12","2023-09-13","2023-09-14","2023-09-15","2023-09-18","2023-09-19","2023-09-20","2023-0' +
+    '9-21","2023-09-22","2023-09-25","2023-09-26","2023-09-27","2023-09-28","2023-09-29","2023-10-02","2023-10-03","2023-10-04","2023-10-05","2023-10-06","2023-10-09","2023-10-10","2023-10-11","2023-10-12"' +
+    ',"2023-10-13","2023-10-16","2023-10-17","2023-10-18","2023-10-19","2023-10-20","2023-10-23","2023-10-24","2023-10-25","2023-10-26","2023-10-27","2023-10-30","2023-10-31","2023-11-01","2023-11-02","202' +
+    '3-11-03","2023-11-06","2023-11-07","2023-11-08","2023-11-09","2023-11-10","2023-11-13","2023-11-14","2023-11-15","2023-11-16","2023-11-17","2023-06-28","2023-06-29","2023-06-30","2023-07-03","2023-07-' +
+    '04","2023-07-05","2023-07-06","2023-07-07","2023-07-10","2023-07-11","2023-07-12","2023-07-13","2023-07-14","2023-07-17","2023-07-18","2023-07-19","2023-07-20","2023-07-21","2023-07-24","2023-07-25","' +
+    '2023-07-26","2023-07-27","2023-07-28","2023-07-31","2023-08-01","2023-08-02","2023-08-03","2023-08-04","2023-08-07","2023-08-08","2023-08-09","2023-08-10","2023-08-11","2023-08-14","2023-08-15","2023-' +
+    '08-16","2023-08-17","2023-08-18","2023-08-21","2023-08-22","2023-08-23","2023-08-24","2023-08-25","2023-08-28","2023-08-29","2023-08-30","2023-08-31","2023-09-01","2023-09-04","2023-09-05","2023-09-06' +
+    '","2023-09-07","2023-09-08","2023-09-11","2023-09-12","2023-09-13","2023-09-14","2023-09-15","2023-09-18","2023-09-19","2023-09-20","2023-09-21","2023-09-22","2023-09-25","2023-09-26","2023-09-27","20' +
+    '23-09-28","2023-09-29","2023-10-02","2023-10-03","2023-10-04","2023-10-05","2023-10-06","2023-10-09","2023-10-10","2023-10-11","2023-10-12","2023-10-13","2023-10-16","2023-10-17","2023-10-18","2023-10' +
+    '-19","2023-10-20","2023-10-23","2023-10-24","2023-10-25","2023-10-26","2023-10-27","2023-10-30","2023-10-31","2023-11-01","2023-11-02","2023-11-03","2023-11-06","2023-11-07","2023-11-08","2023-11-09",' +
+    '"2023-11-10","2023-11-13","2023-11-14","2023-11-15","2023-11-16","2023-11-17","2023-11-20","2023-11-21","2023-11-22","2023-11-23","2023-11-24","2023-11-27","2023-11-28"]],["avg","float",[2.5,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,5.75,27.25,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.125,null,null,null,null,null,32.875,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,27.25,null,null,null,null,null,null,null,null,null,null,null,null]],["n","int",[4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-4,-3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,-4,0,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0]],["rows","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,1,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,1]],["top","float",[4.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,4.0,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,-4.0,-3.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3.0,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,null,null,null,null,-4.0,null,null,nu' +
+    'll,null,null,4.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,0.0,null,null,null,null,null,null,null,null,null,null,null,8.0]],["total","float",[2.5,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5.75,27.25,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,3.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,34.125,0.0,0.0,0.0,0.0,0.0,32.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.' +
+    '0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,27.25,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]],["last","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,5.75,27.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,3.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,34.125,null,null,null,null,null,32.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,27.25,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["2000-08-22","2000-08-23","2000-08-24","2000-08-25","2000-08-28","2000-' +
+    '08-29","2000-08-30","2000-08-31","2000-09-01","2000-09-04","2000-09-05","2000-09-06","2000-09-07","2000-09-08","2000-08-25","2000-08-28","2000-08-29","2000-08-30","2000-08-31","2000-09-01","2000-09-04' +
+    '","2000-09-05","2000-09-06","2000-09-07","2000-09-08"]],["avg","float",[21.916666666666668,null,5.75,27.0,null,null,34.25,null,null,10.75,null,null,null,35.0,38.75,null,null,null,null,null,null,null,n' +
+    'ull,39.375,39.5]],["n","int",[5,0,7,-1,0,0,0,0,0,2,-2,0,0,5,3,0,9,0,0,0,0,0,0,8,-2]],["seen","int",[3,0,1,1,0,0,1,0,0,1,0,0,0,1,1,0,0,0,0,0,0,0,0,1,1]],["rows","int",[3,0,1,1,0,0,1,0,0,1,1,0,0,1,1,0,1' +
+    ',0,0,0,0,0,0,1,1]],["top","float",[3.0,null,7.0,-1.0,null,null,0.0,null,null,2.0,-2.0,null,null,5.0,3.0,null,9.0,null,null,null,null,null,null,8.0,-2.0]],["total","float",[65.75,0.0,5.75,27.0,0.0,0.0,' +
+    '34.25,0.0,0.0,10.75,0.0,0.0,0.0,35.0,38.75,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,39.375,39.5]],["last","float",[39.5,null,5.75,27.0,null,null,34.25,null,null,10.75,null,null,null,35.0,38.75,null,null,null,n' +
+    'ull,null,null,null,null,39.375,39.5]],["dev","float",[15.618665382590581,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-12-31"]],["avg","float",[9.291666666666666]],["n","int",[3]],["seen","int",[3]],["rows","int",[3]],["top","int",[3]],["total","float",[27.875]],["last","float",[12.75]],["dev","flo' +
+    'at",[6.211548384528074]],["s1","text",["p"]]]',
+    '[["d","date",["2000-05-21","2000-05-28","2000-06-04","2000-06-11"]],["avg","float",[3.75,18.375,null,13.875]],["n","int",[6,29,7,6]],["seen","int",[2,5,0,3]],["rows","int",[3,5,1,3]],["top","int",[9,9' +
+    ',7,5]],["total","float",[7.5,91.875,0.0,41.625]],["last","float",[5.0,24.75,null,17.375]],["dev","float",[1.7365554986812255,11.784324863987754,null,3.796242659964367]],["s1","text",["p","p",null,"q"]' +
+    ']]',
+    '[["d","date",["2023-01-08","2023-01-15","2023-01-22","2023-01-29","2023-02-05","2023-02-12","2023-02-19","2023-02-26","2023-03-05","2023-03-12","2023-03-19","2023-03-26","2023-04-02","2023-04-09","202' +
+    '3-04-16","2023-04-23","2023-04-30","2023-05-07","2023-05-14","2023-05-21","2023-05-28","2023-06-04","2023-06-11","2023-06-18","2023-06-25","2023-07-02","2023-07-09","2023-07-16","2023-07-23","2023-07-' +
+    '30","2023-08-06","2023-08-13","2023-08-20","2023-08-27","2023-09-03","2023-09-10","2023-09-17","2023-09-24","2023-10-01","2023-10-08","2023-10-15","2023-10-22","2023-10-29","2023-11-05","2023-11-12","' +
+    '2023-11-19","2023-11-26","2023-12-03","2023-12-10","2023-12-17","2023-12-24","2023-12-31","2024-01-07","2024-01-14","2024-01-21","2024-01-28","2024-02-04","2024-02-11","2024-02-18","2024-02-25","2024-' +
+    '03-03","2024-03-10","2024-03-17","2024-03-24","2024-03-31","2024-04-07","2024-04-14","2024-04-21","2024-04-28","2024-05-05","2024-05-12","2024-05-19","2024-05-26","2024-06-02"]],["avg","float",[2.5,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,9.875,null,null,null,14.25,null,null,null,18.875,null,null,null,33.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,9.375,null,null,null,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["n","int",[-2,0,0,0,6,0,0,' +
+    '0,0,0,0,0,0,6,0,0,0,6,0,0,0,-4,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-2,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0' +
+    ',0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]],["rows","int",[1,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["top","float",[-2.0,null,null,null,6.0,null,null,null,null,null,null,null,null,6.0,null,null,null,6.0,null,null,null,-4.0,null,null' +
+    ',null,1.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,3.0,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,5.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,9.875,0.0,0.0,0.0,14.25,0.0,0.0,0.0,18.875,0.0,0.0,0.0,33.375,0.0,0.0,0.0,0.0,0.' +
+    '0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,9.375,0.0,0.0,0.0,9.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]],["last","float",[2.5' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,9.875,null,null,null,14.25,null,null,null,18.875,null,null,null,33.375,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,9.375,null,null,null,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["dev","float",[null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["s1","text",["p",null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,"p",null,null,null,"q",null,null,null,"q",null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,"p",null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p"]]]',
+    '[["s","text",["p","q"]],["d","date",["1999-12-26","2000-01-02"]],["avg","float",[11.458333333333334,22.125]],["n","int",[1,2]],["seen","int",[3,1]],["rows","int",[3,1]],["top","int",[4,2]],["total","f' +
+    'loat",[34.375,22.125]],["last","float",[28.0,22.125]],["dev","float",[5.831398488641754,null]]]',
+    '[["s","text",["p","p","p","p","q","q","q","q"]],["d","date",["2000-05-21","2000-05-28","2000-06-04","2000-06-11","2000-05-21","2000-05-28","2000-06-04","2000-06-11"]],["avg","float",[2.5,20.6875,null,' +
+    '17.375,5.0,9.125,null,12.125]],["n","int",[-3,25,0,-3,9,4,0,9]],["seen","int",[1,4,0,1,1,1,0,2]],["rows","int",[2,4,0,1,1,1,0,2]],["top","float",[-1.0,9.0,null,-3.0,9.0,4.0,null,5.0]],["total","float"' +
+    ',[2.5,82.75,0.0,17.375,5.0,9.125,0.0,24.25]],["last","float",[2.5,24.75,null,17.375,5.0,9.125,null,12.0]],["dev","float",[0.1767766952966369,11.085545675187428,null,null,null,null,null,5.2149125112507' +
+    '88]]]',
+    '[["d","date",["2000-01-12","2000-01-19","2000-01-26","2000-02-02","2000-02-09","2000-02-16","2000-02-23","2000-03-01","2000-03-08","2000-03-15","2000-03-22","2000-03-29","2000-04-05","2000-04-12","200' +
+    '0-04-19","2000-04-26","2000-05-03","2000-05-10","2000-05-17","2000-05-24","2000-05-31","2000-06-07","2000-06-14","2000-06-21","2000-06-28","2000-07-05","2000-07-12","2000-07-19","2000-07-26","2000-08-' +
+    '02","2000-08-09","2000-08-16","2000-08-23","2000-08-30","2000-09-06","2000-09-13","2000-09-20","2000-09-27"]],["avg","float",[2.5,null,null,null,null,null,25.0,null,null,null,null,3.625,null,null,31.8' +
+    '75,null,null,null,null,null,null,null,null,null,null,null,14.625,null,null,null,null,null,null,null,32.625,null,null,null]],["n","int",[5,0,0,0,0,0,0,0,-1,0,0,1,0,0,-4,0,0,2,0,0,0,0,0,0,0,0,7,0,7,0,0,' +
+    '0,0,0,7,0,0,8]],["seen","int",[1,0,0,0,0,0,1,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0]],["rows","int",[1,0,0,0,0,0,1,0,1,0,0,1,0,0,1,0,0,1,0,0,0,0,0,1,0,0,2,0,1,0,0,0,0,0,1,0,0,1]' +
+    '],["top","float",[5.0,null,null,null,null,null,0.0,null,-1.0,null,null,1.0,null,null,-4.0,null,null,2.0,null,null,null,null,null,0.0,null,null,7.0,null,7.0,null,null,null,null,null,7.0,null,null,8.0]]' +
+    ',["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,25.0,0.0,0.0,0.0,0.0,3.625,0.0,0.0,31.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,14.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,32.625,0.0,0.0,0.0]],["last","float"' +
+    ',[2.5,null,null,null,null,null,25.0,null,null,null,null,3.625,null,null,31.875,null,null,null,null,null,null,null,null,null,null,null,14.625,null,null,null,null,null,null,null,32.625,null,null,null]],' +
+    '["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,26.604892642143852,null,null,null,null,null,null,null,' +
+    'null,null,null,null]],["s1","text",["p",null,null,null,null,null,"p",null,"q",null,null,"q",null,null,"q",null,null,"p",null,null,null,null,null,"p",null,null,"q",null,"p",null,null,null,null,null,"q"' +
+    ',null,null,null]]]',
+    '[["d","date",["2000-05-31"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]],["top","int",[5]],["total","float",[2.5]],["last","float",[2.5]],["dev","float",[null]],["s1","' +
+    'text",["p"]]]',
+    '[["d","date",["2000-01-12","2000-01-19","2000-01-26","2000-02-02","2000-02-09","2000-02-16","2000-02-23"]],["avg","float",[2.5,26.8125,32.5,34.375,21.0,8.375,18.875]],["n","int",[0,-2,17,8,8,19,6]],["' +
+    'seen","int",[1,2,3,2,2,4,2]],["rows","int",[1,2,3,2,3,4,2]],["top","int",[0,-1,9,6,7,8,8]],["total","float",[2.5,53.625,97.5,68.75,42.0,33.5,37.75]],["last","float",[2.5,37.75,32.375,34.5,25.125,12.62' +
+    '5,21.625]],["dev","float",[null,8.043339635996977,5.96212000885591,1.590990257669732,10.358420487699851,13.850908138096939,22.362251955024565]],["s1","text",["p","q","q","p","p","q","q"]]]',
+    '[["s","text",["p","p","p","p","q","q","q"]],["d","date",["2000-05-24","2000-05-31","2000-06-07","2000-06-14","2000-05-24","2000-05-31","2000-06-07"]],["avg","float",[17.708333333333332,16.0625,null,17' +
+    '.375,7.0625,null,12.125]],["n","int",[14,8,0,-3,13,0,9]],["seen","int",[3,2,0,1,2,0,2]],["rows","int",[4,2,0,1,2,0,2]],["top","float",[9.0,8.0,null,-3.0,9.0,null,5.0]],["total","float",[53.125,32.125,' +
+    '0.0,17.375,14.125,0.0,24.25]],["last","float",[12.75,24.75,null,17.375,9.125,null,12.0]],["dev","float",[6.046262619723581,5.391689206547425,null,null,9.015611460128481,null,5.214912511250788]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q"]],["d","date",["2024-08-21","2024-08-28","2024-09-04","2024-09-11","2024-09-18","2024-09-25","2024-10-02","2024-10-09","2024-10-16","2024-10-23","2024-10-30","202' +
+    '4-11-06","2024-11-13","2024-11-20","2024-11-27","2024-12-04","2024-12-11","2024-12-18","2024-12-25","2025-01-01","2025-01-08","2025-01-15","2025-01-22","2025-01-29","2025-02-05","2025-02-12","2025-02-' +
+    '19","2025-02-26","2025-03-05","2025-03-12","2024-09-25","2024-10-02","2024-10-09","2024-10-16","2024-10-23","2024-10-30","2024-11-06","2024-11-13","2024-11-20","2024-11-27","2024-12-04","2024-12-11","' +
+    '2024-12-18","2024-12-25","2025-01-01","2025-01-08","2025-01-15","2025-01-22","2025-01-29","2025-02-05","2025-02-12","2025-02-19","2025-02-26","2025-03-05","2025-03-12","2025-03-19"]],["avg","float",[1' +
+    '9.1875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,21.625,null,null,null,null,null,null,null,null,null,null,27.0,29.875,29.375,null,null,null,null,null,null,nu' +
+    'll,null,26.375,null,null,null,null,null,35.125,null,25.75,9.625,null,null,null,null,null,null]],["n","int",[4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-2,0,-3,0,0,0,-1,0,0,0,0,-1,-2,2,0,0,0,0,0,0,0,0,-3,0,0,' +
+    '0,0,-1,6,0,1,9,0,0,0,0,0,-4]],["seen","int",[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,1,1,0,0,0,0,0,0]],["rows","int",[2,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,1,0,1,0,1,0,0,0,1,0,0,0,0,1,1,1,0,0,0,0,0,0,0,0,1,0,0,0,0,1,1,0,1,2,0,0,0,0,0,1]],["top","float",[7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,0.0,null,-2.0,nul' +
+    'l,-3.0,null,null,null,-1.0,null,null,null,null,-1.0,-2.0,2.0,null,null,null,null,null,null,null,null,-3.0,null,null,null,null,-1.0,6.0,null,1.0,5.0,null,null,null,null,null,-4.0]],["total","float",[38' +
+    '.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,21.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,27.0,29.875,29.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,26.375,0.0,0.0,0.0,0.0,0.0,35' +
+    '.125,0.0,25.75,9.625,0.0,0.0,0.0,0.0,0.0,0.0]],["last","float",[35.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,21.625,null,null,null,null,null,null,null,nu' +
+    'll,null,null,27.0,29.875,29.375,null,null,null,null,null,null,null,null,26.375,null,null,null,null,null,35.125,null,25.75,9.625,null,null,null,null,null,null]],["dev","float",[2.7400387770978716,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,17.766057877312008,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-06-19","2023-06-26","2023-07-03","2023-07-10","2023-07-17","2023-07-24","2023-07-31","2023-08-07","2023-08-14","2023-08-21","2023-08-28","2023-09-04","2023-09-11","2023-09-18","202' +
+    '3-09-25","2023-10-02","2023-10-09","2023-10-16","2023-10-23","2023-10-30","2023-11-06","2023-11-13","2023-11-20","2023-11-27","2023-12-04"]],["avg","float",[2.5,null,27.25,null,null,null,null,null,3.3' +
+    '75,null,null,null,null,null,null,null,34.125,32.875,null,null,null,27.25,5.75,null,null]],["n","int",[4,0,-3,0,0,0,0,0,3,0,0,0,0,0,0,1,-4,4,4,0,0,0,-4,0,8]],["seen","int",[1,0,1,0,0,0,0,0,1,0,0,0,0,0,' +
+    '0,0,1,1,0,0,0,1,1,0,0]],["rows","int",[1,0,1,0,0,0,0,0,1,0,0,0,0,0,0,1,1,1,1,0,0,1,1,0,1]],["top","float",[4.0,null,-3.0,null,null,null,null,null,3.0,null,null,null,null,null,null,1.0,-4.0,4.0,4.0,nul' +
+    'l,null,0.0,-4.0,null,8.0]],["total","float",[2.5,0.0,27.25,0.0,0.0,0.0,0.0,0.0,3.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,34.125,32.875,0.0,0.0,0.0,27.25,5.75,0.0,0.0]],["last","float",[2.5,null,27.25,null,nul' +
+    'l,null,null,null,3.375,null,null,null,null,null,null,null,34.125,32.875,null,null,null,27.25,5.75,null,null]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null]],["s1","text",["p",null,"q",null,null,null,null,null,"q",null,null,null,null,null,null,"q","q","q","p",null,null,"q","p",null,"q"]]]',
+    '[["d","date",["2023-02-13","2023-02-20","2023-02-27","2023-03-06","2023-03-13","2023-03-20","2023-03-27","2023-04-03","2023-04-10","2023-04-17","2023-04-24","2023-05-01","2023-05-08","2023-05-15","202' +
+    '3-05-22","2023-05-29","2023-06-05","2023-06-12","2023-06-19","2023-06-26","2023-07-03","2023-07-10","2023-07-17","2023-07-24","2023-07-31","2023-08-07","2023-08-14","2023-08-21","2023-08-28","2023-09-' +
+    '04","2023-09-11","2023-09-18","2023-09-25","2023-10-02","2023-10-09","2023-10-16","2023-10-23","2023-10-30","2023-11-06","2023-11-13","2023-11-20","2023-11-27","2023-12-04","2023-12-11","2023-12-18","' +
+    '2023-12-25","2024-01-01","2024-01-08","2024-01-15","2024-01-22","2024-01-29","2024-02-05","2024-02-12","2024-02-19","2024-02-26","2024-03-04","2024-03-11","2024-03-18","2024-03-25","2024-04-01","2024-' +
+    '04-08","2024-04-15","2024-04-22","2024-04-29","2024-05-06","2024-05-13","2024-05-20","2024-05-27","2024-06-03","2024-06-10","2024-06-17","2024-06-24","2024-07-01","2024-07-08","2024-07-15","2024-07-22' +
+    '","2024-07-29","2024-08-05","2024-08-12","2024-08-19","2024-08-26","2024-09-02","2024-09-09","2024-09-16","2024-09-23","2024-09-30","2024-10-07","2024-10-14","2024-10-21","2024-10-28","2024-11-04","20' +
+    '24-11-11","2024-11-18","2024-11-25","2024-12-02","2024-12-09","2024-12-16","2024-12-23","2024-12-30","2025-01-06","2025-01-13","2025-01-20","2025-01-27","2025-02-03","2025-02-10","2025-02-17","2025-02' +
+    '-24","2025-03-03","2025-03-10","2025-03-17","2025-03-24","2025-03-31","2025-04-07","2025-04-14","2025-04-21","2025-04-28","2025-05-05","2025-05-12","2025-05-19","2025-05-26","2025-06-02","2025-06-09",' +
+    '"2025-06-16","2025-06-23","2025-06-30","2025-07-07","2025-07-14","2025-07-21","2025-07-28"]],["avg","float",[2.5,null,null,null,null,null,null,null,null,null,null,22.875,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.25,null,null,null,null,null,null,null,null,null,null,15.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,19.625,null,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.0]],["n","int",[7,0,0,0,0,0,0,0,0,0,0,6,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,0,0,0,0,0,-4,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,' +
+    '1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["rows","int",[1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0' +
+    ',0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["top","float",' +
+    '[7.0,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,null,null,null,null,n' +
+    'ull,null,null,-4.0,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null,null,null,null,null,null,7.0,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,8.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,22.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,18.25,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,15.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,19.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,2.625,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,34.0]],["last","f' +
+    'loat",[2.5,null,null,null,null,null,null,null,null,null,null,22.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.25,null,null,null,null,null,n' +
+    'ull,null,null,null,null,15.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19.625,null,null,null,null,null,null,null,null,null,null,2.625,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,34.0]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["s1","text",["p",null,null,null,null,null,null,null,null,null,null,"p",null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,"p"' +
+    ',null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q"]]]',
+    '[["d","date",["2000-05-29"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]],["top","int",[5]],["total","float",[2.5]],["last","float",[2.5]],["dev","float",[null]],["s1","' +
+    'text",["p"]]]',
+    '[["s","text",["p","q"]],["d","date",["1999-12-27","2000-01-03"]],["avg","float",[11.458333333333334,22.125]],["n","int",[1,2]],["seen","int",[3,1]],["rows","int",[3,1]],["top","int",[4,2]],["total","f' +
+    'loat",[34.375,22.125]],["last","float",[28.0,22.125]],["dev","float",[5.831398488641754,null]]]',
+    '[["s","text",["p","q"]],["d","date",["2023-12-25","2024-01-01"]],["avg","float",[2.5,12.75]],["n","int",[-3,3]],["seen","int",[1,1]],["rows","int",[1,1]],["top","int",[-3,3]],["total","float",[2.5,12.' +
+    '75]],["last","float",[2.5,12.75]],["dev","float",[null,null]]]',
+    '[["d","date",["2000-08-01","2000-09-01"]],["avg","float",[24.5,31.15625]],["n","int",[23,11]],["seen","int",[7,4]],["rows","int",[8,5]],["top","int",[9,8]],["total","float",[171.5,124.625]],["last","f' +
+    'loat",[34.25,35.0]],["dev","float",[12.597200209768836,13.5549806344384]],["s1","text",["p","p"]]]',
+    '[["d","date",["2023-02-01","2023-03-01","2023-04-01","2023-05-01","2023-06-01","2023-07-01","2023-08-01","2023-09-01","2023-10-01","2023-11-01","2023-12-01","2024-01-01","2024-02-01","2024-03-01","202' +
+    '4-04-01","2024-05-01","2024-06-01","2024-07-01","2024-08-01","2024-09-01","2024-10-01","2024-11-01","2024-12-01","2025-01-01","2025-02-01","2025-03-01","2025-04-01","2025-05-01","2025-06-01","2025-07-' +
+    '01"]],["avg","float",[2.5,null,22.875,null,null,null,null,18.25,null,null,15.5,null,null,null,null,19.625,null,2.625,null,null,null,null,null,null,null,null,null,null,null,34.0]],["n","int",[7,0,6,0,0' +
+    ',0,0,-2,0,0,-4,0,2,0,0,7,0,2,0,0,0,0,0,0,0,0,0,0,0,8]],["seen","int",[1,0,1,0,0,0,0,1,0,0,1,0,0,0,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,1]],["rows","int",[1,0,1,0,0,0,0,1,0,0,1,0,1,0,0,1,0,1,0,0,0,0,0,0,0,0,0' +
+    ',0,0,1]],["top","float",[7.0,null,6.0,null,null,null,null,-2.0,null,null,-4.0,null,2.0,null,null,7.0,null,2.0,null,null,null,null,null,null,null,null,null,null,null,8.0]],["total","float",[2.5,0.0,22.' +
+    '875,0.0,0.0,0.0,0.0,18.25,0.0,0.0,15.5,0.0,0.0,0.0,0.0,19.625,0.0,2.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,34.0]],["last","float",[2.5,null,22.875,null,null,null,null,18.25,null,null,15.5,nul' +
+    'l,null,null,null,19.625,null,2.625,null,null,null,null,null,null,null,null,null,null,null,34.0]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null]],["s1","text",["p",null,"p",null,null,null,null,"q",null,null,"p",null,"p",null,null,"q",null,"q",null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,"q"]]]',
+    '[["d","date",["2023-12-01"]],["avg","float",[9.291666666666666]],["n","int",[3]],["seen","int",[3]],["rows","int",[3]],["top","int",[3]],["total","float",[27.875]],["last","float",[12.75]],["dev","flo' +
+    'at",[6.211548384528074]],["s1","text",["p"]]]',
+    '[["s","text",["p","q"]],["d","date",["1999-12-01","1999-12-01"]],["avg","float",[11.458333333333334,22.125]],["n","int",[1,2]],["seen","int",[3,1]],["rows","int",[3,1]],["top","int",[4,2]],["total","f' +
+    'loat",[34.375,22.125]],["last","float",[28.0,22.125]],["dev","float",[5.831398488641754,null]]]',
+    '[["s","text",["p","p","q","q"]],["d","date",["2000-01-01","2000-02-01","2000-01-01","2000-02-01"]],["avg","float",[24.833333333333332,19.5,28.34375,8.375]],["n","int",[1,24,16,8]],["seen","int",[3,5,4' +
+    ',3]],["rows","int",[3,5,4,4]],["top","int",[2,8,9,6]],["total","float",[74.5,97.5,113.375,25.125]],["last","float",[34.25,21.625,32.375,16.125]],["dev","float",[12.671325897474187,12.545230667468813,9' +
+    '.205056920881406,15.931943475818217]]]',
+    '[["d","date",["2023-01-31","2023-02-28","2023-03-31","2023-04-30","2023-05-31","2023-06-30","2023-07-31","2023-08-31","2023-09-30","2023-10-31","2023-11-30","2023-12-31","2024-01-31","2024-02-29","202' +
+    '4-03-31","2024-04-30","2024-05-31"]],["avg","float",[2.5,null,null,9.875,14.25,18.875,33.375,null,null,null,9.375,9.875,null,null,null,null,null]],["n","int",[-2,6,0,6,6,-4,1,0,0,0,-2,3,0,0,0,0,5]],["' +
+    'seen","int",[1,0,0,1,1,1,1,0,0,0,1,1,0,0,0,0,0]],["rows","int",[1,1,0,1,1,1,1,0,0,0,1,1,0,0,0,0,1]],["top","float",[-2.0,6.0,null,6.0,6.0,-4.0,1.0,null,null,null,-2.0,3.0,null,null,null,null,5.0]],["t' +
+    'otal","float",[2.5,0.0,0.0,9.875,14.25,18.875,33.375,0.0,0.0,0.0,9.375,9.875,0.0,0.0,0.0,0.0,0.0]],["last","float",[2.5,null,null,9.875,14.25,18.875,33.375,null,null,null,9.375,9.875,null,null,null,nu' +
+    'll,null]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["s1","text",["p",null,null,"p","q","q","p",null,null,null,"p","p",null,null,null,null,' +
+    '"p"]]]',
+    '[["d","date",["2023-06-30","2023-07-31","2023-08-31","2023-09-30","2023-10-31","2023-11-30"]],["avg","float",[14.875,null,3.375,null,33.5,16.5]],["n","int",[1,0,3,1,4,4]],["seen","int",[2,0,1,0,2,2]],' +
+    '["rows","int",[2,0,1,1,3,3]],["top","float",[4.0,null,3.0,1.0,4.0,8.0]],["total","float",[29.75,0.0,3.375,0.0,67.0,33.0]],["last","float",[27.25,null,3.375,null,32.875,5.75]],["dev","float",[5.7452425' +
+    '97140699,null,null,null,4.3535186918169995,3.260400026581606]],["s1","text",["p",null,"q","q","q","q"]]]',
+    '[["d","date",["2000-01-31","2000-02-29"]],["avg","float",[26.839285714285715,16.416666666666668]],["n","int",[17,39]],["seen","int",[7,9]],["rows","int",[7,10]],["top","int",[9,8]],["total","float",[1' +
+    '87.875,147.75]],["last","float",[34.25,21.625]],["dev","float",[11.807672545949984,12.611041513513289]],["s1","text",["p","p"]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["2023-02-28","2023-03-31","' +
+    '2023-04-30","2023-05-31","2023-06-30","2023-07-31","2023-08-31","2023-09-30","2023-10-31","2023-11-30","2023-12-31","2024-01-31","2024-02-29","2023-09-30","2023-10-31","2023-11-30","2023-12-31","2024-' +
+    '01-31","2024-02-29","2024-03-31","2024-04-30","2024-05-31","2024-06-30","2024-07-31","2024-08-31","2024-09-30","2024-10-31","2024-11-30","2024-12-31","2025-01-31","2025-02-28","2025-03-31","2025-04-30' +
+    '","2025-05-31","2025-06-30","2025-07-31"]],["avg","float",[2.5,null,22.875,null,null,null,null,null,null,null,15.5,null,null,18.25,null,null,null,null,null,null,null,19.625,null,2.625,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,34.0]],["n","int",[7,0,6,0,0,0,0,0,0,0,-4,0,2,-2,0,0,0,0,0,0,0,7,0,2,0,0,0,0,0,0,0,0,0,0,0,8]],["seen","int",[1,0,1,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,1,0,1,0,0' +
+    ',0,0,0,0,0,0,0,0,0,1]],["rows","int",[1,0,1,0,0,0,0,0,0,0,1,0,1,1,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,0,0,0,0,0,1]],["top","float",[7.0,null,6.0,null,null,null,null,null,null,null,-4.0,null,2.0,-2.0,null,' +
+    'null,null,null,null,null,null,7.0,null,2.0,null,null,null,null,null,null,null,null,null,null,null,8.0]],["total","float",[2.5,0.0,22.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,15.5,0.0,0.0,18.25,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,19.625,0.0,2.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,34.0]],["last","float",[2.5,null,22.875,null,null,null,null,null,null,null,15.5,null,null,18.25,null,null,null,null,null,null,n' +
+    'ull,19.625,null,2.625,null,null,null,null,null,null,null,null,null,null,null,34.0]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["s","text",["p","q"]],["d","date",["1999-12-31","1999-12-31"]],["avg","float",[11.458333333333334,22.125]],["n","int",[1,2]],["seen","int",[3,1]],["rows","int",[3,1]],["top","int",[4,2]],["total","f' +
+    'loat",[34.375,22.125]],["last","float",[28.0,22.125]],["dev","float",[5.831398488641754,null]]]',
+    '[["d","date",["2023-01-01","2023-04-01","2023-07-01","2023-10-01","2024-01-01","2024-04-01"]],["avg","float",[2.5,14.333333333333334,33.375,9.625,null,null]],["n","int",[4,8,1,1,0,5]],["seen","int",[1' +
+    ',3,1,2,0,0]],["rows","int",[2,3,1,2,0,1]],["top","float",[6.0,6.0,1.0,3.0,null,5.0]],["total","float",[2.5,43.0,33.375,19.25,0.0,0.0]],["last","float",[2.5,18.875,33.375,9.875,null,null]],["dev","floa' +
+    't",[1.4142135623730951,11.188023730757815,null,0.1767766952966369,null,null]],["s1","text",["p","p","p","p",null,"p"]]]',
+    '[["d","date",["2024-07-01","2024-10-01","2025-01-01"]],["avg","float",[24.40625,17.791666666666668,24.375]],["n","int",[4,-7,6]],["seen","int",[4,3,4]],["rows","int",[4,5,9]],["top","int",[7,1,6]],["t' +
+    'otal","float",[97.625,53.375,97.5]],["last","float",[29.375,21.625,27.0]],["dev","float",[12.972125564712464,9.416823376277161,12.150817302186349]],["s1","text",["p","q","p"]]]',
+    '[["d","date",["1999-10-01"]],["avg","float",[14.125]],["n","int",[3]],["seen","int",[4]],["rows","int",[4]],["top","int",[4]],["total","float",[56.5]],["last","float",[22.125]],["dev","float",[12.3120' +
+    '7698088886]],["s1","text",["p"]]]',
+    '[["s","text",["p","p","p","p","p","p","q"]],["d","date",["2023-01-01","2023-04-01","2023-07-01","2023-10-01","2024-01-01","2024-04-01","2023-04-01"]],["avg","float",[2.5,9.875,33.375,9.625,null,null,1' +
+    '6.5625]],["n","int",[-2,6,1,1,0,5,2]],["seen","int",[1,1,1,2,0,0,2]],["rows","int",[1,1,1,2,0,1,2]],["top","float",[-2.0,6.0,1.0,3.0,null,5.0,6.0]],["total","float",[2.5,9.875,33.375,19.25,0.0,0.0,33.' +
+    '125]],["last","float",[2.5,9.875,33.375,9.875,null,null,18.875]],["dev","float",[null,null,null,0.1767766952966369,null,null,15.821514229049]]]',
+    '[["s","text",["p","q"]],["d","date",["2000-07-01","2000-07-01"]],["avg","float",[22.3125,39.208333333333336]],["n","int",[16,18]],["seen","int",[8,3]],["rows","int",[9,4]],["top","int",[7,9]],["total"' +
+    ',"float",[178.5,117.625]],["last","float",[35.0,39.5]],["dev","float",[11.958932185934401,16.80723275606864]]]',
+    '[["d","date",["2000-06-30"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]],["top","int",[5]],["total","float",[2.5]],["last","float",[2.5]],["dev","float",[null]],["s1","' +
+    'text",["p"]]]',
+    '[["d","date",["2000-09-30"]],["avg","float",[26.920454545454547]],["n","int",[34]],["seen","int",[11]],["rows","int",[13]],["top","int",[9]],["total","float",[296.125]],["last","float",[35.0]],["dev",' +
+    '"float",[12.972040631335751]],["s1","text",["p"]]]',
+    '[["d","date",["2023-03-31","2023-06-30","2023-09-30","2023-12-31","2024-03-31","2024-06-30","2024-09-30","2024-12-31","2025-03-31","2025-06-30","2025-09-30"]],["avg","float",[2.5,22.875,18.25,15.5,nul' +
+    'l,19.625,2.625,null,null,null,34.0]],["n","int",[7,6,-2,-4,2,7,2,0,0,0,8]],["seen","int",[1,1,1,1,0,1,1,0,0,0,1]],["rows","int",[1,1,1,1,1,1,1,0,0,0,1]],["top","float",[7.0,6.0,-2.0,-4.0,2.0,7.0,2.0,n' +
+    'ull,null,null,8.0]],["total","float",[2.5,22.875,18.25,15.5,0.0,19.625,2.625,0.0,0.0,0.0,34.0]],["last","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,null,null,null,34.0]],["dev","float",[null,null' +
+    ',null,null,null,null,null,null,null,null,null]],["s1","text",["p","p","q","p","p","q","q",null,null,null,"q"]]]',
+    '[["s","text",["p","p","p","q","q","q"]],["d","date",["2023-06-30","2023-09-30","2023-12-31","2023-06-30","2023-09-30","2023-12-31"]],["avg","float",[2.5,null,5.75,27.25,3.375,31.416666666666668]],["n"' +
+    ',"int",[4,0,0,-3,4,8]],["seen","int",[1,0,1,1,1,3]],["rows","int",[1,0,2,1,2,4]],["top","float",[4.0,null,4.0,-3.0,3.0,8.0]],["total","float",[2.5,0.0,5.75,27.25,3.375,94.25]],["last","float",[2.5,nul' +
+    'l,5.75,27.25,3.375,27.25]],["dev","float",[null,null,11.225320151336442,null,6.80590276892052,6.764644607565623]]]',
+    '[["s","text",["p","q"]],["d","date",["2023-12-31","2023-12-31"]],["avg","float",[2.5,12.75]],["n","int",[-3,3]],["seen","int",[1,1]],["rows","int",[1,1]],["top","int",[-3,3]],["total","float",[2.5,12.' +
+    '75]],["last","float",[2.5,12.75]],["dev","float",[null,null]]]',
+    '[["d","date",["2023-01-01"]],["avg","float",[9.291666666666666]],["n","int",[3]],["seen","int",[3]],["rows","int",[3]],["top","int",[3]],["total","float",[27.875]],["last","float",[12.75]],["dev","flo' +
+    'at",[6.211548384528074]],["s1","text",["p"]]]',
+    '[["d","date",["2023-01-01","2024-01-01","2025-01-01"]],["avg","float",[14.78125,11.125,34.0]],["n","int",[7,11,8]],["seen","int",[4,2,1]],["rows","int",[4,3,1]],["top","int",[7,7,8]],["total","float",' +
+    '[59.125,22.25,34.0]],["last","float",[15.5,2.625,34.0]],["dev","float",[10.847666799823822,14.427260077136385,null]],["s1","text",["p","p","q"]]]',
+    '[["d","date",["2023-01-01"]],["avg","float",[19.017857142857142]],["n","int",[13]],["seen","int",[7]],["rows","int",[10]],["top","int",[8]],["total","float",[133.125]],["last","float",[5.75]],["dev","' +
+    'float",[11.410042177836154]],["s1","text",["p"]]]',
+    '[["s","text",["p","q"]],["d","date",["2000-01-01","2000-01-01"]],["avg","float",[21.5,19.785714285714285]],["n","int",[25,24]],["seen","int",[8,7]],["rows","int",[8,8]],["top","int",[8,9]],["total","f' +
+    'loat",[172.0,138.5]],["last","float",[21.625,16.125]],["dev","float",[12.242845943068723,12.190040943913425]]]',
+    '[["s","text",["p","q"]],["d","date",["2023-01-01","2023-01-01"]],["avg","float",[2.5,12.75]],["n","int",[-3,3]],["seen","int",[1,1]],["rows","int",[1,1]],["top","int",[-3,3]],["total","float",[2.5,12.' +
+    '75]],["last","float",[2.5,12.75]],["dev","float",[null,null]]]',
+    '[["d","date",["2000-12-31"]],["avg","float",[18.375]],["n","int",[32]],["seen","int",[6]],["rows","int",[12]],["top","int",[8]],["total","float",[110.25]],["last","float",[32.625]],["dev","float",[12.' +
+    '62330752982055]],["s1","text",["p"]]]',
+    '[["d","date",["2000-12-31"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]],["top","int",[5]],["total","float",[2.5]],["last","float",[2.5]],["dev","float",[null]],["s1","' +
+    'text",["p"]]]',
+    '[["d","date",["2023-12-31","2024-12-31","2025-12-31"]],["avg","float",[14.78125,11.125,34.0]],["n","int",[7,11,8]],["seen","int",[4,2,1]],["rows","int",[4,3,1]],["top","int",[7,7,8]],["total","float",' +
+    '[59.125,22.25,34.0]],["last","float",[15.5,2.625,34.0]],["dev","float",[10.847666799823822,14.427260077136385,null]],["s1","text",["p","p","q"]]]',
+    '[["s","text",["p","q"]],["d","date",["2023-12-31","2023-12-31"]],["avg","float",[2.5,12.75]],["n","int",[-3,3]],["seen","int",[1,1]],["rows","int",[1,1]],["top","int",[-3,3]],["total","float",[2.5,12.' +
+    '75]],["last","float",[2.5,12.75]],["dev","float",[null,null]]]',
+    '[["s","text",["p","q"]],["d","date",["2000-12-31","2000-12-31"]],["avg","float",[22.3125,39.208333333333336]],["n","int",[16,18]],["seen","int",[8,3]],["rows","int",[9,4]],["top","int",[7,9]],["total"' +
+    ',"float",[178.5,117.625]],["last","float",[35.0,39.5]],["dev","float",[11.958932185934401,16.80723275606864]]]',
+    '[["d","date",["2000-05-18","2000-05-19","2000-05-20","2000-05-21","2000-05-22","2000-05-23","2000-05-24","2000-05-25","2000-05-26","2000-05-27","2000-05-28","2000-05-29","2000-05-30","2000-05-31","200' +
+    '0-06-01","2000-06-02","2000-06-03","2000-06-04","2000-06-05","2000-06-06","2000-06-07","2000-06-08","2000-06-09"]],["avg","float",[2.5,5.0,null,null,37.875,9.125,12.75,7.375,24.75,null,null,null,null,' +
+    'null,null,null,null,null,12.25,null,12.0,null,17.375]],["n","int",[-2,9,-1,0,8,4,9,0,8,0,0,0,0,7,0,0,0,0,5,0,4,0,-3]],["seen","int",[1,1,0,0,1,1,1,1,1,0,0,0,0,0,0,0,0,0,1,0,1,0,1]],["rows","int",[1,1,' +
+    '1,0,1,1,1,1,1,0,0,0,0,1,0,0,0,0,1,0,1,0,1]],["top","float",[-2.0,9.0,-1.0,null,8.0,4.0,9.0,0.0,8.0,null,null,null,null,7.0,null,null,null,null,5.0,null,4.0,null,-3.0]],["total","float",[2.5,5.0,0.0,0.' +
+    '0,37.875,9.125,12.75,7.375,24.75,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,12.25,0.0,12.0,0.0,17.375]],["last","float",[2.5,5.0,null,null,37.875,9.125,12.75,7.375,24.75,null,null,null,null,null,null,null,nu' +
+    'll,null,12.25,null,12.0,null,17.375]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["s1","text",["p","q","p",nul' +
+    'l,"p","q","p","p","p",null,null,null,null,null,null,null,null,null,"q",null,"q",null,"p"]]]',
+    '[["d","date",["2024-08-16","2024-08-17","2024-08-18","2024-08-19","2024-08-20","2024-08-21","2024-08-22","2024-08-23","2024-08-24","2024-08-25","2024-08-26","2024-08-27","2024-08-28","2024-08-29","202' +
+    '4-08-30","2024-08-31","2024-09-01","2024-09-02","2024-09-03","2024-09-04","2024-09-05","2024-09-06","2024-09-07","2024-09-08","2024-09-09","2024-09-10","2024-09-11","2024-09-12","2024-09-13","2024-09-' +
+    '14","2024-09-15","2024-09-16","2024-09-17","2024-09-18","2024-09-19","2024-09-20","2024-09-21","2024-09-22","2024-09-23","2024-09-24","2024-09-25","2024-09-26","2024-09-27","2024-09-28","2024-09-29","' +
+    '2024-09-30","2024-10-01","2024-10-02","2024-10-03","2024-10-04","2024-10-05","2024-10-06","2024-10-07","2024-10-08","2024-10-09","2024-10-10","2024-10-11","2024-10-12","2024-10-13","2024-10-14","2024-' +
+    '10-15","2024-10-16","2024-10-17","2024-10-18","2024-10-19","2024-10-20","2024-10-21","2024-10-22","2024-10-23","2024-10-24","2024-10-25","2024-10-26","2024-10-27","2024-10-28","2024-10-29","2024-10-30' +
+    '","2024-10-31","2024-11-01","2024-11-02","2024-11-03","2024-11-04","2024-11-05","2024-11-06","2024-11-07","2024-11-08","2024-11-09","2024-11-10","2024-11-11","2024-11-12","2024-11-13","2024-11-14","20' +
+    '24-11-15","2024-11-16","2024-11-17","2024-11-18","2024-11-19","2024-11-20","2024-11-21","2024-11-22","2024-11-23","2024-11-24","2024-11-25","2024-11-26","2024-11-27","2024-11-28","2024-11-29","2024-11' +
+    '-30","2024-12-01","2024-12-02","2024-12-03","2024-12-04","2024-12-05","2024-12-06","2024-12-07","2024-12-08","2024-12-09","2024-12-10","2024-12-11","2024-12-12","2024-12-13","2024-12-14","2024-12-15",' +
+    '"2024-12-16","2024-12-17","2024-12-18","2024-12-19","2024-12-20","2024-12-21","2024-12-22","2024-12-23","2024-12-24","2024-12-25","2024-12-26","2024-12-27","2024-12-28","2024-12-29","2024-12-30","2024' +
+    '-12-31","2025-01-01","2025-01-02","2025-01-03","2025-01-04","2025-01-05","2025-01-06","2025-01-07","2025-01-08","2025-01-09","2025-01-10","2025-01-11","2025-01-12","2025-01-13","2025-01-14","2025-01-1' +
+    '5","2025-01-16","2025-01-17","2025-01-18","2025-01-19","2025-01-20","2025-01-21","2025-01-22","2025-01-23","2025-01-24","2025-01-25","2025-01-26","2025-01-27","2025-01-28","2025-01-29","2025-01-30","2' +
+    '025-01-31","2025-02-01","2025-02-02","2025-02-03","2025-02-04","2025-02-05","2025-02-06","2025-02-07","2025-02-08","2025-02-09","2025-02-10","2025-02-11","2025-02-12","2025-02-13","2025-02-14","2025-0' +
+    '2-15","2025-02-16","2025-02-17","2025-02-18","2025-02-19","2025-02-20","2025-02-21","2025-02-22","2025-02-23","2025-02-24","2025-02-25","2025-02-26","2025-02-27","2025-02-28","2025-03-01","2025-03-02"' +
+    ',"2025-03-03","2025-03-04","2025-03-05","2025-03-06","2025-03-07","2025-03-08","2025-03-09","2025-03-10","2025-03-11","2025-03-12","2025-03-13","2025-03-14"]],["avg","float",[19.1875,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,29.875,null,null,null,null,null,null,29.375,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,5.375,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,26.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,21.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,35.125,null,null,null,null,null,null,null,null,null,null,null,null,null,25.75,' +
+    'null,null,null,null,null,null,9.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,27.0,null,null,null,null,null,null,null]],["n","int",[4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',-3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,0,0,0,0,0,0,0,0,-4,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0' +
+    ',8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1,0,0,0,0,0,0,-4]],["seen","int",[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0]],["rows","int",[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1]],["top","float",[7.0,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,null,null,null,2.0,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,null,null,null,null,null,null,null,null,null,null,null,-3.0,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-3.0,null,null,null,null,null,null,0.0,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,-1.0,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,n' +
+    'ull,null,null,null,5.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-1.0,nu' +
+    'll,null,null,null,null,null,-4.0]],["total","float",[38.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,29.8' +
+    '75,0.0,0.0,0.0,0.0,0.0,0.0,29.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,26.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,21.625,0.0,0.0,0.0,0.0,0.0,0.' +
+    '0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,35.125,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,25.75,0.0,0.0,0.0,0.0,0.0,0.0,9.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,27.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]],["last","float",[35.875,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,29.875,null,null,null,null,null,null,29.375,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,5.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,26.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,21.625,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,35.125,null,null,null,null,null,null,null,null,null,null,null,null,null,25.75,null,null,null,null,null,null,9.625' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,27.0,null,null,null,null,null' +
+    ',null,null]],["dev","float",[2.7400387770978716,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.982679464217157,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,12.881875186995616,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["s1","text",["p",null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,"p",null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,"q",null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,"q"]]]',
+    '[["d","date",["2000-01-08","2000-01-09","2000-01-10","2000-01-11","2000-01-12","2000-01-13","2000-01-14","2000-01-15","2000-01-16","2000-01-17","2000-01-18","2000-01-19","2000-01-20","2000-01-21","200' +
+    '0-01-22","2000-01-23","2000-01-24","2000-01-25","2000-01-26","2000-01-27","2000-01-28","2000-01-29","2000-01-30","2000-01-31","2000-02-01","2000-02-02","2000-02-03","2000-02-04","2000-02-05","2000-02-' +
+    '06","2000-02-07","2000-02-08","2000-02-09","2000-02-10","2000-02-11","2000-02-12","2000-02-13","2000-02-14","2000-02-15","2000-02-16","2000-02-17","2000-02-18","2000-02-19","2000-02-20","2000-02-21","' +
+    '2000-02-22","2000-02-23"]],["avg","float",[2.5,null,null,null,null,15.875,null,null,null,null,37.75,null,36.375,28.75,32.375,null,null,null,null,34.25,null,null,null,null,34.5,null,null,null,null,16.8' +
+    '75,25.125,null,null,4.5,4.5,11.875,12.625,null,null,null,null,16.125,null,null,null,null,21.625]],["n","int",[0,0,0,0,0,-1,0,0,0,0,-1,0,7,9,1,0,0,0,0,2,0,0,0,0,6,0,0,0,0,-1,7,0,2,2,6,3,8,0,0,0,0,-2,0,' +
+    '0,0,0,8]],["seen","int",[1,0,0,0,0,1,0,0,0,0,1,0,1,1,1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,1,0,0,1,1,1,1,0,0,0,0,1,0,0,0,0,1]],["rows","int",[1,0,0,0,0,1,0,0,0,0,1,0,1,1,1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,1,0,' +
+    '1,1,1,1,1,0,0,0,0,1,0,0,0,0,1]],["top","float",[0.0,null,null,null,null,-1.0,null,null,null,null,-1.0,null,7.0,9.0,1.0,null,null,null,null,2.0,null,null,null,null,6.0,null,null,null,null,-1.0,7.0,null' +
+    ',2.0,2.0,6.0,3.0,8.0,null,null,null,null,-2.0,null,null,null,null,8.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,15.875,0.0,0.0,0.0,0.0,37.75,0.0,36.375,28.75,32.375,0.0,0.0,0.0,0.0,34.25,0.0,0.0,0.0,0.0' +
+    ',34.5,0.0,0.0,0.0,0.0,16.875,25.125,0.0,0.0,4.5,4.5,11.875,12.625,0.0,0.0,0.0,0.0,16.125,0.0,0.0,0.0,0.0,21.625]],["last","float",[2.5,null,null,null,null,15.875,null,null,null,null,37.75,null,36.375,' +
+    '28.75,32.375,null,null,null,null,34.25,null,null,null,null,34.5,null,null,null,null,16.875,25.125,null,null,4.5,4.5,11.875,12.625,null,null,null,null,16.125,null,null,null,null,21.625]],["dev","float"' +
+    ',[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null]],["s1","text",["p",null,null,null,null,"q",null,null,null,null,"p",null,"q","q","q",null,null,null,null,"p",null,null,null,null,"p",null,null,null,null,"p",null,n' +
+    'ull,"q","q","q","p","p",null,null,null,null,"q",null,null,null,null,"p"]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["2000-01-08","2000-01-09","2000-01-10","200' +
+    '0-01-11","2000-01-12","2000-01-13","2000-01-14","2000-01-15","2000-01-16","2000-01-17","2000-01-18","2000-01-19","2000-01-20","2000-01-21","2000-01-22","2000-01-23","2000-01-24","2000-01-25","2000-01-' +
+    '26","2000-01-27","2000-01-28","2000-01-29","2000-01-30","2000-01-31","2000-02-01","2000-02-02","2000-02-03","2000-02-04","2000-02-05","2000-02-06","2000-02-07","2000-02-08","2000-02-09","2000-02-10","' +
+    '2000-02-11","2000-02-12","2000-02-13","2000-02-14","2000-02-15","2000-02-16","2000-02-17","2000-02-18","2000-02-19","2000-02-20","2000-02-21","2000-02-22","2000-02-23","2000-02-24","2000-02-25","2000-' +
+    '02-26","2000-02-27","2000-02-28","2000-02-29","2000-03-01","2000-03-02","2000-03-03","2000-03-04","2000-03-05","2000-03-06","2000-03-07","2000-03-08","2000-03-09","2000-03-10","2000-03-11","2000-03-12' +
+    '","2000-03-13","2000-03-14","2000-03-15","2000-03-16","2000-03-17","2000-03-18","2000-03-19","2000-03-20","2000-03-21","2000-03-22","2000-03-23","2000-03-24","2000-03-25","2000-03-26","2000-03-27","20' +
+    '00-03-28","2000-03-29","2000-03-30","2000-03-31","2000-04-01","2000-04-02","2000-04-03","2000-04-04","2000-04-05","2000-04-06","2000-04-07","2000-04-08","2000-04-09","2000-04-10","2000-04-11","2000-04' +
+    '-12","2000-04-13","2000-04-14","2000-04-15","2000-04-16","2000-04-17","2000-04-18","2000-04-19","2000-04-20","2000-04-21","2000-04-22","2000-04-23","2000-04-24","2000-04-25","2000-04-26","2000-04-27",' +
+    '"2000-04-28","2000-04-29","2000-04-30","2000-05-01","2000-05-02","2000-05-03","2000-05-04","2000-05-05","2000-05-06","2000-05-07","2000-05-08","2000-05-09","2000-05-10","2000-05-11","2000-05-12","2000' +
+    '-05-13","2000-05-14","2000-05-15","2000-05-16","2000-05-17","2000-05-18","2000-05-19","2000-05-20","2000-05-21","2000-05-22","2000-05-23","2000-05-24","2000-05-25","2000-05-26","2000-05-27","2000-05-2' +
+    '8","2000-05-29","2000-05-30","2000-05-31","2000-06-01","2000-06-02","2000-06-03","2000-06-04","2000-06-05","2000-06-06","2000-06-07","2000-06-08","2000-06-09","2000-06-10","2000-06-11","2000-06-12","2' +
+    '000-06-13","2000-06-14","2000-06-15","2000-06-16","2000-06-17","2000-06-18","2000-06-19","2000-06-20","2000-06-21","2000-06-22","2000-06-23","2000-06-24","2000-06-25","2000-06-26","2000-06-27","2000-0' +
+    '6-28","2000-06-29","2000-06-30","2000-07-01","2000-07-02","2000-07-03","2000-07-04","2000-07-05","2000-07-06","2000-07-07","2000-07-08","2000-07-09","2000-07-10","2000-07-11","2000-07-12","2000-07-13"' +
+    ',"2000-07-14","2000-07-15","2000-07-16","2000-07-17","2000-07-18","2000-07-19","2000-07-20","2000-07-21","2000-07-22","2000-07-23","2000-07-24","2000-07-25","2000-07-26","2000-03-08","2000-03-09","200' +
+    '0-03-10","2000-03-11","2000-03-12","2000-03-13","2000-03-14","2000-03-15","2000-03-16","2000-03-17","2000-03-18","2000-03-19","2000-03-20","2000-03-21","2000-03-22","2000-03-23","2000-03-24","2000-03-' +
+    '25","2000-03-26","2000-03-27","2000-03-28","2000-03-29","2000-03-30","2000-03-31","2000-04-01","2000-04-02","2000-04-03","2000-04-04","2000-04-05","2000-04-06","2000-04-07","2000-04-08","2000-04-09","' +
+    '2000-04-10","2000-04-11","2000-04-12","2000-04-13","2000-04-14","2000-04-15","2000-04-16","2000-04-17","2000-04-18","2000-04-19","2000-04-20","2000-04-21","2000-04-22","2000-04-23","2000-04-24","2000-' +
+    '04-25","2000-04-26","2000-04-27","2000-04-28","2000-04-29","2000-04-30","2000-05-01","2000-05-02","2000-05-03","2000-05-04","2000-05-05","2000-05-06","2000-05-07","2000-05-08","2000-05-09","2000-05-10' +
+    '","2000-05-11","2000-05-12","2000-05-13","2000-05-14","2000-05-15","2000-05-16","2000-05-17","2000-05-18","2000-05-19","2000-05-20","2000-05-21","2000-05-22","2000-05-23","2000-05-24","2000-05-25","20' +
+    '00-05-26","2000-05-27","2000-05-28","2000-05-29","2000-05-30","2000-05-31","2000-06-01","2000-06-02","2000-06-03","2000-06-04","2000-06-05","2000-06-06","2000-06-07","2000-06-08","2000-06-09","2000-06' +
+    '-10","2000-06-11","2000-06-12","2000-06-13","2000-06-14","2000-06-15","2000-06-16","2000-06-17","2000-06-18","2000-06-19","2000-06-20","2000-06-21","2000-06-22","2000-06-23","2000-06-24","2000-06-25",' +
+    '"2000-06-26","2000-06-27","2000-06-28","2000-06-29","2000-06-30","2000-07-01","2000-07-02","2000-07-03","2000-07-04","2000-07-05","2000-07-06","2000-07-07","2000-07-08","2000-07-09","2000-07-10","2000' +
+    '-07-11","2000-07-12","2000-07-13","2000-07-14","2000-07-15","2000-07-16","2000-07-17","2000-07-18","2000-07-19","2000-07-20","2000-07-21","2000-07-22","2000-07-23","2000-07-24","2000-07-25","2000-07-2' +
+    '6","2000-07-27","2000-07-28","2000-07-29","2000-07-30","2000-07-31","2000-08-01","2000-08-02","2000-08-03","2000-08-04","2000-08-05","2000-08-06","2000-08-07","2000-08-08","2000-08-09","2000-08-10","2' +
+    '000-08-11","2000-08-12","2000-08-13","2000-08-14","2000-08-15","2000-08-16","2000-08-17","2000-08-18","2000-08-19","2000-08-20","2000-08-21","2000-08-22","2000-08-23","2000-08-24","2000-08-25","2000-0' +
+    '8-26","2000-08-27","2000-08-28","2000-08-29","2000-08-30","2000-08-31","2000-09-01","2000-09-02","2000-09-03","2000-09-04"]],["avg","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,25.0,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,14.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,3.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,31.875,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,32.625]],["n","int",[5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,1]],["rows","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]]' +
+    ',["top","float",[5.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,0.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,0.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,0.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,7.0,-1.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,-4.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,7.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.' +
+    '0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,25.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,14.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.' +
+    '0,0.0,0.0,0.0,0.0,0.0,0.0,3.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,31.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,32.625]],["last","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,25.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,14.6' +
+    '25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,3.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,31.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,32.625]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]],["top","int",[5]],["total","float",[2.5]],["last","float",[2.5]],["dev","flo' +
+    'at",[null]]]',
+    '[["d","date",["2024-08-16","2024-08-18","2024-08-20","2024-08-22","2024-08-24","2024-08-26","2024-08-28","2024-08-30","2024-09-01","2024-09-03","2024-09-05","2024-09-07","2024-09-09","2024-09-11","202' +
+    '4-09-13","2024-09-15","2024-09-17","2024-09-19","2024-09-21","2024-09-23","2024-09-25","2024-09-27","2024-09-29","2024-10-01","2024-10-03","2024-10-05","2024-10-07","2024-10-09","2024-10-11","2024-10-' +
+    '13","2024-10-15","2024-10-17","2024-10-19","2024-10-21","2024-10-23","2024-10-25","2024-10-27","2024-10-29","2024-10-31","2024-11-02","2024-11-04","2024-11-06","2024-11-08","2024-11-10","2024-11-12","' +
+    '2024-11-14","2024-11-16","2024-11-18","2024-11-20","2024-11-22","2024-11-24","2024-11-26","2024-11-28","2024-11-30","2024-12-02","2024-12-04","2024-12-06","2024-12-08","2024-12-10","2024-12-12","2024-' +
+    '12-14","2024-12-16","2024-12-18","2024-12-20","2024-12-22","2024-12-24","2024-12-26","2024-12-28","2024-12-30","2025-01-01","2025-01-03","2025-01-05","2025-01-07","2025-01-09","2025-01-11","2025-01-13' +
+    '","2025-01-15","2025-01-17","2025-01-19","2025-01-21","2025-01-23","2025-01-25","2025-01-27","2025-01-29","2025-01-31","2025-02-02","2025-02-04","2025-02-06","2025-02-08","2025-02-10","2025-02-12","20' +
+    '25-02-14","2025-02-16","2025-02-18","2025-02-20","2025-02-22","2025-02-24","2025-02-26","2025-02-28","2025-03-02","2025-03-04","2025-03-06","2025-03-08","2025-03-10","2025-03-12","2025-03-14"]],["avg"' +
+    ',"float",[19.1875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,29.875,null,null,null,29.375,null,null,null,null,null,null,null,null,null,null,null,null,null,5.375,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,26.375,null,null,null,null,null,null,null,null,null,null,21.625,null,null,null,null,null,null,null,null,null,35.125,null,n' +
+    'ull,null,null,null,null,25.75,null,null,null,9.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,27.0,null,null,null,null]],["n","int",[4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,-2,0,0,0,2,0,0,0,0,0,0,1,0,0,0,0,0,0,-3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-3,0,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,0,-4,0,0,6,0,0,0,0,0,0,1,0,0,0,8,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-1,0,0,0,-4]],["seen","' +
+    'int",[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,1,0,0,0,0]],["rows","int",[2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,2,0,0,1,0,0,0,0,0,0,1,0,0' +
+    ',0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,1]],["top","float",[7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,2.0,null,null,null,null,null,nu' +
+    'll,1.0,null,null,null,null,null,null,-3.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-3.0,null,null,null,0.0,null,null,null,null,null,null,-2.0,null,null,null,null' +
+    ',null,null,-1.0,null,null,6.0,null,null,null,null,null,null,1.0,null,null,null,5.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-1.0,null,null,null,-4.0]],["total","' +
+    'float",[38.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,29.875,0.0,0.0,0.0,29.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,26.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,21.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,35.125,0.0,0.0,0.0,0.0,0.0,0.0,25.75,0.0,0.0,0.0,9.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,27.0,0.0,0.0,0.0,0.0]],["last","float",[35.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,29.875,null,null,null,29.375,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,5.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,26.375,null,null,null,null,null,null,null,null,null,null,' +
+    '21.625,null,null,null,null,null,null,null,null,null,35.125,null,null,null,null,null,null,25.75,null,null,null,9.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,27.0' +
+    ',null,null,null,null]],["dev","float",[2.7400387770978716,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,6.982679464217157,null,null,null,null,null,null,null,null,null,null,null,null,null,12.881875186995616,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null]],["s1","text",["p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,"p",null,null,null,null,null,null,"p",null,null,null,null,null,null,"p",null,null,"q",null,null,nu' +
+    'll,null,null,null,"q",null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,"q"]]]',
+    '[["d","date",["2000-05-18","2000-05-20","2000-05-22","2000-05-24","2000-05-26","2000-05-28","2000-05-30","2000-06-01","2000-06-03","2000-06-05","2000-06-07","2000-06-09"]],["avg","float",[3.75,null,23' +
+    '.5,10.0625,24.75,null,null,null,null,12.25,12.0,17.375]],["n","int",[7,-1,12,9,8,0,7,0,0,5,4,-3]],["seen","int",[2,0,2,2,1,0,0,0,0,1,1,1]],["rows","int",[2,1,2,2,1,0,1,0,0,1,1,1]],["top","float",[9.0,' +
+    '-1.0,8.0,9.0,8.0,null,7.0,null,null,5.0,4.0,-3.0]],["total","float",[7.5,0.0,47.0,20.125,24.75,0.0,0.0,0.0,0.0,12.25,12.0,17.375]],["last","float",[5.0,null,9.125,7.375,24.75,null,null,null,null,12.25' +
+    ',12.0,17.375]],["dev","float",[2.032931995911324,null,0.2651650429449553,8.396893026590252,null,null,null,null,null,null,null,null]],["s1","text",["p","p","p","p","p",null,null,null,null,"q","q","p"]]' +
+    ']',
+    '[["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]],["top","int",[5]],["total","float",[2.5]],["last","float",[2.5]],["dev","float",[null]],["s1","' +
+    'text",["p"]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]],["top","int",[5]],["total","float",[2.5]],["last","float",[2.5]],["dev","flo' +
+    'at",[null]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q"]],["d","date",["2000-05-18","2000-05-20","2000-05-22","2000-05-24","2000-05-26","2000-05-28","2000' +
+    '-05-30","2000-06-01","2000-06-03","2000-06-05","2000-06-07","2000-06-09","2000-05-19","2000-05-21","2000-05-23","2000-05-25","2000-05-27","2000-05-29","2000-05-31","2000-06-02","2000-06-04","2000-06-0' +
+    '6"]],["avg","float",[2.5,null,37.875,10.0625,24.75,null,null,null,null,null,null,17.375,5.0,null,9.125,null,null,null,null,null,12.25,12.0]],["n","int",[-2,-1,8,9,8,0,0,0,0,0,0,-3,9,0,4,0,0,0,0,0,5,4]' +
+    '],["seen","int",[1,0,1,2,1,0,0,0,0,0,0,1,1,0,1,0,0,0,0,0,1,1]],["rows","int",[1,1,1,2,1,0,0,0,0,0,0,1,1,0,1,0,0,0,0,0,1,1]],["top","float",[-2.0,-1.0,8.0,9.0,8.0,null,null,null,null,null,null,-3.0,9.0' +
+    ',null,4.0,null,null,null,null,null,5.0,4.0]],["total","float",[2.5,0.0,37.875,20.125,24.75,0.0,0.0,0.0,0.0,0.0,0.0,17.375,5.0,0.0,9.125,0.0,0.0,0.0,0.0,0.0,12.25,12.0]],["last","float",[2.5,null,37.87' +
+    '5,7.375,24.75,null,null,null,null,null,null,17.375,5.0,null,9.125,null,null,null,null,null,12.25,12.0]],["dev","float",[null,null,null,8.396893026590252,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["1999-12-22","1999-12-27"]],["avg","float",[11.458333333333334,22.125]],["n","int",[1,2]],["seen","int",[3,1]],["rows","int",[3,1]],["top","int",[4,2]],["total","float",[34.375,22.125]],' +
+    '["last","float",[28.0,22.125]],["dev","float",[5.831398488641754,null]],["s1","text",["p","q"]]]',
+    '[["d","date",["2023-02-09","2023-02-14","2023-02-19","2023-02-24","2023-03-01","2023-03-06","2023-03-11","2023-03-16","2023-03-21","2023-03-26","2023-03-31","2023-04-05","2023-04-10","2023-04-15","202' +
+    '3-04-20","2023-04-25","2023-04-30","2023-05-05","2023-05-10","2023-05-15","2023-05-20","2023-05-25","2023-05-30","2023-06-04","2023-06-09","2023-06-14","2023-06-19","2023-06-24","2023-06-29","2023-07-' +
+    '04","2023-07-09","2023-07-14","2023-07-19","2023-07-24","2023-07-29","2023-08-03","2023-08-08","2023-08-13","2023-08-18","2023-08-23","2023-08-28","2023-09-02","2023-09-07","2023-09-12","2023-09-17","' +
+    '2023-09-22","2023-09-27","2023-10-02","2023-10-07","2023-10-12","2023-10-17","2023-10-22","2023-10-27","2023-11-01","2023-11-06","2023-11-11","2023-11-16","2023-11-21","2023-11-26","2023-12-01","2023-' +
+    '12-06","2023-12-11","2023-12-16","2023-12-21","2023-12-26","2023-12-31","2024-01-05","2024-01-10","2024-01-15","2024-01-20","2024-01-25","2024-01-30","2024-02-04","2024-02-09","2024-02-14","2024-02-19' +
+    '","2024-02-24","2024-02-29","2024-03-05","2024-03-10","2024-03-15","2024-03-20","2024-03-25","2024-03-30","2024-04-04","2024-04-09","2024-04-14","2024-04-19","2024-04-24","2024-04-29","2024-05-04","20' +
+    '24-05-09","2024-05-14","2024-05-19","2024-05-24","2024-05-29","2024-06-03","2024-06-08","2024-06-13","2024-06-18","2024-06-23","2024-06-28","2024-07-03","2024-07-08","2024-07-13","2024-07-18","2024-07' +
+    '-23","2024-07-28","2024-08-02","2024-08-07","2024-08-12","2024-08-17","2024-08-22","2024-08-27","2024-09-01","2024-09-06","2024-09-11","2024-09-16","2024-09-21","2024-09-26","2024-10-01","2024-10-06",' +
+    '"2024-10-11","2024-10-16","2024-10-21","2024-10-26","2024-10-31","2024-11-05","2024-11-10","2024-11-15","2024-11-20","2024-11-25","2024-11-30","2024-12-05","2024-12-10","2024-12-15","2024-12-20","2024' +
+    '-12-25","2024-12-30","2025-01-04","2025-01-09","2025-01-14","2025-01-19","2025-01-24","2025-01-29","2025-02-03","2025-02-08","2025-02-13","2025-02-18","2025-02-23","2025-02-28","2025-03-05","2025-03-1' +
+    '0","2025-03-15","2025-03-20","2025-03-25","2025-03-30","2025-04-04","2025-04-09","2025-04-14","2025-04-19","2025-04-24","2025-04-29","2025-05-04","2025-05-09","2025-05-14","2025-05-19","2025-05-24","2' +
+    '025-05-29","2025-06-03","2025-06-08","2025-06-13","2025-06-18","2025-06-23","2025-06-28","2025-07-03","2025-07-08","2025-07-13","2025-07-18","2025-07-23","2025-07-28"]],["avg","float",[2.5,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,22.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,18.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,15.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,19.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.0]],["n","int",[7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-' +
+    '2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["rows","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["top","float",[7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.0,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,8.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,22.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,18.25,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,15.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,19.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,2.6' +
+    '25,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,34.0]],["last","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,22.' +
+    '875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.25,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,15.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19.625,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,34.0]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["s1","text",["p",null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,"q"]]]',
+    '[["d","date",["2024-08-16","2024-08-21","2024-08-26","2024-08-31","2024-09-05","2024-09-10","2024-09-15","2024-09-20","2024-09-25","2024-09-30","2024-10-05","2024-10-10","2024-10-15","2024-10-20","202' +
+    '4-10-25","2024-10-30","2024-11-04","2024-11-09","2024-11-14","2024-11-19","2024-11-24","2024-11-29","2024-12-04","2024-12-09","2024-12-14","2024-12-19","2024-12-24","2024-12-29","2025-01-03","2025-01-' +
+    '08","2025-01-13","2025-01-18","2025-01-23","2025-01-28","2025-02-02","2025-02-07","2025-02-12","2025-02-17","2025-02-22","2025-02-27","2025-03-04","2025-03-09","2025-03-14"]],["avg","float",[19.1875,n' +
+    'ull,null,null,null,null,null,29.875,29.375,null,null,null,null,null,5.375,null,null,null,null,null,null,26.375,null,null,null,21.625,null,null,null,35.125,null,null,25.75,9.625,null,null,null,null,nul' +
+    'l,null,27.0,null,null]],["n","int",[4,0,0,0,0,0,0,-2,2,0,0,1,0,0,-3,0,0,0,0,0,0,-3,0,0,0,-2,0,0,-4,6,0,0,1,8,0,0,0,0,0,0,-1,0,-4]],["seen","int",[2,0,0,0,0,0,0,1,1,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,1,0,' +
+    '0,0,1,0,0,1,1,0,0,0,0,0,0,1,0,0]],["rows","int",[2,0,0,0,0,0,0,1,1,0,0,1,0,0,1,0,0,0,0,0,0,1,1,0,0,1,0,0,2,1,0,0,1,3,0,0,0,0,0,0,1,0,1]],["top","float",[7.0,null,null,null,null,null,null,-2.0,2.0,null' +
+    ',null,1.0,null,null,-3.0,null,null,null,null,null,null,-3.0,0.0,null,null,-2.0,null,null,-1.0,6.0,null,null,1.0,5.0,null,null,null,null,null,null,-1.0,null,-4.0]],["total","float",[38.375,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,29.875,29.375,0.0,0.0,0.0,0.0,0.0,5.375,0.0,0.0,0.0,0.0,0.0,0.0,26.375,0.0,0.0,0.0,21.625,0.0,0.0,0.0,35.125,0.0,0.0,25.75,9.625,0.0,0.0,0.0,0.0,0.0,0.0,27.0,0.0,0.0]],["last","float",[35.' +
+    '875,null,null,null,null,null,null,29.875,29.375,null,null,null,null,null,5.375,null,null,null,null,null,null,26.375,null,null,null,21.625,null,null,null,35.125,null,null,25.75,9.625,null,null,null,nul' +
+    'l,null,null,27.0,null,null]],["dev","float",[2.7400387770978716,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6' +
+    '.982679464217157,null,null,null,null,12.881875186995616,null,null,null,null,null,null,null,null,null]],["s1","text",["p",null,null,null,null,null,null,"q","q",null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,"q","p",null,null,"p",null,null,"p","q",null,null,"q","q",null,null,null,null,null,null,"p",null,"q"]]]',
+    '[["s","text",["p","p","p","p","p","q","q","q","q"]],["d","date",["2000-05-18","2000-05-23","2000-05-28","2000-06-02","2000-06-07","2000-05-19","2000-05-24","2000-05-29","2000-06-03"]],["avg","float",[' +
+    '20.1875,14.958333333333334,null,null,17.375,7.0625,null,null,12.125]],["n","int",[5,17,0,0,-3,13,0,0,9]],["seen","int",[2,3,0,0,1,2,0,0,2]],["rows","int",[3,3,0,0,1,2,0,0,2]],["top","float",[8.0,9.0,n' +
+    'ull,null,-3.0,9.0,null,null,5.0]],["total","float",[40.375,44.875,0.0,0.0,17.375,14.125,0.0,0.0,24.25]],["last","float",[37.875,24.75,null,null,17.375,9.125,null,null,12.0]],["dev","float",[5.41410195' +
+    '6926928,6.01690327327937,null,null,null,9.015611460128481,null,null,5.214912511250788]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","p","p","q","q","q","q","q","q","q"]],["d","date",["2023-01-03","2023-01-08","2023-01-13","2023-01-18","2023-01-23","2023-01-28","2023-02-02","2023-02-07","2023-02-12","2023-02-17","' +
+    '2023-02-22","2023-02-27","2023-03-04","2023-03-09","2023-03-14","2023-03-19","2023-03-24","2023-03-29","2023-04-03","2023-04-08","2023-04-13","2023-04-18","2023-04-23","2023-04-28","2023-05-03","2023-' +
+    '05-08","2023-05-13","2023-05-18","2023-05-23","2023-05-28","2023-06-02","2023-06-07","2023-06-12","2023-06-17","2023-06-22","2023-06-27","2023-07-02","2023-07-07","2023-07-12","2023-07-17","2023-07-22' +
+    '","2023-07-27","2023-08-01","2023-08-06","2023-08-11","2023-08-16","2023-08-21","2023-08-26","2023-08-31","2023-09-05","2023-09-10","2023-09-15","2023-09-20","2023-09-25","2023-09-30","2023-10-05","20' +
+    '23-10-10","2023-10-15","2023-10-20","2023-10-25","2023-10-30","2023-11-04","2023-11-09","2023-11-14","2023-11-19","2023-11-24","2023-11-29","2023-12-04","2023-12-09","2023-12-14","2023-12-19","2023-12' +
+    '-24","2023-12-29","2024-01-03","2024-01-08","2024-01-13","2024-01-18","2024-01-23","2024-01-28","2024-02-02","2024-02-07","2024-02-12","2024-02-17","2024-02-22","2024-02-27","2024-03-03","2024-03-08",' +
+    '"2024-03-13","2024-03-18","2024-03-23","2024-03-28","2024-04-02","2024-04-07","2024-04-12","2024-04-17","2024-04-22","2024-04-27","2024-05-02","2024-05-07","2024-05-12","2024-05-17","2024-05-22","2024' +
+    '-05-27","2023-05-03","2023-05-08","2023-05-13","2023-05-18","2023-05-23","2023-05-28","2023-06-02"]],["avg","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,33.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,9.375,null,null,null,null,null,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,14.25,null,null,null,null,null,18.875]],["n","int",[-2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,6,0,0,0,0,0,-4]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1]],["rows","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,1]],["top","float' +
+    '",[-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,null,null,3.0,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,5.0,6.0,null,null,null,null,null,-4.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,9.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,33.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,9.375,0.0,0.0,0.0,0.0,0.0,9.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,14.25,0.0,0' +
+    '.0,0.0,0.0,0.0,18.875]],["last","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,33.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,9.375,null,null,null,null,n' +
+    'ull,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,14.25,null,null,null,null,null,18.875]],' +
+    '["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-01-03","2023-01-05","2023-01-09","2023-01-11","2023-01-13","2023-01-17","2023-01-19","2023-01-23","2023-01-25","2023-01-27","2023-01-31","2023-02-02","2023-02-06","2023-02-08","202' +
+    '3-02-10","2023-02-14","2023-02-16","2023-02-20","2023-02-22","2023-02-24","2023-02-28","2023-03-02","2023-03-06","2023-03-08","2023-03-10","2023-03-14","2023-03-16","2023-03-20","2023-03-22","2023-03-' +
+    '24","2023-03-28","2023-03-30","2023-04-03","2023-04-05","2023-04-07","2023-04-11","2023-04-13","2023-04-17","2023-04-19","2023-04-21","2023-04-25","2023-04-27","2023-05-01","2023-05-03","2023-05-05","' +
+    '2023-05-09","2023-05-11","2023-05-15","2023-05-17","2023-05-19","2023-05-23","2023-05-25","2023-05-29","2023-05-31","2023-06-02","2023-06-06","2023-06-08","2023-06-12","2023-06-14","2023-06-16","2023-' +
+    '06-20","2023-06-22","2023-06-26","2023-06-28","2023-06-30","2023-07-04","2023-07-06","2023-07-10","2023-07-12","2023-07-14","2023-07-18","2023-07-20","2023-07-24","2023-07-26","2023-07-28","2023-08-01' +
+    '","2023-08-03","2023-08-07","2023-08-09","2023-08-11","2023-08-15","2023-08-17","2023-08-21","2023-08-23","2023-08-25","2023-08-29","2023-08-31","2023-09-04","2023-09-06","2023-09-08","2023-09-12","20' +
+    '23-09-14","2023-09-18","2023-09-20","2023-09-22","2023-09-26","2023-09-28","2023-10-02","2023-10-04","2023-10-06","2023-10-10","2023-10-12","2023-10-16","2023-10-18","2023-10-20","2023-10-24","2023-10' +
+    '-26","2023-10-30","2023-11-01","2023-11-03","2023-11-07","2023-11-09","2023-11-13","2023-11-15","2023-11-17","2023-11-21","2023-11-23","2023-11-27","2023-11-29","2023-12-01","2023-12-05","2023-12-07",' +
+    '"2023-12-11","2023-12-13","2023-12-15","2023-12-19","2023-12-21","2023-12-25","2023-12-27","2023-12-29","2024-01-02","2024-01-04","2024-01-08","2024-01-10","2024-01-12","2024-01-16","2024-01-18","2024' +
+    '-01-22","2024-01-24","2024-01-26","2024-01-30","2024-02-01","2024-02-05","2024-02-07","2024-02-09","2024-02-13","2024-02-15","2024-02-19","2024-02-21","2024-02-23","2024-02-27","2024-02-29","2024-03-0' +
+    '4","2024-03-06","2024-03-08","2024-03-12","2024-03-14","2024-03-18","2024-03-20","2024-03-22","2024-03-26","2024-03-28","2024-04-01","2024-04-03","2024-04-05","2024-04-09","2024-04-11","2024-04-15","2' +
+    '024-04-17","2024-04-19","2024-04-23","2024-04-25","2024-04-29","2024-05-01","2024-05-03","2024-05-07","2024-05-09","2024-05-13","2024-05-15","2024-05-17","2024-05-21","2024-05-23","2024-05-27"]],["avg' +
+    '","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,9.875,null,null,null,null,null' +
+    ',null,null,null,null,null,14.25,null,null,null,null,null,null,null,null,null,null,18.875,null,null,null,null,null,null,null,null,null,33.375,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,9.375,null,null,null,null,null,null,null,null,null,null,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["n","int",[-2,0,0,0,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,-4,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-2,0,0,0,0,0,0,' +
+    '0,0,0,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,5]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0' +
+    ',0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]],["rows","int",[1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,' +
+    '0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["top","float",[-2.0,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,-4.0,null,null,null,null,null,nul' +
+    'l,null,null,null,1.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,null,null,null,null,null,null,null,3.0,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,5.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,9.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,14.25,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,18.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,33.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,9.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,9.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]],["last","float",[2.5,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,9.875,null,null,null,null,null,null,null,null,n' +
+    'ull,null,14.25,null,null,null,null,null,null,null,null,null,null,18.875,null,null,null,null,null,null,null,null,null,33.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,9.375,null,' +
+    'null,null,null,null,null,null,null,null,null,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null]],["s1","text",["p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,"p",null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p"]]]',
+    '[["d","date",["2023-02-09","2023-02-13","2023-02-15","2023-02-17","2023-02-21","2023-02-23","2023-02-27","2023-03-01","2023-03-03","2023-03-07","2023-03-09","2023-03-13","2023-03-15","2023-03-17","202' +
+    '3-03-21","2023-03-23","2023-03-27","2023-03-29","2023-03-31","2023-04-04","2023-04-06","2023-04-10","2023-04-12","2023-04-14","2023-04-18","2023-04-20","2023-04-24","2023-04-26","2023-04-28","2023-05-' +
+    '02","2023-05-04","2023-05-08","2023-05-10","2023-05-12","2023-05-16","2023-05-18","2023-05-22","2023-05-24","2023-05-26","2023-05-30","2023-06-01","2023-06-05","2023-06-07","2023-06-09","2023-06-13","' +
+    '2023-06-15","2023-06-19","2023-06-21","2023-06-23","2023-06-27","2023-06-29","2023-07-03","2023-07-05","2023-07-07","2023-07-11","2023-07-13","2023-07-17","2023-07-19","2023-07-21","2023-07-25","2023-' +
+    '07-27","2023-07-31","2023-08-02","2023-08-04","2023-08-08","2023-08-10","2023-08-14","2023-08-16","2023-08-18","2023-08-22","2023-08-24","2023-08-28","2023-08-30","2023-09-01","2023-09-05","2023-09-07' +
+    '","2023-09-11","2023-09-13","2023-09-15","2023-09-19","2023-09-21","2023-09-25","2023-09-27","2023-09-29","2023-10-03","2023-10-05","2023-10-09","2023-10-11","2023-10-13","2023-10-17","2023-10-19","20' +
+    '23-10-23","2023-10-25","2023-10-27","2023-10-31","2023-11-02","2023-11-06","2023-11-08","2023-11-10","2023-11-14","2023-11-16","2023-11-20","2023-11-22","2023-11-24","2023-11-28","2023-11-30","2023-12' +
+    '-04","2023-12-06","2023-12-08","2023-12-12","2023-12-14","2023-12-18","2023-12-20","2023-12-22","2023-12-26","2023-12-28","2024-01-01","2024-01-03","2024-01-05","2024-01-09","2024-01-11","2024-01-15",' +
+    '"2024-01-17","2024-01-19","2024-01-23","2024-01-25","2024-01-29","2024-01-31","2024-02-02","2024-02-06","2024-02-08","2024-02-12","2024-02-14","2024-02-16","2024-02-20","2024-02-22","2024-02-26","2024' +
+    '-02-28","2024-03-01","2024-03-05","2024-03-07","2024-03-11","2024-03-13","2024-03-15","2024-03-19","2024-03-21","2024-03-25","2024-03-27","2024-03-29","2024-04-02","2024-04-04","2024-04-08","2024-04-1' +
+    '0","2024-04-12","2024-04-16","2024-04-18","2024-04-22","2024-04-24","2024-04-26","2024-04-30","2024-05-02","2024-05-06","2024-05-08","2024-05-10","2024-05-14","2024-05-16","2024-05-20","2024-05-22","2' +
+    '024-05-24","2024-05-28","2024-05-30","2024-06-03","2024-06-05","2024-06-07","2024-06-11","2024-06-13","2024-06-17","2024-06-19","2024-06-21","2024-06-25","2024-06-27","2024-07-01","2024-07-03","2024-0' +
+    '7-05","2024-07-09","2024-07-11","2024-07-15","2024-07-17","2024-07-19","2024-07-23","2024-07-25","2024-07-29","2024-07-31","2024-08-02","2024-08-06","2024-08-08","2024-08-12","2024-08-14","2024-08-16"' +
+    ',"2024-08-20","2024-08-22","2024-08-26","2024-08-28","2024-08-30","2024-09-03","2024-09-05","2024-09-09","2024-09-11","2024-09-13","2024-09-17","2024-09-19","2024-09-23","2024-09-25","2024-09-27","202' +
+    '4-10-01","2024-10-03","2024-10-07","2024-10-09","2024-10-11","2024-10-15","2024-10-17","2024-10-21","2024-10-23","2024-10-25","2024-10-29","2024-10-31","2024-11-04","2024-11-06","2024-11-08","2024-11-' +
+    '12","2024-11-14","2024-11-18","2024-11-20","2024-11-22","2024-11-26","2024-11-28","2024-12-02","2024-12-04","2024-12-06","2024-12-10","2024-12-12","2024-12-16","2024-12-18","2024-12-20","2024-12-24","' +
+    '2024-12-26","2024-12-30","2025-01-01","2025-01-03","2025-01-07","2025-01-09","2025-01-13","2025-01-15","2025-01-17","2025-01-21","2025-01-23","2025-01-27","2025-01-29","2025-01-31","2025-02-04","2025-' +
+    '02-06","2025-02-10","2025-02-12","2025-02-14","2025-02-18","2025-02-20","2025-02-24","2025-02-26","2025-02-28","2025-03-04","2025-03-06","2025-03-10","2025-03-12","2025-03-14","2025-03-18","2025-03-20' +
+    '","2025-03-24","2025-03-26","2025-03-28","2025-04-01","2025-04-03","2025-04-07","2025-04-09","2025-04-11","2025-04-15","2025-04-17","2025-04-21","2025-04-23","2025-04-25","2025-04-29","2025-05-01","20' +
+    '25-05-05","2025-05-07","2025-05-09","2025-05-13","2025-05-15","2025-05-19","2025-05-21","2025-05-23","2025-05-27","2025-05-29","2025-06-02","2025-06-04","2025-06-06","2025-06-10","2025-06-12","2025-06' +
+    '-16","2025-06-18","2025-06-20","2025-06-24","2025-06-26","2025-06-30","2025-07-02","2025-07-04","2025-07-08","2025-07-10","2025-07-14","2025-07-16","2025-07-18","2025-07-22","2025-07-24","2025-07-28"]' +
+    '],["avg","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,22.875,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,18.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,15.5,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,19.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,34.0]],["n","int",[7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,-2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["rows","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,1]],["top","float",[7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.0,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,8.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,22.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,18.25,0.0,0.0,0.0,0.' +
+    '0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,15.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,19.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.' +
+    '0,0.0,0.0,0.0,2.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,34.0]],["last","float",[2.5,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,22.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.25,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,15.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19.625,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.0]],["dev",' +
+    '"float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null]],["s1","text",["p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,"q"]]]',
+    '[["d","date",["2000-01-07","2000-01-11","2000-01-13","2000-01-17","2000-01-19","2000-01-21","2000-01-25","2000-01-27","2000-01-31","2000-02-02","2000-02-04","2000-02-08","2000-02-10","2000-02-14","200' +
+    '0-02-16","2000-02-18","2000-02-22"]],["avg","float",[2.5,null,15.875,37.75,36.375,30.5625,null,34.25,34.5,null,21.0,null,8.375,null,null,16.125,21.625]],["n","int",[0,0,-1,-1,7,10,0,2,6,0,6,2,19,0,0,-' +
+    '2,8]],["seen","int",[1,0,1,1,1,2,0,1,1,0,2,0,4,0,0,1,1]],["rows","int",[1,0,1,1,1,2,0,1,1,0,2,1,4,0,0,1,1]],["top","float",[0.0,null,-1.0,-1.0,7.0,9.0,null,2.0,6.0,null,7.0,2.0,8.0,null,null,-2.0,8.0]' +
+    '],["total","float",[2.5,0.0,15.875,37.75,36.375,61.125,0.0,34.25,34.5,0.0,42.0,0.0,33.5,0.0,0.0,16.125,21.625]],["last","float",[2.5,null,15.875,37.75,36.375,32.375,null,34.25,34.5,null,25.125,null,12' +
+    '.625,null,null,16.125,21.625]],["dev","float",[null,null,null,null,null,3.5355339059327378,null,null,null,null,14.584077361972543,null,13.850908138096939,null,null,null,null]],["s1","text",["p",null,"' +
+    'q","p","q","q",null,"p","p",null,"p","q","q",null,null,"q","p"]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["2000-01-07","2000-01-1' +
+    '1","2000-01-13","2000-01-17","2000-01-19","2000-01-21","2000-01-25","2000-01-27","2000-01-31","2000-02-02","2000-02-04","2000-02-08","2000-02-10","2000-02-14","2000-02-16","2000-02-18","2000-02-22","2' +
+    '000-02-24","2000-02-28","2000-03-01","2000-03-03","2000-03-07","2000-03-09","2000-03-13","2000-03-15","2000-03-17","2000-03-21","2000-03-23","2000-03-27","2000-03-29","2000-03-31","2000-04-04","2000-0' +
+    '4-06","2000-04-10","2000-04-12","2000-04-14","2000-04-18","2000-04-20","2000-04-24","2000-04-26","2000-04-28","2000-05-02","2000-05-04","2000-05-08","2000-05-10","2000-05-12","2000-05-16","2000-05-18"' +
+    ',"2000-05-22","2000-05-24","2000-05-26","2000-05-30","2000-06-01","2000-06-05","2000-06-07","2000-06-09","2000-06-13","2000-06-15","2000-06-19","2000-06-21","2000-06-23","2000-06-27","2000-06-29","200' +
+    '0-07-03","2000-07-05","2000-07-07","2000-07-11","2000-07-13","2000-07-17","2000-07-19","2000-07-21","2000-07-25","2000-03-08","2000-03-10","2000-03-14","2000-03-16","2000-03-20","2000-03-22","2000-03-' +
+    '24","2000-03-28","2000-03-30","2000-04-03","2000-04-05","2000-04-07","2000-04-11","2000-04-13","2000-04-17","2000-04-19","2000-04-21","2000-04-25","2000-04-27","2000-05-01","2000-05-03","2000-05-05","' +
+    '2000-05-09","2000-05-11","2000-05-15","2000-05-17","2000-05-19","2000-05-23","2000-05-25","2000-05-29","2000-05-31","2000-06-02","2000-06-06","2000-06-08","2000-06-12","2000-06-14","2000-06-16","2000-' +
+    '06-20","2000-06-22","2000-06-26","2000-06-28","2000-06-30","2000-07-04","2000-07-06","2000-07-10","2000-07-12","2000-07-14","2000-07-18","2000-07-20","2000-07-24","2000-07-26","2000-07-28","2000-08-01' +
+    '","2000-08-03","2000-08-07","2000-08-09","2000-08-11","2000-08-15","2000-08-17","2000-08-21","2000-08-23","2000-08-25","2000-08-29","2000-08-31","2000-09-04"]],["avg","float",[2.5,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,25.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,14.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3.625,null,null,null,null,nu' +
+    'll,null,31.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,32.625]],["n","int",[5,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,7,-1,0,0,0,0,0,0,1,0,0,0,0,0,0,-4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["rows","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0' +
+    ',0,0,0,1,1,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["top","float",[5.0,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,0.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,0.0,null,null,null,null,null,null,0.0,null,null,null,null,null,null,7.0,-1.0,null,null,null,null,null,null,1.0,null,null,null,null,null,null,-4.0,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,7.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,25.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.' +
+    '0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,14.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,3.625,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,31.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.' +
+    '0,0.0,32.625]],["last","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,25.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,14.625,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,3.625,null,null,null,null,null,null,31.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,32.625]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p' +
+    '","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["2023-02-09","2023-02-13","2023-02-15","2023-02-17","2023-02-21","2023-' +
+    '02-23","2023-02-27","2023-03-01","2023-03-03","2023-03-07","2023-03-09","2023-03-13","2023-03-15","2023-03-17","2023-03-21","2023-03-23","2023-03-27","2023-03-29","2023-03-31","2023-04-04","2023-04-06' +
+    '","2023-04-10","2023-04-12","2023-04-14","2023-04-18","2023-04-20","2023-04-24","2023-04-26","2023-04-28","2023-05-02","2023-05-04","2023-05-08","2023-05-10","2023-05-12","2023-05-16","2023-05-18","20' +
+    '23-05-22","2023-05-24","2023-05-26","2023-05-30","2023-06-01","2023-06-05","2023-06-07","2023-06-09","2023-06-13","2023-06-15","2023-06-19","2023-06-21","2023-06-23","2023-06-27","2023-06-29","2023-07' +
+    '-03","2023-07-05","2023-07-07","2023-07-11","2023-07-13","2023-07-17","2023-07-19","2023-07-21","2023-07-25","2023-07-27","2023-07-31","2023-08-02","2023-08-04","2023-08-08","2023-08-10","2023-08-14",' +
+    '"2023-08-16","2023-08-18","2023-08-22","2023-08-24","2023-08-28","2023-08-30","2023-09-01","2023-09-05","2023-09-07","2023-09-11","2023-09-13","2023-09-15","2023-09-19","2023-09-21","2023-09-25","2023' +
+    '-09-27","2023-09-29","2023-10-03","2023-10-05","2023-10-09","2023-10-11","2023-10-13","2023-10-17","2023-10-19","2023-10-23","2023-10-25","2023-10-27","2023-10-31","2023-11-02","2023-11-06","2023-11-0' +
+    '8","2023-11-10","2023-11-14","2023-11-16","2023-11-20","2023-11-22","2023-11-24","2023-11-28","2023-11-30","2023-12-04","2023-12-06","2023-12-08","2023-12-12","2023-12-14","2023-12-18","2023-12-20","2' +
+    '023-12-22","2023-12-26","2023-12-28","2024-01-01","2024-01-03","2024-01-05","2024-01-09","2024-01-11","2024-01-15","2024-01-17","2024-01-19","2024-01-23","2024-01-25","2024-01-29","2024-01-31","2024-0' +
+    '2-02","2024-02-06","2024-02-08","2024-02-12","2024-02-14","2024-02-16","2023-09-22","2023-09-26","2023-09-28","2023-10-02","2023-10-04","2023-10-06","2023-10-10","2023-10-12","2023-10-16","2023-10-18"' +
+    ',"2023-10-20","2023-10-24","2023-10-26","2023-10-30","2023-11-01","2023-11-03","2023-11-07","2023-11-09","2023-11-13","2023-11-15","2023-11-17","2023-11-21","2023-11-23","2023-11-27","2023-11-29","202' +
+    '3-12-01","2023-12-05","2023-12-07","2023-12-11","2023-12-13","2023-12-15","2023-12-19","2023-12-21","2023-12-25","2023-12-27","2023-12-29","2024-01-02","2024-01-04","2024-01-08","2024-01-10","2024-01-' +
+    '12","2024-01-16","2024-01-18","2024-01-22","2024-01-24","2024-01-26","2024-01-30","2024-02-01","2024-02-05","2024-02-07","2024-02-09","2024-02-13","2024-02-15","2024-02-19","2024-02-21","2024-02-23","' +
+    '2024-02-27","2024-02-29","2024-03-04","2024-03-06","2024-03-08","2024-03-12","2024-03-14","2024-03-18","2024-03-20","2024-03-22","2024-03-26","2024-03-28","2024-04-01","2024-04-03","2024-04-05","2024-' +
+    '04-09","2024-04-11","2024-04-15","2024-04-17","2024-04-19","2024-04-23","2024-04-25","2024-04-29","2024-05-01","2024-05-03","2024-05-07","2024-05-09","2024-05-13","2024-05-15","2024-05-17","2024-05-21' +
+    '","2024-05-23","2024-05-27","2024-05-29","2024-05-31","2024-06-04","2024-06-06","2024-06-10","2024-06-12","2024-06-14","2024-06-18","2024-06-20","2024-06-24","2024-06-26","2024-06-28","2024-07-02","20' +
+    '24-07-04","2024-07-08","2024-07-10","2024-07-12","2024-07-16","2024-07-18","2024-07-22","2024-07-24","2024-07-26","2024-07-30","2024-08-01","2024-08-05","2024-08-07","2024-08-09","2024-08-13","2024-08' +
+    '-15","2024-08-19","2024-08-21","2024-08-23","2024-08-27","2024-08-29","2024-09-02","2024-09-04","2024-09-06","2024-09-10","2024-09-12","2024-09-16","2024-09-18","2024-09-20","2024-09-24","2024-09-26",' +
+    '"2024-09-30","2024-10-02","2024-10-04","2024-10-08","2024-10-10","2024-10-14","2024-10-16","2024-10-18","2024-10-22","2024-10-24","2024-10-28","2024-10-30","2024-11-01","2024-11-05","2024-11-07","2024' +
+    '-11-11","2024-11-13","2024-11-15","2024-11-19","2024-11-21","2024-11-25","2024-11-27","2024-11-29","2024-12-03","2024-12-05","2024-12-09","2024-12-11","2024-12-13","2024-12-17","2024-12-19","2024-12-2' +
+    '3","2024-12-25","2024-12-27","2024-12-31","2025-01-02","2025-01-06","2025-01-08","2025-01-10","2025-01-14","2025-01-16","2025-01-20","2025-01-22","2025-01-24","2025-01-28","2025-01-30","2025-02-03","2' +
+    '025-02-05","2025-02-07","2025-02-11","2025-02-13","2025-02-17","2025-02-19","2025-02-21","2025-02-25","2025-02-27","2025-03-03","2025-03-05","2025-03-07","2025-03-11","2025-03-13","2025-03-17","2025-0' +
+    '3-19","2025-03-21","2025-03-25","2025-03-27","2025-03-31","2025-04-02","2025-04-04","2025-04-08","2025-04-10","2025-04-14","2025-04-16","2025-04-18","2025-04-22","2025-04-24","2025-04-28","2025-04-30"' +
+    ',"2025-05-02","2025-05-06","2025-05-08","2025-05-12","2025-05-14","2025-05-16","2025-05-20","2025-05-22","2025-05-26","2025-05-28","2025-05-30","2025-06-03","2025-06-05","2025-06-09","2025-06-11","202' +
+    '5-06-13","2025-06-17","2025-06-19","2025-06-23","2025-06-25","2025-06-27","2025-07-01","2025-07-03","2025-07-07","2025-07-09","2025-07-11","2025-07-15","2025-07-17","2025-07-21","2025-07-23","2025-07-' +
+    '25"]],["avg","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,22.875,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,15.5,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.0]],["n","int",[7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,-4,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2,-2,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0' +
+    ',0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1]],["rows","int",[1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '1]],["top","float",[7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.0,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.0,-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,8.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,22.875,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,15.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0' +
+    ',0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,18.25,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0' +
+    '.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,19.625,0.0,0.0,0.0,0.0,0.0,0.' +
+    '0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,2.625,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,' +
+    '0.0,0.0,0.0,0.0,34.0]],["last","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,22.875,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,15.5,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.0]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null]]]',
+    '[["d","date",["2000-01-09","2000-01-23","2000-02-06","2000-02-20","2000-03-05","2000-03-19","2000-04-02","2000-04-16","2000-04-30","2000-05-14","2000-05-28","2000-06-11","2000-06-25","2000-07-09","200' +
+    '0-07-23","2000-08-06","2000-08-20","2000-09-03","2000-09-17","2000-10-01"]],["avg","float",[2.5,null,null,25.0,null,null,3.625,null,31.875,null,null,null,null,14.625,null,null,null,null,32.625,null]],' +
+    '["n","int",[5,0,0,0,0,-1,1,0,-4,2,0,0,0,7,0,7,0,0,7,8]],["seen","int",[1,0,0,1,0,0,1,0,1,0,0,0,0,1,0,0,0,0,1,0]],["rows","int",[1,0,0,1,0,1,1,0,1,1,0,0,1,2,0,1,0,0,1,1]],["top","float",[5.0,null,null,' +
+    '0.0,null,-1.0,1.0,null,-4.0,2.0,null,null,0.0,7.0,null,7.0,null,null,7.0,8.0]],["total","float",[2.5,0.0,0.0,25.0,0.0,0.0,3.625,0.0,31.875,0.0,0.0,0.0,0.0,14.625,0.0,0.0,0.0,0.0,32.625,0.0]],["last","' +
+    'float",[2.5,null,null,25.0,null,null,3.625,null,31.875,null,null,null,null,14.625,null,null,null,null,32.625,null]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,26.' +
+    '604892642143852,null,null,null,null,null,null]],["s1","text",["p",null,null,"p",null,"q","q",null,"q","p",null,null,"p","q",null,"p",null,null,"q",null]]]',
+    '[["d","date",["2000-05-28"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]],["top","int",[5]],["total","float",[2.5]],["last","float",[2.5]],["dev","float",[null]],["s1","' +
+    'text",["p"]]]',
+    '[["d","date",["2000-01-09","2000-01-23","2000-02-06","2000-02-20","2000-03-05"]],["avg","float",[2.5,30.225,28.541666666666668,12.458333333333334,21.625]],["n","int",[0,15,7,26,8]],["seen","int",[1,5,' +
+    '3,6,1]],["rows","int",[1,5,3,7,1]],["top","int",[0,9,6,8,8]],["total","float",[2.5,151.125,85.625,74.75,21.625]],["last","float",[2.5,32.375,16.875,16.125,21.625]],["dev","float",[null,7.9732952723450' +
+    '55,11.601679116978426,12.60164034107125,null]],["s1","text",["p","q","p","q","p"]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["2024-08-18","2024-09-01","2024-09-15","2024-09-29"' +
+    ',"2024-10-13","2024-10-27","2024-11-10","2024-11-24","2024-12-08","2024-12-22","2025-01-05","2025-01-19","2025-02-02","2025-02-16","2025-03-02","2025-03-16","2024-09-22","2024-10-06","2024-10-20","202' +
+    '4-11-03","2024-11-17","2024-12-01","2024-12-15","2024-12-29","2025-01-12","2025-01-26","2025-02-09","2025-02-23","2025-03-09","2025-03-23"]],["avg","float",[19.1875,null,null,null,null,null,null,null,' +
+    'null,21.625,null,null,null,null,null,27.0,29.875,29.375,null,null,null,26.375,null,null,35.125,25.75,9.625,null,null,null]],["n","int",[4,0,0,0,0,0,0,0,0,-2,-3,0,-1,0,0,-1,-2,2,0,0,0,-3,0,0,5,1,9,0,0,' +
+    '-4]],["seen","int",[2,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,1,1,0,0,0,1,0,0,1,1,1,0,0,0]],["rows","int",[2,0,0,0,0,0,0,0,1,1,1,0,1,0,0,1,1,1,0,0,0,1,0,0,2,1,2,0,0,1]],["top","float",[7.0,null,null,null,null,n' +
+    'ull,null,null,0.0,-2.0,-3.0,null,-1.0,null,null,-1.0,-2.0,2.0,null,null,null,-3.0,null,null,6.0,1.0,5.0,null,null,-4.0]],["total","float",[38.375,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,21.625,0.0,0.0,0.0,0.0' +
+    ',0.0,27.0,29.875,29.375,0.0,0.0,0.0,26.375,0.0,0.0,35.125,25.75,9.625,0.0,0.0,0.0]],["last","float",[35.875,null,null,null,null,null,null,null,null,21.625,null,null,null,null,null,27.0,29.875,29.375,n' +
+    'ull,null,null,26.375,null,null,35.125,25.75,9.625,null,null,null]],["dev","float",[2.7400387770978716,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,1.0606601717798212,null,17.766057877312008,null,null,null]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["2023-06-25","2023-07-09","2023-07-23","2023-08-06","2023-08-20","2023-09-0' +
+    '3","2023-09-17","2023-10-01","2023-10-15","2023-10-29","2023-11-12","2023-11-26","2023-07-02","2023-07-16","2023-07-30","2023-08-13","2023-08-27","2023-09-10","2023-09-24","2023-10-08","2023-10-22","2' +
+    '023-11-05","2023-11-19","2023-12-03"]],["avg","float",[2.5,null,null,null,null,null,null,null,null,null,null,5.75,27.25,null,null,3.375,null,null,null,34.125,32.875,null,27.25,null]],["n","int",[4,0,0' +
+    ',0,0,0,0,0,0,4,0,-4,-3,0,0,3,0,0,0,-3,4,0,0,8]],["seen","int",[1,0,0,0,0,0,0,0,0,0,0,1,1,0,0,1,0,0,0,1,1,0,1,0]],["rows","int",[1,0,0,0,0,0,0,0,0,1,0,1,1,0,0,1,0,0,0,2,1,0,1,1]],["top","float",[4.0,nu' +
+    'll,null,null,null,null,null,null,null,4.0,null,-4.0,-3.0,null,null,3.0,null,null,null,1.0,4.0,null,0.0,8.0]],["total","float",[2.5,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,5.75,27.25,0.0,0.0,3.375,0.0,' +
+    '0.0,0.0,34.125,32.875,0.0,27.25,0.0]],["last","float",[2.5,null,null,null,null,null,null,null,null,null,null,5.75,27.25,null,null,3.375,null,null,null,34.125,32.875,null,27.25,null]],["dev","float",[n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.452349378327246,null,null,null,null]]]',
+    '[["d","date",["2000-01-01"]],["avg","float",[20.9765625]],["n","int",[56]],["seen","int",[16]],["rows","int",[17]],["top","int",[9]],["total","float",[335.625]],["last","float",[21.625]],["dev","float' +
+    '",[11.906416453213492]],["s1","text",["p"]]]',
+    '[["d","date",["2000-05-01"]],["avg","float",[14.1]],["n","int",[48]],["seen","int",[10]],["rows","int",[12]],["top","int",[9]],["total","float",[141.0]],["last","float",[17.375]],["dev","float",[7.619' +
+    '215080765846]],["s1","text",["p"]]]',
+    '[["d","date",["2023-02-01","2023-05-01","2023-08-01","2023-11-01","2024-02-01","2024-05-01","2024-08-01","2024-11-01","2025-02-01","2025-05-01"]],["avg","float",[12.6875,null,18.25,15.5,null,11.125,nu' +
+    'll,null,null,34.0]],["n","int",[13,0,-2,-4,2,9,0,0,0,8]],["seen","int",[2,0,1,1,0,2,0,0,0,1]],["rows","int",[2,0,1,1,1,2,0,0,0,1]],["top","float",[7.0,null,-2.0,-4.0,2.0,7.0,null,null,null,8.0]],["tot' +
+    'al","float",[25.375,0.0,18.25,15.5,0.0,22.25,0.0,0.0,0.0,34.0]],["last","float",[22.875,null,18.25,15.5,null,2.625,null,null,null,34.0]],["dev","float",[16.97056274847714,null,null,null,null,8.6620580' +
+    '69535208,null,null,null,null]],["s1","text",["p",null,"q","p","p","q",null,null,null,"q"]]]',
+    '[["s","text",["p","q"]],["d","date",["2000-05-01","2000-05-01"]],["avg","float",[17.104166666666668,9.59375]],["n","int",[19,22]],["seen","int",[6,4]],["rows","int",[7,4]],["top","int",[9,9]],["total"' +
+    ',"float",[102.625,38.375]],["last","float",[17.375,12.0]],["dev","float",[8.378020066704021,6.654709328738559]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-01"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]],["top","int",[5]],["total","float",[2.5]],["last","float",[2.5]],["dev","flo' +
+    'at",[null]]]',
+    '[["d","date",["2023-12-31"]],["avg","float",[9.291666666666666]],["n","int",[3]],["seen","int",[3]],["rows","int",[3]],["top","int",[3]],["total","float",[27.875]],["last","float",[12.75]],["dev","flo' +
+    'at",[6.211548384528074]],["s1","text",["p"]]]',
+    '[["d","date",["2023-02-28","2023-04-30","2023-06-30","2023-08-31","2023-10-31","2023-12-31","2024-02-29","2024-04-30","2024-06-30","2024-08-31","2024-10-31","2024-12-31","2025-02-28","2025-04-30","202' +
+    '5-06-30","2025-08-31"]],["avg","float",[2.5,22.875,null,null,18.25,15.5,null,null,19.625,2.625,null,null,null,null,null,34.0]],["n","int",[7,6,0,0,-2,-4,2,0,7,2,0,0,0,0,0,8]],["seen","int",[1,1,0,0,1,' +
+    '1,0,0,1,1,0,0,0,0,0,1]],["rows","int",[1,1,0,0,1,1,1,0,1,1,0,0,0,0,0,1]],["top","float",[7.0,6.0,null,null,-2.0,-4.0,2.0,null,7.0,2.0,null,null,null,null,null,8.0]],["total","float",[2.5,22.875,0.0,0.' +
+    '0,18.25,15.5,0.0,0.0,19.625,2.625,0.0,0.0,0.0,0.0,0.0,34.0]],["last","float",[2.5,22.875,null,null,18.25,15.5,null,null,19.625,2.625,null,null,null,null,null,34.0]],["dev","float",[null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null]],["s1","text",["p","p",null,null,"q","p","p",null,"q","q",null,null,null,null,null,"q"]]]',
+    '[["d","date",["1999-12-31"]],["avg","float",[14.125]],["n","int",[3]],["seen","int",[4]],["rows","int",[4]],["top","int",[4]],["total","float",[56.5]],["last","float",[22.125]],["dev","float",[12.3120' +
+    '7698088886]],["s1","text",["p"]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-31"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]],["top","int",[5]],["total","float",[2.5]],["last","float",[2.5]],["dev","flo' +
+    'at",[null]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","q","q"]],["d","date",["2023-01-31","2023-03-31","2023-05-31","2023-07-31","2023-09-30","2023-11-30","2024-01-31","2024-03-31","2024-05-31","2023-05-3' +
+    '1","2023-07-31"]],["avg","float",[2.5,null,9.875,33.375,null,9.375,9.875,null,null,14.25,18.875]],["n","int",[-2,0,6,1,0,-2,3,0,5,6,-4]],["seen","int",[1,0,1,1,0,1,1,0,0,1,1]],["rows","int",[1,0,1,1,0' +
+    ',1,1,0,1,1,1]],["top","float",[-2.0,null,6.0,1.0,null,-2.0,3.0,null,5.0,6.0,-4.0]],["total","float",[2.5,0.0,9.875,33.375,0.0,9.375,9.875,0.0,0.0,14.25,18.875]],["last","float",[2.5,null,9.875,33.375,' +
+    'null,9.375,9.875,null,null,14.25,18.875]],["dev","float",[null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2000-09-30"]],["avg","float",[26.920454545454547]],["n","int",[34]],["seen","int",[11]],["rows","int",[13]],["top","int",[9]],["total","float",[296.125]],["last","float",[35.0]],["dev",' +
+    '"float",[12.972040631335751]],["s1","text",["p"]]]',
+    '[["d","date",["2000-06-30"]],["avg","float",[14.1]],["n","int",[48]],["seen","int",[10]],["rows","int",[12]],["top","int",[9]],["total","float",[141.0]],["last","float",[17.375]],["dev","float",[7.619' +
+    '215080765846]],["s1","text",["p"]]]',
+    '[["d","date",["2023-03-31","2023-09-30","2024-03-31","2024-09-30","2025-03-31","2025-09-30"]],["avg","float",[2.5,20.5625,15.5,11.125,null,34.0]],["n","int",[7,4,-2,9,0,8]],["seen","int",[1,2,1,2,0,1]' +
+    '],["rows","int",[1,2,2,2,0,1]],["top","float",[7.0,6.0,2.0,7.0,null,8.0]],["total","float",[2.5,41.125,15.5,22.25,0.0,34.0]],["last","float",[2.5,18.25,15.5,2.625,null,34.0]],["dev","float",[null,1.50' +
+    '26019100214134,10.076271631908302,8.662058069535208,null,null]],["s1","text",["p","p","p","q",null,"q"]]]',
+    '[["s","text",["p","p","q","q"]],["d","date",["2024-09-30","2025-03-31","2024-09-30","2025-03-31"]],["avg","float",[19.1875,24.3125,29.625,24.21875]],["n","int",[4,-7,0,8]],["seen","int",[2,2,2,4]],["r' +
+    'ows","int",[2,5,2,7]],["top","int",[7,0,2,6]],["total","float",[38.375,48.625,59.25,96.875]],["last","float",[35.875,27.0,29.375,9.625]],["dev","float",[2.7400387770978716,10.484139807347095,12.816310' +
+    '409006174,12.686466354798272]]]',
+    '[["s","text",["p","q"]],["d","date",["2000-06-30","2000-06-30"]],["avg","float",[17.104166666666668,9.59375]],["n","int",[19,22]],["seen","int",[6,4]],["rows","int",[7,4]],["top","int",[9,9]],["total"' +
+    ',"float",[102.625,38.375]],["last","float",[17.375,12.0]],["dev","float",[8.378020066704021,6.654709328738559]]]',
+    '[["d","date",["1969-05-06 07:00:00","1969-05-06 08:00:00","1969-05-06 09:00:00","1969-05-06 10:00:00","1969-05-06 11:00:00","1969-05-06 12:00:00","1969-05-06 13:00:00","1969-05-06 14:00:00","1969-05-0' +
+    '6 15:00:00","1969-05-06 16:00:00","1969-05-06 17:00:00","1969-05-06 18:00:00","1969-05-06 19:00:00","1969-05-06 20:00:00","1969-05-06 21:00:00","1969-05-06 22:00:00","1969-05-06 23:00:00","1969-05-07"' +
+    ',"1969-05-07 01:00:00","1969-05-07 02:00:00","1969-05-07 03:00:00","1969-05-07 04:00:00","1969-05-07 05:00:00","1969-05-07 06:00:00","1969-05-07 07:00:00","1969-05-07 08:00:00","1969-05-07 09:00:00","' +
+    '1969-05-07 10:00:00","1969-05-07 11:00:00","1969-05-07 12:00:00","1969-05-07 13:00:00","1969-05-07 14:00:00","1969-05-07 15:00:00","1969-05-07 16:00:00","1969-05-07 17:00:00","1969-05-07 18:00:00","19' +
+    '69-05-07 19:00:00","1969-05-07 20:00:00","1969-05-07 21:00:00","1969-05-07 22:00:00","1969-05-07 23:00:00","1969-05-08","1969-05-08 01:00:00","1969-05-08 02:00:00","1969-05-08 03:00:00"]],["avg","floa' +
+    't",[2.5,null,30.375,null,null,null,null,null,null,39.25,null,20.375,null,null,16.25,null,null,15.625,null,null,20.125,null,null,null,null,null,null,6.5,null,null,null,null,null,null,null,32.125,null,n' +
+    'ull,null,19.125,null,5.375,10.25,null,20.375]],["n","int",[0,0,7,0,0,0,0,0,0,5,0,-4,0,0,8,7,0,3,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,3,0,0,8,0,1,4,0,-4]],["seen","int",[1,0,1,0,0,0,0,0,0,1,0,1,0,0,1,0,' +
+    '0,1,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1,0,1,1,0,1]],["rows","int",[1,0,1,0,0,0,0,0,0,1,0,1,0,0,1,1,0,1,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,1,0,0,1,0,1,1,0,1]]]',
+    '[["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["s","text",["p","p","p","p","p","p","p","q","q","q","q"]],["d","date",["1999-11-08 07:00:00","1999-11-08 08:00:00","1999-11-08 09:00:00","1999-11-08 10:00:00","1999-11-08 11:00:00","1999-11-08 12:00' +
+    ':00","1999-11-08 13:00:00","1999-11-08 09:00:00","1999-11-08 10:00:00","1999-11-08 11:00:00","1999-11-08 12:00:00"]],["avg","float",[2.5,29.125,null,25.625,null,30.625,11.625,34.375,16.5625,28.75,5.75' +
+    ']],["n","int",[3,13,0,-1,0,5,4,7,10,-6,7]],["seen","int",[1,2,0,1,0,1,1,1,2,1,1]]]',
+    '[["d","date",["2000-05-25 01:00:00"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["d","date",["2023-09-15 08:00:00","2023-09-15 09:00:00","2023-09-15 10:00:00","2023-09-15 11:00:00","2023-09-15 12:00:00"]],["avg","float",[2.5,21.09375,27.65277777777778,6.3125,10.1875]],["n","int"' +
+    ',[3,17,14,6,4]],["seen","int",[1,4,9,4,4]],["rows","int",[1,5,11,4,4]]]',
+    '[["s","text",["p","p","p","p","p","p","p","q","q","q","q"]],["d","date",["1999-11-08 08:00:00","1999-11-08 09:00:00","1999-11-08 10:00:00","1999-11-08 11:00:00","1999-11-08 12:00:00","1999-11-08 13:00' +
+    ':00","1999-11-08 14:00:00","1999-11-08 10:00:00","1999-11-08 11:00:00","1999-11-08 12:00:00","1999-11-08 13:00:00"]],["avg","float",[2.5,29.125,null,25.625,null,30.625,11.625,34.375,16.5625,28.75,5.75' +
+    ']],["n","int",[3,13,0,-1,0,5,4,7,10,-6,7]],["seen","int",[1,2,0,1,0,1,1,1,2,1,1]]]',
+    '[["d","date",["1969-05-06 07:00:00","1969-05-06 08:00:00","1969-05-06 09:00:00","1969-05-06 10:00:00","1969-05-06 11:00:00","1969-05-06 12:00:00","1969-05-06 13:00:00","1969-05-06 14:00:00","1969-05-0' +
+    '6 15:00:00","1969-05-06 16:00:00","1969-05-06 17:00:00","1969-05-06 18:00:00","1969-05-06 19:00:00","1969-05-06 20:00:00","1969-05-06 21:00:00","1969-05-06 22:00:00","1969-05-06 23:00:00","1969-05-07"' +
+    ',"1969-05-07 01:00:00","1969-05-07 02:00:00","1969-05-07 03:00:00","1969-05-07 04:00:00","1969-05-07 05:00:00","1969-05-07 06:00:00","1969-05-07 07:00:00","1969-05-07 08:00:00","1969-05-07 09:00:00","' +
+    '1969-05-07 10:00:00","1969-05-07 11:00:00","1969-05-07 12:00:00","1969-05-07 13:00:00","1969-05-07 14:00:00","1969-05-07 15:00:00","1969-05-07 16:00:00","1969-05-07 17:00:00","1969-05-07 18:00:00","19' +
+    '69-05-07 19:00:00","1969-05-07 20:00:00","1969-05-07 21:00:00","1969-05-07 22:00:00","1969-05-07 23:00:00","1969-05-08","1969-05-08 01:00:00","1969-05-08 02:00:00","1969-05-08 03:00:00"]],["avg","floa' +
+    't",[2.5,null,30.375,null,null,null,null,null,null,39.25,null,20.375,null,null,16.25,null,null,15.625,null,null,20.125,null,null,null,null,null,null,6.5,null,null,null,null,null,null,null,32.125,null,n' +
+    'ull,null,19.125,null,5.375,10.25,null,20.375]],["n","int",[0,0,7,0,0,0,0,0,0,5,0,-4,0,0,8,7,0,3,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,3,0,0,8,0,1,4,0,-4]],["seen","int",[1,0,1,0,0,0,0,0,0,1,0,1,0,0,1,0,' +
+    '0,1,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1,0,1,1,0,1]],["rows","int",[1,0,1,0,0,0,0,0,0,1,0,1,0,0,1,1,0,1,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,1,0,0,1,0,1,1,0,1]]]',
+    '[["d","date",["2023-09-15 07:00:00","2023-09-15 08:00:00","2023-09-15 09:00:00","2023-09-15 10:00:00","2023-09-15 11:00:00"]],["avg","float",[2.5,21.09375,27.65277777777778,6.3125,10.1875]],["n","int"' +
+    ',[3,17,14,6,4]],["seen","int",[1,4,9,4,4]],["rows","int",[1,5,11,4,4]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["1969-05-06 07:00:00","1969-05-06 08:00:00","1969-05-06 09:00:00","1969-05-06 10:00:00","1969-05-06 11:' +
+    '00:00","1969-05-06 12:00:00","1969-05-06 13:00:00","1969-05-06 14:00:00","1969-05-06 15:00:00","1969-05-06 16:00:00","1969-05-06 17:00:00","1969-05-06 18:00:00","1969-05-06 19:00:00","1969-05-06 20:00' +
+    ':00","1969-05-06 21:00:00","1969-05-06 22:00:00","1969-05-06 23:00:00","1969-05-07","1969-05-07 01:00:00","1969-05-07 02:00:00","1969-05-07 03:00:00","1969-05-07 04:00:00","1969-05-07 05:00:00","1969-' +
+    '05-07 06:00:00","1969-05-07 07:00:00","1969-05-07 08:00:00","1969-05-07 09:00:00","1969-05-07 10:00:00","1969-05-07 11:00:00","1969-05-07 12:00:00","1969-05-07 13:00:00","1969-05-07 14:00:00","1969-05' +
+    '-07 15:00:00","1969-05-07 16:00:00","1969-05-07 17:00:00","1969-05-07 18:00:00","1969-05-07 19:00:00","1969-05-07 20:00:00","1969-05-07 21:00:00","1969-05-07 22:00:00","1969-05-07 23:00:00","1969-05-0' +
+    '8","1969-05-08 01:00:00","1969-05-08 02:00:00","1969-05-08 03:00:00","1969-05-07 03:00:00","1969-05-07 04:00:00","1969-05-07 05:00:00","1969-05-07 06:00:00","1969-05-07 07:00:00","1969-05-07 08:00:00"' +
+    ',"1969-05-07 09:00:00","1969-05-07 10:00:00","1969-05-07 11:00:00","1969-05-07 12:00:00","1969-05-07 13:00:00","1969-05-07 14:00:00","1969-05-07 15:00:00","1969-05-07 16:00:00","1969-05-07 17:00:00","' +
+    '1969-05-07 18:00:00","1969-05-07 19:00:00","1969-05-07 20:00:00","1969-05-07 21:00:00","1969-05-07 22:00:00","1969-05-07 23:00:00","1969-05-08"]],["avg","float",[2.5,null,30.375,null,null,null,null,nu' +
+    'll,null,39.25,null,20.375,null,null,16.25,null,null,15.625,null,null,null,null,null,null,null,null,null,6.5,null,null,null,null,null,null,null,32.125,null,null,null,null,null,null,10.25,null,20.375,20' +
+    '.125,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19.125,null,5.375]],["n","int",[0,0,7,0,0,0,0,0,0,5,0,-4,0,0,8,7,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,' +
+    '3,0,0,0,0,0,4,0,-4,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,0,1]],["seen","int",[1,0,1,0,0,0,0,0,0,1,0,1,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,1,0,1]]]',
+    '[["d","date",["1969-03-01 08:00:00","1969-03-01 09:00:00","1969-03-01 10:00:00","1969-03-01 11:00:00","1969-03-01 12:00:00","1969-03-01 13:00:00","1969-03-01 14:00:00","1969-03-01 15:00:00","1969-03-0' +
+    '1 16:00:00","1969-03-01 17:00:00","1969-03-01 18:00:00","1969-03-01 19:00:00","1969-03-01 20:00:00","1969-03-01 21:00:00","1969-03-01 22:00:00","1969-03-01 23:00:00","1969-03-02","1969-03-02 01:00:00"' +
+    ',"1969-03-02 02:00:00","1969-03-02 03:00:00","1969-03-02 04:00:00","1969-03-02 05:00:00","1969-03-02 06:00:00","1969-03-02 07:00:00","1969-03-02 08:00:00","1969-03-02 09:00:00","1969-03-02 10:00:00","' +
+    '1969-03-02 11:00:00","1969-03-02 12:00:00","1969-03-02 13:00:00","1969-03-02 14:00:00","1969-03-02 15:00:00","1969-03-02 16:00:00","1969-03-02 17:00:00","1969-03-02 18:00:00","1969-03-02 19:00:00","19' +
+    '69-03-02 20:00:00","1969-03-02 21:00:00"]],["avg","float",[2.5,29.0,13.0,null,null,null,null,15.375,29.875,14.0,null,null,null,null,13.5,19.875,null,37.5,25.375,null,25.0,null,null,null,null,26.875,nu' +
+    'll,null,null,null,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]],["n","int",[5,2,5,0,0,0,0,2,-2,5,0,0,0,0,4,-1,0,-1,2,0,4,0,0,0,0,4,0,0,0,0,3,-1,6,3,2,8,8,5]],["seen","int",[1,1,1,0,0,0,0,1,1,1' +
+    ',0,0,0,0,1,1,0,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,1,1,1,1,1,1]],["rows","int",[1,1,1,0,0,0,0,1,1,1,0,0,0,0,1,1,0,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,1,1,1,1,1,1]]]',
+    '[["d","date",["1969-05-06 08:00:00","1969-05-06 09:00:00","1969-05-06 10:00:00","1969-05-06 11:00:00","1969-05-06 12:00:00","1969-05-06 13:00:00","1969-05-06 14:00:00","1969-05-06 15:00:00","1969-05-0' +
+    '6 16:00:00","1969-05-06 17:00:00","1969-05-06 18:00:00","1969-05-06 19:00:00","1969-05-06 20:00:00","1969-05-06 21:00:00","1969-05-06 22:00:00","1969-05-06 23:00:00","1969-05-07","1969-05-07 01:00:00"' +
+    ',"1969-05-07 02:00:00","1969-05-07 03:00:00","1969-05-07 04:00:00","1969-05-07 05:00:00","1969-05-07 06:00:00","1969-05-07 07:00:00","1969-05-07 08:00:00","1969-05-07 09:00:00","1969-05-07 10:00:00","' +
+    '1969-05-07 11:00:00","1969-05-07 12:00:00","1969-05-07 13:00:00","1969-05-07 14:00:00","1969-05-07 15:00:00","1969-05-07 16:00:00","1969-05-07 17:00:00","1969-05-07 18:00:00","1969-05-07 19:00:00","19' +
+    '69-05-07 20:00:00","1969-05-07 21:00:00","1969-05-07 22:00:00","1969-05-07 23:00:00","1969-05-08","1969-05-08 01:00:00","1969-05-08 02:00:00","1969-05-08 03:00:00","1969-05-08 04:00:00"]],["avg","floa' +
+    't",[2.5,null,30.375,null,null,null,null,null,null,39.25,null,20.375,null,null,16.25,null,null,15.625,null,null,20.125,null,null,null,null,null,null,6.5,null,null,null,null,null,null,null,32.125,null,n' +
+    'ull,null,19.125,null,5.375,10.25,null,20.375]],["n","int",[0,0,7,0,0,0,0,0,0,5,0,-4,0,0,8,7,0,3,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,3,0,0,8,0,1,4,0,-4]],["seen","int",[1,0,1,0,0,0,0,0,0,1,0,1,0,0,1,0,' +
+    '0,1,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1,0,1,1,0,1]],["rows","int",[1,0,1,0,0,0,0,0,0,1,0,1,0,0,1,1,0,1,0,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,1,0,0,1,0,1,1,0,1]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["1969-05-06 08:00:00","1969-05-06 09:00:00","1969-05-06 10:00:00","1969-05-06 11:00:00","1969-05-06 12:' +
+    '00:00","1969-05-06 13:00:00","1969-05-06 14:00:00","1969-05-06 15:00:00","1969-05-06 16:00:00","1969-05-06 17:00:00","1969-05-06 18:00:00","1969-05-06 19:00:00","1969-05-06 20:00:00","1969-05-06 21:00' +
+    ':00","1969-05-06 22:00:00","1969-05-06 23:00:00","1969-05-07","1969-05-07 01:00:00","1969-05-07 02:00:00","1969-05-07 03:00:00","1969-05-07 04:00:00","1969-05-07 05:00:00","1969-05-07 06:00:00","1969-' +
+    '05-07 07:00:00","1969-05-07 08:00:00","1969-05-07 09:00:00","1969-05-07 10:00:00","1969-05-07 11:00:00","1969-05-07 12:00:00","1969-05-07 13:00:00","1969-05-07 14:00:00","1969-05-07 15:00:00","1969-05' +
+    '-07 16:00:00","1969-05-07 17:00:00","1969-05-07 18:00:00","1969-05-07 19:00:00","1969-05-07 20:00:00","1969-05-07 21:00:00","1969-05-07 22:00:00","1969-05-07 23:00:00","1969-05-08","1969-05-08 01:00:0' +
+    '0","1969-05-08 02:00:00","1969-05-08 03:00:00","1969-05-08 04:00:00","1969-05-07 04:00:00","1969-05-07 05:00:00","1969-05-07 06:00:00","1969-05-07 07:00:00","1969-05-07 08:00:00","1969-05-07 09:00:00"' +
+    ',"1969-05-07 10:00:00","1969-05-07 11:00:00","1969-05-07 12:00:00","1969-05-07 13:00:00","1969-05-07 14:00:00","1969-05-07 15:00:00","1969-05-07 16:00:00","1969-05-07 17:00:00","1969-05-07 18:00:00","' +
+    '1969-05-07 19:00:00","1969-05-07 20:00:00","1969-05-07 21:00:00","1969-05-07 22:00:00","1969-05-07 23:00:00","1969-05-08","1969-05-08 01:00:00"]],["avg","float",[2.5,null,30.375,null,null,null,null,nu' +
+    'll,null,39.25,null,20.375,null,null,16.25,null,null,15.625,null,null,null,null,null,null,null,null,null,6.5,null,null,null,null,null,null,null,32.125,null,null,null,null,null,null,10.25,null,20.375,20' +
+    '.125,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19.125,null,5.375]],["n","int",[0,0,7,0,0,0,0,0,0,5,0,-4,0,0,8,7,0,3,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,' +
+    '3,0,0,0,0,0,4,0,-4,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,8,0,1]],["seen","int",[1,0,1,0,0,0,0,0,0,1,0,1,0,0,1,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,' +
+    '0,0,0,0,1,0,1]]]',
+    '[["d","date",["1969-03-01 07:00:00","1969-03-01 08:00:00","1969-03-01 09:00:00","1969-03-01 10:00:00","1969-03-01 11:00:00","1969-03-01 12:00:00","1969-03-01 13:00:00","1969-03-01 14:00:00","1969-03-0' +
+    '1 15:00:00","1969-03-01 16:00:00","1969-03-01 17:00:00","1969-03-01 18:00:00","1969-03-01 19:00:00","1969-03-01 20:00:00","1969-03-01 21:00:00","1969-03-01 22:00:00","1969-03-01 23:00:00","1969-03-02"' +
+    ',"1969-03-02 01:00:00","1969-03-02 02:00:00","1969-03-02 03:00:00","1969-03-02 04:00:00","1969-03-02 05:00:00","1969-03-02 06:00:00","1969-03-02 07:00:00","1969-03-02 08:00:00","1969-03-02 09:00:00","' +
+    '1969-03-02 10:00:00","1969-03-02 11:00:00","1969-03-02 12:00:00","1969-03-02 13:00:00","1969-03-02 14:00:00","1969-03-02 15:00:00","1969-03-02 16:00:00","1969-03-02 17:00:00","1969-03-02 18:00:00","19' +
+    '69-03-02 19:00:00","1969-03-02 20:00:00"]],["avg","float",[2.5,29.0,13.0,null,null,null,null,15.375,29.875,14.0,null,null,null,null,13.5,19.875,null,37.5,25.375,null,25.0,null,null,null,null,26.875,nu' +
+    'll,null,null,null,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]],["n","int",[5,2,5,0,0,0,0,2,-2,5,0,0,0,0,4,-1,0,-1,2,0,4,0,0,0,0,4,0,0,0,0,3,-1,6,3,2,8,8,5]],["seen","int",[1,1,1,0,0,0,0,1,1,1' +
+    ',0,0,0,0,1,1,0,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,1,1,1,1,1,1]],["rows","int",[1,1,1,0,0,0,0,1,1,1,0,0,0,0,1,1,0,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,1,1,1,1,1,1]]]',
+    '[["d","date",["2023-09-15 07:00:00","2023-09-15 08:00:00","2023-09-15 09:00:00","2023-09-15 10:00:00","2023-09-15 11:00:00"]],["avg","float",[2.5,21.09375,27.65277777777778,6.3125,10.1875]],["n","int"' +
+    ',[3,17,14,6,4]],["seen","int",[1,4,9,4,4]],["rows","int",[1,5,11,4,4]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q' +
+    '","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",["1969-03-01 07:00:00","1969-03-01 08:00:00","1969-03-01 09:00:00","1969-03-01 10:00:00","1969-03-01 11:00:00","' +
+    '1969-03-01 12:00:00","1969-03-01 13:00:00","1969-03-01 14:00:00","1969-03-01 15:00:00","1969-03-01 16:00:00","1969-03-01 17:00:00","1969-03-01 18:00:00","1969-03-01 19:00:00","1969-03-01 20:00:00","19' +
+    '69-03-01 21:00:00","1969-03-01 22:00:00","1969-03-01 23:00:00","1969-03-02","1969-03-02 01:00:00","1969-03-02 02:00:00","1969-03-02 03:00:00","1969-03-02 04:00:00","1969-03-02 05:00:00","1969-03-02 06' +
+    ':00:00","1969-03-02 07:00:00","1969-03-02 08:00:00","1969-03-02 09:00:00","1969-03-02 10:00:00","1969-03-02 11:00:00","1969-03-02 12:00:00","1969-03-02 13:00:00","1969-03-02 14:00:00","1969-03-02 15:0' +
+    '0:00","1969-03-02 16:00:00","1969-03-02 17:00:00","1969-03-01 15:00:00","1969-03-01 16:00:00","1969-03-01 17:00:00","1969-03-01 18:00:00","1969-03-01 19:00:00","1969-03-01 20:00:00","1969-03-01 21:00:' +
+    '00","1969-03-01 22:00:00","1969-03-01 23:00:00","1969-03-02","1969-03-02 01:00:00","1969-03-02 02:00:00","1969-03-02 03:00:00","1969-03-02 04:00:00","1969-03-02 05:00:00","1969-03-02 06:00:00","1969-0' +
+    '3-02 07:00:00","1969-03-02 08:00:00","1969-03-02 09:00:00","1969-03-02 10:00:00","1969-03-02 11:00:00","1969-03-02 12:00:00","1969-03-02 13:00:00","1969-03-02 14:00:00","1969-03-02 15:00:00","1969-03-' +
+    '02 16:00:00","1969-03-02 17:00:00","1969-03-02 18:00:00","1969-03-02 19:00:00","1969-03-02 20:00:00"]],["avg","float",[2.5,29.0,13.0,null,null,null,null,null,null,null,null,null,null,null,null,19.875,' +
+    'null,null,null,null,25.0,null,null,null,null,null,null,null,null,null,null,null,null,34.125,15.125,29.875,14.0,null,null,null,null,null,null,null,37.5,25.375,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,32.875,12.125,4.625,null,null,null,38.5,22.625]],["n","int",[5,2,5,0,0,0,0,0,0,0,0,0,0,0,0,-1,0,0,0,0,4,0,0,0,0,0,0,0,0,0,0,0,0,3,2,-2,5,0,0,0,0,0,0,0,-1,2,0,0,0,0,0,0,0,0,0,0,0,3,-1,6,0,' +
+    '0,0,8,5]],["seen","int",[1,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,1,1,1,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,1,1,1,0,0,0,1,1]]]',
+    '[["d","date",["2023-09-15 08:00:00","2023-09-15 09:00:00","2023-09-15 10:00:00","2023-09-15 11:00:00","2023-09-15 12:00:00"]],["avg","float",[2.5,21.09375,27.65277777777778,6.3125,10.1875]],["n","int"' +
+    ',[3,17,14,6,4]],["seen","int",[1,4,9,4,4]],["rows","int",[1,5,11,4,4]]]',
+    '[["d","date",["1969-03-01 08:00:00","1969-03-01 09:00:00","1969-03-01 10:00:00","1969-03-01 11:00:00","1969-03-01 12:00:00","1969-03-01 13:00:00","1969-03-01 14:00:00","1969-03-01 15:00:00","1969-03-0' +
+    '1 16:00:00","1969-03-01 17:00:00","1969-03-01 18:00:00","1969-03-01 19:00:00","1969-03-01 20:00:00","1969-03-01 21:00:00","1969-03-01 22:00:00","1969-03-01 23:00:00","1969-03-02","1969-03-02 01:00:00"' +
+    ',"1969-03-02 02:00:00","1969-03-02 03:00:00","1969-03-02 04:00:00","1969-03-02 05:00:00","1969-03-02 06:00:00","1969-03-02 07:00:00","1969-03-02 08:00:00","1969-03-02 09:00:00","1969-03-02 10:00:00","' +
+    '1969-03-02 11:00:00","1969-03-02 12:00:00","1969-03-02 13:00:00","1969-03-02 14:00:00","1969-03-02 15:00:00","1969-03-02 16:00:00","1969-03-02 17:00:00","1969-03-02 18:00:00","1969-03-02 19:00:00","19' +
+    '69-03-02 20:00:00","1969-03-02 21:00:00"]],["avg","float",[2.5,29.0,13.0,null,null,null,null,15.375,29.875,14.0,null,null,null,null,13.5,19.875,null,37.5,25.375,null,25.0,null,null,null,null,26.875,nu' +
+    'll,null,null,null,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]],["n","int",[5,2,5,0,0,0,0,2,-2,5,0,0,0,0,4,-1,0,-1,2,0,4,0,0,0,0,4,0,0,0,0,3,-1,6,3,2,8,8,5]],["seen","int",[1,1,1,0,0,0,0,1,1,1' +
+    ',0,0,0,0,1,1,0,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,1,1,1,1,1,1]],["rows","int",[1,1,1,0,0,0,0,1,1,1,0,0,0,0,1,1,0,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,1,1,1,1,1,1]]]',
+    '[["s","text",["p","p","p","p","p","q","q","q","q"]],["d","date",["2023-09-15 08:00:00","2023-09-15 09:00:00","2023-09-15 10:00:00","2023-09-15 11:00:00","2023-09-15 12:00:00","2023-09-15 09:00:00","20' +
+    '23-09-15 10:00:00","2023-09-15 11:00:00","2023-09-15 12:00:00"]],["avg","float",[2.5,24.5,28.395833333333332,8.5625,15.25,10.875,26.166666666666668,4.0625,5.125]],["n","int",[3,8,14,-7,6,9,0,13,-2]],[' +
+    '"seen","int",[1,3,6,2,2,1,3,2,2]]]',
+    '[["d","date",["1969-03-01 07:00:00","1969-03-01 08:00:00","1969-03-01 09:00:00","1969-03-01 10:00:00","1969-03-01 11:00:00","1969-03-01 12:00:00","1969-03-01 13:00:00","1969-03-01 14:00:00","1969-03-0' +
+    '1 15:00:00","1969-03-01 16:00:00","1969-03-01 17:00:00","1969-03-01 18:00:00","1969-03-01 19:00:00","1969-03-01 20:00:00","1969-03-01 21:00:00","1969-03-01 22:00:00","1969-03-01 23:00:00","1969-03-02"' +
+    ',"1969-03-02 01:00:00","1969-03-02 02:00:00","1969-03-02 03:00:00","1969-03-02 04:00:00","1969-03-02 05:00:00","1969-03-02 06:00:00","1969-03-02 07:00:00","1969-03-02 08:00:00","1969-03-02 09:00:00","' +
+    '1969-03-02 10:00:00","1969-03-02 11:00:00","1969-03-02 12:00:00","1969-03-02 13:00:00","1969-03-02 14:00:00","1969-03-02 15:00:00","1969-03-02 16:00:00","1969-03-02 17:00:00","1969-03-02 18:00:00","19' +
+    '69-03-02 19:00:00","1969-03-02 20:00:00"]],["open","float",[2.5,29.0,13.0,null,null,null,null,15.375,29.875,14.0,null,null,null,null,13.5,19.875,null,37.5,25.375,null,25.0,null,null,null,null,26.875,n' +
+    'ull,null,null,null,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]],["high","float",[2.5,29.0,13.0,null,null,null,null,15.375,29.875,14.0,null,null,null,null,13.5,19.875,null,37.5,25.375,null,25.' +
+    '0,null,null,null,null,26.875,null,null,null,null,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]],["low","float",[2.5,29.0,13.0,null,null,null,null,15.375,29.875,14.0,null,null,null,null,13.5,19.' +
+    '875,null,37.5,25.375,null,25.0,null,null,null,null,26.875,null,null,null,null,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]],["close","float",[2.5,29.0,13.0,null,null,null,null,15.375,29.875,14' +
+    '.0,null,null,null,null,13.5,19.875,null,37.5,25.375,null,25.0,null,null,null,null,26.875,null,null,null,null,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]]]',
+    '[["d","date",["1999-11-08 07:00:00","1999-11-08 08:00:00","1999-11-08 09:00:00","1999-11-08 10:00:00","1999-11-08 11:00:00","1999-11-08 12:00:00","1999-11-08 13:00:00"]],["open","float",[2.5,32.375,34' +
+    '.375,25.625,28.75,5.75,11.625]],["high","float",[2.5,32.375,34.375,25.625,28.75,30.625,11.625]],["low","float",[2.5,25.875,34.375,12.5,28.75,5.75,11.625]],["close","float",[2.5,25.875,34.375,20.625,28' +
+    '.75,30.625,11.625]]]',
+    '[["d","date",["1969-03-01 07:30:00","1969-03-01 09:00:00","1969-03-01 10:30:00","1969-03-01 12:00:00","1969-03-01 13:30:00","1969-03-01 15:00:00","1969-03-01 16:30:00","1969-03-01 18:00:00","1969-03-0' +
+    '1 19:30:00","1969-03-01 21:00:00","1969-03-01 22:30:00","1969-03-02","1969-03-02 01:30:00","1969-03-02 03:00:00","1969-03-02 04:30:00","1969-03-02 06:00:00","1969-03-02 07:30:00","1969-03-02 09:00:00"' +
+    ',"1969-03-02 10:30:00","1969-03-02 12:00:00","1969-03-02 13:30:00","1969-03-02 15:00:00","1969-03-02 16:30:00","1969-03-02 18:00:00","1969-03-02 19:30:00"]],["avg","float",[15.75,13.0,null,null,15.375' +
+    ',29.875,14.0,null,null,13.5,19.875,37.5,25.375,25.0,null,null,26.875,null,null,null,22.5,4.625,24.625,25.25,30.5625]],["n","int",[7,5,0,0,2,-2,5,0,0,4,-1,-1,2,4,0,0,4,0,0,0,2,6,5,8,13]],["seen","int",' +
+    '[2,1,0,0,1,1,1,0,0,1,1,1,1,1,0,0,1,0,0,0,2,1,2,1,2]],["rows","int",[2,1,0,0,1,1,1,0,0,1,1,1,1,1,0,0,1,0,0,0,2,1,2,1,2]]]',
+    '[["d","date",["2023-09-15 07:30:00","2023-09-15 09:00:00","2023-09-15 10:30:00"]],["avg","float",[17.375,22.6875,8.525]],["n","int",[20,24,0]],["seen","int",[5,12,5]],["rows","int",[6,14,5]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",' +
+    '["1969-03-01 07:30:00","1969-03-01 09:00:00","1969-03-01 10:30:00","1969-03-01 12:00:00","1969-03-01 13:30:00","1969-03-01 15:00:00","1969-03-01 16:30:00","1969-03-01 18:00:00","1969-03-01 19:30:00","' +
+    '1969-03-01 21:00:00","1969-03-01 22:30:00","1969-03-02","1969-03-02 01:30:00","1969-03-02 03:00:00","1969-03-02 04:30:00","1969-03-02 06:00:00","1969-03-02 07:30:00","1969-03-02 09:00:00","1969-03-02 ' +
+    '10:30:00","1969-03-02 12:00:00","1969-03-02 13:30:00","1969-03-02 15:00:00","1969-03-02 16:30:00","1969-03-01 15:00:00","1969-03-01 16:30:00","1969-03-01 18:00:00","1969-03-01 19:30:00","1969-03-01 21' +
+    ':00:00","1969-03-01 22:30:00","1969-03-02","1969-03-02 01:30:00","1969-03-02 03:00:00","1969-03-02 04:30:00","1969-03-02 06:00:00","1969-03-02 07:30:00","1969-03-02 09:00:00","1969-03-02 10:30:00","19' +
+    '69-03-02 12:00:00","1969-03-02 13:30:00","1969-03-02 15:00:00","1969-03-02 16:30:00","1969-03-02 18:00:00","1969-03-02 19:30:00"]],["avg","float",[15.75,13.0,null,null,null,null,null,null,null,null,19' +
+    '.875,null,null,25.0,null,null,null,null,null,null,null,null,24.625,29.875,14.0,null,null,null,null,37.5,25.375,null,null,null,null,null,null,null,22.5,4.625,null,null,30.5625]],["n","int",[7,5,0,0,0,0' +
+    ',0,0,0,0,-1,0,0,4,0,0,0,0,0,0,0,0,5,-2,5,0,0,0,0,-1,2,0,0,0,0,0,0,0,2,6,0,0,13]],["seen","int",[2,1,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,2,1,1,0,0,0,0,1,1,0,0,0,0,0,0,0,2,1,0,0,2]]]',
+    '[["d","date",["1999-11-08 09:00:00","1999-11-08 10:30:00","1999-11-08 12:00:00","1999-11-08 13:30:00"]],["avg","float",[20.25,30.0,20.625,16.0]],["n","int",[16,10,-2,16]],["seen","int",[3,2,3,3]],["ro' +
+    'ws","int",[3,4,4,3]]]',
+    '[["d","date",["2023-09-15 09:00:00","2023-09-15 10:30:00","2023-09-15 12:00:00"]],["avg","float",[17.375,22.6875,8.525]],["n","int",[20,24,0]],["seen","int",[5,12,5]],["rows","int",[6,14,5]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",' +
+    '["1969-03-01 09:00:00","1969-03-01 10:30:00","1969-03-01 12:00:00","1969-03-01 13:30:00","1969-03-01 15:00:00","1969-03-01 16:30:00","1969-03-01 18:00:00","1969-03-01 19:30:00","1969-03-01 21:00:00","' +
+    '1969-03-01 22:30:00","1969-03-02","1969-03-02 01:30:00","1969-03-02 03:00:00","1969-03-02 04:30:00","1969-03-02 06:00:00","1969-03-02 07:30:00","1969-03-02 09:00:00","1969-03-02 10:30:00","1969-03-02 ' +
+    '12:00:00","1969-03-02 13:30:00","1969-03-02 15:00:00","1969-03-02 16:30:00","1969-03-02 18:00:00","1969-03-01 16:30:00","1969-03-01 18:00:00","1969-03-01 19:30:00","1969-03-01 21:00:00","1969-03-01 22' +
+    ':30:00","1969-03-02","1969-03-02 01:30:00","1969-03-02 03:00:00","1969-03-02 04:30:00","1969-03-02 06:00:00","1969-03-02 07:30:00","1969-03-02 09:00:00","1969-03-02 10:30:00","1969-03-02 12:00:00","19' +
+    '69-03-02 13:30:00","1969-03-02 15:00:00","1969-03-02 16:30:00","1969-03-02 18:00:00","1969-03-02 19:30:00","1969-03-02 21:00:00"]],["avg","float",[15.75,13.0,null,null,null,null,null,null,null,null,19' +
+    '.875,null,null,25.0,null,null,null,null,null,null,null,null,24.625,29.875,14.0,null,null,null,null,37.5,25.375,null,null,null,null,null,null,null,22.5,4.625,null,null,30.5625]],["n","int",[7,5,0,0,0,0' +
+    ',0,0,0,0,-1,0,0,4,0,0,0,0,0,0,0,0,5,-2,5,0,0,0,0,-1,2,0,0,0,0,0,0,0,2,6,0,0,13]],["seen","int",[2,1,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,2,1,1,0,0,0,0,1,1,0,0,0,0,0,0,0,2,1,0,0,2]]]',
+    '[["d","date",["1969-05-06 07:30:00","1969-05-06 09:00:00","1969-05-06 10:30:00","1969-05-06 12:00:00","1969-05-06 13:30:00","1969-05-06 15:00:00","1969-05-06 16:30:00","1969-05-06 18:00:00","1969-05-0' +
+    '6 19:30:00","1969-05-06 21:00:00","1969-05-06 22:30:00","1969-05-07","1969-05-07 01:30:00","1969-05-07 03:00:00","1969-05-07 04:30:00","1969-05-07 06:00:00","1969-05-07 07:30:00","1969-05-07 09:00:00"' +
+    ',"1969-05-07 10:30:00","1969-05-07 12:00:00","1969-05-07 13:30:00","1969-05-07 15:00:00","1969-05-07 16:30:00","1969-05-07 18:00:00","1969-05-07 19:30:00","1969-05-07 21:00:00","1969-05-07 22:30:00","' +
+    '1969-05-08","1969-05-08 01:30:00","1969-05-08 03:00:00"]],["avg","float",[2.5,30.375,null,null,null,null,39.25,20.375,null,16.25,null,15.625,null,20.125,null,null,null,null,6.5,null,null,null,null,32.' +
+    '125,null,null,19.125,5.375,10.25,20.375]],["n","int",[0,7,0,0,0,0,5,-4,0,8,7,3,0,6,0,0,0,0,0,0,0,0,0,3,3,0,8,1,4,-4]],["seen","int",[1,1,0,0,0,0,1,1,0,1,0,1,0,1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,1,1]],["row' +
+    's","int",[1,1,0,0,0,0,1,1,0,1,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,0,1,1,1,1]]]',
+    '[["d","date",["1969-03-01 07:30:00","1969-03-01 09:00:00","1969-03-01 10:30:00","1969-03-01 12:00:00","1969-03-01 13:30:00","1969-03-01 15:00:00","1969-03-01 16:30:00","1969-03-01 18:00:00","1969-03-0' +
+    '1 19:30:00","1969-03-01 21:00:00","1969-03-01 22:30:00","1969-03-02","1969-03-02 01:30:00","1969-03-02 03:00:00","1969-03-02 04:30:00","1969-03-02 06:00:00","1969-03-02 07:30:00","1969-03-02 09:00:00"' +
+    ',"1969-03-02 10:30:00","1969-03-02 12:00:00","1969-03-02 13:30:00","1969-03-02 15:00:00","1969-03-02 16:30:00","1969-03-02 18:00:00","1969-03-02 19:30:00"]],["avg","float",[15.75,13.0,null,null,15.375' +
+    ',29.875,14.0,null,null,13.5,19.875,37.5,25.375,25.0,null,null,26.875,null,null,null,22.5,4.625,24.625,25.25,30.5625]],["n","int",[7,5,0,0,2,-2,5,0,0,4,-1,-1,2,4,0,0,4,0,0,0,2,6,5,8,13]],["seen","int",' +
+    '[2,1,0,0,1,1,1,0,0,1,1,1,1,1,0,0,1,0,0,0,2,1,2,1,2]],["rows","int",[2,1,0,0,1,1,1,0,0,1,1,1,1,1,0,0,1,0,0,0,2,1,2,1,2]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-24 22:30:00"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]]]',
+    '[["d","date",["1969-05-06 09:00:00","1969-05-06 10:30:00","1969-05-06 12:00:00","1969-05-06 13:30:00","1969-05-06 15:00:00","1969-05-06 16:30:00","1969-05-06 18:00:00","1969-05-06 19:30:00","1969-05-0' +
+    '6 21:00:00","1969-05-06 22:30:00","1969-05-07","1969-05-07 01:30:00","1969-05-07 03:00:00","1969-05-07 04:30:00","1969-05-07 06:00:00","1969-05-07 07:30:00","1969-05-07 09:00:00","1969-05-07 10:30:00"' +
+    ',"1969-05-07 12:00:00","1969-05-07 13:30:00","1969-05-07 15:00:00","1969-05-07 16:30:00","1969-05-07 18:00:00","1969-05-07 19:30:00","1969-05-07 21:00:00","1969-05-07 22:30:00","1969-05-08","1969-05-0' +
+    '8 01:30:00","1969-05-08 03:00:00","1969-05-08 04:30:00"]],["avg","float",[2.5,30.375,null,null,null,null,39.25,20.375,null,16.25,null,15.625,null,20.125,null,null,null,null,6.5,null,null,null,null,32.' +
+    '125,null,null,19.125,5.375,10.25,20.375]],["n","int",[0,7,0,0,0,0,5,-4,0,8,7,3,0,6,0,0,0,0,0,0,0,0,0,3,3,0,8,1,4,-4]],["seen","int",[1,1,0,0,0,0,1,1,0,1,0,1,0,1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,1,1]],["row' +
+    's","int",[1,1,0,0,0,0,1,1,0,1,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,0,1,1,1,1]]]',
+    '[["d","date",["2023-09-15 09:00:00","2023-09-15 10:30:00","2023-09-15 12:00:00"]],["avg","float",[17.375,22.6875,8.525]],["n","int",[20,24,0]],["seen","int",[5,12,5]],["rows","int",[6,14,5]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q","q"]],["d","date",' +
+    '["1969-03-01 09:00:00","1969-03-01 10:30:00","1969-03-01 12:00:00","1969-03-01 13:30:00","1969-03-01 15:00:00","1969-03-01 16:30:00","1969-03-01 18:00:00","1969-03-01 19:30:00","1969-03-01 21:00:00","' +
+    '1969-03-01 22:30:00","1969-03-02","1969-03-02 01:30:00","1969-03-02 03:00:00","1969-03-02 04:30:00","1969-03-02 06:00:00","1969-03-02 07:30:00","1969-03-02 09:00:00","1969-03-02 10:30:00","1969-03-02 ' +
+    '12:00:00","1969-03-02 13:30:00","1969-03-02 15:00:00","1969-03-02 16:30:00","1969-03-02 18:00:00","1969-03-01 16:30:00","1969-03-01 18:00:00","1969-03-01 19:30:00","1969-03-01 21:00:00","1969-03-01 22' +
+    ':30:00","1969-03-02","1969-03-02 01:30:00","1969-03-02 03:00:00","1969-03-02 04:30:00","1969-03-02 06:00:00","1969-03-02 07:30:00","1969-03-02 09:00:00","1969-03-02 10:30:00","1969-03-02 12:00:00","19' +
+    '69-03-02 13:30:00","1969-03-02 15:00:00","1969-03-02 16:30:00","1969-03-02 18:00:00","1969-03-02 19:30:00","1969-03-02 21:00:00"]],["avg","float",[15.75,13.0,null,null,null,null,null,null,null,null,19' +
+    '.875,null,null,25.0,null,null,null,null,null,null,null,null,24.625,29.875,14.0,null,null,null,null,37.5,25.375,null,null,null,null,null,null,null,22.5,4.625,null,null,30.5625]],["n","int",[7,5,0,0,0,0' +
+    ',0,0,0,0,-1,0,0,4,0,0,0,0,0,0,0,0,5,-2,5,0,0,0,0,-1,2,0,0,0,0,0,0,0,2,6,0,0,13]],["seen","int",[2,1,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,0,0,0,0,0,2,1,1,0,0,0,0,1,1,0,0,0,0,0,0,0,2,1,0,0,2]]]',
+    '[["d","date",["1969-05-06 07:30:00","1969-05-06 09:00:00","1969-05-06 10:30:00","1969-05-06 12:00:00","1969-05-06 13:30:00","1969-05-06 15:00:00","1969-05-06 16:30:00","1969-05-06 18:00:00","1969-05-0' +
+    '6 19:30:00","1969-05-06 21:00:00","1969-05-06 22:30:00","1969-05-07","1969-05-07 01:30:00","1969-05-07 03:00:00","1969-05-07 04:30:00","1969-05-07 06:00:00","1969-05-07 07:30:00","1969-05-07 09:00:00"' +
+    ',"1969-05-07 10:30:00","1969-05-07 12:00:00","1969-05-07 13:30:00","1969-05-07 15:00:00","1969-05-07 16:30:00","1969-05-07 18:00:00","1969-05-07 19:30:00","1969-05-07 21:00:00","1969-05-07 22:30:00","' +
+    '1969-05-08","1969-05-08 01:30:00","1969-05-08 03:00:00"]],["avg","float",[2.5,30.375,null,null,null,null,39.25,20.375,null,16.25,null,15.625,null,20.125,null,null,null,null,6.5,null,null,null,null,32.' +
+    '125,null,null,19.125,5.375,10.25,20.375]],["n","int",[0,7,0,0,0,0,5,-4,0,8,7,3,0,6,0,0,0,0,0,0,0,0,0,3,3,0,8,1,4,-4]],["seen","int",[1,1,0,0,0,0,1,1,0,1,0,1,0,1,0,0,0,0,1,0,0,0,0,1,0,0,1,1,1,1]],["row' +
+    's","int",[1,1,0,0,0,0,1,1,0,1,1,1,0,1,0,0,0,0,1,0,0,0,0,1,1,0,1,1,1,1]]]',
+    '[["d","date",["1999-11-08 07:30:00","1999-11-08 09:00:00","1999-11-08 10:30:00","1999-11-08 12:00:00"]],["avg","float",[20.25,30.0,20.625,16.0]],["n","int",[16,10,-2,16]],["seen","int",[3,2,3,3]],["ro' +
+    'ws","int",[3,4,4,3]]]',
+    '[["s","text",["p","p","p","q","q","q"]],["d","date",["2023-09-15 07:30:00","2023-09-15 09:00:00","2023-09-15 10:30:00","2023-09-15 07:30:00","2023-09-15 09:00:00","2023-09-15 10:30:00"]],["avg","float' +
+    '",[19.0,26.517857142857142,10.791666666666666,10.875,17.325,5.125]],["n","int",[11,11,2,9,13,-2]],["seen","int",[4,7,3,1,5,2]]]',
+    '[["d","date",["1999-11-08 09:00:00","1999-11-08 10:30:00","1999-11-08 12:00:00","1999-11-08 13:30:00"]],["avg","float",[20.25,30.0,20.625,16.0]],["n","int",[16,10,-2,16]],["seen","int",[3,2,3,3]],["ro' +
+    'ws","int",[3,4,4,3]]]',
+    '[["d","date",["2000-05-25 01:30:00"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["s","text",["p","p","p","q","q","q"]],["d","date",["2023-09-15 09:00:00","2023-09-15 10:30:00","2023-09-15 12:00:00","2023-09-15 09:00:00","2023-09-15 10:30:00","2023-09-15 12:00:00"]],["avg","float' +
+    '",[19.0,26.517857142857142,10.791666666666666,10.875,17.325,5.125]],["n","int",[11,11,2,9,13,-2]],["seen","int",[4,7,3,1,5,2]]]',
+    '[["d","date",["1969-03-01 07:30:00","1969-03-01 09:00:00","1969-03-01 10:30:00","1969-03-01 12:00:00","1969-03-01 13:30:00","1969-03-01 15:00:00","1969-03-01 16:30:00","1969-03-01 18:00:00","1969-03-0' +
+    '1 19:30:00","1969-03-01 21:00:00","1969-03-01 22:30:00","1969-03-02","1969-03-02 01:30:00","1969-03-02 03:00:00","1969-03-02 04:30:00","1969-03-02 06:00:00","1969-03-02 07:30:00","1969-03-02 09:00:00"' +
+    ',"1969-03-02 10:30:00","1969-03-02 12:00:00","1969-03-02 13:30:00","1969-03-02 15:00:00","1969-03-02 16:30:00","1969-03-02 18:00:00","1969-03-02 19:30:00"]],["open","float",[2.5,13.0,null,null,15.375,' +
+    '29.875,14.0,null,null,13.5,19.875,37.5,25.375,25.0,null,null,26.875,null,null,null,32.875,4.625,34.125,25.25,38.5]],["high","float",[29.0,13.0,null,null,15.375,29.875,14.0,null,null,13.5,19.875,37.5,2' +
+    '5.375,25.0,null,null,26.875,null,null,null,32.875,4.625,34.125,25.25,38.5]],["low","float",[2.5,13.0,null,null,15.375,29.875,14.0,null,null,13.5,19.875,37.5,25.375,25.0,null,null,26.875,null,null,null' +
+    ',12.125,4.625,15.125,25.25,22.625]],["close","float",[29.0,13.0,null,null,15.375,29.875,14.0,null,null,13.5,19.875,37.5,25.375,25.0,null,null,26.875,null,null,null,12.125,4.625,15.125,25.25,22.625]]]',
+    '[["d","date",["1999-11-08 07:30:00","1999-11-08 09:00:00","1999-11-08 10:30:00","1999-11-08 12:00:00"]],["open","float",[2.5,34.375,12.5,5.75]],["high","float",[32.375,34.375,28.75,30.625]],["low","fl' +
+    'oat",[2.5,25.625,12.5,5.75]],["close","float",[25.875,25.625,28.75,11.625]]]',
+    '[["d","date",["1969-03-01 07:00:00","1969-03-01 14:00:00","1969-03-01 21:00:00","1969-03-02 04:00:00","1969-03-02 11:00:00","1969-03-02 18:00:00"]],["avg","float",[14.833333333333334,19.75,24.25,26.87' +
+    '5,19.775,28.791666666666668]],["n","int",[12,5,8,4,13,21]],["seen","int",[3,3,5,1,5,3]],["rows","int",[3,3,5,1,5,3]]]',
+    '[["d","date",["1969-05-06 07:00:00","1969-05-06 14:00:00","1969-05-06 21:00:00","1969-05-07 04:00:00","1969-05-07 11:00:00","1969-05-07 18:00:00","1969-05-08 01:00:00"]],["avg","float",[16.4375,29.812' +
+    '5,17.333333333333332,6.5,null,18.875,15.3125]],["n","int",[7,1,24,0,0,15,0]],["seen","int",[2,2,3,1,0,3,2]],["rows","int",[2,2,4,1,0,4,2]]]',
+    '[["s","text",["p","q"]],["d","date",["1999-11-08 07:00:00","1999-11-08 07:00:00"]],["avg","float",[21.4375,20.4]],["n","int",[24,18]],["seen","int",[6,5]]]',
+    '[["d","date",["2000-05-25 07:00:00"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["d","date",["2023-09-15 14:00:00"]],["avg","float",[18.261363636363637]],["n","int",[44]],["seen","int",[22]],["rows","int",[25]]]',
+    '[["s","text",["p","q"]],["d","date",["1999-11-08 14:00:00","1999-11-08 14:00:00"]],["avg","float",[21.4375,20.4]],["n","int",[24,18]],["seen","int",[6,5]]]',
+    '[["d","date",["2023-09-15 07:00:00"]],["avg","float",[18.261363636363637]],["n","int",[44]],["seen","int",[22]],["rows","int",[25]]]',
+    '[["d","date",["1969-05-06 07:00:00","1969-05-06 14:00:00","1969-05-06 21:00:00","1969-05-07 04:00:00","1969-05-07 11:00:00","1969-05-07 18:00:00","1969-05-08 01:00:00"]],["avg","float",[16.4375,29.812' +
+    '5,17.333333333333332,6.5,null,18.875,15.3125]],["n","int",[7,1,24,0,0,15,0]],["seen","int",[2,2,3,1,0,3,2]],["rows","int",[2,2,4,1,0,4,2]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-24 17:00:00"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]]]',
+    '[["d","date",["1969-05-06 14:00:00","1969-05-06 21:00:00","1969-05-07 04:00:00","1969-05-07 11:00:00","1969-05-07 18:00:00","1969-05-08 01:00:00","1969-05-08 08:00:00"]],["avg","float",[16.4375,29.812' +
+    '5,17.333333333333332,6.5,null,18.875,15.3125]],["n","int",[7,1,24,0,0,15,0]],["seen","int",[2,2,3,1,0,3,2]],["rows","int",[2,2,4,1,0,4,2]]]',
+    '[["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]]]',
+    '[["d","date",["2023-09-15 07:00:00"]],["avg","float",[18.261363636363637]],["n","int",[44]],["seen","int",[22]],["rows","int",[25]]]',
+    '[["d","date",["1999-11-08 07:00:00"]],["avg","float",[20.96590909090909]],["n","int",[40]],["seen","int",[11]],["rows","int",[14]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]]]',
+    '[["d","date",["2000-05-25 07:00:00"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["d","date",["1969-05-06 14:00:00","1969-05-06 21:00:00","1969-05-07 04:00:00","1969-05-07 11:00:00","1969-05-07 18:00:00","1969-05-08 01:00:00","1969-05-08 08:00:00"]],["avg","float",[16.4375,29.812' +
+    '5,17.333333333333332,6.5,null,18.875,15.3125]],["n","int",[7,1,24,0,0,15,0]],["seen","int",[2,2,3,1,0,3,2]],["rows","int",[2,2,4,1,0,4,2]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-25 07:00:00"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]]]',
+    '[["d","date",["1969-03-01 07:00:00","1969-03-01 14:00:00","1969-03-01 21:00:00","1969-03-02 04:00:00","1969-03-02 11:00:00","1969-03-02 18:00:00"]],["open","float",[2.5,15.375,13.5,26.875,32.875,25.25' +
+    ']],["high","float",[29.0,29.875,37.5,26.875,34.125,38.5]],["low","float",[2.5,14.0,13.5,26.875,4.625,22.625]],["close","float",[13.0,14.0,25.0,26.875,15.125,22.625]]]',
+    '[["d","date",["2000-05-25"]],["open","float",[2.5]],["high","float",[2.5]],["low","float",[2.5]],["close","float",[2.5]]]',
+    '[["d","date",["1999-11-08"]],["avg","float",[20.96590909090909]],["n","int",[40]],["seen","int",[11]],["rows","int",[14]]]',
+    '[["d","date",["2023-09-15"]],["avg","float",[18.261363636363637]],["n","int",[44]],["seen","int",[22]],["rows","int",[25]]]',
+    '[["s","text",["p","p","q","q"]],["d","date",["1969-03-01","1969-03-02","1969-03-01","1969-03-02"]],["avg","float",[16.09375,24.75,21.9375,24.803571428571427]],["n","int",[11,9,3,22]],["seen","int",[4,' +
+    '3,2,7]]]',
+    '[["d","date",["2023-09-16"]],["avg","float",[18.261363636363637]],["n","int",[44]],["seen","int",[22]],["rows","int",[25]]]',
+    '[["d","date",["1969-05-07","1969-05-08","1969-05-09"]],["avg","float",[21.75,18.7,12.0]],["n","int",[23,23,1]],["seen","int",[5,5,3]],["rows","int",[6,6,3]]]',
+    '[["s","text",["p","p","q","q"]],["d","date",["1969-03-02","1969-03-03","1969-03-02","1969-03-03"]],["avg","float",[16.09375,24.75,21.9375,24.803571428571427]],["n","int",[11,9,3,22]],["seen","int",[4,' +
+    '3,2,7]]]',
+    '[["d","date",["2000-05-24"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["d","date",["1999-11-08"]],["avg","float",[20.96590909090909]],["n","int",[40]],["seen","int",[11]],["rows","int",[14]]]',
+    '[["s","text",["p","p","q","q"]],["d","date",["1969-03-01","1969-03-02","1969-03-01","1969-03-02"]],["avg","float",[16.09375,24.75,21.9375,24.803571428571427]],["n","int",[11,9,3,22]],["seen","int",[4,' +
+    '3,2,7]]]',
+    '[["d","date",["1969-05-07","1969-05-08","1969-05-09"]],["avg","float",[21.75,18.7,12.0]],["n","int",[23,23,1]],["seen","int",[5,5,3]],["rows","int",[6,6,3]]]',
+    '[["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["s","text",["p","q"]],["d","date",["2023-09-16","2023-09-16"]],["avg","float",[21.0,13.46875]],["n","int",[24,20]],["seen","int",[14,8]]]',
+    '[["d","date",["1969-05-06","1969-05-07","1969-05-08"]],["avg","float",[21.75,18.7,12.0]],["n","int",[23,23,1]],["seen","int",[5,5,3]],["rows","int",[6,6,3]]]',
+    '[["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["s","text",["p","q"]],["d","date",["1999-11-08","1999-11-08"]],["avg","float",[21.4375,20.4]],["n","int",[24,18]],["seen","int",[6,5]]]',
+    '[["d","date",["2000-05-26"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["d","date",["1969-05-07","1969-05-08","1969-05-09"]],["avg","float",[21.75,18.7,12.0]],["n","int",[23,23,1]],["seen","int",[5,5,3]],["rows","int",[6,6,3]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-26"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]]]',
+    '[["d","date",["1999-11-08"]],["open","float",[2.5]],["high","float",[34.375]],["low","float",[2.5]],["close","float",[11.625]]]',
+    '[["d","date",["2023-09-15"]],["open","float",[2.5]],["high","float",[38.0]],["low","float",[1.875]],["close","float",[2.875]]]',
+    '[["d","date",["2023-09-15 07:30:00","2023-09-15 08:15:00","2023-09-15 09:00:00","2023-09-15 09:45:00","2023-09-15 10:30:00","2023-09-15 11:15:00"]],["avg","float",[2.5,21.09375,28.232142857142858,14.9' +
+    '25,14.75,4.375]],["n","int",[3,17,17,7,1,-1]],["seen","int",[1,4,7,5,2,3]],["rows","int",[1,5,9,5,2,3]]]',
+    '[["d","date",["1969-03-01 07:30:00","1969-03-01 08:15:00","1969-03-01 09:00:00","1969-03-01 09:45:00","1969-03-01 10:30:00","1969-03-01 11:15:00","1969-03-01 12:00:00","1969-03-01 12:45:00","1969-03-0' +
+    '1 13:30:00","1969-03-01 14:15:00","1969-03-01 15:00:00","1969-03-01 15:45:00","1969-03-01 16:30:00","1969-03-01 17:15:00","1969-03-01 18:00:00","1969-03-01 18:45:00","1969-03-01 19:30:00","1969-03-01 ' +
+    '20:15:00","1969-03-01 21:00:00","1969-03-01 21:45:00","1969-03-01 22:30:00","1969-03-01 23:15:00","1969-03-02","1969-03-02 00:45:00","1969-03-02 01:30:00","1969-03-02 02:15:00","1969-03-02 03:00:00","' +
+    '1969-03-02 03:45:00","1969-03-02 04:30:00","1969-03-02 05:15:00","1969-03-02 06:00:00","1969-03-02 06:45:00","1969-03-02 07:30:00","1969-03-02 08:15:00","1969-03-02 09:00:00","1969-03-02 09:45:00","19' +
+    '69-03-02 10:30:00","1969-03-02 11:15:00","1969-03-02 12:00:00","1969-03-02 12:45:00","1969-03-02 13:30:00","1969-03-02 14:15:00","1969-03-02 15:00:00","1969-03-02 15:45:00","1969-03-02 16:30:00","1969' +
+    '-03-02 17:15:00","1969-03-02 18:00:00","1969-03-02 18:45:00","1969-03-02 19:30:00","1969-03-02 20:15:00"]],["avg","float",[2.5,29.0,13.0,null,null,null,null,null,null,15.375,29.875,null,14.0,null,null' +
+    ',null,null,null,13.5,null,19.875,null,37.5,null,25.375,null,25.0,null,null,null,null,null,null,26.875,null,null,null,null,null,null,32.875,12.125,4.625,null,34.125,15.125,25.25,null,38.5,22.625]],["n"' +
+    ',"int",[5,2,5,0,0,0,0,0,0,2,-2,0,5,0,0,0,0,0,4,0,-1,0,-1,0,2,0,4,0,0,0,0,0,0,4,0,0,0,0,0,0,3,-1,6,0,3,2,8,0,8,5]],["seen","int",[1,1,1,0,0,0,0,0,0,1,1,0,1,0,0,0,0,0,1,0,1,0,1,0,1,0,1,0,0,0,0,0,0,1,0,0' +
+    ',0,0,0,0,1,1,1,0,1,1,1,0,1,1]],["rows","int",[1,1,1,0,0,0,0,0,0,1,1,0,1,0,0,0,0,0,1,0,1,0,1,0,1,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,1,1,1,0,1,1,1,0,1,1]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","q","q","q","q","q"]],["d","date",["1999-11-08 07:30:00","1999-11-08 08:15:00","1999-11-08 09:00:00","1999-11-08 09:45:00","1999-11-08 10:30:00","1999-11-' +
+    '08 11:15:00","1999-11-08 12:00:00","1999-11-08 12:45:00","1999-11-08 09:00:00","1999-11-08 09:45:00","1999-11-08 10:30:00","1999-11-08 11:15:00","1999-11-08 12:00:00"]],["avg","float",[17.4375,25.875,' +
+    'null,25.625,null,null,30.625,11.625,34.375,null,20.625,null,5.75]],["n","int",[11,5,0,-1,0,0,5,4,7,6,1,-3,7]],["seen","int",[2,1,0,1,0,0,1,1,1,0,3,0,1]]]',
+    '[["d","date",["1969-05-06 08:15:00","1969-05-06 09:00:00","1969-05-06 09:45:00","1969-05-06 10:30:00","1969-05-06 11:15:00","1969-05-06 12:00:00","1969-05-06 12:45:00","1969-05-06 13:30:00","1969-05-0' +
+    '6 14:15:00","1969-05-06 15:00:00","1969-05-06 15:45:00","1969-05-06 16:30:00","1969-05-06 17:15:00","1969-05-06 18:00:00","1969-05-06 18:45:00","1969-05-06 19:30:00","1969-05-06 20:15:00","1969-05-06 ' +
+    '21:00:00","1969-05-06 21:45:00","1969-05-06 22:30:00","1969-05-06 23:15:00","1969-05-07","1969-05-07 00:45:00","1969-05-07 01:30:00","1969-05-07 02:15:00","1969-05-07 03:00:00","1969-05-07 03:45:00","' +
+    '1969-05-07 04:30:00","1969-05-07 05:15:00","1969-05-07 06:00:00","1969-05-07 06:45:00","1969-05-07 07:30:00","1969-05-07 08:15:00","1969-05-07 09:00:00","1969-05-07 09:45:00","1969-05-07 10:30:00","19' +
+    '69-05-07 11:15:00","1969-05-07 12:00:00","1969-05-07 12:45:00","1969-05-07 13:30:00","1969-05-07 14:15:00","1969-05-07 15:00:00","1969-05-07 15:45:00","1969-05-07 16:30:00","1969-05-07 17:15:00","1969' +
+    '-05-07 18:00:00","1969-05-07 18:45:00","1969-05-07 19:30:00","1969-05-07 20:15:00","1969-05-07 21:00:00","1969-05-07 21:45:00","1969-05-07 22:30:00","1969-05-07 23:15:00","1969-05-08","1969-05-08 00:4' +
+    '5:00","1969-05-08 01:30:00","1969-05-08 02:15:00","1969-05-08 03:00:00","1969-05-08 03:45:00"]],["avg","float",[2.5,null,30.375,null,null,null,null,null,null,null,null,null,39.25,null,20.375,null,null' +
+    ',null,16.25,null,null,null,15.625,null,null,null,20.125,null,null,null,null,null,null,null,null,null,6.5,null,null,null,null,null,null,null,null,null,32.125,null,null,null,null,null,19.125,null,5.375,' +
+    'null,10.25,null,20.375]],["n","int",[0,0,7,0,0,0,0,0,0,0,0,0,5,0,-4,0,0,0,8,0,7,0,3,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,3,0,0,0,8,0,1,0,4,0,-4]],["seen","int",[1,0,1,0,0,0,0,0,0,0,0,0,1,' +
+    '0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,1,0,1,0,1]],["rows","int",[1,0,1,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,1,0,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0' +
+    ',1,0,1,0,0,0,1,0,1,0,1,0,1]]]',
+    '[["d","date",["2000-05-25 00:45:00"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["s","text",["p","p","p","p","p","p","q","q","q","q","q"]],["d","date",["2023-09-15 08:15:00","2023-09-15 09:00:00","2023-09-15 09:45:00","2023-09-15 10:30:00","2023-09-15 11:15:00","2023-09-15 12:00' +
+    ':00","2023-09-15 09:00:00","2023-09-15 09:45:00","2023-09-15 10:30:00","2023-09-15 11:15:00","2023-09-15 12:00:00"]],["avg","float",[2.5,24.5,28.395833333333332,15.25,14.75,2.875,10.875,27.25,14.84375' +
+    ',null,5.125]],["n","int",[3,8,14,-3,1,1,9,3,10,0,-2]],["seen","int",[1,3,6,1,2,1,1,1,4,0,2]]]',
+    '[["d","date",["1999-11-08 07:30:00","1999-11-08 08:15:00","1999-11-08 09:00:00","1999-11-08 09:45:00","1999-11-08 10:30:00","1999-11-08 11:15:00","1999-11-08 12:00:00","1999-11-08 12:45:00"]],["avg","' +
+    'float",[17.4375,25.875,34.375,25.625,20.625,null,18.1875,11.625]],["n","int",[11,5,5,5,1,-3,12,4]],["seen","int",[2,1,1,1,3,0,2,1]],["rows","int",[2,1,2,2,3,1,2,1]]]',
+    '[["d","date",["1969-03-01 07:30:00","1969-03-01 08:15:00","1969-03-01 09:00:00","1969-03-01 09:45:00","1969-03-01 10:30:00","1969-03-01 11:15:00","1969-03-01 12:00:00","1969-03-01 12:45:00","1969-03-0' +
+    '1 13:30:00","1969-03-01 14:15:00","1969-03-01 15:00:00","1969-03-01 15:45:00","1969-03-01 16:30:00","1969-03-01 17:15:00","1969-03-01 18:00:00","1969-03-01 18:45:00","1969-03-01 19:30:00","1969-03-01 ' +
+    '20:15:00","1969-03-01 21:00:00","1969-03-01 21:45:00","1969-03-01 22:30:00","1969-03-01 23:15:00","1969-03-02","1969-03-02 00:45:00","1969-03-02 01:30:00","1969-03-02 02:15:00","1969-03-02 03:00:00","' +
+    '1969-03-02 03:45:00","1969-03-02 04:30:00","1969-03-02 05:15:00","1969-03-02 06:00:00","1969-03-02 06:45:00","1969-03-02 07:30:00","1969-03-02 08:15:00","1969-03-02 09:00:00","1969-03-02 09:45:00","19' +
+    '69-03-02 10:30:00","1969-03-02 11:15:00","1969-03-02 12:00:00","1969-03-02 12:45:00","1969-03-02 13:30:00","1969-03-02 14:15:00","1969-03-02 15:00:00","1969-03-02 15:45:00","1969-03-02 16:30:00","1969' +
+    '-03-02 17:15:00","1969-03-02 18:00:00","1969-03-02 18:45:00","1969-03-02 19:30:00","1969-03-02 20:15:00"]],["avg","float",[2.5,29.0,13.0,null,null,null,null,null,null,15.375,29.875,null,14.0,null,null' +
+    ',null,null,null,13.5,null,19.875,null,37.5,null,25.375,null,25.0,null,null,null,null,null,null,26.875,null,null,null,null,null,null,32.875,12.125,4.625,null,34.125,15.125,25.25,null,38.5,22.625]],["n"' +
+    ',"int",[5,2,5,0,0,0,0,0,0,2,-2,0,5,0,0,0,0,0,4,0,-1,0,-1,0,2,0,4,0,0,0,0,0,0,4,0,0,0,0,0,0,3,-1,6,0,3,2,8,0,8,5]],["seen","int",[1,1,1,0,0,0,0,0,0,1,1,0,1,0,0,0,0,0,1,0,1,0,1,0,1,0,1,0,0,0,0,0,0,1,0,0' +
+    ',0,0,0,0,1,1,1,0,1,1,1,0,1,1]],["rows","int",[1,1,1,0,0,0,0,0,0,1,1,0,1,0,0,0,0,0,1,0,1,0,1,0,1,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,1,1,1,0,1,1,1,0,1,1]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-24 23:15:00"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]]]',
+    '[["d","date",["1969-05-06 08:15:00","1969-05-06 09:00:00","1969-05-06 09:45:00","1969-05-06 10:30:00","1969-05-06 11:15:00","1969-05-06 12:00:00","1969-05-06 12:45:00","1969-05-06 13:30:00","1969-05-0' +
+    '6 14:15:00","1969-05-06 15:00:00","1969-05-06 15:45:00","1969-05-06 16:30:00","1969-05-06 17:15:00","1969-05-06 18:00:00","1969-05-06 18:45:00","1969-05-06 19:30:00","1969-05-06 20:15:00","1969-05-06 ' +
+    '21:00:00","1969-05-06 21:45:00","1969-05-06 22:30:00","1969-05-06 23:15:00","1969-05-07","1969-05-07 00:45:00","1969-05-07 01:30:00","1969-05-07 02:15:00","1969-05-07 03:00:00","1969-05-07 03:45:00","' +
+    '1969-05-07 04:30:00","1969-05-07 05:15:00","1969-05-07 06:00:00","1969-05-07 06:45:00","1969-05-07 07:30:00","1969-05-07 08:15:00","1969-05-07 09:00:00","1969-05-07 09:45:00","1969-05-07 10:30:00","19' +
+    '69-05-07 11:15:00","1969-05-07 12:00:00","1969-05-07 12:45:00","1969-05-07 13:30:00","1969-05-07 14:15:00","1969-05-07 15:00:00","1969-05-07 15:45:00","1969-05-07 16:30:00","1969-05-07 17:15:00","1969' +
+    '-05-07 18:00:00","1969-05-07 18:45:00","1969-05-07 19:30:00","1969-05-07 20:15:00","1969-05-07 21:00:00","1969-05-07 21:45:00","1969-05-07 22:30:00","1969-05-07 23:15:00","1969-05-08","1969-05-08 00:4' +
+    '5:00","1969-05-08 01:30:00","1969-05-08 02:15:00","1969-05-08 03:00:00","1969-05-08 03:45:00"]],["avg","float",[2.5,null,30.375,null,null,null,null,null,null,null,null,null,39.25,null,20.375,null,null' +
+    ',null,16.25,null,null,null,15.625,null,null,null,20.125,null,null,null,null,null,null,null,null,null,6.5,null,null,null,null,null,null,null,null,null,32.125,null,null,null,null,null,19.125,null,5.375,' +
+    'null,10.25,null,20.375]],["n","int",[0,0,7,0,0,0,0,0,0,0,0,0,5,0,-4,0,0,0,8,0,7,0,3,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,3,0,0,0,8,0,1,0,4,0,-4]],["seen","int",[1,0,1,0,0,0,0,0,0,0,0,0,1,' +
+    '0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,1,0,1,0,1]],["rows","int",[1,0,1,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,1,0,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0' +
+    ',1,0,1,0,0,0,1,0,1,0,1,0,1]]]',
+    '[["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["s","text",["p","p","p","p","p","p","p","p","q","q","q","q","q"]],["d","date",["1999-11-08 08:15:00","1999-11-08 09:00:00","1999-11-08 09:45:00","1999-11-08 10:30:00","1999-11-08 11:15:00","1999-11-' +
+    '08 12:00:00","1999-11-08 12:45:00","1999-11-08 13:30:00","1999-11-08 09:45:00","1999-11-08 10:30:00","1999-11-08 11:15:00","1999-11-08 12:00:00","1999-11-08 12:45:00"]],["avg","float",[17.4375,25.875,' +
+    'null,25.625,null,null,30.625,11.625,34.375,null,20.625,null,5.75]],["n","int",[11,5,0,-1,0,0,5,4,7,6,1,-3,7]],["seen","int",[2,1,0,1,0,0,1,1,1,0,3,0,1]]]',
+    '[["d","date",["2000-05-25"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]],["rows","int",[1]]]',
+    '[["d","date",["1969-03-01 07:30:00","1969-03-01 08:15:00","1969-03-01 09:00:00","1969-03-01 09:45:00","1969-03-01 10:30:00","1969-03-01 11:15:00","1969-03-01 12:00:00","1969-03-01 12:45:00","1969-03-0' +
+    '1 13:30:00","1969-03-01 14:15:00","1969-03-01 15:00:00","1969-03-01 15:45:00","1969-03-01 16:30:00","1969-03-01 17:15:00","1969-03-01 18:00:00","1969-03-01 18:45:00","1969-03-01 19:30:00","1969-03-01 ' +
+    '20:15:00","1969-03-01 21:00:00","1969-03-01 21:45:00","1969-03-01 22:30:00","1969-03-01 23:15:00","1969-03-02","1969-03-02 00:45:00","1969-03-02 01:30:00","1969-03-02 02:15:00","1969-03-02 03:00:00","' +
+    '1969-03-02 03:45:00","1969-03-02 04:30:00","1969-03-02 05:15:00","1969-03-02 06:00:00","1969-03-02 06:45:00","1969-03-02 07:30:00","1969-03-02 08:15:00","1969-03-02 09:00:00","1969-03-02 09:45:00","19' +
+    '69-03-02 10:30:00","1969-03-02 11:15:00","1969-03-02 12:00:00","1969-03-02 12:45:00","1969-03-02 13:30:00","1969-03-02 14:15:00","1969-03-02 15:00:00","1969-03-02 15:45:00","1969-03-02 16:30:00","1969' +
+    '-03-02 17:15:00","1969-03-02 18:00:00","1969-03-02 18:45:00","1969-03-02 19:30:00","1969-03-02 20:15:00"]],["avg","float",[2.5,29.0,13.0,null,null,null,null,null,null,15.375,29.875,null,14.0,null,null' +
+    ',null,null,null,13.5,null,19.875,null,37.5,null,25.375,null,25.0,null,null,null,null,null,null,26.875,null,null,null,null,null,null,32.875,12.125,4.625,null,34.125,15.125,25.25,null,38.5,22.625]],["n"' +
+    ',"int",[5,2,5,0,0,0,0,0,0,2,-2,0,5,0,0,0,0,0,4,0,-1,0,-1,0,2,0,4,0,0,0,0,0,0,4,0,0,0,0,0,0,3,-1,6,0,3,2,8,0,8,5]],["seen","int",[1,1,1,0,0,0,0,0,0,1,1,0,1,0,0,0,0,0,1,0,1,0,1,0,1,0,1,0,0,0,0,0,0,1,0,0' +
+    ',0,0,0,0,1,1,1,0,1,1,1,0,1,1]],["rows","int",[1,1,1,0,0,0,0,0,0,1,1,0,1,0,0,0,0,0,1,0,1,0,1,0,1,0,1,0,0,0,0,0,0,1,0,0,0,0,0,0,1,1,1,0,1,1,1,0,1,1]]]',
+    '[["s","text",["p","p","p","p","p","p","q","q","q","q","q"]],["d","date",["2023-09-15 07:30:00","2023-09-15 08:15:00","2023-09-15 09:00:00","2023-09-15 09:45:00","2023-09-15 10:30:00","2023-09-15 11:15' +
+    ':00","2023-09-15 08:15:00","2023-09-15 09:00:00","2023-09-15 09:45:00","2023-09-15 10:30:00","2023-09-15 11:15:00"]],["avg","float",[2.5,24.5,28.395833333333332,15.25,14.75,2.875,10.875,27.25,14.84375' +
+    ',null,5.125]],["n","int",[3,8,14,-3,1,1,9,3,10,0,-2]],["seen","int",[1,3,6,1,2,1,1,1,4,0,2]]]',
+    '[["d","date",["1999-11-08 08:15:00","1999-11-08 09:00:00","1999-11-08 09:45:00","1999-11-08 10:30:00","1999-11-08 11:15:00","1999-11-08 12:00:00","1999-11-08 12:45:00","1999-11-08 13:30:00"]],["avg","' +
+    'float",[17.4375,25.875,34.375,25.625,20.625,null,18.1875,11.625]],["n","int",[11,5,5,5,1,-3,12,4]],["seen","int",[2,1,1,1,3,0,2,1]],["rows","int",[2,1,2,2,3,1,2,1]]]',
+    '[["d","date",["1969-05-06 08:15:00","1969-05-06 09:00:00","1969-05-06 09:45:00","1969-05-06 10:30:00","1969-05-06 11:15:00","1969-05-06 12:00:00","1969-05-06 12:45:00","1969-05-06 13:30:00","1969-05-0' +
+    '6 14:15:00","1969-05-06 15:00:00","1969-05-06 15:45:00","1969-05-06 16:30:00","1969-05-06 17:15:00","1969-05-06 18:00:00","1969-05-06 18:45:00","1969-05-06 19:30:00","1969-05-06 20:15:00","1969-05-06 ' +
+    '21:00:00","1969-05-06 21:45:00","1969-05-06 22:30:00","1969-05-06 23:15:00","1969-05-07","1969-05-07 00:45:00","1969-05-07 01:30:00","1969-05-07 02:15:00","1969-05-07 03:00:00","1969-05-07 03:45:00","' +
+    '1969-05-07 04:30:00","1969-05-07 05:15:00","1969-05-07 06:00:00","1969-05-07 06:45:00","1969-05-07 07:30:00","1969-05-07 08:15:00","1969-05-07 09:00:00","1969-05-07 09:45:00","1969-05-07 10:30:00","19' +
+    '69-05-07 11:15:00","1969-05-07 12:00:00","1969-05-07 12:45:00","1969-05-07 13:30:00","1969-05-07 14:15:00","1969-05-07 15:00:00","1969-05-07 15:45:00","1969-05-07 16:30:00","1969-05-07 17:15:00","1969' +
+    '-05-07 18:00:00","1969-05-07 18:45:00","1969-05-07 19:30:00","1969-05-07 20:15:00","1969-05-07 21:00:00","1969-05-07 21:45:00","1969-05-07 22:30:00","1969-05-07 23:15:00","1969-05-08","1969-05-08 00:4' +
+    '5:00","1969-05-08 01:30:00","1969-05-08 02:15:00","1969-05-08 03:00:00","1969-05-08 03:45:00"]],["avg","float",[2.5,null,30.375,null,null,null,null,null,null,null,null,null,39.25,null,20.375,null,null' +
+    ',null,16.25,null,null,null,15.625,null,null,null,20.125,null,null,null,null,null,null,null,null,null,6.5,null,null,null,null,null,null,null,null,null,32.125,null,null,null,null,null,19.125,null,5.375,' +
+    'null,10.25,null,20.375]],["n","int",[0,0,7,0,0,0,0,0,0,0,0,0,5,0,-4,0,0,0,8,0,7,0,3,0,0,0,6,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,0,3,0,0,0,8,0,1,0,4,0,-4]],["seen","int",[1,0,1,0,0,0,0,0,0,0,0,0,1,' +
+    '0,1,0,0,0,1,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,1,0,1,0,1,0,1]],["rows","int",[1,0,1,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,1,0,1,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0' +
+    ',1,0,1,0,0,0,1,0,1,0,1,0,1]]]',
+    '[["s","text",["p"]],["d","date",["2000-05-25 00:45:00"]],["avg","float",[2.5]],["n","int",[5]],["seen","int",[1]]]',
+    '[["d","date",["2000-05-25"]],["open","float",[2.5]],["high","float",[2.5]],["low","float",[2.5]],["close","float",[2.5]]]',
+    '[["d","date",["1969-03-01 07:30:00","1969-03-01 08:15:00","1969-03-01 09:00:00","1969-03-01 09:45:00","1969-03-01 10:30:00","1969-03-01 11:15:00","1969-03-01 12:00:00","1969-03-01 12:45:00","1969-03-0' +
+    '1 13:30:00","1969-03-01 14:15:00","1969-03-01 15:00:00","1969-03-01 15:45:00","1969-03-01 16:30:00","1969-03-01 17:15:00","1969-03-01 18:00:00","1969-03-01 18:45:00","1969-03-01 19:30:00","1969-03-01 ' +
+    '20:15:00","1969-03-01 21:00:00","1969-03-01 21:45:00","1969-03-01 22:30:00","1969-03-01 23:15:00","1969-03-02","1969-03-02 00:45:00","1969-03-02 01:30:00","1969-03-02 02:15:00","1969-03-02 03:00:00","' +
+    '1969-03-02 03:45:00","1969-03-02 04:30:00","1969-03-02 05:15:00","1969-03-02 06:00:00","1969-03-02 06:45:00","1969-03-02 07:30:00","1969-03-02 08:15:00","1969-03-02 09:00:00","1969-03-02 09:45:00","19' +
+    '69-03-02 10:30:00","1969-03-02 11:15:00","1969-03-02 12:00:00","1969-03-02 12:45:00","1969-03-02 13:30:00","1969-03-02 14:15:00","1969-03-02 15:00:00","1969-03-02 15:45:00","1969-03-02 16:30:00","1969' +
+    '-03-02 17:15:00","1969-03-02 18:00:00","1969-03-02 18:45:00","1969-03-02 19:30:00","1969-03-02 20:15:00"]],["open","float",[2.5,29.0,13.0,null,null,null,null,null,null,15.375,29.875,null,14.0,null,nul' +
+    'l,null,null,null,13.5,null,19.875,null,37.5,null,25.375,null,25.0,null,null,null,null,null,null,26.875,null,null,null,null,null,null,32.875,12.125,4.625,null,34.125,15.125,25.25,null,38.5,22.625]],["h' +
+    'igh","float",[2.5,29.0,13.0,null,null,null,null,null,null,15.375,29.875,null,14.0,null,null,null,null,null,13.5,null,19.875,null,37.5,null,25.375,null,25.0,null,null,null,null,null,null,26.875,null,nu' +
+    'll,null,null,null,null,32.875,12.125,4.625,null,34.125,15.125,25.25,null,38.5,22.625]],["low","float",[2.5,29.0,13.0,null,null,null,null,null,null,15.375,29.875,null,14.0,null,null,null,null,null,13.5' +
+    ',null,19.875,null,37.5,null,25.375,null,25.0,null,null,null,null,null,null,26.875,null,null,null,null,null,null,32.875,12.125,4.625,null,34.125,15.125,25.25,null,38.5,22.625]],["close","float",[2.5,29' +
+    '.0,13.0,null,null,null,null,null,null,15.375,29.875,null,14.0,null,null,null,null,null,13.5,null,19.875,null,37.5,null,25.375,null,25.0,null,null,null,null,null,null,26.875,null,null,null,null,null,nu' +
+    'll,32.875,12.125,4.625,null,34.125,15.125,25.25,null,38.5,22.625]]]',
+    '[["d","date",["2000-05-25"]],["s","text",["p"]],["n","int",[5]],["x","float",[2.5]],["y","float",[-4.25]]]',
+    '[["d","date",["2023-12-25","2023-12-26","2023-12-27"]],["s","text",["p",null,"q"]],["n","int",[-3,3,3]],["x","float",[2.5,12.625,12.75]],["y","float",[-4.375,6.125,6.625]]]',
+    '[["d","date",["2000-05-18","2000-05-19","2000-05-20","2000-05-21","2000-05-22","2000-05-23","2000-05-24","2000-05-25","2000-05-26","2000-05-27","2000-05-28","2000-05-29","2000-05-30","2000-05-31","200' +
+    '0-06-01","2000-06-02","2000-06-03","2000-06-04","2000-06-05","2000-06-06","2000-06-07","2000-06-08","2000-06-09"]],["s","text",["p","q","p",null,"p","q","p","p","p",null,null,null,null,null,null,null,' +
+    'null,null,"q",null,"q",null,"p"]],["n","float",[-2.0,9.0,-1.0,null,8.0,4.0,9.0,0.0,8.0,null,null,null,null,7.0,null,null,null,null,5.0,null,4.0,null,-3.0]],["x","float",[2.5,5.0,null,null,37.875,9.125' +
+    ',12.75,7.375,24.75,null,null,null,null,null,null,null,null,null,12.25,null,12.0,null,17.375]],["y","float",[12.0,9.125,12.25,null,21.5,21.875,7.0,-4.875,2.75,null,null,null,null,17.25,null,null,null,n' +
+    'ull,6.875,null,14.25,null,12.125]]]',
+    '[["d","date",["2000-01-08","2000-01-09","2000-01-10","2000-01-11","2000-01-12","2000-01-13","2000-01-14","2000-01-15","2000-01-16","2000-01-17","2000-01-18","2000-01-19","2000-01-20","2000-01-21","200' +
+    '0-01-22","2000-01-23","2000-01-24","2000-01-25","2000-01-26","2000-01-27","2000-01-28","2000-01-29","2000-01-30","2000-01-31","2000-02-01","2000-02-02","2000-02-03","2000-02-04","2000-02-05","2000-02-' +
+    '06","2000-02-07","2000-02-08","2000-02-09","2000-02-10","2000-02-11","2000-02-12","2000-02-13","2000-02-14","2000-02-15","2000-02-16","2000-02-17","2000-02-18","2000-02-19","2000-02-20","2000-02-21","' +
+    '2000-02-22","2000-02-23"]],["s","text",["p",null,null,null,null,"q",null,null,null,null,"p",null,"q","q","q",null,null,null,null,"p",null,null,null,null,"p",null,null,null,null,"p",null,null,"q","q","' +
+    'q","p","p",null,null,null,null,"q",null,null,null,null,"p"]],["n","float",[0.0,null,null,null,null,-1.0,null,null,null,null,-1.0,null,7.0,9.0,1.0,null,null,null,null,2.0,null,null,null,null,6.0,null,n' +
+    'ull,null,null,-1.0,7.0,null,2.0,2.0,6.0,3.0,8.0,null,null,null,null,-2.0,null,null,null,null,8.0]],["x","float",[2.5,null,null,null,null,15.875,null,null,null,null,37.75,null,36.375,28.75,32.375,null,' +
+    'null,null,null,34.25,null,null,null,null,34.5,null,null,null,null,16.875,25.125,null,null,4.5,4.5,11.875,12.625,null,null,null,null,16.125,null,null,null,null,21.625]],["y","float",[-7.125,null,null,n' +
+    'ull,null,6.75,null,null,null,null,18.125,null,28.625,16.75,21.75,null,null,null,null,7.375,null,null,null,null,9.625,null,null,null,null,28.5,7.875,null,19.875,17.875,-7.625,23.875,6.75,null,null,null' +
+    ',null,29.75,null,null,null,null,-1.875]]]',
+    '[["d","date",["2023-06-19","2023-06-20","2023-06-21","2023-06-22","2023-06-23","2023-06-24","2023-06-25","2023-06-26","2023-06-27","2023-06-28","2023-06-29","2023-06-30","2023-07-01","2023-07-02","202' +
+    '3-07-03","2023-07-04","2023-07-05","2023-07-06","2023-07-07","2023-07-08","2023-07-09","2023-07-10","2023-07-11","2023-07-12","2023-07-13","2023-07-14","2023-07-15","2023-07-16","2023-07-17","2023-07-' +
+    '18","2023-07-19","2023-07-20","2023-07-21","2023-07-22","2023-07-23","2023-07-24","2023-07-25","2023-07-26","2023-07-27","2023-07-28","2023-07-29","2023-07-30","2023-07-31","2023-08-01","2023-08-02","' +
+    '2023-08-03","2023-08-04","2023-08-05","2023-08-06","2023-08-07","2023-08-08","2023-08-09","2023-08-10","2023-08-11","2023-08-12","2023-08-13","2023-08-14","2023-08-15","2023-08-16","2023-08-17","2023-' +
+    '08-18","2023-08-19","2023-08-20","2023-08-21","2023-08-22","2023-08-23","2023-08-24","2023-08-25","2023-08-26","2023-08-27","2023-08-28","2023-08-29","2023-08-30","2023-08-31","2023-09-01","2023-09-02' +
+    '","2023-09-03","2023-09-04","2023-09-05","2023-09-06","2023-09-07","2023-09-08","2023-09-09","2023-09-10","2023-09-11","2023-09-12","2023-09-13","2023-09-14","2023-09-15","2023-09-16","2023-09-17","20' +
+    '23-09-18","2023-09-19","2023-09-20","2023-09-21","2023-09-22","2023-09-23","2023-09-24","2023-09-25","2023-09-26","2023-09-27","2023-09-28","2023-09-29","2023-09-30","2023-10-01","2023-10-02","2023-10' +
+    '-03","2023-10-04","2023-10-05","2023-10-06","2023-10-07","2023-10-08","2023-10-09","2023-10-10","2023-10-11","2023-10-12","2023-10-13","2023-10-14","2023-10-15","2023-10-16","2023-10-17","2023-10-18",' +
+    '"2023-10-19","2023-10-20","2023-10-21","2023-10-22","2023-10-23","2023-10-24","2023-10-25","2023-10-26","2023-10-27","2023-10-28","2023-10-29","2023-10-30","2023-10-31","2023-11-01","2023-11-02","2023' +
+    '-11-03","2023-11-04","2023-11-05","2023-11-06","2023-11-07","2023-11-08","2023-11-09","2023-11-10","2023-11-11","2023-11-12","2023-11-13","2023-11-14","2023-11-15","2023-11-16","2023-11-17","2023-11-1' +
+    '8","2023-11-19","2023-11-20","2023-11-21","2023-11-22","2023-11-23","2023-11-24","2023-11-25","2023-11-26","2023-11-27","2023-11-28"]],["s","text",["p",null,null,null,null,null,null,null,null,"q",null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,"p",null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,"q"]],["n","float",[4.0,null,null,null,null,null,nu' +
+    'll,null,null,-3.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,3.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,null,null,null,null,null,null,-4.0,null,null,null,null,null,null,null,null,4.0,null,null,null,null,null,null,null,null,4.0,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,0.0,null,null,null,null,null,null,null,null,-4.0,null,null,null,null,null,null,null,null,8.0]],["x","float",[2.5,nul' +
+    'l,null,null,null,null,null,null,null,27.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,3.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.125,null,null,null,null,null,null,null,null,32.875,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,27.25,null,null,null,null,null,null,null,null,5.75,null,null,null,null,null,null,n' +
+    'ull,null,null]],["y","float",[21.875,null,null,null,null,null,null,null,null,30.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,21.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,11.875,null,null,null,null,null,null,null,null,2.75,null,null,null,null,n' +
+    'ull,null,null,null,-5.625,null,null,null,null,null,null,null,null,-3.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,10.375,null,null,null,null,null,null,null,nu' +
+    'll,12.375,null,null,null,null,null,null,null,null,6.0]]]',
+    '[["d","date",["2023-01-03","2023-01-04","2023-01-05","2023-01-06","2023-01-07","2023-01-08","2023-01-09","2023-01-10","2023-01-11","2023-01-12","2023-01-13","2023-01-14","2023-01-15","2023-01-16","202' +
+    '3-01-17","2023-01-18","2023-01-19","2023-01-20","2023-01-21","2023-01-22","2023-01-23","2023-01-24","2023-01-25","2023-01-26","2023-01-27","2023-01-28","2023-01-29","2023-01-30","2023-01-31","2023-02-' +
+    '01","2023-02-02","2023-02-03","2023-02-04","2023-02-05","2023-02-06","2023-02-07","2023-02-08","2023-02-09","2023-02-10","2023-02-11","2023-02-12","2023-02-13","2023-02-14","2023-02-15","2023-02-16","' +
+    '2023-02-17","2023-02-18","2023-02-19","2023-02-20","2023-02-21","2023-02-22","2023-02-23","2023-02-24","2023-02-25","2023-02-26","2023-02-27","2023-02-28","2023-03-01","2023-03-02","2023-03-03","2023-' +
+    '03-04","2023-03-05","2023-03-06","2023-03-07","2023-03-08","2023-03-09","2023-03-10","2023-03-11","2023-03-12","2023-03-13","2023-03-14","2023-03-15","2023-03-16","2023-03-17","2023-03-18","2023-03-19' +
+    '","2023-03-20","2023-03-21","2023-03-22","2023-03-23","2023-03-24","2023-03-25","2023-03-26","2023-03-27","2023-03-28","2023-03-29","2023-03-30","2023-03-31","2023-04-01","2023-04-02","2023-04-03","20' +
+    '23-04-04","2023-04-05","2023-04-06","2023-04-07","2023-04-08","2023-04-09","2023-04-10","2023-04-11","2023-04-12","2023-04-13","2023-04-14","2023-04-15","2023-04-16","2023-04-17","2023-04-18","2023-04' +
+    '-19","2023-04-20","2023-04-21","2023-04-22","2023-04-23","2023-04-24","2023-04-25","2023-04-26","2023-04-27","2023-04-28","2023-04-29","2023-04-30","2023-05-01","2023-05-02","2023-05-03","2023-05-04",' +
+    '"2023-05-05","2023-05-06","2023-05-07","2023-05-08","2023-05-09","2023-05-10","2023-05-11","2023-05-12","2023-05-13","2023-05-14","2023-05-15","2023-05-16","2023-05-17","2023-05-18","2023-05-19","2023' +
+    '-05-20","2023-05-21","2023-05-22","2023-05-23","2023-05-24","2023-05-25","2023-05-26","2023-05-27","2023-05-28","2023-05-29","2023-05-30","2023-05-31","2023-06-01","2023-06-02","2023-06-03","2023-06-0' +
+    '4","2023-06-05","2023-06-06","2023-06-07","2023-06-08","2023-06-09","2023-06-10","2023-06-11","2023-06-12","2023-06-13","2023-06-14","2023-06-15","2023-06-16","2023-06-17","2023-06-18","2023-06-19","2' +
+    '023-06-20","2023-06-21","2023-06-22","2023-06-23","2023-06-24","2023-06-25","2023-06-26","2023-06-27","2023-06-28","2023-06-29","2023-06-30","2023-07-01","2023-07-02","2023-07-03","2023-07-04","2023-0' +
+    '7-05","2023-07-06","2023-07-07","2023-07-08","2023-07-09","2023-07-10","2023-07-11","2023-07-12","2023-07-13","2023-07-14","2023-07-15","2023-07-16","2023-07-17","2023-07-18","2023-07-19","2023-07-20"' +
+    ',"2023-07-21","2023-07-22","2023-07-23","2023-07-24","2023-07-25","2023-07-26","2023-07-27","2023-07-28","2023-07-29","2023-07-30","2023-07-31","2023-08-01","2023-08-02","2023-08-03","2023-08-04","202' +
+    '3-08-05","2023-08-06","2023-08-07","2023-08-08","2023-08-09","2023-08-10","2023-08-11","2023-08-12","2023-08-13","2023-08-14","2023-08-15","2023-08-16","2023-08-17","2023-08-18","2023-08-19","2023-08-' +
+    '20","2023-08-21","2023-08-22","2023-08-23","2023-08-24","2023-08-25","2023-08-26","2023-08-27","2023-08-28","2023-08-29","2023-08-30","2023-08-31","2023-09-01","2023-09-02","2023-09-03","2023-09-04","' +
+    '2023-09-05","2023-09-06","2023-09-07","2023-09-08","2023-09-09","2023-09-10","2023-09-11","2023-09-12","2023-09-13","2023-09-14","2023-09-15","2023-09-16","2023-09-17","2023-09-18","2023-09-19","2023-' +
+    '09-20","2023-09-21","2023-09-22","2023-09-23","2023-09-24","2023-09-25","2023-09-26","2023-09-27","2023-09-28","2023-09-29","2023-09-30","2023-10-01","2023-10-02","2023-10-03","2023-10-04","2023-10-05' +
+    '","2023-10-06","2023-10-07","2023-10-08","2023-10-09","2023-10-10","2023-10-11","2023-10-12","2023-10-13","2023-10-14","2023-10-15","2023-10-16","2023-10-17","2023-10-18","2023-10-19","2023-10-20","20' +
+    '23-10-21","2023-10-22","2023-10-23","2023-10-24","2023-10-25","2023-10-26","2023-10-27","2023-10-28","2023-10-29","2023-10-30","2023-10-31","2023-11-01","2023-11-02","2023-11-03","2023-11-04","2023-11' +
+    '-05","2023-11-06","2023-11-07","2023-11-08","2023-11-09","2023-11-10","2023-11-11","2023-11-12","2023-11-13","2023-11-14","2023-11-15","2023-11-16","2023-11-17","2023-11-18","2023-11-19","2023-11-20",' +
+    '"2023-11-21","2023-11-22","2023-11-23","2023-11-24","2023-11-25","2023-11-26","2023-11-27","2023-11-28","2023-11-29","2023-11-30","2023-12-01","2023-12-02","2023-12-03","2023-12-04","2023-12-05","2023' +
+    '-12-06","2023-12-07","2023-12-08","2023-12-09","2023-12-10","2023-12-11","2023-12-12","2023-12-13","2023-12-14","2023-12-15","2023-12-16","2023-12-17","2023-12-18","2023-12-19","2023-12-20","2023-12-2' +
+    '1","2023-12-22","2023-12-23","2023-12-24","2023-12-25","2023-12-26","2023-12-27","2023-12-28","2023-12-29","2023-12-30","2023-12-31","2024-01-01","2024-01-02","2024-01-03","2024-01-04","2024-01-05","2' +
+    '024-01-06","2024-01-07","2024-01-08","2024-01-09","2024-01-10","2024-01-11","2024-01-12","2024-01-13","2024-01-14","2024-01-15","2024-01-16","2024-01-17","2024-01-18","2024-01-19","2024-01-20","2024-0' +
+    '1-21","2024-01-22","2024-01-23","2024-01-24","2024-01-25","2024-01-26","2024-01-27","2024-01-28","2024-01-29","2024-01-30","2024-01-31","2024-02-01","2024-02-02","2024-02-03","2024-02-04","2024-02-05"' +
+    ',"2024-02-06","2024-02-07","2024-02-08","2024-02-09","2024-02-10","2024-02-11","2024-02-12","2024-02-13","2024-02-14","2024-02-15","2024-02-16","2024-02-17","2024-02-18","2024-02-19","2024-02-20","202' +
+    '4-02-21","2024-02-22","2024-02-23","2024-02-24","2024-02-25","2024-02-26","2024-02-27","2024-02-28","2024-02-29","2024-03-01","2024-03-02","2024-03-03","2024-03-04","2024-03-05","2024-03-06","2024-03-' +
+    '07","2024-03-08","2024-03-09","2024-03-10","2024-03-11","2024-03-12","2024-03-13","2024-03-14","2024-03-15","2024-03-16","2024-03-17","2024-03-18","2024-03-19","2024-03-20","2024-03-21","2024-03-22","' +
+    '2024-03-23","2024-03-24","2024-03-25","2024-03-26","2024-03-27","2024-03-28","2024-03-29","2024-03-30","2024-03-31","2024-04-01","2024-04-02","2024-04-03","2024-04-04","2024-04-05","2024-04-06","2024-' +
+    '04-07","2024-04-08","2024-04-09","2024-04-10","2024-04-11","2024-04-12","2024-04-13","2024-04-14","2024-04-15","2024-04-16","2024-04-17","2024-04-18","2024-04-19","2024-04-20","2024-04-21","2024-04-22' +
+    '","2024-04-23","2024-04-24","2024-04-25","2024-04-26","2024-04-27","2024-04-28","2024-04-29","2024-04-30","2024-05-01","2024-05-02","2024-05-03","2024-05-04","2024-05-05","2024-05-06","2024-05-07","20' +
+    '24-05-08","2024-05-09","2024-05-10","2024-05-11","2024-05-12","2024-05-13","2024-05-14","2024-05-15","2024-05-16","2024-05-17","2024-05-18","2024-05-19","2024-05-20","2024-05-21","2024-05-22","2024-05' +
+    '-23","2024-05-24","2024-05-25","2024-05-26","2024-05-27"]],["s","text",["p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,"p"]],["n","float",[-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.0,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,3.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,5.0]],["x","float",[' +
+    '2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    '14.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.875,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,33.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,9.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y","float",[-3.625,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-5.625,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,13.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.625,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,25.0,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,21.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,-4.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.25,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,11.0]]]',
+    '[["d","date",["2023-02-09","2023-02-10","2023-02-11","2023-02-12","2023-02-13","2023-02-14","2023-02-15","2023-02-16","2023-02-17","2023-02-18","2023-02-19","2023-02-20","2023-02-21","2023-02-22","202' +
+    '3-02-23","2023-02-24","2023-02-25","2023-02-26","2023-02-27","2023-02-28","2023-03-01","2023-03-02","2023-03-03","2023-03-04","2023-03-05","2023-03-06","2023-03-07","2023-03-08","2023-03-09","2023-03-' +
+    '10","2023-03-11","2023-03-12","2023-03-13","2023-03-14","2023-03-15","2023-03-16","2023-03-17","2023-03-18","2023-03-19","2023-03-20","2023-03-21","2023-03-22","2023-03-23","2023-03-24","2023-03-25","' +
+    '2023-03-26","2023-03-27","2023-03-28","2023-03-29","2023-03-30","2023-03-31","2023-04-01","2023-04-02","2023-04-03","2023-04-04","2023-04-05","2023-04-06","2023-04-07","2023-04-08","2023-04-09","2023-' +
+    '04-10","2023-04-11","2023-04-12","2023-04-13","2023-04-14","2023-04-15","2023-04-16","2023-04-17","2023-04-18","2023-04-19","2023-04-20","2023-04-21","2023-04-22","2023-04-23","2023-04-24","2023-04-25' +
+    '","2023-04-26","2023-04-27","2023-04-28","2023-04-29","2023-04-30","2023-05-01","2023-05-02","2023-05-03","2023-05-04","2023-05-05","2023-05-06","2023-05-07","2023-05-08","2023-05-09","2023-05-10","20' +
+    '23-05-11","2023-05-12","2023-05-13","2023-05-14","2023-05-15","2023-05-16","2023-05-17","2023-05-18","2023-05-19","2023-05-20","2023-05-21","2023-05-22","2023-05-23","2023-05-24","2023-05-25","2023-05' +
+    '-26","2023-05-27","2023-05-28","2023-05-29","2023-05-30","2023-05-31","2023-06-01","2023-06-02","2023-06-03","2023-06-04","2023-06-05","2023-06-06","2023-06-07","2023-06-08","2023-06-09","2023-06-10",' +
+    '"2023-06-11","2023-06-12","2023-06-13","2023-06-14","2023-06-15","2023-06-16","2023-06-17","2023-06-18","2023-06-19","2023-06-20","2023-06-21","2023-06-22","2023-06-23","2023-06-24","2023-06-25","2023' +
+    '-06-26","2023-06-27","2023-06-28","2023-06-29","2023-06-30","2023-07-01","2023-07-02","2023-07-03","2023-07-04","2023-07-05","2023-07-06","2023-07-07","2023-07-08","2023-07-09","2023-07-10","2023-07-1' +
+    '1","2023-07-12","2023-07-13","2023-07-14","2023-07-15","2023-07-16","2023-07-17","2023-07-18","2023-07-19","2023-07-20","2023-07-21","2023-07-22","2023-07-23","2023-07-24","2023-07-25","2023-07-26","2' +
+    '023-07-27","2023-07-28","2023-07-29","2023-07-30","2023-07-31","2023-08-01","2023-08-02","2023-08-03","2023-08-04","2023-08-05","2023-08-06","2023-08-07","2023-08-08","2023-08-09","2023-08-10","2023-0' +
+    '8-11","2023-08-12","2023-08-13","2023-08-14","2023-08-15","2023-08-16","2023-08-17","2023-08-18","2023-08-19","2023-08-20","2023-08-21","2023-08-22","2023-08-23","2023-08-24","2023-08-25","2023-08-26"' +
+    ',"2023-08-27","2023-08-28","2023-08-29","2023-08-30","2023-08-31","2023-09-01","2023-09-02","2023-09-03","2023-09-04","2023-09-05","2023-09-06","2023-09-07","2023-09-08","2023-09-09","2023-09-10","202' +
+    '3-09-11","2023-09-12","2023-09-13","2023-09-14","2023-09-15","2023-09-16","2023-09-17","2023-09-18","2023-09-19","2023-09-20","2023-09-21","2023-09-22","2023-09-23","2023-09-24","2023-09-25","2023-09-' +
+    '26","2023-09-27","2023-09-28","2023-09-29","2023-09-30","2023-10-01","2023-10-02","2023-10-03","2023-10-04","2023-10-05","2023-10-06","2023-10-07","2023-10-08","2023-10-09","2023-10-10","2023-10-11","' +
+    '2023-10-12","2023-10-13","2023-10-14","2023-10-15","2023-10-16","2023-10-17","2023-10-18","2023-10-19","2023-10-20","2023-10-21","2023-10-22","2023-10-23","2023-10-24","2023-10-25","2023-10-26","2023-' +
+    '10-27","2023-10-28","2023-10-29","2023-10-30","2023-10-31","2023-11-01","2023-11-02","2023-11-03","2023-11-04","2023-11-05","2023-11-06","2023-11-07","2023-11-08","2023-11-09","2023-11-10","2023-11-11' +
+    '","2023-11-12","2023-11-13","2023-11-14","2023-11-15","2023-11-16","2023-11-17","2023-11-18","2023-11-19","2023-11-20","2023-11-21","2023-11-22","2023-11-23","2023-11-24","2023-11-25","2023-11-26","20' +
+    '23-11-27","2023-11-28","2023-11-29","2023-11-30","2023-12-01","2023-12-02","2023-12-03","2023-12-04","2023-12-05","2023-12-06","2023-12-07","2023-12-08","2023-12-09","2023-12-10","2023-12-11","2023-12' +
+    '-12","2023-12-13","2023-12-14","2023-12-15","2023-12-16","2023-12-17","2023-12-18","2023-12-19","2023-12-20","2023-12-21","2023-12-22","2023-12-23","2023-12-24","2023-12-25","2023-12-26","2023-12-27",' +
+    '"2023-12-28","2023-12-29","2023-12-30","2023-12-31","2024-01-01","2024-01-02","2024-01-03","2024-01-04","2024-01-05","2024-01-06","2024-01-07","2024-01-08","2024-01-09","2024-01-10","2024-01-11","2024' +
+    '-01-12","2024-01-13","2024-01-14","2024-01-15","2024-01-16","2024-01-17","2024-01-18","2024-01-19","2024-01-20","2024-01-21","2024-01-22","2024-01-23","2024-01-24","2024-01-25","2024-01-26","2024-01-2' +
+    '7","2024-01-28","2024-01-29","2024-01-30","2024-01-31","2024-02-01","2024-02-02","2024-02-03","2024-02-04","2024-02-05","2024-02-06","2024-02-07","2024-02-08","2024-02-09","2024-02-10","2024-02-11","2' +
+    '024-02-12","2024-02-13","2024-02-14","2024-02-15","2024-02-16","2024-02-17","2024-02-18","2024-02-19","2024-02-20","2024-02-21","2024-02-22","2024-02-23","2024-02-24","2024-02-25","2024-02-26","2024-0' +
+    '2-27","2024-02-28","2024-02-29","2024-03-01","2024-03-02","2024-03-03","2024-03-04","2024-03-05","2024-03-06","2024-03-07","2024-03-08","2024-03-09","2024-03-10","2024-03-11","2024-03-12","2024-03-13"' +
+    ',"2024-03-14","2024-03-15","2024-03-16","2024-03-17","2024-03-18","2024-03-19","2024-03-20","2024-03-21","2024-03-22","2024-03-23","2024-03-24","2024-03-25","2024-03-26","2024-03-27","2024-03-28","202' +
+    '4-03-29","2024-03-30","2024-03-31","2024-04-01","2024-04-02","2024-04-03","2024-04-04","2024-04-05","2024-04-06","2024-04-07","2024-04-08","2024-04-09","2024-04-10","2024-04-11","2024-04-12","2024-04-' +
+    '13","2024-04-14","2024-04-15","2024-04-16","2024-04-17","2024-04-18","2024-04-19","2024-04-20","2024-04-21","2024-04-22","2024-04-23","2024-04-24","2024-04-25","2024-04-26","2024-04-27","2024-04-28","' +
+    '2024-04-29","2024-04-30","2024-05-01","2024-05-02","2024-05-03","2024-05-04","2024-05-05","2024-05-06","2024-05-07","2024-05-08","2024-05-09","2024-05-10","2024-05-11","2024-05-12","2024-05-13","2024-' +
+    '05-14","2024-05-15","2024-05-16","2024-05-17","2024-05-18","2024-05-19","2024-05-20","2024-05-21","2024-05-22","2024-05-23","2024-05-24","2024-05-25","2024-05-26","2024-05-27","2024-05-28","2024-05-29' +
+    '","2024-05-30","2024-05-31","2024-06-01","2024-06-02","2024-06-03","2024-06-04","2024-06-05","2024-06-06","2024-06-07","2024-06-08","2024-06-09","2024-06-10","2024-06-11","2024-06-12","2024-06-13","20' +
+    '24-06-14","2024-06-15","2024-06-16","2024-06-17","2024-06-18","2024-06-19","2024-06-20","2024-06-21","2024-06-22","2024-06-23","2024-06-24","2024-06-25","2024-06-26","2024-06-27","2024-06-28","2024-06' +
+    '-29","2024-06-30","2024-07-01","2024-07-02","2024-07-03","2024-07-04","2024-07-05","2024-07-06","2024-07-07","2024-07-08","2024-07-09","2024-07-10","2024-07-11","2024-07-12","2024-07-13","2024-07-14",' +
+    '"2024-07-15","2024-07-16","2024-07-17","2024-07-18","2024-07-19","2024-07-20","2024-07-21","2024-07-22","2024-07-23","2024-07-24","2024-07-25","2024-07-26","2024-07-27","2024-07-28","2024-07-29","2024' +
+    '-07-30","2024-07-31","2024-08-01","2024-08-02","2024-08-03","2024-08-04","2024-08-05","2024-08-06","2024-08-07","2024-08-08","2024-08-09","2024-08-10","2024-08-11","2024-08-12","2024-08-13","2024-08-1' +
+    '4","2024-08-15","2024-08-16","2024-08-17","2024-08-18","2024-08-19","2024-08-20","2024-08-21","2024-08-22","2024-08-23","2024-08-24","2024-08-25","2024-08-26","2024-08-27","2024-08-28","2024-08-29","2' +
+    '024-08-30","2024-08-31","2024-09-01","2024-09-02","2024-09-03","2024-09-04","2024-09-05","2024-09-06","2024-09-07","2024-09-08","2024-09-09","2024-09-10","2024-09-11","2024-09-12","2024-09-13","2024-0' +
+    '9-14","2024-09-15","2024-09-16","2024-09-17","2024-09-18","2024-09-19","2024-09-20","2024-09-21","2024-09-22","2024-09-23","2024-09-24","2024-09-25","2024-09-26","2024-09-27","2024-09-28","2024-09-29"' +
+    ',"2024-09-30","2024-10-01","2024-10-02","2024-10-03","2024-10-04","2024-10-05","2024-10-06","2024-10-07","2024-10-08","2024-10-09","2024-10-10","2024-10-11","2024-10-12","2024-10-13","2024-10-14","202' +
+    '4-10-15","2024-10-16","2024-10-17","2024-10-18","2024-10-19","2024-10-20","2024-10-21","2024-10-22","2024-10-23","2024-10-24","2024-10-25","2024-10-26","2024-10-27","2024-10-28","2024-10-29","2024-10-' +
+    '30","2024-10-31","2024-11-01","2024-11-02","2024-11-03","2024-11-04","2024-11-05","2024-11-06","2024-11-07","2024-11-08","2024-11-09","2024-11-10","2024-11-11","2024-11-12","2024-11-13","2024-11-14","' +
+    '2024-11-15","2024-11-16","2024-11-17","2024-11-18","2024-11-19","2024-11-20","2024-11-21","2024-11-22","2024-11-23","2024-11-24","2024-11-25","2024-11-26","2024-11-27","2024-11-28","2024-11-29","2024-' +
+    '11-30","2024-12-01","2024-12-02","2024-12-03","2024-12-04","2024-12-05","2024-12-06","2024-12-07","2024-12-08","2024-12-09","2024-12-10","2024-12-11","2024-12-12","2024-12-13","2024-12-14","2024-12-15' +
+    '","2024-12-16","2024-12-17","2024-12-18","2024-12-19","2024-12-20","2024-12-21","2024-12-22","2024-12-23","2024-12-24","2024-12-25","2024-12-26","2024-12-27","2024-12-28","2024-12-29","2024-12-30","20' +
+    '24-12-31","2025-01-01","2025-01-02","2025-01-03","2025-01-04","2025-01-05","2025-01-06","2025-01-07","2025-01-08","2025-01-09","2025-01-10","2025-01-11","2025-01-12","2025-01-13","2025-01-14","2025-01' +
+    '-15","2025-01-16","2025-01-17","2025-01-18","2025-01-19","2025-01-20","2025-01-21","2025-01-22","2025-01-23","2025-01-24","2025-01-25","2025-01-26","2025-01-27","2025-01-28","2025-01-29","2025-01-30",' +
+    '"2025-01-31","2025-02-01","2025-02-02","2025-02-03","2025-02-04","2025-02-05","2025-02-06","2025-02-07","2025-02-08","2025-02-09","2025-02-10","2025-02-11","2025-02-12","2025-02-13","2025-02-14","2025' +
+    '-02-15","2025-02-16","2025-02-17","2025-02-18","2025-02-19","2025-02-20","2025-02-21","2025-02-22","2025-02-23","2025-02-24","2025-02-25","2025-02-26","2025-02-27","2025-02-28","2025-03-01","2025-03-0' +
+    '2","2025-03-03","2025-03-04","2025-03-05","2025-03-06","2025-03-07","2025-03-08","2025-03-09","2025-03-10","2025-03-11","2025-03-12","2025-03-13","2025-03-14","2025-03-15","2025-03-16","2025-03-17","2' +
+    '025-03-18","2025-03-19","2025-03-20","2025-03-21","2025-03-22","2025-03-23","2025-03-24","2025-03-25","2025-03-26","2025-03-27","2025-03-28","2025-03-29","2025-03-30","2025-03-31","2025-04-01","2025-0' +
+    '4-02","2025-04-03","2025-04-04","2025-04-05","2025-04-06","2025-04-07","2025-04-08","2025-04-09","2025-04-10","2025-04-11","2025-04-12","2025-04-13","2025-04-14","2025-04-15","2025-04-16","2025-04-17"' +
+    ',"2025-04-18","2025-04-19","2025-04-20","2025-04-21","2025-04-22","2025-04-23","2025-04-24","2025-04-25","2025-04-26","2025-04-27","2025-04-28","2025-04-29","2025-04-30","2025-05-01","2025-05-02","202' +
+    '5-05-03","2025-05-04","2025-05-05","2025-05-06","2025-05-07","2025-05-08","2025-05-09","2025-05-10","2025-05-11","2025-05-12","2025-05-13","2025-05-14","2025-05-15","2025-05-16","2025-05-17","2025-05-' +
+    '18","2025-05-19","2025-05-20","2025-05-21","2025-05-22","2025-05-23","2025-05-24","2025-05-25","2025-05-26","2025-05-27","2025-05-28","2025-05-29","2025-05-30","2025-05-31","2025-06-01","2025-06-02","' +
+    '2025-06-03","2025-06-04","2025-06-05","2025-06-06","2025-06-07","2025-06-08","2025-06-09","2025-06-10","2025-06-11","2025-06-12","2025-06-13","2025-06-14","2025-06-15","2025-06-16","2025-06-17","2025-' +
+    '06-18","2025-06-19","2025-06-20","2025-06-21","2025-06-22","2025-06-23","2025-06-24","2025-06-25","2025-06-26","2025-06-27","2025-06-28","2025-06-29","2025-06-30","2025-07-01","2025-07-02","2025-07-03' +
+    '","2025-07-04","2025-07-05","2025-07-06","2025-07-07","2025-07-08","2025-07-09","2025-07-10","2025-07-11","2025-07-12","2025-07-13","2025-07-14","2025-07-15","2025-07-16","2025-07-17","2025-07-18","20' +
+    '25-07-19","2025-07-20","2025-07-21","2025-07-22","2025-07-23","2025-07-24","2025-07-25","2025-07-26","2025-07-27","2025-07-28"]],["s","text",["p",null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,"q"]],["n","float",[7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.0,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,8.0]],["x","float",[2.5,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,22.875,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,15.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,19.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2' +
+    '.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.0]],["y","float",[-2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,21.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,19.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',12.75,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,27.0,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-1.75,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,10.5,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,3.625]]]',
+    '[["d","date",["2000-05-25"]],["s","text",["p"]],["n","int",[5]],["x","float",[2.5]],["y","float",[-4.25]]]',
+    '[["d","date",["2023-12-25","2023-12-27"]],["s","text",["p","q"]],["n","int",[-3,3]],["x","float",[2.5,12.75]],["y","float",[-4.375,6.625]]]',
+    '[["d","date",["2000-05-18","2000-05-20","2000-05-22","2000-05-24","2000-05-26","2000-05-28","2000-05-30","2000-06-01","2000-06-03","2000-06-05","2000-06-07","2000-06-09"]],["s","text",["p","p","p","p"' +
+    ',"p",null,null,null,null,"q","q","p"]],["n","float",[-2.0,-1.0,8.0,9.0,8.0,null,null,null,null,5.0,4.0,-3.0]],["x","float",[2.5,null,37.875,12.75,24.75,null,null,null,null,12.25,12.0,17.375]],["y","fl' +
+    'oat",[12.0,12.25,21.5,7.0,2.75,null,null,null,null,6.875,14.25,12.125]]]',
+    '[["d","date",["2000-01-08","2000-01-10","2000-01-12","2000-01-14","2000-01-16","2000-01-18","2000-01-20","2000-01-22","2000-01-24","2000-01-26","2000-01-28","2000-01-30","2000-02-01","2000-02-03","200' +
+    '0-02-05","2000-02-07","2000-02-09","2000-02-11","2000-02-13","2000-02-15","2000-02-17","2000-02-19","2000-02-21","2000-02-23"]],["s","text",["p",null,null,null,null,"p","q","q",null,null,null,null,"p"' +
+    ',null,null,null,"q","q","p",null,null,null,null,"p"]],["n","float",[0.0,null,null,null,null,-1.0,7.0,1.0,null,null,null,null,6.0,null,null,7.0,2.0,6.0,8.0,null,null,null,null,8.0]],["x","float",[2.5,n' +
+    'ull,null,null,null,37.75,36.375,32.375,null,null,null,null,34.5,null,null,25.125,null,4.5,12.625,null,null,null,null,21.625]],["y","float",[-7.125,null,null,null,null,18.125,28.625,21.75,null,null,nul' +
+    'l,null,9.625,null,null,7.875,19.875,-7.625,6.75,null,null,null,null,-1.875]]]',
+    '[["d","date",["2023-06-19","2023-06-21","2023-06-23","2023-06-25","2023-06-27","2023-06-29","2023-07-01","2023-07-03","2023-07-05","2023-07-07","2023-07-09","2023-07-11","2023-07-13","2023-07-15","202' +
+    '3-07-17","2023-07-19","2023-07-21","2023-07-23","2023-07-25","2023-07-27","2023-07-29","2023-07-31","2023-08-02","2023-08-04","2023-08-06","2023-08-08","2023-08-10","2023-08-12","2023-08-14","2023-08-' +
+    '16","2023-08-18","2023-08-20","2023-08-22","2023-08-24","2023-08-26","2023-08-28","2023-08-30","2023-09-01","2023-09-03","2023-09-05","2023-09-07","2023-09-09","2023-09-11","2023-09-13","2023-09-15","' +
+    '2023-09-17","2023-09-19","2023-09-21","2023-09-23","2023-09-25","2023-09-27","2023-09-29","2023-10-01","2023-10-03","2023-10-05","2023-10-07","2023-10-09","2023-10-11","2023-10-13","2023-10-15","2023-' +
+    '10-17","2023-10-19","2023-10-21","2023-10-23","2023-10-25","2023-10-27","2023-10-29","2023-10-31","2023-11-02","2023-11-04","2023-11-06","2023-11-08","2023-11-10","2023-11-12","2023-11-14","2023-11-16' +
+    '","2023-11-18","2023-11-20","2023-11-22","2023-11-24","2023-11-26","2023-11-28"]],["s","text",["p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,nul' +
+    'l,null,"p",null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,"q"]],["n","float",[4.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,3.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.0,null,null,nu' +
+    'll,null,null,null,null,null,4.0,null,null,null,null,null,null,null,null,0.0,null,null,null,null,null,null,null,null,8.0]],["x","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,3.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,34.125,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,27.25,null,null,null,null,null,null,null,null,null]],["y","float",[21.875,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,21.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,2.75,null,null,null,null,null,null,null,null,-3.5,null,null,null,null,null,null,null,null,10.375,null,null,null,null,null,null,null,null,6.0]]]',
+    '[["d","date",["2023-01-03","2023-01-05","2023-01-07","2023-01-09","2023-01-11","2023-01-13","2023-01-15","2023-01-17","2023-01-19","2023-01-21","2023-01-23","2023-01-25","2023-01-27","2023-01-29","202' +
+    '3-01-31","2023-02-02","2023-02-04","2023-02-06","2023-02-08","2023-02-10","2023-02-12","2023-02-14","2023-02-16","2023-02-18","2023-02-20","2023-02-22","2023-02-24","2023-02-26","2023-02-28","2023-03-' +
+    '02","2023-03-04","2023-03-06","2023-03-08","2023-03-10","2023-03-12","2023-03-14","2023-03-16","2023-03-18","2023-03-20","2023-03-22","2023-03-24","2023-03-26","2023-03-28","2023-03-30","2023-04-01","' +
+    '2023-04-03","2023-04-05","2023-04-07","2023-04-09","2023-04-11","2023-04-13","2023-04-15","2023-04-17","2023-04-19","2023-04-21","2023-04-23","2023-04-25","2023-04-27","2023-04-29","2023-05-01","2023-' +
+    '05-03","2023-05-05","2023-05-07","2023-05-09","2023-05-11","2023-05-13","2023-05-15","2023-05-17","2023-05-19","2023-05-21","2023-05-23","2023-05-25","2023-05-27","2023-05-29","2023-05-31","2023-06-02' +
+    '","2023-06-04","2023-06-06","2023-06-08","2023-06-10","2023-06-12","2023-06-14","2023-06-16","2023-06-18","2023-06-20","2023-06-22","2023-06-24","2023-06-26","2023-06-28","2023-06-30","2023-07-02","20' +
+    '23-07-04","2023-07-06","2023-07-08","2023-07-10","2023-07-12","2023-07-14","2023-07-16","2023-07-18","2023-07-20","2023-07-22","2023-07-24","2023-07-26","2023-07-28","2023-07-30","2023-08-01","2023-08' +
+    '-03","2023-08-05","2023-08-07","2023-08-09","2023-08-11","2023-08-13","2023-08-15","2023-08-17","2023-08-19","2023-08-21","2023-08-23","2023-08-25","2023-08-27","2023-08-29","2023-08-31","2023-09-02",' +
+    '"2023-09-04","2023-09-06","2023-09-08","2023-09-10","2023-09-12","2023-09-14","2023-09-16","2023-09-18","2023-09-20","2023-09-22","2023-09-24","2023-09-26","2023-09-28","2023-09-30","2023-10-02","2023' +
+    '-10-04","2023-10-06","2023-10-08","2023-10-10","2023-10-12","2023-10-14","2023-10-16","2023-10-18","2023-10-20","2023-10-22","2023-10-24","2023-10-26","2023-10-28","2023-10-30","2023-11-01","2023-11-0' +
+    '3","2023-11-05","2023-11-07","2023-11-09","2023-11-11","2023-11-13","2023-11-15","2023-11-17","2023-11-19","2023-11-21","2023-11-23","2023-11-25","2023-11-27","2023-11-29","2023-12-01","2023-12-03","2' +
+    '023-12-05","2023-12-07","2023-12-09","2023-12-11","2023-12-13","2023-12-15","2023-12-17","2023-12-19","2023-12-21","2023-12-23","2023-12-25","2023-12-27","2023-12-29","2023-12-31","2024-01-02","2024-0' +
+    '1-04","2024-01-06","2024-01-08","2024-01-10","2024-01-12","2024-01-14","2024-01-16","2024-01-18","2024-01-20","2024-01-22","2024-01-24","2024-01-26","2024-01-28","2024-01-30","2024-02-01","2024-02-03"' +
+    ',"2024-02-05","2024-02-07","2024-02-09","2024-02-11","2024-02-13","2024-02-15","2024-02-17","2024-02-19","2024-02-21","2024-02-23","2024-02-25","2024-02-27","2024-02-29","2024-03-02","2024-03-04","202' +
+    '4-03-06","2024-03-08","2024-03-10","2024-03-12","2024-03-14","2024-03-16","2024-03-18","2024-03-20","2024-03-22","2024-03-24","2024-03-26","2024-03-28","2024-03-30","2024-04-01","2024-04-03","2024-04-' +
+    '05","2024-04-07","2024-04-09","2024-04-11","2024-04-13","2024-04-15","2024-04-17","2024-04-19","2024-04-21","2024-04-23","2024-04-25","2024-04-27","2024-04-29","2024-05-01","2024-05-03","2024-05-05","' +
+    '2024-05-07","2024-05-09","2024-05-11","2024-05-13","2024-05-15","2024-05-17","2024-05-19","2024-05-21","2024-05-23","2024-05-25","2024-05-27"]],["s","text",["p",null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,"p"]],["n","float",[-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,-4.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3.0,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,5.0]],["x","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,9.875,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,14.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,33.375,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,9.375,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,9.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null]],["y","float",[-3.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-5.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,13.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,25.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,21.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.25,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,11.0]]]',
+    '[["d","date",["2023-02-09","2023-02-11","2023-02-13","2023-02-15","2023-02-17","2023-02-19","2023-02-21","2023-02-23","2023-02-25","2023-02-27","2023-03-01","2023-03-03","2023-03-05","2023-03-07","202' +
+    '3-03-09","2023-03-11","2023-03-13","2023-03-15","2023-03-17","2023-03-19","2023-03-21","2023-03-23","2023-03-25","2023-03-27","2023-03-29","2023-03-31","2023-04-02","2023-04-04","2023-04-06","2023-04-' +
+    '08","2023-04-10","2023-04-12","2023-04-14","2023-04-16","2023-04-18","2023-04-20","2023-04-22","2023-04-24","2023-04-26","2023-04-28","2023-04-30","2023-05-02","2023-05-04","2023-05-06","2023-05-08","' +
+    '2023-05-10","2023-05-12","2023-05-14","2023-05-16","2023-05-18","2023-05-20","2023-05-22","2023-05-24","2023-05-26","2023-05-28","2023-05-30","2023-06-01","2023-06-03","2023-06-05","2023-06-07","2023-' +
+    '06-09","2023-06-11","2023-06-13","2023-06-15","2023-06-17","2023-06-19","2023-06-21","2023-06-23","2023-06-25","2023-06-27","2023-06-29","2023-07-01","2023-07-03","2023-07-05","2023-07-07","2023-07-09' +
+    '","2023-07-11","2023-07-13","2023-07-15","2023-07-17","2023-07-19","2023-07-21","2023-07-23","2023-07-25","2023-07-27","2023-07-29","2023-07-31","2023-08-02","2023-08-04","2023-08-06","2023-08-08","20' +
+    '23-08-10","2023-08-12","2023-08-14","2023-08-16","2023-08-18","2023-08-20","2023-08-22","2023-08-24","2023-08-26","2023-08-28","2023-08-30","2023-09-01","2023-09-03","2023-09-05","2023-09-07","2023-09' +
+    '-09","2023-09-11","2023-09-13","2023-09-15","2023-09-17","2023-09-19","2023-09-21","2023-09-23","2023-09-25","2023-09-27","2023-09-29","2023-10-01","2023-10-03","2023-10-05","2023-10-07","2023-10-09",' +
+    '"2023-10-11","2023-10-13","2023-10-15","2023-10-17","2023-10-19","2023-10-21","2023-10-23","2023-10-25","2023-10-27","2023-10-29","2023-10-31","2023-11-02","2023-11-04","2023-11-06","2023-11-08","2023' +
+    '-11-10","2023-11-12","2023-11-14","2023-11-16","2023-11-18","2023-11-20","2023-11-22","2023-11-24","2023-11-26","2023-11-28","2023-11-30","2023-12-02","2023-12-04","2023-12-06","2023-12-08","2023-12-1' +
+    '0","2023-12-12","2023-12-14","2023-12-16","2023-12-18","2023-12-20","2023-12-22","2023-12-24","2023-12-26","2023-12-28","2023-12-30","2024-01-01","2024-01-03","2024-01-05","2024-01-07","2024-01-09","2' +
+    '024-01-11","2024-01-13","2024-01-15","2024-01-17","2024-01-19","2024-01-21","2024-01-23","2024-01-25","2024-01-27","2024-01-29","2024-01-31","2024-02-02","2024-02-04","2024-02-06","2024-02-08","2024-0' +
+    '2-10","2024-02-12","2024-02-14","2024-02-16","2024-02-18","2024-02-20","2024-02-22","2024-02-24","2024-02-26","2024-02-28","2024-03-01","2024-03-03","2024-03-05","2024-03-07","2024-03-09","2024-03-11"' +
+    ',"2024-03-13","2024-03-15","2024-03-17","2024-03-19","2024-03-21","2024-03-23","2024-03-25","2024-03-27","2024-03-29","2024-03-31","2024-04-02","2024-04-04","2024-04-06","2024-04-08","2024-04-10","202' +
+    '4-04-12","2024-04-14","2024-04-16","2024-04-18","2024-04-20","2024-04-22","2024-04-24","2024-04-26","2024-04-28","2024-04-30","2024-05-02","2024-05-04","2024-05-06","2024-05-08","2024-05-10","2024-05-' +
+    '12","2024-05-14","2024-05-16","2024-05-18","2024-05-20","2024-05-22","2024-05-24","2024-05-26","2024-05-28","2024-05-30","2024-06-01","2024-06-03","2024-06-05","2024-06-07","2024-06-09","2024-06-11","' +
+    '2024-06-13","2024-06-15","2024-06-17","2024-06-19","2024-06-21","2024-06-23","2024-06-25","2024-06-27","2024-06-29","2024-07-01","2024-07-03","2024-07-05","2024-07-07","2024-07-09","2024-07-11","2024-' +
+    '07-13","2024-07-15","2024-07-17","2024-07-19","2024-07-21","2024-07-23","2024-07-25","2024-07-27","2024-07-29","2024-07-31","2024-08-02","2024-08-04","2024-08-06","2024-08-08","2024-08-10","2024-08-12' +
+    '","2024-08-14","2024-08-16","2024-08-18","2024-08-20","2024-08-22","2024-08-24","2024-08-26","2024-08-28","2024-08-30","2024-09-01","2024-09-03","2024-09-05","2024-09-07","2024-09-09","2024-09-11","20' +
+    '24-09-13","2024-09-15","2024-09-17","2024-09-19","2024-09-21","2024-09-23","2024-09-25","2024-09-27","2024-09-29","2024-10-01","2024-10-03","2024-10-05","2024-10-07","2024-10-09","2024-10-11","2024-10' +
+    '-13","2024-10-15","2024-10-17","2024-10-19","2024-10-21","2024-10-23","2024-10-25","2024-10-27","2024-10-29","2024-10-31","2024-11-02","2024-11-04","2024-11-06","2024-11-08","2024-11-10","2024-11-12",' +
+    '"2024-11-14","2024-11-16","2024-11-18","2024-11-20","2024-11-22","2024-11-24","2024-11-26","2024-11-28","2024-11-30","2024-12-02","2024-12-04","2024-12-06","2024-12-08","2024-12-10","2024-12-12","2024' +
+    '-12-14","2024-12-16","2024-12-18","2024-12-20","2024-12-22","2024-12-24","2024-12-26","2024-12-28","2024-12-30","2025-01-01","2025-01-03","2025-01-05","2025-01-07","2025-01-09","2025-01-11","2025-01-1' +
+    '3","2025-01-15","2025-01-17","2025-01-19","2025-01-21","2025-01-23","2025-01-25","2025-01-27","2025-01-29","2025-01-31","2025-02-02","2025-02-04","2025-02-06","2025-02-08","2025-02-10","2025-02-12","2' +
+    '025-02-14","2025-02-16","2025-02-18","2025-02-20","2025-02-22","2025-02-24","2025-02-26","2025-02-28","2025-03-02","2025-03-04","2025-03-06","2025-03-08","2025-03-10","2025-03-12","2025-03-14","2025-0' +
+    '3-16","2025-03-18","2025-03-20","2025-03-22","2025-03-24","2025-03-26","2025-03-28","2025-03-30","2025-04-01","2025-04-03","2025-04-05","2025-04-07","2025-04-09","2025-04-11","2025-04-13","2025-04-15"' +
+    ',"2025-04-17","2025-04-19","2025-04-21","2025-04-23","2025-04-25","2025-04-27","2025-04-29","2025-05-01","2025-05-03","2025-05-05","2025-05-07","2025-05-09","2025-05-11","2025-05-13","2025-05-15","202' +
+    '5-05-17","2025-05-19","2025-05-21","2025-05-23","2025-05-25","2025-05-27","2025-05-29","2025-05-31","2025-06-02","2025-06-04","2025-06-06","2025-06-08","2025-06-10","2025-06-12","2025-06-14","2025-06-' +
+    '16","2025-06-18","2025-06-20","2025-06-22","2025-06-24","2025-06-26","2025-06-28","2025-06-30","2025-07-02","2025-07-04","2025-07-06","2025-07-08","2025-07-10","2025-07-12","2025-07-14","2025-07-16","' +
+    '2025-07-18","2025-07-20","2025-07-22","2025-07-24","2025-07-26","2025-07-28"]],["s","text",["p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q"]],["n","float",[7.0,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,8.0]],["x","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,15.5,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19.625,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.0]],["y","float",[-2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,12.75,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,-1.75,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3.625]]]',
+    '[["d","date",["2000-05-25"]],["s","text",["p"]],["n","int",[5]],["x","float",[2.5]],["y","float",[-4.25]]]',
+    '[["d","date",["2023-12-25","2023-12-26","2023-12-27"]],["s","text",["p",null,"q"]],["n","int",[-3,3,3]],["x","float",[2.5,12.625,12.75]],["y","float",[-4.375,6.125,6.625]]]',
+    '[["d","date",["2000-05-18","2000-05-19","2000-05-22","2000-05-23","2000-05-24","2000-05-25","2000-05-26","2000-05-29","2000-05-30","2000-05-31","2000-06-01","2000-06-02","2000-06-05","2000-06-06","200' +
+    '0-06-07","2000-06-08","2000-06-09"]],["s","text",["p","q","p","q","p","p","p",null,null,null,null,null,"q",null,"q",null,"p"]],["n","float",[-2.0,9.0,8.0,4.0,9.0,0.0,8.0,null,null,7.0,null,null,5.0,nu' +
+    'll,4.0,null,-3.0]],["x","float",[2.5,5.0,37.875,9.125,12.75,7.375,24.75,null,null,null,null,null,12.25,null,12.0,null,17.375]],["y","float",[12.0,9.125,21.5,21.875,7.0,-4.875,2.75,null,null,17.25,null' +
+    ',null,6.875,null,14.25,null,12.125]]]',
+    '[["d","date",["2000-01-10","2000-01-11","2000-01-12","2000-01-13","2000-01-14","2000-01-17","2000-01-18","2000-01-19","2000-01-20","2000-01-21","2000-01-24","2000-01-25","2000-01-26","2000-01-27","200' +
+    '0-01-28","2000-01-31","2000-02-01","2000-02-02","2000-02-03","2000-02-04","2000-02-07","2000-02-08","2000-02-09","2000-02-10","2000-02-11","2000-02-14","2000-02-15","2000-02-16","2000-02-17","2000-02-' +
+    '18","2000-02-21","2000-02-22","2000-02-23"]],["s","text",[null,null,null,"q",null,null,"p",null,"q","q",null,null,null,"p",null,null,"p",null,null,null,null,null,"q","q","q",null,null,null,null,"q",nu' +
+    'll,null,"p"]],["n","float",[null,null,null,-1.0,null,null,-1.0,null,7.0,9.0,null,null,null,2.0,null,null,6.0,null,null,null,7.0,null,2.0,2.0,6.0,null,null,null,null,-2.0,null,null,8.0]],["x","float",[' +
+    'null,null,null,15.875,null,null,37.75,null,36.375,28.75,null,null,null,34.25,null,null,34.5,null,null,null,25.125,null,null,4.5,4.5,null,null,null,null,16.125,null,null,21.625]],["y","float",[null,nul' +
+    'l,null,6.75,null,null,18.125,null,28.625,16.75,null,null,null,7.375,null,null,9.625,null,null,null,7.875,null,19.875,17.875,-7.625,null,null,null,null,29.75,null,null,-1.875]]]',
+    '[["d","date",["2023-06-19","2023-06-20","2023-06-21","2023-06-22","2023-06-23","2023-06-26","2023-06-27","2023-06-28","2023-06-29","2023-06-30","2023-07-03","2023-07-04","2023-07-05","2023-07-06","202' +
+    '3-07-07","2023-07-10","2023-07-11","2023-07-12","2023-07-13","2023-07-14","2023-07-17","2023-07-18","2023-07-19","2023-07-20","2023-07-21","2023-07-24","2023-07-25","2023-07-26","2023-07-27","2023-07-' +
+    '28","2023-07-31","2023-08-01","2023-08-02","2023-08-03","2023-08-04","2023-08-07","2023-08-08","2023-08-09","2023-08-10","2023-08-11","2023-08-14","2023-08-15","2023-08-16","2023-08-17","2023-08-18","' +
+    '2023-08-21","2023-08-22","2023-08-23","2023-08-24","2023-08-25","2023-08-28","2023-08-29","2023-08-30","2023-08-31","2023-09-01","2023-09-04","2023-09-05","2023-09-06","2023-09-07","2023-09-08","2023-' +
+    '09-11","2023-09-12","2023-09-13","2023-09-14","2023-09-15","2023-09-18","2023-09-19","2023-09-20","2023-09-21","2023-09-22","2023-09-25","2023-09-26","2023-09-27","2023-09-28","2023-09-29","2023-10-02' +
+    '","2023-10-03","2023-10-04","2023-10-05","2023-10-06","2023-10-09","2023-10-10","2023-10-11","2023-10-12","2023-10-13","2023-10-16","2023-10-17","2023-10-18","2023-10-19","2023-10-20","2023-10-23","20' +
+    '23-10-24","2023-10-25","2023-10-26","2023-10-27","2023-10-30","2023-10-31","2023-11-01","2023-11-02","2023-11-03","2023-11-06","2023-11-07","2023-11-08","2023-11-09","2023-11-10","2023-11-13","2023-11' +
+    '-14","2023-11-15","2023-11-16","2023-11-17","2023-11-20","2023-11-21","2023-11-22","2023-11-23","2023-11-24","2023-11-27","2023-11-28"]],["s","text",["p",null,null,null,null,null,null,"q",null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,"p",' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,"q"]],["n","float",[4.0,null,null,null,null,null,null,-3.0,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,null,null,null,null,-4.0,null,null,null,null,null,null,null,null,null,null,null,4.0,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,0.0,null,null,null,null,null,null,null,null,null,null,null,8.0]],["x","float",[2.5,null,null,null,null,null,null,27.25,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,34.125,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,27.25,null,null,null,null,null,null,null,null,null,null,null,null]],["y","float",[21.875,null,null,null,null,null,null,30.0,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,11.875,null,null,null,null,null,null,2.75,null,null,null,null,null,null,null,null,null,null,null,-3' +
+    '.5,null,null,null,null,null,null,null,null,null,null,null,null,null,10.375,null,null,null,null,null,null,null,null,null,null,null,6.0]]]',
+    '[["d","date",["2023-01-03","2023-01-04","2023-01-05","2023-01-06","2023-01-09","2023-01-10","2023-01-11","2023-01-12","2023-01-13","2023-01-16","2023-01-17","2023-01-18","2023-01-19","2023-01-20","202' +
+    '3-01-23","2023-01-24","2023-01-25","2023-01-26","2023-01-27","2023-01-30","2023-01-31","2023-02-01","2023-02-02","2023-02-03","2023-02-06","2023-02-07","2023-02-08","2023-02-09","2023-02-10","2023-02-' +
+    '13","2023-02-14","2023-02-15","2023-02-16","2023-02-17","2023-02-20","2023-02-21","2023-02-22","2023-02-23","2023-02-24","2023-02-27","2023-02-28","2023-03-01","2023-03-02","2023-03-03","2023-03-06","' +
+    '2023-03-07","2023-03-08","2023-03-09","2023-03-10","2023-03-13","2023-03-14","2023-03-15","2023-03-16","2023-03-17","2023-03-20","2023-03-21","2023-03-22","2023-03-23","2023-03-24","2023-03-27","2023-' +
+    '03-28","2023-03-29","2023-03-30","2023-03-31","2023-04-03","2023-04-04","2023-04-05","2023-04-06","2023-04-07","2023-04-10","2023-04-11","2023-04-12","2023-04-13","2023-04-14","2023-04-17","2023-04-18' +
+    '","2023-04-19","2023-04-20","2023-04-21","2023-04-24","2023-04-25","2023-04-26","2023-04-27","2023-04-28","2023-05-01","2023-05-02","2023-05-03","2023-05-04","2023-05-05","2023-05-08","2023-05-09","20' +
+    '23-05-10","2023-05-11","2023-05-12","2023-05-15","2023-05-16","2023-05-17","2023-05-18","2023-05-19","2023-05-22","2023-05-23","2023-05-24","2023-05-25","2023-05-26","2023-05-29","2023-05-30","2023-05' +
+    '-31","2023-06-01","2023-06-02","2023-06-05","2023-06-06","2023-06-07","2023-06-08","2023-06-09","2023-06-12","2023-06-13","2023-06-14","2023-06-15","2023-06-16","2023-06-19","2023-06-20","2023-06-21",' +
+    '"2023-06-22","2023-06-23","2023-06-26","2023-06-27","2023-06-28","2023-06-29","2023-06-30","2023-07-03","2023-07-04","2023-07-05","2023-07-06","2023-07-07","2023-07-10","2023-07-11","2023-07-12","2023' +
+    '-07-13","2023-07-14","2023-07-17","2023-07-18","2023-07-19","2023-07-20","2023-07-21","2023-07-24","2023-07-25","2023-07-26","2023-07-27","2023-07-28","2023-07-31","2023-08-01","2023-08-02","2023-08-0' +
+    '3","2023-08-04","2023-08-07","2023-08-08","2023-08-09","2023-08-10","2023-08-11","2023-08-14","2023-08-15","2023-08-16","2023-08-17","2023-08-18","2023-08-21","2023-08-22","2023-08-23","2023-08-24","2' +
+    '023-08-25","2023-08-28","2023-08-29","2023-08-30","2023-08-31","2023-09-01","2023-09-04","2023-09-05","2023-09-06","2023-09-07","2023-09-08","2023-09-11","2023-09-12","2023-09-13","2023-09-14","2023-0' +
+    '9-15","2023-09-18","2023-09-19","2023-09-20","2023-09-21","2023-09-22","2023-09-25","2023-09-26","2023-09-27","2023-09-28","2023-09-29","2023-10-02","2023-10-03","2023-10-04","2023-10-05","2023-10-06"' +
+    ',"2023-10-09","2023-10-10","2023-10-11","2023-10-12","2023-10-13","2023-10-16","2023-10-17","2023-10-18","2023-10-19","2023-10-20","2023-10-23","2023-10-24","2023-10-25","2023-10-26","2023-10-27","202' +
+    '3-10-30","2023-10-31","2023-11-01","2023-11-02","2023-11-03","2023-11-06","2023-11-07","2023-11-08","2023-11-09","2023-11-10","2023-11-13","2023-11-14","2023-11-15","2023-11-16","2023-11-17","2023-11-' +
+    '20","2023-11-21","2023-11-22","2023-11-23","2023-11-24","2023-11-27","2023-11-28","2023-11-29","2023-11-30","2023-12-01","2023-12-04","2023-12-05","2023-12-06","2023-12-07","2023-12-08","2023-12-11","' +
+    '2023-12-12","2023-12-13","2023-12-14","2023-12-15","2023-12-18","2023-12-19","2023-12-20","2023-12-21","2023-12-22","2023-12-25","2023-12-26","2023-12-27","2023-12-28","2023-12-29","2024-01-01","2024-' +
+    '01-02","2024-01-03","2024-01-04","2024-01-05","2024-01-08","2024-01-09","2024-01-10","2024-01-11","2024-01-12","2024-01-15","2024-01-16","2024-01-17","2024-01-18","2024-01-19","2024-01-22","2024-01-23' +
+    '","2024-01-24","2024-01-25","2024-01-26","2024-01-29","2024-01-30","2024-01-31","2024-02-01","2024-02-02","2024-02-05","2024-02-06","2024-02-07","2024-02-08","2024-02-09","2024-02-12","2024-02-13","20' +
+    '24-02-14","2024-02-15","2024-02-16","2024-02-19","2024-02-20","2024-02-21","2024-02-22","2024-02-23","2024-02-26","2024-02-27","2024-02-28","2024-02-29","2024-03-01","2024-03-04","2024-03-05","2024-03' +
+    '-06","2024-03-07","2024-03-08","2024-03-11","2024-03-12","2024-03-13","2024-03-14","2024-03-15","2024-03-18","2024-03-19","2024-03-20","2024-03-21","2024-03-22","2024-03-25","2024-03-26","2024-03-27",' +
+    '"2024-03-28","2024-03-29","2024-04-01","2024-04-02","2024-04-03","2024-04-04","2024-04-05","2024-04-08","2024-04-09","2024-04-10","2024-04-11","2024-04-12","2024-04-15","2024-04-16","2024-04-17","2024' +
+    '-04-18","2024-04-19","2024-04-22","2024-04-23","2024-04-24","2024-04-25","2024-04-26","2024-04-29","2024-04-30","2024-05-01","2024-05-02","2024-05-03","2024-05-06","2024-05-07","2024-05-08","2024-05-0' +
+    '9","2024-05-10","2024-05-13","2024-05-14","2024-05-15","2024-05-16","2024-05-17","2024-05-20","2024-05-21","2024-05-22","2024-05-23","2024-05-24","2024-05-27"]],["s","text",["p",null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p"]],["n","' +
+    'float",[-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.0,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-2.0,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,5.0]],["x","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,9.875,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,14.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,18.875,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,9.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,9.875,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y","float",[-3.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,-5.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,13.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,25.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.25,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,11.0]]]',
+    '[["d","date",["2023-02-09","2023-02-10","2023-02-13","2023-02-14","2023-02-15","2023-02-16","2023-02-17","2023-02-20","2023-02-21","2023-02-22","2023-02-23","2023-02-24","2023-02-27","2023-02-28","202' +
+    '3-03-01","2023-03-02","2023-03-03","2023-03-06","2023-03-07","2023-03-08","2023-03-09","2023-03-10","2023-03-13","2023-03-14","2023-03-15","2023-03-16","2023-03-17","2023-03-20","2023-03-21","2023-03-' +
+    '22","2023-03-23","2023-03-24","2023-03-27","2023-03-28","2023-03-29","2023-03-30","2023-03-31","2023-04-03","2023-04-04","2023-04-05","2023-04-06","2023-04-07","2023-04-10","2023-04-11","2023-04-12","' +
+    '2023-04-13","2023-04-14","2023-04-17","2023-04-18","2023-04-19","2023-04-20","2023-04-21","2023-04-24","2023-04-25","2023-04-26","2023-04-27","2023-04-28","2023-05-01","2023-05-02","2023-05-03","2023-' +
+    '05-04","2023-05-05","2023-05-08","2023-05-09","2023-05-10","2023-05-11","2023-05-12","2023-05-15","2023-05-16","2023-05-17","2023-05-18","2023-05-19","2023-05-22","2023-05-23","2023-05-24","2023-05-25' +
+    '","2023-05-26","2023-05-29","2023-05-30","2023-05-31","2023-06-01","2023-06-02","2023-06-05","2023-06-06","2023-06-07","2023-06-08","2023-06-09","2023-06-12","2023-06-13","2023-06-14","2023-06-15","20' +
+    '23-06-16","2023-06-19","2023-06-20","2023-06-21","2023-06-22","2023-06-23","2023-06-26","2023-06-27","2023-06-28","2023-06-29","2023-06-30","2023-07-03","2023-07-04","2023-07-05","2023-07-06","2023-07' +
+    '-07","2023-07-10","2023-07-11","2023-07-12","2023-07-13","2023-07-14","2023-07-17","2023-07-18","2023-07-19","2023-07-20","2023-07-21","2023-07-24","2023-07-25","2023-07-26","2023-07-27","2023-07-28",' +
+    '"2023-07-31","2023-08-01","2023-08-02","2023-08-03","2023-08-04","2023-08-07","2023-08-08","2023-08-09","2023-08-10","2023-08-11","2023-08-14","2023-08-15","2023-08-16","2023-08-17","2023-08-18","2023' +
+    '-08-21","2023-08-22","2023-08-23","2023-08-24","2023-08-25","2023-08-28","2023-08-29","2023-08-30","2023-08-31","2023-09-01","2023-09-04","2023-09-05","2023-09-06","2023-09-07","2023-09-08","2023-09-1' +
+    '1","2023-09-12","2023-09-13","2023-09-14","2023-09-15","2023-09-18","2023-09-19","2023-09-20","2023-09-21","2023-09-22","2023-09-25","2023-09-26","2023-09-27","2023-09-28","2023-09-29","2023-10-02","2' +
+    '023-10-03","2023-10-04","2023-10-05","2023-10-06","2023-10-09","2023-10-10","2023-10-11","2023-10-12","2023-10-13","2023-10-16","2023-10-17","2023-10-18","2023-10-19","2023-10-20","2023-10-23","2023-1' +
+    '0-24","2023-10-25","2023-10-26","2023-10-27","2023-10-30","2023-10-31","2023-11-01","2023-11-02","2023-11-03","2023-11-06","2023-11-07","2023-11-08","2023-11-09","2023-11-10","2023-11-13","2023-11-14"' +
+    ',"2023-11-15","2023-11-16","2023-11-17","2023-11-20","2023-11-21","2023-11-22","2023-11-23","2023-11-24","2023-11-27","2023-11-28","2023-11-29","2023-11-30","2023-12-01","2023-12-04","2023-12-05","202' +
+    '3-12-06","2023-12-07","2023-12-08","2023-12-11","2023-12-12","2023-12-13","2023-12-14","2023-12-15","2023-12-18","2023-12-19","2023-12-20","2023-12-21","2023-12-22","2023-12-25","2023-12-26","2023-12-' +
+    '27","2023-12-28","2023-12-29","2024-01-01","2024-01-02","2024-01-03","2024-01-04","2024-01-05","2024-01-08","2024-01-09","2024-01-10","2024-01-11","2024-01-12","2024-01-15","2024-01-16","2024-01-17","' +
+    '2024-01-18","2024-01-19","2024-01-22","2024-01-23","2024-01-24","2024-01-25","2024-01-26","2024-01-29","2024-01-30","2024-01-31","2024-02-01","2024-02-02","2024-02-05","2024-02-06","2024-02-07","2024-' +
+    '02-08","2024-02-09","2024-02-12","2024-02-13","2024-02-14","2024-02-15","2024-02-16","2024-02-19","2024-02-20","2024-02-21","2024-02-22","2024-02-23","2024-02-26","2024-02-27","2024-02-28","2024-02-29' +
+    '","2024-03-01","2024-03-04","2024-03-05","2024-03-06","2024-03-07","2024-03-08","2024-03-11","2024-03-12","2024-03-13","2024-03-14","2024-03-15","2024-03-18","2024-03-19","2024-03-20","2024-03-21","20' +
+    '24-03-22","2024-03-25","2024-03-26","2024-03-27","2024-03-28","2024-03-29","2024-04-01","2024-04-02","2024-04-03","2024-04-04","2024-04-05","2024-04-08","2024-04-09","2024-04-10","2024-04-11","2024-04' +
+    '-12","2024-04-15","2024-04-16","2024-04-17","2024-04-18","2024-04-19","2024-04-22","2024-04-23","2024-04-24","2024-04-25","2024-04-26","2024-04-29","2024-04-30","2024-05-01","2024-05-02","2024-05-03",' +
+    '"2024-05-06","2024-05-07","2024-05-08","2024-05-09","2024-05-10","2024-05-13","2024-05-14","2024-05-15","2024-05-16","2024-05-17","2024-05-20","2024-05-21","2024-05-22","2024-05-23","2024-05-24","2024' +
+    '-05-27","2024-05-28","2024-05-29","2024-05-30","2024-05-31","2024-06-03","2024-06-04","2024-06-05","2024-06-06","2024-06-07","2024-06-10","2024-06-11","2024-06-12","2024-06-13","2024-06-14","2024-06-1' +
+    '7","2024-06-18","2024-06-19","2024-06-20","2024-06-21","2024-06-24","2024-06-25","2024-06-26","2024-06-27","2024-06-28","2024-07-01","2024-07-02","2024-07-03","2024-07-04","2024-07-05","2024-07-08","2' +
+    '024-07-09","2024-07-10","2024-07-11","2024-07-12","2024-07-15","2024-07-16","2024-07-17","2024-07-18","2024-07-19","2024-07-22","2024-07-23","2024-07-24","2024-07-25","2024-07-26","2024-07-29","2024-0' +
+    '7-30","2024-07-31","2024-08-01","2024-08-02","2024-08-05","2024-08-06","2024-08-07","2024-08-08","2024-08-09","2024-08-12","2024-08-13","2024-08-14","2024-08-15","2024-08-16","2024-08-19","2024-08-20"' +
+    ',"2024-08-21","2024-08-22","2024-08-23","2024-08-26","2024-08-27","2024-08-28","2024-08-29","2024-08-30","2024-09-02","2024-09-03","2024-09-04","2024-09-05","2024-09-06","2024-09-09","2024-09-10","202' +
+    '4-09-11","2024-09-12","2024-09-13","2024-09-16","2024-09-17","2024-09-18","2024-09-19","2024-09-20","2024-09-23","2024-09-24","2024-09-25","2024-09-26","2024-09-27","2024-09-30","2024-10-01","2024-10-' +
+    '02","2024-10-03","2024-10-04","2024-10-07","2024-10-08","2024-10-09","2024-10-10","2024-10-11","2024-10-14","2024-10-15","2024-10-16","2024-10-17","2024-10-18","2024-10-21","2024-10-22","2024-10-23","' +
+    '2024-10-24","2024-10-25","2024-10-28","2024-10-29","2024-10-30","2024-10-31","2024-11-01","2024-11-04","2024-11-05","2024-11-06","2024-11-07","2024-11-08","2024-11-11","2024-11-12","2024-11-13","2024-' +
+    '11-14","2024-11-15","2024-11-18","2024-11-19","2024-11-20","2024-11-21","2024-11-22","2024-11-25","2024-11-26","2024-11-27","2024-11-28","2024-11-29","2024-12-02","2024-12-03","2024-12-04","2024-12-05' +
+    '","2024-12-06","2024-12-09","2024-12-10","2024-12-11","2024-12-12","2024-12-13","2024-12-16","2024-12-17","2024-12-18","2024-12-19","2024-12-20","2024-12-23","2024-12-24","2024-12-25","2024-12-26","20' +
+    '24-12-27","2024-12-30","2024-12-31","2025-01-01","2025-01-02","2025-01-03","2025-01-06","2025-01-07","2025-01-08","2025-01-09","2025-01-10","2025-01-13","2025-01-14","2025-01-15","2025-01-16","2025-01' +
+    '-17","2025-01-20","2025-01-21","2025-01-22","2025-01-23","2025-01-24","2025-01-27","2025-01-28","2025-01-29","2025-01-30","2025-01-31","2025-02-03","2025-02-04","2025-02-05","2025-02-06","2025-02-07",' +
+    '"2025-02-10","2025-02-11","2025-02-12","2025-02-13","2025-02-14","2025-02-17","2025-02-18","2025-02-19","2025-02-20","2025-02-21","2025-02-24","2025-02-25","2025-02-26","2025-02-27","2025-02-28","2025' +
+    '-03-03","2025-03-04","2025-03-05","2025-03-06","2025-03-07","2025-03-10","2025-03-11","2025-03-12","2025-03-13","2025-03-14","2025-03-17","2025-03-18","2025-03-19","2025-03-20","2025-03-21","2025-03-2' +
+    '4","2025-03-25","2025-03-26","2025-03-27","2025-03-28","2025-03-31","2025-04-01","2025-04-02","2025-04-03","2025-04-04","2025-04-07","2025-04-08","2025-04-09","2025-04-10","2025-04-11","2025-04-14","2' +
+    '025-04-15","2025-04-16","2025-04-17","2025-04-18","2025-04-21","2025-04-22","2025-04-23","2025-04-24","2025-04-25","2025-04-28","2025-04-29","2025-04-30","2025-05-01","2025-05-02","2025-05-05","2025-0' +
+    '5-06","2025-05-07","2025-05-08","2025-05-09","2025-05-12","2025-05-13","2025-05-14","2025-05-15","2025-05-16","2025-05-19","2025-05-20","2025-05-21","2025-05-22","2025-05-23","2025-05-26","2025-05-27"' +
+    ',"2025-05-28","2025-05-29","2025-05-30","2025-06-02","2025-06-03","2025-06-04","2025-06-05","2025-06-06","2025-06-09","2025-06-10","2025-06-11","2025-06-12","2025-06-13","2025-06-16","2025-06-17","202' +
+    '5-06-18","2025-06-19","2025-06-20","2025-06-23","2025-06-24","2025-06-25","2025-06-26","2025-06-27","2025-06-30","2025-07-01","2025-07-02","2025-07-03","2025-07-04","2025-07-07","2025-07-08","2025-07-' +
+    '09","2025-07-10","2025-07-11","2025-07-14","2025-07-15","2025-07-16","2025-07-17","2025-07-18","2025-07-21","2025-07-22","2025-07-23","2025-07-24","2025-07-25","2025-07-28"]],["s","text",["p",null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,"q",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q"]],["' +
+    'n","float",[7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,-2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,8.0]],["x","float",[2.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,22.875,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,18.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,15.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,34.0]],["y","float",[-2.625,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,21.375,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,19.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,12.75,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,27.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,10.5,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3.625]]]',
+    '[["d","date",[]],["s","text",[]],["n","int",[]],["x","float",[]],["y","float",[]]]',
+    '[["d","date",[]],["s","text",[]],["n","int",[]],["x","float",[]],["y","float",[]]]',
+    '[["d","date",["2000-05-21","2000-05-28","2000-06-04"]],["s","text",[null,null,null]],["n","float",[null,null,null]],["x","float",[null,null,null]],["y","float",[null,null,null]]]',
+    '[["d","date",["2000-01-09","2000-01-16","2000-01-23","2000-01-30","2000-02-06","2000-02-13","2000-02-20"]],["s","text",[null,null,null,null,"p","p",null]],["n","float",[null,null,null,null,-1.0,8.0,nu' +
+    'll]],["x","float",[null,null,null,null,16.875,12.625,null]],["y","float",[null,null,null,null,28.5,6.75,null]]]',
+    '[["d","date",["2023-06-25","2023-07-02","2023-07-09","2023-07-16","2023-07-23","2023-07-30","2023-08-06","2023-08-13","2023-08-20","2023-08-27","2023-09-03","2023-09-10","2023-09-17","2023-09-24","202' +
+    '3-10-01","2023-10-08","2023-10-15","2023-10-22","2023-10-29","2023-11-05","2023-11-12","2023-11-19","2023-11-26"]],["s","text",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,"p",null]],["n","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,-4.0,null]],["x","float",[null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,5.75,null]],["y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,12.375,null]]]',
+    '[["d","date",["2023-01-08","2023-01-15","2023-01-22","2023-01-29","2023-02-05","2023-02-12","2023-02-19","2023-02-26","2023-03-05","2023-03-12","2023-03-19","2023-03-26","2023-04-02","2023-04-09","202' +
+    '3-04-16","2023-04-23","2023-04-30","2023-05-07","2023-05-14","2023-05-21","2023-05-28","2023-06-04","2023-06-11","2023-06-18","2023-06-25","2023-07-02","2023-07-09","2023-07-16","2023-07-23","2023-07-' +
+    '30","2023-08-06","2023-08-13","2023-08-20","2023-08-27","2023-09-03","2023-09-10","2023-09-17","2023-09-24","2023-10-01","2023-10-08","2023-10-15","2023-10-22","2023-10-29","2023-11-05","2023-11-12","' +
+    '2023-11-19","2023-11-26","2023-12-03","2023-12-10","2023-12-17","2023-12-24","2023-12-31","2024-01-07","2024-01-14","2024-01-21","2024-01-28","2024-02-04","2024-02-11","2024-02-18","2024-02-25","2024-' +
+    '03-03","2024-03-10","2024-03-17","2024-03-24","2024-03-31","2024-04-07","2024-04-14","2024-04-21","2024-04-28","2024-05-05","2024-05-12","2024-05-19","2024-05-26"]],["s","text",[null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["n","float",[null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,1.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["x","float",[null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,33.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,21.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-02-12","2023-02-19","2023-02-26","2023-03-05","2023-03-12","2023-03-19","2023-03-26","2023-04-02","2023-04-09","2023-04-16","2023-04-23","2023-04-30","2023-05-07","2023-05-14","202' +
+    '3-05-21","2023-05-28","2023-06-04","2023-06-11","2023-06-18","2023-06-25","2023-07-02","2023-07-09","2023-07-16","2023-07-23","2023-07-30","2023-08-06","2023-08-13","2023-08-20","2023-08-27","2023-09-' +
+    '03","2023-09-10","2023-09-17","2023-09-24","2023-10-01","2023-10-08","2023-10-15","2023-10-22","2023-10-29","2023-11-05","2023-11-12","2023-11-19","2023-11-26","2023-12-03","2023-12-10","2023-12-17","' +
+    '2023-12-24","2023-12-31","2024-01-07","2024-01-14","2024-01-21","2024-01-28","2024-02-04","2024-02-11","2024-02-18","2024-02-25","2024-03-03","2024-03-10","2024-03-17","2024-03-24","2024-03-31","2024-' +
+    '04-07","2024-04-14","2024-04-21","2024-04-28","2024-05-05","2024-05-12","2024-05-19","2024-05-26","2024-06-02","2024-06-09","2024-06-16","2024-06-23","2024-06-30","2024-07-07","2024-07-14","2024-07-21' +
+    '","2024-07-28","2024-08-04","2024-08-11","2024-08-18","2024-08-25","2024-09-01","2024-09-08","2024-09-15","2024-09-22","2024-09-29","2024-10-06","2024-10-13","2024-10-20","2024-10-27","2024-11-03","20' +
+    '24-11-10","2024-11-17","2024-11-24","2024-12-01","2024-12-08","2024-12-15","2024-12-22","2024-12-29","2025-01-05","2025-01-12","2025-01-19","2025-01-26","2025-02-02","2025-02-09","2025-02-16","2025-02' +
+    '-23","2025-03-02","2025-03-09","2025-03-16","2025-03-23","2025-03-30","2025-04-06","2025-04-13","2025-04-20","2025-04-27","2025-05-04","2025-05-11","2025-05-18","2025-05-25","2025-06-01","2025-06-08",' +
+    '"2025-06-15","2025-06-22","2025-06-29","2025-07-06","2025-07-13","2025-07-20","2025-07-27"]],["s","text",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["n","float",[null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null]],["x","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",[]],["s","text",[]],["n","int",[]],["x","float",[]],["y","float",[]]]',
+    '[["d","date",[]],["s","text",[]],["n","int",[]],["x","float",[]],["y","float",[]]]',
+    '[["d","date",["2000-05-31"]],["s","text",[null]],["n","int",[7]],["x","float",[null]],["y","float",[17.25]]]',
+    '[["d","date",["2000-01-31"]],["s","text",[null]],["n","float",[null]],["x","float",[null]],["y","float",[null]]]',
+    '[["d","date",["2023-06-30","2023-07-31","2023-08-31","2023-09-30","2023-10-31"]],["s","text",[null,null,null,null,null]],["n","float",[null,null,null,null,null]],["x","float",[null,null,null,null,null' +
+    ']],["y","float",[null,null,null,null,null]]]',
+    '[["d","date",["2023-01-31","2023-02-28","2023-03-31","2023-04-30","2023-05-31","2023-06-30","2023-07-31","2023-08-31","2023-09-30","2023-10-31","2023-11-30","2023-12-31","2024-01-31","2024-02-29","202' +
+    '4-03-31","2024-04-30"]],["s","text",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["n","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null]],["x","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null]]]',
+    '[["d","date",["2023-02-28","2023-03-31","2023-04-30","2023-05-31","2023-06-30","2023-07-31","2023-08-31","2023-09-30","2023-10-31","2023-11-30","2023-12-31","2024-01-31","2024-02-29","2024-03-31","202' +
+    '4-04-30","2024-05-31","2024-06-30","2024-07-31","2024-08-31","2024-09-30","2024-10-31","2024-11-30","2024-12-31","2025-01-31","2025-02-28","2025-03-31","2025-04-30","2025-05-31","2025-06-30"]],["s","t' +
+    'ext",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["n","float",[null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["x","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null]]]',
+    '[["d","date",[]],["s","text",[]],["n","int",[]],["x","float",[]],["y","float",[]]]',
+    '[["d","date",[]],["s","text",[]],["n","int",[]],["x","float",[]],["y","float",[]]]',
+    '[["d","date",["2000-06-01"]],["s","text",[null]],["n","float",[null]],["x","float",[null]],["y","float",[null]]]',
+    '[["d","date",["2000-02-01"]],["s","text",["p"]],["n","int",[6]],["x","float",[34.5]],["y","float",[9.625]]]',
+    '[["d","date",["2023-07-01","2023-08-01","2023-09-01","2023-10-01","2023-11-01"]],["s","text",[null,null,null,null,null]],["n","float",[null,null,null,null,null]],["x","float",[null,null,null,null,null' +
+    ']],["y","float",[null,null,null,null,null]]]',
+    '[["d","date",["2023-02-01","2023-03-01","2023-04-01","2023-05-01","2023-06-01","2023-07-01","2023-08-01","2023-09-01","2023-10-01","2023-11-01","2023-12-01","2024-01-01","2024-02-01","2024-03-01","202' +
+    '4-04-01","2024-05-01"]],["s","text",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["n","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null]],["x","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null]]]',
+    '[["d","date",["2023-03-01","2023-04-01","2023-05-01","2023-06-01","2023-07-01","2023-08-01","2023-09-01","2023-10-01","2023-11-01","2023-12-01","2024-01-01","2024-02-01","2024-03-01","2024-04-01","202' +
+    '4-05-01","2024-06-01","2024-07-01","2024-08-01","2024-09-01","2024-10-01","2024-11-01","2024-12-01","2025-01-01","2025-02-01","2025-03-01","2025-04-01","2025-05-01","2025-06-01","2025-07-01"]],["s","t' +
+    'ext",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["n","float",[null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["x","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null]]]',
+    '[["d","date",["2000-05-25"]],["s","text",["p"]],["n","int",[5]],["x","float",[2.5]],["y","float",[-4.25]]]',
+    '[["d","date",["2000-05-25"]],["s","text",["p"]],["n","int",[5]],["x","float",[2.5]],["y","float",[-4.25]]]',
+    '[["d","date",["1999-11-08 07:41:30","1999-11-08 08:41:30","1999-11-08 09:41:30","1999-11-08 10:41:30","1999-11-08 11:41:30","1999-11-08 12:41:30"]],["s","text",["p",null,null,"q",null,null]],["n","flo' +
+    'at",[3.0,null,null,0.0,null,null]],["x","float",[2.5,null,null,20.625,null,null]],["y","float",[1.25,null,null,12.0,null,null]]]',
+    '[["d","date",["1999-11-08 07:41:30","1999-11-08 08:11:30","1999-11-08 08:41:30","1999-11-08 09:11:30","1999-11-08 09:41:30","1999-11-08 10:11:30","1999-11-08 10:41:30","1999-11-08 11:11:30","1999-11-0' +
+    '8 11:41:30","1999-11-08 12:11:30","1999-11-08 12:41:30","1999-11-08 13:11:30"]],["s","text",["p",null,null,null,null,"p","q",null,null,"q",null,"p"]],["n","float",[3.0,null,null,-2.0,null,-1.0,0.0,nul' +
+    'l,null,7.0,null,4.0]],["x","float",[2.5,null,null,null,null,25.625,20.625,null,null,5.75,null,11.625]],["y","float",[1.25,null,null,12.0,null,24.75,12.0,null,null,-4.5,null,11.875]]]',
+    '[["d","date",["1969-03-01 07:41:30","1969-03-01 08:41:30","1969-03-01 09:41:30","1969-03-01 10:41:30","1969-03-01 11:41:30","1969-03-01 12:41:30","1969-03-01 13:41:30","1969-03-01 14:41:30","1969-03-0' +
+    '1 15:41:30","1969-03-01 16:41:30","1969-03-01 17:41:30","1969-03-01 18:41:30","1969-03-01 19:41:30","1969-03-01 20:41:30","1969-03-01 21:41:30","1969-03-01 22:41:30","1969-03-01 23:41:30","1969-03-02 ' +
+    '00:41:30","1969-03-02 01:41:30","1969-03-02 02:41:30","1969-03-02 03:41:30","1969-03-02 04:41:30","1969-03-02 05:41:30","1969-03-02 06:41:30","1969-03-02 07:41:30","1969-03-02 08:41:30","1969-03-02 09' +
+    ':41:30","1969-03-02 10:41:30","1969-03-02 11:41:30","1969-03-02 12:41:30","1969-03-02 13:41:30","1969-03-02 14:41:30","1969-03-02 15:41:30","1969-03-02 16:41:30","1969-03-02 17:41:30","1969-03-02 18:4' +
+    '1:30","1969-03-02 19:41:30","1969-03-02 20:41:30"]],["s","text",["p","p","p",null,null,null,null,null,"q","q",null,null,null,null,null,"p",null,"q","q",null,"p",null,null,null,null,null,null,null,null' +
+    ',null,"q","q","q","p","p",null,"q","q"]],["n","float",[5.0,2.0,5.0,null,null,null,null,2.0,-2.0,5.0,null,null,null,null,4.0,-1.0,null,-1.0,2.0,null,4.0,null,null,null,null,4.0,null,null,null,null,3.0,' +
+    '-1.0,6.0,3.0,2.0,8.0,8.0,5.0]],["x","float",[2.5,29.0,13.0,null,null,null,null,15.375,29.875,14.0,null,null,null,null,13.5,19.875,null,37.5,25.375,null,25.0,null,null,null,null,26.875,null,null,null,n' +
+    'ull,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]],["y","float",[10.625,8.625,13.875,null,null,null,null,23.875,3.875,7.75,null,null,null,null,-1.875,16.75,null,12.125,13.375,null,13.5,null,nul' +
+    'l,null,null,27.625,null,null,null,null,-1.875,-0.25,1.625,7.75,6.0,-7.0,17.125,19.375]]]',
+    '[["d","date",["1969-03-01 07:41:30","1969-03-01 08:11:30","1969-03-01 08:41:30","1969-03-01 09:11:30","1969-03-01 09:41:30","1969-03-01 10:11:30","1969-03-01 10:41:30","1969-03-01 11:11:30","1969-03-0' +
+    '1 11:41:30","1969-03-01 12:11:30","1969-03-01 12:41:30","1969-03-01 13:11:30","1969-03-01 13:41:30","1969-03-01 14:11:30","1969-03-01 14:41:30","1969-03-01 15:11:30","1969-03-01 15:41:30","1969-03-01 ' +
+    '16:11:30","1969-03-01 16:41:30","1969-03-01 17:11:30","1969-03-01 17:41:30","1969-03-01 18:11:30","1969-03-01 18:41:30","1969-03-01 19:11:30","1969-03-01 19:41:30","1969-03-01 20:11:30","1969-03-01 20' +
+    ':41:30","1969-03-01 21:11:30","1969-03-01 21:41:30","1969-03-01 22:11:30","1969-03-01 22:41:30","1969-03-01 23:11:30","1969-03-01 23:41:30","1969-03-02 00:11:30","1969-03-02 00:41:30","1969-03-02 01:1' +
+    '1:30","1969-03-02 01:41:30","1969-03-02 02:11:30","1969-03-02 02:41:30","1969-03-02 03:11:30","1969-03-02 03:41:30","1969-03-02 04:11:30","1969-03-02 04:41:30","1969-03-02 05:11:30","1969-03-02 05:41:' +
+    '30","1969-03-02 06:11:30","1969-03-02 06:41:30","1969-03-02 07:11:30","1969-03-02 07:41:30","1969-03-02 08:11:30","1969-03-02 08:41:30","1969-03-02 09:11:30","1969-03-02 09:41:30","1969-03-02 10:11:30' +
+    '","1969-03-02 10:41:30","1969-03-02 11:11:30","1969-03-02 11:41:30","1969-03-02 12:11:30","1969-03-02 12:41:30","1969-03-02 13:11:30","1969-03-02 13:41:30","1969-03-02 14:11:30","1969-03-02 14:41:30",' +
+    '"1969-03-02 15:11:30","1969-03-02 15:41:30","1969-03-02 16:11:30","1969-03-02 16:41:30","1969-03-02 17:11:30","1969-03-02 17:41:30","1969-03-02 18:11:30","1969-03-02 18:41:30","1969-03-02 19:11:30","1' +
+    '969-03-02 19:41:30","1969-03-02 20:11:30","1969-03-02 20:41:30"]],["s","text",["p",null,"p",null,"p",null,null,null,null,null,null,null,null,null,null,null,"q",null,"q",null,null,null,null,null,null,n' +
+    'ull,null,null,null,null,"p",null,null,null,"q",null,"q",null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,"q",null,"q",null,"q",null,"p"' +
+    ',null,"p",null,null,null,"q",null,"q"]],["n","float",[5.0,null,2.0,null,5.0,null,null,null,null,null,null,null,null,null,2.0,null,-2.0,null,5.0,null,null,null,null,null,null,null,null,null,4.0,null,-1' +
+    '.0,null,null,null,-1.0,null,2.0,null,null,null,4.0,null,null,null,null,null,null,null,null,null,4.0,null,null,null,null,null,null,null,null,null,3.0,null,-1.0,null,6.0,null,3.0,null,2.0,null,8.0,null,' +
+    '8.0,null,5.0]],["x","float",[2.5,null,29.0,null,13.0,null,null,null,null,null,null,null,null,null,15.375,null,29.875,null,14.0,null,null,null,null,null,null,null,null,null,13.5,null,19.875,null,null,n' +
+    'ull,37.5,null,25.375,null,null,null,25.0,null,null,null,null,null,null,null,null,null,26.875,null,null,null,null,null,null,null,null,null,32.875,null,12.125,null,4.625,null,34.125,null,15.125,null,25.' +
+    '25,null,38.5,null,22.625]],["y","float",[10.625,null,8.625,null,13.875,null,null,null,null,null,null,null,null,null,23.875,null,3.875,null,7.75,null,null,null,null,null,null,null,null,null,-1.875,null' +
+    ',16.75,null,null,null,12.125,null,13.375,null,null,null,13.5,null,null,null,null,null,null,null,null,null,27.625,null,null,null,null,null,null,null,null,null,-1.875,null,-0.25,null,1.625,null,7.75,nul' +
+    'l,6.0,null,-7.0,null,17.125,null,19.375]]]',
+    '[["d","date",["1969-05-06 07:41:30","1969-05-06 08:41:30","1969-05-06 09:41:30","1969-05-06 10:41:30","1969-05-06 11:41:30","1969-05-06 12:41:30","1969-05-06 13:41:30","1969-05-06 14:41:30","1969-05-0' +
+    '6 15:41:30","1969-05-06 16:41:30","1969-05-06 17:41:30","1969-05-06 18:41:30","1969-05-06 19:41:30","1969-05-06 20:41:30","1969-05-06 21:41:30","1969-05-06 22:41:30","1969-05-06 23:41:30","1969-05-07 ' +
+    '00:41:30","1969-05-07 01:41:30","1969-05-07 02:41:30","1969-05-07 03:41:30","1969-05-07 04:41:30","1969-05-07 05:41:30","1969-05-07 06:41:30","1969-05-07 07:41:30","1969-05-07 08:41:30","1969-05-07 09' +
+    ':41:30","1969-05-07 10:41:30","1969-05-07 11:41:30","1969-05-07 12:41:30","1969-05-07 13:41:30","1969-05-07 14:41:30","1969-05-07 15:41:30","1969-05-07 16:41:30","1969-05-07 17:41:30","1969-05-07 18:4' +
+    '1:30","1969-05-07 19:41:30","1969-05-07 20:41:30","1969-05-07 21:41:30","1969-05-07 22:41:30","1969-05-07 23:41:30","1969-05-08 00:41:30","1969-05-08 01:41:30","1969-05-08 02:41:30"]],["s","text",["p"' +
+    ',null,null,null,null,null,null,null,null,"p",null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,"p",null,null,"q",null,null' +
+    ',"p",null]],["n","float",[0.0,null,null,null,null,null,null,null,null,5.0,null,null,null,null,null,7.0,null,null,null,null,null,null,null,null,null,null,null,0.0,null,null,null,null,null,null,null,nul' +
+    'l,3.0,null,null,8.0,null,null,4.0,null]],["x","float",[2.5,null,null,null,null,null,null,null,null,39.25,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.5,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,19.125,null,null,10.25,null]],["y","float",[22.0,null,null,null,null,null,null,null,null,0.625,null,null,null,null,null,26.25,null,null,null,null,null,' +
+    'null,null,null,null,null,null,6.25,null,null,null,null,null,null,null,null,18.5,null,null,12.5,null,null,18.125,null]]]',
+    '[["d","date",["1969-05-06 07:41:30","1969-05-06 08:11:30","1969-05-06 08:41:30","1969-05-06 09:11:30","1969-05-06 09:41:30","1969-05-06 10:11:30","1969-05-06 10:41:30","1969-05-06 11:11:30","1969-05-0' +
+    '6 11:41:30","1969-05-06 12:11:30","1969-05-06 12:41:30","1969-05-06 13:11:30","1969-05-06 13:41:30","1969-05-06 14:11:30","1969-05-06 14:41:30","1969-05-06 15:11:30","1969-05-06 15:41:30","1969-05-06 ' +
+    '16:11:30","1969-05-06 16:41:30","1969-05-06 17:11:30","1969-05-06 17:41:30","1969-05-06 18:11:30","1969-05-06 18:41:30","1969-05-06 19:11:30","1969-05-06 19:41:30","1969-05-06 20:11:30","1969-05-06 20' +
+    ':41:30","1969-05-06 21:11:30","1969-05-06 21:41:30","1969-05-06 22:11:30","1969-05-06 22:41:30","1969-05-06 23:11:30","1969-05-06 23:41:30","1969-05-07 00:11:30","1969-05-07 00:41:30","1969-05-07 01:1' +
+    '1:30","1969-05-07 01:41:30","1969-05-07 02:11:30","1969-05-07 02:41:30","1969-05-07 03:11:30","1969-05-07 03:41:30","1969-05-07 04:11:30","1969-05-07 04:41:30","1969-05-07 05:11:30","1969-05-07 05:41:' +
+    '30","1969-05-07 06:11:30","1969-05-07 06:41:30","1969-05-07 07:11:30","1969-05-07 07:41:30","1969-05-07 08:11:30","1969-05-07 08:41:30","1969-05-07 09:11:30","1969-05-07 09:41:30","1969-05-07 10:11:30' +
+    '","1969-05-07 10:41:30","1969-05-07 11:11:30","1969-05-07 11:41:30","1969-05-07 12:11:30","1969-05-07 12:41:30","1969-05-07 13:11:30","1969-05-07 13:41:30","1969-05-07 14:11:30","1969-05-07 14:41:30",' +
+    '"1969-05-07 15:11:30","1969-05-07 15:41:30","1969-05-07 16:11:30","1969-05-07 16:41:30","1969-05-07 17:11:30","1969-05-07 17:41:30","1969-05-07 18:11:30","1969-05-07 18:41:30","1969-05-07 19:11:30","1' +
+    '969-05-07 19:41:30","1969-05-07 20:11:30","1969-05-07 20:41:30","1969-05-07 21:11:30","1969-05-07 21:41:30","1969-05-07 22:11:30","1969-05-07 22:41:30","1969-05-07 23:11:30","1969-05-07 23:41:30","196' +
+    '9-05-08 00:11:30","1969-05-08 00:41:30","1969-05-08 01:11:30","1969-05-08 01:41:30","1969-05-08 02:11:30","1969-05-08 02:41:30","1969-05-08 03:11:30"]],["s","text",["p",null,null,"p",null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,"p",null,null,"p",null,null,null,null,null,"p",null,null,"p",null,null,"p",null,null,null,null,null,"q",null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,"p",null,null,null,null,null,null,null,null,null,null,null,null,null,null,"p",null,null,"p",null,null,null,null,null,"q",null,null,"q",null,null,"p",null,null,"p"]],["n","fl' +
+    'oat",[0.0,null,null,7.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,5.0,null,null,-4.0,null,null,null,null,null,8.0,null,null,7.0,null,null,3.0,null,null,null,null,null,6.0,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,0.0,null,null,null,null,null,null,null,null,null,null,null,null,null,null,3.0,null,null,3.0,null,null,null,null,null,8.0,null,null,' +
+    '1.0,null,null,4.0,null,null,-4.0]],["x","float",[2.5,null,null,30.375,null,null,null,null,null,null,null,null,null,null,null,null,null,null,39.25,null,null,20.375,null,null,null,null,null,16.25,null,n' +
+    'ull,null,null,null,15.625,null,null,null,null,null,20.125,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.5,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,32.125,null,null,null,null,null,null,null,null,19.125,null,null,5.375,null,null,10.25,null,null,20.375]],["y","float",[22.0,null,null,-0.5,null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,0.625,null,null,-8.5,null,null,null,null,null,9.125,null,null,26.25,null,null,28.5,null,null,null,null,null,-8.5,null,null,null,null,null,null,null,null,null,null,null,null,null,null,6.25,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,-1.875,null,null,18.5,null,null,null,null,null,12.5,null,null,24.5,null,null,18.125,null,null,-4.375]]]',
+    '[["d","date",["1999-12-22","1999-12-23","1999-12-24","1999-12-25","1999-12-26","1999-12-27","1999-12-28","1999-12-29"]],["s","text",["p","p","p",null,null,null,null,"q"]],["n","float",[1.0,4.0,-4.0,nu' +
+    'll,null,null,null,2.0]],["x","float",[2.5,3.875,28.0,null,null,null,null,22.125]],["y","float",[6.375,13.0,1.375,null,null,null,null,29.625]]]',
+    '"E"',
+    '"E"',
+    '"E"',
+    '"E"',
+    '[["r","float",[2.5,12.625,12.75]]]',
+    '[["r","float",[2.5,32.375,25.875,30.125,34.375,25.625,19.0625,12.5,20.625,28.75,17.25,5.75,30.625,11.625]]]',
+    '[["r","float",[2.5,27.25,3.375,18.75,34.125,32.875,30.0625,27.25,5.75,5.75]]]',
+    '[["r","float",[2.5,29.0,13.0,15.375,29.875,14.0,13.5,19.875,37.5,25.375,25.0,26.875,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]]]',
+    '[["r","float",[2.5]]]',
+    '[["r","float",[2.5,22.875,18.25,15.5,17.5625,19.625,2.625,34.0]]]',
+    '[["r","float",[2.5,5.0,21.4375,37.875,9.125,12.75,7.375,24.75,18.5,12.25,12.0,17.375]]]',
+    '[["r","float",[2.5,6.1875,9.875,14.25,18.875,33.375,9.375,9.875,9.875]]]',
+    '[["r","float",[2.5,null,12.75]]]',
+    '[["r","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,9.875]]]',
+    '[["r","float",[2.5,27.25,3.375,18.75,34.125,32.875,4.125,27.25,5.75,27.25]]]',
+    '[["r","float",[2.5,23.75,39.5,5.75,27.0,38.75,39.0625,34.25,10.75,22.875,39.375,39.5,35.0]]]',
+    '[["r","float",[2.5,29.0,13.0,null,29.875,14.0,null,19.875,37.5,25.375,25.0,null,32.875,12.125,4.625,34.125,15.125,null,38.5,22.625]]]',
+    '[["r","float",[2.5,25.0,null,3.625,31.875,21.541666666666668,18.083333333333332,32.25,14.625,14.625,32.625,null]]]',
+    '[["r","float",[2.5,5.0,20.1875,37.875,9.125,12.75,7.375,24.75,null,12.25,12.0,17.375]]]',
+    '[["r","float",[2.5,15.875,37.75,36.375,28.75,32.375,34.25,34.5,16.875,null,18.4375,4.5,4.5,11.875,12.625,16.125,21.625]]]',
+    '[["r","float",[2.5,12.625,12.75]]]',
+    '[["r","float",[2.5,35.875,29.875,29.375,29.375,5.375,26.375,26.375,21.625,21.625,35.125,35.125,25.75,9.625,9.625,27.0,27.0,null]]]',
+    '[["r","float",[2.5,15.875,37.75,36.375,28.75,32.375,34.25,34.5,16.875,25.125,25.125,4.5,4.5,11.875,12.625,16.125,21.625]]]',
+    '[["r","float",[2.5,27.25,3.375,3.375,34.125,32.875,32.875,27.25,5.75,null]]]',
+    '[["r","float",[2.5,29.0,13.0,15.375,29.875,14.0,13.5,19.875,37.5,25.375,25.0,26.875,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]]]',
+    '[["r","float",[2.5,22.875,18.25,15.5,15.5,19.625,2.625,34.0]]]',
+    '[["r","float",[2.5,25.0,25.0,3.625,31.875,31.875,31.875,14.625,14.625,14.625,32.625,null]]]',
+    '[["r","float",[2.5,3.875,28.0,22.125]]]',
+    '[["r","float",[2.5,35.875,29.875,29.375,13.00334862072105,5.375,26.375,29.223778621176255,21.625,24.041177557367394,32.07754121033512,35.125,25.75,9.625,-2.78654583434491,-0.6173187515173648,27.0,90.9' +
+    '3272917172455]]]',
+    '[["r","float",[2.5,3.875,28.0,22.125]]]',
+    '[["r","float",[2.5,12.625,12.75]]]',
+    '[["r","float",[2.5,29.0,13.0,15.375,29.875,14.0,13.5,19.875,37.5,25.375,25.0,26.875,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]]]',
+    '[["r","float",[2.5]]]',
+    '[["r","float",[2.5,7.875,13.793751779216787,27.625,38.0,10.875,37.375,36.75,13.75,10.5,14.749237976375985,20.481985267212053,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25,7.0,2.875]]' +
+    ']',
+    '[["r","float",[2.5,32.375,25.875,29.452023188228722,34.375,25.625,15.444134870488027,12.5,20.625,28.75,12.945881405780911,5.75,30.625,11.625]]]',
+    '[["r","float",[2.5,30.375,39.25,20.375,16.25,13.797874035929084,15.625,20.125,6.5,32.125,36.42442076014766,19.125,5.375,10.25,20.375]]]',
+    '[["r","float",[2.5,27.25,3.375,29.0,34.125,32.875,31.0,27.25,5.75,5.75]]]',
+    '[["r","float",[2.5,15.875,37.75,36.375,28.75,32.375,34.25,34.5,16.875,25.125,11.375,4.5,4.5,11.875,12.625,16.125,21.625]]]',
+    '[["r","float",[2.5,29.0,13.0,15.375,29.875,14.0,13.5,19.875,37.5,25.375,25.0,26.875,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]]]',
+    '[["r","float",[2.5,4.958333333333334,9.875,14.25,18.875,33.375,9.375,9.875,9.875]]]',
+    '[["r","float",[2.5,30.375,39.25,20.375,16.25,15.9375,15.625,20.125,6.5,32.125,27.791666666666668,19.125,5.375,10.25,20.375]]]',
+    '[["r","float",[2.5,25.0,14.3125,3.625,31.875,27.5625,18.9375,14.625,14.625,20.625,32.625,32.625]]]',
+    '[["r","float",[2.5,22.875,18.25,15.5,17.5625,19.625,2.625,34.0]]]',
+    '[["r","float",[2.5,23.75,39.5,5.75,27.0,38.75,35.75,34.25,10.75,20.291666666666664,39.375,39.5,35.0]]]',
+    '[["r","float",[2.5,25.0,null,3.625,31.875,19.07142857142857,16.107142857142858,32.30357142857143,14.625,14.625,32.625,null]]]',
+    '[["r","float",[2.5]]]',
+    '[["r","float",[2.5,35.875,29.875,29.375,null,null,26.375,23.208333333333336,21.625,22.602272727272727,33.666666666666664,35.125,25.75,9.625,9.625,24.55681818181818,27.0,9.625]]]',
+    '[["r","float",[2.5,29.0,13.0,null,29.875,14.0,null,19.875,37.5,25.375,25.0,null,32.875,12.125,4.625,34.125,15.125,null,38.5,22.625]]]',
+    '[["r","float",[2.5,30.375,39.25,20.375,16.25,15.9375,15.625,20.125,6.5,32.125,27.75,19.125,5.375,10.25,20.375]]]',
+    '[["r","float",[2.5,23.75,39.5,5.75,27.0,38.75,38.86363636363637,34.25,10.75,15.6,39.375,39.5,35.0]]]',
+    '[["r","float",[2.5,15.875,37.75,36.375,28.75,32.375,34.25,34.5,16.875,null,5.967105263157894,4.5,4.5,11.875,12.625,16.125,21.625]]]',
+    '[["r","float",[2.5,7.875,14.458333333333332,27.625,38.0,10.875,37.375,36.75,13.75,10.5,10.5,22.875,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25,7.0,2.875]]]',
+    '[["d","date",["2023-09-15 07:41:30","2023-09-15 08:16:30","2023-09-15 08:23:30","2023-09-15 08:37:30","2023-09-15 08:37:30","2023-09-15 08:44:30","2023-09-15 09:19:30","2023-09-15 09:26:30","2023-09-1' +
+    '5 09:26:30","2023-09-15 09:26:30","2023-09-15 09:26:30","2023-09-15 09:33:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:47:30","2023-09-15 09:54:30","2023-09-15 ' +
+    '10:08:30","2023-09-15 10:22:30","2023-09-15 10:29:30","2023-09-15 10:36:30","2023-09-15 11:11:30","2023-09-15 11:25:30","2023-09-15 11:32:30","2023-09-15 11:32:30"]],["s_x","text",["p","p","p","p","p"' +
+    ',"q","p","p","p","p","p","p","q","p","p","q","q","q","p","q","p","p","q","q","p"]],["n_x","int",[3,1,-3,6,4,9,6,-1,-3,-1,8,6,3,-2,1,-4,1,8,-3,5,-4,5,-2,0,1]],["x_x","float",[2.5,7.875,null,27.625,38.0' +
+    ',10.875,37.375,36.75,13.75,10.5,null,null,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25,7.0,2.875]],["y_x","float",[28.125,17.625,13.875,17.875,-1.875,-5.5,-2.0,12.875,-8.75,13.75,16' +
+    '.25,16.125,30.0,1.0,-7.375,6.5,-6.25,2.625,17.625,21.125,22.5,-4.5,16.125,6.5,24.25]],["s_y","text",["p","p","p","p","p","q","p","p","p","p","p","p","p","p","p","q","q","q","p","q","p","p","q","p","p"' +
+    ']],["n_y","int",[3,1,-3,4,4,9,6,8,8,8,8,6,1,1,1,-4,1,8,-3,5,-4,5,-2,1,1]],["x_y","float",[2.5,7.875,null,38.0,38.0,10.875,37.375,null,null,null,null,null,36.75,36.75,36.75,17.75,33.5,4.25,15.25,3.875,' +
+    '1.875,27.625,3.25,2.875,2.875]],["y_y","float",[28.125,17.625,13.875,-1.875,-1.875,-5.5,-2.0,16.25,16.25,16.25,16.25,16.125,-7.375,-7.375,-7.375,6.5,-6.25,2.625,17.625,21.125,22.5,-4.5,16.125,24.25,24' +
+    '.25]]]',
+    '[["d","date",["2023-02-09","2023-04-25","2023-09-22","2023-12-06","2024-02-19","2024-05-04","2024-07-18","2025-07-28"]],["s_x","text",["p","p","q","p","p","q","q","q"]],["n_x","int",[7,6,-2,-4,2,7,2,8' +
+    ']],["x_x","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,34.0]],["y_x","float",[-2.625,21.375,19.25,12.75,27.0,-1.75,10.5,3.625]],["s_y","text",["q","q","q","q","q","q","q","q"]],["n_y","int",[2,2,2' +
+    ',2,2,2,2,2]],["x_y","float",[22.125,22.125,22.125,22.125,22.125,22.125,22.125,22.125]],["y_y","float",[29.625,29.625,29.625,29.625,29.625,29.625,29.625,29.625]]]',
+    '[["d","date",["1969-03-01 07:41:30","1969-03-01 08:41:30","1969-03-01 09:41:30","1969-03-01 14:41:30","1969-03-01 15:41:30","1969-03-01 16:41:30","1969-03-01 21:41:30","1969-03-01 22:41:30","1969-03-0' +
+    '2 00:41:30","1969-03-02 01:41:30","1969-03-02 03:41:30","1969-03-02 08:41:30","1969-03-02 13:41:30","1969-03-02 14:41:30","1969-03-02 15:41:30","1969-03-02 16:41:30","1969-03-02 17:41:30","1969-03-02 ' +
+    '18:41:30","1969-03-02 19:41:30","1969-03-02 20:41:30"]],["s","text",["p","p","p",null,"q","q",null,"p","q","q","p",null,"q","q","q","p","p",null,"q","q"]],["n_x","int",[5,2,5,2,-2,5,4,-1,-1,2,4,4,3,-1' +
+    ',6,3,2,8,8,5]],["x_x","float",[2.5,29.0,13.0,15.375,29.875,14.0,13.5,19.875,37.5,25.375,25.0,26.875,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]],["y_x","float",[10.625,8.625,13.875,23.875,3.8' +
+    '75,7.75,-1.875,16.75,12.125,13.375,13.5,27.625,-1.875,-0.25,1.625,7.75,6.0,-7.0,17.125,19.375]],["n_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2000-08-22","2000-08-22","2000-08-22","2000-08-24","2000-08-26","2000-08-27","2000-08-29","2000-08-30","2000-09-04","2000-09-05","2000-09-07","2000-09-08","2000-09-09"]],["s_x","text",[' +
+    '"p","p","p","p","p","q","q","p","p","p","q","q","p"]],["n_x","int",[2,0,3,7,-1,3,9,0,2,-2,8,-2,5]],["x_x","float",[2.5,23.75,39.5,5.75,27.0,38.75,null,34.25,10.75,null,39.375,39.5,35.0]],["y_x","float' +
+    '",[-3.875,-1.0,24.5,21.875,1.75,26.5,19.625,21.5,4.5,26.75,-7.5,-3.5,11.5]],["s_y","text",[null,null,null,"p","p","p","q","q","p","p","p","q","q"]],["n_y","float",[null,null,null,3.0,7.0,-1.0,3.0,9.0,' +
+    '0.0,2.0,-2.0,8.0,-2.0]],["x_y","float",[null,null,null,39.5,5.75,27.0,38.75,null,34.25,10.75,null,39.375,39.5]],["y_y","float",[null,null,null,24.5,21.875,1.75,26.5,19.625,21.5,4.5,26.75,-7.5,-3.5]]]',
+    '[["d","date",["2023-12-25","2023-12-26","2023-12-27"]],["s_x","text",["p",null,"q"]],["n_x","int",[-3,3,3]],["x_x","float",[2.5,12.625,12.75]],["y_x","float",[-4.375,6.125,6.625]],["s_y","text",["p","' +
+    'p","p"]],["n_y","int",[-3,-3,-3]],["x_y","float",[17.375,17.375,17.375]],["y_y","float",[12.125,12.125,12.125]]]',
+    '[["d","date",["2023-06-19","2023-06-28","2023-08-12","2023-09-26","2023-10-05","2023-10-14","2023-10-23","2023-11-10","2023-11-19","2023-11-28"]],["s","text",["p","q","q","q","q","q","p","q","p","q"]]' +
+    ',["n_x","int",[4,-3,3,1,-4,4,4,0,-4,8]],["x_x","float",[2.5,27.25,3.375,null,34.125,32.875,null,27.25,5.75,null]],["y_x","float",[21.875,30.0,21.5,11.875,2.75,-5.625,-3.5,10.375,12.375,6.0]],["n_y","f' +
+    'loat",[null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-02-09","2023-04-25","2023-09-22","2023-12-06","2024-02-19","2024-05-04","2024-07-18","2025-07-28"]],["s_x","text",["p","p","q","p","p","q","q","q"]],["n_x","int",[7,6,-2,-4,2,7,2,8' +
+    ']],["x_x","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,34.0]],["y_x","float",[-2.625,21.375,19.25,12.75,27.0,-1.75,10.5,3.625]],["s_y","text",["p","p","q","p","p","q","q","q"]],["n_y","int",[7,6,-' +
+    '2,-4,2,7,2,8]],["x_y","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,34.0]],["y_y","float",[-2.625,21.375,19.25,12.75,27.0,-1.75,10.5,3.625]]]',
+    '[["d","date",["1999-12-22","1999-12-23","1999-12-24","1999-12-29"]],["s_x","text",["p","p","p","q"]],["n_x","int",[1,4,-4,2]],["x_x","float",[2.5,3.875,28.0,22.125]],["y_x","float",[6.375,13.0,1.375,2' +
+    '9.625]],["s_y","text",[null,null,null,null]],["n_y","float",[null,null,null,null]],["x_y","float",[null,null,null,null]],["y_y","float",[null,null,null,null]]]',
+    '[["d","date",["2000-05-25"]],["s","text",["p"]],["n_x","int",[5]],["x_x","float",[2.5]],["y_x","float",[-4.25]],["n_y","float",[null]],["x_y","float",[null]],["y_y","float",[null]]]',
+    '[["d","date",["2023-02-09","2023-04-25","2023-09-22","2023-12-06","2024-02-19","2024-05-04","2024-07-18","2025-07-28"]],["s_x","text",["p","p","q","p","p","q","q","q"]],["n_x","int",[7,6,-2,-4,2,7,2,8' +
+    ']],["x_x","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,34.0]],["y_x","float",[-2.625,21.375,19.25,12.75,27.0,-1.75,10.5,3.625]],["s_y","text",[null,null,null,null,null,null,null,null]],["n_y","flo' +
+    'at",[null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-06-19","2023-06-28","2023-08-12","2023-09-26","2023-10-05","2023-10-14","2023-10-23","2023-11-10","2023-11-19","2023-11-28"]],["s_x","text",["p","q","q","q","q","q","p","q","p","q"' +
+    ']],["n_x","int",[4,-3,3,1,-4,4,4,0,-4,8]],["x_x","float",[2.5,27.25,3.375,null,34.125,32.875,null,27.25,5.75,null]],["y_x","float",[21.875,30.0,21.5,11.875,2.75,-5.625,-3.5,10.375,12.375,6.0]],["s_y",' +
+    '"text",[null,null,null,null,null,null,null,null,null,null]],["n_y","float",[null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null]],["y_' +
+    'y","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2000-05-25"]],["s","text",["p"]],["n_x","int",[5]],["x_x","float",[2.5]],["y_x","float",[-4.25]],["n_y","float",[null]],["x_y","float",[null]],["y_y","float",[null]]]',
+    '[["d","date",["2023-01-03","2023-02-02","2023-04-03","2023-05-03","2023-06-02","2023-07-02","2023-11-29","2023-12-29","2024-05-27"]],["s_x","text",["p",null,"p","q","q","p","p","p","p"]],["n_x","int",' +
+    '[-2,6,6,6,-4,1,-2,3,5]],["x_x","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]],["y_x","float",[-3.625,-5.625,13.625,2.625,25.0,21.5,-4.5,-4.25,11.0]],["s_y","text",["p",null,"p","q","q"' +
+    ',"p","p","p","p"]],["n_y","int",[-2,6,6,6,-4,1,-2,3,5]],["x_y","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]],["y_y","float",[-3.625,-5.625,13.625,2.625,25.0,21.5,-4.5,-4.25,11.0]]]',
+    '[["d","date",["2000-01-08","2000-02-17","2000-03-08","2000-03-28","2000-04-17","2000-05-07","2000-06-16","2000-07-06","2000-07-06","2000-07-26","2000-09-04","2000-09-24"]],["s_x","text",["p","p","q","' +
+    'q","q","p","p","q","p","p","q",null]],["n_x","int",[5,0,-1,1,-4,2,0,7,0,7,7,8]],["x_x","float",[2.5,25.0,null,3.625,31.875,null,null,null,14.625,null,32.625,null]],["y_x","float",[0.875,16.375,7.0,29.' +
+    '375,16.75,12.625,24.0,29.75,-7.875,11.375,-7.125,5.5]],["s_y","text",[null,null,null,null,null,null,null,null,null,null,null,null]],["n_y","float",[null,null,null,null,null,null,null,null,null,null,nu' +
+    'll,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["1999-12-22","1999-12-23","1999-12-24","1999-12-29"]],["s","text",["p","p","p","q"]],["n_x","int",[1,4,-4,2]],["x_x","float",[2.5,3.875,28.0,22.125]],["y_x","float",[6.375,13.0,1.375,29.' +
+    '625]],["n_y","float",[null,null,null,null]],["x_y","float",[null,null,null,null]],["y_y","float",[null,null,null,null]]]',
+    '[["d","date",["2023-06-19","2023-06-28","2023-08-12","2023-09-26","2023-10-05","2023-10-14","2023-10-23","2023-11-10","2023-11-19","2023-11-28"]],["s_x","text",["p","q","q","q","q","q","p","q","p","q"' +
+    ']],["n_x","int",[4,-3,3,1,-4,4,4,0,-4,8]],["x_x","float",[2.5,27.25,3.375,null,34.125,32.875,null,27.25,5.75,null]],["y_x","float",[21.875,30.0,21.5,11.875,2.75,-5.625,-3.5,10.375,12.375,6.0]],["s_y",' +
+    '"text",[null,null,null,null,null,null,null,null,null,null]],["n_y","float",[null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null]],["y_' +
+    'y","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-06-19","2023-06-28","2023-08-12","2023-09-26","2023-10-05","2023-10-14","2023-10-23","2023-11-10","2023-11-19","2023-11-28"]],["s_x","text",["p","q","q","q","q","q","p","q","p","q"' +
+    ']],["n_x","int",[4,-3,3,1,-4,4,4,0,-4,8]],["x_x","float",[2.5,27.25,3.375,null,34.125,32.875,null,27.25,5.75,null]],["y_x","float",[21.875,30.0,21.5,11.875,2.75,-5.625,-3.5,10.375,12.375,6.0]],["s_y",' +
+    '"text",[null,null,null,null,null,null,null,null,null,null]],["n_y","float",[null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null]],["y_' +
+    'y","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-12-25","2023-12-26","2023-12-27"]],["s","text",["p",null,"q"]],["n_x","int",[-3,3,3]],["x_x","float",[2.5,12.625,12.75]],["y_x","float",[-4.375,6.125,6.625]],["n_y","float",[null,n' +
+    'ull,null]],["x_y","float",[null,null,null]],["y_y","float",[null,null,null]]]',
+    '[["d","date",["2023-09-15 07:41:30","2023-09-15 08:16:30","2023-09-15 08:23:30","2023-09-15 08:37:30","2023-09-15 08:37:30","2023-09-15 08:44:30","2023-09-15 09:19:30","2023-09-15 09:26:30","2023-09-1' +
+    '5 09:26:30","2023-09-15 09:26:30","2023-09-15 09:26:30","2023-09-15 09:33:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:47:30","2023-09-15 09:54:30","2023-09-15 ' +
+    '10:08:30","2023-09-15 10:22:30","2023-09-15 10:29:30","2023-09-15 10:36:30","2023-09-15 11:11:30","2023-09-15 11:25:30","2023-09-15 11:32:30","2023-09-15 11:32:30"]],["s_x","text",["p","p","p","p","p"' +
+    ',"q","p","p","p","p","p","p","q","p","p","q","q","q","p","q","p","p","q","q","p"]],["n_x","int",[3,1,-3,6,4,9,6,-1,-3,-1,8,6,3,-2,1,-4,1,8,-3,5,-4,5,-2,0,1]],["x_x","float",[2.5,7.875,null,27.625,38.0' +
+    ',10.875,37.375,36.75,13.75,10.5,null,null,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25,7.0,2.875]],["y_x","float",[28.125,17.625,13.875,17.875,-1.875,-5.5,-2.0,12.875,-8.75,13.75,16' +
+    '.25,16.125,30.0,1.0,-7.375,6.5,-6.25,2.625,17.625,21.125,22.5,-4.5,16.125,6.5,24.25]],["s_y","text",["p","p","p","p","p","q","p","p","p","p","p","p","q","q","q","q","q","q","p","q","p","p","q","q","q"' +
+    ']],["n_y","int",[3,1,-3,6,6,9,6,-1,-1,-1,-1,6,3,3,3,-4,1,8,-3,5,-4,5,-2,0,0]],["x_y","float",[2.5,7.875,null,27.625,27.625,10.875,37.375,36.75,36.75,36.75,36.75,null,27.25,27.25,27.25,17.75,33.5,4.25,' +
+    '15.25,3.875,1.875,27.625,3.25,7.0,7.0]],["y_y","float",[28.125,17.625,13.875,17.875,17.875,-5.5,-2.0,12.875,12.875,12.875,12.875,16.125,30.0,30.0,30.0,6.5,-6.25,2.625,17.625,21.125,22.5,-4.5,16.125,6.' +
+    '5,6.5]]]',
+    '[["d","date",["2024-08-16","2024-08-16","2024-09-20","2024-09-27","2024-10-11","2024-10-25","2024-11-29","2024-12-06","2024-12-20","2025-01-03","2025-01-03","2025-01-10","2025-01-24","2025-01-31","202' +
+    '5-01-31","2025-01-31","2025-03-07","2025-03-14"]],["s_x","text",["p","p","q","q",null,null,"q","p","p","p","q","q","q","q","q","p","p","q"]],["n_x","int",[-3,7,-2,2,1,-3,-3,0,-2,-3,-1,6,1,5,4,-1,-1,-4' +
+    ']],["x_x","float",[2.5,35.875,29.875,29.375,null,5.375,26.375,null,21.625,null,null,35.125,25.75,9.625,null,null,27.0,null]],["y_x","float",[17.75,21.625,10.5,-7.625,8.0,22.25,8.75,1.875,23.125,19.5,2' +
+    '9.375,27.875,21.75,-7.625,17.5,0.0,15.625,16.75]],["s_y","text",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["n_y","float",[null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y_y","float",[null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2000-01-08","2000-02-17","2000-03-08","2000-03-28","2000-04-17","2000-05-07","2000-06-16","2000-07-06","2000-07-06","2000-07-26","2000-09-04","2000-09-24"]],["s","text",["p","p","q","q"' +
+    ',"q","p","p","q","p","p","q",null]],["n_x","int",[5,0,-1,1,-4,2,0,7,0,7,7,8]],["x_x","float",[2.5,25.0,null,3.625,31.875,null,null,null,14.625,null,32.625,null]],["y_x","float",[0.875,16.375,7.0,29.37' +
+    '5,16.75,12.625,24.0,29.75,-7.875,11.375,-7.125,5.5]],["n_y","float",[-2.0,-2.0,9.0,9.0,9.0,-2.0,null,null,null,null,null,null]],["x_y","float",[2.5,2.5,5.0,5.0,5.0,2.5,null,null,null,null,null,null]],' +
+    '["y_y","float",[12.0,12.0,9.125,9.125,9.125,12.0,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-01-03","2023-02-02","2023-04-03","2023-05-03","2023-06-02","2023-07-02","2023-11-29","2023-12-29","2024-05-27"]],["s_x","text",["p",null,"p","q","q","p","p","p","p"]],["n_x","int",' +
+    '[-2,6,6,6,-4,1,-2,3,5]],["x_x","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]],["y_x","float",[-3.625,-5.625,13.625,2.625,25.0,21.5,-4.5,-4.25,11.0]],["s_y","text",[null,"p","q","q","p"' +
+    ',"p","p","p",null]],["n_y","float",[6.0,6.0,6.0,-4.0,1.0,-2.0,3.0,5.0,null]],["x_y","float",[null,9.875,14.25,18.875,33.375,9.375,9.875,null,null]],["y_y","float",[-5.625,13.625,2.625,25.0,21.5,-4.5,-' +
+    '4.25,11.0,null]]]',
+    '[["d","date",["2000-08-22","2000-08-22","2000-08-22","2000-08-24","2000-08-26","2000-08-27","2000-08-29","2000-08-30","2000-09-04","2000-09-05","2000-09-07","2000-09-08","2000-09-09"]],["s_x","text",[' +
+    '"p","p","p","p","p","q","q","p","p","p","q","q","p"]],["n_x","int",[2,0,3,7,-1,3,9,0,2,-2,8,-2,5]],["x_x","float",[2.5,23.75,39.5,5.75,27.0,38.75,null,34.25,10.75,null,39.375,39.5,35.0]],["y_x","float' +
+    '",[-3.875,-1.0,24.5,21.875,1.75,26.5,19.625,21.5,4.5,26.75,-7.5,-3.5,11.5]],["s_y","text",["p","p","p","p","p","p","p","p","p","p","p","p","p"]],["n_y","int",[-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3,-3]],' +
+    '["x_y","float",[2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5]],["y_y","float",[17.75,17.75,17.75,17.75,17.75,17.75,17.75,17.75,17.75,17.75,17.75,17.75,17.75]]]',
+    '[["d","date",["2023-12-25","2023-12-26","2023-12-27"]],["s","text",["p",null,"q"]],["n_x","int",[-3,3,3]],["x_x","float",[2.5,12.625,12.75]],["y_x","float",[-4.375,6.125,6.625]],["n_y","float",[3.0,nu' +
+    'll,null]],["x_y","float",[9.875,null,null]],["y_y","float",[-4.25,null,null]]]',
+    '[["d","date",["2023-02-09","2023-04-25","2023-09-22","2023-12-06","2024-02-19","2024-05-04","2024-07-18","2025-07-28"]],["s_x","text",["p","p","q","p","p","q","q","q"]],["n_x","int",[7,6,-2,-4,2,7,2,8' +
+    ']],["x_x","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,34.0]],["y_x","float",[-2.625,21.375,19.25,12.75,27.0,-1.75,10.5,3.625]],["s_y","text",["p","p","q","p","p","q","q","q"]],["n_y","int",[7,6,-' +
+    '2,-4,2,7,2,8]],["x_y","float",[2.5,22.875,18.25,15.5,null,19.625,2.625,34.0]],["y_y","float",[-2.625,21.375,19.25,12.75,27.0,-1.75,10.5,3.625]]]',
+    '[["d","date",["2000-05-25"]],["s_x","text",["p"]],["n_x","int",[5]],["x_x","float",[2.5]],["y_x","float",[-4.25]],["s_y","text",[null]],["n_y","float",[null]],["x_y","float",[null]],["y_y","float",[nu' +
+    'll]]]',
+    '[["d","date",["2000-08-22","2000-08-22","2000-08-22","2000-08-24","2000-08-26","2000-08-27","2000-08-29","2000-08-30","2000-09-04","2000-09-05","2000-09-07","2000-09-08","2000-09-09"]],["s","text",["p' +
+    '","p","p","p","p","q","q","p","p","p","q","q","p"]],["n_x","int",[2,0,3,7,-1,3,9,0,2,-2,8,-2,5]],["x_x","float",[2.5,23.75,39.5,5.75,27.0,38.75,null,34.25,10.75,null,39.375,39.5,35.0]],["y_x","float",' +
+    '[-3.875,-1.0,24.5,21.875,1.75,26.5,19.625,21.5,4.5,26.75,-7.5,-3.5,11.5]],["n_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["1969-03-01 07:41:30","1969-03-01 08:41:30","1969-03-01 09:41:30","1969-03-01 14:41:30","1969-03-01 15:41:30","1969-03-01 16:41:30","1969-03-01 21:41:30","1969-03-01 22:41:30","1969-03-0' +
+    '2 00:41:30","1969-03-02 01:41:30","1969-03-02 03:41:30","1969-03-02 08:41:30","1969-03-02 13:41:30","1969-03-02 14:41:30","1969-03-02 15:41:30","1969-03-02 16:41:30","1969-03-02 17:41:30","1969-03-02 ' +
+    '18:41:30","1969-03-02 19:41:30","1969-03-02 20:41:30"]],["s_x","text",["p","p","p",null,"q","q",null,"p","q","q","p",null,"q","q","q","p","p",null,"q","q"]],["n_x","int",[5,2,5,2,-2,5,4,-1,-1,2,4,4,3,' +
+    '-1,6,3,2,8,8,5]],["x_x","float",[2.5,29.0,13.0,15.375,29.875,14.0,13.5,19.875,37.5,25.375,25.0,26.875,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]],["y_x","float",[10.625,8.625,13.875,23.875,3' +
+    '.875,7.75,-1.875,16.75,12.125,13.375,13.5,27.625,-1.875,-0.25,1.625,7.75,6.0,-7.0,17.125,19.375]],["s_y","text",["p","p",null,"q","q",null,"p","q","q","p",null,"q","q","q","p","p",null,"q","q",null]],' +
+    '["n_y","float",[2.0,5.0,2.0,-2.0,5.0,4.0,-1.0,-1.0,2.0,4.0,4.0,3.0,-1.0,6.0,3.0,2.0,8.0,8.0,5.0,null]],["x_y","float",[29.0,13.0,15.375,29.875,14.0,13.5,19.875,37.5,25.375,25.0,26.875,32.875,12.125,4.' +
+    '625,34.125,15.125,25.25,38.5,22.625,null]],["y_y","float",[8.625,13.875,23.875,3.875,7.75,-1.875,16.75,12.125,13.375,13.5,27.625,-1.875,-0.25,1.625,7.75,6.0,-7.0,17.125,19.375,null]]]',
+    '[["d","date",["2023-12-25","2023-12-26","2023-12-27"]],["s_x","text",["p",null,"q"]],["n_x","int",[-3,3,3]],["x_x","float",[2.5,12.625,12.75]],["y_x","float",[-4.375,6.125,6.625]],["s_y","text",[null,' +
+    'null,null]],["n_y","float",[null,null,null]],["x_y","float",[null,null,null]],["y_y","float",[null,null,null]]]',
+    '[["d","date",["2023-12-25","2023-12-26","2023-12-27"]],["s","text",["p",null,"q"]],["n_x","int",[-3,3,3]],["x_x","float",[2.5,12.625,12.75]],["y_x","float",[-4.375,6.125,6.625]],["n_y","float",[null,n' +
+    'ull,null]],["x_y","float",[null,null,null]],["y_y","float",[null,null,null]]]',
+    '[["d","date",["2023-01-03","2023-02-02","2023-04-03","2023-05-03","2023-06-02","2023-07-02","2023-11-29","2023-12-29","2024-05-27"]],["s_x","text",["p",null,"p","q","q","p","p","p","p"]],["n_x","int",' +
+    '[-2,6,6,6,-4,1,-2,3,5]],["x_x","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]],["y_x","float",[-3.625,-5.625,13.625,2.625,25.0,21.5,-4.5,-4.25,11.0]],["s_y","text",["p",null,"p","q","q"' +
+    ',"p","p","p","p"]],["n_y","int",[-2,6,6,6,-4,1,-2,3,5]],["x_y","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]],["y_y","float",[-3.625,-5.625,13.625,2.625,25.0,21.5,-4.5,-4.25,11.0]]]',
+    '[["d","date",["2023-12-25","2023-12-26","2023-12-27"]],["s_x","text",["p",null,"q"]],["n_x","int",[-3,3,3]],["x_x","float",[2.5,12.625,12.75]],["y_x","float",[-4.375,6.125,6.625]],["s_y","text",[null,' +
+    'null,null]],["n_y","float",[null,null,null]],["x_y","float",[null,null,null]],["y_y","float",[null,null,null]]]',
+    '[["d","date",["1969-05-06 07:41:30","1969-05-06 09:11:30","1969-05-06 16:41:30","1969-05-06 18:11:30","1969-05-06 21:11:30","1969-05-06 22:41:30","1969-05-07 00:11:30","1969-05-07 03:11:30","1969-05-0' +
+    '7 10:41:30","1969-05-07 18:11:30","1969-05-07 19:41:30","1969-05-07 22:41:30","1969-05-08 00:11:30","1969-05-08 01:41:30","1969-05-08 03:11:30"]],["s","text",["p","p","p","p","p","p","p","q","p","p","' +
+    'p","q","q","p","p"]],["n_x","int",[0,7,5,-4,8,7,3,6,0,3,3,8,1,4,-4]],["x_x","float",[2.5,30.375,39.25,20.375,16.25,null,15.625,20.125,6.5,32.125,null,19.125,5.375,10.25,20.375]],["y_x","float",[22.0,-' +
+    '0.5,0.625,-8.5,9.125,26.25,28.5,-8.5,6.25,-1.875,18.5,12.5,24.5,18.125,-4.375]],["n_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,n' +
+    'ull,null,null,null,null,null,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-06-19","2023-06-28","2023-08-12","2023-09-26","2023-10-05","2023-10-14","2023-10-23","2023-11-10","2023-11-19","2023-11-28"]],["s_x","text",["p","q","q","q","q","q","p","q","p","q"' +
+    ']],["n_x","int",[4,-3,3,1,-4,4,4,0,-4,8]],["x_x","float",[2.5,27.25,3.375,null,34.125,32.875,null,27.25,5.75,null]],["y_x","float",[21.875,30.0,21.5,11.875,2.75,-5.625,-3.5,10.375,12.375,6.0]],["s_y",' +
+    '"text",[null,null,null,null,null,null,null,null,null,null]],["n_y","float",[null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null]],["y_' +
+    'y","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["1999-12-22","1999-12-23","1999-12-24","1999-12-29"]],["s_x","text",["p","p","p","q"]],["n_x","int",[1,4,-4,2]],["x_x","float",[2.5,3.875,28.0,22.125]],["y_x","float",[6.375,13.0,1.375,2' +
+    '9.625]],["s_y","text",[null,null,null,null]],["n_y","float",[null,null,null,null]],["x_y","float",[null,null,null,null]],["y_y","float",[null,null,null,null]]]',
+    '[["d","date",["2000-05-18","2000-05-19","2000-05-20","2000-05-22","2000-05-23","2000-05-24","2000-05-25","2000-05-26","2000-05-31","2000-06-05","2000-06-07","2000-06-09"]],["s","text",["p","q","p","p"' +
+    ',"q","p","p","p",null,"q","q","p"]],["n_x","int",[-2,9,-1,8,4,9,0,8,7,5,4,-3]],["x_x","float",[2.5,5.0,null,37.875,9.125,12.75,7.375,24.75,null,12.25,12.0,17.375]],["y_x","float",[12.0,9.125,12.25,21.' +
+    '5,21.875,7.0,-4.875,2.75,17.25,6.875,14.25,12.125]],["n_y","float",[null,null,null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null,null' +
+    ',null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-09-15 07:41:30","2023-09-15 08:16:30","2023-09-15 08:23:30","2023-09-15 08:37:30","2023-09-15 08:37:30","2023-09-15 08:44:30","2023-09-15 09:19:30","2023-09-15 09:26:30","2023-09-1' +
+    '5 09:26:30","2023-09-15 09:26:30","2023-09-15 09:26:30","2023-09-15 09:33:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:47:30","2023-09-15 09:54:30","2023-09-15 ' +
+    '10:08:30","2023-09-15 10:22:30","2023-09-15 10:29:30","2023-09-15 10:36:30","2023-09-15 11:11:30","2023-09-15 11:25:30","2023-09-15 11:32:30","2023-09-15 11:32:30"]],["s_x","text",["p","p","p","p","p"' +
+    ',"q","p","p","p","p","p","p","q","p","p","q","q","q","p","q","p","p","q","q","p"]],["n_x","int",[3,1,-3,6,4,9,6,-1,-3,-1,8,6,3,-2,1,-4,1,8,-3,5,-4,5,-2,0,1]],["x_x","float",[2.5,7.875,null,27.625,38.0' +
+    ',10.875,37.375,36.75,13.75,10.5,null,null,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25,7.0,2.875]],["y_x","float",[28.125,17.625,13.875,17.875,-1.875,-5.5,-2.0,12.875,-8.75,13.75,16' +
+    '.25,16.125,30.0,1.0,-7.375,6.5,-6.25,2.625,17.625,21.125,22.5,-4.5,16.125,6.5,24.25]],["s_y","text",["p","p","p","p","p","q","p","p","p","p","p","p","p","p","p","q","q","q","p","q","p","p","q","p","p"' +
+    ']],["n_y","int",[3,1,-3,4,4,9,6,8,8,8,8,6,1,1,1,-4,1,8,-3,5,-4,5,-2,1,1]],["x_y","float",[2.5,7.875,null,38.0,38.0,10.875,37.375,null,null,null,null,null,36.75,36.75,36.75,17.75,33.5,4.25,15.25,3.875,' +
+    '1.875,27.625,3.25,2.875,2.875]],["y_y","float",[28.125,17.625,13.875,-1.875,-1.875,-5.5,-2.0,16.25,16.25,16.25,16.25,16.125,-7.375,-7.375,-7.375,6.5,-6.25,2.625,17.625,21.125,22.5,-4.5,16.125,24.25,24' +
+    '.25]]]',
+    '[["d","date",["2024-08-16","2024-08-16","2024-09-20","2024-09-27","2024-10-11","2024-10-25","2024-11-29","2024-12-06","2024-12-20","2025-01-03","2025-01-03","2025-01-10","2025-01-24","2025-01-31","202' +
+    '5-01-31","2025-01-31","2025-03-07","2025-03-14"]],["s_x","text",["p","p","q","q",null,null,"q","p","p","p","q","q","q","q","q","p","p","q"]],["n_x","int",[-3,7,-2,2,1,-3,-3,0,-2,-3,-1,6,1,5,4,-1,-1,-4' +
+    ']],["x_x","float",[2.5,35.875,29.875,29.375,null,5.375,26.375,null,21.625,null,null,35.125,25.75,9.625,null,null,27.0,null]],["y_x","float",[17.75,21.625,10.5,-7.625,8.0,22.25,8.75,1.875,23.125,19.5,2' +
+    '9.375,27.875,21.75,-7.625,17.5,0.0,15.625,16.75]],["s_y","text",["p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p","p"]],["n_y","int",[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]],["x_y","f' +
+    'loat",[35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0,35.0]],["y_y","float",[11.5,11.5,11.5,11.5,11.5,11.5,11.5,11.5,11.5,11.5,11.5,11.5,11.5,11.5,11.5,11.5,11.5,' +
+    '11.5]]]',
+    '[["d","date",["2000-05-25"]],["s","text",["p"]],["n_x","int",[5]],["x_x","float",[2.5]],["y_x","float",[-4.25]],["n_y","int",[4]],["x_y","float",[2.5]],["y_y","float",[21.875]]]',
+    '[["d","date",["2023-09-15 07:41:30","2023-09-15 08:16:30","2023-09-15 08:23:30","2023-09-15 08:37:30","2023-09-15 08:37:30","2023-09-15 08:44:30","2023-09-15 09:19:30","2023-09-15 09:26:30","2023-09-1' +
+    '5 09:26:30","2023-09-15 09:26:30","2023-09-15 09:26:30","2023-09-15 09:33:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:47:30","2023-09-15 09:54:30","2023-09-15 ' +
+    '10:08:30","2023-09-15 10:22:30","2023-09-15 10:29:30","2023-09-15 10:36:30","2023-09-15 11:11:30","2023-09-15 11:25:30","2023-09-15 11:32:30","2023-09-15 11:32:30"]],["s_x","text",["p","p","p","p","p"' +
+    ',"q","p","p","p","p","p","p","q","p","p","q","q","q","p","q","p","p","q","q","p"]],["n_x","int",[3,1,-3,6,4,9,6,-1,-3,-1,8,6,3,-2,1,-4,1,8,-3,5,-4,5,-2,0,1]],["x_x","float",[2.5,7.875,null,27.625,38.0' +
+    ',10.875,37.375,36.75,13.75,10.5,null,null,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25,7.0,2.875]],["y_x","float",[28.125,17.625,13.875,17.875,-1.875,-5.5,-2.0,12.875,-8.75,13.75,16' +
+    '.25,16.125,30.0,1.0,-7.375,6.5,-6.25,2.625,17.625,21.125,22.5,-4.5,16.125,6.5,24.25]],["s_y","text",["p","p","p","q","q","p","p","p","p","p","p","p","p","p","p","p","q","q","q","p","q","q","q","q","q"' +
+    ']],["n_y","int",[1,-3,1,9,9,4,-1,6,6,6,6,8,6,6,6,1,-4,1,5,-3,5,-2,0,-2,-2]],["x_y","float",[7.875,null,7.875,10.875,10.875,38.0,36.75,37.375,37.375,37.375,37.375,null,null,null,null,36.75,17.75,33.5,3' +
+    '.875,15.25,3.875,3.25,7.0,3.25,3.25]],["y_y","float",[17.625,13.875,17.625,-5.5,-5.5,-1.875,12.875,-2.0,-2.0,-2.0,-2.0,16.25,16.125,16.125,16.125,-7.375,6.5,-6.25,21.125,17.625,21.125,16.125,6.5,16.12' +
+    '5,16.125]]]',
+    '[["d","date",["2000-01-08","2000-02-17","2000-03-08","2000-03-28","2000-04-17","2000-05-07","2000-06-16","2000-07-06","2000-07-06","2000-07-26","2000-09-04","2000-09-24"]],["s_x","text",["p","p","q","' +
+    'q","q","p","p","q","p","p","q",null]],["n_x","int",[5,0,-1,1,-4,2,0,7,0,7,7,8]],["x_x","float",[2.5,25.0,null,3.625,31.875,null,null,null,14.625,null,32.625,null]],["y_x","float",[0.875,16.375,7.0,29.' +
+    '375,16.75,12.625,24.0,29.75,-7.875,11.375,-7.125,5.5]],["s_y","text",["p","p","p","p","p","p","p","p","p","p","p","p"]],["n_y","int",[-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2,-2]],["x_y","float",[2.5,2.5,2.5,' +
+    '2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5,2.5]],["y_y","float",[-3.625,-3.625,-3.625,-3.625,-3.625,-3.625,-3.625,-3.625,-3.625,-3.625,-3.625,-3.625]]]',
+    '[["d","date",["1999-12-22","1999-12-23","1999-12-24","1999-12-29"]],["s","text",["p","p","p","q"]],["n_x","int",[1,4,-4,2]],["x_x","float",[2.5,3.875,28.0,22.125]],["y_x","float",[6.375,13.0,1.375,29.' +
+    '625]],["n_y","int",[-2,-2,-2,9]],["x_y","float",[2.5,2.5,2.5,5.0]],["y_y","float",[12.0,12.0,12.0,9.125]]]',
+    '[["d","date",["2000-01-08","2000-01-13","2000-01-18","2000-01-20","2000-01-21","2000-01-22","2000-01-27","2000-02-01","2000-02-06","2000-02-07","2000-02-09","2000-02-10","2000-02-11","2000-02-12","200' +
+    '0-02-13","2000-02-18","2000-02-23"]],["s_x","text",["p","q","p","q","q","q","p","p","p",null,"q","q","q","p","p","q","p"]],["n_x","int",[0,-1,-1,7,9,1,2,6,-1,7,2,2,6,3,8,-2,8]],["x_x","float",[2.5,15.' +
+    '875,37.75,36.375,28.75,32.375,34.25,34.5,16.875,25.125,null,4.5,4.5,11.875,12.625,16.125,21.625]],["y_x","float",[-7.125,6.75,18.125,28.625,16.75,21.75,7.375,9.625,28.5,7.875,19.875,17.875,-7.625,23.8' +
+    '75,6.75,29.75,-1.875]],["s_y","text",["p","q","p","q","q","q","p","p","p",null,"q","q","q","p","p","q","p"]],["n_y","int",[0,-1,-1,7,9,1,2,6,-1,7,2,2,6,3,8,-2,8]],["x_y","float",[2.5,15.875,37.75,36.3' +
+    '75,28.75,32.375,34.25,34.5,16.875,25.125,null,4.5,4.5,11.875,12.625,16.125,21.625]],["y_y","float",[-7.125,6.75,18.125,28.625,16.75,21.75,7.375,9.625,28.5,7.875,19.875,17.875,-7.625,23.875,6.75,29.75,' +
+    '-1.875]]]',
+    '[["d","date",["2023-01-03","2023-02-02","2023-04-03","2023-05-03","2023-06-02","2023-07-02","2023-11-29","2023-12-29","2024-05-27"]],["s_x","text",["p",null,"p","q","q","p","p","p","p"]],["n_x","int",' +
+    '[-2,6,6,6,-4,1,-2,3,5]],["x_x","float",[2.5,null,9.875,14.25,18.875,33.375,9.375,9.875,null]],["y_x","float",[-3.625,-5.625,13.625,2.625,25.0,21.5,-4.5,-4.25,11.0]],["s_y","text",[null,null,null,null,' +
+    'null,null,"q",null,null]],["n_y","float",[null,null,null,null,null,null,8.0,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,6.0' +
+    ',null,null]]]',
+    '[["d","date",["2000-08-22","2000-08-22","2000-08-22","2000-08-24","2000-08-26","2000-08-27","2000-08-29","2000-08-30","2000-09-04","2000-09-05","2000-09-07","2000-09-08","2000-09-09"]],["s","text",["p' +
+    '","p","p","p","p","q","q","p","p","p","q","q","p"]],["n_x","int",[2,0,3,7,-1,3,9,0,2,-2,8,-2,5]],["x_x","float",[2.5,23.75,39.5,5.75,27.0,38.75,null,34.25,10.75,null,39.375,39.5,35.0]],["y_x","float",' +
+    '[-3.875,-1.0,24.5,21.875,1.75,26.5,19.625,21.5,4.5,26.75,-7.5,-3.5,11.5]],["n_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,nu' +
+    'll,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["1969-03-01 07:41:30","1969-03-01 08:41:30","1969-03-01 09:41:30","1969-03-01 14:41:30","1969-03-01 15:41:30","1969-03-01 16:41:30","1969-03-01 21:41:30","1969-03-01 22:41:30","1969-03-0' +
+    '2 00:41:30","1969-03-02 01:41:30","1969-03-02 03:41:30","1969-03-02 08:41:30","1969-03-02 13:41:30","1969-03-02 14:41:30","1969-03-02 15:41:30","1969-03-02 16:41:30","1969-03-02 17:41:30","1969-03-02 ' +
+    '18:41:30","1969-03-02 19:41:30","1969-03-02 20:41:30"]],["s_x","text",["p","p","p",null,"q","q",null,"p","q","q","p",null,"q","q","q","p","p",null,"q","q"]],["n_x","int",[5,2,5,2,-2,5,4,-1,-1,2,4,4,3,' +
+    '-1,6,3,2,8,8,5]],["x_x","float",[2.5,29.0,13.0,15.375,29.875,14.0,13.5,19.875,37.5,25.375,25.0,26.875,32.875,12.125,4.625,34.125,15.125,25.25,38.5,22.625]],["y_x","float",[10.625,8.625,13.875,23.875,3' +
+    '.875,7.75,-1.875,16.75,12.125,13.375,13.5,27.625,-1.875,-0.25,1.625,7.75,6.0,-7.0,17.125,19.375]],["s_y","text",["p","p","p","q",null,"q","p",null,"q","q","q","p","q","q","q","q","p","p",null,"q"]],["' +
+    'n_y","int",[2,5,2,-2,2,-2,-1,4,2,-1,2,4,-1,3,-1,6,3,2,8,8]],["x_y","float",[29.0,2.5,29.0,29.875,15.375,29.875,19.875,13.5,25.375,37.5,25.375,25.0,12.125,32.875,12.125,4.625,34.125,15.125,25.25,38.5]]' +
+    ',["y_y","float",[8.625,10.625,8.625,3.875,23.875,3.875,16.75,-1.875,13.375,12.125,13.375,13.5,-0.25,-1.875,-0.25,1.625,7.75,6.0,-7.0,17.125]]]',
+    '[["d","date",["2023-06-19","2023-06-28","2023-08-12","2023-09-26","2023-10-05","2023-10-14","2023-10-23","2023-11-10","2023-11-19","2023-11-28"]],["s_x","text",["p","q","q","q","q","q","p","q","p","q"' +
+    ']],["n_x","int",[4,-3,3,1,-4,4,4,0,-4,8]],["x_x","float",[2.5,27.25,3.375,null,34.125,32.875,null,27.25,5.75,null]],["y_x","float",[21.875,30.0,21.5,11.875,2.75,-5.625,-3.5,10.375,12.375,6.0]],["s_y",' +
+    '"text",[null,null,null,null,null,null,null,null,null,null]],["n_y","float",[null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null]],["y_' +
+    'y","float",[null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2000-01-08","2000-02-17","2000-03-08","2000-03-28","2000-04-17","2000-05-07","2000-06-16","2000-07-06","2000-07-06","2000-07-26","2000-09-04","2000-09-24"]],["s","text",["p","p","q","q"' +
+    ',"q","p","p","q","p","p","q",null]],["n_x","int",[5,0,-1,1,-4,2,0,7,0,7,7,8]],["x_x","float",[2.5,25.0,null,3.625,31.875,null,null,null,14.625,null,32.625,null]],["y_x","float",[0.875,16.375,7.0,29.37' +
+    '5,16.75,12.625,24.0,29.75,-7.875,11.375,-7.125,5.5]],["n_y","float",[null,null,null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2023-09-15 07:41:30","2023-09-15 08:16:30","2023-09-15 08:23:30","2023-09-15 08:37:30","2023-09-15 08:37:30","2023-09-15 08:44:30","2023-09-15 09:19:30","2023-09-15 09:26:30","2023-09-1' +
+    '5 09:26:30","2023-09-15 09:26:30","2023-09-15 09:26:30","2023-09-15 09:33:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:40:30","2023-09-15 09:47:30","2023-09-15 09:54:30","2023-09-15 ' +
+    '10:08:30","2023-09-15 10:22:30","2023-09-15 10:29:30","2023-09-15 10:36:30","2023-09-15 11:11:30","2023-09-15 11:25:30","2023-09-15 11:32:30","2023-09-15 11:32:30"]],["s_x","text",["p","p","p","p","p"' +
+    ',"q","p","p","p","p","p","p","q","p","p","q","q","q","p","q","p","p","q","q","p"]],["n_x","int",[3,1,-3,6,4,9,6,-1,-3,-1,8,6,3,-2,1,-4,1,8,-3,5,-4,5,-2,0,1]],["x_x","float",[2.5,7.875,null,27.625,38.0' +
+    ',10.875,37.375,36.75,13.75,10.5,null,null,27.25,35.25,36.75,17.75,33.5,4.25,15.25,3.875,1.875,27.625,3.25,7.0,2.875]],["y_x","float",[28.125,17.625,13.875,17.875,-1.875,-5.5,-2.0,12.875,-8.75,13.75,16' +
+    '.25,16.125,30.0,1.0,-7.375,6.5,-6.25,2.625,17.625,21.125,22.5,-4.5,16.125,6.5,24.25]],["s_y","text",["p","p","p","p","p","q","p","p","p","p","p","p","p","p","p","q","q","q","p","q","p","p","q","p","p"' +
+    ']],["n_y","int",[3,1,-3,4,4,9,6,8,8,8,8,6,1,1,1,-4,1,8,-3,5,-4,5,-2,1,1]],["x_y","float",[2.5,7.875,null,38.0,38.0,10.875,37.375,null,null,null,null,null,36.75,36.75,36.75,17.75,33.5,4.25,15.25,3.875,' +
+    '1.875,27.625,3.25,2.875,2.875]],["y_y","float",[28.125,17.625,13.875,-1.875,-1.875,-5.5,-2.0,16.25,16.25,16.25,16.25,16.125,-7.375,-7.375,-7.375,6.5,-6.25,2.625,17.625,21.125,22.5,-4.5,16.125,24.25,24' +
+    '.25]]]',
+    '[["d","date",["2000-08-22","2000-08-22","2000-08-22","2000-08-24","2000-08-26","2000-08-27","2000-08-29","2000-08-30","2000-09-04","2000-09-05","2000-09-07","2000-09-08","2000-09-09"]],["s_x","text",[' +
+    '"p","p","p","p","p","q","q","p","p","p","q","q","p"]],["n_x","int",[2,0,3,7,-1,3,9,0,2,-2,8,-2,5]],["x_x","float",[2.5,23.75,39.5,5.75,27.0,38.75,null,34.25,10.75,null,39.375,39.5,35.0]],["y_x","float' +
+    '",[-3.875,-1.0,24.5,21.875,1.75,26.5,19.625,21.5,4.5,26.75,-7.5,-3.5,11.5]],["s_y","text",[null,null,null,null,null,null,null,null,null,null,null,null,null]],["n_y","float",[null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null]]]',
+    '[["d","date",["2000-01-08","2000-02-17","2000-03-08","2000-03-28","2000-04-17","2000-05-07","2000-06-16","2000-07-06","2000-07-06","2000-07-26","2000-09-04","2000-09-24"]],["s","text",["p","p","q","q"' +
+    ',"q","p","p","q","p","p","q",null]],["n_x","int",[5,0,-1,1,-4,2,0,7,0,7,7,8]],["x_x","float",[2.5,25.0,null,3.625,31.875,null,null,null,14.625,null,32.625,null]],["y_x","float",[0.875,16.375,7.0,29.37' +
+    '5,16.75,12.625,24.0,29.75,-7.875,11.375,-7.125,5.5]],["n_y","float",[null,null,null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,null,null]]]',
+    '[["d","date",["2000-08-22","2000-08-22","2000-08-22","2000-08-24","2000-08-26","2000-08-27","2000-08-29","2000-08-30","2000-09-04","2000-09-05","2000-09-07","2000-09-08","2000-09-09"]],["s_x","text",[' +
+    '"p","p","p","p","p","q","q","p","p","p","q","q","p"]],["n_x","int",[2,0,3,7,-1,3,9,0,2,-2,8,-2,5]],["x_x","float",[2.5,23.75,39.5,5.75,27.0,38.75,null,34.25,10.75,null,39.375,39.5,35.0]],["y_x","float' +
+    '",[-3.875,-1.0,24.5,21.875,1.75,26.5,19.625,21.5,4.5,26.75,-7.5,-3.5,11.5]],["s_y","text",[null,null,null,null,null,null,null,null,null,null,null,null,null]],["n_y","float",[null,null,null,null,null,n' +
+    'ull,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null]]]',
+    '[["d","date",["2000-01-08","2000-01-13","2000-01-18","2000-01-20","2000-01-21","2000-01-22","2000-01-27","2000-02-01","2000-02-06","2000-02-07","2000-02-09","2000-02-10","2000-02-11","2000-02-12","200' +
+    '0-02-13","2000-02-18","2000-02-23"]],["s_x","text",["p","q","p","q","q","q","p","p","p",null,"q","q","q","p","p","q","p"]],["n_x","int",[0,-1,-1,7,9,1,2,6,-1,7,2,2,6,3,8,-2,8]],["x_x","float",[2.5,15.' +
+    '875,37.75,36.375,28.75,32.375,34.25,34.5,16.875,25.125,null,4.5,4.5,11.875,12.625,16.125,21.625]],["y_x","float",[-7.125,6.75,18.125,28.625,16.75,21.75,7.375,9.625,28.5,7.875,19.875,17.875,-7.625,23.8' +
+    '75,6.75,29.75,-1.875]],["s_y","text",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["n_y","float",[null,null,null,null,null,null,null,null,null,null,null,null' +
+    ',null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,nul' +
+    'l,null,null,null,null,null,null]]]',
+    '[["d","date",["2000-01-08","2000-01-13","2000-01-18","2000-01-20","2000-01-21","2000-01-22","2000-01-27","2000-02-01","2000-02-06","2000-02-07","2000-02-09","2000-02-10","2000-02-11","2000-02-12","200' +
+    '0-02-13","2000-02-18","2000-02-23"]],["s","text",["p","q","p","q","q","q","p","p","p",null,"q","q","q","p","p","q","p"]],["n_x","int",[0,-1,-1,7,9,1,2,6,-1,7,2,2,6,3,8,-2,8]],["x_x","float",[2.5,15.87' +
+    '5,37.75,36.375,28.75,32.375,34.25,34.5,16.875,25.125,null,4.5,4.5,11.875,12.625,16.125,21.625]],["y_x","float",[-7.125,6.75,18.125,28.625,16.75,21.75,7.375,9.625,28.5,7.875,19.875,17.875,-7.625,23.875' +
+    ',6.75,29.75,-1.875]],["n_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]],["x_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,' +
+    'null,null,null,null,null]],["y_y","float",[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]]]'
   );

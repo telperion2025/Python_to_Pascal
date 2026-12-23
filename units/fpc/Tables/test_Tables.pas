@@ -1,6 +1,6 @@
 program test_Tables;
 
-{ Console test runner for the units Tables and TablesText.
+{ Console test runner for Tables, TablesText and TablesTime.
   The first part has goldens from a real Python 3 reference run on
   2026-12-06 (pure Python implementation of the stated pandas-shaped
   semantics). The second part runs the cases of tables_goldens.inc,
@@ -13,7 +13,7 @@ program test_Tables;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Math, NDArray, Json, Tables, TablesText;
+  SysUtils, Math, NDArray, Json, Tables, TablesText, TablesTime;
 
 {$I tables_goldens.inc}
 
@@ -242,6 +242,52 @@ begin
   end;
 end;
 
+function WindowOf(const V, Keys: TJsonValue): TTableWindow;
+var
+  I: Integer;
+  Item: TJsonValue;
+begin
+  Result := TableWindow(1);
+  for I := 0 to High(V.Values) do
+  begin
+    Item := V.Values[I];
+    case V.Keys[I] of
+      'size': Result.Size := Item.IntValue;
+      'span': Result := TableTimeWindow(Item.StringValue, 'd');
+      'expanding': Result := TableExpanding;
+      'min': Result.MinPeriods := Item.IntValue;
+      'center': Result.Center := Item.BoolValue;
+    else
+      raise Exception.Create('unknown window option: ' + V.Keys[I]);
+    end;
+  end;
+  Result.Keys := StringsOf(Keys);
+end;
+
+function EwmOf(const V, Keys: TJsonValue): TTableEwm;
+var
+  I: Integer;
+  Item: TJsonValue;
+begin
+  Result := TableEwmAlpha(1.0);
+  for I := 0 to High(V.Values) do
+  begin
+    Item := V.Values[I];
+    case V.Keys[I] of
+      'alpha': Result := TableEwmAlpha(Item.NumberValue);
+      'span': Result := TableEwmSpan(Item.NumberValue);
+      'com': Result := TableEwmCom(Item.NumberValue);
+      'halflife': Result := TableEwmHalfLife(Item.NumberValue);
+      'adjust': Result.Adjust := Item.BoolValue;
+      'ignore_na': Result.IgnoreMissing := Item.BoolValue;
+      'min_periods': Result.MinPeriods := Item.IntValue;
+    else
+      raise Exception.Create('unknown weight option: ' + V.Keys[I]);
+    end;
+  end;
+  Result.Keys := StringsOf(Keys);
+end;
+
 { Runs one operation; the operations are defined in the generator. }
 function RunCase(const J: TJsonValue): TTable;
 var
@@ -376,12 +422,12 @@ var
 
   procedure DateParts;
   const
-    cParts: array[TTableDatePart] of string = ('year', 'month', 'day',
+    cParts: array[dpYear..dpDayOfYear] of string = ('year', 'month', 'day',
       'hour', 'minute', 'second', 'quarter', 'dow', 'doy');
   var
     P: TTableDatePart;
   begin
-    for P := Low(P) to High(P) do
+    for P := Low(cParts) to High(cParts) do
       TableAddDatePart(T, cParts[P], Str(2), P);
   end;
 
@@ -442,6 +488,88 @@ var
   begin
     L := TableSelectColumns(T, Strs(3));
     Result := TableConcat([L, Fixtures[Int(2)]]);
+  end;
+
+  { The operations of TablesTime that make a column 'r' }
+  procedure TimeColumn(const Name: string);
+  const
+    cHows: array[0..11] of string = ('sum', 'mean', 'min', 'max', 'count',
+      'median', 'std', 'var', 'skew', 'kurt', 'iqr', 'quantile');
+    cAggs: array[0..11] of TGroupAgg = (gaSum, gaMean, gaMin, gaMax, gaCount,
+      gaMedian, gaStd, gaVar, gaSkew, gaKurtosis, gaCustom, gaQuantile);
+  var
+    W: TTableWindow;
+    How: string;
+  begin
+    case Name of
+      'shift': TableShift(T, 'r', Str(2), Int(3), Strs(4));
+      'diff': TableDiff(T, 'r', Str(2), Int(3), Strs(4));
+      'pctchange': TablePctChange(T, 'r', Str(2), Int(3), Strs(4));
+      'cumulate': TableCumulate(T, 'r', Str(2), TTableCumulative(NameIndex(
+        Str(3), ['cumsum', 'cumprod', 'cummax', 'cummin'])), Strs(4));
+      'cumcount': TableCumCount(T, 'r', Strs(2));
+      'rank': TableRank(T, 'r', Str(2), TTableRankMethod(NameIndex(Str(3),
+        ['average', 'min', 'max', 'first', 'dense'])), Bool(4), Bool(5),
+        Strs(6));
+      'rolling':
+        begin
+          W := WindowOf(J.Items[3], J.Items[5]);
+          W.Func := @Spread;
+          How := Str(4);
+          if How[1] = 'q' then
+          begin
+            W.Q := StrToFloat(Copy(How, 2));
+            How := 'quantile';
+          end;
+          TableRolling(T, 'r', Str(2), W, cAggs[NameIndex(How, cHows)]);
+        end;
+      'seasonal':
+        begin
+          W := TableWindow(Int(3));
+          W.Step := Int(4);
+          TableRolling(T, 'r', Str(2), W, Agg(Str(5)));
+        end;
+      'rollingrank': TableRollingRank(T, 'r', Str(2),
+        WindowOf(J.Items[3], J.Items[5]), Bool(4));
+      'rollingpair':
+        begin
+          W := WindowOf(J.Items[4], J.Items[6]);
+          if Str(5) = 'cov' then
+            TableRollingCov(T, 'r', Str(2), Str(3), W)
+          else
+            TableRollingCorr(T, 'r', Str(2), Str(3), W);
+        end;
+      'ewm': TableEwmApply(T, 'r', Str(2), EwmOf(J.Items[3], J.Items[5]),
+        Agg(Str(4)));
+      'floordates': TableFloorDates(T, 'r', 'd', Str(2));
+      'addtime': TableAddTime(T, 'r', 'd', Str(2));
+    else
+      if Str(3) = 'time' then
+        TableInterpolateTime(T, 'r', Str(2), 'd', Strs(4))
+      else
+        TableInterpolate(T, 'r', Str(2), TTableInterpolation(NameIndex(
+          Str(3), ['linear', 'nearest', 'cubicspline'])), Strs(4));
+    end;
+  end;
+
+  function Edge(N: Integer): TTableEdge;
+  begin
+    Result := teDefault;
+    if IsText(N) then
+      Result := TTableEdge(1 + NameIndex(Str(N), ['left', 'right']));
+  end;
+
+  procedure MoreDateParts;
+  const
+    cParts: array[dpIsoYear..dpIsYearEnd] of string = ('isoyear', 'isoweek',
+      'month_start', 'month_end', 'quarter_start', 'quarter_end',
+      'year_start', 'year_end');
+  var
+    P: TTableDatePart;
+  begin
+    for P := Low(cParts) to High(cParts) do
+      TableAddDatePart(T, cParts[P], 'd', P);
+    T := TableSelectColumns(T, cParts);
   end;
 
   { The rows with a mean for each group fill the gaps }
@@ -703,6 +831,43 @@ begin
         'endswith': Result := MaskTable(TableTextEndsWith(T, 'h', Str(3)));
       else
         Result := MaskTable(TableTextContains(T, 'h', Str(3), Bool(4)));
+      end;
+    'shift', 'diff', 'pctchange', 'cumulate', 'cumcount', 'rank',
+    'rolling', 'seasonal', 'rollingrank', 'rollingpair', 'ewm',
+    'floordates', 'addtime', 'interpolate':
+      begin
+        TimeColumn(Name);
+        Result := OnlyR;
+      end;
+    'daterange':
+      if IsText(2) then
+        Result := TableDateRange('r', Str(1), Str(2), Str(3))
+      else
+        Result := TableDateRange('r', Str(1), Int(2), Str(3));
+    'moredateparts':
+      begin
+        MoreDateParts;
+        Result := T;
+      end;
+    'resample':
+      Result := TableResample(T, 'd', Str(2), AggsOf(3), Strs(4), Edge(5),
+        Edge(6));
+    'ohlc': Result := TableResampleOhlc(T, 'd', 'x', Str(2), []);
+    'asfreq': Result := TableAsFreq(T, 'd', Str(2), []);
+    'mergeasof':
+      Result := TableMergeAsOf(T, Fixtures[Int(2)], 'd', Strs(3),
+        TTableDirection(NameIndex(Str(4), ['backward', 'forward',
+        'nearest'])), Str(5), Bool(6));
+    'cov':
+      begin
+        T := TableSelectColumns(T, ['n', 'x', 'y']);
+        Result := TableCov(T);
+      end;
+    'extremes':
+      begin
+        Result := TableCreate;
+        TableAddIntColumn(Result, 'max', [TableRowOfMax(T, Str(2))]);
+        TableAddIntColumn(Result, 'min', [TableRowOfMin(T, Str(2))]);
       end;
     'readcsv': Result := TableFromCsv(Str(1), CsvOptionsOf(J.Items[2]));
     'tocsv':
@@ -1053,6 +1218,76 @@ begin
   end;
 end;
 
+procedure TestTimeSeries;
+var
+  T, U, L, R: TTable;
+begin
+  { each series has its own range; the key is filled in }
+  T := TableFromCsv('k,d,x'#10'b,2024-01-01,1'#10'a,2024-03-01,2'#10 +
+    'b,2024-01-03,3'#10'a,2024-03-02,4'#10);
+  TableToDates(T, 'd');
+  U := TableAsFreq(T, 'd', 'D', ['k']);
+  CheckStrCol(['a', 'a', 'b', 'b', 'b'], U, 'k', 'asfreq by key: keys');
+  CheckCol([2.0, 4.0, 1.0, TableNaN, 3.0], U, 'x', 'asfreq by key: values');
+  TableRolling(U, 'sum', 'x', 2, gaSum);
+  CheckCol([TableNaN, 6.0, 5.0, TableNaN, TableNaN], U, 'sum',
+    'moving window by size');
+  TableInterpolate(U, 'x', 'x', inLinear, ['k']);
+  CheckCol([2.0, 4.0, 1.0, 2.0, 3.0], U, 'x', 'interpolate in place');
+  L := TableFromCsv('n'#10'1.5'#10'2.5'#10'9'#10);
+  R := TableFromCsv('n,v'#10'1,10'#10'2,20'#10);
+  U := TableMergeAsOf(L, R, 'n', [], diBackward, '1');
+  CheckCol([10.0, 20.0, TableNaN], U, 'v', 'as-of merge on numbers');
+end;
+
+procedure TestTimeErrors;
+type
+  TBad = (bdFreq, bdZeroFreq, bdSpan, bdWindow, bdPeriods, bdNoDate,
+    bdUnsorted, bdAlpha, bdEdges, bdDateKey, bdAgg, bdTolerance);
+var
+  Bad: TBad;
+  T: TTable;
+  W: TTableWindow;
+  Specs: TTableAggs;
+  Raised: Boolean;
+  Name: string;
+begin
+  Specs := nil;
+  TableAggAdd(Specs, 'x', gaSum);
+  for Bad := Low(TBad) to High(TBad) do
+  begin
+    T := SmallTable;                     { its dates are not in order }
+    W := TableWindow(3);
+    Raised := False;
+    WriteStr(Name, Bad);
+    try
+      case Bad of
+        bdFreq: TableDateRange('d', '2024-01-01', 3, 'fortnight');
+        bdZeroFreq: TableDateRange('d', '2024-01-01', 3, '0D');
+        bdSpan: TableAddTime(T, 'later', 'day', 'ME');
+        bdWindow: TableRolling(T, 'r', 'x', -1, gaSum);
+        bdPeriods:
+          begin
+            W.MinPeriods := 4;
+            TableRolling(T, 'r', 'x', W, gaSum);
+          end;
+        bdNoDate: TableFloorDates(T, 'r', 'x', 'D');
+        bdUnsorted: TableRolling(T, 'r', 'x', TableTimeWindow('2D', 'day'),
+          gaSum);
+        bdAlpha: TableEwmAlpha(0.0);
+        bdEdges: TableResample(T, 'day', 'ME', Specs, [], teLeft);
+        bdDateKey: TableResample(T, 'day', 'D', Specs, ['day']);
+        bdAgg: TableRolling(T, 'r', 'x', W, gaFirst);
+        bdTolerance: TableMergeAsOf(T, T, 'n', [], diBackward, 'much');
+      end;
+    except
+      on ETableError do
+        Raised := True;
+    end;
+    Check(Raised, 'raises: ' + Name);
+  end;
+end;
+
 procedure TestOwnRules;
 begin
   TestAccess;
@@ -1061,6 +1296,8 @@ begin
   TestCodePage;
   TestSample;
   TestErrors;
+  TestTimeSeries;
+  TestTimeErrors;
 end;
 
 
