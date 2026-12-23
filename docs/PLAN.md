@@ -229,6 +229,10 @@ required before breadth elsewhere but may be revisited when scheduled.
   float64 columns, filter/sort/head/select, NaN-skipping reductions,
   group-by aggregation. **String columns and single-key inner/left joins
   added 2026-12-10** (see NOTICE.md); indexes/labels remain deferred.
+  **Grown towards pandas 2026-12-23**: what the Python Data Cleaning
+  Cookbook uses (column kinds, missing values, merge, group-by, reshape,
+  statistics, CSV, text and dates), checked against pandas 2.2.3. Not yet
+  covered: shift/diff, rolling windows, resampling, Excel files.
   Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
   NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md), now
   tested over the NetXSockets TCP backend.
