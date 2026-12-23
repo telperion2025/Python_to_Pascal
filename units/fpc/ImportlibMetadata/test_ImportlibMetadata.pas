@@ -429,6 +429,8 @@ begin
       end;
     'reset':
       begin
+        { the lookups keep archives open, which Windows cannot remove }
+        InvalidateMetadataCaches;
         CloseAll;
         InvalidateCaches;
       end;
