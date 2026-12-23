@@ -20,6 +20,7 @@ Operations of the server, one a line:
     line            reads a line        bytes N   reads N bytes
     dot             reads up to a line with a single dot
     head            reads up to an empty line, \r\n\r\n
+    until TEXT      reads up to TEXT
     eof             reads all there is
     quiet           what the client sends from here on is not recorded
     tls, untls      starts and ends TLS
@@ -176,6 +177,10 @@ class Server(threading.Thread):
             self.note(self.until(
                 lambda b: b.find(b'\r\n\r\n') + 4 or None
                 if b'\r\n\r\n' in b else None))
+        elif verb == 'until':
+            end = unescape(arg)
+            self.note(self.until(
+                lambda b: b.find(end) + len(end) if end in b else None))
         elif verb == 'eof':
             self.note(self.until(lambda b: None))
         elif verb == 'quiet':

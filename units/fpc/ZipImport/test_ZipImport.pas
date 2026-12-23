@@ -1,172 +1,214 @@
 program test_ZipImport;
 
-{ Console test runner for ZipImport. Expected values
-  from real CPython 3.12 zipimporter probed 2026-12-13.
-  Exits 0 on success, 1 on failure. }
+{ Test of ZipImport. The steps in zipimport_goldens.inc come from
+  src/zipimport_goldens.py, with the answers of CPython 3.12. ImportKit has
+  the verbs of Importlib, and this program those that make archives. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, ZipApp, ZipImport, Tempfile;
+  {$IFDEF UNIX}cthreads,{$ENDIF}
+  SysUtils, Classes, PyTypes, StringX, Binascii, TestKit, ServerKit,
+  Importlib, ImportKit, ZipImport;
+
+{$I zipimport_goldens.inc}
+
+const
+  DOSTIME = 4 shl 11 or 5 shl 5 or 3;
+  DOSDATE = (2001 - 1980) shl 9 or 2 shl 5 or 3;
+
+type
+  TTmRec = record
+    Sec, Min, Hour, MDay, Mon, Year, WDay, YDay, IsDst: LongInt;
+    Rest: array[0..7] of Int64;
+  end;
+
+{$IFDEF WINDOWS}
+function c_mktime(var Tm: TTmRec): Int64; cdecl;
+  external 'msvcrt.dll' name '_mktime64';
+{$ELSE}
+function c_mktime(var Tm: TTmRec): PtrInt; cdecl;
+  external 'c' name 'mktime';
+{$ENDIF}
 
 var
-  PassCount, FailCount: Integer;
-  Caught: Boolean;
-  EMsg, EClass, Scratch, Src, Arc: string;
-  Zi, Zi2: TZipImporter;
-  Spec: TModuleSpecInfo;
+  Comment, Body, Central: RawByteString;
+  Count: Integer;
 
-procedure Check(Cond: Boolean; const What: string);
-begin
-  if Cond then
-    Inc(PassCount)
-  else
-  begin
-    Inc(FailCount);
-    WriteLn('FAIL: ', What);
-  end;
-end;
-
-procedure CheckStr(const Expected, Actual: string; const What: string);
-begin
-  Check(Expected = Actual,
-    What + Format(' (expected [%s], got [%s])', [Expected, Actual]));
-end;
-
-procedure ResetCatch;
-begin
-  Caught := False; EMsg := ''; EClass := '';
-end;
-
-procedure WriteTextFile(const Path, Content: string);
-var
-  FS: TFileStream;
-begin
-  FS := TFileStream.Create(Path, fmCreate);
-  try
-    if Length(Content) > 0 then
-      FS.Write(Content[1], Length(Content));
-  finally
-    FS.Free;
-  end;
-end;
-
-function BytesText(const Data: TByteArray): string;
+function LE(V: Int64; Size: Integer): RawByteString;
 var
   I: Integer;
 begin
   Result := '';
-  SetLength(Result, Length(Data));
-  for I := 0 to High(Data) do
-    Result[I + 1] := Chr(Data[I]);
+  for I := 0 to Size - 1 do
+    Result := Result + Chr((V shr (8 * I)) and $FF);
+end;
+
+procedure Add(const Name: string; Data: RawByteString; const Method: string;
+  Flags: Integer);
+var
+  Head: RawByteString;
+  Size, Code: Integer;
+  Crc: LongWord;
+begin
+  Size := Length(Data);
+  Crc := Crc32(Bytes(Data), 0);
+  Code := 8;
+  if Method = 'stored' then
+    Code := 0
+  else if Method = 'deflated' then
+    Data := #1 + LE(Size, 2) + LE(Size xor $FFFF, 2) + Data
+  else
+    Size := 0;
+  Head := LE(20, 2) + LE(Flags, 2) + LE(Code, 2) + LE(DOSTIME, 2) +
+    LE(DOSDATE, 2) + LE(Crc, 4) + LE(Length(Data), 4) + LE(Size, 4) +
+    LE(Length(Name), 2) + LE(0, 2);
+  Central := Central + 'PK'#1#2#20#0 + Head + LE(0, 10) +
+    LE(Length(Body), 4) + Name;
+  Body := Body + 'PK'#3#4 + Head + Name + Data;
+  Inc(Count);
+end;
+
+{ the time of the entries }
+function EntryTime: Int64;
+var
+  Tm: TTmRec;
+begin
+  FillChar(Tm, SizeOf(Tm), 0);
+  Tm.Year := 101;
+  Tm.Mon := 1;
+  Tm.MDay := 3;
+  Tm.Hour := 4;
+  Tm.Min := 5;
+  Tm.Sec := 6;
+  Tm.IsDst := -1;
+  Result := c_mktime(Tm);
+end;
+
+procedure AddPyc(const A: TStringArray);
+var
+  Args: TStringArray;
+begin
+  Args := Copy(A);
+  if (Length(Args) > 3) and (Args[3][1] = 'T') then
+    Args[3] := IntToStr(EntryTime +
+      StrToInt('0' + StringReplace(Copy(Args[3], 2, 9), '-1', '', [])) -
+      Ord(Args[3] = 'T-1'));
+  Add(A[0], PycData(Args), 'stored', 0);
+end;
+
+procedure PatchFile(const Path: string; Offset: Integer;
+  const Data: RawByteString);
+var
+  F: TFileStream;
+begin
+  F := TFileStream.Create(Temp + '/' + Path, fmOpenReadWrite);
+  F.Position := F.Size - Offset;
+  F.WriteBuffer(Data[1], Length(Data));
+  F.Free;
+end;
+
+procedure CutFile(const Path: string; N: Integer);
+var
+  F: TFileStream;
+begin
+  F := TFileStream.Create(Temp + '/' + Path, fmOpenReadWrite);
+  F.Size := F.Size - N;
+  F.Free;
+end;
+
+function Lines(const L: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(L) do
+  begin
+    if I > 0 then
+      Result := Result + #10;
+    Result := Result + PythonReprStr(L[I]);
+  end;
+end;
+
+{ names in an archive, with / as separator and < before the escapes }
+function ShowNames(const L: TStringArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to High(L) do
+    Result := Result + #10 + StringReplace(PythonReprStr(StringReplace(L[I],
+      PathDelim, '/', [rfReplaceAll])), '\', '<', [rfReplaceAll]);
+  Delete(Result, 1, 1);
+end;
+
+function Importer(const Name: string): TZipImporter;
+begin
+  Result := (GetVar(Name) as ILoader) as TZipImporter;
+end;
+
+function EntryRepr(Z: TZipImporter; const Name: string): string;
+var
+  E: TZipTocEntry;
+begin
+  Z.Files.TryGet(StringReplace(Name, '/', PathDelim, [rfReplaceAll]), E);
+  Result := Format('(%s, %d, %d, %d, %d, %d, %d)', [PythonReprStr(E.Path),
+    E.Compress, E.DataSize, E.FileSize, E.FileOffset, E.Time, E.Date]);
+end;
+
+function Perform(const Verb: string; const A: TStringArray): string;
+var
+  Z: TZipImporter;
+  Spec: IModuleSpec;
+begin
+  Result := '';
+  case Verb of
+    'zip':
+      begin
+        Comment := KitArg(A, 0);
+        Body := '';
+        Central := '';
+        Count := 0;
+      end;
+    'add': Add(A[0], KitArg(A, 1), KitArg(A, 2, 'stored'),
+      StrToInt(KitArg(A, 3, '0')));
+    'addpyc': AddPyc(A);
+    'write': WriteTempFile(A[0], KitArg(A, 1) + Body + Central + 'PK'#5#6 +
+      LE(0, 4) + LE(Count, 2) + LE(Count, 2) + LE(Length(Central), 4) +
+      LE(Length(Body), 4) + LE(Length(Comment), 2) + Comment);
+    'patch': PatchFile(A[0], StrToInt(A[1]), A[2]);
+    'cut': CutFile(A[0], StrToInt(A[1]));
+    'importer':
+      begin
+        Z := TZipImporter.Create(KitArg(A, 1));
+        SetVar(A[0], Z as ILoader);
+        Result := Z.Repr + ' archive=' + PythonReprStr(Z.Archive) +
+          ' prefix=' + PythonReprStr(Z.Prefix);
+      end;
+    'names': Result := ShowNames(Importer(A[0]).Files.Names);
+    'entry': Result := EntryRepr(Importer(A[0]), A[1]);
+    'dircache': Result := Lines(ZipDirectoryCacheKeys);
+    'dirclear': ClearZipDirectoryCache;
+    'invalid': Importer(A[0]).InvalidateCaches;
+    'findin':
+      begin
+        Spec := Importer(A[0]).FindSpec(A[1], nil);
+        SetVar('spec', Spec);
+        Result := ShowSpec('spec');
+      end;
+    'closed': ClearZipDirectoryCache;
+  else
+    raise Exception.Create('unknown verb ' + Verb);
+  end;
 end;
 
 begin
   PassCount := 0;
   FailCount := 0;
-  Scratch := IncludeTrailingPathDelimiter(GetTempDir) +
-    'fpc_zipimport_test';
-  ForceDirectories(Scratch + '/src/pkg');
-  ForceDirectories(Scratch + '/src/nspkg');
-  Src := Scratch + '/src';
-  WriteTextFile(Src + '/__main__.py', 'print(1)' + #10);
-  WriteTextFile(Src + '/mod.py', 'X = 42' + #10);
-  WriteTextFile(Src + '/pkg/__init__.py', 'Y = 7' + #10);
-  WriteTextFile(Src + '/pkg/sub.py', 'Z = 9' + #10);
-  WriteTextFile(Src + '/nspkg/thing.py', 'W = 3' + #10);
-  Arc := Scratch + '/app.pyz';
-  Check(CreateArchive(Src, Arc), 'archive create golden');
-
-  Zi := TZipImporter.Create(Arc);
-  CheckStr(Arc, Zi.Archive, 'archive attr golden');
-  CheckStr('', Zi.Prefix, 'prefix empty golden');
-
-  Spec := Zi.FindSpec('mod');
-  Check(Spec.Found and Spec.HasOrigin, 'find_spec mod golden');
-  CheckStr(Arc + '/mod.py', Spec.Origin, 'find_spec mod origin golden');
-  Check(not Spec.IsNamespacePackage, 'mod not namespace golden');
-  Check(Length(Spec.SubmoduleSearchLocations) = 0,
-    'mod no search locations golden');
-
-  Spec := Zi.FindSpec('pkg');
-  Check(Spec.Found and Spec.HasOrigin, 'find_spec pkg golden');
-  CheckStr(Arc + '/pkg/__init__.py', Spec.Origin, 'pkg origin golden');
-  Check((Length(Spec.SubmoduleSearchLocations) = 1) and
-    (Spec.SubmoduleSearchLocations[0] = Arc + '/pkg'),
-    'pkg search locations golden');
-
-  Spec := Zi.FindSpec('pkg.sub');
-  Check(not Spec.Found, 'find_spec dotted none golden');
-
-  Spec := Zi.FindSpec('nspkg');
-  Check(Spec.Found and Spec.IsNamespacePackage, 'namespace golden');
-  Check(not Spec.HasOrigin, 'namespace no origin golden');
-  Check((Length(Spec.SubmoduleSearchLocations) = 1) and
-    (Spec.SubmoduleSearchLocations[0] = Arc + '/nspkg'),
-    'namespace locations golden');
-
-  Spec := Zi.FindSpec('nope');
-  Check(not Spec.Found, 'find_spec missing golden');
-
-  CheckStr('X = 42' + #10, Zi.GetSource('mod'), 'get_source golden');
-  CheckStr(Arc + '/mod.py', Zi.GetFilename('mod'),
-    'get_filename golden');
-  CheckStr(Arc + '/pkg/__init__.py', Zi.GetFilename('pkg'),
-    'get_filename pkg golden');
-  Check(Zi.IsPackage('pkg'), 'is_package pkg golden');
-  Check(not Zi.IsPackage('mod'), 'is_package mod golden');
-  CheckStr('X = 42' + #10, BytesText(Zi.GetData('mod.py')),
-    'get_data rel golden');
-  CheckStr('X = 42' + #10, BytesText(Zi.GetData(Arc + '/mod.py')),
-    'get_data full golden');
-  CheckStr('X = 42' + #10, BytesText(Zi.GetCodeBytes('mod')),
-    'get_code bytes golden');
-
-  ResetCatch;
-  try Zi.GetSource('nope');
-  except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
-  CheckStr('EZipImportError', EClass, 'get_source missing class golden');
-  CheckStr('can''t find module ''nope''', EMsg, 'get_source missing msg golden');
-
-  ResetCatch;
-  try Zi.IsPackage('nope');
-  except on E: Exception do begin Caught := True; EMsg := E.Message; end; end;
-  CheckStr('can''t find module ''nope''', EMsg, 'is_package missing msg golden');
-
-  ResetCatch;
-  try Zi.GetData(Arc + '/nope.py');
-  except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
-  CheckStr('EZipImportOSError', EClass, 'get_data missing class golden');
-  CheckStr('[Errno 0] : ''nope.py''', EMsg, 'get_data missing msg golden');
-  Zi.Free;
-
-  { prefixed importer }
-  Zi2 := TZipImporter.Create(Arc + '/pkg');
-  CheckStr(Arc, Zi2.Archive, 'prefix archive golden');
-  CheckStr('pkg/', Zi2.Prefix, 'prefix value golden');
-  Spec := Zi2.FindSpec('sub');
-  Check(Spec.Found, 'prefix find_spec golden');
-  CheckStr(Arc + '/pkg/sub.py', Spec.Origin, 'prefix origin golden');
-  CheckStr('Z = 9' + #10, Zi2.GetSource('sub'), 'prefix source golden');
-  Zi2.Free;
-
-  { constructor errors }
-  ResetCatch;
-  try Zi := TZipImporter.Create(Scratch + '/nope.pyz');
-  except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
-  CheckStr('EZipImportError', EClass, 'missing archive class golden');
-  CheckStr('not a Zip file', EMsg, 'missing archive msg golden');
-
-  WriteTextFile(Scratch + '/bad.pyz', 'not a zip');
-  ResetCatch;
-  try Zi := TZipImporter.Create(Scratch + '/bad.pyz');
-  except on E: Exception do begin Caught := True; EMsg := E.Message; EClass := E.ClassName; end; end;
-  Check(Caught, 'bad zip raises golden');
-  CheckStr(Format('can''t read Zip file: ''%s''',
-    [Scratch + '/bad.pyz']), EMsg, 'bad zip msg golden');
-
-  WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
-  if FailCount > 0 then
-    Halt(1);
+  ExtraVerbs := @Perform;
+  StartImportKit;
+  RunSteps(STEPS);
+  EndImportKit;
+  Halt(TestFinish);
 end.

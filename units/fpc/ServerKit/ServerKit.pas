@@ -30,6 +30,9 @@ type
 { runs Steps, counts in PassCount and FailCount of TestKit }
 procedure KitRun(const Steps: array of TKitStep; Handler: TKitHandler;
   ErrorText: TKitErrorText = nil);
+{ the answer to one step }
+function KitRunStep(const Step: string; Handler: TKitHandler;
+  ErrorText: TKitErrorText = nil): string;
 { the port of the running server, -1 without one }
 function KitPort: Integer;
 { the path of the running server, when it has a Unix socket }
@@ -38,6 +41,8 @@ function KitPath: string;
 procedure KitPrint(const Line: string);
 { the certificate that signed the server's, in PEM }
 function KitCaCert: string;
+{ the certificate of the server and its key, in PEM }
+function KitKeyCert: string;
 function KitArg(const A: TStringArray; I: Integer;
   const Default: string = ''): string;
 function KitBool(B: Boolean): string;
@@ -75,7 +80,8 @@ type
     function Wrap(var Sock: TPySocket): TPySocket;
     procedure Note(S: string; const Mark: string = '');
     { reads until the first N bytes are what Verb asks for }
-    function Take(const Verb: string; N: Integer = 0): string;
+    function Take(const Verb: string; N: Integer = 0;
+      const Stop: string = ''): string;
     function Text(const S: string): string;
     procedure Perform(const Op: string);
     procedure RunOps;
@@ -295,7 +301,8 @@ begin
   FLog := FLog + Mark + PythonReprBytes(S);
 end;
 
-function TKitServer.Take(const Verb: string; N: Integer): string;
+function TKitServer.Take(const Verb: string; N: Integer;
+  const Stop: string): string;
 var
   More: string;
   Have: Integer;
@@ -323,6 +330,12 @@ begin
           Have := Pos(#13#10#13#10, FBuf);
           if Have > 0 then
             Inc(Have, 3);
+        end;
+      'until':
+        begin
+          Have := Pos(Stop, FBuf);
+          if Have > 0 then
+            Inc(Have, Length(Stop) - 1);
         end;
     end;
     if Have = 0 then
@@ -379,6 +392,8 @@ begin
       Note(Take(Verb));
     'bytes':
       Note(Take(Verb, StrToInt(Arg)));
+    'until':
+      Note(Take(Verb, 0, Unescape(Arg)));
     'quiet':
       FQuiet := True;
     'tls':
@@ -537,6 +552,11 @@ begin
   Result := KIT_CACERT;
 end;
 
+function KitKeyCert: string;
+begin
+  Result := KIT_KEYCERT;
+end;
+
 function KitArg(const A: TStringArray; I: Integer; const Default: string):
   string;
 begin
@@ -629,7 +649,7 @@ begin
   FreeAndNil(Server);
 end;
 
-function RunStep(const Step: string; Handler: TKitHandler;
+function KitRunStep(const Step: string; Handler: TKitHandler;
   ErrorText: TKitErrorText): string;
 var
   P, I: Integer;
@@ -712,7 +732,7 @@ begin
       Continue
     else
     begin
-      Got := RunStep(Steps[I].C, Handler, ErrorText);
+      Got := KitRunStep(Steps[I].C, Handler, ErrorText);
       if Got = Steps[I].R then
         Inc(PassCount)
       else

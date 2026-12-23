@@ -24,9 +24,9 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 114 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 5 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
-| experimental | 8 | model/core/binding without the piece most callers need, or very thin tests; API may change |
+| solid | 120 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 7 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
 caller can rely on what exists. Each port's NOTICE.md entry has the detail.
@@ -43,7 +43,7 @@ Total inventoried public module names: **212**.
 | `argparse` | subset | solid | ArgParse | positional + optional; nargs; types/choices; actions; defaults; help; groups; mutex; subparsers; FPC adaptations | units/fpc + per-unit NOTICE/header |
 | `array` | subset | solid | ArrayX | b/B/h/H/i/I/l/L/q/Q/f/d with arraymodule.c item conversion; u omitted; LP64 l/L=q/Q; 2000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `ast` | subset | solid | Ast | Lib/ast.py translated over a parser of the full 3.12 grammar: parse (4 modes), dump, literal_eval, unparse, visitors, locations; nodes are TJsonValue objects; 1477 CPython steps; adaptations per NOTICE | units/fpc + per-unit NOTICE/header |
-| `asyncio` | subset | experimental | Asyncio | event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `asyncio` | subset | solid | Asyncio | event loop, coroutines, tasks, groups, timeouts, locks, queues, threads, signals, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes and subprocesses (Unix) | units/fpc + per-unit NOTICE/header |
 | `atexit` | RTL already | — | SysUtils | AddExitProc; no Python atexit register/unregister API match | curated FPC RTL/FCL |
 | `audioop` | out of scope | — | — | not currently targeted | curated scope |
 | `base64` | subset | solid | Base64 | b64/b32/b32hex/b16 + a85/b85; no legacy uu/xx or file helpers | units/fpc + per-unit NOTICE/header |
@@ -74,7 +74,7 @@ Total inventoried public module names: **212**.
 | `crypt` | out of scope | — | — | not currently targeted | curated scope |
 | `csv` | full | solid | Csv | reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `ctypes` | RTL already | — | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
-| `curses` | subset | experimental | Curses | terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `curses` | subset | solid | Curses | the module, panels, textpad and ascii, translated over the ncurses library of the system (none on Windows, as in Python); terminfo reader without a library | units/fpc + per-unit NOTICE/header |
 | `dataclasses` | subset | usable | Dataclasses | explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE | units/fpc + per-unit NOTICE/header |
 | `datetime` | subset | solid | DateTimeX | naive + fixed-offset (to the microsecond); C-module timedelta, fromisoformat and strptime; glibc C-locale strftime; isocalendar/ctime/combine/aware timestamps/now(); no local-time timestamps; 5000 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `dbm` | subset | solid | Dbm | dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE | units/fpc + per-unit NOTICE/header |
@@ -95,7 +95,7 @@ Total inventoried public module names: **212**.
 | `fractions` | subset | solid | Fractions | BigNum-backed rationals; details per NOTICE | units/fpc + per-unit NOTICE/header |
 | `ftplib` | subset | solid | Ftplib | FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6 | units/fpc + per-unit NOTICE/header |
 | `functools` | subset | solid | FunctUtils | reduce, partial, lru_cache/cache (typed, cache_info), cmp_to_key, total_ordering, singledispatch, update_wrapper over TJsonValue; no cached_property/partialmethod/singledispatchmethod; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `gc` | subset | experimental | Gc | thresholds/flags/collect counters; no-op collector model; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `gc` | subset | solid | Gc | collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see | units/fpc + per-unit NOTICE/header |
 | `genericpath` | subset | solid | GenericPath | exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `getopt` | RTL already | — | GetOpts | FPC GetOpts; Python getopt short/long option API not fully matched | curated FPC RTL/FCL |
 | `getpass` | subset | solid | Getpass | getuser cascade + getpwuid; tty echo-off prompt with universal-newline stdin fallback; 1500 CPython goldens; win_getpass via _getwch | units/fpc + per-unit NOTICE/header |
@@ -112,7 +112,7 @@ Total inventoried public module names: **212**.
 | `idlelib` | out of scope | — | — | not currently targeted | curated scope |
 | `imaplib` | subset | solid | Imaplib | IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log | units/fpc + per-unit NOTICE/header |
 | `imghdr` | out of scope | — | — | not currently targeted | curated scope |
-| `importlib` | subset | experimental | Importlib | find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE | units/fpc + per-unit NOTICE/header |
+| `importlib` | subset | usable | Importlib | the import system of Lib/importlib translated: specs, modules, loaders, finders, path hooks and caches, .pyc headers, LazyLoader, import_module, reload; running code needs the hooks ImportCompile and ImportExec; no metadata or resources | units/fpc + per-unit NOTICE/header |
 | `inspect` | subset | solid | Inspect | inspect.py translated over a model of Python objects built from module source: signature machinery, Parameter/Signature/BoundArguments, getfullargspec, getcallargs, predicates, getsource/getblock, getdoc, getmodule, get_annotations; 684 CPython steps; no frames, getmembers or getattr_static per NOTICE | units/fpc + per-unit NOTICE/header |
 | `io` | subset | solid | PyIO | translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO | units/fpc + per-unit NOTICE/header |
 | `ipaddress` | subset | solid | IpAddress | addresses, networks, interfaces; lazy iter/hosts/subnets, indexing, address arithmetic, collapse/summarize; Hi/Lo ints; see NOTICE | units/fpc + per-unit NOTICE/header |
@@ -133,7 +133,7 @@ Total inventoried public module names: **212**.
 | `modulefinder` | out of scope | — | — | not currently targeted | curated scope |
 | `msilib` | out of scope | — | — | not currently targeted | curated scope |
 | `msvcrt` | out of scope | — | — | not currently targeted | curated scope |
-| `multiprocessing` | subset | experimental | Multiprocessing | fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE | units/fpc + per-unit NOTICE/header |
+| `multiprocessing` | subset | solid | Multiprocessing | processes by fork and spawn, locks, queues, pipes and listeners, shared memory, Pool/ThreadPool, managers with proxies | units/fpc + per-unit NOTICE/header |
 | `netrc` | subset | solid | Netrc | lexer + machine/default/macdef + security check; numeric-uid owner messages | units/fpc + per-unit NOTICE/header |
 | `nis` | out of scope | — | — | not currently targeted | curated scope |
 | `nntplib` | subset | solid | Nntplib | NNTP, NNTP_SSL and STARTTLS over real sockets, every command, overviews, posting, decode_header | units/fpc + per-unit NOTICE/header |
@@ -236,32 +236,19 @@ Total inventoried public module names: **212**.
 | `venv` | out of scope | — | — | not currently targeted | curated scope |
 | `warnings` | subset | solid | Warnings | filter list + _warnings.c registries (versioned) + catch recording; explicit call-site params; 1500 CPython goldens | units/fpc + per-unit NOTICE/header |
 | `wave` | subset | solid | WaveX | Wave_read/Wave_write with nested _Chunk reads, extensible PCM, CPython exception kinds; little-endian hosts only; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `weakref` | subset | experimental | Weakref | explicit-death model: refs/callbacks/proxies/finalize/WeakKeyDictionary/WeakSet per NOTICE | units/fpc + per-unit NOTICE/header |
+| `weakref` | subset | solid | Weakref | ref/proxy/WeakMethod, WeakKeyDictionary/WeakValueDictionary/WeakSet and finalize for any TObject, whose destruction is noticed through its method table; no forwarding of members by proxies | units/fpc + per-unit NOTICE/header |
 | `webbrowser` | out of scope | — | — | not currently targeted | curated scope |
 | `winreg` | out of scope | — | — | not currently targeted | curated scope |
 | `winsound` | out of scope | — | — | not currently targeted | curated scope |
 | `wsgiref` | subset | solid | Wsgiref | Lib/wsgiref translated: util, headers, handlers (SimpleHandler, CGIHandler, IISCGIHandler), simple_server over HttpServer, validate; no wsgiref.types (typing protocols) per NOTICE | units/fpc + per-unit NOTICE/header |
 | `xdrlib` | out of scope | — | — | not currently targeted | curated scope |
 | `xml` | subset | solid | ElemTree | xml.etree.ElementTree and ElementPath translated over the Expat unit (xml.parsers.expat): Element, ElementTree, serializers, iterparse, XMLPullParser, TreeBuilder, XMLParser, C14N 2.0; 382 CPython steps; xml.sax translated over Expat (Sax unit: readers, handlers, saxutils, XMLGenerator, XMLFilterBase; 319 CPython steps); xml.dom.minidom translated over Expat (Minidom unit: the node tree, toxml, parse/parseString via expatbuilder; 486 CPython steps); xml.dom.pulldom translated over Sax and Minidom (PullDom unit: DOMEventStream, expandNode, SAX2DOM; 52 CPython steps); no xmlbuilder DOMBuilder, parseFragment or domreg | units/fpc + per-unit NOTICE/header |
-| `xmlrpc` | subset | experimental | XmlRpc | xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE | units/fpc + per-unit NOTICE/header |
+| `xmlrpc` | subset | solid | XmlRpc | XmlRpc and XmlRpcServer: client.py and server.py translated: dumps, loads, Transport, SafeTransport, ServerProxy, MultiCall, the servers, documentation and CGI; own XML event parser after expat; struct keys are strings | units/fpc + per-unit NOTICE/header |
 | `zipapp` | subset | solid | ZipApp | create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points | units/fpc + per-unit NOTICE/header |
 | `zipfile` | subset | solid | ZipFileX | ZipFile/ZipInfo/ZipExtFile translated: stored/deflated/lzma, zip64 read+write, ZipCrypto reads, extract; 1174 CPython goldens; no bzip2/Path/PyZipFile | units/fpc + per-unit NOTICE/header |
-| `zipimport` | subset | experimental | ZipImport | zipimporter find_spec/get_source/get_data; no code execution; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `zipimport` | subset | usable | ZipImport | Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib | units/fpc + per-unit NOTICE/header |
 | `zlib` | RTL already | — | zlib | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
 | `zoneinfo` | subset | solid | ZoneInfo | TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; host TZPATH backend (no tzdata package) | units/fpc + per-unit NOTICE/header |
-
-## Why experimental
-
-| Python module | Reason |
-| --- | --- |
-| `asyncio` | event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows |
-| `curses` | terminfo engine only: no terminal or window backend |
-| `gc` | counters/thresholds over a no-op collector model |
-| `importlib` | finds and reads modules; cannot execute Python |
-| `multiprocessing` | fork context only: no spawn/Pool/Queue; not on Windows |
-| `weakref` | explicit-death model (Pascal has no tracing GC) |
-| `xmlrpc` | marshalling + ServerProxy over a transport seam; no HTTP transport |
-| `zipimport` | finds and reads modules in zips; cannot execute Python |
 
 ## Support units
 

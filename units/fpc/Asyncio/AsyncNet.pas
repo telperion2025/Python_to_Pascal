@@ -1,0 +1,524 @@
+unit AsyncNet;
+
+{ AsyncNet - the network and subprocess half of Python's package asyncio.
+
+  Translated from CPython 3.12 (PSF-2.0; see NOTICE.md and LICENSE-PSF.txt):
+  Lib/asyncio protocols, transports, streams, sslproto, trsock, subprocess
+  and base_subprocess, with the parts of base_events, selector_events and
+  unix_events that make connections, servers, datagram endpoints, pipes and
+  child processes. The event loop itself is in unit Asyncio; using this unit
+  makes TAsyncNetLoop the class of new loops.
+
+  Adaptations:
+  - Protocols, transports, servers, stream readers and writers and processes
+    are interfaces and free themselves. A protocol is a descendant of
+    TAsyncProtocol, which has the methods of all kinds of protocols; one
+    whose Buffered returns True gets GetBuffer and BufferUpdated instead of
+    DataReceived.
+  - protocol_factory is made with AsyncFactory from a class or a function.
+  - The keyword arguments are in records, AsyncOptions and AsyncProcOptions
+    with the defaults. ssl=True is UseSsl.
+  - Host '' and port NO_PORT stand for None.
+  - An exception in ConnectionLost, ErrorReceived and so on is a box
+    (IAsyncExc), nil for None.
+  - get_extra_info is a property each: Socket, SockName, PeerName, Pipe,
+    SslContext and SslObject, which also gives the certificate and cipher.
+  - A socket or descriptor that is given to the loop belongs to the loop from
+    then on, a socket also when the call fails.
+  - The callback of a stream server always runs as a coroutine, in a task.
+  - create_server keeps the order of the addresses that getaddrinfo gives.
+  - The messages of the logger at the levels debug and info, and the
+    ResourceWarnings about what was not closed, are left out.
+  - A TLS transport that was closed twice, which a stream does by itself,
+    still answers; in Python 3.12 its methods raise AttributeError. What is
+    written to it is dropped.
+  - writelines() after the connection is lost is counted like write().
+  - Pipes and processes are for Unix, as with Python's selector loop, which
+    raises NotImplementedError on Windows. A child is waited for with a
+    pidfd, or on older systems with a timer in the loop.
+  - A new loop makes the process ignore SIGPIPE if no handler is set, as
+    Python does when it starts. }
+
+{$mode objfpc}{$H+}
+{$modeswitch nestedprocvars}
+{$MINFPCONSTPREC 64}
+
+interface
+
+uses
+  SysUtils, Classes, PyTypes, PyErrors, Json, Asyncio, SocketX, Ssl, PyIO,
+  Threading;
+
+const
+  NO_PORT = -1;
+  ASYNC_DEFAULT_LIMIT = 65536;
+  ASYNC_SSL_HANDSHAKE_TIMEOUT = 60.0;
+  ASYNC_SSL_SHUTDOWN_TIMEOUT = 30.0;
+  { stdin, stdout and stderr of a process; also a descriptor }
+  ASYNC_PIPE = -1;
+  ASYNC_STDOUT = -2;
+  ASYNC_DEVNULL = -3;
+  ASYNC_INHERIT = -4;        { None }
+
+type
+  TAsyncNetLoop = class;
+  TAsyncTransport = class;
+  TAsyncProtocol = class;
+
+  TRawByteStringArray = array of RawByteString;
+
+  IAsyncProtocol = interface;
+
+  IAsyncTransport = interface
+    ['{6B0C2C1E-5D0B-4B53-9B35-1B5C5E4B8A01}']
+    function Repr: string;
+    function Impl: TAsyncTransport;
+    procedure Close;
+    function IsClosing: Boolean;
+    procedure Abort;
+    procedure SetProtocol(const Protocol: IAsyncProtocol);
+    function GetProtocol: IAsyncProtocol;
+    function IsReading: Boolean;
+    procedure PauseReading;
+    procedure ResumeReading;
+    procedure Write(const Data: RawByteString);
+    procedure WriteLines(const Data: array of RawByteString);
+    procedure WriteEof;
+    function CanWriteEof: Boolean;
+    function GetWriteBufferSize: Int64;
+    procedure GetWriteBufferLimits(out Low, High: Int64);
+    { -1 for None }
+    procedure SetWriteBufferLimits(High: Int64 = -1; Low: Int64 = -1);
+    { datagrams; without an address to the one of the endpoint }
+    procedure SendTo(const Data: RawByteString); overload;
+    procedure SendTo(const Data: RawByteString; const Addr: TSockAddress);
+      overload;
+    { get_extra_info(); they belong to the transport and are nil, NoAddr or
+      -1 for None }
+    function GetSocket: TPySocket;
+    function GetSockName: TSockAddress;
+    function GetPeerName: TSockAddress;
+    function GetPipe: Integer;
+    function GetSslContext: TSSLContext;
+    function GetSslObject: TSSLObject;
+    property Socket: TPySocket read GetSocket;
+    property SockName: TSockAddress read GetSockName;
+    property PeerName: TSockAddress read GetPeerName;
+    property Pipe: Integer read GetPipe;
+    property SslContext: TSSLContext read GetSslContext;
+    property SslObject: TSSLObject read GetSslObject;
+  end;
+
+  IAsyncProcessTransport = interface(IAsyncTransport)
+    ['{6B0C2C1E-5D0B-4B53-9B35-1B5C5E4B8A02}']
+    function GetPid: Integer;
+    { False for None }
+    function GetReturnCode(out Code: Integer): Boolean;
+    { nil for None }
+    function GetPipeTransport(Fd: Integer): IAsyncTransport;
+    procedure SendSignal(Signum: Integer);
+    procedure Terminate;
+    procedure Kill;
+  end;
+
+  IAsyncProtocol = interface
+    function Impl: TAsyncProtocol;
+    function Repr: string;
+    function Buffered: Boolean;
+    procedure ConnectionMade(const Transport: IAsyncTransport);
+    procedure ConnectionLost(const Exc: IAsyncExc);
+    procedure PauseWriting;
+    procedure ResumeWriting;
+    procedure DataReceived(const Data: RawByteString);
+    { True keeps the transport open }
+    function EofReceived: Boolean;
+    { a buffer of Size bytes, more than none }
+    function GetBuffer(SizeHint: SizeInt; out Size: SizeInt): PByte;
+    procedure BufferUpdated(Count: SizeInt);
+    procedure DatagramReceived(const Data: RawByteString;
+      const Addr: TSockAddress);
+    procedure ErrorReceived(const Exc: IAsyncExc);
+    procedure PipeDataReceived(Fd: Integer; const Data: RawByteString);
+    procedure PipeConnectionLost(Fd: Integer; const Exc: IAsyncExc);
+    procedure ProcessExited;
+    { the loop was freed while the connection was open; references to
+      transports have to go }
+    procedure Abandoned;
+  end;
+
+  { BaseProtocol, Protocol, BufferedProtocol, DatagramProtocol and
+    SubprocessProtocol }
+  TAsyncProtocol = class(TInterfacedObject, IAsyncProtocol)
+  public
+    constructor Create; virtual;
+    function Impl: TAsyncProtocol;
+    function Repr: string; virtual;
+    function Buffered: Boolean; virtual;
+    procedure ConnectionMade(const Transport: IAsyncTransport); virtual;
+    procedure ConnectionLost(const Exc: IAsyncExc); virtual;
+    procedure PauseWriting; virtual;
+    procedure ResumeWriting; virtual;
+    procedure DataReceived(const Data: RawByteString); virtual;
+    function EofReceived: Boolean; virtual;
+    function GetBuffer(SizeHint: SizeInt; out Size: SizeInt): PByte;
+      virtual;
+    procedure BufferUpdated(Count: SizeInt); virtual;
+    procedure DatagramReceived(const Data: RawByteString;
+      const Addr: TSockAddress); virtual;
+    procedure ErrorReceived(const Exc: IAsyncExc); virtual;
+    procedure PipeDataReceived(Fd: Integer; const Data: RawByteString);
+      virtual;
+    procedure PipeConnectionLost(Fd: Integer; const Exc: IAsyncExc);
+      virtual;
+    procedure ProcessExited; virtual;
+    procedure Abandoned; virtual;
+  end;
+  TAsyncProtocolClass = class of TAsyncProtocol;
+
+  IAsyncFactory = interface
+    function Make: IAsyncProtocol;
+  end;
+  TAsyncFactoryMethod = function: IAsyncProtocol of object;
+  TAsyncFactoryNested = function: IAsyncProtocol is nested;
+
+  TAsyncSendfileMode = (smUnsupported, smTryNative, smFallback);
+
+  { Transport and its relatives: what a kind of transport does not have
+    raises NotImplementedError }
+  TAsyncTransport = class(TInterfacedObject, IAsyncTransport)
+  protected
+    procedure ForceClose(const Exc: IAsyncExc); virtual;
+    function StartTlsCompatible: Boolean; virtual;
+    function SendfileCompatible: TAsyncSendfileMode; virtual;
+    function ProtocolPaused: Boolean; virtual;
+    procedure DoSendTo(const Data: RawByteString; const Addr: TSockAddress);
+      virtual;
+  public
+    function Repr: string; virtual;
+    function Impl: TAsyncTransport;
+    procedure Close; virtual;
+    function IsClosing: Boolean; virtual;
+    procedure Abort; virtual;
+    procedure SetProtocol(const Protocol: IAsyncProtocol); virtual;
+    function GetProtocol: IAsyncProtocol; virtual;
+    function IsReading: Boolean; virtual;
+    procedure PauseReading; virtual;
+    procedure ResumeReading; virtual;
+    procedure Write(const Data: RawByteString); virtual;
+    procedure WriteLines(const Data: array of RawByteString); virtual;
+    procedure WriteEof; virtual;
+    function CanWriteEof: Boolean; virtual;
+    function GetWriteBufferSize: Int64; virtual;
+    procedure GetWriteBufferLimits(out Low, High: Int64); virtual;
+    procedure SetWriteBufferLimits(High: Int64 = -1; Low: Int64 = -1);
+      virtual;
+    procedure SendTo(const Data: RawByteString); overload;
+    procedure SendTo(const Data: RawByteString; const Addr: TSockAddress);
+      overload;
+    function GetSocket: TPySocket; virtual;
+    function GetSockName: TSockAddress; virtual;
+    function GetPeerName: TSockAddress; virtual;
+    function GetPipe: Integer; virtual;
+    function GetSslContext: TSSLContext; virtual;
+    function GetSslObject: TSSLObject; virtual;
+  end;
+
+  IAsyncServer = interface
+    function Repr: string;
+    function IsServing: Boolean;
+    function SocketCount: Integer;
+    { belongs to the server }
+    function GetSocket(I: Integer): TPySocket;
+    procedure Close;
+    { these three await }
+    procedure StartServing;
+    procedure ServeForever;
+    procedure WaitClosed;
+    property Sockets[I: Integer]: TPySocket read GetSocket;
+  end;
+
+  { ---- keyword arguments ---- }
+
+  TAsyncTri = (atDefault, atFalse, atTrue);
+
+  TAsyncNetOptions = record
+    { True is ssl=True; Ssl also without it }
+    UseSsl: Boolean;
+    Ssl: TSSLContext;
+    { '' for None, unless HasServerHostname }
+    ServerHostname: string;
+    HasServerHostname: Boolean;
+    SslHandshakeTimeout, SslShutdownTimeout: Double;
+    Family, Proto, Flags: Integer;
+    { AI_PASSIVE is the default of servers }
+    HasFlags: Boolean;
+    Sock: TPySocket;
+    { connections }
+    LocalHost: string;
+    LocalPort: Integer;
+    HappyEyeballsDelay: Double;
+    Interleave: Integer;       { 0 for None }
+    AllErrors: Boolean;
+    { servers }
+    Backlog: Integer;
+    ReuseAddress, ReusePort: TAsyncTri;
+    NoStartServing: Boolean;
+    { datagram endpoints }
+    AllowBroadcast: Boolean;
+    { streams }
+    Limit: Integer;
+  end;
+
+  TAsyncProcOptions = record
+    Stdin, Stdout, Stderr: Integer;
+    Cwd: string;
+    { NAME=value, the whole environment, with UseEnv }
+    Env: TStringArray;
+    UseEnv: Boolean;
+    StartNewSession: Boolean;
+    Limit: Integer;
+  end;
+
+  TSocketArray = array of TPySocket;
+
+  TAsyncNetLoop = class(TAsyncLoop)
+  private
+    FTransports: TFPList;
+    function FdTransport(Fd: Integer): TAsyncTransport;
+    procedure CheckSock(Sock: TPySocket);
+    procedure DoSockConnect(Sock: TPySocket; const Addr: TSockAddress);
+    procedure WaitWritable(Fd: Integer);
+    function SendfileNative(Sock: TPySocket; AFile: TBinaryIOBase;
+      Offset, Count: Int64): Int64;
+    function SendfileSockFallback(Sock: TPySocket; AFile: TBinaryIOBase;
+      Offset, Count: Int64): Int64;
+    function SendfileFallback(const Transport: IAsyncTransport;
+      AFile: TBinaryIOBase; Offset, Count: Int64): Int64;
+    function EnsureResolved(const Host, Service: string; Family, Kind, Proto,
+      Flags: Integer; FlowInfo: LongWord = 0; ScopeId: LongWord = 0):
+      TAddrInfoArray;
+    procedure MakeConnection(var Sock: TPySocket;
+      const Factory: IAsyncFactory; const Opt: TAsyncNetOptions;
+      UseSsl, ServerSide: Boolean; const ServerHostname: string;
+      out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
+    function OpenConnection(const Host, Service: string;
+      const Opt: TAsyncNetOptions): TPySocket;
+  protected
+    procedure CheckFd(Fd: Integer); override;
+  public
+    constructor Create; override;
+    destructor Destroy; override;
+
+    { ---- names; in a thread ---- }
+    function GetAddrInfo(const Host, Service: string; Family: Integer = 0;
+      Kind: Integer = 0; Proto: Integer = 0; Flags: Integer = 0):
+      TAddrInfoArray;
+    procedure GetNameInfo(const Addr: TSockAddress; Flags: Integer;
+      out Host, Service: string);
+
+    { ---- sockets that do not block ---- }
+    function SockRecv(Sock: TPySocket; N: SizeInt): RawByteString;
+    function SockRecvInto(Sock: TPySocket; Buf: PByte; Count: SizeInt):
+      SizeInt;
+    function SockRecvFrom(Sock: TPySocket; N: SizeInt;
+      out Addr: TSockAddress): RawByteString;
+    function SockRecvFromInto(Sock: TPySocket; Buf: PByte; Count: SizeInt;
+      out Addr: TSockAddress): SizeInt;
+    procedure SockSendAll(Sock: TPySocket; const Data: RawByteString);
+    function SockSendTo(Sock: TPySocket; const Data: RawByteString;
+      const Addr: TSockAddress): SizeInt;
+    procedure SockConnect(Sock: TPySocket; const Addr: TSockAddress);
+    { the new socket belongs to the caller }
+    function SockAccept(Sock: TPySocket; out Addr: TSockAddress): TPySocket;
+    { Count -1 for None }
+    function SockSendFile(Sock: TPySocket; AFile: TBinaryIOBase;
+      Offset: Int64 = 0; Count: Int64 = -1; Fallback: Boolean = True): Int64;
+
+    { ---- connections and servers ---- }
+    procedure CreateConnection(const Factory: IAsyncFactory;
+      const Host: string; Port: Integer; const Opt: TAsyncNetOptions;
+      out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
+      overload;
+    procedure CreateConnection(const Factory: IAsyncFactory;
+      const Host, Service: string; const Opt: TAsyncNetOptions;
+      out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
+      overload;
+    function CreateServer(const Factory: IAsyncFactory; const Host: string;
+      Port: Integer; const Opt: TAsyncNetOptions): IAsyncServer; overload;
+    function CreateServer(const Factory: IAsyncFactory;
+      const Hosts: array of string; Port: Integer;
+      const Opt: TAsyncNetOptions): IAsyncServer; overload;
+    procedure ConnectAcceptedSocket(const Factory: IAsyncFactory;
+      Sock: TPySocket; const Opt: TAsyncNetOptions;
+      out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
+    { the transport that takes the place of Transport }
+    function StartTls(const Transport: IAsyncTransport;
+      const Protocol: IAsyncProtocol; Context: TSSLContext;
+      ServerSide: Boolean = False; const ServerHostname: string = '';
+      HandshakeTimeout: Double = ASYNC_NONE;
+      ShutdownTimeout: Double = ASYNC_NONE): IAsyncTransport;
+    function SendFile(const Transport: IAsyncTransport;
+      AFile: TBinaryIOBase; Offset: Int64 = 0; Count: Int64 = -1;
+      Fallback: Boolean = True): Int64;
+    { NoAddr for None }
+    procedure CreateDatagramEndpoint(const Factory: IAsyncFactory;
+      const Local, Remote: TSockAddress; const Opt: TAsyncNetOptions;
+      out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
+
+    { ---- Unix sockets ---- }
+    procedure CreateUnixConnection(const Factory: IAsyncFactory;
+      const Path: RawByteString; const Opt: TAsyncNetOptions;
+      out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
+    function CreateUnixServer(const Factory: IAsyncFactory;
+      const Path: RawByteString; const Opt: TAsyncNetOptions): IAsyncServer;
+
+    { ---- pipes and processes, on Unix ---- }
+    procedure ConnectReadPipe(const Factory: IAsyncFactory; Fd: Integer;
+      out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
+    procedure ConnectWritePipe(const Factory: IAsyncFactory; Fd: Integer;
+      out Transport: IAsyncTransport; out Protocol: IAsyncProtocol);
+    procedure SubprocessExec(const Factory: IAsyncFactory;
+      const Args: array of string; const Opt: TAsyncProcOptions;
+      out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);
+    procedure SubprocessShell(const Factory: IAsyncFactory;
+      const Cmd: string; const Opt: TAsyncProcOptions;
+      out Transport: IAsyncProcessTransport; out Protocol: IAsyncProtocol);
+  end;
+
+  { ---- streams ---- }
+
+  IAsyncStreamReader = interface
+    function Repr: string;
+    { nil for None }
+    function GetExc: IAsyncExc;
+    procedure SetExc(const Exc: IAsyncExc);
+    procedure SetTransport(const Transport: IAsyncTransport);
+    procedure FeedData(const Data: RawByteString);
+    procedure FeedEof;
+    function AtEof: Boolean;
+    { these await }
+    function Read(N: Int64 = -1): RawByteString;
+    function ReadLine: RawByteString;
+    function ReadExactly(N: Int64): RawByteString;
+    function ReadUntil(const Separator: RawByteString = #10): RawByteString;
+    { async for; False at the end }
+    function Next(out Line: RawByteString): Boolean;
+  end;
+
+  IAsyncStreamWriter = interface
+    function Repr: string;
+    function GetTransport: IAsyncTransport;
+    procedure Write(const Data: RawByteString);
+    procedure WriteLines(const Data: array of RawByteString);
+    procedure WriteEof;
+    function CanWriteEof: Boolean;
+    procedure Close;
+    function IsClosing: Boolean;
+    { these await }
+    procedure WaitClosed;
+    procedure Drain;
+    procedure StartTls(Context: TSSLContext;
+      const ServerHostname: string = '';
+      HandshakeTimeout: Double = ASYNC_NONE;
+      ShutdownTimeout: Double = ASYNC_NONE);
+    property Transport: IAsyncTransport read GetTransport;
+  end;
+
+  { client_connected_cb, which may await }
+  TAsyncClientConnected = procedure(const Reader: IAsyncStreamReader;
+    const Writer: IAsyncStreamWriter) of object;
+  TAsyncClientConnectedNested = procedure(const Reader: IAsyncStreamReader;
+    const Writer: IAsyncStreamWriter) is nested;
+
+  { ---- processes ---- }
+
+  IAsyncProcess = interface
+    function Repr: string;
+    function GetStdin: IAsyncStreamWriter;
+    function GetStdout: IAsyncStreamReader;
+    function GetStderr: IAsyncStreamReader;
+    function Pid: Integer;
+    { False for None }
+    function GetReturnCode(out Code: Integer): Boolean;
+    function Wait: Integer;
+    procedure SendSignal(Signum: Integer);
+    procedure Terminate;
+    procedure Kill;
+    procedure Communicate(const Input: RawByteString; HasInput: Boolean;
+      out StdoutData, StderrData: RawByteString);
+    property Stdin: IAsyncStreamWriter read GetStdin;
+    property Stdout: IAsyncStreamReader read GetStdout;
+    property Stderr: IAsyncStreamReader read GetStderr;
+  end;
+
+{ Repr of TransportSocket }
+function AsyncSocketRepr(Sock: TPySocket): string;
+
+function AsyncFactory(AClass: TAsyncProtocolClass): IAsyncFactory; overload;
+function AsyncFactory(Fn: TAsyncFactoryMethod): IAsyncFactory; overload;
+function AsyncFactory(Fn: TAsyncFactoryNested): IAsyncFactory; overload;
+
+function AsyncOptions: TAsyncNetOptions;
+{ with pipes, the default of the loop's methods }
+function AsyncProcOptions: TAsyncProcOptions; overload;
+function AsyncProcOptions(Stdin, Stdout, Stderr: Integer):
+  TAsyncProcOptions; overload;
+{ the running loop as a TAsyncNetLoop }
+function AsyncNetLoop: TAsyncNetLoop;
+
+function AsyncStreamReader(Limit: Integer = ASYNC_DEFAULT_LIMIT;
+  Loop: TAsyncLoop = nil): IAsyncStreamReader;
+{ StreamReaderProtocol, for a writer of its own }
+function AsyncStreamProtocol(const Reader: IAsyncStreamReader;
+  Loop: TAsyncLoop = nil): IAsyncProtocol;
+{ Protocol from AsyncStreamProtocol; Reader nil for None }
+function AsyncStreamWriter(const Transport: IAsyncTransport;
+  const Protocol: IAsyncProtocol; const Reader: IAsyncStreamReader;
+  Loop: TAsyncLoop): IAsyncStreamWriter;
+
+procedure AsyncOpenConnection(const Host: string; Port: Integer;
+  out Reader: IAsyncStreamReader; out Writer: IAsyncStreamWriter);
+procedure AsyncOpenConnection(const Host: string; Port: Integer;
+  const Opt: TAsyncNetOptions; out Reader: IAsyncStreamReader;
+  out Writer: IAsyncStreamWriter);
+function AsyncStartServer(Fn: TAsyncClientConnected; const Host: string;
+  Port: Integer): IAsyncServer; overload;
+function AsyncStartServer(Fn: TAsyncClientConnected; const Host: string;
+  Port: Integer; const Opt: TAsyncNetOptions): IAsyncServer; overload;
+function AsyncStartServer(Fn: TAsyncClientConnectedNested;
+  const Host: string; Port: Integer): IAsyncServer; overload;
+function AsyncStartServer(Fn: TAsyncClientConnectedNested;
+  const Host: string; Port: Integer; const Opt: TAsyncNetOptions):
+  IAsyncServer; overload;
+procedure AsyncOpenUnixConnection(const Path: RawByteString;
+  const Opt: TAsyncNetOptions; out Reader: IAsyncStreamReader;
+  out Writer: IAsyncStreamWriter);
+function AsyncStartUnixServer(Fn: TAsyncClientConnected;
+  const Path: RawByteString; const Opt: TAsyncNetOptions): IAsyncServer;
+  overload;
+function AsyncStartUnixServer(Fn: TAsyncClientConnectedNested;
+  const Path: RawByteString; const Opt: TAsyncNetOptions): IAsyncServer;
+  overload;
+
+function AsyncCreateSubprocessExec(const Args: array of string;
+  const Opt: TAsyncProcOptions): IAsyncProcess;
+function AsyncCreateSubprocessShell(const Cmd: string;
+  const Opt: TAsyncProcOptions): IAsyncProcess;
+
+implementation
+
+uses
+  {$IFDEF UNIX}BaseUnix, {$ENDIF}{$IFDEF LINUX}Syscall, {$ENDIF}
+  StringX, ReprLib, Logging, Selectors;
+
+{$I net_base.inc}
+{$I net_selector.inc}
+{$I net_ssl.inc}
+{$I net_sock.inc}
+{$I net_connect.inc}
+{$I net_streams.inc}
+{$I net_process.inc}
+
+initialization
+  AsyncLoopClass := TAsyncNetLoop;
+end.

@@ -41,15 +41,15 @@ REPO_MODULES = {
     "encodings": ("Encodings", "subset", "all 68 charmaps + aliases + punycode + idna (NFKC 3.2.0) + CJK multibyte codecs (shift_jis/cp932/euc_jp/euc_kr/iso2022_jp/gb2312/gbk/big5/hz/johab); 5000 CPython goldens; other CJK codecs per NOTICE"),
     "ast": ("Ast", "subset", "Lib/ast.py translated over a parser of the full 3.12 grammar: parse (4 modes), dump, literal_eval, unparse, visitors, locations; nodes are TJsonValue objects; 1477 CPython steps; adaptations per NOTICE"),
     "dataclasses": ("Dataclasses", "subset", "explicit registration; init/repr/eq/order/hash/frozen/InitVar/ClassVar/kw_only/asdict/replace per NOTICE"),
-    "weakref": ("Weakref", "subset", "explicit-death model: refs/callbacks/proxies/finalize/WeakKeyDictionary/WeakSet per NOTICE"),
+    "weakref": ("Weakref", "subset", "ref/proxy/WeakMethod, WeakKeyDictionary/WeakValueDictionary/WeakSet and finalize for any TObject, whose destruction is noticed through its method table; no forwarding of members by proxies"),
     "code": ("Code", "subset", "code.py and codeop.py translated over a compile() with the parser's incomplete-input flags and the compiler's SyntaxErrors; code runs through an exec hook; 1220 CPython steps; see NOTICE"),
     "inspect": ("Inspect", "subset", "inspect.py translated over a model of Python objects built from module source: signature machinery, Parameter/Signature/BoundArguments, getfullargspec, getcallargs, predicates, getsource/getblock, getdoc, getmodule, get_annotations; 684 CPython steps; no frames, getmembers or getattr_static per NOTICE"),
-    "importlib": ("Importlib", "subset", "find_spec over dirs/zips, spec_from_file_location, cache names, decode_source, resolve_name; no exec per NOTICE"),
+    "importlib": ("Importlib", "subset", "the import system of Lib/importlib translated: specs, modules, loaders, finders, path hooks and caches, .pyc headers, LazyLoader, import_module, reload; running code needs the hooks ImportCompile and ImportExec; no metadata or resources"),
     "email": ("Email", "subset", "Lib/email translated: Message/EmailMessage/MIMEPart, feedparser/parser, generators, header, charset, utils, _header_value_parser, headerregistry, contentmanager, policy, mime/*; 1492 CPython steps; adaptations per NOTICE"),
     "http": ("Http/HttpClient/HttpServer", "subset", "HTTPStatus/HTTPMethod + cookies (Http); http.client over real sockets and TLS (HttpClient); http.server HTTPServer/ThreadingHTTPServer/BaseHTTPRequestHandler/SimpleHTTPRequestHandler (HttpServer); no http.cookiejar or CGIHTTPRequestHandler per NOTICE"),
     "dbm": ("Dbm", "subset", "dbm.dumb format + whichdb/open dispatch; 900 CPython session goldens incl. file bytes; gnu/ndbm recognized only per NOTICE"),
     "shelve": ("Dbm", "subset", "Shelf over dumb dbm + Pickle values, writeback cache; 300 CPython session goldens; no BsdDbShelf per NOTICE"),
-    "xmlrpc": ("XmlRpc", "subset", "xmlrpc.client marshalling core (dumps/loads/DateTime/Binary/Fault) + ServerProxy/MultiCall over transport seam; no HTTP transports per NOTICE"),
+    "xmlrpc": ("XmlRpc", "subset", "XmlRpc and XmlRpcServer: client.py and server.py translated: dumps, loads, Transport, SafeTransport, ServerProxy, MultiCall, the servers, documentation and CGI; own XML event parser after expat; struct keys are strings"),
     "ftplib": ("Ftplib", "subset", "FTP and FTP_TLS over real sockets, active and passive transfers, IPv4 and IPv6"),
     "stat": ("Stat", "subset", "mode constants/predicates/filemode + os.stat_result via FpStat; second-precision times per NOTICE"),
     "signal": ("Signal", "subset", "signalmodule.c translated: handler table, trip/check, raise_signal, strsignal, valid_signals, alarm/pause, setitimer/getitimer, siginterrupt, set_wakeup_fd, pthread_kill/sigmask, sigpending, sigwait/sigwaitinfo/sigtimedwait; 700 CPython goldens; Windows C-runtime backend; handlers run at C-level check points"),
@@ -61,9 +61,9 @@ REPO_MODULES = {
     "imaplib": ("Imaplib", "subset", "IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log"),
     "wsgiref": ("Wsgiref", "subset", "Lib/wsgiref translated: util, headers, handlers (SimpleHandler, CGIHandler, IISCGIHandler), simple_server over HttpServer, validate; no wsgiref.types (typing protocols) per NOTICE"),
     "ssl": ("Ssl", "subset", "SSLContext, SSLSocket over SocketX, SSLObject and MemoryBIO, sessions, ALPN, SNI, client certificates, certificate decoding and the SSLError family over OpenSSL 1.1.1/3; needs its libraries at run time"),
-    "asyncio": ("Asyncio", "subset", "event loop scheduling core + Future over injected clock/poll seams; no coroutines/tasks/IO backend per NOTICE"),
-    "multiprocessing": ("Multiprocessing", "subset", "fork context + Process over fork(2) + Pipe/Connection framing; no spawn/Pool/Queue backend per NOTICE"),
-    "curses": ("Curses", "subset", "terminfo parser + tiget*/tparm engine + constants; no terminal/window backend per NOTICE"),
+    "asyncio": ("Asyncio", "subset", "event loop, coroutines, tasks, groups, timeouts, locks, queues, threads, signals, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes and subprocesses (Unix)"),
+    "multiprocessing": ("Multiprocessing", "subset", "processes by fork and spawn, locks, queues, pipes and listeners, shared memory, Pool/ThreadPool, managers with proxies"),
+    "curses": ("Curses", "subset", "the module, panels, textpad and ascii, translated over the ncurses library of the system (none on Windows, as in Python); terminfo reader without a library"),
     "bisect": ("Bisect", "full", "Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE"),
     "collections": ("CollectionsX", "subset", "deque/Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "full", "reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE"),
@@ -148,14 +148,14 @@ REPO_MODULES = {
     "linecache": ("LineCache", "subset", "full module over a search path and source loaders, with detect_encoding of tokenize; see NOTICE"),
     "traceback": ("Traceback", "subset", "full module with stacks of the running program, exception groups, carets and suggestions; see NOTICE"),
     "contextvars": ("ContextVars", "subset", "ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE"),
-    "gc": ("Gc", "subset", "thresholds/flags/collect counters; no-op collector model; see NOTICE"),
+    "gc": ("Gc", "subset", "collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see"),
     "locale": ("Locale", "subset", "full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE"),
     "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE"),
     "typing": ("Typing", "subset", "type-expression data model with CPython reprs/origins/args; see NOTICE"),
     "sysconfig": ("Sysconfig", "subset", "sysconfig.py translated: install schemes, get_paths/get_path, config vars with _init_posix/_init_non_posix, get_platform, _parse_makefile, parse_config_h, expand_makefile_vars; interpreter state behind host variables and hooks; 879 CPython goldens; no _osx_support/_aix_support"),
     "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
     "zipapp": ("ZipApp", "subset", "create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points"),
-    "zipimport": ("ZipImport", "subset", "zipimporter find_spec/get_source/get_data; no code execution; see NOTICE"),
+    "zipimport": ("ZipImport", "subset", "Lib/zipimport.py translated: zipimporter as path hook, finder and loader, the directory cache, .pyc checks against the source; running code as in importlib"),
 }
 
 # Maturity: how far a caller can rely on a repo port today. Independent of
@@ -178,28 +178,16 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os http subprocess wsgiref sqlite3 pyexpat xml email ast code inspect tokenize token abc""",
-    "usable": """
-        copy copyreg dataclasses
-        numbers
-        typing""",
-    "experimental": """asyncio curses gc importlib
-        multiprocessing weakref xmlrpc zipimport""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc""",
+    "usable": """copy copyreg dataclasses numbers typing
+        importlib zipimport""",
+    "experimental": "",
 }.items():
     for _m in _mods.split():
         MATURITY[_m] = _label
 
 # Why each experimental module is experimental (shown in the doc).
-EXPERIMENTAL_WHY = {
-    "asyncio": "event-loop scheduling core only: no coroutines, tasks or I/O backend; not on Windows",
-    "curses": "terminfo engine only: no terminal or window backend",
-    "xmlrpc": "marshalling + ServerProxy over a transport seam; no HTTP transport",
-    "multiprocessing": "fork context only: no spawn/Pool/Queue; not on Windows",
-    "gc": "counters/thresholds over a no-op collector model",
-    "weakref": "explicit-death model (Pascal has no tracing GC)",
-    "importlib": "finds and reads modules; cannot execute Python",
-    "zipimport": "finds and reads modules in zips; cannot execute Python",
-}
+EXPERIMENTAL_WHY = {}
 
 # Repo units that are not ports of a stdlib module.
 SUPPORT_UNITS = [
@@ -407,13 +395,14 @@ def render() -> str:
         safe_notes = notes.replace("|", "\\|")
         maturity = MATURITY.get(module, "—") if module in REPO_MODULES else "—"
         lines.append(f"| `{module}` | {status} | {maturity} | {unit} | {safe_notes} | {evidence} |")
-    lines += [
-        "",
-        "## Why experimental",
-        "",
-        "| Python module | Reason |",
-        "| --- | --- |",
-    ]
+    if EXPERIMENTAL_WHY:
+        lines += [
+            "",
+            "## Why experimental",
+            "",
+            "| Python module | Reason |",
+            "| --- | --- |",
+        ]
     for module in sorted(EXPERIMENTAL_WHY):
         lines.append(f"| `{module}` | {EXPERIMENTAL_WHY[module]} |")
     lines += [

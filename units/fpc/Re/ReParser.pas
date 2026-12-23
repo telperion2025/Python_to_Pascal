@@ -1646,7 +1646,11 @@ begin
           if (not CharEsc) and (CharCP = Ord(']')) then
           begin
             if Code1.Op = OP_IN then
-              Code1 := Code1.Items[0];
+            begin
+              { not directly, as Items is freed by the assignment }
+              Code2 := Code1.Items[0];
+              Code1 := Code2;
+            end;
             SetLength(SetItems, Length(SetItems) + 1);
             SetItems[High(SetItems)] := Code1;
             SetLength(SetItems, Length(SetItems) + 1);
@@ -1677,7 +1681,11 @@ begin
         else
         begin
           if Code1.Op = OP_IN then
-            Code1 := Code1.Items[0];
+          begin
+            { not directly, as Items is freed by the assignment }
+            Code2 := Code1.Items[0];
+            Code1 := Code2;
+          end;
           SetLength(SetItems, Length(SetItems) + 1);
           SetItems[High(SetItems)] := Code1;
         end;

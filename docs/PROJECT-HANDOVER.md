@@ -26,11 +26,11 @@ This handover is for a Claude project. Put this doc in the project's knowledge, 
 | Measure | Value | Where it comes from |
 | --- | --- | --- |
 | Stdlib modules inventoried | 212 | `docs/FPC-COVERAGE.md` |
-| Repo ports with a maturity label | 127: 114 solid, 5 usable, 8 experimental | `src/fpc_coverage.py` |
+| Repo ports with a maturity label | 127: 120 solid, 7 usable, 0 experimental | `src/fpc_coverage.py` |
 | FPC RTL already covers | 13 modules | same |
 | Out of scope | 73 modules | same |
-| Units passing on Linux x64 and arm64 | all 146 | CI |
-| Units passing on Windows x64 | 146, with 2 skipped | CI, `.github/scripts/windows_skip.txt` |
+| Units passing on Linux x64 and arm64 | all 147 | CI |
+| Units passing on Windows x64 | 147, all of them | CI, `.github/scripts/windows_skip.txt` |
 | Extras | ImageX, MarkdownX, PlotX, RequestsX, TerminalX, TorchX, WebServerX, YamlX | `units/extras` |
 | Examples | 8 demo programs, output diffed against `.expected` files | `examples/run_examples.sh` |
 
@@ -40,9 +40,9 @@ Maturity labels say how far a caller can rely on a port:
 - **usable**: tested against CPython, but a caller will meet API gaps or adaptations, thinner tests, or no Windows backend.
 - **experimental**: a model, core or binding without the piece most callers need, or very thin tests.
 
-Examples of experimental: xmlrpc is a codec with no transport or server; importlib cannot execute Python. The full reasons are in the coverage doc's "Why experimental" table.
+No port is experimental at present. When one is, the reason is in the coverage doc's "Why experimental" table. An example of usable: importlib is complete as an import system, but running Python code needs an interpreter that the program supplies.
 
-Still skipped on Windows: Multiprocessing, Asyncio.
+No unit is skipped on Windows.
 
 ## Repository map
 
@@ -134,8 +134,8 @@ Pickle's test deepening is done (2026-12-16); the rest is ordered roughly by val
 
 - [x] Pickle: add CPython-recorded tests for shared and recursive structures (memo), unpicklable objects, and the `UnpicklingError` messages for malformed or truncated input.
 - [ ] Promote more ports from usable to solid by closing the gaps the coverage doc names; relabel in `src/fpc_coverage.py`.
-- [ ] Give xmlrpc a transport and a server. The other protocol clients (ftplib, smtplib, poplib, nntplib, imaplib, telnetlib) have real sockets since December 2026.
-- [ ] Windows backends for the 2 skipped units: Multiprocessing, Asyncio.
+- [x] Give xmlrpc a transport and a server (done December 2026). The other protocol clients (ftplib, smtplib, poplib, nntplib, imaplib, telnetlib) have real sockets since December 2026.
+- [x] Windows backends for all units
 - [ ] Scan for the AArch64 temporaries pattern in library code, not just tests.
 
 **Housekeeping**

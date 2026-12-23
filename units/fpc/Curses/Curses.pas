@@ -1,29 +1,40 @@
 unit Curses;
 
-{ Curses - Pascal port of CPython 3.12 Lib/curses
-  (terminfo subset): compiled-terminfo parsing and the
-  tparm parameterized-string engine over injected bytes.
+{ Curses - Free Pascal port of Python's package curses.
 
-  Deviations:
-  - No terminal backend: initscr/newendwin/window APIs
-    and DB searching setupterm(name) are not ported.
-    SetupTermFromBytes parses an injected compiled
-    terminfo entry (the role of setupterm's DB read);
-    SetupTermByName raises ECursesError.
-  - tparm parameters are passed as TStringArray cells
-    (numeric directives parse the string as an integer;
-    %s uses it verbatim) instead of C varargs.
-  - Capability lookup resolves terminfo codes (the
-    short names like 'cup') to the standard long-name
-    tables generated from term.h, using code tables
-    extracted from terminfo(5); long names do not
-    resolve for standard capabilities, matching
-    ncurses tigetstr/tigetnum/tigetflag. Unknown
-    codes yield the same empty results (None/-2/-1).
-  - Cancelled string capabilities (offset -1) read as
-    absent, matching curses.tigetstr's Python mapping.
-  - Constant values follow the oracle linked ncurses
-    build; see cursesconsts.inc. }
+  Translated from CPython 3.12: Modules/_cursesmodule.c,
+  Modules/_curses_panel.c and Lib/curses with panel, textpad and ascii. It
+  works with the ncurses library of the system, libncursesw and libpanelw,
+  which is loaded when it is first needed; CursesAvailable tells whether it
+  is there.
+
+  Windows: as in Python for Windows, there is no curses. Everything that
+  needs the library raises ECursesError there. The reader of terminfo files
+  at the end of the interface, TTerminfo and the TParm for texts, and the
+  functions for ASCII work everywhere.
+
+  Adaptations:
+  - Characters and strings are TCursesArg, made from a number (int), a
+    string (str, in UTF-8) or CursesBytes (bytes).
+  - LINES, COLS, COLORS, COLOR_PAIRS and the ACS_ characters are variables,
+    0 before InitScr and StartColor.
+  - InitScr, StartColor and Wrapper are those of the package. Python sets
+    LC_CTYPE from the environment at its start; here that happens when the
+    library is loaded, if it is still "C".
+  - The names of curses.ascii begin with Ascii and ASCII_, its functions
+    take numbers. resize_term() is ResizeTermOnly, textpad.rectangle() is
+    TextRectangle.
+  - Windows and panels are deleted by Free, not when the last reference has
+    gone.
+  - The first library of ncurses 6 with wide characters is assumed: chtype
+    has 32 bits. The Python version of has_key() is left out, ncurses has
+    its own.
+  - The library is not made for more than one thread.
+  - TTerminfo takes the bytes of a compiled terminfo entry and has tigetstr,
+    tigetnum and tigetflag of it without a library. Its TParm has texts as
+    parameters: a directive for numbers reads the text as one. Cancelled
+    strings are absent. The names are the short ones like 'cup'.
+  - The constants are those of ncurses 6. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -31,14 +42,474 @@ unit Curses;
 interface
 
 uses
-  SysUtils, Classes, PyTypes;
-
-type
-  ECursesError = class(Exception);
+  SysUtils, Classes, PyTypes, PyErrors;
 
 {$I cursesconsts.inc}
 {$I cursescaps.inc}
 {$I cursesaliases.inc}
+
+type
+  { curses.error }
+  ECursesError = class(EPyError)
+  public
+    function PyName: string; override;
+  end;
+  { curses.panel.error }
+  ECursesPanelError = class(EPyError)
+  public
+    function PyName: string; override;
+  end;
+
+  TCursesArgKind = (caInt, caStr, caBytes);
+
+  { a character or a string for the screen: an int, a str (in UTF-8) or
+    bytes. Numbers and strings convert by themselves; CursesBytes makes
+    bytes. }
+  TCursesArg = record
+    Kind: TCursesArgKind;
+    Number: Int64;
+    Text: string;
+  end;
+
+operator := (Number: Int64): TCursesArg;
+operator := (const Text: string): TCursesArg;
+function CursesBytes(const Text: string): TCursesArg;
+
+type
+  { a window. Free it to delete the window; the screen itself stays. Free a
+    window before the one that it is a part of. }
+  TCursesWindow = class
+  private
+    FWin: Pointer;
+    FEncoding: string;
+    procedure SetEncoding(const Value: string);
+    procedure Check0(const Name: string);
+    procedure Check1(const Name: string; Value: Integer);
+    function IsPad: Boolean;
+    procedure GetPair(const Name: string; out Y, X: Integer);
+    procedure AddText(const Text: TCursesArg; N: Integer; Y, X: PInteger;
+      Attr: PInt64; Insert: Boolean);
+    procedure AddOne(const Ch: TCursesArg; Y, X: PInteger; Attr: Int64);
+    procedure Line(const Name: string; const Ch: TCursesArg; N: Integer;
+      Y, X: PInteger; Attr: Int64);
+    procedure DoChgAt(N: Integer; Attr: Int64; Y, X: PInteger);
+    function ReadStr(const Name: string; N: Integer; Y, X: PInteger): string;
+    function KeyText(Key: Integer): string;
+    function WideKey(Status: Integer; Key: LongWord): TCursesArg;
+    procedure CopyTo(const Name: string; Dest: TCursesWindow;
+      const Area: array of Integer; Over: Integer);
+  public
+    { for the functions of the unit: a WINDOW * }
+    constructor Create(AWin: Pointer; const AEncoding: string = '');
+    destructor Destroy; override;
+    procedure AddCh(const Ch: TCursesArg);
+    procedure AddCh(const Ch: TCursesArg; Attr: Int64);
+    procedure AddCh(Y, X: Integer; const Ch: TCursesArg);
+    procedure AddCh(Y, X: Integer; const Ch: TCursesArg; Attr: Int64);
+    procedure AddNStr(const Str: TCursesArg; N: Integer);
+    procedure AddNStr(const Str: TCursesArg; N: Integer; Attr: Int64);
+    procedure AddNStr(Y, X: Integer; const Str: TCursesArg; N: Integer);
+    procedure AddNStr(Y, X: Integer; const Str: TCursesArg; N: Integer;
+      Attr: Int64);
+    procedure AddStr(const Str: TCursesArg);
+    procedure AddStr(const Str: TCursesArg; Attr: Int64);
+    procedure AddStr(Y, X: Integer; const Str: TCursesArg);
+    procedure AddStr(Y, X: Integer; const Str: TCursesArg; Attr: Int64);
+    procedure AttrOff(Attr: Int64);
+    procedure AttrOn(Attr: Int64);
+    procedure AttrSet(Attr: Int64);
+    procedure Bkgd(const Ch: TCursesArg; Attr: Int64 = A_NORMAL);
+    procedure BkgdSet(const Ch: TCursesArg; Attr: Int64 = A_NORMAL);
+    { 0 stands for the default character }
+    procedure Border;
+    procedure Border(const Ls, Rs, Ts, Bs, Tl, Tr, Bl, Br: TCursesArg);
+    procedure Box;
+    procedure Box(const VerCh, HorCh: TCursesArg);
+    procedure ChgAt(Attr: Int64);
+    procedure ChgAt(N: Integer; Attr: Int64);
+    procedure ChgAt(Y, X: Integer; Attr: Int64);
+    procedure ChgAt(Y, X, N: Integer; Attr: Int64);
+    procedure Clear;
+    procedure ClearOk(Yes: Boolean);
+    procedure ClrToBot;
+    procedure ClrToEol;
+    procedure CurSyncUp;
+    procedure DelCh;
+    procedure DelCh(Y, X: Integer);
+    procedure DeleteLn;
+    function DerWin(BeginY, BeginX: Integer): TCursesWindow;
+    function DerWin(NLines, NCols, BeginY, BeginX: Integer): TCursesWindow;
+    procedure EchoChar(const Ch: TCursesArg; Attr: Int64 = A_NORMAL);
+    function Enclose(Y, X: Integer): Boolean;
+    procedure Erase;
+    procedure GetBegYx(out Y, X: Integer);
+    function GetBkgd: LongWord;
+    { -1 without input }
+    function GetCh: Integer;
+    function GetCh(Y, X: Integer): Integer;
+    { a character, or the name of a special key }
+    function GetKey: string;
+    function GetKey(Y, X: Integer): string;
+    procedure GetMaxYx(out Y, X: Integer);
+    procedure GetParYx(out Y, X: Integer);
+    { bytes }
+    function GetStr: string;
+    function GetStr(N: Integer): string;
+    function GetStr(Y, X: Integer): string;
+    function GetStr(Y, X, N: Integer): string;
+    { a character as str, or a special key as int }
+    function GetWch: TCursesArg;
+    function GetWch(Y, X: Integer): TCursesArg;
+    procedure GetYx(out Y, X: Integer);
+    procedure HLine(const Ch: TCursesArg; N: Integer);
+    procedure HLine(const Ch: TCursesArg; N: Integer; Attr: Int64);
+    procedure HLine(Y, X: Integer; const Ch: TCursesArg; N: Integer);
+    procedure HLine(Y, X: Integer; const Ch: TCursesArg; N: Integer;
+      Attr: Int64);
+    procedure IdcOk(Yes: Boolean);
+    procedure IdlOk(Yes: Boolean);
+    procedure ImmedOk(Yes: Boolean);
+    { the character with its attributes }
+    function InCh: LongWord;
+    function InCh(Y, X: Integer): LongWord;
+    procedure InsCh(const Ch: TCursesArg);
+    procedure InsCh(const Ch: TCursesArg; Attr: Int64);
+    procedure InsCh(Y, X: Integer; const Ch: TCursesArg);
+    procedure InsCh(Y, X: Integer; const Ch: TCursesArg; Attr: Int64);
+    procedure InsDelLn(NLines: Integer);
+    procedure InsertLn;
+    procedure InsNStr(const Str: TCursesArg; N: Integer);
+    procedure InsNStr(const Str: TCursesArg; N: Integer; Attr: Int64);
+    procedure InsNStr(Y, X: Integer; const Str: TCursesArg; N: Integer);
+    procedure InsNStr(Y, X: Integer; const Str: TCursesArg; N: Integer;
+      Attr: Int64);
+    procedure InsStr(const Str: TCursesArg);
+    procedure InsStr(const Str: TCursesArg; Attr: Int64);
+    procedure InsStr(Y, X: Integer; const Str: TCursesArg);
+    procedure InsStr(Y, X: Integer; const Str: TCursesArg; Attr: Int64);
+    { bytes }
+    function InStr: string;
+    function InStr(N: Integer): string;
+    function InStr(Y, X: Integer): string;
+    function InStr(Y, X, N: Integer): string;
+    function IsLineTouched(LineNo: Integer): Boolean;
+    function IsWinTouched: Boolean;
+    procedure Keypad(Yes: Boolean);
+    procedure LeaveOk(Yes: Boolean);
+    procedure Move(NewY, NewX: Integer);
+    procedure MvDerWin(Y, X: Integer);
+    procedure MvWin(NewY, NewX: Integer);
+    procedure NoDelay(Yes: Boolean);
+    procedure NoTimeout(Yes: Boolean);
+    { the six numbers are for a pad }
+    procedure NoutRefresh;
+    procedure NoutRefresh(PMinRow, PMinCol, SMinRow, SMinCol, SMaxRow,
+      SMaxCol: Integer);
+    procedure Overlay(Dest: TCursesWindow);
+    procedure Overlay(Dest: TCursesWindow; SMinRow, SMinCol, DMinRow,
+      DMinCol, DMaxRow, DMaxCol: Integer);
+    procedure Overwrite(Dest: TCursesWindow);
+    procedure Overwrite(Dest: TCursesWindow; SMinRow, SMinCol, DMinRow,
+      DMinCol, DMaxRow, DMaxCol: Integer);
+    procedure PutWin(Dest: TStream);
+    procedure RedrawLn(Beg, Num: Integer);
+    procedure RedrawWin;
+    procedure Refresh;
+    procedure Refresh(PMinRow, PMinCol, SMinRow, SMinCol, SMaxRow,
+      SMaxCol: Integer);
+    procedure Resize(NLines, NCols: Integer);
+    procedure Scroll;
+    procedure Scroll(NLines: Integer);
+    procedure ScrollOk(Yes: Boolean);
+    procedure SetScrReg(Top, Bottom: Integer);
+    procedure StandEnd;
+    procedure StandOut;
+    function SubPad(BeginY, BeginX: Integer): TCursesWindow;
+    function SubPad(NLines, NCols, BeginY, BeginX: Integer): TCursesWindow;
+    function SubWin(BeginY, BeginX: Integer): TCursesWindow;
+    function SubWin(NLines, NCols, BeginY, BeginX: Integer): TCursesWindow;
+    procedure SyncDown;
+    procedure SyncOk(Yes: Boolean);
+    procedure SyncUp;
+    procedure Timeout(Delay: Integer);
+    procedure TouchLine(Start, Count: Integer);
+    procedure TouchLine(Start, Count: Integer; Changed: Boolean);
+    procedure TouchWin;
+    procedure UntouchWin;
+    procedure VLine(const Ch: TCursesArg; N: Integer);
+    procedure VLine(const Ch: TCursesArg; N: Integer; Attr: Int64);
+    procedure VLine(Y, X: Integer; const Ch: TCursesArg; N: Integer);
+    procedure VLine(Y, X: Integer; const Ch: TCursesArg; N: Integer;
+      Attr: Int64);
+    { for characters that are given as str }
+    property Encoding: string read FEncoding write SetEncoding;
+    { WINDOW *, for functions that are not here }
+    property Handle: Pointer read FWin;
+  end;
+
+  { curses.panel }
+  TCursesPanel = class
+  private
+    FPanel: Pointer;
+    FWindow: TCursesWindow;
+    FUserPtr: Pointer;
+  public
+    { new_panel(). The window stays the caller's; free the panel first. }
+    constructor Create(AWindow: TCursesWindow);
+    destructor Destroy; override;
+    { nil if there is none }
+    function Above: TCursesPanel;
+    function Below: TCursesPanel;
+    procedure Bottom;
+    function Hidden: Boolean;
+    procedure Hide;
+    procedure Move(Y, X: Integer);
+    procedure Replace(AWindow: TCursesWindow);
+    procedure SetUserPtr(Ptr: Pointer);
+    procedure Show;
+    procedure Top;
+    function UserPtr: Pointer;
+    property Window: TCursesWindow read FWindow;
+  end;
+
+  { gives another key for one; 0 leaves it out }
+  TTextboxValidate = function(Key: Integer): Integer;
+  TTextboxValidateMethod = function(Key: Integer): Integer of object;
+
+  { curses.textpad.Textbox: an editor in a window, with keys like Emacs }
+  TTextbox = class
+  private
+    FWin: TCursesWindow;
+    FMaxY, FMaxX, FLastCmd: Integer;
+    procedure UpdateMaxYx;
+    function EndOfLine(Y: Integer): Integer;
+    procedure InsertPrintableChar(Key: Int64);
+    function DoEdit(Validate: TTextboxValidate;
+      Method: TTextboxValidateMethod): string;
+  public
+    InsertMode: Boolean;
+    StripSpaces: Boolean;
+    constructor Create(AWin: TCursesWindow; AInsertMode: Boolean = False);
+    { one editing command; False ends the editing }
+    function DoCommand(Key: Integer): Boolean;
+    { the contents of the window }
+    function Gather: string;
+    { reads keys until Ctrl-G, and gives the contents }
+    function Edit(Validate: TTextboxValidate = nil): string;
+    function Edit(Validate: TTextboxValidateMethod): string;
+    property Win: TCursesWindow read FWin;
+    { the last key, or -1 }
+    property LastCmd: Integer read FLastCmd;
+  end;
+
+  TMouseEvent = record
+    Id, X, Y, Z: Integer;
+    BState: LongWord;
+  end;
+
+  TCursesMain = procedure(StdScr: TCursesWindow);
+  TCursesMainMethod = procedure(StdScr: TCursesWindow) of object;
+
+var
+  { set by InitScr, and by the functions that change the size }
+  LINES: Integer = 0;
+  COLS: Integer = 0;
+  { set by StartColor }
+  COLORS: Integer = 0;
+  COLOR_PAIRS: Integer = 0;
+  { set by InitScr }
+  ACS_ULCORNER, ACS_LLCORNER, ACS_URCORNER, ACS_LRCORNER, ACS_LTEE,
+  ACS_RTEE, ACS_BTEE, ACS_TTEE, ACS_HLINE, ACS_VLINE, ACS_PLUS, ACS_S1,
+  ACS_S9, ACS_DIAMOND, ACS_CKBOARD, ACS_DEGREE, ACS_PLMINUS, ACS_BULLET,
+  ACS_LARROW, ACS_RARROW, ACS_DARROW, ACS_UARROW, ACS_BOARD, ACS_LANTERN,
+  ACS_BLOCK, ACS_BSSB, ACS_SSBB, ACS_BBSS, ACS_SBBS, ACS_SBSS, ACS_SSSB,
+  ACS_SSBS, ACS_BSSS, ACS_BSBS, ACS_SBSB, ACS_SSSS, ACS_S3, ACS_S7,
+  ACS_LEQUAL, ACS_GEQUAL, ACS_PI, ACS_NEQUAL, ACS_STERLING: LongWord;
+
+{ whether there is a curses library }
+function CursesAvailable: Boolean;
+{ ncurses_version }
+procedure NCursesVersion(out Major, Minor, Patch: Integer);
+
+{ ---- the functions of the module, by their names ---- }
+
+{ The caller frees the window, but that does not touch the screen. }
+function InitScr: TCursesWindow;
+procedure EndWin;
+{ InitScr, the usual modes and colors, then Func; at the end, or after an
+  exception, the terminal is as before. The window is freed. }
+procedure Wrapper(Func: TCursesMain);
+procedure Wrapper(Func: TCursesMainMethod);
+{ Term is '' for the variable TERM of the environment, and Fd is -1 for the
+  standard output }
+procedure SetupTerm(const Term: string = ''; Fd: Integer = -1);
+function NewPad(NLines, NCols: Integer): TCursesWindow;
+function NewWin(NLines, NCols: Integer; BeginY: Integer = 0;
+  BeginX: Integer = 0): TCursesWindow;
+{ what PutWin wrote }
+function GetWin(Source: TStream): TCursesWindow;
+
+function BaudRate: Integer;
+procedure Beep;
+function CanChangeColor: Boolean;
+procedure CBreak(Flag: Boolean = True);
+procedure ColorContent(ColorNumber: Integer; out R, G, B: Integer);
+function ColorPair(PairNumber: Integer): Integer;
+function CursSet(Visibility: Integer): Integer;
+procedure DefProgMode;
+procedure DefShellMode;
+procedure DelayOutput(Ms: Integer);
+procedure DoUpdate;
+procedure Echo(Flag: Boolean = True);
+function EraseChar: Char;
+procedure Filter;
+procedure Flash;
+procedure FlushInp;
+function GetEscDelay: Integer;
+function GetMouse: TMouseEvent;
+procedure GetSyx(out Y, X: Integer);
+function GetTabSize: Integer;
+procedure HalfDelay(Tenths: Byte);
+function HasColors: Boolean;
+function HasExtendedColorSupport: Boolean;
+function HasIc: Boolean;
+function HasIl: Boolean;
+function HasKey(Key: Integer): Boolean;
+procedure InitColor(ColorNumber, R, G, B: Integer);
+procedure InitPair(PairNumber, Fg, Bg: Integer);
+procedure IntrFlush(Flag: Boolean);
+function IsEndWin: Boolean;
+function IsTermResized(NLines, NCols: Integer): Boolean;
+function KeyName(Key: Integer): string;
+function KillChar: Char;
+function LongName: string;
+procedure Meta(Yes: Boolean);
+procedure MouseInterval(Interval: Integer);
+procedure MouseMask(NewMask: LongWord; out AvailMask, OldMask: LongWord);
+function MouseMask(NewMask: LongWord): LongWord;
+function NapMs(Ms: Integer): Integer;
+procedure Nl(Flag: Boolean = True);
+procedure NoCBreak;
+procedure NoEcho;
+procedure NoNl;
+procedure NoQiFlush;
+procedure NoRaw;
+procedure PairContent(PairNumber: Integer; out Fg, Bg: Integer);
+function PairNumber(Attr: Int64): Integer;
+procedure PutP(const Str: string);
+procedure QiFlush(Flag: Boolean = True);
+procedure Raw(Flag: Boolean = True);
+procedure ResetProgMode;
+procedure ResetShellMode;
+procedure ResetTty;
+procedure ResizeTerm(NLines, NCols: SmallInt);
+{ resize_term() }
+procedure ResizeTermOnly(NLines, NCols: SmallInt);
+procedure SaveTty;
+procedure SetEscDelay(Ms: Integer);
+procedure SetSyx(Y, X: Integer);
+procedure SetTabSize(Size: Integer);
+procedure StartColor;
+function TermAttrs: LongWord;
+function TermName: string;
+function TigetFlag(const CapName: string): Integer;
+function TigetNum(const CapName: string): Integer;
+{ False if the terminal does not have it, None in Python }
+function TigetStr(const CapName: string; out Value: string): Boolean;
+function TParm(const Str: string; I1: Integer; I2: Integer = 0;
+  I3: Integer = 0; I4: Integer = 0; I5: Integer = 0; I6: Integer = 0;
+  I7: Integer = 0; I8: Integer = 0; I9: Integer = 0): string;
+procedure TypeAhead(Fd: Integer);
+function UnCtrl(const Ch: TCursesArg): string;
+procedure UngetCh(const Ch: TCursesArg);
+procedure UngetMouse(Id, X, Y, Z: Integer; BState: LongWord);
+procedure UngetWch(const Ch: TCursesArg);
+procedure UpdateLinesCols;
+procedure UseDefaultColors;
+procedure UseEnv(Flag: Boolean);
+
+{ ---- curses.panel ---- }
+
+function NewPanel(Window: TCursesWindow): TCursesPanel;
+{ nil if there is none }
+function BottomPanel: TCursesPanel;
+function TopPanel: TCursesPanel;
+procedure UpdatePanels;
+
+{ ---- curses.textpad ---- }
+
+procedure TextRectangle(Win: TCursesWindow; UlY, UlX, LrY, LrX: Integer);
+
+{ ---- curses.ascii ---- }
+
+const
+  ASCII_NUL = 0;
+  ASCII_SOH = 1;
+  ASCII_STX = 2;
+  ASCII_ETX = 3;
+  ASCII_EOT = 4;
+  ASCII_ENQ = 5;
+  ASCII_ACK = 6;
+  ASCII_BEL = 7;
+  ASCII_BS = 8;
+  ASCII_TAB = 9;
+  ASCII_HT = 9;
+  ASCII_LF = 10;
+  ASCII_NL = 10;
+  ASCII_VT = 11;
+  ASCII_FF = 12;
+  ASCII_CR = 13;
+  ASCII_SO = 14;
+  ASCII_SI = 15;
+  ASCII_DLE = 16;
+  ASCII_DC1 = 17;
+  ASCII_DC2 = 18;
+  ASCII_DC3 = 19;
+  ASCII_DC4 = 20;
+  ASCII_NAK = 21;
+  ASCII_SYN = 22;
+  ASCII_ETB = 23;
+  ASCII_CAN = 24;
+  ASCII_EM = 25;
+  ASCII_SUB = 26;
+  ASCII_ESC = 27;
+  ASCII_FS = 28;
+  ASCII_GS = 29;
+  ASCII_RS = 30;
+  ASCII_US = 31;
+  ASCII_SP = 32;
+  ASCII_DEL = 127;
+
+  ASCII_CONTROLNAMES: array[0..32] of string = (
+    'NUL', 'SOH', 'STX', 'ETX', 'EOT', 'ENQ', 'ACK', 'BEL',
+    'BS', 'HT', 'LF', 'VT', 'FF', 'CR', 'SO', 'SI',
+    'DLE', 'DC1', 'DC2', 'DC3', 'DC4', 'NAK', 'SYN', 'ETB',
+    'CAN', 'EM', 'SUB', 'ESC', 'FS', 'GS', 'RS', 'US',
+    'SP');
+
+{ of a character's number: use Ord() for a Char }
+function AsciiIsAlnum(C: Int64): Boolean;
+function AsciiIsAlpha(C: Int64): Boolean;
+function AsciiIsAscii(C: Int64): Boolean;
+function AsciiIsBlank(C: Int64): Boolean;
+function AsciiIsCntrl(C: Int64): Boolean;
+function AsciiIsCtrl(C: Int64): Boolean;
+function AsciiIsDigit(C: Int64): Boolean;
+function AsciiIsGraph(C: Int64): Boolean;
+function AsciiIsLower(C: Int64): Boolean;
+function AsciiIsMeta(C: Int64): Boolean;
+function AsciiIsPrint(C: Int64): Boolean;
+function AsciiIsPunct(C: Int64): Boolean;
+function AsciiIsSpace(C: Int64): Boolean;
+function AsciiIsUpper(C: Int64): Boolean;
+function AsciiIsXDigit(C: Int64): Boolean;
+{ ascii.ascii(), ascii.ctrl() and ascii.alt() }
+function AsciiAscii(C: Int64): Int64;
+function AsciiCtrl(C: Int64): Int64;
+function AsciiAlt(C: Int64): Int64;
+function AsciiUnCtrl(C: Int64): string;
+
+{ ---- terminfo without a library ---- }
 
 type
   TTerminfo = class
@@ -70,15 +541,17 @@ type
   end;
 
 function SetupTermFromBytes(const Data: TByteArray): TTerminfo;
-procedure SetupTermByName(const Name: string;
-  Fd: Longint);
 function TParm(const Fmt: string;
-  const Params: TStringArray): string;
+  const Params: TStringArray): string; overload;
 
 implementation
 
 uses
-  StringX;
+  Math, DynLibs, StringX, Codecs, Locale;
+
+{$I curseslib.inc}
+
+{ ---- terminfo without a library ---- }
 
 function ReadU16LE(const Data: TByteArray;
   Off: Integer): Integer;
@@ -416,13 +889,6 @@ begin
   end;
 end;
 
-procedure SetupTermByName(const Name: string;
-  Fd: Longint);
-begin
-  raise ECursesError.Create(
-    'setupterm: terminfo database lookup not available');
-end;
-
 { ---- tparm engine ---- }
 
 type
@@ -553,7 +1019,7 @@ var
   Stack: array of TParmCell;
   Frames: array of TParmFrame;
   Out2: string;
-  I, J, N, Width, VI: Integer;
+  I, N, Width, VI: Integer;
   ZeroPad, Active: Boolean;
   C, D: Char;
   V, A2, B2: Int64;
