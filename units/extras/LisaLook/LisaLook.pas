@@ -64,11 +64,14 @@ type
     FWindows: TFPList;
     FActive: TLisaWindow;
     FCascade: Integer;
+    FPressedId, FMappedId: string;
     procedure SurfaceSized(Event: TTkEvent);
     procedure Pressed(Event: TTkEvent);
     procedure ScrollbarMapped(Event: TTkEvent);
     function WindowOf(W: TMisc): TLisaWindow;
     procedure SetActive(Window: TLisaWindow);
+  protected
+    procedure CloseWindow; override;
   public
     constructor Create(AMaster: TMisc = nil);
     constructor Create(AMaster: TMisc; const Pairs: array of TTkValue);
@@ -144,6 +147,9 @@ const
   OffColor = '#8c8c8c';
 
 type
+  { opens the protected methods of TMisc }
+  TOpenMisc = class(TMisc);
+
   { a picture in shades from 0 (white) to 1 (black). Coordinates are in
     lines, X and Y to the right and down. }
   TDrawing = class
@@ -954,14 +960,26 @@ begin
     640 * S, 'height', 400 * S]);
   FSurface.Pack(['side', 'top', 'fill', 'both', 'expand', True]);
   FSurface.Bind('<Configure>', @SurfaceSized);
-  Root.BindAll('<ButtonPress-1>', @Pressed, True);
-  BindClass('TScrollbar', '<Map>', @ScrollbarMapped, True);
+  FPressedId := BindAll('<ButtonPress-1>', @Pressed, True);
+  FMappedId := BindClass('TScrollbar', '<Map>', @ScrollbarMapped, True);
 end;
 
 destructor TLisaDesktop.Destroy;
 begin
   inherited Destroy;
   FWindows.Free;
+end;
+
+procedure TLisaDesktop.CloseWindow;
+begin
+  if Alive then
+  begin
+    { BindAll gives the handler to the root }
+    TOpenMisc(TMisc(Root)).DoUnbind(['bind', 'all', '<ButtonPress-1>'],
+      FPressedId);
+    DoUnbind(['bind', 'TScrollbar', '<Map>'], FMappedId);
+  end;
+  inherited CloseWindow;
 end;
 
 procedure TLisaDesktop.SurfaceSized(Event: TTkEvent);

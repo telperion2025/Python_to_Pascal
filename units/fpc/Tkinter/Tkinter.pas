@@ -68,8 +68,8 @@ unit Tkinter;
   - Names of Tcl commands are a number and "callback", for Pascal has no
     names of routines at run time.
   - readprofile reads .Tk.tcl files, but no .py files. A dict for the class
-    Pack as an option, NoDefaultRoot's removal of the name, and the event hook for the
-    interactive prompt are left out.
+    Pack as an option, NoDefaultRoot's removal of the name, and the event
+    hook for the interactive prompt are left out.
   - The mixin classes Wm, Pack, Place, Grid, XView and YView are bases:
     TWm for TTk and TToplevel, TWidget for the three layouts,
     TXViewWidget and TXYViewWidget.
@@ -496,7 +496,7 @@ type
     { destroy() }
     procedure DestroyWidget; virtual;
     procedure DeleteCommand(const Name: string);
-    procedure TkStrictMotif(Flag: Boolean);
+    function TkStrictMotif(Flag: Boolean): Boolean;
     procedure TkBisque;
     procedure TkSetPalette(const Args: array of TTkValue);
     procedure WaitVariable(const Name: TTkValue);
@@ -1198,8 +1198,9 @@ type
     procedure See(const Idx: TTkValue);
     procedure TagAdd(const TagName: string; const Index1: TTkValue);
     procedure TagAdd(const TagName: string; const Index1, Index2: TTkValue);
-    procedure TagAdd(const TagName: string;
-      const Indices: array of TTkValue);
+    { More: more pairs of indices }
+    procedure TagAdd(const TagName: string; const Index1, Index2: TTkValue;
+      const More: array of TTkValue);
     procedure TagUnbind(const TagName, Sequence: string;
       const FuncId: string = '');
     function TagBind(const TagName, Sequence: string; const Func: TTkValue;
@@ -4161,9 +4162,9 @@ begin
   Result := WCall(TkConcat(Args, More));
 end;
 
-procedure TMisc.TkStrictMotif(Flag: Boolean);
+function TMisc.TkStrictMotif(Flag: Boolean): Boolean;
 begin
-  FTk.Call(['set', 'tk_strictMotif', Flag]);
+  Result := FTk.GetBoolean(FTk.Call(['set', 'tk_strictMotif', Flag]));
 end;
 
 procedure TMisc.TkBisque;
@@ -5821,6 +5822,7 @@ begin
       on ETclError do
         ;
     end;
+  FAlive := False;
   if DefaultRoot = Self then
     DefaultRoot := nil;
   if FOwned <> nil then
@@ -7488,9 +7490,9 @@ begin
 end;
 
 procedure TText.TagAdd(const TagName: string;
-  const Indices: array of TTkValue);
+  const Index1, Index2: TTkValue; const More: array of TTkValue);
 begin
-  WCallCat(['tag', 'add', TagName], TkArray(Indices));
+  WCallCat(['tag', 'add', TagName, Index1, Index2], TkArray(More));
 end;
 
 procedure TText.TagUnbind(const TagName, Sequence, FuncId: string);

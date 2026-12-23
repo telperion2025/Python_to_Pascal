@@ -36,13 +36,14 @@ uses
   SysUtils, PyTypes, PyErrors, Tkinter;
 
 type
-  { tkinter.ttk.Style }
-  TStyle = class
+  { tkinter.ttk.Style. It belongs to its master, as a widget does. }
+  TStyle = class(TTkObject)
   private
     FMaster: TMisc;
     FTk: TTkApp;
   public
     constructor Create(AMaster: TMisc = nil);
+    function TclName: string; override;
     function Configure(const Style: string;
       const Pairs: array of TTkValue): TTkValue;
     function Map(const Style: string;
@@ -348,6 +349,7 @@ type
     procedure AdjustLabel;
     function GetValue: Double;
     procedure PutValue(V: Double);
+    procedure DropTrace;
   protected
     procedure CloseWindow; override;
   public
@@ -355,6 +357,7 @@ type
       'bottom', for the side of the label. }
     constructor Create(AMaster: TMisc; Variable: TVariable;
       const FromValue, ToValue: TTkValue; const Pairs: array of TTkValue);
+    procedure DestroyWidget; override;
     property LabelWidget: TLabel read FLabel;
     property ScaleWidget: TScale read FScale;
     property Value: Double read GetValue write PutValue;
@@ -779,6 +782,12 @@ begin
   inherited Create;
   FMaster := DefaultMaster(AMaster);
   FTk := FMaster.Tk;
+  SetOwner(FMaster);
+end;
+
+function TStyle.TclName: string;
+begin
+  Result := 'ttk::style';
 end;
 
 function TStyle.Configure(const Style: string;
@@ -1736,18 +1745,16 @@ begin
   FScale := TScale.Create(Self, ['variable', FVariable, 'from_', FromValue,
     'to', ToValue]);
   FScale.Bind('<<RangeChanged>>', @Adjust);
+  if FLabelTop then
+    FScale.Pack(['side', 'bottom', 'fill', 'x'])
+  else
+    FScale.Pack(['side', 'top', 'fill', 'x']);
   { the dummy is required to make the frame high enough }
   Dummy := TLabel.Create(Self);
   if FLabelTop then
-  begin
-    FScale.Pack(['side', 'bottom', 'fill', 'x']);
-    Dummy.Pack(['side', 'top']);
-  end
+    Dummy.Pack(['side', 'top'])
   else
-  begin
-    FScale.Pack(['side', 'top', 'fill', 'x']);
     Dummy.Pack(['side', 'bottom']);
-  end;
   Dummy.Lower;
   if FLabelTop then
     FLabel.Place(['anchor', 'n'])
@@ -1758,14 +1765,25 @@ begin
   Bind('<Map>', @Adjust);
 end;
 
-procedure TLabeledScale.CloseWindow;
+procedure TLabeledScale.DropTrace;
 begin
   if FTraceCb <> '' then
     FVariable.TraceVDelete('w', FTraceCb);
   FTraceCb := '';
+end;
+
+procedure TLabeledScale.CloseWindow;
+begin
+  DropTrace;
   inherited CloseWindow;
   FLabel := nil;
   FScale := nil;
+end;
+
+procedure TLabeledScale.DestroyWidget;
+begin
+  DropTrace;
+  inherited DestroyWidget;
 end;
 
 procedure TLabeledScale.AdjustLabel;
