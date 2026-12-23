@@ -144,17 +144,25 @@ begin
   SetLength(SysPath, Length(SysPath) + 1);
   SysPath[High(SysPath)] := Dir;
   InvalidateCaches;
-  { without the hook, importlib cannot load it }
+  { without the hook, importlib cannot load it; on Windows '.dll' is not
+    an extension suffix until InstallPascalLibraries adds it }
+{$IFDEF WINDOWS}
+  CheckStr('EPyModuleNotFoundError: No module named ''pasdemo''',
+    ErrorOf('pasdemo', E), 'no hook');
+{$ELSE}
   CheckStr('EPyImportError: ImportCreateDynamic is not set: cannot load ' +
     'extension modules', ErrorOf('pasdemo', E), 'no hook');
+{$ENDIF}
   E.Free;
   InstallPascalLibraries;
   M := ImportModule('pasdemo');
   CheckStr('pasdemo', M.Name, 'pasdemo name');
   CheckStr(Dir + PathDelim + 'pasdemo' + LibExt, M.GetSpec.Origin,
     'pasdemo origin');
-  CheckStr('<module ''pasdemo'' from ''' + Dir + PathDelim + 'pasdemo' +
-    LibExt + '''>', M.Repr, 'pasdemo repr');
+  { the module repr shows the file as %r does: a backslash is doubled }
+  CheckStr('<module ''pasdemo'' from ''' + StringReplace(Dir + PathDelim +
+    'pasdemo' + LibExt, '\', '\\', [rfReplaceAll]) + '''>', M.Repr,
+    'pasdemo repr');
   CheckStr('A module written in Pascal.', M.GetAttr('__doc__').Str, 'doc');
   CheckInt64(42, M.GetAttr('answer').Int, 'answer');
   CheckStrArray(['alpha', 'beta'], M.GetAttr('names').List, 'names');
