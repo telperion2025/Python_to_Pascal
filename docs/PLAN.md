@@ -78,7 +78,7 @@ seams.
 | 1 | bisect | Bisect | Subset (Double arrays; documented probe behavior; key= status per NOTICE) |
 | 1 | math | MathX | Subset (full FPC scope with documented BigNum/overload gaps; not universal Python full) |
 | 1 | array | ArrayX | Subset (bounded typecode arrays; documented omissions) |
-| 2 | itertools | IterUtils | Subset (eager bounded/materialised + documented gaps) |
+| 2 | itertools | IterUtils | Subset (every function as a lazy iterator over any element type, plus the eager Double routines; see NOTICE) |
 | 2 | argparse | ArgParse | Subset (FPC core + ergonomic output; see NOTICE documented gaps) |
 | 2 | base64 | Base64X | Partial (b64/b32/b32hex/b16; no a85/b85, no legacy uu/xx, no file helpers) |
 | 2 | functools | FunctUtils | Partial (reduce/partial/lru_cache/cmp_to_key/total_ordering/singledispatch/update_wrapper; no cached_property/partialmethod) |
