@@ -50,6 +50,13 @@ Notes:
 | `markdown_demo.pas` | `MarkdownX` (extras) | CommonMark document rendered to HTML |
 | `yaml_demo.pas` | `YamlX` (extras) | Parse YAML, look up values, canonical dump |
 | `web_demo.pas` | `WebServerX` + `RequestsX` (extras) | Routed loopback server (`/hello/<name>`, `/echo`) driven by the requests-style client |
+| `lisa_form.pas` | `Tkinter`, `TkTtk`, `LisaLook` (extras) | A data entry form with menus, checks, a table and a CSV file, in the look of the Apple Lisa; `--plain` for the look of the system |
+
+`lisa_form` opens a window, so `run_examples.sh` only compiles it. It needs
+the Tcl/Tk 8.6 libraries (`sudo apt install tk8.6` on Debian and Ubuntu; the
+header of `units/fpc/Tkinter/TclTk.pas` has the other systems):
+
+![The form, in the look of the Apple Lisa](lisa_form.png)
 
 Sample output (`torch_demo`):
 

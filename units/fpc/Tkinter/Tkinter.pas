@@ -65,6 +65,8 @@ unit Tkinter;
   - Fields of an event that Tk does not know are 0 or '', where Python has
     the text '??'; Defined tells. EventRepr is repr(event).
   - An int outside Int64 comes from Tcl as its digits (tvBigInt).
+  - StringVar.get() of a variable that holds a tuple gives the text of the
+    Tcl list ('a b'), not Python's repr of the tuple.
   - Names of Tcl commands are a number and "callback", for Pascal has no
     names of routines at run time.
   - readprofile reads .Tk.tcl files, but no .py files. A dict for the class

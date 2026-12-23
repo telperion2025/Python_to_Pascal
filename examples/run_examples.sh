@@ -4,6 +4,7 @@
 # replacing loopback port numbers with PORT, since web_demo picks a free
 # port). Exits non-zero if any demo fails to compile, fails to run, or
 # prints something other than its expected output.
+# The *_form.pas programs open windows, so they are compiled only.
 # Binaries and logs go to examples/build/ (gitignored).
 #
 # To refresh an expected file after an intended change:
@@ -45,6 +46,18 @@ for src in "$ROOT"/examples/*_demo.pas; do
         fi
     else
         echo "NO EXPECTED OUTPUT: $name (add examples/$name.expected)"
+        FAIL=1
+    fi
+done
+
+for src in "$ROOT"/examples/*_form.pas; do
+    name=$(basename "$src" .pas)
+    echo ""
+    echo "######## $name (compile only) ########"
+    if ! fpc -O2 -B "-Fu$ROOT/units/fpc/*/" "-Fu$ROOT/units/extras/*/" \
+            -FE"$BUILD" -o"$BUILD/$name" "$src" > "$BUILD/$name.compile.log" 2>&1; then
+        cat "$BUILD/$name.compile.log"
+        echo "COMPILE FAIL: $name"
         FAIL=1
     fi
 done

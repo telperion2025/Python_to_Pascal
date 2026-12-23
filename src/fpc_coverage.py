@@ -66,6 +66,7 @@ REPO_MODULES = {
     "asyncio": ("Asyncio", "subset", "event loop, coroutines, tasks, groups, timeouts, locks, queues, threads, signals, Runner; unit AsyncNet: transports, TLS, streams, datagrams, sock_ methods, pipes and subprocesses (Unix)"),
     "multiprocessing": ("Multiprocessing", "subset", "processes by fork and spawn, locks, queues, pipes and listeners, shared memory, Pool/ThreadPool, managers with proxies"),
     "curses": ("Curses", "subset", "the module, panels, textpad and ascii, translated over the ncurses library of the system (none on Windows, as in Python); terminfo reader without a library"),
+    "tkinter": ("Tkinter", "subset", "_tkinter and Lib/tkinter translated over the Tcl/Tk 8.6 libraries of the system: all widgets, ttk, font, the dialogs, scrolledtext, dnd; 890 steps recorded from CPython 3.12 on Linux; see NOTICE"),
     "bisect": ("Bisect", "full", "Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE"),
     "collections": ("CollectionsX", "subset", "deque of any type (TPyDeque<T>, 4005 CPython steps); Counter/defaultdict/ChainMap + namedtuple/UserDict/UserList/UserString; see NOTICE for adaptations"),
     "csv": ("Csv", "full", "reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE"),
@@ -184,7 +185,7 @@ for _label, _mods in {
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sys sysconfig stringprep struct tempfile textwrap time timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
         logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg copy types typing""",
-    "usable": """importlib importlib.metadata importlib.resources zipimport""",
+    "usable": """tkinter importlib importlib.metadata importlib.resources zipimport""",
     "experimental": "",
 }.items():
     for _m in _mods.split():
@@ -248,7 +249,7 @@ NEEDS_BACKEND = {
     "asyncio", "curses", "dbm", "ftplib", "http", "imaplib", "multiprocessing",
     "nntplib", "os", "poplib", "shelve", "signal", "smtplib",
     "socket", "ssl", "stat", "threading",
-    "tkinter", "urllib", "wsgiref", "xmlrpc",
+    "urllib", "wsgiref", "xmlrpc",
 }
 
 OUT_OF_SCOPE = {
@@ -262,7 +263,7 @@ OUT_OF_SCOPE = {
     "py_compile", "pyclbr", "pydoc", "pydoc_data", "readline",
     "resource", "rlcompleter", "runpy", "site", "sndhdr", "spwd", "sre_compile",
     "sre_constants", "sre_parse", "sunau", "symtable", "syslog",
-    "tabnanny", "termios", "test", "this", "tkinter", "trace",
+    "tabnanny", "termios", "test", "this", "trace",
     "tracemalloc", "tty", "turtle", "turtledemo", "uu", "venv", "webbrowser",
     "winreg", "winsound", "xdrlib",
 }

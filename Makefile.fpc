@@ -149,6 +149,19 @@ units=units/fpc/Abc/Abc \
     units/fpc/Threading/Threading \
     units/fpc/TimeIt/TimeIt \
     units/fpc/TimeX/TimeX \
+    units/fpc/Tkinter/TclTk \
+    units/fpc/Tkinter/TkColorChooser \
+    units/fpc/Tkinter/TkCommonDialog \
+    units/fpc/Tkinter/TkConstants \
+    units/fpc/Tkinter/TkDialog \
+    units/fpc/Tkinter/TkDnd \
+    units/fpc/Tkinter/TkFileDialog \
+    units/fpc/Tkinter/TkFont \
+    units/fpc/Tkinter/TkMessageBox \
+    units/fpc/Tkinter/TkScrolledText \
+    units/fpc/Tkinter/TkSimpleDialog \
+    units/fpc/Tkinter/TkTtk \
+    units/fpc/Tkinter/Tkinter \
     units/fpc/Tokenize/Tokenize \
     units/fpc/TomlLib/TomlLib \
     units/fpc/Traceback/Traceback \
@@ -169,6 +182,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/ZipImport/ZipImport \
     units/fpc/ZoneInfo/ZoneInfo \
     units/extras/ImageX/ImageX \
+    units/extras/LisaLook/LisaLook \
     units/extras/MarkdownX/MarkdownX \
     units/extras/PlotX/PlotX \
     units/extras/RequestsX/RequestsX \
@@ -315,6 +329,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Threading \
     -Fu./units/fpc/TimeIt \
     -Fu./units/fpc/TimeX \
+    -Fu./units/fpc/Tkinter \
     -Fu./units/fpc/Tokenize \
     -Fu./units/fpc/TomlLib \
     -Fu./units/fpc/Traceback \
@@ -333,6 +348,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ZipImport \
     -Fu./units/fpc/ZoneInfo \
     -Fu./units/extras/ImageX \
+    -Fu./units/extras/LisaLook \
     -Fu./units/extras/MarkdownX \
     -Fu./units/extras/PlotX \
     -Fu./units/extras/RequestsX \
