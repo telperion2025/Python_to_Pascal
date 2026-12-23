@@ -676,10 +676,15 @@ end;
 function UpperText(const S: string): string;
 var
   U: UnicodeString;
+  Bytes: RawByteString;
 begin
   U := '';
   UnicodeToUpper(UTF8Decode(S), True, U);
-  Result := UTF8Encode(U);
+  Bytes := UTF8Encode(U);
+  { the same bytes, marked like every other string of the program; on
+    Windows a comparison would convert them otherwise }
+  SetCodePage(Bytes, DefaultSystemCodePage, False);
+  Result := Bytes;
 end;
 
 procedure TableTextMap(var T: TTable; const NewName, ColName: string;

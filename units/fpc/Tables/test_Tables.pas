@@ -984,6 +984,28 @@ begin
   Check(TableColumnKindOf(U, 'a') = tckFloat, 'beyond 64 bits is float');
 end;
 
+{ On Windows a text marked as UTF-8 is not equal to the same bytes with
+  the default code page, so the results must carry the default one. }
+procedure TestCodePage;
+var
+  T: TTable;
+  Before: TSystemCodePage;
+begin
+  Before := DefaultSystemCodePage;
+  DefaultSystemCodePage := 1252;
+  try
+    T := TableFromCsv('a'#10'caf'#$C3#$A9#10);
+    TableTextUpper(T, 'b', 'a');
+    TableTextLower(T, 'c', 'b');
+    Check(StringCodePage(TableGetString(T, 0, 'b')) = 1252,
+      'upper keeps the default code page');
+    Check(StringCodePage(TableGetString(T, 0, 'c')) = 1252,
+      'lower keeps the default code page');
+  finally
+    DefaultSystemCodePage := Before;
+  end;
+end;
+
 procedure TestSample;
 var
   T, U: TTable;
@@ -1036,6 +1058,7 @@ begin
   TestAccess;
   TestColumns;
   TestFilesAndPrinting;
+  TestCodePage;
   TestSample;
   TestErrors;
 end;
