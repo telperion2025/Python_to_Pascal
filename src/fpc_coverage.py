@@ -151,7 +151,7 @@ REPO_MODULES = {
     "gc": ("Gc", "subset", "collector for reference cycles of interfaced objects (TGcObject), from gcmodule.c: generations, finalizers, resurrection, weak references, callbacks, debug flags; see NOTICE for what it cannot see"),
     "locale": ("Locale", "subset", "full module over the C library, with number and currency formats, collation, langinfo and the alias tables; see NOTICE"),
     "cmd": ("Cmd", "subset", "command loop/parseline/help/columnize/completenames over injected streams; explicit registration; no readline path; see NOTICE"),
-    "typing": ("Typing", "subset", "typing.py forms, TypeVar, Generic, Protocol, NewType, get_origin/get_args/get_type_hints on the object model, plus a TExpr data model; no NamedTuple/TypedDict/overload/runtime protocols yet; see NOTICE"),
+    "typing": ("Typing", "subset", "typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, NewType, get_origin/get_args/get_type_hints, plus a TExpr data model; no TypeVarTuple/Unpack/override; see NOTICE"),
     "sysconfig": ("Sysconfig", "subset", "sysconfig.py translated: install schemes, get_paths/get_path, config vars with _init_posix/_init_non_posix, get_platform, _parse_makefile, parse_config_h, expand_makefile_vars; interpreter state behind host variables and hooks; 879 CPython goldens; no _osx_support/_aix_support"),
     "stringprep": ("Stringprep", "subset", "RFC3454 tables generated from unicodedata 3.2.0; codepoint API; see NOTICE"),
     "zipapp": ("ZipApp", "subset", "create_archive/get_interpreter over ZipFileX; PurePath member order; 600 CPython goldens; ASCII entry points"),
@@ -178,9 +178,8 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg copy""",
-    "usable": """typing
-        importlib zipimport""",
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg copy typing""",
+    "usable": """importlib zipimport""",
     "experimental": "",
 }.items():
     for _m in _mods.split():

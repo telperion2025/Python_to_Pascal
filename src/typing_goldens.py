@@ -14,8 +14,13 @@ Writes units/fpc/Typing/typing_goldens.inc, steps of netscript,
     hints|EXPR            repr(typing.get_type_hints(eval(EXPR))), sorted
                           by key
     hintsx|EXPR           the same with include_extras=True
+    sorted|EXPR           repr(sorted(eval(EXPR))), for a set
+    type|EXPR             repr(type(eval(EXPR)))
+    isinst|EXPR|EXPR      repr(isinstance(eval(EXPR), eval(EXPR)))
+    issub|EXPR|EXPR       repr(issubclass(eval(EXPR), eval(EXPR)))
 
-The expressions are evaluated in the module m of the first step.
+The expressions are evaluated in the module of the last module step
+that imported.
 Addresses in reprs are written 0x?. An error answers with its class name
 and str()."""
 
@@ -62,8 +67,7 @@ class Runner(netscript.Runner):
         sys.modules.pop(name, None)
         importlib.invalidate_caches()
         mod = importlib.import_module(name)
-        if self.ns is None:
-            self.ns = vars(mod)
+        self.ns = vars(mod)
         return ''
 
     def do_eval(self, expr):
@@ -84,6 +88,18 @@ class Runner(netscript.Runner):
     def do_hints(self, expr):
         h = typing.get_type_hints(self.ev(expr))
         return clean(repr(dict(sorted(h.items()))))
+
+    def do_sorted(self, expr):
+        return clean(repr(sorted(self.ev(expr))))
+
+    def do_type(self, expr):
+        return clean(repr(type(self.ev(expr))))
+
+    def do_isinst(self, a, b):
+        return repr(isinstance(self.ev(a), self.ev(b)))
+
+    def do_issub(self, a, b):
+        return repr(issubclass(self.ev(a), self.ev(b)))
 
     def do_hintsx(self, expr):
         h = typing.get_type_hints(self.ev(expr), include_extras=True)
@@ -170,6 +186,159 @@ class Fin:
 x: int = 1
 y: 'List[str]'
 UserId = typing.NewType('UserId', int)
+'''
+
+M2 = '''import typing
+from typing import (Annotated, Callable, ClassVar, Concatenate, Generic,
+                    NamedTuple, NotRequired, Optional, ParamSpec, Protocol,
+                    Required, TypedDict, TypeVar, overload,
+                    runtime_checkable)
+
+T = TypeVar('T')
+P = ParamSpec('P')
+PB = ParamSpec('PB', bound=int)
+
+
+class TD(TypedDict):
+    a: int
+    b: 'str'
+
+
+class TD2(TD, total=False):
+    c: float
+
+
+class TD3(TypedDict, total=False):
+    x: Required[int]
+    y: NotRequired[str]
+    z: int
+
+
+class TD4(TD3):
+    z: Required[int]
+    w: Annotated[NotRequired[int], 'm']
+
+
+class GTD(TypedDict, Generic[T]):
+    v: T
+
+
+TDF = TypedDict('TDF', {'k': int, 'v': 'str'})
+TDF2 = TypedDict('TDF2', {'k': int}, total=False)
+
+
+class NT(NamedTuple):
+    """An NT."""
+    x: int
+    y: str = 'a'
+
+    def method(self):
+        pass
+
+
+class NT0(NamedTuple):
+    pass
+
+
+NTF = NamedTuple('NTF', [('a', int), ('b', 'float')])
+NTK = NamedTuple('NTK', p=int)
+
+
+@runtime_checkable
+class RP(Protocol):
+    def m(self):
+        pass
+
+
+@runtime_checkable
+class RP2(Protocol):
+    a: int
+
+    def m(self):
+        pass
+
+
+class P0(Protocol):
+    def m(self):
+        pass
+
+
+@runtime_checkable
+class SubRP(RP, Protocol):
+    def n(self):
+        pass
+
+
+class Q:
+    def m(self):
+        pass
+
+
+class QN(Q):
+    def n(self):
+        pass
+
+
+class QA:
+    a = 1
+
+    def m(self):
+        pass
+
+
+class QNone:
+    m = None
+
+
+class R:
+    pass
+
+
+class Impl(RP):
+    pass
+
+
+@overload
+def ov(x: int) -> int:
+    ...
+
+
+@overload
+def ov(x: str) -> str:
+    ...
+
+
+def ov(x):
+    pass
+
+
+def nov(x):
+    pass
+
+
+class GP(Generic[P]):
+    pass
+
+
+class GTP(Generic[T, P]):
+    pass
+
+
+class OvC:
+    @overload
+    def m(self, x: int) -> int:
+        ...
+
+    @overload
+    def m(self, x: str) -> str:
+        ...
+
+    def m(self, x):
+        pass
+
+
+CP = Callable[P, int]
+CC = Callable[Concatenate[int, P], int]
 '''
 
 FORMS = [
@@ -290,11 +459,183 @@ def build():
               'typing.Protocol', 'Proto']:
         step('origin', e)
         step('args', e)
+    title('TypedDict')
+    step('module', 'm2', M2)
+    for c in ['TD', 'TD2', 'TD3', 'TD4', 'GTD', 'TDF', 'TDF2']:
+        step('sorted', c + '.__required_keys__')
+        step('sorted', c + '.__optional_keys__')
+        step('type', c + '.__required_keys__')
+        step('attr', c, '__annotations__')
+        step('attr', c, '__total__')
+        step('attr', c, '__mro__')
+        step('attr', c, '__orig_bases__')
+        step('type', c)
+        step('eval', 'typing.is_typeddict(%s)' % c)
+        step('hints', c)
+        step('hintsx', c)
+    for e in ['GTD.__parameters__', 'GTD[int]', 'TDF.__module__',
+              'TD(a=1, b="x")', 'TD()', 'TDF(k=2)', 'typing.is_typeddict(dict)',
+              'typing.is_typeddict(TD(a=1))', 'typing.TypedDict',
+              'Required[int]', 'NotRequired[int]', 'Required[int, str]',
+              'NotRequired[ClassVar[int]]', 'typing.Required',
+              'Required[Optional[int]]', 'TypedDict("E", {})',
+              'TypedDict("E", {}).__required_keys__',
+              'TypedDict("E", {"a": int}, b=str)',
+              'TypedDict("E", {"a": 1})']:
+        step('eval', e)
+    for e in ['Required[int]', 'NotRequired[Annotated[int, 1]]']:
+        step('origin', e)
+        step('args', e)
+    for a, b in [('{}', 'TD'), ('TD(a=1, b="x")', 'dict'), ('TD', 'type')]:
+        step('isinst', a, b)
+    for a, b in [('dict', 'TD'), ('TD', 'dict'), ('TD2', 'TD')]:
+        step('issub', a, b)
+    step('module', 'bad_td',
+         'from typing import TypedDict\n\n\n'
+         'class B(TypedDict, int):\n    pass\n')
+    title('NamedTuple')
+    for c in ['NT', 'NT0', 'NTF', 'NTK']:
+        for a in ['_fields', '_field_defaults', '__annotations__', '__doc__',
+                  '__mro__', '__orig_bases__', '__match_args__',
+                  '__module__', '__qualname__']:
+            step('attr', c, a)
+        step('type', c)
+        step('hints', c)
+    for e in ['NT(1)', 'NT(1, "b")', 'NT(x=2)', 'NT(y="c", x=3)', 'NT(1).x',
+              'NT(1).y', 'NT0()', 'NTF(1, 2)', 'NTK(p=5)', 'NT.method',
+              'NT.__new__', 'NT()', 'NT(1, 2, 3)', 'NT(1, x=2)', 'NT(z=1)',
+              'NT0(1)', 'NTF(1)', 'typing.NamedTuple("E", [("a", int)], b=int)',
+              'typing.NamedTuple("E", [("a", ClassVar[int])])',
+              'typing.NamedTuple("E")._fields',
+              'typing.NamedTuple("E", [("a", int), ("b", str)])(1, b="x")',
+              'typing.NamedTuple', 'NT(1)._asdict()', 'NT(1)._replace(y="z")',
+              'NT(1)._replace(w=1)', 'NT._make([4, "q"])', 'NT._make([4])',
+              'NT0._make([])', 'typing.NamedTuple("E", [("_a", int)])',
+              'typing.NamedTuple("E", [("a", int), ("a", str)])',
+              'typing.NamedTuple("E", [("def", int)])',
+              'typing.NamedTuple("E", [("1a", int)])',
+              'typing.NamedTuple("1E", [])']:
+        step('eval', e)
+    for a, b in [('NT(1)', 'tuple'), ('NT(1)', 'NT'), ('NT', 'type')]:
+        step('isinst', a, b)
+    step('issub', 'NT', 'tuple')
+    step('module', 'bad_nt1',
+         'from typing import NamedTuple\n\n\n'
+         'class B(NamedTuple):\n    x: int = 1\n    y: str\n')
+    step('module', 'bad_nt2',
+         'from typing import NamedTuple\n\n\n'
+         'class B(NamedTuple):\n    x: int\n    y: int = 2\n'
+         '    z: int = 3\n    w: int\n')
+    step('module', 'bad_nt3',
+         'from typing import NamedTuple\n\n\n'
+         'class B(NamedTuple):\n    x: int\n    _fields = 1\n')
+    step('module', 'bad_nt4',
+         'from typing import NamedTuple\n\n\n'
+         'class R:\n    pass\n\n\n'
+         'class B(NamedTuple, R):\n    pass\n')
+    title('runtime_checkable protocols')
+    for c in ['RP', 'RP2', 'SubRP', 'P0']:
+        step('sorted', c + '.__protocol_attrs__')
+        step('type', c + '.__protocol_attrs__')
+        step('attr', c, '_is_protocol')
+        step('attr', c, '_is_runtime_protocol')
+        step('attr', c, '__mro__')
+        step('type', c)
+    for c in ['RP', 'RP2', 'SubRP']:
+        step('sorted', c + '.__non_callable_proto_members__')
+    for c in ['Impl', 'typing.Protocol']:
+        step('attr', c, '_is_protocol')
+        step('attr', c, '__mro__')
+        step('type', c)
+    for a, b in [('Q()', 'RP'), ('R()', 'RP'), ('QN()', 'RP'),
+                 ('QN()', 'SubRP'), ('Q()', 'SubRP'), ('QA()', 'RP2'),
+                 ('Q()', 'RP2'), ('QNone()', 'RP'), ('Impl()', 'RP'),
+                 ('1', 'RP'), ('Q()', 'P0'), ('Q()', 'typing.Protocol'),
+                 ('Impl()', 'Impl'), ('Q()', 'Impl'), ('R()', '(int, RP)'),
+                 ('Q()', '(int, RP)')]:
+        step('isinst', a, b)
+    for a, b in [('Q', 'RP'), ('R', 'RP'), ('QN', 'SubRP'), ('Q', 'SubRP'),
+                 ('Impl', 'RP'), ('QNone', 'RP'), ('Q', 'RP2'), ('QA', 'RP2'),
+                 ('Q', 'P0'), ('1', 'RP'), ('Q', 'Impl'), ('Impl', 'Impl'),
+                 ('SubRP', 'RP'), ('Q', 'typing.Protocol'),
+                 ('RP', 'typing.Protocol')]:
+        step('issub', a, b)
+    for e in ['typing.runtime_checkable(R)', 'typing.runtime_checkable(Impl)',
+              'typing.runtime_checkable(P0)',
+              'P0._is_runtime_protocol']:
+        step('eval', e)
+    step('sorted', 'P0.__non_callable_proto_members__')
+    step('isinst', 'Q()', 'P0')
+    step('module', 'bad_p',
+         'from typing import Protocol\n\n\n'
+         'class R:\n    pass\n\n\n'
+         'class B(Protocol, R):\n    pass\n')
+    title('overload')
+    for e in ['ov', 'typing.get_overloads(ov)',
+              'typing.get_overloads(nov)', 'typing.get_overloads(OvC.m)',
+              'OvC.m', 'typing.overload(len)', 'typing.overload(nov)',
+              'typing.get_overloads(nov)', 'typing.get_overloads(len)',
+              'typing._overload_dummy', 'typing._overload_dummy(1)',
+              'typing.clear_overloads()', 'typing.get_overloads(ov)',
+              'typing.get_overloads(OvC.m)']:
+        step('eval', e)
+    title('ParamSpec and Concatenate')
+    for v in ['P', 'PB']:
+        step('eval', v)
+        step('type', v)
+        for a in ['__name__', '__bound__', '__covariant__',
+                  '__contravariant__', '__module__']:
+            step('attr', v, a)
+    for e in ['P.args', 'P.kwargs', 'P.args.__origin__',
+              'P.kwargs.__origin__', 'ParamSpec(1)',
+              'ParamSpec("X", covariant=True)',
+              'ParamSpec("X", contravariant=True)',
+              'ParamSpec("X", bound=int).__bound__',
+              'ParamSpec("X", bound=1)', 'ParamSpec()',
+              'ParamSpec("X", int)', 'ParamSpec("X", foo=1)',
+              'ParamSpec("X", covariant=True, contravariant=True)',
+              'ParamSpec("X", infer_variance=True, covariant=True)',
+              'ParamSpec("X", bound=None).__bound__',
+              'ParamSpec("X", infer_variance=True)',
+              'CP', 'CC', 'Concatenate[int, P]', 'Concatenate[int, str, P]',
+              'Concatenate[int, ...]', 'Concatenate[int]', 'Concatenate[()]',
+              'Concatenate[P, int]', 'Concatenate[1, P]',
+              'Concatenate[ClassVar[int], P]', 'Concatenate[P]',
+              'typing.Concatenate', 'Callable[[P], int]',
+              'Callable[P, T]', 'Callable[Concatenate[T, P], T]',
+              'Callable[P]', 'Generic[P]', 'Generic[T, P]', 'Generic[P, P]',
+              'GP[int]', 'GP[[int, str]]', 'GP[int, str]', 'GP[...]',
+              'GP[1]', 'GP[P]', 'GP[Concatenate[int, P]]', 'GP[[]]',
+              'GP[()]', 'GTP[int, [str]]', 'GTP[int, str, bool]',
+              'GTP[int, ...]', 'GTP[int]', 'GTP[int, P]',
+              'CP[[int, str]]', 'CP[int]', 'CP[...]', 'CP[int, str]',
+              'CP[[]]', 'CP[PB]', 'CC[[str]]', 'CC[...]', 'CC[str, bytes]',
+              'Callable[P, T][[int], str]', 'Callable[P, T][int, str]',
+              'Callable[Concatenate[T, P], T][int, [str]]',
+              'CP[Concatenate[str, P]]']:
+        step('eval', e)
+    for e in ['CP', 'CC', 'Concatenate[int, P]', 'GP[int]', 'GTP[int, [str]]',
+              'Callable[[P], int]', 'Concatenate[int, ...]', 'P.args', 'P']:
+        step('origin', e)
+        step('args', e)
+        step('attr', e, '__parameters__')
+    for c in ['GP', 'GTP']:
+        step('attr', c, '__parameters__')
+        step('attr', c, '__orig_bases__')
+    for a, b in [('P', 'P'), ('P.args', 'P.args'), ('P.args', 'P.kwargs'),
+                 ('CP', 'Callable[P, int]'), ('GP[int]', 'GP[[int]]'),
+                 ('Concatenate[int, P]', 'Concatenate[int, P]')]:
+        step('eq', a, b)
+    step('isinst', 'P', 'ParamSpec')
+    step('isinst', 'P.args', 'typing.ParamSpecArgs')
+    step('isinst', 'P.kwargs', 'typing.ParamSpecKwargs')
     return '\n'.join(out) + '\n'
 
 
 TYPING_DEFS = ('cast', 'assert_type', 'get_type_hints', 'get_origin',
-               'get_args', 'final')
+               'get_args', 'final', 'overload', 'get_overloads',
+               'clear_overloads', '_overload_dummy', 'runtime_checkable',
+               'is_typeddict', 'NamedTuple', 'TypedDict')
 
 
 def typing_source():
