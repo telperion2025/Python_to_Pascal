@@ -230,7 +230,7 @@ Total inventoried public module names: **212**.
 | `typing` | subset | solid | Typing | typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, NewType, get_origin/get_args/get_type_hints, plus a TExpr data model; no TypeVarTuple/Unpack/override; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `unicodedata` | RTL already | — | unicodedata | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
 | `unittest` | RTL already | — | FPCUnit | test framework; not Python unittest API | curated FPC RTL/FCL |
-| `urllib` | subset | solid | UrlParser | urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred | units/fpc + per-unit NOTICE/header |
+| `urllib` | subset | solid | UrlParser (+UrlRequest) | urllib.parse subset (split/parse/join/quote/qsl); urllib.request, error and response with every handler, against 464 CPython steps; no robotparser, no URLopener | units/fpc + per-unit NOTICE/header |
 | `uu` | out of scope | — | — | not currently targeted | curated scope |
 | `uuid` | RTL already | — | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |
 | `venv` | out of scope | — | — | not currently targeted | curated scope |

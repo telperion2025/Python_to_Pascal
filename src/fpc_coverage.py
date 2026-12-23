@@ -102,7 +102,7 @@ REPO_MODULES = {
     "html": ("Html", "subset", "escape/unescape full table; byte-counted candidate limit"),
     "html.parser": ("HtmlParser", "full", "HTMLParser transliterated from 3.12.13 (RAWTEXT/RCDATA, scripting, CDATA toggle, getpos); naive tree builder; see NOTICE"),
     "ipaddress": ("IpAddress", "subset", "addresses, networks, interfaces; lazy iter/hosts/subnets, indexing, address arithmetic, collapse/summarize; Hi/Lo ints; see NOTICE"),
-    "urllib": ("UrlParser", "subset", "urllib.parse subset only (split/parse/join/quote/qsl); request/error deferred"),
+    "urllib": ("UrlParser (+UrlRequest)", "subset", "urllib.parse subset (split/parse/join/quote/qsl); urllib.request, error and response with every handler, against 464 CPython steps; no robotparser, no URLopener"),
     "math": ("MathX", "subset", "full scope with documented BigNum/overload deviations"),
     "random": ("RandomX", "subset", "MT19937 bit-identical streams; int/str/bytes/float seeds; any-size getrandbits; generic sequences; no OS seeding/SystemRandom; see NOTICE"),
     "posixpath": ("OsPath", "subset", "pure path functions both flavours; host queries SysUtils-backed; documented gaps"),

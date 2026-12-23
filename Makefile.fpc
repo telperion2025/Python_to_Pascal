@@ -150,6 +150,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Traceback/Traceback \
     units/fpc/Typing/Typing \
     units/fpc/UrlParser/UrlParser \
+    units/fpc/UrlRequest/UrlRequest \
     units/fpc/Warnings/Warnings \
     units/fpc/WaveX/WaveX \
     units/fpc/Weakref/Weakref \
@@ -311,6 +312,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Traceback \
     -Fu./units/fpc/Typing \
     -Fu./units/fpc/UrlParser \
+    -Fu./units/fpc/UrlRequest \
     -Fu./units/fpc/Warnings \
     -Fu./units/fpc/WaveX \
     -Fu./units/fpc/Weakref \
