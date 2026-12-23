@@ -25,7 +25,7 @@ non-stdlib packages excluded. Review diffs when regenerating.
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
 | solid | 125 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 3 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| usable | 4 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -112,7 +112,7 @@ Total inventoried public module names: **212**.
 | `idlelib` | out of scope | — | — | not currently targeted | curated scope |
 | `imaplib` | subset | solid | Imaplib | IMAP4, IMAP4_SSL and STARTTLS over real sockets, every command, literals, UTF-8 mode, debug log | units/fpc + per-unit NOTICE/header |
 | `imghdr` | out of scope | — | — | not currently targeted | curated scope |
-| `importlib` | subset | usable | Importlib | the import system of Lib/importlib translated: specs, modules, loaders, finders, path hooks and caches, .pyc headers, LazyLoader, import_module, reload; running code needs the hooks ImportCompile and ImportExec; no metadata | units/fpc + per-unit NOTICE/header |
+| `importlib` | subset | usable | Importlib | the import system of Lib/importlib translated: specs, modules, loaders, finders, path hooks and caches, .pyc headers, LazyLoader, import_module, reload; running code needs the hooks ImportCompile and ImportExec | units/fpc + per-unit NOTICE/header |
 | `inspect` | subset | solid | Inspect | inspect.py translated over a model of Python objects built from module source: signature machinery, Parameter/Signature/BoundArguments, getfullargspec, getcallargs, predicates, getsource/getblock, getdoc, getmodule, get_annotations; 684 CPython steps; no frames, getmembers or getattr_static per NOTICE | units/fpc + per-unit NOTICE/header |
 | `io` | subset | solid | PyIO | translation of Modules/_io: FileIO, BytesIO, StringIO, Buffered*, TextIOWrapper, open(); 24185 CPython results; no WindowsConsoleIO | units/fpc + per-unit NOTICE/header |
 | `ipaddress` | subset | solid | IpAddress | addresses, networks, interfaces; lazy iter/hosts/subnets, indexing, address arithmetic, collapse/summarize; Hi/Lo ints; see NOTICE | units/fpc + per-unit NOTICE/header |

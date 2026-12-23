@@ -1495,6 +1495,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   the legacy functions; the loaders' get_resource_reader. 265/265 steps
   recorded by src/resources_goldens.py. usable: no files() without an
   anchor; simple.py is broken in 3.12.13 and not ported.
+- **ImportlibMetadata** (2026-12-23): importlib.metadata translated from
+  CPython 3.12.13: distributions found on sys.path (dist-info, egg-info,
+  eggs, archives) through MetadataPathFinder, their metadata (Email unit),
+  version, entry points (with load), files (RECORD via Csv,
+  installed-files.txt, SOURCES.txt), requires and
+  packages_distributions. 195/195 steps recorded by
+  src/metadata_goldens.py. usable: keyword arguments become arrays.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

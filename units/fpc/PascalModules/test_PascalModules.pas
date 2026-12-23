@@ -86,7 +86,7 @@ begin
   CheckStr('<module ''html.parser'' (built-in)>', M.Repr, 'html.parser');
   CheckStr('ElemTree', PortedModuleUnit('xml'), 'xml unit');
   CheckStr('', PortedModuleUnit('nosuch'), 'no unit');
-  CheckInt(128, Length(PORTED_MODULES), 'ported modules');
+  CheckInt(129, Length(PORTED_MODULES), 'ported modules');
   Names := BuiltinModuleNames;
   Found := False;
   for I := 0 to High(Names) do
