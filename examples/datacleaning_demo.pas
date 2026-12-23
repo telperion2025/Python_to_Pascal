@@ -36,13 +36,14 @@ const
 procedure Show(const Title: string; const T: TTable);
 begin
   WriteLn(Title);
-  WriteLn(TableToText(T));
+  WriteLn(TablesText.TableToText(T));
 end;
 
 function IsColdAndWet(const T: TTable; Row: Integer): string;
 begin
   Result := 'no';
-  if (TableGet(T, Row, 'temp') < 5.0) and (TableGet(T, Row, 'rain') > 1.0) then
+  if (Tables.TableGet(T, Row, 'temp') < 5.0) and
+    (Tables.TableGet(T, Row, 'rain') > 1.0) then
     Result := 'yes';
 end;
 
@@ -52,37 +53,37 @@ var
   Outliers: TTableMask;
 begin
   { pd.read_csv(..., parse_dates=['Date']) }
-  T := TableFromCsv(Readings);
-  TableToDates(T, 'Date');
-  Show('As read, df.info():', TableInfo(T));
-  Show('df.isnull().sum():', TableMissingCounts(T));
+  T := TablesText.TableFromCsv(Readings);
+  TablesText.TableToDates(T, 'Date');
+  Show('As read, df.info():', TablesText.TableInfo(T));
+  Show('df.isnull().sum():', Tables.TableMissingCounts(T));
 
   { df.columns = df.columns.str.lower(); df.drop_duplicates() }
-  TableRenameWith(T, @LowerCase);
-  T := TableDropDuplicates(T, []);
+  Tables.TableRenameWith(T, @LowerCase);
+  T := Tables.TableDropDuplicates(T, []);
 
   { df.station.str.strip().str.lower() }
-  TableTextStrip(T, 'station', 'station');
-  TableTextLower(T, 'station', 'station');
+  TablesText.TableTextStrip(T, 'station', 'station');
+  TablesText.TableTextLower(T, 'station', 'station');
   { pd.to_numeric(df.temp, errors='coerce') }
-  TableToNumeric(T, 'temp', True);
+  Tables.TableToNumeric(T, 'temp', True);
 
   { more than two interquartile ranges from the median: missing }
-  Spread := TableColumnQuantile(T, 'temp', 0.75) -
-    TableColumnQuantile(T, 'temp', 0.25);
-  Middle := TableColumnMedian(T, 'temp');
-  Outliers := MaskNot(TableBetween(T, 'temp', Middle - 2.0 * Spread,
-    Middle + 2.0 * Spread));
-  Outliers := MaskAnd(Outliers, TableNotNull(T, 'temp'));
-  Show('Outliers, df.loc[mask]:', TableFilterRows(T, Outliers));
-  TableSetMissingWhere(T, Outliers, 'temp');
+  Spread := Tables.TableColumnQuantile(T, 'temp', 0.75) -
+    Tables.TableColumnQuantile(T, 'temp', 0.25);
+  Middle := Tables.TableColumnMedian(T, 'temp');
+  Outliers := Tables.MaskNot(Tables.TableBetween(T, 'temp',
+    Middle - 2.0 * Spread, Middle + 2.0 * Spread));
+  Outliers := Tables.MaskAnd(Outliers, Tables.TableNotNull(T, 'temp'));
+  Show('Outliers, df.loc[mask]:', Tables.TableFilterRows(T, Outliers));
+  Tables.TableSetMissingWhere(T, Outliers, 'temp');
 
   { df.temp.fillna(df.groupby('station').temp.transform('mean')) }
-  TableGroupTransform(T, 'mean', ['station'], 'temp', gaMean);
-  TableFillMissingFrom(T, 'temp', 'mean');
-  TableDropColumn(T, 'mean');
-  TableFillMissing(T, 'rain', 0.0);
-  TableApplyText(T, 'coldwet', @IsColdAndWet);
+  Tables.TableGroupTransform(T, 'mean', ['station'], 'temp', gaMean);
+  Tables.TableFillMissingFrom(T, 'temp', 'mean');
+  Tables.TableDropColumn(T, 'mean');
+  Tables.TableFillMissing(T, 'rain', 0.0);
+  Tables.TableApplyText(T, 'coldwet', @IsColdAndWet);
   Show('Cleaned:', T);
 end;
 
@@ -91,20 +92,20 @@ var
   Specs: TTableAggs;
   Monthly: TTable;
 begin
-  Show('df.describe():', TableDescribe(T));
-  Show('df.status.value_counts():', TableValueCounts(T, 'status'));
+  Show('df.describe():', Tables.TableDescribe(T));
+  Show('df.status.value_counts():', Tables.TableValueCounts(T, 'status'));
 
   { df.groupby(['month', 'station']).agg(dict) }
-  Monthly := TableCopy(T);
-  TableAddDatePart(Monthly, 'month', 'date', dpMonth);
+  Monthly := Tables.TableCopy(T);
+  Tables.TableAddDatePart(Monthly, 'month', 'date', dpMonth);
   Specs := nil;
-  TableAggAdd(Specs, 'temp', gaMean, 'temp');
-  TableAggAdd(Specs, 'rain', gaSum, 'rain');
-  TableAggAdd(Specs, 'id', gaCount, 'days');
+  Tables.TableAggAdd(Specs, 'temp', gaMean, 'temp');
+  Tables.TableAggAdd(Specs, 'rain', gaSum, 'rain');
+  Tables.TableAggAdd(Specs, 'id', gaCount, 'days');
   Show('By month and station:',
-    TableGroupAggList(Monthly, ['month', 'station'], Specs));
+    Tables.TableGroupAggList(Monthly, ['month', 'station'], Specs));
   Show('df.pivot_table(...):',
-    TablePivotTable(Monthly, ['station'], 'month', 'rain', gaSum));
+    Tables.TablePivotTable(Monthly, ['station'], 'month', 'rain', gaSum));
 end;
 
 procedure Combine(const T: TTable);
@@ -112,13 +113,13 @@ var
   Options: TTableCsvOptions;
   Places, Sizes: TTable;
 begin
-  Options := TableCsvOptions;
+  Options := TablesText.TableCsvOptions;
   Options.Delimiter := ';';
-  Places := TableFromCsv(Stations, Options);
+  Places := TablesText.TableFromCsv(Stations, Options);
   { pd.to_datetime(df.opened, format='%d %B %Y', errors='coerce') }
-  TableToDates(Places, 'opened', '%d %B %Y', True);
-  Sizes := TableGroupSize(T, ['station']);
-  Places := TableMerge(Sizes, Places, ['station'],
+  TablesText.TableToDates(Places, 'opened', '%d %B %Y', True);
+  Sizes := Tables.TableGroupSize(T, ['station']);
+  Places := Tables.TableMerge(Sizes, Places, ['station'],
     jkOuter, True);
   Show('pd.merge(..., how=''outer'', indicator=True):', Places);
 end;
@@ -130,9 +131,9 @@ begin
   CleanReadings(T);
   Summarise(T);
   Combine(T);
-  T := TableFromCsv(Wages);
+  T := TablesText.TableFromCsv(Wages);
   Show('pd.wide_to_long(...):',
-    TableWideToLong(T, ['wage', 'job'], ['person'], 'year'));
+    Tables.TableWideToLong(T, ['wage', 'job'], ['person'], 'year'));
   WriteLn('df.to_csv(index=False):');
-  Write(TableToCsv(T));
+  Write(TablesText.TableToCsv(T));
 end.

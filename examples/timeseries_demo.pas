@@ -29,16 +29,16 @@ const
 procedure Show(const Title: string; const T: TTable);
 begin
   WriteLn(Title);
-  WriteLn(TableToText(T));
+  WriteLn(TablesText.TableToText(T));
 end;
 
 function ReadTable(const Text, DateCol: string): TTable;
 var
   Options: TTableCsvOptions;
 begin
-  Options := TableCsvOptions;
+  Options := TablesText.TableCsvOptions;
   Options.ParseDates := [DateCol];
-  Result := TableFromCsv(Text, Options);
+  Result := TablesText.TableFromCsv(Text, Options);
 end;
 
 procedure ShowReturns(T: TTable);
@@ -46,16 +46,16 @@ var
   Window: TTableWindow;
 begin
   { df.groupby('symbol').close.pct_change() }
-  TablePctChange(T, 'return', 'close', 1, ['symbol']);
+  TablesTime.TablePctChange(T, 'return', 'close', 1, ['symbol']);
   { ....rolling(3).mean() }
-  Window := TableWindow(3);
+  Window := TablesTime.TableWindow(3);
   Window.Keys := ['symbol'];
-  TableRolling(T, 'average', 'close', Window, gaMean);
+  TablesTime.TableRolling(T, 'average', 'close', Window, gaMean);
   { close / close.cummax() - 1 }
-  TableCumulate(T, 'peak', 'close', cuMax, ['symbol']);
-  TableAddComputedColumn(T, 'share', 'close', 'peak', toDiv);
-  TableAddScaledColumn(T, 'drawdown', 'share', toSub, 1.0);
-  TableDropColumns(T, ['peak', 'share']);
+  TablesTime.TableCumulate(T, 'peak', 'close', cuMax, ['symbol']);
+  Tables.TableAddComputedColumn(T, 'share', 'close', 'peak', toDiv);
+  Tables.TableAddScaledColumn(T, 'drawdown', 'share', toSub, 1.0);
+  Tables.TableDropColumns(T, ['peak', 'share']);
   Show('Returns, moving average, fall from the peak:', T);
 end;
 
@@ -64,12 +64,13 @@ var
   One, Days: TTable;
 begin
   Show('.resample(''W-FRI'').ohlc() for each symbol:',
-    TableResampleOhlc(T, 'date', 'close', 'W-FRI', ['symbol']));
+    TablesTime.TableResampleOhlc(T, 'date', 'close', 'W-FRI', ['symbol']));
   { every business day, with the missing Monday filled in }
-  One := TableFilterRows(T, TableWhere(T, 'symbol', tcEqual, 'AAA'));
-  Days := TableAsFreq(One, 'date', 'B', []);
-  TableInterpolate(Days, 'filled', 'close', inLinear, []);
-  TableShift(Days, 'lag 2', 'filled', 2, []);
+  One := Tables.TableFilterRows(T,
+    Tables.TableWhere(T, 'symbol', tcEqual, 'AAA'));
+  Days := TablesTime.TableAsFreq(One, 'date', 'B', []);
+  TablesTime.TableInterpolate(Days, 'filled', 'close', inLinear, []);
+  TablesTime.TableShift(Days, 'lag 2', 'filled', 2, []);
   Show('.asfreq(''B''), .interpolate(), .shift(2):', Days);
 end;
 
@@ -80,10 +81,10 @@ begin
   T := ReadTable(Prices, 'date');
   ShowReturns(T);
   ShowCalendar(T);
-  TableRenameColumn(T, 'date', 'time');
+  Tables.TableRenameColumn(T, 'date', 'time');
   Orders := ReadTable(Trades, 'time');
   Show('pd.merge_asof(trades, prices, on=''time'', by=''symbol''):',
-    TableMergeAsOf(Orders, T, 'time', ['symbol']));
+    TablesTime.TableMergeAsOf(Orders, T, 'time', ['symbol']));
   Show('pd.date_range(''2024-01-31'', periods=4, freq=''ME''):',
-    TableDateRange('month', '2024-01-31', 4, 'ME'));
+    TablesTime.TableDateRange('month', '2024-01-31', 4, 'ME'));
 end.

@@ -22,11 +22,11 @@ begin
     'limits:' + #10 +
     '  ratio: 1.5' + #10 +
     '  enabled: true' + #10;
-  V := ParseYaml(Text);
-  if YMapGet(V, 'app', Got) then
+  V := YamlX.ParseYaml(Text);
+  if YamlX.YMapGet(V, 'app', Got) then
     WriteLn('app = ', Got.S);
-  if YMapGet(V, 'replicas', Got) then
+  if YamlX.YMapGet(V, 'replicas', Got) then
     WriteLn('replicas = ', Got.I);
   WriteLn('--- canonical dump ---');
-  Write(DumpYaml(V));
+  Write(YamlX.DumpYaml(V));
 end.

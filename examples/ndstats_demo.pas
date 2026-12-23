@@ -17,19 +17,19 @@ var
     9, 10, 11, 12);
 
 begin
-  A := NDArrayFromFlat(Data, [3, 4]);
-  RowMeans := NDArrayMeanAxis(A, 1);
-  WriteLn('shape: ', NDArrayShapeDim(A, 0), 'x',
-    NDArrayShapeDim(A, 1));
-  WriteLn('sum: ', Json.PythonFloatRepr(NDArraySumAll(A)));
-  WriteLn('mean: ', Json.PythonFloatRepr(NDArrayMeanAll(A)));
+  A := NDArray.NDArrayFromFlat(Data, [3, 4]);
+  RowMeans := NDArray.NDArrayMeanAxis(A, 1);
+  WriteLn('shape: ', NDArray.NDArrayShapeDim(A, 0), 'x',
+    NDArray.NDArrayShapeDim(A, 1));
+  WriteLn('sum: ', Json.PythonFloatRepr(NDArray.NDArraySumAll(A)));
+  WriteLn('mean: ', Json.PythonFloatRepr(NDArray.NDArrayMeanAll(A)));
   WriteLn('row means: ',
-    Json.PythonFloatRepr(NDArrayGet(RowMeans, [0])), ', ',
-    Json.PythonFloatRepr(NDArrayGet(RowMeans, [1])), ', ',
-    Json.PythonFloatRepr(NDArrayGet(RowMeans, [2])));
-  WriteLn('Statistics.Mean: ', Json.PythonFloatRepr(Mean(Data)));
+    Json.PythonFloatRepr(NDArray.NDArrayGet(RowMeans, [0])), ', ',
+    Json.PythonFloatRepr(NDArray.NDArrayGet(RowMeans, [1])), ', ',
+    Json.PythonFloatRepr(NDArray.NDArrayGet(RowMeans, [2])));
+  WriteLn('Statistics.Mean: ', Json.PythonFloatRepr(Statistics.Mean(Data)));
   WriteLn('Statistics.Median: ',
-    Json.PythonFloatRepr(Median(Data)));
+    Json.PythonFloatRepr(Statistics.Median(Data)));
   WriteLn('Statistics.Variance: ',
-    Json.PythonFloatRepr(Variance(Data)));
+    Json.PythonFloatRepr(Statistics.Variance(Data)));
 end.
