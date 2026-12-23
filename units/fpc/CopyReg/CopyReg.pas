@@ -17,8 +17,8 @@ unit CopyReg;
   object.__getstate__'s default (CrObjectGetState) and object.__new__'s
   checks of excess arguments and non-types. Deviations:
   - the model's dispatch_table is kept here (CrDispatchGet): the
-    module's dispatch_table stays {} (the value model has no dict
-    with class keys);
+    module's dispatch_table stays the empty dict (the value model has
+    no dict with class keys);
   - pickle(complex, pickle_complex, complex), _HEAPTYPE and _new_type
     are set after the source runs (the model runs no calls of Python
     functions and no 1<<9); pickle_union is not registered (no class
