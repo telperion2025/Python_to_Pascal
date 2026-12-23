@@ -1,0 +1,1807 @@
+{ ---- the object model: a translation of Lib/typing.py over PyObjects ----
+
+  Included by Typing.pas. The forms are TPyObj of the kind okTyping:
+  TypingForm is the class of typing.py they are, Name their _name, Func
+  their __origin__, Items their __args__, Params their __parameters__,
+  Metadata an Annotated's __metadata__, ArgCount a _SpecialGenericAlias's
+  _nparams, Text their repr. types.GenericAlias is okGenericAlias and
+  types.UnionType okUnion, with the same fields. }
+
+{$I typing_source.inc}
+
+const
+  TF_SPECIAL = 'special';              { _SpecialForm }
+  TF_SPECIAL_GENERIC = 'specialgeneric'; { _SpecialGenericAlias }
+  TF_GENERIC = 'generic';              { _GenericAlias }
+  TF_UNION = 'union';                  { _UnionGenericAlias }
+  TF_CALLABLE = 'callable';            { _CallableGenericAlias }
+  TF_LITERAL = 'literal';              { _LiteralGenericAlias }
+  TF_ANNOTATED = 'annotated';          { _AnnotatedAlias }
+  TF_GA = 'ga';                        { types.GenericAlias }
+  TF_UNIONTYPE = 'uniontype';          { types.UnionType }
+
+var
+  TyMod: TPyObj = nil;
+  TyGeneration: Integer = -1;
+  GenericCls, ProtocolCls, TypeVarCls, ForwardRefCls, AnnotatedCls,
+    NewTypeCls: TPyObj;
+  AnyForm, UnionForm, OptionalForm, ClassVarForm, FinalForm, LiteralForm,
+    NoReturnForm, NeverForm, SelfForm, LiteralStringForm, TypeAliasForm,
+    TypeGuardForm: TPyObj;
+  CallableAbc: TPyObj;
+  UnionTypeCls: TPyObj;
+
+function TyTypeErr(const Msg: string): EPyTypeError;
+begin
+  Result := EPyTypeError.Create(Msg);
+end;
+
+function TyModelErr(const Msg: string): EPyObjectsError;
+begin
+  Result := EPyObjectsError.Create(Msg);
+end;
+
+procedure TyEnsure;
+begin
+  if (TyMod = nil) or (TyGeneration <> PyObjectsGeneration) then
+    PyModule('typing');
+end;
+
+function TypingModule: TPyObj;
+begin
+  TyEnsure;
+  Result := TyMod;
+end;
+
+function NoneTypeCls: TPyObj;
+begin
+  Result := PyTypeOf(PyNone);
+end;
+
+function IsEllipsis(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okData) and (O.Value.Kind = jkObject) and
+    (JGet(O.Value, '_lit').StringValue = 'ellipsis');
+end;
+
+function EllipsisObj: TPyObj;
+begin
+  Result := PyEval('...');
+end;
+
+function IsTypeVar(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okInstance) and (O.Cls = TypeVarCls);
+end;
+
+function IsForwardRef(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okInstance) and (O.Cls = ForwardRefCls);
+end;
+
+{ isinstance(O, _GenericAlias) (and its subclasses) }
+function IsGenericAliasT(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okTyping) and ((O.TypingForm = TF_GENERIC) or
+    (O.TypingForm = TF_UNION) or (O.TypingForm = TF_CALLABLE) or
+    (O.TypingForm = TF_LITERAL) or (O.TypingForm = TF_ANNOTATED));
+end;
+
+{ isinstance(O, _BaseGenericAlias) }
+function IsBaseGenericAlias(O: TPyObj): Boolean;
+begin
+  Result := IsGenericAliasT(O) or ((O.Kind = okTyping) and
+    (O.TypingForm = TF_SPECIAL_GENERIC));
+end;
+
+function IsGA(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okGenericAlias) and (O.TypingForm = TF_GA);
+end;
+
+function IsUnionType(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okUnion) and (O.TypingForm = TF_UNIONTYPE);
+end;
+
+function IsSpecialForm(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okTyping) and (O.TypingForm = TF_SPECIAL);
+end;
+
+function DataItems(O: TPyObj): TPyObjArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to High(O.Value.Items) do
+    AddObj(Result, PyData(O.Value.Items[I]));
+end;
+
+{ a tuple (of the model or of the value model) }
+function IsTupleObj(O: TPyObj): Boolean;
+begin
+  Result := ((O.Kind = okTuple) and not O.IsList) or
+    ((O.Kind = okData) and IsPyTuple(O.Value));
+end;
+
+function IsListObj(O: TPyObj): Boolean;
+begin
+  Result := ((O.Kind = okTuple) and O.IsList) or
+    ((O.Kind = okData) and (O.Value.Kind = jkArray) and
+    not IsPyTuple(O.Value));
+end;
+
+function SeqItems(O: TPyObj): TPyObjArray;
+begin
+  if O.Kind = okTuple then
+    Result := Copy(O.Items)
+  else
+    Result := DataItems(O);
+end;
+
+function StrOf(O: TPyObj): string;
+begin
+  Result := PyRepr(O);
+  if IsStrObj(O) then
+    Result := O.Value.StringValue;
+end;
+
+{ ---- equality ---- }
+
+function TyEq(A, B: TPyObj): Boolean; forward;
+
+function SeqEq(const A, B: TPyObjArray): Boolean;
+var
+  I: Integer;
+begin
+  if Length(A) <> Length(B) then
+    Exit(False);
+  for I := 0 to High(A) do
+    if not TyEq(A[I], B[I]) then
+      Exit(False);
+  Result := True;
+end;
+
+function InEq(const A: TPyObjArray; O: TPyObj): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(A) do
+    if TyEq(A[I], O) then
+      Exit(True);
+  Result := False;
+end;
+
+{ set(A) == set(B) }
+function SetEq(const A, B: TPyObjArray): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(A) do
+    if not InEq(B, A[I]) then
+      Exit(False);
+  for I := 0 to High(B) do
+    if not InEq(A, B[I]) then
+      Exit(False);
+  Result := True;
+end;
+
+function DataNumber(const V: TJsonValue; out N: Double): Boolean;
+begin
+  Result := True;
+  if V.Kind = jkNumber then
+    N := V.NumberValue
+  else if V.Kind = jkBool then
+    N := Ord(V.BoolValue)
+  else
+    Result := False;
+end;
+
+function DataEq(const A, B: TJsonValue): Boolean;
+var
+  X, Y: Double;
+  I: Integer;
+begin
+  if DataNumber(A, X) and DataNumber(B, Y) then
+    Exit(X = Y);
+  if A.Kind <> B.Kind then
+    Exit(False);
+  case A.Kind of
+    jkNull: Exit(True);
+    jkString: Exit(A.StringValue = B.StringValue);
+    jkArray:
+      begin
+        if (IsPyTuple(A) <> IsPyTuple(B)) or
+          (Length(A.Items) <> Length(B.Items)) then
+          Exit(False);
+        for I := 0 to High(A.Items) do
+          if not DataEq(A.Items[I], B.Items[I]) then
+            Exit(False);
+        Exit(True);
+      end;
+  end;
+  Result := JsonDump(A) = JsonDump(B);
+end;
+
+{ the (value, type) pairs of Literal's arguments }
+function ValueTypeEq(A, B: TPyObj): Boolean;
+begin
+  Result := (PyTypeOf(A) = PyTypeOf(B)) and TyEq(A, B);
+end;
+
+function LiteralSetEq(const A, B: TPyObjArray): Boolean;
+var
+  I, J: Integer;
+  Found: Boolean;
+begin
+  for I := 0 to High(A) do
+  begin
+    Found := False;
+    for J := 0 to High(B) do
+      if ValueTypeEq(A[I], B[J]) then
+        Found := True;
+    if not Found then
+      Exit(False);
+  end;
+  for J := 0 to High(B) do
+  begin
+    Found := False;
+    for I := 0 to High(A) do
+      if ValueTypeEq(A[I], B[J]) then
+        Found := True;
+    if not Found then
+      Exit(False);
+  end;
+  Result := True;
+end;
+
+{ A.__eq__(B): 1 true, 0 false, -1 NotImplemented }
+function EqMethod(A, B: TPyObj): Integer;
+begin
+  Result := -1;
+  if A.Kind = okData then
+  begin
+    if B.Kind = okData then
+      Result := Ord(DataEq(A.Value, B.Value));
+    Exit;
+  end;
+  if A.Kind = okTuple then
+  begin
+    if (B.Kind = okTuple) and (A.IsList = B.IsList) then
+      Result := Ord(SeqEq(A.Items, B.Items));
+    Exit;
+  end;
+  if A.Kind = okTyping then
+  begin
+    if A.TypingForm = TF_UNION then
+    begin
+      if ((B.Kind = okTyping) and (B.TypingForm = TF_UNION)) or
+        IsUnionType(B) then
+        Result := Ord(SetEq(A.Items, B.Items));
+    end
+    else if A.TypingForm = TF_LITERAL then
+    begin
+      if (B.Kind = okTyping) and (B.TypingForm = TF_LITERAL) then
+        Result := Ord(LiteralSetEq(A.Items, B.Items));
+    end
+    else if A.TypingForm = TF_ANNOTATED then
+    begin
+      if (B.Kind = okTyping) and (B.TypingForm = TF_ANNOTATED) then
+        Result := Ord(TyEq(A.Func, B.Func) and SeqEq(A.Metadata, B.Metadata));
+    end
+    else if IsGenericAliasT(A) then
+    begin
+      if IsGenericAliasT(B) then
+        Result := Ord(TyEq(A.Func, B.Func) and SeqEq(A.Items, B.Items));
+    end
+    else if A.TypingForm = TF_SPECIAL_GENERIC then
+    begin
+      if (B.Kind = okTyping) and (B.TypingForm = TF_SPECIAL_GENERIC) then
+        Result := Ord((A.Func = B.Func) and (A.Name = B.Name));
+    end;
+    Exit;
+  end;
+  if IsGA(A) then
+  begin
+    if IsGA(B) then
+      Result := Ord(TyEq(A.Func, B.Func) and SeqEq(A.Items, B.Items));
+    Exit;
+  end;
+  if IsUnionType(A) then
+  begin
+    if IsUnionType(B) then
+      Result := Ord(SetEq(A.Items, B.Items));
+    Exit;
+  end;
+  if IsForwardRef(A) and IsForwardRef(B) then
+    Result := Ord(TyEq(PyGetAttr(A, '__forward_arg__'),
+      PyGetAttr(B, '__forward_arg__')) and
+      TyEq(PyGetAttr(A, '__forward_module__'),
+      PyGetAttr(B, '__forward_module__')));
+end;
+
+{ A == B }
+function TyEq(A, B: TPyObj): Boolean;
+var
+  R: Integer;
+begin
+  if A = B then
+    Exit(True);
+  R := EqMethod(A, B);
+  if R < 0 then
+    R := EqMethod(B, A);
+  if R < 0 then
+    Result := False
+  else
+    Result := R = 1;
+end;
+
+{ ---- repr ---- }
+
+function TyTypeRepr(O: TPyObj): string;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  { _type_repr }
+  if O.Kind = okClass then
+  begin
+    if O.ModuleName = 'builtins' then
+      Exit(O.QualName);
+    Exit(O.ModuleName + '.' + O.QualName);
+  end;
+  if IsEllipsis(O) then
+    Exit('...');
+  if O.Kind = okFunction then
+    Exit(O.Name);
+  if IsTupleObj(O) then
+  begin
+    Parts := nil;
+    for I := 0 to High(SeqItems(O)) do
+      AddStr(Parts, TyTypeRepr(SeqItems(O)[I]));
+    Exit('[' + JoinStr(Parts, ', ') + ']');
+  end;
+  Result := PyRepr(O);
+end;
+
+function ArgsRepr(const Args: TPyObjArray): string;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  if Length(Args) = 0 then
+    Exit('()');
+  Parts := nil;
+  for I := 0 to High(Args) do
+    AddStr(Parts, TyTypeRepr(Args[I]));
+  Result := JoinStr(Parts, ', ');
+end;
+
+{ _GenericAlias.__repr__ and those of its subclasses }
+function AliasRepr(O: TPyObj): string;
+var
+  Name: string;
+  Parts: TStringArray;
+  I: Integer;
+begin
+  if O.TypingForm = TF_UNION then
+    if Length(O.Items) = 2 then
+    begin
+      if O.Items[0] = NoneTypeCls then
+        Exit('typing.Optional[' + TyTypeRepr(O.Items[1]) + ']')
+      else if O.Items[1] = NoneTypeCls then
+        Exit('typing.Optional[' + TyTypeRepr(O.Items[0]) + ']');
+    end;
+  if O.TypingForm = TF_ANNOTATED then
+  begin
+    Parts := nil;
+    for I := 0 to High(O.Metadata) do
+      AddStr(Parts, PyRepr(O.Metadata[I]));
+    Exit('typing.Annotated[' + TyTypeRepr(O.Func) + ', ' +
+      JoinStr(Parts, ', ') + ']');
+  end;
+  if (O.TypingForm = TF_CALLABLE) and not ((Length(O.Items) = 2) and
+    (IsEllipsis(O.Items[0]))) then
+  begin
+    Parts := nil;
+    for I := 0 to High(O.Items) - 1 do
+      AddStr(Parts, TyTypeRepr(O.Items[I]));
+    Exit('typing.Callable[[' + JoinStr(Parts, ', ') + '], ' +
+      TyTypeRepr(O.Items[High(O.Items)]) + ']');
+  end;
+  if O.Name <> '' then
+    Name := 'typing.' + O.Name
+  else
+    Name := TyTypeRepr(O.Func);
+  Result := Name + '[' + ArgsRepr(O.Items) + ']';
+end;
+
+{ ga_repr of Objects/genericaliasobject.c }
+function GaItemRepr(O: TPyObj): string;
+begin
+  if IsEllipsis(O) then
+    Exit('...');
+  if (O.TypingForm <> '') and (O.Func <> nil) then
+    Exit(PyRepr(O));
+  if O.Kind = okClass then
+  begin
+    if O.ModuleName = 'builtins' then
+      Exit(O.QualName);
+    Exit(O.ModuleName + '.' + O.QualName);
+  end;
+  Result := PyRepr(O);
+end;
+
+function GaRepr(O: TPyObj): string;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  Parts := nil;
+  for I := 0 to High(O.Items) do
+    AddStr(Parts, GaItemRepr(O.Items[I]));
+  if Length(O.Items) = 0 then
+    Result := GaItemRepr(O.Func) + '[()]'
+  else
+    Result := GaItemRepr(O.Func) + '[' + JoinStr(Parts, ', ') + ']';
+end;
+
+{ union_repr of Objects/unionobject.c }
+function UnionTypeRepr(O: TPyObj): string;
+var
+  Parts: TStringArray;
+  I: Integer;
+begin
+  Parts := nil;
+  for I := 0 to High(O.Items) do
+    if O.Items[I] = NoneTypeCls then
+      AddStr(Parts, 'None')
+    else
+      AddStr(Parts, GaItemRepr(O.Items[I]));
+  Result := JoinStr(Parts, ' | ');
+end;
+
+{ ---- parameters ---- }
+
+{ _collect_parameters }
+function CollectParameters(const Args: TPyObjArray): TPyObjArray;
+var
+  T, X, C: TPyObj;
+begin
+  Result := nil;
+  for T in Args do
+  begin
+    if T.Kind = okClass then
+      { We don't want __parameters__ descriptor of a bare Python class. }
+      Continue;
+    if IsTupleObj(T) or IsListObj(T) then
+    begin
+      for X in SeqItems(T) do
+        for C in CollectParameters(TPyObjArray.Create(X)) do
+          if not InObjs(Result, C) then
+            AddObj(Result, C);
+    end
+    else if IsTypeVar(T) then
+    begin
+      if not InObjs(Result, T) then
+        AddObj(Result, T);
+    end
+    else if T.TypingForm <> '' then
+      for X in T.Params do
+        if not InObjs(Result, X) then
+          AddObj(Result, X);
+  end;
+end;
+
+{ ---- making the forms ---- }
+
+function NewForm(const Form, Name: string; Origin: TPyObj;
+  const Args: TPyObjArray): TPyObj;
+begin
+  Result := NewObj(okTyping);
+  Result.TypingForm := Form;
+  Result.Name := Name;
+  Result.ModuleName := 'typing';
+  Result.Func := Origin;
+  Result.Items := Copy(Args);
+  Result.Params := CollectParameters(Args);
+  { if not name: self.__module__ = origin.__module__ }
+  if (Name = '') and (Origin <> nil) and (Origin.Kind = okClass) then
+    Result.ModuleName := Origin.ModuleName;
+  Result.Text := AliasRepr(Result);
+end;
+
+{ _GenericAlias(origin, args, name=...) }
+function GenericAliasNew(Origin: TPyObj; const Args: TPyObjArray;
+  const Name: string; const Form: string = TF_GENERIC): TPyObj;
+begin
+  Result := NewForm(Form, Name, Origin, Args);
+end;
+
+function AnnotatedNew(Origin: TPyObj; const Metadata: TPyObjArray): TPyObj;
+var
+  M: TPyObjArray;
+begin
+  M := Copy(Metadata);
+  if (Origin.Kind = okTyping) and (Origin.TypingForm = TF_ANNOTATED) then
+  begin
+    M := Concat(Origin.Metadata, M);
+    Origin := Origin.Func;
+  end;
+  Result := NewObj(okTyping);
+  Result.TypingForm := TF_ANNOTATED;
+  Result.Name := 'Annotated';
+  Result.ModuleName := 'typing';
+  Result.Func := Origin;
+  Result.Items := TPyObjArray.Create(Origin);
+  Result.Params := CollectParameters(Result.Items);
+  Result.Metadata := M;
+  Result.Text := AliasRepr(Result);
+end;
+
+function GANew(Origin: TPyObj; const Args: TPyObjArray): TPyObj;
+begin
+  Result := NewObj(okGenericAlias);
+  Result.TypingForm := TF_GA;
+  Result.ModuleName := 'types';
+  Result.Func := Origin;
+  Result.Items := Copy(Args);
+  Result.Params := CollectParameters(Args);
+  Result.Text := GaRepr(Result);
+end;
+
+function UnionTypeNew(const Args: TPyObjArray): TPyObj;
+begin
+  Result := NewObj(okUnion);
+  Result.TypingForm := TF_UNIONTYPE;
+  Result.ModuleName := 'types';
+  Result.Items := Copy(Args);
+  Result.Params := CollectParameters(Args);
+  Result.Text := UnionTypeRepr(Result);
+end;
+
+{ ---- _type_convert and _type_check ---- }
+
+function ForwardRefNew(const Arg: string; IsArgument: Boolean;
+  Module: TPyObj; IsClass: Boolean): TPyObj; forward;
+
+function TypeConvert(Arg: TPyObj; IsClassForm: Boolean = False): TPyObj;
+begin
+  if IsNone(Arg) then
+    Exit(NoneTypeCls);
+  if IsStrObj(Arg) then
+    Exit(ForwardRefNew(Arg.Value.StringValue, True, PyNone, IsClassForm));
+  Result := Arg;
+end;
+
+function TypeCheck(Arg: TPyObj; const Msg: string; IsArgument: Boolean = True;
+  AllowSpecialForms: Boolean = False): TPyObj;
+var
+  Invalid: TPyObjArray;
+begin
+  Invalid := TPyObjArray.Create(GenericCls, ProtocolCls);
+  if not AllowSpecialForms then
+  begin
+    AddObj(Invalid, ClassVarForm);
+    if IsArgument then
+      AddObj(Invalid, FinalForm);
+  end;
+  Arg := TypeConvert(Arg, AllowSpecialForms);
+  if IsGenericAliasT(Arg) and InObjs(Invalid, Arg.Func) then
+    raise TyTypeErr(Format('%s is not valid as type argument',
+      [PyRepr(Arg)]));
+  if InObjs(TPyObjArray.Create(AnyForm, LiteralStringForm, NoReturnForm,
+    NeverForm, SelfForm, TypeAliasForm), Arg) then
+    Exit(Arg);
+  if AllowSpecialForms and InObjs(TPyObjArray.Create(ClassVarForm,
+    FinalForm), Arg) then
+    Exit(Arg);
+  if IsSpecialForm(Arg) or (Arg = GenericCls) or (Arg = ProtocolCls) then
+    raise TyTypeErr(Format('Plain %s is not valid as type argument',
+      [PyRepr(Arg)]));
+  if IsTupleObj(Arg) then
+    raise TyTypeErr(Format('%s Got %s.', [Msg, Copy(PyRepr(Arg), 1, 100)]));
+  Result := Arg;
+end;
+
+{ the parameters of X[...]: a tuple's items, or X itself }
+function ParamsOf(Item: TPyObj): TPyObjArray;
+begin
+  if IsTupleObj(Item) then
+    Result := SeqItems(Item)
+  else
+    Result := TPyObjArray.Create(Item);
+end;
+
+{ ---- Union ---- }
+
+function RemoveDupsFlatten(const Parameters: TPyObjArray): TPyObjArray;
+var
+  P, X: TPyObj;
+  Params: TPyObjArray;
+begin
+  { Flatten out Union[Union[...], ...]. }
+  Params := nil;
+  for P in Parameters do
+    if ((P.Kind = okTyping) and (P.TypingForm = TF_UNION)) or
+      IsUnionType(P) then
+      for X in P.Items do
+        AddObj(Params, X)
+    else
+      AddObj(Params, P);
+  { dict.fromkeys: the first of equal ones }
+  Result := nil;
+  for P in Params do
+    if not InEq(Result, P) then
+      AddObj(Result, P);
+end;
+
+function UnionGetItem(Item: TPyObj): TPyObj;
+const
+  MSG = 'Union[arg, ...]: each arg must be a type.';
+var
+  Params: TPyObjArray;
+  I: Integer;
+begin
+  if IsTupleObj(Item) and (Length(SeqItems(Item)) = 0) then
+    raise TyTypeErr('Cannot take a Union of no types.');
+  Params := ParamsOf(Item);
+  for I := 0 to High(Params) do
+    Params[I] := TypeCheck(Params[I], MSG);
+  Params := RemoveDupsFlatten(Params);
+  if Length(Params) = 1 then
+    Exit(Params[0]);
+  if (Length(Params) = 2) and InObjs(Params, NoneTypeCls) then
+    Exit(GenericAliasNew(UnionForm, Params, 'Optional', TF_UNION));
+  Result := GenericAliasNew(UnionForm, Params, '', TF_UNION);
+end;
+
+function UnionOf(const Params: TPyObjArray): TPyObj;
+begin
+  Result := UnionGetItem(PyTupleOf(Params));
+end;
+
+{ ---- the special forms' __getitem__ ---- }
+
+function LiteralGetItem(Item: TPyObj): TPyObj;
+var
+  Params, Flat, Dedup: TPyObjArray;
+  P, X: TPyObj;
+  I: Integer;
+  Dup: Boolean;
+begin
+  Params := ParamsOf(Item);
+  { _flatten_literal_params }
+  Flat := nil;
+  for P in Params do
+    if (P.Kind = okTyping) and (P.TypingForm = TF_LITERAL) then
+      for X in P.Items do
+        AddObj(Flat, X)
+    else
+      AddObj(Flat, P);
+  { _deduplicate(list(_value_and_type_iter(parameters))) }
+  Dedup := nil;
+  for P in Flat do
+  begin
+    Dup := False;
+    for I := 0 to High(Dedup) do
+      if ValueTypeEq(Dedup[I], P) then
+        Dup := True;
+    if not Dup then
+      AddObj(Dedup, P);
+  end;
+  Result := GenericAliasNew(LiteralForm, Dedup, '', TF_LITERAL);
+end;
+
+function SpecialFormGetItem(Form, Item: TPyObj): TPyObj;
+var
+  Arg: TPyObj;
+begin
+  if Form = UnionForm then
+    Exit(UnionGetItem(Item));
+  if Form = OptionalForm then
+  begin
+    Arg := TypeCheck(Item, Format('%s requires a single type.',
+      [PyRepr(Form)]));
+    Exit(UnionOf(TPyObjArray.Create(Arg, NoneTypeCls)));
+  end;
+  if (Form = ClassVarForm) or (Form = FinalForm) or (Form = TypeGuardForm)
+  then
+  begin
+    Arg := TypeCheck(Item, Format('%s accepts only single type.',
+      [PyRepr(Form)]));
+    Exit(GenericAliasNew(Form, TPyObjArray.Create(Arg), ''));
+  end;
+  if Form = LiteralForm then
+    Exit(LiteralGetItem(Item));
+  { Any is a class in 3.12 }
+  if Form = AnyForm then
+    raise TyTypeErr('type ''Any'' is not subscriptable');
+  raise TyTypeErr(Format('%s is not subscriptable', [PyRepr(Form)]));
+end;
+
+{ _check_generic }
+procedure CheckGeneric(Cls: TPyObj; const Parameters: TPyObjArray;
+  ELen: Integer);
+var
+  ALen: Integer;
+  Which: string;
+begin
+  if ELen = 0 then
+    raise TyTypeErr(Format('%s is not a generic class', [StrOf(Cls)]));
+  ALen := Length(Parameters);
+  if ALen <> ELen then
+  begin
+    if ALen > ELen then
+      Which := 'many'
+    else
+      Which := 'few';
+    raise TyTypeErr(Format('Too %s arguments for %s; actual %d, expected %d',
+      [Which, StrOf(Cls), ALen, ELen]));
+  end;
+end;
+
+function CallableGetItemInner(Form: TPyObj; ArgsObj, ResultObj: TPyObj;
+  ArgsAsTuple: Boolean): TPyObj;
+const
+  MSG = 'Callable[args, result]: result must be a type.';
+var
+  Args: TPyObjArray;
+  I: Integer;
+begin
+  ResultObj := TypeCheck(ResultObj, MSG);
+  if IsEllipsis(ArgsObj) then
+    Exit(GenericAliasNew(Form.Func, TPyObjArray.Create(ArgsObj, ResultObj),
+      Form.Name, TF_CALLABLE));
+  if ArgsAsTuple then
+    Args := SeqItems(ArgsObj)
+  else
+    Args := TPyObjArray.Create(ArgsObj);
+  for I := 0 to High(Args) do
+    Args[I] := TypeConvert(Args[I]);
+  AddObj(Args, ResultObj);
+  Result := GenericAliasNew(Form.Func, Args, Form.Name, TF_CALLABLE);
+end;
+
+function SpecialGenericGetItem(Form, Item: TPyObj): TPyObj;
+const
+  MSG = 'Parameters to generic types must be types.';
+var
+  Params: TPyObjArray;
+  I: Integer;
+begin
+  if Form.Name = 'Tuple' then
+  begin
+    { _TupleType.__getitem__ }
+    Params := ParamsOf(Item);
+    if (Length(Params) >= 2) and IsEllipsis(Params[High(Params)]) then
+    begin
+      for I := 0 to High(Params) - 1 do
+        Params[I] := TypeCheck(Params[I], 'Tuple[t, ...]: t must be a type.');
+      Exit(GenericAliasNew(Form.Func, Params, Form.Name));
+    end;
+    for I := 0 to High(Params) do
+      Params[I] := TypeCheck(Params[I],
+        'Tuple[t0, t1, ...]: each t must be a type.');
+    Exit(GenericAliasNew(Form.Func, Params, Form.Name));
+  end;
+  if Form.Name = 'Callable' then
+  begin
+    { _CallableType.__getitem__ }
+    if not IsTupleObj(Item) or (Length(SeqItems(Item)) <> 2) then
+      raise TyTypeErr('Callable must be used as ' +
+        'Callable[[arg, ...], result].');
+    Params := SeqItems(Item);
+    Exit(CallableGetItemInner(Form, Params[0], Params[1],
+      IsListObj(Params[0]) or IsTupleObj(Params[0])));
+  end;
+  Params := ParamsOf(Item);
+  for I := 0 to High(Params) do
+    Params[I] := TypeCheck(Params[I], MSG);
+  CheckGeneric(Form, Params, Form.ArgCount);
+  Result := GenericAliasNew(Form.Func, Params, Form.Name);
+end;
+
+{ ---- substitution ---- }
+
+function TypeVarSubst(TV, Arg: TPyObj): TPyObj;
+begin
+  { TypeVar.__typing_subst__ }
+  Result := TypeCheck(Arg, 'Parameters to generic types must be types.');
+end;
+
+function AliasGetItem(Alias, Item: TPyObj): TPyObj; forward;
+
+function MakeSubstitution(Alias: TPyObj; const Args: TPyObjArray;
+  const Params, NewArgs: TPyObjArray): TPyObjArray;
+var
+  OldArg, NewArg: TPyObj;
+  SubArgs: TPyObjArray;
+  I, J: Integer;
+begin
+  Result := nil;
+  for OldArg in Args do
+  begin
+    if OldArg.Kind = okClass then
+    begin
+      AddObj(Result, OldArg);
+      Continue;
+    end;
+    if IsTypeVar(OldArg) then
+    begin
+      NewArg := OldArg;
+      for I := 0 to High(Params) do
+        if Params[I] = OldArg then
+          NewArg := TypeVarSubst(OldArg, NewArgs[I]);
+    end
+    else if Length(OldArg.Params) = 0 then
+      NewArg := OldArg
+    else
+    begin
+      SubArgs := nil;
+      for J := 0 to High(OldArg.Params) do
+        for I := 0 to High(Params) do
+          if Params[I] = OldArg.Params[J] then
+            AddObj(SubArgs, NewArgs[I]);
+      NewArg := AliasGetItem(OldArg, PyTupleOf(SubArgs));
+    end;
+    if (Alias.Func = CallableAbc) and IsTupleObj(NewArg) then
+      for J := 0 to High(SeqItems(NewArg)) do
+        AddObj(Result, SeqItems(NewArg)[J])
+    else
+      AddObj(Result, NewArg);
+  end;
+end;
+
+function CopyWith(Alias: TPyObj; const Params: TPyObjArray): TPyObj;
+begin
+  if IsGA(Alias) then
+    Exit(GANew(Alias.Func, Params));
+  if IsUnionType(Alias) then
+    Exit(UnionTypeNew(RemoveDupsFlatten(Params)));
+  if Alias.TypingForm = TF_UNION then
+    Exit(UnionOf(Params));
+  if Alias.TypingForm = TF_ANNOTATED then
+    Exit(AnnotatedNew(Params[0], Alias.Metadata));
+  Result := GenericAliasNew(Alias.Func, Params, Alias.Name,
+    Alias.TypingForm);
+end;
+
+{ _GenericAlias.__getitem__ (and that of types.GenericAlias) }
+function AliasGetItem(Alias, Item: TPyObj): TPyObj;
+var
+  Args, NewArgs: TPyObjArray;
+  I: Integer;
+  Which: string;
+begin
+  if (Alias.Func = GenericCls) or (Alias.Func = ProtocolCls) then
+    raise TyTypeErr(Format('Cannot subscript already-subscripted %s',
+      [PyRepr(Alias)]));
+  if Length(Alias.Params) = 0 then
+    raise TyTypeErr(Format('%s is not a generic class', [PyRepr(Alias)]));
+  Args := ParamsOf(Item);
+  for I := 0 to High(Args) do
+    Args[I] := TypeConvert(Args[I]);
+  { _determine_new_args }
+  if Length(Args) <> Length(Alias.Params) then
+  begin
+    if Length(Args) > Length(Alias.Params) then
+      Which := 'many'
+    else
+      Which := 'few';
+    raise TyTypeErr(Format('Too %s arguments for %s; actual %d, expected %d',
+      [Which, PyRepr(Alias), Length(Args), Length(Alias.Params)]));
+  end;
+  NewArgs := MakeSubstitution(Alias, Alias.Items, Alias.Params, Args);
+  Result := CopyWith(Alias, NewArgs);
+end;
+
+{ ---- Generic ---- }
+
+function IsGenericSubclass(C: TPyObj): Boolean;
+begin
+  Result := (C.Kind = okClass) and InObjs(ComputeMro(C), GenericCls);
+end;
+
+{ _generic_class_getitem }
+function GenericClassGetItem(Cls, Item: TPyObj): TPyObj;
+var
+  Params, ClsParams: TPyObjArray;
+  I, J: Integer;
+  V: TPyObj;
+begin
+  Params := ParamsOf(Item);
+  for I := 0 to High(Params) do
+    Params[I] := TypeConvert(Params[I]);
+  if (Cls = GenericCls) or (Cls = ProtocolCls) then
+  begin
+    if Length(Params) = 0 then
+      raise TyTypeErr(Format('Parameter list to %s[...] cannot be empty',
+        [Cls.QualName]));
+    for I := 0 to High(Params) do
+      if not IsTypeVar(Params[I]) then
+        raise TyTypeErr(Format('Parameters to %s[...] must all be type ' +
+          'variables or parameter specification variables.', [Cls.Name]));
+    for I := 0 to High(Params) do
+      for J := 0 to I - 1 do
+        if Params[I] = Params[J] then
+          raise TyTypeErr(Format('Parameters to %s[...] must all be unique',
+            [Cls.Name]));
+  end
+  else
+  begin
+    { Subscripting a regular Generic subclass. }
+    ClsParams := nil;
+    if NsFind(Cls.Dict, '__parameters__', V) or
+      MroLookup(Cls, '__parameters__', V) then
+      ClsParams := SeqItems(V);
+    CheckGeneric(Cls, Params, Length(ClsParams));
+  end;
+  Result := GenericAliasNew(Cls, Params, '');
+end;
+
+{ _generic_init_subclass }
+procedure GenericInitSubclass(Cls: TPyObj);
+var
+  OrigBases, TVars, GVars: TPyObjArray;
+  HasOrig, Error, HaveG: Boolean;
+  V, Base: TPyObj;
+  SVars, SArgs: TStringArray;
+  I: Integer;
+begin
+  TVars := nil;
+  HasOrig := NsFind(Cls.Dict, '__orig_bases__', V);
+  if HasOrig then
+  begin
+    OrigBases := SeqItems(V);
+    Error := InObjs(OrigBases, GenericCls);
+  end
+  else
+    Error := InObjs(Cls.Bases, GenericCls) and (Cls.Name <> 'Protocol');
+  if Error then
+    raise TyTypeErr('Cannot inherit from plain Generic');
+  if HasOrig then
+  begin
+    TVars := CollectParameters(OrigBases);
+    { Look for Generic[T1, ..., Tn]. If found, tvars must be a subset of
+      it. If not found, tvars is it. Also check for and reject plain
+      Generic, and reject multiple Generic[...]. }
+    HaveG := False;
+    GVars := nil;
+    for Base in OrigBases do
+      if IsGenericAliasT(Base) and (Base.Func = GenericCls) then
+      begin
+        if HaveG then
+          raise TyTypeErr('Cannot inherit from Generic[...] multiple times.');
+        HaveG := True;
+        GVars := Base.Params;
+      end;
+    if HaveG then
+    begin
+      SVars := nil;
+      for I := 0 to High(TVars) do
+        if not InObjs(GVars, TVars[I]) then
+          AddStr(SVars, StrOf(TVars[I]));
+      if Length(SVars) > 0 then
+      begin
+        SArgs := nil;
+        for I := 0 to High(GVars) do
+          AddStr(SArgs, StrOf(GVars[I]));
+        raise TyTypeErr(Format('Some type variables (%s) are not listed in ' +
+          'Generic[%s]', [JoinStr(SVars, ', '), JoinStr(SArgs, ', ')]));
+      end;
+      TVars := GVars;
+    end;
+  end;
+  NsSet(Cls.Dict, '__parameters__', PyTupleOf(TVars));
+end;
+
+{ __mro_entries__ of _BaseGenericAlias and _GenericAlias }
+function TypingMroEntries(Base: TPyObj;
+  const Bases: TPyObjArray): TPyObjArray;
+var
+  I, J: Integer;
+begin
+  Result := nil;
+  if IsGA(Base) then
+    Exit(TPyObjArray.Create(Base.Func));
+  if Base.Kind <> okTyping then
+    raise TyModelErr(Format('the model cannot subclass %s', [PyRepr(Base)]));
+  if Base.TypingForm = TF_ANNOTATED then
+    Exit(TPyObjArray.Create(Base.Func));
+  if IsGenericAliasT(Base) then
+  begin
+    if IsSpecialForm(Base.Func) then
+      raise TyTypeErr(Format('Cannot subclass %s', [PyRepr(Base)]));
+    if Base.Name = '' then
+    begin
+      if Base.Func = GenericCls then
+      begin
+        if InObjs(Bases, ProtocolCls) then
+          Exit(nil);
+        I := 0;
+        while Bases[I] <> Base do
+          Inc(I);
+        for J := I + 1 to High(Bases) do
+          if IsBaseGenericAlias(Bases[J]) and (Bases[J] <> Base) then
+            Exit(nil);
+      end;
+      Exit(TPyObjArray.Create(Base.Func));
+    end;
+  end;
+  if IsBaseGenericAlias(Base) then
+  begin
+    { _BaseGenericAlias.__mro_entries__ }
+    if not InObjs(Bases, Base.Func) then
+      AddObj(Result, Base.Func);
+    I := 0;
+    while Bases[I] <> Base do
+      Inc(I);
+    for J := I + 1 to High(Bases) do
+      if IsBaseGenericAlias(Bases[J]) or IsGenericSubclass(Bases[J]) then
+        Exit;
+    AddObj(Result, GenericCls);
+    Exit;
+  end;
+  raise TyTypeErr(Format('Cannot subclass %s', [PyRepr(Base)]));
+end;
+
+{ ---- the hooks of PyObjects ---- }
+
+function TypingSubscript(Base, Item: TPyObj): TPyObj;
+const
+  GA_CLASSES: array[0..5] of string = ('list', 'dict', 'set', 'frozenset',
+    'tuple', 'type');
+var
+  I: Integer;
+begin
+  TyEnsure;
+  if Base.Kind = okClass then
+  begin
+    { a built-in class: types.GenericAlias(cls, item) }
+    for I := 0 to High(GA_CLASSES) do
+      if Base.Name = GA_CLASSES[I] then
+      begin
+        if IsTupleObj(Item) then
+          Exit(GANew(Base, SeqItems(Item)));
+        Exit(GANew(Base, TPyObjArray.Create(Item)));
+      end;
+    raise TyTypeErr(Format('type ''%s'' is not subscriptable', [Base.Name]));
+  end;
+  if IsSpecialForm(Base) then
+    Exit(SpecialFormGetItem(Base, Item));
+  if (Base.Kind = okTyping) and (Base.TypingForm = TF_SPECIAL_GENERIC) then
+    Exit(SpecialGenericGetItem(Base, Item));
+  Result := AliasGetItem(Base, Item);
+end;
+
+{ the types X | Y makes a types.UnionType of }
+function Unionable(O: TPyObj): Boolean;
+begin
+  Result := IsNone(O) or (O.Kind = okClass) or IsGA(O) or IsUnionType(O);
+end;
+
+function TypingOr(L, R: TPyObj): TPyObj;
+var
+  Args: TPyObjArray;
+  I: Integer;
+begin
+  TyEnsure;
+  { a form of typing, a TypeVar or a ForwardRef: Union[L, R] }
+  if ((L.Kind = okTyping) or IsTypeVar(L) or IsForwardRef(L)) and
+    (Unionable(R) or (R.Kind = okTyping) or IsTypeVar(R) or
+    IsForwardRef(R) or IsStrObj(R)) then
+    Exit(UnionOf(TPyObjArray.Create(L, R)));
+  if ((R.Kind = okTyping) or IsTypeVar(R) or IsForwardRef(R)) and
+    (Unionable(L) or IsStrObj(L)) then
+    Exit(UnionOf(TPyObjArray.Create(L, R)));
+  if Unionable(L) and Unionable(R) then
+  begin
+    Args := RemoveDupsFlatten(TPyObjArray.Create(L, R));
+    for I := 0 to High(Args) do
+      if IsNone(Args[I]) then
+        Args[I] := NoneTypeCls;
+    Args := RemoveDupsFlatten(Args);
+    if Length(Args) = 1 then
+      Exit(Args[0]);
+    Exit(UnionTypeNew(Args));
+  end;
+  if (L.Kind = okData) and (R.Kind = okData) then
+    raise TyModelErr('the model cannot evaluate | of values');
+  raise TyTypeErr(Format('unsupported operand type(s) for |: ''%s'' and ' +
+    '''%s''', [PyTypeOf(L).Name, PyTypeOf(R).Name]));
+end;
+
+{ ---- get_origin, get_args ---- }
+
+function TyGetOrigin(Tp: TPyObj): TPyObj;
+begin
+  TyEnsure;
+  if (Tp.Kind = okTyping) and (Tp.TypingForm = TF_ANNOTATED) then
+    Exit(AnnotatedCls);
+  if IsBaseGenericAlias(Tp) or IsGA(Tp) then
+    Exit(Tp.Func);
+  if Tp = GenericCls then
+    Exit(GenericCls);
+  if IsUnionType(Tp) then
+    Exit(UnionTypeCls);
+  Result := PyNone;
+end;
+
+function IsParamExpr(O: TPyObj): Boolean;
+begin
+  Result := IsEllipsis(O) or IsTupleObj(O) or IsListObj(O);
+end;
+
+function TyGetArgs(Tp: TPyObj): TPyObj;
+var
+  Res, Params: TPyObjArray;
+  L: TPyObj;
+begin
+  TyEnsure;
+  if (Tp.Kind = okTyping) and (Tp.TypingForm = TF_ANNOTATED) then
+    Exit(PyTupleOf(Concat(TPyObjArray.Create(Tp.Func), Tp.Metadata)));
+  if IsGenericAliasT(Tp) or IsGA(Tp) then
+  begin
+    Res := Tp.Items;
+    { _should_unflatten_callable_args }
+    if (Tp.Func = CallableAbc) and not ((Length(Res) = 2) and
+      IsParamExpr(Res[0])) then
+    begin
+      Params := Copy(Res, 0, High(Res));
+      L := PyTupleOf(Params);
+      L.IsList := True;
+      Exit(PyTupleOf(TPyObjArray.Create(L, Res[High(Res)])));
+    end;
+    Exit(PyTupleOf(Res));
+  end;
+  if IsUnionType(Tp) then
+    Exit(PyTupleOf(Tp.Items));
+  Result := PyTupleOf(nil);
+end;
+
+{ ---- ForwardRef and get_type_hints ---- }
+
+function ForwardRefRepr_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  M: TPyObj;
+  ModuleRepr: string;
+begin
+  ModuleRepr := '';
+  M := PyGetAttr(Args[0], '__forward_module__');
+  if not IsNone(M) then
+    ModuleRepr := ', module=' + PyRepr(M);
+  Result := PyStr('ForwardRef(' + PyRepr(PyGetAttr(Args[0],
+    '__forward_arg__')) + ModuleRepr + ')');
+end;
+
+function ForwardRefNew(const Arg: string; IsArgument: Boolean;
+  Module: TPyObj; IsClass: Boolean): TPyObj;
+begin
+  try
+    AstParse(Arg, 'eval');
+  except
+    on E: Exception do
+      raise ESyntaxError.Create('Forward reference must be an ' +
+        'expression -- got ' + PythonReprStr(Arg));
+  end;
+  Result := PyNewInstance(ForwardRefCls);
+  NsSet(Result.Dict, '__forward_arg__', PyStr(Arg));
+  NsSet(Result.Dict, '__forward_evaluated__', PyData(JsonBool(False)));
+  NsSet(Result.Dict, '__forward_value__', PyNone);
+  NsSet(Result.Dict, '__forward_is_argument__', PyData(JsonBool(IsArgument)));
+  NsSet(Result.Dict, '__forward_is_class__', PyData(JsonBool(IsClass)));
+  NsSet(Result.Dict, '__forward_module__', Module);
+end;
+
+function EvalType(T, GlobalNs, LocalNs: TPyObj): TPyObj; forward;
+
+{ ForwardRef._evaluate }
+function ForwardRefEvaluate(F, GlobalNs, LocalNs: TPyObj): TPyObj;
+var
+  Arg: string;
+  V: TPyObj;
+begin
+  Arg := PyGetAttr(F, '__forward_arg__').Value.StringValue;
+  V := PyEvalIn(Arg, GlobalNs, LocalNs);
+  V := TypeCheck(V, 'Forward references must evaluate to types.',
+    PyGetAttr(F, '__forward_is_argument__').Value.BoolValue,
+    PyGetAttr(F, '__forward_is_class__').Value.BoolValue);
+  Result := EvalType(V, GlobalNs, LocalNs);
+  NsSet(F.Dict, '__forward_value__', Result);
+  NsSet(F.Dict, '__forward_evaluated__', PyData(JsonBool(True)));
+end;
+
+{ _eval_type }
+function EvalType(T, GlobalNs, LocalNs: TPyObj): TPyObj;
+var
+  Ev: TPyObjArray;
+  I: Integer;
+begin
+  if IsForwardRef(T) then
+    Exit(ForwardRefEvaluate(T, GlobalNs, LocalNs));
+  if IsGenericAliasT(T) or IsGA(T) or IsUnionType(T) then
+  begin
+    if IsGA(T) then
+    begin
+      Ev := Copy(T.Items);
+      for I := 0 to High(Ev) do
+        if IsStrObj(Ev[I]) then
+          Ev[I] := ForwardRefNew(Ev[I].Value.StringValue, True, PyNone,
+            False);
+      T := GANew(T.Func, Ev);
+    end;
+    Ev := nil;
+    for I := 0 to High(T.Items) do
+      AddObj(Ev, EvalType(T.Items[I], GlobalNs, LocalNs));
+    if SeqEq(Ev, T.Items) then
+      Exit(T);
+    if IsGA(T) then
+      Exit(GANew(T.Func, Ev));
+    if IsUnionType(T) then
+    begin
+      Result := Ev[0];
+      for I := 1 to High(Ev) do
+        Result := TypingOr(Result, Ev[I]);
+      Exit;
+    end;
+    Exit(CopyWith(T, Ev));
+  end;
+  Result := T;
+end;
+
+{ _strip_annotations }
+function StripAnnotations(T: TPyObj): TPyObj;
+var
+  Stripped: TPyObjArray;
+  I: Integer;
+begin
+  if (T.Kind = okTyping) and (T.TypingForm = TF_ANNOTATED) then
+    Exit(StripAnnotations(T.Func));
+  if IsGenericAliasT(T) or IsGA(T) or IsUnionType(T) then
+  begin
+    Stripped := nil;
+    for I := 0 to High(T.Items) do
+      AddObj(Stripped, StripAnnotations(T.Items[I]));
+    if SeqEq(Stripped, T.Items) then
+      Exit(T);
+    if IsGA(T) then
+      Exit(GANew(T.Func, Stripped));
+    if IsUnionType(T) then
+    begin
+      Result := Stripped[0];
+      for I := 1 to High(Stripped) do
+        Result := TypingOr(Result, Stripped[I]);
+      Exit;
+    end;
+    Exit(CopyWith(T, Stripped));
+  end;
+  Result := T;
+end;
+
+{ a namespace of names of Prefer first, then of Other }
+function MergedNs(const Prefer, Other: TPyNamespace): TPyObj;
+var
+  I: Integer;
+begin
+  Result := NewObj(okDict);
+  for I := 0 to High(Other.Names) do
+    NsSet(Result.Dict, Other.Names[I], Other.Objs[I]);
+  for I := 0 to High(Prefer.Names) do
+    NsSet(Result.Dict, Prefer.Names[I], Prefer.Objs[I]);
+end;
+
+function TyGetTypeHints(Obj: TPyObj; IncludeExtras: Boolean): TPyObj;
+var
+  Hints: TPyNamespace;
+  Mro: TPyObjArray;
+  I, J: Integer;
+  Base, Ann, BaseGlobals, Locals, Value, M: TPyObj;
+begin
+  TyEnsure;
+  Hints := Default(TPyNamespace);
+  if Obj.Kind = okClass then
+  begin
+    Mro := ComputeMro(Obj);
+    for I := High(Mro) downto 0 do
+    begin
+      Base := Mro[I];
+      BaseGlobals := PyModule(Base.ModuleName);
+      if not NsFind(Base.Dict, '__annotations__', Ann) or
+        (Ann.Kind <> okDict) then
+        Continue;
+      { eval() looks into the module's globals first, then into the
+        class's namespace }
+      if BaseGlobals = nil then
+        Locals := MergedNs(Default(TPyNamespace), Base.Dict)
+      else
+        Locals := MergedNs(BaseGlobals.Dict, Base.Dict);
+      for J := 0 to High(Ann.Dict.Names) do
+      begin
+        Value := Ann.Dict.Objs[J];
+        if IsNone(Value) then
+          Value := NoneTypeCls;
+        if IsStrObj(Value) then
+          Value := ForwardRefNew(Value.Value.StringValue, False, PyNone, True);
+        NsSet(Hints, Ann.Dict.Names[J], EvalType(Value, BaseGlobals, Locals));
+      end;
+    end;
+  end
+  else if Obj.Kind in [okFunction, okMethod] then
+  begin
+    if Obj.Kind = okMethod then
+      Obj := Obj.Func;
+    M := PyModule(Obj.ModuleName);
+    Ann := Obj.Annotations;
+    if Ann <> nil then
+      for J := 0 to High(Ann.Dict.Names) do
+      begin
+        Value := Ann.Dict.Objs[J];
+        if IsNone(Value) then
+          Value := NoneTypeCls;
+        if IsStrObj(Value) then
+          Value := ForwardRefNew(Value.Value.StringValue, True, PyNone,
+            False);
+        NsSet(Hints, Ann.Dict.Names[J], EvalType(Value, M, nil));
+      end;
+  end
+  else if Obj.Kind = okModule then
+  begin
+    if NsFind(Obj.Dict, '__annotations__', Ann) and (Ann.Kind = okDict) then
+      for J := 0 to High(Ann.Dict.Names) do
+      begin
+        Value := Ann.Dict.Objs[J];
+        if IsNone(Value) then
+          Value := NoneTypeCls;
+        if IsStrObj(Value) then
+          Value := ForwardRefNew(Value.Value.StringValue, False, PyNone,
+            False);
+        NsSet(Hints, Ann.Dict.Names[J], EvalType(Value, Obj, nil));
+      end;
+  end
+  else if Obj.Kind in [okBuiltin, okWrapperDescriptor, okMethodWrapper,
+    okMethodDescriptor] then
+    { Return empty annotations for something that _could_ have them. }
+  else
+    raise TyTypeErr(Format('%s is not a module, class, method, or function.',
+      [PyRepr(Obj)]));
+  if not IncludeExtras then
+    for J := 0 to High(Hints.Names) do
+      Hints.Objs[J] := StripAnnotations(Hints.Objs[J]);
+  Result := PyDictOf(Hints);
+end;
+
+{ ---- TypeVar ---- }
+
+function KwBool(const Kwargs: TPyNamespace; const Name: string): Boolean;
+var
+  V: TPyObj;
+begin
+  Result := NsFind(Kwargs, Name, V) and (V.Kind = okData) and
+    (V.Value.Kind = jkBool) and V.Value.BoolValue;
+end;
+
+function TypeVarNew_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  Bound, M: TPyObj;
+  Constraints: TPyObjArray;
+  Co, Contra, Infer: Boolean;
+  I: Integer;
+begin
+  if Length(Args) < 2 then
+    raise TyTypeErr('TypeVar() missing required argument ''name'' (pos 1)');
+  if not IsStrObj(Args[1]) then
+    raise TyTypeErr(Format('typevar() argument ''name'' must be str, not %s',
+      [Args[1].TypeName]));
+  for I := 0 to High(Kwargs.Names) do
+    if not InStrs(['bound', 'covariant', 'contravariant', 'infer_variance'],
+      Kwargs.Names[I]) then
+      raise TyTypeErr(Format('TypeVar() got an unexpected keyword argument ' +
+        '''%s''', [Kwargs.Names[I]]));
+  Co := KwBool(Kwargs, 'covariant');
+  Contra := KwBool(Kwargs, 'contravariant');
+  Infer := KwBool(Kwargs, 'infer_variance');
+  if Co and Contra then
+    raise EPyValueError.Create('Bivariant types are not supported.');
+  if Infer and (Co or Contra) then
+    raise EPyValueError.Create('Variance cannot be specified with ' +
+      'infer_variance.');
+  if not NsFind(Kwargs, 'bound', Bound) then
+    Bound := PyNone;
+  if not IsNone(Bound) then
+    Bound := TypeCheck(Bound, 'Bound must be a type.');
+  Constraints := Copy(Args, 2, MaxInt);
+  if Length(Constraints) = 1 then
+    raise TyTypeErr('A single constraint is not allowed');
+  if (Length(Constraints) > 0) and not IsNone(Bound) then
+    raise TyTypeErr('Constraints cannot be combined with bound=...');
+  for I := 0 to High(Constraints) do
+    Constraints[I] := TypeCheck(Constraints[I],
+      'TypeVar(name, constraint, ...): constraints must be types.');
+  Result := PyNewInstance(TypeVarCls);
+  NsSet(Result.Dict, '__name__', Args[1]);
+  NsSet(Result.Dict, '__bound__', Bound);
+  NsSet(Result.Dict, '__constraints__', PyTupleOf(Constraints));
+  NsSet(Result.Dict, '__covariant__', PyData(JsonBool(Co)));
+  NsSet(Result.Dict, '__contravariant__', PyData(JsonBool(Contra)));
+  NsSet(Result.Dict, '__infer_variance__', PyData(JsonBool(Infer)));
+  M := PyCurrentModule;
+  if M <> nil then
+    NsSet(Result.Dict, '__module__', PyStr(M.Name))
+  else
+    NsSet(Result.Dict, '__module__', PyStr('typing'));
+end;
+
+function TypeVarRepr_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  T: TPyObj;
+  Prefix: string;
+begin
+  T := Args[0];
+  if PyGetAttr(T, '__infer_variance__').Value.BoolValue then
+    Prefix := ''
+  else if PyGetAttr(T, '__covariant__').Value.BoolValue then
+    Prefix := '+'
+  else if PyGetAttr(T, '__contravariant__').Value.BoolValue then
+    Prefix := '-'
+  else
+    Prefix := '~';
+  Result := PyStr(Prefix + PyGetAttr(T, '__name__').Value.StringValue);
+end;
+
+{ ---- NewType ---- }
+
+function NewTypeNew_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  Name: string;
+  M: TPyObj;
+begin
+  PyCheckArgs('NewType', Copy(Args, 1, MaxInt), Kwargs, ['name', 'tp'], 2,
+    False);
+  Name := StrOf(Args[1]);
+  if Pos('.', Name) > 0 then
+    Name := Copy(Name, LastDelimiter('.', Name) + 1, MaxInt);
+  Result := PyNewInstance(Args[0]);
+  NsSet(Result.Dict, '__qualname__', PyStr(Name));
+  NsSet(Result.Dict, '__name__', PyStr(Name));
+  NsSet(Result.Dict, '__supertype__', Args[2]);
+  M := PyCurrentModule;
+  if M <> nil then
+    NsSet(Result.Dict, '__module__', PyStr(M.Name));
+end;
+
+function NewTypeRepr_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := PyStr(StrOf(PyGetAttr(Args[0], '__module__')) + '.' +
+    StrOf(PyGetAttr(Args[0], '__qualname__')));
+end;
+
+function NewTypeCall_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyCheckArgs('__call__', Copy(Args, 1, MaxInt), Kwargs, ['x'], 1, False);
+  Result := Args[1];
+end;
+
+{ ---- the natives of the module ---- }
+
+function GenericClassGetItem_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  Result := GenericClassGetItem(Args[0], Args[1]);
+end;
+
+function GenericInitSubclass_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  GenericInitSubclass(Args[0]);
+  Result := PyNone;
+end;
+
+function AnnotatedClassGetItem_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  Params: TPyObjArray;
+  Origin: TPyObj;
+begin
+  { Annotated.__class_getitem__ }
+  if not IsTupleObj(Args[1]) or (Length(SeqItems(Args[1])) < 2) then
+    raise TyTypeErr('Annotated[...] should be used with at least two ' +
+      'arguments (a type and an annotation).');
+  Params := SeqItems(Args[1]);
+  Origin := TypeCheck(Params[0], 'Annotated[t, ...]: t must be a type.',
+    True, True);
+  Result := AnnotatedNew(Origin, Copy(Params, 1, MaxInt));
+end;
+
+function GetOrigin_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyCheckArgs('get_origin', Args, Kwargs, ['tp'], 1, False);
+  Result := TyGetOrigin(Args[0]);
+end;
+
+function GetArgs_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyCheckArgs('get_args', Args, Kwargs, ['tp'], 1, False);
+  Result := TyGetArgs(Args[0]);
+end;
+
+function GetTypeHints_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  Extras: Boolean;
+  Kw: TPyNamespace;
+  I: Integer;
+begin
+  Extras := KwBool(Kwargs, 'include_extras');
+  Kw := Default(TPyNamespace);
+  for I := 0 to High(Kwargs.Names) do
+    if Kwargs.Names[I] <> 'include_extras' then
+      NsSet(Kw, Kwargs.Names[I], Kwargs.Objs[I]);
+  PyCheckArgs('get_type_hints', Args, Kw, ['obj', 'globalns', 'localns',
+    'include_extras'], 1, False);
+  if (Length(Args) > 1) and not IsNone(Args[1]) or
+    (Length(Args) > 2) and not IsNone(Args[2]) then
+    raise TyModelErr('the model takes no globalns or localns');
+  if Length(Args) > 3 then
+    Extras := (Args[3].Kind = okData) and (Args[3].Value.Kind = jkBool) and
+      Args[3].Value.BoolValue;
+  Result := TyGetTypeHints(Args[0], Extras);
+end;
+
+function Cast_(const Args: TPyObjArray; const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyCheckArgs('cast', Args, Kwargs, ['typ', 'val'], 2, False);
+  Result := Args[1];
+end;
+
+function AssertType_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyCheckArgs('assert_type', Args, Kwargs, ['val', 'typ'], 2, False);
+  Result := Args[0];
+end;
+
+function Final_(const Args: TPyObjArray; const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyCheckArgs('final', Args, Kwargs, ['f'], 1, False);
+  if Args[0].Kind in [okClass, okFunction] then
+    NsSet(Args[0].Dict, '__final__', PyData(JsonBool(True)));
+  Result := Args[0];
+end;
+
+{ ---- the module ---- }
+
+procedure TySetNative(Owner: TPyObj; const Name: string;
+  Func: TPyNativeFunc);
+var
+  F: TPyObj;
+begin
+  if not NsFind(Owner.Dict, Name, F) then
+    raise TyModelErr(Format('no %s in %s', [Name, Owner.Name]));
+  F.Native := Func;
+end;
+
+function NewSpecialForm(M: TPyObj; const Name: string): TPyObj;
+begin
+  Result := NewObj(okTyping);
+  Result.TypingForm := TF_SPECIAL;
+  Result.Name := Name;
+  Result.ModuleName := 'typing';
+  Result.Text := 'typing.' + Name;
+  NsSet(M.Dict, Name, Result);
+end;
+
+procedure NewSpecialGeneric(M: TPyObj; const Name: string; Origin: TPyObj;
+  NParams: Integer);
+var
+  O: TPyObj;
+begin
+  O := NewObj(okTyping);
+  O.TypingForm := TF_SPECIAL_GENERIC;
+  O.Name := Name;
+  O.ModuleName := 'typing';
+  O.Func := Origin;
+  O.ArgCount := NParams;
+  O.Text := 'typing.' + Name;
+  NsSet(M.Dict, Name, O);
+end;
+
+function MethodNative(Cls: TPyObj; const Def: string;
+  Func: TPyNativeFunc): TPyObj;
+begin
+  Result := PyMakeNative(Def, TyMod, Cls.QualName + '.', Func);
+end;
+
+procedure SetClassMethod(Cls: TPyObj; const Name, Def: string;
+  Func: TPyNativeFunc);
+var
+  CM: TPyObj;
+begin
+  CM := NewObj(okClassMethod);
+  CM.Func := MethodNative(Cls, Def, Func);
+  NsSet(Cls.Dict, Name, CM);
+end;
+
+procedure SetStaticMethod(Cls: TPyObj; const Name, Def: string;
+  Func: TPyNativeFunc);
+var
+  SM: TPyObj;
+begin
+  SM := NewObj(okStaticMethod);
+  SM.Func := MethodNative(Cls, Def, Func);
+  NsSet(Cls.Dict, Name, SM);
+end;
+
+function NewTypingClass(const Name: string; const Bases: TPyObjArray)
+  : TPyObj;
+begin
+  Result := PyNewClass(Name, Bases, Default(TPyNamespace), 'typing', nil);
+  NsSet(TyMod.Dict, Name, Result);
+end;
+
+procedure NewTypeVar(M: TPyObj; const Name: string;
+  const Constraints: TPyObjArray; Co, Contra: Boolean; Bound: TPyObj);
+var
+  T: TPyObj;
+begin
+  T := PyNewInstance(TypeVarCls);
+  NsSet(T.Dict, '__name__', PyStr(Name));
+  if Bound = nil then
+    Bound := PyNone;
+  NsSet(T.Dict, '__bound__', Bound);
+  NsSet(T.Dict, '__constraints__', PyTupleOf(Constraints));
+  NsSet(T.Dict, '__covariant__', PyData(JsonBool(Co)));
+  NsSet(T.Dict, '__contravariant__', PyData(JsonBool(Contra)));
+  NsSet(T.Dict, '__infer_variance__', PyData(JsonBool(False)));
+  NsSet(T.Dict, '__module__', PyStr('typing'));
+  NsSet(M.Dict, Name, T);
+end;
+
+procedure TypingAfterLoad(M: TPyObj);
+var
+  Abc, B: TPyObj;
+  Types: TPyObj;
+begin
+  TyMod := M;
+  TyGeneration := PyObjectsGeneration;
+  B := PyBuiltins;
+  Abc := PyModule('collections.abc');
+  CallableAbc := PyGetAttr(Abc, 'Callable');
+  { the special forms }
+  AnyForm := NewSpecialForm(M, 'Any');
+  UnionForm := NewSpecialForm(M, 'Union');
+  OptionalForm := NewSpecialForm(M, 'Optional');
+  ClassVarForm := NewSpecialForm(M, 'ClassVar');
+  FinalForm := NewSpecialForm(M, 'Final');
+  LiteralForm := NewSpecialForm(M, 'Literal');
+  NoReturnForm := NewSpecialForm(M, 'NoReturn');
+  NeverForm := NewSpecialForm(M, 'Never');
+  SelfForm := NewSpecialForm(M, 'Self');
+  LiteralStringForm := NewSpecialForm(M, 'LiteralString');
+  TypeAliasForm := NewSpecialForm(M, 'TypeAlias');
+  TypeGuardForm := NewSpecialForm(M, 'TypeGuard');
+  { the aliases of the built-in and collections.abc classes }
+  NewSpecialGeneric(M, 'List', PyGetAttr(B, 'list'), 1);
+  NewSpecialGeneric(M, 'Dict', PyGetAttr(B, 'dict'), 2);
+  NewSpecialGeneric(M, 'Set', PyGetAttr(B, 'set'), 1);
+  NewSpecialGeneric(M, 'FrozenSet', PyGetAttr(B, 'frozenset'), 1);
+  NewSpecialGeneric(M, 'Type', PyGetAttr(B, 'type'), 1);
+  NewSpecialGeneric(M, 'Tuple', PyGetAttr(B, 'tuple'), -1);
+  NewSpecialGeneric(M, 'Callable', CallableAbc, -2);
+  NewSpecialGeneric(M, 'Hashable', PyGetAttr(Abc, 'Hashable'), 0);
+  NewSpecialGeneric(M, 'Sized', PyGetAttr(Abc, 'Sized'), 0);
+  NewSpecialGeneric(M, 'Awaitable', PyGetAttr(Abc, 'Awaitable'), 1);
+  NewSpecialGeneric(M, 'Coroutine', PyGetAttr(Abc, 'Coroutine'), 3);
+  NewSpecialGeneric(M, 'AsyncIterable', PyGetAttr(Abc, 'AsyncIterable'), 1);
+  NewSpecialGeneric(M, 'AsyncIterator', PyGetAttr(Abc, 'AsyncIterator'), 1);
+  NewSpecialGeneric(M, 'Iterable', PyGetAttr(Abc, 'Iterable'), 1);
+  NewSpecialGeneric(M, 'Iterator', PyGetAttr(Abc, 'Iterator'), 1);
+  NewSpecialGeneric(M, 'Reversible', PyGetAttr(Abc, 'Reversible'), 1);
+  NewSpecialGeneric(M, 'Container', PyGetAttr(Abc, 'Container'), 1);
+  NewSpecialGeneric(M, 'Collection', PyGetAttr(Abc, 'Collection'), 1);
+  NewSpecialGeneric(M, 'AbstractSet', PyGetAttr(Abc, 'Set'), 1);
+  NewSpecialGeneric(M, 'MutableSet', PyGetAttr(Abc, 'MutableSet'), 1);
+  NewSpecialGeneric(M, 'Mapping', PyGetAttr(Abc, 'Mapping'), 2);
+  NewSpecialGeneric(M, 'MutableMapping', PyGetAttr(Abc, 'MutableMapping'), 2);
+  NewSpecialGeneric(M, 'Sequence', PyGetAttr(Abc, 'Sequence'), 1);
+  NewSpecialGeneric(M, 'MutableSequence', PyGetAttr(Abc, 'MutableSequence'),
+    1);
+  NewSpecialGeneric(M, 'MappingView', PyGetAttr(Abc, 'MappingView'), 1);
+  NewSpecialGeneric(M, 'KeysView', PyGetAttr(Abc, 'KeysView'), 1);
+  NewSpecialGeneric(M, 'ItemsView', PyGetAttr(Abc, 'ItemsView'), 2);
+  NewSpecialGeneric(M, 'ValuesView', PyGetAttr(Abc, 'ValuesView'), 1);
+  NewSpecialGeneric(M, 'Generator', PyGetAttr(Abc, 'Generator'), 3);
+  NewSpecialGeneric(M, 'AsyncGenerator', PyGetAttr(Abc, 'AsyncGenerator'),
+    2);
+  { the classes }
+  GenericCls := NewTypingClass('Generic', nil);
+  SetClassMethod(GenericCls, '__class_getitem__',
+    'def __class_getitem__(cls, params):' + #10 + '    pass' + #10,
+    @GenericClassGetItem_);
+  SetClassMethod(GenericCls, '__init_subclass__',
+    'def __init_subclass__(cls, *args, **kwargs):' + #10 + '    pass' + #10,
+    @GenericInitSubclass_);
+  ProtocolCls := NewTypingClass('Protocol', TPyObjArray.Create(GenericCls));
+  NsSet(ProtocolCls.Dict, '_is_protocol', PyData(JsonBool(True)));
+  TypeVarCls := NewTypingClass('TypeVar', nil);
+  SetStaticMethod(TypeVarCls, '__new__',
+    'def __new__(cls, name, *constraints, bound=None, covariant=False, ' +
+    'contravariant=False, infer_variance=False):' + #10 + '    pass' + #10,
+    @TypeVarNew_);
+  NsSet(TypeVarCls.Dict, '__repr__', MethodNative(TypeVarCls,
+    'def __repr__(self):' + #10 + '    pass' + #10, @TypeVarRepr_));
+  ForwardRefCls := NewTypingClass('ForwardRef', nil);
+  NsSet(ForwardRefCls.Dict, '__repr__', MethodNative(ForwardRefCls,
+    'def __repr__(self):' + #10 + '    pass' + #10, @ForwardRefRepr_));
+  AnnotatedCls := NewTypingClass('Annotated', nil);
+  SetClassMethod(AnnotatedCls, '__class_getitem__',
+    'def __class_getitem__(cls, params):' + #10 + '    pass' + #10,
+    @AnnotatedClassGetItem_);
+  NewTypeCls := NewTypingClass('NewType', nil);
+  SetStaticMethod(NewTypeCls, '__new__',
+    'def __new__(cls, name, tp):' + #10 + '    pass' + #10, @NewTypeNew_);
+  NsSet(NewTypeCls.Dict, '__repr__', MethodNative(NewTypeCls,
+    'def __repr__(self):' + #10 + '    pass' + #10, @NewTypeRepr_));
+  NsSet(NewTypeCls.Dict, '__call__', MethodNative(NewTypeCls,
+    'def __call__(self, x):' + #10 + '    pass' + #10, @NewTypeCall_));
+  { types.UnionType }
+  Types := PyModule('types');
+  if (Types <> nil) and NsFind(Types.Dict, 'UnionType', UnionTypeCls) then
+  else
+  begin
+    UnionTypeCls := PyNewClass('UnionType', nil, Default(TPyNamespace),
+      'types', nil);
+    UnionTypeCls.Builtin := True;
+  end;
+  NsSet(M.Dict, 'TYPE_CHECKING', PyData(JsonBool(False)));
+  { Some unconstrained type variables, and AnyStr }
+  NewTypeVar(M, 'T', nil, False, False, nil);
+  NewTypeVar(M, 'KT', nil, False, False, nil);
+  NewTypeVar(M, 'VT', nil, False, False, nil);
+  NewTypeVar(M, 'T_co', nil, True, False, nil);
+  NewTypeVar(M, 'V_co', nil, True, False, nil);
+  NewTypeVar(M, 'VT_co', nil, True, False, nil);
+  NewTypeVar(M, 'T_contra', nil, False, True, nil);
+  NewTypeVar(M, 'CT_co', nil, True, False, PyGetAttr(B, 'type'));
+  NewTypeVar(M, 'AnyStr', TPyObjArray.Create(PyGetAttr(B, 'bytes'),
+    PyGetAttr(B, 'str')), False, False, nil);
+  { the functions of typing.py written here }
+  TySetNative(M, 'get_origin', @GetOrigin_);
+  TySetNative(M, 'get_args', @GetArgs_);
+  TySetNative(M, 'get_type_hints', @GetTypeHints_);
+  TySetNative(M, 'cast', @Cast_);
+  TySetNative(M, 'assert_type', @AssertType_);
+  TySetNative(M, 'final', @Final_);
+end;
+
+{ the Pascal API of the model half }
+
+function TypingGetOrigin(Tp: TPyObj): TPyObj;
+begin
+  Result := TyGetOrigin(Tp);
+end;
+
+function TypingGetArgs(Tp: TPyObj): TPyObj;
+begin
+  Result := TyGetArgs(Tp);
+end;
+
+function TypingGetTypeHints(Obj: TPyObj; IncludeExtras: Boolean): TPyObj;
+begin
+  Result := TyGetTypeHints(Obj, IncludeExtras);
+end;
+
+function TypingEq(A, B: TPyObj): Boolean;
+begin
+  TyEnsure;
+  Result := TyEq(A, B);
+end;

@@ -45,7 +45,12 @@ unit PyObjects;
 
   For CopyReg: type(None) is the class NoneType, which is not a name of
   the builtins. For Copy: PyCheckArgs checks the arguments of a Pascal
-  function with CPython's messages.
+  function with CPython's messages. For Typing: the hooks
+  PyTypingSubscript, PyTypingOr and PyMroEntries (with __orig_bases__),
+  a native __init_subclass__ of a base called when a class is made,
+  calls of a class with a native __new__ and of an instance with a native
+  __call__, lists of objects (IsList), and the model's own typing module
+  only when no Typing unit gives one.
 
   For Dataclasses: a class whose __init__ and __new__ are object's can
   be called with no arguments; a __repr__ or __class_getitem__ written
@@ -135,6 +140,13 @@ type
     AbcReady: Boolean;
     AbcRegistry, AbcCache, AbcNegativeCache: TPyObjArray;
     AbcNegativeCacheVersion: Int64;
+    { typing forms made by the Typing unit: the class of typing.py the
+      form is ('special', 'generic', 'union', ...), its __parameters__
+      and an Annotated's __metadata__ }
+    TypingForm: string;
+    Params, Metadata: TPyObjArray;
+    { a tuple of objects that is a list (Callable's arguments) }
+    IsList: Boolean;
     function Repr: string;
     function TypeName: string;
   end;
@@ -230,6 +242,21 @@ type
 { the same, with AfterLoad run on the module once its source has run }
 procedure PyRegisterModuleSource(const Name, FileName, Source: string;
   AfterLoad: TPyModuleHook); overload;
+{ The typing forms of the Typing unit: when it is linked, it sets these
+  and gives the model its module typing (without it, the model has a
+  typing module of its own, whose forms are only reprs). }
+type
+  { Base[Item] of a typing form, and L | R with one }
+  TPyTypingSubscript = function(Base, Item: TPyObj): TPyObj;
+  TPyTypingOr = function(L, R: TPyObj): TPyObj;
+  { Base.__mro_entries__(Bases) of a base that is not a class }
+  TPyMroEntries = function(Base: TPyObj;
+    const Bases: TPyObjArray): TPyObjArray;
+var
+  PyTypingSubscript: TPyTypingSubscript = nil;
+  PyTypingOr: TPyTypingOr = nil;
+  PyMroEntries: TPyMroEntries = nil;
+
 { the module whose source PyLoadModule is running, or nil }
 function PyCurrentModule: TPyObj;
 { the function the def of Source makes, as exec(Source, Globals, Locals)
@@ -537,7 +564,11 @@ function TPyObj.TypeName: string;
 begin
   case Kind of
     okData: Result := DataClassName(Value);
-    okTuple: Result := 'tuple';
+    okTuple:
+      if IsList then
+        Result := 'list'
+      else
+        Result := 'tuple';
     okDict: Result := 'dict';
     okModule: Result := 'module';
     okClass:
@@ -591,7 +622,9 @@ begin
         Parts := nil;
         for I := 0 to High(Items) do
           AddStr(Parts, PyRepr(Items[I]));
-        if Length(Parts) = 1 then
+        if IsList then
+          Result := '[' + JoinStr(Parts, ', ') + ']'
+        else if Length(Parts) = 1 then
           Result := '(' + Parts[0] + ',)'
         else
           Result := '(' + JoinStr(Parts, ', ') + ')';
@@ -740,6 +773,8 @@ end;
 
 procedure MakeNatives; forward;
 
+function SourceRegistered(const Name: string): Boolean; forward;
+
 procedure MakeBuiltins;
 var
   I, P, J: Integer;
@@ -859,6 +894,8 @@ begin
     O.Name := ABSTRACT_DECORATORS[J];
     NsSet(MD.Dict, O.Name, O);
   end;
+  if not SourceRegistered('typing') then
+  begin
   MD := NewModule('typing', False);
   Names := ['Any', 'List', 'Dict', 'Set', 'FrozenSet', 'Tuple', 'Type',
     'Optional', 'Union', 'Callable', 'Iterable', 'Iterator', 'Sequence',
@@ -871,6 +908,7 @@ begin
     O.ModuleName := 'typing';
     O.Text := 'typing.' + Names[J];
     NsSet(MD.Dict, Names[J], O);
+  end;
   end;
   MD := NewModule('sys', True);
   NsSet(MD.Dict, 'maxsize', PyData(JsonInt(High(Int64))));
@@ -903,6 +941,16 @@ begin
   ModuleSources[High(ModuleSources)].FileName := FileName;
   ModuleSources[High(ModuleSources)].Source := Source;
   ModuleSources[High(ModuleSources)].AfterLoad := AfterLoad;
+end;
+
+function SourceRegistered(const Name: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(ModuleSources) do
+    if ModuleSources[I].Name = Name then
+      Exit(True);
+  Result := False;
 end;
 
 procedure PyRegisterModuleSource(const Name, FileName, Source: string);
@@ -997,7 +1045,11 @@ function PyTypeOf(Obj: TPyObj): TPyObj;
 begin
   case Obj.Kind of
     okData: Result := BuiltinClass(DataClassName(Obj.Value));
-    okTuple: Result := BuiltinClass('tuple');
+    okTuple:
+      if Obj.IsList then
+        Result := BuiltinClass('list')
+      else
+        Result := BuiltinClass('tuple');
     okDict: Result := BuiltinClass('dict');
     okInstance: Result := Obj.Cls;
     okClass:
@@ -1292,7 +1344,16 @@ begin
         if Name = '__module__' then
           R := PyStr(Obj.ModuleName)
         else if (Name = '__origin__') and (Obj.Func <> nil) then
-          R := Obj.Func;
+          R := Obj.Func
+        else if (Obj.TypingForm <> '') and (Name = '__args__') and
+          (Obj.TypingForm <> 'special') and
+          (Obj.TypingForm <> 'specialgeneric') then
+          R := PyTupleOf(Obj.Items)
+        else if (Obj.TypingForm <> '') and (Name = '__parameters__') and
+          (Obj.TypingForm <> 'special') then
+          R := PyTupleOf(Obj.Params)
+        else if (Obj.TypingForm = 'annotated') and (Name = '__metadata__') then
+          R := PyTupleOf(Obj.Metadata);
         if R <> nil then
           Exit;
       end;
@@ -1611,6 +1672,26 @@ begin
     Result.Func := Args[0];
     Exit;
   end;
+  { an instance whose class has a __call__ written in Pascal }
+  if (F.Kind = okInstance) and MroLookup(F.Cls, '__call__', V) and
+    PyIsNative(V) then
+  begin
+    KwNs := Default(TPyNamespace);
+    for I := 0 to High(Kws.Items) do
+      NsSet(KwNs, AstGetField(Kws.Items[I], 'arg').StringValue,
+        EvalNode(AstGetField(Kws.Items[I], 'value'), Scope));
+    Exit(PyCall(V, Concat(TPyObjArray.Create(F), Args), KwNs));
+  end;
+  { a class whose __new__ is written in Pascal }
+  if IsClass(F) and MroLookup(F, '__new__', V) and
+    (V.Kind = okStaticMethod) and PyIsNative(V.Func) then
+  begin
+    KwNs := Default(TPyNamespace);
+    for I := 0 to High(Kws.Items) do
+      NsSet(KwNs, AstGetField(Kws.Items[I], 'arg').StringValue,
+        EvalNode(AstGetField(Kws.Items[I], 'value'), Scope));
+    Exit(PyCall(V.Func, Concat(TPyObjArray.Create(F), Args), KwNs));
+  end;
   { object(): a class whose __new__ and __init__ are object's, called
     with no arguments }
   if IsClass(F) and (Length(Args) = 0) and (Length(Kws.Items) = 0) and
@@ -1650,6 +1731,10 @@ begin
   begin
     L := EvalNode(AstGetField(Node, 'value'), Scope);
     Sl := EvalNode(AstGetField(Node, 'slice'), Scope);
+    { a form of the Typing unit }
+    if Assigned(PyTypingSubscript) and ((L.TypingForm <> '') or
+      (IsClass(L) and L.Builtin)) then
+      Exit(PyTypingSubscript(L, Sl));
     if Sl.Kind = okTuple then
       Items := Sl.Items
     else if (Sl.Kind = okData) and IsPyTuple(Sl.Value) then
@@ -1671,6 +1756,8 @@ begin
   begin
     L := EvalNode(AstGetField(Node, 'left'), Scope);
     R := EvalNode(AstGetField(Node, 'right'), Scope);
+    if Assigned(PyTypingOr) then
+      Exit(PyTypingOr(L, R));
     if (L.Kind = okTyping) or (R.Kind = okTyping) then
       Exit(Subscript(PyGetAttr(PyModule('typing'), 'Union'),
         TPyObjArray.Create(L, R)));
@@ -1690,6 +1777,8 @@ begin
       on Exception do ;
     end;
     Result := PyTupleOf(EvalList(AstGetField(Node, 'elts'), Scope));
+    { a list of objects is a tuple of the model that is a list }
+    Result.IsList := T = 'List';
     Exit;
   end;
   try
@@ -2163,11 +2252,30 @@ begin
   FinishClass(Result);
 end;
 
+{ type.__new__ calls super(C).__init_subclass__(): one written in
+  Pascal is called }
+procedure InitSubclass(C: TPyObj);
+var
+  Mro: TPyObjArray;
+  I: Integer;
+  V: TPyObj;
+begin
+  Mro := ComputeMro(C);
+  for I := 1 to High(Mro) do
+    if NsFind(Mro[I].Dict, '__init_subclass__', V) then
+    begin
+      if (V.Kind = okClassMethod) and PyIsNative(V.Func) then
+        PyCall(V.Func, TPyObjArray.Create(C), Default(TPyNamespace));
+      Exit;
+    end;
+end;
+
 function MakeClassObj(const Node: TJsonValue; const Scope: TScope;
   const QualPrefix: string): TPyObj;
 var
   C, Meta, V: TPyObj;
-  Bases: TPyObjArray;
+  Bases, OrigBases, NewBases: TPyObjArray;
+  Resolved: Boolean;
   Kws: TJsonValue;
   I: Integer;
   Inner: TScope;
@@ -2178,6 +2286,24 @@ begin
   C.QualName := QualPrefix + C.Name;
   C.ModuleName := Scope.Globals.Name;
   Bases := EvalList(AstGetField(Node, 'bases'), Scope);
+  { types.resolve_bases: __mro_entries__ of the bases that are not
+    classes, and __orig_bases__ }
+  OrigBases := Bases;
+  Resolved := False;
+  if Assigned(PyMroEntries) then
+  begin
+    NewBases := nil;
+    for I := 0 to High(Bases) do
+      if IsClass(Bases[I]) then
+        AddObj(NewBases, Bases[I])
+      else
+      begin
+        Resolved := True;
+        for V in PyMroEntries(Bases[I], Bases) do
+          AddObj(NewBases, V);
+      end;
+    Bases := NewBases;
+  end;
   if Length(Bases) = 0 then
     Bases := TPyObjArray.Create(ObjectCls);
   C.Bases := Bases;
@@ -2193,10 +2319,13 @@ begin
   Inner.Globals := Scope.Globals;
   NsSet(C.Dict, '__module__', PyStr(C.ModuleName));
   NsSet(C.Dict, '__qualname__', PyStr(C.QualName));
+  if Resolved then
+    NsSet(C.Dict, '__orig_bases__', PyTupleOf(OrigBases));
   ExecBody(AstGetField(Node, 'body'), Inner, C, C.QualName + '.');
   NsDelete(C.Dict, '__module__');
   NsDelete(C.Dict, '__qualname__');
   FinishClass(C);
+  InitSubclass(C);
   { class decorators: only those written in Pascal can be called }
   Decs := AstGetField(Node, 'decorator_list');
   for I := High(Decs.Items) downto 0 do
