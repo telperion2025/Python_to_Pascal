@@ -18,7 +18,8 @@ unit LisaLook;
   - The classic widgets of Tkinter get the same colors, lines and font. Tk
     gives them no round corners, so prefer the themed ones.
 
-  The style Plain.Treeview is a table without an outline, to fill a window.
+  The style Plain.Treeview is a table without an outline, to fill a window,
+  and Title.TMenubutton the title of a menu in a menu bar.
 
   A Lisa showed all windows on one gray desktop. TLisaDesktop is such a
   desktop within one window of the system, with a menu bar at the top, and
@@ -33,7 +34,8 @@ unit LisaLook;
     TkTtk.TLabel.Create(Window.Body, ['text', 'Hello']).Pack;
 
   The title bar and the menus of a normal window (TTk, TToplevel) are those
-  of the system.
+  of the system. On macOS so are the opened menus of the desktop and the
+  classic buttons, which Tk leaves to macOS to draw.
 
   Scale is the number of screen pixels for one line of the Lisa. 0 takes it
   from the resolution that Tk reports: 1 up to about 140 dots per inch, 2
@@ -67,6 +69,7 @@ type
     FPressedId, FMappedId: string;
     procedure SurfaceSized(Event: TTkEvent);
     procedure Pressed(Event: TTkEvent);
+    procedure TitlePressed(Event: TTkEvent);
     procedure ScrollbarMapped(Event: TTkEvent);
     function WindowOf(W: TMisc): TLisaWindow;
     procedure SetActive(Window: TLisaWindow);
@@ -880,6 +883,13 @@ begin
   St.Map('Heading', ['foreground', States(['pressed', 'white'])]);
   St.Configure('TMenubutton', ['padding', TkTuple([8 * S, 3 * S]),
     'relief', 'solid']);
+  { without an outline and a mark, for a menu bar }
+  St.Layout('Title.TMenubutton', TkTuple([TkTuple(['Menubutton.background',
+    TkDict(['sticky', 'nswe'])]), TkTuple(['Menubutton.padding',
+    TkDict(['sticky', 'nswe', 'children', TkTuple([
+    TkTuple(['Menubutton.label', TkDict(['sticky', 'nswe'])])])])])]));
+  St.Configure('Title.TMenubutton', ['padding', TkTuple([10 * S, 3 * S]),
+    'font', 'TkMenuFont']);
   St.Configure('Horizontal.TProgressbar', ['thickness', 12 * S]);
   St.Configure('Vertical.TProgressbar', ['thickness', 12 * S]);
   St.Configure('Sash', ['sashthickness', 6 * S, 'background', 'black']);
@@ -1044,12 +1054,36 @@ begin
     Window.ShowActive(True);
 end;
 
+{ opens the menu of a themed title, which is black until the menu closes }
+procedure TLisaDesktop.TitlePressed(Event: TTkEvent);
+var
+  B: TkTtk.TMenubutton;
+begin
+  B := TkTtk.TMenubutton(Event.Widget);
+  B.State(['pressed']);
+  B.UpdateIdleTasks;
+  { on macOS this returns when the menu has closed }
+  FTk.Call(['tk_popup', B['menu'], B.WinfoRootX,
+    B.WinfoRootY + B.WinfoHeight]);
+  if B.WinfoExists then
+    B.State(['!pressed']);
+  Event.Result := 'break';
+end;
+
 function TLisaDesktop.AddMenu(const Title: string): TMenu;
 var
-  B: Tkinter.TMenubutton;
+  B: TWidget;
 begin
-  B := Tkinter.TMenubutton.Create(FMenuBar, ['text', Title, 'font',
-    'TkMenuFont']);
+  { macOS draws a classic menu button itself, gray and with two arrows }
+  if WindowingSystem = 'aqua' then
+  begin
+    B := TkTtk.TMenubutton.Create(FMenuBar, ['text', Title, 'style',
+      'Title.TMenubutton']);
+    B.Bind('<ButtonPress-1>', @TitlePressed);
+  end
+  else
+    B := Tkinter.TMenubutton.Create(FMenuBar, ['text', Title, 'font',
+      'TkMenuFont']);
   B.Pack(['side', 'left']);
   Result := TMenu.Create(B, ['font', 'TkMenuFont']);
   B.Configure(['menu', Result]);

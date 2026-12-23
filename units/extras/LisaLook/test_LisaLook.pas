@@ -83,6 +83,7 @@ procedure TestTheme;
 var
   St: TStyle;
   B: TkTtk.TButton;
+  M: TkTtk.TMenubutton;
   E: Tkinter.TEntry;
 begin
   CheckInt(0, LisaScale(Root), 'no scale before');
@@ -113,6 +114,13 @@ begin
   Check(B.WinfoReqHeight >= 28, 'the height of a button');
   B.DestroyWidget;
   E.DestroyWidget;
+  M := TkTtk.TMenubutton.Create(Root, ['text', 'Edit', 'style',
+    'Title.TMenubutton']);
+  M.Pack;
+  Root.Update;
+  CheckStr('label', M.Identify(M.WinfoWidth div 2,
+    M.WinfoHeight div 2), 'the title of a menu');
+  M.DestroyWidget;
 end;
 
 procedure TestDesktop;
