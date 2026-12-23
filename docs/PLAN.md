@@ -1492,7 +1492,7 @@ required before breadth elsewhere but may be revisited when scheduled.
   CPython 3.12.13 (abc, readers, _adapters, _common, _legacy, _itertools,
   and what a Traversable needs of zipfile.Path). files() reads the data of
   packages in directories, archives and namespace packages; as_file and
-  the legacy functions; the loaders' get_resource_reader. 258/258 steps
+  the legacy functions; the loaders' get_resource_reader. 265/265 steps
   recorded by src/resources_goldens.py. usable: no files() without an
   anchor; simple.py is broken in 3.12.13 and not ported.
 ## Roadmap priorities (2026-12-11 review)

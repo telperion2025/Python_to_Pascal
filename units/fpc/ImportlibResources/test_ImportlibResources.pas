@@ -49,13 +49,25 @@ end;
 
 { ---- the values ---- }
 
+{ repr() with < for the backslash, which looks like the path separator of
+  Windows }
+function RR(const S: string): string;
+begin
+  Result := StringReplace(S, '\', '<', [rfReplaceAll]);
+end;
+
+function StrRepr(const S: string): string;
+begin
+  Result := RR(PythonReprStr(S));
+end;
+
 function BytesRepr(const B: TByteArray): string;
 var
   S: string;
 begin
   S := Raw(B);
   Result := KitBytesList([S]);
-  Result := Copy(Result, 2, Length(Result) - 2);
+  Result := RR(Copy(Result, 2, Length(Result) - 2));
 end;
 
 function Tv(const Name: string): ITraversable;
@@ -151,7 +163,7 @@ begin
   if Binary then
     Result := BytesRepr(B)
   else
-    Result := PythonReprStr(Raw(B));
+    Result := StrRepr(Raw(B));
 end;
 
 function Slashed(const S: string): string;
@@ -376,7 +388,7 @@ begin
     'tstr': Result := Tv(A[0]).Str;
     'trepr': Result := Tv(A[0]).Repr;
     'tbytes': Result := BytesRepr(Tv(A[0]).ReadBytes);
-    'ttext': Result := PythonReprStr(Tv(A[0]).ReadText(KitArg(A, 1)));
+    'ttext': Result := StrRepr(Tv(A[0]).ReadText(KitArg(A, 1)));
     'topen':
       begin
         T := Tv(A[0]);
@@ -398,7 +410,7 @@ begin
     'lis': Result := KitBool(IsResource(A[0], A[1]));
     'lreadbin': Result := BytesRepr(ReadBinary(A[0], A[1]));
     'lopenbin': Result := ReadStream(OpenBinary(A[0], A[1]), True);
-    'lread': Result := PythonReprStr(ImportlibResources.ReadText(A[0], A[1],
+    'lread': Result := StrRepr(ImportlibResources.ReadText(A[0], A[1],
       KitArg(A, 2, 'utf-8'), KitArg(A, 3, 'strict')));
     'lopentext': Result := ReadStream(OpenText(A[0], A[1],
       KitArg(A, 2, 'utf-8'), KitArg(A, 3, 'strict')), False);

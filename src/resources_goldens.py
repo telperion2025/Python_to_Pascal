@@ -51,6 +51,12 @@ import pathlib
 import zipfile
 
 
+def rr(x):
+    """repr() with < for the backslash, which looks like the path separator
+    of Windows"""
+    return repr(x).replace('\\', '<')
+
+
 def kind(t):
     if isinstance(t, pathlib.Path):
         return 'Path'
@@ -70,8 +76,8 @@ def files_of(p):
         for n in names:
             path = os.path.join(top, n)
             with open(path, 'rb') as f:
-                out.append('%s=%r' % (os.path.relpath(path, p).replace(
-                    os.sep, '/'), f.read()))
+                out.append('%s=%s' % (os.path.relpath(path, p).replace(
+                    os.sep, '/'), rr(f.read())))
     return ' '.join(sorted(out))
 
 
@@ -150,14 +156,14 @@ class Runner(zbase.Runner):
         return repr(self.tv(src))
 
     def do_tbytes(self, src):
-        return repr(self.tv(src).read_bytes())
+        return rr(self.tv(src).read_bytes())
 
     def do_ttext(self, src, encoding=None):
-        return repr(self.tv(src).read_text(encoding or None))
+        return rr(self.tv(src).read_text(encoding or None))
 
     def do_topen(self, src, mode='r'):
         with self.tv(src).open(mode) as f:
-            return repr(f.read())
+            return rr(f.read())
 
     def do_tasfile(self, src):
         t = self.tv(src)
@@ -166,7 +172,7 @@ class Runner(zbase.Runner):
             if p.is_dir():
                 what = 'dir ' + files_of(p)
             else:
-                what = 'file %r' % p.read_bytes()
+                what = 'file ' + rr(p.read_bytes())
             res = '%s %s ends=%s %s' % (
                 kind(p), 'own' if own else 'temp',
                 int(p.name.endswith(t.name)), what)
@@ -187,7 +193,7 @@ class Runner(zbase.Runner):
 
     def do_ropen(self, var, name):
         with self.tv(var).open_resource(name) as f:
-            return repr(f.read())
+            return rr(f.read())
 
     def do_rfiles(self, var, reader):
         self.vars[var] = t = self.tv(reader).files()
@@ -219,24 +225,24 @@ class Runner(zbase.Runner):
         return repr(resources.is_resource(pkg, name))
 
     def do_lreadbin(self, pkg, name):
-        return repr(resources.read_binary(pkg, name))
+        return rr(resources.read_binary(pkg, name))
 
     def do_lopenbin(self, pkg, name):
         with resources.open_binary(pkg, name) as f:
-            return repr(f.read())
+            return rr(f.read())
 
     def do_lread(self, pkg, name, encoding='utf-8', errors='strict'):
-        return repr(resources.read_text(pkg, name, encoding, errors))
+        return rr(resources.read_text(pkg, name, encoding, errors))
 
     def do_lopentext(self, pkg, name, encoding='utf-8', errors='strict'):
         with resources.open_text(pkg, name, encoding, errors) as f:
-            return repr(f.read())
+            return rr(f.read())
 
     def do_lpath(self, pkg, name):
         with resources.path(pkg, name) as p:
             own = str(p).startswith(base.TEMP)
-            res = '%s %s %r' % (kind(p), 'own' if own else 'temp',
-                                p.read_bytes())
+            res = '%s %s %s' % (kind(p), 'own' if own else 'temp',
+                                rr(p.read_bytes()))
         return res + ' after=%d' % os.path.exists(p)
 
     def do_reset(self):
@@ -457,15 +463,24 @@ ris|r|missing.txt
 ropen|r|data.txt
 ropen|r|missing.txt
 rpath|r|data.txt
-files|zt|zm
-tshow|zt
-reader|zr|zm
 files|q|q
 trepr|q
 tdir|q
 tasfile|q
 tjoin|qr|q|r.txt
 tasfile|qr
+
+= A module in an archive (Unix)
+reset
+zip
+add|zm.py|X = 1
+write|z.zip
+path|<T>/z.zip
+files|zt|zm
+tshow|zt
+tstr|zt
+tdir|zt
+reader|zr|zm
 
 = as_file
 reset
