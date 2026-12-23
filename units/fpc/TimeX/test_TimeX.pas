@@ -141,10 +141,17 @@ begin
   end;
 end;
 
-procedure TestGolden(const Op, Expected: string);
+procedure TestGolden(const Op, Recorded: string);
 var
-  Got: string;
+  Got, Expected: string;
 begin
+  Expected := Recorded;
+{$IFDEF WINDOWS}
+  { struct tm has no tm_zone there, and time_gmtime names the zone UTC; the
+    goldens have the GMT of glibc }
+  if Pos('gmtime', Op) = 1 then
+    Expected := StringReplace(Expected, ') ''GMT'' 0', ') ''UTC'' 0', []);
+{$ENDIF}
   try
     Got := RunCase(Op);
   except

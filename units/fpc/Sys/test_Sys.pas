@@ -384,7 +384,7 @@ begin
     'encoding=''utf-8''>', SysStderr0.Repr, 'stderr repr');
   CheckStr('backslashreplace', SysStderr0.Errors, 'stderr errors');
   Check(SysStderr0.LineBuffering, 'stderr is line-buffered');
-  Check(SysStdout0.Fileno = StdOutputHandle, 'stdout fileno');
+  Check(SysStdout0.Fileno = 1, 'stdout fileno');
   { redirected }
   S := TStringIO.Create;
   try

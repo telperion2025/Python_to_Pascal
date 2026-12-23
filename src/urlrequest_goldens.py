@@ -1276,9 +1276,12 @@ rclose
 cached
 end
 
-= urlretrieve
+= urlretrieve of a local file (Unix)
 file|r.txt|contents
 retrieve|file:%D/r.txt
+
+= urlretrieve
+file|r.txt|contents
 retrieve|file:%D/r.txt|copy.txt
 retrieve|data:,abc
 server

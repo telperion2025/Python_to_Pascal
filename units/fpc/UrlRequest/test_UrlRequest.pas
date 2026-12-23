@@ -869,6 +869,14 @@ begin
   CheckStr('é', R.ReadText, 'UTF-8 without a charset');
   R.Free;
 
+{$IFDEF WINDOWS}
+  { urlretrieve names a local file by os.path.normpath of the URL's path,
+    without url2pathname: ntpath.normpath('///C:/a') is '\\\C:\a' }
+  WriteFile1(TmpDir + '\w.txt', 'x');
+  CheckStr('\\\' + TmpDir + '\w.txt', UrlRetrieve('file:' +
+    Pathname2Url(TmpDir + '\w.txt')), 'urlretrieve of a local file');
+{$ENDIF}
+
   { errors }
   M := THTTPMessage.Create;
   M.SetRaw('A', 'b');
@@ -910,6 +918,10 @@ begin
   DefaultFormatSettings.DecimalSeparator := '.';
   TmpDir := Mkdtemp;
   TmpUrl := Pathname2Url(TmpDir);
+{$IFDEF WINDOWS}
+  { '///C:/dir' becomes '/C:/dir': one '/' in front, as in the goldens }
+  System.Delete(TmpUrl, 1, 2);
+{$ENDIF}
   Jar := TJar.Create;
   Reporter := TReporter.Create;
   Checking := CreateDefaultContext(PurposeServerAuth, '', '', KitCaCert);
