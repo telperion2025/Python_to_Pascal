@@ -136,7 +136,7 @@ REPO_MODULES = {
     "warnings": ("Warnings", "subset", "filter list + _warnings.c registries (versioned) + catch recording; explicit call-site params; 1500 CPython goldens"),
     "abc": ("Abc", "subset", "_py_abc.py translated over the PyObjects model: register (also as a statement or class decorator in modelled source), __instancecheck__/__subclasscheck__ with caches, get_cache_token, update_abstractmethods, abstract decorators, object() refusing abstract classes, isinstance/issubclass; 200 CPython steps; Python __subclasshook__ bodies not run, per NOTICE"),
     "enum": ("Enum", "subset", "Enum/IntEnum/StrEnum/Flag/IntFlag translated from 3.12 enum.py (auto, aliases, Flag _missing_/boundaries/iteration); explicit Define API; 1500 CPython goldens"),
-    "copyreg": ("CopyReg", "subset", "reduction dispatch table + extension registry; see NOTICE"),
+    "copyreg": ("CopyReg", "subset", "reduction dispatch table, extension registry, _reduce_ex/_reconstructor/__newobj__/_slotnames on the object model; see NOTICE"),
     "numbers": ("Numbers", "subset", "Lib/numbers.py itself run by the PyObjects model: the tower, docstrings, abstract methods, registrations; isinstance of values; 222 CPython steps; method bodies not run, no complex or Fraction values, per NOTICE"),
     "genericpath": ("GenericPath", "subset", "exists/islink/times/commonprefix/samefile over BaseUnix stat; see NOTICE"),
     "pickletools": ("PickleTools", "full", "genops (lazy)/dis (indentlevel, memo, annotate)/optimize with generated opcode and stack tables; see NOTICE"),
@@ -178,8 +178,8 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses""",
-    "usable": """copy copyreg typing
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg""",
+    "usable": """copy typing
         importlib zipimport""",
     "experimental": "",
 }.items():

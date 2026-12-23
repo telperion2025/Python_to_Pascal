@@ -1438,6 +1438,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   model gains calls of classes without __init__, Pascal __repr__ and
   __class_getitem__, PyNewClass, PyExecDef and list/dict/set
   __hash__ = None.
+- **copyreg to solid** (2026-12-23): the module copyreg of the
+  PyObjects model is CPython 3.12's Lib/copyreg.py, and pickle,
+  constructor, _reconstructor, _reduce_ex, __newobj__, __newobj_ex__
+  and _slotnames are translated into Pascal over the model (with
+  object.__getstate__ and object.__new__'s argument checks), with
+  CPython's argument-count messages. 117 steps recorded from CPython
+  3.12 (src/copyreg_model_goldens.py) beside the 1500 extension-registry
+  goldens; 1647/1647 tests. The TJsonValue reducer and registry API
+  stays. The model gains type(None), the class NoneType.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

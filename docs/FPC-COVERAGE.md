@@ -24,8 +24,8 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
-| solid | 122 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 5 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| solid | 123 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
+| usable | 4 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -70,7 +70,7 @@ Total inventoried public module names: **212**.
 | `contextlib` | subset | solid | ContextLib | ExitStack/closing/suppress/nullcontext/chdir; 1500 CPython ExitStack goldens; no generator CMs/async/redirects; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `contextvars` | subset | solid | ContextVars | ContextVar/Token/Context incl. the Mapping API over explicit contexts; single-context model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `copy` | subset | usable | Copy | shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE | units/fpc + per-unit NOTICE/header |
-| `copyreg` | subset | usable | CopyReg | reduction dispatch table + extension registry; see NOTICE | units/fpc + per-unit NOTICE/header |
+| `copyreg` | subset | solid | CopyReg | reduction dispatch table, extension registry, _reduce_ex/_reconstructor/__newobj__/_slotnames on the object model; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `crypt` | out of scope | — | — | not currently targeted | curated scope |
 | `csv` | full | solid | Csv | reader/writer/Sniffer transliterated; value API with QUOTE_NONNUMERIC/STRINGS/NOTNULL; DictReader/Writer; in-memory strings; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `ctypes` | RTL already | — | DynLibs | FPC native FFI + DynLibs; no Python ctypes API match | curated FPC RTL/FCL |
