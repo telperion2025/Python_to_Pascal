@@ -94,7 +94,6 @@ units=units/fpc/Abc/Abc \
     units/fpc/PPrint/PPrint \
     units/fpc/PascalModules/PasDemoApi \
     units/fpc/PascalModules/PascalModules \
-    units/fpc/PascalModules/pasdemo_lib \
     units/fpc/PathLib/PathLib \
     units/fpc/Pickle/Pickle \
     units/fpc/PickleTools/PickleTools \
