@@ -230,6 +230,43 @@ begin
   inherited Create(BytesReprDbm(K));
 end;
 
+function Latin1ToUtf8Dbm(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to System.Length(S) do
+    if Byte(S[I]) < $80 then
+      Result := Result + S[I]
+    else
+      Result := Result + Chr($C0 or (Byte(S[I]) shr 6)) +
+        Chr($80 or (Byte(S[I]) and $3F));
+end;
+
+{ the code points of UTF-8 text as bytes; a key holds no code point
+  beyond U+00FF, which is what Latin-1 encodes }
+function Utf8ToLatin1Dbm(const S: string): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 1;
+  while I <= System.Length(S) do
+  begin
+    if (Byte(S[I]) and $E0 = $C0) and (I < System.Length(S)) then
+    begin
+      Result := Result + Chr(((Byte(S[I]) and $1F) shl 6) or
+        (Byte(S[I + 1]) and $3F));
+      Inc(I, 2);
+    end
+    else
+    begin
+      Result := Result + S[I];
+      Inc(I);
+    end;
+  end;
+end;
+
 function Latin1Repr(const B: string): string;
 var
   I, V: Integer;
@@ -528,12 +565,14 @@ begin
       SetLength(Line, System.Length(Line) - 1);
     if Line = '' then
       Continue;
-    Node := AstParse(Line);
+    { dumb.py reads the index as Latin-1 text and encodes each key back
+      with Latin-1; the Ast parser takes UTF-8 source }
+    Node := AstParse(Latin1ToUtf8Dbm(Line));
     Elts := JsonGet(JsonGet(JsonGet(Node, 'body').Items[0],
       'value'), 'elts');
     KeyNode := Elts.Items[0];
     PairNode := Elts.Items[1];
-    KeyStr := JsonGet(KeyNode, 'value').StringValue;
+    KeyStr := Utf8ToLatin1Dbm(JsonGet(KeyNode, 'value').StringValue);
     PosNode := JsonGet(PairNode, 'elts').Items[0];
     SizNode := JsonGet(PairNode, 'elts').Items[1];
     PosV := JsonGet(PosNode, 'value').IntValue;

@@ -181,6 +181,12 @@ function PythonSplit(const S: string; Unicode: Boolean = False):
 { int(S) of ASCII digits; False for ValueError. A number that Int64
   cannot hold raises an OverflowError. }
 function PythonInt(const S: string; out V: Int64): Boolean;
+{ shared helpers: decode one UTF-8 code point at Pos (False when the
+  bytes there are not valid UTF-8; Len is then 1), and CPython's
+  str.isprintable test for one code point }
+function FmtUtf8Decode(const S: string; Pos: Integer;
+  out Cp: Integer; out Len: Integer): Boolean;
+function FmtIsPrintableCp(Cp: Integer): Boolean;
 
 implementation
 
