@@ -1339,6 +1339,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   as a full translation. It formatted explicit frames only; now it has the
   stacks of a running program, exception groups and suggestions as well.
   LineCache is a new unit.
+- **ast to solid** (2026-12-23): Ast now translates all of Lib/ast.py
+  (literal_eval, unparse, visitors and transformers, locations,
+  docstrings, segments) and its parser covers the whole 3.12 grammar
+  in the four modes, with CPython's tokenizer and its common syntax
+  errors; goldens from CPython 3.12. Dbm reads its index as Latin-1
+  again, as dumb.py does.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
