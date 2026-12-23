@@ -34,6 +34,8 @@ unit DateTimeX;
       regexes (C locale names, %c/%x/%X), IGNORECASE matching and the
       same resolution rules. %Z matches the names time.tzname gives on a
       UTC host ('utc', 'gmt'); host time-zone names are not consulted.
+      StrptimeParse gives every field and takes the names of the zones;
+      the TimeX unit (time.strptime) uses it.
     - Also ported: isocalendar/fromisocalendar, ctime, combine,
       time.fromisoformat, timestamp() of aware values, fromtimestamp
       with a fixed offset, utcfromtimestamp (no DeprecationWarning),
@@ -136,6 +138,26 @@ function DateTimeFormat(const DT: TDateTimeRec;
   const Fmt: string): string;
 function DateTimeParse(const Input, Fmt: string): TDateTimeRec;
 function DateFormat(const D: TDateRec; const Fmt: string): string;
+
+type
+  { what _strptime._strptime returns: the fields of a struct_time, and the
+    fractions }
+  TStrptimeResult = record
+    Year, Month, Day, Hour, Minute, Second: Integer;
+    Weekday, Julian: Integer;
+    Tz: Integer;                { tm_isdst: -1 when not known }
+    HasZone: Boolean;           { False: tm_zone is None }
+    Zone: string;
+    HasGmtoff: Boolean;         { False: tm_gmtoff is None }
+    Gmtoff: Integer;
+    Fraction, GmtoffFraction: Integer;
+  end;
+
+{ _strptime._strptime(Input, Fmt), for the time and datetime modules. The
+  names that %Z matches, besides utc and gmt, are StdZone and, when
+  Daylight is set, DstZone (time.tzname and time.daylight). }
+function StrptimeParse(const Input, Fmt: string; const StdZone: string = '';
+  const DstZone: string = ''; Daylight: Boolean = False): TStrptimeResult;
 
 { ---- more date/datetime API ---- }
 procedure DateIsoCalendar(const D: TDateRec;
@@ -1893,7 +1915,7 @@ const
 
 { TimeRE[Key]; False where the dict lookup raises KeyError. Names
   receives the pattern's group names in order. }
-function TimeReLookup(const Key: string; out Pattern: string;
+function TimeReLookup(const Key, ZonePattern: string; out Pattern: string;
   out Names: string): Boolean;
 begin
   Result := True;
@@ -1927,7 +1949,7 @@ begin
       'october|august|march|april|june|july|may)'
   else if Key = 'b' then Pattern := ReAbbrMonth
   else if Key = 'p' then Pattern := '(?P<p>am|pm)'
-  else if Key = 'Z' then Pattern := '(?P<Z>gmt|utc)'
+  else if Key = 'Z' then Pattern := '(?P<Z>' + ZonePattern + ')'
   else if Key = '%' then
   begin
     Pattern := '%';
@@ -1975,7 +1997,8 @@ end;
 
 { TimeRE.pattern: escape regex syntax, collapse whitespace runs to \s+,
   widen ' for br_FR, then substitute %(O?.) directives. }
-function TimeRePattern(const Format: string; out Names: string): string;
+function TimeRePattern(const Format, ZonePattern: string;
+  out Names: string): string;
 var
   Esc, Key, Pat, GroupNames: string;
   I, J: Integer;
@@ -2018,7 +2041,7 @@ begin
       Key := Copy(Esc, J, 2)
     else
       Key := Esc[J];
-    if not TimeReLookup(Key, Pat, GroupNames) then
+    if not TimeReLookup(Key, ZonePattern, Pat, GroupNames) then
     begin
       if Key = '\' then
         Key := '%';
@@ -2063,8 +2086,50 @@ begin
   Result := -1;
 end;
 
-{ _strptime + _strptime_datetime }
-function DateTimeParse(const Input, Fmt: string): TDateTimeRec;
+{ __seqToRE of the names of the time zones: no_saving is utc, gmt and
+  StdZone, has_saving is DstZone; longest first }
+function ZoneNamesPattern(const StdZone, DstZone: string;
+  Daylight: Boolean): string;
+var
+  Zones: array of string;
+  I: Integer;
+
+  procedure AddZone(const Name: string);
+  var
+    N, At: Integer;
+  begin
+    for N := 0 to High(Zones) do
+      if Zones[N] = Name then
+        Exit;
+    At := 0;
+    while (At < Length(Zones)) and
+      (Length(Zones[At]) >= Length(Name)) do
+      Inc(At);
+    SetLength(Zones, Length(Zones) + 1);
+    for N := High(Zones) downto At + 1 do
+      Zones[N] := Zones[N - 1];
+    Zones[At] := Name;
+  end;
+
+begin
+  Zones := nil;
+  AddZone('gmt');
+  AddZone('utc');
+  if StdZone <> '' then
+    AddZone(LowerCase(StdZone));
+  if Daylight and (DstZone <> '') then
+    AddZone(LowerCase(DstZone));
+  Result := '';
+  for I := 0 to High(Zones) do
+  begin
+    if I > 0 then
+      Result := Result + '|';
+    Result := Result + ReEscape(Zones[I]);
+  end;
+end;
+
+function StrptimeParse(const Input, Fmt: string; const StdZone: string;
+  const DstZone: string; Daylight: Boolean): TStrptimeResult;
 var
   Pattern, Names, Key, Value, Z, Ampm, Rem: string;
   Regex: TRePattern;
@@ -2074,11 +2139,13 @@ var
   HasJulian, HasGmtoff, LeapYearFix, WeekStartsMon: Boolean;
   Year, IsoYear, Month, Day, Hour, Minute, Second, Fraction: Integer;
   IsoWeek, WeekOfYear, Weekday, Julian, Gmtoff, GmtoffFraction: Integer;
-  Hours, Minutes, Seconds, Ord1: Integer;
+  Hours, Minutes, Seconds: Integer;
   TmpDate: TDateRec;
-  TotalUs: Int64;
 begin
-  Pattern := TimeRePattern(Fmt, Names);
+  Result := Default(TStrptimeResult);
+  Result.Tz := -1;
+  Pattern := TimeRePattern(Fmt, ZoneNamesPattern(StdZone, DstZone,
+    Daylight), Names);
   Regex := ReCompile(Pattern, RE_IGNORECASE);
   Found := Regex.Match(Input);
   if Found = nil then
@@ -2241,7 +2308,22 @@ begin
               end;
             end;
           end;
-        'Z': ;  { only the tz name; a nameless offset is unaffected }
+        'Z':
+          begin
+            Result.HasZone := True;
+            Result.Zone := Value;
+            Value := LowerCase(Value);
+            { a daylight zone of the same name as the standard one tells
+              nothing }
+            if (Value = 'utc') or (Value = 'gmt') then
+              Result.Tz := 0
+            else if Daylight and SameText(StdZone, DstZone) then
+              Result.Tz := -1
+            else if Value = LowerCase(StdZone) then
+              Result.Tz := 0
+            else
+              Result.Tz := 1;
+          end;
       end;
     end;
   finally
@@ -2312,8 +2394,8 @@ begin
 
   if not HasJulian then
   begin
-    Ord1 := DateOrdinal(DateCreate(Year, Month, Day));
-    Ord1 := Ord1 - DateOrdinal(DateCreate(Year, 1, 1));
+    Julian := DateOrdinal(DateCreate(Year, Month, Day));
+    Julian := Julian - DateOrdinal(DateCreate(Year, 1, 1)) + 1;
   end
   else
   begin
@@ -2324,21 +2406,42 @@ begin
     Day := TmpDate.Day;
   end;
   if not HasWeekday then
-    DateCreate(Year, Month, Day);
+    Weekday := DateWeekday(DateCreate(Year, Month, Day));
   if LeapYearFix then
     Year := 1900;
 
-  Result.HasTz := HasGmtoff;
+  Result.Year := Year;
+  Result.Month := Month;
+  Result.Day := Day;
+  Result.Hour := Hour;
+  Result.Minute := Minute;
+  Result.Second := Second;
+  Result.Weekday := Weekday;
+  Result.Julian := Julian;
+  Result.HasGmtoff := HasGmtoff;
+  Result.Gmtoff := Gmtoff;
+  Result.Fraction := Fraction;
+  Result.GmtoffFraction := GmtoffFraction;
+end;
+
+{ _strptime_datetime }
+function DateTimeParse(const Input, Fmt: string): TDateTimeRec;
+var
+  P: TStrptimeResult;
+  TotalUs: Int64;
+begin
+  P := StrptimeParse(Input, Fmt);
+  Result.HasTz := P.HasGmtoff;
   Result.OffsetSeconds := 0;
   Result.OffsetMicroseconds := 0;
-  if HasGmtoff then
+  if P.HasGmtoff then
   begin
-    TotalUs := Int64(Gmtoff) * 1000000 + GmtoffFraction;
+    TotalUs := Int64(P.Gmtoff) * 1000000 + P.GmtoffFraction;
     CheckTimezoneOffset(TotalUs);
     SetOffsetUs(Result, TotalUs);
   end;
-  Result.Date := DateCreate(Year, Month, Day);
-  Result.Time := TimeCreate(Hour, Minute, Second, Fraction);
+  Result.Date := DateCreate(P.Year, P.Month, P.Day);
+  Result.Time := TimeCreate(P.Hour, P.Minute, P.Second, P.Fraction);
 end;
 
 end.

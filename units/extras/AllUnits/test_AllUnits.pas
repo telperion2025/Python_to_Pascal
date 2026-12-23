@@ -39,7 +39,7 @@ uses
   Selectors, ServerKit, Shlex, Shutil, Signal, Smtplib, SocketServer,
   SocketX, Sqlite3, Ssl, Stat, Statistics, StreamX, StringX, Stringprep,
   Struct, Subprocess, Sysconfig, Tables, TarFileX, TelnetX, Telnetlib,
-  Tempfile, TestKit, TextWrap, Threading, TimeIt, Tokenize, TomlLib,
+  Tempfile, TestKit, TextWrap, Threading, TimeIt, TimeX, Tokenize, TomlLib,
   Traceback, Typing, UrlParser, Warnings, WaveX, Weakref, Wsgiref,
   XmlEvents, XmlRpc, XmlRpcValues, XmlRpcServer, ZipApp, ZipFileX,
   ZipImport, ZoneInfo, ImageX, MarkdownX, PlotX, RequestsX, TerminalX,

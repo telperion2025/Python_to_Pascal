@@ -143,6 +143,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/TextWrap/TextWrap \
     units/fpc/Threading/Threading \
     units/fpc/TimeIt/TimeIt \
+    units/fpc/TimeX/TimeX \
     units/fpc/Tokenize/Tokenize \
     units/fpc/TomlLib/TomlLib \
     units/fpc/Traceback/Traceback \
@@ -302,6 +303,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/TextWrap \
     -Fu./units/fpc/Threading \
     -Fu./units/fpc/TimeIt \
+    -Fu./units/fpc/TimeX \
     -Fu./units/fpc/Tokenize \
     -Fu./units/fpc/TomlLib \
     -Fu./units/fpc/Traceback \
