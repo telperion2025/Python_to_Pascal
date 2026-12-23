@@ -17,6 +17,7 @@ const
   TF_CALLABLE = 'callable';            { _CallableGenericAlias }
   TF_LITERAL = 'literal';              { _LiteralGenericAlias }
   TF_ANNOTATED = 'annotated';          { _AnnotatedAlias }
+  TF_CONCATENATE = 'concatenate';      { _ConcatenateGenericAlias }
   TF_GA = 'ga';                        { types.GenericAlias }
   TF_UNIONTYPE = 'uniontype';          { types.UnionType }
 
@@ -27,7 +28,15 @@ var
     NewTypeCls: TPyObj;
   AnyForm, UnionForm, OptionalForm, ClassVarForm, FinalForm, LiteralForm,
     NoReturnForm, NeverForm, SelfForm, LiteralStringForm, TypeAliasForm,
-    TypeGuardForm: TPyObj;
+    TypeGuardForm, ConcatenateForm, RequiredForm, NotRequiredForm: TPyObj;
+  ParamSpecCls, ParamSpecArgsCls, ParamSpecKwargsCls: TPyObj;
+  { _ProtocolMeta, _TypedDictMeta and _TypedDict, NamedTupleMeta and
+    _NamedTuple, the functions TypedDict and NamedTuple }
+  ProtocolMetaCls, TypedDictMetaCls, TypedDictBase, NamedTupleMetaCls,
+    NamedTupleBase, TypedDictFn, NamedTupleFn: TPyObj;
+  { the registry of overload by module, qualname and firstlineno, and
+    _overload_dummy }
+  OverloadRegistry, OverloadDummy: TPyObj;
   CallableAbc: TPyObj;
   UnionTypeCls: TPyObj;
 
@@ -74,6 +83,23 @@ begin
   Result := (O.Kind = okInstance) and (O.Cls = TypeVarCls);
 end;
 
+function IsParamSpec(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okInstance) and (O.Cls = ParamSpecCls);
+end;
+
+{ a TypeVar or a ParamSpec: what has __typing_subst__ }
+function IsTypeVarLike(O: TPyObj): Boolean;
+begin
+  Result := IsTypeVar(O) or IsParamSpec(O);
+end;
+
+function IsParamSpecArgs(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okInstance) and ((O.Cls = ParamSpecArgsCls) or
+    (O.Cls = ParamSpecKwargsCls));
+end;
+
 function IsForwardRef(O: TPyObj): Boolean;
 begin
   Result := (O.Kind = okInstance) and (O.Cls = ForwardRefCls);
@@ -84,7 +110,8 @@ function IsGenericAliasT(O: TPyObj): Boolean;
 begin
   Result := (O.Kind = okTyping) and ((O.TypingForm = TF_GENERIC) or
     (O.TypingForm = TF_UNION) or (O.TypingForm = TF_CALLABLE) or
-    (O.TypingForm = TF_LITERAL) or (O.TypingForm = TF_ANNOTATED));
+    (O.TypingForm = TF_LITERAL) or (O.TypingForm = TF_ANNOTATED) or
+    (O.TypingForm = TF_CONCATENATE));
 end;
 
 { isinstance(O, _BaseGenericAlias) }
@@ -121,7 +148,7 @@ end;
 { a tuple (of the model or of the value model) }
 function IsTupleObj(O: TPyObj): Boolean;
 begin
-  Result := ((O.Kind = okTuple) and not O.IsList) or
+  Result := ((O.Kind = okTuple) and not O.IsList and (O.SetType = '')) or
     ((O.Kind = okData) and IsPyTuple(O.Value));
 end;
 
@@ -138,6 +165,45 @@ begin
     Result := Copy(O.Items)
   else
     Result := DataItems(O);
+end;
+
+{ _is_param_expr }
+function IsParamExpr(O: TPyObj): Boolean;
+begin
+  Result := IsEllipsis(O) or IsTupleObj(O) or IsListObj(O) or
+    IsParamSpec(O) or ((O.Kind = okTyping) and
+    (O.TypingForm = TF_CONCATENATE));
+end;
+
+{ a set (Frozen: a frozenset) of the objects Items }
+function PySetOf(const Items: TPyObjArray; Frozen: Boolean): TPyObj;
+begin
+  Result := PyTupleOf(Items);
+  if Frozen then
+    Result.SetType := 'frozenset'
+  else
+    Result.SetType := 'set';
+end;
+
+function StrSetOf(const Items: TStringArray; Frozen: Boolean): TPyObj;
+var
+  Objs: TPyObjArray;
+  I: Integer;
+begin
+  Objs := nil;
+  for I := 0 to High(Items) do
+    AddObj(Objs, PyStr(Items[I]));
+  Result := PySetOf(Objs, Frozen);
+end;
+
+{ the strings of a set or other sequence of str }
+function StrItems(O: TPyObj): TStringArray;
+var
+  X: TPyObj;
+begin
+  Result := nil;
+  for X in SeqItems(O) do
+    AddStr(Result, X.Value.StringValue);
 end;
 
 function StrOf(O: TPyObj): string;
@@ -314,6 +380,13 @@ begin
       Result := Ord(SetEq(A.Items, B.Items));
     Exit;
   end;
+  if IsParamSpecArgs(A) then
+  begin
+    if IsParamSpecArgs(B) then
+      Result := Ord((A.Cls = B.Cls) and (PyGetAttr(A, '__origin__') =
+        PyGetAttr(B, '__origin__')));
+    Exit;
+  end;
   if IsForwardRef(A) and IsForwardRef(B) then
     Result := Ord(TyEq(PyGetAttr(A, '__forward_arg__'),
       PyGetAttr(B, '__forward_arg__')) and
@@ -402,7 +475,7 @@ begin
       JoinStr(Parts, ', ') + ']');
   end;
   if (O.TypingForm = TF_CALLABLE) and not ((Length(O.Items) = 2) and
-    (IsEllipsis(O.Items[0]))) then
+    (IsParamExpr(O.Items[0]))) then
   begin
     Parts := nil;
     for I := 0 to High(O.Items) - 1 do
@@ -482,7 +555,7 @@ begin
           if not InObjs(Result, C) then
             AddObj(Result, C);
     end
-    else if IsTypeVar(T) then
+    else if IsTypeVarLike(T) then
     begin
       if not InObjs(Result, T) then
         AddObj(Result, T);
@@ -566,17 +639,20 @@ end;
 function ForwardRefNew(const Arg: string; IsArgument: Boolean;
   Module: TPyObj; IsClass: Boolean): TPyObj; forward;
 
-function TypeConvert(Arg: TPyObj; IsClassForm: Boolean = False): TPyObj;
+function TypeConvert(Arg: TPyObj; IsClassForm: Boolean = False;
+  Module: TPyObj = nil): TPyObj;
 begin
+  if Module = nil then
+    Module := PyNone;
   if IsNone(Arg) then
     Exit(NoneTypeCls);
   if IsStrObj(Arg) then
-    Exit(ForwardRefNew(Arg.Value.StringValue, True, PyNone, IsClassForm));
+    Exit(ForwardRefNew(Arg.Value.StringValue, True, Module, IsClassForm));
   Result := Arg;
 end;
 
 function TypeCheck(Arg: TPyObj; const Msg: string; IsArgument: Boolean = True;
-  AllowSpecialForms: Boolean = False): TPyObj;
+  AllowSpecialForms: Boolean = False; Module: TPyObj = nil): TPyObj;
 var
   Invalid: TPyObjArray;
 begin
@@ -587,7 +663,7 @@ begin
     if IsArgument then
       AddObj(Invalid, FinalForm);
   end;
-  Arg := TypeConvert(Arg, AllowSpecialForms);
+  Arg := TypeConvert(Arg, AllowSpecialForms, Module);
   if IsGenericAliasT(Arg) and InObjs(Invalid, Arg.Func) then
     raise TyTypeErr(Format('%s is not valid as type argument',
       [PyRepr(Arg)]));
@@ -694,6 +770,26 @@ begin
   Result := GenericAliasNew(LiteralForm, Dedup, '', TF_LITERAL);
 end;
 
+{ Concatenate.__getitem__ }
+function ConcatenateGetItem(Form, Item: TPyObj): TPyObj;
+const
+  MSG = 'Concatenate[arg, ...]: each arg must be a type.';
+var
+  Params: TPyObjArray;
+  I: Integer;
+begin
+  if IsTupleObj(Item) and (Length(SeqItems(Item)) = 0) then
+    raise TyTypeErr('Cannot take a Concatenate of no types.');
+  Params := ParamsOf(Item);
+  if not (IsEllipsis(Params[High(Params)]) or
+    IsParamSpec(Params[High(Params)])) then
+    raise TyTypeErr('The last parameter to Concatenate should be a ' +
+      'ParamSpec variable or ellipsis.');
+  for I := 0 to High(Params) - 1 do
+    Params[I] := TypeCheck(Params[I], MSG);
+  Result := GenericAliasNew(Form, Params, '', TF_CONCATENATE);
+end;
+
 function SpecialFormGetItem(Form, Item: TPyObj): TPyObj;
 var
   Arg: TPyObj;
@@ -715,6 +811,14 @@ begin
   end;
   if Form = LiteralForm then
     Exit(LiteralGetItem(Item));
+  if (Form = RequiredForm) or (Form = NotRequiredForm) then
+  begin
+    Arg := TypeCheck(Item, Format('%s accepts only a single type.',
+      [Form.Name]));
+    Exit(GenericAliasNew(Form, TPyObjArray.Create(Arg), ''));
+  end;
+  if Form = ConcatenateForm then
+    Exit(ConcatenateGetItem(Form, Item));
   { Any is a class in 3.12 }
   if Form = AnyForm then
     raise TyTypeErr('type ''Any'' is not subscriptable');
@@ -806,9 +910,65 @@ end;
 { ---- substitution ---- }
 
 function TypeVarSubst(TV, Arg: TPyObj): TPyObj;
+var
+  Items: TPyObjArray;
+  I: Integer;
 begin
+  if IsParamSpec(TV) then
+  begin
+    { _paramspec_subst }
+    if IsTupleObj(Arg) or IsListObj(Arg) then
+    begin
+      Items := SeqItems(Arg);
+      for I := 0 to High(Items) do
+        Items[I] := TypeCheck(Items[I], 'Expected a type.');
+      Exit(PyTupleOf(Items));
+    end;
+    if not IsParamExpr(Arg) then
+      raise TyTypeErr(Format('Expected a list of types, an ellipsis, ' +
+        'ParamSpec, or Concatenate. Got %s', [StrOf(Arg)]));
+    Exit(Arg);
+  end;
   { TypeVar.__typing_subst__ }
   Result := TypeCheck(Arg, 'Parameters to generic types must be types.');
+end;
+
+{ _paramspec_prepare_subst: the arguments of Alias[...] (an alias or a
+  class) for its ParamSpec TV }
+function ParamSpecPrepareSubst(TV, Alias: TPyObj; const Params: TPyObjArray;
+  const Args: TPyObjArray): TPyObjArray;
+var
+  I: Integer;
+  L: TPyObj;
+begin
+  I := 0;
+  while Params[I] <> TV do
+    Inc(I);
+  if I >= Length(Args) then
+    raise TyTypeErr(Format('Too few arguments for %s', [StrOf(Alias)]));
+  Result := Copy(Args);
+  { Special case where Z[[int, str, bool]] == Z[int, str, bool] in
+    PEP 612. }
+  if (Length(Params) = 1) and not IsParamExpr(Args[0]) then
+    Result := TPyObjArray.Create(PyTupleOf(Args))
+  { Convert lists to tuples to help other libraries cache the results. }
+  else if IsListObj(Args[I]) then
+  begin
+    L := PyTupleOf(SeqItems(Args[I]));
+    Result[I] := L;
+  end;
+end;
+
+{ __typing_prepare_subst__ of each of the parameters }
+function PrepareSubst(Alias: TPyObj; const Params: TPyObjArray;
+  const Args: TPyObjArray): TPyObjArray;
+var
+  P: TPyObj;
+begin
+  Result := Args;
+  for P in Params do
+    if IsParamSpec(P) then
+      Result := ParamSpecPrepareSubst(P, Alias, Params, Result);
 end;
 
 function AliasGetItem(Alias, Item: TPyObj): TPyObj; forward;
@@ -828,12 +988,18 @@ begin
       AddObj(Result, OldArg);
       Continue;
     end;
-    if IsTypeVar(OldArg) then
+    if IsTypeVarLike(OldArg) then
     begin
       NewArg := OldArg;
       for I := 0 to High(Params) do
         if Params[I] = OldArg then
           NewArg := TypeVarSubst(OldArg, NewArgs[I]);
+    end
+    else if IsTupleObj(OldArg) then
+    begin
+      AddObj(Result, PyTupleOf(MakeSubstitution(Alias, SeqItems(OldArg),
+        Params, NewArgs)));
+      Continue;
     end
     else if Length(OldArg.Params) = 0 then
       NewArg := OldArg
@@ -855,7 +1021,21 @@ begin
 end;
 
 function CopyWith(Alias: TPyObj; const Params: TPyObjArray): TPyObj;
+var
+  Last: TPyObj;
+  P: TPyObjArray;
 begin
+  if Alias.TypingForm = TF_CONCATENATE then
+  begin
+    { _ConcatenateGenericAlias.copy_with }
+    Last := Params[High(Params)];
+    if IsTupleObj(Last) or IsListObj(Last) then
+      Exit(PyTupleOf(Concat(Copy(Params, 0, High(Params)), SeqItems(Last))));
+    P := Copy(Params);
+    if (Last.Kind = okTyping) and (Last.TypingForm = TF_CONCATENATE) then
+      P := Concat(Copy(Params, 0, High(Params)), Last.Items);
+    Exit(GenericAliasNew(Alias.Func, P, Alias.Name, TF_CONCATENATE));
+  end;
   if IsGA(Alias) then
     Exit(GANew(Alias.Func, Params));
   if IsUnionType(Alias) then
@@ -884,6 +1064,7 @@ begin
   for I := 0 to High(Args) do
     Args[I] := TypeConvert(Args[I]);
   { _determine_new_args }
+  Args := PrepareSubst(Alias, Alias.Params, Args);
   if Length(Args) <> Length(Alias.Params) then
   begin
     if Length(Args) > Length(Alias.Params) then
@@ -920,7 +1101,7 @@ begin
       raise TyTypeErr(Format('Parameter list to %s[...] cannot be empty',
         [Cls.QualName]));
     for I := 0 to High(Params) do
-      if not IsTypeVar(Params[I]) then
+      if not IsTypeVarLike(Params[I]) then
         raise TyTypeErr(Format('Parameters to %s[...] must all be type ' +
           'variables or parameter specification variables.', [Cls.Name]));
     for I := 0 to High(Params) do
@@ -936,7 +1117,10 @@ begin
     if NsFind(Cls.Dict, '__parameters__', V) or
       MroLookup(Cls, '__parameters__', V) then
       ClsParams := SeqItems(V);
+    Params := PrepareSubst(Cls, ClsParams, Params);
     CheckGeneric(Cls, Params, Length(ClsParams));
+    for I := 0 to High(Params) do
+      Params[I] := TypeVarSubst(ClsParams[I], Params[I]);
   end;
   Result := GenericAliasNew(Cls, Params, '');
 end;
@@ -1004,6 +1188,11 @@ var
   I, J: Integer;
 begin
   Result := nil;
+  { TypedDict.__mro_entries__ and _namedtuple_mro_entries }
+  if Base = TypedDictFn then
+    Exit(TPyObjArray.Create(TypedDictBase));
+  if Base = NamedTupleFn then
+    Exit(TPyObjArray.Create(NamedTupleBase));
   if IsGA(Base) then
     Exit(TPyObjArray.Create(Base.Func));
   if Base.Kind <> okTyping then
@@ -1122,16 +1311,13 @@ begin
     Exit(AnnotatedCls);
   if IsBaseGenericAlias(Tp) or IsGA(Tp) then
     Exit(Tp.Func);
+  if IsParamSpecArgs(Tp) then
+    Exit(PyGetAttr(Tp, '__origin__'));
   if Tp = GenericCls then
     Exit(GenericCls);
   if IsUnionType(Tp) then
     Exit(UnionTypeCls);
   Result := PyNone;
-end;
-
-function IsParamExpr(O: TPyObj): Boolean;
-begin
-  Result := IsEllipsis(O) or IsTupleObj(O) or IsListObj(O);
 end;
 
 function TyGetArgs(Tp: TPyObj): TPyObj;
@@ -1205,6 +1391,9 @@ var
   V: TPyObj;
 begin
   Arg := PyGetAttr(F, '__forward_arg__').Value.StringValue;
+  V := PyGetAttr(F, '__forward_module__');
+  if IsStrObj(V) and (PyModule(V.Value.StringValue) <> nil) then
+    GlobalNs := PyModule(V.Value.StringValue);
   V := PyEvalIn(Arg, GlobalNs, LocalNs);
   V := TypeCheck(V, 'Forward references must evaluate to types.',
     PyGetAttr(F, '__forward_is_argument__').Value.BoolValue,
@@ -1260,6 +1449,9 @@ var
 begin
   if (T.Kind = okTyping) and (T.TypingForm = TF_ANNOTATED) then
     Exit(StripAnnotations(T.Func));
+  if IsGenericAliasT(T) and ((T.Func = RequiredForm) or
+    (T.Func = NotRequiredForm)) then
+    Exit(StripAnnotations(T.Items[0]));
   if IsGenericAliasT(T) or IsGA(T) or IsUnionType(T) then
   begin
     Stripped := nil;
@@ -1666,10 +1858,12 @@ begin
   NsSet(M.Dict, Name, T);
 end;
 
+{$I typing_classes.inc}
+
 procedure TypingAfterLoad(M: TPyObj);
 var
   Abc, B: TPyObj;
-  Types: TPyObj;
+  Types, ABCMeta, Check: TPyObj;
 begin
   TyMod := M;
   TyGeneration := PyObjectsGeneration;
@@ -1689,6 +1883,9 @@ begin
   LiteralStringForm := NewSpecialForm(M, 'LiteralString');
   TypeAliasForm := NewSpecialForm(M, 'TypeAlias');
   TypeGuardForm := NewSpecialForm(M, 'TypeGuard');
+  ConcatenateForm := NewSpecialForm(M, 'Concatenate');
+  RequiredForm := NewSpecialForm(M, 'Required');
+  NotRequiredForm := NewSpecialForm(M, 'NotRequired');
   { the aliases of the built-in and collections.abc classes }
   NewSpecialGeneric(M, 'List', PyGetAttr(B, 'list'), 1);
   NewSpecialGeneric(M, 'Dict', PyGetAttr(B, 'dict'), 2);
@@ -1730,8 +1927,76 @@ begin
   SetClassMethod(GenericCls, '__init_subclass__',
     'def __init_subclass__(cls, *args, **kwargs):' + #10 + '    pass' + #10,
     @GenericInitSubclass_);
-  ProtocolCls := NewTypingClass('Protocol', TPyObjArray.Create(GenericCls));
+  { class _ProtocolMeta(ABCMeta) and class Protocol(Generic,
+    metaclass=_ProtocolMeta) }
+  ABCMeta := PyGetAttr(PyModule('abc'), 'ABCMeta');
+  ProtocolMetaCls := NewTypingClass('_ProtocolMeta',
+    TPyObjArray.Create(ABCMeta));
+  NsSet(ProtocolMetaCls.Dict, '__instancecheck__', MethodNative(
+    ProtocolMetaCls, 'def __instancecheck__(cls, instance):' + #10 +
+    '    pass' + #10, @ProtocolMetaInstanceCheck_));
+  NsSet(ProtocolMetaCls.Dict, '__subclasscheck__', MethodNative(
+    ProtocolMetaCls, 'def __subclasscheck__(cls, other):' + #10 +
+    '    pass' + #10, @ProtocolMetaSubclassCheck_));
+  ProtocolCls := PyNewClass('Protocol', TPyObjArray.Create(GenericCls),
+    Default(TPyNamespace), 'typing', ProtocolMetaCls);
+  NsSet(M.Dict, 'Protocol', ProtocolCls);
   NsSet(ProtocolCls.Dict, '_is_protocol', PyData(JsonBool(True)));
+  NsSet(ProtocolCls.Dict, '_is_runtime_protocol', PyData(JsonBool(False)));
+  SetClassMethod(ProtocolCls, '__init_subclass__',
+    'def __init_subclass__(cls, *args, **kwargs):' + #10 + '    pass' + #10,
+    @ProtocolInitSubclass_);
+  { ParamSpec, ParamSpecArgs and ParamSpecKwargs }
+  ParamSpecCls := NewTypingClass('ParamSpec', nil);
+  SetStaticMethod(ParamSpecCls, '__new__',
+    'def __new__(cls, name, *, bound=None, covariant=False, ' +
+    'contravariant=False, infer_variance=False):' + #10 + '    pass' + #10,
+    @ParamSpecNew_);
+  NsSet(ParamSpecCls.Dict, '__repr__', MethodNative(ParamSpecCls,
+    'def __repr__(self):' + #10 + '    pass' + #10, @TypeVarRepr_));
+  { C types of _typing: their tp_name is typing.ParamSpec }
+  ParamSpecCls.Builtin := True;
+  ParamSpecArgsCls := NewTypingClass('ParamSpecArgs', nil);
+  ParamSpecArgsCls.Builtin := True;
+  NsSet(ParamSpecArgsCls.Dict, '__repr__', MethodNative(ParamSpecArgsCls,
+    'def __repr__(self):' + #10 + '    pass' + #10, @ParamSpecArgsRepr_));
+  ParamSpecKwargsCls := NewTypingClass('ParamSpecKwargs', nil);
+  ParamSpecKwargsCls.Builtin := True;
+  NsSet(ParamSpecKwargsCls.Dict, '__repr__', MethodNative(ParamSpecKwargsCls,
+    'def __repr__(self):' + #10 + '    pass' + #10, @ParamSpecArgsRepr_));
+  { _TypedDictMeta, and _TypedDict = type.__new__(_TypedDictMeta,
+    'TypedDict', (), the empty dict) }
+  TypedDictMetaCls := PyNewClass('_TypedDictMeta', TPyObjArray.Create(
+    PyTypeClass), Default(TPyNamespace), 'typing', nil);
+  NsSet(M.Dict, '_TypedDictMeta', TypedDictMetaCls);
+  SetStaticMethod(TypedDictMetaCls, '__new__',
+    'def __new__(cls, name, bases, ns, total=True):' + #10 + '    pass' + #10,
+    @TypedDictMetaNew_);
+  SetStaticMethod(TypedDictMetaCls, '__call__',
+    'def dict(*args, **kwargs):' + #10 + '    pass' + #10,
+    @TypedDictMetaCall_);
+  Check := MethodNative(TypedDictMetaCls,
+    'def __subclasscheck__(cls, other):' + #10 + '    pass' + #10,
+    @TypedDictMetaCheck_);
+  NsSet(TypedDictMetaCls.Dict, '__subclasscheck__', Check);
+  NsSet(TypedDictMetaCls.Dict, '__instancecheck__', Check);
+  TypedDictBase := PyNewClass('TypedDict', nil, Default(TPyNamespace),
+    'typing', TypedDictMetaCls);
+  NsFind(M.Dict, 'TypedDict', TypedDictFn);
+  { NamedTupleMeta, and _NamedTuple = type.__new__(NamedTupleMeta,
+    'NamedTuple', (), the empty dict) }
+  NamedTupleMetaCls := PyNewClass('NamedTupleMeta', TPyObjArray.Create(
+    PyTypeClass), Default(TPyNamespace), 'typing', nil);
+  NsSet(M.Dict, 'NamedTupleMeta', NamedTupleMetaCls);
+  SetStaticMethod(NamedTupleMetaCls, '__new__',
+    'def __new__(cls, typename, bases, ns):' + #10 + '    pass' + #10,
+    @NamedTupleMetaNew_);
+  NamedTupleBase := PyNewClass('NamedTuple', nil, Default(TPyNamespace),
+    'typing', NamedTupleMetaCls);
+  NsFind(M.Dict, 'NamedTuple', NamedTupleFn);
+  { overload's registry }
+  OverloadRegistry := PyDictOf(Default(TPyNamespace));
+  NsFind(M.Dict, '_overload_dummy', OverloadDummy);
   TypeVarCls := NewTypingClass('TypeVar', nil);
   SetStaticMethod(TypeVarCls, '__new__',
     'def __new__(cls, name, *constraints, bound=None, covariant=False, ' +
@@ -1781,6 +2046,14 @@ begin
   TySetNative(M, 'cast', @Cast_);
   TySetNative(M, 'assert_type', @AssertType_);
   TySetNative(M, 'final', @Final_);
+  TySetNative(M, 'overload', @Overload_);
+  TySetNative(M, 'get_overloads', @GetOverloads_);
+  TySetNative(M, 'clear_overloads', @ClearOverloads_);
+  TySetNative(M, '_overload_dummy', @OverloadDummy_);
+  TySetNative(M, 'runtime_checkable', @RuntimeCheckable_);
+  TySetNative(M, 'is_typeddict', @IsTypedDict_);
+  TySetNative(M, 'NamedTuple', @NamedTuple_);
+  TySetNative(M, 'TypedDict', @TypedDict_);
 end;
 
 { the Pascal API of the model half }

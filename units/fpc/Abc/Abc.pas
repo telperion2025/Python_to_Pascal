@@ -40,6 +40,11 @@ unit Abc;
     WeakSets, which carry addresses.
   - An instance is of its class: there is no __class__ that differs
     from type(instance).
+  - isinstance and issubclass call a metaclass's __instancecheck__ or
+    __subclasscheck__ written in Pascal (typing's _ProtocolMeta and
+    _TypedDictMeta) as PyObject_IsInstance does; AbcInCheck says an
+    ABCMeta subclass check is running (for typing's
+    _allow_reckless_class_checks).
 
   The Pascal API of the earlier port stays as a thin layer over the
   model: a Pascal class stands for a model class of the same name, in
@@ -100,6 +105,10 @@ procedure AbcSetSubclassHook(Cls: TPyObj; Hook: TPyNativeFunc);
 { the built-ins isinstance and issubclass; ClassInfo may be a tuple }
 function PyIsInstance(Obj, ClassInfo: TPyObj): Boolean;
 function PyIsSubclass(Cls, ClassInfo: TPyObj): Boolean;
+{ True while an ABCMeta.__subclasscheck__ runs: it calls issubclass on
+  the registry and the subclasses (typing's _allow_reckless_class_checks
+  sees the abc module as the caller then) }
+function AbcInCheck: Boolean;
 { the model class a Pascal class stands for }
 function AbcClassOf(C: TClass): TPyObj;
 
@@ -127,6 +136,12 @@ uses
 var
   { ABCMeta._abc_invalidation_counter }
   InvalidationCounter: Int64 = 0;
+  CheckDepth: Integer = 0;
+
+function AbcInCheck: Boolean;
+begin
+  Result := CheckDepth > 0;
+end;
 
 function TypeErr(const Msg: string): EABCTypeError;
 begin
@@ -226,7 +241,19 @@ begin
   Result := PyCall(Hook, TPyObjArray.Create(Subclass), Default(TPyNamespace));
 end;
 
+function SubclassCheck(Cls, Subclass: TPyObj): Boolean; forward;
+
 function AbcSubclassCheck(Cls, Subclass: TPyObj): Boolean;
+begin
+  Inc(CheckDepth);
+  try
+    Result := SubclassCheck(Cls, Subclass);
+  finally
+    Dec(CheckDepth);
+  end;
+end;
+
+function SubclassCheck(Cls, Subclass: TPyObj): Boolean;
 var
   Ok: TPyObj;
   Items: TPyObjArray;
@@ -398,14 +425,55 @@ begin
   Result := TypeIsSubclass(Tp, ClassInfo);
 end;
 
-function PyIsInstance(Obj, ClassInfo: TPyObj): Boolean;
+{ the __instancecheck__ or __subclasscheck__ of the metaclass of Cls
+  when one written in Pascal overrides ABCMeta's and type's }
+function MetaCheck(Cls: TPyObj; const Name: string; out F: TPyObj): Boolean;
+var
+  Mro: TPyObjArray;
+  I: Integer;
 begin
+  Result := False;
+  if not IsType(Cls) or (Cls.MetaClass = nil) then
+    Exit;
+  Mro := ComputeMro(Cls.MetaClass);
+  for I := 0 to High(Mro) do
+    if NsFind(Mro[I].Dict, Name, F) then
+      Exit(PyIsNative(F) and not ((Mro[I].ModuleName = 'abc') and
+        (Mro[I].Name = 'ABCMeta')));
+end;
+
+function Truth(O: TPyObj): Boolean;
+begin
+  Result := (O.Kind = okData) and (O.Value.Kind = jkBool) and
+    O.Value.BoolValue;
+end;
+
+{ PyObject_IsInstance: an exact match, a tuple, the metaclass's
+  __instancecheck__ }
+function PyIsInstance(Obj, ClassInfo: TPyObj): Boolean;
+var
+  F: TPyObj;
+  I: Integer;
+begin
+  if PyTypeOf(Obj) = ClassInfo then
+    Exit(True);
+  if ClassInfo.Kind = okTuple then
+  begin
+    for I := 0 to High(ClassInfo.Items) do
+      if PyIsInstance(Obj, ClassInfo.Items[I]) then
+        Exit(True);
+    Exit(False);
+  end;
+  if MetaCheck(ClassInfo, '__instancecheck__', F) then
+    Exit(Truth(PyCall(F, TPyObjArray.Create(ClassInfo, Obj),
+      Default(TPyNamespace))));
   Result := IsInstanceOfType(PyTypeOf(Obj), ClassInfo);
 end;
 
 function PyIsSubclass(Cls, ClassInfo: TPyObj): Boolean;
 var
   I: Integer;
+  F: TPyObj;
 begin
   if ClassInfo.Kind = okTuple then
   begin
@@ -414,6 +482,9 @@ begin
         Exit(True);
     Exit(False);
   end;
+  if MetaCheck(ClassInfo, '__subclasscheck__', F) then
+    Exit(Truth(PyCall(F, TPyObjArray.Create(ClassInfo, Cls),
+      Default(TPyNamespace))));
   if IsABC(ClassInfo) then
     Exit(AbcSubclassCheck(ClassInfo, Cls));
   if not IsType(Cls) then

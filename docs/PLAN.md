@@ -1466,6 +1466,16 @@ required before breadth elsewhere but may be revisited when scheduled.
   recorded from CPython 3.12 (src/typing_goldens.py); 466/466 tests.
   typing stays usable: part 2 is NamedTuple, TypedDict, overload,
   runtime-checkable protocols and ParamSpec.
+- **typing to solid, part 2** (2026-12-23): ParamSpec (P.args, P.kwargs,
+  Callable[P, R], Generic[P] and their substitution), Concatenate,
+  runtime_checkable protocols (_ProtocolMeta's isinstance/issubclass,
+  __protocol_attrs__, _proto_hook), TypedDict (total, Required,
+  NotRequired, is_typeddict), NamedTuple (class and functional forms,
+  defaults, _make/_replace/_asdict), overload with get_overloads and
+  clear_overloads. PyObjects gains a hook for a metaclass's native
+  __new__ and __call__, dict displays of objects and sets; Abc calls a
+  metaclass's native __instancecheck__/__subclasscheck__. 801 steps
+  (394 new) recorded from CPython 3.12; 860/860 tests. typing is solid.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
