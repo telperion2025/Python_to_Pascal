@@ -1,0 +1,903 @@
+%% Core
+root.title('Test window') ## !
+root.title()
+root.geometry('400x300+10+20') ## !
+root.update() ## !
+root.geometry()
+root.winfo_width()
+root.winfo_height()
+root.winfo_x()
+root.winfo_rooty()
+root.winfo_class()
+root.winfo_name() ## Root.WinfoName
+root.winfo_exists()
+root.winfo_ismapped()
+root.winfo_viewable()
+root.winfo_manager()
+root.winfo_children()
+root.winfo_rgb('#102030')
+root.winfo_rgb('red')
+root.winfo_atomname(root.winfo_atom('PRIMARY'))
+root.winfo_pathname(root.winfo_id())
+root.minsize(100, 50) ## !
+root.minsize()
+root.maxsize(900, 800) ## !
+root.maxsize()
+root.resizable(False, True) ## !
+root.resizable()
+root.aspect(1, 2, 3, 4) ## !
+root.aspect()
+root.iconname('icon') ## !
+root.iconname()
+root.positionfrom('user')
+root.positionfrom()
+root.sizefrom('program')
+root.sizefrom()
+root.focusmodel('active')
+root.focusmodel()
+root.focusmodel('passive')
+root.overrideredirect(True) ## !
+root.overrideredirect()
+root.overrideredirect(False) ## !
+root.protocol('WM_DELETE_WINDOW', cb) ## !
+root.protocol('WM_DELETE_WINDOW', '') ## !Root.Protocol('WM_DELETE_WINDOW', TTkValue(''))
+root.group()
+root.wm_grid() ## Root.WmGrid
+root.wm_grid(10, 10, 5, 5) ## !Root.WmGrid(10, 10, 5, 5)
+root.wm_grid() ## Root.WmGrid
+root.attributes('-topmost') ## Root.Attributes(['-topmost'])
+root.attributes('-topmost', 0) ## Root.Attributes(['-topmost', 0])
+root.state()
+root.winfo_toplevel()
+root.configure(background='#dddddd') ## !
+root.cget('background')
+root['background']
+root['background'] = 'white'
+root.config('background') ## Root.Configure('background')
+root.getint('12')
+root.getint('0x1f')
+root.getdouble('1.5')
+root.getboolean('yes')
+root.setvar('myvar', 'a b') ## !
+root.getvar('myvar')
+root.bell() ## !
+root.option_add('*Label.background', 'pink') ## !
+root.option_add('*Label.foreground', 'blue', 'interactive') ## !
+f = Frame(root, name='opt')
+f.option_get('background', 'Label')
+root.option_clear() ## !
+f.destroy() ## !
+f.winfo_exists()
+root.event_add('<<Mine>>', '<Control-a>', '<Control-b>') ## !Root.EventAdd('<<Mine>>', ['<Control-a>', '<Control-b>'])
+root.event_info('<<Mine>>')
+root.event_delete('<<Mine>>', '<Control-a>') ## !Root.EventDelete('<<Mine>>', ['<Control-a>'])
+root.event_info('<<Mine>>')
+root.nametowidget('.')
+root.focus_set() ## !
+root.focus_get()
+root.focus_displayof()
+root.focus_lastfor()
+root.grab_current()
+root.grab_set() ## !
+root.grab_status()
+root.grab_current()
+root.grab_release() ## !
+root.grab_status()
+root.clipboard_clear() ## !
+root.clipboard_append('clip text') ## !
+root.clipboard_get()
+root.clipboard_append(' more', type='STRING') ## !Root.ClipboardAppend(' more', ['type', 'STRING'])
+root.clipboard_get()
+root.selection_own() ## !
+root.selection_own_get()
+root.selection_clear() ## !
+root.image_types()
+root.tk_strictMotif(False)
+root.tk_setPalette('white') ## !Root.TkSetPalette(['white'])
+%% Bindings
+f = Frame(root, width=80, height=60, class_='Mine')
+f.pack() ## !
+f.winfo_class()
+root.update() ## !
+f.bind('<Button-1>', ev) ## F.Bind('<Button-1>', @OnEvent)
+f.bind() ## F.Bind
+f.event_generate('<Button-1>', x=5, y=6) ## !
+f.event_generate('<Button-1>', x=5, y=6, state=4) ## !
+f.unbind('<Button-1>') ## !
+f.event_generate('<Button-1>', x=5, y=6) ## !
+f.bind('<Key>', ev)
+f.focus_force() ## !
+root.update() ## !
+f.event_generate('<Key>', keysym='a') ## !
+f.event_generate('<Key-Return>') ## !
+f.event_generate('<<Virtual>>') ## !
+f.bind('<<Virtual>>', ev)
+f.event_generate('<<Virtual>>', x=1) ## !F.EventGenerate('<<Virtual>>', ['x', 1])
+f.bind('<Configure>', ev)
+f.event_generate('<Configure>', width=33, height=44) ## !
+f.unbind('<Configure>') ## !
+f.bind_class('Mine', '<Motion>', ev)
+f.event_generate('<Motion>', x=3, y=4) ## !
+f.unbind_class('Mine', '<Motion>') ## !
+f.bind_all('<MouseWheel>', ev)
+f.event_generate('<MouseWheel>', delta=120) ## !
+f.unbind_all('<MouseWheel>') ## !
+f.bindtags()
+f.bindtags(('all', 'Mine')) ## !F.BindTags(['all', 'Mine'])
+f.bindtags()
+f.after(1, cb)
+f.after(1, cbargs, 'x', 2) ## F.After(1, @CbArgs, ['x', 2])
+root.after(30) ## !
+root.update() ## !
+f.after_idle(cb)
+root.update() ## !
+f.after_cancel(f.after(100000, cb)) ## !
+f.destroy() ## !
+%% Layout
+f = Frame(root)
+f.pack(side='left', fill='both', expand=True, padx=3, pady=(1, 2)) ## !
+f.pack_info()
+f.pack_configure(anchor='n', ipadx=2) ## !
+f.pack_info()
+b = Button(f, text='b')
+b2 = Button(f, text='b2')
+b.pack() ## !
+b2.pack(before=b) ## !
+f.pack_slaves()
+f.pack_propagate()
+f.pack_propagate(False) ## !
+f.pack_propagate()
+b.pack_forget() ## !
+b2.pack_forget() ## !
+b.grid(row=0, column=1, sticky='nsew') ## !
+b2.grid(row=1, column=0, columnspan=2, padx=(1, 4)) ## !
+b.grid_info()
+b2.grid_info()
+f.grid_size()
+f.grid_slaves()
+f.grid_slaves(row=1) ## F.GridSlaves(1)
+f.grid_slaves(column=1) ## F.GridSlaves(-1, 1)
+f.columnconfigure(0, weight=1, minsize=20) ## !F.ColumnConfigure(0, ['weight', 1, 'minsize', 20])
+f.columnconfigure(0) ## F.GridColumnConfigure(0, [])
+f.columnconfigure(0, 'weight') ## F.GridColumnConfigure(0, ['weight'])
+f.rowconfigure((0, 1), pad=3, uniform='u') ## !F.RowConfigure(TkTuple([0, 1]), ['pad', 3, 'uniform', 'u'])
+f.rowconfigure(1) ## F.GridRowConfigure(1, [])
+f.grid_propagate()
+f.grid_propagate(True) ## !
+f.grid_anchor('center') ## !
+b.grid_remove() ## !
+b.grid() ## !
+b.grid_info()
+b.grid_forget() ## !
+b.grid_info()
+b.place(x=5, y=6, relwidth=0.5, anchor='nw') ## !
+b.place_info()
+b.place_configure(bordermode='outside') ## !
+f.place_slaves()
+b.place_forget() ## !
+b.lower() ## !
+b.lift(b2) ## !
+b.tkraise() ## !
+b.master
+f.winfo_children()
+f.destroy() ## !
+root.winfo_children()
+%% Variables
+v = StringVar(root)
+v
+v.get()
+v.set('text') ## !
+v.get()
+v2 = StringVar(root, 'start', 'named')
+v2
+v2.get()
+i = IntVar(root, 5)
+i.get()
+i.set('7') ## !
+i.get()
+i.set('7.9') ## !
+i.get()
+d = DoubleVar(root)
+d.get()
+d.set(0.1) ## !
+d.get()
+d.set('1e3') ## !
+d.get()
+bo = BooleanVar(root, True)
+bo.get()
+bo.set('off') ## !
+bo.get()
+bo.set(1) ## !
+bo.get()
+t = v.trace_add('write', cbargs)
+v.set('again') ## !
+v.trace_remove('write', t) ## !
+v.set('more') ## !
+t = v.trace_variable('r', cbargs)
+v.get()
+v.trace_vdelete('r', t) ## !
+i.set('no') ## !
+i.get()
+%% Simple widgets
+l = Label(root, text='Label', bd=2, relief='sunken')
+l['text']
+l['relief']
+l.cget('bd')
+l.configure('text') ## L.Configure('text')
+l.configure(text='New', fg='red') ## !
+l['text']
+l.keys()
+l.pack() ## !
+l.cget('nosuch')
+l.configure(nosuch=1) ## !
+v = StringVar(root, 'var')
+l.config(textvariable=v) ## !
+l['text']
+v.set('changed') ## !
+l['text']
+b = Button(root, text='Push', command=cb, padx=3)
+b.invoke()
+b['command'] = cbargs
+b.invoke()
+b.config(command=ret) ## !
+b.invoke()
+b.flash() ## !
+b.config(state='disabled') ## !
+b['state']
+i = IntVar(root)
+c = Checkbutton(root, text='Check', variable=i, command=cb)
+c.invoke()
+i.get()
+c.toggle() ## !
+i.get()
+c.select() ## !
+i.get()
+c.deselect() ## !
+i.get()
+r1 = Radiobutton(root, text='R1', variable=i, value=1)
+r2 = Radiobutton(root, text='R2', variable=i, value=2, command=cb)
+r1.select() ## !
+i.get()
+r2.invoke()
+i.get()
+r2.deselect() ## !
+m = Message(root, text='A long message', width=60)
+m.cget('width')
+lf = LabelFrame(root, text='Group', labelanchor='n')
+lf.cget('labelanchor')
+mb = Menubutton(root, text='Menu')
+mb['direction']
+s = Scale(root, from_=0, to=10, orient='horizontal', command=cbargs)
+s.set(4) ## !
+s.get()
+s.config(resolution=0.5) ## !
+s.set(4.5) ## !
+s.get()
+s['from']
+s['to']
+root.update() ## !
+s.identify(-5, -5)
+om = OptionMenu(root, v, 'one', 'two', 'three') ## Om := Tkinter.TOptionMenu.Create(Root, V, 'one', ['two', 'three'])
+v.get()
+om['menu'].entrycget(1, 'label') ## Om.Menu.EntryCGet(1, 'label')
+om['menu'].invoke(2) ## Om.Menu.Invoke(2)
+v.get()
+om.destroy() ## !
+tl = Toplevel(root, width=100, height=80)
+tl.transient(root) ## !
+tl.transient()
+tl.withdraw() ## !
+tl.state()
+tl.deiconify() ## !
+tl.title('Top') ## !
+tl.title()
+tl.destroy() ## !
+%% Entry, Spinbox, Listbox
+e = Entry(root, width=20)
+e.pack() ## !
+e.insert(0, 'hello world') ## !
+e.get()
+e.delete(0, 6) ## !
+e.get()
+e.insert('end', '!') ## !
+e.index('end')
+e.icursor(2) ## !
+e.index('insert')
+e.selection_range(1, 3) ## !
+e.selection_present()
+e.index('sel.first')
+e.selection_get()
+e.select_clear() ## !
+e.select_present()
+e.selection_from(1) ## !
+e.selection_to(4) ## !
+e.selection_adjust(5) ## !
+e.select_range(0, 'end') ## !
+e.delete(0, 'end') ## !
+e.get()
+root.update() ## !
+e.xview()
+e.xview_moveto(0.5) ## !
+e.xview_scroll(1, 'units') ## !
+e.config(show='*', state='readonly') ## !
+e['show']
+vc = root.register(check)
+e.config(state='normal', validate='key', validatecommand=(vc, '%P', '%d')) ## !
+e.insert(0, 'abc') ## !
+e.get()
+e.insert(0, 'xyz') ## !
+e.get()
+e.scan_mark(3) ## !
+e.scan_dragto(5) ## !
+sb = Spinbox(root, from_=0, to=5, increment=0.5, command=cb)
+sb.get()
+sb.invoke('buttonup') ## !
+sb.get()
+sb.delete(0, 'end') ## !
+sb.insert(0, '3') ## !
+sb.index('end')
+sb.invoke('buttondown') ## !
+sb.get()
+sb.selection_range(0, 1) ## !
+sb.selection_get()
+sb.config(values=('a', 'b c', 'd')) ## !
+sb['values']
+sb.invoke('buttonup') ## !
+sb.get()
+lb = Listbox(root, height=5, selectmode='extended')
+lb.pack() ## !
+lb.insert('end', 'a', 'b c', 'd') ## !Lb.Insert('end', ['a', 'b c', 'd'])
+lb.insert(1, 'new') ## !Lb.Insert(1, ['new'])
+lb.size()
+lb.get(0)
+lb.get(0, 'end')
+lb.get(9)
+lb.get(1)
+lb.index('end')
+lb.selection_set(1, 2) ## !
+lb.curselection()
+lb.selection_includes(1)
+lb.selection_includes(3)
+lb.selection_clear(1) ## !
+lb.curselection()
+lb.select_set(0) ## !Lb.SelectionSet(0)
+lb.selection_anchor(0) ## !
+lb.activate(2) ## !
+lb.index('active')
+lb.see(3) ## !
+lb.itemconfigure(1, background='red')
+lb.itemcget(1, 'background')
+lb.delete(0) ## !
+lb.get(0, 'end')
+lb.delete(0, 'end') ## !
+lb.size()
+lb.curselection()
+root.update() ## !
+lb.yview()
+lb.xview()
+lb.yview_scroll(1, 'pages') ## !
+lb.xview_moveto(0.0) ## !
+v = StringVar(root)
+lb.config(listvariable=v) ## !
+v.set(('x', 'y z')) ## !
+lb.get(0, 'end')
+bar = Scrollbar(root, command=lb.yview) ## Bar := Tkinter.TScrollbar.Create(Root, ['command', @Lb.YViewArgs])
+bar.set(0.25, 0.5) ## !
+bar.get()
+bar.activate('slider') ## !
+bar.activate()
+bar['orient']
+lb.config(yscrollcommand=bar.set) ## !Lb.Config(['yscrollcommand', @Bar.SetArgs])
+lb.insert('end', *range(30)) ## !Lb.Insert('end', [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29])
+root.update() ## !
+lb.yview('moveto', '0.5') ## !Lb.YViewArgs(['moveto', '0.5'])
+%% Text
+t = Text(root, width=20, height=5, undo=True)
+t.pack() ## !
+t.insert('1.0', 'first line\nsecond line\nthird') ## !
+t.get('1.0', 'end')
+t.get('1.0')
+t.get('2.0', '2.end')
+t.index('end')
+t.index('2.0 lineend')
+t.compare('1.0', '<', '2.0')
+t.count('1.0', '2.0') ## T.Count('1.0', '2.0', [])
+t.count('1.0', '2.0', 'chars', 'lines') ## T.Count('1.0', '2.0', ['chars', 'lines'])
+t.count('1.0', '1.0', 'chars') ## T.Count('1.0', '1.0', ['chars'])
+t.delete('1.0', '1.6') ## !
+t.get('1.0', '1.end')
+t.delete('1.0') ## !
+t.insert('end', ' bold', 'b') ## !T.Insert('end', ' bold', ['b'])
+t.insert('end', ' x', ('b', 'i'), ' y', 'j') ## !T.Insert('end', ' x', [TkTuple(['b', 'i']), ' y', 'j'])
+t.tag_names()
+t.tag_names('3.7')
+t.tag_ranges('b')
+t.tag_configure('b', foreground='red', underline=True)
+t.tag_cget('b', 'underline')
+t.tag_add('k', '1.0', '1.2', '2.0', '2.3') ## !T.TagAdd('k', '1.0', '1.2', ['2.0', '2.3'])
+t.tag_nextrange('k', '1.1')
+t.tag_nextrange('k', '1.0', 'end')
+t.tag_prevrange('k', 'end')
+t.tag_nextrange('k', '2.4')
+t.tag_remove('k', '1.0', 'end') ## !
+t.tag_ranges('k')
+t.tag_raise('b') ## !
+t.tag_lower('b', 'i') ## !
+t.tag_names()
+t.tag_bind('b', '<Enter>', cb)
+t.tag_unbind('b', '<Enter>') ## !
+t.tag_delete('b', 'i') ## !T.TagDelete(['b', 'i'])
+t.tag_names()
+t.mark_set('m', '2.2') ## !
+t.index('m')
+t.mark_gravity('m')
+t.mark_gravity('m', 'left') ## !
+t.mark_gravity('m')
+t.mark_next('1.0')
+t.mark_previous('2.0')
+t.mark_unset('m') ## !T.MarkUnset(['m'])
+t.search('second', '1.0')
+t.search('zzz', '1.0')
+i = IntVar(root)
+t.search('S[a-z]+', '1.0', 'end', regexp=True, nocase=True, count=i) ## T.Search('S[a-z]+', '1.0', 'end', ['regexp', 'nocase'], I)
+i.get()
+t.search('line', 'end', backwards=True) ## T.Search('line', 'end', TkNone, ['backwards'])
+t.replace('1.0', '1.2', 'XY') ## !
+t.replace('1.0', '1.1', 'Q', 'tag') ## !T.Replace('1.0', '1.1', 'Q', ['tag'])
+t.get('1.0', '1.end')
+t.edit_modified()
+t.edit_modified(False) ## !
+t.edit_modified()
+t.edit_separator() ## !
+t.insert('end', 'undo me') ## !
+t.edit_undo() ## !
+t.edit_redo() ## !
+t.edit_reset() ## !
+t.edit_undo() ## !
+t.window_create('1.0', window=Label(root, text='in')) ## !T.WindowCreate('1.0', ['window', Tkinter.TLabel.Create(Root, ['text', 'in'])])
+t.window_names()
+t.window_cget('1.0', 'align')
+t.window_configure('1.0', align='top')
+im = PhotoImage(master=root, width=4, height=4) ## Im := TPhotoImage.Create(Root, ['width', 4, 'height', 4])
+t.image_create('2.0', image=im, name='pic')
+t.image_names() ## T.EmbeddedImageNames
+t.image_cget('2.0', 'name')
+t.debug()
+t.see('end') ## !
+t.config(wrap='word', state='disabled') ## !
+t['wrap']
+t.bbox('9.9')
+t.peer_names()
+root.update() ## !
+t.yview()
+t.yview_moveto(0.0) ## !
+t.xview_scroll(2, 'units') ## !
+%% Canvas
+c = Canvas(root, width=200, height=100, bg='white')
+c.pack() ## !
+ln = c.create_line(1, 2, 30, 40, fill='red') ## Ln := C.CreateLine([1, 2, 30, 40], ['fill', 'red'])
+ln
+c.create_line((1, 2), (3, 4)) ## C.CreateLine([TkTuple([1, 2]), TkTuple([3, 4])])
+c.create_rectangle(10, 10, 50, 60, tags='box') ## C.CreateRectangle([10, 10, 50, 60], ['tags', 'box'])
+c.create_oval([20, 20, 40, 50], tags=('box', 'round')) ## C.CreateOval([TkTuple([20, 20, 40, 50])], ['tags', TkTuple(['box', 'round'])])
+c.create_polygon(0, 0, 9, 9, 0, 9) ## C.CreatePolygon([0, 0, 9, 9, 0, 9])
+c.create_text(5, 5, text='hello', anchor='nw') ## C.CreateText([5, 5], ['text', 'hello', 'anchor', 'nw'])
+c.create_arc(1, 1, 20, 20, start=10, extent=60) ## C.CreateArc([1, 1, 20, 20], ['start', 10, 'extent', 60])
+im = PhotoImage(master=root, width=4, height=4) ## Im := TPhotoImage.Create(Root, ['width', 4, 'height', 4])
+c.create_image(7, 8, image=im) ## C.CreateImage([7, 8], ['image', Im])
+c.create_bitmap(7, 8, bitmap='error') ## C.CreateBitmap([7, 8], ['bitmap', 'error'])
+b = Button(c, text='in canvas')
+c.create_window(60, 30, window=b) ## C.CreateWindow([60, 30], ['window', B])
+c.type(1) ## C.ItemType(1)
+c.type('nosuch') ## C.ItemType('nosuch')
+c.coords(1) ## C.Coords([1])
+c.coords(1, 5, 6, 7, 8) ## C.Coords([1, 5, 6, 7, 8])
+c.coords(1) ## C.Coords([1])
+c.move(1, 1, -1) ## !
+c.moveto(1, 50, '') ## !
+c.coords(1) ## C.Coords([1])
+c.scale('box', 0, 0, 2, 0.5) ## !
+c.coords('box') ## C.Coords(['box'])
+c.itemcget(1, 'fill')
+c.itemconfigure(1, fill='blue', width=2)
+c.itemcget(1, 'width')
+c.itemconfigure(1, 'fill') ## C.ItemConfigure(1, ['fill'])
+c.gettags(4)
+c.gettags(1)
+c.addtag_withtag('new', 1) ## !
+c.addtag_above('up', 1) ## !
+c.addtag_all('every') ## !
+c.addtag_enclosed('in', 0, 0, 60, 60) ## !
+c.addtag_overlapping('over', 0, 0, 5, 5) ## !
+c.addtag_closest('near', 1, 1) ## !
+c.gettags(1)
+c.find_withtag('box')
+c.find_withtag('nosuch')
+c.find_all()
+c.find_above(1)
+c.find_below(3)
+c.find_closest(0, 0)
+c.find_enclosed(0, 0, 90, 90)
+c.find_overlapping(0, 0, 4, 4)
+c.dtag(1, 'new') ## !C.DTag([1, 'new'])
+c.gettags(1)
+c.tag_raise(1) ## !
+c.tag_lower(1, 3) ## !
+c.find_all()
+c.insert(6, 'end', ' there') ## !
+c.dchars(6, 0, 1) ## !C.DChars([6, 0, 1])
+c.itemcget(6, 'text')
+c.icursor(6, 3) ## !
+c.index(6, 'insert')
+c.focus(6) ## !C.ItemFocus(6)
+c.focus() ## C.ItemFocus
+c.select_from(6, 1) ## !
+c.select_to(6, 3) ## !
+c.select_item()
+c.select_clear() ## !
+c.select_item()
+c.bbox('nosuch') ## C.BBox(['nosuch'])
+c.bbox(3) ## C.BBox([3])
+c.canvasx(5)
+c.canvasy(7, 10)
+c.tag_bind(1, '<Button-1>', ev)
+c.tag_unbind(1, '<Button-1>') ## !
+c.delete('box') ## !C.Delete(['box'])
+c.delete(1, 2) ## !C.Delete([1, 2])
+c.find_all()
+c.config(scrollregion=(0, 0, 500, 500)) ## !
+c['scrollregion']
+c.scan_mark(1, 2) ## !
+c.scan_dragto(3, 4) ## !
+c.create_line(1) ## C.CreateLine([1])
+%% Menu, PanedWindow, images
+m = Menu(root, tearoff=0)
+m.add_command(label='Open', command=cb, accelerator='Ctrl+O') ## !
+m.add_separator() ## !
+i = IntVar(root)
+m.add_checkbutton(label='Check', variable=i) ## !
+m.add_radiobutton(label='Radio', variable=i, value=7) ## !
+m2 = Menu(m)
+m.add_cascade(label='More', menu=m2) ## !
+m.insert_command(0, label='First') ## !
+m.insert_separator(1) ## !
+m.index('end')
+m.index('none')
+m.type(0) ## M.ItemType(0)
+m.type(5) ## M.ItemType(5)
+m.entrycget(2, 'label')
+m.entryconfigure(2, label='Other', state='active')
+m.entrycget(2, 'label')
+m.invoke(2)
+m.invoke('Radio')
+i.get()
+m.delete(0, 1) ## !
+m.index('Radio')
+m.activate(1) ## !
+m.delete('end') ## !
+m.index('end')
+root.config(menu=m) ## !
+root['menu']
+root['menu'] = ''
+p = PanedWindow(root, orient='vertical')
+l = Label(p, text='one')
+l2 = Label(p, text='two')
+p.add(l) ## !
+p.add(l2, minsize=30) ## !
+p.panes()
+p.panecget(l2, 'minsize')
+p.paneconfigure(l, sticky='n')
+p.remove(l) ## !
+p.panes()
+im = PhotoImage(master=root, width=6, height=5) ## Im := TPhotoImage.Create(Root, ['width', 6, 'height', 5])
+im.width()
+im.height()
+im.type() ## Im.ImageType
+im.put('red', to=(1, 1)) ## !Im.Put('red', [1, 1])
+im.put('{#010203 #040506} {blue white}', (2, 2)) ## !Im.Put('{#010203 #040506} {blue white}', [2, 2])
+im.put((('red', 'green'), ('blue', 'black'))) ## !Im.Put(TkTuple([TkTuple(['red', 'green']), TkTuple(['blue', 'black'])]))
+im.get(1, 1)
+im.get(3, 2)
+im.get(2, 3)
+im.get(0, 0)
+im.transparency_get(5, 4)
+im.transparency_get(2, 2)
+im.transparency_set(2, 2, True) ## !
+im.transparency_get(2, 2)
+im2 = im.zoom(2)
+im2.width()
+im3 = im2.subsample(2, 1)
+im3.width()
+im3.height()
+im4 = im.copy()
+im4.width()
+im['width']
+im['width'] = 9
+im.width()
+im.blank() ## !
+im.cget('height')
+l.config(image=im) ## !
+l['image']
+bi = BitmapImage(master=root, data='#define a_width 8\n#define a_height 2\nstatic char a_bits[] = { 0x01, 0x02 };') ## Bi := TBitmapImage.Create(Root, ['data', '#define a_width 8'#10'#define a_height 2'#10'static char a_bits[] = { 0x01, 0x02 };'])
+bi.width()
+bi.type() ## Bi.ImageType
+%% Themed
+st = Style(root)
+st.theme_use('default') ## !
+st.theme_use()
+st.theme_names()
+st.configure('My.TButton', foreground='red', padding=(3, 4)) ## St.Configure('My.TButton', ['foreground', 'red', 'padding', TkTuple([3, 4])])
+st.configure('My.TButton', 'foreground') ## St.Configure('My.TButton', ['foreground'])
+st.configure('My.TButton') ## St.Configure('My.TButton', [])
+st.configure('None.TButton') ## St.Configure('None.TButton', [])
+st.map('My.TButton', foreground=[('pressed', '!disabled', 'blue'), ('active', 'green')]) ## St.Map('My.TButton', ['foreground', TkTuple([TkTuple(['pressed', '!disabled', 'blue']), TkTuple(['active', 'green'])])])
+st.map('My.TButton', 'foreground') ## St.Map('My.TButton', ['foreground'])
+st.map('My.TButton') ## St.Map('My.TButton', [])
+st.lookup('My.TButton', 'foreground')
+st.lookup('My.TButton', 'foreground', ('active',), 'x') ## St.Lookup('My.TButton', 'foreground', TkTuple(['active']), 'x')
+st.lookup('My.TButton', 'nosuch', None, 'dflt') ## St.Lookup('My.TButton', 'nosuch', TkNone, 'dflt')
+st.layout('TButton')
+st.layout('My.TLabel', [('Label.border', {'sticky': 'nswe', 'border': '1', 'children': [('Label.label', {'side': 'left'})]}), ('Extra', None)]) ## !St.Layout('My.TLabel', TkTuple([TkTuple(['Label.border', TkDict(['sticky', 'nswe', 'border', '1', 'children', TkTuple([TkTuple(['Label.label', TkDict(['side', 'left'])])])])]), TkTuple(['Extra', TkNone])]))
+st.layout('My.TLabel')
+st.layout('Empty', []) ## !St.Layout('Empty', TkTuple([]))
+st.layout('Empty')
+im = PhotoImage(master=root, width=6, height=5) ## Im := TPhotoImage.Create(Root, ['width', 6, 'height', 5])
+st.element_create('My.pic', 'image', im, ('pressed', im), ('active', '!disabled', im), border=(1, 2), sticky='ew') ## !St.ElementCreate('My.pic', 'image', [Im, TkTuple(['pressed', Im]), TkTuple(['active', '!disabled', Im])], ['border', TkTuple([1, 2]), 'sticky', 'ew'])
+st.element_create('My.from', 'from', 'clam', 'Button.border') ## !St.ElementCreate('My.from', 'from', ['clam', 'Button.border'], [])
+st.element_names()
+st.element_options('Button.label')
+st.theme_create('mine', 'alt', {'TLabel': {'configure': {'padding': 3, 'foreground': 'red'}, 'map': {'background': [('active', 'blue')]}, 'layout': [('Label.label', {'sticky': 'w'})]}, 'X.y': {'element create': ['from', 'clam', 'Button.focus']}}) ## !St.ThemeCreate('mine', 'alt', TkDict(['TLabel', TkDict(['configure', TkDict(['padding', 3, 'foreground', 'red']), 'map', TkDict(['background', TkTuple([TkTuple(['active', 'blue'])])]), 'layout', TkTuple([TkTuple(['Label.label', TkDict(['sticky', 'w'])])])]), 'X.y', TkDict(['element create', TkTuple(['from', 'clam', 'Button.focus'])])]))
+st.theme_settings('mine', {'TEntry': {'configure': {'padding': 9}}}) ## !St.ThemeSettings('mine', TkDict(['TEntry', TkDict(['configure', TkDict(['padding', 9])])]))
+st.theme_use('mine') ## !
+st.lookup('TEntry', 'padding')
+st.lookup('TLabel', 'background', ('active',)) ## St.Lookup('TLabel', 'background', TkTuple(['active']), TkNone)
+st.theme_use('default') ## !
+qb = ttk.Button(root, text='T', command=cb)
+qb.invoke()
+qb.state()
+qb.state(['pressed', '!active']) ## Qb.State(['pressed', '!active'])
+qb.state()
+qb.instate(['pressed']) ## Qb.Instate(['pressed'])
+qb.instate(['!pressed']) ## Qb.Instate(['!pressed'])
+qb['style']
+qb.identify(1, 1)
+qe = ttk.Entry(root)
+qe.insert(0, 'abc') ## !
+qe.get()
+qe.validate()
+qe.instate(['disabled']) ## Qe.Instate(['disabled'])
+cbx = ttk.Combobox(root, values=('a', 'b c', 'd'))
+cbx.current()
+cbx.current(1) ## !
+cbx.get()
+cbx.set('d') ## !
+cbx.current()
+cbx.current(8) ## !
+cbx['values']
+i = IntVar(root)
+qc = ttk.Checkbutton(root, variable=i, command=cb)
+qc.invoke()
+i.get()
+qr = ttk.Radiobutton(root, variable=i, value=5)
+qr.invoke()
+i.get()
+qs = ttk.Scale(root, from_=0, to=10, command=cbargs)
+qs.set(3) ## !Qs.SetValue(3)
+qs.get()
+qs.configure(from_=1) ## !
+qs.configure(to=9.5) ## !
+qs['to']
+qsb = ttk.Scrollbar(root, orient='horizontal')
+qsb.set(0.1, 0.2) ## !
+qsb.get()
+qsb.state()
+qp = ttk.Progressbar(root, maximum=50, mode='determinate')
+qp.step(5.0) ## !
+qp['value']
+qp.step() ## !
+qp['value']
+qp.start(10) ## !
+qp.stop() ## !
+qsp = ttk.Spinbox(root, from_=0, to=9)
+qsp.set(4) ## !
+qsp.get()
+qsz = ttk.Sizegrip(root)
+qsz.winfo_class()
+qse = ttk.Separator(root, orient='vertical')
+qse['orient']
+qm = ttk.Menubutton(root, text='mb')
+qm['text']
+ql = ttk.Label(root, text='lab', width=8)
+ql['width']
+qlf = ttk.Labelframe(root, text='lf') ## Qlf := TkTtk.TLabelFrame.Create(Root, ['text', 'lf'])
+qlf['text']
+%% Notebook, Panedwindow, Treeview
+nb = ttk.Notebook(root)
+f1 = ttk.Frame(nb)
+f2 = ttk.Frame(nb)
+f3 = ttk.Frame(nb)
+nb.add(f1, text='One') ## !
+nb.add(f2, text='Two', state='disabled') ## !
+nb.insert(0, f3, text='Zero') ## !
+nb.tabs()
+nb.index('end')
+nb.index(f1)
+nb.select()
+nb.select(f1) ## !
+nb.select()
+nb.tab(f1, 'text') ## Nb.Tab(F1, ['text'])
+nb.tab(f1, text='Uno') ## Nb.Tab(F1, ['text', 'Uno'])
+nb.tab(1) ## Nb.Tab(1, [])
+nb.hide(f1) ## !
+nb.forget(f3) ## !
+nb.tabs()
+nb.enable_traversal() ## !
+nb.tab('nosuch') ## Nb.Tab('nosuch', [])
+pw = ttk.Panedwindow(root, orient='horizontal') ## Pw := TkTtk.TPanedWindow.Create(Root, ['orient', 'horizontal'])
+g1 = ttk.Frame(pw)
+g2 = ttk.Frame(pw)
+pw.add(g1, weight=1) ## !
+pw.insert(0, g2) ## !Pw.Insert(0, G2, [])
+pw.panes()
+pw.pane(g1) ## Pw.Pane(G1, [])
+pw.pane(g1, 'weight') ## Pw.Pane(G1, ['weight'])
+pw.pane(g1, weight=2) ## Pw.Pane(G1, ['weight', 2])
+tv = ttk.Treeview(root, columns=('a', 'b'), height=4)
+tv.heading('a', text='Alpha', command=cb) ## Tv.Heading('a', ['text', 'Alpha', 'command', @Cb])
+tv.heading('a', 'text') ## Tv.Heading('a', ['text'])
+tv.heading('b') ## Tv.Heading('b', [])
+tv.column('a', width=50, anchor='e') ## Tv.Column('a', ['width', 50, 'anchor', 'e'])
+tv.column('a') ## Tv.Column('a', [])
+tv.column('a', 'width') ## Tv.Column('a', ['width'])
+it = tv.insert('', 'end', text='row', values=('1', 'two words')) ## It := Tv.Insert('', 'end', ['text', 'row', 'values', TkTuple(['1', 'two words'])])
+it
+tv.insert('', 0, 'myid', text='first', open=True) ## Tv.Insert('', 0, 'myid', ['text', 'first', 'open', True])
+tv.insert('myid', 'end', 'kid', tags=('t1', 't2')) ## Tv.Insert('myid', 'end', 'kid', ['tags', TkTuple(['t1', 't2'])])
+tv.insert('myid', 'end', 'kid') ## Tv.Insert('myid', 'end', 'kid', [])
+tv.get_children()
+tv.get_children('myid')
+tv.exists('kid')
+tv.exists('nokid')
+tv.item(it) ## Tv.Item(It, [])
+tv.item(it, 'values') ## Tv.Item(It, ['values'])
+tv.item('kid', 'tags') ## Tv.Item('kid', ['tags'])
+tv.item(it, text='changed', values=('x', '')) ## Tv.Item(It, ['text', 'changed', 'values', TkTuple(['x', ''])])
+tv.item(it, 'text') ## Tv.Item(It, ['text'])
+tv.set(it) ## Tv.RowValues(It)
+tv.set(it, 'a') ## Tv.Cell(It, 'a')
+tv.set(it, 'b', 'new value') ## !Tv.SetCell(It, 'b', 'new value')
+tv.set(it, 'b') ## Tv.Cell(It, 'b')
+tv.index(it)
+tv.next('myid') ## Tv.NextItem('myid')
+tv.prev(it) ## Tv.PrevItem(It)
+tv.parent('kid')
+tv.selection_set(it) ## !Tv.SelectionSet([It])
+tv.selection()
+tv.selection_add('kid', 'myid') ## !Tv.SelectionAdd(['kid', 'myid'])
+tv.selection()
+tv.selection_toggle(('kid', it)) ## !Tv.SelectionToggle([TkTuple(['kid', It])])
+tv.selection_remove('myid') ## !Tv.SelectionRemove(['myid'])
+tv.selection()
+tv.focus('kid') ## !Tv.FocusItem('kid')
+tv.focus() ## Tv.FocusItem
+tv.see('kid') ## !
+tv.tag_has('t1')
+tv.tag_has('t1', it)
+tv.tag_configure('t1', background='red') ## Tv.TagConfigure('t1', ['background', 'red'])
+tv.tag_configure('t1', 'background') ## Tv.TagConfigure('t1', ['background'])
+tv.tag_bind('t1', '<Button-1>', cb) ## !Tv.TagBind('t1', '<Button-1>', @Cb)
+tv.move('kid', '', 'end') ## !
+tv.get_children()
+tv.reattach('kid', 'myid', 0) ## !
+tv.set_children('', 'kid', it) ## !Tv.SetChildren('', ['kid', It])
+tv.get_children()
+tv.detach('kid') ## !Tv.Detach(['kid'])
+tv.delete(it, 'myid') ## !Tv.Delete([It, 'myid'])
+tv.get_children()
+tv.identify_region(500, 500)
+tv.bbox('kid')
+ls = ttk.LabeledScale(root, from_=0, to=10) ## Ls := TLabeledScale.Create(Root, nil, 0, 10, [])
+ls.pack() ## !
+root.update() ## !
+ls.value = 4
+root.update() ## !
+ls.value ## Round(Ls.Value)
+ls.label['text'] ## Ls.LabelWidget['text']
+ls.value = 44
+ls.value ## Round(Ls.Value)
+ls.destroy() ## !
+v = StringVar(root)
+qom = ttk.OptionMenu(root, v, 'b', 'a', 'b', command=cbargs) ## Qom := TkTtk.TOptionMenu.Create(Root, V, 'b', ['a', 'b'], ['command', @CbArgs])
+v.get()
+qom['menu'].invoke(0) ## Qom.Menu.Invoke(0)
+v.get()
+qom.set_menu('z', 'y', 'z') ## !Qom.SetMenu('z', ['y', 'z'])
+v.get()
+%% Fonts and dialogs
+fo = Font(root=root, family='courier', size=12, weight='bold') ## Fo := TFont.Create(Root, ['family', 'courier', 'size', 12, 'weight', 'bold'])
+fo
+fo.cget('size')
+fo['weight']
+fo.configure(size=14, slant='italic') ## !
+fo['underline'] = 1
+fo.configure()
+fo.measure('')
+fo2 = Font(root=root, name='mine', exists=False, size=9) ## Fo2 := TFont.Create(Root, ['size', 9], 'mine')
+nametofont('mine', root).cget('size') ## NameToFont('mine', Root).CGet('size')
+nametofont('nosuchfont', root) ## NameToFont('nosuchfont', Root)
+l = Label(root, text='x', font=fo2)
+l['font']
+messagebox.showinfo('T', 'M') ## ShowInfo('T', 'M')
+messagebox.showwarning('T', 'M', parent=root) ## ShowWarning('T', 'M', ['parent', Root])
+messagebox.showerror(message='only') ## ShowError('', 'only')
+messagebox.askquestion('T', 'M', icon='info', default='no') ## AskQuestion('T', 'M', ['icon', 'info', 'default', 'no'])
+messagebox.askokcancel('T', 'M') ## AskOkCancel('T', 'M')
+messagebox.askyesno('T', 'M') ## AskYesNo('T', 'M')
+messagebox.askretrycancel('T', 'M') ## AskRetryCancel('T', 'M')
+messagebox.askyesnocancel('T', 'M') ## AskYesNoCancel('T', 'M')
+root.setvar('answer', 'cancel') ## !
+messagebox.askyesnocancel('T', 'M') ## AskYesNoCancel('T', 'M')
+root.setvar('answer', '#ff8001') ## !
+colorchooser.askcolor((1, 2, 255), title='C') ## AskColor(TkTuple([1, 2, 255]), ['title', 'C'])
+colorchooser.askcolor('red') ## AskColor('red', [])
+root.setvar('answer', '') ## !
+colorchooser.askcolor() ## AskColor
+filedialog.askopenfilename() ## AskOpenFileName([])
+root.setvar('answer', '/tmp/dir/a file.txt') ## !
+filedialog.askopenfilename(filetypes=[('Text', '*.txt'), ('Two', ('*.a', '*.b'))], parent=root) ## AskOpenFileName(['filetypes', TkTuple([TkTuple(['Text', '*.txt']), TkTuple(['Two', TkTuple(['*.a', '*.b'])])]), 'parent', Root])
+filedialog.asksaveasfilename(defaultextension='.txt') ## AskSaveAsFileName(['defaultextension', '.txt'])
+filedialog.askdirectory(mustexist=True) ## AskDirectory(['mustexist', True])
+root.setvar('answer', ('/a/b', '/c d/e')) ## !
+filedialog.askopenfilenames() ## AskOpenFileNames([])
+root.after(100, press)
+simpledialog.askinteger('Title', 'Prompt', parent=root, initialvalue=3, maxvalue=50) ## AskInteger('Title', 'Prompt', ['parent', Root, 'initialvalue', 3, 'maxvalue', 50])
+root.after(100, press)
+simpledialog.askstring('Title', 'Prompt', parent=root, show='*') ## AskString('Title', 'Prompt', ['parent', Root, 'show', '*'])
+root.after(100, escape)
+simpledialog.askfloat('Title', 'Prompt', parent=root) ## AskFloat('Title', 'Prompt', ['parent', Root])
+sd = simpledialog.SimpleDialog(root, text='Text', buttons=['Yes', 'No'], default=0, cancel=1, title='Simple') ## Sd := TSimpleDialog.Create(Root, 'Text', ['Yes', 'No'], 0, 1, 'Simple')
+sd.root ## Sd.Root
+root.after(100, closesimple)
+sd.go()
+ts = ScrolledText(root, width=10, height=3)
+ts.pack(fill='x') ## !
+ts.pack_info()
+ts.insert('end', 'scrolled') ## !
+ts.get('1.0', 'end')
+ts.winfo_class()
+ts.vbar ## Ts.VBar
+ts.pack_forget() ## !
+%% Tcl values
+root.tk.eval('expr 6*7') ## Root.Tk.Eval('expr 6*7')
+root.tk.call('expr', '6*7') ## Root.Tk.Call(['expr', '6*7'])
+root.tk.call('expr', '1.5*2') ## Root.Tk.Call(['expr', '1.5*2'])
+root.tk.call('expr', '2**70') ## Root.Tk.Call(['expr', '2**70'])
+root.tk.call('expr', '-2**63') ## Root.Tk.Call(['expr', '-2**63'])
+root.tk.call('expr', '1 == 1') ## Root.Tk.Call(['expr', '1 == 1'])
+root.tk.call('list', 1, 'a b', 2.5, True, ('x', ('y', 'z w'))) ## Root.Tk.Call(['list', 1, 'a b', 2.5, True, TkTuple(['x', TkTuple(['y', 'z w'])])])
+root.tk.call('list', '', '{', 'a}b', '$x', '[y]', '"q"', '\\') ## Root.Tk.Call(['list', '', '{', 'a}b', '$x', '[y]', '"q"', '\'])
+root.tk.call('set', 'uni', 'h\u00e9 \u20ac') ## Root.Tk.Call(['set', 'uni', 'h'#$C3#$A9' '#$E2#$82#$AC])
+root.tk.splitlist('a {b c} d\\ e') ## Root.Tk.SplitList('a {b c} d\ e')
+root.tk.splitlist((1, 'x')) ## Root.Tk.SplitList(TkTuple([1, 'x']))
+root.tk.getboolean('off') ## Root.Tk.GetBoolean('off')
+root.tk.getint('no') ## Root.Tk.GetInt('no')
+root.tk.getdouble('1e2') ## Root.Tk.GetDouble('1e2')
+root.tk.call('nosuchcommand', 1) ## Root.Tk.Call(['nosuchcommand', 1])
+root.tk.call('error', 'my message') ## Root.Tk.Call(['error', 'my message'])
+root.tk.exprstring('1+2') ## Root.Tk.ExprString('1+2')
+root.tk.exprlong('7/2') ## Root.Tk.ExprLong('7/2')
+root.tk.exprdouble('7/2.0') ## Root.Tk.ExprDouble('7/2.0')
+root.tk.exprboolean('3 > 2') ## Root.Tk.ExprBoolean('3 > 2')
+root.tk.setvar('arr', 'key', 'val') ## !Root.Tk.SetVar('arr', 'key', 'val')
+root.tk.getvar('arr(key)') ## Root.Tk.GetVar('arr(key)')
+root.tk.getvar('arr', 'key') ## Root.Tk.GetVar('arr', 'key')
+root.tk.unsetvar('arr', 'key') ## !Root.Tk.UnsetVar('arr', 'key')
+root.tk.getvar('arr', 'key') ## Root.Tk.GetVar('arr', 'key')
+tkinter._join(('a b', 'c', '', '{', 1.5, ('x', 'y z'))) ## TkJoin(TkTuple(['a b', 'c', '', '{', 1.5, TkTuple(['x', 'y z'])]))
+tkinter._stringify('a\nb') ## TkStringify('a'#10'b')
+tkinter._stringify(('one',)) ## TkStringify(TkTuple(['one']))
+tkinter._stringify('{x') ## TkStringify('{x')
+tkinter._stringify('"q r') ## TkStringify('"q r')
+tkinter._stringify('$a') ## TkStringify('$a')
+tkinter._flatten((1, (2, None, (3, 'a')), [4])) ## TkFlatten(TkTuple([1, TkTuple([2, TkNone, TkTuple([3, 'a'])]), TkTuple([4])]))
+tkinter._parse_version('8.6.14') ## ParsePatchLevel('8.6.14').AsStr

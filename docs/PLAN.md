@@ -798,7 +798,8 @@ required before breadth elsewhere but may be revisited when scheduled.
   tparm engine, ncurses constants; no terminal/window
   backend), 8/8 scenario tests plain + checked;
   differential clean. tkinter reclassified out of
-  scope (GUI/Tcl backend, no portable core); coverage
+  scope (GUI/Tcl backend, no portable core) and ported on
+  2026-12-23 after all; coverage
   now reads missing 0, needs backend 0.
   **Binascii done 2026-12-16** (135th unit overall; see
   NOTICE.md): full CPython 3.12 binascii transliterated
@@ -1512,6 +1513,16 @@ required before breadth elsewhere but may be revisited when scheduled.
   installed-files.txt, SOURCES.txt), requires and
   packages_distributions. 195/195 steps recorded by
   src/metadata_goldens.py. usable: keyword arguments become arrays.
+- **Tkinter** (2026-12-23): tkinter translated from _tkinter.c and
+  Lib/tkinter, so that a program has windows without Lazarus: the core,
+  ttk, fonts, dialogs, ScrolledText and drag and drop, over the Tcl/Tk 8.6
+  libraries of the system. 890 steps give the same Tcl commands, results
+  and errors as in CPython 3.12 on X11. Labelled usable: on Windows and
+  macOS the goldens do not apply, and nobody has tried the windows there.
+- **LisaLook** (2026-12-23): an original unit in units/extras that gives
+  Tkinter programs the look of the Apple Lisa at the resolution of the
+  screen, with a desktop of overlapping windows. examples/lisa_form.pas is
+  a data entry form in it.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
