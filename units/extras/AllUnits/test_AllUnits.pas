@@ -28,7 +28,7 @@ uses
   FileInput, FnMatch, FormatX, Fractions, Ftplib, FunctUtils, Futures,
   Gc, GenericPath, Getpass, Glob, GraphLib, GzipX, HarnessX, HashLib,
   HashMap, Heap, Html, HtmlTables, HtmlParser, Http, HttpClient,
-  HttpServer, Imaplib, ImportKit, Importlib, Inspect, IpAddress,
+  HttpServer, Imaplib, ImportKit, Importlib, ImportlibResources, Inspect, IpAddress,
   IterUtils, Json, LineCache, Locale, Logging, LoggingConfig,
   LoggingHandlers, Lzma, MachineX, Mailbox, MathX, Mimetypes, Minidom,
   Mmap, Multiprocessing, NDArray, NetX, NetXSockets, Netrc, Nntplib,
