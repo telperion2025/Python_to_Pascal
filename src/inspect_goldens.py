@@ -463,7 +463,7 @@ def builtins_table():
                'bytes', 'bytearray', 'list', 'tuple', 'dict', 'set',
                'frozenset', 'range', 'slice', 'property', 'staticmethod',
                'classmethod', 'BaseException', 'Exception', 'ValueError',
-               'TypeError', 'memoryview', 'enumerate', 'zip', 'map',
+               'TypeError', 'AttributeError', 'memoryview', 'enumerate', 'zip', 'map',
                'filter', 'reversed', 'super']
     for name in sorted(dir(builtins)):
         obj = getattr(builtins, name)
@@ -480,6 +480,8 @@ def builtins_table():
                         'getset_descriptor', 'member_descriptor'):
                 ts = getattr(v, '__text_signature__', None) or ''
                 rows.append((name + '.' + attr, kind, ts, ''))
+            elif v is None:
+                rows.append((name + '.' + attr, 'NoneType', '', ''))
             elif kind == 'staticmethod' and isinstance(
                     v.__func__, types.BuiltinFunctionType):
                 ts = v.__func__.__text_signature__ or ''

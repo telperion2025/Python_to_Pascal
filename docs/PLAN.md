@@ -1426,6 +1426,18 @@ required before breadth elsewhere but may be revisited when scheduled.
   stand for the model's classes (AbcBindPascalClass), so the earlier
   Pascal API keeps working. PyObjects gains type_new's __hash__ = None
   for a class defining __eq__.
+- **dataclasses to solid** (2026-12-23): the module dataclasses of the
+  PyObjects model is now the definitions of CPython 3.12's
+  Lib/dataclasses.py, and _process_class with its helpers (_get_field,
+  _init_fn, _repr_fn, _cmp_fn, _hash_fn, _frozen_get_del_attr, the hash
+  action table, _add_slots) is translated into Pascal over the model:
+  modelled source can use @dataclass, field, InitVar, KW_ONLY and
+  make_dataclass, and the generated methods are built from the text
+  _create_fn writes, so their signatures are CPython's. 495 steps
+  recorded from CPython 3.12. The TJsonValue instance API stays. The
+  model gains calls of classes without __init__, Pascal __repr__ and
+  __class_getitem__, PyNewClass, PyExecDef and list/dict/set
+  __hash__ = None.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
