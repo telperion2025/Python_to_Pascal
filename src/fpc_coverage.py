@@ -127,7 +127,7 @@ REPO_MODULES = {
     "pickle": ("Pickle", "subset", "protocols 0-5 primitive types both directions, byte-identical to the C pickler; tree values, REDUCE subset; 1536 CPython dump goldens; see NOTICE"),
     "getpass": ("Getpass", "subset", "getuser cascade + getpwuid; tty echo-off prompt with universal-newline stdin fallback; 1500 CPython goldens; win_getpass via _getwch"),
     "mailbox": ("Mailbox", "subset", "mailbox.py translated: Maildir, mbox, MMDF, MH, Babyl and all six message classes with their conversions, plus the compat32 parse/flatten mailbox relies on; 700 CPython goldens; non-multipart message model per NOTICE"),
-    "copy": ("Copy", "subset", "shallow/deepcopy over TJsonValue with memo; no hooks/custom objects; see NOTICE"),
+    "copy": ("Copy", "subset", "copy/deepcopy of model objects (reduce, _reconstruct, slots, cycles, memo) and over TJsonValue; no Python __copy__/__deepcopy__ hooks; see NOTICE"),
     "nturl2path": ("NtUrl2Path", "subset", "url2pathname/pathname2url transliteration over UrlParser; see NOTICE"),
     "contextlib": ("ContextLib", "subset", "ExitStack/closing/suppress/nullcontext/chdir; 1500 CPython ExitStack goldens; no generator CMs/async/redirects; see NOTICE"),
     "fileinput": ("FileInput", "subset", "lazy iteration state machine + inplace + module state; hooks via GzipX; 800 scripted CPython goldens"),
@@ -178,8 +178,8 @@ for _label, _mods in {
         genericpath getpass glob graphlib gzip hashlib heapq functools hmac html html.parser ipaddress itertools json lzma math mimetypes netrc ntpath
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sysconfig stringprep struct tempfile textwrap timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
-        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg""",
-    "usable": """copy typing
+        logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg copy""",
+    "usable": """typing
         importlib zipimport""",
     "experimental": "",
 }.items():

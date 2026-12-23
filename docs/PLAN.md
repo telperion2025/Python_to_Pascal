@@ -1447,6 +1447,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   3.12 (src/copyreg_model_goldens.py) beside the 1500 extension-registry
   goldens; 1647/1647 tests. The TJsonValue reducer and registry API
   stays. The model gains type(None), the class NoneType.
+- **copy to solid** (2026-12-23): the module copy of the PyObjects
+  model is the definitions of CPython 3.12's Lib/copy.py, and copy,
+  deepcopy and _reconstruct with the dispatch helpers are translated
+  into Pascal over the model: instances are copied through
+  object.__reduce_ex__ (CopyReg's CrObjectReduceEx, protocols 0 to 4)
+  with dict and slot state, cycles and shared objects through the memo,
+  bound methods through _deepcopy_method. 157 steps recorded from
+  CPython 3.12 (src/copy_goldens.py); 183/183 tests. The TJsonValue API
+  stays. PyObjects gains PyCheckArgs.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

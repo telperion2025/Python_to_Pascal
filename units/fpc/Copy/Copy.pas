@@ -1,6 +1,26 @@
 unit Copy;
 
-{ Copy - Pascal port of Python's copy module (subset).
+{ Copy - Pascal port of Python's copy module.
+
+  The object model: the module copy of the PyObjects model is the
+  definitions of Lib/copy.py of CPython 3.12.13 (copy_source.inc,
+  written by src/copy_goldens.py), and copy, deepcopy, _reconstruct,
+  _copy_immutable, _deepcopy_atomic and _keep_alive are translated below
+  over the model (CpCopy, CpDeepCopy, CpReconstruct), with the
+  _deepcopy_list/_tuple/_dict/_method helpers. They reduce through
+  copyreg's dispatch_table and object.__reduce_ex__ (CrObjectReduceEx
+  of CopyReg). Deviations:
+  - _copy_dispatch and _deepcopy_dispatch are the type names of the
+    model's values and objects; the module has no such dicts;
+  - the items of a list, dict or tuple of the value model are values,
+    so a copy shares them (identity inside a value is not observable);
+  - memo is an okDict keyed by decimal ids; _keep_alive keeps a tuple;
+  - _reconstruct calls Pascal functions and getattr only: Python
+    __copy__, __deepcopy__, __setstate__, __reduce__ and
+    __getnewargs__ methods, which the model does not run, and listiter
+    and dictiter raise EPyObjectsError.
+
+  The TJsonValue API below (CopyValue, DeepCopyValue):
 
   Ported from CPython 3.12 Lib/copy.py: shallow copy()
   (_copy_dispatch semantics: atomic types returned as-is,
@@ -35,7 +55,7 @@ unit Copy;
 interface
 
 uses
-  SysUtils, Json;
+  SysUtils, Json, PyErrors, PyObjects, CopyReg;
 
 type
   ECopyError = class(Exception);
@@ -61,7 +81,25 @@ function CopyValue(const V: TJsonValue): TJsonValue;
 function DeepCopyValue(const V: TJsonValue;
   Memo: TCopyMemo = nil): TJsonValue;
 
+{ ---- the object model (see the header) ---- }
+
+{ copy as the object model runs it: the definitions of Lib/copy.py,
+  with the functions below in place of its Python ones }
+function CopyModule: TPyObj;
+{ copy.copy(X) }
+function CpCopy(X: TPyObj): TPyObj;
+{ copy.deepcopy(X, Memo); Memo nil or None for a new one, or an okDict
+  whose keys are the decimal ids }
+function CpDeepCopy(X: TPyObj; Memo: TPyObj = nil): TPyObj;
+{ copy._reconstruct(X, Memo, Func, Args, State, ListIter, DictIter);
+  Memo nil for a shallow copy; State, ListIter and DictIter nil or None }
+function CpReconstruct(X, Memo, Func: TPyObj; const Args: TPyObjArray;
+  State, ListIter, DictIter: TPyObj): TPyObj;
+
 implementation
+
+uses
+  StringX;
 
 constructor TCopyMemo.Create;
 begin
@@ -209,5 +247,462 @@ begin
   else
     Result := DeepCopyInternal(V, Memo);
 end;
+
+{ ---- the object model ---- }
+
+{$I copy_source.inc}
+
+const
+  { the classes of _copy_dispatch that _copy_immutable copies, and those
+    of _deepcopy_dispatch that _deepcopy_atomic copies, by type name }
+  COPY_IMMUTABLE: array[0..18] of string = ('NoneType', 'int', 'float',
+    'bool', 'complex', 'str', 'tuple', 'bytes', 'frozenset', 'type',
+    'range', 'slice', 'property', 'builtin_function_or_method',
+    'ellipsis', 'NotImplementedType', 'function', 'code',
+    'weakref.ReferenceType');
+  DEEPCOPY_ATOMIC: array[0..15] of string = ('NoneType', 'ellipsis',
+    'NotImplementedType', 'int', 'float', 'bool', 'complex', 'bytes',
+    'str', 'code', 'type', 'range', 'builtin_function_or_method',
+    'function', 'weakref.ReferenceType', 'property');
+
+var
+  CpMod: TPyObj = nil;
+  CpGeneration: Integer = -1;
+
+function TypeErr(const Msg: string): EPyTypeError;
+begin
+  Result := EPyTypeError.Create(Msg);
+end;
+
+function ModelErr(const Msg: string): EPyObjectsError;
+begin
+  Result := EPyObjectsError.Create(Msg);
+end;
+
+procedure EnsureModule;
+begin
+  if (CpMod = nil) or (CpGeneration <> PyObjectsGeneration) then
+    PyModule('copy');
+end;
+
+function CopyModule: TPyObj;
+begin
+  EnsureModule;
+  Result := CpMod;
+end;
+
+function InNames(const A: array of string; const S: string): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to High(A) do
+    if A[I] = S then
+      Exit(True);
+  Result := False;
+end;
+
+{ type(x).__name__ of a built-in value or object of the model }
+function BuiltinTypeName(X: TPyObj): string;
+begin
+  if X.Kind = okInstance then
+    Result := ''
+  else if X.Kind = okClass then
+    Result := 'type'
+  else
+    Result := X.TypeName;
+end;
+
+function ObjectAttr(const Name: string): TPyObj;
+begin
+  if not NsFind(PyObjectClass.Dict, Name, Result) then
+    raise ModelErr('no object.' + Name);
+end;
+
+{ the key of memo for an object: id(x) }
+function IdKey(X: TPyObj): string;
+begin
+  Result := IntToStr(PtrUInt(Pointer(X)));
+end;
+
+{ a mutable value (list, dict, set, bytearray) in a value of the value
+  model }
+function HasMutable(const V: TJsonValue): Boolean;
+var
+  I: Integer;
+  T: string;
+begin
+  if V.Kind = jkArray then
+  begin
+    if not IsPyTuple(V) then
+      Exit(True);
+    for I := 0 to High(V.Items) do
+      if HasMutable(V.Items[I]) then
+        Exit(True);
+    Exit(False);
+  end;
+  if V.Kind = jkObject then
+  begin
+    T := JGet(V, '_lit').StringValue;
+    Exit((T = '') or (T = 'dict') or (T = 'set') or (T = 'bytearray'));
+  end;
+  Result := False;
+end;
+
+{ func(*args) for the callables a reduction gives: Pascal functions
+  (copyreg.__newobj__) and getattr }
+function CallReduced(F: TPyObj; const Args: TPyObjArray): TPyObj;
+begin
+  if (F.Kind = okBuiltin) and (F.Name = 'getattr') and
+    (F.SelfObj = PyBuiltins) then
+  begin
+    if (Length(Args) <> 2) or not IsStrObj(Args[1]) then
+      raise ModelErr('the model calls getattr(obj, name) only');
+    Exit(PyGetAttr(Args[0], Args[1].Value.StringValue));
+  end;
+  Result := PyCall(F, Args, Default(TPyNamespace));
+end;
+
+function ItemsOf(O: TPyObj): TPyObjArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if O.Kind = okTuple then
+    Exit(System.Copy(O.Items));
+  if (O.Kind = okData) and (O.Value.Kind = jkArray) then
+  begin
+    for I := 0 to High(O.Value.Items) do
+      AddObj(Result, PyData(O.Value.Items[I]));
+    Exit;
+  end;
+  raise TypeErr(Format('''%s'' object is not iterable', [O.TypeName]));
+end;
+
+
+{ the reduction of x: dispatch_table, __reduce_ex__(4) or __reduce__ }
+function Reduce(X, Cls: TPyObj): TPyObj;
+var
+  Reductor: TPyObj;
+begin
+  Reductor := CrDispatchGet(Cls);
+  if Reductor <> nil then
+    Exit(PyCall(Reductor, TPyObjArray.Create(X), Default(TPyNamespace)));
+  if MroLookup(Cls, '__reduce_ex__', Reductor) and
+    (Reductor = ObjectAttr('__reduce_ex__')) then
+    Result := CrObjectReduceEx(X, 4)
+  else
+    Result := PyCall(PyGetAttr(X, '__reduce_ex__'),
+      TPyObjArray.Create(PyData(JsonInt(4))), Default(TPyNamespace));
+end;
+
+function CpReconstruct(X, Memo, Func: TPyObj; const Args: TPyObjArray;
+  State, ListIter, DictIter: TPyObj): TPyObj;
+var
+  Deep: Boolean;
+  A: TPyObjArray;
+  I: Integer;
+  SlotState, S: TPyObj;
+begin
+  Deep := Memo <> nil;
+  A := System.Copy(Args);
+  if Deep then
+    for I := 0 to High(A) do
+      A[I] := CpDeepCopy(A[I], Memo);
+  Result := CallReduced(Func, A);
+  if Deep then
+    NsSet(Memo.Dict, IdKey(X), Result);
+  if (State <> nil) and not IsNone(State) then
+  begin
+    if Deep then
+      State := CpDeepCopy(State, Memo);
+    if PyHasAttr(Result, '__setstate__') then
+      PyCall(PyGetAttr(Result, '__setstate__'), TPyObjArray.Create(State),
+        Default(TPyNamespace))
+    else
+    begin
+      SlotState := nil;
+      if (State.Kind = okTuple) and (Length(State.Items) = 2) then
+      begin
+        SlotState := State.Items[1];
+        State := State.Items[0];
+      end;
+      if not IsNone(State) then
+      begin
+        { y.__dict__.update(state) }
+        if State.Kind = okDict then
+          for I := 0 to High(State.Dict.Names) do
+            NsSet(Result.Dict, State.Dict.Names[I], State.Dict.Objs[I])
+        else if (State.Kind = okData) and (State.Value.Kind = jkObject) and
+          (JGet(State.Value, '_lit').StringValue = '') then
+          for I := 0 to High(State.Value.Keys) do
+            NsSet(Result.Dict, State.Value.Keys[I],
+              PyData(State.Value.Values[I]))
+        else
+          raise ModelErr('the model updates a __dict__ from a dict only');
+      end;
+      if (SlotState <> nil) and not IsNone(SlotState) then
+      begin
+        { setattr(y, key, value) for the slot state's items }
+        if SlotState.Kind <> okDict then
+          raise ModelErr('the model sets slots from a dict only');
+        for I := 0 to High(SlotState.Dict.Names) do
+        begin
+          S := SlotState.Dict.Objs[I];
+          NsSet(Result.Dict, SlotState.Dict.Names[I], S);
+        end;
+      end;
+    end;
+  end;
+  if ((ListIter <> nil) and not IsNone(ListIter)) or
+    ((DictIter <> nil) and not IsNone(DictIter)) then
+    raise ModelErr('the model has no list or dict items to reconstruct');
+end;
+
+{ _reconstruct(x, memo, *rv) }
+function ReconstructRv(X, Memo, Rv: TPyObj): TPyObj;
+var
+  Items: TPyObjArray;
+  I: Integer;
+begin
+  if Rv.Kind <> okTuple then
+    raise ModelErr('the model reconstructs from a tuple only');
+  Items := Rv.Items;
+  if Length(Items) < 2 then
+    raise TypeErr(Format('_reconstruct() missing %d required positional ' +
+      'argument%s', [4 - 2 - Length(Items), '']));
+  SetLength(Items, 5);
+  for I := Length(Rv.Items) to 4 do
+    Items[I] := nil;
+  Result := CpReconstruct(X, Memo, Items[0], ItemsOf(Items[1]), Items[2],
+    Items[3], Items[4]);
+end;
+
+function CpCopy(X: TPyObj): TPyObj;
+var
+  Cls, Copier, Rv: TPyObj;
+  Name: string;
+begin
+  EnsureModule;
+  Cls := PyTypeOf(X);
+  { copier = _copy_dispatch.get(cls) }
+  Name := BuiltinTypeName(X);
+  if InNames(COPY_IMMUTABLE, Name) then
+    Exit(X);
+  if (X.Kind = okData) and InNames(['list', 'dict', 'set', 'bytearray'],
+    Name) then
+    Exit(PyData(X.Value));
+  if X.Kind = okDict then
+    Exit(PyDictOf(X.Dict));
+  if X.Kind = okClass then
+    { issubclass(cls, type) }
+    Exit(X);
+  if MroLookup(Cls, '__copy__', Copier) then
+    Exit(PyCall(Copier, TPyObjArray.Create(X), Default(TPyNamespace)));
+  Rv := Reduce(X, Cls);
+  if IsStrObj(Rv) then
+    Exit(X);
+  Result := ReconstructRv(X, nil, Rv);
+end;
+
+procedure KeepAlive(X, Memo: TPyObj);
+var
+  L: TPyObj;
+begin
+  if NsFind(Memo.Dict, IdKey(Memo), L) and (L.Kind = okTuple) then
+    AddObj(L.Items, X)
+  else
+    NsSet(Memo.Dict, IdKey(Memo), PyTupleOf(TPyObjArray.Create(X)));
+end;
+
+function DeepcopyTuple(X, Memo: TPyObj): TPyObj;
+var
+  Y: TPyObjArray;
+  I: Integer;
+begin
+  Y := nil;
+  for I := 0 to High(X.Items) do
+    AddObj(Y, CpDeepCopy(X.Items[I], Memo));
+  if NsFind(Memo.Dict, IdKey(X), Result) then
+    Exit;
+  for I := 0 to High(X.Items) do
+    if X.Items[I] <> Y[I] then
+      Exit(PyTupleOf(Y));
+  Result := X;
+end;
+
+function DeepcopyDict(X, Memo: TPyObj): TPyObj;
+var
+  I: Integer;
+begin
+  Result := NewObj(okDict);
+  NsSet(Memo.Dict, IdKey(X), Result);
+  for I := 0 to High(X.Dict.Names) do
+    NsSet(Result.Dict, X.Dict.Names[I], CpDeepCopy(X.Dict.Objs[I], Memo));
+end;
+
+function DeepcopyMethod(X, Memo: TPyObj): TPyObj;
+var
+  S: TPyObj;
+begin
+  { type(x)(x.__func__, deepcopy(x.__self__, memo)) }
+  S := CpDeepCopy(X.SelfObj, Memo);
+  Result := NewObj(okMethod);
+  Result.Func := X.Func;
+  Result.SelfObj := S;
+end;
+
+function CpDeepCopy(X: TPyObj; Memo: TPyObj): TPyObj;
+var
+  Cls, Copier, Rv: TPyObj;
+  Name: string;
+begin
+  EnsureModule;
+  if (Memo = nil) or IsNone(Memo) then
+    Memo := NewObj(okDict)
+  else if Memo.Kind <> okDict then
+    raise ModelErr('the model keeps a memo in a dict of the model');
+  if NsFind(Memo.Dict, IdKey(X), Result) then
+    Exit;
+  Cls := PyTypeOf(X);
+  { copier = _deepcopy_dispatch.get(cls) }
+  Name := BuiltinTypeName(X);
+  if InNames(DEEPCOPY_ATOMIC, Name) then
+    Result := X
+  else if (X.Kind = okData) and (Name = 'list') then
+  begin
+    { _deepcopy_list: the items of a value are values }
+    Result := PyData(X.Value);
+    NsSet(Memo.Dict, IdKey(X), Result);
+  end
+  else if (X.Kind = okData) and (Name = 'tuple') then
+  begin
+    if HasMutable(X.Value) then
+      Result := PyData(X.Value)
+    else
+      Result := X;
+  end
+  else if (X.Kind = okData) and (Name = 'dict') then
+  begin
+    Result := PyData(X.Value);
+    NsSet(Memo.Dict, IdKey(X), Result);
+  end
+  else if X.Kind = okTuple then
+    Result := DeepcopyTuple(X, Memo)
+  else if X.Kind = okDict then
+    Result := DeepcopyDict(X, Memo)
+  else if X.Kind = okMethod then
+    Result := DeepcopyMethod(X, Memo)
+  else if X.Kind = okClass then
+    Result := X
+  else
+  begin
+    if MroLookup(Cls, '__deepcopy__', Copier) then
+      Result := PyCall(PyGetAttr(X, '__deepcopy__'),
+        TPyObjArray.Create(Memo), Default(TPyNamespace))
+    else
+    begin
+      Rv := Reduce(X, Cls);
+      if IsStrObj(Rv) then
+        Result := X
+      else
+        Result := ReconstructRv(X, Memo, Rv);
+    end;
+  end;
+  if Result <> X then
+  begin
+    NsSet(Memo.Dict, IdKey(X), Result);
+    KeepAlive(X, Memo);
+  end;
+end;
+
+{ ---- the functions of the module ---- }
+
+function Copy_(const Args: TPyObjArray; const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyCheckArgs('copy', Args, Kwargs, ['x'], 1, False);
+  Result := CpCopy(Args[0]);
+end;
+
+function DeepCopy_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  Memo: TPyObj;
+begin
+  PyCheckArgs('deepcopy', Args, Kwargs, ['x', 'memo', '_nil'], 1, False);
+  Memo := nil;
+  if Length(Args) > 1 then
+    Memo := Args[1];
+  Result := CpDeepCopy(Args[0], Memo);
+end;
+
+function Reconstruct_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+var
+  A: array[0..6] of TPyObj;
+  I: Integer;
+  Memo: TPyObj;
+begin
+  PyCheckArgs('_reconstruct', Args, Kwargs, ['x', 'memo', 'func', 'args',
+    'state', 'listiter', 'dictiter'], 4, False);
+  for I := 0 to 6 do
+    if I <= High(Args) then
+      A[I] := Args[I]
+    else
+      A[I] := nil;
+  Memo := A[1];
+  if IsNone(Memo) then
+    Memo := nil;
+  Result := CpReconstruct(A[0], Memo, A[2], ItemsOf(A[3]), A[4], A[5],
+    A[6]);
+end;
+
+function Identity_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyCheckArgs('_copy_immutable', Args, Kwargs, ['x'], 1, False);
+  Result := Args[0];
+end;
+
+function Atomic_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyCheckArgs('_deepcopy_atomic', Args, Kwargs, ['x', 'memo'], 2, False);
+  Result := Args[0];
+end;
+
+function KeepAlive_(const Args: TPyObjArray;
+  const Kwargs: TPyNamespace): TPyObj;
+begin
+  PyCheckArgs('_keep_alive', Args, Kwargs, ['x', 'memo'], 2, False);
+  if Args[1].Kind <> okDict then
+    raise ModelErr('the model keeps a memo in a dict of the model');
+  KeepAlive(Args[0], Args[1]);
+  Result := PyNone;
+end;
+
+procedure SetNative(Owner: TPyObj; const Name: string;
+  Func: TPyNativeFunc);
+var
+  F: TPyObj;
+begin
+  if not NsFind(Owner.Dict, Name, F) then
+    raise ModelErr(Format('no %s in %s', [Name, Owner.Name]));
+  F.Native := Func;
+end;
+
+procedure AfterLoad(M: TPyObj);
+begin
+  CpMod := M;
+  CpGeneration := PyObjectsGeneration;
+  SetNative(M, 'copy', @Copy_);
+  SetNative(M, 'deepcopy', @DeepCopy_);
+  SetNative(M, '_reconstruct', @Reconstruct_);
+  SetNative(M, '_copy_immutable', @Identity_);
+  SetNative(M, '_deepcopy_atomic', @Atomic_);
+  SetNative(M, '_keep_alive', @KeepAlive_);
+end;
+
+initialization
+  PyRegisterModuleSource('copy', 'copy.py', COPY_SOURCE, @AfterLoad);
 
 end.
