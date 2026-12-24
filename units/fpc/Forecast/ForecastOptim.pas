@@ -39,9 +39,11 @@ type
   end;
 
 { scipy.optimize.minimize(F, X0, method='BFGS', tol=, options=
-  dict(maxiter=)) }
+  dict(maxiter=)). Central takes the gradient from both sides of a point,
+  which needs twice the values of F but bears more noise in them; SciPy
+  has it as jac='3-point', with another step. }
 function Bfgs(F: TObjective; const X0: TDoubleArray; Tolerance: Double = 1e-5;
-  MaxIterations: Integer = 0): TMinimum;
+  MaxIterations: Integer = 0; Central: Boolean = False): TMinimum;
 
 { The adaptive method of Nelder and Mead within bounds. It stops when the
   standard deviation of the corners' values falls below Tolerance. }
@@ -78,20 +80,23 @@ type
     FGradient: TDoubleArray;     { at the last point of Slope }
     FLastS, FLastValue: Double;
     FHasLast: Boolean;
+    FCentral: Boolean;
+    function CentralGradientAt(const X: TDoubleArray): TDoubleArray;
     function At(S: Double): TDoubleArray;
   public
-    constructor Create(F: TObjective);
+    constructor Create(F: TObjective; Central: Boolean);
     procedure SetLine(const X, P: TDoubleArray);
     function Value(S: Double): Double;
     function Slope(S: Double): Double;
-    { Forward differences; Value is F(X). }
+    { Forward or central differences; ValueAtX is F(X) }
     function GradientAt(const X: TDoubleArray; ValueAtX: Double):
       TDoubleArray;
   end;
 
-constructor TLine.Create(F: TObjective);
+constructor TLine.Create(F: TObjective; Central: Boolean);
 begin
   inherited Create;
+  FCentral := Central;
   FFunction := F;
 end;
 
@@ -120,6 +125,28 @@ begin
   FHasLast := True;
 end;
 
+function TLine.CentralGradientAt(const X: TDoubleArray): TDoubleArray;
+const
+  cStep = 6.0554544523933395e-6;  { the cube root of the rounding }
+var
+  Point: TDoubleArray;
+  I: Integer;
+  Step, Above: Double;
+begin
+  Result := nil;
+  SetLength(Result, Length(X));
+  Point := Copy(X);
+  for I := 0 to High(X) do
+  begin
+    Step := cStep * Math.Max(1.0, System.Abs(X[I]));
+    Point[I] := X[I] + Step;
+    Above := FFunction(Point);
+    Point[I] := X[I] - Step;
+    Result[I] := (Above - FFunction(Point)) / (2.0 * Step);
+    Point[I] := X[I];
+  end;
+end;
+
 function TLine.GradientAt(const X: TDoubleArray; ValueAtX: Double):
   TDoubleArray;
 const
@@ -129,6 +156,8 @@ var
   I: Integer;
   Step: Double;
 begin
+  if FCentral then
+    Exit(CentralGradientAt(X));
   Result := nil;
   SetLength(Result, Length(X));
   Point := Copy(X);
@@ -570,7 +599,7 @@ begin
 end;
 
 function Bfgs(F: TObjective; const X0: TDoubleArray; Tolerance: Double;
-  MaxIterations: Integer): TMinimum;
+  MaxIterations: Integer; Central: Boolean): TMinimum;
 var
   Line: TLine;
   H: TSquare = nil;
@@ -594,7 +623,7 @@ begin
   SetLength(H, N, N);
   for I := 0 to N - 1 do
     H[I][I] := 1.0;
-  Line := TLine.Create(F);
+  Line := TLine.Create(F, Central);
   try
     Result.Value := F(X0);
     G := Line.GradientAt(X0, Result.Value);

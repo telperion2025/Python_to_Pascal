@@ -1,0 +1,5 @@
+mean absolute error over the last 90 days
+           the year before    11.2
+  ARIMA with a long season     1.8
+            MSTL and ARIMA     2.1
+  ARIMA with Fourier terms     4.7

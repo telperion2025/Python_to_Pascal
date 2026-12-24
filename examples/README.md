@@ -50,6 +50,7 @@ Notes:
 | `timeseries_demo.pas` | `Tables`, `TablesText`, `TablesTime` | Prices as pandas users handle them: returns, moving averages, drawdown, weekly bars, filled gaps, as-of merge, date ranges |
 | `statistics_demo.pas` | `StatsModels`, `StatsTime`, `TablesStats`, `Tables`, `TablesText` | The beta of a share against its market, fixed and over a moving window, a test for a unit root, and monthly sales split into trend, season and rest |
 | `forecast_demo.pas` | `Forecast`, `ForecastEts`, `ForecastArima`, `TablesForecast`, `Tables` | A year of airline passengers predicted by a seasonal naive forecast, AutoETS and AutoARIMA, their errors, and the next months with limits |
+| `longseason_demo.pas` | `ForecastArima`, `Forecast`, `StatsTime` | Daily values with a yearly season: ArimaFitFast, MSTL with ARIMA and Fourier terms predict 90 days held back |
 | `ndstats_demo.pas` | `NDArray`, `Statistics` | Array reductions and row means vs scalar statistics |
 | `torch_demo.pas` | `TorchX` (extras) | Fit `y = 2x + 1` with `TLinear`, MSE loss, SGD+momentum (deterministic, weights start at 0) |
 | `sqlite_demo.pas` | `Sqlite3` | In-memory database: create, parameterized insert, ordered select |

@@ -180,8 +180,33 @@ var
     Compare(Copy(M.Resid, Length(M.Resid) - 5, 5), 1e-3);
   end;
 
+  { The fast fit ends at the same likelihood or a better one. Where the
+    likelihood is the same, so is the forecast. }
+  procedure CompareFast(const Slow, Fast: TArimaModel;
+    const F, G: TForecast);
+  var
+    I: Integer;
+  begin
+    if Math.IsNan(Slow.LogLik) then
+      Exit;
+    TestKit.Check(Fast.LogLik >= Slow.LogLik - 0.01,
+      Format('%s: fast only %.6f, not %.6f', [Spec, Fast.LogLik,
+      Slow.LogLik]));
+    if Abs(Fast.LogLik - Slow.LogLik) > 0.01 then
+      Exit;
+    for I := 0 to High(F.Mean) do
+    begin
+      TestKit.CheckNear(0.0, (G.Mean[I] - F.Mean[I]) / F.StdErr[I],
+        Spec + ' fast', 0.02);
+      TestKit.CheckNear(1.0, G.StdErr[I] / F.StdErr[I], Spec + ' fast',
+        0.02);
+    end;
+  end;
+
   procedure RunArima;
   var
+    Fast: TArimaModel;
+    F: TForecast;
     O: array[0..6] of Integer;
     M: TArimaModel;
     I, N: Integer;
@@ -192,20 +217,27 @@ var
     M := ForecastArima.ArimaFit(Fix(1), ForecastArima.ArimaOrder(O[0], O[1],
       O[2], O[3], O[4], O[5], O[6]), Whole(3) = 1, Whole(3) = 1,
       Regressors(4, 0, N));
+    { where Python does not end reliably either }
     if Op = 'arima.likelihood' then
     begin
       TestKit.Check(M.LogLik >= E.Items[0].Items[0].NumberValue - Num(5),
         Format('%s: only %.4f', [Spec, M.LogLik]));
       Exit;
     end;
-    CompareArima(M, ForecastArima.ArimaForecast(M, Whole(5), 95,
+    F := ForecastArima.ArimaForecast(M, Whole(5), 95,
+      Regressors(4, N, Whole(5)));
+    CompareArima(M, F);
+    Fast := ForecastArima.ArimaFitFast(Fix(1), M.Order, Whole(3) = 1,
+      Whole(3) = 1, Regressors(4, 0, N));
+    CompareFast(M, Fast, F, ForecastArima.ArimaForecast(Fast, Whole(5), 95,
       Regressors(4, N, Whole(5))));
   end;
 
   procedure RunAuto;
   var
     Options: TAutoArimaOptions;
-    M: TArimaModel;
+    M, Fast: TArimaModel;
+    F: TForecast;
     I, N, Value: Integer;
     Given: TJsonValue;
   begin
@@ -246,8 +278,16 @@ var
     end;
     N := Length(Fix(1));
     M := ForecastArima.AutoArima(Fix(1), Options, Regressors(4, 0, N));
-    CompareArima(M, ForecastArima.ArimaForecast(M, Whole(3), 95,
-      Regressors(4, N, Whole(3))));
+    F := ForecastArima.ArimaForecast(M, Whole(3), 95,
+      Regressors(4, N, Whole(3)));
+    CompareArima(M, F);
+    Options.Fast := True;
+    Fast := ForecastArima.AutoArima(Fix(1), Options, Regressors(4, 0, N));
+    TestKit.CheckStr(ForecastArima.ArimaName(M),
+      ForecastArima.ArimaName(Fast), Spec + ' fast');
+    if ForecastArima.ArimaName(M) = ForecastArima.ArimaName(Fast) then
+      CompareFast(M, Fast, F, ForecastArima.ArimaForecast(Fast, Whole(3), 95,
+        Regressors(4, N, Whole(3))));
   end;
 
 var
@@ -475,6 +515,9 @@ begin
     M := ForecastOptim.Bfgs(@Valley.Banana, [-1.2, 1.0]);
     TestKit.CheckNear(1.0, M.X[0], 'Bfgs in the banana valley', 1e-4);
     TestKit.CheckNear(1.0, M.X[1], 'Bfgs in the banana valley', 1e-4);
+    M := ForecastOptim.Bfgs(@Valley.Banana, [-1.2, 1.0], 1e-8, 0, True);
+    TestKit.CheckNear(1.0, M.X[0], 'Bfgs with central differences', 1e-7);
+    TestKit.CheckNear(1.0, M.X[1], 'Bfgs with central differences', 1e-7);
     M := ForecastOptim.Bfgs(@Valley.Banana, [-1.2, 1.0], 1e-5, 3);
     TestKit.CheckInt(1, M.Status, 'Bfgs stops at the limit');
     M := ForecastOptim.NelderMead(@Valley.Bowl, [0, 0], [-5, -5], [5, 5],
@@ -619,6 +662,44 @@ begin
   TestKit.Check(F.StdErr[0] > 0.0, 'EtsForecast after a jump');
   TestKit.Check(Math.IsInfinite(F.StdErr[499]), 'EtsForecast far ahead');
   TestKit.CheckNear(E.Level, F.Mean[499], 'EtsForecast far ahead');
+end;
+
+{ ArimaFitFast where it matters: a season of 60 }
+procedure RunLongSeason;
+const
+  cSeason = 60;
+var
+  Y: TDoubleArray = nil;
+  Orders: array[0..2] of TArimaOrder;
+  Slow, Fast: TArimaModel;
+  F, G: TForecast;
+  Name: string;
+  I, K: Integer;
+begin
+  SetLength(Y, 4 * cSeason);
+  for I := 0 to High(Y) do
+    Y[I] := 50.0 + 0.1 * I + 8.0 * System.Sin(2.0 * Pi * I / cSeason) +
+      (I * I * 7 mod 11) / 4.0;
+  Orders[0] := ForecastArima.ArimaOrder(1, 1, 1, 0, 1, 1, cSeason);
+  Orders[1] := ForecastArima.ArimaOrder(1, 0, 1, 1, 0, 0, cSeason);
+  Orders[2] := ForecastArima.ArimaOrder(0, 0, 0, 0, 1, 0, cSeason);
+  for K := 0 to High(Orders) do
+  begin
+    Slow := ForecastArima.ArimaFit(Y, Orders[K], True, True);
+    Fast := ForecastArima.ArimaFitFast(Y, Orders[K], True, True);
+    Name := ForecastArima.ArimaName(Slow) + ' fast';
+    TestKit.CheckStr(ForecastArima.ArimaName(Slow),
+      ForecastArima.ArimaName(Fast), Name);
+    TestKit.Check(Fast.LogLik >= Slow.LogLik - 0.01, Name);
+    F := ForecastArima.ArimaForecast(Slow, 2 * cSeason);
+    G := ForecastArima.ArimaForecast(Fast, 2 * cSeason);
+    for I := 0 to High(F.Mean) do
+    begin
+      TestKit.CheckNear(0.0, (G.Mean[I] - F.Mean[I]) / F.StdErr[I], Name,
+        0.02);
+      TestKit.CheckNear(1.0, G.StdErr[I] / F.StdErr[I], Name, 0.02);
+    end;
+  end;
 end;
 
 procedure RunEdges;
@@ -780,6 +861,7 @@ begin
   RunOptimizers;
   RunEdges;
   RunExtremes;
+  RunLongSeason;
   RunTables;
   if TestKit.TestFinish > 0 then
     Halt(1);
