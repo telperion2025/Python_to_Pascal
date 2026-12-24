@@ -13,6 +13,12 @@ unit Forecast;
   each step, the limits between which the value lies with a probability of
   Level percent. As in statsforecast they assume normal errors.
 
+  Values above 1e150, and series with nothing above 1e-150 but zeros, raise
+  EForecastError. The searches of EtsFit and AutoArima have fixed steps and
+  tolerances, as in Python, so that the unit of the series can change which
+  model they choose. Series with values far below 1 should be scaled up
+  first; below about 1e-10 the limits of AutoETS are wrong.
+
   Naive, SeasonalNaive and MovingAverage are written after the documented
   behaviour of statsforecast 2.1.1 and of the book.
 
@@ -54,7 +60,8 @@ function MovingAverage(const Y: TDoubleArray; Window, Horizon: Integer):
 { Mean and StdErr with the limits; Level 0 leaves the limits out }
 function MakeForecast(const Mean, StdErr: TDoubleArray; Level: Double):
   TForecast;
-{ Raises unless Y has MinCount finite values or more }
+{ Raises unless Y has MinCount finite values or more, of a size whose
+  squares are numbers }
 procedure CheckSeries(const Y: TDoubleArray; MinCount: Integer;
   const What: string);
 procedure CheckHorizon(Horizon: Integer);
@@ -67,16 +74,28 @@ uses
 
 procedure CheckSeries(const Y: TDoubleArray; MinCount: Integer;
   const What: string);
+const
+  cLargest = 1e150;
+  cSmallest = 1e-150;
 var
   I: Integer;
+  Largest: Double;
 begin
   if Length(Y) < MinCount then
     raise EForecastError.CreateFmt('%s needs at least %d values, not %d',
       [What, MinCount, Length(Y)]);
+  Largest := 0.0;
   for I := 0 to High(Y) do
+  begin
     if Math.IsNan(Y[I]) or Math.IsInfinite(Y[I]) then
       raise EForecastError.CreateFmt('%s: value %d is missing or infinite',
         [What, I]);
+    Largest := Math.Max(Largest, System.Abs(Y[I]));
+  end;
+  if Largest > cLargest then
+    raise EForecastError.CreateFmt('%s: the values are too large', [What]);
+  if (Largest > 0.0) and (Largest < cSmallest) then
+    raise EForecastError.CreateFmt('%s: the values are too small', [What]);
 end;
 
 procedure CheckHorizon(Horizon: Integer);

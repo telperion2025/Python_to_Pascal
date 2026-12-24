@@ -32,6 +32,7 @@ unit ForecastEts;
       multiplies alpha by beta, and keeps the first step's mean for the
       multiplicative season. A simulation agrees with the results here
       (src/forecast_goldens.py).
+    - Standard errors that are too large for a number are infinite.
     - A constant series gives its value with a standard error of 0.
     - Only the likelihood is a criterion, and parameters cannot be fixed.
 
@@ -876,6 +877,7 @@ function EtsForecast(const Model: TEtsModel; Horizon: Integer;
 var
   Mean: TDoubleArray = nil;
   Spread: TDoubleArray;
+  Mask: TFPUExceptionMask;
   I: Integer;
   Phi, Power, Growth, Season: Double;
 begin
@@ -899,12 +901,23 @@ begin
     else
       Mean[I] := Mean[I] * Season;
   end;
-  if Model.Season = epMultiplicative then
-    Spread := SeasonalVariances(Model, Horizon)
-  else
-    Spread := OtherVariances(Model, Mean);
-  for I := 0 to Horizon - 1 do
-    Spread[I] := System.Sqrt(Spread[I]);
+  { the variances of a model with large multiplicative errors can grow
+    beyond every number }
+  Mask := Math.SetExceptionMask(cAllExceptions);
+  try
+    if Model.Season = epMultiplicative then
+      Spread := SeasonalVariances(Model, Horizon)
+    else
+      Spread := OtherVariances(Model, Mean);
+    for I := 0 to Horizon - 1 do
+      if Math.IsNan(Spread[I]) then
+        Spread[I] := MathX.Inf
+      else
+        Spread[I] := System.Sqrt(Spread[I]);
+  finally
+    Math.ClearExceptions(False);
+    Math.SetExceptionMask(Mask);
+  end;
   Result := Forecast.MakeForecast(Mean, Spread, Level);
 end;
 

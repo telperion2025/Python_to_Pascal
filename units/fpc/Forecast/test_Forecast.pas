@@ -490,6 +490,137 @@ begin
   end;
 end;
 
+function Scaled(const Y: array of Double; Factor: Double): TDoubleArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(Y));
+  for I := 0 to High(Y) do
+    Result[I] := Y[I] * Factor;
+end;
+
+procedure NaiveHuge;
+begin
+  Forecast.Naive(Scaled(cSeries, 1e200), 1);
+end;
+
+procedure EtsHuge;
+begin
+  ForecastEts.EtsFit(Scaled(cSeries, 1e200), 1);
+end;
+
+procedure ArimaTiny;
+begin
+  ForecastArima.AutoArima(Scaled(cSeries, 1e-300),
+    ForecastArima.AutoArimaOptions);
+end;
+
+procedure ArimaHugeRegressor;
+var
+  X: TStatsMatrix = nil;
+begin
+  SetLength(X, 1);
+  X[0] := Scaled(cSeries, 1e200);
+  ForecastArima.AutoArima(cSeries, ForecastArima.AutoArimaOptions, X);
+end;
+
+procedure ArimaManyRegressors;
+var
+  X: TStatsMatrix = nil;
+  I: Integer;
+begin
+  SetLength(X, Length(cSeries));
+  for I := 0 to High(X) do
+  begin
+    SetLength(X[I], Length(cSeries));
+    X[I][I] := 1.0;
+  end;
+  ForecastArima.AutoArima(cSeries, ForecastArima.AutoArimaOptions, X);
+end;
+
+{ Series that are too short, too large or otherwise extreme }
+procedure RunExtremes;
+const
+  cShort: array[0..3] of array[0..3] of Double = ((1, 3, 2, 2.5),
+    (10.2, 11.1, 9.7, 10.4), (1, -1, 1, -1), (5, 6, 8, 11));
+  cFlat: array[0..7] of Double = (7, 7, 7, 7, 7, 7, 7, 7);
+var
+  M: TArimaModel;
+  E: TEtsModel;
+  F: TForecast;
+  Y: TDoubleArray = nil;
+  X: TStatsMatrix = nil;
+  Next: TStatsMatrix = nil;
+  Options: TAutoArimaOptions;
+  Period, I, N: Integer;
+begin
+  Raises(@NaiveHuge, 'Naive of huge values');
+  Raises(@EtsHuge, 'EtsFit of huge values');
+  Raises(@ArimaTiny, 'AutoArima of tiny values');
+  Raises(@ArimaHugeRegressor, 'AutoArima with a huge regressor');
+  Raises(@ArimaManyRegressors, 'AutoArima with too many regressors');
+  F := Forecast.Naive([0, 0, 0], 1);
+  TestKit.CheckNear(0.0, F.Upper[0], 'Naive of zeros');
+  F := Forecast.Naive(Scaled(cSeries, 1e140), 1);
+  TestKit.CheckNear(1.0, F.Mean[0] / 1e140 / cSeries[High(cSeries)],
+    'Naive of large values', 1e-12);
+
+  { 3 or 4 values: more values than coefficients, so the limits are finite }
+  for I := 0 to High(cShort) do
+    for N := 3 to 4 do
+    begin
+      Y := Copy(Scaled(cShort[I], 1.0), 0, N);
+      M := ForecastArima.AutoArima(Y, ForecastArima.AutoArimaOptions);
+      TestKit.Check(M.NObs > Length(M.Coefs),
+        'AutoArima of a short series has few coefficients');
+      F := ForecastArima.ArimaForecast(M, 2);
+      TestKit.Check(not Math.IsInfinite(F.StdErr[1]) and
+        not Math.IsNan(F.StdErr[1]), 'AutoArima of a short series');
+    end;
+  { an order that is asked for is kept, without knowing the error }
+  M := ForecastArima.ArimaFit([1, 3], ForecastArima.ArimaOrder(1, 0, 1));
+  TestKit.Check(Math.IsInfinite(M.Aicc), 'AICc of a short series');
+  F := ForecastArima.ArimaForecast(M, 1);
+  TestKit.Check(Math.IsInfinite(F.StdErr[0]) and
+    Math.IsInfinite(F.Upper[0]), 'limits of a short series');
+
+  { a constant series with a regressor }
+  SetLength(X, 1, Length(cFlat));
+  SetLength(Next, 1, 2);
+  for I := 0 to High(cFlat) do
+    X[0][I] := I * I;
+  for Period := 1 to 2 do
+  begin
+    if Period = 1 then
+      M := ForecastArima.AutoArima(cFlat, ForecastArima.AutoArimaOptions, X)
+    else
+      M := ForecastArima.ArimaFit(cFlat, ForecastArima.ArimaOrder(1, 0, 0),
+        True, False, X);
+    TestKit.CheckInt(2, Length(M.Coefs), 'constant with a regressor');
+    F := ForecastArima.ArimaForecast(M, 2, 95, Next);
+    TestKit.CheckNear(7.0, F.Mean[1], 'constant with a regressor');
+  end;
+
+  { the search always reaches a model that fits }
+  SetLength(Y, 40);
+  for I := 0 to High(Y) do
+    Y[I] := 50.0 + 0.1 * I + 8.0 * System.Sin(Pi * I / 2) + (I * I mod 7);
+  Options := ForecastArima.AutoArimaOptions(4);
+  Options.MaxModels := 1;
+  M := ForecastArima.AutoArima(Y, Options);
+  TestKit.CheckInt(1, M.Order.SD, 'AutoArima with one model');
+
+  { multiplicative errors after a jump, whose variance grows without end }
+  for I := 0 to High(Y) do
+    Y[I] := 1.0 + 0.01 * (I mod 3) + Ord(I = 30) * 1e6;
+  E := ForecastEts.EtsFit(Y, 1, 'MNN');
+  F := ForecastEts.EtsForecast(E, 500);
+  TestKit.Check(F.StdErr[0] > 0.0, 'EtsForecast after a jump');
+  TestKit.Check(Math.IsInfinite(F.StdErr[499]), 'EtsForecast far ahead');
+  TestKit.CheckNear(E.Level, F.Mean[499], 'EtsForecast far ahead');
+end;
+
 procedure RunEdges;
 var
   M: TArimaModel;
@@ -648,6 +779,7 @@ begin
   RunErrors;
   RunOptimizers;
   RunEdges;
+  RunExtremes;
   RunTables;
   if TestKit.TestFinish > 0 then
     Halt(1);

@@ -34,7 +34,18 @@ unit ForecastArima;
     - AutoArima takes one difference less when a regressor would become
       constant, as in R; statsforecast looks at the wrong columns for the
       season.
+    - The AICc is infinite when the series is too short for its correction,
+      and AutoArima leaves out models without more values than
+      coefficients. In statsforecast and R the correction then turns
+      negative and favours the models with the most coefficients.
+    - With regressors a constant series gives a model that has them, with
+      coefficients of 0, so that ArimaForecast takes them.
     - Missing values raise EForecastError; TablesTime can fill them.
+
+  The time grows fast with the length of the season: with a season of 365
+  and 800 values a single ArimaFit takes most of a minute, and AutoArima
+  makes dozens of them. Fourier terms of StatsTime as regressors are the
+  quicker way.
 
   Not here: standard errors of the coefficients, the methods 'CSS' and
   'ML' alone, fixed coefficients, other distributions than the normal one,
@@ -70,7 +81,7 @@ type
     Names: TStringArray;         { ar1, ma1, sar1, sma1, intercept, drift,
                                    ex_1 and so on }
     Coefs: TDoubleArray;
-    Sigma2: Double;
+    Sigma2: Double;              { infinite without more values than Coefs }
     LogLik, Aic, Aicc, Bic: Double;
     NObs: Integer;               { without those that differences cost }
     Fitted, Resid: TDoubleArray; { the residuals are standardized }
@@ -94,7 +105,7 @@ type
     StartP, StartQ, StartSP, StartSQ: Integer;
     Criterion: TArimaCriterion;
     Stepwise: Boolean;           { tries only the neighbours of the best }
-    MaxModels: Integer;
+    MaxModels: Integer;          { if Stepwise; at least the first 5 }
     { compares the models by the conditional sum of squares, which is
       faster }
     Approximation: Boolean;
@@ -958,7 +969,7 @@ procedure SetCriteria(var Model: TArimaModel; Deviance: Double; K: Integer);
 begin
   Model.Aic := Deviance + 2.0 * K;
   Model.Bic := Deviance + K * System.Ln(Model.NObs);
-  if Model.NObs - K - 1 <> 0 then
+  if Model.NObs - K - 1 > 0 then
     Model.Aicc := Model.Aic + 2.0 * K * (K + 1) / (Model.NObs - K - 1)
   else
     Model.Aicc := MathX.Inf;
@@ -1143,9 +1154,11 @@ begin
   end;
 end;
 
-{ (0,D,0)(0,SD,0) with a given mean or drift }
+{ (0,D,0)(0,SD,0) with a given mean or drift, and regressors without
+  effect }
 function FixedModel(const Y: TDoubleArray; const Order: TArimaOrder;
-  Constant: Boolean; Value: Double): TArimaModel;
+  Constant: Boolean; Value: Double; const X: TStatsMatrix = nil):
+  TArimaModel;
 var
   Search: TArimaSearch;
   Coefs: TDoubleArray = nil;
@@ -1154,13 +1167,11 @@ begin
   Result.Order := Order;
   Result.HasMean := Constant and (Order.D + Order.SD = 0);
   Result.HasDrift := Constant and (Order.D + Order.SD = 1);
+  SetLength(Coefs, Ord(Constant) + Length(X));
   if Constant then
-  begin
-    SetLength(Coefs, 1);
     Coefs[0] := Value;
-  end;
   Search := TArimaSearch.Create(Y, Order,
-    AllRegressors(Result, Length(Y), nil));
+    AllRegressors(Result, Length(Y), X));
   try
     Search.UseFixed(Coefs, Result);
   finally
@@ -1181,8 +1192,8 @@ begin
   Constant := IncludeDrift;
   if Order.D + Order.SD = 0 then
     Constant := IncludeMean;
-  if (Length(X) = 0) and Forecast.IsConstantSeries(Y) then
-    Exit(FixedModel(Y, ArimaOrder(0, 0, 0), True, Y[0]));
+  if Forecast.IsConstantSeries(Y) then
+    Exit(FixedModel(Y, ArimaOrder(0, 0, 0), True, Y[0], X));
   Mask := Math.SetExceptionMask(cAllExceptions);
   try
     Result := FitModel(Y, Order, Constant, X, fmFull);
@@ -1246,7 +1257,10 @@ begin
     Dec(K);
   for I := 0 to Horizon - 1 do
   begin
-    StdErr[I] := System.Sqrt(StdErr[I] * Model.Sigma2);
+    if Math.IsInfinite(Model.Sigma2) then
+      StdErr[I] := Model.Sigma2
+    else
+      StdErr[I] := System.Sqrt(StdErr[I] * Model.Sigma2);
     if Model.HasMean then
       Mean[I] := Mean[I] + Model.Coefs[K]
     else if Model.HasDrift then
@@ -1410,7 +1424,7 @@ begin
     on EForecastError do
       Exit;
   end;
-  if RootTooNear(Model.Phi) then
+  if (Model.NObs <= Length(Model.Coefs)) or RootTooNear(Model.Phi) then
     Exit;
   Negative := Copy(Model.Theta);
   for I := 0 to High(Negative) do
@@ -1429,6 +1443,8 @@ end;
 
 function TOrderSearch.TryModel(P, Q, SP, SQ: Integer; Constant: Boolean):
   Boolean;
+const
+  cFirstModels = 5;  { those that SearchSteps starts with }
 var
   C: TCandidate;
   Model: TArimaModel;
@@ -1439,7 +1455,8 @@ begin
     (SP < 0) or (SP > FOptions.MaxSP) or (SQ < 0) or
     (SQ > FOptions.MaxSQ) then
     Exit;
-  if FOptions.Stepwise and (Length(FTried) >= FOptions.MaxModels) then
+  if FOptions.Stepwise and
+    (Length(FTried) >= Math.Max(cFirstModels, FOptions.MaxModels)) then
     Exit;
   for I := 0 to High(FTried) do
     if (FTried[I].P = P) and (FTried[I].Q = Q) and (FTried[I].SP = SP) and
@@ -1632,7 +1649,9 @@ begin
     (O.StartQ < 0) or (O.StartSP < 0) or (O.StartSQ < 0) then
     raise EForecastError.Create('AutoArima: an option is out of range');
   if Forecast.IsConstantSeries(Y) then
-    Exit(FixedModel(Y, ArimaOrder(0, 0, 0), O.AllowMean, Y[0]));
+    Exit(FixedModel(Y, ArimaOrder(0, 0, 0), O.AllowMean, Y[0], X));
+  if Length(Y) <= Length(X) + 1 then
+    raise EForecastError.Create('the series is too short for its regressors');
 
   { the differences }
   Rest := WithoutRegressors(Y, X);
@@ -1664,6 +1683,8 @@ begin
     Exit(SimpleModel(Y, Rest, O.D, O.SD, O.Period));
 
   { the limits }
+  if Length(Y) <= 3 then
+    O.Criterion := acAic;
   O.MaxP := Math.Min(O.MaxP, Length(Y) div 3);
   O.MaxQ := Math.Min(O.MaxQ, Length(Y) div 3);
   O.MaxSP := Math.Min(O.MaxSP, Length(Y) div (3 * O.Period));
