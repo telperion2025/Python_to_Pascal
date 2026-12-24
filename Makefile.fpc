@@ -40,6 +40,11 @@ units=units/fpc/Abc/Abc \
     units/fpc/FileCmp/FileCmp \
     units/fpc/FileInput/FileInput \
     units/fpc/FnMatch/FnMatch \
+    units/fpc/Forecast/Forecast \
+    units/fpc/Forecast/ForecastArima \
+    units/fpc/Forecast/ForecastEts \
+    units/fpc/Forecast/ForecastOptim \
+    units/fpc/Forecast/TablesForecast \
     units/fpc/FormatX/FormatX \
     units/fpc/Fractions/Fractions \
     units/fpc/Ftplib/Ftplib \
@@ -234,6 +239,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/FileCmp \
     -Fu./units/fpc/FileInput \
     -Fu./units/fpc/FnMatch \
+    -Fu./units/fpc/Forecast \
     -Fu./units/fpc/FormatX \
     -Fu./units/fpc/Fractions \
     -Fu./units/fpc/Ftplib \

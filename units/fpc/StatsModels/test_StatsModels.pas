@@ -340,6 +340,15 @@ var
     Put([R.IcBest]);
   end;
 
+  procedure RunKpss;
+  var
+    R: TKpssResult;
+  begin
+    R := StatsTime.Kpss(Fix(1), TAdfTrend(Length(Arg(2).StringValue)),
+      Whole(3));
+    Put([R.Statistic, R.PValue, R.Lags]);
+  end;
+
   procedure RunWhite;
   var
     Steps: TDoubleArray = nil;
@@ -442,6 +451,7 @@ begin
     'pacf': RunPacf;
     'seasonality': RunSeasonality;
     'adfuller': RunAdf;
+    'kpss': RunKpss;
     'boxcox': RunBoxCox;
     'boxcox.mle':
       begin
@@ -583,6 +593,26 @@ begin
   StatsTime.AdFuller([1, 3, 2, 4, 3, 5, 9, 8], atConstant, alAic, 3);
 end;
 
+procedure KpssConstant;
+begin
+  StatsTime.Kpss([2, 2, 2, 2, 2]);
+end;
+
+procedure KpssLine;
+begin
+  StatsTime.Kpss([1, 2, 3, 4, 5, 6, 7, 8, 9], atLinear);
+end;
+
+procedure KpssManyLags;
+begin
+  StatsTime.Kpss([1, 3, 2, 4], atConstant, 4);
+end;
+
+procedure KpssTrend;
+begin
+  StatsTime.Kpss([1, 3, 2, 4], atQuadratic);
+end;
+
 procedure BoxCoxZero;
 begin
   StatsTime.BoxCox([1, 0], 0.5);
@@ -620,6 +650,10 @@ begin
   Raises(@AdfConstant, 'AdFuller of a constant');
   Raises(@AdfLine, 'AdFuller of a straight line');
   Raises(@AdfManyLags, 'AdFuller with too many lags');
+  Raises(@KpssConstant, 'Kpss of a constant');
+  Raises(@KpssLine, 'Kpss of a straight line');
+  Raises(@KpssManyLags, 'Kpss with too many lags');
+  Raises(@KpssTrend, 'Kpss with a quadratic trend');
   Raises(@BoxCoxZero, 'BoxCox of zero');
   Raises(@AcfConstant, 'Acf of a constant');
   Raises(@TTestTooFew, 'TTestInd of one value');

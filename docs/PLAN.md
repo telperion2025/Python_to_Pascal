@@ -237,8 +237,11 @@ required before breadth elsewhere but may be revisited when scheduled.
   Excel files. **Statistics added 2026-12-23** (StatsModels, StatsTime,
   TablesStats): regression, rolling regression, tests, seasonal
   decomposition and stationarity, checked against statsmodels 0.14.6 and
-  SciPy. Not yet covered: forecasting models (exponential smoothing,
-  ARIMA).
+  SciPy. **Forecasting added 2026-12-24** (Forecast, ForecastEts,
+  ForecastArima, TablesForecast): exponential smoothing with AutoETS and
+  ARIMA with AutoARIMA, checked against statsforecast 2.1.1 and
+  statsmodels. Not yet covered: Theta, TBATS and MSTL forecasts,
+  cross-validation and the error measures of the time series book.
   Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
   NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md), now
   tested over the NetXSockets TCP backend.

@@ -39,7 +39,7 @@ from statsmodels.regression.rolling import RollingOLS
 from statsmodels.stats.diagnostic import het_white
 from statsmodels.tsa.deterministic import Fourier
 from statsmodels.tsa.seasonal import MSTL, STL, seasonal_decompose
-from statsmodels.tsa.stattools import acf, adfuller, pacf
+from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
 
 warnings.simplefilter('ignore')
 R = random.Random(20261224)
@@ -357,6 +357,11 @@ for i in ALL:
                 case('adfuller', [i, regression, auto or 'none', lags],
                      [r[0]], [r[1]], r[2:4], list(r[4].values()),
                      [r[5] if auto else float('nan')])
+    for regression in ('c', 'ct'):
+        for lags in ('auto', 0, 5):
+            r = kpss(v, regression, lags)
+            case('kpss', [i, regression, -1 if lags == 'auto' else lags],
+                 r[:3])
 
 # ---- transforms and spectrum -----------------------------------------------
 

@@ -1,14 +1,14 @@
 unit StatsTime;
 
 { StatsTime - statistics of time series: decomposition into trend, season
-  and rest, smoothing, autocorrelation, the test for a unit root, Box-Cox
-  transforms and the spectrum.
+  and rest, smoothing, autocorrelation, tests for a unit root and for
+  stationarity, Box-Cox transforms and the spectrum.
 
   Stl and Lowess are translated from statsmodels 0.14.6
   (tsa/stl/_stl.pyx, (c) 2019 Kevin Sheppard, after the STL Fortran code
   of Cleveland and others in NETLIB; nonparametric/_smoothers_lowess.pyx).
-  SeasonalDecompose, Mstl, Acf, Pacf and AdFuller follow the Python code
-  of statsmodels, and the constants of MacKinnon come from its
+  SeasonalDecompose, Mstl, Acf, Pacf, AdFuller and Kpss follow the Python
+  code of statsmodels, and the constants of MacKinnon come from its
   tsa/adfvalues.py. License: BSD-3-Clause, see LICENSE-statsmodels.txt;
   the changes are listed in NOTICE.md.
 
@@ -34,8 +34,9 @@ unit StatsTime;
   CheckSeasonality follows the description in the book "Modern Time Series
   Forecasting with Python" (chapter 7).
 
-  Not here: forecasting (exponential smoothing, ARIMA), the KPSS and
-  cointegration tests, plots.
+  Forecasting (exponential smoothing, ARIMA) is in units/fpc/Forecast.
+
+  Not here: cointegration tests, plots.
 
   Goldens: src/statsmodels_goldens.py. }
 
@@ -83,6 +84,12 @@ type
     UsedLag, NObs: Integer;
     Critical1, Critical5, Critical10: Double;
     IcBest: Double;              { NaN with alNone }
+  end;
+
+  TKpssResult = record
+    Statistic: Double;
+    PValue: Double;              { from 0.01 to 0.10, the ends of the table }
+    Lags: Integer;
   end;
 
   TSeasonalityResult = record
@@ -142,6 +149,11 @@ function CheckSeasonality(const X: TDoubleArray; MaxLag: Integer = 24;
   against a unit root, so for a stationary series. }
 function AdFuller(const X: TDoubleArray; Trend: TAdfTrend = atConstant;
   AutoLag: TAdfAutoLag = alAic; MaxLag: Integer = -1): TAdfResult;
+{ kpss(X, regression=, nlags=), with atConstant or atLinear; Lags -1 stands
+  for 'auto'. The other way round than AdFuller: a PValue below 0.05 speaks
+  against a stationary series. }
+function Kpss(const X: TDoubleArray; Trend: TAdfTrend = atConstant;
+  Lags: Integer = -1): TKpssResult;
 
 { ---- Transforms ---- }
 { scipy.special.boxcox and inv_boxcox; X must be positive }
@@ -1394,6 +1406,103 @@ begin
   Result.Critical1 := Rising(cTau2010[Trend][0], 1.0 / Result.NObs);
   Result.Critical5 := Rising(cTau2010[Trend][1], 1.0 / Result.NObs);
   Result.Critical10 := Rising(cTau2010[Trend][2], 1.0 / Result.NObs);
+end;
+
+{ The choice of lags of Hobijn and others (1998) }
+function KpssLags(const Resid: TDoubleArray): Integer;
+var
+  I, K: Integer;
+  S0, S1, Product: Double;
+begin
+  S0 := 0.0;
+  for I := 0 to High(Resid) do
+    S0 := S0 + Sqr(Resid[I]);
+  S0 := S0 / Length(Resid);
+  S1 := 0.0;
+  for K := 1 to System.Trunc(Math.Power(Length(Resid), 2.0 / 9.0)) do
+  begin
+    Product := 0.0;
+    for I := K to High(Resid) do
+      Product := Product + Resid[I] * Resid[I - K];
+    Product := 2.0 * Product / Length(Resid);
+    S0 := S0 + Product;
+    S1 := S1 + K * Product;
+  end;
+  { a sum of zero gives more lags than there are }
+  if System.Abs(S1) >= 1e9 * System.Abs(S0) then
+    Exit(High(Resid));
+  Result := Math.Min(High(Resid), System.Trunc(1.1447 *
+    Math.Power(Sqr(S1 / S0) * Length(Resid), 1.0 / 3.0)));
+end;
+
+function Kpss(const X: TDoubleArray; Trend: TAdfTrend; Lags: Integer):
+  TKpssResult;
+  { entry point }
+const
+  cPValues: array[0..3] of Double = (0.10, 0.05, 0.025, 0.01);
+  cCritical: array[Boolean, 0..3] of Double = (
+    (0.347, 0.463, 0.574, 0.739), (0.119, 0.146, 0.176, 0.216));
+var
+  Resid: TDoubleArray;
+  Line: TStatsMatrix = nil;
+  I, K: Integer;
+  Mean, Sum, Eta, Variance, Product: Double;
+begin
+  CheckVaries(X, 2 + Ord(Trend), 'Kpss');
+  if not (Trend in [atConstant, atLinear]) then
+    raise EStatsError.Create('Kpss works with atConstant or atLinear');
+  if Lags >= Length(X) then
+    raise EStatsError.Create('Kpss needs fewer lags than values');
+  if Trend = atLinear then
+  begin
+    SetLength(Line, 1, Length(X));
+    for I := 0 to High(X) do
+      Line[0][I] := I + 1;
+    Resid := StatsModels.Ols(X, StatsModels.AddConstant(Line)).Resid;
+  end
+  else
+  begin
+    Resid := Copy(X);
+    Mean := StatsModels.StatsMean(X);
+    for I := 0 to High(X) do
+      Resid[I] := X[I] - Mean;
+  end;
+  Sum := 0.0;
+  Eta := 0.0;
+  Variance := 0.0;
+  for I := 0 to High(Resid) do
+  begin
+    Sum := Sum + Resid[I];
+    Eta := Eta + Sqr(Sum);
+    Variance := Variance + Sqr(Resid[I]);
+  end;
+  if (Trend = atLinear) and
+    (Variance <= 1e-26 * Sqr(Length(X) * StatsModels.StatsMean(X))) then
+    raise EStatsError.Create('Kpss: the series is too regular');
+  Result.Lags := Lags;
+  if Lags < 0 then
+    Result.Lags := KpssLags(Resid);
+  for K := 1 to Result.Lags do
+  begin
+    Product := 0.0;
+    for I := K to High(Resid) do
+      Product := Product + Resid[I] * Resid[I - K];
+    Variance := Variance + 2.0 * Product * (1.0 - K / (Result.Lags + 1.0));
+  end;
+  Result.Statistic := Eta / Length(X) / Variance;
+  Result.PValue := cPValues[3];
+  if Result.Statistic <= cCritical[Trend = atLinear][0] then
+    Result.PValue := cPValues[0]
+  else
+    for I := 0 to 2 do
+      if Result.Statistic < cCritical[Trend = atLinear][I + 1] then
+      begin
+        Result.PValue := cPValues[I] + (cPValues[I + 1] - cPValues[I]) *
+          (Result.Statistic - cCritical[Trend = atLinear][I]) /
+          (cCritical[Trend = atLinear][I + 1] -
+          cCritical[Trend = atLinear][I]);
+        Break;
+      end;
 end;
 
 { ---- Box-Cox ---- }
