@@ -430,6 +430,20 @@ def big_start(ar, ma):
     return len(ar) > 1 and sm.tsa.ArmaProcess(ar, ma).acovf(2)[0] >= 1e4
 
 
+def at_edge(phi, order, seasonal):
+    """Whether a seasonal model of a series with a plain difference only has a
+    root within 0.0001 of the unit circle: the season never changes. The drift
+    and the moving average are then hardly determined."""
+    return (order[1] > 0 and seasonal[0] > 0
+            and max(abs(np.roots([1, *-np.asarray(phi)]))) > 0.9999)
+
+
+def likelihood_case(i, order, constant, xreg, value, edge):
+    """The last number is how much lower the likelihood may be"""
+    case('arima.likelihood', [i, order, int(constant), xreg or [],
+                              2.0 if edge else 0.2], [value])
+
+
 def arima(i, order, seasonal=(0, 0, 0), m=1, constant=True, xreg=None):
     y = get(i)
     d = order[1] + seasonal[1]
@@ -453,6 +467,11 @@ def arima(i, order, seasonal=(0, 0, 0), m=1, constant=True, xreg=None):
         assert agrees or k > 0
     except ValueError:
         agrees = False
+    if agrees and at_edge(fit['model']['phi'], order, seasonal):
+        # Where an optimizer stops here depends on the last digit of the
+        # logarithm, so only the likelihood is compared.
+        likelihood_case(i, whole, constant, xreg, fit['loglik'], True)
+        return
     if agrees:
         case('arima', [i, whole, int(constant), xreg or [], h],
              *arima_lists(y, fit, h, future),
@@ -467,8 +486,8 @@ def arima(i, order, seasonal=(0, 0, 0), m=1, constant=True, xreg=None):
         return
     if big_start(best.polynomial_reduced_ar, best.polynomial_reduced_ma):
         return
-    case('arima.likelihood', [i, whole, int(constant), xreg or []],
-         [best.llf])
+    likelihood_case(i, whole, constant, xreg, best.llf,
+                    at_edge(-best.polynomial_reduced_ar[1:], order, seasonal))
 
 
 arima(AIR, (2, 1, 1), (0, 1, 0), 12, False)

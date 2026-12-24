@@ -194,7 +194,7 @@ var
       Regressors(4, 0, N));
     if Op = 'arima.likelihood' then
     begin
-      TestKit.Check(M.LogLik >= E.Items[0].Items[0].NumberValue - 0.2,
+      TestKit.Check(M.LogLik >= E.Items[0].Items[0].NumberValue - Num(5),
         Format('%s: only %.4f', [Spec, M.LogLik]));
       Exit;
     end;
