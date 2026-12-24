@@ -1,0 +1,195 @@
+unit Forecast;
+
+{ Forecast - what all forecasting models share, and the simplest of them.
+
+  The units follow the models that the book "Modern Time Series Forecasting
+  with Python" (chapter 4) takes from statsforecast: Naive and SeasonalNaive
+  are here, simple exponential smoothing, Holt, Holt-Winters and AutoETS in
+  ForecastEts, ARIMA and AutoARIMA in ForecastArima. TablesForecast applies
+  them to every series of a table.
+
+  A series is an array with one value per step of time and no missing
+  values; TablesTime can fill gaps first. A forecast has the mean and, for
+  each step, the limits between which the value lies with a probability of
+  Level percent. As in statsforecast they assume normal errors.
+
+  Naive, SeasonalNaive and MovingAverage are written after the documented
+  behaviour of statsforecast 2.1.1 and of the book.
+
+  Goldens: src/forecast_goldens.py. }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+interface
+
+uses
+  SysUtils, PyTypes;
+
+type
+  EForecastError = class(EArgumentException);
+  TDoubleArray = PyTypes.TDoubleArray;
+
+  TForecast = record
+    Mean, StdErr: TDoubleArray;
+    Lower, Upper: TDoubleArray;  { the limits for Level }
+    Level: Double;               { in percent }
+  end;
+
+const
+  cDefaultLevel = 95.0;
+
+{ The last value for all steps }
+function Naive(const Y: TDoubleArray; Horizon: Integer;
+  Level: Double = cDefaultLevel): TForecast;
+{ The last Period values over and over }
+function SeasonalNaive(const Y: TDoubleArray; Period, Horizon: Integer;
+  Level: Double = cDefaultLevel): TForecast;
+{ The mean of the last Window values, where each forecast counts as a value
+  of the series for the next one. It has no limits. }
+function MovingAverage(const Y: TDoubleArray; Window, Horizon: Integer):
+  TForecast;
+
+{ ---- Helpers for the units that build on this one ---- }
+{ Mean and StdErr with the limits; Level 0 leaves the limits out }
+function MakeForecast(const Mean, StdErr: TDoubleArray; Level: Double):
+  TForecast;
+{ Raises unless Y has MinCount finite values or more }
+procedure CheckSeries(const Y: TDoubleArray; MinCount: Integer;
+  const What: string);
+procedure CheckHorizon(Horizon: Integer);
+function IsConstantSeries(const Y: TDoubleArray): Boolean;
+
+implementation
+
+uses
+  Math, StatsModels;
+
+procedure CheckSeries(const Y: TDoubleArray; MinCount: Integer;
+  const What: string);
+var
+  I: Integer;
+begin
+  if Length(Y) < MinCount then
+    raise EForecastError.CreateFmt('%s needs at least %d values, not %d',
+      [What, MinCount, Length(Y)]);
+  for I := 0 to High(Y) do
+    if Math.IsNan(Y[I]) or Math.IsInfinite(Y[I]) then
+      raise EForecastError.CreateFmt('%s: value %d is missing or infinite',
+        [What, I]);
+end;
+
+procedure CheckHorizon(Horizon: Integer);
+begin
+  if Horizon < 1 then
+    raise EForecastError.Create('the horizon must be at least 1');
+end;
+
+function IsConstantSeries(const Y: TDoubleArray): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to High(Y) do
+    if Y[I] <> Y[0] then
+      Exit(False);
+  Result := True;
+end;
+
+function MakeForecast(const Mean, StdErr: TDoubleArray; Level: Double):
+  TForecast;
+var
+  I: Integer;
+  Q: Double;
+begin
+  if Math.IsNan(Level) or (Level < 0.0) or (Level >= 100.0) then
+    raise EForecastError.Create('the level must lie between 0 and 100');
+  Result.Mean := Mean;
+  Result.StdErr := StdErr;
+  Result.Lower := nil;
+  Result.Upper := nil;
+  Result.Level := Level;
+  if Level = 0.0 then
+    Exit;
+  Q := StatsModels.NormPpf(0.5 + Level / 200.0);
+  SetLength(Result.Lower, Length(Mean));
+  SetLength(Result.Upper, Length(Mean));
+  for I := 0 to High(Mean) do
+  begin
+    Result.Lower[I] := Mean[I] - Q * StdErr[I];
+    Result.Upper[I] := Mean[I] + Q * StdErr[I];
+  end;
+end;
+
+{ Seasonal naive forecasts; the variance grows with every period }
+function RepeatLast(const Y: TDoubleArray; Period, Horizon: Integer;
+  Level: Double): TForecast;
+var
+  Mean: TDoubleArray = nil;
+  StdErr: TDoubleArray = nil;
+  I, N: Integer;
+  Sum, Sigma: Double;
+begin
+  N := Length(Y);
+  Sum := 0.0;
+  for I := Period to N - 1 do
+    Sum := Sum + Sqr(Y[I] - Y[I - Period]);
+  Sigma := 0.0;
+  if N > Period then
+    Sigma := System.Sqrt(Sum / (N - Period));
+  SetLength(Mean, Horizon);
+  SetLength(StdErr, Horizon);
+  for I := 0 to Horizon - 1 do
+  begin
+    Mean[I] := Y[N - Period + I mod Period];
+    StdErr[I] := Sigma * System.Sqrt(I div Period + 1);
+  end;
+  Result := MakeForecast(Mean, StdErr, Level);
+end;
+
+function Naive(const Y: TDoubleArray; Horizon: Integer; Level: Double):
+  TForecast;
+  { entry point }
+begin
+  CheckHorizon(Horizon);
+  CheckSeries(Y, 1, 'Naive');
+  Result := RepeatLast(Y, 1, Horizon, Level);
+end;
+
+function SeasonalNaive(const Y: TDoubleArray; Period, Horizon: Integer;
+  Level: Double): TForecast;
+  { entry point }
+begin
+  CheckHorizon(Horizon);
+  if Period < 1 then
+    raise EForecastError.Create('the period must be at least 1');
+  CheckSeries(Y, Period, 'SeasonalNaive');
+  Result := RepeatLast(Y, Period, Horizon, Level);
+end;
+
+function MovingAverage(const Y: TDoubleArray; Window, Horizon: Integer):
+  TForecast;
+  { entry point }
+var
+  Values, Mean: TDoubleArray;
+  I, J, N: Integer;
+  Sum: Double;
+begin
+  CheckHorizon(Horizon);
+  if Window < 1 then
+    raise EForecastError.Create('the window must be at least 1');
+  CheckSeries(Y, Window, 'MovingAverage');
+  N := Length(Y);
+  Values := Copy(Y);
+  SetLength(Values, N + Horizon);
+  for I := N to N + Horizon - 1 do
+  begin
+    Sum := 0.0;
+    for J := I - Window to I - 1 do
+      Sum := Sum + Values[J];
+    Values[I] := Sum / Window;
+  end;
+  Mean := Copy(Values, N, Horizon);
+  Result := MakeForecast(Mean, nil, 0.0);
+end;
+
+end.

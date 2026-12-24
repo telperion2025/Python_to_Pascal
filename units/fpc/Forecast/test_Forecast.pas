@@ -1,0 +1,654 @@
+program test_Forecast;
+
+{ Console test runner for Forecast, ForecastEts, ForecastArima and
+  TablesForecast.
+  The first part runs the cases of forecast_goldens.inc, recorded from
+  statsforecast and statsmodels by src/forecast_goldens.py. The second part
+  checks errors, limits, the optimizers and the columns of TablesForecast.
+  Exits 0 on success, 1 on failure. }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+uses
+  SysUtils, Math, PyTypes, TestKit, MathX, Json, Tables, TablesText,
+  TablesTime, StatsModels, Forecast, ForecastOptim, ForecastEts,
+  ForecastArima, TablesForecast;
+
+{$I forecast_goldens.inc}
+
+type
+  TLists = array of TDoubleArray;
+
+var
+  Fixtures: TLists;
+
+{ ---- Goldens ---- }
+
+function ToFloats(const V: TJsonValue): TDoubleArray;
+var
+  I: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Length(V.Items));
+  for I := 0 to High(Result) do
+    Result[I] := V.Items[I].NumberValue;
+end;
+
+{ The largest difference, relative to the value or to a hundredth of the
+  largest value for those that are small beside it }
+function Distance(const Expected, Actual: TDoubleArray): Double;
+var
+  Largest, Size: Double;
+  I: Integer;
+begin
+  if Length(Expected) <> Length(Actual) then
+    Exit(MathX.Inf);
+  Largest := 0.0;
+  for I := 0 to High(Expected) do
+    Largest := Math.Max(Largest, Abs(Expected[I]));
+  Result := 0.0;
+  for I := 0 to High(Expected) do
+  begin
+    if Math.IsNan(Actual[I]) or Math.IsInfinite(Actual[I]) then
+      Exit(MathX.Inf);
+    Size := Math.Max(Abs(Expected[I]), 1e-2 * Largest);
+    if Size = 0.0 then
+      Size := 1.0;
+    Result := Math.Max(Result, Abs(Expected[I] - Actual[I]) / Size);
+  end;
+end;
+
+procedure RunCase(const Spec, Expected, Tolerances: string);
+var
+  J, E, Allowed: TJsonValue;
+  Next: Integer;
+  Op: string;
+
+  function Num(I: Integer): Double;
+  begin
+    Result := J.Items[I].NumberValue;
+  end;
+
+  function Whole(I: Integer): Integer;
+  begin
+    Result := Round(J.Items[I].NumberValue);
+  end;
+
+  function Fix(I: Integer): TDoubleArray;
+  begin
+    Result := Fixtures[Whole(I)];
+  end;
+
+  procedure Compare(const Values: TDoubleArray; Tol: Double);
+  var
+    Away: Double;
+  begin
+    { null: a tiny change of the series changes the result in Python }
+    if Allowed.Items[Next].Kind = jkNull then
+    begin
+      Inc(Next);
+      Exit;
+    end;
+    Away := Distance(ToFloats(E.Items[Next]), Values);
+    Tol := Math.Max(Tol, Allowed.Items[Next].NumberValue);
+    TestKit.Check(Away <= Tol, Format('%s: list %d is %.3g away',
+      [Spec, Next, Away]));
+    Inc(Next);
+  end;
+
+  procedure Compare(const Values: array of Double; Tol: Double);
+  var
+    A: TDoubleArray = nil;
+    I: Integer;
+  begin
+    SetLength(A, Length(Values));
+    for I := 0 to High(Values) do
+      A[I] := Values[I];
+    Compare(A, Tol);
+  end;
+
+  { Regressors: the fixtures of argument I, from value First on }
+  function Regressors(I, First, Count: Integer): TStatsMatrix;
+  var
+    K: Integer;
+  begin
+    Result := nil;
+    SetLength(Result, Length(J.Items[I].Items));
+    for K := 0 to High(Result) do
+      Result[K] := Copy(Fixtures[Round(
+        J.Items[I].Items[K].NumberValue)], First, Count);
+  end;
+
+  procedure CompareForecast(const F: TForecast; Tol, SdTol: Double);
+  begin
+    Compare(F.Mean, Tol);
+    Compare(F.StdErr, SdTol);
+  end;
+
+  procedure RunSes;
+  var
+    M: TSesModel;
+  begin
+    if Op = 'ses' then
+      M := ForecastEts.SesFit(Fix(1), Num(2))
+    else
+      M := ForecastEts.SesFit(Fix(1));
+    Compare(ForecastEts.SesForecast(M, 1).Mean, 1e-6);
+    Compare(Copy(M.Fitted, 1, Length(M.Fitted)), 1e-6);
+  end;
+
+  procedure RunEts;
+  var
+    M: TEtsModel;
+    Params: TDoubleArray = nil;
+    P: Double;
+  begin
+    case Op of
+      'holt': M := ForecastEts.Holt(Fix(1), J.Items[2].StringValue);
+      'hw': M := ForecastEts.HoltWinters(Fix(1), Whole(2),
+        J.Items[3].StringValue);
+    else
+      M := ForecastEts.EtsFit(Fix(1), Whole(2), J.Items[3].StringValue,
+        TEtsDamping(Whole(4)));
+    end;
+    if Allowed.Items[0].Kind <> jkNull then
+      TestKit.CheckStr(E.Items[0].Items[0].StringValue, M.Method, Spec);
+    Next := 1;
+    for P in [M.Alpha, M.Beta, M.Gamma, M.Phi] do
+      if not Math.IsNan(P) then
+      begin
+        SetLength(Params, Length(Params) + 1);
+        Params[High(Params)] := P;
+      end;
+    Compare(Params, 1e-6);
+    Compare([M.LogLik, M.Aic, M.Aicc, M.Bic], 1e-8);
+    Compare([M.Sigma2], 1e-6);
+    CompareForecast(ForecastEts.EtsForecast(M,
+      Whole(High(J.Items))), 1e-6, 1e-6);
+    Compare(Copy(M.Fitted, 0, 15), 1e-6);
+  end;
+
+  procedure CompareArima(const M: TArimaModel; const F: TForecast);
+  begin
+    Compare([M.Order.P, M.Order.D, M.Order.Q, M.Order.SP, M.Order.SD,
+      M.Order.SQ], 0);
+    Compare(M.Coefs, 1e-3);
+    Compare([M.LogLik, M.Aic, M.Aicc, M.Bic], 1e-6);
+    Compare([M.Sigma2], 1e-4);
+    CompareForecast(F, 1e-4, 1e-4);
+    Compare(Copy(M.Resid, Length(M.Resid) - 5, 5), 1e-3);
+  end;
+
+  procedure RunArima;
+  var
+    O: array[0..6] of Integer;
+    M: TArimaModel;
+    I, N: Integer;
+  begin
+    for I := 0 to 6 do
+      O[I] := Round(J.Items[2].Items[I].NumberValue);
+    N := Length(Fix(1));
+    M := ForecastArima.ArimaFit(Fix(1), ForecastArima.ArimaOrder(O[0], O[1],
+      O[2], O[3], O[4], O[5], O[6]), Whole(3) = 1, Whole(3) = 1,
+      Regressors(4, 0, N));
+    if Op = 'arima.likelihood' then
+    begin
+      TestKit.Check(M.LogLik >= E.Items[0].Items[0].NumberValue - 0.2,
+        Format('%s: only %.4f', [Spec, M.LogLik]));
+      Exit;
+    end;
+    CompareArima(M, ForecastArima.ArimaForecast(M, Whole(5), 95,
+      Regressors(4, N, Whole(5))));
+  end;
+
+  procedure RunAuto;
+  var
+    Options: TAutoArimaOptions;
+    M: TArimaModel;
+    I, N, Value: Integer;
+    Given: TJsonValue;
+  begin
+    Options := ForecastArima.AutoArimaOptions(Whole(2));
+    Given := J.Items[5];
+    for I := 0 to High(Given.Keys) do
+    begin
+      Value := 0;
+      case Given.Values[I].Kind of
+        jkBool: Value := Ord(Given.Values[I].BoolValue);
+        jkNumber: Value := Round(Given.Values[I].NumberValue);
+      end;
+      case Given.Keys[I] of
+        'approximation': Options.Approximation := Value = 1;
+        'stepwise': Options.Stepwise := Value = 1;
+        'allowmean': Options.AllowMean := Value = 1;
+        'allowdrift': Options.AllowDrift := Value = 1;
+        'd': Options.D := Value;
+        'D': Options.SD := Value;
+        'max_d': Options.MaxD := Value;
+        'max_p': Options.MaxP := Value;
+        'max_q': Options.MaxQ := Value;
+        'max_P': Options.MaxSP := Value;
+        'max_Q': Options.MaxSQ := Value;
+        'max_order': Options.MaxOrder := Value;
+        'start_p': Options.StartP := Value;
+        'start_q': Options.StartQ := Value;
+        'start_P': Options.StartSP := Value;
+        'start_Q': Options.StartSQ := Value;
+        'ic':
+          if Given.Values[I].StringValue = 'bic' then
+            Options.Criterion := acBic
+          else
+            Options.Criterion := acAic;
+      else
+        raise Exception.Create('unknown option ' + Given.Keys[I]);
+      end;
+    end;
+    N := Length(Fix(1));
+    M := ForecastArima.AutoArima(Fix(1), Options, Regressors(4, 0, N));
+    CompareArima(M, ForecastArima.ArimaForecast(M, Whole(3), 95,
+      Regressors(4, N, Whole(3))));
+  end;
+
+var
+  F: TForecast;
+begin
+  J := Json.JsonParse(Spec);
+  E := Json.JsonParse(Expected);
+  Allowed := Json.JsonParse(Tolerances);
+  Next := 0;
+  Op := J.Items[0].StringValue;
+  case Op of
+    'naive', 'snaive':
+      begin
+        if Op = 'naive' then
+          F := Forecast.Naive(Fix(1), Whole(3), 80)
+        else
+          F := Forecast.SeasonalNaive(Fix(1), Whole(2), Whole(3), 80);
+        Compare(F.Mean, 1e-6);
+        Compare(F.Lower, 1e-6);
+        Compare(F.Upper, 1e-6);
+      end;
+    'average':
+      Compare(Forecast.MovingAverage(Fix(1), Whole(2), Whole(3)).Mean,
+        1e-11);
+    'ses', 'ses.best': RunSes;
+    'ets', 'holt', 'hw': RunEts;
+    'arima', 'arima.likelihood': RunArima;
+    'auto': RunAuto;
+    'ndiffs': Compare([ForecastArima.DifferencesNeeded(Fix(1))], 0);
+    'nsdiffs': Compare([ForecastArima.SeasonalDifferencesNeeded(Fix(1),
+      Whole(2))], 0);
+  else
+    raise Exception.Create('unknown operation ' + Op);
+  end;
+end;
+
+procedure RunGoldens;
+var
+  I: Integer;
+begin
+  SetLength(Fixtures, Length(ForecastFixtures));
+  for I := 0 to High(Fixtures) do
+    Fixtures[I] := ToFloats(Json.JsonParse(ForecastFixtures[I]));
+  for I := 0 to High(ForecastCases) do
+    try
+      RunCase(ForecastCases[I], ForecastExpected[I], ForecastTolerances[I]);
+    except
+      on E: Exception do
+        TestKit.Check(False, ForecastCases[I] + ' raises ' + E.ClassName +
+          ': ' + E.Message);
+    end;
+end;
+
+{ ---- Errors ---- }
+
+type
+  TAction = procedure;
+
+const
+  cSeries: array[0..11] of Double = (5, 7, 6, 9, 8, 11, 10, 12, 13, 12, 15,
+    14);
+
+procedure Raises(Action: TAction; const What: string);
+var
+  Raised: Boolean;
+begin
+  Raised := False;
+  try
+    Action();
+  except
+    on EForecastError do
+      Raised := True;
+  end;
+  TestKit.Check(Raised, What + ' raises EForecastError');
+end;
+
+procedure NoSeries;
+begin
+  Forecast.Naive(nil, 2);
+end;
+
+procedure MissingValue;
+begin
+  ForecastEts.EtsFit([1, 2, MathX.NaN, 3, 4, 5, 6, 7], 1);
+end;
+
+procedure InfiniteValue;
+begin
+  ForecastArima.AutoArima([1, 2, MathX.Inf, 3, 4, 5, 6, 7],
+    ForecastArima.AutoArimaOptions);
+end;
+
+procedure NoSteps;
+begin
+  Forecast.Naive(cSeries, 0);
+end;
+
+procedure WideLevel;
+begin
+  Forecast.Naive(cSeries, 1, 100);
+end;
+
+procedure LongSeason;
+begin
+  Forecast.SeasonalNaive(cSeries, 13, 2);
+end;
+
+procedure LongWindow;
+begin
+  Forecast.MovingAverage(cSeries, 13, 2);
+end;
+
+procedure WrongModel;
+begin
+  ForecastEts.EtsFit(cSeries, 4, 'AXA');
+end;
+
+procedure NegativeWithMultiplicative;
+begin
+  ForecastEts.EtsFit([-1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 1, 'MNN');
+end;
+
+procedure SeasonWithoutPeriod;
+begin
+  ForecastEts.EtsFit(cSeries, 1, 'ANA');
+end;
+
+procedure WrongAlpha;
+begin
+  ForecastEts.SesFit(cSeries, 1.5);
+end;
+
+procedure NegativeOrder;
+begin
+  ForecastArima.ArimaFit(cSeries, ForecastArima.ArimaOrder(-1, 0, 0));
+end;
+
+procedure SeasonalOrderAlone;
+begin
+  ForecastArima.ArimaFit(cSeries, ForecastArima.ArimaOrder(0, 0, 0, 1));
+end;
+
+procedure TooManyDifferences;
+begin
+  ForecastArima.ArimaFit(cSeries, ForecastArima.ArimaOrder(0, 0, 0, 0, 1, 0,
+    12));
+end;
+
+procedure ShortRegressor;
+begin
+  ForecastArima.ArimaFit(cSeries, ForecastArima.ArimaOrder(0, 0, 0), True,
+    False, [[1, 2, 3]]);
+end;
+
+procedure SameRegressors;
+begin
+  ForecastArima.ArimaFit(cSeries, ForecastArima.ArimaOrder(0, 0, 0), True,
+    False, [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+    [2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24]]);
+end;
+
+procedure ForecastWithoutRegressor;
+begin
+  ForecastArima.ArimaForecast(ForecastArima.ArimaFit(cSeries,
+    ForecastArima.ArimaOrder(0, 0, 0), True, False,
+    [[1, 5, 3, 4, 2, 6, 7, 1, 9, 10, 11, 12]]), 2);
+end;
+
+procedure NegativeMaximum;
+var
+  Options: TAutoArimaOptions;
+begin
+  Options := ForecastArima.AutoArimaOptions;
+  Options.MaxP := -1;
+  ForecastArima.AutoArima(cSeries, Options);
+end;
+
+procedure RunErrors;
+begin
+  Raises(@NoSeries, 'an empty series');
+  Raises(@MissingValue, 'a missing value');
+  Raises(@InfiniteValue, 'an infinite value');
+  Raises(@NoSteps, 'a horizon of 0');
+  Raises(@WideLevel, 'a level of 100');
+  Raises(@LongSeason, 'a season longer than the series');
+  Raises(@LongWindow, 'a window longer than the series');
+  Raises(@WrongModel, 'an unknown ETS model');
+  Raises(@NegativeWithMultiplicative, 'MNN with a negative value');
+  Raises(@SeasonWithoutPeriod, 'ANA without a period');
+  Raises(@WrongAlpha, 'an alpha above 1');
+  Raises(@NegativeOrder, 'a negative order');
+  Raises(@SeasonalOrderAlone, 'a seasonal order without a period');
+  Raises(@TooManyDifferences, 'a difference as long as the series');
+  Raises(@ShortRegressor, 'a short regressor');
+  Raises(@SameRegressors, 'dependent regressors');
+  Raises(@ForecastWithoutRegressor, 'a forecast without its regressor');
+  Raises(@NegativeMaximum, 'a negative limit');
+end;
+
+{ ---- What Python has no equal for ---- }
+
+type
+  TValley = class
+    function Banana(const X: TDoubleArray): Double;
+    function Bowl(const X: TDoubleArray): Double;
+  end;
+
+function TValley.Banana(const X: TDoubleArray): Double;
+begin
+  Result := 100.0 * Sqr(X[1] - Sqr(X[0])) + Sqr(1.0 - X[0]);
+end;
+
+function TValley.Bowl(const X: TDoubleArray): Double;
+begin
+  Result := Sqr(X[0] - 3.0) + Sqr(X[1] + 1.0);
+end;
+
+procedure RunOptimizers;
+var
+  Valley: TValley;
+  M: TMinimum;
+begin
+  Valley := TValley.Create;
+  try
+    M := ForecastOptim.Bfgs(@Valley.Banana, [-1.2, 1.0]);
+    TestKit.CheckNear(1.0, M.X[0], 'Bfgs in the banana valley', 1e-4);
+    TestKit.CheckNear(1.0, M.X[1], 'Bfgs in the banana valley', 1e-4);
+    M := ForecastOptim.Bfgs(@Valley.Banana, [-1.2, 1.0], 1e-5, 3);
+    TestKit.CheckInt(1, M.Status, 'Bfgs stops at the limit');
+    M := ForecastOptim.NelderMead(@Valley.Bowl, [0, 0], [-5, -5], [5, 5],
+      1e-10);
+    TestKit.CheckNear(3.0, M.X[0], 'NelderMead', 1e-3);
+    TestKit.CheckNear(-1.0, M.X[1], 'NelderMead', 1e-3);
+    M := ForecastOptim.NelderMead(@Valley.Bowl, [0, 0], [-5, 0], [2, 5],
+      1e-10);
+    TestKit.CheckNear(2.0, M.X[0], 'NelderMead at a limit', 1e-6);
+    TestKit.CheckNear(0.0, M.X[1], 'NelderMead at a limit', 1e-6);
+  finally
+    Valley.Free;
+  end;
+end;
+
+procedure RunEdges;
+var
+  M: TArimaModel;
+  E: TEtsModel;
+  F: TForecast;
+  Line: TDoubleArray = nil;
+  Steps: TDoubleArray = nil;
+  Trend: TStatsMatrix = nil;
+  Options: TAutoArimaOptions;
+  I: Integer;
+begin
+  { a constant series }
+  F := ForecastEts.EtsForecast(ForecastEts.EtsFit([7, 7, 7, 7, 7, 7, 7, 7],
+    1), 2);
+  TestKit.CheckNear(7.0, F.Mean[1], 'EtsFit of a constant');
+  TestKit.CheckNear(7.0, F.Upper[1], 'EtsFit of a constant');
+  M := ForecastArima.AutoArima([7, 7, 7, 7, 7, 7, 7, 7],
+    ForecastArima.AutoArimaOptions);
+  F := ForecastArima.ArimaForecast(M, 2);
+  TestKit.CheckNear(7.0, F.Mean[1], 'AutoArima of a constant');
+  TestKit.CheckNear(0.0, F.StdErr[1], 'AutoArima of a constant');
+  TestKit.CheckStr('ARIMA(0,0,0) with non-zero mean',
+    ForecastArima.ArimaName(M), 'AutoArima of a constant');
+
+  { a straight line, and one with a season }
+  SetLength(Line, 24);
+  SetLength(Steps, 24);
+  for I := 0 to 23 do
+  begin
+    Line[I] := 3.0 + 2.0 * I;
+    Steps[I] := I + 5.0 * (I mod 4);
+  end;
+  M := ForecastArima.AutoArima(Line, ForecastArima.AutoArimaOptions);
+  TestKit.CheckStr('ARIMA(0,1,0) with drift', ForecastArima.ArimaName(M),
+    'AutoArima of a line');
+  F := ForecastArima.ArimaForecast(M, 3);
+  TestKit.CheckNear(55.0, F.Mean[2], 'AutoArima of a line', 1e-9);
+  M := ForecastArima.AutoArima(Steps, ForecastArima.AutoArimaOptions(4));
+  TestKit.CheckStr('ARIMA(0,0,0)(0,1,0)[4] with drift',
+    ForecastArima.ArimaName(M), 'AutoArima of steps');
+  F := ForecastArima.ArimaForecast(M, 6);
+  TestKit.CheckNear(29.0 + 5.0, F.Mean[5], 'AutoArima of steps', 1e-9);
+
+  { a regressor that explains all but a little }
+  SetLength(Trend, 1);
+  Trend[0] := Line;
+  for I := 0 to 23 do
+    Steps[I] := 10.0 + 0.5 * Line[I] + 0.01 * (I mod 3);
+  M := ForecastArima.ArimaFit(Steps, ForecastArima.ArimaOrder(0, 0, 0),
+    True, False, Trend);
+  TestKit.CheckStr('Regression with ARIMA(0,0,0) errors',
+    ForecastArima.ArimaName(M), 'name with regressors');
+  TestKit.CheckNear(0.5, M.Coefs[1], 'coefficient of a regressor', 1e-3);
+
+  { limits }
+  F := ForecastArima.ArimaForecast(ForecastArima.ArimaFit(cSeries,
+    ForecastArima.ArimaOrder(0, 1, 0)), 1, 0);
+  TestKit.CheckInt(0, Length(F.Lower), 'Level 0 leaves out the limits');
+  Options := ForecastArima.AutoArimaOptions;
+  Options.MaxModels := 1;
+  M := ForecastArima.AutoArima(Line, Options);
+  E := ForecastEts.EtsFit(Steps, 4, 'ZNA');
+  TestKit.CheckInt(4, E.Period, 'EtsFit keeps the period');
+  TestKit.CheckInt(1, ForecastArima.DifferencesNeeded(cSeries, 1),
+    'DifferencesNeeded stops at the limit');
+end;
+
+{ ---- Tables ---- }
+
+function DateText(const T: TTable; Row: Integer): string;
+begin
+  Result := Tables.TableDateToText(Tables.TableColumnOf(T, 'ds').Ints[Row]);
+end;
+
+procedure TableWithoutDates;
+begin
+  TablesForecast.TableForecast(TablesText.TableFromCsv('ds,y'#10'1,2'#10),
+    [], 'ds', 'y', [fmNaive], 'D', 1, 2);
+end;
+
+procedure TableWithGap;
+var
+  T: TTable;
+begin
+  T := TablesTime.TableDateRange('ds', '2024-01-01', 3, 'D');
+  Tables.TableAddColumn(T, 'y', [1, MathX.NaN, 3]);
+  TablesForecast.TableForecast(T, [], 'ds', 'y', [fmNaive], 'D', 1, 2);
+end;
+
+procedure RunTables;
+var
+  T, Part, F: TTable;
+  Values: TTableColumnData = nil;
+  Names: TTableStringData = nil;
+  Y: TDoubleArray = nil;
+  Series: array[0..1] of TTable;
+  E: TForecast;
+  S, I: Integer;
+begin
+  SetLength(Values, 24);
+  SetLength(Names, 24);
+  for S := 0 to 1 do
+  begin
+    Part := TablesTime.TableDateRange('ds', '2022-01-01', 24, 'MS');
+    for I := 0 to 23 do
+    begin
+      Names[I] := Chr(Ord('b') - S);
+      Values[I] := 100.0 * (S + 1) + I + 10.0 * (I mod 12) +
+        ((I * 7) mod 5);
+    end;
+    Tables.TableAddStringColumn(Part, 'shop', Names);
+    Tables.TableAddColumn(Part, 'y', Copy(Values));
+    Series[S] := Part;
+  end;
+  { the order of the rows does not matter }
+  T := Tables.TableSortBy(Tables.TableConcat(Series), 'y', False);
+  F := TablesForecast.TableForecast(T, ['shop'], 'ds', 'y',
+    [fmNaive, fmSeasonalNaive, fmAutoEts, fmAutoArima], 'MS', 12, 3, 80);
+  TestKit.CheckInt(6, Tables.TableRowCount(F), 'rows of TableForecast');
+  TestKit.CheckStr('shop ds Naive Naive-lo-80 Naive-hi-80 SeasonalNaive ' +
+    'SeasonalNaive-lo-80 SeasonalNaive-hi-80 AutoETS AutoETS-lo-80 ' +
+    'AutoETS-hi-80 AutoARIMA AutoARIMA-lo-80 AutoARIMA-hi-80',
+    string.Join(' ', Tables.TableColumnNames(F)), 'columns');
+  TestKit.CheckStr('a a a b b b', string.Join(' ',
+    Tables.TableColumnStrings(F, 'shop')), 'keys');
+  TestKit.CheckStr('2024-02-01', DateText(F, 4), 'dates');
+  { shop a has the values of the last round }
+  SetLength(Y, 24);
+  for I := 0 to 23 do
+    Y[I] := Values[I];
+  E := ForecastArima.ArimaForecast(ForecastArima.AutoArima(Y,
+    ForecastArima.AutoArimaOptions(12)), 3, 80);
+  for I := 0 to 2 do
+  begin
+    TestKit.CheckNear(Y[23], Tables.TableGet(F, I, 'Naive'), 'Naive');
+    TestKit.CheckNear(Y[12 + I], Tables.TableGet(F, I, 'SeasonalNaive'),
+      'SeasonalNaive');
+    TestKit.CheckNear(E.Mean[I], Tables.TableGet(F, I, 'AutoARIMA'),
+      'AutoARIMA');
+    TestKit.CheckNear(E.Upper[I], Tables.TableGet(F, I, 'AutoARIMA-hi-80'),
+      'AutoARIMA-hi-80');
+  end;
+  { no keys, no limits, and a last date between those of the frequency }
+  F := TablesForecast.TableForecast(Series[0], [], 'ds', 'y',
+    [fmSes, fmHolt, fmHoltWinters], 'QS', 4, 2, 0);
+  TestKit.CheckStr('ds SESOpt Holt HoltWinters',
+    string.Join(' ', Tables.TableColumnNames(F)), 'columns without limits');
+  TestKit.CheckStr('2024-01-01 2024-04-01',
+    DateText(F, 0) + ' ' + DateText(F, 1), 'dates');
+  Raises(@TableWithoutDates, 'a table without dates');
+  Raises(@TableWithGap, 'a table with a missing value');
+end;
+
+begin
+  RunGoldens;
+  RunErrors;
+  RunOptimizers;
+  RunEdges;
+  RunTables;
+  if TestKit.TestFinish > 0 then
+    Halt(1);
+end.
