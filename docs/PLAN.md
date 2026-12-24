@@ -242,6 +242,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   ARIMA with AutoARIMA, checked against statsforecast 2.1.1 and
   statsmodels. Not yet covered: Theta, TBATS and MSTL forecasts,
   cross-validation and the error measures of the time series book.
+  **Trading tools added 2026-12-24** (Indicators, TablesIndicators,
+  Backtest, RiskMetrics, TablesBacktest): indicators, backtests from
+  signals, walk-forward tests and risk measures of the trading book,
+  checked against TA-Lib 0.8.4, VectorBT 1.2.3 and empyrical-reloaded
+  0.7.3. Not yet covered: portfolios of several assets by weight or rank
+  (chapter 7), factor evaluation (chapter 8), stop orders; live trading is
+  out of scope.
   Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
   NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md), now
   tested over the NetXSockets TCP backend.

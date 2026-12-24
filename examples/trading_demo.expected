@@ -1,0 +1,52 @@
+the last days with their indicators
+date         close   sma10   sma30    rsi   atr  macd  signal
+2024-11-29  128.44  123.50  122.81  66.08  2.44  0.71    0.40
+2024-12-02  130.33  124.13  123.08  69.43  2.50  1.19    0.56
+2024-12-03  132.05  125.01  123.44  72.13  2.50  1.70    0.79
+2024-12-04  131.73  125.87  123.75  70.87  2.41  2.04    1.04
+2024-12-05  134.47  127.03  124.03  74.90  2.57  2.51    1.33
+
+trades of the crossover of 10 and 30 days
+entry       entry_price  exit        exit_price    profit  return  open
+2023-04-19       123.18  2023-05-05      121.28  -173.918  -0.017  False
+2023-06-15       118.65  2023-08-16      135.12  1341.617   0.137  False
+2023-08-18       133.49  2023-09-28      137.95   350.063   0.031  False
+2023-09-29       137.73  2023-10-03      137.29   -59.734  -0.005  False
+2023-12-26       121.20  2024-01-01      117.33  -388.025  -0.034  False
+2024-01-16       127.11  2024-02-22      128.26    77.835   0.007  False
+2024-05-29        99.84  2024-09-16      125.53  2840.464   0.255  False
+2024-10-25       125.70  2024-12-05      134.47   961.005   0.069  True
+
+the crossover against holding the share
+measure            crossover    hold
+total_return           0.495   0.335
+hold_return            0.337   0.337
+annual_return          0.223   0.156
+annual_volatility      0.138   0.208
+sharpe                 1.522   0.800
+sortino                2.447   1.189
+calmar                 2.844   0.452
+max_drawdown          -0.078  -0.344
+trades                 8.000   1.000
+open_trades            1.000   1.000
+win_rate               0.571       -
+profit_factor          7.415       -
+expectancy           569.757       -
+fees_paid            170.342   9.990
+exposure               0.448   1.000
+
+the worst losses of the crossover
+drawdown  peak        valley      recovery
+  -0.078  2024-08-13  2024-10-30  2024-12-03
+  -0.072  2024-02-05  2024-02-19  2024-06-17
+  -0.070  2023-07-27  2023-08-04  2023-08-23
+
+walk-forward test, scores are Sharpe ratios
+train_start  train_end   test_start  test_end    fast  slow  train_score  test_score
+2023-01-02   2023-08-25  2023-08-28  2023-12-15  10.0  15.0         1.66       -1.96
+2023-03-31   2023-11-23  2023-11-24  2024-03-14  10.0  30.0         2.52        1.13
+2023-06-28   2024-02-20  2024-02-21  2024-06-11  25.0  30.0         0.49       -2.51
+2023-09-25   2024-05-17  2024-05-20  2024-09-06  25.0  30.0         2.74           -
+2023-12-22   2024-08-15  2024-08-16  2024-12-05   5.0  30.0         4.23        1.23
+
+test above training: t = -2.18, p = 0.964

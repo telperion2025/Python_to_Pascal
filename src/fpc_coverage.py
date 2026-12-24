@@ -211,6 +211,8 @@ SUPPORT_UNITS = [
     ("Tables", "usable", "pandas-shaped tables: missing values, merge, group-by, reshape, statistics, time series, CSV, text and dates (own design without a row index, checked against pandas)"),
     ("StatsModels", "usable", "regression, rolling regression, statistical tests, seasonal decomposition (STL, MSTL), LOWESS, autocorrelation, tests for unit root and stationarity and Box-Cox, checked against statsmodels and SciPy"),
     ("Forecast", "usable", "forecasts: exponential smoothing with AutoETS, ARIMA with AutoARIMA, naive ones, for a series or each series of a table, checked against statsforecast and statsmodels"),
+    ("Indicators", "usable", "technical indicators of prices: moving averages, RSI, MACD, Bollinger bands, stochastic oscillator, ATR, ADX, SuperTrend, volatility and crossings, for a series or each series of a table, checked against TA-Lib, VectorBT and pandas"),
+    ("Backtest", "usable", "backtests of one asset from signals, choice of parameters, walk-forward tests, and the performance and risk of returns (Sharpe, Sortino, drawdowns, value at risk), checked against VectorBT, Empyrical and Pyfolio"),
     ("OnnxRuntime", "experimental", "binding to ONNX Runtime 1.20 C API; 17 checks"),
     ("MachineX", "experimental", "simulated MicroPython machine HAL"),
     ("HarnessX", "experimental", "telnet harness session layer"),
