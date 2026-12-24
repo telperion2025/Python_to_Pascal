@@ -24,6 +24,8 @@ Notes:
 
 - FPC 3.2.2 is the reference compiler; demos use
   `{$mode objfpc}{$H+}{$MINFPCONSTPREC 64}` like the units.
+- Routines of the library are called with the unit name in front
+  (`Json.JsonParse(...)`), the approved style: see `docs/STYLE.md`.
 - `sqlite_demo` loads `libsqlite3` dynamically at runtime.
 - `web_demo` binds an ephemeral loopback port (port 0), so it is safe
   to run anywhere and never collides with a fixed port.

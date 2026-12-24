@@ -42,9 +42,9 @@ x86_64 is unaffected. Build such arguments in local
 variables first:
 
 ```pascal
-A := JsonArray([JsonInt(1)]);
-B := JsonArray([JsonInt(2)]);
-R := OpAdd(A, B);            { not OpAdd(JsonArray(..), JsonArray(..)) }
+A := Json.JsonArray([Json.JsonInt(1)]);
+B := Json.JsonArray([Json.JsonInt(2)]);
+R := PyOperator.OpAdd(A, B);   { not OpAdd(JsonArray(..), JsonArray(..)) }
 ```
 
 Declaring the parameters `const` avoids it too: the Tkinter test on arm64 had
@@ -66,6 +66,37 @@ initializers explicit; no typed-const-as-mutable-state.
   full-word public constants. CPython `snake_case`→PascalCase when porting;
   other renames only documented.
 - FPC prefix `mac_`, `tp_`, `lisa_` only on downports branch; FPC unprefixed.
+
+## Calling library routines: unit name first
+
+Call a routine of one of the library's units with the name of the unit in
+front, `UnitName.Routine(...)` (approved by Andrew, 2026-12-23):
+
+```pascal
+uses
+  SysUtils, Json, Statistics;
+
+V := Json.JsonParse('[1, 2, 3]');
+WriteLn(Json.PythonFloatRepr(Statistics.Mean(Data)));
+```
+
+Two units may have a routine of the same name. FPC reports no error: the
+plain name means the one from the unit listed last in `uses`, so a change of
+the order there can silently change which routine runs.
+
+- The rule is for functions and procedures, also without parameters
+  (`TablesText.TableCsvOptions`) and behind `@`.
+- Not for methods, nor for routines of the program or unit itself or of the
+  RTL (`SysUtils`, `Classes`, ...).
+- Types and constants need the prefix only where names clash, as in
+  `TkTtk.TLabel` against `Tkinter.TLabel`.
+- The prefix is the unit that declares the routine: `TableFromCsv` is in
+  `TablesText`, not `Tables`.
+- The prefix cannot tell two units of the same name apart. That is why the
+  port of base64 is called `Base64X`: FPC has a unit `Base64`.
+
+`examples/` follows the rule. The library's own units, tests and benchmarks
+from before it have not been converted.
 
 ## Structure
 

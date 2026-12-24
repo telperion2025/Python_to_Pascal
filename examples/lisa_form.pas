@@ -65,8 +65,8 @@ begin
   FUnit := 1;
   if Lisa then
   begin
-    UseLisaLook(FRoot);
-    FUnit := LisaScale(FRoot);
+    LisaLook.UseLisaLook(FRoot);
+    FUnit := LisaLook.LisaScale(FRoot);
     FDesktop := TLisaDesktop.Create(FRoot);
     FDesktop.Pack(['fill', 'both', 'expand', True]);
     FDesktop.Surface.Configure(['width', 760 * FUnit, 'height',
@@ -133,7 +133,7 @@ function TGardenLog.Field(Parent: TMisc; const Text: string;
 begin
   Result := TkTtk.TLabel.Create(Parent, ['text', Text]);
   Result.Grid(['row', Row, 'column', 0, 'sticky', 'w', 'padx',
-    TkTuple([12 * FUnit, 8 * FUnit]), 'pady', 4 * FUnit]);
+    Tkinter.TkTuple([12 * FUnit, 8 * FUnit]), 'pady', 4 * FUnit]);
 end;
 
 procedure TGardenLog.BuildForm(Parent: TMisc);
@@ -150,8 +150,8 @@ begin
   FHeight := TStringVar.Create(FRoot);
   FStatus := TStringVar.Create(FRoot);
   FWatered := TBooleanVar.Create(FRoot);
-  Wide := TkDict(['column', 1, 'sticky', 'we', 'pady', 4 * FUnit, 'padx',
-    TkTuple([0, 12 * FUnit])]);
+  Wide := Tkinter.TkDict(['column', 1, 'sticky', 'we', 'pady', 4 * FUnit,
+    'padx', Tkinter.TkTuple([0, 12 * FUnit])]);
 
   F := TkTtk.TFrame.Create(Parent);
   F.Pack(['fill', 'both', 'expand', True, 'pady', 8 * FUnit]);
@@ -159,7 +159,7 @@ begin
 
   Field(F, 'Plot', 0);
   FPlotBox := TCombobox.Create(F, ['textvariable', FPlot, 'state',
-    'readonly', 'values', TkTuple(['North 1', 'North 2', 'South 1',
+    'readonly', 'values', Tkinter.TkTuple(['North 1', 'North 2', 'South 1',
     'Greenhouse'])]);
   FPlotBox.Grid([Wide, 'row', 0]);
   Field(F, 'Crop', 1);
@@ -173,7 +173,7 @@ begin
   for Kind in Kinds do
     TkTtk.TRadiobutton.Create(Row, ['text', Kind, 'value', Kind,
       'variable', FWeather]).Pack(['side', 'left', 'padx',
-      TkTuple([0, 10 * FUnit])]);
+      Tkinter.TkTuple([0, 10 * FUnit])]);
   TkTtk.TCheckbutton.Create(F, ['text', 'Watered today', 'variable',
     FWatered]).Grid([Wide, 'row', 4]);
   Field(F, 'Notes', 5);
@@ -183,7 +183,7 @@ begin
 
   Row := TkTtk.TFrame.Create(F);
   Row.Grid(['row', 6, 'column', 0, 'columnspan', 2, 'sticky', 'e', 'padx',
-    9 * FUnit, 'pady', TkTuple([8 * FUnit, 0])]);
+    9 * FUnit, 'pady', Tkinter.TkTuple([8 * FUnit, 0])]);
   TkTtk.TButton.Create(Row, ['text', 'Clear', 'command', @Clear]).Pack(
     ['side', 'left', 'padx', 6 * FUnit]);
   TkTtk.TButton.Create(Row, ['text', 'Save', 'command', @Save, 'default',
@@ -201,15 +201,15 @@ var
   N: Integer;
 begin
   Bar := TkTtk.TScrollbar.Create(Parent, ['orient', 'vertical']);
-  FTable := TTreeview.Create(Parent, ['columns', TkTuple(['Plot', 'Crop',
-    'cm', 'Weather', 'Watered']), 'show',
-    'headings', 'yscrollcommand', @Bar.SetArgs]);
+  FTable := TTreeview.Create(Parent, ['columns', Tkinter.TkTuple(['Plot',
+    'Crop', 'cm', 'Weather', 'Watered']), 'show', 'headings',
+    'yscrollcommand', @Bar.SetArgs]);
   Bar['command'] := @FTable.YViewArgs;
   if FDesktop <> nil then
   begin
     { above the box that changes the size }
     Bar.Pack(['side', 'right', 'fill', 'y', 'pady',
-      TkTuple([0, 15 * FUnit])]);
+      Tkinter.TkTuple([0, 15 * FUnit])]);
     FTable['style'] := 'Plain.Treeview';
   end
   else
@@ -230,21 +230,21 @@ var
 begin
   if (FPlot.Get = '') or (Trim(FCrop.Get) = '') then
   begin
-    ShowWarning('Garden Log', 'A record needs a plot and a crop.',
-      ['parent', FRoot]);
+    TkMessageBox.ShowWarning('Garden Log',
+      'A record needs a plot and a crop.', ['parent', FRoot]);
     Exit;
   end;
   if not TryStrToFloat(FHeight.Get, Height, DefaultFormatSettings) or
     (Height < 0) then
   begin
-    ShowWarning('Garden Log', 'The height is not a number.', ['parent',
-      FRoot, 'detail', 'Enter it in centimeters.']);
+    TkMessageBox.ShowWarning('Garden Log', 'The height is not a number.',
+      ['parent', FRoot, 'detail', 'Enter it in centimeters.']);
     Exit;
   end;
   Watered := 'no';
   if FWatered.Get then
     Watered := 'yes';
-  FTable.See(FTable.Insert('', 'end', ['values', TkTuple([FPlot.Get,
+  FTable.See(FTable.Insert('', 'end', ['values', Tkinter.TkTuple([FPlot.Get,
     Trim(FCrop.Get), FHeight.Get, FWeather.Get, Watered])]));
   Clear;
 end;
@@ -261,8 +261,8 @@ end;
 
 procedure TGardenLog.About;
 begin
-  ShowInfo('Garden Log', 'Garden Log', ['parent', FRoot, 'detail',
-    'Written in Free Pascal with the unit Tkinter.']);
+  TkMessageBox.ShowInfo('Garden Log', 'Garden Log', ['parent', FRoot,
+    'detail', 'Written in Free Pascal with the unit Tkinter.']);
 end;
 
 procedure TGardenLog.Export;
@@ -272,8 +272,8 @@ var
   V: TTkValue;
   N: Integer;
 begin
-  Name := AskSaveAsFileName(['parent', FRoot, 'defaultextension', '.csv',
-    'initialfile', 'garden.csv']);
+  Name := TkFileDialog.AskSaveAsFileName(['parent', FRoot,
+    'defaultextension', '.csv', 'initialfile', 'garden.csv']);
   if Name = '' then
     Exit;
   Lines := TStringList.Create;
@@ -305,7 +305,8 @@ end;
 
 procedure TGardenLog.CloseForm;
 begin
-  if AskYesNo('Garden Log', 'Quit Garden Log?', ['parent', FRoot]) then
+  if TkMessageBox.AskYesNo('Garden Log', 'Quit Garden Log?',
+    ['parent', FRoot]) then
     FRoot.Quit;
 end;
 

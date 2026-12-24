@@ -1517,8 +1517,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   Lib/tkinter, so that a program has windows without Lazarus: the core,
   ttk, fonts, dialogs, ScrolledText and drag and drop, over the Tcl/Tk 8.6
   libraries of the system. 890 steps give the same Tcl commands, results
-  and errors as in CPython 3.12 on X11. Labelled usable: on Windows and
-  macOS the goldens do not apply, and nobody has tried the windows there.
+  and errors as in CPython 3.12 on X11. Labelled usable: the goldens do
+  not apply on Windows and macOS. On a Mac Andrew has confirmed that
+  examples/lisa_form.pas works; on Windows nobody has tried the windows.
 - **LisaLook** (2026-12-23): an original unit in units/extras that gives
   Tkinter programs the look of the Apple Lisa at the resolution of the
   screen, with a desktop of overlapping windows. examples/lisa_form.pas is

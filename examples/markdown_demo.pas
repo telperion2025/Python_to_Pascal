@@ -19,5 +19,5 @@ const
     '[project page](https://example.com)'; 
 
 begin
-  Write(MarkdownToHtml(Doc));
+  Write(MarkdownX.MarkdownToHtml(Doc));
 end.

@@ -13,12 +13,12 @@ uses
 
 function HelloHandler(Req: TWebRequest): TWebResponse;
 begin
-  Result := TextResponse('hello ' + Req.Param('name', 'world'));
+  Result := WebServerX.TextResponse('hello ' + Req.Param('name', 'world'));
 end;
 
 function EchoHandler(Req: TWebRequest): TWebResponse;
 begin
-  Result := TextResponse(Req.Method + ' ' + Req.BodyText);
+  Result := WebServerX.TextResponse(Req.Method + ' ' + Req.BodyText);
 end;
 
 var
@@ -45,16 +45,16 @@ begin
     Srv.Start(0);
     WriteLn('listening on ', Srv.BaseUrl);
 
-    Resp := HttpGet(Srv.BaseUrl + '/hello/world');
+    Resp := RequestsX.HttpGet(Srv.BaseUrl + '/hello/world');
     WriteLn('GET /hello/world -> ', Resp.StatusCode, ' ',
       Resp.Text);
     ExpectText(Resp, 'hello world', 'hello route');
     Resp.Free;
 
-    Opts := NewRequestOptions;
+    Opts := RequestsX.NewRequestOptions;
     Opts.HasBody := True;
     Opts.BodyText := 'payload';
-    Resp := HttpPost(Srv.BaseUrl + '/echo', Opts);
+    Resp := RequestsX.HttpPost(Srv.BaseUrl + '/echo', Opts);
     WriteLn('POST /echo -> ', Resp.StatusCode, ' ', Resp.Text);
     ExpectText(Resp, 'POST payload', 'echo route');
     Resp.Free;

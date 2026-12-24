@@ -98,6 +98,9 @@ Steps:
   error codes. Portable cores isolate exceptions to entry points. FPC veneer
   may expose richer exception/result ergonomics but cannot silently swallow
   CPython-derived core errors.
+- **Unit name first.** Call routines of the library's units as
+  `UnitName.Routine(...)` in new code, examples and documentation; see
+  `docs/STYLE.md`, "Calling library routines".
 - **Scope discipline.** Translate requested CPython functions; don't invent
   Python API. Deferred CPython functionality is a documented gap. Original
   FPC-ergonomic conveniences must be documented as additions. Never silently
