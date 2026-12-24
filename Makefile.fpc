@@ -132,6 +132,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/Ssl/Ssl \
     units/fpc/Stat/Stat \
     units/fpc/Statistics/Statistics \
+    units/fpc/StatsModels/StatsModels \
+    units/fpc/StatsModels/StatsTime \
+    units/fpc/StatsModels/TablesStats \
     units/fpc/StreamX/StreamX \
     units/fpc/StringX/StringX \
     units/fpc/Stringprep/Stringprep \
@@ -314,6 +317,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Ssl \
     -Fu./units/fpc/Stat \
     -Fu./units/fpc/Statistics \
+    -Fu./units/fpc/StatsModels \
     -Fu./units/fpc/StreamX \
     -Fu./units/fpc/StringX \
     -Fu./units/fpc/Stringprep \

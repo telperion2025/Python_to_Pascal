@@ -1,0 +1,33 @@
+One regression over all days:
+term     coef  std_err       t  p_value  lower  upper
+const   0.109    0.055   1.991    0.049  0.001  0.216
+market  1.156    0.053  21.859    0.000  1.051  1.261
+
+R squared 0.802, 120 days
+
+Beta over the last 40 days:
+  day  60: 0.77
+  day  80: 0.94
+  day 120: 1.68
+
+Augmented Dickey-Fuller test:
+  price: statistic -1.85, p 0.354, may have a unit root
+  returns: statistic -8.42, p 0.000, stationary
+
+Sales repeat every 12 months: TRUE
+They grow by 7.1 a year (p 0.0000)
+The first year, decomposed:
+sales  trend  seasonal  resid
+197.7  199.1      -2.6    1.2
+212.7  199.9      12.6    0.2
+228.0  200.6      25.8    1.6
+220.4  201.4      24.2   -5.2
+226.2  202.1      26.6   -2.6
+223.6  202.9      18.7    2.1
+209.9  203.6       4.2    2.1
+186.8  204.3     -14.9   -2.6
+178.7  205.1     -27.4    1.1
+183.2  205.8     -26.6    4.0
+182.2  206.6     -27.3    2.9
+192.4  207.4     -15.3    0.3
+
