@@ -42,10 +42,19 @@ unit ForecastArima;
       coefficients of 0, so that ArimaForecast takes them.
     - Missing values raise EForecastError; TablesTime can fill them.
 
-  The time grows fast with the length of the season: with a season of 365
-  and 800 values a single ArimaFit takes most of a minute, and AutoArima
-  makes dozens of them. Fourier terms of StatsTime as regressors are the
-  quicker way.
+  The time of ArimaFit grows fast with the length of the season: with a
+  season of 365 and 800 values it takes 6 to 45 seconds, and AutoArima fits
+  dozens of models. ArimaFitFast, and AutoArima with the option Fast, take
+  1 to 2 seconds for each. They are not from Python. The likelihood is the
+  same, but computed by the recursions of M. Morf, G. S. Sidhu and
+  T. Kailath ("Some New Algorithms for Recursive Estimation in Constant,
+  Linear, Discrete-Time Systems", 1974), which need vectors in place of
+  matrices; the search takes its slopes from both sides of a point. The
+  slow likelihood confirms the result, and takes over if rounding has
+  spoilt the fast one. For ordinary series the forecasts agree with those
+  of ArimaFit to a small part of the standard error. Where the likelihood
+  has several peaks, as for very short or exactly regular series, either
+  of them can find the higher one.
 
   Not here: standard errors of the coefficients, the methods 'CSS' and
   'ML' alone, fixed coefficients, other distributions than the normal one,
@@ -109,6 +118,8 @@ type
     { compares the models by the conditional sum of squares, which is
       faster }
     Approximation: Boolean;
+    { fits every model as ArimaFitFast does }
+    Fast: Boolean;
     AllowDrift, AllowMean: Boolean;
   end;
 
@@ -119,6 +130,11 @@ function ArimaOrder(P, D, Q: Integer; SP: Integer = 0; SD: Integer = 0;
   the drift one with a single difference; otherwise they are left out. X
   has a column for each regressor. }
 function ArimaFit(const Y: TDoubleArray; const Order: TArimaOrder;
+  IncludeMean: Boolean = True; IncludeDrift: Boolean = False;
+  const X: TStatsMatrix = nil): TArimaModel;
+{ The model of ArimaFit in a fraction of the time when the season is long.
+  The results can differ a little; see above. }
+function ArimaFitFast(const Y: TDoubleArray; const Order: TArimaOrder;
   IncludeMean: Boolean = True; IncludeDrift: Boolean = False;
   const X: TStatsMatrix = nil): TArimaModel;
 
@@ -470,9 +486,12 @@ type
     FPhi, FImpulse, FDelta: TDoubleArray;
     FPhiUsed, FDeltaUsed: TIntArray;
     FR, FD: Integer;
+    FSize: Integer;              { of the covariance: FR + FD, or FR }
     FState, FNewState, FM: TDoubleArray;
     FP, FNewP, FWork: TStatsMatrix;
     FGain: Double;
+    { Leaves the covariance of the last FD elements of the state out }
+    procedure Reduce;
     procedure PredictState;
     procedure PredictCovariance;
     { The covariance of the state with the next value, and its variance }
@@ -480,8 +499,10 @@ type
     function Observed: Double;
   public
     constructor Create(const Phi, Theta, Delta: TDoubleArray);
-    { The standardized residuals; nil when the model cannot be used }
-    function Run(const Y: TDoubleArray): TDoubleArray;
+    { The standardized residuals; nil when the model cannot be used. After
+      as many values as the differences cost, those that they subtract are
+      known and have no covariance but rounding: Fast leaves it out. }
+    function Run(const Y: TDoubleArray; Fast: Boolean): TDoubleArray;
     procedure Forecast(Mean, Variance: PDouble; Horizon: Integer);
   end;
 
@@ -492,6 +513,7 @@ begin
   FDelta := Delta;
   FD := Length(Delta);
   FR := Math.Max(Length(Phi), Length(Theta) + 1);
+  FSize := FR + FD;
   FPhiUsed := Used(Phi);
   FDeltaUsed := Used(Delta);
   FImpulse := ImpulseOf(Phi, Theta);
@@ -530,7 +552,7 @@ var
   C: Double;
   From, Target: PDouble;
 begin
-  Size := FR + FD;
+  Size := FSize;
   { T FP, row by row }
   for I := 0 to FR - 2 do
     Move(FP[I + 1][0], FWork[I][0], Size * SizeOf(Double));
@@ -543,7 +565,7 @@ begin
     for J := 0 to Size - 1 do
       Target[J] := Target[J] + C * From[J];
   end;
-  if FD > 0 then
+  if Size > FR then
   begin
     for I := FR + 1 to Size - 1 do
       Move(FP[I - 1][0], FWork[I][0], Size * SizeOf(Double));
@@ -570,7 +592,7 @@ begin
       L := FPhiUsed[K];
       Target[L] := Target[L] + FPhi[L] * From[0];
     end;
-    if FD > 0 then
+    if Size > FR then
     begin
       for J := FR + 1 to Size - 1 do
         Target[J] := From[J - 1];
@@ -591,6 +613,13 @@ var
   I, K: Integer;
   S: Double;
 begin
+  if FSize = FR then
+  begin
+    for I := 0 to FR - 1 do
+      FM[I] := FNewP[I][0];
+    FGain := FM[0];
+    Exit;
+  end;
   for I := 0 to High(FM) do
   begin
     S := FNewP[I][0];
@@ -614,7 +643,22 @@ begin
       FDeltaUsed[K]];
 end;
 
-function TFilter.Run(const Y: TDoubleArray): TDoubleArray;
+procedure TFilter.Reduce;
+var
+  I: Integer;
+begin
+  FSize := FR;
+  for I := 0 to FR + FD - 1 do
+    if I < FR then
+      FillChar(FP[I][FR], FD * SizeOf(Double), 0)
+    else
+    begin
+      FillChar(FP[I][0], Length(FP[I]) * SizeOf(Double), 0);
+      FM[I] := 0.0;
+    end;
+end;
+
+function TFilter.Run(const Y: TDoubleArray; Fast: Boolean): TDoubleArray;
 var
   Start: TStatsMatrix;
   I, J, L: Integer;
@@ -630,6 +674,8 @@ begin
     FNewP[I][I] := cDiffuse;
   for L := 0 to High(Y) do
   begin
+    if Fast and (FD > 0) and (L = FD) then
+      Reduce;
     PredictState;
     if L > 0 then
       PredictCovariance;
@@ -642,8 +688,9 @@ begin
     begin
       C := FM[I] / FGain;
       FState[I] := FNewState[I] + C * E;
-      for J := 0 to High(FState) do
-        FP[I][J] := FNewP[I][J] - C * FM[J];
+      if I < FSize then
+        for J := 0 to FSize - 1 do
+          FP[I][J] := FNewP[I][J] - C * FM[J];
     end;
   end;
 end;
@@ -743,6 +790,165 @@ begin
   Result := (Count > 0) and IsUsual(Squares) and IsUsual(SumLog);
 end;
 
+{ ---- The same likelihood, faster ---- }
+
+{ The autocovariances of an autoregressive model with errors of variance 1,
+  for the lags 0 to Last. The partial autocorrelations give them in
+  Length(Phi)^2 steps; False when the model is not stationary. }
+function AutoCovariances(const Phi: TDoubleArray; const PhiUsed: TIntArray;
+  Last: Integer; out Gamma: TDoubleArray): Boolean;
+var
+  Partials, Coefs, Old: TDoubleArray;
+  I, J: Integer;
+  C, S, Variance: Double;
+begin
+  Gamma := nil;
+  Partials := Copy(Phi);
+  if not PartialsOf(Partials, 0, Length(Partials)) then
+    Exit(False);
+  Variance := 1.0;
+  for J := 0 to High(Partials) do
+    Variance := Variance / ((1.0 - Partials[J]) * (1.0 + Partials[J]));
+  Gamma := Zeros(Last + 1);
+  Gamma[0] := Variance;
+  { Coefs has the best predictor from the last J - 1 values, and Variance
+    that of its error }
+  Coefs := Zeros(Length(Phi));
+  Old := Zeros(Length(Phi));
+  for J := 1 to Math.Min(Last, Length(Phi)) do
+  begin
+    C := Partials[J - 1];
+    S := C * Variance;
+    for I := 0 to J - 2 do
+      S := S + Coefs[I] * Gamma[J - 1 - I];
+    Gamma[J] := S;
+    if C <> 0.0 then
+    begin
+      Move(Coefs[0], Old[0], (J - 1) * SizeOf(Double));
+      for I := 0 to J - 2 do
+        Coefs[I] := Old[I] - C * Old[J - 2 - I];
+      Coefs[J - 1] := C;
+      Variance := Variance * (1.0 - C) * (1.0 + C);
+    end;
+  end;
+  for J := Length(Phi) + 1 to Last do
+    for I := 0 to High(PhiUsed) do
+      Gamma[J] := Gamma[J] + Phi[PhiUsed[I]] * Gamma[J - PhiUsed[I] - 1];
+  Result := IsUsual(Variance) and IsUsual(Gamma[0]);
+end;
+
+{ The first row of StationaryCovariance }
+function StationaryRow(const Phi, Impulse: TDoubleArray;
+  const PhiUsed: TIntArray; out Row: TDoubleArray): Boolean;
+var
+  Pure, Gamma, Psi: TDoubleArray;
+  ImpulseUsed: TIntArray;
+  R, I, J, K, L: Integer;
+begin
+  Row := nil;
+  R := Length(Impulse);
+  if not AutoCovariances(Phi, PhiUsed, Length(Phi) + R, Pure) then
+    Exit(False);
+  ImpulseUsed := Used(Impulse);
+  { the moving average of the autoregressive series }
+  Gamma := Zeros(Length(Phi) + 1);
+  for I := 0 to High(ImpulseUsed) do
+    for J := 0 to High(ImpulseUsed) do
+    begin
+      L := ImpulseUsed[I] - ImpulseUsed[J];
+      for K := 0 to High(Gamma) do
+        Gamma[K] := Gamma[K] + Impulse[ImpulseUsed[I]] *
+          Impulse[ImpulseUsed[J]] * Pure[System.Abs(K + L)];
+    end;
+  Psi := Copy(Impulse);
+  for I := 1 to R - 1 do
+    for K := 0 to High(PhiUsed) do
+      if PhiUsed[K] < I then
+        Psi[I] := Psi[I] + Phi[PhiUsed[K]] * Psi[I - PhiUsed[K] - 1];
+  Row := Zeros(R);
+  for K := 0 to High(ImpulseUsed) do
+    for I := 0 to ImpulseUsed[K] do
+      Row[I] := Row[I] + Impulse[ImpulseUsed[K]] * Psi[ImpulseUsed[K] - I];
+  for K := 0 to High(PhiUsed) do
+    for I := 0 to PhiUsed[K] do
+      Row[I] := Row[I] + Phi[PhiUsed[K]] * Gamma[PhiUsed[K] - I + 1];
+  Result := IsUsual(Row[0]) and (Row[0] > 0.0);
+end;
+
+{ X := T X, the move of the state to the next value }
+procedure Advance(var X: TDoubleArray; const Phi: TDoubleArray;
+  const PhiUsed: TIntArray);
+var
+  First: Double;
+  I: Integer;
+begin
+  First := X[0];
+  if Length(X) > 1 then
+    Move(X[1], X[0], High(X) * SizeOf(Double));
+  X[High(X)] := 0.0;
+  for I := 0 to High(PhiUsed) do
+    X[PhiUsed[I]] := X[PhiUsed[I]] + Phi[PhiUsed[I]] * First;
+end;
+
+{ Likelihood by the recursions of Morf, Sidhu and Kailath, named after
+  Chandrasekhar. When the filter starts from the stationary covariance, P
+  changes from step to step by Scale * Change * Change', so that vectors
+  take the place of the matrix. Gain is T P Z'. False also when rounding
+  spoils the result. }
+function FastLikelihood(const W, Phi, Impulse: TDoubleArray; out Squares,
+  SumLog: Double; out Count: Integer): Boolean;
+var
+  State, Gain, Change: TDoubleArray;
+  PhiUsed: TIntArray;
+  I, L: Integer;
+  E, F, C, First, Scale: Double;
+begin
+  Squares := 0.0;
+  SumLog := 0.0;
+  Count := 0;
+  PhiUsed := Used(Phi);
+  if not StationaryRow(Phi, Impulse, PhiUsed, Gain) then
+    Exit(False);
+  F := Gain[0];
+  Advance(Gain, Phi, PhiUsed);
+  Change := Copy(Gain);
+  Scale := -1.0 / F;
+  State := Zeros(Length(Impulse));
+  for L := 0 to High(W) do
+  begin
+    if Math.IsNan(F) or (F <= 0.0) then
+      Exit(False);
+    E := W[L] - State[0];
+    if F < cLargeGain then
+    begin
+      Inc(Count);
+      Squares := Squares + E * E / F;
+      SumLog := SumLog + System.Ln(F);
+    end;
+    Advance(State, Phi, PhiUsed);
+    C := E / F;
+    for I := 0 to High(State) do
+      State[I] := State[I] + C * Gain[I];
+    { the next variance and gain }
+    First := Change[0];
+    C := Scale * First;
+    if C = 0.0 then
+    begin
+      Advance(Change, Phi, PhiUsed);
+      Continue;
+    end;
+    Scale := Scale + C * C / F;
+    F := F + C * First;
+    Advance(Change, Phi, PhiUsed);
+    for I := 0 to High(Gain) do
+      Gain[I] := Gain[I] + C * Change[I];
+    C := First / F;
+    for I := 0 to High(Gain) do
+      Change[I] := Change[I] - C * Gain[I];
+  end;
+  Result := (Count > 0) and IsUsual(Squares) and IsUsual(SumLog);
+end;
+
 { ---- Fitting ---- }
 
 type
@@ -756,6 +962,7 @@ type
     FW: TDoubleArray;
     FZ: TStatsMatrix;
     FArma: Integer;              { number of ARMA coefficients }
+    FFast: Boolean;
     { of the last call of CssObjective }
     FCssVariance: Double;
     { The polynomials multiplied out }
@@ -767,26 +974,34 @@ type
       TDoubleArray;
     function CssObjective(const Coefs: TDoubleArray): Double;
     function MlObjective(const Raw: TDoubleArray): Double;
+    { The likelihood is the largest here; Usual unless the first step was
+      not stationary }
+    function Maximize(const Start: TDoubleArray; Usual: Boolean): TMinimum;
     function StartValues: TDoubleArray;
-    { The filter and the criteria for the final coefficients }
-    procedure Finish(const Coefs: TDoubleArray; Value: Double;
-      Estimated: Integer; var Model: TArimaModel);
+    { The coefficients with the logarithm of their likelihood }
+    procedure SetResult(const Coefs: TDoubleArray; Value: Double;
+      var Model: TArimaModel);
   public
     constructor Create(const Y: TDoubleArray; const Order: TArimaOrder;
-      const Regressors: TStatsMatrix);
-    { 'CSS-ML'. Strict raises when the first step is not stationary. }
+      const Regressors: TStatsMatrix; Fast: Boolean = False);
+    { 'CSS-ML', but for what Finish adds. Strict raises when the first step
+      is not stationary. }
     procedure Fit(Strict: Boolean; var Model: TArimaModel);
+    { The filter with the final coefficients: the residuals, their variance
+      and the state after the last value }
+    procedure Finish(Estimated: Integer; var Model: TArimaModel);
     { 'CSS', for the comparison of models only }
     procedure FitCss(var Model: TArimaModel);
     procedure UseFixed(const Coefs: TDoubleArray; var Model: TArimaModel);
   end;
 
 constructor TArimaSearch.Create(const Y: TDoubleArray;
-  const Order: TArimaOrder; const Regressors: TStatsMatrix);
+  const Order: TArimaOrder; const Regressors: TStatsMatrix; Fast: Boolean);
 var
   J: Integer;
 begin
   inherited Create;
+  FFast := Fast;
   FY := Y;
   FOrder := Order;
   FRegressors := Regressors;
@@ -893,16 +1108,19 @@ end;
 { -log(likelihood) / N without its constant }
 function TArimaSearch.MlObjective(const Raw: TDoubleArray): Double;
 var
-  Coefs, Phi, Theta: TDoubleArray;
+  Coefs, Phi, Theta, W, Impulse: TDoubleArray;
   Squares, SumLog: Double;
   Count: Integer;
 begin
   Coefs := Copy(Raw);
   Stationary(Coefs);
   Expand(Coefs, Phi, Theta);
-  if not Likelihood(Rest(FW, Coefs, FZ), Phi, ImpulseOf(Phi, Theta),
-    Squares, SumLog, Count) then
-    Exit(MathX.Inf);
+  W := Rest(FW, Coefs, FZ);
+  Impulse := ImpulseOf(Phi, Theta);
+  if not (FFast and FastLikelihood(W, Phi, Impulse, Squares, SumLog,
+    Count)) then
+    if not Likelihood(W, Phi, Impulse, Squares, SumLog, Count) then
+      Exit(MathX.Inf);
   if Squares = 0.0 then
     Exit(-MathX.Inf);
   Result := 0.5 * (System.Ln(Squares / Count) + SumLog / Count);
@@ -927,21 +1145,27 @@ begin
     Result[FArma + J] := Coefs[J];
 end;
 
-procedure TArimaSearch.Finish(const Coefs: TDoubleArray; Value: Double;
-  Estimated: Integer; var Model: TArimaModel);
-var
-  Filter: TFilter;
-  Sum: Double;
-  I: Integer;
+procedure TArimaSearch.SetResult(const Coefs: TDoubleArray; Value: Double;
+  var Model: TArimaModel);
 begin
   Model.Coefs := Coefs;
   Expand(Coefs, Model.Phi, Model.Theta);
   Model.Delta := FDelta;
   Model.Count := Length(FY);
   Model.NObs := Length(FW);
+  Model.LogLik := -0.5 * Model.NObs * (2.0 * Value + 1.0 +
+    System.Ln(2.0 * System.Pi));
+end;
+
+procedure TArimaSearch.Finish(Estimated: Integer; var Model: TArimaModel);
+var
+  Filter: TFilter;
+  Sum: Double;
+  I: Integer;
+begin
   Filter := TFilter.Create(Model.Phi, Model.Theta, FDelta);
   try
-    Model.Resid := Filter.Run(Rest(FY, Coefs, FRegressors));
+    Model.Resid := Filter.Run(Rest(FY, Model.Coefs, FRegressors), FFast);
     if Model.Resid = nil then
       raise EForecastError.Create('the model does not fit the series');
     Model.State := Filter.FState;
@@ -960,8 +1184,6 @@ begin
     Model.Sigma2 := Sum / (Model.NObs - Estimated)
   else
     Model.Sigma2 := MathX.Inf;
-  Model.LogLik := -0.5 * Model.NObs * (2.0 * Value + 1.0 +
-    System.Ln(2.0 * System.Pi));
 end;
 
 { The criteria from -2 log(likelihood), with K parameters }
@@ -975,19 +1197,41 @@ begin
     Model.Aicc := MathX.Inf;
 end;
 
-procedure TArimaSearch.Fit(Strict: Boolean; var Model: TArimaModel);
+function TArimaSearch.Maximize(const Start: TDoubleArray; Usual: Boolean):
+  TMinimum;
 var
-  Start: TDoubleArray;
-  Best, Other: TMinimum;
-  Usual: Boolean;
+  Other: TMinimum;
 begin
-  Start := StartValues;
   if Length(Start) = 0 then
   begin
-    Best.X := nil;
-    Best.Value := MlObjective(nil);
-  end
-  else
+    Result := Default(TMinimum);
+    Result.Value := MlObjective(nil);
+    Exit;
+  end;
+  Result := ForecastOptim.Bfgs(@MlObjective, Start, cTolerance,
+    cMaxIterations, FFast);
+  if Usual then
+    Exit;
+  Other := ForecastOptim.Bfgs(@MlObjective, StartValues, cTolerance,
+    cMaxIterations, FFast);
+  if Other.Value < Result.Value then
+    Result := Other;
+end;
+
+procedure TArimaSearch.Fit(Strict: Boolean; var Model: TArimaModel);
+const
+  { a larger difference between the two likelihoods means that rounding has
+    spoilt the fast one }
+  cAgree = 1e-8;
+var
+  Start: TDoubleArray;
+  Best: TMinimum;
+  Usual: Boolean;
+  Slow: Double;
+begin
+  Start := StartValues;
+  Usual := True;
+  if Length(Start) > 0 then
   begin
     Best := ForecastOptim.Bfgs(@CssObjective, Start, cTolerance,
       cMaxIterations);
@@ -998,21 +1242,25 @@ begin
       Usual := False;
     if Strict and not Usual then
       raise EForecastError.Create('the model is not stationary');
-    Best := ForecastOptim.Bfgs(@MlObjective, Start, cTolerance,
-      cMaxIterations);
-    if not Usual then
-    begin
-      Other := ForecastOptim.Bfgs(@MlObjective, StartValues, cTolerance,
-        cMaxIterations);
-      if Other.Value < Best.Value then
-        Best := Other;
-    end;
-    Stationary(Best.X);
+  end;
+  Best := Maximize(Start, Usual);
+  if FFast then
+  begin
+    FFast := False;
+    Slow := MlObjective(Best.X);
+    if IsUsual(Slow) and (System.Abs(Slow - Best.Value) <= cAgree) then
+      Best.Value := Slow
+    else if IsUsual(Slow) then
+      Best := Maximize(Best.X, True)
+    else
+      Best := Maximize(Start, Usual);
+    FFast := True;
   end;
   if Math.IsNan(Best.Value) or (Best.Value = MathX.Inf) then
     raise EForecastError.Create('the likelihood of the model does not ' +
       'exist');
-  Finish(Best.X, Best.Value, Length(Best.X), Model);
+  Stationary(Best.X);
+  SetResult(Best.X, Best.Value, Model);
   SetCriteria(Model, -2.0 * Model.LogLik, Length(Best.X) + 1);
 end;
 
@@ -1038,7 +1286,8 @@ end;
 procedure TArimaSearch.UseFixed(const Coefs: TDoubleArray;
   var Model: TArimaModel);
 begin
-  Finish(Coefs, 0.0, 0, Model);
+  SetResult(Coefs, 0.0, Model);
+  Finish(0, Model);
   Model.LogLik := MathX.NaN;
   Model.Aic := MathX.NaN;
   Model.Aicc := MathX.NaN;
@@ -1133,8 +1382,10 @@ end;
 type
   TFitMode = (fmFull, fmStrict, fmCss);
 
+{ The model without what FinishModel adds }
 function FitModel(const Y: TDoubleArray; const Order: TArimaOrder;
-  Constant: Boolean; const X: TStatsMatrix; Mode: TFitMode): TArimaModel;
+  Constant: Boolean; const X: TStatsMatrix; Mode: TFitMode; Fast: Boolean):
+  TArimaModel;
 var
   Search: TArimaSearch;
 begin
@@ -1143,12 +1394,26 @@ begin
   Result.HasMean := Constant and (Order.D + Order.SD = 0);
   Result.HasDrift := Constant and (Order.D + Order.SD = 1);
   Search := TArimaSearch.Create(Y, Order,
-    AllRegressors(Result, Length(Y), X));
+    AllRegressors(Result, Length(Y), X), Fast);
   try
     if Mode = fmCss then
       Search.FitCss(Result)
     else
       Search.Fit(Mode = fmStrict, Result);
+  finally
+    Search.Free;
+  end;
+end;
+
+procedure FinishModel(const Y: TDoubleArray; const X: TStatsMatrix;
+  Fast: Boolean; var Model: TArimaModel);
+var
+  Search: TArimaSearch;
+begin
+  Search := TArimaSearch.Create(Y, Model.Order,
+    AllRegressors(Model, Length(Y), X), Fast);
+  try
+    Search.Finish(Length(Model.Coefs), Model);
   finally
     Search.Free;
   end;
@@ -1179,9 +1444,9 @@ begin
   end;
 end;
 
-function ArimaFit(const Y: TDoubleArray; const Order: TArimaOrder;
-  IncludeMean, IncludeDrift: Boolean; const X: TStatsMatrix): TArimaModel;
-  { entry point }
+function FitOrder(const Y: TDoubleArray; const Order: TArimaOrder;
+  IncludeMean, IncludeDrift: Boolean; const X: TStatsMatrix;
+  Fast: Boolean): TArimaModel;
 var
   Mask: TFPUExceptionMask;
   Constant: Boolean;
@@ -1196,11 +1461,26 @@ begin
     Exit(FixedModel(Y, ArimaOrder(0, 0, 0), True, Y[0], X));
   Mask := Math.SetExceptionMask(cAllExceptions);
   try
-    Result := FitModel(Y, Order, Constant, X, fmFull);
+    Result := FitModel(Y, Order, Constant, X, fmFull, Fast);
+    FinishModel(Y, X, Fast, Result);
   finally
     Math.ClearExceptions(False);
     Math.SetExceptionMask(Mask);
   end;
+end;
+
+function ArimaFit(const Y: TDoubleArray; const Order: TArimaOrder;
+  IncludeMean, IncludeDrift: Boolean; const X: TStatsMatrix): TArimaModel;
+  { entry point }
+begin
+  Result := FitOrder(Y, Order, IncludeMean, IncludeDrift, X, False);
+end;
+
+function ArimaFitFast(const Y: TDoubleArray; const Order: TArimaOrder;
+  IncludeMean, IncludeDrift: Boolean; const X: TStatsMatrix): TArimaModel;
+  { entry point }
+begin
+  Result := FitOrder(Y, Order, IncludeMean, IncludeDrift, X, True);
 end;
 
 function ArimaName(const Model: TArimaModel): string;
@@ -1419,7 +1699,8 @@ begin
   Result := MathX.Inf;
   try
     Model := FitModel(FY, ArimaOrder(C.P, FOptions.D, C.Q, C.SP,
-      FOptions.SD, C.SQ, FOptions.Period), C.Constant, FX, Mode);
+      FOptions.SD, C.SQ, FOptions.Period), C.Constant, FX, Mode,
+      FOptions.Fast);
   except
     on EForecastError do
       Exit;
@@ -1439,6 +1720,15 @@ begin
   end;
   if Math.IsNan(Result) then
     Result := MathX.Inf;
+  { the rest is only needed for the best }
+  if Css or (Result >= FBestValue) then
+    Exit;
+  try
+    FinishModel(FY, FX, FOptions.Fast, Model);
+  except
+    on EForecastError do
+      Result := MathX.Inf;
+  end;
 end;
 
 function TOrderSearch.TryModel(P, Q, SP, SQ: Integer; Constant: Boolean):
