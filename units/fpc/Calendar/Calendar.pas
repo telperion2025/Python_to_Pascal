@@ -279,6 +279,7 @@ const
 function FloorDiv(A, B: Integer): Integer;
 begin
   Result := A div B;
+  { div cuts towards zero, Python rounds down }
   if ((A mod B) <> 0) and ((A < 0) <> (B < 0)) then
     Dec(Result);
 end;
@@ -312,6 +313,8 @@ begin
   if Length(S) >= Width then
     Exit(S);
   Marg := Width - Length(S);
+  { an odd space goes to the left only when the width is odd too, as in Python
+    }
   Left := Marg div 2 + (Marg and Width and 1);
   Result := StringOfChar(' ', Left) + S + StringOfChar(' ', Marg - Left);
 end;
@@ -330,6 +333,7 @@ end;
 { s[:n] }
 function SliceTo(const S: string; N: Integer): string;
 begin
+  { a negative length counts from the end }
   if N < 0 then
     N := MaxInt2(0, Length(S) + N);
   Result := Copy(S, 1, N);
@@ -347,6 +351,7 @@ end;
 { Python list indexing of a table of Count entries. }
 function ListIndex(I, Count: Integer): Integer;
 begin
+  { -1 is the last entry }
   if I < 0 then
     Result := I + Count
   else
@@ -399,20 +404,26 @@ var
   Era, Yoe, Doy, Doe, Mp: Int64;
   YY: Int64;
 begin
+  { let the year begin in March, so that the leap day is its last day }
   YY := Y;
   if M <= 2 then
     Dec(YY);
+  { a period of 400 years always has the same number of days }
   if YY >= 0 then
     Era := YY div 400
   else
     Era := (YY - 399) div 400;
   Yoe := YY - Era * 400;
+  { the month counted from March }
   if M > 2 then
     Mp := M - 3
   else
     Mp := M + 9;
+  { the days before the month: 153 days in every five months }
   Doy := (153 * Mp + 2) div 5 + D - 1;
+  { the day in the period, with the leap days }
   Doe := Yoe * 365 + Yoe div 4 - Yoe div 100 + Doy;
+  { the period has 146,097 days; 719,468 days lie before 1970-01-01 }
   Result := Era * 146097 + Doe - 719468;
 end;
 
@@ -443,8 +454,11 @@ end;
 
 function LeapDays(Y1, Y2: Integer): Integer;
 begin
+  { both years do not count themselves }
   Dec(Y1);
   Dec(Y2);
+  { the years that can be divided by 4, without those by 100, and with those
+    by 400 }
   Result := (FloorDiv(Y2, 4) - FloorDiv(Y1, 4)) -
     (FloorDiv(Y2, 100) - FloorDiv(Y1, 100)) +
     (FloorDiv(Y2, 400) - FloorDiv(Y1, 400));
@@ -452,6 +466,7 @@ end;
 
 function CalendarWeekday(Year, Month, Day: Integer): Integer;
 begin
+  { the calendar repeats after 400 years, so take a year that is allowed }
   if not ((1 <= Year) and (Year <= 9999)) then
     Year := 2000 + FloorMod(Year, 400);
   CheckDate(Year, Month, Day);
@@ -539,6 +554,8 @@ var
   Days: TMonthDate3Array;
   I: Integer;
 begin
+  { the days of the neighbour months in the first and last week are real dates
+    here }
   Days := IterMonthDays3(Year, Month);
   Result := nil;
   SetLength(Result, Length(Days));
@@ -552,6 +569,7 @@ var
   DaysBefore, DaysAfter, I: Integer;
 begin
   MR := MonthRange(Year, Month);
+  { the fields before the first and after the last day fill whole weeks }
   DaysBefore := FloorMod(MR.FirstWeekday - FirstWeekday, 7);
   DaysAfter := FloorMod(FirstWeekday - MR.FirstWeekday - MR.NumDays, 7);
   Result := nil;
@@ -560,6 +578,7 @@ begin
     if (I >= DaysBefore) and (I < DaysBefore + MR.NumDays) then
       Result[I] := I - DaysBefore + 1
     else
+      { 0 stands for a day of another month }
       Result[I] := 0;
 end;
 
@@ -598,6 +617,7 @@ begin
   DaysAfter := FloorMod(FirstWeekday - MR.FirstWeekday - MR.NumDays, 7);
   Days := nil;
   SetLength(Days, DaysBefore + MR.NumDays + DaysAfter);
+  { the last days of the month before }
   N := 0;
   PrevMonth(Year, Month, Y, M);
   EndDay := MonthLen(Y, M) + 1;
@@ -605,6 +625,7 @@ begin
     Yield(Y, M, D);
   for D := 1 to MR.NumDays do
     Yield(Year, Month, D);
+  { the first days of the month after }
   NextMonth(Year, Month, Y, M);
   for D := 1 to DaysAfter do
     Yield(Y, M, D);
@@ -636,6 +657,7 @@ begin
   Dates := IterMonthDates(Year, Month);
   Result := nil;
   SetLength(Result, Length(Dates) div 7);
+  { a week for each row }
   for I := 0 to High(Result) do
     Result[I] := Copy(Dates, 7 * I, 7);
 end;
@@ -673,6 +695,7 @@ begin
   if Width < 0 then
     Result := 0
   else
+    { round up: the last row may be shorter }
     Result := (12 + Width - 1) div Width;
 end;
 
@@ -681,6 +704,7 @@ var
   Months: array[1..12] of TDateMatrix;
   M, R: Integer;
 begin
+  { all twelve months first, then put into rows }
   for M := JANUARY to DECEMBER do
     Months[M] := MonthDatesCalendar(Year, M);
   Result := nil;
@@ -739,6 +763,7 @@ function TTextCalendar.FormatDay(Day, Weekday, Width: Integer): string;
 var
   S: string;
 begin
+  { a day of another month stays empty }
   if Day = 0 then
     S := ''
   else
@@ -764,6 +789,7 @@ function TTextCalendar.FormatWeekday(Day, Width: Integer): string;
 var
   Name: string;
 begin
+  { the long name only fits from 9 characters on }
   if Width >= 9 then
     Name := DayName(Day)
   else
@@ -808,8 +834,10 @@ var
   Weeks: TDay2Matrix;
   I: Integer;
 begin
+  { the smallest width and line distance that can be read }
   W := MaxInt2(2, W);
   L := MaxInt2(1, L);
+  { seven columns with a space between them }
   Result := FormatMonthName(TheYear, TheMonth, 7 * (W + 1) - 1);
   Result := RStripStr(Result);
   Result := Result + Newlines(L);
@@ -831,6 +859,7 @@ var
   Cols: TStringArray;
   Row: TMonthRow;
 begin
+  { the smallest values that can be read }
   W := MaxInt2(2, W);
   L := MaxInt2(1, L);
   C := MaxInt2(2, C);
@@ -843,15 +872,18 @@ begin
   for I := 0 to High(Rows) do
   begin
     Row := Rows[I];
+    { numbers of the first and last month }
     { months in this row }
     First := M * I + 1;
     Last := MinInt(M * (I + 1) + 1, 13) - 1;
     Result := Result + Newlines(L);
     Cols := nil;
     for K := First to Last do
+      { the year is in the headline, so the name is enough }
       Cols := Concat(Cols, [FormatMonthName(TheYear, K, ColWidth, False)]);
     Result := Result + RStripStr(FormatString(Cols, ColWidth, C));
     Result := Result + Newlines(L);
+    { the days of the week over each month }
     Cols := nil;
     for K := First to Last do
       Cols := Concat(Cols, [Header]);
@@ -865,6 +897,7 @@ begin
     begin
       Cols := nil;
       for K := 0 to High(Row) do
+        { this month has fewer weeks: an empty column }
         if J >= Length(Row[K]) then
           Cols := Concat(Cols, [''])
         else
@@ -890,6 +923,7 @@ var
   I: Integer;
 begin
   inherited Create(AFirstWeekday);
+  { the days of the week are also the names of the CSS classes }
   for I := 0 to 6 do
   begin
     CssClasses[I] := Classes[I];
@@ -984,6 +1018,7 @@ function THTMLCalendar.FormatYear(TheYear, Width: Integer): string;
 var
   I, M: Integer;
 begin
+  { at least one month in a row }
   Width := MaxInt2(Width, 1);
   Result := Format(
     '<table border="0" cellpadding="0" cellspacing="0" class="%s">',
@@ -996,6 +1031,7 @@ begin
   begin
     { months in this row }
     Result := Result + '<tr>';
+    { the last row may be shorter }
     for M := I to MinInt(I + Width, 13) - 1 do
     begin
       Result := Result + '<td>';
@@ -1017,6 +1053,7 @@ var
   B: Byte;
 begin
   Norm := LowerCase(StringReplace(Encoding, '_', '-', [rfReplaceAll]));
+  { the largest character that the encoding knows }
   if (Norm = 'utf-8') or (Norm = 'utf8') or (Norm = 'u8') then
     Limit := $10FFFF
   else if (Norm = 'ascii') or (Norm = 'us-ascii') or (Norm = '646') then
@@ -1028,9 +1065,11 @@ begin
   else
     raise ECalendarLookupError.Create('unknown encoding: ' + Encoding);
   if Limit = $10FFFF then
+    { UTF-8 text needs no change }
     Exit(RawByteString(S));
   Result := '';
   I := 1;
+  { read one UTF-8 character at a time }
   while I <= Length(S) do
   begin
     B := Ord(S[I]);
@@ -1041,6 +1080,7 @@ begin
     end
     else
     begin
+      { the first byte tells how many follow and holds the first bits }
       if (B and $E0) = $C0 then
       begin
         N := 2;
@@ -1056,12 +1096,14 @@ begin
         N := 4;
         CP := B and $07;
       end;
+      { six more bits from each of the others }
       for K := I + 1 to MinInt(I + N - 1, Length(S)) do
         CP := (CP shl 6) or (Ord(S[K]) and $3F);
     end;
     if CP <= Limit then
       Result := Result + Chr(CP)
     else
+      { a number in place of a character that the encoding does not know }
       Result := Result + '&#' + IntToStr(CP) + ';';
     Inc(I, N);
   end;
@@ -1098,6 +1140,7 @@ end;
 { ---- module level interface ----------------------------------------- }
 
 var
+  { the calendar behind the plain functions; its first weekday can be set }
   C: TTextCalendar;
 
 function FirstWeekday: Integer;
@@ -1144,6 +1187,7 @@ end;
 
 function FormatYear(TheYear, W, L, C, M: Integer): string;
 begin
+  { the parameter C hides the variable C, so the unit name is needed }
   Result := Calendar.C.FormatYear(TheYear, W, L, C, M);
 end;
 
@@ -1182,6 +1226,7 @@ var
 begin
   CheckDate(Year, Month, 1);
   { date(year, month, 1).toordinal() - _EPOCH_ORD + day - 1 }
+  { the day may lie outside the month, as in Python }
   Days := DaysFromCivil(Year, Month, 1) + Day - 1;
   Hours := Days * 24 + Hour;
   Minutes := Hours * 60 + Minute;
