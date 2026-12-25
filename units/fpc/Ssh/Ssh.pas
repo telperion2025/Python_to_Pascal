@@ -147,6 +147,8 @@ type
     { the name of the signal that ended the command, or '' }
     property ExitSignal: string read FSignal;
     property Closed: Boolean read FCloseIn;
+    { the other side sends no more; there may still be data to take }
+    property EofReceived: Boolean read FEofIn;
     { for each wait of this channel }
     property Timeout: Double read FTimeout write FTimeout;
     property Transport: TSshTransport read FTransport;
