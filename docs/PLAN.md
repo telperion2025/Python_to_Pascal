@@ -251,9 +251,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   TablesPortfolio): chapters 5 and 7 to 9 of the same book, checked
   against zipline-reloaded 3.2.1, alphalens-reloaded 0.5.1,
   pyfolio-reloaded 0.10.3, exchange_calendars 4.13.4, scikit-learn 1.10.0
-  and statsmodels 0.15.0. Next: a simulated account in place of a broker,
-  options, charts and storage in databases; live trading is out of
-  scope.
+  and statsmodels 0.15.0. **The rest of the book added
+  2026-12-25**: Options with TablesOptions (vollib 1.0.11, QuantLib
+  1.44.1), PaperTrading with RelativeValue and TradeStore in place of a
+  broker, TablesSql with TablesSqlDb (SQLite, PostgreSQL), Charts with
+  ChartData. Left out: downloads from OpenBB, Nasdaq Data Link and
+  ThetaData, the connection to Interactive Brokers, text messages through
+  Twilio, HDF5 files and ArcticDB.
   **The six remaining Python books, begun 2026-12-25** (design patterns,
   cookbook, algorithmic thinking, data cleaning, Tkinter, object-oriented
   programming): UnitTest with Mock, QueueX and Bz2X first.
