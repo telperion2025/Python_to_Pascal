@@ -229,6 +229,7 @@ function ExcelDialect: TDialect;
 begin
   Result.Delimiter := ',';
   Result.QuoteChar := '"';
+  { #0 means that there is none }
   Result.EscapeChar := #0;
   Result.DoubleQuote := True;
   Result.SkipInitialSpace := False;
@@ -257,6 +258,7 @@ end;
 
 procedure AppendDialect(const Name: string; D: TDialect);
 begin
+  { a new dialect goes to the end }
   SetLength(RegistryNames, Length(RegistryNames) + 1);
   SetLength(RegistryDialects, Length(RegistryDialects) + 1);
   RegistryNames[High(RegistryNames)] := Name;
@@ -281,6 +283,7 @@ var
 begin
   ValidateDialect(D);  { register_dialect builds the Dialect first }
   EnsureRegistered;
+  { a dialect with the same name is replaced }
   for I := 0 to High(RegistryNames) do
     if RegistryNames[I] = Name then
     begin
@@ -315,6 +318,7 @@ begin
   for I := 0 to High(RegistryNames) do
     if RegistryNames[I] = Name then
     begin
+      { close the gap }
       for J := I + 1 to High(RegistryNames) do
       begin
         RegistryNames[J - 1] := RegistryNames[J];
@@ -332,6 +336,7 @@ var
   I: Integer;
 begin
   EnsureRegistered;
+  { a copy, so the caller can not change the list }
   Result := nil;
   SetLength(Result, Length(RegistryNames));
   for I := 0 to High(RegistryNames) do
@@ -367,8 +372,10 @@ begin
   begin
     if (Input[I] = #10) or (Input[I] = #13) then
     begin
+      { a return and a line feed end one line together }
       if (Input[I] = #13) and (I < Length(Input)) and (Input[I + 1] = #10) then
         Inc(I);
+      { the line keeps its end, as the reader looks at it }
       SetLength(Result, N + 1);
       Result[N] := Copy(Input, Start, I - Start + 1);
       Inc(N);
@@ -376,6 +383,7 @@ begin
     end;
     Inc(I);
   end;
+  { the last line may have no end }
   if Start <= Length(Input) then
   begin
     SetLength(Result, N + 1);
@@ -387,6 +395,7 @@ constructor TCsvReader.Create(const Input: string; const D: TDialect);
 begin
   inherited Create;
   ValidateDialect(D);  { csv.reader builds its Dialect first }
+  { no line has been read yet }
   FDialect := D;
   FLines := SplitCsvLines(Input);
   FNext := 0;
@@ -404,6 +413,7 @@ begin
   FLines := nil;
   SetLength(FLines, Length(Lines));
   for I := 0 to High(Lines) do
+    { taken as they are: each string is one line for the reader }
     FLines[I] := Lines[I];
   FNext := 0;
   FLineNum := 0;
@@ -414,6 +424,7 @@ var
   N: Integer;
 begin
   N := Length(FFields);
+  { the field goes to the row, and all is set back for the next one }
   SetLength(FFields, N + 1);
   FFields[N].Text := FField;
   FFields[N].Numeric := FNumericField;
@@ -426,6 +437,7 @@ end;
 
 procedure TCsvReader.AddChar(const C: string);
 begin
+  { the limit counts characters, not bytes }
   if FFieldLen >= FieldSizeLimitValue then
     raise ECsvError.Create(Format('field larger than field limit (%d)',
       [FieldSizeLimitValue]));
@@ -443,6 +455,7 @@ begin
     Ch := #0
   else
     Ch := C[1];
+  { the end of the line itself, as text }
   IsCrLf := (not IsEol) and ((C = #10) or (C = #13));
   case FState of
     cpStartRecord, cpStartField:
@@ -459,6 +472,7 @@ begin
           FState := cpStartField;
         end;
         if IsCrLf or IsEol then
+        { a line that ends right here still has an empty field }
         begin
           SaveField;
           if IsEol then
@@ -474,6 +488,7 @@ begin
         end
         else if (FDialect.EscapeChar <> #0) and (C = FDialect.EscapeChar) then
         begin
+          { with this style, a field without quotes is a number }
           if FDialect.Quoting = QUOTE_NONNUMERIC then
             FNumericField := True;
           FState := cpEscapedChar;
@@ -494,6 +509,8 @@ begin
       begin
         if IsCrLf then
         begin
+          { the line break belongs to the field, which goes on in the next
+            line }
           AddChar(C);
           FState := cpAfterEscapedCrnl;
           Exit;
@@ -506,6 +523,7 @@ begin
       end;
     cpAfterEscapedCrnl, cpInField:
       begin
+        { the field goes on in the next line }
         if (FState = cpAfterEscapedCrnl) and IsEol then
           Exit;
         { the fall-through keeps AFTER_ESCAPED_CRNL until a transition
@@ -530,6 +548,7 @@ begin
       end;
     cpInQuotedField:
       begin
+        { no change of state, so the reader fetches one more line }
         if IsEol then
           { a quoted field continues on the next line }
         else if (FDialect.EscapeChar <> #0) and (C = FDialect.EscapeChar) then
@@ -537,9 +556,11 @@ begin
         else if (FDialect.QuoteChar <> #0) and (C = FDialect.QuoteChar) and
           (FDialect.Quoting <> QUOTE_NONE) then
         begin
+          { a quote may end the field or be the first of two }
           if FDialect.DoubleQuote then
             FState := cpQuoteInQuotedField
           else
+            { the quote ends the field; what follows is added without quotes }
             FState := cpInField;
         end
         else
@@ -555,6 +576,7 @@ begin
       end;
     cpQuoteInQuotedField:
       begin
+        { two quotes in a row stand for one }
         if (FDialect.Quoting <> QUOTE_NONE) and (not IsEol) and
           (FDialect.QuoteChar <> #0) and (C = FDialect.QuoteChar) then
         begin
@@ -574,6 +596,7 @@ begin
           else
             FState := cpEatCrnl;
         end
+        { text behind the closing quote is an error only in strict style }
         else if not FDialect.Strict then
         begin
           AddChar(C);
@@ -585,15 +608,18 @@ begin
       end;
     cpEatCrnl:
       begin
+        { the rest of the line end }
         if IsCrLf then
           { stay }
         else if IsEol then
           FState := cpStartRecord
         else
+          { anything behind a lone return is an error }
           raise ECsvError.Create('new-line character seen in unquoted ' +
             'field - do you need to open the file with newline=''''?');
       end;
   end;
+  { no effect; it uses the variable }
   if Ch = #0 then ;
 end;
 
@@ -614,6 +640,7 @@ begin
     if FNext > High(FLines) then
     begin
       { end of input }
+      { the text ends within a field }
       if (FFieldLen <> 0) or (FState = cpInQuotedField) then
       begin
         if FDialect.Strict then
@@ -640,6 +667,7 @@ begin
       Inc(I, K);
     end;
     ProcessChar('', True);
+  { a row may take several lines when a field holds line breaks }
   until FState = cpStartRecord;
   Fields := FFields;
   FFields := nil;
@@ -671,6 +699,7 @@ begin
     Exit;
   SetLength(Row, Length(F));
   for I := 0 to High(F) do
+    { only with the style that turns unquoted fields into numbers }
     if F[I].Numeric then
       Row[I] := JsonNumber(PyFloatFromStr(F[I].Text))  { PyNumber_Float }
     else
@@ -718,6 +747,7 @@ end;
 procedure ParseCsvNamed(const Input: string; const DialectName: string;
   out Rows: TStringsArray);
 begin
+  { an unknown name raises here }
   ParseCsv(Input, GetDialect(DialectName), Rows);
 end;
 
@@ -751,11 +781,13 @@ begin
   if B in [9..13, 28..32] then
     Exit(True);
   Result := False;
+  { U+0085 and U+00A0 }
   if (B = $C2) and (I < Length(S)) and (Ord(S[I + 1]) in [$85, $A0]) then
   begin
     Len := 2;
     Exit(True);
   end;
+  { U+1680 }
   if (B = $E1) and (Copy(S, I, 3) = #$E1#$9A#$80) then
   begin
     Len := 3;
@@ -764,17 +796,21 @@ begin
   if (B = $E2) and (I + 2 <= Length(S)) then
   begin
     Len := 3;
+    { U+2000 to U+200A, U+2028, U+2029 and U+202F }
     if (Ord(S[I + 1]) = $80) and
       ((Ord(S[I + 2]) in [$80..$8A, $A8, $A9, $AF])) then
       Exit(True);
+    { U+205F }
     if (Ord(S[I + 1]) = $81) and (Ord(S[I + 2]) = $9F) then
       Exit(True);
   end;
+  { U+3000 }
   if (B = $E3) and (Copy(S, I, 3) = #$E3#$80#$80) then
   begin
     Len := 3;
     Exit(True);
   end;
+  { no white space }
   Len := 1;
 end;
 
@@ -784,6 +820,7 @@ var
   Q: Char;
   B: Byte;
 begin
+  { Python prefers single quotes, unless only they are in the text }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"'
   else
@@ -802,6 +839,7 @@ begin
       Result := Result + '\r'
     else if B = 9 then
       Result := Result + '\t'
+    { other control characters as \xNN }
     else if (B < 32) or (B = 127) then
       Result := Result + '\x' + LowerCase(IntToHex(B, 2))
     else
@@ -835,6 +873,7 @@ var
         Digits := Digits + T[P];
         Inc(P);
       end
+      { an underscore only between two digits }
       else if (T[P] = '_') and (P < Length(T)) and (T[P + 1] in ['0'..'9']) then
         Inc(P)
       else
@@ -856,6 +895,7 @@ begin
     L := J;
     while (L > I) and ((Ord(S[L]) and $C0) = $80) do
       Dec(L);
+    { the whole character has to be one of white space }
     if IsPyFloatSpace(S, L, SpaceLen) and (L + SpaceLen - 1 = J) then
       J := L - 1
     else
@@ -867,12 +907,14 @@ begin
   Low := LowerCase(T);
   Neg := False;
   I := 1;
+  { the sign is kept apart and applied at the end }
   if (Low[1] = '+') or (Low[1] = '-') then
   begin
     Neg := Low[1] = '-';
     I := 2;
   end;
   Low := Copy(Low, I, MaxInt);
+  { the special names in any case }
   if (Low = 'inf') or (Low = 'infinity') then
   begin
     if Neg then
@@ -916,9 +958,11 @@ begin
   end;
   if J <= Length(T) then
     Fail;
+  { PythonFloatParse wants a digit on both sides of the point }
   if Digits[1] = '.' then
     Digits := '0' + Digits;
   I := Pos('.', Digits);
+  { PythonFloatParse wants a digit on both sides of the point }
   if (I > 0) and ((I = Length(Digits)) or not (Digits[I + 1] in ['0'..'9'])) then
     Insert('0', Digits, I + 1);
   Result := PythonFloatParse(Digits);
@@ -986,31 +1030,37 @@ begin
   while I <= Length(Field) do
   begin
     K := 1;
+    { the first byte tells the length of the UTF-8 character }
     if Ord(Field[I]) >= $F0 then K := 4
     else if Ord(Field[I]) >= $E0 then K := 3
     else if Ord(Field[I]) >= $C0 then K := 2;
     C := Copy(Field, I, K);
     Inc(I, K);
     WantEscape := False;
+    { characters that can not stand in a plain field }
     Special := (C = D.Delimiter) or
       ((D.EscapeChar <> #0) and (C = D.EscapeChar)) or
       ((D.QuoteChar <> #0) and (C = D.QuoteChar)) or
       (C = #10) or (C = #13) or InLineterminator(D, C);
     if Special then
     begin
+      { no quotes at all, so there is only the escape character }
       if D.Quoting = QUOTE_NONE then
         WantEscape := True
       else
       begin
         if (D.QuoteChar <> #0) and (C = D.QuoteChar) then
         begin
+          { a quote inside is written twice }
           if D.DoubleQuote then
             Body := Body + D.QuoteChar
           else
             WantEscape := True;
         end
+        { the escape character itself needs one as well }
         else if (D.EscapeChar <> #0) and (C = D.EscapeChar) then
           WantEscape := True;
+        { quotes around the field do for the rest }
         if not WantEscape then
           Quoted := True;
       end;
@@ -1023,6 +1073,7 @@ begin
     end;
     Body := Body + C;
   end;
+  { decided only now, after the whole field was looked at }
   if Quoted then
     Rec := Rec + D.QuoteChar + Body + D.QuoteChar
   else
@@ -1032,6 +1083,7 @@ end;
 procedure JoinAppend(const D: TDialect; var Rec: string;
   var NumFields: Integer; const F: TCsvField; Quoted: Boolean);
 begin
+  { the reader would skip an empty field together with the space }
   if (F.Text = '') and (D.Delimiter = ' ') and D.SkipInitialSpace then
   begin
     if (D.Quoting = QUOTE_NONE) or ((F.Kind = cfNone) and
@@ -1058,6 +1110,7 @@ begin
   NullField := False;
   for I := 0 to High(Fields) do
   begin
+    { the style decides first; the characters may still ask for quotes }
     case D.Quoting of
       QUOTE_NONNUMERIC: Quoted := Fields[I].Kind <> cfNumber;
       QUOTE_ALL: Quoted := True;
@@ -1069,11 +1122,13 @@ begin
     NullField := (Fields[I].Kind = cfNone);
     JoinAppend(D, Rec, NumFields, Fields[I], Quoted);
   end;
+  { a single empty field would look like an empty row }
   if (NumFields > 0) and (Rec = '') then
   begin
     if (D.Quoting = QUOTE_NONE) or (NullField and
       ((D.Quoting = QUOTE_STRINGS) or (D.Quoting = QUOTE_NOTNULL))) then
       raise ECsvError.Create('single empty field record must be quoted');
+    { write it again, this time with quotes }
     Dec(NumFields);
     Empty.Kind := cfNone;
     Empty.Text := '';
@@ -1092,6 +1147,7 @@ begin
   Result := '';
   for R := 0 to High(Rows) do
   begin
+    { Python's writer sees strings only here }
     SetLength(F, Length(Rows[R]));
     for I := 0 to High(Rows[R]) do
       F[I] := CsvStrField(Rows[R][I]);
@@ -1122,6 +1178,7 @@ function FormatCsvValues(const Rows: array of TJsonValue;
 var
   R: Integer;
 begin
+  { also when there are no rows to write }
   ValidateDialect(D);
   Result := '';
   for R := 0 to High(Rows) do
@@ -1132,6 +1189,7 @@ procedure ValidateDialect(const D: TDialect);
 begin
   if (D.Quoting < QUOTE_MINIMAL) or (D.Quoting > QUOTE_NOTNULL) then
     raise ECsvTypeError.Create('bad "quoting" value');
+  { without quoting the quote character is of no use }
   if (D.Quoting <> QUOTE_NONE) and (D.QuoteChar = #0) then
     raise ECsvTypeError.Create('quotechar must be set if quoting enabled');
 end;
@@ -1151,6 +1209,7 @@ begin
   Extras := nil;
   R := TCsvReader.Create(Input, D);
   try
+    { the first row holds the names }
     if not R.Next(FieldNames) then
       Exit;
     while R.Next(Row) do
@@ -1161,12 +1220,14 @@ begin
       SetLength(Rows, N + 1);
       SetLength(Extras, N + 1);
       SetLength(Rows[N], Length(FieldNames));
+      { a short row is filled with empty strings }
       for I := 0 to High(FieldNames) do
         if I <= High(Row) then
           Rows[N][I] := Row[I]
         else
           Rows[N][I] := '';
       Extras[N] := nil;
+      { what is more than the names is kept apart }
       if Length(Row) > Length(FieldNames) then
       begin
         SetLength(Extras[N], Length(Row) - Length(FieldNames));
@@ -1188,11 +1249,14 @@ var
 begin
   Result := '';
   if WriteHeader then
+    { with a list of one row }
     Result := FormatCsv([FieldNames], D);
   for R := 0 to High(Rows) do
   begin
+    { there is no name for the field }
     if Length(Rows[R]) > Length(FieldNames) then
       raise ECsvValueError.Create('dict contains fields not in fieldnames');
+    { a copy, so that the rows of the caller stay as they are }
     Row := Copy(Rows[R], 0, Length(Rows[R]));
     SetLength(Row, Length(FieldNames));
     for I := Length(Rows[R]) to High(FieldNames) do
@@ -1215,6 +1279,7 @@ procedure ObjSet(var Obj: TJsonValue; const Key: string; const V: TJsonValue);
 var
   I: Integer;
 begin
+  { a key that exists keeps its place }
   I := ObjIndex(Obj, Key);
   if I < 0 then
   begin
@@ -1243,26 +1308,31 @@ begin
     Names := FieldNames;
     if UseHeader then
     begin
+      { a text without a header has no rows either }
       if not R.Next(Raw) then
         Exit;
       Names := Raw;
     end;
     while R.NextValues(Row) do
     begin
+      { blank rows are skipped }
       if Length(Row) = 0 then
         Continue;
       { dict(zip(fieldnames, row)) }
       Obj := JsonObject(nil, []);
       for I := 0 to High(Names) do
         if I <= High(Row) then
+          { of two equal names the later value wins }
           ObjSet(Obj, Names[I], Row[I]);
       LF := Length(Names);
       LR := Length(Row);
+      { the rest of a long row goes under a name of its own }
       if LF < LR then
       begin
         Extra := JsonArray(Copy(Row, LF, LR - LF));
         ObjSet(Obj, RestKey, Extra);
       end
+      { a short row gets the replacement value }
       else if LF > LR then
         for I := LR to LF - 1 do
           ObjSet(Obj, Names[I], RestVal);
@@ -1300,6 +1370,7 @@ begin
   end;
   for R := 0 to High(Rows) do
   begin
+    { collect all unknown names for one message }
     if Action = 'raise' then
     begin
       Wrong := '';
@@ -1323,6 +1394,7 @@ begin
     SetLength(Vals, Length(FieldNames));
     for I := 0 to High(FieldNames) do
     begin
+      { a name the row does not have gets the replacement value }
       J := ObjIndex(Rows[R], FieldNames[I]);
       if J >= 0 then
         Vals[I] := Rows[R].Values[J]
@@ -1347,6 +1419,7 @@ procedure BumpCount(var A: TCharCounts; const Key: string);
 var
   I: Integer;
 begin
+  { the order of the first appearance is kept }
   for I := 0 to High(A) do
     if A[I].Key = Key then
     begin
@@ -1365,6 +1438,7 @@ var
 begin
   Best := 0;
   for I := 1 to High(A) do
+    { ">" keeps the first of equal ones }
     if A[I].Count > A[Best].Count then
       Best := I;
   Result := A[Best].Key;
@@ -1384,6 +1458,7 @@ function GroupIdx(P: TRePattern; const Name: string): Integer;
 var
   I: Integer;
 begin
+  { group 0 is the whole match and has no name }
   for I := 1 to High(P.IndexGroup) do
     if P.IndexGroup[I] = Name then
       Exit(I);
@@ -1395,6 +1470,7 @@ procedure GuessQuoteAndDelimiter(const Data, Delimiters: string;
   HasDelimiters: Boolean; out QuoteChar: string; out DoubleQuote: Boolean;
   out Delim: string; out SkipInitialSpace: Boolean);
 const
+  { a quoted field between, before, after and without delimiters }
   Patterns: array[0..3] of string = (
     '(?P<delim>[^\w\n"''])(?P<space> ?)(?P<quote>["'']).*?(?P=quote)(?P=delim)',
     '(?:^|\n)(?P<quote>["'']).*?(?P=quote)(?P<delim>[^\w\n"''])(?P<space> ?)',
@@ -1414,6 +1490,7 @@ begin
   SkipInitialSpace := False;
   Matches := nil;
   P := nil;
+  { the first pattern that finds anything decides }
   for I := 0 to High(Patterns) do
   begin
     P := ReCompile(Patterns[I], RE_DOTALL or RE_MULTILINE);
@@ -1426,11 +1503,13 @@ begin
   Quotes := nil;
   Delims := nil;
   Spaces := 0;
+  { the last pattern has no delimiter and no space }
   QIdx := GroupIdx(P, 'quote');
   DIdx := GroupIdx(P, 'delim');
   SIdx := GroupIdx(P, 'space');
   for J := 0 to High(Matches) do
   begin
+    { the matches do not include group 0, so one less }
     Key := Matches[J][QIdx - 1];
     if Key <> '' then
       BumpCount(Quotes, Key);
@@ -1441,6 +1520,7 @@ begin
       BumpCount(Delims, Key);
     if SIdx < 0 then
       Continue;
+    { only the last pattern lacks this group }
     if Matches[J][SIdx - 1] <> '' then
       Inc(Spaces);
   end;
@@ -1448,7 +1528,9 @@ begin
   if Length(Delims) > 0 then
   begin
     Delim := MaxKey(Delims);
+    { a space behind the delimiter every time }
     SkipInitialSpace := CountOf(Delims, Delim) = Spaces;
+    { most likely a single column, whose line end was taken for one }
     if Delim = #10 then
       Delim := '';
   end
@@ -1478,6 +1560,7 @@ begin
     if K = 0 then
       Break;
     Inc(Result);
+    { matches do not overlap }
     P := K + Length(Sub);
   until False;
 end;
@@ -1515,6 +1598,7 @@ var
     Q: Integer;
   begin
     for Q := 0 to High(Modes) do
+      { each character keeps the place where it first appeared }
       if Modes[Q].Ch = Ch then
       begin
         Modes[Q].Freq := F;
@@ -1529,12 +1613,14 @@ var
 
   function SkipFor(const D: string): Boolean;
   begin
+    { every delimiter is followed by a space }
     Result := CountSub(Data[0], D) = CountSub(Data[0], D + ' ');
   end;
 
   function LessEntry(const A, B: TModeEntry): Boolean;
   begin
     { (v, k) ordering: (freq, count) then the character }
+    { the frequency within a line first }
     if A.Freq <> B.Freq then Exit(A.Freq < B.Freq);
     if A.Count <> B.Count then Exit(A.Count < B.Count);
     Result := A.Ch < B.Ch;
@@ -1553,6 +1639,7 @@ begin
       Data[High(Data)] := Raw[I];
     end;
   ChunkLength := Length(Data);
+  { look at ten lines at a time }
   if ChunkLength > 10 then
     ChunkLength := 10;
   Iteration := 0;
@@ -1567,10 +1654,12 @@ begin
     begin
       if I > High(Data) then
         Break;
+      { how often is each ASCII character in this line? }
       for C := 0 to 126 do
       begin
         Freq := CountSub(Data[I], Chr(C));
         Found := False;
+        { count the lines with the same number }
         for K := 0 to High(CharFreq[C]) do
           if CharFreq[C][K].Freq = Freq then
           begin
@@ -1591,6 +1680,7 @@ begin
       Items := CharFreq[C];
       if Length(Items) = 0 then
         Continue;
+      { a character that never appears }
       if (Length(Items) = 1) and (Items[0].Freq = 0) then
         Continue;
       if Length(Items) > 1 then
@@ -1601,6 +1691,7 @@ begin
           if Items[K].Count > Items[Best].Count then
             Best := K;
         Pair := Items[Best];
+        { lines with another number speak against the character }
         Sum := 0;
         for K := 0 to High(Items) do
           if K <> Best then
@@ -1615,6 +1706,7 @@ begin
       Total := Length(Data);
     Consistency := 1.0;
     Threshold := 0.9;
+    { first ask for full agreement, then for less and less }
     while (Length(Delims) = 0) and (Consistency >= Threshold) do
     begin
       for K := 0 to High(Modes) do
@@ -1637,6 +1729,7 @@ begin
           end;
       Consistency := Consistency - 0.01;
     end;
+    { a clear answer ends the search }
     if Length(Delims) = 1 then
     begin
       Delim := Chr(Delims[0].Ch);
@@ -1648,6 +1741,7 @@ begin
   end;
   if Length(Delims) = 0 then
     Exit;  { ('', 0) }
+  { of several, the usual delimiters come first }
   if Length(Delims) > 1 then
     for I := 0 to High(Preferred) do
       for J := 0 to High(Delims) do
@@ -1658,6 +1752,7 @@ begin
           Exit;
         end;
   { items.sort(); items[-1] }
+  { the largest one after sorting }
   Tmp := Delims[0];
   for J := 1 to High(Delims) do
     if LessEntry(Tmp, Delims[J]) then
@@ -1675,6 +1770,7 @@ begin
   Has := Delimiters <> '';
   GuessQuoteAndDelimiter(Sample, Delimiters, Has, QuoteChar, DoubleQuote,
     Delim, Skip);
+  { no quotes found: judge by how even the characters are spread }
   if Delim = '' then
     GuessDelimiter(Sample, Delimiters, Has, Delim, Skip);
   if Delim = '' then
@@ -1684,6 +1780,7 @@ begin
   Result.Quoting := QUOTE_MINIMAL;
   Result.DoubleQuote := DoubleQuote;
   Result.Delimiter := Delim[1];
+  { the sample had no quotes }
   if QuoteChar = '' then
     Result.QuoteChar := '"'
   else
@@ -1737,9 +1834,11 @@ var
     Result := False;
     Start := Q;
     R := Q;
+    { the sign may have been read by the caller }
     if AllowSign and (R <= Length(U)) and (U[R] in ['+', '-']) then
       Inc(R);
     Low := LowerCase(Copy(U, R, 8));
+    { the long name first, as it begins with the short one }
     if Copy(Low, 1, 8) = 'infinity' then
     begin
       Q := R + 8;
@@ -1754,12 +1853,14 @@ var
     if (R <= Length(U)) and (U[R] = '.') then
     begin
       Inc(R);
+      { digits on one side of the point are enough }
       Digit := DigitRun or Digit;
     end;
     if not Digit then
       Exit;
     if (R <= Length(U)) and (U[R] in ['e', 'E']) then
     begin
+      { where to go back to if there are no digits }
       Q := R;
       Inc(R);
       if (R <= Length(U)) and (U[R] in ['+', '-']) then
@@ -1785,11 +1886,13 @@ var
     begin
       if (Q <= Length(U)) and (U[Q] in ['j', 'J']) then
         Inc(Q)  { pure imaginary }
+      { the second part has to be imaginary }
       else if (Q <= Length(U)) and (U[Q] in ['+', '-']) then
       begin
         { real followed by an imaginary part }
         Save := Q;
         Inc(Q);
+        { a sign and "j" mean one }
         if (Q <= Length(U)) and (U[Q] in ['j', 'J']) then
           Inc(Q)
         else
@@ -1805,6 +1908,7 @@ var
     end
     else
     begin
+      { no number: only "j" with a sign or without }
       Q := Save;
       if (Q <= Length(U)) and (U[Q] in ['+', '-']) then
         Inc(Q);
@@ -1813,6 +1917,7 @@ var
       Inc(Q);
     end;
     SkipSpace(Q, U);
+    { nothing may be left }
     Result := Q > Length(U);
   end;
 
@@ -1827,6 +1932,7 @@ begin
     P := Length(T);
     while (P > 0) and (T[P] in [#9..#13, ' ']) do
       Dec(P);
+    { the bracket is never closed }
     if (P = 0) or (T[P] <> ')') then
       Exit(False);
     T := Copy(T, 2, P - 2);
@@ -1853,6 +1959,7 @@ var
   begin
     Result := 0;
     for Q := 1 to Length(S) do
+      { bytes 80 to BF belong to a character that was counted }
       if (Ord(S[Q]) and $C0) <> $80 then
         Inc(Result);
   end;
@@ -1880,6 +1987,7 @@ begin
   end;
   R := TCsvReader.CreateLines(Lines, D);
   try
+    { the first row might be the header }
     if not R.Next(Header) then
       raise ECsvError.Create('has_header: the sample has no rows');
     Columns := Length(Header);
@@ -1887,30 +1995,36 @@ begin
     SetLength(Alive, Columns);
     for I := 0 to Columns - 1 do
     begin
+      { nothing known about any column yet }
       ColType[I] := -2;
       Alive[I] := True;
     end;
     Checked := 0;
     while R.Next(Row) do
     begin
+      { a few rows are enough }
       if Checked > 20 then
         Break;
       Inc(Checked);
+      { rows of another length tell nothing }
       if Length(Row) <> Columns then
         Continue;
       for Col := 0 to Columns - 1 do
       begin
         if not Alive[Col] then
           Continue;
+        { complex() accepts all kinds of numbers }
         if PyComplexParses(Row[Col]) then
           ThisType := -1
         else
           ThisType := CpLength(Row[Col]);
         if ThisType <> ColType[Col] then
         begin
+          { the first row sets the type }
           if ColType[Col] = -2 then
             ColType[Col] := ThisType
           else
+            { a mixed column tells nothing }
             Alive[Col] := False;
         end;
       end;
@@ -1923,6 +2037,7 @@ begin
   begin
     if not Alive[Col] then
       Continue;
+    { all values had one length: a header would have another one }
     if ColType[Col] >= 0 then
     begin
       if CpLength(Header[Col]) <> ColType[Col] then
@@ -1932,6 +2047,7 @@ begin
     end
     else if ColType[Col] = -1 then
     begin
+      { a number on top of numbers speaks against a header }
       if PyComplexParses(Header[Col]) then
         Dec(Vote)
       else
@@ -1941,6 +2057,7 @@ begin
       { colType None: None(header[col]) raises TypeError }
       Inc(Vote);
   end;
+  { more votes for a header than against it }
   Result := Vote > 0;
 end;
 
