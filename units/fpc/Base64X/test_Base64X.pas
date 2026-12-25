@@ -13,7 +13,7 @@ program test_Base64X;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Base64X;
+  SysUtils, Classes, Base64X;
 
 var
   PassCount, FailCount: Integer;
@@ -108,6 +108,84 @@ begin
   SetLength(Result, N);
   for I := 0 to N - 1 do
     Result[I] := Byte(I);
+end;
+
+{ encodebytes, decodebytes, encode and decode; results of CPython 3.12.13 }
+procedure TestLegacy;
+const
+  EncodedLines =
+    'ByZFZIOiweD/Hj1ce5q52PcWNVRzkrHQ7w4tTGuKqcjnBiVEY4KhwN/+HTxb' +
+    'epm41/YVNFNykbDP'#10'7g0sS2qJqMfmBSRDYoGgv979HDtaeZi31vUUM1Jx' +
+    'kK/O7QwrSmmIp8blBCNCYYCfvt38GzpZeJe2'#10 +
+    '1fQTMlFwj67N7AsqSWiHpg=='#10;
+
+  { The output of decode() and, after a bar, its error }
+  function Decoded(const S: string): string;
+  var
+    Input, Output: TStringStream;
+  begin
+    Input := TStringStream.Create(S);
+    Output := TStringStream.Create('');
+    try
+      try
+        Base64X.DecodeStream(Input, Output);
+        Result := Output.DataString;
+      except
+        on E: EBase64Error do
+          Result := Output.DataString + '|' + E.Message;
+      end;
+    finally
+      Input.Free;
+      Output.Free;
+    end;
+  end;
+
+  function Encoded(const Data: TByteArray): string;
+  var
+    Input: TBytesStream;
+    Output: TStringStream;
+  begin
+    Input := TBytesStream.Create(TBytes(Data));
+    Output := TStringStream.Create('');
+    try
+      Base64X.EncodeStream(Input, Output);
+      Result := Output.DataString;
+    finally
+      Input.Free;
+      Output.Free;
+    end;
+  end;
+
+var
+  Data, Big: TByteArray;
+  I: Integer;
+begin
+  Data := nil;
+  SetLength(Data, 130);
+  for I := 0 to High(Data) do
+    Data[I] := (I * 31 + 7) and $FF;
+  CheckStr(EncodedLines, Base64X.EncodeBytes(Data), 'encodebytes');
+  CheckStr('', Base64X.EncodeBytes(nil), 'encodebytes of nothing');
+  CheckStr(EncodedLines, Encoded(Data), 'encode');
+  CheckStr('', Encoded(nil), 'encode of nothing');
+  Check(Length(Encoded(Copy(Data, 0, 57))) = 77, 'encode of one full line');
+  Check(Length(Encoded(Copy(Data, 0, 114))) = 154, 'encode of two full lines');
+  CheckStr(StrOf(Data), StrOf(Base64X.DecodeBytes(EncodedLines)),
+    'decodebytes');
+  CheckStr(StrOf(Data), Decoded(EncodedLines), 'decode');
+  CheckStr('hello', Decoded('aGVs'#10'bG8='#10), 'decode two lines');
+  CheckStr('hihi', Decoded('aGk='#10'aGk='), 'each line has its padding');
+  CheckStr('hi', StrOf(Base64X.DecodeBytes('aGk='#10'aGk=')),
+    'decodebytes ends at the padding');
+  CheckStr('hel|Incorrect padding', Decoded('aGVs'#10'bG8'#10),
+    'the lines before an error are written');
+  CheckStr('', Decoded(#10#10), 'decode of empty lines');
+  { More than one buffer }
+  Big := nil;
+  SetLength(Big, 20000);
+  for I := 0 to High(Big) do
+    Big[I] := (I * 7) and $FF;
+  Check(Decoded(Encoded(Big)) = StrOf(Big), 'a large round trip');
 end;
 
 var
@@ -495,6 +573,8 @@ begin
       CheckStr('Ascii85 encoded byte sequences must end with ' +
         'b''~>''', Ex.Message, 'a85 adobe missing raises (probed)');
   end;
+
+  TestLegacy;
 
   { ---- summary ---- }
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');

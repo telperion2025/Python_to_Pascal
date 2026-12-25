@@ -69,6 +69,7 @@ uses
   Netconf, NetDevices, PExpect, Templates,
   ApiClient, Cvss, DeviceApi, Jwt, Nvd, WebAuth,
   Exif, GeoIp, PdfReader,
+  CalendarLocale, CookieJar, LoggingNet, RobotParser,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   Algorithms, EventSourcing, Observables, Resilience,
   ExcelX, StatFiles, RFiles,

@@ -6,7 +6,7 @@ program test_Bz2X;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, StrUtils, Classes, PyTypes, PyErrors, TestKit, Bz2X;
+  SysUtils, StrUtils, Classes, PyTypes, PyErrors, PyIO, TestKit, Bz2X;
 
 function Bytes(const S: string): TByteArray;
 begin
@@ -240,12 +240,90 @@ begin
   M.Free;
 end;
 
+procedure TestLines;
+var
+  M: TMemoryStream;
+  F: TBz2File;
+  Buffer: array[0..9] of Byte;
+  Part: string;
+begin
+  M := TMemoryStream.Create;
+  F := TBz2File.CreateFromStream(M, 'w');
+  Check(F.Writable and not F.Readable and not F.Seekable, 'a file written');
+  F.WriteLines(['one'#10, 'two'#10, 'three']);
+  F.Free;
+  M.Position := 0;
+  F := TBz2File.CreateFromStream(M);
+  Check(F.Readable and F.Seekable and not F.Writable, 'a file read');
+  CheckInt(3, Length(F.ReadLines), 'all the lines');
+  F.Seek(0);
+  CheckInt(2, Length(F.ReadLines(4)), 'lines past 4 bytes');
+  CheckInt(1, Length(F.ReadLines(5)), 'the last line');
+  F.Seek(0);
+  Buffer[0] := 0;
+  CheckInt(10, F.ReadInto(Buffer, 10), 'readinto');
+  SetString(Part, PChar(@Buffer[0]), 10);
+  CheckStr('one'#10'two'#10'th', Part, 'the bytes of readinto');
+  CheckInt(3, F.ReadInto(Buffer, 10), 'readinto near the end');
+  CheckInt(0, F.ReadInto(Buffer, 10), 'readinto at the end');
+  F.Free;
+  M.Free;
+end;
+
+procedure TestTextMode;
+var
+  M: TMemoryStream;
+  T: TTextIOWrapper;
+  F: TBz2File;
+  Raised: string;
+begin
+  M := TMemoryStream.Create;
+  T := Bz2X.Bz2OpenTextStream(M, 'wt', 9, 'latin-1', '', #13#10);
+  T.Write('caf'#$C3#$A9#10'two'#10);
+  T.Free;
+  M.Position := 0;
+  F := TBz2File.CreateFromStream(M);
+  CheckStr('caf'#$E9#13#10'two'#13#10, F.ReadText,
+    'encoded, with the line ends');
+  F.Free;
+  M.Position := 0;
+  T := Bz2X.Bz2OpenTextStream(M, 'rt', 9, 'latin-1');
+  CheckStr('caf'#$C3#$A9#10, T.ReadLine, 'decoded line');
+  CheckStr('two'#10, T.Read, 'the rest');
+  T.Seek(0);
+  CheckStr('caf'#$C3#$A9#10'two'#10, T.Read, 'again from the start');
+  T.Free;
+  M.Position := 0;
+  T := Bz2X.Bz2OpenTextStream(M, 'r', 9, 'ascii');
+  Raised := '';
+  try
+    T.Read;
+  except
+    on E: Exception do
+      Raised := E.Message;
+  end;
+  CheckStr('''ascii'' codec can''t decode byte 0xe9 in position 3: ' +
+    'ordinal not in range(128)', Raised, 'a wrong encoding');
+  T.Free;
+  Raised := '';
+  try
+    Bz2X.Bz2OpenTextStream(M, 'rbt').Free;
+  except
+    on E: EPyValueError do
+      Raised := E.Message;
+  end;
+  CheckStr('Invalid mode: ''rbt''', Raised, 'binary and text');
+  M.Free;
+end;
+
 begin
   if Bz2X.Bz2Available then
   begin
     TestOneShot;
     TestIncremental;
     TestFiles;
+    TestLines;
+    TestTextMode;
   end
   else
     WriteLn('libbz2 is not installed: nothing to test');

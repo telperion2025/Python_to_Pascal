@@ -18,10 +18,15 @@ unit ContextLib;
     _GeneratorContextManager) and async variants
     (AsyncExitStack, aclosing) are not ported: Pascal has
     no generator/coroutine machinery to build them on.
-  - redirect_stdout/redirect_stderr are not ported: there
-    is no swappable global stdout/stderr object in the
-    Pascal model.
-  - ContextDecorator (decorator reuse) is not ported.
+  - redirect_stdout(f) is TRedirectStream.Create(
+    @Sys.SysStdout, F), and redirect_stderr the same with
+    @Sys.SysStderr. The variable is a parameter, so that
+    this unit does not need the Sys unit; what writes
+    through SysStdout goes to F, and WriteLn does not.
+  - ContextDecorator is TDecorated: a procedure and the
+    manager that each call runs it in. It takes any
+    manager, not only those that Python has made
+    decorators.
   - Enter returns a Pointer (the entered value); callbacks
     take a single Pointer argument instead of *args/**kwds.
     Exit callbacks registered with Push receive the
@@ -144,6 +149,41 @@ type
     function Enter: Pointer; override;
     function Exit(const Exc: TContextExcInfo): Boolean; override;
     property Path: string read FPath;
+  end;
+
+  { a variable that holds a stream, such as
+    @Sys.SysStdout }
+  PStreamVariable = ^TObject;
+
+  { _RedirectStream, for redirect_stdout and
+    redirect_stderr: reentrant. The target stays the
+    caller's to free. }
+  TRedirectStream = class(TAbstractContextManager)
+  private
+    FStream: PStreamVariable;
+    FNewTarget: TObject;
+    { a list of old targets makes this reentrant }
+    FOldTargets: array of TObject;
+  public
+    constructor Create(Stream: PStreamVariable;
+      NewTarget: TObject);
+    { the new target }
+    function Enter: Pointer; override;
+    function Exit(const Exc: TContextExcInfo): Boolean; override;
+  end;
+
+  { ContextDecorator.__call__: Func, which each Call runs
+    inside the manager. The manager stays the caller's to
+    free. }
+  TDecorated = class
+  private
+    FManager: TAbstractContextManager;
+    FFunc: TCallbackProc;
+    procedure Body(Arg, Entered: Pointer);
+  public
+    constructor Create(Manager: TAbstractContextManager;
+      Func: TCallbackProc);
+    procedure Call(Arg: Pointer = nil);
   end;
 
 function EmptyExcInfo: TContextExcInfo;
@@ -449,6 +489,51 @@ begin
   SetLength(FOldCwd, Length(FOldCwd) - 1);
   ChdirOrRaise(Old);
   Result := False;
+end;
+
+{ ---- redirect_stdout, redirect_stderr ---- }
+
+constructor TRedirectStream.Create(Stream: PStreamVariable;
+  NewTarget: TObject);
+begin
+  inherited Create;
+  FStream := Stream;
+  FNewTarget := NewTarget;
+end;
+
+function TRedirectStream.Enter: Pointer;
+begin
+  SetLength(FOldTargets, Length(FOldTargets) + 1);
+  FOldTargets[High(FOldTargets)] := FStream^;
+  FStream^ := FNewTarget;
+  Result := Pointer(FNewTarget);
+end;
+
+function TRedirectStream.Exit(const Exc: TContextExcInfo): Boolean;
+begin
+  FStream^ := FOldTargets[High(FOldTargets)];
+  SetLength(FOldTargets, Length(FOldTargets) - 1);
+  Result := False;
+end;
+
+{ ---- ContextDecorator ---- }
+
+constructor TDecorated.Create(Manager: TAbstractContextManager;
+  Func: TCallbackProc);
+begin
+  inherited Create;
+  FManager := Manager;
+  FFunc := Func;
+end;
+
+procedure TDecorated.Body(Arg, Entered: Pointer);
+begin
+  FFunc(Arg);
+end;
+
+procedure TDecorated.Call(Arg: Pointer);
+begin
+  RunContext(FManager, @Body, Arg);
 end;
 
 { ---- with helper ---- }

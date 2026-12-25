@@ -26,6 +26,8 @@ unit Shutil;
       the archive and unpack functions of the registries.
     - Keyword arguments of archive/unpack functions (extra_args)
       are name/value string pairs (TShutilArg); None is IsNone.
+    - The bztar format is there when libbz2 can be loaded (unit Bz2X),
+      as in a CPython with the bz2 module.
     - make_archive's logger is not ported; verbose is ignored as in
       CPython.
     - Extended attributes are not copied by copystat (_copyxattr);
@@ -276,7 +278,7 @@ function ShutilErrorItemsRepr(const Items: TShutilErrorItems): string;
 implementation
 
 uses
-  StrUtils, Math, OsPath, FnMatch, TarFileX, ZipFileX
+  StrUtils, Math, OsPath, FnMatch, TarFileX, ZipFileX, Bz2X
   {$IFDEF UNIX}, BaseUnix, Unix, TermIO{$ENDIF}
   {$IFDEF WINDOWS}, Windows{$ENDIF};
 
@@ -2204,6 +2206,8 @@ begin
     TarCompression := ''
   else if A.Value = 'gzip' then
     TarCompression := 'gz'
+  else if (A.Value = 'bzip2') and Bz2X.Bz2Available then
+    TarCompression := 'bz2'
   else if A.Value = 'xz' then
     TarCompression := 'xz'
   else
@@ -3112,6 +3116,12 @@ begin
   A[0] := Arg('compress', 'gzip');
   RegisterArchiveFormat('gztar', @MakeTarball, A, 'gzip''ed tar-file', True);
   RegisterArchiveFormat('zip', @MakeZipfile, nil, 'ZIP file', True);
+  if Bz2X.Bz2Available then
+  begin
+    A[0] := Arg('compress', 'bzip2');
+    RegisterArchiveFormat('bztar', @MakeTarball, A, 'bzip2''ed tar-file',
+      True);
+  end;
   A[0] := Arg('compress', 'xz');
   RegisterArchiveFormat('xztar', @MakeTarball, A, 'xz''ed tar-file', True);
   RegisterUnpackFormat('tar', ['.tar'], @UnpackTarfile, nil,
@@ -3119,6 +3129,9 @@ begin
   RegisterUnpackFormat('zip', ['.zip'], @UnpackZipfile, nil, 'ZIP file');
   RegisterUnpackFormat('gztar', ['.tar.gz', '.tgz'], @UnpackTarfile, nil,
     'gzip''ed tar-file');
+  if Bz2X.Bz2Available then
+    RegisterUnpackFormat('bztar', ['.tar.bz2', '.tbz2'], @UnpackTarfile, nil,
+      'bzip2''ed tar-file');
   RegisterUnpackFormat('xztar', ['.tar.xz', '.txz'], @UnpackTarfile, nil,
     'xz''ed tar-file');
 end;
