@@ -1550,6 +1550,19 @@ required before breadth elsewhere but may be revisited when scheduled.
   Tkinter programs the look of the Apple Lisa at the resolution of the
   screen, with a desktop of overlapping windows. examples/lisa_form.pas is
   a data entry form in it.
+- **Cryptography, Fernet, Asn1** (2026-12-25): the shape of Python's
+  cryptography package over the libcrypto that Ssl loads: AES, Triple DES,
+  DES and ChaCha20 in their modes, AES-GCM, AES-CCM, ChaCha20-Poly1305,
+  RSA, the NIST curves, Ed25519, X25519, PEM and DER, PBKDF2, scrypt, HKDF
+  and Fernet. No cipher is written in Pascal. 1080 checks against
+  cryptography 51.0.1 and pycryptodome 4.8.0.
+- **Ssh, SshKeys, Sftp** (2026-12-25): SSH 2 client and server in the shape
+  of paramiko: key and password logins, known_hosts, commands, shells,
+  subsystems, strict key exchange, new keys on the way, old algorithms on
+  request, SFTP with whole folders, and an audit of what a server offers.
+  Tried against OpenSSH 9.6p1 (each algorithm of both, both ways) and
+  paramiko 5.1.0. Not here: agents, encrypted OpenSSH key files, one
+  connection used by several threads.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

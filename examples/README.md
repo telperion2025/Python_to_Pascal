@@ -61,6 +61,8 @@ Notes:
 | `sqlite_demo.pas` | `Sqlite3` | In-memory database: create, parameterized insert, ordered select |
 | `markdown_demo.pas` | `MarkdownX` (extras) | CommonMark document rendered to HTML |
 | `yaml_demo.pas` | `YamlX` (extras) | Parse YAML, look up values, canonical dump |
+| `crypto_demo.pas` | `Cryptography`, `Fernet` | A message sealed with Fernet and with AES-GCM under a password, an Ed25519 signature, a key agreed over X25519 (needs libcrypto) |
+| `ssh_demo.pas` | `Ssh`, `SshKeys` | An SSH server and a client in one program: the check of the host key, a login, two commands, and which algorithms the server offers (needs libcrypto) |
 | `web_demo.pas` | `WebServerX` + `RequestsX` (extras) | Routed loopback server (`/hello/<name>`, `/echo`) driven by the requests-style client |
 | `lisa_form.pas` | `Tkinter`, `TkTtk`, `LisaLook` (extras) | A data entry form with menus, checks, a table and a CSV file, in the look of the Apple Lisa; `--plain` for the look of the system |
 
