@@ -137,6 +137,11 @@ begin
       'X-Test: yes' + #13#10, False)
   else if PathOnly = '/redirect' then
     Respond(Fd, 302, 'Found', '', 'Location: /hello' + #13#10, False)
+  else if PathOnly = '/redirect-host' then
+    Respond(Fd, 302, 'Found', '', 'Location: http://localhost:' +
+      IntToStr(ServerPort) + '/echo' + #13#10, False)
+  else if PathOnly = '/redirect-echo' then
+    Respond(Fd, 302, 'Found', '', 'Location: /echo' + #13#10, False)
   else if PathOnly = '/redirect-loop' then
     Respond(Fd, 302, 'Found', '', 'Location: /redirect-loop' + #13#10, False)
   else if PathOnly = '/redirect-post' then
@@ -295,6 +300,18 @@ begin
   CheckStr(BaseUrl + '/hello', Resp.Url, 'redirect url golden');
   CheckInt(1, Length(Resp.History), 'redirect history len golden');
   CheckInt(302, Resp.History[0].StatusCode, 'redirect history status golden');
+  Resp.Free;
+
+  { the Authorization header stays with the host it is meant for }
+  Opts := RequestsX.NewRequestOptions;
+  RequestsX.CIDSet(Opts.ExtraHeaders, 'Authorization', 'Bearer secret');
+  Resp := RequestsX.HttpGet(BaseUrl + '/redirect-echo', Opts);
+  Check(Pos('Bearer secret', Resp.Text) > 0, 'same host keeps the header');
+  Resp.Free;
+  Resp := RequestsX.HttpGet(BaseUrl + '/redirect-host', Opts);
+  CheckInt(200, Resp.StatusCode, 'redirect to another host');
+  Check(Pos('Bearer secret', Resp.Text) = 0,
+    'another host does not get the header');
   Resp.Free;
 
   { redirect not followed }

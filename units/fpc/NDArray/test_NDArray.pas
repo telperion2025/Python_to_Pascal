@@ -343,6 +343,11 @@ begin
     [9223372036854775807, 1], [2])) = -9223372036854775807 - 1,
     'sum int overflow wraps golden');
 
+  Check(NDArray.NDArraySumAllInt(NDArray.NDArrayFromFlatInt([], [0])) = 0,
+    'sum of an empty int array');
+  Check(NDArray.NDArraySumAllBool(NDArray.NDArrayFromFlatBool([], [0])) = 0,
+    'sum of an empty bool array');
+
   // int reductions
   AI := NDArrayFromFlatInt([1, 2, 3, 4, 5, 6], [2, 3]);
   Check(NDArraySumAllInt(AI) = 21, 'sum all int golden');
