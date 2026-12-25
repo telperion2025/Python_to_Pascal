@@ -13,6 +13,9 @@ A case is SEED`OPS. SEED is one of
     s:<json str>   seed(str), version 2;  S:<json str> version 1
     b:<hex>        seed(bytes), version 2; B:<hex> version 1
     f:<float>      seed(float)
+    o:<int>        SystemRandom(), and
+    n:<int>        seed(None), with os.urandom replaced by a known
+                   sequence of bytes (class Urandom) that starts at <int>
 OPS is a JSON list of calls, each [name, args...]:
     random, getrandbits k, randbytes n, randrange a [b [step]],
     randint a b, choice seq, shuffle seq, sample seq k,
@@ -190,6 +193,51 @@ for _ in range(2000):
     tag, seed, version = rseed()
     r = random.Random()
     r.seed(seed, version=version)
+    ops = [rop() for _ in range(gen.randint(1, 8))]
+    outs = []
+    for op in ops:
+        try:
+            outs.append(call(r, op))
+        except (ValueError, IndexError, TypeError, ZeroDivisionError) as e:
+            outs.append(err(e))
+    CASES.append((tag + '`' + dump(ops), dump(outs)))
+
+
+class Urandom:
+    """os.urandom with known bytes"""
+
+    def __init__(self, x):
+        self.x = x
+
+    def __call__(self, n):
+        if n < 0:
+            raise ValueError('negative argument not allowed')
+        out = bytearray()
+        for _ in range(n):
+            self.x = (self.x * 6364136223846793005 + 1442695040888963407) \
+                & (2 ** 64 - 1)
+            out.append(self.x >> 56)
+        return bytes(out)
+
+
+gen = random.Random(20261225)
+for i in range(700):
+    start = gen.getrandbits(40)
+    random._urandom = Urandom(start)
+    if i % 10:
+        tag = 'o:%d' % start
+        r = random.SystemRandom()
+        r.seed(5)
+    else:
+        # the C code calls the system for seed(None); its key is 624 words
+        tag = 'n:%d' % start
+        r = random.Random()
+        r.seed(0)
+        key = random._urandom(624 * 4)
+        words = [int.from_bytes(key[j:j + 4], 'little')
+                 for j in range(0, len(key), 4)]
+        words[-1] = words[-1] or 1
+        r.seed(sum(w << (32 * j) for j, w in enumerate(words)))
     ops = [rop() for _ in range(gen.randint(1, 8))]
     outs = []
     for op in ops:

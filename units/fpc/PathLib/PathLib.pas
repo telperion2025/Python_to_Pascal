@@ -49,7 +49,7 @@ unit PathLib;
     abspath, readlink/symlink_to/hardlink_to/owner/group raise
     NotImplementedError, and OSError messages carry the Windows
     error text.
-  - ~user in expanduser follows OsPath (unchanged on POSIX: no pwd). }
+  - ~user in expanduser follows OsPath, with the users of PwdX. }
 
 {$mode objfpc}{$H+}
 {$MINFPCONSTPREC 64}
@@ -270,7 +270,7 @@ implementation
 
 uses
   Classes, OsPath, FnMatch, Re
-  {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF}
+  {$IFDEF UNIX}, BaseUnix, Unix, PwdX{$ENDIF}
   {$IFDEF WINDOWS}, Windows{$ENDIF};
 
 const

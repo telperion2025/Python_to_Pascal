@@ -20,8 +20,10 @@ unit Subprocess;
     text and what comes out is decoded to UTF-8 text; else they are the
     bytes. TCompletedProcess, ECalledProcessError and ETimeoutExpired know
     which, for their repr.
-  - user, group and extra_groups take ids, not names (pwd and grp are not
-    ported). preexec_fn is a procedure, called in the child after fork().
+  - user and group are the id, or the name in UserName and GroupName ('' for
+    none); extra_groups are the ids of ExtraGroups and after them the names
+    of ExtraGroupNames, with HasExtraGroups. preexec_fn is a procedure,
+    called in the child after fork().
   - POSIX: fork(), never vfork() or posix_spawn(); the child then does what
     child_exec does with system calls of libc only. Where close_range()
     fails, the descriptors are closed one by one up to the limit; the
@@ -173,7 +175,10 @@ type
     PassFds: array of Integer;
     { -1 for None }
     User, Group: Int64;
+    { the name in place of the id }
+    UserName, GroupName: string;
     ExtraGroups: array of Int64;
+    ExtraGroupNames: array of string;
     HasExtraGroups: Boolean;
     Encoding, Errors: string;
     HasEncoding, HasErrors: Boolean;
@@ -362,8 +367,8 @@ function GetOutput(const Cmd: string; const Encoding: string = '';
 implementation
 
 uses
-  {$IFDEF UNIX} Unix, {$ENDIF} Math, StringX, Codecs, Os, OsPath, Signal,
-  Threading
+  {$IFDEF UNIX} Unix, PwdX, GrpX, {$ENDIF} Math, StringX, Codecs, Os,
+  OsPath, Signal, Threading
   {$IFDEF UNIX}, Selectors{$ENDIF};
 
 { ---- helpers ---- }
@@ -1330,13 +1335,17 @@ begin
     end;
 
   Gid := -1;
-  if O.Group <> -1 then
+  if (O.Group <> -1) or (O.GroupName <> '') then
   begin
     {$IFDEF WINDOWS}
     raise EPyValueError.Create(
       'The ''group'' parameter is not supported on the current platform');
+    {$ELSE}
+    if O.GroupName <> '' then
+      Gid := GrpX.GetGrNam(O.GroupName).GrGid
+    else
+      Gid := O.Group;
     {$ENDIF}
-    Gid := O.Group;
     if Gid < 0 then
       raise EPyValueError.CreateFmt('Group ID cannot be negative, got %d',
         [Gid]);
@@ -1348,10 +1357,14 @@ begin
     {$IFDEF WINDOWS}
     raise EPyValueError.Create('The ''extra_groups'' parameter is not ' +
       'supported on the current platform');
-    {$ENDIF}
-    SetLength(Gids, Length(O.ExtraGroups));
+    {$ELSE}
+    SetLength(Gids, Length(O.ExtraGroups) + Length(O.ExtraGroupNames));
     for I := 0 to High(O.ExtraGroups) do
       Gids[I] := O.ExtraGroups[I];
+    for I := 0 to High(O.ExtraGroupNames) do
+      Gids[Length(O.ExtraGroups) + I] :=
+        GrpX.GetGrNam(O.ExtraGroupNames[I]).GrGid;
+    {$ENDIF}
     for I := 0 to High(Gids) do
       if Gids[I] < 0 then
         raise EPyValueError.CreateFmt('Group ID cannot be negative, got %d',
@@ -1359,13 +1372,17 @@ begin
   end;
 
   Uid := -1;
-  if O.User <> -1 then
+  if (O.User <> -1) or (O.UserName <> '') then
   begin
     {$IFDEF WINDOWS}
     raise EPyValueError.Create(
       'The ''user'' parameter is not supported on the current platform');
+    {$ELSE}
+    if O.UserName <> '' then
+      Uid := PwdX.GetPwNam(O.UserName).PwUid
+    else
+      Uid := O.User;
     {$ENDIF}
-    Uid := O.User;
     if Uid < 0 then
       raise EPyValueError.CreateFmt('User ID cannot be negative, got %d',
         [Uid]);

@@ -11,6 +11,7 @@ uses
   SysUtils, PyTypes, Json, Pickle, ReprLib;
 
 {$I reprlib_goldens.inc}
+{$I objects_goldens.inc}
 
 var
   PassCount, FailCount: Integer;
@@ -60,6 +61,8 @@ begin
     Result[I] := StrToInt('$' + Copy(H, 2 * I + 1, 2));
 end;
 
+{$I objects_build.inc}
+
 function RunReprCase(const C: string): string;
 var
   J, Lim, Ind: TJsonValue;
@@ -67,7 +70,13 @@ var
   Rp: TRepr;
 begin
   J := JsonParse(C);
-  V := PickleLoads(FromHex(JsonGet(J, 'p').StringValue));
+  if High(J.Keys) = 0 then
+    { repr() itself }
+    Exit(ReprLib.PyValueRepr(BuildObject(JsonGet(J, 'v'))));
+  if J.Keys[0] = 'v' then
+    V := BuildObject(JsonGet(J, 'v'))
+  else
+    V := PickleLoads(FromHex(JsonGet(J, 'p').StringValue));
   Lim := JsonGet(J, 'c');
   Rp := TRepr.Create(Lim.Items[0].IntValue, Lim.Items[1].IntValue,
     Lim.Items[2].IntValue, Lim.Items[3].IntValue, Lim.Items[4].IntValue,
@@ -115,6 +124,28 @@ begin
           '  expected ', Copy(ReprExpected[I], 1, 400));
     end;
     Check(Got = ReprExpected[I], 'reprlib golden ' + IntToStr(I));
+  end;
+end;
+
+{ the collection types (src/reprlib_objects_goldens.py) }
+procedure TestObjects;
+var
+  I, Bad: Integer;
+  Got: string;
+begin
+  Bad := 0;
+  for I := 0 to ReprObjCount - 1 do
+  begin
+    Got := RunReprCase(ReprObjCases[I]);
+    if Got <> ReprObjExpected[I] then
+    begin
+      Inc(Bad);
+      if Bad <= 12 then
+        WriteLn('object ', I, ': ', Copy(ReprObjCases[I], 1, 300), LineEnding,
+          '  got      ', Copy(Got, 1, 700), LineEnding,
+          '  expected ', Copy(ReprObjExpected[I], 1, 700));
+    end;
+    Check(Got = ReprObjExpected[I], 'reprlib object ' + IntToStr(I));
   end;
 end;
 
@@ -250,6 +281,7 @@ begin
   CheckStr(#39 + 'cafe' + #39, ReprOf(JsonString('cafe')), 'repr module str golden');
 
   TestGoldens;
+  TestObjects;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

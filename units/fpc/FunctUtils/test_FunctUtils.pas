@@ -660,6 +660,186 @@ var
   P2: TPartialBinary;
   Cache: TLRUCache;
 
+{$I functools_dispatch_goldens.inc}
+
+{ which class is chosen (src/functools_dispatch_goldens.py) }
+procedure TestDispatch;
+const
+  TYPES: array[0..7] of string = ('object', 'NoneType', 'bool', 'int',
+    'float', 'str', 'list', 'dict');
+var
+  I, J: Integer;
+  Got, One: string;
+begin
+  for I := 0 to DispatchCount - 1 do
+  begin
+    Got := '';
+    for J := 0 to High(TYPES) do
+    begin
+      try
+        One := FunctUtils.DispatchClass(TYPES[J],
+          DispatchRegistered[I].Split([' ']));
+      except
+        on E: EFunctRuntimeError do
+          One := 'E:' + E.Message;
+      end;
+      if J > 0 then
+        Got := Got + '|';
+      Got := Got + One;
+    end;
+    Check(DispatchChosen[I] = Got, 'dispatch ' + DispatchRegistered[I] +
+      ' (expected ' + DispatchChosen[I] + ', got ' + Got + ')');
+  end;
+end;
+
+type
+  TCell = class
+    Alive: Boolean;
+    Calls: Integer;
+    Dict: TJsonValue;
+  end;
+
+function ShowCall(const Name: string; const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+var
+  I: Integer;
+  Text: string;
+begin
+  Text := Name;
+  for I := 0 to High(Args) do
+    Text := Text + ' ' + Json.JsonDump(Args[I]);
+  for I := 0 to High(Kw.Names) do
+    Text := Text + ' ' + Kw.Names[I] + '=' + Json.JsonDump(Kw.Values[I]);
+  Result := Json.JsonString(Text);
+end;
+
+function SetState(Obj: TObject; const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  TCell(Obj).Alive := Args[0].BoolValue;
+  Result := ShowCall('set_state', Args, Kw);
+end;
+
+function NegAny(Obj: TObject; const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Inc(TCell(Obj).Calls);
+  Result := ShowCall('any', Args, Kw);
+end;
+
+function NegInt(Obj: TObject; const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Inc(TCell(Obj).Calls);
+  Result := ShowCall('int', Args, Kw);
+end;
+
+function NegSequence(Obj: TObject; const Args: array of TJsonValue;
+  const Kw: TPyKwArgs): TJsonValue;
+begin
+  Inc(TCell(Obj).Calls);
+  Result := ShowCall('sequence', Args, Kw);
+end;
+
+function CountCalls(Obj: TObject): TJsonValue;
+begin
+  Inc(TCell(Obj).Calls);
+  Result := Json.JsonInt(TCell(Obj).Calls * 10);
+end;
+
+function ErrorOf(P: TCachedProperty; Obj: TObject;
+  var Dict: TJsonValue): string;
+begin
+  Result := '';
+  try
+    P.Get(Obj, Dict);
+  except
+    on E: EFunctTypeError do
+      Result := E.Message;
+  end;
+end;
+
+procedure CheckText(const Expected, Actual, What: string);
+begin
+  Check(Expected = Actual, What + ' (expected [' + Expected + '], got [' +
+    Actual + '])');
+end;
+
+procedure TestMethods;
+var
+  Cell: TCell;
+  Alive, More: TPartialMethod;
+  Neg: TSingleDispatchMethod;
+  Prop: TCachedProperty;
+  Nothing: TJsonValue;
+  Raised: string;
+begin
+  Cell := TCell.Create;
+  Cell.Dict := Json.JsonParse('{}');
+  Alive := TPartialMethod.Create(@SetState, [Json.JsonBool(True)],
+    FunctUtils.MakeKw(['a', 'b'], [Json.JsonInt(1), Json.JsonInt(2)]));
+  CheckText('set_state true a=1 b=2',
+    Alive.Call(Cell, [], FunctUtils.NoKw).StringValue, 'partialmethod');
+  Check(Cell.Alive, 'partialmethod gives self');
+  More := TPartialMethod.CreateFrom(Alive, [Json.JsonString('x')],
+    FunctUtils.MakeKw(['b'], [Json.JsonInt(3)]));
+  Check(More.ArgCount = 2, 'a partialmethod of one is flat');
+  CheckText('set_state true "x" 5 a=1 b=3 c=4',
+    More.Call(Cell, [Json.JsonInt(5)],
+    FunctUtils.MakeKw(['c'], [Json.JsonInt(4)])).StringValue,
+    'partialmethod of one');
+
+  Neg := TSingleDispatchMethod.Create(@NegAny);
+  Neg.Register('int', @NegInt);
+  Neg.Register('collections.abc.Sequence', @NegSequence);
+  CheckText('int 5', Neg.Call(Cell, [Json.JsonInt(5)],
+    FunctUtils.NoKw).StringValue, 'singledispatchmethod, int');
+  CheckText('int true', Neg.Call(Cell, [Json.JsonBool(True)],
+    FunctUtils.NoKw).StringValue, 'singledispatchmethod, bool');
+  CheckText('sequence "s"', Neg.Call(Cell, [Json.JsonString('s')],
+    FunctUtils.NoKw).StringValue, 'singledispatchmethod, str');
+  CheckText('any 2.5', Neg.Call(Cell, [Json.JsonNumber(2.5)],
+    FunctUtils.NoKw).StringValue, 'singledispatchmethod, float');
+  Raised := '';
+  try
+    Neg.Call(Cell, [], FunctUtils.NoKw);
+  except
+    on E: EFunctIndexError do
+      Raised := E.Message;
+  end;
+  CheckText('tuple index out of range', Raised, 'no argument');
+
+  Cell.Calls := 0;
+  Prop := TCachedProperty.Create(@CountCalls);
+  CheckText('Cannot use cached_property instance without calling ' +
+    '__set_name__ on it.', ErrorOf(Prop, Cell, Cell.Dict), 'no name');
+  Prop.SetName('stdev');
+  Prop.SetName('stdev');
+  Raised := '';
+  try
+    Prop.SetName('variance');
+  except
+    on E: EFunctTypeError do
+      Raised := E.Message;
+  end;
+  CheckText('Cannot assign the same cached_property to two different ' +
+    'names (''stdev'' and ''variance'').', Raised, 'two names');
+  Check(Prop.Get(Cell, Cell.Dict).IntValue = 10, 'cached_property');
+  Check(Prop.Get(Cell, Cell.Dict).IntValue = 10, 'cached_property again');
+  CheckText('{"stdev": 10}', Json.JsonDump(Cell.Dict),
+    'the instance''s dict');
+  Cell.Dict := Json.JsonParse('{}');
+  Check(Prop.Get(Cell, Cell.Dict).IntValue = 20, 'after del');
+  Nothing := Json.JsonNull;
+  CheckText('No ''__dict__'' attribute on ''TCell'' instance to cache ' +
+    '''stdev'' property.', ErrorOf(Prop, Cell, Nothing), 'no __dict__');
+  Prop.Free;
+  Neg.Free;
+  More.Free;
+  Alive.Free;
+  Cell.Free;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -786,6 +966,8 @@ begin
   end;
 
   TestGoldens;
+  TestDispatch;
+  TestMethods;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');
   if FailCount > 0 then

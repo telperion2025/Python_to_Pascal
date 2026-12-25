@@ -1638,6 +1638,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   (http.cookiejar), LoggingNet (the network handlers of logging),
   RobotParser (urllib.robotparser) and CalendarLocale (calendars in other
   languages, and the command line of calendar).
+- **Gaps of partly ported modules** (2026-12-25), the second batch, all
+  against CPython 3.12.13: glibc's strftime flags in DateTimeX;
+  partialmethod, singledispatchmethod, cached_property and dispatch on
+  abstract classes in FunctUtils; the collections, dataclasses and
+  namespaces in ReprLib and PPrint; SystemRandom in RandomX; the Windows
+  registry and the command line of Mimetypes; open and the command line of
+  Tokenize; users and groups by name in Subprocess, OsPath, PathLib and
+  Netrc. New units: DateTimeLocal (local time of datetime), GetOptX
+  (getopt), PwdX (pwd) and GrpX (grp).
 
 ## Roadmap priorities (2026-12-11 review)
 

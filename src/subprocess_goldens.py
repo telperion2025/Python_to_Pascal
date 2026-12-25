@@ -17,7 +17,7 @@ and fdout is the options, separated by ';':
     capture text text0 un un0 check shell closefds0 newsession restore0
     encoding=E errors=E timeout=F cwd=D executable=X bufsize=N
     env=K=V,K=V   passfds=N,N   pgroup=N   umask=OCTAL   group=N  user=N
-    extragroups=N,N   creationflags=N   preexec=ok|fail
+    extragroups=N,N   (or names)   creationflags=N   preexec=ok|fail
     input=TEXT    the last option: it takes the rest
 
     input=@big    is 500000 bytes
@@ -136,7 +136,10 @@ class Runner(netscript.Runner):
             elif k == 'passfds':
                 kw['pass_fds'] = [int(x) for x in v.split(',')]
             elif k == 'extragroups':
-                kw['extra_groups'] = [int(x) for x in v.split(',') if x]
+                kw['extra_groups'] = [int(x) if x.lstrip('-').isdigit() else x
+                                      for x in v.split(',') if x]
+            elif k in ('group', 'user') and not v.lstrip('-').isdigit():
+                kw[k] = v
             elif k in ('pgroup', 'group', 'user', 'creationflags'):
                 kw[{'pgroup': 'process_group'}.get(k, k)] = int(v)
             elif k == 'umask':
@@ -498,6 +501,12 @@ run|creationflags=8|@child
 run|group=-3|@child
 run|user=-2|@child
 run|extragroups=-5|@child
+= users and groups by name (Unix)
+run|user=no such user|@child
+run|group=no such group|@child
+run|extragroups=no such group|@child
+run|extragroups=1,no such group|@child
+run|user=no such user;group=no such group|@child
 run|preexec=fail|@child
 run|capture;preexec=ok|@child|out|ran
 = POSIX: shell (Unix)

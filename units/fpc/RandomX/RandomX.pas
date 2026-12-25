@@ -21,9 +21,12 @@ unit RandomX;
       path for float/str/bytes objects is exposed as SeedUInt64 of the
       already-computed size_t hash value (str/bytes hashes are
       per-process randomised in CPython, so reproducible only via the
-      caller-supplied hash); SeedByWords is the init_by_array seam a
-      future OS-entropy veneer (SeedNone/SystemRandom - not ported,
-      portable core only) would use.
+      caller-supplied hash); SeedByWords is init_by_array itself.
+      seed(None) is SeedNone, and random.SystemRandom() is the function
+      SystemRandom, whose result works with every routine here; both read
+      Os.OsUrandom, or RandomEntropyHook when that is set. A record that
+      came from SystemRandom ignores seeds: to seed it, assign
+      Default(TRandomState) first.
     - GetRandBits returns a UInt64 and is limited to 64 bits;
       GetRandBitsWords/GetRandBitsDec give getrandbits(k) for any k
       (words least significant first, or decimal text).
@@ -46,7 +49,8 @@ unit RandomX;
       entry points below become ERandomError, with CPython 3.12's
       message strings where the source defines them.
 
-  Layers: this unit is entirely portable core. The FPC veneer is deferred.
+  Layers: portable core, but for the default source of SeedNone and
+  SystemRandom, which is the Os unit.
   Down-port seams:
     - open-array parameters -> pointer+count parameters
     - default parameter values -> explicit overloads
@@ -69,8 +73,10 @@ type
   ERandomIndexError = class(ERandomError);
   ERandomTypeError = class(ERandomError);
   ERandomZeroDivisionError = class(ERandomError);
+  ERandomNotImplementedError = class(ERandomError);
   TDoubleArray = PyTypes.TDoubleArray;
   TByteArray = PyTypes.TByteArray;
+  TUInt32Array = array of UInt32;
 
   { Complete generator state (CPython VERSION 3 getstate contents). }
   TRandomState = record
@@ -78,6 +84,9 @@ type
     Index: Integer;
     GaussNext: Double;
     HasGaussNext: Boolean;
+    { a mark that SystemRandom sets: this generator is the operating
+      system's }
+    Source: UInt64;
   end;
 
 { Seeding (mirror CPython random_seed chunking; clears gauss cache). }
@@ -85,6 +94,24 @@ procedure SeedInt(var State: TRandomState; Seed: Int64);
 procedure SeedUInt64(var State: TRandomState; Seed: UInt64);
 procedure SeedByWords(var State: TRandomState;
   const Words: array of UInt32);
+
+{ random.seed(None): seeds with 624 words of the operating system's
+  entropy. }
+procedure SeedNone(var State: TRandomState);
+
+{ random.SystemRandom(): a generator that takes every number from the
+  operating system. All routines of this unit work with it; seeding it does
+  nothing, and it has no state to get or set. }
+function SystemRandom: TRandomState;
+
+type
+  { os.urandom(N) }
+  TRandomEntropy = function(N: Integer): TByteArray;
+
+var
+  { Where SeedNone and SystemRandom take their bytes from; nil is
+    Os.OsUrandom. }
+  RandomEntropyHook: TRandomEntropy = nil;
 
 { Core generators. GetRandBits is limited to k <= 64 (see header). }
 function Random(var State: TRandomState): Double;
@@ -147,7 +174,6 @@ function Weibullvariate(var State: TRandomState;
 
 { ==== Depth pass 2026-12-17 ==== }
 type
-  TUInt32Array = array of UInt32;
   TIndexArray = array of Integer;
 
 { random.seed(str or bytes, version=2): int.from_bytes(a +
@@ -208,7 +234,7 @@ type
 implementation
 
 uses
-  Bisect, MathX, HashLib;
+  Bisect, MathX, HashLib, Os;
 
 // ---- Private MT19937 core (_randommodule.c) --------------------------
 
@@ -333,11 +359,68 @@ begin
     Result := UInt64(-(X + 1)) + 1;
 end;
 
+{ ---- the operating system's generator ---- }
+
+const
+  { no record that holds what the stack held has this by chance }
+  SYSTEM_SOURCE = UInt64($53797374656D526E);
+
+function IsSystem(const State: TRandomState): Boolean; inline;
+begin
+  Result := State.Source = SYSTEM_SOURCE;
+end;
+
+function Entropy(N: Integer): TByteArray;
+begin
+  if N < 0 then
+    { DOWNPORT: raise -> error code }
+    raise ERandomValueError.Create('negative argument not allowed');
+  if Assigned(RandomEntropyHook) then
+    Result := RandomEntropyHook(N)
+  else
+    Result := Os.OsUrandom(N);
+end;
+
+function SystemRandom: TRandomState;
+begin
+  Result := Default(TRandomState);
+  Result.Source := SYSTEM_SOURCE;
+end;
+
+{ int.from_bytes(urandom((K + 7) div 8)) shr the bits that are too many:
+  32-bit words, least significant first }
+function SystemBits(K: Integer): TUInt32Array;
+var
+  B: TByteArray;
+  I, N, Extra: Integer;
+begin
+  Result := nil;
+  if K < 0 then
+    raise ERandomValueError.Create('number of bits must be non-negative');
+  N := (K + 7) div 8;
+  B := Entropy(N);
+  SetLength(Result, (N + 3) div 4);
+  for I := 0 to N - 1 do
+    Result[(N - 1 - I) div 4] := Result[(N - 1 - I) div 4] or
+      (UInt32(B[I]) shl (8 * ((N - 1 - I) mod 4)));
+  Extra := N * 8 - K;
+  if Extra > 0 then
+    for I := 0 to High(Result) do
+    begin
+      Result[I] := Result[I] shr Extra;
+      if I < High(Result) then
+        Result[I] := Result[I] or
+          UInt32((UInt64(Result[I + 1]) shl (32 - Extra)) and $FFFFFFFF);
+    end;
+end;
+
 procedure SeedFromUInt64(var State: TRandomState; V: UInt64);
 var
   Key: array of UInt32 = nil;
   W: UInt64;
 begin
+  if IsSystem(State) then
+    Exit;
   W := V;
   if W = 0 then
   begin
@@ -380,9 +463,27 @@ begin
   SeedFromUInt64(State, Seed);
 end;
 
+procedure SeedNone(var State: TRandomState);
+var
+  B: TByteArray;
+  Key: array of UInt32 = nil;
+  I: Integer;
+begin
+  if IsSystem(State) then
+    Exit;
+  B := Entropy(MTN * 4);
+  SetLength(Key, MTN);
+  for I := 0 to MTN - 1 do
+    Key[I] := UInt32(B[I * 4]) or (UInt32(B[I * 4 + 1]) shl 8) or
+      (UInt32(B[I * 4 + 2]) shl 16) or (UInt32(B[I * 4 + 3]) shl 24);
+  SeedByWords(State, Key);
+end;
+
 procedure SeedByWords(var State: TRandomState;
   const Words: array of UInt32);
 begin
+  if IsSystem(State) then
+    Exit;
   if Length(Words) = 0 then
     raise ERandomValueError.Create('seed words must not be empty');
   InitByArray(State, Words);
@@ -396,7 +497,16 @@ function Random(var State: TRandomState): Double;
 var
   A, B: UInt32;
   AD, BD: Double;
+  W: TUInt32Array;
 begin
+  if IsSystem(State) then
+  begin
+    { (int.from_bytes(urandom(7)) >> 3) * RECIP_BPF: 53 bits }
+    W := SystemBits(53);
+    AD := W[1];
+    BD := W[0];
+    Exit((AD * 4294967296.0 + BD) * (1.0 / 9007199254740992.0));
+  end;
   A := GenRandUInt32(State) shr 5;
   B := GenRandUInt32(State) shr 6;
   { Explicit Double temporaries: FPC otherwise evaluates
@@ -409,6 +519,7 @@ end;
 function GetRandBits(var State: TRandomState; K: Integer): UInt64;
 var
   Lo, Hi: UInt32;
+  W: TUInt32Array;
 begin
   if K < 0 then
     raise ERandomValueError.Create('number of bits must be non-negative');
@@ -420,6 +531,14 @@ begin
   if K > 64 then
     raise ERandomError.Create(
       'getrandbits limited to 64 bits in the core port (BigNum deferred)');
+  if IsSystem(State) then
+  begin
+    W := SystemBits(K);
+    Result := W[0];
+    if Length(W) > 1 then
+      Result := Result or (UInt64(W[1]) shl 32);
+    Exit;
+  end;
   if K <= 32 then
   begin
     Result := GenRandUInt32(State) shr (32 - K);
@@ -437,6 +556,11 @@ var
   R: UInt32;
 begin
   Bytes := nil;
+  if IsSystem(State) then
+  begin
+    Bytes := Entropy(N);
+    Exit;
+  end;
   if N < 0 then
     raise ERandomValueError.Create('number of bits must be non-negative');
   if N = 0 then
@@ -461,13 +585,23 @@ begin
   end;
 end;
 
+procedure CheckHasState(const State: TRandomState);
+begin
+  if IsSystem(State) then
+    { DOWNPORT: raise -> error code }
+    raise ERandomNotImplementedError.Create(
+      'System entropy source does not have state.');
+end;
+
 function GetState(const State: TRandomState): TRandomState;
 begin
+  CheckHasState(State);
   Result := State;
 end;
 
 procedure SetState(var State: TRandomState; const Saved: TRandomState);
 begin
+  CheckHasState(State);
   if (Saved.Index < 0) or (Saved.Index > MTN) then
     raise ERandomValueError.Create('invalid state');
   State := Saved;
@@ -1110,6 +1244,8 @@ var
   Key: array of UInt32 = nil;
   I, N, W: Integer;
 begin
+  if IsSystem(State) then
+    Exit;
   { int.from_bytes(B) big-endian, then random_seed's 32-bit chunks,
     least significant first; leading zero bytes do not count }
   N := Length(B);
@@ -1325,6 +1461,8 @@ begin
     raise ERandomValueError.Create('number of bits must be non-negative');
   if K = 0 then
     Exit;
+  if IsSystem(State) then
+    Exit(SystemBits(K));
   if K <= 32 then
   begin
     SetLength(Result, 1);

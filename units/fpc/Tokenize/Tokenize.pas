@@ -46,15 +46,17 @@ unit Tokenize;
   or, with Compat, all (type, string) pairs (Python switches to compat
   mode when the first token is a pair); its bytes and the lines of
   tokenize are RawByteStrings; readline.__self__.name is a FileName
-  argument; the encodings are those of the Codecs unit. Not ported:
-  tokenize.open and the command line (main). }
+  argument; the encodings are those of the Codecs unit. tokenize.open is
+  TokenizeOpen, and the command line "python -m tokenize" is TokenizeMain,
+  or TokenizeOutput with the texts and the exit status it gives. An error
+  that main() calls unexpected passes through, without that line. }
 
 {$mode objfpc}{$H+}
 
 interface
 
 uses
-  SysUtils, PyTypes, PyErrors, Ast;
+  SysUtils, PyTypes, PyErrors, Ast, PyIO;
 
 const
   { Lib/token.py }
@@ -299,10 +301,24 @@ function Untokenize(const Tokens: array of TTokenInfo; Compat: Boolean;
 function Untokenize(const Tokens: array of TTokenInfo;
   Compat: Boolean = False): RawByteString; overload;
 
+{ tokenize.open: the file as text, in the encoding that detect_encoding
+  finds. Its Mode is 'r'. Free it to close the file. }
+function TokenizeOpen(const FileName: string): TTextIOWrapper;
+
+{ main(), the command line "python -m tokenize": what it writes to standard
+  output, in ErrorText what it writes to standard error, and the status it
+  exits with. InputText is standard input, read when Args names no file.
+  EArgParseHelp for -h, EArgumentError for a mistake in Args. }
+function TokenizeOutput(const Args: array of string;
+  const InputText: string; out ErrorText: string;
+  out ExitCode: Integer): string;
+{ main() itself; it ends the program after an error }
+procedure TokenizeMain;
+
 implementation
 
 uses
-  Codecs, Re;
+  Codecs, Re, ArgParse, StringX;
 
 const
   EOF_CH = -1;
@@ -1708,9 +1724,8 @@ begin
         Str := #13#10
       else
         Str := #10;
-    end
-    else
-      Str := '';
+    end;
+    { else the text of the token: '' or a lone '\r' }
     Inc(EndColOffset);
   end
   else if TokType = TOKEN_NL then
@@ -1800,35 +1815,8 @@ end;
 
 { repr() of a str }
 function StrRepr(const S: string): string;
-var
-  I: Integer;
-  C: Char;
-  Quote: Char;
 begin
-  if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
-    Quote := '"'
-  else
-    Quote := '''';
-  Result := Quote;
-  for I := 1 to Length(S) do
-  begin
-    C := S[I];
-    if C = Quote then
-      Result := Result + '\' + C
-    else if C = '\' then
-      Result := Result + '\\'
-    else if C = #10 then
-      Result := Result + '\n'
-    else if C = #13 then
-      Result := Result + '\r'
-    else if C = #9 then
-      Result := Result + '\t'
-    else if (C < ' ') or (C = #127) then
-      Result := Result + '\x' + LowerCase(IntToHex(Ord(C), 2))
-    else
-      Result := Result + C;
-  end;
-  Result := Result + Quote;
+  Result := StringX.PythonReprStr(S);
 end;
 
 function TokenInfoRepr(const T: TTokenInfo): string;
@@ -2573,6 +2561,253 @@ begin
     end;
   finally
     T.Free;
+  end;
+end;
+
+{ ---- tokenize.open and main ---- }
+
+type
+  { the readline of a binary file }
+  TFileFeeder = class
+    Source: TBinaryIOBase;
+    function ReadLine(out Line: RawByteString): Boolean;
+  end;
+
+  { the text file of tokenize.open, whose mode is set to 'r' }
+  TSourceTextIO = class(TTextIOWrapper)
+  protected
+    function TryMode(out AMode: string): Boolean; override;
+  end;
+
+function TFileFeeder.ReadLine(out Line: RawByteString): Boolean;
+var
+  Data: TByteArray;
+begin
+  Data := Source.ReadLine;
+  SetString(Line, PAnsiChar(Data), Length(Data));
+  Result := Line <> '';
+end;
+
+function TSourceTextIO.TryMode(out AMode: string): Boolean;
+begin
+  AMode := 'r';
+  Result := True;
+end;
+
+function TokenizeOpen(const FileName: string): TTextIOWrapper;
+var
+  Buffer: TBinaryIOBase;
+  Feeder: TFileFeeder;
+  Consumed: TRawByteStringArray;
+  Encoding: string;
+begin
+  Buffer := TBinaryIOBase(PyIO.IoOpen(FileName, 'rb'));
+  Feeder := TFileFeeder.Create;
+  try
+    try
+      Feeder.Source := Buffer;
+      Encoding := DetectEncoding(@Feeder.ReadLine, Consumed, FileName);
+      Buffer.Seek(0);
+    except
+      Buffer.Free;
+      { DOWNPORT: raise -> error code }
+      raise;
+    end;
+  finally
+    Feeder.Free;
+  end;
+  Result := TSourceTextIO.Create(Buffer, Encoding, '', PyIO.NewlineNone,
+    True);
+end;
+
+{ list(tokenize(f.readline)) }
+function TokensOfFile(const FileName: string): TTokenInfoArray;
+var
+  Feeder: TFileFeeder;
+  T: TBytesTokenizer;
+  Info: TTokenInfo;
+begin
+  Result := nil;
+  T := nil;
+  Feeder := TFileFeeder.Create;
+  try
+    Feeder.Source := TBinaryIOBase(PyIO.IoOpen(FileName, 'rb'));
+    T := TBytesTokenizer.Create(@Feeder.ReadLine, FileName);
+    while T.Next(Info) do
+    begin
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Info;
+    end;
+  finally
+    T.Free;
+    Feeder.Source.Free;
+    Feeder.Free;
+  end;
+end;
+
+{ '%-*s' with a width in characters }
+function PadRight(const S: string; Width: Integer): string;
+begin
+  Result := S + StringOfChar(' ', Width - CharLen(S));
+end;
+
+function TokenLine(const T: TTokenInfo; Exact: Boolean): string;
+var
+  TokType: Integer;
+begin
+  TokType := T.TokType;
+  if Exact then
+    TokType := TokenExactType(T);
+  Result := PadRight(Format('%d,%d-%d,%d:', [T.StartRow, T.StartCol,
+    T.EndRow, T.EndCol]), 20) + PadRight(TokName(TokType), 15) +
+    PadRight(StrRepr(T.Str), 15) + #10;
+end;
+
+{ The arguments and options of main() }
+procedure ParseCommandLine(const Args: array of string;
+  out FileName: string; out Exact: Boolean);
+var
+  Parser: TArgumentParser;
+  Options: TParsedArguments;
+  A: TArgument;
+  List: TStringArray;
+  I: Integer;
+begin
+  List := nil;
+  SetLength(List, Length(Args));
+  for I := 0 to High(Args) do
+    List[I] := Args[I];
+  Options := nil;
+  Parser := TArgumentParser.Create('python -m tokenize');
+  try
+    A := Parser.AddArgument(['filename']);
+    A.Nargs := anOptional;
+    A.MetaVar := 'filename.py';
+    A.HelpText := 'the file to tokenize; defaults to stdin';
+    A := Parser.AddArgument(['-e', '--exact']);
+    A.Action := aaStoreTrue;
+    A.HelpText := 'display token names using the exact type';
+    Options := Parser.ParseArgs(List);
+    FileName := Options.GetString('filename');
+    Exact := Options.GetBoolean('exact');
+  finally
+    Options.Free;
+    Parser.Free;
+  end;
+end;
+
+{ main() after the arguments }
+function RunMain(FileName: string; Exact: Boolean; const InputText: string;
+  out ErrorText: string; out ExitCode: Integer): string;
+var
+  Source: string;
+  Tokens: TTokenInfoArray;
+  T: TTokenizer;
+  Info: TTokenInfo;
+  I: Integer;
+begin
+  Result := '';
+  ErrorText := '';
+  ExitCode := 0;
+  T := nil;
+  try
+    try
+      if FileName <> '' then
+      begin
+        { all of them, before the first is shown }
+        Tokens := TokensOfFile(FileName);
+        for I := 0 to High(Tokens) do
+          Result := Result + TokenLine(Tokens[I], Exact);
+      end
+      else
+      begin
+        FileName := '<stdin>';
+        { the universal newlines of sys.stdin }
+        Source := StringReplace(InputText, #13#10, #10, [rfReplaceAll]);
+        Source := StringReplace(Source, #13, #10, [rfReplaceAll]);
+        T := TTokenizer.Create(SourceLinesOf(Source));
+        while T.Next(Info) do
+          Result := Result + TokenLine(Info, Exact);
+      end;
+    except
+      on E: ETokenError do
+        ErrorText := Format('%s:%d:%d: error: %s', [FileName, E.Lineno,
+          E.Offset, E.Msg]);
+      on E: EIndentationError do
+        ErrorText := Format('%s:%d:%d: error: %s', [FileName, E.Lineno,
+          E.Offset, E.Msg]);
+      on E: ETabError do
+        ErrorText := Format('%s:%d:%d: error: %s', [FileName, E.Lineno,
+          E.Offset, E.Msg]);
+      on E: ESyntaxError do
+        ErrorText := Format('%s: error: %s', [FileName, E.Msg]);
+      on E: EPyOSError do
+        ErrorText := 'error: ' + E.Message;
+    end;
+  finally
+    T.Free;
+  end;
+  if ErrorText <> '' then
+  begin
+    ErrorText := ErrorText + #10;
+    ExitCode := 1;
+  end;
+end;
+
+function TokenizeOutput(const Args: array of string;
+  const InputText: string; out ErrorText: string;
+  out ExitCode: Integer): string;
+var
+  FileName: string;
+  Exact: Boolean;
+begin
+  ParseCommandLine(Args, FileName, Exact);
+  Result := RunMain(FileName, Exact, InputText, ErrorText, ExitCode);
+end;
+
+procedure TokenizeMain;
+var
+  Args: TStringArray;
+  FileName, InputText, ErrorText: string;
+  Exact: Boolean;
+  Source: TTextIOWrapper;
+  I, Code: Integer;
+begin
+  Args := nil;
+  SetLength(Args, ParamCount);
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  try
+    ParseCommandLine(Args, FileName, Exact);
+  except
+    on E: EArgParseHelp do
+    begin
+      Write(E.Message);
+      Halt(0);
+    end;
+    on E: EArgumentError do
+    begin
+      Write(ErrOutput, E.StderrText);
+      Halt(2);
+    end;
+  end;
+  InputText := '';
+  if FileName = '' then
+  begin
+    Source := TTextIOWrapper(PyIO.IoOpenFd(StdInputHandle, 'r', -1, '', '',
+      PyIO.NewlineNone, False));
+    try
+      InputText := Source.Read;
+    finally
+      Source.Free;
+    end;
+  end;
+  Write(RunMain(FileName, Exact, InputText, ErrorText, Code));
+  if Code <> 0 then
+  begin
+    Flush(Output);
+    Write(ErrOutput, ErrorText);
+    Halt(Code);
   end;
 end;
 

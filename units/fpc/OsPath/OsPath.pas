@@ -23,9 +23,10 @@ unit OsPath;
 
   Documented gaps:
     - No bytes paths; strings only.
-    - POSIX '~user' returns the path unchanged (no pwd backend); bare
-      '~' uses $HOME, unchanged when HOME is unset. NT '~user' guessing
-      logic is ported.
+    - POSIX '~user', and '~' when HOME is unset, need the users of the
+      system: they expand in a program that uses the PwdX unit (or PathLib,
+      which uses it), which sets UserHomeHook. Without it the path is
+      returned unchanged, as Python does without its pwd module.
     - ismount/isjunction/samefile/sameopenfile/samestat/realpath are
       not ported (need stat dev/ino + symlink resolution backends).
     - Host queries decode with the host separator regardless of flavour.
@@ -45,6 +46,9 @@ type
   EOsPathError = class(EArgumentException);
 
   TPathFlavor = (pfPosix, pfNt);
+
+  { The home directory of a user, '' for the current one; False for none }
+  TUserHomeHook = function(const User: string; out Home: string): Boolean;
 
   TStringPair = record
     Head, Tail: string;
@@ -99,6 +103,10 @@ type
 
 function PosixPathLib: TPathLib;
 function NtPathLib: TPathLib;
+
+var
+  { set by the PwdX unit on Unix }
+  UserHomeHook: TUserHomeHook = nil;
 
 implementation
 
@@ -637,13 +645,16 @@ begin
     begin
       { bare '~' (or '~/...') }
       if not EnvValue('HOME', Home) then
-        Exit;
-      Home := TrimSepRight(Home, '/');
-      Result := Home + Copy(P, SepPos, Length(P));
-      if Result = '' then
-        Result := '/';
-    end;
-    { '~user': no pwd backend; return unchanged (documented gap) }
+        if not (Assigned(UserHomeHook) and UserHomeHook('', Home)) then
+          Exit;
+    end
+    else if not (Assigned(UserHomeHook) and
+      UserHomeHook(Copy(P, 2, SepPos - 2), Home)) then
+      Exit;
+    Home := TrimSepRight(Home, '/');
+    Result := Home + Copy(P, SepPos, Length(P));
+    if Result = '' then
+      Result := '/';
     Exit;
   end;
   { ntpath.expanduser }
