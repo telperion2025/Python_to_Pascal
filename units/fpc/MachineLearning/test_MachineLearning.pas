@@ -896,5 +896,6 @@ begin
   TestPipeline;
   TestTables;
   TestErrors;
-  TestKit.TestFinish;
+  if TestKit.TestFinish > 0 then
+    Halt(1);
 end.
