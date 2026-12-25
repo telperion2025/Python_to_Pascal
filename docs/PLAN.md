@@ -1577,6 +1577,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   spoofing use packet sockets on Linux and libpcap elsewhere. 282 checks
   against scapy 2.8.0 and tcpdump. The attacks that scapy offers as
   functions are left out on purpose.
+- **Snmp** (2026-12-25): SNMP versions 1 and 2c, client and agent, in the
+  shape of pysnmp. 303 checks; the agent was also asked by Net-SNMP.
+- **NetFlow, SFlow** (2026-12-25): NetFlow 1, 5 and 9, IPFIX and sFlow 5
+  read, collected and summed up. 926 checks against softflowd, nfdump, the
+  netflow package and sflowtool.
+- **Nmap** (2026-12-25): runs nmap and reads its report, in the shape of
+  python-nmap, and checks TCP ports without it. 243 checks.
+- **Graphviz** (2026-12-25): port of graphviz 0.21: writes DOT and has the
+  dot program draw it. 131 checks.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
