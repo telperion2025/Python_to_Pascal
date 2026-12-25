@@ -297,6 +297,12 @@ Repo units that are not ports of a stdlib module.
 | ExcelX | usable | Excel workbooks (.xlsx): cells, formats, formulas and tables in and out |
 | StatFiles | usable | files of Stata, SPSS and SAS into tables, with their labels |
 | RFiles | usable | files of R (.rds, .RData): tables in and out |
+| MsgPack | usable | the binary form of JSON |
+| SnappyX | usable | Snappy compression |
+| Lz4X | usable | LZ4 blocks and files, xxHash32 |
+| Arrow | usable | Feather and Arrow files: tables in and out |
+| Parquet | usable | Parquet files: tables in and out |
+| DeltaLake | usable | tables with versions in a folder |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |
