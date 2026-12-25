@@ -46,15 +46,15 @@ begin
   for I := 0 to cDays - 1 do
   begin
     Cold := 0.7 * Cold + NumpyRandom.Normal(R, 0, 2);
-    Temperature[I] := Math.RoundTo(10.0 - 9.0 * Cos(2.0 * Pi * I / 365.25) -
-      Cold, -1);
+    { Quarters are exact in binary. With other fractions the last digit may
+      differ between processors, which is enough for a tree to choose the
+      other one of two equally good splits. }
+    Temperature[I] := Round(4.0 * (10.0 - 9.0 * Cos(2.0 * Pi * I / 365.25) -
+      Cold)) / 4.0;
     Weekday[I] := cWeekdays[I mod 7];
     Heat := 20.0 + 1.5 * Math.Max(0.0, 15.0 - Temperature[I]);
     if I mod 7 >= 5 then
       Heat := Heat * 1.2;
-    { Quarters are exact in binary. With other fractions the last digit may
-      differ between processors, which is enough for a tree to choose the
-      other one of two equally good splits. }
     Used[I] := Round(4.0 * (Heat + NumpyRandom.Normal(R, 0, 1.5))) / 4.0;
     { df['used'].shift(1), shift(7) }
     Lag1[I] := Tables.TableNaN;
