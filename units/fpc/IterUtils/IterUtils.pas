@@ -655,6 +655,7 @@ begin
     Exit;
   SetLength(Result, N);
   for I := 0 to N - 1 do
+    { begin again when the end is reached }
     Result[I] := A[I mod Length(A)];
 end;
 
@@ -683,6 +684,7 @@ begin
   Result := nil;
   if HasInitial then
   begin
+    { the start value counts as one more result }
     SetLength(Result, Length(A) + 1);
     Result[0] := Initial;
     Acc := Initial;
@@ -690,6 +692,7 @@ begin
     begin
       if HasFunc then
         Acc := Func(Acc, A[I])
+      { without a function it is a running sum }
       else
         Acc := Acc + A[I];
       Result[I + 1] := Acc;
@@ -700,6 +703,7 @@ begin
     if Length(A) = 0 then
       Exit;
     SetLength(Result, Length(A));
+    { the first item is the first result }
     Result[0] := A[0];
     Acc := A[0];
     for I := 1 to High(A) do
@@ -752,6 +756,7 @@ begin
   Total := 0;
   for I := 0 to High(Inputs) do
     Inc(Total, Length(Inputs[I]));
+  { all space at once, then copy the parts in one go }
   SetLength(Result, Total);
   J := 0;
   for I := 0 to High(Inputs) do
@@ -804,9 +809,11 @@ var
       Emit;
       Exit;
     end;
+    { leave enough items for the places that are still to fill }
     for K := Start to Length(A) - (R - Depth) do
     begin
       Idx[Depth] := K;
+      { the next item comes from further on, so the order stays }
       Gen(K + 1, Depth + 1);
     end;
   end;
@@ -815,12 +822,15 @@ begin
   Result := nil;
   if R < 0 then
     raise EIterError.Create('r must be non-negative');
+  { there is one way to choose nothing }
   if R = 0 then
   begin
     SetLength(Result, 1);
+    { an empty row }
     Result[0] := nil;
     Exit;
   end;
+  { not enough items }
   if R > Length(A) then
     Exit;
   SetLength(Idx, R);
@@ -856,6 +866,7 @@ var
     for K := Start to Length(A) - 1 do
     begin
       Idx[Depth] := K;
+      { the same item may come again }
       Gen(K, Depth + 1);
     end;
   end;
@@ -902,11 +913,13 @@ var
       Exit;
     end;
     for K := 0 to Length(A) - 1 do
+      { each item only once in a row }
       if not Used[K] then
       begin
         Used[K] := True;
         Idx[Depth] := K;
         Gen(Depth + 1);
+        { give it back for the other rows }
         Used[K] := False;
       end;
   end;
@@ -959,6 +972,7 @@ begin
   Total := 1;
   for I := 0 to High(Inputs) do
   begin
+    { one empty input makes the whole product empty }
     if Length(Inputs[I]) = 0 then
       Empty := True;
     Total := Total * Length(Inputs[I]);
@@ -979,7 +993,9 @@ begin
     begin
       Inc(Idx[J]);
       if Idx[J] < Length(Inputs[J]) then
+        { no carry, so the rest stays }
         Break;
+      { back to the first item, and go on with the input to the left }
       Idx[J] := 0;
     end;
   end;
@@ -994,9 +1010,11 @@ var
 begin
   Result := nil;
   N := Length(Data);
+  { the shorter one decides }
   if Length(Selectors) < N then
     N := Length(Selectors);
   for I := 0 to N - 1 do
+    { NaN counts as true in Python }
     if MathX.IsNaN(Selectors[I]) or (Selectors[I] <> 0.0) then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -1016,6 +1034,7 @@ begin
   Dropping := True;
   for I := 0 to High(A) do
   begin
+    { only the first items are tested, later ones always stay }
     if Dropping and Pred(A[I]) then
       Continue;
     Dropping := False;
@@ -1034,6 +1053,7 @@ begin
   Result := nil;
   for I := 0 to High(A) do
   begin
+    { the first miss ends it all }
     if not Pred(A[I]) then
       Exit;
     SetLength(Result, Length(Result) + 1);
@@ -1053,6 +1073,7 @@ begin
     if Assigned(Pred) then
       Keep := not Pred(A[I])
     else
+      { without a function, keep what counts as false }
       Keep := (not MathX.IsNaN(A[I])) and (A[I] = 0.0);
     if Keep then
     begin
@@ -1081,10 +1102,12 @@ begin
       K := A[I];
     if Length(Groups) = 0 then
       NewGroup := True
+    { NaN is not equal to itself, so it begins a new group each time }
     else if MathX.IsNaN(K) or MathX.IsNaN(PrevKey) then
       NewGroup := True
     else
       NewGroup := K <> PrevKey;
+    { a new key, so begin a new group }
     if NewGroup then
     begin
       SetLength(Groups, Length(Groups) + 1);
@@ -1132,6 +1155,7 @@ begin
   I := Start;
   while I < Stop do
   begin
+    { there may be fewer items than asked for }
     if I > High(A) then
       Exit;
     SetLength(Result, Length(Result) + 1);
@@ -1174,6 +1198,7 @@ begin
   Copies := nil;
   if N < 0 then
     raise EIterError.Create('n must be >= 0');
+  { each copy has an array of its own }
   SetLength(Copies, N);
   for I := 0 to N - 1 do
   begin
@@ -1191,6 +1216,7 @@ begin
   Result := nil;
   MaxLen := 0;
   for I := 0 to High(Inputs) do
+    { the longest input tells the number of rows }
     if Length(Inputs[I]) > MaxLen then
       MaxLen := Length(Inputs[I]);
   if MaxLen = 0 then
@@ -1202,6 +1228,7 @@ begin
     for J := 0 to High(Inputs) do
       if I <= High(Inputs[J]) then
         Result[I][J] := Inputs[J][I]
+      { this input is at its end already }
       else
         Result[I][J] := Fill;
   end;
@@ -1234,6 +1261,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { one item alone makes no pair }
   if Length(A) < 2 then
     Exit;
   SetLength(Result, Length(A) - 1);
@@ -1260,6 +1288,7 @@ begin
     SetLength(Result[High(Result)], 0);
     for J := 0 to N - 1 do
     begin
+      { the last batch may be shorter }
       if Start + J > High(A) then
       begin
         if Strict then
@@ -1290,12 +1319,14 @@ end;
 
 class function TIterDefault.Equal(const A, B: T): Boolean;
 begin
+  { kinds that can be compared without help }
   if not (GetTypeKind(T) in [tkInteger, tkChar, tkEnumeration, tkFloat,
     tkSet, tkClass, tkWChar, tkSString, tkLString, tkAString, tkWString,
     tkUString, tkInterface, tkBool, tkInt64, tkQWord, tkPointer,
     tkClassRef, tkUChar]) then
     { DOWNPORT: raise -> error code }
     raise EPyTypeError.Create('this type needs a function that compares it');
+  { the comparer of the library may see two NaN as equal }
   if (TypeInfo(T) = TypeInfo(Double)) and
     (IsNan(PDouble(@A)^) or IsNan(PDouble(@B)^)) then
     Result := False
@@ -1315,6 +1346,7 @@ begin
     Result := 1     { a NaN is not less than anything, nor anything
                       less than it }
   else if GetTypeKind(T) = tkAString then
+    { by bytes, which is the order of the letters in UTF-8 }
     Result := CompareStr(PAnsiString(@A)^, PAnsiString(@B)^)
   else
     Result := specialize TComparer<T>.Default.Compare(A, B);
@@ -1344,6 +1376,7 @@ begin
   Count := 0;
   while GetNext(Value) do
   begin
+    { grow in big steps }
     if Count = Length(Result) then
       SetLength(Result, Count * 2 + 4);
     Result[Count] := Value;
@@ -1357,6 +1390,7 @@ var
   I: SizeInt;
 begin
   inherited Create;
+  { a copy, as the caller may change the array }
   SetLength(FItems, Length(Items));
   for I := 0 to High(Items) do
     FItems[I] := Items[I];
@@ -1383,10 +1417,12 @@ end;
 
 function TCountInt.GetNext(out Value: Int64): Boolean;
 begin
+  { the last number has been given already }
   if FOverflow then
     { DOWNPORT: raise -> error code }
     raise EPyOverflowError.Create('count is outside the range of Int64');
   Value := FCount;
+  { the next step would leave the range }
   if ((FStep > 0) and (FCount > High(Int64) - FStep)) or
     ((FStep < 0) and (FCount < Low(Int64) - FStep)) then
     FOverflow := True
@@ -1433,14 +1469,17 @@ begin
     if FIt.MoveNext then
     begin
       Value := FIt.Current;
+      { keep each item, since the source runs only once }
       if FCount = Length(FSaved) then
         SetLength(FSaved, FCount * 2 + 4);
       FSaved[FCount] := Value;
       Inc(FCount);
       Exit(True);
     end;
+    { the source is used up, so let go of it }
     FIt := nil;
   end;
+  { the source was empty }
   if FCount = 0 then
     Exit(False);
   Value := FSaved[FIndex];
@@ -1462,6 +1501,7 @@ begin
   Value := Default(T);
   if FCount = 0 then
     Exit(False);
+  { a negative count means for ever }
   if FCount > 0 then
     Dec(FCount);
   Value := FElement;
@@ -1480,6 +1520,7 @@ constructor TAccumulateIter.CreateInitial(
   const It: specialize IPyIterator<T>;
   const BinOp: specialize TIterBinary<T>; const Initial: T);
 begin
+  { the start value comes out first and alone }
   Create(It, BinOp);
   FTotal := Initial;
   FHasInitial := True;
@@ -1494,6 +1535,7 @@ begin
   begin
     if not FIt.MoveNext then
       Exit(False);
+    { the first item begins the sum }
     if not FHasTotal then
       FTotal := FIt.Current
     else if Assigned(FBinOp.Method) then
@@ -1518,6 +1560,7 @@ begin
   Value := Default(T);
   while FSource <> nil do
   begin
+    { take the next iterator from the source }
     if FActive = nil then
     begin
       if not FSource.MoveNext then
@@ -1532,6 +1575,7 @@ begin
       Value := FActive.Current;
       Exit(True);
     end;
+    { this one is used up }
     FActive := nil;
   end;
   Result := False;
@@ -1553,6 +1597,7 @@ begin
       Exit(False);
     if not FSelectors.MoveNext then
       Exit(False);
+  { both go on together until the selector is true }
   until FSelectors.Current;
   Value := FData.Current;
   Result := True;
@@ -1573,11 +1618,13 @@ var
   Good: Boolean;
 begin
   Value := Default(T);
+  { it has met its end before }
   if (FKind = ipkTakeWhile) and FFlag then
     Exit(False);
   while FIt.MoveNext do
   begin
     Value := FIt.Current;
+    { the first good item has come, so no more tests }
     if (FKind = ipkDropWhile) and FFlag then
       Exit(True);
     if Assigned(FPred.Method) then
@@ -1623,6 +1670,7 @@ begin
   Value := Default(T);
   if FIt = nil then
     Exit(False);
+  { pass over the items between }
   while FCnt < FNext do
   begin
     if not FIt.MoveNext then
@@ -1632,6 +1680,7 @@ begin
     end;
     Inc(FCnt);
   end;
+  { -1 means no stop }
   if ((FStop <> -1) and (FCnt >= FStop)) or not FIt.MoveNext then
   begin
     FIt := nil;
@@ -1639,6 +1688,7 @@ begin
   end;
   Value := FIt.Current;
   Inc(FCnt);
+  { the step would go past the stop, or past Int64 }
   if (FNext > High(Int64) - FStep) or
     ((FStop <> -1) and (FNext + FStep > FStop)) then
     FNext := FStop
@@ -1660,16 +1710,19 @@ begin
   case Kind of
     ickCombinations:
       begin
+        { more places than items }
         FStopped := R > N;
         if not FStopped then
         begin
           SetLength(FIndices, R);
+          { the first row takes the first items }
           for I := 0 to R - 1 do
             FIndices[I] := I;
         end;
       end;
     ickWithReplacement:
       begin
+        { nothing to repeat }
         FStopped := (N = 0) and (R > 0);
         if not FStopped then
           SetLength(FIndices, R);
@@ -1684,6 +1737,7 @@ begin
             FIndices[I] := I;
           SetLength(FCycles, R);
           for I := 0 to R - 1 do
+            { so many items can still stand in this place }
             FCycles[I] := N - I;
         end;
       end;
@@ -1699,11 +1753,13 @@ begin
   case FKind of
     ickCombinations:
       begin
+        { from the right, find a place that can still go up }
         while (I >= 0) and (FIndices[I] = I + N - FR) do
           Dec(I);
         if I < 0 then
           Exit(False);
         Inc(FIndices[I]);
+        { the places after it follow directly }
         for J := I + 1 to FR - 1 do
           FIndices[J] := FIndices[J - 1] + 1;
       end;
@@ -1714,6 +1770,7 @@ begin
         if I < 0 then
           Exit(False);
         Index := FIndices[I] + 1;
+        { the places after it get the same item }
         for J := I to FR - 1 do
           FIndices[J] := Index;
       end;
@@ -1725,6 +1782,7 @@ begin
         begin
           Dec(FCycles[I]);
           Index := FIndices[I];
+          { all items have been here, so put them back in order }
           if FCycles[I] = 0 then
           begin
             for J := I to N - 2 do
@@ -1734,6 +1792,7 @@ begin
           end
           else
           begin
+            { swap in the next item from the rest }
             J := N - FCycles[I];
             FIndices[I] := FIndices[J];
             FIndices[J] := Index;
@@ -1756,6 +1815,7 @@ begin
   Value := nil;
   if FStopped then
     Exit(False);
+  { the first row is ready already }
   if not FStarted then
     FStarted := True
   else if not Advance then
@@ -1764,6 +1824,7 @@ begin
     Exit(False);
   end;
   SetLength(Value, FR);
+  { from numbers to items }
   for I := 0 to FR - 1 do
     Value[I] := FPool[FIndices[I]];
   Result := True;
@@ -1784,6 +1845,7 @@ begin
     if I < N then
       FPools[I] := Iterables[I].ToArray
     else
+      { the later rounds use the same lists }
       FPools[I] := FPools[I - N];
 end;
 
@@ -1800,6 +1862,7 @@ begin
     SetLength(FResult, Length(FPools));
     for I := 0 to High(FPools) do
     begin
+      { one empty list makes the whole product empty }
       if Length(FPools[I]) = 0 then
       begin
         FStopped := True;
@@ -1813,6 +1876,7 @@ begin
     I := High(FPools);
     while I >= 0 do
     begin
+      { the last list moves fastest }
       Inc(FIndices[I]);
       if FIndices[I] = Length(FPools[I]) then
       begin
@@ -1826,12 +1890,14 @@ begin
       end;
       Dec(I);
     end;
+    { all lists are at their start again }
     if I < 0 then
     begin
       FStopped := True;
       Exit(False);
     end;
   end;
+  { a copy, as FResult is changed at the next call }
   Value := Copy(FResult);
   Result := True;
 end;
@@ -1850,6 +1916,7 @@ begin
   if FIt = nil then
     Exit(False);
   if not FHasOld then
+  { the first pair needs two items }
   begin
     if not FIt.MoveNext then
     begin
@@ -1869,6 +1936,7 @@ begin
   SetLength(Value, 2);
   Value[0] := FOld;
   Value[1] := New;
+  { the second item is the first one of the next pair }
   FOld := New;
   Result := True;
 end;
@@ -1891,6 +1959,7 @@ begin
   I := 0;
   while (I < FN) and FIt.MoveNext do
   begin
+    { grow slowly, as N can be far bigger than the source }
     if I = Length(Value) then
       if I < FN div 2 then
         SetLength(Value, I * 2 + 1)
@@ -1899,6 +1968,7 @@ begin
     Value[I] := FIt.Current;
     Inc(I);
   end;
+  { the last batch can be shorter }
   SetLength(Value, I);
   if I = 0 then
     FIt := nil;
@@ -1928,6 +1998,7 @@ begin
     Exit(False);
   SetLength(Value, Length(FIts));
   for I := 0 to High(FIts) do
+    { this one has ended before }
     if FIts[I] = nil then
       Value[I] := FFill
     else if FIts[I].MoveNext then
@@ -1935,6 +2006,7 @@ begin
     else
     begin
       Dec(FNumActive);
+      { the last one has ended, so the row does not count }
       if FNumActive = 0 then
       begin
         Value := nil;
@@ -1984,6 +2056,7 @@ begin
   while Data <> nil do
   begin
     Dec(Data.RefCount);
+    { others still use it, and all that follows }
     if Data.RefCount > 0 then
       Exit;
     Next := Data.NextLink;
@@ -1994,6 +2067,7 @@ end;
 
 function TTeeData.JumpLink: specialize TTeeData<T>;
 begin
+  { made by the first copy that gets here }
   if NextLink = nil then
     NextLink := specialize TTeeData<T>.Create(It);
   Inc(NextLink.RefCount);
@@ -2003,8 +2077,10 @@ end;
 function TTeeData.GetItem(I: Integer; out Value: T): Boolean;
 begin
   Value := Default(T);
+  { nobody has read this item so far }
   if I >= NumRead then
   begin
+    { the source calls this very object while it is asked }
     if Running then
       { DOWNPORT: raise -> error code }
       raise EPyRuntimeError.Create('cannot re-enter the tee iterator');
@@ -2041,9 +2117,11 @@ function TTeeIter.GetNext(out Value: T): Boolean;
 var
   Link: TData;
 begin
+  { this block is used up, go on to the next one }
   if FIndex >= FData.LINKCELLS then
   begin
     Link := FData.JumpLink;
+    { the last copy to leave a block frees it }
     FData.Release;
     FData := Link;
     FIndex := 0;
@@ -2068,6 +2146,7 @@ function TGroupByState.Step: Boolean;
 var
   NewValue: T;
 begin
+  { one more item from the source, with its key }
   if not FIt.MoveNext then
     Exit(False);
   NewValue := FIt.Current;
@@ -2083,10 +2162,12 @@ end;
 
 function TGroupByState.NextGroup: Boolean;
 begin
+  { the group before is no longer valid }
   FCurrGrouper := nil;
   { skip to next iteration group }
   repeat
     if FHasCurrKey then
+      { a key that differs begins a new group }
       if not FHasTgtKey or not FEqual(FTgtKey, FCurrKey) then
         Break;
     if not Step then
@@ -2101,14 +2182,17 @@ function TGroupByState.GrouperNext(Grouper: TObject; const TgtKey: K;
   out Value: T): Boolean;
 begin
   Value := Default(T);
+  { another group has begun since }
   if FCurrGrouper <> Grouper then
     Exit(False);
+  { the item may have been read by NextGroup }
   if not FHasCurrValue then
     if not Step then
       Exit(False);
   if not FEqual(TgtKey, FCurrKey) then
     Exit(False);
   Value := FCurrValue;
+  { taken, so the next call reads another one }
   FCurrValue := Default(T);
   FHasCurrValue := False;
   FHasCurrKey := False;
@@ -2144,6 +2228,7 @@ begin
   if not Result then
     Exit;
   Grouper := specialize TGrouperIter<T, K>.Create(FState, FState.FTgtKey);
+  { only this group may read from now on }
   FState.FCurrGrouper := Grouper;
   Value.Key := FState.FCurrKey;
   Value.Group := Grouper;
@@ -2160,6 +2245,7 @@ var
   Items: TRow;
 begin
   Items := Pool(It);
+  { without a length, all items are used }
   if (Kind = ickPermutations) and (R = IterNone) then
     R := Length(Items);
   if R < 0 then
@@ -2180,6 +2266,7 @@ end;
 
 class function TIterTools.RepeatValue(const Element: T): IIter;
 begin
+  { -1 stands for no end }
   Result := specialize TRepeatIter<T>.Create(Element, -1);
 end;
 
@@ -2373,6 +2460,7 @@ begin
   if Stop = IterNone then
     Stop := -1
   else if Stop = -1 then
+    { -1 is the inner mark for no end, so nobody may pass it }
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('Stop argument for islice() must be None ' +
       'or an integer: 0 <= x <= sys.maxsize.');
@@ -2421,6 +2509,7 @@ begin
     for I := 0 to N - 1 do
       Result[I] := specialize TTeeIter<T>.Create(Data);
   finally
+    { each copy has its own share, so this one can go }
     Data.Release;
   end;
 end;
@@ -2435,6 +2524,7 @@ class function TGroupByTools.GroupBy(
   const It: specialize IPyIterator<T>; Key: TKeyFunc;
   Equal: TEqual): IGroupIter;
 begin
+  { the default compares the keys with = }
   if Equal = nil then
     Equal := @specialize TIterDefault<K>.Equal;
   Result := specialize TGroupByIter<T, K>.Create(
