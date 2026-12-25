@@ -5,7 +5,7 @@ unit ForecastIntermittent;
   Spare parts or slow sellers have many days without a sale. Exponential
   smoothing forecasts too much right after a sale and too little later. The
   methods here, which "Modern Time Series Forecasting with Python" lists in
-  chapter 18, forecast the mean demand per step, the same for all steps:
+  chapter 17, forecast the mean demand per step, the same for all steps:
 
     imCroston           the size of a sale and the time between two sales,
                         each smoothed by itself (CrostonClassic)

@@ -247,7 +247,12 @@ required before breadth elsewhere but may be revisited when scheduled.
   MlCluster, MlSearch, MlInspect, NumpyRandom and TablesLearn): the models of
   chapters 8, 10 and 17 of that book, checked against scikit-learn 1.10,
   LightGBM 4.7, NGBoost 0.7, Optuna 5.1 and shap 0.54. Not covered:
-  classification.
+  classification. **Forecasting tools added 2026-12-25** (ForecastTools
+  with ForecastErrors, ForecastValidate, ForecastClean, ForecastTransform,
+  TablesFeatures, ForecastCombine, ForecastSteps, ForecastConformal and
+  ForecastHierarchy): chapters 1 to 7, 9 and 17 to 20 of the forecasting
+  book, checked against pandas, SciPy, statsmodels, scikit-learn and
+  hierarchicalforecast 1.5.3. Next: the neural networks of that book.
   **Trading tools added 2026-12-24** (Indicators, TablesIndicators,
   Backtest, RiskMetrics, TablesBacktest): indicators, backtests from
   signals, walk-forward tests and risk measures of the trading book,

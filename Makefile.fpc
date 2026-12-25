@@ -53,6 +53,15 @@ units=units/fpc/Abc/Abc \
     units/fpc/Forecast/ForecastTbats \
     units/fpc/Forecast/ForecastTheta \
     units/fpc/Forecast/TablesForecast \
+    units/fpc/ForecastTools/ForecastClean \
+    units/fpc/ForecastTools/ForecastCombine \
+    units/fpc/ForecastTools/ForecastConformal \
+    units/fpc/ForecastTools/ForecastErrors \
+    units/fpc/ForecastTools/ForecastHierarchy \
+    units/fpc/ForecastTools/ForecastSteps \
+    units/fpc/ForecastTools/ForecastTransform \
+    units/fpc/ForecastTools/ForecastValidate \
+    units/fpc/ForecastTools/TablesFeatures \
     units/fpc/FormatX/FormatX \
     units/fpc/Fractions/Fractions \
     units/fpc/Ftplib/Ftplib \
@@ -273,6 +282,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/FileInput \
     -Fu./units/fpc/FnMatch \
     -Fu./units/fpc/Forecast \
+    -Fu./units/fpc/ForecastTools \
     -Fu./units/fpc/FormatX \
     -Fu./units/fpc/Fractions \
     -Fu./units/fpc/Ftplib \
