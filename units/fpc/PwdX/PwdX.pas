@@ -55,6 +55,7 @@ uses
 
 function TStructPasswd.Repr: string;
 begin
+  { the same text as the one of Python }
   Result := 'pwd.struct_passwd(pw_name=' + StringX.PythonReprStr(PwName) +
     ', pw_passwd=' + StringX.PythonReprStr(PwPasswd) +
     ', pw_uid=' + IntToStr(PwUid) + ', pw_gid=' + IntToStr(PwGid) +
@@ -95,6 +96,7 @@ procedure c_endpwent; cdecl; external 'c' name 'endpwent';
 { _PyLong_FromUid }
 function FromId(Id: UInt32): Int64;
 begin
+  { the biggest number stands for -1 }
   if Id = High(UInt32) then
     Result := -1
   else
@@ -128,6 +130,7 @@ var
   Status: LongInt;
 begin
   Buf := nil;
+  { a first guess for the room that the names need }
   SetLength(Buf, 1024);
   repeat
     Found := nil;
@@ -137,6 +140,7 @@ begin
       Status := c_getpwuid_r(Uid, Pwd, @Buf[0], Length(Buf), Found);
     if Status <> 0 then
       Found := nil;
+    { found, or a real answer; else the room was too small }
     if (Found <> nil) or (Status <> ESysERANGE) then
       Break;
     SetLength(Buf, Length(Buf) * 2);
@@ -158,6 +162,7 @@ end;
 
 function GetPwNam(const Name: string): TStructPasswd;
 begin
+  { C would stop reading there }
   if Pos(#0, Name) > 0 then
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('embedded null byte');
@@ -171,6 +176,7 @@ var
   P: PPasswd;
 begin
   Result := nil;
+  { go back to the first one }
   c_setpwent;
   P := c_getpwent;
   while P <> nil do
@@ -190,6 +196,7 @@ begin
   if Pos(#0, User) > 0 then
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('embedded null byte');
+  { without a name it is the user of this program }
   if User = '' then
     Result := Look(nil, FpGetUid, Entry)
   else
@@ -226,6 +233,7 @@ end;
 
 {$IFDEF UNIX}
 initialization
+  { so that OsPath can find the home of a user }
   OsPath.UserHomeHook := @UserHome;
 {$ENDIF}
 

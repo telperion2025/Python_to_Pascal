@@ -30,6 +30,7 @@ end;
 procedure PascalInit_pasdemo(const Module: IModule); cdecl;
 begin
   Module.SetAttr('__doc__', ModuleStr('A module written in Pascal.'));
+  { the library fills the module with these values }
   Module.SetAttr('answer', ModuleInt(42));
   Module.SetAttr('names', ModuleList(['alpha', 'beta']));
   Module.SetAttr('greeter', ModuleObj(TGreeter.Create as IPasDemoGreeter));

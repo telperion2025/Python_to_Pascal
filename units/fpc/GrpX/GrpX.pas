@@ -47,6 +47,7 @@ function TStructGroup.Repr: string;
 var
   I: Integer;
 begin
+  { the same text as the one of Python }
   Result := 'grp.struct_group(gr_name=' + StringX.PythonReprStr(GrName) +
     ', gr_passwd=' + StringX.PythonReprStr(GrPasswd) +
     ', gr_gid=' + IntToStr(GrGid) + ', gr_mem=[';
@@ -87,12 +88,14 @@ begin
   Result.GrName := P^.Name;
   Result.GrPasswd := P^.Passwd;
   { _PyLong_FromGid }
+  { the biggest number stands for -1 }
   if P^.Gid = High(UInt32) then
     Result.GrGid := -1
   else
     Result.GrGid := P^.Gid;
   Result.GrMem := nil;
   Member := P^.Mem;
+  { the list of names ends with an empty pointer }
   while Member^ <> nil do
   begin
     SetLength(Result.GrMem, Length(Result.GrMem) + 1);
@@ -117,6 +120,7 @@ var
   Status: LongInt;
 begin
   Buf := nil;
+  { a first guess for the room that the names need }
   SetLength(Buf, 1024);
   repeat
     Found := nil;
@@ -126,6 +130,7 @@ begin
       Status := c_getgrgid_r(Gid, Grp, @Buf[0], Length(Buf), Found);
     if Status <> 0 then
       Found := nil;
+    { found, or a real answer; else the room was too small }
     if (Found <> nil) or (Status <> ESysERANGE) then
       Break;
     SetLength(Buf, Length(Buf) * 2);
@@ -146,12 +151,14 @@ begin
   if Gid > High(UInt32) then
     { DOWNPORT: raise -> error code }
     raise EPyOverflowError.Create('gid is greater than maximum');
+  { -1 becomes the biggest number }
   if not Look(nil, UInt32(Gid and $FFFFFFFF), Result) then
     RaiseKeyError('getgrgid(): gid not found: ' + IntToStr(Gid));
 end;
 
 function GetGrNam(const Name: string): TStructGroup;
 begin
+  { C would stop reading there }
   if Pos(#0, Name) > 0 then
     { DOWNPORT: raise -> error code }
     raise EPyValueError.Create('embedded null byte');
@@ -165,6 +172,7 @@ var
   P: PGroup;
 begin
   Result := nil;
+  { go back to the first one }
   c_setgrent;
   P := c_getgrent;
   while P <> nil do

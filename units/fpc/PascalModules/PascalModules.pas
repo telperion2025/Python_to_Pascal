@@ -79,6 +79,7 @@ uses
   dynlibs, PyTypes;
 
 var
+  { kept open, as their code is in use until the program ends }
   Libraries: array of TLibHandle = nil;
 
 function PortedIndex(const Name: string): Integer;
@@ -107,7 +108,9 @@ begin
   I := PortedIndex(Module.Name);
   if I < 0 then
     Exit;
+  { so that a program can see where it comes from }
   Module.SetAttr('__pascal_unit__', ModuleStr(PORTED_MODULES[I].UnitName));
+  { a package has a path, here an empty one }
   if PORTED_MODULES[I].IsPackage then
     Module.SetAttr('__path__', ModuleList(nil));
 end;
@@ -117,6 +120,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(PORTED_MODULES) do
+    { the module is filled when it is imported }
     AddBuiltinModule(PORTED_MODULES[I].Name, @FillPorted);
 end;
 
@@ -130,6 +134,7 @@ var
   I: Integer;
 begin
   Result := Name;
+  { only the part after the last dot }
   for I := Length(Name) downto 1 do
     if Name[I] = '.' then
       Exit(Copy(Name, I + 1, MaxInt));
@@ -142,10 +147,12 @@ var
   Path, Export: string;
 begin
   Path := Spec.Origin;
+  { load the library into the program }
   Lib := LoadLibrary(Path);
   if Lib = NilHandle then
     raise NewImportError(GetLoadErrorStr, Spec.Name, Path);
   Export := INIT_PREFIX + ShortName(Spec.Name);
+  { the routine has the name of the module at its end }
   Init := TPascalInitProc(GetProcedureAddress(Lib, Export));
   if not Assigned(Init) then
   begin
@@ -153,9 +160,11 @@ begin
     raise NewImportError('dynamic module does not define module export ' +
       'function (' + Export + ')', Spec.Name, Path);
   end;
+  { remember it }
   SetLength(Libraries, Length(Libraries) + 1);
   Libraries[High(Libraries)] := Lib;
   Result := TModule.Create(Spec.Name);
+  { the library fills the module itself }
   Init(Result);
 end;
 
@@ -166,9 +175,11 @@ var
   Found: Boolean;
 {$ENDIF}
 begin
+  { Importlib calls this for such files }
   ImportCreateDynamic := @CreatePascalModule;
 {$IFDEF WINDOWS}
   Found := False;
+  { Python knows only .pyd there, so add this one too }
   for I := 0 to High(ExtensionSuffixes) do
     if ExtensionSuffixes[I] = '.dll' then
       Found := True;
