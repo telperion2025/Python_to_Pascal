@@ -227,13 +227,18 @@ units=units/fpc/Abc/Abc \
     units/fpc/ZipFileX/ZipFileX \
     units/fpc/ZipImport/ZipImport \
     units/fpc/ZoneInfo/ZoneInfo \
+    units/extras/DataModels/DataModels \
     units/extras/FakerX/FakerX \
     units/extras/ImageX/ImageX \
+    units/extras/InvokeX/InvokeX \
+    units/extras/JsonSchemaX/JsonSchemaX \
     units/extras/LisaLook/LisaLook \
     units/extras/MarkdownX/MarkdownX \
     units/extras/PlotX/PlotX \
     units/extras/RedisX/RedisX \
     units/extras/RequestsX/RequestsX \
+    units/extras/SoupX/SoupSelect \
+    units/extras/SoupX/SoupX \
     units/extras/TerminalX/TerminalX \
     units/extras/TorchX/TorchX \
     units/extras/WebServerX/WebServerX \
@@ -414,13 +419,17 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ZipFileX \
     -Fu./units/fpc/ZipImport \
     -Fu./units/fpc/ZoneInfo \
+    -Fu./units/extras/DataModels \
     -Fu./units/extras/FakerX \
     -Fu./units/extras/ImageX \
+    -Fu./units/extras/InvokeX \
+    -Fu./units/extras/JsonSchemaX \
     -Fu./units/extras/LisaLook \
     -Fu./units/extras/MarkdownX \
     -Fu./units/extras/PlotX \
     -Fu./units/extras/RedisX \
     -Fu./units/extras/RequestsX \
+    -Fu./units/extras/SoupX \
     -Fu./units/extras/TerminalX \
     -Fu./units/extras/TorchX \
     -Fu./units/extras/WebServerX \

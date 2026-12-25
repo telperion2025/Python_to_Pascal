@@ -57,8 +57,9 @@ uses
   Asn1, Cryptography, Fernet, Sftp, Ssh, SshKeys,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   Algorithms, EventSourcing, Observables, Resilience,
-  ZipImport, ZoneInfo, FakerX, ImageX, LisaLook, MarkdownX, PlotX, RedisX,
-  RequestsX, TerminalX, TorchX, WebServerX, YamlX;
+  ZipImport, ZoneInfo, DataModels, FakerX, ImageX, InvokeX, JsonSchemaX,
+  LisaLook, MarkdownX, PlotX, RedisX, RequestsX, SoupSelect, SoupX,
+  TerminalX, TorchX, WebServerX, YamlX;
 
 var
   PassCount: Integer = 0;
