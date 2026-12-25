@@ -199,7 +199,7 @@ class Program:
     def clean(self, text):
         text = text.replace(self.tmp, 'DIR')
         for port in self.ports:
-            text = re.sub(r"(?<!\d)%d(?!\d)" % port, 'PORT', text)
+            text = re.sub(r"(?<![0-9a-z])%d(?![0-9a-z])" % port, 'PORT', text)
         text = re.sub(r'fd=\d+', 'fd=N', text)
         text = re.sub(r' ?\(_ssl\.c:\d+\)', '', text)
         # OpenSSL 3.2 and later have another text for this error

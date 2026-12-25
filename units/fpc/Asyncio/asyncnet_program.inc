@@ -543,8 +543,10 @@ begin
     while P > 0 do
     begin
       E := P + Length(Port);
-      if ((P = 1) or not (Result[P - 1] in ['0'..'9'])) and
-        ((E > Length(Result)) or not (Result[E] in ['0'..'9'])) then
+      { a checksum such as 41876a99 can start with the digits of a port }
+      if ((P = 1) or not (Result[P - 1] in ['0'..'9', 'a'..'z'])) and
+        ((E > Length(Result)) or
+        not (Result[E] in ['0'..'9', 'a'..'z'])) then
       begin
         Delete(Result, P, Length(Port));
         Insert('PORT', Result, P);
