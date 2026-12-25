@@ -27,6 +27,7 @@ uses
   ElemTree, Email, EmailAddr, Encodings, Enum, Expat, FactorAnalysis,
   FactorModels, Factors, FileCmp,
   FileInput, FnMatch, Forecast, ForecastArima, ForecastEts,
+  ForecastIntermittent, ForecastSeasons, ForecastTbats, ForecastTheta,
   ForecastOptim, FormatX, Fractions, Ftplib, FunctUtils, Futures,
   Gc, GenericPath, Getpass, Glob, GraphLib, GzipX, HarnessX, HashLib,
   HashMap, Heap, Html, HtmlTables, HtmlParser, Http, HttpClient,

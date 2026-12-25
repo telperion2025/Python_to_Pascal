@@ -47,7 +47,11 @@ units=units/fpc/Abc/Abc \
     units/fpc/Forecast/Forecast \
     units/fpc/Forecast/ForecastArima \
     units/fpc/Forecast/ForecastEts \
+    units/fpc/Forecast/ForecastIntermittent \
     units/fpc/Forecast/ForecastOptim \
+    units/fpc/Forecast/ForecastSeasons \
+    units/fpc/Forecast/ForecastTbats \
+    units/fpc/Forecast/ForecastTheta \
     units/fpc/Forecast/TablesForecast \
     units/fpc/FormatX/FormatX \
     units/fpc/Fractions/Fractions \
