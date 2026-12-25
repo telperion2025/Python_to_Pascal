@@ -109,6 +109,8 @@ implementation
 uses
   Classes, HashMap, Lz4X;
 
+{ mark, rows in a batch when writing, and the number for version 5 of the
+  metadata }
 const
   cMagic = 'ARROW1';
   cDamaged = 'This is not an Arrow file, or it is damaged';
@@ -137,6 +139,7 @@ end;
 
 { ---- values }
 
+{ a time in any unit as microseconds }
 function ArrowMicros(Value: Int64; TimeUnit: TArrowUnit): Int64;
 var
   Factor: Int64;
@@ -148,6 +151,7 @@ begin
     auMilli: Factor := 1000;
     auNano:
     begin
+      { rounds down also for negative numbers, as pyarrow does }
       Result := Value div 1000;
       if Value < Result * 1000 then
         Dec(Result);
@@ -155,6 +159,7 @@ begin
   end;
   if Factor > 1 then
   begin
+    { seconds reach much further than microseconds }
     if (Value > High(Int64) div Factor) or (Value < Low(Int64) div Factor)
       then
       Error('A point in time does not fit into microseconds');
@@ -162,6 +167,7 @@ begin
   end;
 end;
 
+{ a real number of 16 bits: sign, 5 bits of exponent, 10 of fraction }
 function ArrowHalf(Bits: Word): Double;
 var
   Exponent, I: Integer;
@@ -169,6 +175,8 @@ var
 begin
   Exponent := (Bits shr 10) and 31;
   Result := Bits and 1023;
+  { the exponent 31 stands for infinity and for "no number"; the bits are set
+    by hand, sign included }
   if Exponent = 31 then
   begin
     Whole := $7FF0000000000000;
@@ -178,10 +186,13 @@ begin
     Move(Whole, Result, 8);
     Exit;
   end;
+  { a normal number has a 1 in front of its fraction, a tiny one does not }
   if Exponent > 0 then
     Result := Result + 1024
   else
     Exponent := 1;
+  { the fraction counts in units of 2 to the power of -10, and the exponent
+    has 15 added: together 25 }
   for I := Exponent to 24 do
     Result := Result / 2;
   for I := 26 to Exponent do
@@ -190,6 +201,8 @@ begin
     Result := -Result;
 end;
 
+{ a decimal number of up to 256 bits as Double: the whole number divided by 10
+  to the power of Scale }
 function ArrowDecimal(const Data: TByteArray; Pos, Count, Scale: Integer;
   BigEndian: Boolean): Double;
 var
@@ -213,8 +226,11 @@ begin
   Result := 0;
   if Count = 0 then
     Exit;
+  { the top bit is the sign }
   Negative := At(Count - 1) >= $80;
   Low_ := 0;
+  { the size of a negative number: turn all bits around and add 1, which runs
+    through the bytes as Carry }
   Carry := Ord(Negative);
   for I := 0 to Count - 1 do
   begin
@@ -226,6 +242,7 @@ begin
       Carry := Carry shr 8;
     end;
     Low_ := Low_ or (QWord(B) shl (8 * (I and 7)));
+    { eight bytes at a time become one part of the sum, with its weight }
     if (I and 7 = 7) or (I = Count - 1) then
     begin
       if Low_ <> 0 then
@@ -233,6 +250,8 @@ begin
         Power := 1;
         for Carry := 1 to I div 8 do
           Power := Power * 18446744073709551616.0;
+        { Carry was only a counter just now. Nothing is lost: a carry would
+          have left eight bytes of 0 }
         Carry := 0;
         Result := Result + Power * Low_;
       end;
@@ -253,6 +272,7 @@ begin
     Result := Result / Power;
     Dec(Scale, I);
   end;
+  { a negative scale means zeros at the end }
   while Scale < 0 do
   begin
     Result := Result * 10;
@@ -285,6 +305,8 @@ type
     function Text(Table: Int64; Index: Integer): string;
   end;
 
+{ a number low byte first, with its sign; the ends are checked here for all
+  reads }
 function TFlat.Get(Pos: Int64; Size: Integer): Int64;
 var
   I: Integer;
@@ -304,17 +326,21 @@ begin
   end;
 end;
 
+{ offsets count from the place where they stand, and are without a sign }
 function TFlat.Follow(Pos: Int64): Int64;
 begin
   Result := Pos + (Get(Pos, 4) and $FFFFFFFF);
 end;
 
+{ each table points back to a list with the offsets of its fields; a field
+  that is missing has 0 there, or lies behind the end of the list }
 function TFlat.Field(Table: Int64; Index: Integer): Int64;
 var
   Offsets: Int64;
 begin
   Result := 0;
   Offsets := Table - Get(Table, 4);
+  { the list begins with its own size and the size of the table }
   if 6 + 2 * Index <= Get(Offsets, 2) and $FFFF then
   begin
     Result := Get(Offsets + 4 + 2 * Index, 2) and $FFFF;
@@ -341,6 +367,7 @@ begin
     Result := Follow(Result);
 end;
 
+{ a vector has its count in front of the items }
 function TFlat.Vector(Table: Int64; Index, ItemSize: Integer;
   out Count: Integer): Int64;
 begin
@@ -368,6 +395,7 @@ end;
 
 { ---- the schema }
 
+{ seconds, milliseconds, microseconds, nanoseconds }
 function UnitOf(Value: Int64): TArrowUnit;
 begin
   if (Value < 0) or (Value > 3) then
@@ -375,6 +403,8 @@ begin
   Result := TArrowUnit(Value);
 end;
 
+{ one field of the schema: name, whether values may be missing, type,
+  dictionary, and the fields inside }
 function ReadField(var Flat: TFlat; At: Int64; Depth: Integer): TArrowField;
 var
   Kind, Count, I: Integer;
@@ -386,6 +416,7 @@ begin
   Result.Name := Flat.Text(At, 0);
   Result.Nullable := Flat.Number(At, 1, 1, 0) <> 0;
   Result.DictionaryId := -1;
+  { the number of the type, and the table with what else belongs to it }
   Kind := Flat.Number(At, 2, 1, 0) and $FF;
   T := Flat.SubTable(At, 3);
   if (T = 0) or (Kind = 0) then
@@ -401,11 +432,14 @@ begin
     3:
     begin
       Result.Kind := atFloat;
+      { half, single, double }
       I := Flat.Number(T, 0, 2, 0);
       if (I < 0) or (I > 2) then
         Error(cDamaged);
       Result.Bits := 16 shl I;
     end;
+    { Bits tells the forms of the same kind apart: 32 or 64 for the size of
+      the offsets, 0 for a view }
     4, 19, 23: Result.Kind := atBinary;
     5, 20, 24: Result.Kind := atString;
     6:
@@ -418,6 +452,7 @@ begin
       Result.Kind := atDecimal;
       Result.Precision := Flat.Number(T, 0, 4, 0);
       Result.Scale := Flat.Number(T, 1, 4, 0);
+      { files from before the smaller ones have no entry here }
       Result.Bits := Flat.Number(T, 2, 4, 128);
       if Abs(Result.Scale) > 1000 then
         Error(cDamaged);
@@ -426,6 +461,7 @@ begin
     begin
       Result.Kind := atDate;
       Result.Bits := 32;
+      { 0 for days, 1 for milliseconds; missing means 1 }
       if Flat.Number(T, 0, 2, 1) <> 0 then
         Result.Bits := 64;
     end;
@@ -445,6 +481,7 @@ begin
     11:
     begin
       Result.Kind := atInterval;
+      { months; days and milliseconds; months, days and nanoseconds }
       case Flat.Number(T, 0, 2, 0) of
         0: Result.Bits := 32;
         1: Result.Bits := 64;
@@ -488,6 +525,7 @@ begin
   case Kind of
     4, 5, 12: Result.Bits := 32;
     19, 20, 21: Result.Bits := 64;
+    { a list view has offsets and sizes, a plain list only offsets }
     { list views have sizes, too }
     25: Result.Width := 32;
     26:
@@ -498,6 +536,7 @@ begin
   end;
   if Kind = 25 then
     Result.Bits := 32;
+  { sizes that no writer uses would lead to wrong reads later on }
   if (Result.Width < 0) or ((Result.Kind in [atInt, atTime]) and
     not (Result.Bits in [8, 16, 32, 64])) or
     ((Result.Kind = atDecimal) and
@@ -505,12 +544,15 @@ begin
     (Result.Bits <> 256)) then
     Error(cDamaged);
 
+  { with a dictionary the column only has places, and the type above is that
+    of the entries }
   D := Flat.SubTable(At, 4);
   if D <> 0 then
   begin
     Result.IsDictionary := True;
     Result.DictionaryId := Flat.Number(D, 0, 8, 0);
     Result.Ordered := Flat.Number(D, 2, 1, 0) <> 0;
+    { places have 32 bits with a sign unless the file says otherwise }
     Result.IndexBits := 32;
     Result.IndexSigned := True;
     T := Flat.SubTable(D, 1);
@@ -535,6 +577,7 @@ var
   Count, I: Integer;
 begin
   Result := nil;
+  { 0 is little-endian }
   if Flat.Number(At, 0, 2, 0) <> 0 then
     Error('Big-endian Arrow files are not supported');
   Items := Flat.Vector(At, 1, 4, Count);
@@ -543,6 +586,7 @@ begin
     Result[I] := ReadField(Flat, Flat.Follow(Items + 4 * I), 0);
 end;
 
+{ the name of a type as pyarrow prints it }
 function ArrowTypeText(const Field: TArrowField): string;
 const
   cUnits: array[TArrowUnit] of string = ('s', 'ms', 'us', 'ns');
@@ -551,6 +595,7 @@ var
   Plain: TArrowField;
 begin
   if Field.IsDictionary then
+  { the type of the entries is that of the same field without the dictionary }
   begin
     Plain := Field;
     Plain.IsDictionary := False;
@@ -636,6 +681,7 @@ begin
       atRunEnd: Result := 'run_end_encoded';
     end;
     Result := Result + '<';
+    { types with others inside: name and type of each }
     for I := 0 to High(Field.Children) do
     begin
       if I > 0 then
@@ -709,6 +755,8 @@ type
     function Take: TTable;
   end;
 
+{ a file has the mark and starts with the stream at 8; without the mark it is
+  a stream from the first byte }
 constructor TReader.Create(const Data: TByteArray);
 var
   I: Integer;
@@ -723,10 +771,13 @@ begin
     FPos := 8
   else if (Length(Data) > 4) and (Data[0] = Ord('F')) and
     (Data[1] = Ord('E')) and (Data[2] = Ord('A')) and
+    { the old Feather starts with FEA1 }
     (Data[3] = Ord('1')) then
     Error('Files of the first version of Feather are not supported');
 end;
 
+{ goes to the next message: its head, and the body behind it. False at the end
+  of the stream }
 function TReader.NextMessage: Boolean;
 var
   Size: Int64;
@@ -739,20 +790,26 @@ begin
     Exit;
   Size := FFlat.Get(FPos, 4);
   Inc(FPos, 4);
+  { -1 in front of the size came with version 0.15; older files begin with the
+    size }
   if Size = -1 then
   begin
     Size := FFlat.Get(FPos, 4);
     Inc(FPos, 4);
   end;
+  { a size of 0 ends the stream }
   if Size = 0 then
     Exit;
   if (Size < 0) or (Size > Length(FData) - FPos) then
     Error(cDamaged);
+  { offsets of the head must stay inside of it }
   FFlat.Base := FPos;
   FFlat.Stop := FPos + Size;
   FHeader := FFlat.Follow(FPos);
+  { 1 schema, 2 dictionary, 3 batch of rows }
   FKind := FFlat.Number(FHeader, 1, 1, 0);
   FBody := FPos + Size;
+  { the bytes of the body }
   Size := FFlat.Number(FHeader, 3, 8, 0);
   if (Size < 0) or (Size > Length(FData) - FBody) then
     Error(cDamaged);
@@ -764,10 +821,12 @@ begin
   Result := True;
 end;
 
+{ notes all dictionaries that a field uses, also deep inside }
 procedure TReader.FindDictionaries(const Field: TArrowField);
 var
   I: Integer;
 begin
+  { two columns may share one }
   if Field.IsDictionary and (DictionaryAt(Field.DictionaryId) < 0) then
   begin
     SetLength(FDictionaries, Length(FDictionaries) + 1);
@@ -779,6 +838,7 @@ begin
     FindDictionaries(Field.Children[I]);
 end;
 
+{ the place of a dictionary in the list, or -1 }
 function TReader.DictionaryAt(Id: Int64): Integer;
 begin
   Result := High(FDictionaries);
@@ -790,6 +850,7 @@ procedure TReader.ReadStart;
 var
   I: Integer;
 begin
+  { the first message has to be the schema }
   if not NextMessage or (FKind <> 1) then
     Error(cDamaged);
   FFields := ReadSchema(FFlat, FHeader);
@@ -797,6 +858,8 @@ begin
     FindDictionaries(FFields[I]);
 end;
 
+{ with a.b wanted, a has to be read as well, and with a wanted so do all
+  fields in it }
 function TReader.IsWanted(const Name: string): Boolean;
 var
   S: string;
@@ -810,6 +873,8 @@ begin
   Result := False;
 end;
 
+{ each array of a batch has a node: how many values, and how many of them are
+  missing }
 procedure TReader.NextNode(out Count, Missing: Int64);
 begin
   if FNode >= FNodeCount then
@@ -823,6 +888,8 @@ begin
 end;
 
 { Need: the bytes that must be there, or 0 to take what there is }
+{ the next piece of the body. All arrays use them in a fixed order, so pieces
+  that are not wanted have to be passed over one by one }
 function TReader.NextBuffer(Need: Int64; Wanted: Boolean): TByteArray;
 var
   Offset, Size, Plain: Int64;
@@ -831,6 +898,7 @@ begin
   Result := nil;
   if FBuffer >= FBufferCount then
     Error(cDamaged);
+  { where it is and its size, without the filling behind it }
   Offset := FFlat.Get(FBuffers + 16 * FBuffer, 8);
   Size := FFlat.Get(FBuffers + 16 * FBuffer + 8, 8);
   Inc(FBuffer);
@@ -840,6 +908,8 @@ begin
     (Size > FBodyEnd - FBody - Offset) then
     Error(cDamaged);
   Inc(Offset, FBody);
+  { compressed pieces have their size in front, or -1 if they were left as
+    they are }
   if FPacked and (Size > 0) then
   begin
     View.Data := FData;
@@ -867,6 +937,8 @@ var
   I, N: Integer;
 begin
   NextNode(Count, Missing);
+  { how many buffers each type has: one with bits for the missing values, and
+    those with the values }
   N := 2;
   if not Field.IsDictionary then
     case Field.Kind of
@@ -876,6 +948,7 @@ begin
         N := 3;
         if Field.Bits = 0 then
         begin
+          { a view has as many buffers for long texts as the batch says }
           if FView >= FViewCount then
             Error(cDamaged);
           Missing := FFlat.Get(FViews + 8 * FView, 8);
@@ -896,12 +969,14 @@ begin
       SkipArray(Field.Children[I]);
 end;
 
+{ bits count from the lowest of each byte }
 function BitAt(const Data: TByteArray; Index: Integer): Boolean; inline;
 begin
   Result := (Data[Index shr 3] shr (Index and 7)) and 1 <> 0;
 end;
 
 { numbers with Bits bits as Int64 }
+{ the count of bytes was checked by the caller }
 function Widen(const Data: TByteArray; Count, Bits: Integer;
   Signed: Boolean): TTableIntData;
 var
@@ -935,6 +1010,7 @@ begin
 end;
 
 { Null: the missing values, nil when there are none }
+{ the values of one array as a column of a table }
 function TReader.ReadValues(const Field: TArrowField; Count: Integer;
   const Null: TTableMask): TTableColumn;
 var
@@ -945,6 +1021,7 @@ var
   First, Last: Int64;
   S: Single;
 
+  { a text out of a larger buffer, with a check of both ends }
   procedure TakeText(const Source: TByteArray; From, Size: Int64);
   begin
     if (From < 0) or (Size < 0) or (From > Length(Source)) or
@@ -968,12 +1045,15 @@ begin
     begin
       Data := NextBuffer(Int64(Count) * (Field.Bits div 8), True);
       Result.Ints := Widen(Data, Count, Field.Bits,
+        { only whole numbers can be without a sign }
         (Field.Kind <> atInt) or Field.Signed);
       Result.Kind := tckInt;
       if Field.Kind in [atDate, atTimestamp] then
         Result.Kind := tckDate
       else if Field.Kind in [atTime, atDuration] then
         Result.Kind := tckDuration;
+      { missing rows have any bytes at all in the file, so they are never
+        looked at }
       for I := 0 to Count - 1 do
         if Missing then
           Result.Ints[I] := cTableMissing
@@ -983,14 +1063,17 @@ begin
             Error('A number in ' + Field.Name +
               ' does not fit into 63 bits');
         end
+        { days }
         else if (Field.Kind = atDate) and (Field.Bits = 32) then
           Result.Ints[I] := ArrowMicros(Result.Ints[I] * 86400, auSecond)
+        { milliseconds }
         else if Field.Kind = atDate then
           Result.Ints[I] := ArrowMicros(Result.Ints[I], auMilli)
         else if Result.Ints[I] <> cTableMissing then
           Result.Ints[I] := ArrowMicros(Result.Ints[I], Field.TimeUnit);
     end;
     atBool:
+    { one bit for each value }
     begin
       Data := NextBuffer((Int64(Count) + 7) div 8, True);
       Result.Kind := tckBool;
@@ -1007,6 +1090,7 @@ begin
       Result.Kind := tckFloat;
       SetLength(Result.Data, Count);
       if (Field.Bits = 64) and (Field.Kind = atFloat) and (Count > 0) then
+        { the bytes are the same as in memory }
         Move(Data[0], Result.Data[0], 8 * Int64(Count));
       for I := 0 to Count - 1 do
         if Missing then
@@ -1030,6 +1114,7 @@ begin
     end;
     atFixedBinary:
     begin
+      { all texts have the same length, so there are no offsets }
       Data := NextBuffer(Int64(Count) * Field.Width, True);
       Result.Kind := tckString;
       SetLength(Result.Text, Count);
@@ -1042,6 +1127,7 @@ begin
     begin
       Result.Kind := tckString;
       Result.Null := Null;
+      { a view: 16 bytes for each text, with the length first }
       if Field.Bits = 0 then
       begin
         Offsets := NextBuffer(Int64(Count) * 16, True);
@@ -1059,10 +1145,13 @@ begin
           if not Missing then
           begin
             Last := PLongInt(@Offsets[16 * I])^;
+            { a short text stands in the view itself }
             if Last <= 12 then
               TakeText(Offsets, 16 * Int64(I) + 4, Last)
             else
             begin
+              { for a long one: 4 bytes of its start, the number of the
+                buffer, and the place in it }
               K := PLongInt(@Offsets[16 * I + 8])^;
               if (K < 0) or (K > High(Views)) then
                 Error(cDamaged);
@@ -1071,6 +1160,8 @@ begin
           end;
         Exit;
       end;
+      { one offset more than there are texts, so that each has a start and an
+        end }
       K := Field.Bits div 8;
       if Count > 0 then
         Offsets := NextBuffer((Int64(Count) + 1) * K, True)
@@ -1096,6 +1187,8 @@ begin
   end;
 end;
 
+{ reads one field with all that is inside. Outer has the rows that are missing
+  because the struct around them is }
 procedure TReader.ReadArray(const Field: TArrowField; const Name: string;
   Rows: Int64; const Outer: TTableMask; var Columns: TColumnArray);
 var
@@ -1115,6 +1208,7 @@ begin
   if Count <> Rows then
     Error(cDamaged);
   Null := Outer;
+  { a column of nothing but missing values has no buffers }
   if (Field.Kind = atNull) and not Field.IsDictionary then
   begin
     Column := Default(TTableColumn);
@@ -1126,8 +1220,10 @@ begin
   end
   else
   begin
+    { unions and run ends have no bits for missing values }
     if Field.IsDictionary or not (Field.Kind in [atUnion, atRunEnd]) then
     begin
+      { without missing values the buffer may be empty, whatever it says }
       if Missing > 0 then
         Bits := NextBuffer((Count + 7) div 8, True)
       else
@@ -1137,12 +1233,14 @@ begin
         Null := nil;
         SetLength(Null, Count);
         for I := 0 to Count - 1 do
+          { a 1 means that the value is there }
           Null[I] := not BitAt(Bits, I) or
             ((Outer <> nil) and Outer[I]);
       end;
     end;
     if Field.IsDictionary then
     begin
+      { the dictionary has to come before the first batch that uses it }
       D := DictionaryAt(Field.DictionaryId);
       if (D < 0) or not FDictionaries[D].Known then
         Error(cDamaged);
@@ -1155,13 +1253,16 @@ begin
       for I := 0 to Count - 1 do
         if (Null <> nil) and Null[I] then
           Codes[I] := cTableMissing
+        { a place that is not in the dictionary }
         else if (Codes[I] < 0) or (Codes[I] > High(Column.Categories)) then
           Error(cDamaged)
+        { the entry itself can stand for "missing" }
         else if (FDictionaries[D].Null <> nil) and
           FDictionaries[D].Null[Codes[I]] then
           Codes[I] := cTableMissing;
       Column.Ints := Codes;
     end
+    { the fields of a struct become columns of their own }
     else if Field.Kind = atStruct then
     begin
       for I := 0 to High(Field.Children) do
@@ -1178,6 +1279,7 @@ begin
 end;
 
 { At: the table RecordBatch }
+{ the lists of a batch: nodes, buffers, and the counts for views }
 procedure TReader.StartBatch(At: Int64);
 var
   Packing: Int64;
@@ -1190,10 +1292,12 @@ begin
   FView := 0;
   Packing := FFlat.SubTable(At, 3);
   FPacked := Packing <> 0;
+  { 0 is LZ4, 1 is Zstandard }
   if FPacked and (FFlat.Number(Packing, 0, 1, 0) <> 0) then
     Error('Arrow files compressed with Zstandard are not supported');
 end;
 
+{ the rows of one batch as a table of its own; they are joined at the end }
 procedure TReader.ReadBatch;
 var
   Rows: Int64;
@@ -1217,6 +1321,7 @@ begin
   Inc(FBatchCount);
 end;
 
+{ the entries of a dictionary come as a batch with one column }
 procedure TReader.ReadDictionary;
 var
   D, I, Before: Integer;
@@ -1236,6 +1341,7 @@ begin
   StartBatch(Batch);
   Columns := nil;
   Name := FDictionaries[D].Field.Name;
+  { names that are wanted belong to columns, not to dictionaries }
   Wanted := FWanted;
   FWanted := nil;
   { a dictionary of a type that a table cannot hold matters only when its
@@ -1253,9 +1359,11 @@ begin
   SetLength(Values.Columns, 1);
   Values.Columns[0] := Columns[0];
 
+  { field 2 says that these entries are added to those before }
   Before := 0;
   if FDictionaries[D].Known and (FFlat.Number(FHeader, 2, 1, 0) <> 0) then
     Before := Length(FDictionaries[D].Values);
+  { a second message for the same one changes it }
   FDictionaries[D].Changed := FDictionaries[D].Known;
   FDictionaries[D].Known := True;
   if Before = 0 then
@@ -1264,6 +1372,7 @@ begin
     FDictionaries[D].Values := nil;
     FDictionaries[D].Null := nil;
   end;
+  { all entries become texts, since categories of a table are texts }
   SetLength(FDictionaries[D].Values, Before + Rows);
   for I := 0 to Rows - 1 do
     if Tables.TableIsMissing(Values, I, Name) then
@@ -1293,10 +1402,13 @@ begin
     Changed := Changed or FDictionaries[I].Changed;
   if not Changed or (FBatchCount = 0) then
     Exit;
+  { where each old place is in the common list }
   Places := nil;
   for C := 0 to High(FBatches[0].Columns) do
     if FBatches[0].Columns[C].Kind = tckCategory then
     begin
+      { for each category column: one list of all names, in the order in which
+        they first come up }
       Map := Default(THashMap);
       HashMap.HashMapInit(Map);
       All := nil;
@@ -1318,16 +1430,19 @@ begin
             end;
             Places[I] := Round(Place);
           end;
+          { the numbers of the rows follow }
           for I := 0 to High(Ints) do
             if Ints[I] <> cTableMissing then
               Ints[I] := Places[Ints[I]];
         end;
       SetLength(All, Count);
+      { now all batches can be joined }
       for B := 0 to FBatchCount - 1 do
         FBatches[B].Columns[C].Categories := All;
     end;
 end;
 
+{ all messages up to the end of the stream }
 procedure TReader.ReadAll(const Columns: array of string);
 var
   I: Integer;
@@ -1361,6 +1476,7 @@ var
 begin
   C := Default(TTableColumn);
   C.Name := Name;
+  { a category keeps its names even without rows }
   if Field.IsDictionary then
   begin
     C.Kind := tckCategory;
@@ -1390,6 +1506,7 @@ begin
   T.Columns[High(T.Columns)] := C;
 end;
 
+{ the batches as one table, with the columns in the order that was asked for }
 function TReader.Take: TTable;
 var
   I, K: Integer;
@@ -1415,6 +1532,7 @@ begin
   for Name in FWanted do
   begin
     K := Length(Names);
+    { a name stands for the column itself or for all fields of a struct }
     for I := 0 to High(Result.Columns) do
       if (Result.Columns[I].Name = Name) or
         Result.Columns[I].Name.StartsWith(Name + '.') then
@@ -1440,6 +1558,7 @@ begin
       Reader.ReadAll(Columns);
       Result := Reader.Take;
     except
+      { damage inside of a compressed buffer }
       on E: ELz4Error do
         raise EArrowError.Create(cDamaged);
     end;
@@ -1459,6 +1578,7 @@ begin
   Result := ReadArrowBytes(LoadFile(FileName), []);
 end;
 
+{ only the schema, for example the one in a Parquet file }
 function ArrowSchemaOf(const Message: TByteArray): TArrowFields;
 var
   Reader: TReader;
@@ -1542,6 +1662,7 @@ begin
   Grow(4);
 end;
 
+{ the new bytes are 0, because SetLength clears them }
 procedure TFlatWriter.Grow(Count: Integer);
 begin
   if FSize + Count > Length(FData) then
@@ -1549,6 +1670,7 @@ begin
   Inc(FSize, Count);
 end;
 
+{ low byte first }
 procedure TFlatWriter.Put(Pos, Size: Integer; Value: Int64);
 var
   I: Integer;
@@ -1559,9 +1681,12 @@ end;
 
 procedure TFlatWriter.Link(Pos: Integer);
 begin
+  { the distance from the offset to its goal }
   Put(Pos, 4, FSize - Pos);
 end;
 
+{ the list of offsets, then the table; fields go from large to small, so that
+  each stands at a multiple of its size }
 function TFlatWriter.Table(LinkPos: Integer; const Sizes: array of Integer):
   TTableRowIndex;
 var
@@ -1579,6 +1704,7 @@ begin
   Link(LinkPos);
   Start := FSize;
   Grow(4);
+  { how far back the list is from the table }
   Put(Start, 4, Head);
   Size := 8;
   while Size > 0 do
@@ -1587,17 +1713,20 @@ begin
       if Sizes[I] = Size then
       begin
         Result[I] := FSize;
+        { the offset of the field in the table }
         Put(Offsets + 4 + 2 * I, 2, FSize - Start);
         Grow(Size);
       end;
     Size := Size div 2;
   end;
+  { the size of the list and that of the table }
   Put(Offsets, 2, Head);
   Put(Offsets + 2, 2, FSize - Start);
 end;
 
 function TFlatWriter.Vector(LinkPos, Count, ItemSize: Integer): Integer;
 begin
+  { the count is 4 bytes, and the items start at a multiple of 8 }
   while FSize and 7 <> 4 do
     Grow(1);
   Link(LinkPos);
@@ -1613,17 +1742,21 @@ begin
   First := Vector(LinkPos, Length(S), 1);
   if S <> '' then
     Move(S[1], FData[First], Length(S));
+  { texts end with a 0 that does not count }
   Grow(1);
   FData[FSize - 1] := 0;
 end;
 
 function TFlatWriter.Take: TByteArray;
 begin
+  { a multiple of 8, as Arrow wants it for each part }
   while FSize and 7 <> 0 do
     Grow(1);
   Result := Copy(FData, 0, FSize);
 end;
 
+{ describes one column. The places are name, nullable, number of the type,
+  type, dictionary, children }
 procedure PutField(Flat: TFlatWriter; LinkPos: Integer;
   const C: TTableColumn; Index: Integer);
 const
@@ -1637,17 +1770,20 @@ begin
   else
     Places := Flat.Table(LinkPos, [4, 1, 1, 4, 0, 4]);
   Flat.Text(Places[0], C.Name);
+  { values may be missing }
   Flat.Put(Places[1], 1, 1);
   Flat.Put(Places[2], 1, cTypes[C.Kind]);
   case C.Kind of
     tckFloat, tckDate, tckDuration:
     begin
+      { one field: precision 2 is double, and unit 2 is microseconds }
       Inner := Flat.Table(Places[3], [2]);
       { double; microseconds }
       Flat.Put(Inner[0], 2, 2);
     end;
     tckInt:
     begin
+      { 64 bits, with a sign }
       Inner := Flat.Table(Places[3], [4, 1]);
       Flat.Put(Inner[0], 4, 64);
       Flat.Put(Inner[1], 1, 1);
@@ -1655,6 +1791,8 @@ begin
   else
     Flat.Table(Places[3], []);
   end;
+  { the number of the dictionary is that of the column; its places have 32
+    bits with a sign }
   if C.Kind = tckCategory then
   begin
     Inner := Flat.Table(Places[4], [8, 4, 1]);
@@ -1664,9 +1802,11 @@ begin
     Flat.Put(Inner[0], 4, 32);
     Flat.Put(Inner[1], 1, 1);
   end;
+  { no fields inside, but the list has to be there }
   Flat.Vector(Places[5], 0, 4);
 end;
 
+{ the byte order, which is left at 0 for little-endian, and the fields }
 procedure PutSchema(Flat: TFlatWriter; LinkPos: Integer; const T: TTable);
 var
   Places: TTableRowIndex;
@@ -1678,6 +1818,8 @@ begin
     PutField(Flat, First + 4 * I, T.Columns[I], I);
 end;
 
+{ version, kind of the header, header, and size of the body. Gives the place
+  where the header is linked in }
 { Kind: of the header }
 function StartMessage(Flat: TFlatWriter; Kind: Integer; Body: Int64):
   Integer;
@@ -1713,6 +1855,8 @@ begin
   Inc(FSize, Count);
 end;
 
+{ -1, the size of the head, and the head; its size is a multiple of 8 already
+  }
 procedure TWriter.PutMessage(const Head: TByteArray);
 var
   Prefix: TByteArray;
@@ -1729,6 +1873,7 @@ begin
   PutBytes(Head, Length(Head));
 end;
 
+{ the pair is stored in a TPart to save another type: count and missing }
 procedure TWriter.AddNode(Count, Missing: Int64);
 begin
   if FNodeCount = Length(FNodes) then
@@ -1738,6 +1883,7 @@ begin
   Inc(FNodeCount);
 end;
 
+{ adds a buffer to the body, compressed if that is wanted and helps }
 procedure TWriter.AddPart(const Bytes: TByteArray);
 var
   Small: TByteArray;
@@ -1747,6 +1893,7 @@ begin
     SetLength(FParts, 2 * FPartCount + 16);
   Size := Length(Bytes);
   Small := Bytes;
+  { -1 in front says "not compressed" }
   Plain := -1;
   if (FPacking = apLz4) and (Size > 0) then
   begin
@@ -1755,6 +1902,7 @@ begin
       Plain := Size
     else
       Small := Bytes;
+    { the 8 bytes for the size in front }
     Size := Length(Small) + 8;
   end;
   if FBodySize + Size + 8 > Length(FBody) then
@@ -1762,6 +1910,8 @@ begin
   FParts[FPartCount].Offset := FBodySize;
   FParts[FPartCount].Size := Size;
   Inc(FPartCount);
+  { there is a size in front only for buffers that went through the
+    compression }
   if Size > Length(Small) then
   begin
     Move(Plain, FBody[FBodySize], 8);
@@ -1770,6 +1920,7 @@ begin
   if Small <> nil then
     Move(Small[0], FBody[FBodySize], Length(Small));
   Inc(FBodySize, Length(Small));
+  { filled up to a multiple of 8, which the size does not include }
   while FBodySize and 7 <> 0 do
   begin
     FBody[FBodySize] := 0;
@@ -1777,6 +1928,7 @@ begin
   end;
 end;
 
+{ the buffers of one column for some rows }
 procedure TWriter.AddColumn(const C: TTableColumn; First, Count: Integer);
 var
   Bits, Data, Offsets: TByteArray;
@@ -1797,6 +1949,7 @@ begin
     else
       Gone := C.Ints[First + I] = cTableMissing;
     end;
+    { bits for the rows that are there }
     if Gone then
       Inc(Missing)
     else
@@ -1804,6 +1957,7 @@ begin
   end;
   AddNode(Count, Missing);
   if Missing = 0 then
+    { no buffer is needed when nothing is missing }
     AddPart(nil)
   else
     AddPart(Bits);
@@ -1836,10 +1990,12 @@ begin
     end;
     tckString:
     begin
+      { texts: offsets and then all bytes in one buffer }
       Size := 0;
       for I := First to First + Count - 1 do
         if (C.Null = nil) or not C.Null[I] then
           Inc(Size, Length(C.Text[I]));
+      { offsets of 32 bits reach up to 2 GB }
       if Size > MaxInt then
         Error('The texts of ' + C.Name + ' are too long for a batch');
       SetLength(Offsets, 4 * (Int64(Count) + 1));
@@ -1855,6 +2011,7 @@ begin
           Inc(Size, Length(C.Text[First + I]));
         end;
       end;
+      { the last offset is the end of the last text }
       PLongInt(@Offsets[4 * Count])^ := Size;
       AddPart(Offsets);
     end;
@@ -1862,6 +2019,8 @@ begin
   AddPart(Data);
 end;
 
+{ writes what was gathered as a message: a dictionary, or a batch of rows if
+  DictionaryId is negative }
 procedure TWriter.PutBatch(Rows: Integer; DictionaryId: Integer);
 var
   Flat: TFlatWriter;
@@ -1886,12 +2045,14 @@ begin
     else
       Places := Flat.Table(At, [8, 4, 4, 4]);
     Flat.Put(Places[0], 8, Rows);
+    { one node for each array }
     At := Flat.Vector(Places[1], FNodeCount, 16);
     for I := 0 to FNodeCount - 1 do
     begin
       Flat.Put(At + 16 * I, 8, FNodes[I].Offset);
       Flat.Put(At + 16 * I + 8, 8, FNodes[I].Size);
     end;
+    { one entry for each buffer, with offsets inside of the body }
     At := Flat.Vector(Places[2], FPartCount, 16);
     for I := 0 to FPartCount - 1 do
     begin
@@ -1899,12 +2060,15 @@ begin
       Flat.Put(At + 16 * I + 8, 8, FParts[I].Size);
     end;
     { LZ4_FRAME and BUFFER are 0 }
+    { both fields are written although they are 0, since nothing needs them
+      otherwise }
     if FPacking <> apNone then
       Flat.Table(Places[3], [1, 1]);
     Head := Flat.Take;
   finally
     Flat.Free;
   end;
+  { the end of the file lists where all messages are }
   Block.Offset := FSize;
   Block.Head := Length(Head) + 8;
   Block.Body := FBodySize;
@@ -1912,6 +2076,7 @@ begin
   FBlocks[Kind][High(FBlocks[Kind])] := Block;
   PutMessage(Head);
   PutBytes(FBody, FBodySize);
+  { empty for the next batch; the room is kept }
   FBodySize := 0;
   FNodeCount := 0;
   FPartCount := 0;
@@ -1934,6 +2099,7 @@ begin
   if not AsStream then
     PutBytes(Mark, 8);
   PutMessage(SchemaHead(T));
+  { the dictionaries come before the rows that use them }
   for I := 0 to High(T.Columns) do
     if T.Columns[I].Kind = tckCategory then
     begin
@@ -1945,6 +2111,7 @@ begin
       PutBatch(Length(Values.Text), I);
     end;
   First := 0;
+  { at least one batch, even without rows }
   repeat
     Count := T.RowCount - First;
     if Count > cBatchRows then
@@ -1963,11 +2130,15 @@ begin
   PutBytes(Foot, 8);
   if AsStream then
     Exit;
+  { the end of a file: the schema again, and the places of dictionaries and
+    batches, so that a reader can jump }
   Flat := TFlatWriter.Create;
   try
     Places := Flat.Table(0, [2, 4, 4, 4]);
     Flat.Put(Places[0], 2, cVersion5);
     PutSchema(Flat, Places[1], T);
+    { each entry has 24 bytes: offset, size of the head with 4 bytes of
+      filling, size of the body }
     for K := 0 to 1 do
     begin
       At := Flat.Vector(Places[2 + K], Length(FBlocks[K]), 24);
@@ -1983,6 +2154,8 @@ begin
     Flat.Free;
   end;
   PutBytes(Foot, Length(Foot));
+  { the size of this last part, low byte first, and the mark once more,
+    without filling }
   First := Length(Foot);
   SetLength(Foot, 4);
   for I := 0 to 3 do
@@ -1996,6 +2169,7 @@ begin
   Result := Copy(FData, 0, FSize);
 end;
 
+{ the schema as a message alone, which is what Parquet files carry }
 function ArrowSchemaMessage(const T: TTable): TByteArray;
 var
   Writer: TWriter;

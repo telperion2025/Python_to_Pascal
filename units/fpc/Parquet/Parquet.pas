@@ -91,14 +91,19 @@ implementation
 uses
   Classes, HashMap, Base64X, SnappyX, Lz4X, GzipX, Arrow;
 
+{ the mark at both ends of a file }
 const
   cMagic = 'PAR1';
   cDamaged = 'This is not a Parquet file, or it is damaged';
+  { rows in one page when writing; a page is what is compressed as one piece }
   cPageRows = 65536;
+  { the physical types and the compressions by their numbers in the format }
   cTypes: array[0..7] of string = ('BOOLEAN', 'INT32', 'INT64', 'INT96',
     'FLOAT', 'DOUBLE', 'BYTE_ARRAY', 'FIXED_LEN_BYTE_ARRAY');
   cCodecs: array[0..7] of string = ('UNCOMPRESSED', 'SNAPPY', 'GZIP', 'LZO',
     'BROTLI', 'LZ4', 'ZSTD', 'LZ4');
+  { the key under which pyarrow keeps its own schema, for what Parquet cannot
+    say }
   cArrowKey = 'ARROW:schema';
 
   { physical types }
@@ -148,6 +153,7 @@ type
     function Struct(Depth: Integer = 0): TNode;
   end;
 
+{ the kinds of values in the compact protocol }
 const
   tkTrue = 1;
   tkFalse = 2;
@@ -163,6 +169,8 @@ const
   tkStruct = 12;
   tkUuid = 13;
 
+{ every read goes through here, so that a damaged file cannot lead outside of
+  its data }
 procedure TSource.Need(Count: Int64);
 begin
   if (Count < 0) or (Count > Stop - Pos) then
@@ -176,6 +184,8 @@ begin
   Inc(Pos);
 end;
 
+{ seven bits in each byte, the lowest first; the top bit says that more follow
+  }
 function TSource.Varint: QWord;
 var
   Shift: Integer;
@@ -192,6 +202,8 @@ begin
   until B < $80;
 end;
 
+{ the sign is in the lowest bit, so that small negative numbers stay short: 0,
+  -1, 1, -2 }
 function TSource.Zigzag: Int64;
 var
   V: QWord;
@@ -212,6 +224,7 @@ begin
   Inc(Pos, Size);
 end;
 
+{ reads one value; the kind is known from the head of the field or the list }
 function TSource.Value(Kind: Byte; Depth: Integer): TNode;
 var
   Head, KeyKind: Byte;
@@ -219,6 +232,8 @@ var
   I: Integer;
 
   { every item has at least one byte }
+  { a count larger than the bytes that are left is refused before any room is
+    made for it }
   procedure TakeCount;
   begin
     Count := Varint;
@@ -228,14 +243,18 @@ var
 
 begin
   Result := Default(TNode);
+  { a nesting this deep only occurs in files made to do harm }
   if Depth > 60 then
     Damaged;
   Result.Kind := Kind;
   case Kind of
+    { a truth value in a field has no bytes: the kind is the value }
     tkTrue: Result.Int := 1;
     tkFalse: ;
     tkByte: Result.Int := ShortInt(NextByte);
     tkInt16, tkInt32, tkInt64: Result.Int := Zigzag;
+    { real numbers and UUIDs are not needed for the metadata, only passed over
+      }
     tkDouble: Text(8);
     tkUuid: Text(16);
     tkBinary:
@@ -245,6 +264,8 @@ begin
     end;
     tkList, tkSet:
     begin
+      { four bits for the count, or 15 if it follows, and four for the kind of
+        the items }
       Head := NextByte;
       Count := Head shr 4;
       if Count = 15 then
@@ -259,6 +280,8 @@ begin
       for I := 0 to High(Result.Items) do
         Result.Items[I] := Self.Value(Head, Depth + 1);
     end;
+    { no map in the metadata matters here either, so its pairs are read and
+      dropped }
     tkMap:
     begin
       TakeCount;
@@ -279,6 +302,8 @@ begin
   end;
 end;
 
+{ reads fields until a 0. The head of each has the distance to the number of
+  the field before, or 0 if the number itself follows }
 function TSource.Struct(Depth: Integer): TNode;
 var
   Head: Byte;
@@ -319,6 +344,7 @@ begin
   Result := Default(TNode);
 end;
 
+{ whether the field is in the file at all, which is not the same as being 0 }
 function HasField(const Node: TNode; Id: Integer): Boolean;
 begin
   Result := FieldOf(Node, Id).Kind <> 0;
@@ -371,6 +397,9 @@ type
   end;
   TLeaves = array of TLeaf;
 
+{ what the values of a column mean, from its element in the schema. Field 1 is
+  the physical type, 2 the width, 7 the scale, 10 the logical type, and 6 the
+  older form of it }
 function LogicalOf(const Element: TNode): TLeaf;
 var
   Kind, Inner, Member: TNode;
@@ -390,7 +419,10 @@ begin
   if Kind.Ids <> nil then
   begin
     Inner := Kind.Items[0];
+    { the logical type is a union: exactly one field is set, and its number is
+      the type }
     case Kind.Ids[0] of
+      { text, enumeration, JSON and BSON }
       1, 4, 12, 13: Result.Logical := loText;
       5:
       begin
@@ -398,6 +430,7 @@ begin
         Result.Scale := SmallOf(Inner, 1);
       end;
       6: Result.Logical := loDate;
+      { 7 is a time of day, 8 a point in time; field 2 names the unit }
       7, 8:
       begin
         Member := FieldOf(Inner, 2);
@@ -421,8 +454,10 @@ begin
       15: Result.Logical := loHalf;
     end;
   end
+  { files from before the logical types only have the converted type }
   else if HasField(Element, 6) then
     case IntOf(Element, 6) of
+      { text, enumeration, JSON and BSON again }
       0, 4, 19, 20: Result.Logical := loText;
       5: Result.Logical := loDecimal;
       6: Result.Logical := loDate;
@@ -430,6 +465,7 @@ begin
       8: SetTime(loTime, auMicro);
       9: SetTime(loTimestamp, auMilli);
       10: SetTime(loTimestamp, auMicro);
+      { 11 to 14 are without a sign, 15 to 18 with one }
       11..18:
       begin
         Result.Logical := loInt;
@@ -458,6 +494,9 @@ var
   Leaves: TLeaves;
   Next: Integer;
 
+  { the schema is a tree written as a flat list: each group says how many
+    children follow. Level counts how many of the elements above may be
+    missing }
   procedure Walk(const Path: string; Level, Depth: Integer;
     Repeated_: Boolean);
   var
@@ -472,17 +511,20 @@ var
     Inc(Next);
     Name := '';
     { the root is no part of a path }
+    { the names of the groups are joined with points }
     if Depth > 0 then
     begin
       Name := FieldOf(Element, 4).Text;
       if Path <> '' then
         Name := Path + '.' + Name;
       { 0: always there }
+      { 0 required, 1 optional, 2 repeated }
       if IntOf(Element, 3) <> 0 then
         Inc(Level);
       if IntOf(Element, 3) = 2 then
         Repeated_ := True;
     end;
+    { without a physical type it is a group }
     if not HasField(Element, 1) then
     begin
       for I := 1 to SmallOf(Element, 5) do
@@ -501,6 +543,7 @@ begin
   Leaves := nil;
   Next := 0;
   Walk('', 0, 0, False);
+  { all elements must belong to the tree }
   if Next <> Length(Schema.Items) then
     Damaged;
   Result := Leaves;
@@ -518,12 +561,15 @@ begin
     Name := Path + Fields[I].Name;
     if Name = Leaf.Name then
     begin
+      { a dictionary in Arrow is a category in a table }
       if Fields[I].IsDictionary and (Fields[I].Kind in [atString, atBinary])
         and (Leaf.Physical = ptBytes) then
       begin
         Leaf.IsCategory := True;
         Leaf.Ordered := Fields[I].Ordered;
       end;
+      { Parquet has no durations, so pyarrow writes them as plain whole
+        numbers }
       if (Fields[I].Kind = atDuration) and (Leaf.Physical = ptInt64) and
         (Leaf.Logical in [loNone, loInt]) then
       begin
@@ -532,6 +578,7 @@ begin
       end;
       Exit;
     end;
+    { deeper fields have the name of the group in front }
     if (Fields[I].Kind = atStruct) and not Fields[I].IsDictionary and
       Leaf.Name.StartsWith(Name + '.') then
       AddArrowType(Leaf, Fields[I].Children, Name + '.');
@@ -552,6 +599,8 @@ type
   end;
 
 { RLE: runs, and packed groups of numbers with Width bits }
+{ the lowest bit of each head tells the two apart: 1 for packed groups, 0 for
+  a run of one value }
 function ReadRuns(var Page: TSource; Count, Width: Integer): TIntegers;
 var
   Done, I, Bits: Integer;
@@ -562,8 +611,10 @@ begin
   SetLength(Result, Count);
   if (Width < 0) or (Width > 32) then
     Damaged;
+  { with a width of 0 all numbers are 0 and take no bytes }
   if Width = 0 then
     Exit;
+  { numbers above MaxInt cannot be meant, since they are places in a list }
   Mask := (QWord(1) shl Width) - 1;
   if Mask > MaxInt then
     Mask := MaxInt;
@@ -571,6 +622,7 @@ begin
   while Done < Count do
   begin
     Head := Page.Varint;
+    { an empty run would never get any further }
     if (Head shr 1 = 0) or (Head shr 1 > MaxInt) then
       Damaged;
     Groups := Head shr 1;
@@ -582,6 +634,7 @@ begin
         Run := Count - Done;
       Size := (Run * Width + 7) div 8;
       Page.Need(Size);
+      { bits come in at the top of Store and leave at the bottom }
       Store := 0;
       Bits := 0;
       for I := 1 to Run do
@@ -597,6 +650,8 @@ begin
         Store := Store shr Width;
         Dec(Bits, Width);
       end;
+      { writers fill up the last group; some leave the filling out at the end
+        of the page }
       { the rest of the groups }
       Size := Groups * Width - Size;
       if Size > Page.Stop - Page.Pos then
@@ -605,6 +660,7 @@ begin
     end
     else
     begin
+      { the value of a run takes whole bytes, low byte first }
       Value := 0;
       for I := 0 to (Width + 7) div 8 - 1 do
         Value := Value or (QWord(Page.NextByte) shl (8 * I));
@@ -629,6 +685,8 @@ var
   Done, P, I, Got, Width: Integer;
   Least, Last, Bit, Size: Int64;
 begin
+  { the head: values in a block, parts of a block, values in all, and the
+    first value }
   Result := nil;
   Block := Page.Varint;
   Parts := Page.Varint;
@@ -640,11 +698,14 @@ begin
   SetLength(Result, Count);
   if Count = 0 then
     Exit;
+  { each part has its own width in bits, which suits differences of changing
+    size }
   PartSize := Block div Parts;
   Result[0] := Last;
   Done := 1;
   while Done < Count do
   begin
+    { the least difference of the block, which was taken off all others }
     Least := Page.Zigzag;
     Page.Need(Parts);
     Widths := Copy(Page.Data, Page.Pos, Parts);
@@ -653,11 +714,13 @@ begin
     begin
       if Done >= Count then
         Break;
+      { widths and packed differences, part by part }
       Width := Widths[P];
       if Width > 64 then
         Damaged;
       Size := (Int64(PartSize) * Width + 7) div 8;
       Page.Need(Size);
+      { a place counted in bits }
       Bit := 8 * Page.Pos;
       for I := 1 to PartSize do
       begin
@@ -673,9 +736,13 @@ begin
           Inc(Got, 8 - (Bit and 7));
           Inc(Bit, 8 - (Bit and 7));
         end;
+        { the last byte may hold bits of the next number, so the place goes
+          back }
         Dec(Bit, Got - Width);
         if Width < 64 then
           Value := Value and ((QWord(1) shl Width) - 1);
+        { the value before, plus the least difference, plus what is on top of
+          it }
         Last := Last + Least + Int64(Value);
         Result[Done] := Last;
         Inc(Done);
@@ -686,6 +753,7 @@ begin
 end;
 {$pop}
 
+{ bytes of one value in the plain encoding; 0 if they differ or are bits }
 function SizeOfType(const Leaf: TLeaf): Integer;
 begin
   case Leaf.Physical of
@@ -698,6 +766,7 @@ begin
   end;
 end;
 
+{ makes room in the one of the three arrays that fits the type }
 procedure SetSize(var V: TValues; const Leaf: TLeaf; Count: Integer);
 begin
   V.Count := Count;
@@ -709,20 +778,25 @@ begin
   end;
 end;
 
+{ the old way to write a point in time: 8 bytes for the time of day, 4 for the
+  day }
 { nanoseconds of a day, and its Julian number }
 function Int96Micros(const Data: TByteArray; Pos: Int64): Int64;
 var
   Rest: Int64;
 begin
+  { the day 2440588 is 1970-01-01 }
   Result := Arrow.ArrowMicros((Int64(PLongWord(@Data[Pos + 8])^) - 2440588)
     * 86400, auSecond);
   Rest := Arrow.ArrowMicros(PInt64(@Data[Pos])^, auNano);
+  { the sum may leave the range of Int64 in a damaged file }
   if ((Rest > 0) and (Result > High(Int64) - Rest)) or
     ((Rest < 0) and (Result < Low(Int64) - Rest)) then
     Damaged;
   Inc(Result, Rest);
 end;
 
+{ the plain encoding: one value after the other, low byte first }
 procedure ReadPlain(var Page: TSource; const Leaf: TLeaf; Count: Integer;
   var V: TValues);
 var
@@ -744,6 +818,7 @@ begin
   case Leaf.Physical of
     ptBoolean:
       for I := 0 to Count - 1 do
+        { one bit each, the lowest first }
         V.Ints[I] := (Page.Data[At + I shr 3] shr (I and 7)) and 1;
     ptInt32:
       for I := 0 to Count - 1 do
@@ -770,6 +845,7 @@ begin
     ptBytes:
       for I := 0 to Count - 1 do
       begin
+        { four bytes of length and then the text }
         Page.Need(4);
         Inc(Page.Pos, 4);
         V.Texts[I] := Page.Text(PLongWord(@Page.Data[Page.Pos - 4])^);
@@ -789,6 +865,8 @@ begin
     Damaged;
   Page.Need(Int64(Count) * Size);
   Joined.Data := nil;
+  { puts the bytes of each value together again, and the rest is as for plain
+    values }
   SetLength(Joined.Data, Int64(Count) * Size);
   for K := 0 to Size - 1 do
     for I := 0 to Count - 1 do
@@ -811,6 +889,7 @@ begin
     Damaged;
   Same := nil;
   if WithStart then
+    { how many bytes are taken over from the text before }
     Same := ReadDeltas(Page, Count);
   Sizes := ReadDeltas(Page, Count);
   SetSize(V, Leaf, Count);
@@ -821,6 +900,7 @@ begin
     begin
       if (I = 0) or (Same[I] < 0) or (Same[I] > Length(V.Texts[I - 1])) then
         Damaged;
+      { the start of the text before, and what is new }
       V.Texts[I] := Copy(V.Texts[I - 1], 1, Same[I]) + V.Texts[I];
     end;
     if (Leaf.Physical = ptFixed) and (Length(V.Texts[I]) <> Leaf.Width) then
@@ -867,6 +947,8 @@ type
     function Info: TParquetInfo;
   end;
 
+{ reads the metadata at the end of the file: their size stands in front of the
+  last mark }
 constructor TReader.Create(const Data: TByteArray);
 var
   Source: TSource;
@@ -878,6 +960,7 @@ begin
   inherited Create;
   FData := Data;
   N := Length(Data);
+  { two marks, a size, and nothing else }
   if N < 12 then
     Damaged;
   Tail := '';
@@ -892,6 +975,8 @@ begin
   Source.Pos := N - 8 - Size;
   Source.Stop := N - 8;
   FMeta := Source.Struct;
+  { field 2 is the schema, 3 the number of rows, 4 the groups of rows, 5 pairs
+    of key and value, 6 who wrote it }
   FLeaves := ReadLeaves(FieldOf(FMeta, 2));
 
   { the rows of all groups, and as many values in every column }
@@ -903,14 +988,17 @@ begin
     if (Rows < 0) or (Rows > MaxInt) then
       Damaged;
     Inc(Total, Rows);
+    { each group has one chunk for each column, in the order of the schema }
     Chunks := FieldOf(Groups.Items[I], 1);
     if Length(Chunks.Items) <> Length(FLeaves) then
       Damaged;
     for K := 0 to High(FLeaves) do
+      { a column that is repeated has another number of values than rows }
       if not FLeaves[K].Repeated_ and
         (IntOf(FieldOf(Chunks.Items[K], 3), 5) <> Rows) then
         Damaged;
   end;
+  { a limit that keeps the sizes of the arrays within Integer }
   if (Total <> IntOf(FMeta, 3)) or (Total > MaxInt div 16) then
     Damaged;
   FRows := Total;
@@ -921,6 +1009,7 @@ begin
       AddSchema(FieldOf(Pairs.Items[I], 2).Text);
 end;
 
+{ the extra schema of pyarrow, in Base64 }
 procedure TReader.AddSchema(const Text: string);
 var
   Fields: TArrowFields;
@@ -938,6 +1027,7 @@ begin
     AddArrowType(FLeaves[I], Fields, '');
 end;
 
+{ what the file says about itself, without reading any values }
 function TReader.Info: TParquetInfo;
 var
   I: Integer;
@@ -955,6 +1045,8 @@ begin
     Result.Columns[I].Name := FLeaves[I].Name;
     Result.Columns[I].PhysicalType := cTypes[FLeaves[I].Physical];
     Result.Columns[I].Repeated_ := FLeaves[I].Repeated_;
+    { the first group stands for all; writers use one compression for a column
+      }
     if Groups.Items <> nil then
     begin
       Chunk := FieldOf(Groups.Items[0], 1).Items[I];
@@ -980,6 +1072,7 @@ var
   Pos, Done, Whole, Small: Int64;
   Part: TByteArray;
 
+  { four bytes, high byte first }
   function Take: Int64;
   begin
     if Pos + 4 > Length(Data) then
@@ -996,6 +1089,7 @@ begin
   Done := 0;
   while Pos < Length(Data) do
   begin
+    { the size after and the size before decompression }
     Whole := Take;
     Small := Take;
     if (Small > Length(Data) - Pos) or (Whole > Size - Done) then
@@ -1020,6 +1114,7 @@ begin
     Damaged;
   Result := Copy(FData, First, Count);
   if Count > 0 then
+    { the numbers of the compressions in the format }
     case FCodec of
       0: ;
       1:
@@ -1031,8 +1126,12 @@ begin
       2: Result := GzipX.GzipDecompressBytes(Result);
       5, 7:
       begin
+        { one byte of LZ4 never gives more than 255, so a larger size is a lie
+          }
         if Size > 255 * Count then
           Damaged;
+        { 7 is a plain block; 5 is the older number, which Hadoop used for
+          blocks with sizes in front }
         if FCodec = 7 then
           Result := Lz4X.Lz4DecompressBlock(Result, Size)
         else
@@ -1050,10 +1149,12 @@ begin
       Error('Parquet files compressed with ' + cCodecs[FCodec] +
         ' are not supported');
     end;
+  { whatever the compression, the size has to be the one that was promised }
   if Length(Result) <> Size then
     Damaged;
 end;
 
+{ the number of a category; a new text gets the next one }
 function TReader.NumberOf(const Text: string): Integer;
 var
   Place: Double;
@@ -1077,6 +1178,8 @@ begin
   FColumn.Name := FLeaf.Name;
   FColumn.Ordered := FLeaf.Ordered;
   FColumn.Kind := tckString;
+  { the kind of the column follows from what its values mean, and only without
+    that from their physical type }
   if FLeaf.IsCategory then
     FColumn.Kind := tckCategory
   else
@@ -1114,6 +1217,7 @@ begin
   end;
 end;
 
+{ the 16 bytes in the usual groups of 8, 4, 4, 4 and 12 digits }
 function UuidText(const Bytes: string): string;
 var
   I: Integer;
@@ -1127,6 +1231,7 @@ begin
   end;
 end;
 
+{ puts a text or raw bytes into the column, by what they mean }
 procedure TReader.StoreText(Row: Integer; const Text: string);
 var
   Bytes: TByteArray;
@@ -1140,9 +1245,11 @@ begin
       Bytes := nil;
       SetLength(Bytes, Length(Text));
       Move(Text[1], Bytes[0], Length(Text));
+      { a real number of 16 bits, low byte first }
       if FLeaf.Logical = loHalf then
         FColumn.Data[Row] := Arrow.ArrowHalf(Bytes[0] or (Bytes[1] shl 8))
       else
+        { a decimal number as whole number with the high byte first }
         FColumn.Data[Row] := Arrow.ArrowDecimal(Bytes, 0, Length(Bytes),
           FLeaf.Scale, True);
     end;
@@ -1155,6 +1262,7 @@ begin
   end;
 end;
 
+{ puts a whole number into the column, by what it means }
 procedure TReader.StoreInt(Row: Integer; Number: Int64);
 var
   Bytes: TByteArray;
@@ -1162,6 +1270,7 @@ begin
   case FLeaf.Logical of
     loNull: Exit;
     loInt:
+      { the file has the bits; without a sign they mean something else }
       if not FLeaf.Signed then
         if FLeaf.Physical = ptInt32 then
           Number := Number and $FFFFFFFF
@@ -1171,11 +1280,13 @@ begin
     begin
       if (Number > MaxInt) or (Number < Low(LongInt)) then
         Damaged;
+      { days since 1970 }
       Number := Arrow.ArrowMicros(Number * 86400, auSecond);
     end;
     loTime, loTimestamp:
       if Number <> cTableMissing then
         Number := Arrow.ArrowMicros(Number, FLeaf.TimeUnit);
+    { a decimal number that fits into 4 or 8 bytes }
     loDecimal:
     begin
       Bytes := nil;
@@ -1191,6 +1302,8 @@ end;
 
 { Codes: places in the dictionary, or nil when V has the values of the page.
   Levels: nil when no value is missing. }
+{ spreads the values over the rows: a row whose level is below the highest is
+  missing and has no value in the page }
 procedure TReader.Store(const V: TValues; const Codes: TIntegers;
   const Levels: TIntegers; First, Count: Integer);
 var
@@ -1203,12 +1316,15 @@ begin
       Continue;
     I := Next;
     Inc(Next);
+    { with a dictionary the page only has places in it }
     if Codes <> nil then
       I := Codes[I];
     if I >= V.Count then
       Damaged;
     if FLeaf.IsCategory then
       if Codes <> nil then
+        { the numbers of the dictionary were turned into those of the whole
+          column }
         FColumn.Ints[Row] := FNumbers[I]
       else
         FColumn.Ints[Row] := NumberOf(V.Texts[I])
@@ -1224,6 +1340,8 @@ begin
   end;
 end;
 
+{ reads one page of values. First and Size are its bytes in the file, Start
+  and Count its rows in the column }
 procedure TReader.ReadPage(const Head: TNode; First, Size: Int64;
   Start, Count: Integer);
 var
@@ -1242,10 +1360,12 @@ var
   end;
 
 begin
+  { the size after decompression }
   Whole := IntOf(Head, 2);
   Levels := nil;
   V := Default(TValues);
   Width := 0;
+  { the bits that a level needs }
   while FLeaf.MaxLevel shr Width > 0 do
     Inc(Width);
   if IntOf(Head, 1) = 3 then
@@ -1254,6 +1374,8 @@ begin
     Inner := FieldOf(Head, 8);
     Encoding := SmallOf(Inner, 4);
     LevelSize := SmallOf(Inner, 5);
+    { levels of repetition come first; tables have none, so they are passed
+      over }
     OtherSize := SmallOf(Inner, 6);
     if (LevelSize < 0) or (OtherSize < 0) or
       (LevelSize + OtherSize > Size) or (LevelSize + OtherSize > Whole) then
@@ -1264,6 +1386,7 @@ begin
     if FLeaf.MaxLevel > 0 then
       TakeLevels(LevelSize);
     Inc(LevelSize, OtherSize);
+    { the writer may say that this page is not compressed }
     if IntOf(Inner, 7, 1) = 1 then
       Page.Data := Unpacked(First + LevelSize, Size - LevelSize,
         Whole - LevelSize)
@@ -1274,6 +1397,8 @@ begin
   else
   begin
     Inner := FieldOf(Head, 5);
+    { in version 1 levels and values are compressed together, and the size of
+      the levels stands in front of them }
     Encoding := SmallOf(Inner, 2);
     Page.Data := Unpacked(First, Size, Whole);
     Page.Pos := 0;
@@ -1290,6 +1415,7 @@ begin
     end;
   end;
   Page.Stop := Length(Page.Data);
+  { how many values the page really has }
   Present := Count;
   if Levels <> nil then
   begin
@@ -1301,17 +1427,21 @@ begin
   if Present = 0 then
     Exit;
 
+  { the numbers of the encodings in the format }
   case Encoding of
     0: ReadPlain(Page, FLeaf, Present, V);
+    { 2 is the old number for places in a dictionary, 8 the new one }
     2, 8:
     begin
       if not FHasDictionary then
         Damaged;
+      { the width of the places is the first byte }
       Width := Page.NextByte;
       Codes := ReadRuns(Page, Present, Width);
       Store(FDictionary, Codes, Levels, Start, Count);
       Exit;
     end;
+    { truth values as runs, with their size in front }
     3:
     begin
       if FLeaf.Physical <> ptBoolean then
@@ -1323,6 +1453,7 @@ begin
       for I := 0 to Present - 1 do
         V.Ints[I] := Codes[I];
     end;
+    { differences, which writers use for sorted numbers such as times }
     5:
     begin
       if not (FLeaf.Physical in [ptInt32, ptInt64]) then
@@ -1331,6 +1462,7 @@ begin
       V.Count := Present;
       if FLeaf.Physical = ptInt32 then
         for I := 0 to Present - 1 do
+          { of 32 bits, with the sign put back }
           V.Ints[I] := LongInt(V.Ints[I] and $FFFFFFFF);
     end;
     6, 7: ReadDeltaTexts(Page, FLeaf, Present, Encoding = 7, V);
@@ -1338,9 +1470,12 @@ begin
   else
     Error('An encoding that is not supported: ' + IntToStr(Encoding));
   end;
+  { Codes is nil: the values themselves are in the page }
   Store(V, nil, Levels, Start, Count);
 end;
 
+{ reads one column of one group of rows: perhaps a dictionary, and then pages
+  until there are enough rows }
 procedure TReader.ReadChunk(const Chunk: TNode; Start, Rows: Integer);
 var
   Meta, Head: TNode;
@@ -1355,11 +1490,14 @@ begin
   FHasDictionary := False;
   FDictionary := Default(TValues);
   Source.Data := FData;
+  { 9 is where the values begin, 11 where the dictionary does; it is in front
+    if there is one }
   Source.Pos := IntOf(Meta, 9);
   Size := IntOf(Meta, 11);
   if (Size > 0) and (Size < Source.Pos) then
     Source.Pos := Size;
   Source.Stop := Length(FData);
+  { the first four bytes are the mark }
   if (Rows > 0) and (Source.Pos < 4) then
     Damaged;
   Done := 0;
@@ -1369,9 +1507,12 @@ begin
     Kind := SmallOf(Head, 1);
     Size := IntOf(Head, 3);
     Source.Need(Size);
+    { 0 and 3 are pages with values, 1 an index, 2 a dictionary }
     case Kind of
       0, 3:
       begin
+        { the head of such a page is field 5 in version 1 and field 8 in
+          version 2 }
         Count := IntOf(FieldOf(Head, 5 + Kind), 1);
         if (Count < 0) or (Count > Rows - Done) then
           Damaged;
@@ -1385,6 +1526,7 @@ begin
         Page.Data := Unpacked(Source.Pos, Size, IntOf(Head, 2));
         Page.Pos := 0;
         Page.Stop := Length(Page.Data);
+        { the smallest values have one bit }
         if (Count < 0) or (Count > 8 * Page.Stop) then
           Damaged;
         ReadPlain(Page, FLeaf, Count, FDictionary);
@@ -1393,6 +1535,8 @@ begin
         begin
           SetLength(FNumbers, Count);
           for I := 0 to Count - 1 do
+            { a category has one list for the whole column, but the file one
+              for each group }
             FNumbers[I] := NumberOf(FDictionary.Texts[I]);
         end;
       end;
@@ -1403,6 +1547,7 @@ begin
   end;
 end;
 
+{ one column over all groups of rows }
 function TReader.ReadColumn(Index: Integer): TTableColumn;
 var
   Groups: TNode;
@@ -1410,12 +1555,14 @@ var
   Missing: Boolean;
 begin
   FLeaf := FLeaves[Index];
+  { lists have several values in a row }
   if FLeaf.Repeated_ then
     Error(Format('The column %s is repeated, which a table cannot hold;' +
       ' name the columns you want', [FLeaf.Name]));
   if FLeaf.Logical = loInterval then
     Error(Format('The column %s holds intervals of months, which a table' +
       ' cannot hold; name the columns you want', [FLeaf.Name]));
+  { the categories start anew for each column }
   FMap := Default(THashMap);
   HashMap.HashMapInit(FMap);
   FCategories := nil;
@@ -1444,6 +1591,8 @@ begin
   end;
 end;
 
+{ the columns that were asked for, in that order; a group stands for all in it
+  }
 function TReader.ReadTable(const Columns: array of string): TTable;
 var
   I, K, N, Before: Integer;
@@ -1489,6 +1638,7 @@ begin
   end;
 end;
 
+{ reads all columns, or those that are named }
 function ReadParquetBytes(const Data: TByteArray;
   const Columns: array of string): TTable;
 var
@@ -1500,6 +1650,7 @@ begin
     try
       Reader := TReader.Create(Data);
       Result := Reader.ReadTable(Columns);
+    { one kind of exception for everything that can be wrong with the file }
     except
       on E: Exception do
         { of the units for the compressions, and of Arrow for a time that is
@@ -1580,6 +1731,7 @@ type
     Count: Integer;
   end;
 
+{ room grows by doubling }
 procedure TOutput.PutBytes(Bytes: Pointer; Count: Int64);
 begin
   if FSize + Count > Length(FData) then
@@ -1594,11 +1746,13 @@ begin
   PutBytes(@B, 1);
 end;
 
+{ four bytes, low byte first, as in memory }
 procedure TOutput.PutLong(V: LongWord);
 begin
   PutBytes(@V, 4);
 end;
 
+{ a text in the plain encoding: length, then bytes }
 procedure TOutput.PutText(const S: string);
 begin
   PutLong(Length(S));
@@ -1623,6 +1777,7 @@ begin
     Varint((QWord(not V) shl 1) or 1);
 end;
 
+{ opens a struct: the distances between its fields count from 0 }
 procedure TOutput.Open;
 begin
   SetLength(FLast, Length(FLast) + 1);
@@ -1631,12 +1786,15 @@ end;
 
 procedure TOutput.Close;
 begin
+  { a 0 ends the struct }
   PutByte(0);
   SetLength(FLast, High(FLast));
 end;
 
 procedure TOutput.Field(Id, Kind: Integer);
 begin
+  { the distance to the last field and the kind share a byte, so fields have
+    to be written in order and less than 16 apart }
   PutByte(((Id - FLast[High(FLast)]) shl 4) or Kind);
   FLast[High(FLast)] := Id;
 end;
@@ -1649,9 +1807,11 @@ end;
 
 procedure TOutput.Bool(Id: Integer; V: Boolean);
 begin
+  { true is kind 1, false kind 2 }
   Field(Id, 2 - Ord(V));
 end;
 
+{ a text without a head, as an item of a list }
 procedure TOutput.Item(const S: string);
 begin
   Varint(Length(S));
@@ -1667,6 +1827,7 @@ end;
 procedure TOutput.List(Id, Count, Kind: Integer);
 begin
   Field(Id, tkList);
+  { a short count shares the byte with the kind }
   if Count < 15 then
     PutByte((Count shl 4) or Kind)
   else
@@ -1687,6 +1848,7 @@ begin
   Result := Copy(FData, 0, FSize);
 end;
 
+{ numbers of 64 bits for nearly everything, and texts for categories }
 const
   cPhysical: array[TTableColumnKind] of Integer = (ptDouble, ptBytes,
     ptInt64, ptBoolean, ptInt64, ptInt64, ptBytes);
@@ -1711,9 +1873,11 @@ begin
   Groups := (Count + 7) div 8;
   if Groups = 0 then
     Exit;
+  { how many groups, and a 1 for "packed" }
   Output.Varint((QWord(Groups) shl 1) or 1);
   Store := 0;
   Bits := 0;
+  { the last group is filled up with zeros }
   for I := 0 to 8 * Groups - 1 do
   begin
     if I < Count then
@@ -1721,6 +1885,7 @@ begin
     Inc(Bits, Width);
     while Bits >= 8 do
     begin
+      { whole bytes leave as soon as they are full }
       Output.PutByte(Store and $FF);
       Store := Store shr 8;
       Dec(Bits, 8);
@@ -1741,6 +1906,8 @@ begin
   SetLength(Levels, Count);
   SetLength(Codes, Count);
   Present := 0;
+  { a level of 1 says that the row has a value; missing rows have a level only
+    }
   for Row := 0 to Count - 1 do
     if not IsMissing(C, First + Row) then
     begin
@@ -1753,17 +1920,21 @@ begin
   Output := TOutput.Create;
   try
     Part := TOutput.Create;
+    { mixed: one bit for each row }
     if (Present > 0) and (Present < Count) then
       PutPacked(Part, Levels, Count, 1)
     else
     begin
       { one run }
+      { all the same: how often, and a 0 for "run" }
       Part.Varint(QWord(Count) shl 1);
       Part.PutByte(Ord(Present > 0));
     end;
+    { the size of the levels, and then the levels }
     Output.PutLong(Part.FSize);
     Output.PutBytes(Pointer(Part.FData), Part.FSize);
 
+    { the values that are there, one after the other }
     case C.Kind of
       tckFloat:
         for Row := 0 to Count - 1 do
@@ -1784,6 +1955,7 @@ begin
         for Row := 0 to Count - 1 do
           if Levels[Row] = 1 then
           begin
+            { eight truth values in a byte, the first in the lowest bit }
             Bits := Bits or (C.Ints[First + Row] shl (Present and 7));
             Inc(Present);
             if Present and 7 = 0 then
@@ -1792,12 +1964,14 @@ begin
               Bits := 0;
             end;
           end;
+        { the last byte may not be full }
         if Present and 7 <> 0 then
           Output.PutByte(Bits);
       end;
       tckCategory:
       begin
         Width := 1;
+        { as many bits as the last place in the dictionary needs }
         while High(C.Categories) shr Width > 0 do
           Inc(Width);
         Output.PutByte(Width);
@@ -1823,6 +1997,7 @@ begin
   end;
 end;
 
+{ the head of a page, not compressed, and then its bytes }
 procedure PutPage(Output: TOutput; const Data: TByteArray; Count: Integer;
   Packing: TParquetPacking; IsDictionary, WithCodes: Boolean;
   var Place: TChunkPlace);
@@ -1833,6 +2008,8 @@ begin
   Start := Output.FSize;
   Small := Compress(Data, Packing);
   Output.Open;
+  { kind 0 for values and 2 for a dictionary; then the size before and after
+    compression }
   Output.Int(1, 2 * Ord(IsDictionary));
   Output.Int(2, Length(Data));
   Output.Int(3, Length(Small));
@@ -1853,11 +2030,13 @@ begin
   end;
   Output.Close;
   Output.Close;
+  { the metadata count the heads as well }
   Inc(Place.Plain, Output.FSize - Start + Length(Data));
   Inc(Place.Small, Output.FSize - Start + Length(Small));
   Output.PutBytes(Pointer(Small), Length(Small));
 end;
 
+{ all pages of a column for one group of rows, and where they are }
 function PutChunk(Output: TOutput; const C: TTableColumn;
   First, Count: Integer; Packing: TParquetPacking): TChunkPlace;
 var
@@ -1868,6 +2047,7 @@ begin
   Result := Default(TChunkPlace);
   Result.First := Output.FSize;
   Result.Count := Count;
+  { the names of the categories come first, as a dictionary }
   if C.Kind = tckCategory then
   begin
     Result.DictionaryAt := Output.FSize;
@@ -1882,6 +2062,7 @@ begin
     end;
   end;
   Result.DataAt := Output.FSize;
+  { at least one page, even without rows }
   Row := 0;
   repeat
     Rows := Count - Row;
@@ -1893,6 +2074,7 @@ begin
   until Row >= Count;
 end;
 
+{ one element of the schema: type, "optional", name, and what it means }
 procedure PutElement(Output: TOutput; const C: TTableColumn);
 begin
   Output.Open;
@@ -1902,6 +2084,7 @@ begin
   Output.Text(4, C.Name);
   if C.Kind in [tckString, tckCategory] then
   begin
+    { text in the old way and in the new one }
     Output.Int(6, 0);
     Output.Inner(10);
     Output.Inner(1);
@@ -1913,6 +2096,8 @@ begin
     { a timestamp in microseconds without a time zone }
     Output.Inner(10);
     Output.Inner(8);
+    { not adjusted to UTC; then unit 2 for microseconds, which are all structs
+      without fields }
     Output.Bool(1, False);
     Output.Inner(2);
     Output.Inner(2);
@@ -1924,6 +2109,8 @@ begin
   Output.Close;
 end;
 
+{ the metadata of a column in a group: type, encodings, name, compression,
+  counts, sizes and places }
 procedure PutMeta(Output: TOutput; const C: TTableColumn;
   const Place: TChunkPlace; Packing: TParquetPacking);
 const
@@ -1933,6 +2120,7 @@ begin
   Output.Int(2, Place.First, tkInt64);
   Output.Inner(3);
   Output.Int(1, cPhysical[C.Kind]);
+  { which encodings occur: plain, runs, and places in a dictionary }
   Output.List(2, 2 + Ord(C.Kind = tckCategory), tkInt32);
   Output.Zigzag(0);
   Output.Zigzag(3);
@@ -1951,6 +2139,8 @@ begin
   Output.Close;
 end;
 
+{ the whole file: mark, groups, metadata, their size, mark. The metadata come
+  last because only then all places are known }
 function ParquetBytes(const T: TTable; Packing: TParquetPacking;
   GroupRows: Integer): TByteArray;
 var
@@ -1986,12 +2176,15 @@ begin
 
     Start := Output.FSize;
     Output.Open;
+    { version 2 of the format; then the schema, whose first element is the
+      root }
     Output.Int(1, 2);
     Output.List(2, 1 + Length(T.Columns), tkStruct);
     Output.Open;
     Output.Text(4, 'schema');
     Output.Int(5, Length(T.Columns));
     Output.Close;
+    { one element for each column }
     for I := 0 to High(T.Columns) do
       PutElement(Output, T.Columns[I]);
     Output.Int(3, T.RowCount, tkInt64);
@@ -2008,6 +2201,8 @@ begin
         Inc(Plain, Places[G][I].Plain);
         Inc(Small, Places[G][I].Small);
       end;
+      { for a group: size, rows, where it starts, and the size after
+        compression }
       Output.Int(2, Plain, tkInt64);
       Output.Int(3, Sizes[G], tkInt64);
       if T.Columns <> nil then
@@ -2015,6 +2210,8 @@ begin
       Output.Int(6, Small, tkInt64);
       Output.Close;
     end;
+    { the schema for pyarrow, so that categories and durations come back as
+      such }
     Output.List(5, 1, tkStruct);
     Output.Open;
     Output.Text(1, cArrowKey);
@@ -2022,6 +2219,7 @@ begin
     Output.Close;
     Output.Text(6, 'Parquet for Free Pascal');
     Output.Close;
+    { the size of the metadata, which a reader looks for first }
     Output.PutLong(Output.FSize - Start);
     Output.PutBytes(@cMagic[1], 4);
     Result := Output.Take;
