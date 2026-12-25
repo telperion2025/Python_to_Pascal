@@ -20,6 +20,17 @@ type
     function DoSecret(const Arg: string): Boolean;
   end;
 
+  { a stream whose reads fail, such as a closed standard input }
+  TBrokenStream = class(TMemoryStream)
+  public
+    function Read(var Buffer; Count: LongInt): LongInt; override;
+  end;
+
+function TBrokenStream.Read(var Buffer; Count: LongInt): LongInt;
+begin
+  Result := -1;
+end;
+
 function TMyCmd.DoGreet(const Arg: string): Boolean;
 var
   LineOut: string;
@@ -224,6 +235,27 @@ begin
   end;
 end;
 
+{ a read error ends the loop like the end of the input }
+procedure TestReadError;
+var
+  Broken: TBrokenStream;
+  Written: TStringStream;
+  Shell: TMyCmd;
+begin
+  Broken := TBrokenStream.Create;
+  Written := TStringStream.Create('');
+  Shell := TMyCmd.Create(Broken, Written);
+  try
+    Shell.RegisterCommand('EOF', @Shell.DoEOF, '');
+    Shell.CmdLoop;
+    Check(Written.DataString = '(Cmd) ', 'a read error ends the loop');
+  finally
+    Shell.Free;
+    Written.Free;
+    Broken.Free;
+  end;
+end;
+
 procedure TestGoldens;
 var
   I, Bad: Integer;
@@ -338,6 +370,7 @@ begin
   InS.Free;
   OutS.Free;
 
+  TestReadError;
   TestGoldens;
 
   WriteLn(PassCount, ' passed, ', FailCount, ' failed.');

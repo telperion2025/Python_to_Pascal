@@ -552,7 +552,9 @@ begin
   while True do
   begin
     N := FInput.Read(B, 1);
-    if N = 0 then
+    { -1 is a read error, such as a closed standard input; it ends the
+      input as well, or the loop would never stop }
+    if N <= 0 then
     begin
       { readline() returns a last line without its newline; only a
         read at end of input with nothing gathered is EOF }
