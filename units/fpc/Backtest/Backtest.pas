@@ -208,6 +208,7 @@ uses
 function BacktestOptions(Fees: Double; Direction: TBacktestDirection;
   InitCash: Double): TBacktestOptions;
 begin
+  { Size, FixedFees and Slippage stay 0: all of the cash, and no other costs }
   Result := Default(TBacktestOptions);
   Result.InitCash := InitCash;
   Result.Fees := Fees;
@@ -215,8 +216,11 @@ begin
   Result.PeriodsPerYear := 252;
 end;
 
+{ Refuses options with which the simulation would divide by 0 or earn money
+  from its costs }
 procedure CheckOptions(const O: TBacktestOptions);  { entry point }
 
+  { One option: a finite number, not below 0, and above 0 if Positive }
   procedure Check(Value: Double; Positive: Boolean; const Name: string);
   begin
     if Math.IsNan(Value) or Math.IsInfinite(Value) or (Value < 0.0) or
@@ -231,10 +235,13 @@ begin
   Check(O.Slippage, False, 'Slippage');
   Check(O.Size, False, 'Size');
   Check(O.PeriodsPerYear, True, 'PeriodsPerYear');
+  { With a slippage of 1 or more a sale would bring nothing at all }
   if O.Slippage >= 1.0 then
     raise EBacktestError.Create('Slippage must be below 1');
 end;
 
+{ Prices must be there for each bar and above 0. A gap must be filled by the
+  caller, who knows how; to skip it here would hide it. }
 procedure CheckPrices(const Prices: TDoubleArray; Count: Integer;
   const Name: string);  { entry point }
 var
@@ -271,11 +278,16 @@ begin
   A.Trade.ExitPrice := Price;
   A.Trade.ExitFees := Fees;
   A.Trade.IsOpen := StaysOpen;
+  { Before the fees: the change of the price times the shares. Whoever has
+    sold short earns when the price falls. }
   Gain := (Price - A.Trade.EntryPrice) * A.Trade.Size;
   if A.Trade.IsShort then
     Gain := -Gain;
   A.Trade.Profit := Gain - A.Trade.EntryFees - Fees;
+  { In relation to the money that the position took at its start }
   A.Trade.Return := A.Trade.Profit / (A.Trade.EntryPrice * A.Trade.Size);
+  { The trade is finished and goes into the list; the account keeps its copy
+    only until the next one opens }
   SetLength(R.Trades, Length(R.Trades) + 1);
   R.Trades[High(R.Trades)] := A.Trade;
 end;
@@ -289,43 +301,63 @@ var
   Closing, Opening, Total, Most, Fees: Double;
   Order: TOrder;
 begin
+  { Way is the direction of the order, Side that of the position after it.
+    They differ when a position is only closed: then Side is 0 and Way the
+    opposite of the position. }
   Way := Side;                   { 1 = buy }
   if A.Shares > 0.0 then
     Way := -1
   else if A.Shares < 0.0 then
     Way := 1;
+  { Slippage is always to the disadvantage: higher when buying, lower when
+    selling }
   Price := Price * (1.0 + Way * R.Options.Slippage);
+  { One order does both, closing the old position and opening the new one, so
+    that its fixed fees are paid once }
   Closing := Abs(A.Shares);
   Opening := 0.0;
   if Side <> 0 then
   begin
     { what the cash allows, once the position is closed }
+    { To buy: the cash must pay the price and the fees of all shares of the
+      order. Those that close a short position come first; what is left over
+      opens the new one. }
     if Side > 0 then
       Most := (A.Cash - R.Options.FixedFees) /
         (Price * (1.0 + R.Options.Fees)) - Closing
     else
+      { To sell short: the cash there will be after the sale of the old
+        position, and shares for no more than that }
       Most := (A.Cash + Closing * Price * (1.0 - R.Options.Fees) -
         R.Options.FixedFees) / (Price * (1.0 + R.Options.Fees));
+    { Fees can take more than there is; then no position is opened }
     Opening := Math.Max(Most, 0.0);
+    { A fixed Size is a wish that the cash can limit }
     if R.Options.Size > 0.0 then
       Opening := Math.Min(Opening, R.Options.Size);
   end;
   Total := Closing + Opening;
   if Total = 0.0 then
     Exit;
+  { On the whole order, both parts of it }
   Fees := Total * Price * R.Options.Fees + R.Options.FixedFees;
   Order.Bar := Bar;
   Order.Size := Way * Total;
   Order.Price := Price;
   Order.Fees := Fees;
+  { The order is noted before the trade it closes }
   SetLength(R.Orders, Length(R.Orders) + 1);
   R.Orders[High(R.Orders)] := Order;
+  { The closed trade bears the part of the fees that belongs to its shares;
+    the rest goes to the new trade below }
   if Closing > 0.0 then
     FinishTrade(A, R, Bar, Price, Fees * (Closing / Total), False);
+  { Buying takes cash, selling brings it, the fees always go }
   A.Cash := A.Cash - Way * Total * Price - Fees;
   A.Shares := Side * Opening;
   if (Side > 0) and (R.Options.Size = 0.0) and (Opening > 0.0) then
     A.Cash := 0.0;               { all of it, without a rest of rounding }
+  { Start the record of the new trade; FinishTrade fills in the rest }
   if Opening > 0.0 then
   begin
     A.Trade := Default(TTrade);
@@ -345,6 +377,7 @@ var
   I, Count, Now, Wanted: Integer;
   Value, Before, Price: Double;
 begin
+  { All checks come first, so that nothing is computed from half of the data }
   CheckOptions(Options);
   Count := Length(Close);
   CheckPrices(Close, Count, 'the closing');
@@ -355,6 +388,7 @@ begin
       [Count, Length(Entries), Length(Exits)]);
   Result := Default(TBacktestResult);
   Result.Options := Options;
+  { The series is shared, not copied: dynamic arrays count their references }
   Result.Close := Close;
   SetLength(Result.Shares, Count);
   SetLength(Result.Cash, Count);
@@ -362,29 +396,45 @@ begin
   SetLength(Result.Returns, Count);
   Account := Default(TAccount);
   Account.Cash := Options.InitCash;
+  { The value after the bar before; the return of the first bar is measured
+    from the cash paid in }
   Before := Options.InitCash;
   for I := 0 to Count - 1 do
   begin
+    { The positions are 1 (long), 0 (none) and -1 (short): Now is the one
+      there is, Wanted the one after this bar }
     Now := Math.Sign(Account.Shares);
     Wanted := Now;
+    { Both signals or neither: nothing changes }
     if Entries[I] <> Exits[I] then
       case Options.Direction of
+        { Exactly one of the signals is set here. For bdLong and bdShort an
+          entry gives the position and an exit gives 0. }
         bdLong: Wanted := Ord(Entries[I]);
         bdShort: Wanted := -Ord(Entries[I]);
+        { 1 for an entry, -1 for an exit: always one side or the other }
         bdBoth: Wanted := Ord(Entries[I]) - Ord(Exits[I]);
       end;
+    { The same position again needs no order: an entry while it is open does
+      nothing }
     if (Wanted <> Now) and not Result.Ruined then
     begin
       Price := Close[I];
+      { The next open, for instance, instead of the close of this bar }
       if Fill <> nil then
         Price := Fill[I];
       PlaceOrder(Account, Result, I, Price, Wanted);
     end;
+    { Valued at the close, whatever price the order had. Shares are below 0
+      when short, and so count as a debt. }
     Value := Account.Cash + Account.Shares * Close[I];
+    { A short position can lose more than everything. Close it at this price,
+      so that the loss stays what it is now. }
     if (Value <= 0.0) and not Result.Ruined then
     begin
       Result.Ruined := True;
       if Account.Shares <> 0.0 then
+        { No fees: this is not an order but the end of the account }
         FinishTrade(Account, Result, I, Close[I], 0.0, False);
       Account.Shares := 0.0;
       Account.Cash := Value;
@@ -392,12 +442,15 @@ begin
     Result.Shares[I] := Account.Shares;
     Result.Cash[I] := Account.Cash;
     Result.Value[I] := Value;
+    { After the ruin the value stays as it is and the returns are 0 }
     if Before > 0.0 then
       Result.Returns[I] := (Value - Before) / Before
     else
       Result.Returns[I] := 0.0;
     Before := Value;
   end;
+  { The position at the end is valued at the last close and marked as open; no
+    order is made up for it }
   if Account.Shares <> 0.0 then
     FinishTrade(Account, Result, Count - 1, Close[Count - 1], 0.0, True);
 end;
@@ -411,6 +464,8 @@ begin
   Exits := nil;
   SetLength(Entries, Length(Close));
   SetLength(Exits, Length(Close));
+  { A single entry on the first bar and never an exit. Without any bars there
+    is nothing to buy. }
   if Entries <> nil then
     Entries[0] := True;
   Result := BacktestSignals(Close, Entries, Exits, Options);
@@ -422,6 +477,8 @@ function BacktestStrategy(const Bars: TPriceBars; Strategy: TStrategy;
 var
   Entries, Exits: TSignalArray;
 begin
+  { The strategy sees the prices and gives the signals; it knows nothing about
+    cash or costs }
   Strategy(Bars, Params, Entries, Exits);
   Result := BacktestSignals(Bars.Close, Entries, Exits, Options);
 end;
@@ -432,18 +489,24 @@ var
   Gains, Losses: Double;
 begin
   Result := Default(TBacktestStats);
+  { These three stay NaN without any bars }
   Result.TotalReturn := MathX.NaN;
   Result.HoldReturn := MathX.NaN;
   Result.Exposure := MathX.NaN;
   Held := 0;
   for I := 0 to High(R.Shares) do
+    { Bars at whose end there was a position }
     Inc(Held, Ord(R.Shares[I] <> 0.0));
   if Length(R.Value) > 0 then
   begin
+    { From the money paid in to the last value }
     Result.TotalReturn := R.Value[High(R.Value)] / R.Options.InitCash - 1.0;
+    { What the price itself did in that time, as a comparison }
     Result.HoldReturn := R.Close[High(R.Close)] / R.Close[0] - 1.0;
     Result.Exposure := Held / Length(R.Shares);
   end;
+  { The measures of risk come from the returns of the bars, not from the
+    trades }
   Result.AnnualReturn := RiskMetrics.AnnualReturn(R.Returns,
     R.Options.PeriodsPerYear);
   Result.AnnualVolatility := RiskMetrics.AnnualVolatility(R.Returns,
@@ -455,6 +518,7 @@ begin
   Result.Calmar := RiskMetrics.CalmarRatio(R.Returns,
     R.Options.PeriodsPerYear);
   Result.MaxDrawdown := RiskMetrics.MaxDrawdown(R.Returns);
+  { Default has set the sum to 0 }
   for I := 0 to High(R.Orders) do
     Result.FeesPaid := Result.FeesPaid + R.Orders[I].Fees;
   Wins := 0;
@@ -462,24 +526,32 @@ begin
   Losses := 0.0;
   Result.Trades := Length(R.Trades);
   for I := 0 to High(R.Trades) do
+    { An open trade has no result yet, so it counts neither as won nor as lost
+      }
     if R.Trades[I].IsOpen then
       Inc(Result.OpenTrades)
+    { A trade that ends at exactly 0 counts with the losses, but adds nothing
+      to them }
     else if R.Trades[I].Profit > 0.0 then
     begin
       Inc(Wins);
       Gains := Gains + R.Trades[I].Profit;
     end
     else
+      { The losses are summed up as a number above 0 }
       Losses := Losses - R.Trades[I].Profit;
   Closed := Result.Trades - Result.OpenTrades;
   Result.WinRate := MathX.NaN;
   Result.ProfitFactor := MathX.NaN;
   Result.Expectancy := MathX.NaN;
+  { Means need one closed trade at least }
   if Closed > 0 then
   begin
     Result.WinRate := Wins / Closed;
     Result.Expectancy := (Gains - Losses) / Closed;
   end;
+  { Without a loss the factor is infinite, and without a profit too it stays
+    NaN }
   if Losses > 0.0 then
     Result.ProfitFactor := Gains / Losses
   else if Gains > 0.0 then
@@ -491,6 +563,8 @@ end;
 procedure CheckParams(const Params: TDoubleArray; Count: Integer;
   const Name: string);  { entry point }
 begin
+  { The parameters come as a plain list of numbers, so at least their count is
+    checked }
   if Length(Params) <> Count then
     raise EBacktestError.CreateFmt('%s takes %d parameters, not %d',
       [Name, Count, Length(Params)]);
@@ -502,6 +576,7 @@ var
   Fast, Slow: TDoubleArray;
 begin
   CheckParams(Params, 2, 'MaCrossover');
+  { Parameters are Double for all strategies; a period is a whole number }
   Fast := Indicators.Sma(Bars.Close, Round(Params[0]));
   Slow := Indicators.Sma(Bars.Close, Round(Params[1]));
   Entries := Indicators.CrossedAbove(Fast, Slow);
@@ -516,6 +591,9 @@ begin
   CheckParams(Params, 2, 'SuperTrendSignals');
   R := Indicators.SuperTrend(Bars.High, Bars.Low, Bars.Close,
     Round(Params[0]), Params[1]);
+  { Long holds a value while the trend is up and NaN else, so HasValue gives
+    True on each bar of the trend. The shift by a bar uses the signal only
+    once it is known. }
   Entries := Indicators.ShiftSignals(Indicators.HasValue(R.Long));
   Exits := Indicators.ShiftSignals(Indicators.HasValue(R.Short));
 end;
@@ -527,6 +605,8 @@ var
 begin
   CheckParams(Params, 3, 'RsiReversal');
   R := Indicators.Rsi(Bars.Close, Round(Params[0]));
+  { Back above the lower level: the fall is over. Back below the upper one:
+    the rise is. }
   Entries := Indicators.CrossedAbove(R, Params[1]);
   Exits := Indicators.CrossedBelow(R, Params[2]);
 end;
@@ -539,15 +619,19 @@ var
   A, B, Count: Integer;
 begin
   if Step < 1 then
+    { With a Step of 0 the loops would never end }
     raise EBacktestError.Create('Step must be at least 1');
   Result := nil;
   Count := 0;
   A := First;
+  { A is the smaller number of the pair; B starts behind it, so no pair comes
+    twice }
   while A <= Last do
   begin
     B := A + Step;
     while B <= Last do
     begin
+      { Grows in steps, as the number of pairs is not known beforehand }
       if Count = Length(Result) then
         SetLength(Result, 2 * Count + 16);
       SetLength(Result[Count], 2);
@@ -558,6 +642,7 @@ begin
     end;
     Inc(A, Step);
   end;
+  { Cut to the pairs that were found }
   SetLength(Result, Count);
 end;
 
@@ -566,6 +651,7 @@ var
   I, J, K: Integer;
 begin
   Result := nil;
+  { The second length is that of each row: a pair }
   SetLength(Result, Length(A) * Length(B), 2);
   K := 0;
   for I := 0 to High(A) do
@@ -577,11 +663,13 @@ begin
     end;
 end;
 
+{ The number by which two results are compared }
 function Score(const R: TBacktestResult; Metric: TBacktestMetric): Double;
 var
   Years: Double;
 begin
   Years := R.Options.PeriodsPerYear;
+  { For all of these measures a higher number is better }
   Result := MathX.NaN;
   case Metric of
     bmSharpe: Result := RiskMetrics.SharpeRatio(R.Returns, 0, Years);
@@ -604,12 +692,18 @@ begin
   Result.Best := -1;
   for I := 0 to High(Grid) do
   begin
+    { A whole simulation for each row of the grid }
     Result.Scores[I] := Score(BacktestStrategy(Bars, Strategy, Grid[I],
       Options), Metric);
+    { No result, for instance no trade at all: such a row can not win. NaN
+      must be sorted out before the comparisons, where it raises an exception.
+      }
     if Math.IsNan(Result.Scores[I]) then
       Continue;
     if Result.Best < 0 then
       Result.Best := I
+    { Only a higher score replaces the best one, so the first of equal ones
+      stays }
     else if Result.Scores[I] > Result.Scores[Result.Best] then
       Result.Best := I;
   end;
@@ -620,8 +714,10 @@ function RollingSplits(BarCount, Count, WindowLen, TestLen: Integer):
 var
   I, First: Integer;
 begin
+  { Both parts need one bar at least }
   if (TestLen < 1) or (TestLen >= WindowLen) then
     raise EBacktestError.Create('TestLen must be from 1 to WindowLen - 1');
+  { There are BarCount - WindowLen + 1 places where a window can start }
   if (Count < 1) or (Count > BarCount - WindowLen + 1) then
     raise EBacktestError.CreateFmt('no %d different windows of %d bars in ' +
       '%d bars', [Count, WindowLen, BarCount]);
@@ -631,7 +727,10 @@ begin
   begin
     First := 0;
     if Count > 1 then
+      { The first window starts at bar 0 and the last one ends at the last
+        bar; the others lie evenly between them and may overlap }
       First := Round(I * ((BarCount - WindowLen) / (Count - 1)));
+    { The test follows directly on the training and shares no bar with it }
     Result[I].TrainFirst := First;
     Result[I].TrainLast := First + WindowLen - TestLen - 1;
     Result[I].TestFirst := First + WindowLen - TestLen;
@@ -653,14 +752,20 @@ begin
   begin
     S := Splits[I];
     Result[I].Split := S;
+    { NaN remains when no row of the grid gives a score }
     Result[I].TrainScore := MathX.NaN;
     Result[I].TestScore := MathX.NaN;
+    { Only the training bars take part in the choice, so the test bars are new
+      to the parameters }
     Found := Optimize(Indicators.SliceBars(Bars, S.TrainFirst, S.TrainLast),
       Strategy, Grid, Options, Metric);
+    { Nothing to test }
     if Found.Best < 0 then
       Continue;
+    { A copy, so that the caller can change it without changing the grid }
     Result[I].Params := Copy(Grid[Found.Best]);
     Result[I].TrainScore := Found.Scores[Found.Best];
+    { The same measure on the bars that the choice has not seen }
     Result[I].TestScore := Score(BacktestStrategy(Indicators.SliceBars(Bars,
       S.TestFirst, S.TestLast), Strategy, Grid[Found.Best], Options),
       Metric);

@@ -189,6 +189,7 @@ end;
 
 function NoSlippage: TSlippage;
 begin
+  { All fields 0: orders are filled exactly at the bid or the ask }
   Result := Default(TSlippage);
 end;
 
@@ -201,6 +202,8 @@ function AlertText(Measure: TRiskMeasure; Value, Threshold: Double): string;
 var
   Settings: TFormatSettings;
 begin
+  { A copy of the settings with a decimal point, so that the text is the same
+    in every country }
   Settings := SysUtils.DefaultFormatSettings;
   Settings.DecimalSeparator := '.';
   Result := SysUtils.Format('Risk alert: %s (%.6g) crossed threshold (%.6g)',
@@ -209,9 +212,12 @@ end;
 
 procedure CheckTick(const Tick: TTick);  { entry point }
 begin
+  { NaN first: comparisons with it below would raise an exception }
   if Math.IsNan(Tick.Bid) or Math.IsNan(Tick.Ask) or
     Math.IsInfinite(Tick.Bid) or Math.IsInfinite(Tick.Ask) then
     raise EPortfolioError.Create('a quote needs a bid and an ask');
+  { Both sides may be the same, but an ask below the bid is an error in the
+    data }
   if (Tick.Bid <= 0.0) or (Tick.Ask < Tick.Bid) then
     raise EPortfolioError.CreateFmt('a bid of %g and an ask of %g make no ' +
       'quote', [Tick.Bid, Tick.Ask]);
@@ -222,11 +228,15 @@ end;
 constructor TPaperAccount.Create(const AssetNames: TStringArray;
   const AOptions: TPortfolioOptions; const Multipliers: TDoubleArray);
 begin
+  { The orders, the cash and the positions are those of TPortfolioAccount }
   inherited Create(AssetNames, AOptions, Multipliers);
+  { One last quote for each asset; empty until the first one comes }
   SetLength(FTicks, Length(AssetNames));
+  { The first day starts with the cash that is paid in }
   FDayValue := AOptions.InitCash;
 end;
 
+{ Tells the caller about the fills from number First on }
 procedure TPaperAccount.ReportFills(First: Integer);
 var
   I: Integer;
@@ -234,9 +244,11 @@ var
 begin
   for I := First to FillCount - 1 do
   begin
+    { A copy, as the event may place orders and so change the list }
     Fill := FillAt(I);
     if FOnFill <> nil then
       FOnFill(Self, Fill);
+    { A fill can come without an order; then there is none to report }
     if (FOnOrder <> nil) and (Fill.Order >= 0) then
       FOnOrder(Self, OrderAt(Fill.Order));
   end;
@@ -247,20 +259,28 @@ procedure TPaperAccount.Tick(Asset: Integer; const Quote: TTick);
 var
   Before: Integer;
 begin
+  { Everything is checked before the state of the account changes }
   if (Asset < 0) or (Asset > High(FTicks)) then
     raise EPortfolioError.CreateFmt('there is no asset %d', [Asset]);
   CheckTick(Quote);
+  { The same time is allowed: several assets can have a quote at once }
   if (FBar >= 0) and (Quote.Time < FTime) then
     raise EPortfolioError.Create('a quote is older than the one before');
+  { Here a bar of the unit Portfolio is one tick; FBar is its number }
   Inc(FBar);
+  { Grows to double the size, so that many ticks cost few copies }
   if FBar = Length(FTimes) then
     SetLength(FTimes, 2 * FBar + 256);
   FTimes[FBar] := Quote.Time;
   FTime := Quote.Time;
   FTicks[Asset] := Quote;
+  { Before the trading, so that a store has the quote ahead of its fills }
   if FOnTick <> nil then
     FOnTick(Self, Asset, Quote);
+  { The fills from this number on are those of this tick }
   Before := FillCount;
+  { Orders to buy see the ask, orders to sell the bid. Fills are reported only
+    when the account is up to date again. }
   Trade(Asset, Quote.Ask, Quote.Bid, -1.0);
   Mark(Asset, MidPrice(Quote));
   if FillCount > Before then
@@ -269,6 +289,7 @@ end;
 
 function TPaperAccount.LastTick(Asset: Integer): TTick;  { entry point }
 begin
+  { CanTrade is False until the first quote of the asset }
   if not CanTrade(Asset) then
     raise EPortfolioError.CreateFmt('%s has no quote yet', [Assets[Asset]]);
   Result := FTicks[Asset];
@@ -277,6 +298,8 @@ end;
 function TPaperAccount.Order(Asset: Integer; Shares, Limit,
   Stop: Double): Integer;
 begin
+  { A Result below 0 means that no order was needed, so there is nothing to
+    report }
   Result := inherited Order(Asset, Shares, Limit, Stop);
   if (Result >= 0) and (FOnOrder <> nil) then
     FOnOrder(Self, OrderAt(Result));
@@ -286,6 +309,8 @@ procedure TPaperAccount.Cancel(OrderId: Integer);
 var
   WasOpen: Boolean;
 begin
+  { Cancelling an order that is filled or cancelled already changes nothing
+    and is not reported }
   WasOpen := OrderAt(OrderId).Status = osOpen;
   inherited Cancel(OrderId);
   if WasOpen and (FOnOrder <> nil) then
@@ -305,10 +330,13 @@ end;
 
 procedure TPaperAccount.TakeSnapshot;
 begin
+  { Room for more, doubled each time as in Tick }
   if FCountOfSnapshots = Length(FSnapshots) then
     SetLength(FSnapshots, 2 * FCountOfSnapshots + 64);
   FSnapshots[FCountOfSnapshots] := Value;
   Inc(FCountOfSnapshots);
+  { The alerts look at the snapshots, so they are checked after the new one is
+    in }
   CheckWatches;
 end;
 
@@ -327,10 +355,12 @@ var
   I: Integer;
 begin
   Result := nil;
+  { A return needs two values }
   if FCountOfSnapshots < 2 then
     Exit;
   SetLength(Result, FCountOfSnapshots - 1);
   for I := 0 to High(Result) do
+    { From nothing there is no return in percent }
     if FSnapshots[I] = 0.0 then
       Result[I] := MathX.NaN
     else
@@ -370,6 +400,7 @@ end;
 
 function TPaperAccount.ConditionalMoneyAtRisk: Double;
 begin
+  { The return times the money it applies to; below 0 for a loss }
   Result := ConditionalValueAtRisk * Value;
 end;
 
@@ -378,12 +409,14 @@ var
   Highest: Double;
   I: Integer;
 begin
+  { Stays NaN for a drawdown without any value above 0 }
   Result := MathX.NaN;
   case Which of
     rmConditionalValueAtRisk: Result := ConditionalValueAtRisk;
     rmConditionalMoneyAtRisk: Result := ConditionalMoneyAtRisk;
     rmDrawdown:
       begin
+        { The value of now counts too: it can be higher than all snapshots }
         Highest := Value;
         for I := 0 to FCountOfSnapshots - 1 do
           Highest := Math.Max(Highest, FSnapshots[I]);
@@ -410,6 +443,8 @@ begin
   W.Threshold := Threshold;
   W.Interval := Interval;
   SetLength(FWatches, Length(FWatches) + 1);
+  { The new alert has not been raised yet, so it can call at the next snapshot
+    }
   FWatches[High(FWatches)] := W;
 end;
 
@@ -422,14 +457,19 @@ begin
   for I := 0 to High(FWatches) do
   begin
     X := Measure(FWatches[I].Measure);
+    { Not known yet, for instance too few snapshots: no alert, and no
+      all-clear either }
     if Math.IsNan(X) then
       Continue;
+    { Leverage is dangerous when high, all other measures when low }
     if FWatches[I].Measure = rmGrossLeverage then
       Crossed := X > FWatches[I].Threshold
     else
       Crossed := X < FWatches[I].Threshold;
     if not Crossed then
     begin
+      { Back in bounds: the next crossing is reported at once again, without
+        waiting for the interval }
       FWatches[I].Raised := False;
       Continue;
     end;
@@ -437,6 +477,8 @@ begin
     if FWatches[I].Raised and (FTime - FWatches[I].Last <
       FWatches[I].Interval - 0.5 / 86400.0) then
       Continue;
+    { Set before the event, which may itself ask for the state of the account
+      }
     FWatches[I].Raised := True;
     FWatches[I].Last := FTime;
     if FOnAlert <> nil then
@@ -455,6 +497,7 @@ var
 begin
   if Seconds < 1 then
     raise EPortfolioError.Create('a bar takes a second at least');
+  { Room for one bar per tick, the most there can be; cut to size at the end }
   Starts := nil;
   Result := Default(TPriceBars);
   SetLength(Starts, Length(Ticks));
@@ -465,6 +508,8 @@ begin
   SetLength(Result.Volume, Length(Ticks));
   Count := 0;
   Last := 0;
+  { Count is the number of bars so far, Last the number of the current one,
+    counted from the day 0 of TDateTime }
   for I := 0 to High(Ticks) do
   begin
     CheckTick(Ticks[I]);
@@ -473,8 +518,11 @@ begin
     Number := Round(Ticks[I].Time * 86400000.0) div (1000 * Int64(Seconds));
     if (Count > 0) and (Number < Last) then
       raise EPortfolioError.Create('a quote is older than the one before');
+    { A new bar starts when the number changes. Numbers without a tick are
+      skipped. }
     if (Count = 0) or (Number <> Last) then
     begin
+      { Back from the number of the bar to a time in days }
       Starts[Count] := Number * Seconds / 86400.0;
       Result.Open[Count] := Price;
       Result.High[Count] := Price;
@@ -482,11 +530,14 @@ begin
       Inc(Count);
       Last := Number;
     end;
+    { Now for the first tick of a bar as for all others: the bar in progress
+      is the last one }
     Result.High[Count - 1] := Math.Max(Result.High[Count - 1], Price);
     Result.Low[Count - 1] := Math.Min(Result.Low[Count - 1], Price);
     Result.Close[Count - 1] := Price;
     Result.Volume[Count - 1] := Result.Volume[Count - 1] + 1.0;
   end;
+  { Gives back the room that was not needed }
   SetLength(Starts, Count);
   SetLength(Result.Open, Count);
   SetLength(Result.High, Count);

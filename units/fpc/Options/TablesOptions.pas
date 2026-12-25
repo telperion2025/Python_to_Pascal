@@ -52,6 +52,8 @@ implementation
 uses
   Math, MathX;
 
+{ Reads the column option_type of a row; whole words and single letters, in
+  any case }
 function KindOf(const T: TTable; Row: Integer): TOptionKind;
   { entry point }
 var
@@ -67,6 +69,7 @@ begin
       [Row]);
 end;
 
+{ Puts numbers into the table as a column; one of the same name is replaced }
 procedure PutNumbers(var T: TTable; const Name: string;
   const Values: TTableColumnData);
 var
@@ -94,9 +97,12 @@ begin
   SetLength(Under, Rows);
   SetLength(Types, Rows);
   SetLength(Dates, Rows);
+  { First read all symbols into plain arrays, one for each new column }
   for I := 0 to Rows - 1 do
   begin
+    { NaN marks a row without a contract, also for the loop further down }
     Strikes[I] := MathX.NaN;
+    { A symbol that is missing or can not be read leaves the row empty }
     if Tables.TableIsMissing(T, I, SymbolCol) or
       not Options.TryParseContract(Tables.TableGetString(T, I, SymbolCol),
       Contract) then
@@ -106,20 +112,27 @@ begin
     Types[I] := 'call';
     if Contract.Kind = okPut then
       Types[I] := 'put';
+    { The blanks and dashes are in quotes, so that the settings of the
+      computer do not change them }
     Dates[I] := FormatDateTime('yyyy"-"mm"-"dd', Contract.Expiration);
   end;
+  { Each column is built in a table of its own and then copied, since
+    TablePutColumn takes a column that is complete, with its missing values }
   Names := Tables.TableCreate;
   Tables.TableAddStringColumn(Names, 'underlying', Under);
   Kinds := Tables.TableCreate;
   Tables.TableAddStringColumn(Kinds, 'option_type', Types);
+  { Texts have no NaN, so their missing values must be marked one by one }
   for I := 0 to Rows - 1 do
     if Math.IsNan(Strikes[I]) then
     begin
       Tables.TableSetMissing(Names, I, 'underlying');
       Tables.TableSetMissing(Kinds, I, 'option_type');
     end;
+  { Empty texts become missing dates }
   Days := Tables.TableCreate;
   Tables.TableAddDateColumn(Days, 'expiration', Dates);
+  { The order here is the order of the new columns in the table }
   Tables.TablePutColumn(T, Tables.TableColumnOf(Names, 'underlying'));
   Tables.TablePutColumn(T, Tables.TableColumnOf(Days, 'expiration'));
   Tables.TablePutColumn(T, Tables.TableColumnOf(Kinds, 'option_type'));
@@ -133,6 +146,7 @@ var
   I: Integer;
 begin
   SetLength(Values, Tables.TableRowCount(T));
+  { Whole days: Int cuts off the time of the day on both sides }
   for I := 0 to High(Values) do
     if Tables.TableIsMissing(T, I, ExpirationCol) then
       Values[I] := MathX.NaN
@@ -150,12 +164,15 @@ var
 begin
   SetLength(Values, Tables.TableRowCount(T));
   for I := 0 to High(Values) do
+    { No result without price, strike and days, nor on the day of the
+      expiration, when the volatility no longer shows in the price }
     if Tables.TableIsMissing(T, I, PriceCol) or
       Tables.TableIsMissing(T, I, 'strike') or
       Tables.TableIsMissing(T, I, 'dte') or
       (Tables.TableGet(T, I, 'dte') <= 0.0) then
       Values[I] := MathX.NaN
     else
+      { dte is in days, the formulas want years }
       Values[I] := Options.ImpliedVolatility(KindOf(T, I),
         Tables.TableGet(T, I, PriceCol), Share,
         Tables.TableGet(T, I, 'strike'), Tables.TableGet(T, I, 'dte') /
@@ -173,6 +190,7 @@ var
   G: TGreeks;
   I, K: Integer;
 begin
+  { One column of numbers for each Greek, all as long as the table }
   for K := 0 to 5 do
   begin
     Columns[K] := nil;
@@ -180,6 +198,8 @@ begin
   end;
   for I := 0 to Tables.TableRowCount(T) - 1 do
   begin
+    { Without its inputs, or after the expiration, all six are missing. The
+      day of the expiration itself, dte 0, still has a price. }
     if Tables.TableIsMissing(T, I, 'implied_volatility') or
       Tables.TableIsMissing(T, I, 'strike') or
       Tables.TableIsMissing(T, I, 'dte') or
@@ -192,6 +212,7 @@ begin
     G := Options.OptionGreeks(KindOf(T, I), Share,
       Tables.TableGet(T, I, 'strike'), Tables.TableGet(T, I, 'dte') / 365.0,
       Rate, Tables.TableGet(T, I, 'implied_volatility'), Yield);
+    { The order is that of cNames }
     Columns[0][I] := G.Price;
     Columns[1][I] := G.Delta;
     Columns[2][I] := G.Gamma;
@@ -203,12 +224,14 @@ begin
     PutNumbers(T, Prefix + cNames[K], Columns[K]);
 end;
 
+{ The rows with options of one kind; a row without a kind is left out }
 function OnlyKind(const T: TTable; Kind: TOptionKind): TTable;
 var
   Mask: TTableMask = nil;
   I: Integer;
 begin
   SetLength(Mask, Tables.TableRowCount(T));
+  { TableIsMissing comes first: KindOf raises for a missing text }
   for I := 0 to High(Mask) do
     Mask[I] := not Tables.TableIsMissing(T, I, 'option_type') and
       (KindOf(T, I) = Kind);
@@ -221,9 +244,12 @@ var
   Need: TTableStringData;
 begin
   Chosen := OnlyKind(T, Kind);
+  { A row that lacks one of the three has no place in the grid }
   Need := TTableStringData.Create('strike', 'dte', 'implied_volatility');
   Chosen := Tables.TableDropMissing(Chosen, Need);
+  { Whole numbers, so that the names of the new columns are 30, not 30.0 }
   Tables.TableConvert(Chosen, 'dte', tckInt);
+  { A row for each strike, a column for each number of days }
   Result := Tables.TablePivotTable(Chosen, ['strike'], 'dte',
     'implied_volatility', gaMean);
 end;
@@ -234,15 +260,19 @@ var
   Values: TTableColumnData = nil;
   I: Integer;
 begin
+  { Only two columns of each side, so that the merge has no others of the same
+    name to keep apart }
   Calls := Tables.TableSelectColumns(OnlyKind(T, okCall), ['strike',
     PriceCol]);
   Puts := Tables.TableSelectColumns(OnlyKind(T, okPut), ['strike',
     PriceCol]);
   Tables.TableRenameColumn(Calls, PriceCol, 'call');
   Tables.TableRenameColumn(Puts, PriceCol, 'put');
+  { jkInner keeps the strikes that have both a call and a put }
   Result := Tables.TableSortBy(Tables.TableMerge(Calls, Puts, ['strike'],
     jkInner), 'strike', True);
   SetLength(Values, Tables.TableRowCount(Result));
+  { To buy a straddle is to buy both }
   for I := 0 to High(Values) do
     Values[I] := Tables.TableGet(Result, I, 'call') +
       Tables.TableGet(Result, I, 'put');
@@ -256,12 +286,14 @@ var
   Earned: TTableColumnData = nil;
   I: Integer;
 begin
+  { With one price the division by Count - 1 below would fail }
   if Count < 2 then
     raise EOptionError.Create('a payoff needs two prices at least');
   SetLength(Shares, Count);
   SetLength(Earned, Count);
   for I := 0 to Count - 1 do
   begin
+    { Evenly spread, both ends included }
     Shares[I] := First + (Last - First) * I / (Count - 1);
     Earned[I] := Options.Payoff(Legs, Shares[I]);
   end;
