@@ -50,6 +50,7 @@ Notes:
 | `timeseries_demo.pas` | `Tables`, `TablesText`, `TablesTime` | Prices as pandas users handle them: returns, moving averages, drawdown, weekly bars, filled gaps, as-of merge, date ranges |
 | `statistics_demo.pas` | `StatsModels`, `StatsTime`, `TablesStats`, `Tables`, `TablesText` | The beta of a share against its market, fixed and over a moving window, a test for a unit root, and monthly sales split into trend, season and rest |
 | `forecast_demo.pas` | `Forecast`, `ForecastEts`, `ForecastArima`, `TablesForecast`, `Tables` | A year of airline passengers predicted by a seasonal naive forecast, AutoETS and AutoARIMA, their errors, and the next months with limits |
+| `learning_demo.pas` | `MachineLearning`, `MlLinear`, `MlTree`, `MlBoost`, `MlNgboost`, `MlSearch`, `MlInspect`, `TablesLearn` | Daily energy use forecast from earlier days, temperature and weekday: ridge regression, random forest and gradient boosting compared, better settings searched for, SHAP shares, and ranges from NGBoost |
 | `longseason_demo.pas` | `ForecastArima`, `Forecast`, `StatsTime` | Daily values with a yearly season: ArimaFitFast, MSTL with ARIMA and Fourier terms predict 90 days held back |
 | `trading_demo.pas` | `Indicators`, `Backtest`, `RiskMetrics`, `TablesIndicators`, `TablesBacktest`, `StatsModels`, `Tables`, `TablesText`, `TablesTime` | A made-up share with moving averages, RSI and MACD, a crossover strategy with fees against holding the share, its worst losses, and a walk-forward test of the averages |
 | `portfolio_demo.pas` | `Portfolio`, `MarketCalendar`, `Factors`, `FactorAnalysis`, `FactorModels`, `PortfolioReport`, `TablesPortfolio` | Sixteen made-up shares: a strategy that buys the best four by momentum and sells the worst four each week, with commissions and slippage, what the factor says about later returns, and a report with exposure, sectors and round trips |
@@ -63,6 +64,7 @@ Notes:
 | `yaml_demo.pas` | `YamlX` (extras) | Parse YAML, look up values, canonical dump |
 | `crypto_demo.pas` | `Cryptography`, `Fernet` | A message sealed with Fernet and with AES-GCM under a password, an Ed25519 signature, a key agreed over X25519 (needs libcrypto) |
 | `ssh_demo.pas` | `Ssh`, `SshKeys` | An SSH server and a client in one program: the check of the host key, a login, two commands, and which algorithms the server offers (needs libcrypto) |
+| `packets_demo.pas` | `Packets`, `Pcap`, `Capture`, `Dns` | A small conversation written to a capture file, read again, filtered, taken apart, and a case of ARP spoofing noticed |
 | `web_demo.pas` | `WebServerX` + `RequestsX` (extras) | Routed loopback server (`/hello/<name>`, `/echo`) driven by the requests-style client |
 | `llm_demo.pas` | `LLMClient`, `WebServerX` (extras) | A chat with a language model that calls a tool, streamed. The model is a stand-in inside the program; `llm_demo ollama MODEL`, `claude MODEL` or `openai MODEL` talks to a real one |
 | `lisa_form.pas` | `Tkinter`, `TkTtk`, `LisaLook` (extras) | A data entry form with menus, checks, a table and a CSV file, in the look of the Apple Lisa; `--plain` for the look of the system |

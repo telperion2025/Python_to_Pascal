@@ -40,6 +40,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Dbm/Dbm \
     units/fpc/DecimalX/DecimalX \
     units/fpc/DiffLib/DiffLib \
+    units/fpc/Dns/Dns \
     units/fpc/ElemTree/ElemTree \
     units/fpc/Email/Email \
     units/fpc/EmailAddr/EmailAddr \
@@ -94,6 +95,16 @@ units=units/fpc/Abc/Abc \
     units/fpc/LoggingConfig/LoggingConfig \
     units/fpc/LoggingHandlers/LoggingHandlers \
     units/fpc/Lzma/Lzma \
+    units/fpc/MachineLearning/MachineLearning \
+    units/fpc/MachineLearning/MlBoost \
+    units/fpc/MachineLearning/MlCluster \
+    units/fpc/MachineLearning/MlInspect \
+    units/fpc/MachineLearning/MlLinear \
+    units/fpc/MachineLearning/MlNgboost \
+    units/fpc/MachineLearning/MlSearch \
+    units/fpc/MachineLearning/MlTree \
+    units/fpc/MachineLearning/NumpyRandom \
+    units/fpc/MachineLearning/TablesLearn \
     units/fpc/MachineX/MachineX \
     units/fpc/Mailbox/Mailbox \
     units/fpc/MathX/MathX \
@@ -114,6 +125,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
     units/fpc/PPrint/PPrint \
+    units/fpc/Packets/Capture \
+    units/fpc/Packets/Packets \
+    units/fpc/Packets/Pcap \
     units/fpc/PaperTrading/PaperTrading \
     units/fpc/PaperTrading/RelativeValue \
     units/fpc/PaperTrading/TradeStore \
@@ -269,6 +283,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Dbm \
     -Fu./units/fpc/DecimalX \
     -Fu./units/fpc/DiffLib \
+    -Fu./units/fpc/Dns \
     -Fu./units/fpc/ElemTree \
     -Fu./units/fpc/Email \
     -Fu./units/fpc/EmailAddr \
@@ -315,6 +330,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/LoggingConfig \
     -Fu./units/fpc/LoggingHandlers \
     -Fu./units/fpc/Lzma \
+    -Fu./units/fpc/MachineLearning \
     -Fu./units/fpc/MachineX \
     -Fu./units/fpc/Mailbox \
     -Fu./units/fpc/MathX \
@@ -333,6 +349,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
     -Fu./units/fpc/PPrint \
+    -Fu./units/fpc/Packets \
     -Fu./units/fpc/PaperTrading \
     -Fu./units/fpc/PascalModules \
     -Fu./units/fpc/PathLib \
