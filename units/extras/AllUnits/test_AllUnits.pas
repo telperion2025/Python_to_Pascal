@@ -73,7 +73,8 @@ uses
   Neighbors, DataPrep, StatsChecks,
   StatsCharts, TkForms, TkCharts,
   ZipImport, ZoneInfo, DataModels, FakerX, ImageX, InvokeX, JsonSchemaX,
-  LisaLook, MarkdownX, PlotX, RedisX, RequestsX, SoupSelect, SoupX,
+  LisaLook, MarkdownX, PlotX, Postgres, PostgresTables, RedisX, RequestsX,
+  SoupSelect, SoupX,
   TerminalX, TorchX, WebServerX, YamlX;
 
 var
