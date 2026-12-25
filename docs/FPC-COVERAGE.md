@@ -277,6 +277,12 @@ Repo units that are not ports of a stdlib module.
 | MachineLearning | usable | learning from features: linear models, decision trees, random and isolation forests, gradient boosting (LightGBM), NGBoost, scaling and encoding, cross-validation, search for settings, feature importance and SHAP, k-means and t-SNE, checked against scikit-learn, LightGBM, NGBoost, Optuna and shap |
 | Indicators | usable | technical indicators of prices: moving averages, RSI, MACD, Bollinger bands, stochastic oscillator, ATR, ADX, SuperTrend, volatility and crossings, for a series or each series of a table, checked against TA-Lib, VectorBT and pandas |
 | Backtest | usable | backtests of one asset from signals, choice of parameters, walk-forward tests, and the performance and risk of returns (Sharpe, Sortino, drawdowns, value at risk), checked against VectorBT, Empyrical and Pyfolio |
+| Algorithms | usable | sorting, searching, primes, digits, equations and other algorithms of a first programming course |
+| Resilience | usable | circuit breaker, rate limits, retry, object pool, lazy value and state machine |
+| EventSourcing | usable | aggregates that are stored as their events, in memory or in SQLite |
+| Observables | usable | streams of values over time with the operators of ReactiveX |
+| FakerX (extras) | usable | made-up test data, the same as that of Faker for the same seed |
+| RedisX (extras) | usable | client for Redis servers |
 | Cryptography | usable | encryption, signatures, keys and key derivation over OpenSSL in the shape of Python's cryptography package, with Fernet, checked against cryptography and pycryptodome |
 | Ssh | usable | SSH client and server in the shape of paramiko, with keys, known_hosts, SFTP and an audit of a server's algorithms, tried against OpenSSH and paramiko |
 | Asn1 | usable | ASN.1 values in BER and DER: encoder and reader |
@@ -287,6 +293,11 @@ Repo units that are not ports of a stdlib module.
 | PaperTrading | usable | a simulated account on quotes as they come, with events, performance on the way and risk alerts; the trade of a refiner against the crack spread; quotes, orders and trades kept in SQLite; written for the trading book |
 | Charts | usable | charts as SVG and HTML: lines, bars, histograms, box plots, points with regression, bands, heatmaps, scatter matrices, joint and bootstrap plots, surfaces, moving lines; written for the trading book after Matplotlib, seaborn and pandas |
 | TablesSql | usable | pandas to_sql and read_sql for Tables, over Sqlite3 and over the sqldb connections of Free Pascal such as PostgreSQL |
+| SoupX (extras) | usable | reads, searches and changes HTML in the shape of Beautiful Soup, with CSS selectors |
+| JsonSchemaX (extras) | usable | checks JSON against a JSON Schema, with the messages of jsonschema |
+| DataModels (extras) | usable | typed models that check and convert data, in the shape of pydantic |
+| InvokeX (extras) | usable | command line programs made of tasks, in the shape of invoke |
+| ExcelX | usable | Excel workbooks (.xlsx): cells, formats, formulas and tables in and out |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |

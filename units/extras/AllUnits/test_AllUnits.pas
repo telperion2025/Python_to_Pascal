@@ -66,7 +66,10 @@ uses
   Asn1, Cryptography, Fernet, Sftp, Ssh, SshKeys,
   Capture, Dns, Packets, Pcap,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
-  ZipImport, ZoneInfo, ImageX, LisaLook, MarkdownX, PlotX, RequestsX,
+  Algorithms, EventSourcing, Observables, Resilience,
+  ExcelX,
+  ZipImport, ZoneInfo, DataModels, FakerX, ImageX, InvokeX, JsonSchemaX,
+  LisaLook, MarkdownX, PlotX, RedisX, RequestsX, SoupSelect, SoupX,
   TerminalX, TorchX, WebServerX, YamlX;
 
 var

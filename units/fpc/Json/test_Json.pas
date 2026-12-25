@@ -2877,6 +2877,31 @@ begin
     CheckReprBits(FloatReprBits[FRI],
       FloatReprExpected[FRI],
       Format('float repr bits %d', [FRI]));
+  { ties and power-of-two boundaries of the shortest-digits search }
+  CheckReprBits(QWord($42EFFFFFFFFFFFFF),
+    '281474976710655.97', 'float repr bits $42EFFFFFFFFFFFFF');
+  CheckReprBits(QWord($3DB0000000000000),
+    '1.4551915228366852e-11', 'float repr bits $3DB0000000000000');
+  CheckReprBits(QWord($3FD0000000000001),
+    '0.25000000000000006', 'float repr bits $3FD0000000000001');
+  CheckReprBits(QWord($431FFFFFFFFFFFFF),
+    '2251799813685247.8', 'float repr bits $431FFFFFFFFFFFFF');
+  CheckReprBits(QWord($40D0000000000001),
+    '16384.000000000004', 'float repr bits $40D0000000000001');
+  CheckReprBits(QWord($4340000000000000),
+    '9007199254740992.0', 'float repr bits $4340000000000000');
+  CheckReprBits(QWord($433FFFFFFFFFFFFF),
+    '9007199254740991.0', 'float repr bits $433FFFFFFFFFFFFF');
+  CheckReprBits(QWord($7FEFFFFFFFFFFFFF),
+    '1.7976931348623157e+308', 'float repr bits $7FEFFFFFFFFFFFFF');
+  CheckReprBits(QWord($0010000000000000),
+    '2.2250738585072014e-308', 'float repr bits $0010000000000000');
+  CheckReprBits(QWord($000FFFFFFFFFFFFF),
+    '2.225073858507201e-308', 'float repr bits $000FFFFFFFFFFFFF');
+  CheckReprBits(QWord($44B52D02C7E14AF6),
+    '1e+23', 'float repr bits $44B52D02C7E14AF6');
+  CheckReprBits(QWord($44B52D02C7E14AF7),
+    '1.0000000000000001e+23', 'float repr bits $44B52D02C7E14AF7');
 
   { exact decimal->double parsing (CPython float() bits) }
   CheckParseBits('0.1', QWord($3FB999999999999A),
