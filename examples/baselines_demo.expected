@@ -1,0 +1,16 @@
+Mean absolute error over two days, and the hours within the
+limits of 90 percent:
+  a week before     2.13      36 of 48
+  Theta            10.00      31 of 48
+  MSTL              2.04      48 of 48
+
+TBATS, which knows both seasons, errs less than half as much as Theta.
+Sine waves of TBATS: 2 for the day, 13 for the week
+
+The part is sold every 3.8 days. Its demand per day:
+  CrostonClassic     0.876
+  CrostonOptimized   0.835
+  CrostonSBA         0.833
+  TSB                0.894
+  ADIDA              0.819
+  IMAPA              0.852

@@ -842,6 +842,112 @@ begin
   end;
 end;
 
+{ The same as ShortestDigits for numbers from about 1E-10 to 1E+16, with
+  64-bit arithmetic: the loop of Ryu (Ulf Adams, 2018) over the number and
+  the borders of its interval, times a power of ten. False when the number
+  is outside of that range. }
+{$PUSH}{$Q-}{$R-}
+function FastShortestDigits(Bits: UInt64;
+  out Digits: string; out DecExp: Integer): Boolean;
+var
+  M, Pow5, Low, Mid, High, LowRest, MidRest, HighRest: UInt64;
+  Exp2, K, I, Shift, Removed, Last, Digit: Integer;
+  Accept, LowZeros, MidZeros: Boolean;
+
+  { (Factor * Pow5) shr Shift, and whether bits get lost }
+  procedure Scale(Factor: UInt64; out Value, Rest: UInt64);
+  var
+    A0, A1, B0, B1, P00, P01, P10, P11, Middle, Lo, Hi: UInt64;
+  begin
+    A0 := Factor and $FFFFFFFF;
+    A1 := Factor shr 32;
+    B0 := Pow5 and $FFFFFFFF;
+    B1 := Pow5 shr 32;
+    P00 := A0 * B0;
+    P01 := A0 * B1;
+    P10 := A1 * B0;
+    P11 := A1 * B1;
+    Middle := (P00 shr 32) + (P01 and $FFFFFFFF) + (P10 and $FFFFFFFF);
+    Lo := (P00 and $FFFFFFFF) or (Middle shl 32);
+    Hi := P11 + (P01 shr 32) + (P10 shr 32) + (Middle shr 32);
+    if Shift >= 64 then
+    begin
+      Value := Hi shr (Shift - 64);
+      Rest := Lo or (Hi - (Value shl (Shift - 64)));
+    end
+    else
+    begin
+      Value := (Lo shr Shift) or (Hi shl (64 - Shift));
+      Rest := Lo and ((UInt64(1) shl Shift) - 1);
+    end;
+  end;
+
+begin
+  Digits := '';
+  DecExp := 0;
+  Exp2 := Integer((Bits shr 52) and $7FF) - 1075;
+  if (Exp2 < -88) or (Exp2 > 3) then
+    Exit(False);
+  M := (Bits and ((UInt64(1) shl 52) - 1)) or (UInt64(1) shl 52);
+  { 18 or 19 digits before the point, one more than the longest result }
+  K := 17 - Trunc((Exp2 + 52) * 0.30102999566398 + 100) + 100;
+  Shift := 2 - Exp2 - K;
+  if (K < 0) or (K > 27) or (Shift < 1) or (Shift > 126) then
+    Exit(False);
+  Pow5 := 1;
+  for I := 1 to K do
+    Pow5 := Pow5 * 5;
+  Accept := not Odd(M);
+  Scale(4 * M, Mid, MidRest);
+  Scale(4 * M + 2, High, HighRest);
+  if Bits and ((UInt64(1) shl 52) - 1) = 0 then
+    { the number below is only half as far away }
+    Scale(4 * M - 1, Low, LowRest)
+  else
+    Scale(4 * M - 2, Low, LowRest);
+  LowZeros := Accept and (LowRest = 0);
+  MidZeros := MidRest = 0;
+  if not Accept and (HighRest = 0) then
+    Dec(High);
+  Removed := 0;
+  Last := 0;
+  while High div 10 > Low div 10 do
+  begin
+    LowZeros := LowZeros and (Low mod 10 = 0);
+    MidZeros := MidZeros and (Last = 0);
+    Last := Mid mod 10;
+    Mid := Mid div 10;
+    High := High div 10;
+    Low := Low div 10;
+    Inc(Removed);
+  end;
+  if LowZeros then
+    while Low mod 10 = 0 do
+    begin
+      MidZeros := MidZeros and (Last = 0);
+      Last := Mid mod 10;
+      Mid := Mid div 10;
+      Low := Low div 10;
+      Inc(Removed);
+    end;
+  if MidZeros and (Last = 5) and not Odd(Mid) then
+    Last := 4;
+  if ((Mid = Low) and not LowZeros) or (Last >= 5) then
+    Inc(Mid);
+  SetLength(Digits, 20);
+  I := 20;
+  repeat
+    Digit := Mid mod 10;
+    Mid := Mid div 10;
+    Digits[I] := Chr(Ord('0') + Digit);
+    Dec(I);
+  until Mid = 0;
+  Delete(Digits, 1, I);
+  DecExp := Length(Digits) - 1 + Removed - K;
+  Result := True;
+end;
+{$POP}
+
 procedure ShortestDigits(Bits: UInt64;
   out Digits: string; out DecExp: Integer);
 var
@@ -858,6 +964,8 @@ var
   CS, CandIdx: Integer;
   FirstIsQ: Boolean;
 begin
+  if FastShortestDigits(Bits, Digits, DecExp) then
+    Exit;
   E := (Bits shr 52) and $7FF;
   F := Bits and ((UInt64(1) shl 52) - 1);
   if E = 0 then

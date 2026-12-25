@@ -1,9 +1,11 @@
 program test_Forecast;
 
-{ Console test runner for Forecast, ForecastEts, ForecastArima and
+{ Console test runner for Forecast, ForecastEts, ForecastArima,
+  ForecastTheta, ForecastTbats, ForecastIntermittent, ForecastSeasons and
   TablesForecast.
   The first part runs the cases of forecast_goldens.inc, recorded from
-  statsforecast and statsmodels by src/forecast_goldens.py. The second part
+  statsforecast and statsmodels by src/forecast_goldens.py, and of
+  forecastmore_goldens.inc from src/forecastmore_goldens.py. The second part
   checks errors, limits, the optimizers and the columns of TablesForecast.
   Exits 0 on success, 1 on failure. }
 
@@ -12,10 +14,12 @@ program test_Forecast;
 
 uses
   SysUtils, Math, PyTypes, TestKit, MathX, Json, Tables, TablesText,
-  TablesTime, StatsModels, Forecast, ForecastOptim, ForecastEts,
-  ForecastArima, TablesForecast;
+  TablesTime, StatsModels, StatsTime, Forecast, ForecastOptim, ForecastEts,
+  ForecastArima, ForecastTheta, ForecastTbats, ForecastIntermittent,
+  ForecastSeasons, TablesForecast;
 
 {$I forecast_goldens.inc}
+{$I forecastmore_goldens.inc}
 
 type
   TLists = array of TDoubleArray;
@@ -855,8 +859,246 @@ begin
   Raises(@TableWithGap, 'a table with a missing value');
 end;
 
+{ ---- Theta, TBATS, demand, seasons ---- }
+
+function More(const Name: string): TDoubleArray;
+var
+  I: Integer;
+begin
+  for I := 0 to High(MoreNames) do
+    if MoreNames[I] = Name then
+      Exit(ToFloats(Json.JsonParse(MoreExpected[I])));
+  TestKit.Check(False, 'no golden ' + Name);
+  Result := nil;
+end;
+
+procedure CompareMore(const Name: string; const Parts: array of TDoubleArray;
+  Tol: Double);
+var
+  All: TDoubleArray = nil;
+  I, K, Next: Integer;
+  Away: Double;
+begin
+  Next := 0;
+  for I := 0 to High(Parts) do
+  begin
+    SetLength(All, Next + Length(Parts[I]));
+    for K := 0 to High(Parts[I]) do
+      All[Next + K] := Parts[I][K];
+    Next := Length(All);
+  end;
+  Away := Distance(More(Name), All);
+  TestKit.Check(Away <= Tol, Format('%s: %.3g away', [Name, Away]));
+end;
+
+function MoreSeriesAt(I: Integer): TDoubleArray;
+begin
+  Result := ToFloats(Json.JsonParse(MoreSeries[I]));
+end;
+
+procedure RunTheta;
+const
+  cSeries: array[0..3] of Integer = (0, 1, 2, 4);
+  cPeriods: array[0..3] of Integer = (12, 1, 4, 12);
+var
+  Y: TDoubleArray;
+  M: TThetaModel;
+  F: TForecast;
+  Kind: TThetaKind;
+  Name: string;
+  I: Integer;
+begin
+  for I := 0 to 3 do
+  begin
+    Y := MoreSeriesAt(cSeries[I]);
+    for Kind in TThetaKind do
+    begin
+      M := ForecastTheta.ThetaFit(Y, cPeriods[I], Kind);
+      F := ForecastTheta.ThetaForecast(M, 15);
+      Name := Format('theta %d %s', [cSeries[I], cThetaNames[Kind]]);
+      CompareMore(Name, [TDoubleArray.Create(Ord(M.Kind), M.FirstLevel,
+        M.Alpha, M.Theta, M.Criterion), F.Mean], 1e-6);
+      if Kind <> thAuto then
+        { drawn at random in Python }
+        CompareMore(Name + ' sd', [F.StdErr], 1.5e-2);
+    end;
+  end;
+  { a straight line goes on, a constant stays }
+  Y := TDoubleArray.Create(5, 5, 5, 5, 5, 5);
+  F := ForecastTheta.ThetaForecast(ForecastTheta.ThetaFit(Y), 3);
+  TestKit.CheckNear(5.0, F.Mean[2], 'Theta of a constant', 1e-9);
+  TestKit.CheckNear(0.0, F.StdErr[2], 'its limits', 1e-9);
+end;
+
+procedure RunTbats;
+const
+  cSeries: array[0..3] of Integer = (0, 3, 4, 4);
+  cFirst: array[0..3] of Integer = (12, 7, 12, 4);
+  cChoices: array[Boolean] of TChoice = (chNo, chYes);
+var
+  Y, Periods, Seen, Errors: TDoubleArray;
+  Options: TTbatsOptions;
+  M: TTbatsModel;
+  F: TForecast;
+  Name: string;
+  Expected: TDoubleArray;
+  S, K, Same, All: Integer;
+begin
+  Same := 0;
+  All := 0;
+  for S := 0 to 3 do
+  begin
+    Y := MoreSeriesAt(cSeries[S]);
+    case S of
+      1: Periods := TDoubleArray.Create(28, 7);
+      3: Periods := TDoubleArray.Create(4, 12);
+    else
+      Periods := TDoubleArray.Create(12);
+    end;
+    for K := 0 to 11 do
+    begin
+      Options := ForecastTbats.TbatsOptions;
+      Options.BoxCox := cChoices[K >= 6];
+      Options.Trend := cChoices[K mod 6 >= 2];
+      Options.Damping := cChoices[K mod 6 >= 4];
+      Options.ArmaErrors := Odd(K);
+      M := ForecastTbats.TbatsFit(Y, Periods, Options);
+      Name := Format('tbats %d %d %d%d%d%d', [cSeries[S], cFirst[S],
+        Ord(K >= 6), Ord(K mod 6 >= 2), Ord(K mod 6 >= 4), Ord(Odd(K))]);
+      Expected := More(Name);
+      { The search ends in different places after the tiniest change. The
+        model must be as good as that of Python, or nearly }
+      TestKit.Check(M.Aic < Expected[0] + 3.0, Format('%s: AIC %.2f, not ' +
+        '%.2f', [Name, M.Aic, Expected[0]]));
+      Inc(All);
+      if (Abs(M.Aic - Expected[0]) > 0.02) or (Length(M.Ar) <>
+        Round(Expected[1])) or (Length(M.Ma) <> Round(Expected[2])) then
+        Continue;
+      Inc(Same);
+      TestKit.CheckInt(Round(Expected[3]), M.Waves[0], Name + ': waves');
+      F := ForecastTbats.TbatsForecast(M, 8, 0);
+      if M.UsesBoxCox then
+        F.Mean := StatsTime.BoxCox(F.Mean, M.Lambda);
+      Errors := More(Name + ' f');
+      Seen := Copy(Errors, 0, 8);
+      TestKit.Check(Distance(Seen, F.Mean) < 1e-2, Format(
+        '%s: forecast %.3g away', [Name, Distance(Seen, F.Mean)]));
+      Seen := Copy(Errors, 8, 8);
+      TestKit.Check(Distance(Seen, F.StdErr) < 2e-2, Format(
+        '%s: errors %.3g away', [Name, Distance(Seen, F.StdErr)]));
+    end;
+  end;
+  TestKit.Check(4 * Same >= 3 * All, Format('only %d of %d TBATS models ' +
+    'are those of Python', [Same, All]));
+  M := ForecastTbats.TbatsFit(MoreSeriesAt(0), [12]);
+  F := ForecastTbats.TbatsForecast(M, 6, 80);
+  CompareMore('tbats auto', [F.Mean, F.Lower, F.Upper], 1e-2);
+  TestKit.CheckNear(M.Fitted[20] + M.Resid[20], MoreSeriesAt(0)[20],
+    'fitted + error', 1e-9);
+end;
+
+procedure RunDemand;
+var
+  Y: TDoubleArray;
+  Method: TIntermittentMethod;
+  S: Integer;
+  Interval, Variation: Double;
+begin
+  for S := 5 to 6 do
+  begin
+    Y := MoreSeriesAt(S);
+    for Method in TIntermittentMethod do
+      CompareMore(Format('demand %d %s', [S, cIntermittentNames[Method]]),
+        [ForecastIntermittent.IntermittentForecast(Y, 1, Method, 0.2,
+        0.1).Mean], 1e-6);
+  end;
+  TestKit.CheckNear(0.0, ForecastIntermittent.IntermittentForecast(
+    TDoubleArray.Create(0, 0, 0), 2).Mean[1], 'no demand at all', 0.0);
+  TestKit.CheckInt(Ord(dpIntermittent), Ord(
+    ForecastIntermittent.DemandPattern(TDoubleArray.Create(0, 4, 0, 0, 5, 0),
+    Interval, Variation)), 'pattern of demand');
+  TestKit.CheckNear(3.0, Interval, 'interval of demand', 1e-12);
+  TestKit.CheckNear(0.5 / 20.25, Variation, 'variation of demand', 1e-12);
+end;
+
+procedure RunSeasons;
+var
+  F: TForecast;
+  D: TDecomposition;
+  Y: TDoubleArray;
+  Trend: TTrendMethod;
+  I: Integer;
+  Away: Double;
+begin
+  F := ForecastSeasons.MstlForecast(MoreSeriesAt(0), [12], 30);
+  CompareMore('mstl 0', [F.Mean, F.Lower, F.Upper], 1e-3);
+  F := ForecastSeasons.MstlForecast(MoreSeriesAt(3), [7, 28], 30);
+  CompareMore('mstl 3', [F.Mean, F.Lower, F.Upper], 1e-3);
+  F := ForecastSeasons.MstlForecast(MoreSeriesAt(4), [12], 30);
+  CompareMore('mstl 4', [F.Mean, F.Lower, F.Upper], 1e-3);
+  for Trend in TTrendMethod do
+    TestKit.CheckInt(5, Length(ForecastSeasons.MstlForecast(MoreSeriesAt(4),
+      [12], 5, Trend).Mean), 'MSTL with other trends');
+  CompareMore('fft 0', [ForecastSeasons.FftForecast(MoreSeriesAt(0), 20,
+    6).Mean], 1e-8);
+  CompareMore('fft 1', [ForecastSeasons.FftForecast(MoreSeriesAt(1), 20,
+    3).Mean], 1e-8);
+  CompareMore('fft 3', [ForecastSeasons.FftForecast(MoreSeriesAt(3), 20, 1,
+    False).Mean], 1e-8);
+  { two seasons that are known, on a line }
+  Y := nil;
+  SetLength(Y, 400);
+  for I := 0 to 399 do
+    Y[I] := 3.0 + 0.01 * I + 2.0 * Sin(2.0 * Pi * I / 7.0) +
+      Cos(2.0 * Pi * I / 40.0);
+  D := ForecastSeasons.FourierDecompose(Y, [7, 40], [3, 4], 0.4);
+  Away := 0.0;
+  for I := 60 to 339 do
+    Away := Math.Max(Away, Math.Max(Abs(D.Seasonal[0][I] -
+      2.0 * Sin(2.0 * Pi * I / 7.0)), Abs(D.Trend[I] + D.Resid[I] +
+      D.Seasonal[1][I] - 3.0 - 0.01 * I - Cos(2.0 * Pi * I / 40.0))));
+  TestKit.Check(Away < 0.02, Format('waves split off: %.3g away', [Away]));
+end;
+
+procedure MoreErrors;
+var
+  Y: TDoubleArray;
+  Step: Integer;
+  Raised: Boolean;
+begin
+  Y := MoreSeriesAt(0);
+  for Step := 0 to 9 do
+  begin
+    Raised := False;
+    try
+      case Step of
+        0: ForecastTheta.ThetaFit(TDoubleArray.Create(1, 2, 3));
+        1: ForecastTheta.ThetaFit(Y, 12, thAuto, 0.5);
+        2: ForecastTheta.ThetaForecast(Default(TThetaModel), 3);
+        3: ForecastTbats.TbatsFit(Y, []);
+        4: ForecastTbats.TbatsFit(Y, [100]);
+        5: ForecastTbats.TbatsForecast(Default(TTbatsModel), 3);
+        6: ForecastIntermittent.IntermittentForecast(
+             TDoubleArray.Create(1, -1), 2);
+        7: ForecastSeasons.MstlForecast(Y, [80], 3);
+        8: ForecastSeasons.FftForecast(Y, 3, 0);
+        9: ForecastSeasons.FourierDecompose(Y, [12], [7]);
+      end;
+    except
+      on E: EForecastError do
+        Raised := True;
+    end;
+    TestKit.Check(Raised, Format('error %d of the further models', [Step]));
+  end;
+end;
+
 begin
   RunGoldens;
+  RunTheta;
+  RunTbats;
+  RunDemand;
+  RunSeasons;
+  MoreErrors;
   RunErrors;
   RunOptimizers;
   RunEdges;

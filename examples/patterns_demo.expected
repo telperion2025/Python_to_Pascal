@@ -1,0 +1,44 @@
+
+== Factory and strategy
+card: card is charged 102.00
+transfer: transfer of 100.00
+
+== Builder
+thin dough with tomato, mozzarella, basil
+
+== Observer
+hall: 21.5 degrees, 60% humidity
+phone: 21.5 degrees, 60% humidity
+phone: 23.0 degrees, 55% humidity
+
+== Command
+written: Pascal was made in Zurich 
+undone:  Pascal was made in 
+
+== State
+now running
+refused, it is terminated
+
+== Event sourcing
+1 Opened
+2 Deposited
+3 Deposited
+balance 70
+and before the last event 100
+
+== Reactive streams
+('Robert', 4)
+('Michael', 6)
+('Thomas', 5)
+('Karen', 5)
+('Nicholas', 4)
+('David', 6)
+
+== Retry and circuit breaker
+  waits 1 s
+  waits 2 s
+call 3 has succeeded
+the service is down
+Failures threshold reached, circuit breaker opened
+Timeout not elapsed yet, circuit breaker still open
+Timeout not elapsed yet, circuit breaker still open

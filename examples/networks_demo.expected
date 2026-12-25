@@ -1,0 +1,19 @@
+Sales in 6 shops, the next 7 days from the last 21.
+Mean error against that of the same weekday a week before:
+
+With the days of discounts and the kind of shop
+  GRU with attention            2803 weights, better
+  N-BEATSx                     16316 weights, better
+  N-HiTS                       15308 weights, better
+  Temporal Fusion Transformer   5821 weights, better
+
+The transformer weighs 2 features of the past and 1 of the days to come.
+More than 70 % of the days are between its 5 % and 95 % quantiles: TRUE
+
+From the sales alone
+  D-Linear                       308 weights, better
+  PatchTST                      2871 weights, better
+  TSMixer, all shops at once    2526 weights, better
+  our own network               1243 weights, better
+
+With dropout left on our own network gives 20 forecasts that differ: TRUE
