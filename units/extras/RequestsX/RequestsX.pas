@@ -704,33 +704,27 @@ function PlainResolveIPv4(const Host: string;
   out AddrBytes: array of Byte): Boolean;
 var
   HE: PHostEntRec;
+  Written: in_addr;
   Raw: LongWord;
-  Invalid: Boolean;
-  I: Integer;
 begin
-  Result := False;
-  Invalid := False;
-  try
-    Raw := StrToHostAddr(Host).s_addr;
+  { StrToHostAddr would give 0.0.0.0 for a name, which is this computer }
+  if TryStrToHostAddr(Host, Written) then
+  begin
     { s_addr is host byte order here: emit network-order octets }
+    Raw := Written.s_addr;
     AddrBytes[0] := Byte((Raw shr 24) and $FF);
     AddrBytes[1] := Byte((Raw shr 16) and $FF);
     AddrBytes[2] := Byte((Raw shr 8) and $FF);
     AddrBytes[3] := Byte(Raw and $FF);
-    Result := True;
-    Exit;
-  except
-    Invalid := True;
+    Exit(True);
   end;
-  if Invalid then
-  begin
-    HE := ref_gethostbyname(PChar(Host));
-    if (HE = nil) or (HE^.h_addr_list = nil) or
-      (HE^.h_addr_list^ = nil) then
-      Exit(False);
-    Move(HE^.h_addr_list^^, AddrBytes[0], 4);
-    Result := True;
-  end;
+  HE := ref_gethostbyname(PChar(Host));
+  if (HE = nil) or (HE^.h_addr_list = nil) or
+    (HE^.h_addr_list^ = nil) then
+    Exit(False);
+  { the address comes in network order }
+  Move(HE^.h_addr_list^^, AddrBytes[0], 4);
+  Result := True;
 end;
 
 procedure PlainSetNonBlocking(Fd: cint);

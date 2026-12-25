@@ -286,6 +286,29 @@ begin
     'hello accept-encoding sent golden');
   Resp.Free;
 
+  { a host given by name }
+  Resp := RequestsX.HttpGet('http://localhost:' + IntToStr(ServerPort) +
+    '/hello');
+  CheckStr('hello world', Resp.Text, 'host name');
+  Resp.Free;
+
+  { a name that does not exist must not end at this computer }
+  ResetCatch;
+  try
+    Resp := RequestsX.HttpGet('http://no-such-host.invalid:' +
+      IntToStr(ServerPort) + '/hello');
+    Resp.Free;
+  except
+    on E: EConnectionError do
+    begin
+      Caught := True;
+      EMsg := E.Message;
+    end;
+  end;
+  Check(Caught, 'unknown host raises');
+  CheckStr('Failed to resolve host ''no-such-host.invalid''', EMsg,
+    'unknown host message');
+
   { params encoding }
   Opts := NewRequestOptions;
   Opts.ParamNames := ['a', 'b'];
