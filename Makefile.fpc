@@ -4,6 +4,7 @@
 units=units/fpc/Abc/Abc \
     units/fpc/ArgParse/ArgParse \
     units/fpc/ArrayX/ArrayX \
+    units/fpc/Asn1/Asn1 \
     units/fpc/Ast/Ast \
     units/fpc/Asyncio/AsyncNet \
     units/fpc/Asyncio/Asyncio \
@@ -30,6 +31,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/ContextVars/ContextVars \
     units/fpc/Copy/Copy \
     units/fpc/CopyReg/CopyReg \
+    units/fpc/Cryptography/Cryptography \
+    units/fpc/Cryptography/Fernet \
     units/fpc/Csv/Csv \
     units/fpc/Curses/Curses \
     units/fpc/Dataclasses/Dataclasses \
@@ -157,6 +160,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/SocketServer/SocketServer \
     units/fpc/SocketX/SocketX \
     units/fpc/Sqlite3/Sqlite3 \
+    units/fpc/Ssh/Sftp \
+    units/fpc/Ssh/Ssh \
+    units/fpc/Ssh/SshKeys \
     units/fpc/Ssl/Ssl \
     units/fpc/Stat/Stat \
     units/fpc/Statistics/Statistics \
@@ -233,6 +239,7 @@ units=units/fpc/Abc/Abc \
 options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ArgParse \
     -Fu./units/fpc/ArrayX \
+    -Fu./units/fpc/Asn1 \
     -Fu./units/fpc/Ast \
     -Fu./units/fpc/Asyncio \
     -Fu./units/fpc/Backtest \
@@ -254,6 +261,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ContextVars \
     -Fu./units/fpc/Copy \
     -Fu./units/fpc/CopyReg \
+    -Fu./units/fpc/Cryptography \
     -Fu./units/fpc/Csv \
     -Fu./units/fpc/Curses \
     -Fu./units/fpc/Dataclasses \
@@ -357,6 +365,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/SocketServer \
     -Fu./units/fpc/SocketX \
     -Fu./units/fpc/Sqlite3 \
+    -Fu./units/fpc/Ssh \
     -Fu./units/fpc/Ssl \
     -Fu./units/fpc/Stat \
     -Fu./units/fpc/Statistics \
