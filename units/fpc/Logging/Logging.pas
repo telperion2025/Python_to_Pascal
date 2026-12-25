@@ -717,7 +717,7 @@ function LogPyClassName(Obj: TObject): string;
 implementation
 
 uses
-  Math, DateUtils, BigNum, FormatX, StringX, Re, ZoneInfo
+  Math, DateUtils, PyErrors, BigNum, FormatX, StringX, Re, ZoneInfo
   {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
 
 type
@@ -1707,6 +1707,8 @@ function LogPyTypeOf(E: Exception): string;
 begin
   if E is ELoggingError then
     Result := ELoggingError(E).PyType
+  else if E is EPyError then
+    Result := EPyError(E).PyName
   else if E is EFormatterKeyError then
     Result := 'KeyError'
   else if E is EFormatterIndexError then

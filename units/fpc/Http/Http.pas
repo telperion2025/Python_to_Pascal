@@ -6,7 +6,7 @@ unit Http;
   HttpClient unit, http.server the HttpServer unit.
 
   Documented gaps:
-  - http.cookiejar is not here.
+  - http.cookiejar is the unit CookieJar.
   - Cookie attribute values set from ints (expires,
     max-age) format like CPython; other attribute values
     are strings. Flag attributes parsed as True read back

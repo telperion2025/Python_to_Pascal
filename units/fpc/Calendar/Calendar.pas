@@ -33,10 +33,10 @@ unit Calendar;
       raises ECalendarIndexError 'list index out of range'). Names
       are the English C-locale names: the module reads them through
       strftime, so CPython follows the process LC_TIME locale.
-    - LocaleTextCalendar, LocaleHTMLCalendar and different_locale
-      are not ported (they need a locale backend), nor main(), the
-      command-line entry point, nor the deprecated module attributes
-      January and February.
+    - LocaleTextCalendar, LocaleHTMLCalendar, different_locale and
+      main(), the command line, are in the CalendarLocale unit, for
+      they need the C library. The deprecated module attributes
+      January and February are not ported.
     - IllegalMonthError derives from both ValueError and IndexError
       in CPython; ECalendarIllegalMonthError derives from
       ECalendarError (ValueError) only.

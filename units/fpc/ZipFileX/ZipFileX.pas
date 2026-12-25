@@ -36,10 +36,10 @@ unit ZipFileX;
     - The file object is a TStream (CreateStream) or a path
       (Create). Streams are always seekable, so the data
       descriptor path for unseekable output is not reachable.
-    - ZIP_BZIP2 behaves as in a CPython build without the bz2
-      module ("Compression requires the (missing) bz2 module").
-      ZIP_LZMA needs liblzma (Lzma unit); without it the missing
-      lzma module message is raised the same way.
+    - ZIP_BZIP2 needs libbz2 (Bz2X unit) and ZIP_LZMA liblzma (Lzma
+      unit). Without the library the error is that of a CPython build
+      without the module ("Compression requires the (missing) bz2
+      module"). The OSError of bad bzip2 data is EZipOSError.
     - warnings.warn calls (duplicate names, too-long comments,
       overlapped entries with equal offsets, empty Unicode path
       field) are not emitted; the code paths around them are
@@ -403,7 +403,7 @@ function SanitizeFilename(const AFilename: string): string;
 implementation
 
 uses
-  Math, zlib, DateUtils, Codecs, Encodings, Lzma, OsPath, Stat
+  Math, zlib, DateUtils, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 const
@@ -1411,6 +1411,29 @@ type
       MaxLength: Int64): string; override;
   end;
 
+type
+  { bz2.BZ2Compressor }
+  TZipBz2Compressor = class(TZipCompressor)
+  private
+    FComp: TBz2Compressor;
+  public
+    constructor Create(Level: Integer);
+    destructor Destroy; override;
+    function Compress(const Data: string): string; override;
+    function Flush: string; override;
+  end;
+
+  { bz2.BZ2Decompressor }
+  TZipBz2Decompressor = class(TZipDecompressor)
+  private
+    FDecomp: TBz2Decompressor;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    function Decompress(const Data: string;
+      MaxLength: Int64): string; override;
+  end;
+
 procedure RaiseZlib(Err: Integer; const Msg: string; const Strm: z_stream);
 var
   ZMsg: string;
@@ -1701,6 +1724,58 @@ begin
   Eof := FDecomp.Eof;
 end;
 
+constructor TZipBz2Compressor.Create(Level: Integer);
+begin
+  inherited Create;
+  if (Level < 1) or (Level > 9) then
+    raise EZipValueError.Create('compresslevel must be between 1 and 9');
+  FComp := TBz2Compressor.Create(Level);
+end;
+
+destructor TZipBz2Compressor.Destroy;
+begin
+  FComp.Free;
+  inherited Destroy;
+end;
+
+function TZipBz2Compressor.Compress(const Data: string): string;
+begin
+  Result := BytesToStr(FComp.Compress(StrToBytes(Data)));
+end;
+
+function TZipBz2Compressor.Flush: string;
+begin
+  Result := BytesToStr(FComp.Flush);
+end;
+
+constructor TZipBz2Decompressor.Create;
+begin
+  inherited Create;
+  FDecomp := TBz2Decompressor.Create;
+end;
+
+destructor TZipBz2Decompressor.Destroy;
+begin
+  FDecomp.Free;
+  inherited Destroy;
+end;
+
+function TZipBz2Decompressor.Decompress(const Data: string;
+  MaxLength: Int64): string;
+begin
+  try
+    Result := BytesToStr(FDecomp.Decompress(StrToBytes(Data), MaxLength));
+  except
+    on E: EPyOSError do
+      raise EZipOSError.Create(E.Message);
+    on E: EPyEOFError do
+      raise EZipEOFError.Create(E.Message);
+    on E: EPyRuntimeError do
+      raise EZipRuntimeError.Create(E.Message);
+  end;
+  Eof := FDecomp.Eof;
+end;
+
 { _check_compression }
 procedure CheckCompression(Compression: Integer);
 begin
@@ -1709,8 +1784,11 @@ begin
   else if Compression = ZIP_DEFLATED then
     Exit
   else if Compression = ZIP_BZIP2 then
-    raise EZipRuntimeError.Create(
-      'Compression requires the (missing) bz2 module')
+  begin
+    if not Bz2X.Bz2Available then
+      raise EZipRuntimeError.Create(
+        'Compression requires the (missing) bz2 module');
+  end
   else if Compression = ZIP_LZMA then
   begin
     if not LzmaAvailable then
@@ -1732,6 +1810,12 @@ begin
       Exit(TZipDeflateCompressor.Create(CompressLevel));
     Exit(TZipDeflateCompressor.Create(Z_DEFAULT_COMPRESSION));
   end
+  else if CompressType = ZIP_BZIP2 then
+  begin
+    if CompressLevel <> ZIP_LEVEL_NONE then
+      Exit(TZipBz2Compressor.Create(CompressLevel));
+    Exit(TZipBz2Compressor.Create(9));
+  end
   else if CompressType = ZIP_LZMA then
     Exit(TZipLzmaCompressor.Create);
   Result := nil;
@@ -1747,6 +1831,8 @@ begin
     Result := nil
   else if CompressType = ZIP_DEFLATED then
     Result := TZipDeflateDecompressor.Create
+  else if CompressType = ZIP_BZIP2 then
+    Result := TZipBz2Decompressor.Create
   else if CompressType = ZIP_LZMA then
     Result := TZipLzmaDecompressor.Create
   else
@@ -3049,7 +3135,13 @@ begin
   FDidModify := True;
   StreamWrite(FFp, ZInfo.FileHeader(Ord(Zip64)));
   FWriting := True;
-  Result := TZipWriteFile.Create(Self, ZInfo, Zip64);
+  try
+    Result := TZipWriteFile.Create(Self, ZInfo, Zip64);
+  except
+    { The __del__ of the half-made file closes it: nothing is written }
+    FWriting := False;
+    raise;
+  end;
 end;
 
 function TZipFile.Extract(const Member: string; const Path: string;
