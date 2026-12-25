@@ -329,6 +329,7 @@ end;
 
 { ---- TCircuitListener ---- }
 
+{ empty on purpose, so the parameters are not used; the hint about it is off }
 {$PUSH}{$WARN 5024 OFF}
 procedure TCircuitListener.BeforeCall(Breaker: TCircuitBreaker);
 begin
@@ -355,10 +356,14 @@ constructor TCircuitBreaker.Create(AFailMax: Integer; AResetTimeout: Double;
   ASuccessThreshold: Integer);
 begin
   inherited Create;
+  { a lock that one thread may take again: Run holds it while it calls Open or
+    Close }
   FLock := TThrRLock.Create;
   FailMax := AFailMax;
   ResetTimeout := AResetTimeout;
   SuccessThreshold := ASuccessThreshold;
+  { the state needs no value: csClosed is the first one, and an object starts
+    out as zeros }
   ThrowNewErrorOnTrip := True;
   Clock := @DefaultClock;
 end;
@@ -380,6 +385,7 @@ begin
   if NewState = csClosed then
     FFailCounter := 0;
   FSuccessCounter := 0;
+  { told after the change, so that State already says the new one }
   for Listener in FListeners do
     Listener.StateChange(Self, OldState, NewState);
 end;
@@ -388,6 +394,8 @@ procedure TCircuitBreaker.Open;
 begin
   FLock.Acquire;
   try
+    { the time counts from here, also when the program opens the circuit by
+      hand }
     FOpenedAt := Clock();
     ChangeState(csOpen);
   finally
@@ -443,6 +451,7 @@ var
   F: TErrorFilter;
 begin
   for C in FExcluded do
+    { derived classes count too, as in Python's except }
     if Error is C then
       Exit(False);
   for F in FFilters do
@@ -464,6 +473,7 @@ end;
 
 procedure TCircuitBreaker.Trip(const Msg: string);
 begin
+  { the state changes whether or not there is a new error }
   Open;
   if ThrowNewErrorOnTrip then
     raise ECircuitBreakerError.Create(Msg);
@@ -476,12 +486,15 @@ var
 begin
   if not IsSystemError(Error) then
   begin
+    { the service did answer, even if the answer was an error, for example for
+      wrong input }
     Succeeded;
     Exit;
   end;
   Inc(FFailCounter);
   for Listener in FListeners do
     Listener.Failure(Self, Error);
+  { one failure is enough while the service is on trial }
   if FState = csHalfOpen then
     Trip('Trial call failed, circuit breaker opened')
   else if FFailCounter >= FailMax then
@@ -492,6 +505,7 @@ procedure TCircuitBreaker.Succeeded;
 var
   Listener: TCircuitListener;
 begin
+  { only failures in a row count }
   FFailCounter := 0;
   if FState = csHalfOpen then
   begin
@@ -510,16 +524,19 @@ begin
   { The lock is held during the call, as in pybreaker }
   FLock.Acquire;
   try
+    { an open circuit does not try at all until its time is over }
     if FState = csOpen then
     begin
       if Clock() < FOpenedAt + ResetTimeout then
         raise ECircuitBreakerError.Create('Timeout not elapsed yet, ' +
           'circuit breaker still open');
+      { the next call is the trial }
       HalfOpen;
     end;
     for Listener in FListeners do
       Listener.BeforeCall(Self);
     try
+      { exactly one of the two is given }
       if Method <> nil then
         Method()
       else
@@ -528,6 +545,7 @@ begin
       on E: Exception do
       begin
         Failed(E);
+        { its own error, unless Trip raised the one of the breaker }
         raise;
       end;
     end;
@@ -552,6 +570,7 @@ end;
 const
   cUnitNames: array[TRateUnit] of string = ('second', 'minute', 'hour',
     'day', 'month', 'year');
+  { a month is 30 days and a year 12 of those, as in the Python package }
   cUnitSeconds: array[TRateUnit] of Int64 = (1, 60, 3600, 86400, 2592000,
     31104000);
 
@@ -578,6 +597,7 @@ var
 
   procedure SkipSpace;
   begin
+    { tab to carriage return, and the space }
     while (At <= Length(Text)) and (Text[At] in [#9..#13, ' ']) do
       Inc(At);
   end;
@@ -589,6 +609,7 @@ var
     Start := At;
     while (At <= Length(Text)) and (Text[At] in ['0'..'9']) do
       Inc(At);
+    { no digit at all, or a number too large for an Integer }
     if (At = Start) or not TryStrToInt(Copy(Text, Start, At - Start),
       Result) then
       Refuse;
@@ -619,13 +640,16 @@ var
     else
       Refuse;
     SkipSpace;
+    { one unit when no number stands before it: 10 per hour }
     Result.Multiples := 1;
     if (At <= Length(Text)) and (Text[At] in ['0'..'9']) then
     begin
+      { 0 would be a window without length }
       Result.Multiples := Max(Number, 1);
       SkipSpace;
     end;
     S := Word;
+    { the units in the singular and the plural }
     for U in TRateUnit do
       if (S = cUnitNames[U]) or (S = cUnitNames[U] + 's') then
       begin
@@ -633,6 +657,8 @@ var
         SkipSpace;
         Exit;
       end;
+    { the package has one message for a text that is no limit and another one
+      for an unknown unit }
     if S = '' then
       Refuse;
     raise EPyValueError.Create('no granularity matched for ' + S);
@@ -644,6 +670,7 @@ begin
   repeat
     SetLength(Result, Length(Result) + 1);
     Result[High(Result)] := One;
+    { the text must end here, or go on with a separator }
     if At > Length(Text) then
       Break;
     if not (Text[At] in [',', ';', '|']) then
@@ -654,6 +681,7 @@ end;
 
 function ParseRateLimit(const Text: string): TRateLimit;
 begin
+  { the package takes the first of several as well }
   Result := ParseRateLimits(Text)[0];
 end;
 
@@ -678,6 +706,7 @@ function HashOf(const S: string): UInt32;
 var
   C: Char;
 begin
+  { FNV-1a with 32 bits; its numbers are meant to overflow }
   Result := 2166136261;
   {$PUSH}{$Q-}{$R-}
   for C in S do
@@ -690,11 +719,13 @@ var
   Old: array of TCounter;
   I, At, Mask: Integer;
 begin
+  { at most half full, so that a search always meets an empty place soon }
   if Add and (2 * (FUsed + 1) > Length(FCounters)) then
   begin
     Old := FCounters;
     FCounters := nil;
     SetLength(FCounters, Max(16, 2 * Length(Old)));
+    { counted again while the entries move over }
     FUsed := 0;
     for I := 0 to High(Old) do
       if Old[I].Key <> '' then
@@ -708,6 +739,7 @@ begin
     Exit(-1);
   Mask := High(FCounters);
   Result := HashOf(Key) and UInt32(Mask);
+  { on to the next place until the key or an empty one turns up }
   while (FCounters[Result].Key <> '') and (FCounters[Result].Key <> Key) do
     Result := (Result + 1) and Mask;
   if FCounters[Result].Key <> '' then
@@ -732,6 +764,8 @@ begin
   FUsed := 0;
   for I := 0 to High(Old) do
     if (Old[I].Key <> '') and (Old[I].Expires > Time) then
+    { entries cannot simply be removed from such a table: a gap would hide
+      those after it. So it is built anew }
     begin
       At := IndexOf(Old[I].Key, True);
       FCounters[At] := Old[I];
@@ -741,6 +775,8 @@ end;
 function TRateLimiter.KeyOf(const Limit: TRateLimit;
   const Key: string): string;
 begin
+  { the parts of the limit belong to the key, so two limits for one client do
+    not mix }
   Result := Format('LIMITER/%s/%d/%d/%s', [Key, Limit.Amount,
     Limit.Multiples, cUnitNames[Limit.TimeUnit]]);
 end;
@@ -750,6 +786,7 @@ var
   I: Integer;
 begin
   I := IndexOf(Key, False);
+  { an entry whose time is over counts as empty even before it is swept away }
   if (I < 0) or (FCounters[I].Expires <= Time) then
     Result := 0
   else
@@ -765,6 +802,8 @@ begin
   Count := CountOf(Key, Time) + Amount;
   I := IndexOf(Key, True);
   FCounters[I].Count := Count;
+  { the first hit since the window ended starts a new one; later hits do not
+    move its end }
   if Count = Amount then
     FCounters[I].Expires := Time + Expiry;
 end;
@@ -780,10 +819,14 @@ begin
   I := IndexOf(Key, False);
   if I < 0 then
     Exit;
+  { the newest come first, so the count ends at the first one that is too old
+    }
   while (Result < Length(FCounters[I].Hits)) and
     (FCounters[I].Hits[Result] > Time - Expiry) do
     Inc(Result);
   if Result > 0 then
+    { the oldest that still counts: the next place becomes free when it leaves
+      the window }
     Start := FCounters[I].Hits[Result - 1];
 end;
 
@@ -799,12 +842,16 @@ procedure TRateLimiter.SlidingWindow(const Key: string; Expiry: Int64;
 var
   Window: Int64;
 begin
+  { windows lie at fixed multiples of Expiry since the start of the clock }
   Window := Floor64(Time / Expiry);
   Previous := CountOf(Key + '/' + IntToStr(Window - 1), Time);
   Current := CountOf(Key + '/' + IntToStr(Window), Time);
   PreviousLeft := 0;
+  { how many seconds of the window before still lie within the last Expiry
+    seconds }
   if Previous > 0 then
     PreviousLeft := (1 - Fraction((Time - Expiry) / Expiry)) * Expiry;
+  { one length more: this window is needed until the next one is over }
   CurrentLeft := (1 - Fraction(Time / Expiry)) * Expiry + Expiry;
 end;
 
@@ -822,21 +869,26 @@ begin
   case FStrategy of
     rsFixedWindow:
       begin
+        { refused hits are counted too, as in the package }
         Increment(Full, Expiry, Cost, Time);
         Result := CountOf(Full, Time) <= Limit.Amount;
       end;
     rsMovingWindow:
       begin
+        { more than the limit allows can never pass }
         if Cost > Limit.Amount then
           Exit;
         I := IndexOf(Full, True);
         N := Length(FCounters[I].Hits);
+        { if the hit at this place is still inside of the window, there is no
+          room for Cost more }
         if (Limit.Amount - Cost < N) and
           (FCounters[I].Hits[Limit.Amount - Cost] > Time - Expiry) then
           Exit;
         { No more than Amount hits can ever matter }
         N := Min(N + Cost, Limit.Amount);
         SetLength(FCounters[I].Hits, N);
+        { the new hits go to the front, with the same time for each }
         for J := N - 1 downto Cost do
           FCounters[I].Hits[J] := FCounters[I].Hits[J - Cost];
         for J := 0 to Cost - 1 do
@@ -848,10 +900,13 @@ begin
       begin
         SlidingWindow(Full, Expiry, Time, Previous, PreviousLeft, Current,
           CurrentLeft);
+        { the count of the window before, by its share, and this one }
         if Floor64(Previous * PreviousLeft / Expiry + Current) + Cost >
           Limit.Amount then
           Exit;
         Increment(Full + '/' + IntToStr(Floor64(Time / Expiry)),
+          { kept for two windows, because the next one still looks back at it
+            }
           2 * Expiry, Cost, Time);
         Result := True;
       end;
@@ -885,6 +940,7 @@ begin
     Sweep(Time);
     Result := True;
     for I := 0 to High(Limits) do
+      { a limit after the one that refused is not charged }
       if Result then
         Result := HitOne(Limits[I], Key, Cost, Time);
   finally
@@ -915,6 +971,8 @@ begin
           Count := Previous * PreviousLeft / Limit.Expiry + Current;
         end;
     end;
+    { the count of the sliding window has a fraction, which Hit rounds down;
+      the second form asks the same without rounding }
     if FStrategy = rsMovingWindow then
       Result := Count <= Limit.Amount - Cost
     else
@@ -943,6 +1001,7 @@ begin
     Time := Clock();
     Full := KeyOf(Limit, Key);
     Expiry := Limit.Expiry;
+    { a key that was never used: everything free, and the reset is now }
     Result.ResetTime := Time;
     Result.Remaining := Limit.Amount;
     case FStrategy of
@@ -950,6 +1009,7 @@ begin
         begin
           Result.Remaining := Max(0, Limit.Amount - CountOf(Full, Time));
           I := IndexOf(Full, False);
+          { the end of the window; until then nothing comes back }
           if (I >= 0) and (FCounters[I].Expires > Time) then
             Result.ResetTime := FCounters[I].Expires;
         end;
@@ -957,6 +1017,7 @@ begin
         begin
           Result.Remaining := Limit.Amount - MovingWindow(Full, Expiry,
             Time, Start);
+          { without a hit Start is now, so the time is a full window ahead }
           Result.ResetTime := Start + Expiry;
         end;
       rsSlidingWindowCounter:
@@ -967,9 +1028,13 @@ begin
             Floor64(Previous * PreviousLeft / Expiry + Current));
           Left := Infinity;
           if Previous > 0 then
+            { the time until the share of the old window falls by one whole
+              hit }
             Left := Modulo(PreviousLeft, Expiry / Previous);
           if Current > 0 then
+            { or the time until this window ends }
             Left := Min(Left, Modulo(CurrentLeft, Expiry));
+          { without any hit Left is infinite and must not be used }
           if (Previous > 0) or (Current > 0) then
             Result.ResetTime := Time + Left;
         end;
@@ -988,6 +1053,8 @@ procedure TRateLimiter.Clear(const Limit: TRateLimit; const Key: string);
     I := IndexOf(Full, False);
     if I < 0 then
       Exit;
+    { emptied and not removed, because the table has no way to take a key out
+      }
     FCounters[I].Count := 0;
     FCounters[I].Expires := 0;
     FCounters[I].Hits := nil;
@@ -1000,6 +1067,8 @@ begin
   FLock.Acquire;
   try
     Full := KeyOf(Limit, Key);
+    { the two windows of the sliding counter have keys of their own; those
+      that do not exist are skipped }
     Drop(Full);
     Window := Floor64(Clock() / Limit.Expiry);
     Drop(Full + '/' + IntToStr(Window));
@@ -1028,10 +1097,12 @@ begin
   if AAttempts < 1 then
     raise EPyValueError.Create('there must be at least one attempt');
   FLock := TThrLock.Create;
+  { any start will do: it only spreads the pauses of several clients }
   FSeed := UInt32(GetTickCount64 and $7FFFFFFF);
   Attempts := AAttempts;
   Delay := ADelay;
   Backoff := ABackoff;
+  { no upper bound, and no jitter, until the program sets one }
   MaxDelay := Infinity;
   Sleep := @DefaultSleep;
 end;
@@ -1052,6 +1123,7 @@ function TRetry.Expected(Error: Exception): Boolean;
 var
   C: ExceptClass;
 begin
+  { an empty list stands for every error }
   Result := FErrors = nil;
   for C in FErrors do
     Result := Result or (Error is C);
@@ -1059,6 +1131,7 @@ end;
 
 function TRetry.PauseAfter(Attempt: Integer): Double;
 begin
+  { the first pause is Delay itself, since the power is 0 there }
   Result := Min(Delay * Power(Backoff, Attempt - 1), MaxDelay);
 end;
 
@@ -1074,9 +1147,11 @@ begin
         Method()
       else
         Action();
+      { done without an error }
       Exit;
     except
       on E: Exception do
+        { the last attempt, or an error that repeating will not cure }
         if (Attempt >= Attempts) or not Expected(E) then
           raise;
     end;
@@ -1084,10 +1159,13 @@ begin
     if Jitter > 0 then
     begin
       FLock.Acquire;
+      { a simple linear congruential generator, enough to keep clients from
+        all coming back at once }
       FSeed := UInt32((UInt64(FSeed) * 1103515245 + 12345) and $7FFFFFFF);
       Pause := Pause + Jitter * FSeed / $7FFFFFFF;
       FLock.Release;
     end;
+    { outside of the lock, or threads would wait for each other's pauses }
     if Pause > 0 then
       Sleep(Pause);
     Inc(Attempt);
@@ -1112,6 +1190,7 @@ begin
   FFactory := AFactory;
   FMaxSize := AMaxSize;
   FLock := TThrLock.Create;
+  { the condition uses the same lock, so FLock guards everything here }
   FReturned := TThrCondition.Create(FLock);
   FAll := TFPList.Create;
   FFree := TFPList.Create;
@@ -1121,8 +1200,10 @@ destructor TObjectPool.Destroy;
 var
   I: Integer;
 begin
+  { nil when the constructor failed }
   if FAll <> nil then
     for I := 0 to FAll.Count - 1 do
+      { lent objects are freed as well: nobody may use them after the pool }
       T(FAll[I]).Free;
   FFree.Free;
   FAll.Free;
@@ -1135,17 +1216,21 @@ function TObjectPool.Acquire(Timeout: Double): T;
 begin
   FReturned.Acquire;
   try
+    { a loop, because another thread may take the object before this one wakes
+      }
     while (FFree.Count = 0) and (FMaxSize > 0) and
       (FAll.Count >= FMaxSize) do
       if not FReturned.Wait(Timeout) then
         raise EPyTimeoutError.Create('no object of the pool is free');
     if FFree.Count > 0 then
     begin
+      { the one that came back last }
       Result := T(FFree.Last);
       FFree.Delete(FFree.Count - 1);
     end
     else
     begin
+      { made under the lock, so that the limit holds }
       Result := FFactory();
       FAll.Add(Pointer(Result));
     end;
@@ -1160,9 +1245,11 @@ begin
   try
     if FAll.IndexOf(Pointer(Item)) < 0 then
       raise EPyValueError.Create('the object is not from this pool');
+    { lent out twice it would serve two threads at once }
     if FFree.IndexOf(Pointer(Item)) >= 0 then
       raise EPyValueError.Create('the object was already released');
     FFree.Add(Pointer(Item));
+    { one object, so one thread is enough }
     FReturned.Notify;
   finally
     FReturned.Release;
@@ -1201,8 +1288,12 @@ end;
 function TLazy.GetValue: T;
 begin
   FLock.Acquire;
+  { the lock is held while the value is made, so a second thread waits for it
+    and does not make another }
   try
     if not FMade then
+      { an exception in the factory leaves FMade False, and the next Value
+        tries again }
       FValue := FFactory();
     FMade := True;
     Result := FValue;
@@ -1215,6 +1306,7 @@ procedure TLazy.Reset;
 begin
   FLock.Acquire;
   FMade := False;
+  { also lets go of a string or an array that the value holds }
   FValue := Default(T);
   FLock.Release;
 end;
@@ -1230,6 +1322,7 @@ begin
   SetLength(FStates, Length(States));
   for I := 0 to High(States) do
     FStates[I] := States[I];
+  { after the states are known; a wrong name raises }
   CheckState(Initial);
   FState := Initial;
 end;
@@ -1264,6 +1357,7 @@ begin
   FEvents[N].ToState := ToState;
   SetLength(FEvents[N].FromStates, Length(FromStates));
   for I := 0 to High(FromStates) do
+  { the event may start in several states }
   begin
     CheckState(FromStates[I]);
     FEvents[N].FromStates[I] := FromStates[I];
@@ -1305,11 +1399,14 @@ var
 begin
   if not CanFire(Event) then
     raise EInvalidStateTransition.Create('');
+  { its index; the event exists, since CanFire looked it up }
   I := FindEvent(Event);
   for J := 0 to High(FEvents[I].Before) do
+    { the first handler that says no ends it, and the state stays }
     if not FEvents[I].Before[J](Self) then
       Exit(False);
   FState := FEvents[I].ToState;
+  { these see the new state already }
   for J := 0 to High(FEvents[I].After) do
     FEvents[I].After[J](Self);
   Result := True;
