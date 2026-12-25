@@ -37,6 +37,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Cryptography/Fernet \
     units/fpc/Csv/Csv \
     units/fpc/Curses/Curses \
+    units/fpc/DataPrep/DataPrep \
     units/fpc/Dataclasses/Dataclasses \
     units/fpc/DateTimeX/DateTimeX \
     units/fpc/Dbm/Dbm \
@@ -221,6 +222,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Stat/Stat \
     units/fpc/StatFiles/StatFiles \
     units/fpc/Statistics/Statistics \
+    units/fpc/StatsModels/StatsChecks \
     units/fpc/StatsModels/StatsModels \
     units/fpc/StatsModels/StatsTime \
     units/fpc/StatsModels/TablesStats \
@@ -328,6 +330,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Cryptography \
     -Fu./units/fpc/Csv \
     -Fu./units/fpc/Curses \
+    -Fu./units/fpc/DataPrep \
     -Fu./units/fpc/Dataclasses \
     -Fu./units/fpc/DateTimeX \
     -Fu./units/fpc/Dbm \

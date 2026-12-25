@@ -254,6 +254,8 @@ SUPPORT_UNITS = [
     ("Nmap", "usable", "runs nmap and reads its XML in the shape of python-nmap; TCP port check without it"),
     ("Graphviz", "usable", "graphs in the DOT language and the dot program run on them, port of graphviz 0.21"),
     ("Neighbors", "usable", "nearest rows: search, regression, classes, outliers, filling gaps"),
+    ("DataPrep", "usable", "steps that make a table ready for a model: columns, categories, bins, scales, gaps, pipelines"),
+    ("StatsChecks", "usable", "Shapiro-Wilk test, quantile plots, influence of rows on a regression"),
     ("OnnxRuntime", "experimental", "binding to ONNX Runtime 1.20 C API; 17 checks"),
     ("MachineX", "experimental", "simulated MicroPython machine HAL"),
     ("HarnessX", "experimental", "telnet harness session layer"),

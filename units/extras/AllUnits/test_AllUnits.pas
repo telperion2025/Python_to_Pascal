@@ -70,7 +70,7 @@ uses
   Algorithms, EventSourcing, Observables, Resilience,
   ExcelX, StatFiles, RFiles,
   MsgPack, SnappyX, Lz4X, Arrow, Parquet, DeltaLake,
-  Neighbors,
+  Neighbors, DataPrep, StatsChecks,
   ZipImport, ZoneInfo, DataModels, FakerX, ImageX, InvokeX, JsonSchemaX,
   LisaLook, MarkdownX, PlotX, RedisX, RequestsX, SoupSelect, SoupX,
   TerminalX, TorchX, WebServerX, YamlX;
