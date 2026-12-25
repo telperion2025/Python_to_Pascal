@@ -1,0 +1,5 @@
+Refused, because the key of the host is not known yet
+Logged in over curve25519-sha256 and aes128-gcm@openssh.com
+show version -> Router OS 1.0, up 3 days (status 0)
+reload -> unknown command: reload (status 1)
+The server says it is SSH-2.0-PascalSsh_1.0 and offers 5 ciphers
