@@ -60,7 +60,7 @@ uses
   Capture, Dns, Packets, Pcap,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   Algorithms, EventSourcing, Observables, Resilience,
-  ExcelX,
+  ExcelX, StatFiles, RFiles,
   ZipImport, ZoneInfo, DataModels, FakerX, ImageX, InvokeX, JsonSchemaX,
   LisaLook, MarkdownX, PlotX, RedisX, RequestsX, SoupSelect, SoupX,
   TerminalX, TorchX, WebServerX, YamlX;

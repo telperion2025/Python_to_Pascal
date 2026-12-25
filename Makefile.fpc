@@ -156,6 +156,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PyTypes/PyTypes \
     units/fpc/QueueX/QueueX \
     units/fpc/Quopri/Quopri \
+    units/fpc/RFiles/RFiles \
     units/fpc/RandomX/RandomX \
     units/fpc/Re/Re \
     units/fpc/Re/ReCompiler \
@@ -182,6 +183,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Ssh/SshKeys \
     units/fpc/Ssl/Ssl \
     units/fpc/Stat/Stat \
+    units/fpc/StatFiles/StatFiles \
     units/fpc/Statistics/Statistics \
     units/fpc/StatsModels/StatsModels \
     units/fpc/StatsModels/StatsTime \
@@ -380,6 +382,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PyTypes \
     -Fu./units/fpc/QueueX \
     -Fu./units/fpc/Quopri \
+    -Fu./units/fpc/RFiles \
     -Fu./units/fpc/RandomX \
     -Fu./units/fpc/Re \
     -Fu./units/fpc/ReprLib \
@@ -399,6 +402,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Ssh \
     -Fu./units/fpc/Ssl \
     -Fu./units/fpc/Stat \
+    -Fu./units/fpc/StatFiles \
     -Fu./units/fpc/Statistics \
     -Fu./units/fpc/StatsModels \
     -Fu./units/fpc/StreamX \
@@ -459,6 +463,7 @@ options=-Fu./units/fpc/Abc \
     -Fu$(UNITSDIR)/fcl-process \
     -Fu$(UNITSDIR)/fcl-web \
     -Fu$(UNITSDIR)/openssl \
+    -Fu$(UNITSDIR)/paszlib \
     -Fu$(UNITSDIR)/rtl-extra \
     -Fu$(UNITSDIR)/rtl-generics \
     -Fu$(UNITSDIR)/rtl-objpas \

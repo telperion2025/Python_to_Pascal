@@ -295,6 +295,8 @@ Repo units that are not ports of a stdlib module.
 | DataModels (extras) | usable | typed models that check and convert data, in the shape of pydantic |
 | InvokeX (extras) | usable | command line programs made of tasks, in the shape of invoke |
 | ExcelX | usable | Excel workbooks (.xlsx): cells, formats, formulas and tables in and out |
+| StatFiles | usable | files of Stata, SPSS and SAS into tables, with their labels |
+| RFiles | usable | files of R (.rds, .RData): tables in and out |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |
