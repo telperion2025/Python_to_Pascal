@@ -116,6 +116,9 @@ REPO_MODULES = {
     "telnetlib": ("Telnetlib", "subset", "the client over a real socket: every read method, option negotiation, expect, interact"),
     "textwrap": ("TextWrap", "full", "TextWrapper wrap/fill + wrap/fill/shorten/dedent/indent on code points with Unicode 15 classes; see NOTICE"),
     "token": ("Tokenize", "full", "token.py: the token numbers, tok_name, EXACT_TOKEN_TYPES, ISTERMINAL, ISNONTERMINAL, ISEOF; checked against CPython 3.12"),
+    "unittest": ("UnitTest", "subset", "TestCase with all assertions, suites, results, the text runner and its command line, and unittest.mock (units UnitTest and Mock); 943 CPython results; no discovery by file, no AsyncMock or create_autospec"),
+    "queue": ("QueueX", "full", "Queue, LifoQueue, PriorityQueue and SimpleQueue as generic classes, with timeouts, task_done and join"),
+    "bz2": ("Bz2X", "subset", "compress, decompress, BZ2Compressor, BZ2Decompressor and BZ2File over libbz2; no text mode with an encoding"),
     "tokenize": ("Tokenize", "subset", "generate_tokens translated from Parser/tokenizer.c in its extra-token mode, with tokenize.py's untokenize (both modes), detect_encoding, tokenize over bytes and token.py; 1264 CPython steps; no tokenize.open or command line; see NOTICE"),
     "tomllib": ("TomlLib", "subset", "TOML 1.0 core subset; datetimes as canonical text; Int64"),
     "zoneinfo": ("ZoneInfo", "subset", "TZif parse + PEP 495 lookup + POSIX footer rules + ZoneInfo(key) cache; 4800 CPython goldens; host TZPATH backend (no tzdata package)"),
@@ -185,7 +188,7 @@ for _label, _mods in {
         nturl2path operator pickle pickletools plistlib posixpath pprint quopri random re reprlib sched secrets shelve shlex stat statistics string
         decimal mailbox mmap pathlib platform select selectors shutil signal sys sysconfig stringprep struct tempfile textwrap time timeit tarfile tomllib urllib warnings wave zipapp zipfile zoneinfo
         logging io socket ssl threading poplib smtplib ftplib imaplib nntplib concurrent telnetlib socketserver locale linecache traceback os curses asyncio multiprocessing http subprocess xmlrpc weakref gc wsgiref sqlite3 ast code email inspect xml pyexpat tokenize token abc numbers dataclasses copyreg copy types typing""",
-    "usable": """tkinter importlib importlib.metadata importlib.resources zipimport""",
+    "usable": """bz2 queue unittest tkinter importlib importlib.metadata importlib.resources zipimport""",
     "experimental": "",
 }.items():
     for _m in _mods.split():

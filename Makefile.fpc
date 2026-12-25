@@ -15,6 +15,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/BigNum/BigNum \
     units/fpc/Binascii/Binascii \
     units/fpc/Bisect/Bisect \
+    units/fpc/Bz2X/Bz2X \
     units/fpc/CMath/CMath \
     units/fpc/Calendar/Calendar \
     units/fpc/Cmd/Cmd \
@@ -125,6 +126,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PyObjects/PyObjects \
     units/fpc/PyOperator/PyOperator \
     units/fpc/PyTypes/PyTypes \
+    units/fpc/QueueX/QueueX \
     units/fpc/Quopri/Quopri \
     units/fpc/RandomX/RandomX \
     units/fpc/Re/Re \
@@ -189,6 +191,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/Traceback/Traceback \
     units/fpc/TypesX/TypesX \
     units/fpc/Typing/Typing \
+    units/fpc/UnitTest/Mock \
+    units/fpc/UnitTest/PyArgs \
+    units/fpc/UnitTest/UnitTest \
     units/fpc/UrlParser/UrlParser \
     units/fpc/UrlRequest/UrlRequest \
     units/fpc/Warnings/Warnings \
@@ -224,6 +229,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/BigNum \
     -Fu./units/fpc/Binascii \
     -Fu./units/fpc/Bisect \
+    -Fu./units/fpc/Bz2X \
     -Fu./units/fpc/CMath \
     -Fu./units/fpc/Calendar \
     -Fu./units/fpc/Cmd \
@@ -319,6 +325,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/PyObjects \
     -Fu./units/fpc/PyOperator \
     -Fu./units/fpc/PyTypes \
+    -Fu./units/fpc/QueueX \
     -Fu./units/fpc/Quopri \
     -Fu./units/fpc/RandomX \
     -Fu./units/fpc/Re \
@@ -362,6 +369,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Traceback \
     -Fu./units/fpc/TypesX \
     -Fu./units/fpc/Typing \
+    -Fu./units/fpc/UnitTest \
     -Fu./units/fpc/UrlParser \
     -Fu./units/fpc/UrlRequest \
     -Fu./units/fpc/Warnings \

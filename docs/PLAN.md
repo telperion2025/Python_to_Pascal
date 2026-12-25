@@ -254,6 +254,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   and statsmodels 0.15.0. Next: a simulated account in place of a broker,
   options, charts and storage in databases; live trading is out of
   scope.
+  **The six remaining Python books, begun 2026-12-25** (design patterns,
+  cookbook, algorithmic thinking, data cleaning, Tkinter, object-oriented
+  programming): UnitTest with Mock, QueueX and Bz2X first.
   Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
   NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md), now
   tested over the NetXSockets TCP backend.

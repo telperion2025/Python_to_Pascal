@@ -15,17 +15,17 @@ non-stdlib packages excluded. Review diffs when regenerating.
 
 | Status | Count | Meaning |
 | --- | ---: | --- |
-| full | 14 | repo port documents complete in-scope API |
-| subset | 116 | partial repo port; documented gaps remain |
+| full | 15 | repo port documents complete in-scope API |
+| subset | 118 | partial repo port; documented gaps remain |
 | missing | 0 | no repo/shipped unit identified |
-| RTL already | 11 | FPC shipped unit exists; verify API/source compatibility |
+| RTL already | 8 | FPC shipped unit exists; verify API/source compatibility |
 | needs backend | 0 | portable core possible; OS/external backend needed |
 | out of scope | 71 | not currently targeted |
 
 | Maturity (repo ports) | Count | Meaning |
 | --- | ---: | --- |
 | solid | 128 | commonly used API present; broad CPython-recorded tests incl. error paths; passes in CI on Linux (x64, arm64) and Windows |
-| usable | 5 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
+| usable | 8 | tested against CPython, but API gaps/adaptations a caller will meet, thinner tests, or no Windows backend yet |
 | experimental | 0 | model/core/binding without the piece most callers need, or very thin tests; API may change |
 
 Status says how much of a module exists; Maturity says how far a
@@ -51,7 +51,7 @@ Total inventoried public module names: **212**.
 | `binascii` | full | solid | Binascii | all 3.12 functions (uu/base64/qp/hex with sep/crc_hqx/crc32) + Error/Incomplete; bytes as TByteArray, str overloads; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `bisect` | full | solid | Bisect | Double core + generic veneer (any type, lo/hi, key= as T->K function) for all four functions; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `builtins` | out of scope | — | — | not currently targeted | curated scope |
-| `bz2` | RTL already | — | BZip2 | FPC BZip2 streams; no Python bz2 API match | curated FPC RTL/FCL |
+| `bz2` | subset | usable | Bz2X | compress, decompress, BZ2Compressor, BZ2Decompressor and BZ2File over libbz2; no text mode with an encoding | units/fpc + per-unit NOTICE/header |
 | `cProfile` | out of scope | — | — | not currently targeted | curated scope |
 | `calendar` | subset | solid | Calendar | whole module incl. HTMLCalendar, year layouts, module state and errors; no Locale*Calendar/main(); see NOTICE | units/fpc + per-unit NOTICE/header |
 | `cgi` | out of scope | — | — | not currently targeted | curated scope |
@@ -167,7 +167,7 @@ Total inventoried public module names: **212**.
 | `pydoc` | out of scope | — | — | not currently targeted | curated scope |
 | `pydoc_data` | out of scope | — | — | not currently targeted | curated scope |
 | `pyexpat` | subset | solid | Expat | Modules/pyexpat.c translated over dynamic libexpat: xmlparser with all 22 handlers, character buffering, ordered/specified attributes, namespaces, Parse/ParseFile, ExpatError, external entity parsers, errors/model; 231 CPython steps; no intern dict | units/fpc + per-unit NOTICE/header |
-| `queue` | RTL already | — | Contnrs/SyncObjs | Contnrs.TQueue + SyncObjs; no verified blocking/priority/lifo queue API | curated FPC RTL/FCL |
+| `queue` | full | usable | QueueX | Queue, LifoQueue, PriorityQueue and SimpleQueue as generic classes, with timeouts, task_done and join | units/fpc + per-unit NOTICE/header |
 | `quopri` | subset | solid | Quopri | b2a_qp/a2b_qp transliteration over TByteArray; no istext=False | units/fpc + per-unit NOTICE/header |
 | `random` | subset | solid | RandomX | MT19937 bit-identical streams; int/str/bytes/float seeds; any-size getrandbits; generic sequences; no OS seeding/SystemRandom; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `re` | subset | solid | Re | parser+compiler+backtracking VM; str patterns; documented gaps (bytes, Scanner, full \N names) | units/fpc + per-unit NOTICE/header |
@@ -229,7 +229,7 @@ Total inventoried public module names: **212**.
 | `types` | subset | solid | TypesX | Lib/types.py over the PyObjects model: every name of the module, new_class/prepare_class/resolve_bases/get_original_bases, coroutine, DynamicClassAttribute, SimpleNamespace, MappingProxyType and the other constructors; metaclass hooks and exec_body in Pascal; no code, frame or generator objects; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `typing` | subset | solid | Typing | typing.py on the object model: forms, TypeVar, ParamSpec/Concatenate, Generic, runtime-checkable Protocol, TypedDict, NamedTuple, overload, NewType, get_origin/get_args/get_type_hints, plus a TExpr data model; no TypeVarTuple/Unpack/override; see NOTICE | units/fpc + per-unit NOTICE/header |
 | `unicodedata` | RTL already | — | unicodedata | FPC shipped unit name match; API parity not claimed | curated FPC RTL/FCL |
-| `unittest` | RTL already | — | FPCUnit | test framework; not Python unittest API | curated FPC RTL/FCL |
+| `unittest` | subset | usable | UnitTest | TestCase with all assertions, suites, results, the text runner and its command line, and unittest.mock (units UnitTest and Mock); 943 CPython results; no discovery by file, no AsyncMock or create_autospec | units/fpc + per-unit NOTICE/header |
 | `urllib` | subset | solid | UrlParser/UrlRequest | urllib.parse subset (split/parse/join/quote/qsl); urllib.request, error and response with every handler, against 464 CPython steps; no robotparser, no URLopener | units/fpc + per-unit NOTICE/header |
 | `uu` | out of scope | — | — | not currently targeted | curated scope |
 | `uuid` | RTL already | — | UUID/SysUtils | FPC UUID + GUID helpers; not full Python uuid API | curated FPC RTL/FCL |
