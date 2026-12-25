@@ -1630,6 +1630,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   checks.
 - **Charts** (2026-12-25): pies, for the traffic of Mastering Python
   Networking.
+- **Gaps of partly ported modules** (2026-12-25), the first batch, all
+  against CPython 3.12.13: bzip2 in TarFileX, ZipFileX and Shutil; BLAKE2
+  in HashLib; the legacy interface of Base64X; text mode of Bz2X; ArgParse
+  and ConfigParserX translated whole; redirect_stdout and ContextDecorator
+  in ContextLib; get_mixed_type_key in IpAddress. New units: CookieJar
+  (http.cookiejar), LoggingNet (the network handlers of logging),
+  RobotParser (urllib.robotparser) and CalendarLocale (calendars in other
+  languages, and the command line of calendar).
+
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
