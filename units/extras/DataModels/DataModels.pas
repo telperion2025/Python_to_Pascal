@@ -288,6 +288,7 @@ type
 
 function Inside(const T: IDataType): TDataType;
 begin
+  { behind each interface there is one of the classes of this unit }
   Result := T.Implementor as TDataType;
 end;
 
@@ -314,6 +315,7 @@ end;
 operator := (V: Boolean): TDataValue;
 begin
   Result := MakeValue(dkBool);
+  { as in Python, a truth value is a number, too }
   Result.FInt := Ord(V);
 end;
 
@@ -328,6 +330,7 @@ procedure PutKey(var D: TDataValue; const Key: string;
 var
   I: Integer;
 begin
+  { a key that is there gets the new value and keeps its place }
   for I := 0 to High(D.FKeys) do
     if D.FKeys[I] = Key then
     begin
@@ -350,6 +353,7 @@ begin
     jkNull: ;
     jkBool: Result := V.BoolValue;
     jkNumber:
+      { 1 stays a whole number, 1.0 a float }
       if V.IsInt then
         Result := V.IntValue
       else
@@ -394,12 +398,14 @@ begin
     raise EPyValueError.Create('DictValue needs a value for each key');
   Result := MakeValue(dkDict);
   for I := 0 to Length(KeysAndValues) div 2 - 1 do
+    { only texts can be keys }
     PutKey(Result, KeysAndValues[2 * I].AsStr, KeysAndValues[2 * I + 1]);
 end;
 
 function DateValue(const D: TDateRec): TDataValue;
 begin
   Result := MakeValue(dkDate);
+  { a date uses the first half of the same record }
   Result.FWhen.Date := D;
 end;
 
@@ -420,27 +426,34 @@ var
   FA, FB: Double;
   D: TTimedelta;
 begin
+  { whole numbers exactly, without a float }
   if (A.FKind in [dkInt, dkBool]) and (B.FKind in [dkInt, dkBool]) then
     Exit(Ord(A.FInt > B.FInt) - Ord(A.FInt < B.FInt));
   if (A.FKind in [dkInt, dkBool, dkFloat]) and
     (B.FKind in [dkInt, dkBool, dkFloat]) then
   begin
+    { as soon as one is a float, both are }
     FA := A.AsFloat;
     FB := B.AsFloat;
+    { with NaN no comparison is true, so the result is 0 }
     Exit(Ord(FA > FB) - Ord(FA < FB));
   end;
+  { an enum counts as its text }
   if (A.FKind in [dkStr, dkEnum]) and (B.FKind in [dkStr, dkEnum]) then
     Exit(CompareStr(A.FText, B.FText));
+  { a text and a number, for example, have no order }
   if A.FKind <> B.FKind then
     raise EPyTypeError.Create('values of different types');
   case A.FKind of
     dkNone:
       Result := 0;
     dkDate:
+      { the number of the day since the year 1 }
       Result := DateTimeX.DateOrdinal(A.FWhen.Date) -
         DateTimeX.DateOrdinal(B.FWhen.Date);
     dkTime:
       begin
+        { the same moment in two time zones is equal }
         FA := DateTimeX.TimeToMicroseconds(A.FWhen.Time) -
           A.FWhen.OffsetSeconds * 1e6;
         FB := DateTimeX.TimeToMicroseconds(B.FWhen.Time) -
@@ -450,6 +463,7 @@ begin
     dkDateTime:
       begin
         D := DateTimeX.DateTimeDiff(A.FWhen, B.FWhen);
+        { the difference against an empty one }
         Result := DateTimeX.TimedeltaCompare(D, DateTimeX.TimedeltaMake);
       end;
   else
@@ -518,6 +532,7 @@ end;
 function TDataValue.AsFloat: Double;
 begin
   Need(FKind in [dkInt, dkBool, dkFloat], 'a float');
+  { a whole number is fine for a float }
   if FKind = dkFloat then
     Result := FFloat
   else
@@ -550,6 +565,7 @@ end;
 
 function TDataValue.IsNone: Boolean;
 begin
+  { missing is what was never set }
   Result := FKind in [dkNone, dkMissing];
 end;
 
@@ -582,6 +598,7 @@ var
   function Clock: string;
   begin
     Result := Format('%d, %d', [FWhen.Time.Hour, FWhen.Time.Minute]);
+    { seconds are left out when they and all behind them are 0, as in Python }
     if (FWhen.Time.Second <> 0) or (FWhen.Time.Microsecond <> 0) then
       Result := Result + ', ' + IntToStr(FWhen.Time.Second);
     if FWhen.Time.Microsecond <> 0 then
@@ -601,6 +618,7 @@ begin
     dkInt: Result := IntToStr(FInt);
     dkFloat: Result := Json.PythonFloatRepr(FFloat);
     dkStr: Result := TextRepr(FText);
+    { such as Color.RED with its value }
     dkEnum: Result := '<' + FTypeName + '.' + FMember + ': ' +
       TextRepr(FText) + '>';
     dkDate: Result := Format('datetime.date(%d, %d, %d)',
@@ -611,6 +629,7 @@ begin
       ')';
     dkList, dkDict, dkModel:
       begin
+        { the items first, the brackets of each kind after that }
         for I := 0 to High(FItems) do
         begin
           if I > 0 then
@@ -638,8 +657,10 @@ begin
   Result := '';
   if not W.HasTz then
     Exit;
+  { UTC has the short form }
   if W.OffsetSeconds = 0 then
     Exit('Z');
+  { the minutes without a sign, which is added below }
   Minutes := Abs(W.OffsetSeconds) div 60;
   Result := Format('%.2d:%.2d', [Minutes div 60, Minutes mod 60]);
   if W.OffsetSeconds < 0 then
@@ -653,10 +674,12 @@ var
   I: Integer;
 begin
   Result := Json.JsonNull;
+  { all kinds without a case of their own are null }
   case FKind of
     dkBool: Result := Json.JsonBool(FInt <> 0);
     dkInt: Result := Json.JsonInt(FInt);
     dkFloat:
+      { JSON has no NaN and no infinity; pydantic writes null, too }
       if not IsNan(FFloat) and not IsInfinite(FFloat) then
         Result := Json.JsonNumber(FFloat);
     dkStr, dkEnum: Result := Json.JsonString(FText);
@@ -664,6 +687,7 @@ begin
       Result := Json.JsonString(DateTimeX.DateIsoFormat(FWhen.Date));
     dkTime:
       Result := Json.JsonString(DateTimeX.TimeIsoFormat(FWhen.Time) +
+        { dates and times go as text in the ISO form }
         ZoneText(FWhen));
     dkDateTime:
       Result := Json.JsonString(DateTimeX.DateIsoFormat(FWhen.Date) + 'T' +
@@ -678,6 +702,7 @@ begin
     dkDict, dkModel:
       begin
         Result := Json.JsonObject(nil, []);
+        { the keys keep their order }
         Result.Keys := Copy(FKeys);
         SetLength(Result.Values, Length(FItems));
         for I := 0 to High(FItems) do
@@ -688,6 +713,7 @@ end;
 
 function TDataValue.ToJson(Indent: Integer): string;
 begin
+  { a negative indent is one line without blanks }
   Result := Json.JsonDump(ToJsonValue, Indent, Indent < 0, False);
 end;
 
@@ -708,9 +734,11 @@ function Shorten(const S: string): string;
 var
   First, Last: Integer;
 begin
+  { up to 50 bytes the text is whole }
   if Length(S) <= 50 then
     Exit(S);
   First := 25;
+  { a cut never goes through a character of UTF-8 }
   while Ord(S[First + 1]) and $C0 = $80 do
     Dec(First);
   Last := Length(S) - 23;
@@ -733,6 +761,7 @@ begin
     dkList: Result := 'list';
     dkDict: Result := 'dict';
   else
+    { an enum or a model has a name of its own }
     Result := V.TypeName;
   end;
 end;
@@ -751,6 +780,7 @@ begin
   begin
     Text := Text + #10;
     for J := 0 to High(AErrors[I].Location) do
+    { the way to the value, with dots }
     begin
       if J > 0 then
         Text := Text + '.';
@@ -758,6 +788,7 @@ begin
     end;
     if AErrors[I].Location <> nil then
       Text := Text + #10;
+    { the input as Python writes it, shortened }
     Input := Shorten(AErrors[I].Input.Repr);
     Text := Text + '  ' + AErrors[I].Message + ' [type=' +
       AErrors[I].ErrorType + ', input_value=' + Input + ', input_type=' +
@@ -779,11 +810,13 @@ begin
   Errors[N].Message := Message;
   Errors[N].Location := Loc;
   Errors[N].Input := Input;
+  { False, so that a check can end with this call }
   Result := False;
 end;
 
 function Deeper(const Loc: TStringArray; const Step: string): TStringArray;
 begin
+  { a copy, for several errors share the start of the way }
   Result := Copy(Loc);
   SetLength(Result, Length(Loc) + 1);
   Result[High(Result)] := Step;
@@ -800,6 +833,7 @@ begin
   for I := 1 to Length(S) do
     if S[I] <> '_' then
       Digits := Digits + S[I]
+    { an underscore only between digits }
     else if (I = 1) or (I = Length(S)) or not (S[I - 1] in ['0'..'9']) or
       not (S[I + 1] in ['0'..'9']) then
       Exit;
@@ -812,12 +846,15 @@ var
   I, Code: Integer;
 begin
   V := 0;
+  { the point is looked for in the text as it came }
   I := Pos('.', S);
   Result := CleanNumber(Trim(S), Digits) and
+    { no underscores behind the point }
     ((I = 0) or (Pos('_', S, I) = 0));
   if not Result then
     Exit;
   I := Pos('.', Digits);
+  { 12.00 is taken as 12, but 12.50 and "12." are no whole numbers }
   if I > 1 then
   begin
     for Code := I + 1 to Length(Digits) do
@@ -830,6 +867,7 @@ begin
   I := 1;
   if (Digits <> '') and (Digits[1] in ['+', '-']) then
     I := 2;
+  { at least one digit }
   Result := I <= Length(Digits);
   for Code := I to Length(Digits) do
     if not (Digits[Code] in ['0'..'9']) then
@@ -838,6 +876,7 @@ begin
     Exit;
   { Val takes a leading zero as decimal, too }
   Val(Digits, V, Code);
+  { a number too large for 64 bits fails here }
   Result := Code = 0;
 end;
 
@@ -854,6 +893,7 @@ begin
   I := 1;
   if (Digits <> '') and (Digits[1] in ['+', '-']) then
     I := 2;
+  { the words that Python knows, in any case }
   case Copy(Digits, I, MaxInt) of
     'inf', 'infinity':
       begin
@@ -869,6 +909,7 @@ begin
       end;
   end;
   Result := False;
+  { N counts the digits before and after the point }
   N := 0;
   while (I <= Length(Digits)) and (Digits[I] in ['0'..'9']) do
   begin
@@ -884,6 +925,7 @@ begin
       Inc(N);
     end;
   end;
+  { a point alone is no number }
   if N = 0 then
     Exit;
   if (I <= Length(Digits)) and (Digits[I] = 'e') then
@@ -894,11 +936,14 @@ begin
     N := I;
     while (I <= Length(Digits)) and (Digits[I] in ['0'..'9']) do
       Inc(I);
+    { an exponent needs digits }
     if I = N then
       Exit;
   end;
+  { something is left that does not belong to a number }
   if I <= Length(Digits) then
     Exit;
+  { the form is checked, so this reads it exactly }
   V := Json.PythonFloatParse(Digits);
   Result := True;
 end;
@@ -910,6 +955,7 @@ const
 { two digits at P within Lo..Hi, else what is wrong }
 function TwoDigits(const S: string; P, Lo, Hi: Integer;
   const What, Range: string; out V: Integer): string;
+{ the texts are those of pydantic }
 begin
   V := 0;
   if (P + 1 > Length(S)) or not (S[P] in ['0'..'9']) or
@@ -940,6 +986,8 @@ begin
     Exit;
   if S[8] <> '-' then
     Exit('invalid date separator, expected `-`');
+  { 29 February only in leap years; year 0 is no real year, so the check takes
+    1 }
   Result := TwoDigits(S, 9, 1, DateTimeX.DaysInMonth(Max(D.Year, 1),
     D.Month), 'day', '', D.Day);
 end;
@@ -961,6 +1009,7 @@ begin
   if Result <> '' then
     Exit;
   Inc(P, 5);
+  { the seconds can be left out }
   if (P <= Length(S)) and (S[P] = ':') then
   begin
     Result := TwoDigits(S, P + 1, 0, 59, 'second', ' of 0-59',
@@ -971,6 +1020,8 @@ begin
     if (P <= Length(S)) and (S[P] in ['.', ',']) then
     begin
       Inc(P);
+      { the first digit is worth 100,000 microseconds, each further one a
+        tenth of that }
       Scale := 100000;
       if (P > Length(S)) or not (S[P] in ['0'..'9']) then
         Exit('second fraction digits missing after `.`');
@@ -983,6 +1034,7 @@ begin
       end;
     end;
   end;
+  { without a zone }
   if P > Length(S) then
     Exit;
   if S[P] in ['Z', 'z'] then
@@ -995,11 +1047,13 @@ begin
     Sign := 1;
     if S[P] = '-' then
       Sign := -1;
+    { the values are checked below, for they have messages of their own }
     if TwoDigits(S, P + 1, 0, 99, '', '', H) <> '' then
       Exit('invalid timezone hour');
     if H > 23 then
       Exit('timezone offset must be less than 24 hours');
     Inc(P, 3);
+    { +01:00 and +0100 are both fine }
     if (P <= Length(S)) and (S[P] = ':') then
       Inc(P);
     if TwoDigits(S, P, 0, 99, '', '', M) <> '' then
@@ -1026,6 +1080,7 @@ begin
     Exit;
   if (Length(S) > 10) and not (S[11] in ['T', 't', '_', ' ']) then
     Exit('invalid datetime separator, expected `T`, `t`, `_` or space');
+  { the time starts behind the separator }
   Result := ReadTime(S, 12, W);
   W.Date := D;
 end;
@@ -1033,6 +1088,7 @@ end;
 { seconds, or milliseconds when there are very many, since 1970 }
 function FromNumber(Seconds: Double): TDateTimeRec;
 begin
+  { 2e10 seconds would be after the year 2600, so it must be milliseconds }
   if Abs(Seconds) > 2e10 then
     Seconds := Seconds / 1000;
   Result := DateTimeX.DateTimeUtcFromTimestamp(Seconds);
@@ -1045,6 +1101,7 @@ constructor TDataType.Create(AKind: TTypeKind);
 begin
   inherited Create;
   FKind := AKind;
+  { -1: no limit }
   FMin := -1;
   FMax := -1;
 end;
@@ -1056,6 +1113,8 @@ end;
 
 function TDataType.Gt(const Limit: TDataValue): IDataType;
 begin
+  { each of these changes the type and gives it back, so calls can be chained
+    }
   FGt := Limit;
   Result := Self;
 end;
@@ -1137,9 +1196,12 @@ begin
   if FStep.Kind <> dkMissing then
   begin
     if (V.Kind = dkInt) and (FStep.Kind = dkInt) then
+      { exact for whole numbers }
       Rest := V.AsInt mod FStep.AsInt
     else
     begin
+      { floats have small errors, so the rest may be a little more than 0 or
+        less than a whole step }
       Rest := Math.FMod(V.AsFloat, FStep.AsFloat);
       { as near as the numbers can be }
       if (Abs(Rest) < Abs(V.AsFloat) / 1e9) or
@@ -1150,6 +1212,7 @@ begin
       Exit(Fail(Errors, Loc, 'multiple_of',
         'Input should be a multiple of ' + FStep.Repr, Input));
   end;
+  { written with NOT and in this order as in pydantic }
   if (FLe.Kind <> dkMissing) and not (CompareValues(V, FLe) <= 0) then
     Exit(Fail(Errors, Loc, 'less_than_equal',
       'Input should be less than or equal to ' + FLe.Repr, Input));
@@ -1180,6 +1243,7 @@ function TDataType.CheckLength(Count: Integer; const What, Things: string;
     Name := 'too_short';
     if Kind = 'most' then
       Name := 'too_long';
+    { texts have names of their own for the errors }
     if What = 'String' then
       Name := 'string_' + Name
     else
@@ -1188,6 +1252,7 @@ function TDataType.CheckLength(Count: Integer; const What, Things: string;
   end;
 
 begin
+  { -1 is no limit }
   if (FMin >= 0) and (Count < FMin) then
     Exit(Limit('least', FMin));
   if (FMax >= 0) and (Count > FMax) then
@@ -1208,6 +1273,7 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
     N: Int64;
   begin
     case V.Kind of
+      { True is 1 }
       dkInt, dkBool:
         R := V.AsInt;
       dkFloat:
@@ -1217,6 +1283,7 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
           if Frac(V.AsFloat) <> 0 then
             Exit(Wrong('int_from_float', 'Input should be a valid ' +
               'integer, got a number with a fractional part'));
+          { near the limit of 64 bits a float is not exact any more }
           if Abs(V.AsFloat) >= 9.2e18 then
             Exit(Wrong('int_parsing_size',
               'Unable to parse input string as an integer, exceeded ' +
@@ -1233,6 +1300,7 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
     else
       Exit(Wrong('int_type', 'Input should be a valid integer'));
     end;
+    { the limits count for the converted value, the message shows the input }
     Result := CheckNumber(R, Loc, Errors, V);
   end;
 
@@ -1267,12 +1335,14 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
         R := V;
       dkInt, dkFloat:
         begin
+          { 0 and 1 are taken as False and True }
           if (V.AsFloat = 0) or (V.AsFloat = 1) then
             R := V.AsFloat = 1
           else if IsNan(V.AsFloat) or IsInfinite(V.AsFloat) or
             (Frac(V.AsFloat) <> 0) then
             Exit(Wrong('bool_type', 'Input should be a valid boolean'))
           else
+            { a whole number other than 0 and 1: a different message }
             Known := True;
         end;
       dkStr, dkEnum:
@@ -1303,12 +1373,15 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
       dkDate: R := DateTimeValue(V.FWhen);
       dkInt, dkFloat: R := DateTimeValue(FromNumber(V.AsFloat));
       dkStr:
+        { first a text in the ISO form }
         if ReadDateTime(V.AsStr, W) = '' then
           R := DateTimeValue(W)
+        { then a number as text, without blanks around it }
         else if TextToFloat(V.AsStr, F) and (V.AsStr = Trim(V.AsStr)) then
           R := DateTimeValue(FromNumber(F))
         else
         begin
+          { then a date alone, which means midnight }
           Text := ReadDate(V.AsStr, D);
           if (Text = '') and (Length(V.AsStr) > 10) then
             Text := EXTRA;
@@ -1341,12 +1414,14 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
       dkInt, dkFloat: W := FromNumber(V.AsFloat);
       dkStr:
         begin
+          { a plain date is the usual case }
           if (Length(V.AsStr) = 10) and (ReadDate(V.AsStr, W.Date) = '') then
           begin
             R := DateValue(W.Date);
             Exit;
           end;
           Text := ReadDateTime(V.AsStr, W);
+          { then a number of seconds as text }
           if (Text <> '') and TextToFloat(V.AsStr, F) and
             (V.AsStr = Trim(V.AsStr)) then
           begin
@@ -1360,6 +1435,7 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
     else
       Exit(Wrong('date_type', 'Input should be a valid date'));
     end;
+    { a time other than midnight would be lost }
     if DateTimeX.TimeToMicroseconds(W.Time) <> 0 then
       Exit(Wrong('date_from_datetime_inexact', 'Datetimes provided to ' +
         'dates should have zero time - e.g. be exact dates'));
@@ -1380,6 +1456,7 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
           Exit;
         end;
       dkInt, dkFloat:
+        { a time of a day has 0 to 86,399 seconds }
         if V.AsFloat < 0 then
           Text := 'time in seconds should be positive'
         else if V.AsFloat >= 86400 then
@@ -1396,6 +1473,7 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
         'Input should be in a valid time format, ' + Text));
     R := MakeValue(dkTime);
     R.FWhen := W;
+    { the day that belongs to the number is not kept }
     R.FWhen.Date := Default(TDateRec);
   end;
 
@@ -1404,11 +1482,13 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
     I: Integer;
     Text: string;
   begin
+    { only texts can be equal to one of the values }
     if V.Kind in [dkStr, dkEnum] then
       for I := 0 to High(FValues) do
         if V.AsStr = FValues[I] then
         begin
           R := FValues[I];
+          { a member of an enum knows its name, a literal is a plain text }
           if FKind = tkEnum then
           begin
             R.FKind := dkEnum;
@@ -1417,6 +1497,7 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
           end;
           Exit(True);
         end;
+    { the message lists all values: 'a', 'b' or 'c' }
     Text := '';
     for I := 0 to High(FValues) do
     begin
@@ -1463,14 +1544,17 @@ function TDataType.Convert(const V: TDataValue; const Loc: TStringArray;
     for I := 0 to V.Count - 1 do
     begin
       if FKind = tkList then
+        { the number or the key becomes part of the way in the errors }
         Step := IntToStr(I)
       else
         Step := V.Key(I);
+      { all items are checked, so all errors are found in one go }
       if Inside(FItem).Run(V.Item(I), Deeper(Loc, Step), Errors, One) then
         R.FItems[I] := One
       else
         Result := False;
     end;
+    { a list that is too short is only reported when its items are right }
     if Result then
       if FKind = tkList then
         Result := CheckLength(V.Count, 'List', 'item', Loc, Errors, V)
@@ -1483,6 +1567,7 @@ var
 begin
   R := V;
   Result := True;
+  { types that need no conversion keep the value }
   case FKind of
     tkAny: ;
     tkInt: Result := ToInt;
@@ -1497,6 +1582,7 @@ begin
     tkEnum, tkLiteral: Result := ToOneOf;
     tkList, tkDict: Result := ToMany;
     tkOptional:
+      { None is fine and is not looked at further }
       if not V.IsNone then
         Result := Inside(FItem).Run(V, Loc, Errors, R);
     tkStr:
@@ -1504,11 +1590,13 @@ begin
         if not (V.Kind in [dkStr, dkEnum]) then
           Exit(Wrong('string_type', 'Input should be a valid string'));
         R := V.AsStr;
+        { the length in characters, not in bytes }
         if not CheckLength(CharCount(V.AsStr), 'String', 'character', Loc,
           Errors, V) then
           Exit(False);
         if FCompiled <> nil then
         begin
+          { the pattern can be anywhere in the text }
           M := FCompiled.Search(V.AsStr);
           if M = nil then
             Exit(Wrong('string_pattern_mismatch',
@@ -1529,6 +1617,8 @@ begin
   try
     R := Func(V);
   except
+    { only these two are errors of the value; others are faults of the program
+      and go on }
     on E: EPyAssertionError do
       Result := Fail(Errors, Loc, 'assertion_error', 'Assertion failed, ' +
         E.Message, Input);
@@ -1546,12 +1636,14 @@ var
 begin
   R := V;
   Now := V;
+  { the last one that was added runs first, as in pydantic }
   for I := High(FBefore) downto 0 do
   begin
     if not CallFunc(FBefore[I], Now, Loc, Errors, V, Next) then
       Exit(False);
     Now := Next;
   end;
+  { a plain function takes the place of the whole conversion }
   if FPlain <> nil then
     Result := CallFunc(FPlain, Now, Loc, Errors, V, Next)
   else
@@ -1559,6 +1651,7 @@ begin
   if not Result then
     Exit;
   Now := Next;
+  { these run in the order in which they were added }
   for I := 0 to High(FAfter) do
   begin
     if not CallFunc(FAfter[I], Now, Loc, Errors, V, Next) then
@@ -1568,6 +1661,7 @@ begin
   R := Now;
 end;
 
+{ the names that pydantic shows in its messages }
 function TDataType.Title: string;
 begin
   case FKind of
@@ -1594,6 +1688,7 @@ var
   Errors: TDataErrors;
 begin
   Errors := nil;
+  { all errors together, not only the first one }
   if not Run(Value, nil, Errors, Result) then
     raise EDataValidationError.CreateErrors(Title, Errors);
 end;
@@ -1610,6 +1705,7 @@ begin
     on E: EJsonError do
     begin
       Errors := nil;
+      { the whole text is the input of this error }
       Fail(Errors, nil, 'json_invalid', 'Invalid JSON: ' + E.Message, Text);
       raise EDataValidationError.CreateErrors(Title, Errors);
     end;
@@ -1625,6 +1721,7 @@ begin
   case FKind of
     tkFloat:
       if V.Kind = dkInt then
+        { 1 as the default of a float is shown as 1.0 }
         Result := V.AsFloat;
     tkOptional:
       if not V.IsNone then
@@ -1646,6 +1743,7 @@ procedure SetKey(var O: TJsonValue; const Key: string;
 var
   I, At: Integer;
 begin
+  { a new key goes to the end, or to its place when sorted }
   At := Length(O.Keys);
   for I := 0 to High(O.Keys) do
     if O.Keys[I] = Key then
@@ -1658,6 +1756,7 @@ begin
       Dec(At);
   SetLength(O.Keys, Length(O.Keys) + 1);
   SetLength(O.Values, Length(O.Keys));
+  { the keys behind it move up }
   for I := High(O.Keys) downto At + 1 do
   begin
     O.Keys[I] := O.Keys[I - 1];
@@ -1680,6 +1779,7 @@ end;
 function RefTo(const Name: string): TJsonValue;
 begin
   Result := Json.JsonObject(nil, []);
+  { each model stands once in $defs, all others point to it }
   SetKey(Result, '$ref', Json.JsonString('#/$defs/' + Name));
 end;
 
@@ -1694,6 +1794,7 @@ var
 
   procedure PutLimit(const Key: string; const Limit: TDataValue);
   begin
+    { limits for dates have no place in the schema }
     if Limit.Kind in [dkInt, dkFloat] then
       SetKey(Result, Key, Limit.ToJsonValue);
   end;
@@ -1717,6 +1818,7 @@ var
       SetLength(List.FItems, Length(List.FItems) + 1);
       List.FItems[High(List.FItems)] := S;
     end;
+    { a single value is a constant, several are an enum }
     if List.Count = 1 then
       SetKey(Result, 'const', List.Item(0).ToJsonValue)
     else
@@ -1752,6 +1854,7 @@ begin
       begin
         PutValues;
         Put('title', FName);
+        { the enum itself goes to $defs }
         SetKey(Defs, FName, Result);
         Result := RefTo(FName);
       end;
@@ -1765,6 +1868,7 @@ begin
       begin
         Put('type', 'object');
         Any := Inside(FItem).Schema(Defs);
+        { no conditions at all: true, as pydantic writes it }
         if Any.Keys = nil then
           Any := Json.JsonBool(True);
         SetKey(Result, 'additionalProperties', Any);
@@ -1774,6 +1878,7 @@ begin
       begin
         Null := Json.JsonObject(nil, []);
         SetKey(Null, 'type', Json.JsonString('null'));
+        { either the type or null }
         Any := Json.JsonArray([Inside(FItem).Schema(Defs), Null]);
         SetKey(Result, 'anyOf', Any);
       end;
@@ -1791,6 +1896,7 @@ var
 begin
   Defs := Json.JsonObject(nil, []);
   if Self is TDataModel then
+    { a model at the top is written out and not only pointed to }
     Result := TDataModel(Self).OwnSchema(Defs)
   else
     Result := Schema(Defs);
@@ -1818,12 +1924,14 @@ function TDataModel.Field(const Name: string; const Kind: IDataType;
   const Default: TDataValue): IDataModel;
 begin
   Result := Field(Name, Kind);
+  { the field that was just added }
   FFields[High(FFields)].HasDefault := True;
   FFields[High(FFields)].Default := Inside(Kind).Settle(Default);
 end;
 
 function TDataModel.Alias(const Name: string): IDataModel;
 begin
+  { these four change the field added last }
   FFields[High(FFields)].Alias := Name;
   Result := Self;
 end;
@@ -1862,6 +1970,7 @@ begin
     raise EPyValueError.Create('as many names as values are needed');
   Row := MakeValue(dkDict);
   for I := 0 to High(Names) do
+    { as from a form or a row of a CSV file; the types convert the texts }
     PutKey(Row, Names[I], Values[I]);
   Result := Validate(Row);
 end;
@@ -1875,6 +1984,7 @@ var
 begin
   R := V;
   Result := True;
+  { a model of the same name was checked already }
   if (V.Kind = dkModel) and (V.TypeName = FName) then
     Exit;
   if V.Kind <> dkDict then
@@ -1883,6 +1993,7 @@ begin
   R := MakeValue(dkModel);
   R.FTypeName := FName;
   for I := 0 to High(FFields) do
+    { the input has the alias, the result the name }
     if V.Has(FFields[I].Alias) then
     begin
       if Inside(FFields[I].Kind).Run(V[FFields[I].Alias],
@@ -1892,10 +2003,13 @@ begin
         Result := False;
     end
     else if FFields[I].HasDefault then
+      { a default is not checked again }
       PutKey(R, FFields[I].Name, FFields[I].Default)
     else
       Result := Fail(Errors, Deeper(Loc, FFields[I].Alias), 'missing',
         'Field required', V);
+  { only when the model asks for it; otherwise keys that are not known are
+    dropped }
   if FForbid then
     for J := 0 to V.Count - 1 do
     begin
@@ -1906,11 +2020,13 @@ begin
         Result := Fail(Errors, Deeper(Loc, V.Key(J)), 'extra_forbidden',
           'Extra inputs are not permitted', V.Item(J));
     end;
+  { the checks see the whole model, so only when all fields are right }
   if Result then
     for I := 0 to High(FChecks) do
     begin
       if not CallFunc(FChecks[I], R, Loc, Errors, V, One) then
         Exit(False);
+      { a check can give back a changed model }
       R := One;
     end;
 end;
@@ -1919,6 +2035,8 @@ function TDataModel.Schema(var Defs: TJsonValue): TJsonValue;
 var
   Own: TJsonValue;
 begin
+  { a model that is known already, or is being written just now, only needs a
+    reference }
   if not HasKey(Defs, FName) then
   begin
     { first a place, for models that hold themselves }
@@ -1938,6 +2056,8 @@ begin
   Result := Name;
   Start := True;
   for I := 1 to Length(Result) do
+    { bytes of UTF-8 count as letters, but LowerCase and UpCase leave them
+      alone }
     if Result[I] in ['a'..'z', 'A'..'Z', #$80..#$FF] then
     begin
       if Start then
@@ -1973,11 +2093,14 @@ begin
       SetKey(One, 'default', FFields[I].Default.ToJsonValue);
     if FFields[I].Title <> '' then
       SetKey(One, 'title', Json.JsonString(FFields[I].Title))
+    { enums and models have their title in $defs }
     else if not (Kind.FKind in [tkEnum, tkModel]) and
       not ((Kind.FKind = tkOptional) and
       (Inside(Kind.FItem).FKind in [tkEnum, tkModel])) then
       SetKey(One, 'title', Json.JsonString(TitleOf(FFields[I].Alias)));
+    { the fields keep the order of the model }
     SetKey(Properties, FFields[I].Alias, One, False);
+    { only a field without a default is required }
     if not FFields[I].HasDefault then
     begin
       SetLength(Required.Items, Length(Required.Items) + 1);
@@ -2040,6 +2163,7 @@ end;
 function EnumOf(const Name: string; const Values: array of string):
   IDataType;
 begin
+  { without names the values are the names of the members }
   Result := EnumOf(Name, Values, Values);
 end;
 
@@ -2052,6 +2176,7 @@ begin
   if Length(Values) <> Length(Names) then
     raise EPyValueError.Create('as many names as values are needed');
   T := TDataType.Create(tkEnum);
+  { the interface keeps the object alive }
   Result := T;
   T.FName := Name;
   SetLength(T.FValues, Length(Values));
@@ -2069,6 +2194,7 @@ var
 begin
   Result := EnumOf('', Values);
   T := Inside(Result);
+  { a literal has the same list of values, only without a name }
   T.FKind := tkLiteral;
 end;
 
