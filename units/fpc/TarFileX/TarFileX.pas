@@ -33,7 +33,9 @@ unit TarFileX;
     not emitted.
   - os.path.realpath(strict=ALLOW_MISSING) is translated from
     posixpath for POSIX hosts; on Windows it falls back to abspath.
-  - TarInfo.tarfile and the main() command line are not ported. }
+  - TarInfo.tarfile is not ported.
+  - The command line "python -m tarfile" is TarFileMain, or
+    TarFileCommand, which gives the texts. }
 
 {$mode objfpc}{$H+}
 
@@ -568,10 +570,20 @@ function TarPyBytesRepr(const B: string): string;
 { os.path.realpath(P, strict=ALLOW_MISSING) }
 function TarRealPath(const P: string): string;
 
+{ main(), the command line: Text is what it writes to standard output, up to
+  an exception too, and ErrorText what goes to standard error. The result is
+  the exit status. EArgParseHelp for -h, EArgumentError for a mistake in
+  Args; the errors of the archive are raised, as in Python. }
+function TarFileCommand(const Args: array of string; var Text: string;
+  out ErrorText: string): Integer;
+{ main() itself; it ends the program after an error }
+procedure TarFileMain;
+
 implementation
 
 uses
-  Math, zlib, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat, Json
+  Math, zlib, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat, Json,
+  ArgParse, StringX
   {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
 
 {$IFDEF UNIX}
@@ -7595,6 +7607,197 @@ begin
     on ETarError do
       Result := False;
   end;
+end;
+
+{ ---- main ---- }
+
+function TarFileCommand(const Args: array of string; var Text: string;
+  out ErrorText: string): Integer;
+var
+  Parser: TArgumentParser;
+  Options: TParsedArguments;
+  Group: TMutuallyExclusiveGroup;
+  A: TArgument;
+  List, Names: TStringArray;
+  Tar: TTarFile;
+  Infos: TTarInfoArray;
+  Src, Dir, Filter, Mode, Reprs: string;
+  Verbose: Boolean;
+  I: Integer;
+
+  { is_tarfile(Src), with the message for one that is not }
+  function IsTar: Boolean;
+  begin
+    Result := IsTarFile(Src);
+    if not Result then
+    begin
+      ErrorText := StringX.PythonReprStr(Src) + ' is not a tar archive.'#10;
+      TarFileCommand := 1;
+    end;
+  end;
+
+begin
+  Result := 0;
+  ErrorText := '';
+  List := nil;
+  SetLength(List, Length(Args));
+  for I := 0 to High(Args) do
+    List[I] := Args[I];
+  Options := nil;
+  Tar := nil;
+  Parser := TArgumentParser.Create('tarfile.py');
+  try
+    Parser.Description :=
+      'A simple command-line interface for tarfile module.';
+    A := Parser.AddArgument(['-v', '--verbose']);
+    A.Action := aaStoreTrue;
+    A.HelpText := 'Verbose output';
+    A := Parser.AddArgument('--filter');
+    A.Metavar := '<filtername>';
+    A.Choices := ['fully_trusted', 'tar', 'data'];
+    A.HelpText := 'Filter for extraction';
+    Group := Parser.AddMutuallyExclusiveGroup(True);
+    A := Group.AddArgument(['-l', '--list']);
+    A.Metavar := '<tarfile>';
+    A.HelpText := 'Show listing of a tarfile';
+    A := Group.AddArgument(['-e', '--extract']);
+    A.Nargs := anOneOrMore;
+    A.Metavars := ['<tarfile>', '<output_dir>'];
+    A.HelpText := 'Extract tarfile into target dir';
+    A := Group.AddArgument(['-c', '--create']);
+    A.Nargs := anOneOrMore;
+    A.Metavars := ['<name>', '<file>'];
+    A.HelpText := 'Create tarfile from sources';
+    A := Group.AddArgument(['-t', '--test']);
+    A.Metavar := '<tarfile>';
+    A.HelpText := 'Test if a tarfile is valid';
+
+    Options := Parser.ParseArgs(List);
+    Verbose := Options.GetBoolean('verbose');
+    Filter := Options.GetString('filter');
+
+    if (Filter <> '') and not Options.IsSet('extract') then
+    begin
+      ErrorText := '--filter is only valid for extraction'#10;
+      Exit(1);
+    end;
+
+    if Options.IsSet('test') then
+    begin
+      Src := Options.GetString('test');
+      if not IsTar then
+        Exit;
+      Tar := TTarFile.Open(Src, 'r');
+      Infos := Tar.GetMembers;
+      Reprs := '';
+      for I := 0 to High(Infos) do
+      begin
+        if I > 0 then
+          Reprs := Reprs + ', ';
+        Reprs := Reprs + Infos[I].Repr;
+      end;
+      ErrorText := '[' + Reprs + ']'#10;
+      if Verbose then
+        Text := Text + StringX.PythonReprStr(Src) + ' is a tar archive.'#10;
+    end
+    else if Options.IsSet('list') then
+    begin
+      Src := Options.GetString('list');
+      if not IsTar then
+        Exit;
+      Tar := TTarFile.Open(Src, 'r:*');
+      Tar.ListTo(Verbose, Text);
+    end
+    else if Options.IsSet('extract') then
+    begin
+      Names := Options.GetList('extract');
+      Src := Names[0];
+      Dir := '.';
+      if Length(Names) = 2 then
+        Dir := Names[1]
+      else if Length(Names) > 2 then
+      begin
+        ErrorText := Parser.FormatHelp;
+        Exit(1);
+      end;
+      if not IsTar then
+        Exit;
+      Tar := TTarFile.Open(Src, 'r:*');
+      Tar.ExtractAll(Dir, False, Filter);
+      if Verbose then
+      begin
+        Text := Text + StringX.PythonReprStr(Src) + ' file is extracted';
+        if Dir <> '.' then
+          Text := Text + ' into ' + StringX.PythonReprStr(Dir) +
+            ' directory';
+        Text := Text + '.'#10;
+      end;
+    end
+    else
+    begin
+      Names := Options.GetList('create');
+      case HostPath.SplitExt(Names[0]).Tail of
+        '.gz', '.tgz': Mode := 'w:gz';
+        '.xz', '.txz': Mode := 'w:xz';
+        '.bz2', '.tbz', '.tbz2', '.tb2': Mode := 'w:bz2';
+      else
+        Mode := 'w';
+      end;
+      Tar := TTarFile.Open(Names[0], Mode);
+      try
+        for I := 1 to High(Names) do
+          Tar.Add(Names[I]);
+      except
+        Tar.Abandon;
+        { DOWNPORT: raise -> error code }
+        raise;
+      end;
+      Tar.Close;
+      if Verbose then
+        Text := Text + StringX.PythonReprStr(Names[0]) + ' file created.'#10;
+    end;
+  finally
+    Tar.Free;
+    Options.Free;
+    Parser.Free;
+  end;
+end;
+
+procedure TarFileMain;
+var
+  Args: TStringArray;
+  Text, ErrorText: string;
+  I, Code: Integer;
+begin
+  Args := nil;
+  SetLength(Args, ParamCount);
+  for I := 1 to ParamCount do
+    Args[I - 1] := ParamStr(I);
+  Text := '';
+  try
+    Code := TarFileCommand(Args, Text, ErrorText);
+  except
+    on E: EArgParseHelp do
+    begin
+      Text := E.Message;
+      Code := 0;
+    end;
+    on E: EArgumentError do
+    begin
+      ErrorText := E.StderrText;
+      Code := 2;
+    end;
+    on E: Exception do
+    begin
+      ErrorText := TarExcName(E) + ': ' + E.Message + #10;
+      Code := 1;
+    end;
+  end;
+  Write(Text);
+  Flush(Output);
+  Write(ErrOutput, ErrorText);
+  if Code <> 0 then
+    Halt(Code);
 end;
 
 end.
