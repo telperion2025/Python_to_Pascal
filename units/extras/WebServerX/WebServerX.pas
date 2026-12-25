@@ -135,6 +135,8 @@ var
 begin
   Result := nil;
   SetLength(Result, Length(S));
+  { one byte for each character; the text is taken as it is, without a change
+    of encoding }
   for I := 1 to Length(S) do
     Result[I - 1] := Byte(Ord(S[I]));
 end;
@@ -145,6 +147,7 @@ var
 begin
   Result := S;
   for I := 1 to Length(Result) do
+    { only A to Z, for names of headers are ASCII }
     if (Result[I] >= 'A') and (Result[I] <= 'Z') then
       Result[I] := Chr(Ord(Result[I]) + 32);
 end;
@@ -161,6 +164,7 @@ end;
 
 function ReasonPhrase(Code: Integer): string;
 begin
+  { the short text after the status code; clients do not use it }
   case Code of
     200: Result := 'OK';
     201: Result := 'Created';
@@ -178,6 +182,7 @@ begin
     405: Result := 'Method Not Allowed';
     500: Result := 'Internal Server Error';
   else
+    { any other code gets a neutral word, the line must have one }
     Result := 'Status';
   end;
 end;
@@ -189,6 +194,7 @@ function TWebRequest.Param(const Name: string;
 var
   I: Integer;
 begin
+  { names in the pattern are compared exactly, with case }
   Result := Default;
   for I := 0 to High(ParamNames) do
     if ParamNames[I] = Name then
@@ -204,6 +210,7 @@ begin
   if S = '' then
     Result := Default
   else
+    { text that is not a number also gives the default }
     Result := StrToInt64Def(S, Default);
 end;
 
@@ -213,6 +220,7 @@ var
   I: Integer;
 begin
   Result := Default;
+  { the first value wins when a name comes more than once }
   for I := 0 to High(QueryNames) do
     if QueryNames[I] = Name then
       Exit(QueryValues[I]);
@@ -221,6 +229,7 @@ end;
 function TWebRequest.HeaderGet(const Name: string;
   const Default: string = ''): string;
 begin
+  { names of headers are compared without case }
   Result := CIDGet(Headers, Name, Default);
 end;
 
@@ -234,6 +243,7 @@ end;
 constructor TWebResponse.Create;
 begin
   inherited Create;
+  { a new response is an empty 200 with plain text }
   StatusCode := 200;
   Body := nil;
   ContentType := 'text/plain; charset=utf-8';
@@ -271,6 +281,7 @@ end;
 function JsonValueResponse(const V: TJsonValue;
   StatusCode: Integer = 200): TWebResponse;
 begin
+  { written as text first, then sent like any other JSON }
   Result := JsonResponse(JsonDump(V), StatusCode);
 end;
 
@@ -283,6 +294,7 @@ begin
   Result := TWebResponse.Create;
   Result.StatusCode := StatusCode;
   Result.ContentType := ContentType;
+  { a copy, so that the caller can go on using its own array }
   SetLength(Result.Body, Length(Data));
   for I := 0 to High(Data) do
     Result.Body[I] := Data[I];
@@ -291,6 +303,7 @@ end;
 function RedirectResponse(const Location: string;
   StatusCode: Integer = 302): TWebResponse;
 begin
+  { the client follows the Location header; the body stays empty }
   Result := TextResponse('', StatusCode);
   Result.SetHeader('Location', Location);
 end;
@@ -304,10 +317,12 @@ var
 begin
   Segs := nil;
   StartPos := 1;
+  { one step past the end, so that the last piece is taken too }
   for I := 1 to Length(S) + 1 do
   begin
     if (I > Length(S)) or (S[I] = '/') then
     begin
+      { empty pieces are kept: the path /a gives an empty one and a }
       SetLength(Segs, Length(Segs) + 1);
       Segs[High(Segs)] := Copy(S, StartPos, I - StartPos);
       StartPos := I + 1;
@@ -320,6 +335,7 @@ function IsAllDigits(const S: string): Boolean;
 var
   I: Integer;
 begin
+  { an empty text has no digits and is not a number }
   Result := S <> '';
   for I := 1 to Length(S) do
     if (S[I] < '0') or (S[I] > '9') then
@@ -337,6 +353,7 @@ begin
   Result := False;
   ParamNames := nil;
   ParamValues := nil;
+  { pattern and path are compared piece by piece }
   SplitPath(Pattern, PSegs);
   SplitPath(Path, OSegs);
   PI := 0;
@@ -344,9 +361,11 @@ begin
   while PI <= High(PSegs) do
   begin
     Seg := PSegs[PI];
+    { a piece in angle brackets is a variable, <name> or <kind:name> }
     if (Length(Seg) >= 2) and (Seg[1] = '<') and
       (Seg[Length(Seg)] = '>') then
     begin
+      { without a kind it is a text without a slash }
       Conv := 'str';
       PName := Copy(Seg, 2, Length(Seg) - 2);
       ColonPos := Pos(':', PName);
@@ -356,6 +375,7 @@ begin
         PName := Copy(PName, ColonPos + 1,
           Length(PName) - ColonPos);
       end;
+      { the kind path takes all that is left, slashes included }
       if Conv = 'path' then
       begin
         { rest of the path, joined with '/' }
@@ -376,18 +396,23 @@ begin
         SetLength(ParamNames, Length(ParamNames) + 1);
         SetLength(ParamValues, Length(ParamValues) + 1);
         ParamNames[High(ParamNames)] := PName;
+        { %20 and the like are decoded only now, after the split, so an
+          encoded slash does not split }
         ParamValues[High(ParamValues)] :=
           UrlParser.Unquote(Rest);
         Inc(PI);
         Exit(True);
       end;
+      { the path is shorter than the pattern }
       if OI > High(OSegs) then
         Exit(False);
+      { int takes digits only, so a negative number does not match }
       if Conv = 'int' then
       begin
         if not IsAllDigits(OSegs[OI]) then
           Exit(False);
       end
+      { a text must not be empty }
       else if OSegs[OI] = '' then
         Exit(False);
       SetLength(ParamNames, Length(ParamNames) + 1);
@@ -399,6 +424,7 @@ begin
       Inc(OI);
       Continue;
     end;
+    { a fixed piece must be there and be equal }
     if OI > High(OSegs) then
       Exit(False);
     if Seg <> OSegs[OI] then
@@ -406,6 +432,7 @@ begin
     Inc(PI);
     Inc(OI);
   end;
+  { a match only when nothing of the path is left over }
   Result := OI > High(OSegs);
 end;
 
@@ -414,6 +441,7 @@ begin
   inherited Create;
   FHost := Host;
   FRoutes := nil;
+  { -1: no socket yet }
   FListenFd := -1;
   FPort := 0;
   FRunning := False;
@@ -423,6 +451,7 @@ end;
 destructor TWebServer.Destroy;
 begin
   try
+    { a destructor must not raise, so an error while stopping is dropped }
     Stop;
   except
     on E: Exception do
@@ -434,6 +463,7 @@ end;
 procedure TWebServer.Route(const Method, Pattern: string;
   Handler: TWebHandler);
 begin
+  { routes are tried in the order in which they were added }
   SetLength(FRoutes, Length(FRoutes) + 1);
   FRoutes[High(FRoutes)].Method := UpperCase(Method);
   FRoutes[High(FRoutes)].Pattern := Pattern;
@@ -496,8 +526,10 @@ type
 
 constructor TAcceptThread.Create(Server: TWebServer);
 begin
+  { False: the thread starts at once }
   inherited Create(False);
   FServer := Server;
+  { Stop waits for the thread and then frees it }
   FreeOnTerminate := False;
 end;
 
@@ -523,12 +555,16 @@ begin
   Result := False;
   if R.Eof then
     Exit;
+  { waits until at least one byte is there }
   N := fpRecv(R.Fd, @Chunk[0], SizeOf(Chunk), 0);
   if N <= 0 then
   begin
+    { 0 is the end of the data, a negative number an error; both end the
+      reading }
     R.Eof := True;
     Exit;
   end;
+  { the new bytes go behind those that were not used yet }
   SetLength(R.Buf, Length(R.Buf) + N);
   Move(Chunk[0], R.Buf[Length(R.Buf) - N], N);
   Result := True;
@@ -543,22 +579,27 @@ begin
   Line := '';
   while True do
   begin
+    { look for a line feed in what is there already }
     for I := 0 to High(R.Buf) do
       if R.Buf[I] = 10 then
       begin
         Take := I;
+        { the CR before it belongs to the end of the line }
         if (Take > 0) and (R.Buf[Take - 1] = 13) then
           Dec(Take);
         SetLength(Line, Take);
         if Take > 0 then
           Move(R.Buf[0], Line[1], Take);
+        { what follows the line stays in the buffer }
         Delete(R.Buf, 0, I + 1);
         Exit(True);
       end;
+    { no line feed yet: get more }
     if not ConnFill(R) then
     begin
       if Length(R.Buf) = 0 then
         Exit(False);
+      { the connection ended without a line feed; the rest is the last line }
       SetLength(Line, Length(R.Buf));
       Move(R.Buf[0], Line[1], Length(R.Buf));
       R.Buf := nil;
@@ -573,6 +614,7 @@ var
   Take: Integer;
 begin
   Result := nil;
+  { a body that ends too early is given back as far as it came }
   while Length(Result) < Count do
   begin
     if Length(R.Buf) = 0 then
@@ -581,6 +623,7 @@ begin
         Break;
     end;
     Take := Length(R.Buf);
+    { never take more than was asked for }
     if Take > Count - Length(Result) then
       Take := Count - Length(Result);
     SetLength(Result, Length(Result) + Take);
@@ -597,8 +640,10 @@ begin
   Off := 0;
   while Off < Length(Data) do
   begin
+    { the system may take only a part, so go on from there }
     N := fpSend(Fd, @Data[Off], Length(Data) - Off, 0);
     if N <= 0 then
+      { the client is gone; the rest cannot be delivered }
       Break;
     Inc(Off, N);
   end;
@@ -616,8 +661,10 @@ begin
   ParamVals := nil;
   for I := 0 to High(FRoutes) do
   begin
+    { the method must be equal, then the path must match }
     if FRoutes[I].Method = Method then
     begin
+      { the first route that fits wins }
       if MatchPattern(FRoutes[I].Pattern, PathOnly, PN, PV) then
       begin
         Params := PN;
@@ -643,11 +690,13 @@ begin
   H := FindRoute(Req.Method, PathOnly, PN, PV);
   if Assigned(H) then
   begin
+    { the variables of the path are given to the handler in the request }
     Req.ParamNames := PN;
     Req.ParamValues := PV;
     Result := H(Req);
     Exit;
   end;
+  { no route for this method: look if the path is known with other methods }
   for I := 0 to High(FRoutes) do
     if MatchPattern(FRoutes[I].Pattern, PathOnly, PN, PV) then
     begin
@@ -656,12 +705,14 @@ begin
         AllowMethods := AllowMethods + ', ';
       AllowMethods := AllowMethods + FRoutes[I].Method;
     end;
+  { known path: 405, and the methods that would work in Allow }
   if FoundPath then
   begin
     Result := TextResponse('Method Not Allowed', 405);
     Result.SetHeader('Allow', AllowMethods);
   end
   else
+    { 404 when no route has this path }
     Result := TextResponse('Not Found', 404);
 end;
 
@@ -688,8 +739,11 @@ begin
   R.Eof := False;
   while ConnReadLine(R, ReqLine) do
   begin
+    { empty lines before a request are allowed and skipped }
     if ReqLine = '' then
       Continue;
+    { the request line is method, target, version, with one blank between them
+      }
     Sp1 := Pos(' ', ReqLine);
     Sp2 := 0;
     if Sp1 > 0 then
@@ -701,6 +755,7 @@ begin
           Break;
         end;
     end;
+    { not HTTP: close without an answer }
     if (Sp1 = 0) or (Sp2 = 0) then
     begin
       Break;
@@ -714,22 +769,28 @@ begin
       ContentLength := 0;
       while ConnReadLine(R, Line) do
       begin
+        { an empty line ends the headers }
         if Line = '' then
           Break;
         ColonPos := Pos(':', Line);
+        { a line without a colon is ignored }
         if ColonPos > 0 then
         begin
           HN := Trim(Copy(Line, 1, ColonPos - 1));
           HV := Trim(Copy(Line, ColonPos + 1,
             Length(Line) - ColonPos));
           CIDAppend(Req.Headers, HN, HV);
+          { needed to know how long the body is; a bad number counts as no
+            body }
           if LowerAsciiStr(HN) = 'content-length' then
             ContentLength := StrToIntDef(HV, 0);
         end;
       end;
+      { only bodies with a Content-Length are read, not chunked ones }
       Req.Body := ConnReadExact(R, ContentLength);
       Req.ContentType := Req.HeaderGet('Content-Type');
       { split target into path/query }
+      { what follows the question mark is the query }
       Sp1 := Pos('?', Target);
       if Sp1 > 0 then
       begin
@@ -748,6 +809,7 @@ begin
       if QueryPart <> '' then
       begin
         Groups := UrlParser.ParseQs(QueryPart);
+        { each value of a name is one entry, so ?a=1&a=2 gives two }
         for G := 0 to High(Groups) do
           for V := 0 to High(Groups[G].Values) do
           begin
@@ -763,6 +825,8 @@ begin
       end;
       { JSON body }
       Req.HasJson := False;
+      { every body is tried as JSON, whatever its Content-Type; if it is none,
+        HasJson stays False }
       if Length(Req.Body) > 0 then
       begin
         try
@@ -774,26 +838,34 @@ begin
             Req.HasJson := False;
         end;
       end;
+      { an error in a handler must not end the server; the client gets a 500
+        without details }
       try
         Resp := RouteDispatch(Req, PathOnly, AllowMethods);
       except
         on E: Exception do
           Resp := TextResponse('Internal Server Error', 500);
       end;
+      { a handler that gives back nothing is an error of the program, too }
       if Resp = nil then
         Resp := TextResponse('Internal Server Error', 500);
       try
+        { status line and the headers that every response has }
         HeadOut := 'HTTP/1.1 ' + IntToStr(Resp.StatusCode) +
           ' ' + ReasonPhrase(Resp.StatusCode) + #13#10 +
           'Content-Type: ' + Resp.ContentType + #13#10 +
           'Content-Length: ' + IntToStr(Length(Resp.Body)) +
           #13#10;
+        { the headers set by the handler }
         for HI := 0 to High(Resp.ExtraHeaders.Entries) do
           HeadOut := HeadOut +
             Resp.ExtraHeaders.Entries[HI].Name + ': ' +
             Resp.ExtraHeaders.Entries[HI].Value + #13#10;
+        { one request for each connection; the client knows it from this
+          header }
         HeadOut := HeadOut + 'Connection: close' + #13#10 +
           #13#10;
+        { head first, then the body }
         ConnSendAll(Fd, StrBytes(HeadOut));
         if Length(Resp.Body) > 0 then
           ConnSendAll(Fd, Resp.Body);
@@ -821,13 +893,18 @@ begin
     fpFD_SET(FListenFd, Fds);
     TV.tv_sec := 0;
     TV.tv_usec := 100000;
+    { wait at most 0.1 seconds, so that Stop is noticed soon }
     R := fpSelect(FListenFd + 1, @Fds, nil, nil, @TV);
     if R <= 0 then
       Continue;
+    { who the client is does not matter here }
     ClientFd := fpAccept(FListenFd, nil, nil);
     if ClientFd < 0 then
       Continue;
+    { each connection has its own thread, so a slow client does not hold up
+      the others }
     Worker := TConnThread.Create(Self, ClientFd);
+    { nobody waits for these threads, they free themselves }
     Worker.FreeOnTerminate := True;
     Worker.Start;
   end;
@@ -835,6 +912,7 @@ end;
 
 constructor TConnThread.Create(Server: TWebServer; Fd: Integer);
 begin
+  { True: it starts only when Start is called, after FreeOnTerminate is set }
   inherited Create(True);
   FServer := Server;
   FFd := Fd;
@@ -843,6 +921,7 @@ end;
 procedure TConnThread.Execute;
 begin
   try
+    { an error in one connection ends only that connection }
     FServer.HandleConnection(FFd);
   except
     on E: Exception do
@@ -866,6 +945,8 @@ begin
   AddrLen := SizeOf(AddrBuf);
   if ref_getsockname_impl(Fd, @AddrBuf[0], @AddrLen) <> 0 then
     Exit(0);
+  { bytes 2 and 3 of an IPv4 address record are the port, the larger byte
+    first }
   Result := (AddrBuf[2] shl 8) or AddrBuf[3];
 end;
 
@@ -875,16 +956,20 @@ var
   Reuse: cint;
   HostAddr: in_addr;
 begin
+  { a second Start does nothing }
   if FRunning then
     Exit;
   FListenFd := fpSocket(AF_INET, SOCK_STREAM, 0);
   if FListenFd < 0 then
     raise EWebServerError.Create('failed to create listen socket');
   Reuse := 1;
+  { without this a new start would fail while old connections are still in
+    TIME_WAIT }
   fpSetSockOpt(FListenFd, SOL_SOCKET, SO_REUSEADDR,
     @Reuse, SizeOf(Reuse));
   FillChar(SA, SizeOf(SA), 0);
   SA.sin_family := AF_INET;
+  { the network wants the larger byte first }
   SA.sin_port := htons(Word(Port));
   HostAddr := StrToHostAddr(FHost);
   SA.sin_addr.s_addr := htonl(HostAddr.s_addr);
@@ -892,12 +977,15 @@ begin
     raise EWebServerError.Create(Format(
       'failed to bind %s:%d: %s',
       [FHost, Port, SysErrorMessage(fpGetErrno)]));
+  { up to 16 connections may wait to be accepted }
   if fpListen(FListenFd, 16) <> 0 then
     raise EWebServerError.Create('failed to listen');
+  { port 0 lets the system choose; ask which one it was }
   if Port = 0 then
     FPort := GetSockPort(FListenFd)
   else
     FPort := Port;
+  { before the thread starts, for its loop ends when this is False }
   FRunning := True;
   FThread := TAcceptThread.Create(Self);
 end;
@@ -906,6 +994,7 @@ procedure TWebServer.Stop;
 begin
   if not FRunning then
     Exit;
+  { the loop of the thread sees this after at most 0.1 seconds }
   FRunning := False;
   if Assigned(FThread) then
   begin
@@ -913,6 +1002,7 @@ begin
     FThread.Free;
     FThread := nil;
   end;
+  { the socket is closed only when nobody uses it any more }
   if FListenFd >= 0 then
   begin
     fpClose(FListenFd);
