@@ -127,6 +127,7 @@ uses
   Classes, Codecs, Encodings, GzipX, Bz2X, Lzma;
 
 const
+  { microseconds in a day, the unit of dates in a table }
   cDay = Int64(86400) * 1000000;
   cBadFile = 'This is not a file of R, or it is damaged';
 
@@ -136,8 +137,11 @@ type
   TParser = class
   private
     FOwner: TRFile;
+    { the file, unpacked }
     FData: TByteArray;
     FPos: Int64;
+    { symbols and environments that a later part of the file may point back to
+      by their number }
     FRefs: array of TRValue;
     FRefNames: TStringArray;
     FRefCount: Integer;
@@ -179,11 +183,13 @@ begin
   case FKind of
     rkLogical, rkInteger: Result := Length(Ints);
     rkReal: Result := Length(Reals);
+    { the real and the imaginary part after each other }
     rkComplex: Result := Length(Reals) div 2;
     rkText: Result := Length(Texts);
     rkList: Result := Length(Items);
     rkRaw: Result := Length(Bytes);
   else
+    { NULL, functions and the like hold nothing }
     Result := 0;
   end;
 end;
@@ -203,6 +209,7 @@ var
   Classes_: TRValue;
   I: Integer;
 begin
+  { the class is an attribute like any other, and there may be several }
   Classes_ := Attribute('class');
   Result := False;
   if Classes_ <> nil then
@@ -215,6 +222,7 @@ function TRValue.GetNames: TStringArray;
 var
   Given: TRValue;
 begin
+  { a list that was read as a chain has its names itself }
   Result := FItemNames;
   if Result <> nil then
     Exit;
@@ -229,6 +237,7 @@ var
   I: Integer;
 begin
   All := GetNames;
+  { a vector may have names too, but its parts are no values of their own }
   if FKind = rkList then
     for I := 0 to High(All) do
       if (All[I] = Name) and (I < Length(Items)) then
@@ -245,6 +254,8 @@ end;
 
 procedure TParser.Need(Count: Int64);
 begin
+  { every read checks here first, so that a damaged file cannot lead outside
+    of the data }
   if (Count < 0) or (Count > Length(FData) - FPos) then
     Fail;
 end;
@@ -252,6 +263,7 @@ end;
 function TParser.NextInt: LongInt;
 begin
   Need(4);
+  { the higher byte first }
   Result := LongInt((LongWord(FData[FPos]) shl 24) or
     (LongWord(FData[FPos + 1]) shl 16) or (LongWord(FData[FPos + 2]) shl 8)
     or FData[FPos + 3]);
@@ -273,6 +285,7 @@ end;
 
 function TParser.NextLength: Integer;
 begin
+  { a negative number that is not -1 is an error as well }
   Result := NextInt;
   { -1: a length above 2^31 follows }
   if Result < 0 then
@@ -283,6 +296,8 @@ function TParser.NewValue(Kind: TRKind): TRValue;
 begin
   Result := TRValue.Create;
   Result.FKind := Kind;
+  { all values belong to the file, which frees them; a value may be in several
+    places }
   if FOwner.FAllCount = Length(FOwner.FAll) then
     SetLength(FOwner.FAll, 2 * FOwner.FAllCount + 64);
   FOwner.FAll[FOwner.FAllCount] := Result;
@@ -296,6 +311,7 @@ begin
     SetLength(FRefs, 2 * FRefCount + 64);
     SetLength(FRefNames, Length(FRefs));
   end;
+  { numbered in the order of the file, from 1 }
   FRefs[FRefCount] := Value;
   FRefNames[FRefCount] := Name;
   Inc(FRefCount);
@@ -322,9 +338,11 @@ var
   Bytes: TByteArray;
   Charset: string;
 begin
+  { only a text of its own kind can stand here }
   if Flags and $FF <> 9 then
     Fail;
   Size := NextInt;
+  { the length -1 stands for NA }
   IsMissing := Size = -1;
   if IsMissing then
     Exit('');
@@ -333,6 +351,7 @@ begin
   if Size > 0 then
     Move(FData[FPos], Result[1], Size);
   Inc(FPos, Size);
+  { the marks for the character set are in the upper bits }
   Marks := (Flags shr 12) and $FFFF;
   Charset := FCharset;
   if Marks and cLatin1 <> 0 then
@@ -343,6 +362,8 @@ begin
   if Charset = '' then
     Exit;
   for I := 1 to Size do
+    { only a text that has other characters than ASCII needs to be decoded,
+      and then as a whole }
     if Result[I] >= #128 then
     begin
       Bytes := nil;
@@ -359,6 +380,8 @@ begin
 end;
 
 const
+  { the kinds of items and the flags beside them, by their numbers in the
+    format }
   cNil = 254;
   cPairs = 2;
   cHasAttributes = $200;
@@ -376,6 +399,7 @@ var
   Pairs: TRValue;
   I: Integer;
 begin
+  { a chain of names and values }
   Pairs := ReadValue;
   if Pairs.FKind = rkNull then
     Exit;
@@ -396,6 +420,7 @@ begin
   N := 0;
   repeat
     { only the first one can have attributes of the list }
+    { the attributes stand before the tag and the value }
     if Flags and cHasAttributes <> 0 then
       ReadAttributes(Result);
     Tag := '';
@@ -410,10 +435,12 @@ begin
     Result.FItemNames[N] := Tag;
     Inc(N);
     Flags := NextInt;
+  { the head that was read says whether the chain goes on }
   until Flags and $FF <> cPairs;
   if Flags and $FF <> cNil then
   begin
     { a pair may end in something else than NULL; R has no use for it }
+    { back to the head, which belongs to that item }
     Dec(FPos, 4);
     ReadItem(Unused);
   end;
@@ -421,6 +448,7 @@ begin
   SetLength(Result.FItemNames, N);
 end;
 
+{ as numbers that were turned into texts look in R }
 { as.character in R: up to 15 digits, the shorter of 100000 and 1e+05 }
 function RealToText(V: Double): string;
 var
@@ -431,6 +459,7 @@ var
 begin
   if Tables.TableIsNaN(V) then
     Exit('NaN');
+  { larger than the largest real number: infinite }
   if Abs(V) > 1.7976931348623157e308 then
     if V > 0 then
       Exit('Inf')
@@ -440,6 +469,7 @@ begin
     Exit('0');
   Settings := DefaultFormatSettings;
   Settings.DecimalSeparator := '.';
+  { 15 digits, of which those at the end that are 0 are dropped }
   Str(Abs(V):22, Text);
   { x.xxxxxxxxxxxxxxE+xxxx with 15 digits }
   Text := Trim(Text);
@@ -450,13 +480,16 @@ begin
   while (N > 1) and (Digits[N] = '0') do
     Dec(N);
   Digits := Copy(Digits, 1, N);
+  { one digit, the others behind a point }
   Science := Digits[1];
   if N > 1 then
     Science := Science + '.' + Copy(Digits, 2, N);
+  { the exponent has two digits at least }
   if Exponent < 0 then
     Science := Science + 'e-' + Format('%.2d', [-Exponent])
   else
     Science := Science + 'e+' + Format('%.2d', [Exponent]);
+  { 0.00123, 12300 or 12.34 }
   if Exponent < 0 then
     Plain := '0.' + StringOfChar('0', -Exponent - 1) + Digits
   else if N <= Exponent + 1 then
@@ -464,6 +497,7 @@ begin
   else
     Plain := Copy(Digits, 1, Exponent + 1) + '.' +
       Copy(Digits, Exponent + 2, N);
+  { the plain form unless the other one is shorter }
   Best := Plain;
   if Length(Plain) > Length(Science) then
     Best := Science;
@@ -484,25 +518,30 @@ begin
   I := NextInt;
   if I and $FF <> cPairs then
     Fail;
+  { the name of the form, such as compact_intseq }
   ReadItem(Name);
   Info := ReadItem(Unused);
   if Info.FKind <> rkList then
     Fail;
+  { what the vector is made from }
   State := ReadValue;
   Result := nil;
   if (Name = 'compact_intseq') or (Name = 'compact_realseq') then
   begin
+    { 1:10 is kept as its length, its first value and the step }
     if (State.FKind <> rkReal) or (State.Count <> 3) then
       Fail;
     for I := 0 to 2 do
       if Tables.TableIsNaN(State.Reals[I]) then
         Fail;
+    { the step is 1 or -1; other numbers are signs of a damaged file }
     if (Abs(State.Reals[1]) > 1e300) or (Abs(State.Reals[2]) > 1) or
       (State.Reals[0] < 0) or (State.Reals[0] > High(LongInt)) then
       Fail;
     N := Trunc(State.Reals[0]);
     if Name = 'compact_intseq' then
     begin
+      { the last value must be a whole number too }
       if (Abs(State.Reals[1]) > High(LongInt)) or
         (Abs(State.Reals[2]) > 1) or
         (Abs(State.Reals[1] + N * State.Reals[2]) > 4294967296.0) then
@@ -521,6 +560,7 @@ begin
         Result.Reals[I] := State.Reals[1] + I * State.Reals[2];
     end;
   end
+  { numbers that were turned into texts, but are still kept as numbers }
   else if (Name = 'deferred_string') and (State.FKind = rkList) and
     (State.Count > 0) then
   begin
@@ -539,6 +579,7 @@ begin
       else if Source.FKind = rkReal then
       begin
         { NA is the NaN with 1954 in its lower half }
+        { the lower half comes first or last, depending on the processor }
         Result.Missing[I] := PLongWord(@Source.Reals[I])
           {$IFDEF ENDIAN_BIG}[1]{$ELSE}[0]{$ENDIF} = 1954;
         Result.Missing[I] := Result.Missing[I] and
@@ -553,6 +594,7 @@ begin
     (State.Count > 0) then
   begin
     { the vector itself, with a note on whether it is sorted }
+    { the arrays are shared with the source, not copied }
     Source := State.Items[0];
     Result := NewValue(Source.FKind);
     Result.Ints := Source.Ints;
@@ -564,9 +606,11 @@ begin
   end
   else
     Error('A vector in the form ' + Name + ' cannot be read');
+  { the attributes belong to the vector as a whole }
   ReadAttributes(Result);
 end;
 
+{ compiled code has a format of its own, in which parts refer to each other }
 procedure TParser.SkipCodeItem(Kind: LongInt);
 const
   cCode = 21;
@@ -580,9 +624,11 @@ begin
         SkipCodeItem(NextInt);
     end;
     { a mark for later: it points to something that was there }
+    { the number of the part that it points to }
     243: NextInt;
     244, 6, 2, 240, 239:
     begin
+      { a part that later ones can point to: its number and its true kind }
       if Kind = 244 then
       begin
         NextInt;
@@ -592,9 +638,12 @@ begin
         ReadValue;
       { the tag, the first, the rest }
       ReadValue;
+      { such chains can be long, and a file made to do harm endless }
       Inc(FDepth);
       if FDepth > 20000 then
         Fail;
+      { the added bit says that this kind stands inside of a call, where some
+        numbers mean something else }
       SkipCodeItem(NextInt or $10000);
       SkipCodeItem(NextInt or $10000);
       Dec(FDepth);
@@ -611,6 +660,7 @@ end;
 
 procedure TParser.SkipCode;
 begin
+  { how many parts can be pointed to; the parts themselves are skipped }
   NextInt;
   SkipCodeItem(21);
 end;
@@ -623,6 +673,7 @@ var
 begin
   Symbol := '';
   Result := nil;
+  { the kind is in the lowest byte, the flags above it }
   Flags := NextInt;
   Kind := Flags and $FF;
   Inc(FDepth);
@@ -634,16 +685,20 @@ begin
     241, 242, 251, 252, 253, 250: Result := NewValue(rkOther);
     255:
     begin
+      { the number of the earlier one is in the head, or follows if it is too
+        large for that }
       N := Flags shr 8;
       if N = 0 then
         N := NextInt;
       if (N < 1) or (N > FRefCount) then
         Fail;
+      { the same object again, not a copy }
       Result := FRefs[N - 1];
       Symbol := FRefNames[N - 1];
     end;
     1:
     begin
+      { a symbol is its name; whether it is NA does not matter }
       Symbol := ReadText(NextInt, IsMissing);
       Result := NewValue(rkOther);
       AddRef(Result, Symbol);
@@ -656,6 +711,7 @@ begin
       if Flags and cHasAttributes <> 0 then
         ReadAttributes(Result);
       if Flags and cHasTag <> 0 then
+        { the tag, which no caller asks for }
         ReadValue;
       ReadValue;
       ReadValue;
@@ -664,6 +720,8 @@ begin
     4:
     begin
       Result := NewValue(rkOther);
+      { before its parts, since these may point back to the environment itself
+        }
       AddRef(Result, '');
       NextInt;
       for I := 1 to 4 do
@@ -673,6 +731,7 @@ begin
     7, 8:
     begin
       N := NextLength;
+      { only the length counts here, the name is passed over }
       Need(N);
       Inc(FPos, N);
       Result := NewValue(rkOther);
@@ -682,14 +741,18 @@ begin
       Result := NewValue(rkText);
       SetLength(Result.Texts, 1);
       Result.Texts[0] := ReadText(Flags, IsMissing);
+      { a text alone, which is missing }
       if IsMissing then
         Result.Missing := [True];
     end;
     10, 13:
     begin
       N := NextLength;
+      { checked before the room is made, so a wrong length cannot take all the
+        memory }
       Need(4 * Int64(N));
       Result := NewValue(rkInteger);
+      { logical values are stored as whole numbers: 0, 1 or NA }
       if Kind = 10 then
         Result.FKind := rkLogical;
       SetLength(Result.Ints, N);
@@ -703,6 +766,7 @@ begin
       if Kind = 15 then
       begin
         Result.FKind := rkComplex;
+        { so that twice the number still fits }
         if N > High(LongInt) div 2 then
           Fail;
         N := 2 * N;
@@ -715,6 +779,7 @@ begin
     16:
     begin
       N := NextLength;
+      { each text has at least a head and a length }
       Need(8 * Int64(N));
       Result := NewValue(rkText);
       SetLength(Result.Texts, N);
@@ -723,6 +788,7 @@ begin
         Result.Texts[I] := ReadText(NextInt, IsMissing);
         if IsMissing then
         begin
+          { the array is only made if a text is missing }
           if Result.Missing = nil then
             SetLength(Result.Missing, N);
           Result.Missing[I] := True;
@@ -732,6 +798,7 @@ begin
     19, 20:
     begin
       N := NextLength;
+      { each item has at least a head }
       Need(4 * Int64(N));
       Result := NewValue(rkList);
       SetLength(Result.Items, N);
@@ -747,6 +814,8 @@ begin
     begin
       Result := NewValue(rkOther);
       AddRef(Result, '');
+      { a pointer from outside has a protected value and a tag, a weak
+        reference has nothing here }
       if Kind = 22 then
       begin
         ReadValue;
@@ -769,6 +838,7 @@ begin
     247, 248, 249:
     begin
       Result := NewValue(rkOther);
+      { always 0 in the files that R writes }
       if NextInt <> 0 then
         Fail;
       for I := 1 to NextLength do
@@ -778,6 +848,7 @@ begin
   else
     Fail;
   end;
+  { these kinds have their attributes behind the data }
   if (Kind in [10, 13..16, 19..25]) and (Flags and cHasAttributes <> 0) then
     ReadAttributes(Result);
   Dec(FDepth);
@@ -791,8 +862,10 @@ end;
 
 function Unpacked(const Data: TByteArray): TByteArray;
 begin
+  { a file that is not packed stays as it is }
   Result := Data;
   try
+    { recognised by the first bytes, whatever the name of the file is }
     if StartsWith(Data, #$1F#$8B) then
       Result := GzipX.GzipDecompressBytes(Data)
     else if StartsWith(Data, 'BZh') then
@@ -812,12 +885,14 @@ var
   Top: TRValue;
 begin
   FData := Data;
+  { save() writes a line in front, saveRDS() does not }
   Workspace := StartsWith(FData, 'RDX2'#10) or StartsWith(FData, 'RDX3'#10);
   if Workspace then
     FPos := 5
   else if StartsWith(FData, 'RDA') or StartsWith(FData, 'RDB') then
     Error('Only the binary format of R that save() uses can be read');
   Need(2);
+  { A is the text form and B the binary form of one kind of processor }
   if (FData[FPos] in [Ord('A'), Ord('B')]) and (FData[FPos + 1] = 10) then
     Error('Only the binary format of R that saveRDS() uses can be read');
   if (FData[FPos] <> Ord('X')) or (FData[FPos + 1] <> 10) then
@@ -830,6 +905,7 @@ begin
   { the R that wrote it, the oldest that can read it }
   NextInt;
   NextInt;
+  { version 3 names the character set of the texts without a mark }
   if Version = 3 then
   begin
     N := NextLength;
@@ -838,6 +914,7 @@ begin
     if N > 0 then
       Move(FData[FPos], FCharset[1], N);
     Inc(FPos, N);
+    { the second one is plain ASCII, which needs no change }
     if SameText(FCharset, 'UTF-8') or SameText(FCharset, 'ANSI_X3.4-1968')
       then
       FCharset := '';
@@ -845,15 +922,18 @@ begin
   Top := ReadValue;
   if Workspace then
   begin
+    { save() without any object }
     if Top.FKind = rkNull then
       Exit;
     if Top.FKind <> rkList then
       Fail;
+    { the names of the chain are those of the objects }
     FOwner.FNames := Top.FItemNames;
     SetLength(FOwner.FValues, Length(Top.Items));
     for N := 0 to High(Top.Items) do
       FOwner.FValues[N] := Top.Items[N];
   end
+  { saveRDS() stores one object without a name }
   else
   begin
     SetLength(FOwner.FNames, 1);
@@ -902,6 +982,7 @@ destructor TRFile.Destroy;
 var
   I: Integer;
 begin
+  { only here: values refer to each other, but do not own each other }
   for I := 0 to FAllCount - 1 do
     FAll[I].Free;
   inherited Destroy;
@@ -943,6 +1024,7 @@ var
   Units: TRValue;
 begin
   Units := Value.Attribute('units');
+  { seconds, if there is no unit }
   Result := 1e6;
   if (Units = nil) or (Units.Count <> 1) then
     Exit;
@@ -958,6 +1040,7 @@ function NumberAt(Value: TRValue; Index: Integer): Double;
 begin
   if Value.FKind = rkReal then
     Result := Value.Reals[Index]
+  { whole numbers have a value of their own for NA }
   else if Value.Ints[Index] = cRMissing then
     Result := Tables.TableNaN
   else
@@ -975,8 +1058,10 @@ var
 begin
   Result := Default(TTableColumn);
   Result.Name := Name;
+  { a list inside of a data frame has no counterpart }
   if not (Value.FKind in [rkLogical, rkInteger, rkReal, rkText]) then
     Error('The column ' + Name + ' is not a vector that a table can hold');
+  { a column that is shorter than the table }
   if (First < 0) or (First + Int64(Count) > Value.Count) then
     Error(cBadFile);
   if Value.FKind = rkText then
@@ -994,6 +1079,7 @@ begin
     Exit;
   end;
 
+  { a factor: numbers from 1 on that point to the levels }
   Levels := Value.Attribute('levels');
   if (Value.FKind = rkInteger) and (Levels <> nil) and Value.IsA('factor')
     then
@@ -1005,23 +1091,28 @@ begin
     for I := 0 to Count - 1 do
       if Value.Ints[First + I] = cRMissing then
         Result.Ints[I] := cTableMissing
+      { a number without a level }
       else if (Value.Ints[First + I] < 1) or
         (Value.Ints[First + I] > Length(Result.Categories)) then
         Error(cBadFile)
       else
+        { categories count from 0 }
         Result.Ints[I] := Value.Ints[First + I] - 1;
     Exit;
   end;
 
+  { above 0: a time, with so many microseconds in one unit }
   Scale := 0;
   if Value.IsA('Date') then
   begin
     Result.Kind := tckDate;
+    { days since 1970 }
     Scale := cDay;
   end
   else if Value.IsA('POSIXct') then
   begin
     Result.Kind := tckDate;
+    { seconds since 1970 }
     Scale := 1e6;
   end
   else if Value.IsA('difftime') then
@@ -1043,7 +1134,10 @@ begin
       { a date is a whole day }
       if (Scale = cDay) and (Result.Kind = tckDate) and
         (Abs(V) < 1e15) then
+        { rounded down, also before 1970 }
         V := Int(V) - Ord((V < 0) and (Frac(V) <> 0));
+      { beyond the range that a table can hold, which includes infinite times
+        }
       if Abs(V) > 9.2e18 / Scale then
         Result.Ints[I] := cTableMissing
       else
@@ -1052,11 +1146,13 @@ begin
     Exit;
   end;
 
+  { integer64 is a class whose numbers only look like real ones }
   if (Value.FKind = rkReal) and not Value.IsA('integer64') then
   begin
     Result.Kind := tckFloat;
     SetLength(Result.Data, Count);
     for I := 0 to Count - 1 do
+      { NA and NaN become the one missing value of a table }
       if Tables.TableIsNaN(Value.Reals[First + I]) then
         Result.Data[I] := Tables.TableNaN
       else
@@ -1074,6 +1170,7 @@ begin
       Bits := 0;
       Move(Value.Reals[First + I], Bits, 8);
       Result.Ints[I] := Bits;
+      { the missing value of that class }
       if Bits = Low(Int64) then
         Result.Ints[I] := cTableMissing;
     end
@@ -1108,10 +1205,13 @@ begin
   if (Value.FKind = rkList) and Value.IsA('data.frame') then
   begin
     Titles := Value.Names;
+    { every column of a data frame has a name }
     if Length(Titles) <> Length(Value.Items) then
       Error(cBadFile);
     RowCount := 0;
     if Value.Items <> nil then
+      { the length of the first column, or the number of names when there are
+        no columns }
       RowCount := Value.Items[0].Count
     else
     begin
@@ -1122,9 +1222,11 @@ begin
     SetLength(Result.Columns, Length(Titles));
     for I := 0 to High(Titles) do
     begin
+      { a matrix as a column }
       if Value.Items[I].Attribute('dim') <> nil then
         Error('The column ' + Titles[I] +
           ' is not a vector that a table can hold');
+      { other kinds get their own message from ColumnOf }
       if Value.Items[I].Count <> RowCount then
         if Value.Items[I].FKind in [rkLogical, rkInteger, rkReal, rkText]
           then
@@ -1135,6 +1237,7 @@ begin
     Exit;
   end;
 
+  { a matrix is one vector with two lengths }
   Sides := Value.Attribute('dim');
   if (Sides <> nil) and (Sides.FKind = rkInteger) and (Sides.Count = 2) then
   begin
@@ -1147,9 +1250,11 @@ begin
     SetLength(Result.Columns, N);
     for I := 0 to N - 1 do
     begin
+      { without names the columns are numbered from 0 }
       Title := IntToStr(I);
       if I < Length(Titles) then
         Title := Titles[I];
+      { the columns lie one after the other in the vector }
       Result.Columns[I] := ColumnOf(Value, Title, I * RowCount, RowCount);
     end;
     Result.RowCount := RowCount;
@@ -1172,10 +1277,12 @@ begin
   if Value.IsA('data.frame') then
   begin
     Rows := Value.Attribute('row.names');
+    { numbers in place of names are not worth keeping }
     if (Rows <> nil) and (Rows.FKind = rkText) then
       Result := Rows.Texts;
   end
   else if Value.Attribute('dim') <> nil then
+    { a matrix: the names along its first side }
     Result := SideNames(Value, 0)
   else if Value.FKind <> rkList then
     Result := Value.Names;
@@ -1188,6 +1295,7 @@ var
 begin
   Source := TRFile.Create(FileName);
   try
+    { without a name, the first object that can be a table }
     if Name <> '' then
       Exit(ToTable(Source.Find(Name)));
     for I := 0 to Source.Count - 1 do
@@ -1223,10 +1331,12 @@ type
   end;
 
 const
+  { the flag for a value with a class }
   cIsObject = $100;
 
 procedure TWriter.Reserve(Count: Int64);
 begin
+  { twice the room, so that adding small pieces stays quick }
   if FSize + Count > Length(FData) then
     SetLength(FData, 2 * (FSize + Count) + 1024);
 end;
@@ -1236,6 +1346,7 @@ var
   Bits: LongWord;
 begin
   Reserve(4);
+  { the higher byte first, whatever the processor does }
   Bits := NtoBE(LongWord(V));
   Move(Bits, FData[FSize], 4);
   Inc(FSize, 4);
@@ -1248,6 +1359,7 @@ begin
   Reserve(8);
   if Tables.TableIsNaN(V) then
     { NA }
+    { the pattern of bits that R knows as NA, among all those that are NaN }
     Bits := QWord($7FF00000000007A2)
   else
   begin
@@ -1265,6 +1377,7 @@ var
   Marks: LongInt;
 begin
   { ASCII or UTF-8 }
+  { the bits that say in which character set the text is }
   Marks := 64;
   for I := 1 to Length(S) do
     if S[I] >= #128 then
@@ -1281,6 +1394,7 @@ procedure TWriter.PutTexts(const S: array of string);
 var
   I: Integer;
 begin
+  { a vector of texts is only a list of single ones }
   PutInt(16);
   PutInt(Length(S));
   for I := 0 to High(S) do
@@ -1291,6 +1405,7 @@ procedure TWriter.PutSymbol(const Name: string);
 var
   I: Integer;
 begin
+  { a symbol that was written before is only pointed to, by its number }
   for I := 0 to High(FSymbols) do
     if FSymbols[I] = Name then
     begin
@@ -1315,6 +1430,7 @@ begin
   FData[FSize] := Ord('X');
   FData[FSize + 1] := 10;
   Inc(FSize, 2);
+  { version 2, which older versions of R read as well }
   PutInt(2);
   { as if by R 4.3.0, for R 2.3.0 and later }
   PutInt($040300);
@@ -1331,6 +1447,7 @@ begin
   case C.Kind of
     tckFloat:
     begin
+      { the kind, the length, the values }
       PutInt(14);
       PutInt(Count);
       for I := 0 to Count - 1 do
@@ -1341,6 +1458,7 @@ begin
       PutInt(16);
       PutInt(Count);
       for I := 0 to Count - 1 do
+        { NA is a text with the length -1 }
         if (I < Length(C.Null)) and C.Null[I] then
         begin
           PutInt(9);
@@ -1357,6 +1475,7 @@ begin
         if C.Ints[I] = cTableMissing then
           PutInt(cRMissing)
         else
+          { exactly 0 or 1 }
           PutInt(Ord(C.Ints[I] <> 0));
     end;
     tckInt:
@@ -1391,7 +1510,9 @@ begin
         if C.Ints[I] = cTableMissing then
           PutInt(cRMissing)
         else
+          { R counts the levels from 1 }
           PutInt(C.Ints[I] + 1);
+      { attributes follow the values, as a chain that ends in NULL }
       PutPair('levels');
       PutTexts(C.Categories);
       PutPair('class');
@@ -1406,6 +1527,7 @@ begin
       { only days: Date }
       Whole := C.Kind = tckDate;
       for I := 0 to Count - 1 do
+        { one time that is not midnight makes them all times }
         if (C.Ints[I] <> cTableMissing) and (C.Ints[I] mod cDay <> 0) then
           Whole := False;
       PutInt(14 or cWithClass);
@@ -1414,6 +1536,7 @@ begin
         if C.Ints[I] = cTableMissing then
           PutReal(Tables.TableNaN)
         else if Whole then
+          { a whole division, so a date has no fraction }
           PutReal(C.Ints[I] div cDay)
         else
           PutReal(C.Ints[I] / 1e6);
@@ -1423,6 +1546,7 @@ begin
       else if C.Kind = tckDate then
       begin
         PutTexts(['POSIXct', 'POSIXt']);
+        { without a time zone R would show the time of its own place }
         PutPair('tzone');
         PutTexts(['UTC']);
       end
@@ -1441,6 +1565,7 @@ procedure TWriter.PutTable(const T: TTable);
 var
   I: Integer;
 begin
+  { a data frame is a list of columns with the class data.frame }
   PutInt(19 or cIsObject or cHasAttributes);
   PutInt(Length(T.Columns));
   for I := 0 to High(T.Columns) do
@@ -1453,6 +1578,8 @@ begin
   PutPair('row.names');
   PutInt(13);
   PutInt(2);
+  { NA and the negative number of rows: the short form for the numbers from 1
+    to that }
   PutInt(cRMissing);
   PutInt(-T.RowCount);
   PutInt(cNil);
@@ -1460,6 +1587,7 @@ end;
 
 function TWriter.Take(Packed_: Boolean): TByteArray;
 begin
+  { the room that was not used is cut off }
   SetLength(FData, FSize);
   if Packed_ then
     Result := GzipX.GzipCompressBytes(FData)
@@ -1502,6 +1630,7 @@ end;
 procedure WriteRData(const T: array of TTable; const Names: array of string;
   const FileName: string; Packed_: Boolean);
 const
+  { only save() writes this line }
   cMagic: string = 'RDX2'#10;
 var
   Writer: TWriter;
@@ -1515,6 +1644,7 @@ begin
     Move(cMagic[1], Writer.FData[0], 5);
     Writer.FSize := 5;
     Writer.PutHead;
+    { the objects form one chain, with their names as tags }
     for I := 0 to High(T) do
     begin
       Writer.PutPair(Names[I]);
