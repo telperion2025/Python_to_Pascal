@@ -6,7 +6,8 @@ program test_StatsChecks;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, PyTypes, Json, StatsModels, StatsChecks, TestKit;
+  SysUtils, PyTypes, Json, StatsModels, StatsChecks, Charts, StatsCharts,
+  TestKit;
 
 function Numbers(const Text: string): TDoubleArray;
 var
@@ -114,9 +115,49 @@ begin
     'no distance');
 end;
 
+function CountOf(const Part, Text: string): Integer;
+begin
+  Result := Length(Text.Split([Part])) - 1;
+end;
+
+procedure TestPictures;
+var
+  Matrix: TStatsMatrix;
+  Y: TDoubleArray;
+  Names: TStringArray;
+  I: Integer;
+  P: TPicture;
+begin
+  P := StatsCharts.QuantilePlot('Sample', Numbers('3 1 4 1 5 9 2 6'));
+  TestKit.CheckInt(CountOf('<circle', P.Svg), 8, 'a point for each value');
+  TestKit.CheckInt(CountOf('class="line', P.Svg), 1, 'the line');
+  Matrix := nil;
+  Y := nil;
+  Names := nil;
+  SetLength(Matrix, 2, 20);
+  SetLength(Y, 20);
+  SetLength(Names, 20);
+  for I := 0 to 19 do
+  begin
+    Matrix[0][I] := 1;
+    Matrix[1][I] := I;
+    Y[I] := 3 * I + I mod 3;
+    Names[I] := 'row ' + IntToStr(I);
+  end;
+  Y[10] := 60;
+  Matrix[1][19] := 60;
+  P := StatsCharts.InfluencePlot('', StatsModels.Ols(Y, Matrix), Matrix,
+    Names);
+  TestKit.CheckInt(CountOf('<circle', P.Svg), 20, 'a circle for each row');
+  { row 19 lies far away, row 10 is forecast badly }
+  TestKit.Check(Pos('>row 19</text>', P.Svg) > 0, 'the row far away');
+  TestKit.CheckInt(CountOf('class="tag', P.Svg), 2, 'two labels');
+end;
+
 begin
   AllGoldens;
   TestSpecial;
+  TestPictures;
   if TestKit.TestFinish <> 0 then
     Halt(1);
 end.

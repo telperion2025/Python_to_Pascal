@@ -313,6 +313,7 @@ Repo units that are not ports of a stdlib module.
 | Neighbors | usable | nearest rows: search, regression, classes, outliers, filling gaps |
 | DataPrep | usable | steps that make a table ready for a model: columns, categories, bins, scales, gaps, pipelines |
 | StatsChecks | usable | Shapiro-Wilk test, quantile plots, influence of rows on a regression |
+| StatsCharts | usable | quantile and influence plots |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |

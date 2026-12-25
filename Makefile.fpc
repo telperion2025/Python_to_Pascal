@@ -222,6 +222,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Stat/Stat \
     units/fpc/StatFiles/StatFiles \
     units/fpc/Statistics/Statistics \
+    units/fpc/StatsModels/StatsCharts \
     units/fpc/StatsModels/StatsChecks \
     units/fpc/StatsModels/StatsModels \
     units/fpc/StatsModels/StatsTime \
