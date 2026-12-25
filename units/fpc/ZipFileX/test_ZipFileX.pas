@@ -9,10 +9,11 @@ program test_ZipFileX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, ZipFileX, md5, Codecs, Lzma
+  SysUtils, Classes, PyTypes, TestKit, Bz2X, ZipFileX, md5, Codecs, Lzma
   {$IFDEF UNIX}, BaseUnix{$ENDIF};
 
 {$I zipfile_goldens.inc}
+{$I zipfile_bz2_goldens.inc}
 
 function StrBytes(const S: string): TByteArray;
 var
@@ -553,45 +554,60 @@ begin
     raise Exception.Create('unknown op ' + K);
 end;
 
-procedure TestGoldens;
+procedure RunGolden(const Name, OpsText, Expected: string);
 var
-  C, J: Integer;
+  J: Integer;
   Ops, Exp, Got: TStringArray;
   S: TZSession;
-  OpsStr: string;
+begin
+  Ops := ZSplit(OpsText, #2);
+  Exp := ZSplit(Expected, #2);
+  Got := nil;
+  SetLength(Got, Length(Ops));
+  S := TZSession.Create;
+  try
+    for J := 0 to High(Ops) do
+      Got[J] := S.Run(ZSplit(Ops[J], #1));
+  finally
+    S.Free;
+  end;
+  for J := 0 to High(Ops) do
+    if (J > High(Exp)) or (Got[J] <> Exp[J]) then
+    begin
+      Check(False, Format('%s op %d [%s]: expected [%s], got [%s]',
+        [Name, J, Copy(StringReplace(Ops[J], #1, ' ', [rfReplaceAll]), 1, 120),
+         Copy(Exp[J], 1, 400), Copy(Got[J], 1, 400)]));
+      Break;
+    end
+    else if J = High(Ops) then
+      Check(True, '');
+end;
+
+procedure TestGoldens;
+var
+  C: Integer;
 begin
   for C := 0 to ZfGoldenCount - 1 do
   begin
     if (GetEnvironmentVariable('ZCASE') <> '') and
       (IntToStr(C) <> GetEnvironmentVariable('ZCASE')) then
       Continue;
-    OpsStr := ZfGoldenOps[C];
     {$IFNDEF UNIX}
     if ZfGoldenPosixOnly[C] then
       Continue;   { recorded on a POSIX host; see the generator }
     {$ENDIF}
-    Ops := ZSplit(OpsStr, #2);
-    Exp := ZSplit(ZfGoldenExpected[C], #2);
-    Got := nil;
-    SetLength(Got, Length(Ops));
-    S := TZSession.Create;
-    try
-      for J := 0 to High(Ops) do
-        Got[J] := S.Run(ZSplit(Ops[J], #1));
-    finally
-      S.Free;
-    end;
-    for J := 0 to High(Ops) do
-      if (J > High(Exp)) or (Got[J] <> Exp[J]) then
-      begin
-        Check(False, Format('golden %d op %d [%s]: expected [%s], got [%s]',
-          [C, J, Copy(StringReplace(Ops[J], #1, ' ', [rfReplaceAll]), 1, 120),
-           Copy(Exp[J], 1, 400), Copy(Got[J], 1, 400)]));
-        Break;
-      end
-      else if J = High(Ops) then
-        Check(True, '');
+    RunGolden(Format('golden %d', [C]), ZfGoldenOps[C], ZfGoldenExpected[C]);
   end;
+  if Bz2X.Bz2Available then
+    for C := 0 to ZfBz2GoldenCount - 1 do
+    begin
+      {$IFNDEF UNIX}
+      if ZfBz2GoldenPosixOnly[C] then
+        Continue;
+      {$ENDIF}
+      RunGolden(Format('bz2 golden %d', [C]), ZfBz2GoldenOps[C],
+        ZfBz2GoldenExpected[C]);
+    end;
 end;
 
 var

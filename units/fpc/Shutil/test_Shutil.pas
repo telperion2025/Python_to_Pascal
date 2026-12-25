@@ -10,11 +10,12 @@ program test_Shutil;
 
 uses
   SysUtils, Classes, StrUtils, PyTypes, TestKit, PathLib, Shutil, md5,
-  OsPath, TarFileX, ZipFileX
+  OsPath, TarFileX, ZipFileX, Bz2X
   {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
 
 {$IFDEF UNIX}
 {$I shutil_goldens.inc}
+{$I shutil_bz2_goldens.inc}
 {$ENDIF}
 
 { ---- CPython goldens (src/shutil_goldens.py) ----
@@ -565,6 +566,7 @@ begin
   if Fmt = 'zip' then Result := '.zip'
   else if Fmt = 'tar' then Result := '.tar'
   else if Fmt = 'gztar' then Result := '.tar.gz'
+  else if Fmt = 'bztar' then Result := '.tar.bz2'
   else if Fmt = 'xztar' then Result := '.tar.xz'
   else Result := '';
 end;
@@ -781,11 +783,53 @@ begin
   raise Exception.Create('unknown op ' + K);
 end;
 
-procedure TestGoldens;
+procedure RunGolden(const Name, OpsText, Expected: string; Tty: Boolean);
 var
-  C, J: Integer;
+  J: Integer;
   Ops, Exp, Got: TStringArray;
   S: TSSession;
+begin
+  Ops := SSplit(OpsText, #2);
+  Exp := SSplit(Expected, #2);
+  Got := nil;
+  SetLength(Got, Length(Ops));
+  S := TSSession.Create;
+  try
+    for J := 0 to High(Ops) do
+      Got[J] := S.Run(SSplit(Ops[J], #1));
+  finally
+    S.Free;
+  end;
+  { a fresh registry for the next case, as importlib.reload does }
+  ResetShutilRegistries;
+  for J := 0 to High(Ops) do
+    if (J > High(Exp)) or ((Got[J] <> Exp[J]) and not (Tty and
+      (System.Copy(Ops[J], 1, 8) = 'termsize'))) then
+    begin
+      Check(False, Format('%s op %d [%s]: expected [%s], got [%s]',
+        [Name, J, System.Copy(StringReplace(Ops[J], #1, ' ', [rfReplaceAll]),
+        1, 160), System.Copy(Exp[J], 1, 700), System.Copy(Got[J], 1, 700)]));
+      Break;
+    end
+    else if J = High(Ops) then
+      Check(True, '');
+end;
+
+{ The result of case C: with libbz2 some cases come out differently }
+function ExpectedResult(C: Integer): string;
+var
+  I: Integer;
+begin
+  Result := ShGoldenExpected[C];
+  if Bz2X.Bz2Available then
+    for I := 0 to ShBz2ChangedCount - 1 do
+      if ShBz2ChangedCase[I] = C then
+        Exit(ShBz2ChangedExpected[I]);
+end;
+
+procedure TestGoldens;
+var
+  C: Integer;
   Cwd: string;
   Tty: Boolean;
 begin
@@ -801,31 +845,13 @@ begin
     if (GetEnvironmentVariable('SCASE') <> '') and
       (IntToStr(C) <> GetEnvironmentVariable('SCASE')) then
       Continue;
-    Ops := SSplit(ShGoldenOps[C], #2);
-    Exp := SSplit(ShGoldenExpected[C], #2);
-    Got := nil;
-    SetLength(Got, Length(Ops));
-    S := TSSession.Create;
-    try
-      for J := 0 to High(Ops) do
-        Got[J] := S.Run(SSplit(Ops[J], #1));
-    finally
-      S.Free;
-    end;
-    { a fresh registry for the next case, as importlib.reload does }
-    ResetShutilRegistries;
-    for J := 0 to High(Ops) do
-      if (J > High(Exp)) or ((Got[J] <> Exp[J]) and not (Tty and
-        (System.Copy(Ops[J], 1, 8) = 'termsize'))) then
-      begin
-        Check(False, Format('golden %d op %d [%s]: expected [%s], got [%s]',
-          [C, J, System.Copy(StringReplace(Ops[J], #1, ' ', [rfReplaceAll]),
-          1, 160), System.Copy(Exp[J], 1, 700), System.Copy(Got[J], 1, 700)]));
-        Break;
-      end
-      else if J = High(Ops) then
-        Check(True, '');
+    RunGolden(Format('golden %d', [C]), ShGoldenOps[C], ExpectedResult(C),
+      Tty);
   end;
+  if Bz2X.Bz2Available then
+    for C := 0 to ShBz2GoldenCount - 1 do
+      RunGolden(Format('bz2 golden %d', [C]), ShBz2GoldenOps[C],
+        ShBz2GoldenExpected[C], Tty);
   fpChdir(Cwd);
   SRemoveTree(SROOT);
 end;

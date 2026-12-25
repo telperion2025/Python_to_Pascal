@@ -337,6 +337,9 @@ begin
     FStream.NextOut := @Result[Used];
     FStream.AvailOut := Length(Result) - Used;
     Code := DecompressStep(FStream);
+    { The input of a failed step is not used again }
+    if Code < 0 then
+      FPending := nil;
     CheckCode(Code);
     Used := Length(Result) - Integer(FStream.AvailOut);
     if (FStream.AvailIn = 0) and (FStream.AvailOut > 0) then
