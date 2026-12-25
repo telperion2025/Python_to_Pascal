@@ -1,0 +1,254 @@
+program test_Bz2X;
+
+{ Compressed bytes are those of CPython 3.12's bz2.compress. }
+
+{$mode objfpc}{$H+}
+{$MINFPCONSTPREC 64}
+
+uses
+  SysUtils, StrUtils, Classes, PyTypes, PyErrors, TestKit, Bz2X;
+
+function Bytes(const S: string): TByteArray;
+begin
+  Result := nil;
+  SetLength(Result, Length(S));
+  if S <> '' then
+    Move(S[1], Result[0], Length(S));
+end;
+
+function Text(const B: TByteArray): string;
+begin
+  Result := '';
+  if B <> nil then
+    SetString(Result, PChar(@B[0]), Length(B));
+end;
+
+function Hex(const B: TByteArray): string;
+var
+  V: Byte;
+begin
+  Result := '';
+  for V in B do
+    Result := Result + LowerCase(HexStr(V, 2));
+end;
+
+{ About 400 kB that do not compress away }
+function BigText: string;
+var
+  I: Integer;
+  X: UInt32;
+begin
+  Result := '';
+  X := 12345;
+  for I := 1 to 30000 do
+  begin
+    X := UInt32((UInt64(X) * 1103515245 + 12345) and $7FFFFFFF);
+    Result := Result + IntToStr(X) + ' line'#10;
+  end;
+end;
+
+procedure TestOneShot;
+var
+  Big, Raised: string;
+  Data: TByteArray;
+begin
+  CheckStr('425a6839314159265359fcd04cd400000219804000100012448010200031' +
+    '0c08200f283668c3e2ee48a70a121f9a099a80',
+    Hex(Bz2X.Bz2Compress(Bytes('hello bz2'))), 'compress 9 bytes');
+  CheckStr('425a683917724538509000000000',
+    Hex(Bz2X.Bz2Compress(nil)), 'compress 0 bytes');
+  CheckStr('425a683131415926535995d0446b0001f381003800200030cc09aa69aa41' +
+    'd520d520f17724538509095d0446b0',
+    Hex(Bz2X.Bz2Compress(Bytes(DupeString('abc', 1000)), 1)), 'compress 3000 bytes');
+  Big := BigText;
+  Data := Bz2X.Bz2Compress(Bytes(Big), 1);
+  Check(Length(Data) < Length(Big) div 2, 'the text is compressed');
+  Check(Text(Bz2X.Bz2Decompress(Data)) = Big, 'round trip');
+  Data := Concat(Bz2X.Bz2Compress(Bytes('one ')),
+    Bz2X.Bz2Compress(Bytes('two')));
+  CheckStr('one two', Text(Bz2X.Bz2Decompress(Data)), 'two streams');
+  CheckStr('one two', Text(Bz2X.Bz2Decompress(
+    Concat(Data, Bytes('garbage')))), 'trailing garbage is ignored');
+
+  Raised := '';
+  try
+    Bz2X.Bz2Decompress(Bytes('not bzip2 data'));
+  except
+    on E: EPyOSError do
+      Raised := E.Message;
+  end;
+  CheckStr('Invalid data stream', Raised, 'invalid data');
+  Raised := '';
+  try
+    Bz2X.Bz2Decompress(Copy(Data, 0, 20));
+  except
+    on E: EPyValueError do
+      Raised := E.Message;
+  end;
+  CheckStr('Compressed data ended before the end-of-stream marker was ' +
+    'reached', Raised, 'cut data');
+  Raised := '';
+  try
+    Bz2X.Bz2Compress(nil, 10);
+  except
+    on E: EPyValueError do
+      Raised := E.Message;
+  end;
+  CheckStr('compresslevel must be between 1 and 9', Raised, 'level');
+end;
+
+procedure TestIncremental;
+var
+  C: TBz2Compressor;
+  D: TBz2Decompressor;
+  Data, Part: TByteArray;
+  Big, Back, Raised: string;
+  I: Integer;
+begin
+  Big := BigText;
+  C := TBz2Compressor.Create;
+  Data := nil;
+  I := 1;
+  while I <= Length(Big) do
+  begin
+    Data := Concat(Data, C.Compress(Bytes(Copy(Big, I, 50000))));
+    Inc(I, 50000);
+  end;
+  Data := Concat(Data, C.Flush);
+  Raised := '';
+  try
+    C.Compress(nil);
+  except
+    on E: EPyValueError do
+      Raised := E.Message;
+  end;
+  CheckStr('Compressor has been flushed', Raised, 'flushed');
+  C.Free;
+  CheckStr(Hex(Bz2X.Bz2Compress(Bytes(Big))), Hex(Data), 'in pieces');
+
+  D := TBz2Decompressor.Create;
+  Back := '';
+  Part := D.Decompress(Concat(Data, Bytes('more')), 1000);
+  CheckInt(1000, Length(Part), 'max length');
+  Check(not D.NeedsInput, 'more output is waiting');
+  repeat
+    Back := Back + Text(Part);
+    if D.Eof then
+      Break;
+    Part := D.Decompress(nil, 100000);
+  until False;
+  Check(Back = Big, 'decompressed in pieces');
+  CheckStr('more', Text(D.UnusedData), 'unused data');
+  Raised := '';
+  try
+    D.Decompress(nil);
+  except
+    on E: EPyEOFError do
+      Raised := E.Message;
+  end;
+  CheckStr('End of stream already reached', Raised, 'after the end');
+  D.Free;
+end;
+
+procedure TestFiles;
+var
+  FileName, Raised, Big: string;
+  F: TBz2File;
+  M: TMemoryStream;
+begin
+  FileName := GetTempFileName(GetTempDir(False), 'bz2x');
+  DeleteFile(FileName);
+  F := TBz2File.Create(FileName, 'w');
+  CheckInt(6, F.Write(Bytes('first'#10)), 'bytes written');
+  F.WriteText('second'#10);
+  CheckInt(13, F.Tell, 'tell');
+  F.Free;
+  F := TBz2File.Create(FileName, 'ab');
+  F.WriteText('third');
+  F.Free;
+  F := TBz2File.Create(FileName);
+  CheckStr('first'#10, F.ReadLine, 'line 1');
+  CheckStr('sec', Text(F.Read(3)), 'part of line 2');
+  CheckInt(9, F.Tell, 'tell in reading');
+  CheckStr('ond'#10, F.ReadLine, 'rest of line 2');
+  CheckStr('third', F.ReadLine, 'the appended stream');
+  CheckStr('', F.ReadLine, 'end');
+  CheckInt(6, F.Seek(6), 'seek back');
+  CheckStr('second'#10'third', F.ReadText, 'after the seek');
+  CheckInt(16, F.Seek(-2, 2), 'seek from the end');
+  CheckStr('rd', Text(F.Peek), 'peek');
+  CheckStr('rd', F.ReadText, 'peek reads nothing');
+  Raised := '';
+  try
+    F.WriteText('x');
+  except
+    on E: EPyUnsupportedOperation do
+      Raised := E.Message;
+  end;
+  CheckStr('File not open for writing', Raised, 'write while reading');
+  F.Close;
+  Raised := '';
+  try
+    F.ReadText;
+  except
+    on E: EPyValueError do
+      Raised := E.Message;
+  end;
+  CheckStr('I/O operation on closed file', Raised, 'closed');
+  F.Free;
+  Raised := '';
+  try
+    TBz2File.Create(FileName, 'x').Free;
+  except
+    on E: EPyFileExistsError do
+      Raised := 'exists';
+  end;
+  CheckStr('exists', Raised, 'mode x');
+  DeleteFile(FileName);
+  Raised := '';
+  try
+    TBz2File.Create(FileName).Free;
+  except
+    on E: EPyFileNotFoundError do
+      Raised := 'missing';
+  end;
+  CheckStr('missing', Raised, 'no such file');
+
+  M := TMemoryStream.Create;
+  Big := BigText;
+  F := TBz2File.CreateFromStream(M, 'w', 5);
+  F.WriteText(Big);
+  F.Free;
+  M.Position := 0;
+  F := TBz2File.CreateFromStream(M);
+  Check(F.ReadText = Big, 'a large file');
+  F.Free;
+  { A file cut short }
+  M.Size := M.Size - 20;
+  M.Position := 0;
+  F := TBz2File.CreateFromStream(M);
+  Raised := '';
+  try
+    F.ReadText;
+  except
+    on E: EPyEOFError do
+      Raised := E.Message;
+  end;
+  CheckStr('Compressed file ended before the end-of-stream marker was ' +
+    'reached', Raised, 'cut file');
+  F.Free;
+  M.Free;
+end;
+
+begin
+  if Bz2X.Bz2Available then
+  begin
+    TestOneShot;
+    TestIncremental;
+    TestFiles;
+  end
+  else
+    WriteLn('libbz2 is not installed: nothing to test');
+  if TestFinish <> 0 then
+    Halt(1);
+end.
