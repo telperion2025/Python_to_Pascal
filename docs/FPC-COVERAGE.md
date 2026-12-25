@@ -276,6 +276,7 @@ Repo units that are not ports of a stdlib module.
 | Cryptography | usable | encryption, signatures, keys and key derivation over OpenSSL in the shape of Python's cryptography package, with Fernet, checked against cryptography and pycryptodome |
 | Ssh | usable | SSH client and server in the shape of paramiko, with keys, known_hosts, SFTP and an audit of a server's algorithms, tried against OpenSSH and paramiko |
 | Asn1 | usable | ASN.1 values in BER and DER: encoder and reader |
+| Portfolio | usable | portfolios of many assets: a simulated account with orders, commissions and slippage, the calendar of the New York exchange, momentum and mean reversion factors, evaluation of factors, principal components and hedging, exposure, turnover, sectors and round trips, checked against Zipline, Alphalens, Pyfolio and scikit-learn |
 | OnnxRuntime | experimental | binding to ONNX Runtime 1.20 C API; 17 checks |
 | MachineX | experimental | simulated MicroPython machine HAL |
 | HarnessX | experimental | telnet harness session layer |
