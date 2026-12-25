@@ -271,6 +271,7 @@ Repo units that are not ports of a stdlib module.
 | Tables | usable | pandas-shaped tables: missing values, merge, group-by, reshape, statistics, time series, CSV, text and dates (own design without a row index, checked against pandas) |
 | StatsModels | usable | regression, rolling regression, statistical tests, seasonal decomposition (STL, MSTL), LOWESS, autocorrelation, tests for unit root and stationarity and Box-Cox, checked against statsmodels and SciPy |
 | Forecast | usable | forecasts: exponential smoothing with AutoETS, ARIMA with AutoARIMA, naive ones, for a series or each series of a table, checked against statsforecast and statsmodels |
+| MachineLearning | usable | learning from features: linear models, decision trees, random and isolation forests, gradient boosting (LightGBM), NGBoost, scaling and encoding, cross-validation, search for settings, feature importance and SHAP, k-means and t-SNE, checked against scikit-learn, LightGBM, NGBoost, Optuna and shap |
 | Indicators | usable | technical indicators of prices: moving averages, RSI, MACD, Bollinger bands, stochastic oscillator, ATR, ADX, SuperTrend, volatility and crossings, for a series or each series of a table, checked against TA-Lib, VectorBT and pandas |
 | Backtest | usable | backtests of one asset from signals, choice of parameters, walk-forward tests, and the performance and risk of returns (Sharpe, Sortino, drawdowns, value at risk), checked against VectorBT, Empyrical and Pyfolio |
 | Algorithms | usable | sorting, searching, primes, digits, equations and other algorithms of a first programming course |
@@ -282,6 +283,8 @@ Repo units that are not ports of a stdlib module.
 | Cryptography | usable | encryption, signatures, keys and key derivation over OpenSSL in the shape of Python's cryptography package, with Fernet, checked against cryptography and pycryptodome |
 | Ssh | usable | SSH client and server in the shape of paramiko, with keys, known_hosts, SFTP and an audit of a server's algorithms, tried against OpenSSH and paramiko |
 | Asn1 | usable | ASN.1 values in BER and DER: encoder and reader |
+| Dns | usable | DNS resolver, messages, records and zone transfers in the shape of dnspython |
+| Packets | usable | network packets in the shape of scapy: built, taken apart, filtered, from capture files (pcap, pcapng) and from the network, with ping, traceroute and ARP scans |
 | Portfolio | usable | portfolios of many assets: a simulated account with orders, commissions and slippage, the calendar of the New York exchange, momentum and mean reversion factors, evaluation of factors, principal components and hedging, exposure, turnover, sectors and round trips, checked against Zipline, Alphalens, Pyfolio and scikit-learn |
 | Options | usable | options after Black, Scholes and Merton: prices, Greeks, implied volatility, contract symbols, straddles, strangles and iron condors with their payoff and quotes; written for the trading book, checked against vollib and QuantLib |
 | PaperTrading | usable | a simulated account on quotes as they come, with events, performance on the way and risk alerts; the trade of a refiner against the crack spread; quotes, orders and trades kept in SQLite; written for the trading book |

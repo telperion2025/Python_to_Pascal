@@ -240,8 +240,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   SciPy. **Forecasting added 2026-12-24** (Forecast, ForecastEts,
   ForecastArima, TablesForecast): exponential smoothing with AutoETS and
   ARIMA with AutoARIMA, checked against statsforecast 2.1.1 and
-  statsmodels. Not yet covered: Theta, TBATS and MSTL forecasts,
-  cross-validation and the error measures of the time series book.
+  statsmodels. Not yet covered: Theta, TBATS and MSTL forecasts and the
+  error measures of the time series book. **Machine learning added
+  2026-12-25** (MachineLearning with MlLinear, MlTree, MlBoost, MlNgboost,
+  MlCluster, MlSearch, MlInspect, NumpyRandom and TablesLearn): the models of
+  chapters 8, 10 and 17 of that book, checked against scikit-learn 1.10,
+  LightGBM 4.7, NGBoost 0.7, Optuna 5.1 and shap 0.54. Not covered:
+  classification.
   **Trading tools added 2026-12-24** (Indicators, TablesIndicators,
   Backtest, RiskMetrics, TablesBacktest): indicators, backtests from
   signals, walk-forward tests and risk measures of the trading book,
@@ -1563,6 +1568,15 @@ required before breadth elsewhere but may be revisited when scheduled.
   Tried against OpenSSH 9.6p1 (each algorithm of both, both ways) and
   paramiko 5.1.0. Not here: agents, encrypted OpenSSH key files, one
   connection used by several threads.
+- **Dns** (2026-12-25): the shape of dnspython: a resolver over UDP and TCP,
+  the messages and records of DNS in both forms, names of addresses and
+  zone transfers. 148 checks against dnspython 2.9.2.
+- **Packets, Pcap, Capture** (2026-12-25): the shape of scapy: packets are
+  built, taken apart, printed and filtered; capture files are read and
+  written; live capture, ping, traceroute, ARP scans and a watch for ARP
+  spoofing use packet sockets on Linux and libpcap elsewhere. 282 checks
+  against scapy 2.8.0 and tcpdump. The attacks that scapy offers as
+  functions are left out on purpose.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations
