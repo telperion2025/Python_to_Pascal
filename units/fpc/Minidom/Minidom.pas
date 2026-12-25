@@ -763,6 +763,7 @@ end;
 
 function SameX(const A, B: TXmlStr): Boolean;
 begin
+  { two missing values are equal as well }
   Result := (A.Has = B.Has) and (not A.Has or (A.S = B.S));
 end;
 
@@ -774,11 +775,13 @@ end;
 
 function NsKey(const Uri: TXmlStr; const Local: TXmlStr): string;
 begin
+  { the first digit tells a missing value from an empty one }
   if Uri.Has then
     Result := '1' + Uri.S
   else
     Result := '0';
   if Local.Has then
+    { #1 cannot be in an XML name, so the parts stay apart }
     Result := Result + #1'1' + Local.S
   else
     Result := Result + #1'0';
@@ -862,6 +865,7 @@ function EValidationErr.PyName: string; begin Result := 'ValidationErr'; end;
 procedure TUserDataHandler.Handle(Operation: Integer; const Key: string;
   Data: TObject; Src, Dst: TDomNode);
 begin
+{ a class below does the work }
 end;
 
 { ==== NodeList ==== }
@@ -912,6 +916,7 @@ function TAttrMap.Find(const Key: string): TAttr;
 var
   I: Integer;
 begin
+  { elements have few attributes, so a simple search is enough }
   for I := 0 to FKeys.Count - 1 do
     if FKeys[I] = Key then
       Exit(TAttr(FKeys.Objects[I]));
@@ -925,6 +930,7 @@ begin
   for I := 0 to FKeys.Count - 1 do
     if FKeys[I] = Key then
     begin
+      { the name keeps its place, only the attribute is new }
       FKeys.Objects[I] := A;
       Exit;
     end;
@@ -959,6 +965,7 @@ end;
 constructor TDomNode.Create;
 begin
   inherited Create;
+  { no value at the start, which differs from an empty text }
   NamespaceURI := XNone;
   Prefix := XNone;
   FNodeName := XNone;
@@ -966,6 +973,7 @@ end;
 
 destructor TDomNode.Destroy;
 begin
+  { only the list goes here; the nodes belong to the document }
   ChildNodes.Free;
   inherited Destroy;
 end;
@@ -982,11 +990,13 @@ end;
 
 procedure TDomNode.SetNodeName(const V: TXmlStr);
 begin
+  { some kinds of nodes keep their name in another field }
   FNodeName := V;
 end;
 
 function TDomNode.GetNodeValue: TXmlStr;
 begin
+  { most nodes have no value }
   Result := XNone;
 end;
 
@@ -1002,6 +1012,7 @@ end;
 function TDomNode.Repr: string;
 begin
   { object.__repr__ without the address }
+  { without the T in front, which Python does not have }
   Result := '<xml.dom.minidom.' + System.Copy(ClassName, 2, MaxInt) +
     ' object>';
 end;
@@ -1014,6 +1025,7 @@ end;
 function TDomNode.ToXml(const Encoding: string; HasEncoding: Boolean;
   Standalone: Integer): RawByteString;
 begin
+  { without indent and line ends it is the short form }
   Result := ToPrettyXml('', '', Encoding, HasEncoding, Standalone);
 end;
 
@@ -1024,15 +1036,18 @@ var
   Bytes: TBytesIO;
 begin
   Bytes := nil;
+  { no encoding means text, otherwise bytes }
   if not HasEncoding then
     Writer := TStringIO.Create
   else
   begin
     Bytes := TBytesIO.Create;
+    { letters that the encoding lacks are written as numbers }
     Writer := TTextIOWrapper.Create(Bytes, Encoding, 'xmlcharrefreplace',
       #10);
   end;
   try
+    { only a document has the line with version and encoding }
     if NodeType = DOCUMENT_NODE then
       TDocument(Self).WriteXmlDoc(Writer, '', Indent, Newl, Encoding,
         HasEncoding, Standalone)
@@ -1043,6 +1058,7 @@ begin
     else
     begin
       Writer.Flush;
+      { take the bytes out before the wrapper closes them }
       TTextIOWrapper(Writer).Detach;
       Result := BytesToRaw(Bytes.GetValue);
     end;
@@ -1091,6 +1107,7 @@ var
   Last: TDomNode;
 begin
   { _append_child }
+  { link the new last node with the one before }
   if Self_.ChildNodes.Count > 0 then
   begin
     Last := Self_.ChildNodes[Self_.ChildNodes.Count - 1];
@@ -1107,8 +1124,10 @@ var
   I, Index: Integer;
   Node: TDomNode;
 begin
+  { a fragment is only a bag: insert its children in its place }
   if NewChild.NodeType = DOCUMENT_FRAGMENT_NODE then
   begin
+    { a copy, as the list gets shorter with each step }
     C := TFPList.Create;
     try
       C.Assign(NewChild.ChildNodes);
@@ -1121,18 +1140,23 @@ begin
   end;
   if not InTypes(NewChild.NodeType, ChildNodeTypes) then
     raise CannotBeChild(NewChild, Self);
+  { a node has only one place, so take it out of the old one }
   if NewChild.ParentNode <> nil then
     NewChild.ParentNode.RemoveChild(NewChild);
+  { without a place it goes to the end }
   if RefChild = nil then
     AppendChild(NewChild)
   else
   begin
     Index := ChildNodes.IndexOf(RefChild);
+    { this node is no child of ours }
     if Index < 0 then
       raise ENotFoundErr.Create('');
+    { the table of ids may be wrong now }
     if WithChildren(NewChild.NodeType) then
       ClearIdCacheOf(Self);
     ChildNodes.Insert(Index, NewChild);
+    { link both neighbours with the new node }
     NewChild.NextSibling := RefChild;
     RefChild.PreviousSibling := NewChild;
     if Index > 0 then
@@ -1153,8 +1177,10 @@ var
   C: TFPList;
   I: Integer;
 begin
+  { a fragment is only a bag: append its children }
   if Node.NodeType = DOCUMENT_FRAGMENT_NODE then
   begin
+    { a copy, as the list gets shorter with each step }
     C := TFPList.Create;
     try
       C.Assign(Node.ChildNodes);
@@ -1169,6 +1195,7 @@ begin
     raise CannotBeChild(Node, Self)
   else if WithChildren(Node.NodeType) then
     ClearIdCacheOf(Self);
+  { a node has only one place, so take it out of the old one }
   if Node.ParentNode <> nil then
     Node.ParentNode.RemoveChild(Node);
   AppendChildRaw(Self, Node);
@@ -1181,6 +1208,7 @@ var
   RefChild: TDomNode;
   Index: Integer;
 begin
+  { a fragment puts all its children in the place of the old one }
   if NewChild.NodeType = DOCUMENT_FRAGMENT_NODE then
   begin
     RefChild := OldChild.NextSibling;
@@ -1189,6 +1217,7 @@ begin
   end;
   if not InTypes(NewChild.NodeType, ChildNodeTypes) then
     raise CannotBeChild(NewChild, Self);
+  { nothing to do }
   if NewChild = OldChild then
     Exit(nil);
   if NewChild.ParentNode <> nil then
@@ -1201,6 +1230,7 @@ begin
   OldChild.ParentNode := nil;
   if WithChildren(NewChild.NodeType) or WithChildren(OldChild.NodeType) then
     ClearIdCacheOf(Self);
+  { the new node takes over the neighbours of the old one }
   NewChild.NextSibling := OldChild.NextSibling;
   NewChild.PreviousSibling := OldChild.PreviousSibling;
   OldChild.NextSibling := nil;
@@ -1214,8 +1244,10 @@ end;
 
 function TDomNode.RemoveChild(OldChild: TDomNode): TDomNode;
 begin
+  { Remove also says whether it was there }
   if (ChildNodes = nil) or (ChildNodes.Remove(OldChild) < 0) then
     raise ENotFoundErr.Create('');
+  { close the gap between the neighbours }
   if OldChild.NextSibling <> nil then
     OldChild.NextSibling.PreviousSibling := OldChild.PreviousSibling;
   if OldChild.PreviousSibling <> nil then
@@ -1236,11 +1268,13 @@ var
 begin
   L := TFPList.Create;
   try
+    { collect the nodes that stay }
     for I := 0 to ChildNodes.Count - 1 do
     begin
       Child := ChildNodes[I];
       if Child.NodeType = TEXT_NODE then
       begin
+        { an empty text goes away }
         if TText(Child).Data = '' then
         begin
           if L.Count > 0 then
@@ -1249,6 +1283,7 @@ begin
             Child.NextSibling.PreviousSibling := Child.PreviousSibling;
           Child.Unlink;
         end
+        { two texts in a row become one }
         else if (L.Count > 0) and
           (TDomNode(L[L.Count - 1]).NodeType = Child.NodeType) then
         begin
@@ -1265,6 +1300,7 @@ begin
       else
       begin
         L.Add(Child);
+        { the same for all levels below }
         if Child.NodeType = ELEMENT_NODE then
           Child.Normalize;
       end;
@@ -1279,6 +1315,7 @@ function TDomNode.CloneNode(Deep: Boolean): TDomNode;
 var
   Doc: TDocument;
 begin
+  { a document has no owner but itself }
   if OwnerDocument <> nil then
     Doc := OwnerDocument
   else
@@ -1320,6 +1357,7 @@ function TDomNode.SetUserData(const Key: string; Data: TObject;
 var
   I, J: Integer;
 begin
+  { the result is the old value }
   Result := nil;
   J := -1;
   for I := 0 to High(FUserData) do
@@ -1328,6 +1366,7 @@ begin
       J := I;
       Result := FUserData[I].Data;
     end;
+  { without a value the entry goes away }
   if Data = nil then
   begin
     if (J >= 0) and (Result <> nil) then
@@ -1339,6 +1378,7 @@ begin
   end
   else
   begin
+    { a new key goes to the end }
     if J < 0 then
     begin
       J := Length(FUserData);
@@ -1356,6 +1396,7 @@ var
   Copy_: array of TUserData;
   I: Integer;
 begin
+  { a copy, as a handler may change the list }
   Copy_ := System.Copy(FUserData);
   for I := 0 to High(Copy_) do
     if Copy_[I].Handler <> nil then
@@ -1371,6 +1412,7 @@ begin
   OwnerDocument := nil;
   if (ChildNodes <> nil) and (ChildNodes.Count > 0) then
   begin
+    { the same for all levels below }
     for I := 0 to ChildNodes.Count - 1 do
       ChildNodes[I].Unlink;
     ChildNodes.Clear;
@@ -1440,6 +1482,7 @@ function TAttr.GetLocalName: TXmlStr;
 var
   P: Integer;
 begin
+  { it was given, or else it is the part after the colon }
   if FHasLocalName then
     Exit(FLocalName);
   P := Pos(':', FNodeName.S);
@@ -1454,6 +1497,7 @@ end;
 procedure TAttr.SetName(const V: string);
 begin
   FNodeName := XStr(V);
+  { the attribute may be an id }
   if OwnerElement <> nil then
     ClearIdCacheOf(OwnerElement);
 end;
@@ -1470,6 +1514,7 @@ end;
 
 function TAttr.GetNodeValue: TXmlStr;
 begin
+  { no value differs from an empty value }
   if ValueNone then
     Result := XNone
   else
@@ -1486,6 +1531,7 @@ procedure TAttr.SetValue(const V: string);
 begin
   FValue := V;
   ValueNone := False;
+  { the text was taken out by the program }
   if ChildNodes.Count = 0 then
     raise EPyIndexError.Create('list index out of range');
   TText(ChildNodes[0]).Data := V;
@@ -1500,11 +1546,13 @@ var
   NewName: string;
 begin
   NsUri := NamespaceURI;
+  { this prefix belongs to one namespace only }
   if V.Has and (V.S = 'xmlns') then
     if Truthy(NsUri) and (NsUri.S <> XMLNS_NAMESPACE) then
       raise ENamespaceErr.Create(
         'illegal use of ''xmlns'' prefix for the wrong namespace');
   Prefix := V;
+  { without a prefix only the local name is left }
   if not V.Has then
     NewName := LocalName.S
   else
@@ -1522,8 +1570,10 @@ begin
   Elem := OwnerElement;
   if Elem <> nil then
   begin
+    { take it out of both tables of its element }
     Elem.FAttrs.Delete(FNodeName.S);
     Elem.FAttrsNS.Delete(NsKey(NamespaceURI, LocalName));
+    { it was marked as an id, so correct the counts }
     if IsIdFlag then
     begin
       IsIdFlag := False;
@@ -1544,12 +1594,14 @@ var
   Elem: TElement;
   Info: TElementInfo;
 begin
+  { marked by the program }
   if IsIdFlag then
     Exit(True);
   Doc := OwnerDocument;
   Elem := OwnerElement;
   if (Doc = nil) or (Elem = nil) then
     Exit(False);
+  { or by the description of the document }
   Info := Doc.GetElemInfo(Elem);
   if Info = nil then
     Exit(False);
@@ -1567,6 +1619,7 @@ var
 begin
   Doc := OwnerDocument;
   Elem := OwnerElement;
+  { without an element nothing is known of the type }
   if (Doc = nil) or (Elem = nil) then
     Exit(GNoType);
   Info := Doc.GetElemInfo(Elem);
@@ -1596,6 +1649,7 @@ end;
 
 function TNamedNodeMap.Item(Index: Integer): TAttr;
 begin
+  { as in Python, negative numbers count from the end }
   if (Index < 0) then
     Index := Index + FAttrs.Count;
   if (Index < 0) or (Index >= FAttrs.Count) then
@@ -1661,6 +1715,7 @@ begin
   Node := FAttrs.Find(Name);
   if Node = nil then
   begin
+    { a new attribute, which the document will free }
     Node := TAttr.CreateAttr(Name, XNone, XNone, XNone);
     Node.OwnerDocument := FOwnerElement.OwnerDocument;
     if Node.OwnerDocument <> nil then
@@ -1714,12 +1769,15 @@ function TNamedNodeMap.SetNamedItem(Node: TDomNode): TAttr;
 var
   Old: TAttr;
 begin
+  { only attributes can be in here }
   if not (Node is TAttr) then
     raise EHierarchyRequestErr.Create(Node.Repr +
       ' cannot be child of <xml.dom.minidom.NamedNodeMap>');
   Old := FAttrs.Find(TAttr(Node).Name);
+  { the old one with this name goes away }
   if Old <> nil then
     Old.Unlink;
+  { both tables hold the same attributes }
   FAttrs.Put(TAttr(Node).Name, TAttr(Node));
   FAttrsNS.Put(NsKey(Node.NamespaceURI, Node.LocalName), TAttr(Node));
   TAttr(Node).OwnerElement := FOwnerElement;
@@ -1752,6 +1810,7 @@ end;
 
 function XRepr(const S: TXmlStr): string;
 begin
+  { as Python shows None and a text }
   if S.Has then
     Result := PythonReprStr(S.S)
   else
@@ -1775,6 +1834,7 @@ end;
 
 function TElementInfo.GetAttributeType(const AName: string): TTypeInfo;
 begin
+  { this class knows nothing; the one for expat knows more }
   Result := GNoType;
 end;
 
@@ -1833,6 +1893,7 @@ end;
 
 destructor TElement.Destroy;
 begin
+  { only the tables go here; the attributes belong to the document }
   FMap.Free;
   FAttrs.Free;
   FAttrsNS.Free;
@@ -1847,6 +1908,7 @@ end;
 
 procedure TElement.EnsureAttributes;
 begin
+  { most elements have none, so make the tables only when needed }
   if FAttrs = nil then
   begin
     FAttrs := TAttrMap.Create;
@@ -1858,6 +1920,7 @@ function TElement.GetLocalName: TXmlStr;
 var
   P: Integer;
 begin
+  { it was given, or else it is the part after the colon }
   if FHasLocalName then
     Exit(FLocalName);
   P := Pos(':', TagName);
@@ -1871,6 +1934,7 @@ var
 begin
   if FAttrs <> nil then
   begin
+    { a copy, as Unlink takes them out of the table }
     SetLength(L, FAttrs.Count);
     for I := 0 to FAttrs.Count - 1 do
       L[I] := FAttrs.ValueAt(I);
@@ -1888,6 +1952,7 @@ var
   A: TAttr;
 begin
   if FAttrs = nil then
+    { a missing attribute reads as an empty text }
     Exit('');
   A := FAttrs.Find(AttName);
   if A = nil then
@@ -1922,9 +1987,11 @@ begin
       OwnerDocument.Adopt(Attr);
     SetAttributeNode(Attr);
   end
+  { only when it really changes }
   else if Value <> Attr.Value then
   begin
     Attr.Value := Value;
+    { the table of ids may be wrong now }
     if Attr.IsId then
       ClearIdCacheOf(Self);
   end;
@@ -1957,6 +2024,7 @@ begin
       if Attr.IsId then
         ClearIdCacheOf(Self);
     end;
+    { the same name with another prefix }
     if not SameX(Attr.Prefix, APrefix) then
     begin
       Attr.AttrPrefix := APrefix;
@@ -1994,16 +2062,20 @@ function TElement.SetAttributeNode(Attr: TAttr): TAttr;
 var
   Old1, Old2: TAttr;
 begin
+  { one attribute cannot belong to two elements }
   if (Attr.OwnerElement <> nil) and (Attr.OwnerElement <> Self) then
     raise EInuseAttributeErr.Create('attribute node already owned');
   EnsureAttributes;
   Old1 := FAttrs.Find(Attr.Name);
+  { the old one with the same name goes away }
   if Old1 <> nil then
     RemoveAttributeNode(Old1);
+  { it can have another prefix, so look by namespace too }
   Old2 := FAttrsNS.Find(NsKey(Attr.NamespaceURI, Attr.LocalName));
   if (Old2 <> nil) and (Old2 <> Old1) then
     RemoveAttributeNode(Old2);
   SetAttributeNodeRaw(Self, Attr);
+  { give back what was replaced }
   if Old1 <> Attr then
     Exit(Old1);
   if Old2 <> Attr then
@@ -2020,6 +2092,7 @@ procedure TElement.RemoveAttribute(const Name: string);
 var
   Attr: TAttr;
 begin
+  { no attributes at all }
   if FAttrsNS = nil then
     raise ENotFoundErr.Create('');
   Attr := FAttrs.Find(Name);
@@ -2052,6 +2125,7 @@ begin
   ClearIdCacheOf(Self);
   Doc := OwnerDocument;
   Node.Unlink;
+  { it still belongs to the document, so it can be used again }
   Node.OwnerDocument := Doc;
   Result := Node;
 end;
@@ -2077,10 +2151,12 @@ var
   I: Integer;
   Node: TDomNode;
 begin
+  { go through the tree from top to bottom }
   if Parent.ChildNodes <> nil then
     for I := 0 to Parent.ChildNodes.Count - 1 do
     begin
       Node := Parent.ChildNodes[I];
+      { a star means all names }
       if (Node.NodeType = ELEMENT_NODE) and
         ((Name = '*') or (TElement(Node).TagName = Name)) then
         Rc.Add(Node);
@@ -2102,6 +2178,7 @@ begin
       if Node.NodeType = ELEMENT_NODE then
       begin
         if ((ALocalName = '*') or (Node.LocalName.S = ALocalName)) and
+          { a star means all namespaces }
           ((NsUri = '*') or (Node.NamespaceURI.Has and
           (Node.NamespaceURI.S = NsUri))) then
           Rc.Add(Node);
@@ -2135,6 +2212,7 @@ var
 begin
   if Data <> '' then
   begin
+    { the & first, or the others would be changed twice }
     S := StringReplace(Data, '&', '&amp;', [rfReplaceAll]);
     S := StringReplace(S, '<', '&lt;', [rfReplaceAll]);
     S := StringReplace(S, '"', '&quot;', [rfReplaceAll]);
@@ -2149,6 +2227,7 @@ var
   I: Integer;
 begin
   Writer.Write(Indent + '<' + TagName);
+  { so that the loop also works without attributes }
   EnsureAttributes;
   for I := 0 to FAttrs.Count - 1 do
   begin
@@ -2159,6 +2238,7 @@ begin
   if ChildNodes.Count > 0 then
   begin
     Writer.Write('>');
+    { one text alone stays in the same line, or it would change }
     if (ChildNodes.Count = 1) and ((ChildNodes[0].NodeType = TEXT_NODE) or
       (ChildNodes[0].NodeType = CDATA_SECTION_NODE)) then
       ChildNodes[0].WriteXml(Writer, '', '', '')
@@ -2172,6 +2252,7 @@ begin
     Writer.Write('</' + TagName + '>' + Newl);
   end
   else
+    { no children, so the short form }
     Writer.Write('/>' + Newl);
 end;
 
@@ -2212,6 +2293,7 @@ begin
   while C <> nil do
   begin
     if C.NodeType = ENTITY_REFERENCE_NODE then
+      { the content of an entity cannot be changed }
       Exit(C);
     C := C.ParentNode;
   end;
@@ -2234,12 +2316,15 @@ end;
 
 procedure TElement.SetIdAttributeNode(IdAttr: TAttr);
 begin
+  { the attribute must belong to this element }
   if (IdAttr = nil) or not IsSameNode(IdAttr.OwnerElement) then
     raise ENotFoundErr.Create('');
   if GetContainingEntref(Self) <> nil then
     raise ENoModificationAllowedErr.Create('');
+  { count it only once }
   if not IdAttr.IsIdFlag then
   begin
+    { the counts tell later where a search is worth it }
     IdAttr.IsIdFlag := True;
     Inc(MagicIdNodes);
     Inc(OwnerDocument.MagicIdCount);
@@ -2252,6 +2337,7 @@ end;
 constructor TChildless.Create;
 begin
   inherited Create;
+  { no list at all, as these nodes never have children }
   ChildNodes := nil;
 end;
 
@@ -2268,6 +2354,7 @@ end;
 function TChildless.AppendChild(Node: TDomNode): TDomNode;
 begin
   Result := nil;
+  { as in Python, each call that needs children is an error }
   raise EHierarchyRequestErr.Create(NodeName.S +
     ' nodes cannot have children');
 end;
@@ -2361,6 +2448,7 @@ var
 begin
   Result := 0;
   for I := 1 to System.Length(S) do
+    { count each byte but the followers }
     if (Ord(S[I]) and $C0) <> $80 then
       Inc(Result);
 end;
@@ -2378,6 +2466,7 @@ begin
         Exit(I);
       Inc(N);
     end;
+  { behind the end }
   Result := System.Length(S) + 1;
 end;
 
@@ -2388,6 +2477,7 @@ var
 begin
   if B < A then
     Exit('');
+  { from characters to bytes }
   BA := CpByte(S, A);
   BB := CpByte(S, B);
   Result := System.Copy(S, BA, BB - BA);
@@ -2402,6 +2492,7 @@ function TCharacterData.Repr: string;
 var
   Dots: string;
 begin
+  { show only the first ten characters }
   if CpLen(FData) > 10 then
     Dots := '...'
   else
@@ -2412,6 +2503,7 @@ end;
 
 procedure CheckOffset(Offset: Integer; const Data: string);
 begin
+  { the place counts characters, not bytes }
   if Offset < 0 then
     raise EIndexSizeErr.Create('offset cannot be negative');
   if Offset >= CpLen(Data) then
@@ -2444,6 +2536,7 @@ begin
   if Count < 0 then
     raise EIndexSizeErr.Create('count cannot be negative');
   if Count <> 0 then
+    { what stands before, and what stands after }
     FData := Slice(FData, 0, Offset) + Slice(FData, Offset + Count, MaxInt);
 end;
 
@@ -2453,6 +2546,7 @@ begin
   CheckOffset(Offset, FData);
   if Count < 0 then
     raise EIndexSizeErr.Create('count cannot be negative');
+  { as in Python, a count of 0 does nothing at all }
   if Count <> 0 then
     FData := Slice(FData, 0, Offset) + Arg +
       Slice(FData, Offset + Count, MaxInt);
@@ -2478,8 +2572,10 @@ var
   NewText: TText;
   Next: TDomNode;
 begin
+  { the end itself is allowed here }
   if (Offset < 0) or (Offset > CpLen(FData)) then
     raise EIndexSizeErr.Create('illegal offset value');
+  { the new node has the same class as this one }
   NewText := TText(TComponentClass(ClassType).NewInstance);
   NewText.Create;
   NewText.Data := Slice(FData, Offset, MaxInt);
@@ -2487,6 +2583,7 @@ begin
   if OwnerDocument <> nil then
     OwnerDocument.Adopt(NewText);
   Next := NextSibling;
+  { only when this node is in a tree }
   if (ParentNode <> nil) and (ParentNode.ChildNodes.IndexOf(Self) >= 0) then
   begin
     if Next = nil then
@@ -2509,6 +2606,7 @@ var
   N: TDomNode;
 begin
   Result := FData;
+  { go left as long as there is text, then right }
   N := PreviousSibling;
   while N <> nil do
     if (N.NodeType = TEXT_NODE) or (N.NodeType = CDATA_SECTION_NODE) then
@@ -2538,6 +2636,7 @@ begin
   while N <> nil do
     if (N.NodeType = TEXT_NODE) or (N.NodeType = CDATA_SECTION_NODE) then
     begin
+      { remember the next one, as this one goes away }
       Next := N.PreviousSibling;
       Parent.RemoveChild(N);
       N := Next;
@@ -2545,6 +2644,7 @@ begin
     else
       Break;
   N := NextSibling;
+  { no text left, so this node goes too }
   if Content = '' then
     Parent.RemoveChild(Self);
   while N <> nil do
@@ -2570,8 +2670,10 @@ var
   Elem: TDomNode;
   Info: TElementInfo;
 begin
+  { not only white space }
   if Trim(FData) <> '' then
     Exit(False);
+  { only the description of the document can tell }
   Elem := GetContainingElement(Self);
   if Elem = nil then
     Exit(False);
@@ -2605,6 +2707,7 @@ end;
 procedure TComment.WriteXml(Writer: TTextIOBase; const Indent, AddIndent,
   Newl: string);
 begin
+  { two dashes would end the comment }
   if Pos('--', FData) > 0 then
     raise EPyValueError.Create('''--'' is not allowed in a comment node');
   Writer.Write(Indent + '<!--' + FData + '-->' + Newl);
@@ -2627,8 +2730,10 @@ end;
 procedure TCDATASection.WriteXml(Writer: TTextIOBase; const Indent,
   AddIndent, Newl: string);
 begin
+  { this would end the section }
   if Pos(']]>', FData) > 0 then
     raise EPyValueError.Create(''']]>'' not allowed in a CDATA section');
+  { no indent, as it would become part of the text }
   Writer.Write('<![CDATA[' + FData + ']]>');
 end;
 
@@ -2668,6 +2773,7 @@ var
   I: Integer;
 begin
   for I := 0 to Seq.Count - 1 do
+    { a missing namespace only fits a missing one }
     if SameX(Seq[I].NamespaceURI, ANamespaceURI) and
       SameX(Seq[I].LocalName, XStr(ALocalName)) then
       Exit(Seq[I]);
@@ -2692,6 +2798,7 @@ end;
 procedure TReadOnlySequentialNamedNodeMap.RemoveNamedItem(
   const Name: string);
 begin
+  { the list belongs to the document type and cannot be changed }
   raise ENoModificationAllowedErr.Create(
     'NamedNodeMap instance is read-only');
 end;
@@ -2716,6 +2823,7 @@ begin
   InternalSubset := XNone;
   Entities := TReadOnlySequentialNamedNodeMap.Create;
   Notations := TReadOnlySequentialNamedNodeMap.Create;
+  { only the part after the colon counts }
   if Truthy(QualifiedName) then
     Name := XStr(NsSplit(QualifiedName.S, P));
   FNodeName := Name;
@@ -2732,6 +2840,7 @@ function TDocumentType.CloneNode(Deep: Boolean): TDomNode;
 var
   Clone: TDocumentType;
 begin
+  { a type that is in use is not copied }
   if OwnerDocument = nil then
   begin
     Clone := TDocumentType.CreateDocType(XNone);
@@ -2750,11 +2859,13 @@ procedure TDocumentType.WriteXml(Writer: TTextIOBase; const Indent,
 begin
   Writer.Write('<!DOCTYPE ');
   Writer.Write(Name.S);
+  { with a public name the system name must follow }
   if Truthy(PublicId) then
     Writer.Write(Newl + '  PUBLIC ''' + PublicId.S + '''' + Newl + '  ''' +
       SystemId.S + '''')
   else if Truthy(SystemId) then
     Writer.Write(Newl + '  SYSTEM ''' + SystemId.S + '''');
+  { the rules inside of the brackets, as they were read }
   if InternalSubset.Has then
   begin
     Writer.Write(' [');
@@ -2770,6 +2881,7 @@ begin
   inherited Create;
   NodeType := ENTITY_NODE;
   FNodeName := XStr(AName);
+  { the name of the notation is for data that is not XML }
   NotationName := ANotation;
   ChildNodes := TNodeList.Create;
   PublicId := APublicId;
@@ -2826,6 +2938,7 @@ var
   V: TXmlStr;
 begin
   V := AVersion;
+  { an empty version counts as none }
   if V.Has and (V.S = '') then
     V := XNone;
   F := LowerCase(Feature);
@@ -2845,16 +2958,19 @@ var
   APrefix: TXmlStr;
   Element: TElement;
 begin
+  { a document type can only be used once }
   if (Doctype <> nil) and (Doctype.ParentNode <> nil) then
     raise EWrongDocumentErr.Create('doctype object owned by another DOM tree');
   Doc := TDocument.Create;
   try
+    { all three missing makes an empty document }
     AddRootElement := not ((not ANamespaceURI.Has) and
       (not QualifiedName.Has) and (Doctype = nil));
     if (not Truthy(QualifiedName)) and AddRootElement then
       raise EInvalidCharacterErr.Create('Element with no name');
     if AddRootElement then
     begin
+      { the name must be fine before the element is made }
       NsSplit(QualifiedName.S, APrefix);
       if APrefix.Has and (APrefix.S = 'xml') and
         not (ANamespaceURI.Has and (ANamespaceURI.S = XML_NAMESPACE)) then
@@ -2863,6 +2979,7 @@ begin
         raise ENamespaceErr.Create(
           'illegal use of prefix without namespaces');
       Element := Doc.CreateElementNS(ANamespaceURI, QualifiedName.S);
+      { the type stands before the element }
       if Doctype <> nil then
       begin
         Doc.Adopt(Doctype);
@@ -2870,6 +2987,7 @@ begin
       end;
       Doc.AppendChild(Element);
     end;
+    { set the links also when there is no element }
     if Doctype <> nil then
     begin
       if Doc.FOwned.IndexOf(Doctype) < 0 then
@@ -2879,6 +2997,7 @@ begin
     end;
     Doc.Doctype := Doctype;
     Doc.Implementation_ := Self;
+  { the document frees all that it owns }
   except
     Doc.Free;
     raise;
@@ -2908,6 +3027,7 @@ end;
 procedure ClearIdCacheOf(Node: TDomNode);
 begin
   { _clear_id_cache }
+  { the table belongs to the document }
   if Node.NodeType = DOCUMENT_NODE then
     TDocument(Node).ClearIdCache
   else if Node.OwnerDocument <> nil then
@@ -2921,6 +3041,7 @@ begin
   FNodeName := XStr('#document');
   Doctype := nil;
   ChildNodes := TNodeList.Create;
+  { this list frees all nodes at the end }
   FOwned := TObjectList.Create(True);
   ElemInfo := TStringList.Create;
   ElemInfo.OwnsObjects := True;
@@ -2932,6 +3053,7 @@ begin
   Encoding := XNone;
   Version := XNone;
   DocumentURI := XNone;
+  { not given }
   Standalone := -1;
 end;
 
@@ -2957,6 +3079,7 @@ end;
 
 procedure TDocument.Adopt(N: TDomNode);
 begin
+  { never twice, or it would be freed twice }
   if FOwned.IndexOf(N) < 0 then
     FOwned.Add(N);
 end;
@@ -2969,6 +3092,7 @@ end;
 
 procedure TDocument.ClearIdCache;
 begin
+  { forget all; the next search fills it again }
   FIdCache.Clear;
   FIdSearchStack.Clear;
   FHasSearchStack := False;
@@ -2979,6 +3103,7 @@ var
   Key: string;
   I: Integer;
 begin
+  { with a namespace the key has two parts }
   if Truthy(Element.NamespaceURI) then
     Key := NsKey(Element.NamespaceURI, Element.LocalName)
   else
@@ -2996,6 +3121,7 @@ begin
     raise CannotBeChild(Node, Self);
   if Node.ParentNode <> nil then
     Node.ParentNode.RemoveChild(Node);
+  { there can be only one element at the top }
   if (Node.NodeType = ELEMENT_NODE) and (DocumentElement <> nil) then
     raise EHierarchyRequestErr.Create('two document elements disallowed');
   Result := inherited AppendChild(Node);
@@ -3003,6 +3129,7 @@ end;
 
 function TDocument.RemoveChild(OldChild: TDomNode): TDomNode;
 begin
+  { there is no table of ids to clear for the top level }
   if ChildNodes.Remove(OldChild) < 0 then
     raise ENotFoundErr.Create('');
   OldChild.NextSibling := nil;
@@ -3037,6 +3164,7 @@ var
   I: Integer;
   ChildClone: TDomNode;
 begin
+  { a document can only be copied as a whole }
   if not Deep then
     Exit(nil);
   Clone := Implementation_.CreateDocument(XNone, XNone, nil);
@@ -3045,10 +3173,12 @@ begin
   Clone.Version := Version;
   for I := 0 to ChildNodes.Count - 1 do
   begin
+    { the copies belong to the new document }
     ChildClone := CloneNodeTo(ChildNodes[I], Deep, Clone);
     Clone.ChildNodes.Add(ChildClone);
     if ChildClone.NodeType = DOCUMENT_TYPE_NODE then
       Clone.Doctype := TDocumentType(ChildClone);
+    { linked by hand, as there are no checks to make }
     ChildClone.ParentNode := Clone;
   end;
   CallUserDataHandler(NODE_CLONED, Self, Clone);
@@ -3056,6 +3186,7 @@ begin
 end;
 
 function TDocument.CreateDocumentFragment: TDocumentFragment;
+{ each node belongs to the document, which frees it }
 begin
   Result := TDocumentFragment(Own(TDocumentFragment.Create));
   Result.OwnerDocument := Self;
@@ -3153,42 +3284,52 @@ var
   Result_: TElement;
   Found: Boolean;
 begin
+  { it was found before }
   I := FIdCache.IndexOf(Id);
   if I >= 0 then
     Exit(TElement(FIdCache.Objects[I]));
+  { nothing in this document can be an id }
   if not ((ElemInfo.Count > 0) or (MagicIdCount <> 0)) then
     Exit(nil);
+  { the first search starts at the top }
   if not FHasSearchStack then
   begin
     FIdSearchStack.Clear;
     FIdSearchStack.Add(DocumentElement);
     FHasSearchStack := True;
   end
+  { the whole tree has been searched already }
   else if FIdSearchStack.Count = 0 then
     Exit(nil);
   Result_ := nil;
+  { go on where the last search has stopped }
   while FIdSearchStack.Count > 0 do
   begin
     Node := TElement(FIdSearchStack[FIdSearchStack.Count - 1]);
     FIdSearchStack.Delete(FIdSearchStack.Count - 1);
+    { look at the children later }
     for K := 0 to Node.ChildNodes.Count - 1 do
       if WithChildren(Node.ChildNodes[K].NodeType) then
         FIdSearchStack.Add(Node.ChildNodes[K]);
     Info := GetElemInfo(Node);
     Map := Node.AttributeMap;
+    { the document has rules for this element }
     if Info <> nil then
     begin
       for K := 0 to Map.Length - 1 do
       begin
         Attr := Map.FAttrs.ValueAt(K);
         Found := False;
+        { with a namespace, or else by the name alone }
         if Truthy(Attr.NamespaceURI) then
         begin
           if Info.IsIdNS(Attr.NamespaceURI, Attr.LocalName) then
           begin
+            { keep all ids on the way, for later questions }
             FIdCache.AddObject(Attr.Value, Node);
             if Attr.Value = Id then
               Result_ := Node
+            { an element has one id, so the others need no look }
             else if Node.MagicIdNodes = 0 then
               Found := True;
           end;
@@ -3201,6 +3342,7 @@ begin
           else if Node.MagicIdNodes = 0 then
             Found := True;
         end
+        { marked by the program, not by the rules }
         else if Attr.IsIdFlag then
         begin
           FIdCache.AddObject(Attr.Value, Node);
@@ -3213,6 +3355,7 @@ begin
           Break;
       end;
     end
+    { only marks of the program count here }
     else if Node.MagicIdNodes <> 0 then
     begin
       for K := 0 to Map.Length - 1 do
@@ -3226,6 +3369,7 @@ begin
         end;
       end;
     end;
+    { stop here; the next search goes on from this place }
     if Result_ <> nil then
       Break;
   end;
@@ -3252,6 +3396,7 @@ end;
 
 function TDocument.ImportNode(Node: TDomNode; Deep: Boolean): TDomNode;
 begin
+  { only parts of a document can be copied into another one }
   if Node.NodeType = DOCUMENT_NODE then
     raise ENotSupportedErr.Create('cannot import document nodes')
   else if Node.NodeType = DOCUMENT_TYPE_NODE then
@@ -3267,8 +3412,10 @@ var
   I: Integer;
 begin
   Declarations := '';
+  { the encoding stands in the first line of the file }
   if HasEncoding and (AEncoding <> '') then
     Declarations := 'encoding="' + AEncoding + '"';
+  { -1 means not given }
   if AStandalone >= 0 then
   begin
     if Declarations <> '' then
@@ -3298,6 +3445,7 @@ var
   IsId_: Boolean;
 begin
   if N.OwnerDocument <> Self then
+    { the node must belong to this document }
     raise EWrongDocumentErr.Create('cannot rename nodes from other ' +
       'documents;'#10'expected ' + Repr + ','#10'found ' +
       'the document of the node');
@@ -3308,10 +3456,12 @@ begin
   if ANamespaceURI.Has then
   begin
     P := Pos(':', Name);
+    { cut the name at the colon }
     if P > 0 then
     begin
       APrefix := XStr(System.Copy(Name, 1, P - 1));
       ALocalName := XStr(System.Copy(Name, P + 1, MaxInt));
+      { this prefix belongs to one namespace only }
       if (APrefix.S = 'xmlns') and (ANamespaceURI.S <> XMLNS_NAMESPACE) then
         raise ENamespaceErr.Create('illegal use of ''xmlns'' prefix');
     end
@@ -3332,6 +3482,7 @@ begin
   if N.NodeType = ATTRIBUTE_NODE then
   begin
     Element := TAttr(N).OwnerElement;
+    { take it out, as the tables use the old name }
     if Element <> nil then
     begin
       IsId_ := TAttr(N).IsIdFlag;
@@ -3343,6 +3494,7 @@ begin
   N.Prefix := APrefix;
   if N is TAttr then
   begin
+    { the local name was given now }
     TAttr(N).FHasLocalName := True;
     TAttr(N).FLocalName := ALocalName;
   end
@@ -3358,9 +3510,11 @@ begin
   else
   begin
     TAttr(N).Name := Name;
+    { and back into the element with its new name }
     if Element <> nil then
     begin
       Element.SetAttributeNode(TAttr(N));
+      { it was an id before }
       if IsId_ then
         Element.SetIdAttributeNode(TAttr(N));
     end;
@@ -3382,6 +3536,7 @@ var
   Notation: TNotation;
   Entity, Ent: TEntity;
 begin
+  { the same document, or a copy from another one }
   if (Node.OwnerDocument <> nil) and
     Node.OwnerDocument.IsSameNode(NewOwnerDocument) then
     Operation := NODE_CLONED
@@ -3395,14 +3550,17 @@ begin
           E.NodeName.S);
         E.EnsureAttributes;
         for I := 0 to E.FAttrs.Count - 1 do
+        { the attributes are always copied }
         begin
           Attr := E.FAttrs.ValueAt(I);
           TElement(Clone).SetAttributeNS(Attr.NamespaceURI, Attr.Name,
             Attr.Value);
           A := TElement(Clone).GetAttributeNodeNS(Attr.NamespaceURI,
             Attr.LocalName.S);
+          { so a default value stays a default value }
           A.Specified := Attr.Specified;
         end;
+        { the children only when they are wanted }
         if Deep then
           for I := 0 to E.ChildNodes.Count - 1 do
           begin
@@ -3440,6 +3598,7 @@ begin
     DOCUMENT_TYPE_NODE:
       begin
         Src := TDocumentType(Node);
+        { a document type always counts as imported }
         Operation := NODE_IMPORTED;
         Dt := NewOwnerDocument.Implementation_.CreateDocumentType(Src.Name,
           Src.PublicId, Src.SystemId);
@@ -3447,6 +3606,7 @@ begin
         Dt.OwnerDocument := NewOwnerDocument;
         if Deep then
         begin
+          { first the notations, then the entities }
           for I := 0 to Src.Notations.Seq.Count - 1 do
           begin
             Notation := NewOwnerDocument.CreateNotation(
@@ -3474,6 +3634,7 @@ begin
   else
     raise ENotSupportedErr.Create('Cannot clone node ' + Node.Repr);
   end;
+  { tell the program about the copy }
   Node.CallUserDataHandler(Operation, Node, Clone);
   Result := Clone;
 end;
@@ -3482,6 +3643,7 @@ function NsSplit(const QualifiedName: string; out APrefix: TXmlStr): string;
 var
   P: Integer;
 begin
+  { cut at the first colon }
   P := Pos(':', QualifiedName);
   if P > 0 then
   begin
@@ -3543,6 +3705,7 @@ begin
   for I := 0 to High(AttrInfo) do
     if AttrInfo[I].Name.S = AName then
     begin
+      { a list of values stands in parentheses }
       T := AttrInfo[I].AType.S;
       if (T <> '') and (T[1] = '(') then
         Exit(TypeInfoOf('ENUM'))
@@ -3561,6 +3724,7 @@ end;
 function TBuilderElementInfo.IsElementContent: Boolean;
 begin
   if HasModel then
+    { these two may have text inside }
     Result := (Model.CType <> XML_CTYPE_ANY) and
       (Model.CType <> XML_CTYPE_MIXED)
   else
@@ -3601,6 +3765,7 @@ procedure ParseNsName(const Name: string; out Uri, ALocalName,
 var
   Parts: TStringArray;
 begin
+  { expat puts namespace, local name and prefix with spaces between }
   Parts := Name.Split([' ']);
   if Length(Parts) = 3 then
   begin
@@ -3609,6 +3774,7 @@ begin
     APrefix := XStr(Parts[2]);
     QName := Parts[2] + ':' + Parts[1];
   end
+  { without a prefix }
   else if Length(Parts) = 2 then
   begin
     Uri := XStr(Parts[0]);
@@ -3645,6 +3811,7 @@ function TExpatBuilder.CreateParser: TExpatParser;
 begin
   if FOptions.Namespaces then
   begin
+    { the space parts the namespace from the name }
     Result := ParserCreate('', False, ' ');
     Result.NamespacePrefixes := True;
   end
@@ -3654,10 +3821,12 @@ end;
 
 function TExpatBuilder.GetParser: TExpatParser;
 begin
+  { made at the first use }
   if FParser = nil then
   begin
     FParser := CreateParser;
     FParser.BufferText := True;
+    { the attributes come as one list, in the order of the file }
     FParser.OrderedAttributes := True;
     FParser.SpecifiedAttributes := True;
     Install(FParser);
@@ -3667,6 +3836,7 @@ end;
 
 procedure TExpatBuilder.Reset;
 begin
+  { an unfinished document is thrown away }
   Document.Free;
   Document := GImplementation.CreateDocument(XNone, XNone, nil);
   CurNode := Document;
@@ -3676,6 +3846,7 @@ end;
 
 procedure TExpatBuilder.Install(Parser: TExpatParser);
 begin
+  { only the parts that are wanted get a handler }
   Parser.StartDoctypeDeclHandler := @StartDoctypeDeclHandler;
   Parser.StartElementHandler := @FirstElementHandler;
   Parser.EndElementHandler := @EndElementHandler;
@@ -3685,6 +3856,7 @@ begin
   Parser.NotationDeclHandler := @NotationDeclHandler;
   if FOptions.Comments then
     Parser.CommentHandler := @CommentHandler;
+  { with sections, each text must know where it comes from }
   if FOptions.CdataSections then
   begin
     Parser.StartCdataSectionHandler := @StartCdataSectionHandler;
@@ -3698,6 +3870,7 @@ begin
   Parser.ElementDeclHandler := @ElementDeclHandler;
   Parser.AttlistDeclHandler := @AttlistDeclHandler;
   { Namespaces.install }
+  { needed for the attributes that name a namespace }
   if FOptions.Namespaces and FOptions.NamespaceDeclarations then
     Parser.StartNamespaceDeclHandler := @StartNamespaceDeclHandler;
 end;
@@ -3714,20 +3887,25 @@ begin
   try
     while True do
     begin
+      { read in blocks, so a big file does not fill the memory }
       SetLength(Buffer, 16 * 1024);
       N := F.Read(Buffer[1], Length(Buffer));
       if N <= 0 then
         Break;
       SetLength(Buffer, N);
       Parser.ParseBytes(Buffer, False);
+      { the first block holds the rules of the document }
       if FirstBuffer and (Document.DocumentElement <> nil) then
         SetupSubset(Buffer, False);
       FirstBuffer := False;
     end;
+    { tell the parser that this was all }
     Parser.ParseBytes('', True);
   except
+    { raised on purpose, to stop early }
     on EParseEscape do ;
   end;
+  { the caller gets the document, so forget it here }
   Result := Document;
   Document := nil;
   Reset;
@@ -3777,6 +3955,7 @@ begin
   begin
     Extractor := TInternalSubsetExtractor.Create;
     try
+      { a text has its encoding settled, bytes have not }
       if IsStr then
         Extractor.ParseString(Buffer)
       else
@@ -3799,6 +3978,7 @@ begin
   Doctype.OwnerDocument := Document;
   AppendChildRaw(Document, Doctype);
   Document.Doctype := Doctype;
+  { no comments and instructions while the rules are read }
   if HasInternalSubset <> 0 then
   begin
     Doctype.Entities.Seq.Clear;
@@ -3832,6 +4012,7 @@ begin
   ChildNodes := CurNode.ChildNodes;
   if FCdata then
   begin
+    { the section goes on, so add to it }
     if FCdataContinue and
       (ChildNodes[ChildNodes.Count - 1].NodeType = CDATA_SECTION_NODE) then
     begin
@@ -3841,6 +4022,7 @@ begin
     Node := Document.CreateCDATASection(Data);
     FCdataContinue := True;
   end
+  { the text goes on, so add to the last node }
   else if (ChildNodes.Count > 0) and
     (ChildNodes[ChildNodes.Count - 1].NodeType = TEXT_NODE) then
   begin
@@ -3850,6 +4032,7 @@ begin
   end
   else
   begin
+    { a new text begins }
     Node := TText.Create;
     Document.Adopt(Node);
     TText(Node).Data := Data;
@@ -3885,12 +4068,14 @@ var
   Node: TEntity;
   Child: TText;
 begin
+  { these are only used inside of the rules }
   if IsParameterEntity <> 0 then
     Exit;
   if not FOptions.Entities then
     Exit;
   Node := Document.CreateEntity(EntityName.S, PublicId, SystemId,
     NotationName);
+  { a short text, not a file }
   if Value.Has then
   begin
     Child := Document.CreateTextNode(Value.S);
@@ -3918,6 +4103,7 @@ end;
 
 procedure TExpatBuilder.StartCdataSectionHandler;
 begin
+  { the texts that follow belong to a section }
   FCdata := True;
   FCdataContinue := False;
 end;
@@ -3931,12 +4117,14 @@ end;
 function TExpatBuilder.ExternalEntityRefHandler(const Context, Base,
   SystemId, PublicId: TXmlStr): Integer;
 begin
+  { go on without the other file }
   Result := 1;
 end;
 
 procedure TExpatBuilder.FirstElementHandler(const Name: string;
   const Attributes: TStringArray);
 begin
+  { only the first element is special }
   GetParser.StartElementHandler := @StartElementHandler;
   StartElementHandler(Name, Attributes);
 end;
@@ -3955,6 +4143,7 @@ begin
     Node := Document.CreateElement(Name);
     AppendChildRaw(CurNode, Node);
     CurNode := Node;
+    { name and value follow each other }
     I := 0;
     while I < Length(Attributes) do
     begin
@@ -3968,6 +4157,7 @@ begin
     Exit;
   end;
   { Namespaces.start_element_handler }
+  { a space tells that there is a namespace }
   if Pos(' ', Name) > 0 then
     ParseNsName(Name, Uri, ALocalName, APrefix, QName)
   else
@@ -3981,11 +4171,14 @@ begin
   Document.Adopt(Node);
   Node.OwnerDocument := Document;
   AppendChildRaw(CurNode, Node);
+  { what follows is inside of this element }
   CurNode := Node;
+  { the namespaces that were declared here become attributes }
   if Length(FNsOrderedPrefixes) > 0 then
   begin
     for I := 0 to High(FNsOrderedPrefixes) do
     begin
+      { xmlns:name, or only xmlns }
       if Truthy(FNsOrderedPrefixes[I].Prefix) then
         A := TAttr.CreateAttr('xmlns:' + FNsOrderedPrefixes[I].Prefix.S,
           XStr(XMLNS_NAMESPACE), FNsOrderedPrefixes[I].Prefix,
@@ -3998,6 +4191,7 @@ begin
       A.OwnerDocument := Document;
       SetAttributeNodeRaw(Node, A);
     end;
+    { they are used up }
     FNsOrderedPrefixes := nil;
   end;
   if Length(Attributes) > 0 then
@@ -4006,6 +4200,7 @@ begin
     I := 0;
     while I < Length(Attributes) do
     begin
+      { the same split as for the element }
       if Pos(' ', Attributes[I]) > 0 then
       begin
         ParseNsName(Attributes[I], Uri, ALocalName, APrefix, QName);
@@ -4034,6 +4229,7 @@ var
   Cur: TDomNode;
 begin
   Cur := CurNode;
+  { back to the element above }
   CurNode := Cur.ParentNode;
   FinishEndElement(Cur);
 end;
@@ -4042,6 +4238,7 @@ procedure TExpatBuilder.FinishEndElement(CurNode: TDomNode);
 var
   I: Integer;
 begin
+  { only elements with rules can have white space to remove }
   I := Document.ElemInfo.IndexOf(TElement(CurNode).TagName);
   if I >= 0 then
     HandleWhiteTextNodes(CurNode, TElementInfo(Document.ElemInfo.Objects[I]));
@@ -4061,6 +4258,7 @@ begin
     for I := 0 to Node.ChildNodes.Count - 1 do
     begin
       Child := Node.ChildNodes[I];
+      { collect first, as removing changes the list }
       if (Child.NodeType = TEXT_NODE) and (Trim(TText(Child).Data) = '') then
         L.Add(Child);
     end;
@@ -4077,6 +4275,7 @@ var
   I: Integer;
   Info: TBuilderElementInfo;
 begin
+  { the rule for the attributes may have come first }
   I := Document.ElemInfo.IndexOf(Name.S);
   if I < 0 then
     Document.ElemInfo.AddObject(Name.S, TBuilderElementInfo.CreateInfo(
@@ -4097,6 +4296,7 @@ var
   Empty: TXmlContent;
 begin
   I := Document.ElemInfo.IndexOf(Elem.S);
+  { the rule for the element may come later }
   if I < 0 then
   begin
     Empty := Default(TXmlContent);
@@ -4118,6 +4318,7 @@ procedure TExpatBuilder.XmlDeclHandler(const Version, Encoding: TXmlStr;
 begin
   Document.Version := Version;
   Document.Encoding := Encoding;
+  { -1 means not given }
   if Standalone >= 0 then
   begin
     if Standalone <> 0 then
@@ -4132,6 +4333,7 @@ procedure TExpatBuilder.StartNamespaceDeclHandler(const Prefix,
 var
   N: Integer;
 begin
+  { keep them until the element comes }
   N := Length(FNsOrderedPrefixes);
   SetLength(FNsOrderedPrefixes, N + 1);
   FNsOrderedPrefixes[N].Prefix := Prefix;
@@ -4158,6 +4360,7 @@ function TInternalSubsetExtractor.ParseString(const S: string): TDocument;
 begin
   Result := nil;
   try
+    { only the rules are wanted, so free the document at once }
     inherited ParseString(S).Free;
   except
     on EParseEscape do ;
@@ -4177,6 +4380,7 @@ end;
 
 procedure TInternalSubsetExtractor.Install(Parser: TExpatParser);
 begin
+  { all other parts are of no interest here }
   Parser.StartDoctypeDeclHandler := @StartDoctypeDeclHandler;
   Parser.StartElementHandler := @StartElementHandler;
 end;
@@ -4192,9 +4396,11 @@ begin
     Parser := GetParser;
     FreeAndNil(FSubset);
     FSubset := TStringList.Create;
+    { this handler gets everything as it was written }
     Parser.DefaultHandler := @SubsetDefaultHandler;
     Parser.EndDoctypeDeclHandler := @EndDoctypeDeclHandler;
   end
+  { no rules at all, so stop here }
   else
     raise EParseEscape.Create('');
 end;
@@ -4210,18 +4416,22 @@ var
   I: Integer;
 begin
   S := '';
+  { put the pieces together }
   for I := 0 to FSubset.Count - 1 do
     S := S + FSubset[I];
+  { one kind of line end }
   S := StringReplace(S, #13#10, #10, [rfReplaceAll]);
   S := StringReplace(S, #13, #10, [rfReplaceAll]);
   FSubsetText := S;
   FHasSubset := True;
+  { the rest of the file is not needed }
   raise EParseEscape.Create('');
 end;
 
 procedure TInternalSubsetExtractor.StartElementHandler(const Name: string;
   const Attributes: TStringArray);
 begin
+  { the first element: there are no more rules }
   raise EParseEscape.Create('');
 end;
 
@@ -4315,6 +4525,7 @@ begin
   GTypeInfoMap := TStringList.Create;
   GTypeInfoMap.OwnsObjects := True;
   for I := 0 to High(K) do
+    { the names of the rules, and those that Python shows }
     GTypeInfoMap.AddObject(K[I], TTypeInfo.Create(XNone, XStr(V[I])));
 end;
 
