@@ -1,12 +1,13 @@
 unit Charts;
 
 { Charts - charts as SVG pictures and as a page of HTML: lines, bars,
-  histograms, box, violin and swarm plots, clouds of points with their
-  regression, bubbles, bands,
+  histograms, pies, box, violin and swarm plots, clouds of points with
+  their regression, bubbles, bands,
   matrices of colours and of clouds, surfaces, and lines that move.
 
   The charts of chapter 3 of "Python for Algorithmic Trading Cookbook",
-  which draws them with pandas, Matplotlib, seaborn and Plotly. Own code
+  which draws them with pandas, Matplotlib, seaborn and Plotly, and the pie
+  of chapter 7 of "Mastering Python Networking". Own code
   and own looks; the numbers in them come from the unit ChartData.
 
     Chart := TChart.Create('Closing price');
@@ -189,6 +190,12 @@ function Counting(Count: Integer): TDoubleArray;
 function Heatmap(const Title: string; const Rows, Columns: TStringArray;
   const Values: TGrid; Diverging: Boolean = False; Limit: Double = 1;
   LowerOnly: Boolean = False; Width: Integer = 640): TPicture;
+{ plt.pie: the parts of a whole, at most eight, counter-clockwise from Start
+  degrees, where 0 is at the right. Explode[I] is how far a slice is pulled
+  out, as a part of the radius; nil for none. }
+function PieChart(const Title: string; const Labels: TStringArray;
+  const Values: TDoubleArray; const Explode: TDoubleArray = nil;
+  Start: Double = 90; Width: Integer = 480): TPicture;
 { pd.plotting.scatter_matrix: Columns[I] are the values of Names[I]; each
   has its histogram on the diagonal }
 function ScatterMatrix(const Title: string; const Names: TStringArray;
@@ -1971,6 +1978,87 @@ begin
       4.0, '0', 't');
   Result.Title := Title;
   Result.Svg := Whole(Title, Width, Height, Body, True);
+end;
+
+function PieChart(const Title: string; const Labels: TStringArray;
+  const Values: TDoubleArray; const Explode: TDoubleArray; Start: Double;
+  Width: Integer): TPicture;  { entry point }
+const
+  cAnchors: array[-1..1] of string = ('te', 'tm', 't');
+var
+  I, Side, Height: Integer;
+  Sum, Radius, Angle, Turn, Middle, X, Y, Out_, Share: Double;
+  Body, Shape, Text: string;
+begin
+  if (Values = nil) or (Length(Values) > MaxSeries) or
+    (Length(Labels) <> Length(Values)) or
+    ((Explode <> nil) and (Length(Explode) <> Length(Values))) then
+    raise EChartError.Create('a pie needs one to eight values, and a ' +
+      'label for each of them');
+  if Width < 300 then
+    raise EChartError.Create('a pie needs 300 pixels or more');
+  Sum := 0.0;
+  for I := 0 to High(Values) do
+  begin
+    if Math.IsNan(Values[I]) or Math.IsInfinite(Values[I]) or
+      (Values[I] < 0.0) then
+      raise EChartError.Create('a slice of a pie cannot be negative');
+    Sum := Sum + Values[I];
+  end;
+  if not (Sum > 0.0) or Math.IsInfinite(Sum) then
+    raise EChartError.Create('a pie needs something to divide');
+  Radius := Width * 0.25;
+  Height := Math.Ceil(2.0 * Radius + 110.0);
+  Body := '';
+  Result := Default(TPicture);
+  Result.Table := '<table>'#10 + RowOf(TStringArray.Create('', 'Value',
+    'Share'), True);
+  Angle := Start * Pi / 180.0;
+  for I := 0 to High(Values) do
+  begin
+    Share := Values[I] / Sum;
+    Turn := 2.0 * Pi * Share;
+    Middle := Angle + Turn / 2.0;
+    Out_ := 0.0;
+    if Explode <> nil then
+      Out_ := Explode[I] * Radius;
+    X := Width / 2.0 + Out_ * Cos(Middle);
+    Y := Height / 2.0 + 10.0 - Out_ * Sin(Middle);
+    Text := SysUtils.Format('%.1f%%', [Share * 100.0], Settings);
+    if Share > 0.9999 then
+      { an arc back to where it begins would be nothing }
+      Shape := '<circle class="b dot f' + IntToStr(I) + '" cx="' + P(X) +
+        '" cy="' + P(Y) + '" r="' + P(Radius) + '">'
+    else
+      Shape := '<path class="b dot f' + IntToStr(I) + '" d="M' + P(X) + ' ' +
+        P(Y) + 'L' + P(X + Radius * Cos(Angle)) + ' ' +
+        P(Y - Radius * Sin(Angle)) + 'A' + P(Radius) + ' ' + P(Radius) +
+        ' 0 ' + IntToStr(Ord(Share > 0.5)) + ' 0 ' +
+        P(X + Radius * Cos(Angle + Turn)) + ' ' +
+        P(Y - Radius * Sin(Angle + Turn)) + 'Z">';
+    Body := Body + Shape + TitleOf(Labels[I] + #10 +
+      Number(Values[I], nsPlain) + ', ' + Text);
+    if Share > 0.9999 then
+      Body := Body + '</circle>'
+    else
+      Body := Body + '</path>';
+    { the label outside, on the side where the slice is }
+    if Share > 0.0 then
+    begin
+      Side := 0;
+      if Abs(Cos(Middle)) > 0.2 then
+        Side := Math.Sign(Cos(Middle));
+      Body := Body + TextAt(X + (Radius + 10.0) * Cos(Middle), Y -
+        (Radius + 14.0) * Sin(Middle) + 4.0, Labels[I] + ' ' + Text,
+        cAnchors[Side]);
+    end;
+    Result.Table := Result.Table + RowOf(TStringArray.Create(Labels[I],
+      Number(Values[I], nsPlain), Text), False);
+    Angle := Angle + Turn;
+  end;
+  Result.Table := Result.Table + '</table>';
+  Result.Title := Title;
+  Result.Svg := Whole(Title, Width, Height, Body, False);
 end;
 
 function ScatterMatrix(const Title: string; const Names: TStringArray;

@@ -55,6 +55,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Enum/Enum \
     units/fpc/EventSourcing/EventSourcing \
     units/fpc/ExcelX/ExcelX \
+    units/fpc/Exif/Exif \
     units/fpc/Expat/Expat \
     units/fpc/FileCmp/FileCmp \
     units/fpc/FileInput/FileInput \
@@ -85,6 +86,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Futures/Futures \
     units/fpc/Gc/Gc \
     units/fpc/GenericPath/GenericPath \
+    units/fpc/GeoIp/GeoIp \
     units/fpc/Getpass/Getpass \
     units/fpc/Glob/Glob \
     units/fpc/GraphLib/GraphLib \
@@ -181,6 +183,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/PascalModules/PasDemoApi \
     units/fpc/PascalModules/PascalModules \
     units/fpc/PathLib/PathLib \
+    units/fpc/PdfReader/PdfReader \
     units/fpc/Pickle/Pickle \
     units/fpc/PickleTools/PickleTools \
     units/fpc/Platform/Platform \
@@ -365,6 +368,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Enum \
     -Fu./units/fpc/EventSourcing \
     -Fu./units/fpc/ExcelX \
+    -Fu./units/fpc/Exif \
     -Fu./units/fpc/Expat \
     -Fu./units/fpc/FileCmp \
     -Fu./units/fpc/FileInput \
@@ -378,6 +382,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Futures \
     -Fu./units/fpc/Gc \
     -Fu./units/fpc/GenericPath \
+    -Fu./units/fpc/GeoIp \
     -Fu./units/fpc/Getpass \
     -Fu./units/fpc/Glob \
     -Fu./units/fpc/GraphLib \
@@ -445,6 +450,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Parquet \
     -Fu./units/fpc/PascalModules \
     -Fu./units/fpc/PathLib \
+    -Fu./units/fpc/PdfReader \
     -Fu./units/fpc/Pickle \
     -Fu./units/fpc/PickleTools \
     -Fu./units/fpc/Platform \
