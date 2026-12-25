@@ -89,6 +89,7 @@ const
 
 function Little32(Value: LongWord): string;
 begin
+  { the low byte first }
   Result := Chr(Value and 255) + Chr(Value shr 8 and 255) +
     Chr(Value shr 16 and 255) + Chr(Value shr 24);
 end;
@@ -97,6 +98,7 @@ end;
 
 constructor TPcapReader.Create(const FileName: string);
 begin
+  { set before the other constructor runs, which may fail }
   FOwned := True;
   if not FileExists(FileName) then
     raise EPyFileNotFoundError.CreateFmt(
@@ -110,9 +112,11 @@ var
 begin
   inherited Create;
   FStream := AStream;
+  { the first four bytes tell format, byte order and unit of time }
   Magic := Bytes(4, True);
   SetLength(FTicks, 1);
   SetLength(FLinks, 1);
+  { the block that begins a pcapng file, the same in both orders }
   if Magic = #$0A#$0D#$0D#$0A then
   begin
     FNew := True;
@@ -121,13 +125,17 @@ begin
     ReadSection(Bytes(8, False));
     Exit;
   end;
+  { microseconds }
   if (Magic = #$A1#$B2#$C3#$D4) or (Magic = #$D4#$C3#$B2#$A1) then
     FTicks[0] := 1e6
+  { nanoseconds }
   else if (Magic = #$A1#$B2#$3C#$4D) or (Magic = #$4D#$3C#$B2#$A1) then
     FTicks[0] := 1e9
   else
     raise EPcapError.Create('not a supported capture file');
+  { in this order the first byte was the highest one }
   FBig := Magic[1] = #$A1;
+  { version, zone, accuracy, longest packet and kind of link }
   Magic := Bytes(20, False);
   { the upper bits may say something about checksums }
   FLinks[0] := Number(Magic, 17, 4) and $0FFFFFFF;
@@ -150,6 +158,7 @@ begin
   Result := '';
   SetLength(Result, Count);
   Got := 0;
+  { a stream may give less than was asked for }
   while Got < Count do
   begin
     Part := FStream.Read(Result[Got + 1], Count - Got);
@@ -157,12 +166,14 @@ begin
       Break;
     Inc(Got, Part);
   end;
+  { a clean end between two packets }
   if (Got = 0) and Optional then
     Exit('');
   if Got < Count then
     raise EPcapError.Create('the capture file is cut off');
 end;
 
+{ the byte order is the one of the computer that wrote it }
 function TPcapReader.Number(const S: string; At, Size: Integer): LongWord;
 var
   I: Integer;
@@ -182,10 +193,13 @@ var
   Head: string;
 begin
   Rec := Default(TPcapRecord);
+  { a head of 16 bytes before each packet }
   Head := Bytes(16, True);
   Result := Head <> '';
+  { the end of the file }
   if not Result then
     Exit;
+  { seconds and their fraction, in the unit of the file }
   Rec.Time := Number(Head, 1, 4) + Number(Head, 5, 4) / FTicks[0];
   Rec.Data := Bytes(Number(Head, 9, 4), False);
   Rec.WireLength := Number(Head, 13, 4);
@@ -198,6 +212,7 @@ procedure TPcapReader.ReadSection(const Head: string);
 var
   Order: string;
 begin
+  { behind the length come four bytes that show the order }
   Order := Copy(Head, 5, 4);
   if Order = #$1A#$2B#$3C#$4D then
     FBig := True
@@ -205,6 +220,7 @@ begin
     FBig := False
   else
     raise EPcapError.Create('the capture file is damaged');
+  { the rest of the block says who wrote it; 12 bytes are read already }
   Bytes(Int64(Number(Head, 1, 4)) - 12, False);
   FTicks := nil;
   FLinks := nil;
@@ -217,13 +233,17 @@ begin
   N := Length(FLinks);
   SetLength(FLinks, N + 1);
   SetLength(FTicks, N + 1);
+  { the kind of link of this interface }
   FLinks[N] := Number(Body, 1, 2);
+  { microseconds, unless an option says otherwise }
   FTicks[N] := 1e6;
+  { behind kind, reserved bytes and the longest packet }
   At := 9;
   while At + 3 <= Length(Body) do
   begin
     Code := Number(Body, At, 2);
     Size := Number(Body, At + 2, 2);
+    { the end of the options }
     if Code = 0 then
       Break;
     { if_tsresol: a power of ten, or of two }
@@ -232,11 +252,13 @@ begin
       Exponent := Ord(Body[At + 4]) and 127;
       FTicks[N] := 1;
       for I := 1 to Exponent do
+        { the highest bit chooses the power of two }
         if Ord(Body[At + 4]) and 128 <> 0 then
           FTicks[N] := FTicks[N] * 2
         else
           FTicks[N] := FTicks[N] * 10;
     end;
+    { each option is filled up to a multiple of four }
     Inc(At, 4 + (Size + 3) div 4 * 4);
   end;
 end;
@@ -253,16 +275,20 @@ begin
     Head := Bytes(4, True);
     if Head = '' then
       Exit;
+    { another section can follow at any time }
     if Head = #$0A#$0D#$0D#$0A then
     begin
       ReadSection(Bytes(8, False));
       Continue;
     end;
+    { the length stands behind the type }
     Head := Head + Bytes(4, False);
     Kind := Number(Head, 1, 4);
+    { the length counts these eight bytes, too }
     Body := Bytes(Int64(Number(Head, 5, 4)) - 8, False);
     if Length(Body) < 4 then
       raise EPcapError.Create('the capture file is damaged');
+    { the length is repeated at the end }
     SetLength(Body, Length(Body) - 4);
     case Kind of
       1: ReadInterface(Body);
@@ -271,6 +297,7 @@ begin
           { the simple packet block has no time and no kept length }
           if FLinks = nil then
             raise EPcapError.Create('the capture file is damaged');
+          { filled up at the end, so the length on the wire tells more }
           Rec.WireLength := Number(Body, 1, 4);
           Kept := Length(Body) - 4;
           if Kept > LongWord(Rec.WireLength) then
@@ -279,11 +306,14 @@ begin
           Rec.LinkType := FLinks[0];
           Exit(True);
         end;
+      { the usual block for a packet }
       6:
         begin
           Device := Integer(Number(Body, 1, 4));
+          { the interface must have been described before }
           if (Device < 0) or (Device > High(FLinks)) then
             raise EPcapError.Create('the capture file is damaged');
+          { the time as 64 bits in two halves }
           Rec.Time := (Number(Body, 5, 4) * 4294967296.0 + Number(Body, 9,
             4)) / FTicks[Device];
           Kept := Number(Body, 13, 4);
@@ -300,6 +330,7 @@ end;
 
 function TPcapReader.Next(out Rec: TPcapRecord): Boolean;
 begin
+  { the two formats have the same results }
   if FNew then
     Result := NextNew(Rec)
   else
@@ -326,6 +357,7 @@ var
   Old: TPcapReader;
   F: TFileStream;
 begin
+  { set before the other constructor runs, which may fail }
   FOwned := True;
   if Append and FileExists(FileName) then
   begin
@@ -342,6 +374,7 @@ begin
     inherited Create;
     FStream := TFileStream.Create(FileName, fmOpenReadWrite or
       fmShareDenyWrite);
+    { behind the last packet; the head is there already }
     FStream.Seek(0, soEnd);
     Exit;
   end;
@@ -355,6 +388,7 @@ var
 begin
   inherited Create;
   FStream := AStream;
+  { microseconds, version 2.4, zone and accuracy 0, longest packet }
   Head := #$D4#$C3#$B2#$A1#2#0#4#0 + Little32(0) + Little32(0) +
     Little32(65535) + Little32(LinkType);
   FStream.WriteBuffer(Head[1], Length(Head));
@@ -373,14 +407,17 @@ var
   Head: string;
   Ticks: Int64;
 begin
+  { a packet can never be shorter on the wire than what is kept }
   if WireLength < Length(Data) then
     WireLength := Length(Data);
   Ticks := Round(Time * 1e6);
+  { seconds, microseconds, kept and full length }
   Head := Little32(LongWord(Ticks div 1000000 and $FFFFFFFF)) +
     Little32(Ticks mod 1000000) + Little32(Length(Data)) +
     Little32(WireLength);
   FStream.WriteBuffer(Head[1], 16);
   if Data <> '' then
+    { Data[1] would not exist }
     FStream.WriteBuffer(Data[1], Length(Data));
 end;
 
@@ -391,6 +428,7 @@ end;
 
 { ---- whole files ---- }
 
+{ Count below 0 reads all of them }
 function ReadPcap(const FileName: string; Count: Integer): TPacketList;
 var
   Reader: TPcapReader;
@@ -408,6 +446,7 @@ begin
         Result.Add(Packet);
       end;
     except
+      { an error must not leave the packets behind }
       Result.Free;
       raise;
     end;
@@ -423,6 +462,7 @@ var
   I, LinkType: Integer;
 begin
   LinkType := LINK_ETHERNET;
+  { the file has only one kind of link, that of the first packet }
   if List <> nil then
     LinkType := List[0].LinkType;
   for I := 0 to High(List) do
@@ -444,6 +484,7 @@ var
   I: Integer;
 begin
   All := nil;
+  { the same packets, still owned by the list }
   SetLength(All, List.Count);
   for I := 0 to List.Count - 1 do
     All[I] := List[I];
