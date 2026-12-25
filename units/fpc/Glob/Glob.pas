@@ -37,6 +37,7 @@ implementation
 
 function HostLib: TPathLib;
 begin
+  { the rules for paths of this system }
   {$IFDEF WINDOWS}
   Result := NtPathLib;
   {$ELSE}
@@ -55,16 +56,19 @@ end;
 
 { magic_check = re.compile('([*?[])') }
 function HasMagic(const S: string): Boolean;
+{ one of the signs that stand for other text }
 begin
   Result := (Pos('*', S) > 0) or (Pos('?', S) > 0) or (Pos('[', S) > 0);
 end;
 
 function IsHidden(const S: string): Boolean;
+{ as in the shell, names with a dot in front are left out }
 begin
   Result := (Length(S) > 0) and (S[1] = '.');
 end;
 
 function IsRecursive(const S: string): Boolean;
+{ these two stand for any number of folders }
 begin
   Result := S = '**';
 end;
@@ -99,11 +103,13 @@ end;
 
 function GIsDir(const P: string): Boolean;
 begin
+  { as os.path.isdir }
   { os.path.isdir('') is False }
   Result := (P <> '') and DirectoryExists(P);
 end;
 
 function GLexists(Lib: TPathLib; const P: string): Boolean;
+{ also for a link that points to nothing }
 begin
   Result := (P <> '') and Lib.Lexists(P);
 end;
@@ -114,6 +120,7 @@ var
   SR: TSearchRec;
   Arg, Pat: string;
 begin
+  { the current folder if there is no name }
   Result := nil;
   if Dir = '' then
     Arg := Lib.CurDirStr
@@ -121,6 +128,7 @@ begin
     Arg := Dir;
   if not DirectoryExists(Arg) then
     Exit;
+  { the name may end with a separator }
   if (Arg[Length(Arg)] = Lib.Sep) or
      ((Lib.AltSep <> #0) and (Arg[Length(Arg)] = Lib.AltSep)) then
     Pat := Arg + '*'
@@ -147,7 +155,9 @@ var
   Names, Kept: TStringArray;
   I: Integer;
 begin
+  { a folder that cannot be read has no names }
   Names := ListDir(Lib, DirName, DirOnly);
+  { a pattern with a dot in front asks for hidden names }
   if IncludeHidden or not IsHidden(Pattern) then
   begin
     Kept := nil;
@@ -163,9 +173,11 @@ function Glob0(Lib: TPathLib; const DirName, BaseName: string): TStringArray;
 begin
   Result := nil;
   if BaseName <> '' then
+  { no signs in the name, so only look if it is there }
   begin
     if GLexists(Lib, GJoin(Lib, DirName, BaseName)) then
       Push(Result, BaseName);
+  { a pattern with a separator at the end means a folder }
   end
   else if GIsDir(DirName) then
     Push(Result, BaseName);
@@ -182,6 +194,7 @@ begin
   for I := 0 to High(Names) do
     if IncludeHidden or not IsHidden(Names[I]) then
     begin
+      { the entry itself, then all that lies below it }
       Push(Acc, Names[I]);
       if DirName <> '' then
         Path := GJoin(Lib, DirName, Names[I])
@@ -190,6 +203,7 @@ begin
       Sub := nil;
       RListDir(Lib, Path, DirOnly, IncludeHidden, Sub);
       for J := 0 to High(Sub) do
+        { the names count from the first folder }
         Push(Acc, GJoin(Lib, Names[I], Sub[J]));
     end;
 end;
@@ -199,6 +213,7 @@ function Glob2(Lib: TPathLib; const DirName: string;
 begin
   Result := nil;
   if (DirName = '') or GIsDir(DirName) then
+    { two stars also stand for no folder at all }
     Push(Result, '');
   RListDir(Lib, DirName, DirOnly, IncludeHidden, Result);
 end;
@@ -216,9 +231,11 @@ begin
   SP := Lib.Split(PathName);
   DirName := SP.Head;
   BaseName := SP.Tail;
+  { no signs at all, so there is one answer or none }
   if not HasMagic(PathName) then
   begin
     if BaseName <> '' then
+    { the root counts only for the look, not for the answer }
     begin
       if GLexists(Lib, GJoin(Lib, RootDir, PathName)) then
         Push(Result, PathName);
@@ -227,6 +244,7 @@ begin
       Push(Result, PathName);
     Exit;
   end;
+  { the pattern has no folder in front }
   if DirName = '' then
   begin
     if Recursive and IsRecursive(BaseName) then
@@ -235,6 +253,7 @@ begin
       Result := Glob1(Lib, RootDir, BaseName, DirOnly, IncludeHidden);
     Exit;
   end;
+  { the folder has signs too, so find all that fit first }
   if (DirName <> PathName) and HasMagic(DirName) then
     Dirs := IGlob(Lib, DirName, RootDir, Recursive, True, IncludeHidden)
   else
@@ -244,6 +263,7 @@ begin
   end;
   if HasMagic(BaseName) then
   begin
+    { this pattern has no other meaning than any depth }
     if Recursive and IsRecursive(BaseName) then
       Kind := 2
     else
@@ -251,6 +271,7 @@ begin
   end
   else
     Kind := 0;
+  { look for the last part in each of these folders }
   for I := 0 to High(Dirs) do
   begin
     case Kind of
@@ -262,6 +283,7 @@ begin
       Names := Glob0(Lib, GJoin(Lib, RootDir, Dirs[I]), BaseName);
     end;
     for J := 0 to High(Names) do
+      { with the folder in front, as in the pattern }
       Push(Result, Lib.Join([Dirs[I], Names[J]]));
   end;
 end;
@@ -274,6 +296,7 @@ var
 begin
   Lib := HostLib;
   try
+    { the drive cannot hold signs }
     SP := Lib.SplitDrive(S);
   finally
     Lib.Free;
@@ -281,6 +304,7 @@ begin
   Result := SP.Head;
   for I := 1 to Length(SP.Tail) do
     case SP.Tail[I] of
+      { in brackets each of them stands for itself }
       '*', '?', '[': Result := Result + '[' + SP.Tail[I] + ']';
     else
       Result := Result + SP.Tail[I];
@@ -304,6 +328,7 @@ begin
   if ((Pattern = '') or (Recursive and IsRecursive(Copy(Pattern, 1, 2))))
      and (Length(Result) > 0) and (Result[0] = '') then
   begin
+    { close the gap }
     for I := 1 to High(Result) do
       Result[I - 1] := Result[I];
     SetLength(Result, Length(Result) - 1);

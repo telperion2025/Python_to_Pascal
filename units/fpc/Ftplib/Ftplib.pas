@@ -298,6 +298,7 @@ type
 
 procedure TCollector.AddData(const Block: TByteArray);
 begin
+  { grow to double size, so that many small blocks stay cheap }
   if Count + Length(Block) > Length(Data) then
     SetLength(Data, 2 * Length(Data) + Length(Block));
   Move(Block[0], Data[Count], Length(Block));
@@ -314,6 +315,7 @@ end;
 
 function TCollector.AllData: TByteArray;
 begin
+  { cut off what is not used }
   SetLength(Data, Count);
   Result := Data;
 end;
@@ -351,6 +353,7 @@ end;
 
 function FtpAllErrors(E: Exception): Boolean;
 begin
+  { all that ftplib.all_errors holds }
   Result := (E is EFtpError) or (E is EPyOSError) or (E is EPyEOFError);
 end;
 
@@ -361,12 +364,14 @@ var
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { the later bytes of a character are not counted }
     if Ord(S[I]) and $C0 <> $80 then
       Inc(Result);
 end;
 
 procedure NoneHasNo(const Attribute: string);
 begin
+  { what Python says when a value is missing }
   raise EPyAttributeError.Create(
     '''NoneType'' object has no attribute ''' + Attribute + '''');
 end;
@@ -381,6 +386,7 @@ end;
 
 function PortOf(N: Int64): Integer;
 begin
+  { a port that fits in no Integer, however wrong the text is }
   if (N > High(Integer)) or (N < Low(Integer)) then
     raise EPyOverflowError.Create('int too large for Integer');
   Result := N;
@@ -391,6 +397,7 @@ end;
 function TFTPDataConnector.ConnectPassive(const Host: string;
   Port: Integer): TStream;
 begin
+  { a connector has to replace the methods it needs }
   Result := nil;
   raise EFtpError.Create('the data connector has no passive connections');
 end;
@@ -413,7 +420,9 @@ begin
   FMaxLine := FTP_MAXLINE;
   FPassive := True;
   FEncoding := AEncoding;
+  { the system chooses the address of this side }
   FSourceAddress := NoAddr;
+  { the kind of address is known after the first connection }
   FFamily := -1;
 end;
 
@@ -423,6 +432,7 @@ begin
   inherited Create;
   Init(Encoding);
   FTimeout := ATimeout;
+  { without a host the caller connects later }
   if AHost <> '' then
   begin
     Connect(AHost);
@@ -438,8 +448,10 @@ begin
   Init(Encoding);
   FTimeout := TimeoutDefault;
   FHost := AHost;
+  { the caller keeps the connector }
   FConnector := Connector;
   FFamily := AF_INET;
+  { a stream that is there takes the place of the socket }
   FSock := TStreamSocket.Create(Stream);
   FFile := FSock.MakeText('r', FEncoding);
 end;
@@ -457,10 +469,12 @@ end;
 
 procedure TFTPClient.CloseWithQuit;
 begin
+  { there is nothing to close }
   if FSock = nil then
     Exit;
   try
     try
+      { say goodbye first; the server may be gone already }
       Quit;
     except
       on E: EPyOSError do
@@ -489,6 +503,7 @@ function TFTPClient.Connect(const AHost: string; APort: Integer;
 var
   NewSock: TPySocket;
 begin
+  { the values of the last connection stay if nothing new is given }
   if AHost <> '' then
     FHost := AHost;
   if APort > 0 then
@@ -500,10 +515,12 @@ begin
       'Non-blocking socket (timeout=0) is not supported');
   if ASource.Shape <> asNone then
     FSourceAddress := ASource;
+  { connect first, so that a failure leaves the old connection alone }
   NewSock := CreateConnectionFrom(FHost, FPort, FSourceAddress, FTimeout);
   Close;
   FSock := NewSock;
   FFamily := FSock.Family;
+  { answers are read as lines of text }
   FFile := FSock.MakeText('r', FEncoding);
   FWelcome := GetResp;
   Result := FWelcome;
@@ -520,6 +537,7 @@ var
   F: TTextIOWrapper;
   S: TPySocket;
 begin
+  { clear the fields first, so that a second call does nothing }
   F := FFile;
   FFile := nil;
   S := FSock;
@@ -543,6 +561,7 @@ end;
 
 function TFTPClient.GetPeerHost: string;
 begin
+  { a stream does not know its other end }
   if (FSock = nil) or (FSock is TStreamSocket) then
     Result := FPeerHost
   else
@@ -551,6 +570,7 @@ end;
 
 procedure TFTPClient.NeedFamily;
 begin
+  { as in Python, where the attribute comes with the connection }
   if FFamily = -1 then
     raise EPyAttributeError.Create('''' + PyClass +
       ''' object has no attribute ''af''');
@@ -560,6 +580,7 @@ end;
 
 procedure TFTPClient.Debug(const Line: string);
 begin
+  { the caller may take the lines, else they go to the screen }
   if Assigned(FOnDebug) then
     FOnDebug(Line)
   else
@@ -593,10 +614,12 @@ var
   Start: string;
 begin
   Result := S;
+  { the first word tells if a password follows }
   Start := Copy(S, 1, 5);
   if (Start = 'pass ') or (Start = 'PASS ') then
   begin
     Last := Length(S);
+    { the end of the line is shown as it is }
     while (Last > 0) and (S[Last] in [#13, #10]) do
       Dec(Last);
     Result := Start + StringOfChar('*', CharLen(Copy(S, 6, Last - 5))) +
@@ -608,12 +631,14 @@ end;
 procedure TFTPClient.SendLine(const Line: string);
 begin
   if FSock = nil then
+    { not connected }
     NoneHasNo('sendall');
   FSock.SendAll(CodecEncodeText(Line, FEncoding));
 end;
 
 procedure TFTPClient.PutLine(const Line: string);
 begin
+  { a line break would smuggle in another command }
   if (Pos(#13, Line) > 0) or (Pos(#10, Line) > 0) then
     raise EPyValueError.Create(
       'an illegal newline character should not be contained');
@@ -634,11 +659,13 @@ function TFTPClient.GetLine: string;
 begin
   if FFile = nil then
     NoneHasNo('readline');
+  { one character more tells if the line was too long }
   Result := FFile.ReadLine(FMaxLine + 1);
   if CharLen(Result) > FMaxLine then
     raise EFtpError.CreateFmt('got more than %d bytes', [FMaxLine]);
   if FDebugging > 1 then
     Debug('*get* ' + Sanitize(Result));
+  { even an empty line has its end, so the connection is closed }
   if Result = '' then
     raise EPyEOFError.Create('');
   if Result[Length(Result)] = #10 then
@@ -650,10 +677,12 @@ var
   Code, Next: string;
 begin
   Result := GetLine;
+  { a hyphen after the code tells that more lines follow }
   if Copy(Result, 4, 1) <> '-' then
     Exit;
   Code := Copy(Result, 1, 3);
   repeat
+    { the last line has the same code, but no hyphen }
     Next := GetLine;
     Result := Result + #10 + Next;
   until (Copy(Next, 1, 3) = Code) and (Copy(Next, 4, 1) <> '-');
@@ -664,10 +693,15 @@ begin
   Result := GetMultiLine;
   if FDebugging <> 0 then
     Debug('*resp* ' + Sanitize(Result));
+  { kept for the caller }
   FLastResp := Copy(Result, 1, 3);
+  { the first digit tells how it went }
   case Copy(Result, 1, 1) of
+    { it goes on, it is done, or more is needed }
     '1', '2', '3': ;
+    { a passing trouble, so another try may work }
     '4': raise EFtpErrorTemp.Create(Result);
+    { a lasting trouble }
     '5': raise EFtpErrorPerm.Create(Result);
   else
     raise EFtpErrorProto.Create(Result);
@@ -677,6 +711,7 @@ end;
 function TFTPClient.VoidResp: string;
 begin
   Result := GetResp;
+  { only a finished command will do }
   if Result[1] <> '2' then
     raise EFtpErrorReply.Create(Result);
 end;
@@ -687,6 +722,7 @@ var
 begin
   Result := GetMultiLine;
   Code := Copy(Result, 1, 3);
+  { stopped, or there was nothing to stop }
   if (Code <> '426') and (Code <> '225') and (Code <> '226') then
     raise EFtpErrorProto.Create(Result);
 end;
@@ -700,6 +736,7 @@ begin
     Debug('*put urgent* ' + PythonReprBytes('ABOR'#13#10));
   if FSock = nil then
     NoneHasNo('sendall');
+  { as urgent data, which may pass other data }
   FSock.SendAllStr('ABOR'#13#10, MSG_OOB);
   Result := AbortReply;
 end;
@@ -720,6 +757,7 @@ end;
 
 function TFTPClient.SendPort(const AHost: string; APort: Integer): string;
 begin
+  { the port goes as two bytes, and commas stand for the dots }
   Result := VoidCmd(Format('PORT %s,%d,%d',
     [StringReplace(AHost, '.', ',', [rfReplaceAll]), APort div 256,
     APort mod 256]));
@@ -730,6 +768,7 @@ var
   Af: Integer;
 begin
   NeedFamily;
+  { the numbers that the protocol uses for the two kinds }
   Af := 0;
   if FFamily = AF_INET then
     Af := 1;
@@ -742,6 +781,7 @@ end;
 
 procedure TFTPClient.SetSocketTimeout(Sock: TPySocket);
 begin
+  { keep the usual one if the caller gave none }
   if FTimeout <> TimeoutDefault then
     Sock.SetTimeout(FTimeout);
 end;
@@ -751,9 +791,11 @@ var
   APort: Integer;
   AHost: string;
 begin
+  { the connector does the listening }
   if FConnector <> nil then
     Exit(TStreamSocket.Create(FConnector.BeginActive(Self)));
   NeedFamily;
+  { port 0 lets the system choose a free one }
   if FFamily = AF_INET6 then
     Result := CreateServer(Inet6Addr('', 0), FFamily, 1)
   else
@@ -761,6 +803,7 @@ begin
   try
     APort := Result.GetSockName.Port;
     if FSock = nil then
+      { the address by which the server knows this side }
       NoneHasNo('getsockname');
     AHost := FSock.GetSockName.Host;
     if FFamily = AF_INET then
@@ -769,6 +812,7 @@ begin
       SendEprt(AHost, APort);
     SetSocketTimeout(Result);
   except
+    { nobody else knows the socket yet }
     Result.Free;
     raise;
   end;
@@ -781,7 +825,9 @@ begin
   NeedFamily;
   if FFamily = AF_INET then
   begin
+    { the answer also holds an address }
     FtpParse227(SendCmd('PASV'), Untrusted, APort);
+    { a bad server could send this side to another computer }
     if FTrustPasv then
       AHost := Untrusted
     else
@@ -799,6 +845,7 @@ function TFTPClient.NTransferCmd(const Cmd, Rest: string; HasRest: Boolean;
 
   function Start: string;
   begin
+    { begin at this place of the file }
     if HasRest then
       SendCmd('REST ' + Rest);
     Result := SendCmd(Cmd);
@@ -819,6 +866,7 @@ var
 begin
   ASize := 0;
   SizeKnown := False;
+  { passive: this side opens the second connection }
   if FPassive then
   begin
     MakePasv(AHost, APort);
@@ -829,11 +877,13 @@ begin
     try
       Resp := Start;
     except
+      { the server refused, so the connection has no use }
       Result.Free;
       raise;
     end;
   end
   else
+  { active: the server opens the second connection }
   begin
     Listener := MakePort;
     try
@@ -843,10 +893,12 @@ begin
           FConnector.AcceptActive(TStreamSocket(Listener).Stream))
       else
       begin
+        { wait for the server to come }
         Result := Listener.Accept;
         SetSocketTimeout(Result);
       end;
     finally
+      { one connection only, so stop listening }
       Listener.Free;
     end;
   end;
@@ -893,8 +945,10 @@ begin
   if (Name = 'anonymous') and ((Word = '') or (Word = '-')) then
     Word := Word + 'anonymous@';
   Result := SendCmd('USER ' + Name);
+  { the server wants a password }
   if Result[1] = '3' then
     Result := SendCmd('PASS ' + Word);
+  { the server wants an account as well }
   if Result[1] = '3' then
     Result := SendCmd('ACCT ' + AcctName);
   if Result[1] <> '2' then
@@ -908,19 +962,23 @@ var
   Conn: TPySocket;
   Data: TByteArray;
 begin
+  { the bytes must not be changed on the way }
   VoidCmd('TYPE I');
   Conn := TransferCmd(Cmd, Rest, HasRest);
   try
     Data := Conn.Recv(BlockSize);
+    { nothing more means that the server has closed the connection }
     while Data <> nil do
     begin
       Callback(Data);
       Data := Conn.Recv(BlockSize);
     end;
+    { end it in the right way, which also shows that nothing is missing }
     EndTls(Conn);
   finally
     Conn.Free;
   end;
+  { the answer to the whole transfer }
   Result := VoidResp;
 end;
 
@@ -945,6 +1003,7 @@ var
   Fp: TTextIOWrapper;
   Line: string;
 begin
+  { as text, with CR and LF at the end of each line }
   SendCmd('TYPE A');
   Fp := nil;
   Conn := TransferCmd(Cmd);
@@ -956,12 +1015,14 @@ begin
         raise EFtpError.CreateFmt('got more than %d bytes', [FMaxLine]);
       if FDebugging > 2 then
         Debug('*retr* ' + PythonReprStr(Line));
+      { the server has closed the connection }
       if Line = '' then
         Break;
       if Line[Length(Line)] = #10 then
         SetLength(Line, Length(Line) - 1);
       if Assigned(Callback) then
         Callback(Line)
+      { without a callback the lines go to the screen }
       else
         WriteLn(Line);
     until False;
@@ -993,10 +1054,12 @@ var
   Conn: TPySocket;
   Data: TByteArray;
 begin
+  { the bytes must not be changed on the way }
   VoidCmd('TYPE I');
   Conn := TransferCmd(Cmd, Rest, HasRest);
   try
     Data := Fp.Read(BlockSize);
+    { up to the end of the file }
     while Data <> nil do
     begin
       Conn.SendAll(Data);
@@ -1006,6 +1069,7 @@ begin
     end;
     EndTls(Conn);
   finally
+    { closing it tells the server that this was all }
     Conn.Free;
   end;
   Result := VoidResp;
@@ -1039,10 +1103,13 @@ begin
       Len := Length(Data);
       if Len > FMaxLine then
         raise EFtpError.CreateFmt('got more than %d bytes', [FMaxLine]);
+      { the end of the file }
       if Len = 0 then
         Break;
+      { the line does not end with CR and LF }
       if (Len < 2) or (Data[Len - 2] <> 13) or (Data[Len - 1] <> 10) then
       begin
+        { only one of the two is there, so leave it out }
         if Data[Len - 1] in [13, 10] then
           Dec(Len);
         SetLength(Data, Len + 2);
@@ -1078,6 +1145,7 @@ begin
     for Line in Lines do
     begin
       Fp.WriteStr(Line);
+      { the lines may come with or without an end }
       if (Line = '') or (Line[Length(Line)] <> #10) then
         Fp.WriteStr(#10);
     end;
@@ -1117,6 +1185,7 @@ var
 begin
   Cmd := 'LIST';
   for Arg in Args do
+    { empty ones are left out }
     if Arg <> '' then
       Cmd := Cmd + ' ' + Arg;
   RetrLines(Cmd, Callback);
@@ -1128,6 +1197,7 @@ var
   Last, Space, I, Start, Eq, K: Integer;
   Facts, Fact, Key: string;
 begin
+  { the entry may hold old values }
   Entry.Name := '';
   Entry.FactKeys := nil;
   Entry.FactValues := nil;
@@ -1136,6 +1206,7 @@ begin
     Dec(Last);
   Facts := Copy(Line, 1, Last);
   Space := Pos(' ', Facts);
+  { the name follows the first blank }
   if Space > 0 then
   begin
     Entry.Name := Copy(Facts, Space + 1, MaxInt);
@@ -1143,6 +1214,7 @@ begin
   end;
   { without its last character, which should be a semicolon }
   Last := Length(Facts);
+  { go back to the first byte of the last character }
   while (Last > 0) and (Ord(Facts[Last]) and $C0 = $80) do
     Dec(Last);
   Facts := Copy(Facts, 1, Last - 1) + ';';
@@ -1152,11 +1224,13 @@ begin
     begin
       Fact := Copy(Facts, Start, I - Start);
       Start := I + 1;
+      { a fact without a sign has an empty value }
       Eq := Pos('=', Fact + '=');
       Key := LowerCase(Copy(Fact, 1, Eq - 1));
       K := 0;
       while (K < Length(Entry.FactKeys)) and (Entry.FactKeys[K] <> Key) do
         Inc(K);
+      { a new fact; a second one with this name replaces the value }
       if K = Length(Entry.FactKeys) then
       begin
         SetLength(Entry.FactKeys, K + 1);
@@ -1176,6 +1250,7 @@ var
 begin
   if Facts <> nil then
   begin
+    { tell the server which facts are wanted }
     Cmd := 'OPTS MLST ';
     for Fact in Facts do
       Cmd := Cmd + Fact + ';';
@@ -1193,7 +1268,9 @@ end;
 
 function TFTPClient.Rename(const FromName, ToName: string): string;
 begin
+  { the first half of the command }
   Result := SendCmd('RNFR ' + FromName);
+  { the server has to ask for the second half }
   if Result[1] <> '3' then
     raise EFtpErrorReply.Create(Result);
   Result := VoidCmd('RNTO ' + ToName);
@@ -1211,11 +1288,13 @@ var
   Name: string;
 begin
   Name := Dirname;
+  { there is a command for this, but not all servers know it }
   if Name = '..' then
     try
       Exit(VoidCmd('CDUP'));
     except
       on E: EFtpErrorPerm do
+        { 500 means an unknown command, so try the usual way }
         if Copy(E.Message, 1, 3) <> '500' then
           raise;
     end
@@ -1231,6 +1310,7 @@ begin
   { The SIZE command is defined in RFC-3659 }
   Resp := SendCmd('SIZE ' + Filename);
   ASize := 0;
+  { other good answers do not tell a size }
   Result := Copy(Resp, 1, 3) = '213';
   if Result then
     ASize := IntOf(Trim(Copy(Resp, 4, MaxInt)));
@@ -1272,6 +1352,7 @@ constructor TFTPTLSClient.Create(const AHost, User, Passwd,
   AcctName: string; AContext: TSSLContext; const ATimeout: Double;
   const Encoding: string);
 begin
+  { a context of its own, which does not check the certificate }
   if AContext = nil then
   begin
     FOwnContext := CreateUnverifiedContext;
@@ -1284,6 +1365,7 @@ end;
 destructor TFTPTLSClient.Destroy;
 begin
   inherited Destroy;
+  { after the connection, which uses it }
   FOwnContext.Free;
 end;
 
@@ -1300,6 +1382,7 @@ end;
 function TFTPTLSClient.Login(const User, Passwd, AcctName: string;
   Secure: Boolean): string;
 begin
+  { protect the name and the password as well }
   if Secure and not (FSock is TSSLSocket) then
     Auth;
   Result := inherited Login(User, Passwd, AcctName);
@@ -1311,6 +1394,7 @@ var
 begin
   if FSock is TSSLSocket then
     raise EPyValueError.Create('Already using TLS');
+  { the context decides which word to use }
   if FContext.Protocol >= PROTOCOL_TLS then
     Result := VoidCmd('AUTH TLS')
   else
@@ -1318,6 +1402,7 @@ begin
   Wrapped := FContext.WrapSocket(FSock, False, FHost);
   { what the old file has buffered was not sent under TLS, and goes }
   FreeAndNil(FFile);
+  { the wrapper has taken over the connection }
   FSock.Free;
   FSock := Wrapped;
   FFile := FSock.MakeText('r', FEncoding);
@@ -1358,10 +1443,12 @@ var
   Plain: TPySocket;
 begin
   Result := inherited NTransferCmd(Cmd, Rest, HasRest, ASize, SizeKnown);
+  { the data goes without protection }
   if not FProtP then
     Exit;
   Plain := Result;
   try
+    { the same context for the second connection }
     Result := FContext.WrapSocket(Plain, False, FHost);
   finally
     Plain.Free;
@@ -1390,10 +1477,12 @@ begin
   ASize := 0;
   if Copy(Resp, 1, 3) <> '150' then
     raise EFtpErrorReply.Create(Resp);
+  { made once and kept for the next answer }
   if Re150 = nil then
     Re150 := TRePattern.Create('150 .* \((\d+) bytes\)',
       RE_IGNORECASE or RE_ASCII);
   M := Re150.Match(Resp);
+  { some servers do not tell the size }
   Result := M <> nil;
   if Result then
     try
@@ -1412,15 +1501,18 @@ begin
   Port := 0;
   if Copy(Resp, 1, 3) <> '227' then
     raise EFtpErrorReply.Create(Resp);
+  { made once and kept for the next answer }
   if Re227 = nil then
     Re227 := TRePattern.Create('(\d+),(\d+),(\d+),(\d+),(\d+),(\d+)',
       RE_ASCII);
+  { the numbers may stand anywhere in the text }
   M := Re227.Search(Resp);
   if M = nil then
     raise EFtpErrorProto.Create(Resp);
   try
     Host := M.Group(1) + '.' + M.Group(2) + '.' + M.Group(3) + '.' +
       M.Group(4);
+    { the port comes as two bytes }
     Port := PortOf(Int64(PortOf(IntOf(M.Group(5)))) * 256 +
       PortOf(IntOf(M.Group(6))));
   finally
@@ -1451,6 +1543,7 @@ begin
   while (Length(Delim) < Length(Inner)) and
     (Ord(Inner[Length(Delim) + 1]) and $C0 = $80) do
     Delim := Delim + Inner[Length(Delim) + 1];
+  { the same character has to stand at the end }
   if Copy(Inner, Length(Inner) - Length(Delim) + 1, MaxInt) <> Delim then
     raise EFtpErrorProto.Create(Resp);
   { the fourth of five parts }
@@ -1458,6 +1551,7 @@ begin
   Fourth := '';
   for I := 0 to 4 do
   begin
+    { the sign added at the end closes the last part }
     Stop := Pos(Delim, Inner + Delim, Start);
     if Stop = 0 then
       raise EFtpErrorProto.Create(Resp);
@@ -1465,6 +1559,7 @@ begin
       Fourth := Copy(Inner, Start, Stop - Start);
     Start := Stop + Length(Delim);
   end;
+  { there are more than five parts }
   if Start <= Length(Inner) + 1 then
     raise EFtpErrorProto.Create(Resp);
   Host := PeerHost;
@@ -1486,6 +1581,7 @@ begin
     if Resp[I] = '"' then
     begin
       Inc(I);
+      { two quotes stand for one, a single one ends the name }
       if Copy(Resp, I, 1) <> '"' then
         Break;
     end;
@@ -1511,24 +1607,29 @@ var
   SourcePort: Integer;
 begin
   Name := TargetName;
+  { the same name on the other server }
   if Name = '' then
     Name := SourceName;
+  { both have to send the data in the same form }
   Source.VoidCmd('TYPE ' + TypeCode);
   Target.VoidCmd('TYPE ' + TypeCode);
   { Don't trust the IPv4 address the source server advertises in its PASV
     reply: a malicious source could otherwise point the target's data
     connection at an arbitrary host. TrustPasvIPv4 of the source allows
     it, as in MakePasv. }
+  { the source waits for a connection }
   FtpParse227(Source.SendCmd('PASV'), Untrusted, SourcePort);
   if Source.TrustPasvIPv4 then
     SourceHost := Untrusted
   else
     SourceHost := Source.PeerHost;
+  { and the target makes it }
   Target.SendPort(SourceHost, SourcePort);
   { RFC 959: the user must "listen" [...] BEFORE sending the transfer
     request. So: STOR before RETR, because here the target is a "user". }
   Start(Target, 'STOR ' + Name);
   Start(Source, 'RETR ' + SourceName);
+  { both tell when the transfer has ended }
   Source.VoidResp;
   Target.VoidResp;
 end;
