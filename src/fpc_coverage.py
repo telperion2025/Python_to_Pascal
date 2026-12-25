@@ -259,6 +259,7 @@ SUPPORT_UNITS = [
     ("StatsCharts", "usable", "quantile and influence plots"),
     ("TkForms", "usable", "form fields for Tkinter that check what is typed"),
     ("TkCharts", "usable", "charts on a Tkinter canvas"),
+    ("Postgres (extras)", "usable", "client for PostgreSQL servers without libpq, and tables in and out of them"),
     ("OnnxRuntime", "experimental", "binding to ONNX Runtime 1.20 C API; 17 checks"),
     ("MachineX", "experimental", "simulated MicroPython machine HAL"),
     ("HarnessX", "experimental", "telnet harness session layer"),

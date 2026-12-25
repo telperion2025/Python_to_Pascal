@@ -452,60 +452,56 @@ begin
 end;
 
 { ---- VM workspace pool ----
-  One workspace per thread (threadvar: no locking, no cross-thread
-  sharing). A top-level operation acquires the pooled workspace for
-  its duration; nested/reentrant acquisition on the same thread
-  (FPoolInUse already set) falls back to a fresh heap workspace, so
-  the outer operation is never disturbed. Today no public entry
-  point runs user callbacks mid-operation (sub takes a template
-  string, not a function as in CPython re.sub), so reentrancy
-  cannot occur yet; the flag keeps that true if a callback form of
-  sub is ever added. Release must be called on the acquiring
-  thread (try/finally at every call site). }
-threadvar
-  FPoolWS: TReVMWorkspace;
-  FPoolInUse: Boolean;
-  FPoolInited: Boolean;
+  A top-level operation has a workspace to itself for its duration, also
+  if another one is under way in the same thread or in others. Afterwards
+  the workspace is kept for the next operation of any thread, unless there
+  are enough idle ones. (One workspace for each thread would never be
+  freed when the thread ends.) Release must be called with try/finally at
+  every call site. }
+const
+  MAX_IDLE_WS = 8;
+
+var
+  FIdleWS: array[0..MAX_IDLE_WS - 1] of PReVMWorkspace;
+  FIdleCount: Integer = 0;
 
 function AcquireVMWorkspace: PReVMWorkspace;
 begin
-  if not FPoolInited then
-  begin
-    FillChar(FPoolWS, SizeOf(FPoolWS), 0);
-    FPoolInUse := False;
-    FPoolInited := True;
+  Result := nil;
+  AcquireReLock;
+  try
+    if FIdleCount > 0 then
+    begin
+      Dec(FIdleCount);
+      Result := FIdleWS[FIdleCount];
+    end;
+  finally
+    ReleaseReLock;
   end;
-  if FPoolInUse then
+  if Result = nil then
   begin
     New(Result);
     FillChar(Result^, SizeOf(TReVMWorkspace), 0);
-  end
-  else
-  begin
-    FPoolInUse := True;
-    Result := @FPoolWS;
   end;
 end;
 
 procedure ReleaseVMWorkspace(WS: PReVMWorkspace);
-var
-  I: Integer;
 begin
   if WS = nil then
     Exit;
-  if WS = @FPoolWS then
-    FPoolInUse := False
-  else
-  begin
-    WS^.Stack := nil;
-    for I := 0 to 7 do
+  AcquireReLock;
+  try
+    if FIdleCount < MAX_IDLE_WS then
     begin
-      WS^.SlotSaves[I] := nil;
-      WS^.SlotCounters[I] := nil;
-      WS^.SlotIterStarts[I] := nil;
+      FIdleWS[FIdleCount] := WS;
+      Inc(FIdleCount);
+      Exit;
     end;
-    Dispose(WS);
+  finally
+    ReleaseReLock;
   end;
+  { frees its arrays too }
+  Dispose(WS);
 end;
 
 function ReTestWorkspacePoolFallback: Boolean;
