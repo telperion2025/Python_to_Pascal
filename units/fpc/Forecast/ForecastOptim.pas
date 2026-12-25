@@ -11,6 +11,8 @@ unit ForecastOptim;
   NelderMead is translated from statsforecast 2.1.1
   (include/statsforecast/nelder_mead.h, Nixtla). License: Apache-2.0, see
   LICENSE-statsforecast.txt. The changes are listed in NOTICE.md.
+  NelderMeadPlain is translated from SciPy 1.18.1, _minimize_neldermead of
+  optimize/_optimize.py.
 
   Differences from Python: a function that returns NaN or infinity ends
   the first line search, which has the same effect there. The caller must
@@ -49,6 +51,11 @@ function Bfgs(F: TObjective; const X0: TDoubleArray; Tolerance: Double = 1e-5;
   standard deviation of the corners' values falls below Tolerance. }
 function NelderMead(F: TObjective; const X0, Lower, Upper: TDoubleArray;
   Tolerance: Double = 1e-4; MaxIterations: Integer = 1000): TMinimum;
+
+{ scipy.optimize.minimize(F, X0, method='Nelder-Mead', options=dict(xatol=,
+  fatol=, maxiter=)). F may return infinity where X is not allowed. }
+function NelderMeadPlain(F: TObjective; const X0: TDoubleArray;
+  Tolerance: Double = 1e-4; MaxIterations: Integer = 0): TMinimum;
 
 implementation
 
@@ -853,6 +860,157 @@ begin
   end;
   Result.X := Simplex[Found];
   Result.Value := Values[Found];
+end;
+
+function NelderMeadPlain(F: TObjective; const X0: TDoubleArray;
+  Tolerance: Double; MaxIterations: Integer): TMinimum;
+var
+  Corners: array of TDoubleArray = nil;
+  Values, Centre, Tried, Other: TDoubleArray;
+  Value, OtherValue: Double;
+  N, I, J, Round: Integer;
+
+  { Sorts the corners by their value, equal ones in their old order }
+  procedure Sort;
+  var
+    Held: TDoubleArray;
+    HeldValue: Double;
+    A, B: Integer;
+  begin
+    for A := 1 to N do
+    begin
+      Held := Corners[A];
+      HeldValue := Values[A];
+      B := A - 1;
+      while (B >= 0) and (Values[B] > HeldValue) do
+      begin
+        Corners[B + 1] := Corners[B];
+        Values[B + 1] := Values[B];
+        Dec(B);
+      end;
+      Corners[B + 1] := Held;
+      Values[B + 1] := HeldValue;
+    end;
+  end;
+
+  { Is the simplex small, in place and in value? }
+  function Small: Boolean;
+  var
+    A, K: Integer;
+  begin
+    Result := False;
+    for A := 1 to N do
+    begin
+      if not (Values[A] - Values[0] <= Tolerance) then
+        Exit;
+      for K := 0 to N - 1 do
+        if not (Abs(Corners[A][K] - Corners[0][K]) <= Tolerance) then
+          Exit;
+    end;
+    Result := True;
+  end;
+
+  { Away from the worst corner by Scale, seen from the centre }
+  function Beyond(Scale: Double): TDoubleArray;
+  var
+    K: Integer;
+  begin
+    Result := nil;
+    SetLength(Result, N);
+    for K := 0 to N - 1 do
+      Result[K] := (1.0 + Scale) * Centre[K] - Scale * Corners[N][K];
+  end;
+
+  function ValueAt(const X: TDoubleArray): Double;
+  begin
+    Result := F(X);
+    if Math.IsNan(Result) then
+      Result := MathX.Inf;
+  end;
+
+begin
+  N := Length(X0);
+  if MaxIterations <= 0 then
+    MaxIterations := 200 * N;
+  SetLength(Corners, N + 1);
+  Values := nil;
+  SetLength(Values, N + 1);
+  for I := 0 to N do
+  begin
+    Corners[I] := Copy(X0);
+    if I > 0 then
+      if X0[I - 1] <> 0.0 then
+        Corners[I][I - 1] := 1.05 * X0[I - 1]
+      else
+        Corners[I][I - 1] := 0.00025;
+    Values[I] := ValueAt(Corners[I]);
+  end;
+  Sort;
+  Centre := nil;
+  SetLength(Centre, N);
+  Round := 1;
+  while (Round < MaxIterations) and not Small do
+  begin
+    for J := 0 to N - 1 do
+    begin
+      Centre[J] := 0.0;
+      for I := 0 to N - 1 do
+        Centre[J] := Centre[J] + Corners[I][J];
+      Centre[J] := Centre[J] / N;
+    end;
+    Tried := Beyond(1.0);
+    Value := ValueAt(Tried);
+    if Value < Values[0] then
+    begin
+      Other := Beyond(2.0);
+      OtherValue := ValueAt(Other);
+      if OtherValue < Value then
+      begin
+        Tried := Other;
+        Value := OtherValue;
+      end;
+    end
+    else if Value >= Values[N - 1] then
+    begin
+      if Value < Values[N] then
+      begin
+        Tried := Beyond(0.5);
+        OtherValue := ValueAt(Tried);
+        if OtherValue > Value then
+          Tried := nil;
+      end
+      else
+      begin
+        Tried := Beyond(-0.5);
+        OtherValue := ValueAt(Tried);
+        if OtherValue >= Values[N] then
+          Tried := nil;
+      end;
+      Value := OtherValue;
+    end;
+    if Tried <> nil then
+    begin
+      Corners[N] := Tried;
+      Values[N] := Value;
+    end
+    else
+      { nothing helped: everything moves towards the best corner }
+      for I := 1 to N do
+      begin
+        Tried := nil;
+        SetLength(Tried, N);
+        for J := 0 to N - 1 do
+          Tried[J] := Corners[0][J] + 0.5 * (Corners[I][J] - Corners[0][J]);
+        Corners[I] := Tried;
+        Values[I] := ValueAt(Tried);
+      end;
+    Inc(Round);
+    Sort;
+  end;
+  Result.X := Corners[0];
+  Result.Value := Values[0];
+  Result.Iterations := Round;
+  Result.Status := Ord(Round >= MaxIterations);
 end;
 
 end.

@@ -150,9 +150,10 @@ function MannKendallSeasonal(const X: TDoubleArray; Period: Integer;
 
 { ---- Helpers for the units that build on this one ---- }
 function StatsMean(const X: TDoubleArray): Double;
-{ Least squares without the statistics; Rank is that of X. }
+{ Least squares without the statistics; Rank is that of X. Singular values
+  below the share Cutoff of the largest one are left out. }
 function LeastSquares(const Y: TDoubleArray; const X: TStatsMatrix;
-  out Rank: Integer): TDoubleArray;
+  out Rank: Integer; Cutoff: Double = 1e-15): TDoubleArray;
 { The order that sorts X, equal values in their old order }
 function StatsArgSort(const X: TDoubleArray): TIntArray;
 { np.median }
@@ -654,7 +655,8 @@ end;
 
 { The shortest solution of min |Y - X B|, X with at least as many rows as
   columns: Householder QR, then a one-sided Jacobi SVD of the triangle }
-function Solve(const Y: TDoubleArray; const X: TStatsMatrix): TSolution;
+function Solve(const Y: TDoubleArray; const X: TStatsMatrix;
+  Cutoff: Double = 1e-15): TSolution;
 var
   U, V: TStatsMatrix;
   Q, Squares: TDoubleArray;
@@ -734,8 +736,8 @@ begin
     Smallest := Math.Min(Smallest, A);
     if A > Largest * K * cEps then
       Inc(Result.Rank);
-    { statsmodels drops singular values below this share }
-    if A <= Largest * 1e-15 then
+    { statsmodels drops singular values below the share 1e-15 }
+    if A <= Largest * Cutoff then
       Continue;
     P := Dot(U[J], Q) / Squares[J];
     for I := 0 to K - 1 do
@@ -773,12 +775,12 @@ begin
 end;
 
 function LeastSquares(const Y: TDoubleArray; const X: TStatsMatrix;
-  out Rank: Integer): TDoubleArray;
+  out Rank: Integer; Cutoff: Double): TDoubleArray;
 var
   S: TSolution;
 begin
   CheckRegression(Y, X);
-  S := Solve(Y, X);
+  S := Solve(Y, X, Cutoff);
   Rank := S.Rank;
   Result := S.Params;
 end;

@@ -26,13 +26,13 @@ uses
 
 type
   TForecastMethod = (fmNaive, fmSeasonalNaive, fmSes, fmHolt, fmHoltWinters,
-    fmAutoEts, fmAutoArima);
+    fmAutoEts, fmAutoArima, fmTheta, fmTbats, fmMstl);
 
 const
   { fmSes finds its alpha itself }
   cForecastNames: array[TForecastMethod] of string = ('Naive',
     'SeasonalNaive', 'SESOpt', 'Holt', 'HoltWinters', 'AutoETS',
-    'AutoARIMA');
+    'AutoARIMA', 'AutoTheta', 'AutoTBATS', 'MSTL');
 
 { One forecast. Period is the length of the season, which fmNaive, fmSes
   and fmHolt do not use. }
@@ -50,7 +50,8 @@ function TableForecast(const T: TTable; const Keys: array of string;
 implementation
 
 uses
-  SysUtils, TablesTime, ForecastEts, ForecastArima;
+  SysUtils, TablesTime, ForecastEts, ForecastArima, ForecastTheta,
+  ForecastTbats, ForecastSeasons;
 
 function ForecastBy(Method: TForecastMethod; const Y: TDoubleArray; Period,
   Horizon: Integer; Level: Double): TForecast;
@@ -72,6 +73,15 @@ begin
     fmAutoEts:
       Result := ForecastEts.EtsForecast(ForecastEts.EtsFit(Y, Period),
         Horizon, Level);
+    fmTheta:
+      Result := ForecastTheta.ThetaForecast(ForecastTheta.ThetaFit(Y,
+        Period), Horizon, Level);
+    fmTbats:
+      Result := ForecastTbats.TbatsForecast(ForecastTbats.TbatsFit(Y,
+        [Period]), Horizon, Level);
+    fmMstl:
+      Result := ForecastSeasons.MstlForecast(Y, [Period], Horizon, tmEts,
+        Level);
   else
     Result := ForecastArima.ArimaForecast(ForecastArima.AutoArima(Y,
       ForecastArima.AutoArimaOptions(Period)), Horizon, Level);

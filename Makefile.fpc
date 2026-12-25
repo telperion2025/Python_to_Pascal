@@ -58,8 +58,22 @@ units=units/fpc/Abc/Abc \
     units/fpc/Forecast/Forecast \
     units/fpc/Forecast/ForecastArima \
     units/fpc/Forecast/ForecastEts \
+    units/fpc/Forecast/ForecastIntermittent \
     units/fpc/Forecast/ForecastOptim \
+    units/fpc/Forecast/ForecastSeasons \
+    units/fpc/Forecast/ForecastTbats \
+    units/fpc/Forecast/ForecastTheta \
     units/fpc/Forecast/TablesForecast \
+    units/fpc/ForecastTools/ForecastClean \
+    units/fpc/ForecastTools/ForecastCombine \
+    units/fpc/ForecastTools/ForecastConformal \
+    units/fpc/ForecastTools/ForecastErrors \
+    units/fpc/ForecastTools/ForecastHierarchy \
+    units/fpc/ForecastTools/ForecastSteps \
+    units/fpc/ForecastTools/ForecastTransform \
+    units/fpc/ForecastTools/ForecastValidate \
+    units/fpc/ForecastTools/SeriesFeatures \
+    units/fpc/ForecastTools/TablesFeatures \
     units/fpc/FormatX/FormatX \
     units/fpc/Fractions/Fractions \
     units/fpc/Ftplib/Ftplib \
@@ -70,6 +84,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Getpass/Getpass \
     units/fpc/Glob/Glob \
     units/fpc/GraphLib/GraphLib \
+    units/fpc/Graphviz/Graphviz \
     units/fpc/GzipX/GzipX \
     units/fpc/HarnessX/HarnessX \
     units/fpc/HashLib/HashLib \
@@ -118,9 +133,22 @@ units=units/fpc/Abc/Abc \
     units/fpc/MsgPack/MsgPack \
     units/fpc/Multiprocessing/Multiprocessing \
     units/fpc/NDArray/NDArray \
+    units/fpc/NetFlow/NetFlow \
+    units/fpc/NetFlow/SFlow \
     units/fpc/NetX/NetX \
     units/fpc/NetX/NetXSockets \
     units/fpc/Netrc/Netrc \
+    units/fpc/NeuralForecast/NeuralBeats \
+    units/fpc/NeuralForecast/NeuralFormers \
+    units/fpc/NeuralForecast/NeuralFusion \
+    units/fpc/NeuralForecast/NeuralMixers \
+    units/fpc/NeuralNets/NeuralAttention \
+    units/fpc/NeuralNets/NeuralLayers \
+    units/fpc/NeuralNets/NeuralNets \
+    units/fpc/NeuralNets/NeuralRecurrent \
+    units/fpc/NeuralNets/NeuralSeries \
+    units/fpc/NeuralNets/NeuralTraining \
+    units/fpc/Nmap/Nmap \
     units/fpc/Nntplib/Nntplib \
     units/fpc/NtUrl2Path/NtUrl2Path \
     units/fpc/Numbers/Numbers \
@@ -181,6 +209,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Signal/Signal \
     units/fpc/Smtplib/Smtplib \
     units/fpc/SnappyX/SnappyX \
+    units/fpc/Snmp/Snmp \
     units/fpc/SocketServer/SocketServer \
     units/fpc/SocketX/SocketX \
     units/fpc/Sqlite3/Sqlite3 \
@@ -317,6 +346,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/FileInput \
     -Fu./units/fpc/FnMatch \
     -Fu./units/fpc/Forecast \
+    -Fu./units/fpc/ForecastTools \
     -Fu./units/fpc/FormatX \
     -Fu./units/fpc/Fractions \
     -Fu./units/fpc/Ftplib \
@@ -327,6 +357,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Getpass \
     -Fu./units/fpc/Glob \
     -Fu./units/fpc/GraphLib \
+    -Fu./units/fpc/Graphviz \
     -Fu./units/fpc/GzipX \
     -Fu./units/fpc/HarnessX \
     -Fu./units/fpc/HashLib \
@@ -363,8 +394,12 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/MsgPack \
     -Fu./units/fpc/Multiprocessing \
     -Fu./units/fpc/NDArray \
+    -Fu./units/fpc/NetFlow \
     -Fu./units/fpc/NetX \
     -Fu./units/fpc/Netrc \
+    -Fu./units/fpc/NeuralForecast \
+    -Fu./units/fpc/NeuralNets \
+    -Fu./units/fpc/Nmap \
     -Fu./units/fpc/Nntplib \
     -Fu./units/fpc/NtUrl2Path \
     -Fu./units/fpc/Numbers \
@@ -408,6 +443,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Signal \
     -Fu./units/fpc/Smtplib \
     -Fu./units/fpc/SnappyX \
+    -Fu./units/fpc/Snmp \
     -Fu./units/fpc/SocketServer \
     -Fu./units/fpc/SocketX \
     -Fu./units/fpc/Sqlite3 \
