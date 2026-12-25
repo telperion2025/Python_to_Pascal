@@ -75,6 +75,7 @@ uses
   Math, MathX, StrUtils, TablesTime;
 
 const
+  { a column for the time of the work only; the name should not be in use }
   cHelper = '__shifted__';
 
 procedure Append(var Names: TStringArray; const Name: string);
@@ -91,6 +92,7 @@ end;
 
 function AggName(Agg: TGroupAgg): string;
 begin
+  { the names that pandas uses for them }
   case Agg of
     gaSum:
       Result := 'sum';
@@ -127,6 +129,7 @@ begin
     if Lag < 1 then
       raise EFeatureError.Create('AddLags: a lag is 1 or more');
     Append(Result, Column + '_lag_' + IntToStr(Lag));
+    { shifted within each group, so that no group sees the values of another }
     TablesTime.TableShift(T, Result[High(Result)], Column, Lag, Keys);
   end;
 end;
@@ -152,6 +155,8 @@ var
 begin
   CheckShift(Shift);
   Result := nil;
+  { shift first: a window that contains the value of its own row would give
+    the answer away }
   TablesTime.TableShift(T, cHelper, Column, Shift, Keys);
   try
     for Size in Windows do
@@ -184,6 +189,7 @@ begin
   begin
     if Period < 1 then
       raise EFeatureError.Create('AddSeasonalRolling: a period is 1 or more');
+    { the shift counts in whole periods here }
     TablesTime.TableShift(T, cHelper, Column, Shift * Period, Keys);
     try
       for Size in Windows do
@@ -192,6 +198,7 @@ begin
           Append(Result, Column + '_' + IntToStr(Period) +
             '_seasonal_rolling_' + IntToStr(Size) + '_' + AggName(Agg));
           Window := TablesTime.TableWindow(Size);
+          { the window takes every Period-th row }
           Window.Step := Period;
           Window.Keys := KeysOf(Keys);
           TablesTime.TableRolling(T, Result[High(Result)], cHelper, Window,
@@ -218,6 +225,7 @@ end;
 
 function NumberName(Value: Double): string;
 begin
+  { six digits at most, and always a point }
   Result := FloatToStrF(Value, ffGeneral, 6, 0, DefaultFormatSettings);
   Result := StringReplace(Result, DefaultFormatSettings.DecimalSeparator, '.',
     []);
@@ -233,6 +241,7 @@ begin
   for Span in Spans do
   begin
     Append(Result, Column + '_ewma_span_' + NumberName(Span));
+    { the weights by span; see AddEwmaAlpha for those by factor }
     AddWeighted(T, Result[High(Result)], Column,
       TablesTime.TableEwmSpan(Span), Keys, Shift);
   end;
@@ -271,6 +280,7 @@ var
   Name: string;
   I: Integer;
 begin
+  { a multiple such as in 15min says nothing about the kind }
   Name := TrimLeftSet(Freq, ['0'..'9']);
   { 'W-SUN', 'Q-DEC' }
   if Pos('-', Name) > 0 then
@@ -317,18 +327,21 @@ begin
   Kind := FrequencyOf(Freq);
   Result := nil;
   for I := 0 to High(cParts) do
+    { parts that are the same in every row at this frequency are left out }
     if Kind >= cParts[I].First then
     begin
       Append(Result, DateCol + '_' + cParts[I].Name);
       Tables.TableAddDatePart(T, Result[High(Result)], DateCol,
         cParts[I].Part);
     end;
+  { only days and shorter steps can tell a weekend }
   if Kind >= fqDay then
   begin
     Days := Tables.TableColumnOf(T, DateCol + '_dayofweek');
     Weekend := nil;
     SetLength(Weekend, T.RowCount);
     for I := 0 to T.RowCount - 1 do
+      { the days count from Monday, which is 0 }
       Weekend[I] := Days.Ints[I] >= 5;
     Append(Result, DateCol + '_is_weekend');
     Tables.TableAddBoolColumn(T, Result[High(Result)], Weekend);
@@ -349,9 +362,11 @@ begin
   Seconds := nil;
   SetLength(Seconds, T.RowCount);
   for I := 0 to T.RowCount - 1 do
+    { a missing date stays missing }
     if Dates.Ints[I] = cTableMissing then
       Seconds[I] := MathX.NaN
     else
+      { the dates are microseconds since 1970 }
       Seconds[I] := Dates.Ints[I] / 1e6;
   Result := nil;
   Append(Result, DateCol + '_elapsed');
@@ -370,6 +385,7 @@ begin
     raise EFeatureError.Create('AddFourier: a period and a wave are needed');
   Values := Tables.TableColumnValues(T, Column);
   Result := nil;
+  { all sines first, then all cosines }
   for Cosine := False to True do
     for K := 1 to Terms do
     begin
@@ -382,6 +398,7 @@ begin
           Waves[I] := MathX.NaN;
           Continue;
         end;
+        { wave K goes through K turns in a period }
         Angle := 2.0 * Pi * K * Values[I] / Period;
         if Cosine then
           Waves[I] := Cos(Angle)

@@ -211,6 +211,7 @@ uses
 
 procedure TTransform.CheckFitted(Start: Integer);
 begin
+  { the number of values seen by Fit; 0 before it }
   if FCount = 0 then
     raise ETransformError.Create(ClassName + ' has to be fitted first');
   if Start < 0 then
@@ -220,6 +221,7 @@ end;
 procedure TTransform.Fit(const Y: TDoubleArray);  { entry point }
 begin
   StatsModels.StatsCheckFinite(Y, 2, ClassName);
+  { if Learn raises, the transform counts as not fitted }
   FCount := 0;
   Learn(Y);
   FCount := Length(Y);
@@ -261,6 +263,7 @@ begin
   if Length(Y) <= FPeriod then
     raise ETransformError.Create('TDifference: the series is shorter than ' +
       'the period');
+  { the series itself is kept, as Back needs its values }
   FSeen := Copy(Y);
 end;
 
@@ -273,7 +276,10 @@ begin
   SetLength(Result, Length(Y));
   for I := 0 to High(Y) do
   begin
+    { the place of the value one period before, counted from the start of the
+      training data }
     Before := Start + I - FPeriod;
+    { within Y, else within the training data, else unknown }
     if I >= FPeriod then
       Result[I] := Y[I] - Y[I - FPeriod]
     else if (Before >= 0) and (Before <= High(FSeen)) then
@@ -293,6 +299,7 @@ begin
   for I := 0 to High(Z) do
   begin
     Before := Start + I - FPeriod;
+    { the value one period before is already restored }
     if I >= FPeriod then
       Result[I] := Z[I] + Result[I - FPeriod]
     else if Before < 0 then
@@ -316,6 +323,7 @@ begin
   FDegree := ADegree;
 end;
 
+{ a polynomial over time, by least squares }
 procedure TDetrend.Learn(const Y: TDoubleArray);
 var
   X: TDoubleArray;
@@ -335,6 +343,7 @@ end;
 
 function TDetrend.Trend(Place: Integer): Double;
 begin
+  { the same scale of time as in Learn, also for places after the series }
   Result := StatsModels.PolyVal(FCoefs, (Place - FMiddle) / FHalf);
 end;
 
@@ -372,6 +381,7 @@ begin
 end;
 
 procedure TDeseason.Learn(const Y: TDoubleArray);
+{ the season is a value for each place in the period, with a mean of 0 }
 var
   Waves: TStatsMatrix;
   Model: TOlsResult;
@@ -384,6 +394,7 @@ begin
       'the period');
   FProfile := nil;
   SetLength(FProfile, FPeriod);
+  { without waves: the mean of the values at each place }
   if FTerms = 0 then
   begin
     Counts := nil;
@@ -395,17 +406,22 @@ begin
     end;
     for I := 0 to FPeriod - 1 do
       FProfile[I] := FProfile[I] / Counts[I];
+    { the mean stays in the series }
     Mean := StatsModels.StatsMean(FProfile);
     for I := 0 to FPeriod - 1 do
       FProfile[I] := FProfile[I] - Mean;
   end
   else
   begin
+    { with waves: a regression on sines and cosines, which gives a smooth
+      season }
     Waves := StatsTime.FourierTerms(Length(Y), FPeriod, FTerms);
     { the last sine of an even period is 0 everywhere }
     if 2 * FTerms = FPeriod then
       Delete(Waves, 2 * FTerms - 2, 1);
     Model := StatsModels.Ols(Y, StatsModels.AddConstant(Waves));
+    { the same waves over one period give the profile; Params[0] is the
+      constant }
     Waves := StatsTime.FourierTerms(FPeriod, FPeriod, FTerms);
     if 2 * FTerms = FPeriod then
       Delete(Waves, 2 * FTerms - 2, 1);
@@ -423,6 +439,7 @@ begin
   Result := nil;
   SetLength(Result, Length(Y));
   for I := 0 to High(Y) do
+    { the place in the period counts from the start of the training data }
     Result[I] := Y[I] - FProfile[(Start + I) mod FPeriod];
 end;
 
@@ -462,6 +479,7 @@ begin
   begin
     if Y[I] + Ord(FAddOne) <= 0.0 then
       raise ETransformError.Create('TLogTransform: a value has no logarithm');
+    { Log1p and Expm1 keep the digits of small values }
     if FAddOne then
       Result[I] := MathX.Log1p(Y[I])
     else
@@ -516,9 +534,12 @@ end;
 
 procedure TBoxCoxTransform.Learn(const Y: TDoubleArray);
 begin
+  { the lambda that makes the spread, or the shape, the most even }
   case FMethod of
     lmGuerrero:
       FLambda := StatsTime.GuerreroLambda(Plus(Y, Ord(FAddOne)),
+        { the method of Guerrero compares groups of values, so it needs two or
+          more in each }
         Math.Max(2, FPeriod));
     lmLikelihood:
       FLambda := StatsTime.BoxCoxLambda(Plus(Y, Ord(FAddOne)));
@@ -534,6 +555,7 @@ end;
 function TBoxCoxTransform.Back(const Z: TDoubleArray; Start: Integer):
   TDoubleArray;
 begin
+  { undo the steps of Forward in the opposite order }
   Result := Plus(StatsTime.InvBoxCox(Z, FLambda), -Ord(FAddOne));
 end;
 
@@ -573,11 +595,13 @@ var
 begin
   Clear;
   Rest := Y;
+  { each step looks at what the one before has left }
   if CheckTrend(Rest, FConfidence).HasTrend then
   begin
     FDetrend := TDetrend.Create(FDegree);
     Rest := FDetrend.FitTransform(Rest);
   end;
+  { the longest lag must reach beyond the season }
   Season := StatsTime.CheckSeasonality(Rest, Math.Max(FMaxLag, FPeriod + 1),
     FPeriod, FConfidence);
   if Season.Seasonal and (Season.Period > 1) then
@@ -597,6 +621,7 @@ end;
 function TAutoStationary.Forward(const Y: TDoubleArray; Start: Integer):
   TDoubleArray;
 begin
+  { trend, season, spread: the order of Learn }
   Result := Copy(Y);
   if FDetrend <> nil then
     Result := FDetrend.Transform(Result, Start);
@@ -609,6 +634,7 @@ end;
 function TAutoStationary.Back(const Z: TDoubleArray; Start: Integer):
   TDoubleArray;
 begin
+  { and back in the opposite order }
   Result := Copy(Z);
   if FBoxCox <> nil then
     Result := Plus(FBoxCox.Inverse(Result, Start), -FLift);
@@ -623,6 +649,7 @@ end;
 function HasUnitRoot(const Y: TDoubleArray; Confidence: Double): Boolean;
   { entry point }
 begin
+  { the test rejects a unit root when the value is small }
   Result := StatsTime.AdFuller(Y).PValue > Confidence;
 end;
 
@@ -644,6 +671,7 @@ var
   Mann: TMannKendallResult;
 begin
   Result := Default(TTrendResult);
+  { the test of Mann and Kendall, with or without a season }
   if UseMannKendall then
   begin
     if Period > 1 then
@@ -657,6 +685,7 @@ begin
   end
   else
   begin
+    { the rank correlation of the values with the time }
     Kendall := StatsModels.KendallTau(Y, Places(Length(Y)));
     Result.PValue := 1.0;
     { NaN for a constant series, which has no trend }
@@ -681,9 +710,11 @@ var
 begin
   X := nil;
   SetLength(X, 1);
+  { does the spread around a straight line depend on the time? }
   X[0] := Places(Length(Y));
   X := StatsModels.AddConstant(X);
   White := StatsModels.HetWhite(StatsModels.Ols(Y, X).Resid, X);
+  { both forms of the test must agree }
   Result := (White.LmPValue < Confidence) and (White.FPValue < Confidence);
 end;
 

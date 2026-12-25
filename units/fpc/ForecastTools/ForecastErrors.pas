@@ -104,6 +104,8 @@ end;
 { As numpy divides }
 function Ratio(A, B: Double): Double;
 begin
+  { NaN passes on, and a division by 0 gives infinity or NaN instead of an
+    exception }
   if Math.IsNan(A) or Math.IsNan(B) then
     Exit(MathX.NaN);
   if B <> 0.0 then
@@ -144,6 +146,7 @@ begin
   { all of them are ratios of absolute values, so never minus infinity }
   if HasInfinite(X) then
     Exit(MathX.Inf);
+  { divided first, so that the sum cannot overflow }
   Result := 0.0;
   for V in X do
     Result := Result + V / Length(X);
@@ -156,6 +159,8 @@ var
 begin
   if HasNan(X) then
     Exit(MathX.NaN);
+  { half the values are smaller, half larger; for an even count the mean of
+    the two in the middle }
   Order := StatsModels.StatsArgSort(X);
   Middle := Length(X) div 2;
   Result := X[Order[Middle]];
@@ -173,6 +178,7 @@ begin
   if HasInfinite(X) then
     Exit(MathX.Inf);
   Result := 0.0;
+  { the logarithms are added, since a product of many values would overflow }
   for V in X do
   begin
     if V = 0.0 then
@@ -190,6 +196,7 @@ var
   I, N: Integer;
 begin
   Check(Actual, Forecast);
+  { one missing value makes the whole measure unknown }
   if HasNan(Actual) or HasNan(Forecast) then
     Exit(MathX.NaN);
   N := Length(Actual);
@@ -201,22 +208,28 @@ begin
   SumAbs := 0.0;
   SumActual := 0.0;
   SumAbsActual := 0.0;
+  { the sums that several measures need, and the size of each error }
   for I := 0 to N - 1 do
   begin
+    { above 0 when the forecast was too low }
     E[I] := Actual[I] - Forecast[I];
     Sum := Sum + E[I];
     SumAbs := SumAbs + Abs(E[I]);
     SumActual := SumActual + Actual[I];
     SumAbsActual := SumAbsActual + Abs(Actual[I]);
     case What of
+      { the squared error }
       feMse, feRmse, feRmdse, feGrmse, feNrmse:
         Size[I] := Sqr(E[I]);
       feMape, feMdape:
+        { in percent of the true value; infinite where that is 0 }
         Size[I] := Ratio(100.0 * Abs(E[I]), Abs(Actual[I]));
       feSmape, feSmdape:
+        { in percent of the mean of both, hence the 200 }
         Size[I] := Ratio(200.0 * Abs(E[I]), Abs(Actual[I]) +
           Abs(Forecast[I]));
     else
+      { the absolute error }
       Size[I] := Abs(E[I]);
     end;
   end;
@@ -227,21 +240,27 @@ begin
       Result := MedianOf(Size);
     feGmae:
       Result := GeometricMeanOf(Size);
+    { the root brings the squares back to the unit of the series }
     feRmse:
       Result := Sqrt(MeanOf(Size));
     feRmdse:
       Result := Sqrt(MedianOf(Size));
     feGrmse:
       Result := Sqrt(GeometricMeanOf(Size));
+    { the root in relation to the mean size of the values }
     feNrmse:
       Result := Ratio(Sqrt(MeanOf(Size)), SumAbsActual / N);
     feWape:
+      { all errors in relation to all values, so that a single 0 does no harm
+        }
       Result := Ratio(100.0 * SumAbs, SumAbsActual);
     feCfe:
+      { the plain sum: errors of both signs cancel out }
       Result := Sum;
     feBias:
       Result := Ratio(100.0 * Sum, SumActual);
   else
+    { the tracking signal: the sum of the errors in units of the mean size }
     Result := Ratio(Sum, SumAbs / N);
   end;
 end;
@@ -256,6 +275,8 @@ begin
   Check(Actual, Other);
   if HasNan(Actual) or HasNan(Forecast) or HasNan(Other) then
     Exit(MathX.NaN);
+  { the quotient of the same measure for both forecasts; below 1 the first is
+    better }
   case What of
     frRelMae:
       Exit(Ratio(ErrorOf(feMae, Actual, Forecast), ErrorOf(feMae, Actual,
@@ -272,6 +293,7 @@ begin
   Better := 0;
   for I := 0 to High(Actual) do
   begin
+    { or the quotient for each value }
     Size[I] := Ratio(Abs(Actual[I] - Forecast[I]), Abs(Actual[I] -
       Other[I]));
     if Abs(Actual[I] - Forecast[I]) < Abs(Actual[I] - Other[I]) then
@@ -285,6 +307,7 @@ begin
     frGmrae:
       Result := GeometricMeanOf(Size);
   else
+    { the percentage of values where the first forecast was closer }
     Result := 100.0 * Better / Length(Actual);
   end;
 end;
@@ -297,6 +320,8 @@ begin
   if (Period < 1) or (Length(Train) <= Period) then
     raise EErrorMeasureError.CreateFmt('ScaledError: %d training values ' +
       'for a period of %d', [Length(Train), Period]);
+  { in relation to the error of the seasonal naive forecast within the
+    training data }
   Result := Ratio(ErrorOf(cErrors[Squared], Actual, Forecast),
     ErrorOf(cErrors[Squared], Copy(Train, Period, MaxInt),
     Copy(Train, 0, Length(Train) - Period)));
@@ -312,6 +337,7 @@ begin
     raise EErrorMeasureError.Create('TrackingSignals: no window');
   Result := nil;
   SetLength(Result, Length(Actual));
+  { the first places have no whole window }
   for I := 0 to High(Result) do
     if I + 1 < Window then
       Result[I] := MathX.NaN
@@ -331,6 +357,7 @@ begin
     Exit(MathX.NaN);
   Within := 0;
   for I := 0 to High(Actual) do
+    { the limits themselves count as inside }
     if (Actual[I] >= Lower[I]) and (Actual[I] <= Upper[I]) then
       Inc(Within);
   Result := Within / Length(Actual);
@@ -344,6 +371,7 @@ begin
   Check(Lower, Upper);
   Result := 0.0;
   for I := 0 to High(Lower) do
+    { the mean length, divided first against overflow }
     Result := Result + (Upper[I] - Lower[I]) / Length(Lower);
 end;
 
@@ -359,9 +387,12 @@ begin
     raise EErrorMeasureError.Create('IntervalScore: Alpha lies between 0 ' +
       'and 1');
   Outside := 0.0;
+  { how far the values lie outside, on either side }
   for I := 0 to High(Actual) do
     Outside := Outside + Math.Max(0.0, Lower[I] - Actual[I]) +
       Math.Max(0.0, Actual[I] - Upper[I]);
+  { each unit outside costs 2 / Alpha, so a wide interval and a missed value
+    are weighed against each other }
   Result := AverageLength(Lower, Upper) + 2.0 / Alpha * Outside /
     Length(Actual);
 end;

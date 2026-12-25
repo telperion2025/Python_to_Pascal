@@ -101,6 +101,7 @@ begin
   if (TrainSize < 1) or (Horizon < 1) then
     raise EValidateError.Create('the parts for training and testing need ' +
       'a row or more');
+  { Int64, so that huge numbers cannot overflow }
   if Int64(TrainSize) + Horizon > Count then
     raise EValidateError.CreateFmt('%d rows are too few for %d to train and ' +
       '%d to test', [Count, TrainSize, Horizon]);
@@ -114,19 +115,23 @@ begin
   if (Gap < 0) or (Step < 0) then
     raise EValidateError.Create('HoldoutFolds: a negative step or gap');
   CheckSizes(Count, TrainSize, Horizon);
+  { by default the test parts follow each other without overlap }
   if Step = 0 then
     Step := Horizon;
   Result := nil;
   Origin := TrainSize;
+  { Origin is the first row after the training part }
   while Int64(Origin) + Gap + Horizon <= Count do
   begin
     SetLength(Result, Length(Result) + 1);
+    { the training part grows, or keeps its length and moves along }
     First := 0;
     if Rolling then
       First := Origin - TrainSize;
     Result[High(Result)].Train := Range(First, Origin - 1);
     Result[High(Result)].Test := Range(Origin + Gap, Origin + Gap +
       Horizon - 1);
+    { the next origin }
     Inc(Origin, Step);
   end;
   if Result = nil then
@@ -141,12 +146,15 @@ var
   Places, I, J, Held, First: Integer;
 begin
   CheckSizes(Count, TrainSize, Horizon);
+  { so many starts leave room for both parts }
   Places := Count - TrainSize - Horizon + 1;
   if (Repeats < 1) or (Repeats > Places) then
     raise EValidateError.CreateFmt('RandomHoldoutFolds: from 1 to %d ' +
       'repeats are possible', [Places]);
   NumpyRandom.Seed(R, Seed);
+  { distinct places, drawn without order }
   Origins := NumpyRandom.ChoiceDistinct(R, Places, Repeats);
+  { insertion sort, so that the folds go forward in time }
   for I := 1 to High(Origins) do
   begin
     Held := Origins[I];
@@ -160,6 +168,8 @@ begin
   end;
   Result := nil;
   SetLength(Result, Repeats);
+  { an expanding training part starts at row 0, a rolling one at the drawn
+    place }
   for I := 0 to High(Origins) do
   begin
     First := 0;
@@ -184,6 +194,7 @@ begin
   begin
     First := Result[I].Test[0];
     Last := Result[I].Test[High(Result[I].Test)];
+    { all rows but the test part and the gap on both sides of it }
     Result[I].Train := Concat(Range(0, First - Gap - 1), Range(Last + Gap +
       1, Count - 1));
     if Result[I].Train = nil then
@@ -204,17 +215,23 @@ begin
   begin
     if (Fold.Train = nil) or (Fold.Test = nil) then
       raise EValidateError.Create('Backtest: a fold without rows');
+    { a method for time series needs a whole piece of the series, followed by
+      what it forecasts }
     First := Fold.Train[0];
     Last := Fold.Train[High(Fold.Train)];
     if (Last - First <> High(Fold.Train)) or (Fold.Test[0] <= Last) or
       (Fold.Test[High(Fold.Test)] > High(Y)) or (First < 0) then
       raise EValidateError.Create('Backtest: a fold must train with a ' +
         'piece of the series and test with later values');
+    { up to the last row of the test; a gap is forecast too, but not measured
+      }
     Ahead := Fold.Test[High(Fold.Test)] - Last;
     Seen := Method(Copy(Y, First, Length(Fold.Train)), Ahead);
+    { more values than needed are fine }
     if Length(Seen) < Ahead then
       raise EValidateError.CreateFmt('Backtest: the method gave %d values ' +
         'instead of %d', [Length(Seen), Ahead]);
+    { append the rows of this fold }
     N := Length(Result.Rows);
     SetLength(Result.Rows, N + Length(Fold.Test));
     SetLength(Result.Actual, Length(Result.Rows));
@@ -223,6 +240,7 @@ begin
     begin
       Result.Rows[N + I] := Fold.Test[I];
       Result.Actual[N + I] := Y[Fold.Test[I]];
+      { Seen[0] is the value after the last training row }
       Result.Forecast[N + I] := Seen[Fold.Test[I] - Last - 1];
     end;
   end;
@@ -251,6 +269,7 @@ end;
 
 function ByMean(Value: Double; const Y: TDoubleArray): Double;
 begin
+  { a deviation in relation to the level of the series }
   Result := StatsModels.StatsMean(Y);
   if Result = 0.0 then
     raise EValidateError.Create('the mean of the series is 0');
@@ -269,6 +288,7 @@ function ResidualVariability(const Y, Resid: TDoubleArray): Double;
 begin
   StatsModels.StatsCheckFinite(Y, 1, 'ResidualVariability');
   StatsModels.StatsCheckFinite(Resid, 1, 'ResidualVariability');
+  { the part of the variation that the model did not explain }
   Result := ByMean(Deviation(Resid), Y);
 end;
 
@@ -281,9 +301,12 @@ begin
   if BlockSize < 1 then
     raise EValidateError.Create('ShuffleBlocks: a block has a value or more');
   Result := Copy(Y);
+  { no whole block, nothing to shuffle }
   if Length(Y) < BlockSize then
     Exit;
+  { only whole blocks change places; what is left at the end stays there }
   Order := NumpyRandom.Permutation(R, Length(Y) div BlockSize);
+  { the order within a block stays, so it keeps its short patterns }
   for B := 0 to High(Order) do
     for I := 0 to BlockSize - 1 do
       Result[B * BlockSize + I] := Y[Order[B] * BlockSize + I];
@@ -302,11 +325,15 @@ begin
   if not ((Start > 0.0) and (Start < 1.0)) or (FoldCount < 1) then
     raise EValidateError.Create('KaboudanMetric: Start lies between 0 and 1,' +
       ' and there is a fold or more');
+  { the part before Start is always for training }
   First := Trunc(Start * Length(Y));
+  { the size of a test part, rounded down; the training part takes the rest }
   Size := (Length(Y) - First) div FoldCount;
   Folds := HoldoutFolds(Length(Y), Length(Y) - Size * FoldCount, Size);
   NumpyRandom.Seed(R, Seed);
   { both have the same number of values, so means do for sums }
+  { a method that has learned something loses it when the blocks are shuffled
+    }
   Before := BacktestError(Y, Method, Folds, feMse);
   After := BacktestError(ShuffleBlocks(Y, BlockSize, R), Method, Folds,
     feMse);
@@ -314,6 +341,8 @@ begin
     raise EValidateError.Create('KaboudanMetric: there are no errors to ' +
       'compare with');
   Result := Before / After;
+  { the root compares errors instead of their squares, and a score below 0 is
+    cut off }
   if Modified then
     Result := Math.Max(0.0, 1.0 - Sqrt(Result))
   else
