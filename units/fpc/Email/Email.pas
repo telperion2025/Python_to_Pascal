@@ -1957,12 +1957,14 @@ uses
 
 function EMessageError.PyName: string;
 begin
+  { the name of the class without its E }
   Result := System.Copy(ClassName, 2, MaxInt);
 end;
 
 constructor EMessageDefect.Create;
 begin
   inherited Create('');
+  { a defect may have no line }
   Line := ONone;
 end;
 
@@ -1974,6 +1976,7 @@ end;
 
 constructor EMessageDefect.CreateOpt(const ALine: TOptStr);
 begin
+  { with a line or without }
   if ALine.Has then
     Create(ALine.S)
   else
@@ -2005,12 +2008,14 @@ begin
   { super().__init__(non_printables): the defect's line is the list }
   inherited Create(ListRepr(ANonPrintables));
   NonPrintables := ANonPrintables;
+  { the text to show differs from the one for the line }
   Message := 'the following ASCII non-printables found in header: ' +
     ListRepr(ANonPrintables);
 end;
 
 constructor TDefectList.Create;
 begin
+  { the list owns its defects and frees them }
   inherited Create(True);
 end;
 
@@ -2026,6 +2031,7 @@ end;
 
 function DefectName(E: Exception): string;
 begin
+  { classes of other units have the plain name }
   if E is EPyError then
     Result := EPyError(E).PyName
   else
@@ -2052,6 +2058,7 @@ procedure PutCharset(const Name: string; H, B: Integer; const O: TOptStr);
 var
   I: Integer;
 begin
+  { a known name is set anew }
   for I := 0 to High(CHARSETS) do
     if CHARSETS[I].Name = Name then
     begin
@@ -2086,6 +2093,7 @@ var
   I: Integer;
 begin
   I := ALIASES.IndexOfName(Name);
+  { a name without an alias stands for itself }
   if I >= 0 then
     Result := ALIASES.ValueFromIndex[I]
   else
@@ -2096,6 +2104,7 @@ function CodecGet(const Name: string): TOptStr;
 var
   I: Integer;
 begin
+  { None as a codec is not the same as an unknown name }
   if CODEC_NONE.IndexOf(Name) >= 0 then
     Exit(ONone);
   I := CODEC_MAP.IndexOfName(Name);
@@ -2124,18 +2133,22 @@ const
 var
   I: Integer;
 begin
+  { mostly Latin letters, so quoted printable is short enough }
   for I := 0 to High(QPs) do
     PutCharset(QPs[I], ENC_QP, ENC_QP, ONone);
   PutCharset('us-ascii', ENC_NONE, ENC_NONE, ONone);
   PutCharset('big5', ENC_BASE64, ENC_BASE64, ONone);
   PutCharset('gb2312', ENC_BASE64, ENC_BASE64, ONone);
+  { these are converted to another character set for the mail }
   PutCharset('euc-jp', ENC_BASE64, ENC_NONE, OS('iso-2022-jp'));
   PutCharset('shift_jis', ENC_BASE64, ENC_NONE, OS('iso-2022-jp'));
   PutCharset('iso-2022-jp', ENC_BASE64, ENC_NONE, ONone);
   PutCharset('koi8-r', ENC_BASE64, ENC_BASE64, ONone);
   PutCharset('utf-8', ENC_SHORTEST, ENC_BASE64, OS('utf-8'));
   ALIASES := TStringList.Create;
+  { the names are compared as they are, in lower case }
   ALIASES.CaseSensitive := True;
+  { the pairs of alias and name follow one after the other }
   I := 0;
   while I < High(AL) do
   begin
@@ -2152,6 +2165,7 @@ begin
   { IndexOf by name below }
   CODEC_MAP := TStringList.Create;
   CODEC_MAP.CaseSensitive := True;
+  { the names of the codecs differ from those of the character sets }
   CODEC_MAP.Add('gb2312=eucgb2312_cn');
   CODEC_MAP.Add('big5=big5_tw');
   CODEC_NONE := TStringList.Create;
@@ -2162,6 +2176,7 @@ end;
 procedure AddCharset(const Charset: string; HeaderEnc: Integer;
   BodyEnc: Integer; const OutputCharset: string; HasOutputCharset: Boolean);
 begin
+  { only a header can take the shorter one of the two }
   if BodyEnc = ENC_SHORTEST then
     raise EPyValueError.Create('SHORTEST not allowed for body_enc');
   if HasOutputCharset then
@@ -2185,6 +2200,7 @@ procedure AddCodec(const Charset, CodecName: string);
 var
   I: Integer;
 begin
+  { it has a codec from now on }
   I := CODEC_NONE.IndexOf(Charset);
   if I >= 0 then
     CODEC_NONE.Delete(I);
@@ -2197,6 +2213,7 @@ end;
 
 function CharsetEncode(const S, Codec: string): RawByteString;
 begin
+  { bytes of unknown meaning are kept as they are }
   if Codec = UNKNOWN8BIT then
     Result := EncodeStr(S, 'ascii', 'surrogateescape')
   else
@@ -2210,6 +2227,7 @@ var
   I: Integer;
 begin
   inherited Create;
+  { the name itself must be plain ASCII }
   if not CanEncode(AInputCharset, 'ascii') then
     raise ECharsetError.Create(AInputCharset);
   Cs := PyLower(AInputCharset);
@@ -2218,18 +2236,21 @@ begin
     InputCharset := ALIASES.ValueFromIndex[I]
   else
     InputCharset := Cs;
+  { not in the table: these are the usual values }
   if not FindCharset(InputCharset, E) then
   begin
     E.HeaderEnc := ENC_SHORTEST;
     E.BodyEnc := ENC_BASE64;
     E.Output := ONone;
   end;
+  { converted to another one, or not }
   if (not E.Output.Has) or (E.Output.S = '') then
     Conv := InputCharset
   else
     Conv := E.Output.S;
   HeaderEncoding := E.HeaderEnc;
   BodyEncoding := E.BodyEnc;
+  { the new name may be an alias as well }
   I := ALIASES.IndexOfName(Conv);
   if I >= 0 then
     OutputCharset := ALIASES.ValueFromIndex[I]
@@ -2245,6 +2266,7 @@ var
 begin
   try
     S := DecodeBytes(AInputCharset, 'ascii');
+  { the name is not even ASCII }
   except
     on ECodecsUnicodeDecodeError do
       raise ECharsetError.Create(PythonReprBytes(AInputCharset));
@@ -2269,6 +2291,7 @@ end;
 
 function TCharset.GetBodyEncoding: string;
 begin
+  { not possible for a body }
   if BodyEncoding = ENC_SHORTEST then
     raise EPyAssertionError.Create('');
   if BodyEncoding = ENC_QP then
@@ -2295,6 +2318,7 @@ begin
     Result := ENC_BASE64
   else if HeaderEncoding = ENC_QP then
     Result := ENC_QP
+  { compute both lengths and take the shorter one }
   else if HeaderEncoding = ENC_SHORTEST then
   begin
     Len64 := Base64mimeHeaderLength(HeaderBytes);
@@ -2312,6 +2336,7 @@ function ModuleHeaderEncode(Module: Integer; const B: RawByteString;
   const Codec: string): string;
 begin
   if Module = ENC_BASE64 then
+    { both forms have the same shape }
     Result := Base64mimeHeaderEncode(B, Codec)
   else
     Result := QuoprimimeHeaderEncode(B, Codec);
@@ -2332,12 +2357,14 @@ var
   HeaderBytes: RawByteString;
   Module: Integer;
 begin
+  { the bytes are written in the character set for the output }
   if OutputCodec.Has and (OutputCodec.S <> '') then
     Codec := OutputCodec.S
   else
     Codec := 'us-ascii';
   HeaderBytes := CharsetEncode(S, Codec);
   Module := GetEncoder(HeaderBytes);
+  { nothing to encode }
   if Module = ENC_NONE then
     Exit(S);
   Result := ModuleHeaderEncode(Module, HeaderBytes, Codec);
@@ -2345,6 +2372,7 @@ end;
 
 function NextMaxLength(var M: TMaxLengths): Integer;
 begin
+  { the first line is shorter, since the name of the header is on it }
   if not M.Started then
   begin
     M.Started := True;
@@ -2368,6 +2396,7 @@ var
   procedure Add(const V: string; IsNone: Boolean);
   begin
     SetLength(Result, K + 1);
+    { #0 stands for None, as no real line has this }
     if IsNone then
       Result[K] := #0
     else
@@ -2386,6 +2415,7 @@ begin
     raise EPyAttributeError.Create(
       '''NoneType'' object has no attribute ''header_encode''');
   Charset := GetOutputCharset;
+  { the characters around the encoded text need room as well }
   Extra := Length(Charset) + RFC2047_CHROME_LEN;
   Result := nil;
   SetLength(Result, 0);
@@ -2394,12 +2424,15 @@ begin
   MaxLen := NextMaxLength(MaxLengths) - Extra;
   Chars := CpChars(S);
   HasNone := False;
+  { one character after the other, as none may be split }
   for Ch in Chars do
   begin
     ThisLine := Current + Ch;
     Len := ModuleHeaderLength(Module, CharsetEncode(ThisLine, Charset));
+    { it does not fit any more, so the line ends before it }
     if Len > MaxLen then
     begin
+      { nothing fits on the first line at all }
       if (K = 0) and (Current = '') then
       begin
         Add('', True);
@@ -2411,12 +2444,14 @@ begin
         HeaderBytes := CharsetEncode(JoinedLine, Codec);
         Add(ModuleHeaderEncode(Module, HeaderBytes, Codec), False);
       end;
+      { this character begins the next line }
       Current := Ch;
       MaxLen := NextMaxLength(MaxLengths) - Extra;
     end
     else
       Current := ThisLine;
   end;
+  { what is left makes the last line }
   JoinedLine := Current;
   HeaderBytes := CharsetEncode(JoinedLine, Codec);
   Add(ModuleHeaderEncode(Module, HeaderBytes, Codec), False);
@@ -2427,6 +2462,7 @@ function TCharset.BodyEncode(const S: string): string;
 begin
   if S = '' then
     Exit(S);
+  { the encoding was chosen together with the character set }
   if BodyEncoding = ENC_BASE64 then
     Result := Base64mimeBodyEncode(EncodeStr(S, OutputCharset))
   else if BodyEncoding = ENC_QP then
@@ -2444,6 +2480,7 @@ begin
   else if BodyEncoding = ENC_QP then
     Result := QuoprimimeBodyEncode(Latin1Str(B))
   else
+    { already bytes, so nothing to do }
     Result := B;
 end;
 
@@ -2451,6 +2488,7 @@ function TCharset.Copy: TCharset;
 begin
   Result := TCharset.Create(InputCharset);
   Result.InputCharset := InputCharset;
+  { the caller may have changed these, so copy them too }
   Result.HeaderEncoding := HeaderEncoding;
   Result.BodyEncoding := BodyEncoding;
   Result.OutputCharset := OutputCharset;
@@ -2464,6 +2502,7 @@ function Base64mimeHeaderLength(const B: RawByteString): Integer;
 var
   Groups, Leftover: Integer;
 begin
+  { four characters for each three bytes, begun or not }
   Groups := Length(B) div 3;
   Leftover := Length(B) mod 3;
   Result := Groups * 4;
@@ -2493,11 +2532,13 @@ begin
   if S = '' then
     Exit('');
   Result := '';
+  { so many bytes give one line of the wanted length }
   MaxUnencoded := MaxLineLen * 3 div 4;
   I := 1;
   while I <= Length(S) do
   begin
     Enc := BytesToRaw(B2aBase64(BytesOf(System.Copy(S, I, MaxUnencoded))));
+    { the end of the line is always a line feed at first }
     if EndsWith(Enc, #10) and (Eol <> #10) then
       Enc := System.Copy(Enc, 1, Length(Enc) - 1) + Eol;
     Result := Result + Enc;
@@ -2511,6 +2552,7 @@ begin
     Result := BytesToRaw(A2bBase64(BytesOf(B)));
   except
     on E: EBinasciiError do
+      { the same error, raised anew }
       raise EBinasciiError.Create(E.Message);
   end;
 end;
@@ -2537,6 +2579,7 @@ var
 
 procedure InitQuopri;
 const
+  { characters that a header may hold without encoding }
   HeaderSafe = '-!*+/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz' +
     '0123456789';
   BodySafe = ' !"#$%&''()*+,-./0123456789:;<>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ' +
@@ -2544,16 +2587,20 @@ const
 var
   C: Integer;
 begin
+  { at first each byte is encoded }
   for C := 0 to 255 do
     QUOPRI_MAP[C] := '=' + IntToHex(C, 2);
   QUOPRI_HEADER_MAP := QUOPRI_MAP;
   QUOPRI_BODY_MAP := QUOPRI_MAP;
+  { then the harmless ones stand for themselves }
   for C := 1 to Length(HeaderSafe) do
     QUOPRI_HEADER_MAP[Ord(HeaderSafe[C])] := HeaderSafe[C];
+  { a blank has a short form of its own in a header }
   QUOPRI_HEADER_MAP[Ord(' ')] := '_';
   for C := 1 to Length(BodySafe) do
     QUOPRI_BODY_MAP[Ord(BodySafe[C])] := BodySafe[C];
   QUOPRI_BODY_ENCODE_MAP := QUOPRI_BODY_MAP;
+  { ends of lines stay as they are here }
   QUOPRI_BODY_ENCODE_MAP[13] := #13;
   QUOPRI_BODY_ENCODE_MAP[10] := #10;
 end;
@@ -2566,6 +2613,7 @@ end;
 
 function QuoprimimeHeaderCheck(Octet: Byte): Boolean;
 begin
+  { differs if it has to be encoded }
   Result := ChrStr(Octet) <> QUOPRI_HEADER_MAP[Octet];
 end;
 
@@ -2580,6 +2628,7 @@ var
 begin
   Result := 0;
   for I := 1 to Length(B) do
+    { one character or three }
     Inc(Result, Length(QUOPRI_HEADER_MAP[Ord(B[I])]));
 end;
 
@@ -2595,8 +2644,10 @@ end;
 procedure QuoprimimeMaxAppend(L: TStrings; const S: string; MaxLen: Integer;
   const Extra: string);
 begin
+  { the first text begins a line without blanks }
   if L.Count = 0 then
     L.Add(PyLStrip(S))
+  { it still fits }
   else if CpLen(L[L.Count - 1]) + CpLen(S) <= MaxLen then
     L[L.Count - 1] := L[L.Count - 1] + Extra + S
   else
@@ -2626,8 +2677,10 @@ var
 begin
   { chr(int(s[1:3], 16)) }
   Part := CpSlice(S, 1, 3);
+  { two digits make one byte }
   if (Length(Part) = 2) and IsHex(Part[1]) and IsHex(Part[2]) then
     Result := ChrStr(HexVal(Part[1]) * 16 + HexVal(Part[2]))
+  { int() of Python takes one digit as well }
   else if (Length(Part) = 1) and IsHex(Part[1]) then
     Result := ChrStr(HexVal(Part[1]))
   else
@@ -2645,6 +2698,7 @@ var
   Cp: Integer;
 begin
   Cp := CpDecodeAt(C, 1, N);
+  { the table has 256 entries only }
   if Cp > 255 then
     raise EPyIndexError.Create('list index out of range');
   Result := QUOPRI_MAP[Cp];
@@ -2660,6 +2714,7 @@ begin
     Exit('');
   Encoded := '';
   for I := 1 to Length(HeaderBytes) do
+    { each byte by the table }
     Encoded := Encoded + QUOPRI_HEADER_MAP[Ord(HeaderBytes[I])];
   Result := '=?' + Charset + '?q?' + Encoded + '?=';
 end;
@@ -2692,12 +2747,15 @@ var
   Encoded: TStringList;
   Last: Integer;
 begin
+  { shorter lines could not hold an encoded byte }
   if MaxLineLen < 4 then
     raise EPyValueError.Create('maxlinelen must be at least 4');
   if Body = '' then
     Exit(Body);
+  { encode first, then break the lines }
   B := TranslateBody(Body);
   SoftBreak := '=' + Eol;
+  { one place is kept for the = at the end }
   MaxLineLen1 := MaxLineLen - 1;
   Encoded := TStringList.Create;
   try
@@ -2710,31 +2768,38 @@ begin
       while Start <= LastStart do
       begin
         Stop := Start + MaxLineLen1;
+        { do not break within =XX: here it began two places before }
         if Line[Stop - 2] = Ord('=') then
         begin
           Encoded.Add(CpString(Line, Start, Stop - 1));
           Start := Stop - 2;
         end
+        { and here one place before }
         else if Line[Stop - 1] = Ord('=') then
         begin
           Encoded.Add(CpString(Line, Start, Stop));
           Start := Stop - 1;
         end
+        { no encoded byte near the end, so just break the line }
         else
         begin
           Encoded.Add(CpString(Line, Start, Stop) + '=');
           Start := Stop;
         end;
       end;
+      { a blank at the end of a line could get lost }
       if (Length(Line) > 0) and ((Line[High(Line)] = 32) or
         (Line[High(Line)] = 9)) then
       begin
         Last := Line[High(Line)];
         Room := Start - LastStart;
+        { there is room to encode it }
         if Room >= 3 then
           Q := QuoprimimeQuote(Chr(Last))
+        { or for a break behind it }
         else if Room = 2 then
           Q := Chr(Last) + SoftBreak
+        { or it goes on a line of its own }
         else
           Q := SoftBreak + QuoprimimeQuote(Chr(Last));
         Encoded.Add(CpString(Line, Start, Length(Line) - 1) + Q);
@@ -2742,6 +2807,7 @@ begin
       else
         Encoded.Add(CpString(Line, Start));
     end;
+    { the last line had an end, so keep it }
     if (CpLast(Body) = #13) or (CpLast(Body) = #10) then
       Encoded.Add('');
     Result := JoinList(Eol, Encoded);
@@ -2765,6 +2831,7 @@ begin
   Lines := PySplitLines(Encoded);
   for K := 0 to High(Lines) do
   begin
+    { blanks at the end were not meant }
     L := PyRStrip(Lines[K]);
     if L = '' then
     begin
@@ -2777,16 +2844,19 @@ begin
     while I < N do
     begin
       C := Line[I];
+      { an ordinary character }
       if C <> '=' then
       begin
         Decoded := Decoded + C;
         Inc(I);
       end
+      { = at the end of a line joins it with the next one }
       else if I + 1 = N then
       begin
         Inc(I);
         Continue;
       end
+      { an encoded byte }
       else if (I + 2 < N) and (Length(Line[I + 1]) = 1) and
         IsHex(Line[I + 1][1]) and (Length(Line[I + 2]) = 1) and
         IsHex(Line[I + 2][1]) then
@@ -2795,15 +2865,18 @@ begin
           Line[I + 2]);
         Inc(I, 3);
       end
+      { a = that means nothing stays as it is }
       else
       begin
         Decoded := Decoded + C;
         Inc(I);
       end;
+      { the end of a line in the text }
       if I = N then
         Decoded := Decoded + Eol;
     end;
   end;
+  { the text had no end of line at the end, so take it off again }
   C := CpLast(Encoded);
   if (C <> #13) and (C <> #10) and EndsWith(Decoded, Eol) then
     Decoded := CpAllButLast(Decoded);
@@ -2815,11 +2888,13 @@ var
   T: string;
   I: Integer;
 begin
+  { the short form of a blank }
   T := StringReplace(S, '_', ' ', [rfReplaceAll]);
   Result := '';
   I := 1;
   while I <= Length(T) do
   begin
+    { = and two digits }
     if (T[I] = '=') and (I + 2 <= Length(T)) and IsHex(T[I + 1]) and
       IsHex(T[I + 2]) then
     begin
@@ -2842,11 +2917,13 @@ var
   T: RawByteString;
   I: Integer;
 begin
+  { the short form of a blank }
   T := StringReplace(Encoded, '_', ' ', [rfReplaceAll]);
   Result := '';
   I := 1;
   while I <= Length(T) do
   begin
+    { = and two digits; all else is kept }
     if (T[I] = '=') and (I + 2 <= Length(T)) and IsHex(T[I + 1]) and
       IsHex(T[I + 2]) then
     begin
@@ -2866,6 +2943,7 @@ const
   Safe = '-!*+/ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz' +
     '0123456789';
 begin
+  { a blank, a harmless character, or an encoded byte }
   if B = Ord(' ') then
     Result := '_'
   else if Pos(Chr(B), Safe) > 0 then
@@ -2899,6 +2977,7 @@ var
 begin
   if Validate then
   begin
+    { first check all characters, as Python does }
     // re.fullmatch(b'[A-Za-z0-9+/]*={0,2}', s)
     N := Length(S);
     I := 1;
@@ -2908,6 +2987,7 @@ begin
       Inc(I);
     if (I <= N) and (S[I] = '=') then
       Inc(I);
+    { something else follows }
     if I <= N then
       raise EBinasciiError.Create('Non-base64 digit found');
   end;
@@ -2920,12 +3000,14 @@ var
   PadErr: Integer;
   MissingPadding: RawByteString;
 begin
+  { the length must be a multiple of 4 }
   PadErr := Length(Encoded) mod 4;
   if PadErr <> 0 then
     MissingPadding := System.Copy('===', 1, 4 - PadErr)
   else
     MissingPadding := '';
   try
+    { try it with strict rules first }
     Result := B64Dec(Encoded + MissingPadding, True);
     if PadErr <> 0 then
       Defects.Add(EInvalidBase64PaddingDefect.Create);
@@ -2933,18 +3015,21 @@ begin
     on EBinasciiError do
     begin
       try
+        { then leave out what does not belong there }
         Result := B64Dec(Encoded, False);
         Defects.Add(EInvalidBase64CharactersDefect.Create);
       except
         on EBinasciiError do
         begin
           try
+            { then with more padding }
             Result := B64Dec(Encoded + '==', False);
             Defects.Add(EInvalidBase64CharactersDefect.Create);
             Defects.Add(EInvalidBase64PaddingDefect.Create);
           except
             on EBinasciiError do
             begin
+              { give up and return the text as it came }
               Result := Encoded;
               Defects.Add(EInvalidBase64LengthDefect.Create);
             end;
@@ -2964,6 +3049,7 @@ function EwLenB(const B: RawByteString): Integer;
 var
   Groups, Leftover: Integer;
 begin
+  { four characters for each three bytes, begun or not }
   Groups := Length(B) div 3;
   Leftover := Length(B) mod 3;
   Result := Groups * 4;
@@ -2979,6 +3065,7 @@ var
   BString: RawByteString;
 begin
   Parts := PySplitSep(Ew, '?');
+  { the text has the form =?charset?encoding?text?= }
   if Length(Parts) <> 5 then
   begin
     if Length(Parts) > 5 then
@@ -2990,6 +3077,7 @@ begin
   Charset := Parts[1];
   Cte := Parts[2];
   CteString := Parts[3];
+  { the language may follow after a star }
   P := Pos('*', Charset);
   if P > 0 then
   begin
@@ -3006,6 +3094,7 @@ begin
     BString := EwDecodeB(BString, Defects)
   else
     raise EPyKeyError.Create(PythonReprStr(Cte));
+  { the bytes in their character set }
   try
     Result.Str := DecodeBytes(BString, Charset);
   except
@@ -3013,11 +3102,13 @@ begin
     begin
       Defects.Add(EUndecodableBytesDefect.Create('Encoded word contains ' +
         'bytes not decodable using ' + PythonReprStr(Charset) + ' charset'));
+      { keep the bytes that have no meaning }
       Result.Str := DecodeBytes(BString, Charset, 'surrogateescape');
     end;
     on E: Exception do
       if (E is ECodecsLookupError) or (E is ECodecsUnicodeEncodeError) then
       begin
+        { no such character set, so keep all bytes }
         Result.Str := DecodeBytes(BString, 'ascii', 'surrogateescape');
         if PyLower(Charset) <> 'unknown-8bit' then
           Defects.Add(ECharsetError.Create('Unknown charset ' +
@@ -3025,6 +3116,7 @@ begin
             'unknown bytes'));
       end
       else
+        { any other error is not for us }
         raise;
   end;
   Result.Charset := Charset;
@@ -3038,11 +3130,14 @@ var
   Enc, L, Encoded: string;
   QLen, BLen: Integer;
 begin
+  { bytes that came from a text we could not decode }
   if Charset = 'unknown-8bit' then
     BString := EncodeStr(S, 'ascii', 'surrogateescape')
   else
     BString := EncodeStr(S, Charset);
   Enc := Encoding;
+  { choose the shorter one, but q if the difference is small, as it can be
+    read }
   if Enc = '' then
   begin
     QLen := EwLenQ(BString);
@@ -3059,6 +3154,7 @@ begin
   else
     raise EPyKeyError.Create(PythonReprStr(Enc));
   L := Lang;
+  { the language goes to the character set, after a star }
   if L <> '' then
     L := '*' + L;
   Result := '=?' + Charset + L + '?' + Enc + '?' + Encoded + '?=';
@@ -3082,6 +3178,7 @@ function IndexIn(const S: string; const A: array of string): Integer;
 var
   I: Integer;
 begin
+  { a plain search, as the lists are short }
   for I := 0 to High(A) do
     if A[I] = S then
       Exit(I);
@@ -3107,17 +3204,21 @@ begin
   if Data = '' then
     Exit;
   Parts := PySplitWs(Data);
+  { only white space }
   if Length(Parts) = 0 then
     Exit;
+  { the day of the week is not needed }
   if EndsWith(Parts[0], ',') or (IndexIn(PyLower(Parts[0]), DAYNAMES) >= 0)
   then
     Parts := System.Copy(Parts, 1, MaxInt)
   else
   begin
+    { the day of the week without a blank after the comma }
     I := LastDelimiter(',', Parts[0]);
     if I > 0 then
       Parts[0] := System.Copy(Parts[0], I + 1, MaxInt);
   end;
+  { a date with hyphens in one piece, such as 1-Jan-2000 }
   if Length(Parts) = 3 then
   begin
     Stuff := PySplitSep(Parts[0], '-');
@@ -3129,24 +3230,28 @@ begin
       Parts := Stuff;
     end;
   end;
+  { the zone may stick to the time }
   if Length(Parts) = 4 then
   begin
     S := Parts[3];
     I := Pos('+', S);
     if I = 0 then
       I := Pos('-', S);
+    { cut before the sign }
     if I > 1 then
     begin
       SetLength(Parts, 5);
       Parts[3] := System.Copy(S, 1, I - 1);
       Parts[4] := System.Copy(S, I, MaxInt);
     end
+    { no zone at all }
     else
     begin
       SetLength(Parts, 5);
       Parts[4] := '';
     end;
   end;
+  { something is missing }
   if Length(Parts) < 5 then
     Exit;
   Dd := Parts[0];
@@ -3156,20 +3261,24 @@ begin
   Tz := Parts[4];
   if (Dd = '') or (Mm = '') or (Yy = '') then
     Exit;
+  { the month may stand before the day }
   Mm := PyLower(Mm);
   if IndexIn(Mm, MONTHNAMES) < 0 then
   begin
     T := Mm;
     Mm := PyLower(Dd);
     Dd := T;
+    { neither of the two is a month }
     if IndexIn(Mm, MONTHNAMES) < 0 then
       Exit;
   end;
   Mi := IndexIn(Mm, MONTHNAMES) + 1;
+  { the long names follow after the short ones }
   if Mi > 12 then
     Dec(Mi, 12);
   if CpLast(Dd) = ',' then
     Dd := CpAllButLast(Dd);
+  { time and year may have changed places }
   I := Pos(':', Yy);
   if I > 1 then
   begin
@@ -3183,6 +3292,7 @@ begin
     if Yy = '' then
       Exit;
   end;
+  { no year here, so year and zone may have changed places }
   if not PyIsDigitCh(CpFirst(Yy)) then
   begin
     T := Yy;
@@ -3191,6 +3301,7 @@ begin
   end;
   if CpLast(TmS) = ',' then
     TmS := CpAllButLast(TmS);
+  { hours, minutes and perhaps seconds }
   Tm := PySplitSep(TmS, ':');
   if Length(Tm) = 2 then
   begin
@@ -3204,6 +3315,7 @@ begin
     Tmm := Tm[1];
     Tss := Tm[2];
   end
+  { dots between the numbers are fine too }
   else if (Length(Tm) = 1) and (Pos('.', Tm[0]) > 0) then
   begin
     Tm := PySplitSep(Tm[0], '.');
@@ -3224,9 +3336,11 @@ begin
   end
   else
     Exit;
+  { all of them must be numbers }
   if not (PyIntOf(Yy, VYy) and PyIntOf(Dd, VDd) and PyIntOf(Thh, VThh) and
     PyIntOf(Tmm, VTmm) and PyIntOf(Tss, VTss)) then
     Exit;
+  { two digits: up to 68 for this century }
   if VYy < 100 then
   begin
     if VYy > 68 then
@@ -3237,19 +3351,23 @@ begin
   HasTz := False;
   TzOffset := 0;
   Tz := PyUpper(Tz);
+  { a name for the zone }
   K := IndexIn(Tz, TZNAMES);
   if K >= 0 then
   begin
     TzOffset := TZVALUES[K];
     HasTz := True;
   end
+  { or a number such as +0100 }
   else
   begin
     if PyIntOf(Tz, TzOffset) then
       HasTz := True;
+    { -0000 means that the zone is not known }
     if HasTz and (TzOffset = 0) and StartsWith(Tz, '-') then
       HasTz := False;
   end;
+  { from hours and minutes to seconds }
   if HasTz and (TzOffset <> 0) then
   begin
     if TzOffset < 0 then
@@ -3267,6 +3385,7 @@ begin
   D.Hour := VThh;
   D.Minute := VTmm;
   D.Second := VTss;
+  { these three have fixed values, as in Python }
   D.Weekday := 0;
   D.Yearday := 1;
   D.IsDst := -1;
@@ -3278,8 +3397,10 @@ end;
 function ParseDateTz(const Data: string; out D: TParsedDate): Boolean;
 begin
   Result := ParseDateTzRaw(Data, D);
+  { no date at all }
   if not Result then
     Exit;
+  { no zone counts as UTC here }
   if not D.TzOffset.Has then
   begin
     D.TzOffset.Has := True;
@@ -3298,6 +3419,7 @@ function DaysFromCivil(Y, M, Dd: Int64): Int64;
 begin
   { calendar.timegm's days: datetime.date(y, m, 1).toordinal() - EPOCH +
     d - 1, so a day out of range carries on }
+  { 719163 is the number of the first of January 1970 }
   Result := DateOrdinal(DateCreate(Y, M, 1)) - 719163 + Dd - 1;
 end;
 
@@ -3311,11 +3433,13 @@ begin
   { calendar.timegm }
   T := DaysFromCivil(D.Year, D.Month, D.Day) * 86400 + D.Hour * 3600 +
     D.Minute * 60 + D.Second;
+  { take the zone away to get UTC }
   Result := T - D.TzOffset.V;
 end;
 
 function Quote(const S: string): string;
 begin
+  { the backslash first, or it would hit the new ones }
   Result := StringReplace(StringReplace(S, '\', '\\', [rfReplaceAll]), '"',
     '\"', [rfReplaceAll]);
 end;
@@ -3330,6 +3454,7 @@ end;
 
 function Sanitize(const S: string): string;
 begin
+  { what cannot be decoded gets a replacement character }
   Result := DecodeBytes(EncodeStr(S, 'utf-8', 'surrogateescape'), 'utf-8',
     'replace');
 end;
@@ -3339,12 +3464,15 @@ var
   Quotes, N: string;
   I: Integer;
 begin
+  { raises an error if the address is not plain ASCII }
   EncodeStr(Address, 'ascii');
   if Name <> '' then
   begin
+    { the name has to be encoded then }
     if not CanEncode(Name, 'ascii') then
       Exit(Charset.HeaderEncode(Name) + ' <' + Address + '>');
     Quotes := '';
+    { such characters need quotes around the name }
     for I := 1 to Length(Name) do
       if Name[I] in [']', '[', '\', '(', ')', '<', '>', '@', ',', ':', ';',
         '"', '.'] then
@@ -3353,6 +3481,7 @@ begin
         Break;
       end;
     N := '';
+    { these two need a backslash even within quotes }
     for I := 1 to Length(Name) do
       if Name[I] in ['\', '"'] then
         N := N + '\' + Name[I]
@@ -3370,6 +3499,7 @@ var
 begin
   if (Name <> '') and not CanEncode(Name, 'ascii') then
   begin
+    { check the address first, as Python does }
     EncodeStr(Address, 'ascii');
     C := TCharset.Create(Charset);
     try
@@ -3379,6 +3509,7 @@ begin
     end;
   end
   else
+    { not needed for a plain name }
     Result := FormatAddr(Name, Address, TCharset(nil));
 end;
 
@@ -3401,6 +3532,7 @@ const
 
 function Pad(V: Int64; W: Integer): string;
 begin
+  { the sign does not count for the width }
   Result := IntToStr(Abs(V));
   while Length(Result) < W do
     Result := '0' + Result;
@@ -3411,6 +3543,7 @@ end;
 function FormatTimetupleAndZone(const Dt: TDateTimeRec; const Zone: string):
   string;
 begin
+  { always in English, whatever the locale says }
   Result := DAYABBR[DateWeekday(Dt.Date)] + ', ' + Pad(Dt.Date.Day, 2) + ' ' +
     MONABBR[Dt.Date.Month - 1] + ' ' + Pad(Dt.Date.Year, 4) + ' ' +
     Pad(Dt.Time.Hour, 2) + ':' + Pad(Dt.Time.Minute, 2) + ':' +
@@ -3422,9 +3555,11 @@ var
   Secs, Days, Rem: Int64;
   Micro: Int64;
 begin
+  { whole microseconds, so that no error adds up }
   Micro := Round(TimeVal * 1000000);
   Secs := Micro div 1000000;
   Micro := Micro mod 1000000;
+  { before 1970 the parts must not be negative }
   if Micro < 0 then
   begin
     Inc(Micro, 1000000);
@@ -3451,6 +3586,7 @@ var
   Zone: string;
   Off: Int64;
 begin
+  { GMT may only be written if it is true }
   if UseGmt then
   begin
     if (not Dt.HasTz) or (Dt.OffsetSeconds <> 0) or
@@ -3458,6 +3594,7 @@ begin
       raise EPyValueError.Create('usegmt option requires a UTC datetime');
     Zone := 'GMT';
   end
+  { no zone known }
   else if not Dt.HasTz then
     Zone := '-0000'
   else
@@ -3470,6 +3607,7 @@ begin
       Zone := '+';
     Off := Abs(Off);
     Zone := Zone + Pad(Off div 3600, 2) + Pad((Off mod 3600) div 60, 2);
+    { seconds only if there are some }
     if Off mod 60 <> 0 then
       Zone := Zone + Pad(Off mod 60, 2);
     if Dt.OffsetMicroseconds <> 0 then
@@ -3481,7 +3619,9 @@ end;
 function LocalOffsetSeconds(TimeVal: Double): Integer;
 begin
   { the local zone of the RTL; UTC where it has none }
+  { the RTL counts minutes to the west, Python to the east }
   Result := -GetLocalTimeOffset * 60;
+  { the time has no use here; this keeps the compiler quiet }
   if TimeVal = 0 then ;
 end;
 
@@ -3494,11 +3634,13 @@ var
 begin
   Dt := UtcFromTimestamp(TimeVal);
   if LocalTime then
+  { move the time by the offset of the zone }
   begin
     Off := LocalOffsetSeconds(TimeVal);
     Td.Days := 0;
     Td.Seconds := Off;
     Td.Microseconds := 0;
+    { the seconds of a difference are never negative }
     if Off < 0 then
     begin
       Td.Days := -1;
@@ -3509,6 +3651,7 @@ begin
     Dt.OffsetSeconds := Off;
     UseGmt := False;
   end
+  { without a zone it ends with -0000 }
   else if not UseGmt then
     Dt.HasTz := False;
   Result := FormatDatetime(Dt, UseGmt);
@@ -3516,6 +3659,7 @@ end;
 
 function FormatDate(LocalTime: Boolean; UseGmt: Boolean): string;
 begin
+  { 25569 is the first of January 1970 as a TDateTime }
   Result := FormatDate((Now - 25569) * 86400 + GetLocalTimeOffset * 60,
     LocalTime, UseGmt);
 end;
@@ -3526,7 +3670,9 @@ var
   Id, Dom: string;
   R: QWord;
 begin
+  { hundredths of a second }
   TimeVal := Trunc(((Now - 25569) * 86400 + GetLocalTimeOffset * 60) * 100);
+  { 64 random bits from three smaller numbers }
   R := (QWord(Random($7FFFFFFF)) shl 33) xor (QWord(Random($7FFFFFFF)) shl 2)
     xor QWord(Random(4));
   if not IdString.Has then
@@ -3545,9 +3691,11 @@ function ParsedateToDatetime(const Data: string): TDateTimeRec;
 var
   D: TParsedDate;
 begin
+  { no date in it }
   if not ParseDateTzRaw(Data, D) then
     raise EPyValueError.Create('Invalid date value or format "' + Data + '"');
   try
+    { the zone is not known, so leave it open }
     if not D.TzOffset.Has then
       Exit(DateTimeCreate(D.Year, D.Month, D.Day, D.Hour, D.Minute, D.Second,
         0));
@@ -3564,9 +3712,11 @@ function Unquote(const S: string): string;
 begin
   if CpLen(S) > 1 then
   begin
+    { quotes: take away the backslashes too }
     if StartsWith(S, '"') and EndsWith(S, '"') then
       Exit(StringReplace(StringReplace(System.Copy(S, 2, Length(S) - 2),
         '\\', '\', [rfReplaceAll]), '\"', '"', [rfReplaceAll]));
+    { brackets around an address }
     if StartsWith(S, '<') and EndsWith(S, '>') then
       Exit(System.Copy(S, 2, Length(S) - 2));
   end;
@@ -3577,7 +3727,9 @@ function DecodeRfc2231(const S: string): TRfc2231;
 var
   Parts: TStringArray;
 begin
+  { character set, language and text, parted by single quotes }
   Parts := PySplitSep(S, '''', 2);
+  { only a text }
   if Length(Parts) <= 2 then
   begin
     Result.Charset := ONone;
@@ -3598,9 +3750,11 @@ var
   B: RawByteString;
   I: Integer;
 begin
+  { the bytes in the given character set }
   B := EncodeStr(S, Encoding, 'strict');
   Result := '';
   for I := 1 to Length(B) do
+    { letters, digits and few signs stay }
     if B[I] in Always then
       Result := Result + B[I]
     else
@@ -3617,6 +3771,7 @@ var
 
   procedure Flush;
   begin
+    { bytes next to each other are decoded together }
     if Buf <> '' then
     begin
       Res := Res + DecodeBytes(Buf, Encoding, 'replace');
@@ -3625,6 +3780,7 @@ var
   end;
 
 begin
+  { nothing to do }
   if Pos('%', S) = 0 then
     Exit(S);
   Res := '';
@@ -3634,6 +3790,7 @@ begin
   I := 0;
   while I <= High(Chars) do
   begin
+    { % and two digits }
     if (Chars[I] = '%') and (I + 2 <= High(Chars)) and
       (Length(Chars[I + 1]) = 1) and IsHex(Chars[I + 1][1]) and
       (Length(Chars[I + 2]) = 1) and IsHex(Chars[I + 2][1]) then
@@ -3643,8 +3800,10 @@ begin
     end
     else
     begin
+      { plain ASCII is the same in each character set }
       if Ord(Chars[I][1]) < $80 then
         Buf := Buf + Chars[I]
+      { a character that needs no decoding }
       else
       begin
         Flush;
@@ -3667,6 +3826,7 @@ begin
   else
     Enc := 'ascii';
   Q := UrlQuote(S, Enc);
+  { without both there is only the encoded text }
   if (not Charset.Has) and (not Language.Has) then
     Exit(Q);
   if not Language.Has then
@@ -3675,6 +3835,7 @@ begin
     L := Language.S;
   if Charset.Has then
     Result := Charset.S + '''' + L + '''' + Q
+  { Python writes None as a word here }
   else
     Result := 'None''' + L + '''' + Q;
 end;
@@ -3703,8 +3864,10 @@ begin
     raise EPyTypeError.Create('''<'' not supported between instances of ' +
       '''int'' and ''NoneType''');
   if A.Num.Has and (A.Num.V <> B.Num.V) then
+    { by number first }
     Exit(A.Num.V < B.Num.V);
   if A.Value <> B.Value then
+    { then by the text }
     Exit(A.Value < B.Value);
   Result := (not A.Encoded) and B.Encoded;
 end;
@@ -3719,6 +3882,7 @@ begin
   begin
     T := C[I];
     J := I - 1;
+    { stops at equal ones, so their order stays }
     while (J >= 0) and ContLess(T, C[J]) do
     begin
       C[J + 1] := C[J];
@@ -3752,22 +3916,27 @@ begin
   I := 1;
   while (I <= L) and IsWordChar(S[I]) do
     Inc(I);
+  { a name and a star are needed }
   if (I = 1) or (I > L) or (S[I] <> '*') then
     Exit;
   BaseName := System.Copy(S, 1, I - 1);
   Inc(I);
+  { the star alone is fine }
   if I > L then
     Exit(True);
   J := I;
   while (J <= L) and (S[J] in ['0'..'9']) do
     Inc(J);
+  { something else than a number }
   if J = I then
     Exit(False);
   if (J <= L) and (S[J] = '*') then
     Inc(J);
+  { nothing may follow }
   if J <= L then
     Exit(False);
   Num.Has := True;
+  { the star at the end is no part of the number }
   Num.V := StrToInt64(System.Copy(S, I, J - I - Ord(S[J - 1] = '*')));
   Result := True;
 end;
@@ -3795,6 +3964,7 @@ begin
   SetLength(NewParams, 0);
   if Length(Params) = 0 then
     raise EPyIndexError.Create('list index out of range');
+  { the first one is the value of the header itself }
   AddNew(Params[0].Name, Params[0].Value);
   Names := TStringList.Create;
   try
@@ -3802,10 +3972,12 @@ begin
     for I := 1 to High(Params) do
     begin
       Name := Params[I].Name;
+      { a star at the end: the text is encoded }
       Encoded := EndsWith(Name, '*');
       Value := Unquote(Params[I].Value.Value);
       if MatchContinuation(Name, BaseName, Num) then
       begin
+        { parts of the same parameter are collected }
         K := Names.IndexOf(BaseName);
         if K < 0 then
         begin
@@ -3818,6 +3990,7 @@ begin
         Conts[K][N].Value := Value;
         Conts[K][N].Encoded := Encoded;
       end
+      { an ordinary parameter }
       else
         AddNew(Name, PV('"' + Quote(Value) + '"'));
     end;
@@ -3825,10 +3998,12 @@ begin
     begin
       Joined := '';
       Extended := False;
+      { the parts may come in any order }
       SortContinuations(Conts[K]);
       for I := 0 to High(Conts[K]) do
       begin
         S := Conts[K][I].Value;
+        { only the parts with a star are encoded }
         if Conts[K][I].Encoded then
         begin
           S := UrlUnquote(S, 'latin-1');
@@ -3837,6 +4012,7 @@ begin
         Joined := Joined + S;
       end;
       Value := Quote(Joined);
+      { the whole text begins with character set and language }
       if Extended then
       begin
         R := DecodeRfc2231(Value);
@@ -3863,17 +4039,21 @@ var
   Charset: string;
   RawBytes: RawByteString;
 begin
+  { only a text }
   if not Value.IsTuple then
     Exit(Unquote(Value.Value));
   if Value.Charset.Has then
     Charset := Value.Charset.S
   else
+    { the caller knows a better guess }
     Charset := FallbackCharset;
+  { each character stands for one byte }
   RawBytes := RawUnicodeEscape(Value.Value);
   try
     Result := DecodeBytes(RawBytes, Charset, Errors);
   except
     on ECodecsLookupError do
+      { no such character set, so return it as it is }
       Result := Unquote(Value.Value);
   end;
 end;
@@ -3906,6 +4086,7 @@ begin
   I := From;
   while I <= L - 1 do
   begin
+    { the two characters that begin an encoded word }
     if (S[I] = '=') and (S[I + 1] = '?') then
     begin
       { charset: the shortest run of non-? (and non-newline is not
@@ -3919,6 +4100,7 @@ begin
         (S[J + 2] = '?') then
       begin
         K := J + 3;
+        { up to ?= on the same line }
         while (K <= L - 1) and not ((S[K] = '?') and (S[K + 1] = '=')) do
         begin
           if S[K] = #10 then
@@ -3927,6 +4109,7 @@ begin
         end;
         if (K <= L - 1) and (S[K] = '?') and (S[K + 1] = '=') then
         begin
+          { the place, and the three parts }
           MStart := I;
           MEnd := K + 2;
           Charset := System.Copy(S, I + 2, J - I - 2);
@@ -3936,6 +4119,7 @@ begin
         end;
       end;
     end;
+    { no match here, try the next place }
     Inc(I);
   end;
 end;
@@ -3960,12 +4144,14 @@ begin
   Pos0 := 1;
   while EcreSearch(Line, Pos0, MS, ME, Cs, En, Ed) do
   begin
+    { the text in front of the encoded word }
     Add(System.Copy(Line, Pos0, MS - Pos0));
     Add(Cs);
     Add(En);
     Add(Ed);
     Pos0 := ME;
   end;
+  { and the text after the last one }
   Add(System.Copy(Line, Pos0, MaxInt));
 end;
 
@@ -3983,6 +4169,7 @@ begin
   SetLength(Result, H.ChunkCount);
   for I := 0 to H.ChunkCount - 1 do
   begin
+    { the header knows its parts already }
     Result[I].Data := CharsetEncode(H.Chunk(I).S, H.Chunk(I).Charset.Str);
     Result[I].IsBytes := True;
     Result[I].Charset := OS(H.Chunk(I).Charset.Str);
@@ -4026,6 +4213,7 @@ var
 
 begin
   Result := nil;
+  { nothing is encoded, so there is only one part }
   if not EcreSearch(Header, 1, MS, ME, Cs, En, Ed) then
   begin
     SetLength(Result, 1);
@@ -4038,6 +4226,7 @@ begin
   Lines := PySplitLines(Header);
   for I := 0 to High(Lines) do
   begin
+    { text and encoded words in turn }
     Parts := EcreSplit(Lines[I]);
     First := True;
     P := 0;
@@ -4045,13 +4234,16 @@ begin
     begin
       Unencoded := Parts[P];
       Inc(P);
+      { blanks at the begin of a line only come from folding }
       if First then
       begin
         Unencoded := PyLStrip(Unencoded);
         First := False;
       end;
+      { a text without an encoding }
       if Unencoded <> '' then
         AddWord(Unencoded, ONone, ONone);
+      { then the encoded word after it }
       if P <= High(Parts) then
       begin
         Cs := PyLower(Parts[P]);
@@ -4067,6 +4259,7 @@ begin
   SetLength(Drop, Length(Words));
   for K := 0 to High(Words) do
     Drop[K] := False;
+  { blanks between two encoded words do not count }
   for K := 0 to High(Words) do
     if (K > 1) and Words[K].Encoding.Has and (Words[K].Encoding.S <> '') and
       Words[K - 2].Encoding.Has and (Words[K - 2].Encoding.S <> '') and
@@ -4083,10 +4276,13 @@ begin
   SetLength(Decoded, 0);
   for K := 0 to High(Kept) do
   begin
+    { a text that was not encoded }
     if not Kept[K].Encoding.Has then
       AddDecoded(Kept[K].S, False, Kept[K].Charset)
+    { quoted printable }
     else if Kept[K].Encoding.S = 'q' then
       AddDecoded(QuoprimimeHeaderDecode(Kept[K].S), False, Kept[K].Charset)
+    { base64, perhaps without its padding }
     else if Kept[K].Encoding.S = 'b' then
     begin
       Ed := Kept[K].S;
@@ -4112,6 +4308,7 @@ begin
   LastCharset := ONone;
   for K := 0 to High(Decoded) do
   begin
+    { all parts as bytes from here on }
     if Decoded[K].IsBytes then
       Word := Decoded[K].Data
     else
@@ -4122,6 +4319,7 @@ begin
       LastCharset := Decoded[K].Charset;
       HasLast := True;
     end
+    { another character set begins a new part }
     else if not OptEq(Decoded[K].Charset, LastCharset) then
     begin
       N := Length(Result);
@@ -4132,11 +4330,13 @@ begin
       LastWord := Word;
       LastCharset := Decoded[K].Charset;
     end
+    { plain texts are joined with a blank }
     else if not LastCharset.Has then
       LastWord := LastWord + ' ' + Word
     else
       LastWord := LastWord + Word;
   end;
+  { the last part was not stored yet }
   N := Length(Result);
   SetLength(Result, N + 1);
   Result[N].Data := LastWord;
@@ -4155,6 +4355,7 @@ begin
   try
     for I := 0 to High(DecodedSeq) do
     begin
+      { '' is the usual character set }
       if DecodedSeq[I].Charset.Has then
         Cs := DecodedSeq[I].Charset.S
       else
@@ -4165,6 +4366,7 @@ begin
         Result.Append(DecodedSeq[I].Data, Cs);
     end;
   except
+    { no half made header for the caller }
     Result.Free;
     raise;
   end;
@@ -4194,6 +4396,7 @@ type
     function PartCount: Integer;
   end;
 
+{ white space and text in pairs make one line }
 constructor TAccumulator.Create(AInitialSize: Integer);
 begin
   inherited Create;
@@ -4213,12 +4416,14 @@ end;
 
 function TAccumulator.PopFrom(I: Integer): TFwsParts;
 begin
+  { all from this place on }
   Result := System.Copy(Items, I, MaxInt);
   SetLength(Items, I);
 end;
 
 function TAccumulator.Pop: TFwsPart;
 begin
+  { as in Python, there is an empty pair }
   if PartCount = 0 then
   begin
     Result.Fws := '';
@@ -4233,6 +4438,7 @@ function TAccumulator.Len: Integer;
 var
   I: Integer;
 begin
+  { the name of the header counts for the first line }
   Result := InitialSize;
   for I := 0 to High(Items) do
     Inc(Result, CpLen(Items[I].Fws) + CpLen(Items[I].Part));
@@ -4261,6 +4467,7 @@ end;
 
 function TAccumulator.IsOnlyWs: Boolean;
 begin
+  { a line with the name of the header is never empty }
   Result := (InitialSize = 0) and ((Length(Items) = 0) or PyIsSpace(Str));
 end;
 
@@ -4301,6 +4508,7 @@ begin
   ContinuationWsLen := CpLen(AContinuationWs);
   SplitChars := ASplitChars;
   Lines := TStringList.Create;
+  { the first line begins with the name of the header }
   CurrentLine := TAccumulator.Create(HeaderLen);
 end;
 
@@ -4313,6 +4521,7 @@ end;
 
 function TValueFormatter.StrSep(const LineSep: string): string;
 begin
+  { the last line is still open }
   NewLine;
   Result := JoinList(LineSep, Lines);
 end;
@@ -4321,11 +4530,13 @@ procedure TValueFormatter.NewLine;
 var
   EndOfLine: TFwsPart;
 begin
+  { a transition at the end of a line is not needed }
   EndOfLine := CurrentLine.Pop;
   if not ((EndOfLine.Fws = ' ') and (EndOfLine.Part = '')) then
     CurrentLine.Push(EndOfLine.Fws, EndOfLine.Part);
   if CurrentLine.Len > 0 then
   begin
+    { blanks alone go to the line before }
     if CurrentLine.IsOnlyWs and (Lines.Count > 0) then
       Lines[Lines.Count - 1] := Lines[Lines.Count - 1] + CurrentLine.Str
     else
@@ -4336,11 +4547,13 @@ end;
 
 procedure TValueFormatter.AddTransition;
 begin
+  { a blank between two parts, where a line may also break }
   CurrentLine.Push(' ', '');
 end;
 
 function TValueFormatter.MaxLengths: TMaxLengths;
 begin
+  { what is left on this line, and on each line that follows }
   Result.First := MaxLen - CurrentLine.Len;
   Result.Rest := MaxLen - ContinuationWsLen;
   Result.Started := False;
@@ -4353,6 +4566,7 @@ var
   FirstLine, LastLine: string;
   I: Integer;
 begin
+  { plain text can break at blanks }
   if Charset.HeaderEncoding = ENC_NONE then
   begin
     AsciiSplit(Fws, S, SplitChars);
@@ -4361,18 +4575,22 @@ begin
   M := MaxLengths;
   EncodedLines := Charset.HeaderEncodeLines(S, M);
   if Length(EncodedLines) = 0 then
+    { nothing came out }
     Exit;
   FirstLine := EncodedLines[0];
   EncodedLines := System.Copy(EncodedLines, 1, MaxInt);
   { #0 stands for None }
   if FirstLine <> #0 then
+    { the first piece goes on the current line }
     AppendChunk(Fws, FirstLine);
   if Length(EncodedLines) = 0 then
     Exit;
+  { the last piece stays open for what follows }
   LastLine := EncodedLines[High(EncodedLines)];
   SetLength(EncodedLines, Length(EncodedLines) - 1);
   NewLine;
   CurrentLine.Push(ContinuationWs, LastLine);
+  { the pieces between fill a line each }
   for I := 0 to High(EncodedLines) do
     Lines.Add(ContinuationWs + EncodedLines[I]);
 end;
@@ -4389,6 +4607,7 @@ begin
   Start := 1;
   while I <= Length(S) do
   begin
+    { white space makes a piece of its own }
     if S[I] in [' ', #9] then
     begin
       SetLength(Result, K + 2);
@@ -4413,6 +4632,7 @@ var
   I: Integer;
 begin
   Parts := SplitFws(Fws + S);
+  { so that white space and text come in pairs }
   if Parts[0] <> '' then
     Insert('', Parts, 0)
   else
@@ -4435,23 +4655,28 @@ var
   Remainder: TFwsParts;
 begin
   CurrentLine.Push(Fws, S);
+  { too long, so look for a place to break }
   if CurrentLine.Len > MaxLen then
   begin
     Found := False;
     I := 0;
     Chars := CpChars(SplitChars);
+    { the first of the signs is the best place }
     for C := 0 to High(Chars) do
     begin
       Ch := Chars[C];
       I := CurrentLine.PartCount - 1;
+      { from the right, for the longest line }
       while I >= 1 do
       begin
+        { a blank may stand in front of a part }
         if PyIsSpace(Ch) then
         begin
           F := CurrentLine.Items[I].Fws;
           if (F <> '') and (CpFirst(F) = Ch) then
             Break;
         end;
+        { another sign stands at the end of the part before }
         PrevPart := CurrentLine.Items[I - 1].Part;
         if (PrevPart <> '') and (CpLast(PrevPart) = Ch) then
           Break;
@@ -4463,9 +4688,11 @@ begin
         Break;
       end;
     end;
+    { no such place in this line }
     if not Found then
     begin
       P := CurrentLine.Pop;
+      { put it on a new line, unless this one is new already }
       if CurrentLine.InitialSize > 0 then
       begin
         NewLine;
@@ -4475,6 +4702,7 @@ begin
       CurrentLine.Push(P.Fws, P.Part);
       Exit;
     end;
+    { the line ends before this part }
     Remainder := CurrentLine.PopFrom(I);
     Lines.Add(CurrentLine.Str);
     CurrentLine.Reset(Remainder);
@@ -4489,6 +4717,7 @@ constructor THeader.Create(const S: TOptStr; const Charset: string;
 begin
   inherited Create;
   FCharsets := TObjectList.Create(True);
+  { the header owns all its character sets }
   if Charset = '' then
     FCharset := OwnCharset(USASCII.Copy)
   else
@@ -4496,6 +4725,7 @@ begin
   FContinuationWs := ContinuationWs;
   SetLength(FChunks, 0);
   if S.Has then
+    { the first part, if the caller gave one }
     Append(S.S, FCharset, Errors);
   if MaxLineLen < 0 then
     MaxLineLen := 78;
@@ -4503,6 +4733,7 @@ begin
   if HeaderName = '' then
     FHeaderLen := 0
   else
+    { a colon and a blank follow the name }
     FHeaderLen := CpLen(HeaderName) + 2;
 end;
 
@@ -4525,11 +4756,13 @@ end;
 
 function THeader.NonCText(const S: string): Boolean;
 begin
+  { blanks, brackets and the backslash }
   Result := PyIsSpace(S) or (S = '(') or (S = ')') or (S = '\');
 end;
 
 function THeader.ChunkCount: Integer;
 begin
+  { parts with the same character set are joined first }
   Normalize;
   Result := Length(FChunks);
 end;
@@ -4546,12 +4779,14 @@ end;
 
 function TValueObject.IsStr: Boolean;
 begin
+  { True only for values that are texts in Python }
   Result := False;
 end;
 
 function TValueObject.PyTypeName: string;
 begin
   Result := ClassName;
+  { the name without its T }
   Delete(Result, 1, 1);
 end;
 
@@ -4573,12 +4808,16 @@ begin
     S := FChunks[I].S;
     NextCs := FChunks[I].Charset;
     NextNone := False;
+    { bytes without a meaning get replacement characters }
     if IsUnknown8bit(NextCs) then
       S := DecodeBytes(EncodeStr(S, 'ascii', 'surrogateescape'), 'ascii',
         'replace');
+    { a blank between two parts may be needed }
     if Any then
     begin
+      { not if there is one already }
       HasSpace := (S <> '') and NonCText(CpFirst(S));
+      { the part before was encoded }
       if not IsNoneOrAscii(LastCs) then
       begin
         if IsNoneOrAscii(NextCs) and not HasSpace then
@@ -4587,11 +4826,13 @@ begin
           NextNone := True;
         end;
       end
+      { this part is encoded, the one before was not }
       else if (not IsNoneOrAscii(NextCs)) and not LastSpace then
         Uchunks := Uchunks + ' ';
     end;
     LastSpace := (S <> '') and NonCText(CpLast(S));
     if NextNone then
+      { the blank has been set, so forget the part before }
       LastCs := nil
     else
       LastCs := NextCs;
@@ -4621,12 +4862,14 @@ var
   OutputCharset: string;
   N: Integer;
 begin
+  { the usual one of this header }
   if Charset = nil then
     Charset := FCharset;
   if Charset.OutputCodec.Has and (Charset.OutputCodec.S <> '') then
     OutputCharset := Charset.OutputCodec.S
   else
     OutputCharset := 'us-ascii';
+  { can the text be written in this character set at all }
   if OutputCharset <> UNKNOWN8BIT then
   begin
     try
@@ -4634,12 +4877,15 @@ begin
     except
       on ECodecsUnicodeEncodeError do
       begin
+        { the caller chose it, so it is an error }
         if OutputCharset <> 'us-ascii' then
           raise;
+        { not plain ASCII, so take UTF-8 }
         Charset := OwnCharset(UTF8.Copy);
       end;
     end;
   end;
+  { the character set belongs to someone else }
   if FCharsets.IndexOf(Charset) < 0 then
     Charset := OwnCharset(Charset.Copy);
   N := Length(FChunks);
@@ -4668,6 +4914,7 @@ begin
     InputCharset := Charset.InputCodec.S
   else
     InputCharset := 'us-ascii';
+  { keep the bytes that have no meaning }
   if InputCharset = UNKNOWN8BIT then
     Text := DecodeBytes(S, 'us-ascii', 'surrogateescape')
   else
@@ -4687,8 +4934,10 @@ var
   Mo: TReMatch;
 begin
   Normalize;
+  { what was set when the header was made }
   if MaxLineLen < 0 then
     MaxLineLen := FMaxLineLen;
+  { 0 means no limit }
   if MaxLineLen = 0 then
     MaxLineLen := 1000000;
   Formatter := TValueFormatter.Create(FHeaderLen, MaxLineLen,
@@ -4701,6 +4950,7 @@ begin
     begin
       S := FChunks[I].S;
       Charset := FChunks[I].Charset;
+      { as in Str: a blank between the parts where it is needed }
       if Started then
       begin
         HasSpace := (S <> '') and NonCText(CpFirst(S));
@@ -4715,6 +4965,7 @@ begin
       LastSpace := (S <> '') and NonCText(CpLast(S));
       LastCs := Charset;
       Started := True;
+      { the text may bring its own line breaks }
       Lines := PySplitLines(S);
       if Length(Lines) > 0 then
         Formatter.Feed('', Lines[0], Charset)
@@ -4723,8 +4974,10 @@ begin
       for K := 1 to High(Lines) do
       begin
         Formatter.NewLine;
+        { encoded lines are blank at the front only once }
         if Charset.HeaderEncoding <> ENC_NONE then
           Formatter.Feed(FContinuationWs, ' ' + PyLStrip(Lines[K]), Charset)
+        { plain lines keep their white space }
         else
         begin
           SLine := PyLStrip(Lines[K]);
@@ -4732,6 +4985,7 @@ begin
           Formatter.Feed(Fws, SLine, Charset);
         end;
       end;
+      { a text with several lines ends its last one as well }
       if Length(Lines) > 1 then
         Formatter.NewLine;
     end;
@@ -4745,6 +4999,7 @@ begin
   Mo := ReSearch('\n[^ \t]+:', Result);
   if Mo <> nil then
   begin
+    { this could smuggle in another header }
     Mo.Free;
     raise EHeaderParseError.Create('header value appears to contain an ' +
       'embedded header: ' + PythonReprStr(Result));
@@ -4765,14 +5020,17 @@ begin
   try
     for I := 0 to High(FChunks) do
     begin
+      { the first part has none before it }
       if LastCharset = nil then
         Same := False
       else
+        { the same character set, so join them }
         Same := LastCharset.Equals(FChunks[I].Charset.Str);
       if Same then
         LastChunk.Add(FChunks[I].S)
       else
       begin
+        { store what was collected so far }
         if LastCharset <> nil then
         begin
           N := Length(Chunks);
@@ -4785,6 +5043,7 @@ begin
         LastCharset := FChunks[I].Charset;
       end;
     end;
+    { the last one }
     if LastChunk.Count > 0 then
     begin
       N := Length(Chunks);
@@ -4808,6 +5067,7 @@ end;
 
 destructor TValueHolder.Destroy;
 begin
+  { the last one who lets go of the holder frees the value }
   FObj.Free;
   inherited Destroy;
 end;
@@ -4840,6 +5100,7 @@ end;
 
 function FVText(const V: TFieldValue): string;
 begin
+  { the three kinds: None, an object, or a text }
   if V.IsNone then
     Result := 'None'
   else if V.V <> nil then
@@ -4879,6 +5140,7 @@ end;
 
 function ParseBoolArg(const Name, Value: string): Boolean;
 begin
+  { the values come as text here, as Python writes them }
   if Value = 'True' then
     Result := True
   else if Value = 'False' then
@@ -4891,6 +5153,7 @@ end;
 constructor TPolicy.Create;
 begin
   inherited Create;
+  { the usual values of a policy }
   RaiseOnDefect := False;
   Linesep := #10;
   CteType := '8bit';
@@ -4899,6 +5162,7 @@ begin
   MangleFrom := False;
   MessageFactory := nil;
   VerifyGeneratedHeaders := True;
+  { only what was set by the caller is shown by Repr }
   FSetNames := nil;
 end;
 
@@ -4908,6 +5172,7 @@ var
 begin
   Create;
   I := 0;
+  { names and values in turn }
   while I + 1 <= High(Kw) do
   begin
     if HasAttr(Kw[I]) then
@@ -4928,6 +5193,7 @@ procedure TPolicy.NoteSet(const Name: string);
 var
   I: Integer;
 begin
+  { each name only once }
   for I := 0 to High(FSetNames) do
     if FSetNames[I] = Name then
       Exit;
@@ -4953,6 +5219,7 @@ begin
     CteType := Value
   else if Name = 'max_line_length' then
   begin
+    { None means no limit }
     MaxLineLength.Has := Value <> 'None';
     if MaxLineLength.Has then
       MaxLineLength.V := StrToInt64(Value)
@@ -4965,6 +5232,7 @@ begin
     VerifyGeneratedHeaders := ParseBoolArg(Name, Value)
   else if Name = 'message_factory' then
   begin
+    { a class has no text form here }
     if Value <> 'None' then
       raise EPyTypeError.Create('message_factory takes a class; use ' +
         'SetMessageFactory');
@@ -4981,6 +5249,7 @@ begin
     Result := PythonReprStr(Linesep)
   else if Name = 'cte_type' then
     Result := PythonReprStr(CteType)
+  { as Python shows the value }
   else if Name = 'max_line_length' then
   begin
     if MaxLineLength.Has then
@@ -5006,6 +5275,7 @@ end;
 
 function TPolicy.AttrValue(const Name: string): string;
 begin
+  { the text itself, not its Python form }
   if Name = 'linesep' then
     Result := Linesep
   else if Name = 'cte_type' then
@@ -5049,12 +5319,14 @@ function TPolicy.Clone(const Kw: array of string): TPolicy;
 var
   I: Integer;
 begin
+  { the same class as this one }
   Result := TPolicyClass(ClassType).Create;
   try
     Result.CopyFrom(Self);
     I := 0;
     while I + 1 <= High(Kw) do
     begin
+      { the name must be known }
       if not HasAttr(Kw[I]) then
         raise EPyTypeError.Create(PythonReprStr(Kw[I]) +
           ' is an invalid keyword argument for ' + PyClassName);
@@ -5080,6 +5352,7 @@ var
 begin
   Result := Clone;
   try
+    { only what was set there, in the order in which it was set }
     for I := 0 to High(Other.FSetNames) do
     begin
       Name := Other.FSetNames[I];
@@ -5099,6 +5372,7 @@ end;
 
 procedure TPolicy.HandleDefect(Obj: TMessage; Defect: EMessageDefect);
 begin
+  { raise it, or keep it with the message }
   if RaiseOnDefect then
     raise Defect;
   RegisterDefect(Obj, Defect);
@@ -5112,18 +5386,21 @@ end;
 function TPolicy.GetUtf8: Boolean;
 begin
   Result := False;
+  { only the new policies have this one }
   raise EPyAttributeError.Create('''' + PyClassName + ''' object has no ' +
     'attribute ''utf8''');
 end;
 
 function TPolicy.HeaderMaxCount(const Name: string): Integer;
 begin
+  { 0 means that a header may occur any number of times }
   Result := 0;
 end;
 
 constructor TCompat32.Create;
 begin
   inherited Create;
+  { the old policy writes >From in the text }
   MangleFrom := True;
 end;
 
@@ -5135,8 +5412,10 @@ end;
 function TCompat32.SanitizeHeader(const Name: string;
   const Value: TFieldValue): TFieldValue;
 begin
+  { an object is fine already }
   if not FVIsStr(Value) then
     Exit(Value);
+  { it came from bytes that are not plain ASCII }
   if HasSurrogates(Value.S) then
     Result := FVObj(THeader.Create(OS(Value.S), UNKNOWN8BIT, -1, Name))
   else
@@ -5149,13 +5428,16 @@ var
   Value: string;
   I: Integer;
 begin
+  { the name and the rest of the line }
   Parts := PySplitSep(SourceLines[0], ':', 1);
   if Length(Parts) <> 2 then
     raise EPyValueError.CreateFmt(
       'not enough values to unpack (expected 2, got %d)', [Length(Parts)]);
   Value := Parts[1];
+  { the lines stay folded }
   for I := 1 to High(SourceLines) do
     Value := Value + SourceLines[I];
+  { no blanks at the front, no line break at the end }
   Value := StripChars(Value, ' '#9#13#10, True, False);
   Result.Name := Parts[0];
   Result.Value := FVStr(StripChars(Value, #13#10, False, True));
@@ -5164,6 +5446,7 @@ end;
 function TCompat32.HeaderStoreParse(const Name: string;
   const Value: TFieldValue): TField;
 begin
+  { stored as it came }
   Result := MakeField(Name, Value);
 end;
 
@@ -5183,6 +5466,7 @@ function TCompat32.FoldBinary(const Name: string;
 var
   Folded: string;
 begin
+  { with 8 bits allowed the bytes are written as they are }
   Folded := FoldValue(Name, Value, CteType = '7bit');
   Result := EncodeStr(Folded, 'ascii', 'surrogateescape');
 end;
@@ -5200,6 +5484,7 @@ begin
   try
     if FVIsStr(Value) then
     begin
+      { bytes that are not plain ASCII }
       if HasSurrogates(Value.S) then
       begin
         if Sanitize then
@@ -5207,6 +5492,7 @@ begin
           H := THeader.Create(OS(Value.S), UNKNOWN8BIT, -1, Name);
           OwnH := True;
         end
+        { or leave them alone }
         else
           Result := Result + Value.S;
       end
@@ -5216,6 +5502,7 @@ begin
         OwnH := True;
       end;
     end
+    { an object: only a header can be folded }
     else if not Value.IsNone then
     begin
       if not (Value.V.Obj is THeader) then
@@ -5225,6 +5512,7 @@ begin
     end;
     if H <> nil then
     begin
+      { 0 means no limit }
       MaxLineLen := 0;
       if MaxLineLength.Has then
         MaxLineLen := MaxLineLength.V;
@@ -5232,6 +5520,7 @@ begin
     end;
     Result := Result + Linesep;
   finally
+    { the one from the caller stays }
     if OwnH then
       H.Free;
   end;
@@ -5255,6 +5544,7 @@ const
 
 function HP(const Name, Value: string): THeaderParam;
 begin
+  { a parameter with a value, or one without }
   Result.Name := Name;
   Result.Value.Has := True;
   Result.Value.V := PV(Value);
@@ -5315,6 +5605,7 @@ end;
 { s.find(sub, start, end) and s.count(sub, start, end), with the slice
   rules for the bounds; the subjects here look for ASCII only, so byte
   offsets stand for code point offsets }
+{ the rules of Python for negative and large bounds }
 procedure SliceBounds(Len: Integer; var Start, Stop: Integer);
 begin
   if Start < 0 then
@@ -5342,6 +5633,7 @@ begin
   I := Start;
   while I + Length(Sub) <= Stop do
   begin
+    { compare at each place }
     if CompareByte(S[I + 1], Sub[1], Length(Sub)) = 0 then
       Exit(I);
     Inc(I);
@@ -5361,6 +5653,7 @@ begin
     if CompareByte(S[I + 1], Sub[1], Length(Sub)) = 0 then
     begin
       Inc(Result);
+      { go on behind it, as they do not overlap }
       Inc(I, Length(Sub));
     end
     else
@@ -5383,6 +5676,7 @@ var
   P: Integer;
 begin
   P := Pos(';', Param);
+  { no other parameter follows }
   if P = 0 then
   begin
     Rest := ONone;
@@ -5410,21 +5704,25 @@ var
   P, V: string;
 begin
   P := Param;
+  { without a value only the name is written }
   if ParamTruth(Value) then
   begin
     if Value.V.IsTuple then
     begin
+      { the star tells that the value is encoded }
       P := P + '*';
       V := EncodeRfc2231(Value.V.Value, Value.V.Charset, Value.V.Language);
       Exit(P + '=' + V);
     end;
     V := Value.V.Value;
+    { other characters are written as UTF-8 }
     if not CanEncode(V, 'ascii') then
     begin
       P := P + '*';
       V := EncodeRfc2231(V, OS('utf-8'), OS(''));
       Exit(P + '=' + V);
     end;
+    { quotes always, or only where they are needed }
     if DoQuote or HasTSpecials(V) then
       Result := P + '="' + Quote(V) + '"'
     else
@@ -5441,29 +5739,36 @@ var
 begin
   Result := nil;
   N := 0;
+  { so each parameter begins with a semicolon }
   S := ';' + Str0;
   Start := 0;
   while PyFind(S, ';', Start) = Start do
   begin
     Inc(Start);
+    { the semicolon at the end of this one }
     Stop := PyFind(S, ';', Start);
     Ind := Start;
     Diff := 0;
     while Stop > 0 do
     begin
+      { count the quotes: within a quoted text the semicolon does not count }
       Diff := Diff + PyCount(S, '"', Ind, Stop) - PyCount(S, '\"', Ind, Stop);
       if Diff mod 2 = 0 then
         Break;
       OldStop := Stop;
+      { go on to the next one }
       Stop := Ind;
       Ind := PyFind(S, ';', OldStop + 1);
     end;
+    { the last one ends with the text }
     if Stop < 0 then
       Stop := Length(S);
     I := PyFind(S, '=', Start, Stop);
     if I = -1 then
+      { no value }
       F := Slice(S, Start, Stop)
     else
+      { the name in lower case, without blanks around the = }
       F := PyLower(PyRStrip(Slice(S, Start, I))) + '=' +
         PyLStrip(Slice(S, I + 1, Stop));
     SetLength(Result, N + 1);
@@ -5492,6 +5797,7 @@ begin
   while I <= Length(B) do
   begin
     EolLen := 0;
+    { bytes know only these ends of lines }
     if B[I] = #10 then
       EolLen := 1
     else if B[I] = #13 then
@@ -5530,6 +5836,7 @@ var
   LastDigit: Boolean;
 begin
   T := StripChars(S, ' '#9#10#11#12#13, True, True);
+  { a sign, 0o and underscores are allowed, as in Python }
   if (T <> '') and (T[1] in ['+', '-']) then
     Delete(T, 1, 1);
   if (Length(T) >= 2) and (T[1] = '0') and (T[2] in ['o', 'O']) then
@@ -5544,6 +5851,7 @@ begin
   for I := 1 to Length(T) do
     if T[I] in ['0'..'7'] then
       LastDigit := True
+    { an underscore only between two digits }
     else if (T[I] = '_') and LastDigit then
       LastDigit := False
     else
@@ -5568,6 +5876,7 @@ begin
   begin
     Line := Lines[I];
     Inc(I);
+    { look for the line with begin, the mode and the name }
     if StartsWith(Line, 'begin ') then
     begin
       Rest := Copy(Line, 7, MaxInt);
@@ -5582,21 +5891,25 @@ begin
       end;
     end;
   end;
+  { no such line, so it is no text of this kind }
   if not Found then
     Exit(False);
   while I <= High(Lines) do
   begin
     Line := Lines[I];
     Inc(I);
+    { the end is missing }
     if Line = '' then
       Exit(False)
     else if StripChars(Line, ' '#9#13#10#12, True, True) = 'end' then
       Break;
     try
+      { one line of up to 45 bytes }
       Res := Res + BytesToRaw(A2bUu(BytesOf(Line)));
     except
       on EBinasciiValueError do
       begin
+        { some programs write lines that are too long, so cut it }
         NBytes := (((Ord(Line[1]) - 32) and 63) * 4 + 5) div 3;
         Res := Res + BytesToRaw(A2bUu(BytesOf(Copy(Line, 1, NBytes))));
       end;
@@ -5609,6 +5922,7 @@ constructor TMessage.Create(APolicy: TPolicy);
 begin
   inherited Create;
   if APolicy = nil then
+    { the old policy, as in Python }
     APolicy := compat32;
   Policy := APolicy;
   FHeaders := nil;
@@ -5619,6 +5933,7 @@ begin
   FCharset := nil;
   Preamble := ONone;
   Epilogue := ONone;
+  { what was wrong with the text while it was read }
   Defects := TDefectList.Create;
   FDefaultType := 'text/plain';
 end;
@@ -5643,6 +5958,7 @@ begin
       ENonPrintableDefect(D).NonPrintables)
   else if D is EMessageDefect then
   begin
+    { the same class of defect with the same line }
     Result := EMessageDefectClass(D.ClassType).CreateOpt(
       EMessageDefect(D).Line);
     Result.Message := D.Message;
@@ -5663,6 +5979,7 @@ begin
   begin
     Dest.FParts := TObjectList.Create(True);
     for I := 0 to FParts.Count - 1 do
+      { the parts are copied with all that lies below them }
       Dest.FParts.Add(TMessage(FParts[I]).DeepCopy);
   end;
   if FCharset <> nil then
@@ -5706,12 +6023,14 @@ var
 begin
   if APolicy = nil then
     APolicy := Policy;
+  { no limit for the headers }
   if MaxHeaderLen = AS_DEFAULT then
     MaxHeaderLen := 0;
   Fp := TMemoryStream.Create;
   try
     G := TGenerator.Create(Fp, mfFalse, MaxHeaderLen, APolicy);
     try
+      { the text as it would be sent }
       G.Flatten(Self, UnixFrom);
     finally
       G.Free;
@@ -5731,6 +6050,7 @@ begin
     APolicy := Policy;
   Fp := TMemoryStream.Create;
   try
+    { the same with bytes that need not be ASCII }
     G := TBytesGenerator.Create(Fp, mfFalse, -1, APolicy);
     try
       G.Flatten(Self, UnixFrom);
@@ -5745,6 +6065,7 @@ end;
 
 function TMessage.IsMultipart: Boolean;
 begin
+  { a message with parts }
   Result := FPayloadKind = pkList;
 end;
 
@@ -5765,6 +6086,7 @@ end;
 
 procedure TMessage.DoAttach(Payload: TMessage);
 begin
+  { the first part makes it a list }
   if FPayloadKind = pkNone then
   begin
     FPayloadKind := pkList;
@@ -5773,6 +6095,7 @@ begin
   end
   else if FPayloadKind = pkList then
     FParts.Add(Payload)
+  { it has a text already, so there is no place for a part }
   else
   begin
     Payload.Free;
@@ -5803,6 +6126,7 @@ begin
     else
       raise EPyTypeError.Create('Expected list, got <class ''NoneType''>');
   end;
+  { a negative index counts from the end }
   if I < 0 then
     Inc(I, FParts.Count);
   if (I < 0) or (I >= FParts.Count) then
@@ -5820,6 +6144,7 @@ end;
 
 procedure TMessage.SetRawPayload(const P: TOptStr);
 begin
+  { the parts are gone, if there were any }
   FreeAndNil(FParts);
   if P.Has then
   begin
@@ -5852,19 +6177,23 @@ begin
     raise EPyTypeError.Create('the payload is a list of messages; use ' +
       'PartCount and GetPayloadItem');
   Result := RawPayload;
+  { it came from bytes that are not plain ASCII }
   if Result.Has and HasSurrogates(Result.S) then
   begin
     try
       B := EncodeStr(Result.S, 'ascii', 'surrogateescape');
+      { decode them as the header says }
       CS := GetContentCharset(OS('ascii'));
       try
         Result := OS(DecodeBytes(B, CS.S, 'replace'));
       except
         on ECodecsLookupError do
+          { no such character set }
           Result := OS(DecodeBytes(B, 'ascii', 'replace'));
       end;
     except
       on ECodecsUnicodeEncodeError do
+        { not from bytes after all, so leave it }
         ;
     end;
   end;
@@ -5881,14 +6210,17 @@ var
   HaveB: Boolean;
 begin
   if FPayloadKind = pkList then
+    { the parts have their own texts }
     Exit(ONone);
   CteV := Get('content-transfer-encoding', FVStr(''));
+  { a parsed header knows it better than its text }
   if (CteV.V <> nil) and CteV.V.Obj.Cte.Has then
     Cte := CteV.V.Obj.Cte.S
   else
     Cte := PyLower(PyStrip(FVText(CteV)));
   HaveB := FPayloadKind = pkStr;
   B := '';
+  { back to the bytes as they were read }
   if HaveB then
   begin
     try
@@ -5901,6 +6233,7 @@ begin
   if (Cte = 'quoted-printable') or (Cte = 'base64') or
     (Cte = 'x-uuencode') or (Cte = 'uuencode') or (Cte = 'uue') or
     (Cte = 'x-uue') then
+    { Python fails here too, with this error }
     if not HaveB then
       raise EUnboundLocalError.Create('cannot access local variable ' +
         '''bpayload'' where it is not associated with a value');
@@ -5908,10 +6241,12 @@ begin
     Exit(OS(BytesToRaw(Quopri.DecodeString(BytesOf(B)))))
   else if Cte = 'base64' then
   begin
+    { the ends of lines are no part of the code }
     Lines := BytesSplitLines(B);
     DL := TDefectList.Create;
     try
       Value := EwDecodeB(JoinStr('', Lines), DL);
+      { the policy decides what happens with the defects }
       DL.OwnsObjects := False;
       for I := 0 to DL.Count - 1 do
         Policy.HandleDefect(Self, EMessageDefect(DL[I]));
@@ -5926,6 +6261,7 @@ begin
     if DecodeUu(B, Value) then
       Exit(OS(Value))
     else
+      { no such text, so return it as it is }
       Exit(OS(B));
   end;
   if HaveB then
@@ -5937,6 +6273,7 @@ end;
 procedure TMessage.SetPayload(const Payload: TOptStr; const Charset: string);
 begin
   if Charset = '' then
+    { no character set at all }
     SetPayload(Payload, TCharset(nil))
   else
     SetPayload(Payload, TCharset.Create(Charset));
@@ -5946,6 +6283,7 @@ procedure TMessage.SetPayload(const Payload: TOptStr; Charset: TCharset);
 var
   B: RawByteString;
 begin
+  { no text }
   if not Payload.Has then
   begin
     SetRawPayload(ONone);
@@ -5959,6 +6297,7 @@ begin
     Exit;
   end;
   try
+    { store the bytes as they will be sent }
     B := EncodeStr(Payload.S, Charset.OutputCharset, 'surrogateescape');
   except
     Charset.Free;
@@ -5968,6 +6307,7 @@ begin
   SetCharset(Charset);
 end;
 
+{ bytes that are not ASCII are kept in the text }
 procedure TMessage.SetPayloadBytes(const Payload: RawByteString;
   const Charset: string);
 begin
@@ -5999,17 +6339,20 @@ var
   Cte: string;
   B: RawByteString;
 begin
+  { None takes it away again }
   if Charset = nil then
   begin
     DelParam('charset');
     FreeAndNil(FCharset);
     Exit;
   end;
+  { the message owns its character set }
   if Charset <> FCharset then
   begin
     FCharset.Free;
     FCharset := Charset;
   end;
+  { the headers that such a text needs }
   if not Contains('MIME-Version') then
     AddHeader('MIME-Version', '1.0');
   if not Contains('Content-Type') then
@@ -6017,9 +6360,11 @@ begin
       [HP('charset', Charset.GetOutputCharset)])
   else
     SetParam('charset', Charset.GetOutputCharset);
+  { the text itself has to be converted }
   if (not Charset.Equals(Charset.GetOutputCharset)) and
     (FPayloadKind = pkStr) then
     FPayload := Charset.BodyEncode(FPayload);
+  { how the text is encoded for sending }
   if not Contains('Content-Transfer-Encoding') then
   begin
     Cte := Charset.GetBodyEncoding;
@@ -6034,6 +6379,7 @@ begin
           try
             B := EncodeStr(FPayload, 'ascii', 'surrogateescape');
           except
+            { not from bytes after all }
             on ECodecsUnicodeError do
               B := EncodeStr(FPayload, Charset.OutputCharset);
           end;
@@ -6067,6 +6413,7 @@ var
   F: TField;
 begin
   MaxCount := Policy.HeaderMaxCount(Name);
+  { this policy limits how often a header may occur }
   if MaxCount > 0 then
   begin
     LName := PyLower(Name);
@@ -6081,7 +6428,9 @@ begin
             [MaxCount, Name]);
       end;
   end;
+  { the policy turns the value into the form that is stored }
   F := Policy.HeaderStoreParse(Name, Value);
+  { a new header never replaces an old one }
   SetLength(FHeaders, Length(FHeaders) + 1);
   FHeaders[High(FHeaders)] := F;
 end;
@@ -6102,6 +6451,7 @@ begin
   SetLength(NewHeaders, Length(FHeaders));
   N := 0;
   for I := 0 to High(FHeaders) do
+    { keep all others in their order }
     if PyLower(FHeaders[I].Name) <> LName then
     begin
       NewHeaders[N] := FHeaders[I];
@@ -6118,6 +6468,7 @@ var
 begin
   LName := PyLower(Name);
   for I := 0 to High(FHeaders) do
+    { upper and lower case do not matter }
     if LName = PyLower(FHeaders[I].Name) then
       Exit(True);
   Result := False;
@@ -6140,6 +6491,7 @@ begin
   Result := nil;
   SetLength(Result, Length(FHeaders));
   for I := 0 to High(FHeaders) do
+    { the policy may turn the stored value into another one }
     Result[I] := Policy.HeaderFetchParse(FHeaders[I].Name,
       FHeaders[I].Value);
 end;
@@ -6170,11 +6522,13 @@ begin
   for I := 0 to High(FHeaders) do
     if PyLower(FHeaders[I].Name) = LName then
       Exit(Policy.HeaderFetchParse(FHeaders[I].Name, FHeaders[I].Value));
+  { no such header }
   Result := FailObj;
 end;
 
 procedure TMessage.SetRaw(const Name: string; const Value: TFieldValue);
 begin
+  { without the policy, as the parser has done its work already }
   SetLength(FHeaders, Length(FHeaders) + 1);
   FHeaders[High(FHeaders)] := MakeField(Name, Value);
 end;
@@ -6201,6 +6555,7 @@ begin
         FHeaders[I].Value);
       Inc(N);
     end;
+  { False stands for None }
   Result := N > 0;
 end;
 
@@ -6213,6 +6568,7 @@ var
 begin
   Parts := nil;
   N := 0;
+  { the value may be missing, so that there are only parameters }
   if Value.Has then
   begin
     SetLength(Parts, 1);
@@ -6221,8 +6577,10 @@ begin
   end;
   for I := 0 to High(Params) do
   begin
+    { a name in Pascal or Python cannot hold a hyphen }
     K := StringReplace(Params[I].Name, '_', '-', [rfReplaceAll]);
     SetLength(Parts, N + 1);
+    { a parameter without a value }
     if not Params[I].Value.Has then
       Parts[N] := K
     else
@@ -6247,6 +6605,7 @@ begin
   for I := 0 to High(FHeaders) do
     if PyLower(FHeaders[I].Name) = LName then
     begin
+      { only the first one, which keeps its place }
       FHeaders[I] := Policy.HeaderStoreParse(FHeaders[I].Name, Value);
       Exit;
     end;
@@ -6264,10 +6623,12 @@ var
   Rest: TOptStr;
   CType: string;
 begin
+  { a part of a digest is a message, all else is plain text }
   if not Contains('content-type') then
     Exit(GetDefaultType);
   Value := Get('content-type');
   CType := PyLower(SplitParam(FVText(Value), Rest));
+  { not of the form main/sub, so the RFC says plain text }
   if PyCount(CType, '/', 0, MaxInt) <> 1 then
     Exit('text/plain');
   Result := CType;
@@ -6314,18 +6675,21 @@ begin
   SetLength(Params, Length(PL));
   for I := 0 to High(PL) do
   begin
+    { the value may hold more signs of this kind }
     KV := PySplitSep(PL[I], '=', 1);
     if Length(KV) = 2 then
     begin
       Params[I].Name := PyStrip(KV[0]);
       Params[I].Value := PV(PyStrip(KV[1]));
     end
+    { a parameter without a value }
     else
     begin
       Params[I].Name := PyStrip(PL[I]);
       Params[I].Value := PV('');
     end;
   end;
+  { put parameters together that were split or encoded }
   Params := DecodeParams(Params);
   Result := True;
 end;
@@ -6347,6 +6711,7 @@ var
   Params: TParams;
   I: Integer;
 begin
+  { no header, no parameter }
   if not Contains(Header) then
     Exit(NoParam);
   GetParamsPreserve(Header, Params);
@@ -6378,12 +6743,15 @@ var
   I: Integer;
 begin
   V := Value;
+  { with a character set the value has three parts }
   if (not V.IsTuple) and (Charset <> '') then
     V := ParamTuple(OS(Charset), OS(Language), V.Value);
+  { the header is made if there is none }
   if (not Contains(Header)) and (PyLower(Header) = 'content-type') then
     CTypeV := FVStr('text/plain')
   else
     CTypeV := Get(Header);
+  { a new parameter goes to the end }
   if not ParamTruth(GetParam(Param, Header)) then
   begin
     if CTypeV.IsNone or (FVIsStr(CTypeV) and (CTypeV.S = '')) then
@@ -6392,6 +6760,7 @@ begin
       CType := FVText(CTypeV) + SEMISPACE +
         FormatParam(Param, OptParam(V), Requote);
   end
+  { an old one is replaced, and all others are written anew }
   else
   begin
     CType := '';
@@ -6409,11 +6778,13 @@ begin
         CType := CType + SEMISPACE + AppendParam;
     end;
   end;
+  { leave the header alone if nothing has changed }
   if not FVEquals(Get(Header), CType) then
   begin
     if Replace then
       ReplaceHeader(Header, CType)
     else
+    { the header moves to the end }
     begin
       DelItem(Header);
       SetItem(Header, CType);
@@ -6432,6 +6803,7 @@ begin
   NewCType := '';
   GetParams(Params, Header, Requote);
   for I := 0 to High(Params) do
+    { write all others anew }
     if PyLower(Params[I].Name) <> PyLower(Param) then
     begin
       if NewCType = '' then
@@ -6453,8 +6825,10 @@ var
   Params: TParams;
   I: Integer;
 begin
+  { the type needs exactly one slash }
   if PyCount(AType, '/', 0, MaxInt) <> 1 then
     raise EPyValueError.Create('');
+  { a message with a type needs this header too }
   if PyLower(Header) = 'content-type' then
   begin
     DelItem('mime-version');
@@ -6465,9 +6839,11 @@ begin
     SetItem(Header, AType);
     Exit;
   end;
+  { the parameters of the old type are kept }
   GetParams(Params, Header, Requote);
   DelItem(Header);
   SetItem(Header, AType);
+  { the first one is the old type itself }
   for I := 1 to High(Params) do
     SetParam(Params[I].Name, Params[I].Value, Header, Requote);
 end;
@@ -6482,6 +6858,7 @@ var
   FileName: TOptParam;
 begin
   FileName := GetParam('filename', 'content-disposition');
+  { some programs write the name here only }
   if not FileName.Has then
     FileName := GetParam('name', 'content-type');
   if not FileName.Has then
@@ -6499,6 +6876,7 @@ var
   Boundary: TOptParam;
 begin
   Boundary := GetParam('boundary');
+  { no boundary at all }
   if not Boundary.Has then
     Exit(FailObj);
   Result := OS(PyRStrip(CollapseRfc2231Value(Boundary.V)));
@@ -6520,6 +6898,7 @@ begin
   for I := 0 to High(Params) do
   begin
     SetLength(NewParams, N + 1);
+    { the new boundary takes the place of the old one }
     if PyLower(Params[I].Name) = 'boundary' then
     begin
       NewParams[N].Name := 'boundary';
@@ -6530,6 +6909,7 @@ begin
       NewParams[N] := Params[I];
     Inc(N);
   end;
+  { there was none, so add it at the end }
   if not FoundP then
   begin
     SetLength(NewParams, N + 1);
@@ -6538,12 +6918,14 @@ begin
   end;
   NewHeaders := nil;
   SetLength(NewHeaders, Length(FHeaders));
+  { the header keeps its place among the others }
   for I := 0 to High(FHeaders) do
     if PyLower(FHeaders[I].Name) = 'content-type' then
     begin
       Parts := nil;
       SetLength(Parts, Length(NewParams));
       for K := 0 to High(NewParams) do
+        { a parameter without a value }
         if (not NewParams[K].Value.IsTuple) and
           (NewParams[K].Value.Value = '') then
           Parts[K] := NewParams[K].Name
@@ -6571,6 +6953,7 @@ begin
   P := GetParam('charset');
   if not P.Has then
     Exit(FailObj);
+  { the value came with its own character set }
   if P.V.IsTuple then
   begin
     if P.V.Charset.Has and (P.V.Charset.S <> '') then
@@ -6580,6 +6963,7 @@ begin
     try
       Charset := DecodeBytes(RawUnicodeEscape(P.V.Value), PCharset);
     except
+      { no such character set }
       on ECodecsLookupError do
         Charset := P.V.Value;
       on ECodecsUnicodeError do
@@ -6588,6 +6972,7 @@ begin
   end
   else
     Charset := P.V.Value;
+  { a name that is not ASCII cannot be right }
   if not CanEncode(Charset, 'us-ascii') then
     Exit(FailObj);
   Result := OS(PyLower(Charset));
@@ -6606,6 +6991,7 @@ begin
   Parts := Walk;
   Result := nil;
   SetLength(Result, Length(Parts));
+  { one entry for each part, in the order of Walk }
   for I := 0 to High(Parts) do
     Result[I] := Parts[I].GetContentCharset(FailObj);
 end;
@@ -6625,6 +7011,7 @@ procedure TMessage.CollectWalk(var A: TMessageArray);
 var
   I: Integer;
 begin
+  { the message itself comes before its parts }
   SetLength(A, Length(A) + 1);
   A[High(A)] := Self;
   if IsMultipart then
@@ -6649,6 +7036,7 @@ end;
 { the length of NLCRE_eol.search: \r\n, \r or \n at the end, 0 if none }
 function NLEolLen(const S: string): Integer;
 begin
+  { the longer end first }
   if EndsWith(S, #13#10) then
     Result := 2
   else if (S <> '') and (S[Length(S)] in [#13, #10]) then
@@ -6673,13 +7061,16 @@ function HeaderREMatch(const Line: string): Boolean;
 var
   I: Integer;
 begin
+  { the line in front of a message in a mailbox file }
   if StartsWith(Line, 'From ') then
     Exit(True);
   I := 1;
+  { all that may stand in the name of a header }
   while (I <= Length(Line)) and (Line[I] in [#33..#57, #59..#126]) do
     Inc(I);
   if (I <= Length(Line)) and (Line[I] = ':') then
     Exit(True);
+  { or a line that goes on with the header before }
   Result := (Line <> '') and (Line[1] in [#9, ' ']);
 end;
 
@@ -6693,11 +7084,13 @@ function BoundaryMatch(const Sep, Line: string; out IsEnd: Boolean;
   var
     Rest: string;
   begin
+    { blanks after the boundary do not count }
     while (P <= Length(Line)) and (Line[P] in [' ', #9]) do
       Inc(P);
     Rest := Copy(Line, P, MaxInt);
     Result := (Rest = '') or (Rest = #13#10) or (Rest = #13) or
       (Rest = #10);
+    { nothing but the end of the line may follow }
     if Result then
       LineSep := Rest;
   end;
@@ -6710,11 +7103,13 @@ begin
   if not StartsWith(Line, Sep) then
     Exit(False);
   P := Length(Sep) + 1;
+  { two hyphens mark the last boundary }
   if Copy(Line, P, 2) = '--' then
   begin
     IsEnd := True;
     if Tail(P + 2) then
       Exit(True);
+    { no, they were only the begin of other text }
     IsEnd := False;
   end;
   Result := Tail(P);
@@ -6740,6 +7135,7 @@ begin
     end
     else if S[I] = #13 then
     begin
+      { CR and LF together are one end }
       if (I < Length(S)) and (S[I + 1] = #10) then
         Inc(I);
       SetLength(Result, N + 1);
@@ -6749,6 +7145,7 @@ begin
     end;
     Inc(I);
   end;
+  { the last line may have no end }
   if Start <= Length(S) then
   begin
     SetLength(Result, N + 1);
@@ -6774,6 +7171,7 @@ end;
 
 procedure TBufferedSubFile.PushEofMatcher(const Pred: TEofMatcher);
 begin
+  { the parts lie within each other, so each has its own end }
   SetLength(FEofStack, Length(FEofStack) + 1);
   FEofStack[High(FEofStack)] := Pred;
 end;
@@ -6788,6 +7186,7 @@ end;
 
 procedure TBufferedSubFile.Close;
 begin
+  { the last line has no end, but nothing more will come }
   PushLines(SplitLinesKeep(FPartial));
   FPartial := '';
   FClosed := True;
@@ -6799,6 +7198,7 @@ var
   IsEnd: Boolean;
   LineSep: string;
 begin
+  { the end is a boundary or an empty line }
   if M.IsBoundary then
     Result := BoundaryMatch(M.Separator, Line, IsEnd, LineSep)
   else
@@ -6809,13 +7209,16 @@ function TBufferedSubFile.ReadLine: string;
 var
   I: Integer;
 begin
+  { nothing left for now }
   if FHead >= FLines.Count then
     Exit('');
   Result := FLines[FHead];
   Inc(FHead);
+  { also the end of an outer part ends this one }
   for I := High(FEofStack) downto 0 do
     if Matches(FEofStack[I], Result) then
     begin
+      { the outer part has to see this line too }
       UnreadLine(Result);
       Exit('');
     end;
@@ -6823,6 +7226,7 @@ end;
 
 procedure TBufferedSubFile.UnreadLine(const Line: string);
 begin
+  { usually it was read just before }
   if FHead > 0 then
   begin
     Dec(FHead);
@@ -6837,10 +7241,12 @@ var
   Parts: TStringArray;
 begin
   FPartial := FPartial + Data;
+  { no line is complete yet }
   if (Pos(#10, Data) = 0) and (Pos(#13, Data) = 0) then
     Exit;
   Parts := SplitLinesKeep(FPartial);
   FPartial := '';
+  { the last line goes on with the next data; a CR may still get its LF }
   if not EndsWith(Parts[High(Parts)], #10) then
   begin
     FPartial := Parts[High(Parts)];
@@ -6875,6 +7281,7 @@ begin
   if APolicy = nil then
     APolicy := compat32;
   Policy := APolicy;
+  { which class to use: that of the caller, of the policy, or the usual one }
   if Factory = nil then
   begin
     if Policy.MessageFactory = nil then
@@ -6912,13 +7319,16 @@ end;
 function TFeedParser.Close: TMessage;
 begin
   FInput.Close;
+  { all text is there, so parse it now }
   if FRoot = nil then
     ParseGen;
   Result := PopMessage;
   if Length(FMsgStack) <> 0 then
     raise EPyAssertionError.Create('');
+  { the caller owns the message from here on }
   FRoot := nil;
   try
+    { the header promised parts, but there are none }
     if (Result.GetContentMaintype = 'multipart') and
       (not Result.IsMultipart) and (not FHeadersOnly) then
       Policy.HandleDefect(Result, EMultipartInvariantViolationDefect.Create);
@@ -6933,8 +7343,10 @@ var
   Msg: TMessage;
 begin
   Msg := FFactory.Create(Policy);
+  { the parts of a digest are messages unless they say something else }
   if (FCur <> nil) and (FCur.GetContentType = 'multipart/digest') then
     Msg.SetDefaultType('message/rfc822');
+  { a part of the message that is open }
   if Length(FMsgStack) > 0 then
     FMsgStack[High(FMsgStack)].Attach(Msg)
   else
@@ -6951,6 +7363,7 @@ begin
     raise EPyIndexError.Create('pop from empty list');
   Result := FMsgStack[High(FMsgStack)];
   SetLength(FMsgStack, Length(FMsgStack) - 1);
+  { back to the message around it }
   if Length(FMsgStack) > 0 then
     FCur := FMsgStack[High(FMsgStack)]
   else
@@ -6976,11 +7389,13 @@ begin
   Headers := nil;
   while True do
   begin
+    { first collect the lines of the header }
     Line := FInput.ReadLine;
     if Line = '' then
       Break;
     if not HeaderREMatch(Line) then
     begin
+      { an empty line must follow, but this is text already }
       if not NLMatch(Line) then
       begin
         Policy.HandleDefect(FCur, EMissingHeaderBodySeparatorDefect.Create);
@@ -6991,6 +7406,7 @@ begin
     AppendLine(Headers, Line);
   end;
   ParseHeaders(Headers);
+  { all that follows is kept as it is }
   if FHeadersOnly then
   begin
     Lines := nil;
@@ -7004,6 +7420,7 @@ begin
     FCur.SetPayload(OS(JoinStr('', Lines)));
     Exit;
   end;
+  { several blocks of headers, parted by empty lines }
   if FCur.GetContentType = 'message/delivery-status' then
   begin
     while True do
@@ -7012,14 +7429,17 @@ begin
       ParseGen;
       PopMessage;
       FInput.PopEofMatcher;
+      { the empty line between two blocks }
       FInput.ReadLine;
       Line := FInput.ReadLine;
       if Line = '' then
         Break;
+      { there is one more block }
       FInput.UnreadLine(Line);
     end;
     Exit;
   end;
+  { another message lies inside this one }
   if FCur.GetContentMaintype = 'message' then
   begin
     ParseGen;
@@ -7029,6 +7449,7 @@ begin
   if FCur.GetContentMaintype = 'multipart' then
   begin
     B := FCur.GetBoundary;
+    { without a boundary the parts cannot be told apart }
     if not B.Has then
     begin
       Policy.HandleDefect(FCur, ENoBoundaryInMultipartDefect.Create);
@@ -7046,10 +7467,12 @@ begin
     Boundary := B.S;
     Dummy := PyLower(FVText(FCur.Get('content-transfer-encoding',
       FVStr('8bit'))));
+    { the parts are encoded, but never the whole }
     if (Dummy <> '7bit') and (Dummy <> '8bit') and (Dummy <> 'binary') then
       Policy.HandleDefect(FCur,
         EInvalidMultipartContentTransferEncodingDefect.Create);
     Separator := '--' + Boundary;
+    { text before the first boundary belongs to no part }
     CapturingPreamble := True;
     PreambleL := nil;
     LineSep := '';
@@ -7061,17 +7484,20 @@ begin
         Break;
       if BoundaryMatch(Separator, Line, IsEnd, BLineSep) then
       begin
+        { the last boundary }
         if IsEnd then
         begin
           CloseBoundarySeen := True;
           LineSep := BLineSep;
           Break;
         end;
+        { the first boundary ends the text before the parts }
         if CapturingPreamble then
         begin
           if Length(PreambleL) > 0 then
           begin
             LastLine := PreambleL[High(PreambleL)];
+            { the end of the line belongs to the boundary }
             N := NLEolLen(LastLine);
             if N > 0 then
               PreambleL[High(PreambleL)] := Copy(LastLine, 1,
@@ -7082,6 +7508,7 @@ begin
           FInput.UnreadLine(Line);
           Continue;
         end;
+        { several boundaries in a row count as one }
         while True do
         begin
           Line := FInput.ReadLine;
@@ -7091,8 +7518,10 @@ begin
             Break;
           end;
         end;
+        { the part ends where the boundary comes again }
         FInput.PushEofMatcher(BoundaryMatcher(Separator));
         ParseGen;
+        { the end of the line before the boundary is no part of the text }
         if FLast.GetContentMaintype = 'multipart' then
         begin
           if FLast.Epilogue.Has then
@@ -7120,6 +7549,7 @@ begin
         end;
         FInput.PopEofMatcher;
         PopMessage;
+        { back to this message }
         FLast := FCur;
       end
       else
@@ -7129,21 +7559,25 @@ begin
         AppendLine(PreambleL, Line);
       end;
     end;
+    { no boundary came at all, so all of it is plain text }
     if CapturingPreamble then
     begin
       Policy.HandleDefect(FCur, EStartBoundaryNotFoundDefect.Create);
       FCur.SetPayload(OS(JoinStr('', PreambleL)));
+      { read what is left }
       while FInput.ReadLine <> '' do
         ;
       FCur.Epilogue := OS('');
       Exit;
     end;
+    { the text ended without the last boundary }
     if not CloseBoundarySeen then
     begin
       Policy.HandleDefect(FCur, ECloseBoundaryNotFoundDefect.Create);
       Exit;
     end;
     EpilogueL := nil;
+    { the line of the boundary was complete, so an empty line may follow }
     if LineSep <> '' then
       AppendLine(EpilogueL, '');
     while True do
@@ -7155,6 +7589,7 @@ begin
     end;
     if Length(EpilogueL) > 0 then
     begin
+      { the end of the line belongs to the boundary }
       N := NLBolLen(EpilogueL[0]);
       if N > 0 then
         EpilogueL[0] := Copy(EpilogueL[0], N + 1, MaxInt);
@@ -7162,6 +7597,7 @@ begin
     FCur.Epilogue := OS(JoinStr('', EpilogueL));
     Exit;
   end;
+  { anything else is a plain text }
   Lines := nil;
   while True do
   begin
@@ -7184,8 +7620,10 @@ begin
   for LineNo := 0 to High(Lines) do
   begin
     Line := Lines[LineNo];
+    { the line goes on with the header before }
     if Line[1] in [' ', #9] then
     begin
+      { but there is none }
       if LastHeader = '' then
       begin
         Policy.HandleDefect(FCur,
@@ -7195,6 +7633,7 @@ begin
       AppendLine(LastValue, Line);
       Continue;
     end;
+    { the header before is complete now }
     if LastHeader <> '' then
     begin
       with Policy.HeaderSourceParse(LastValue) do
@@ -7202,8 +7641,10 @@ begin
       LastHeader := '';
       LastValue := nil;
     end;
+    { the line of a mailbox file }
     if StartsWith(Line, 'From ') then
     begin
+      { it belongs to the first line only }
       if LineNo = 0 then
       begin
         N := NLEolLen(Line);
@@ -7212,6 +7653,7 @@ begin
         FCur.SetUnixFrom(OS(Line));
         Continue;
       end
+      { at the end it may be text already }
       else if LineNo = High(Lines) then
       begin
         FInput.UnreadLine(Line);
@@ -7223,12 +7665,14 @@ begin
         Continue;
       end;
     end;
+    { the name goes up to the colon }
     I := Pos(':', Line) - 1;
     if I = 0 then
     begin
       FCur.Defects.Add(EInvalidHeaderDefect.Create('Missing header name.'));
       Continue;
     end;
+    { the caller lets only lines with a colon through }
     if I < 0 then
       raise EPyAssertionError.Create(
         '_parse_headers fed line with no : and no leading WS');
@@ -7236,6 +7680,7 @@ begin
     LastValue := nil;
     AppendLine(LastValue, Line);
   end;
+  { the last header }
   if LastHeader <> '' then
     with Policy.HeaderSourceParse(LastValue) do
       FCur.SetRaw(Name, Value);
@@ -7243,6 +7688,7 @@ end;
 
 procedure TBytesFeedParser.FeedBytes(const Data: RawByteString);
 begin
+  { bytes that are not ASCII are kept in the text }
   Feed(DecodeBytes(Data, 'ascii', 'surrogateescape'));
 end;
 
@@ -7262,6 +7708,7 @@ begin
       SetLength(Result, Old + N);
       Move(Buf, Result[Old + 1], N);
     end;
+  { a stream may give less than asked, so go on up to the end }
   until N <= 0;
 end;
 
@@ -7307,6 +7754,7 @@ end;
 
 function THeaderParser.Parse(Fp: TStream; HeadersOnly: Boolean): TMessage;
 begin
+  { only the headers, whatever the caller said }
   Result := inherited Parse(Fp, True);
 end;
 
@@ -7330,6 +7778,7 @@ end;
 
 function TBytesParser.Parse(Fp: TStream; HeadersOnly: Boolean): TMessage;
 begin
+  { bytes that are not ASCII are kept in the text }
   Result := FParser.ParseStr(DecodeBytes(ReadAll(Fp), 'ascii',
     'surrogateescape'), HeadersOnly);
 end;
@@ -7421,16 +7870,19 @@ function RandomToken: Int64;
 var
   Z: QWord;
 begin
+  { set once, never to zero }
   if BoundaryRandState = 0 then
     BoundaryRandState := QWord(Trunc(Now * 86400000.0)) xor
       (QWord(GetProcessID) shl 32) or 1;
   repeat
+    { one step of the generator, then the bits are mixed }
     BoundaryRandState := BoundaryRandState + QWord($9E3779B97F4A7C15);
     Z := BoundaryRandState;
     Z := (Z xor (Z shr 30)) * QWord($BF58476D1CE4E5B9);
     Z := (Z xor (Z shr 27)) * QWord($94D049BB133111EB);
     Z := Z xor (Z shr 31);
     Z := Z shr 1;
+  { the highest value is left out, as in Python }
   until Z < QWord(High(Int64));
   Result := Int64(Z);
 end;
@@ -7470,12 +7922,14 @@ begin
       SetLength(Result, N + 1);
       Result[N] := Copy(S, Start, I - Start);
       Inc(N);
+      { CR and LF together are one end }
       if (S[I] = #13) and (I < Length(S)) and (S[I + 1] = #10) then
         Inc(I);
       Start := I + 1;
     end;
     Inc(I);
   end;
+  { what follows after the last end, perhaps nothing }
   SetLength(Result, N + 1);
   Result[N] := Copy(S, Start, MaxInt);
 end;
@@ -7489,6 +7943,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { only at the start of a line }
     if ((I = 1) or (S[I - 1] = #10)) and (Copy(S, I, 5) = 'From ') then
     begin
       Result := Result + '>From ';
@@ -7509,6 +7964,7 @@ var
 begin
   for I := 1 to Length(S) - 1 do
   begin
+    { a line break has to be followed by a blank in a header }
     if (S[I] = #13) and (S[I + 1] = #10) then
     begin
       if (I + 2 <= Length(S)) and not (S[I + 2] in [' ', #9]) then
@@ -7541,6 +7997,7 @@ constructor TGenerator.Create(OutFp: TStream; MangleFrom: TMangle;
 begin
   inherited Create;
   FOwnedPolicies := TObjectList.Create(True);
+  { the caller left it open, so the policy decides }
   if MangleFrom = mfNone then
   begin
     if APolicy = nil then
@@ -7562,6 +8019,7 @@ begin
 end;
 
 function TGenerator.OwnPolicy(P: TPolicy): TPolicy;
+{ the clones live as long as the generator, or shorter }
 begin
   FOwnedPolicies.Add(P);
   Result := P;
@@ -7596,14 +8054,17 @@ var
   Mark: Integer;
   UFrom: TOptStr;
 begin
+  { remember where the clones of this call begin }
   Mark := FOwnedPolicies.Count;
   try
     if Policy = nil then
       P := Msg.Policy
     else
       P := Policy;
+    { the end of the line goes into a clone of the policy }
     if Linesep.Has then
       P := OwnPolicy(P.Clone(['linesep', Linesep.S]));
+    { and so does the limit; a negative one changes nothing }
     if MaxHeaderLen >= 0 then
       P := OwnPolicy(P.Clone(['max_line_length', IntToStr(MaxHeaderLen)]));
     FNL := P.Linesep;
@@ -7612,22 +8073,26 @@ begin
     FEncodedEmpty := Encode(FEmpty);
     OldGenPolicy := Policy;
     OldMsgPolicy := Msg.Policy;
+    { the message uses the same policy while it is written }
     try
       Policy := P;
       Msg.Policy := P;
       if UnixFrom then
       begin
         UFrom := Msg.GetUnixFrom;
+        { a line has to be made up }
         if (not UFrom.Has) or (UFrom.S = '') then
           UFrom := OS('From nobody ' + CTimeNow);
         Write(UFrom.S + FNL);
       end;
       WriteMsg(Msg);
+    { put both back, also after an error }
     finally
       Policy := OldGenPolicy;
       Msg.Policy := OldMsgPolicy;
     end;
   finally
+    { give back only the clones of this call }
     while FOwnedPolicies.Count > Mark do
       FOwnedPolicies.Delete(FOwnedPolicies.Count - 1);
   end;
@@ -7641,6 +8106,7 @@ begin
     M := mfTrue
   else
     M := mfFalse;
+  { -1, as the policy has the limit already }
   Result := TGeneratorClass(ClassType).Create(Fp, M, -1, Policy);
 end;
 
@@ -7659,14 +8125,17 @@ var
   L: TStringArray;
   I: Integer;
 begin
+  { nothing to write }
   if Lines = '' then
     Exit;
+  { each end of a line is written as the policy wants it }
   L := SplitNL(Lines);
   for I := 0 to High(L) - 1 do
   begin
     Write(L[I]);
     Write(FNL);
   end;
+  { the last line had no end, so it gets none }
   if L[High(L)] <> '' then
     Write(L[High(L)]);
 end;
@@ -7684,10 +8153,12 @@ begin
   Sfp := NewBuffer;
   try
     try
+      { write the text first, as it may change the headers }
       FHasMungeCte := False;
       FFp := Sfp;
       DispatchMsg(Msg);
     finally
+      { back to the real output }
       FFp := OldFp;
       MungeCte := FHasMungeCte;
       Munge[0] := FMungeCte[0];
@@ -7696,8 +8167,10 @@ begin
       FMungeCte[0] := FVNone;
       FMungeCte[1] := FVNone;
     end;
+    { the text was encoded in another way, so the headers must say so }
     if MungeCte then
     begin
+      { the message of the caller stays as it was }
       Copied := Msg.DeepCopy;
       Msg := Copied;
       if Msg.Get('content-transfer-encoding').IsNone then
@@ -7706,6 +8179,7 @@ begin
         Msg.ReplaceHeader('content-transfer-encoding', Munge[0]);
       Msg.ReplaceHeader('content-type', Munge[1]);
     end;
+    { now headers and text in the right order }
     WriteHeaders(Msg);
     WriteRaw(StreamText(Sfp));
   finally
@@ -7738,12 +8212,14 @@ var
 begin
   Main := Msg.GetContentMaintype;
   Sub := Msg.GetContentSubtype;
+  { first the full type, then the main type only }
   Specific := StringReplace(Main + '_' + Sub, '-', '_', [rfReplaceAll]);
   if Handle(Specific) then
     Exit;
   Generic := StringReplace(Main, '-', '_', [rfReplaceAll]);
   if Handle(Generic) then
     Exit;
+  { any other type is written like text }
   WriteBody(Msg);
 end;
 
@@ -7756,9 +8232,11 @@ begin
   Fields := Msg.RawItems;
   for I := 0 to High(Fields) do
   begin
+    { the policy breaks long headers into lines }
     Folded := Policy.Fold(Fields[I].Name, Fields[I].Value);
     if Policy.VerifyGeneratedHeaders then
     begin
+      { a wrong header could change the meaning of the whole message }
       if not EndsWith(Folded, Policy.Linesep) then
         raise EHeaderWriteError.Create('folded header does not end with ' +
           PythonReprStr(Policy.Linesep) + ': ' + PythonReprStr(Folded));
@@ -7768,6 +8246,7 @@ begin
     end;
     Write(Folded);
   end;
+  { an empty line ends the headers }
   Write(FNL);
 end;
 
@@ -7780,10 +8259,12 @@ begin
   if Msg.FPayloadKind = pkList then
     raise EPyTypeError.Create('string payload expected: <class ''list''>');
   Payload := Msg.GetPayload;
+  { no text, nothing to write }
   if not Payload.Has then
     Exit;
   Copied := nil;
   try
+    { bytes that are not ASCII have to be encoded for a text output }
     if HasSurrogates(Msg.FPayload) then
     begin
       Charset := Msg.GetParam('charset');
@@ -7794,14 +8275,17 @@ begin
             'object, tuple found');
         Copied := Msg.DeepCopy;
         Msg := Copied;
+        { without this header, SetPayload chooses an encoding }
         Msg.DelItem('content-transfer-encoding');
         Msg.SetPayload(Msg.RawPayload, Charset.V.Value);
         Payload := Msg.GetPayload;
+        { WriteMsg changes the headers later }
         FHasMungeCte := True;
         FMungeCte[0] := Msg.Get('content-transfer-encoding');
         FMungeCte[1] := Msg.Get('content-type');
       end;
     end;
+    { a line with From could be taken for a new message }
     if FMangleFrom then
       Payload.S := MangleFrom(Payload.S);
     WriteLines(Payload.S);
@@ -7826,6 +8310,7 @@ var
   Text: string;
 begin
   MsgTexts := nil;
+  { a text in place of the parts is written as it is }
   if Msg.FPayloadKind = pkStr then
   begin
     Write(Msg.FPayload);
@@ -7834,6 +8319,7 @@ begin
   SetLength(MsgTexts, Msg.PartCount);
   for I := 0 to Msg.PartCount - 1 do
   begin
+    { write each part on its own, to look for a boundary that none has }
     S := NewBuffer;
     try
       G := Clone(S);
@@ -7848,6 +8334,7 @@ begin
     end;
   end;
   Boundary := Msg.GetBoundary;
+  { no boundary yet, so make one }
   if (not Boundary.Has) or (Boundary.S = '') then
   begin
     B := MakeBoundary(OS(JoinStr(FEncodedNL, MsgTexts)));
@@ -7855,6 +8342,7 @@ begin
   end
   else
     B := Boundary.S;
+  { the text in front of the parts }
   if Msg.Preamble.Has then
   begin
     if FMangleFrom then
@@ -7867,12 +8355,15 @@ begin
   Write('--' + B + FNL);
   if Length(MsgTexts) > 0 then
     WriteRaw(MsgTexts[0]);
+  { a boundary between two parts }
   for I := 1 to High(MsgTexts) do
   begin
     Write(FNL + '--' + B + FNL);
     WriteRaw(MsgTexts[I]);
   end;
+  { the last boundary has two more hyphens }
   Write(FNL + '--' + B + '--' + FNL);
+  { the text after the parts }
   if Msg.Epilogue.Has then
   begin
     if FMangleFrom then
@@ -7888,6 +8379,7 @@ var
   P, C: TPolicy;
 begin
   P := Policy;
+  { the headers must not be folded, or the signature would be wrong }
   C := P.Clone(['max_line_length', '0']);
   Policy := C;
   try
@@ -7925,6 +8417,7 @@ begin
     finally
       S.Free;
     end;
+    { the empty line at the end is written by the join below }
     Lines := PySplitSep(Text, FEncodedNL);
     if (Length(Lines) > 0) and (Lines[High(Lines)] = FEncodedEmpty) then
       Blocks[I] := JoinStr(FEncodedNL, Copy(Lines, 0, High(Lines)))
@@ -7944,11 +8437,13 @@ begin
   try
     G := Clone(S);
     try
+      { the first part is the message inside }
       if Msg.FPayloadKind = pkList then
       begin
         G.Flatten(Msg.GetPayloadItem(0), False, FNL);
         Payload := StreamText(S);
       end
+      { a text, when the message was not parsed }
       else if Msg.FPayloadKind = pkStr then
         Payload := Encode(Msg.FPayload)
       else if Self is TBytesGenerator then
@@ -7973,6 +8468,7 @@ var
   Lines: TStringArray;
   Found: Boolean;
 begin
+  { 15 signs, a random number, and two more }
   Boundary := StringOfChar('=', 15) + Format('%.19d', [RandomToken]) + '==';
   if not Text.Has then
     Exit(Boundary);
@@ -7983,6 +8479,7 @@ begin
   begin
     { cre = re.compile('^--' + re.escape(b) + '(--)?$', re.MULTILINE) }
     Found := False;
+    { no line of the text may look like the boundary }
     for I := 0 to High(Lines) do
       if (Lines[I] = '--' + B) or (Lines[I] = '--' + B + '--') then
       begin
@@ -7991,6 +8488,7 @@ begin
       end;
     if not Found then
       Break;
+    { try again with a number at the end }
     B := Boundary + '.' + IntToStr(Counter);
     Inc(Counter);
   end;
@@ -8019,6 +8517,7 @@ begin
     Folded := Policy.FoldBinary(Fields[I].Name, Fields[I].Value);
     if Policy.VerifyGeneratedHeaders then
     begin
+      { the bytes for the end of the line }
       LS := EncodeStr(Policy.Linesep, 'utf-8');
       if not EndsWith(Folded, LS) then
         raise EHeaderWriteError.Create('folded header does not end with ' +
@@ -8034,17 +8533,20 @@ end;
 
 procedure TBytesGenerator.HandleText(Msg: TMessage);
 begin
+  { no text }
   if Msg.FPayloadKind = pkNone then
     Exit;
   if Msg.FPayloadKind = pkList then
     raise EPyAttributeError.Create(
       '''list'' object has no attribute ''encode''');
+  { the output takes 8 bits, so there is no need to encode }
   if HasSurrogates(Msg.FPayload) and (Policy.CteType <> '7bit') then
   begin
     if FMangleFrom then
       Msg.FPayload := MangleFrom(Msg.FPayload);
     WriteLines(Msg.FPayload);
   end
+  { as plain text, encoded if needed }
   else
     inherited HandleText(Msg);
 end;
@@ -8082,6 +8584,7 @@ begin
       Inc(I);
       Continue;
     end;
+    { two of them stand for one }
     if (I < Length(Fmt)) and (Fmt[I + 1] = '%') then
     begin
       Result := Result + '%';
@@ -8090,6 +8593,7 @@ begin
     end;
     if (I >= Length(Fmt)) or (Fmt[I + 1] <> '(') then
       raise EPyTypeError.Create('format requires a mapping');
+    { the name goes up to the closing bracket }
     J := I + 2;
     while (J <= Length(Fmt)) and (Fmt[J] <> ')') do
       Inc(J);
@@ -8107,6 +8611,7 @@ begin
       raise EPyKeyError.Create(PythonReprStr(Key));
     if J + 1 > Length(Fmt) then
       raise EPyValueError.Create('incomplete format');
+    { the letter tells how to write the value }
     case Fmt[J + 1] of
       's': Result := Result + Values[K];
       'r': Result := Result + PythonReprStr(Values[K]);
@@ -8139,11 +8644,13 @@ var
   Part: TMessage;
   Maintype: string;
 begin
+  { all parts one after the other, without headers }
   Parts := Msg.Walk;
   for I := 0 to High(Parts) do
   begin
     Part := Parts[I];
     Maintype := Part.GetContentMaintype;
+    { text is written, and all else only named }
     if Maintype = 'text' then
     begin
       if Part.FPayloadKind = pkList then
@@ -8181,6 +8688,7 @@ begin
   Parts := Msg.Walk;
   for I := 0 to High(Parts) do
   begin
+    { with Decode Python gets bytes here and skips them }
     if Decode or Parts[I].IsMultipart then
       Continue;
     P := Parts[I].GetPayload;
@@ -8206,6 +8714,7 @@ begin
   Parts := Msg.Walk;
   for I := 0 to High(Parts) do
     if Parts[I].GetContentMaintype = Maintype then
+      { '' stands for any subtype }
       if (Subtype = '') or (Parts[I].GetContentSubtype = Subtype) then
       begin
         SetLength(Result, Length(Result) + 1);
@@ -8218,6 +8727,7 @@ function Structure(Msg: TMessage; Level: Integer;
 var
   I: Integer;
 begin
+  { four blanks for each level }
   Result := StringOfChar(' ', Level * 4) + Msg.GetContentType;
   if IncludeDefault then
     Result := Result + ' [' + Msg.GetDefaultType + ']' + #10
@@ -8240,6 +8750,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { 57 bytes make a line of 76 characters }
     Result := Result + BytesToRaw(B2aBase64(BytesOf(Copy(S, I, 57)), True));
     Inc(I, 57);
   end;
@@ -8266,6 +8777,7 @@ begin
     raise EPyTypeError.Create('a bytes-like object is required, not ' +
       '''NoneType''');
   Enc := BytesToRaw(Quopri.EncodeString(BytesOf(Orig.S), True));
+  { Python writes each blank in this form }
   Enc := StringReplace(Enc, ' ', '=20', [rfReplaceAll]);
   Msg.SetPayloadBytes(Enc);
   Msg.SetItem('Content-Transfer-Encoding', 'quoted-printable');
@@ -8282,6 +8794,7 @@ begin
     Exit;
   end;
   try
+    { plain ASCII needs 7 bits only }
     DecodeBytes(Orig.S, 'ascii');
     Msg.SetItem('Content-Transfer-Encoding', '7bit');
   except
@@ -8322,6 +8835,7 @@ const
   SPECIALSNL: TChSet = ['(', ')', '<', '>', '@', ',', ':', ';', '.', '\',
     '"', '[', ']', #10, #13];
 
+{ the pool of the current thread, which owns new tokens }
 threadvar
   CurPool: TTokenPool;
 
@@ -8433,6 +8947,7 @@ destructor TTokenPool.Destroy;
 var
   I: Integer;
 begin
+  { leave it first, or new tokens would go to a dead pool }
   if CurPool = Self then
     Leave;
   for I := FTokens.Count - 1 downto 0 do
@@ -8448,6 +8963,7 @@ end;
 
 procedure TTokenPool.Enter;
 begin
+  { pools may lie within each other }
   FPrev := CurPool;
   CurPool := Self;
 end;
@@ -8468,6 +8984,7 @@ begin
   FSyntacticBreak := True;
   FEwCombineAllowed := True;
   Defects := TDefectList.Create;
+  { the pool frees the token later }
   if CurPool <> nil then
     CurPool.Add(Self);
 end;
@@ -8555,6 +9072,7 @@ var
   I: Integer;
 begin
   Create;
+  { a slice may reach past the end }
   if Upto > L.Count then
     Upto := L.Count;
   for I := From to Upto - 1 do
@@ -8574,6 +9092,7 @@ end;
 
 function TTokenList.GetItem(I: Integer): TToken;
 begin
+  { a negative index counts from the end }
   if I < 0 then
     Inc(I, FItems.Count);
   if (I < 0) or (I >= FItems.Count) then
@@ -8604,6 +9123,7 @@ procedure TTokenList.Extend(L: TTokenList);
 var
   I, N: Integer;
 begin
+  { the count first, since L may be this same list }
   N := L.Count;
   for I := 0 to N - 1 do
     FItems.Add(L.FItems[I]);
@@ -8669,6 +9189,7 @@ function TTokenList.AllDefects: TExceptionArray;
 var
   I: Integer;
 begin
+  { its own, then those of all below it }
   Result := DefectListArray(Defects);
   for I := 0 to FItems.Count - 1 do
     AddExceptions(Result, TToken(FItems[I]).AllDefects);
@@ -8684,6 +9205,7 @@ var
   I: Integer;
 begin
   for I := 0 to FItems.Count - 1 do
+    { one token that forbids it is enough }
     if not TToken(FItems[I]).AsEwAllowed then
       Exit(False);
   Result := True;
@@ -8729,6 +9251,7 @@ begin
   SetLength(Result, 1);
   Result[0] := Indent + PyClassName + '/' + TokenTypeText(Self) + '(';
   for I := 0 to FItems.Count - 1 do
+    { a defect stands where a token should be }
     if TObject(FItems[I]) is TDefectItem then
       AddStrings(Result, [Indent + '    !! invalid element in token list: ' +
         TToken(FItems[I]).Repr])
@@ -8759,6 +9282,7 @@ var
 begin
   Result := nil;
   for I := 0 to Count - 1 do
+    { a run of white space may hold comments }
     if Items[I].TokenType = 'comment' then
       AddStrings(Result, [TTkComment(Items[I]).Content]);
 end;
@@ -8859,6 +9383,7 @@ var
   I: Integer;
 begin
   for I := 0 to Count - 1 do
+    { the text without its quotes }
     if Items[I].TokenType = 'bare-quoted-string' then
       Exit(OS(Items[I].Value));
   Result := ONone;
@@ -8871,6 +9396,7 @@ begin
   Result := '';
   for I := 0 to Count - 1 do
     if Items[I].TokenType = 'bare-quoted-string' then
+      { the quotes are kept here, the rest as its value }
       Result := Result + Items[I].Str
     else
       Result := Result + Items[I].Value;
@@ -8899,6 +9425,7 @@ end;
 
 function TTkBareQuotedString.Str: string;
 begin
+  { the text gets its quotes back }
   Result := QuoteString(inherited Str);
 end;
 
@@ -8920,6 +9447,7 @@ end;
 
 function TTkComment.QuoteItem(T: TToken): string;
 begin
+  { a comment within a comment has its own brackets }
   if T.TokenType = 'comment' then
     Exit(T.Str);
   Result := StringReplace(T.Str, '\', '\\', [rfReplaceAll]);
@@ -9009,6 +9537,7 @@ var
   T: TToken;
 begin
   T := L[I];
+  { Python would fail with this error as well }
   if not (T is TTkAddressToken) then
     raise NoAttribute(T.PyClassName, 'mailboxes');
   Result := TTkAddressToken(T);
@@ -9082,6 +9611,7 @@ end;
 
 function TTkAddress.DisplayName: TOptStr;
 begin
+  { only a group has a name at this level }
   if Items[0].TokenType = 'group' then
     Result := AT(Self, 0).DisplayName
   else
@@ -9091,6 +9621,7 @@ end;
 function TTkAddress.Mailboxes: TMailboxArray;
 begin
   Result := nil;
+  { a mailbox stands for itself, a group gives its members }
   if Items[0].TokenType = 'mailbox' then
     AddMailbox(Result, TTokenList(Items[0]))
   else if Items[0].TokenType = 'invalid-mailbox' then
@@ -9178,6 +9709,7 @@ end;
 
 function TTkGroup.Mailboxes: TMailboxArray;
 begin
+  { the third token holds the members, unless the group is empty }
   if Items[2].TokenType <> 'group-list' then
     Exit(nil);
   Result := AT(Self, 2).Mailboxes;
@@ -9208,6 +9740,7 @@ end;
 
 function TTkNameAddr.DisplayName: TOptStr;
 begin
+  { only the address, without a name }
   if Count = 1 then
     Exit(ONone);
   Result := OS(TTkDisplayName(Items[0]).DisplayName);
@@ -9300,6 +9833,7 @@ begin
     begin
       X := AT(Self, I);
       LP := X.LocalPart;
+      { without a local part there are empty quotes in front }
       if LP.Has and (LP.S <> '') then
         Exit(X.AddrSpec)
       else
@@ -9438,6 +9972,7 @@ end;
 
 function TTkDomain.Domain: string;
 begin
+  { blanks inside are not part of the name }
   Result := JoinStr('', PySplitWs(inherited Value));
 end;
 
@@ -9509,6 +10044,7 @@ end;
 
 function TTkAddrSpec.Domain: TOptStr;
 begin
+  { the address may have no domain }
   if Count < 3 then
     Exit(ONone);
   if not (Items[-1] is TTkDomain) then
@@ -9520,6 +10056,7 @@ function TTkAddrSpec.Value: string;
 begin
   if Count < 3 then
     Exit(Items[0].Value);
+  { no blanks around the at sign }
   Result := PyRStrip(Items[0].Value) + Items[1].Value +
     PyLStrip(Items[2].Value);
 end;
@@ -9530,6 +10067,7 @@ var
   D: TOptStr;
 begin
   LP := LocalPart.S;
+  { such characters need quotes }
   if AnyIn(LP, DOT_ATOM_ENDS) then
     LP := QuoteString(LP);
   D := Domain;
@@ -9687,12 +10225,14 @@ begin
     Res[I] := Elem(Items[I]);
   if Length(Res) = 0 then
     Exit('');
+  { leave out comments and blanks at the front }
   if ElemType(Res[0]) = 'cfws' then
     Res := Copy(Res, 1, MaxInt)
   else if ElemIsList(Res[0]) and (ElemItem(Res[0], 0).TokenType = 'cfws') then
     Res[0] := ElemSlice(Res[0], 1, ElemCount(Res[0]));
   if Length(Res) = 0 then
     raise EPyIndexError.Create('list index out of range');
+  { and at the end }
   if ElemType(Res[High(Res)]) = 'cfws' then
     SetLength(Res, Length(Res) - 1)
   else if ElemIsList(Res[High(Res)]) and
@@ -9709,6 +10249,7 @@ var
   Pre, Post: string;
 begin
   Quote := False;
+  { a name with faults is quoted, to be safe }
   if Defects.Count > 0 then
     Quote := True
   else
@@ -9719,6 +10260,7 @@ begin
   begin
     Pre := '';
     Post := '';
+    { one blank stands for a comment or blanks outside the quotes }
     if (Items[0].TokenType = 'cfws') or (Items[0].IsList and
       (TTokenList(Items[0])[0].TokenType = 'cfws')) then
       Pre := ' ';
@@ -9765,6 +10307,7 @@ var
 begin
   Res := nil;
   SetLength(Res, 1);
+  { a dot in front makes the first word like the others }
   Res[0] := Elem(DOT);
   LastE := Res[0];
   LastIsTl := False;
@@ -9778,13 +10321,16 @@ begin
       Tok := Elem(Src[I])
     else
       Tok := Elem(DOT);
+    { comments and blanks between the words do not count }
     if ElemType(Tok) = 'cfws' then
       Continue;
+    { nor do those before a dot }
     if LastIsTl and (ElemType(Tok) = 'dot') and
       (ElemItem(LastE, -1).TokenType = 'cfws') then
       Res[High(Res)] := ElemSlice(LastE, 0, ElemCount(LastE) - 1);
     IsTl := ElemIsList(Tok);
     SetLength(Res, Length(Res) + 1);
+    { nor those after a dot }
     if IsTl and (ElemType(LastE) = 'dot') and
       (ElemItem(Tok, 0).TokenType = 'cfws') then
       Res[High(Res)] := ElemSlice(Tok, 1, ElemCount(Tok))
@@ -9793,6 +10339,7 @@ begin
     LastE := Res[High(Res)];
     LastIsTl := IsTl;
   end;
+  { without the two dots that were added }
   Result := ElemsValue(Res, 1, Length(Res) - 1);
 end;
 
@@ -9822,6 +10369,7 @@ var
   I: Integer;
 begin
   for I := 0 to Count - 1 do
+    { the text between the brackets }
     if Items[I].TokenType = 'ptext' then
       Exit(OS(Items[I].Value));
   Result := ONone;
@@ -9871,6 +10419,7 @@ var
 begin
   for I := 0 to Count - 1 do
   begin
+    { the value may stand alone or within quotes }
     T := Items[I];
     if T.TokenType = 'value' then
       Exit(OptStrText(TTkValue(T).StrippedValue));
@@ -9951,6 +10500,7 @@ var
   TT: string;
 begin
   T := Items[0];
+  { a comment may stand in front }
   if T.TokenType = 'cfws' then
     T := Items[1];
   TT := T.TokenType;
@@ -9979,6 +10529,7 @@ begin
   I := 1;
   while I <= Length(B) do
   begin
+    { a sign without two digits stays as it is }
     if (B[I] = '%') and (I + 2 <= Length(B)) then
     begin
       H := Copy(B, I + 1, 2);
@@ -10007,6 +10558,7 @@ begin
   while I <= Length(S) do
   begin
     J := I;
+    { only the ASCII parts can hold encoded bytes }
     if Ord(S[I]) < $80 then
     begin
       while (J <= Length(S)) and (Ord(S[J]) < $80) do
@@ -10077,10 +10629,12 @@ begin
       T := Items[I];
       if not EndsWith(T.TokenType, 'parameter') then
         Continue;
+      { a parameter without a name does not count }
       if TTokenList(T)[0].TokenType <> 'attribute' then
         Continue;
       Name := PyStrip(TTokenList(T)[0].Value);
       Idx := Names.IndexOf(Name);
+      { parts of the same parameter are collected }
       if Idx < 0 then
       begin
         Idx := Names.Add(Name);
@@ -10108,6 +10662,7 @@ begin
       end;
       P := Parts[Idx][0].Param;
       Charset := P.Charset;
+      { the same name twice: only the first one counts }
       if (not P.Extended) and (Length(Parts[Idx]) > 1) then
         if Parts[Idx][1].Section = 0 then
         begin
@@ -10120,6 +10675,7 @@ begin
       for J := 0 to High(Parts[Idx]) do
       begin
         P := Parts[Idx][J].Param;
+        { a part is missing or comes twice }
         if Parts[Idx][J].Section <> SecI then
         begin
           if not P.Extended then
@@ -10134,6 +10690,7 @@ begin
         end;
         Inc(SecI);
         Val := P.ParamValue;
+        { an encoded part }
         if P.Extended then
         begin
           Encoded := True;
@@ -10143,6 +10700,7 @@ begin
             on ECodecsUnicodeEncodeError do
               Encoded := False;
           end;
+          { Python cannot decode it as bytes then }
           if not Encoded then
             Val := UnquoteLatin1(Val)
           else
@@ -10150,6 +10708,7 @@ begin
             try
               Val := DecodeBytes(BValue, Charset, 'surrogateescape');
             except
+              { no such character set }
               on ECodecsLookupError do
                 Val := DecodeBytes(BValue, 'us-ascii', 'surrogateescape');
               on ECodecsUnicodeEncodeError do
@@ -10187,6 +10746,7 @@ begin
     else
       Result := Result + P[I].Name;
   end;
+  { a blank in front, if there is something at all }
   if Result <> '' then
     Result := ' ' + Result;
 end;
@@ -10207,6 +10767,7 @@ var
   I: Integer;
 begin
   P := nil;
+  { from the end, as they come last }
   for I := Count - 1 downto 0 do
     if Items[I].TokenType = 'mime-parameters' then
     begin
@@ -10302,6 +10863,7 @@ end;
 
 function TTkMsgID.Fold(Policy: TPolicy): string;
 begin
+  { never folded, as a break inside would make it useless }
   Result := Str + Policy.Linesep;
 end;
 
@@ -10566,6 +11128,7 @@ end;
 
 function MakeQuotedPairs(const Value: string): string;
 begin
+  { the backslash first, or it would hit the new ones }
   Result := StringReplace(Value, '\', '\\', [rfReplaceAll]);
   Result := StringReplace(Result, '"', '\"', [rfReplaceAll]);
 end;
@@ -10611,6 +11174,7 @@ begin
   S := TTerminal(X).Text;
   NonPrintables := nil;
   for I := 1 to Length(S) do
+    { control characters, blanks and DEL }
     if (Ord(S[I]) <= $20) or (S[I] = #$7F) then
       AddStrings(NonPrintables, [S[I]]);
   if Length(NonPrintables) > 0 then
@@ -10635,6 +11199,7 @@ begin
   while P <= Length(Fragment) do
   begin
     if Fragment[P] = '\' then
+    { a backslash takes the meaning from the next character }
     begin
       if Escape then
       begin
@@ -10650,6 +11215,7 @@ begin
     end;
     if Escape then
       Escape := False
+    { one of the signs that end the text }
     else if Fragment[P] in EndChars then
       Break;
     VChars := VChars + Fragment[P];
@@ -10683,6 +11249,7 @@ begin
   V := Copy(Value, 3, MaxInt);
   Parts := PySplitSep(V, '?=', 1);
   Tok := Parts[0];
+  { no end of the encoded word }
   if Tok = V then
     raise HPE('expected encoded word but found ' + Value);
   HasRemainder := Length(Parts) > 1;
@@ -10691,6 +11258,7 @@ begin
   else
     RemStr := '';
   Remainder := RemStr;
+  { the text itself may hold the end mark, as part of an encoded byte }
   if (Length(RemStr) > 1) and (RemStr[1] in ['0'..'9', 'a'..'f', 'A'..'F'])
     and (RemStr[2] in ['0'..'9', 'a'..'f', 'A'..'F']) and
     (PyCount(Tok, '?', 0, MaxInt) < 2) then
@@ -10711,6 +11279,7 @@ begin
     Decoded := EwDecode('=?' + Tok + '?=', Ew.Defects);
   except
     on E: Exception do
+      { the parts of the word are wrong }
       if (E is EPyValueError) or (E is EPyKeyError) or
         (E is ECodecsUnicodeError) then
         raise EInvalidEwError.Create('encoded word format invalid: ''' +
@@ -10721,6 +11290,7 @@ begin
   Ew.Charset := OS(Decoded.Charset);
   Ew.Lang := OS(Decoded.Lang);
   Text := Decoded.Str;
+  { cut the text into words and white space }
   while Text <> '' do
   begin
     if Text[1] in WSP then
@@ -10736,6 +11306,7 @@ begin
     Ew.Append(Token);
     Text := R2;
   end;
+  { a blank must follow, though many programs forget it }
   if (Rest <> '') and not (Rest[1] in WSP) then
     Ew.Defects.Add(EInvalidHeaderDefect.Create(
       'missing trailing whitespace after encoded-word'));
@@ -10753,12 +11324,14 @@ begin
     if (S[I] = '=') and (S[I + 1] = '?') then
     begin
       J := I + 2;
+      { the character set goes up to the next question mark }
       while (J <= Length(S)) and (S[J] <> '?') do
         Inc(J);
       if (J + 2 <= Length(S)) and (S[J + 1] in ['q', 'Q', 'b', 'B']) and
         (S[J + 2] = '?') then
       begin
         J := J + 3;
+        { the text goes up to the end mark on the same line }
         while (J < Length(S)) and (S[J] <> #10) do
         begin
           if (S[J] = '?') and (S[J + 1] = '=') then
@@ -10784,6 +11357,7 @@ begin
   V := Value;
   while V <> '' do
   begin
+    { white space is a token of its own }
     if V[1] in WSP then
     begin
       Token := GetFws(V, R);
@@ -10799,8 +11373,10 @@ begin
         Token := GetEncodedWord(V, R, 'utext');
         Done := True;
       except
+        { it looked like an encoded word, but it is none }
         on EInvalidEwError do
           ValidEw := False;
+        { no end mark, so it is plain text }
         on EHeaderParseError do
           ;
       end;
@@ -10809,12 +11385,14 @@ begin
         V := R;
         HaveWs := True;
         if Unstructured.Count > 0 then
+          { two words without a blank }
           if Unstructured[-1].TokenType <> 'fws' then
           begin
             Unstructured.Defects.Add(EInvalidHeaderDefect.Create(
               'missing whitespace before encoded word'));
             HaveWs := False;
           end;
+        { the blank between two encoded words is not shown }
         if HaveWs and (Unstructured.Count > 1) then
           if Unstructured[-2].TokenType = 'encoded-word' then
             Unstructured[-1] := TEWWhiteSpaceTerminal.CreateText(
@@ -10824,6 +11402,7 @@ begin
       end;
     end;
     WspSplit(V, Tok, Remainder);
+    { an encoded word may begin within the text }
     if ValidEw and Rfc2047Search(Tok) then
     begin
       P := Pos('=?', V);
@@ -10882,6 +11461,7 @@ begin
     raise HPE('expected ''"'' but found ''' + Value + '''');
   Bqs := TTkBareQuotedString.Create;
   V := Copy(Value, 2, MaxInt);
+  { empty quotes, so the text is empty too }
   if StartsIn(V, ['"']) then
   begin
     Token := GetQcontent(V, R);
@@ -10895,6 +11475,7 @@ begin
       Token := GetFws(V, R);
       V := R;
     end
+    { not allowed within quotes, but it happens }
     else if Copy(V, 1, 2) = '=?' then
     begin
       ValidEw := False;
@@ -10905,6 +11486,7 @@ begin
           'encoded word inside quoted string'));
         ValidEw := True;
       except
+        { no encoded word, so it is plain text }
         on EHeaderParseError do
         begin
           Token := GetQcontent(V, R);
@@ -10923,6 +11505,7 @@ begin
     end;
     Bqs.Append(Token);
   end;
+  { the closing quote is missing }
   if V = '' then
   begin
     Bqs.Defects.Add(EInvalidHeaderDefect.Create(
@@ -10930,6 +11513,7 @@ begin
     Rest := V;
     Exit(Bqs);
   end;
+  { behind the closing quote }
   Rest := Copy(V, 2, MaxInt);
   Result := Bqs;
 end;
@@ -10948,6 +11532,7 @@ begin
   begin
     if V[1] in WSP then
       Token := GetFws(V, R)
+    { a comment within the comment }
     else if V[1] = '(' then
       Token := GetComment(V, R)
     else
@@ -10955,6 +11540,7 @@ begin
     V := R;
     Comment.Append(Token);
   end;
+  { the closing bracket is missing }
   if V = '' then
   begin
     Comment.Defects.Add(EInvalidHeaderDefect.Create(
@@ -11022,6 +11608,7 @@ begin
   end;
   if StartsIn(V, ATOM_ENDS) then
     raise HPE('expected atom but found ''' + V + '''');
+  { not allowed here, but often seen }
   if StartsWith(V, '=?') then
   begin
     try
@@ -11065,6 +11652,7 @@ begin
       V := Copy(V, 2, MaxInt);
     end;
   end;
+  { a dot at the end is wrong }
   if Dat[-1] = DOT then
     raise HPE('expected atom at end of dot-atom-text but found ''' +
       '.' + V + '''');
@@ -11122,6 +11710,7 @@ begin
     Leader := nil;
   if V = '' then
     raise HPE('Expected ''atom'' or ''quoted-string'' but found nothing.');
+  { the first character tells the two kinds apart }
   if V[1] = '"' then
     Result := GetQuotedString(V, R)
   else if V[1] in SPECIALS then
@@ -11130,6 +11719,7 @@ begin
   else
     Result := GetAtom(V, R);
   V := R;
+  { what came in front belongs to the word }
   if Leader <> nil then
     Result.Insert(0, Leader);
   Rest := V;
@@ -11148,12 +11738,14 @@ begin
     V := R;
     Phrase.Append(Token);
   except
+    { go on, and only note the defect }
     on EHeaderParseError do
       Phrase.Defects.Add(EInvalidHeaderDefect.Create(
         'phrase does not start with word'));
   end;
   while (V <> '') and not (V[1] in PHRASE_ENDS) do
   begin
+    { a dot is allowed by the old rules only }
     if V[1] = '.' then
     begin
       Phrase.Append(DOT);
@@ -11168,6 +11760,7 @@ begin
       except
         on EHeaderParseError do
         begin
+          { a comment without a word after it }
           if V[1] in CFWS_LEADER then
           begin
             Token := GetCfws(V, R);
@@ -11204,6 +11797,7 @@ begin
   end;
   if V = '' then
     raise HPE('expected local-part but found ''' + V + '''');
+  { try the usual form first, then a word, then the old form }
   try
     Token := GetDotAtom(V, R);
     V := R;
@@ -11216,6 +11810,7 @@ begin
       except
         on EHeaderParseError do
         begin
+          { nothing that could be a name }
           if (V[1] <> '\') and (V[1] in PHRASE_ENDS) then
             raise;
           Token := TTokenList.Create;
@@ -11226,6 +11821,7 @@ begin
   if Leader <> nil then
     Token.Insert(0, Leader);
   LocalPart.Append(Token);
+  { something is left, so read all of it by the old rules }
   if (V <> '') and ((V[1] = '\') or not (V[1] in PHRASE_ENDS)) then
   begin
     ObsLocalPart := GetObsLocalPart(LocalPart.Str + V, R);
@@ -11238,6 +11834,7 @@ begin
         'a dot-atom (contains CFWS)'));
     LocalPart[0] := ObsLocalPart;
   end;
+  { this needs a server that can deal with UTF-8 }
   if not CanEncode(LocalPart.Value, 'ascii') then
     LocalPart.Defects.Add(ENonASCIILocalPartDefect.Create(
       'local-part contains non-ASCII characters)'));
@@ -11260,6 +11857,7 @@ begin
   begin
     if V[1] = '.' then
     begin
+      { two dots in a row }
       if LastNonWsWasDot then
         Olp.Defects.Add(EInvalidHeaderDefect.Create('invalid repeated ''.'''));
       Olp.Append(DOT);
@@ -11276,6 +11874,7 @@ begin
       LastNonWsWasDot := False;
       Continue;
     end;
+    { two words without a dot between them }
     if (Olp.Count > 0) and (Olp[-1].TokenType <> 'dot') then
       Olp.Defects.Add(EInvalidHeaderDefect.Create(
         'missing ''.'' between words'));
@@ -11296,10 +11895,12 @@ begin
   end;
   if Olp.Count = 0 then
     raise HPE('expected obs-local-part but found ''' + V + '''');
+  { a dot at the front, perhaps after a comment }
   if (Olp[0].TokenType = 'dot') or ((Olp[0].TokenType = 'cfws') and
     (Olp.Count > 1) and (Olp[1].TokenType = 'dot')) then
     Olp.Defects.Add(EInvalidHeaderDefect.Create(
       'Invalid leading ''.'' in local part'));
+  { a dot at the end, perhaps before a comment }
   if (Olp[-1].TokenType = 'dot') or ((Olp[-1].TokenType = 'cfws') and
     (Olp.Count > 1) and (Olp[-2].TokenType = 'dot')) then
     Olp.Defects.Add(EInvalidHeaderDefect.Create(
@@ -11326,8 +11927,10 @@ end;
 function CheckForEarlyDlEnd(const Value: string;
   DomainLiteral: TTkDomainLiteral): Boolean;
 begin
+  { the closing bracket is still to come }
   if Value <> '' then
     Exit(False);
+  { a defect in place of a token, as Python does by mistake }
   DomainLiteral.Append(TDefectItem.CreateDefect(EInvalidHeaderDefect.Create(
     'end of input inside domain-literal')));
   DomainLiteral.Append(VT(']', 'domain-literal-end'));
@@ -11365,6 +11968,7 @@ begin
   Dl.Append(GetDtext(V, R));
   V := R;
   Rest := V;
+  { the end came early, so the bracket is made up }
   if CheckForEarlyDlEnd(V, Dl) then
     Exit(Dl);
   if V[1] in WSP then
@@ -11375,11 +11979,13 @@ begin
   Rest := V;
   if CheckForEarlyDlEnd(V, Dl) then
     Exit(Dl);
+  { all of the text is read, so only the bracket may be left }
   if V[1] <> ']' then
     raise HPE('expected '']'' at end of domain-literal but found ''' + V +
       '''');
   Dl.Append(VT(']', 'domain-literal-end'));
   V := Copy(V, 2, MaxInt);
+  { a comment may follow the bracket }
   if StartsIn(V, CFWS_LEADER) then
   begin
     Dl.Append(GetCfws(V, R));
@@ -11408,10 +12014,12 @@ begin
   end;
   if V = '' then
     raise HPE('expected domain but found ''' + V + '''');
+  { an address in numbers, such as [127.0.0.1] }
   if V[1] = '[' then
   begin
     Token := GetDomainLiteral(V, R);
     V := R;
+    { what came in front belongs to the domain }
     if Leader <> nil then
       Token.Insert(0, Leader);
     Domain.Append(Token);
@@ -11421,19 +12029,23 @@ begin
   try
     Token := GetDotAtom(V, R);
   except
+    { the old rules allow blanks around the dots }
     on EHeaderParseError do
       Token := GetAtom(V, R);
   end;
   V := R;
+  { a second at sign is always wrong }
   if StartsIn(V, ['@']) then
     raise HPE('Invalid Domain');
   if Leader <> nil then
     Token.Insert(0, Leader);
   Domain.Append(Token);
+  { a dot is left, so this is the old form }
   if StartsIn(V, ['.']) then
   begin
     Domain.Defects.Add(EObsoleteHeaderDefect.Create(
       'domain is not a dot-atom (contains CFWS)'));
+    { take the words out, so that all lie at the same level }
     if Domain[0].TokenType = 'dot-atom' then
     begin
       Inner := TTokenList(Domain[0]);
@@ -11443,6 +12055,7 @@ begin
     end;
     while StartsIn(V, ['.']) do
     begin
+      { one shared token stands for all dots }
       Domain.Append(DOT);
       Domain.Append(GetAtom(Copy(V, 2, MaxInt), R));
       V := R;
@@ -11460,6 +12073,7 @@ begin
   AddrSpec := TTkAddrSpec.Create;
   AddrSpec.Append(GetLocalPart(Value, R));
   V := R;
+  { a name without a domain, as on the local machine }
   if (V = '') or (V[1] <> '@') then
   begin
     AddrSpec.Defects.Add(EInvalidHeaderDefect.Create(
@@ -11480,6 +12094,7 @@ var
 begin
   ObsRoute := TTkObsRoute.Create;
   V := Value;
+  { commas and blanks may stand in front }
   while (V <> '') and ((V[1] = ',') or (V[1] in CFWS_LEADER)) do
   begin
     if V[1] in CFWS_LEADER then
@@ -11493,15 +12108,18 @@ begin
       V := Copy(V, 2, MaxInt);
     end;
   end;
+  { the way goes over domains only }
   if (V = '') or (V[1] <> '@') then
     raise HPE('expected obs-route domain but found ''' + V + '''');
   ObsRoute.Append(RouteComponentMarker);
   ObsRoute.Append(GetDomain(Copy(V, 2, MaxInt), R));
   V := R;
+  { more domains, parted by commas }
   while StartsIn(V, [',']) do
   begin
     ObsRoute.Append(ListSeparator);
     V := Copy(V, 2, MaxInt);
+    { the error for this comes below }
     if V = '' then
       Break;
     if V[1] in CFWS_LEADER then
@@ -11511,6 +12129,7 @@ begin
     end;
     if V = '' then
       Break;
+    { there may also be nothing between two commas }
     if V[1] = '@' then
     begin
       ObsRoute.Append(RouteComponentMarker);
@@ -11545,6 +12164,7 @@ begin
     raise HPE('expected angle-addr but found ''' + V + '''');
   Aa.Append(VT('<', 'angle-addr-start'));
   V := Copy(V, 2, MaxInt);
+  { empty brackets are used for the sender of error messages }
   if StartsIn(V, ['>']) then
   begin
     Aa.Append(VT('>', 'angle-addr-end'));
@@ -11559,6 +12179,7 @@ begin
   except
     on EHeaderParseError do
     begin
+      { no plain address, so perhaps one with a way in front }
       try
         Token := GetObsRoute(V, R);
         V := R;
@@ -11569,6 +12190,7 @@ begin
           raise HPE('expected addr-spec or obs-route but found ''' + V +
             '''');
       end;
+      { the address comes after the way }
       Aa.Append(Token);
       Token := GetAddrSpec(V, R);
       V := R;
@@ -11577,6 +12199,7 @@ begin
   Aa.Append(Token);
   if StartsIn(V, ['>']) then
     V := Copy(V, 2, MaxInt)
+  { go on as if the bracket were there }
   else
     Aa.Defects.Add(EInvalidHeaderDefect.Create(
       'missing trailing ''>'' on angle-addr'));
@@ -11599,7 +12222,9 @@ var
 begin
   Dn := TTkDisplayName.Create;
   Token := GetPhrase(Value, Rest);
+  { the words themselves, not the phrase around them }
   Dn.Extend(Token);
+  { the display name frees its own, so it needs copies }
   for I := 0 to Token.Defects.Count - 1 do
     Dn.Defects.Add(CopyDefect(Token.Defects.Defect(I)));
   Result := Dn;
@@ -11624,6 +12249,7 @@ begin
     if V = '' then
       raise HPE('expected name-addr but found ''' + Leader.Str + '''');
   end;
+  { a name stands in front of the brackets }
   if V[1] <> '<' then
   begin
     if V[1] in PHRASE_ENDS then
@@ -11632,6 +12258,7 @@ begin
     V := R;
     if V = '' then
       raise HPE('expected name-addr but found ''' + Token.Str + '''');
+    { the blank in front goes into the first word }
     if Leader <> nil then
     begin
       if Token[0].IsList then
@@ -11644,6 +12271,7 @@ begin
   end;
   Token := GetAngleAddr(V, R);
   V := R;
+  { without a name it belongs to the address }
   if Leader <> nil then
     Token.Insert(0, Leader);
   Na.Append(Token);
@@ -11665,6 +12293,7 @@ begin
     Token := GetNameAddr(V, R);
     V := R;
   except
+    { no brackets, so it has to be the plain form }
     on EHeaderParseError do
     begin
       try
@@ -11676,6 +12305,7 @@ begin
       end;
     end;
   end;
+  { the list also holds the defects of the tokens below }
   D := Token.AllDefects;
   for I := 0 to High(D) do
     if D[I] is EInvalidHeaderDefect then
@@ -11697,6 +12327,7 @@ begin
   V := Value;
   while (V <> '') and (Pos(V[1], EndChars) = 0) do
   begin
+    { signs that cannot begin a word }
     if V[1] in PHRASE_ENDS then
     begin
       Result.Append(VT(V[1], 'misplaced-special'));
@@ -11725,6 +12356,7 @@ begin
   V := Value;
   while (V <> '') and (V[1] <> ';') do
   begin
+    { this flag stands for the except part in Python }
     Done := False;
     try
       Token := GetMailbox(V, R);
@@ -11732,6 +12364,7 @@ begin
       Ml.Append(Token);
       Done := True;
     except
+      { looked at below, outside of the handler }
       on EHeaderParseError do
         ;
     end;
@@ -11742,6 +12375,7 @@ begin
       begin
         Leader := GetCfws(V, R);
         V := R;
+        { only blanks before the next comma }
         if (V = '') or (V[1] in [',', ';']) then
         begin
           Ml.Append(Leader);
@@ -11749,6 +12383,7 @@ begin
             'empty element in mailbox-list'));
         end
         else
+        { something is there, but it is no address }
         begin
           Token := GetInvalidMailbox(V, ',;', R);
           V := R;
@@ -11759,6 +12394,7 @@ begin
             'invalid mailbox in mailbox-list'));
         end;
       end
+      { two commas in a row }
       else if V[1] = ',' then
         Ml.Defects.Add(EObsoleteHeaderDefect.Create(
           'empty element in mailbox-list'))
@@ -11773,8 +12409,10 @@ begin
           'invalid mailbox in mailbox-list'));
       end;
     end;
+    { there is more text behind the address, which makes it wrong }
     if (V <> '') and not (V[1] in [',', ';']) then
     begin
+      { the last one of the list }
       Mailbox := TTokenList(Ml[-1]);
       Mailbox.SetTokenType('invalid-mailbox');
       Token := GetInvalidMailbox(V, ',;', R);
@@ -11803,6 +12441,7 @@ begin
   Gl := TTkGroupList.Create;
   V := Value;
   Rest := V;
+  { a group may be empty, but this is the end of the text }
   if V = '' then
   begin
     Gl.Defects.Add(EInvalidHeaderDefect.Create(
@@ -11822,6 +12461,7 @@ begin
       Gl.Append(Leader);
       Exit(Gl);
     end;
+    { only blanks between the colon and the semicolon }
     if V[1] = ';' then
     begin
       Gl.Append(Leader);
@@ -11831,6 +12471,7 @@ begin
   Token := GetMailboxList(V, R);
   V := R;
   Rest := V;
+  { nothing but commas and blanks }
   if Length(Token.AllMailboxes) = 0 then
   begin
     if Leader <> nil then
@@ -11855,12 +12496,14 @@ begin
   Group := TTkGroup.Create;
   Token := GetDisplayName(Value, R);
   V := R;
+  { the colon tells a group from an address }
   if (V = '') or (V[1] <> ':') then
     raise HPE('expected '':'' at end of group display name but found ''' +
       V + '''');
   Group.Append(Token);
   Group.Append(VT(':', 'group-display-name-terminator'));
   V := Copy(V, 2, MaxInt);
+  { a group without members }
   if StartsIn(V, [';']) then
   begin
     Group.Append(VT(';', 'group-terminator'));
@@ -11869,6 +12512,7 @@ begin
   end;
   Group.Append(GetGroupList(V, R));
   V := R;
+  { the semicolon is missing at the end; it is made up below }
   if V = '' then
     Group.Defects.Add(EInvalidHeaderDefect.Create('end of header in group'))
   else if V[1] <> ';' then
@@ -11893,6 +12537,7 @@ begin
   Address := TTkAddress.Create;
   try
     Token := GetGroup(Value, R);
+  { no group, so it has to be a single address }
   except
     on EHeaderParseError do
     begin
@@ -11923,6 +12568,7 @@ begin
   V := Value;
   while V <> '' do
   begin
+    { this flag stands for the except part in Python }
     Done := False;
     try
       Token := GetAddress(V, R);
@@ -11930,6 +12576,7 @@ begin
       Al.Append(Token);
       Done := True;
     except
+      { looked at below, outside of the handler }
       on EHeaderParseError do
         ;
     end;
@@ -11940,6 +12587,7 @@ begin
       begin
         Leader := GetCfws(V, R);
         V := R;
+        { only blanks before the next comma }
         if (V = '') or (V[1] = ',') then
         begin
           Al.Append(Leader);
@@ -11952,6 +12600,7 @@ begin
           V := R;
           if Leader <> nil then
             Token.Insert(0, Leader);
+          { a wrong address also needs the token around it }
           Al.Append(TTkAddress.CreateFrom([Token]));
           Al.Defects.Add(EInvalidHeaderDefect.Create(
             'invalid address in address-list'));
@@ -11971,11 +12620,14 @@ begin
           'invalid address in address-list'));
       end;
     end;
+    { there is more text behind the address, which makes it wrong }
     if (V <> '') and (V[1] <> ',') then
     begin
+      { the last token may be a blank, and Python fails here too }
       if not Al[-1].IsList then
         raise EPyTypeError.Create('''' + Al[-1].PyClassName +
           ''' object is not subscriptable');
+      { the mailbox or group within the address }
       Mailbox := TTokenList(TTokenList(Al[-1])[0]);
       Mailbox.SetTokenType('invalid-mailbox');
       Token := GetInvalidMailbox(V, ',', R);
@@ -11984,6 +12636,7 @@ begin
       Al.Defects.Add(EInvalidHeaderDefect.Create(
         'invalid address in address-list'));
     end;
+    { this has to be the comma }
     if V <> '' then
     begin
       Al.Append(ListSeparator);
@@ -12039,6 +12692,7 @@ begin
     Token := GetDotAtomText(V, R);
     V := R;
   except
+    { the old rules also allow quotes }
     on EHeaderParseError do
     begin
       try
@@ -12054,9 +12708,11 @@ begin
     end;
   end;
   MsgId.Append(Token);
+  { some programs leave out the right side }
   if (V = '') or (V[1] <> '@') then
   begin
     MsgId.Defects.Add(EInvalidHeaderDefect.Create('msg-id with no id-right'));
+    { the closing bracket is taken all the same }
     if StartsIn(V, ['>']) then
     begin
       MsgId.Append(VT('>', 'msg-id-end'));
@@ -12071,6 +12727,7 @@ begin
     Token := GetDotAtomText(V, R);
     V := R;
   except
+    { the right side may stand in square brackets }
     on EHeaderParseError do
     begin
       try
@@ -12078,6 +12735,7 @@ begin
         V := R;
       except
         on EHeaderParseError do
+        { or be a domain with blanks around the dots }
         begin
           try
             Token := GetDomain(V, R);
@@ -12096,6 +12754,7 @@ begin
   MsgId.Append(Token);
   if StartsIn(V, ['>']) then
     V := Copy(V, 2, MaxInt)
+  { go on as if the bracket were there }
   else
     MsgId.Defects.Add(EInvalidHeaderDefect.Create(
       'missing trailing ''>'' on msg-id'));
@@ -12120,10 +12779,12 @@ begin
   try
     Token := GetMsgId(Value, R);
     Result.Append(Token);
+  { keep the text for the defect, as the error is gone below }
   except
     on E: EHeaderParseError do
       Msg := ExcRepr(E);
   end;
+  { an id that is wrong is kept as plain text }
   if Msg <> '' then
   begin
     Token := GetUnstructured(Value);
@@ -12131,6 +12792,7 @@ begin
     Result.Extend(Token);
     Result.Defects.Add(EInvalidHeaderDefect.Create('Invalid msg-id: ' + Msg));
   end
+  { a right id, but with more behind it }
   else if R <> '' then
     Result.Defects.Add(EInvalidHeaderDefect.Create('Unexpected ' +
       PythonReprStr(R)));
@@ -12140,6 +12802,7 @@ function IsDigits(const S: string): Boolean;
 var
   I: Integer;
 begin
+  { no digits at all is also False in Python }
   if S = '' then
     Exit(False);
   for I := 1 to Length(S) do
@@ -12162,6 +12825,7 @@ begin
   Mv := TTkMIMEVersion.Create;
   Result := Mv;
   V := Value;
+  { a header without a value }
   if V = '' then
   begin
     Mv.Defects.Add(EHeaderMissingRequiredValue.Create(
@@ -12177,6 +12841,7 @@ begin
         'Expected MIME version number but found only CFWS'));
   end;
   Digits := '';
+  { all up to the dot, a blank or a comment }
   while (V <> '') and (V[1] <> '.') and not (V[1] in CFWS_LEADER) do
   begin
     Digits := Digits + CpFirst(V);
@@ -12198,11 +12863,13 @@ begin
     Mv.Append(GetCfws(V, R));
     V := R;
   end;
+  { no dot, so the second number is missing }
   if (V = '') or (V[1] <> '.') then
   begin
     if Mv.Major.Has then
       Mv.Defects.Add(EInvalidHeaderDefect.Create(
         'Incomplete MIME version; found only major number'));
+    { keep the text, so that nothing is lost }
     if V <> '' then
       Mv.Append(VT(V, 'xtext'));
     Exit;
@@ -12214,6 +12881,7 @@ begin
     Mv.Append(GetCfws(V, R));
     V := R;
   end;
+  { the text ends after the dot }
   if V = '' then
   begin
     if Mv.Major.Has then
@@ -12243,6 +12911,7 @@ begin
     Mv.Append(GetCfws(V, R));
     V := R;
   end;
+  { both numbers are there, but more follows }
   if V <> '' then
   begin
     Mv.Defects.Add(EInvalidHeaderDefect.Create(
@@ -12260,6 +12929,7 @@ begin
   V := Value;
   while (V <> '') and (V[1] <> ';') do
   begin
+    { signs that cannot begin a word }
     if V[1] in PHRASE_ENDS then
     begin
       Result.Append(VT(V[1], 'misplaced-special'));
@@ -12283,6 +12953,7 @@ begin
     raise HPE('expected ttext but found ''' + Value + '''');
   Rest := Copy(Value, N + 1, MaxInt);
   Result := VT(Copy(Value, 1, N), 'ttext');
+  { notes signs that cannot be printed }
   ValidateXtext(Result);
 end;
 
@@ -12374,6 +13045,7 @@ begin
     Attribute.Append(GetCfws(V, R));
     V := R;
   end;
+  { like the usual form, but it may hold percent signs }
   if StartsIn(V, EXTENDED_ATTRIBUTE_ENDS) then
     raise HPE('expected token but found ''' + V + '''');
   Attribute.Append(GetExtendedAttrtext(V, R));
@@ -12405,6 +13077,7 @@ begin
     Digits := Digits + V[1];
     V := Copy(V, 2, MaxInt);
   end;
+  { a single 0 is right }
   if (Digits[1] = '0') and (Digits <> '0') then
     Section.Defects.Add(EInvalidHeaderDefect.Create(
       'section number has an invalid leading 0'));
@@ -12426,6 +13099,7 @@ begin
     raise HPE('Expected value but found end of string');
   Leader := nil;
   S := Value;
+  { blanks before the value }
   if S[1] in CFWS_LEADER then
   begin
     Leader := GetCfws(S, R);
@@ -12435,9 +13109,11 @@ begin
     raise HPE('Expected value but found only ' + Leader.Str);
   if S[1] = '"' then
     Token := GetQuotedString(S, R)
+  { the text may hold encoded bytes }
   else
     Token := GetExtendedAttribute(S, R);
   S := R;
+  { the blanks go into the value }
   if Leader <> nil then
     Token.Insert(0, Leader);
   V.Append(Token);
@@ -12461,6 +13137,7 @@ begin
   Token := GetAttribute(Value, R);
   V := R;
   Param.Append(Token);
+  { the name stands alone }
   if (V = '') or (V[1] = ';') then
   begin
     Param.Defects.Add(EInvalidHeaderDefect.Create('Parameter contains name (' +
@@ -12468,6 +13145,7 @@ begin
     Rest := V;
     Exit(Param);
   end;
+  { a part of a long value, or an encoded one }
   if V[1] = '*' then
   begin
     try
@@ -12476,11 +13154,13 @@ begin
       Param.Sectioned := True;
       Param.Append(Token);
     except
+      { a star without a number means only that the value is encoded }
       on EHeaderParseError do
         ;
     end;
     if V = '' then
       raise HPE('Incomplete parameter');
+    { the second star, behind the number }
     if V[1] = '*' then
     begin
       Param.Append(VT('*', 'extended-parameter-marker'));
@@ -12501,24 +13181,31 @@ begin
   end;
   HasRemainder := False;
   Remainder := '';
+  { where the parts of the value go }
   AppendTo := Param;
+  { not allowed, but some programs put quotes around it }
   if Param.Extended and StartsIn(V, ['"']) then
   begin
     QString := GetQuotedString(V, Remainder);
     HasRemainder := True;
+    { the text without its quotes }
     InnerValue := OptStrText(QString.StrippedValue);
     SemiValid := False;
+    { the first part should have the form charset'lang'text }
     if Param.SectionNumber = 0 then
     begin
+      { the character set may be empty }
       if StartsIn(InnerValue, ['''']) then
         SemiValid := True
       else
       begin
+        { what follows the name of the character set }
         GetAttrtext(InnerValue, IRest);
         if StartsIn(IRest, ['''']) then
           SemiValid := True;
       end;
     end
+    { later parts hold only text and encoded bytes }
     else
     begin
       Ok := True;
@@ -12530,6 +13217,7 @@ begin
       if Ok and (IRest = '') then
         SemiValid := True;
     end;
+    { it looks right, so read what is within the quotes }
     if SemiValid then
     begin
       Param.Defects.Add(EInvalidHeaderDefect.Create(
@@ -12538,6 +13226,7 @@ begin
       for I := 0 to QString.Count - 1 do
       begin
         T := QString[I];
+        { empty the quotes and fill them with the parts read below }
         if T.TokenType = 'bare-quoted-string' then
         begin
           TTokenList(T).Clear;
@@ -12547,6 +13236,7 @@ begin
       end;
       V := InnerValue;
     end
+    { the quotes hold plain text, so read it as such }
     else
     begin
       HasRemainder := False;
@@ -12556,6 +13246,7 @@ begin
         'non-encoded'));
     end;
   end;
+  { an empty character set }
   if StartsIn(V, ['''']) then
     Token := nil
   else
@@ -12563,13 +13254,16 @@ begin
     Token := GetValue(V, R);
     V := R;
   end;
+  { only the first part of an encoded value has a character set }
   if (not Param.Extended) or (Param.SectionNumber > 0) then
   begin
+    { the usual case ends here }
     if (V = '') or (V[1] <> '''') then
     begin
       AppendTo.Append(Token);
       if HasRemainder then
       begin
+        { all within the quotes should have been read }
         if V <> '' then
           raise EPyAssertionError.Create(V);
         V := Remainder;
@@ -12577,10 +13271,12 @@ begin
       Rest := V;
       Exit(Param);
     end;
+    { looks encoded, though the name has no star }
     Param.Defects.Add(EInvalidHeaderDefect.Create('Apparent ' +
       'initial-extended-value but attribute was not marked as extended or ' +
       'was not initial section'));
   end;
+  { there is no sign after the text, so it was the value itself }
   if V = '' then
   begin
     Param.Defects.Add(EInvalidHeaderDefect.Create(
@@ -12594,8 +13290,10 @@ begin
   end
   else
   begin
+    { what was read as value is the character set }
     if Token <> nil then
     begin
+      { look for the token with the text, or take the last one }
       T := nil;
       for I := 0 to TTokenList(Token).Count - 1 do
       begin
@@ -12606,11 +13304,13 @@ begin
       AppendTo.Append(T);
       Param.Charset := T.Value;
     end;
+    { the language stands between two single quotes }
     if V[1] <> '''' then
       raise HPE('Expected RFC2231 char/lang encoding delimiter, but found ' +
         PythonReprStr(V));
     AppendTo.Append(VT('''', 'RFC2231-delimiter'));
     V := Copy(V, 2, MaxInt);
+    { it is mostly empty }
     if (V <> '') and (V[1] <> '''') then
     begin
       Token := GetAttrtext(V, R);
@@ -12624,6 +13324,7 @@ begin
     AppendTo.Append(VT('''', 'RFC2231-delimiter'));
     V := Copy(V, 2, MaxInt);
   end;
+  { read the rest of what stood within the quotes }
   if HasRemainder then
   begin
     VTok := TTkValue.Create;
@@ -12656,8 +13357,10 @@ begin
   AppendTo.Append(Token);
   if HasRemainder then
   begin
+    { all within the quotes should have been read }
     if V <> '' then
       raise EPyAssertionError.Create(V);
+    { go on behind the closing quote }
     V := Remainder;
   end;
   Rest := V;
@@ -12677,6 +13380,7 @@ begin
   V := Value;
   while V <> '' do
   begin
+    { this flag stands for the except part in Python }
     Done := False;
     try
       Token := GetParameter(V, R);
@@ -12684,6 +13388,7 @@ begin
       Mp.Append(Token);
       Done := True;
     except
+      { looked at below, outside of the handler }
       on EHeaderParseError do
         ;
     end;
@@ -12695,11 +13400,13 @@ begin
         Leader := GetCfws(V, R);
         V := R;
       end;
+      { only blanks up to the end }
       if V = '' then
       begin
         Mp.Append(Leader);
         Exit(Mp);
       end;
+      { two semicolons in a row }
       if V[1] = ';' then
       begin
         if Leader <> nil then
@@ -12707,6 +13414,7 @@ begin
         Mp.Defects.Add(EInvalidHeaderDefect.Create(
           'parameter entry with no content'));
       end
+      { something is there, but it is no parameter }
       else
       begin
         Token := GetInvalidParameter(V, R);
@@ -12718,6 +13426,7 @@ begin
           Token.Repr));
       end;
     end;
+    { there is more text behind the parameter, which makes it wrong }
     if (V <> '') and (V[1] <> ';') then
     begin
       Param := TTokenList(Mp[-1]);
@@ -12742,6 +13451,7 @@ var
   V, R: string;
 begin
   V := Value;
+  { skip the text up to the parameters, but keep it as tokens }
   while (V <> '') and (V[1] <> ';') do
   begin
     if V[1] in PHRASE_ENDS then
@@ -12755,6 +13465,7 @@ begin
       V := R;
     end;
   end;
+  { there are none }
   if V = '' then
     Exit;
   TokenList.Append(VT(';', 'parameter-separator'));
@@ -12780,6 +13491,7 @@ begin
     Token := GetToken(V, R);
     V := R;
   except
+    { the parameters may still be of use }
     on EHeaderParseError do
     begin
       CType.Defects.Add(EInvalidHeaderDefect.Create('Expected content ' +
@@ -12789,6 +13501,7 @@ begin
     end;
   end;
   CType.Append(Token);
+  { the main type stands alone, so it is no type at all }
   if (V = '') or (V[1] <> '/') then
   begin
     CType.Defects.Add(EInvalidHeaderDefect.Create('Invalid content type'));
@@ -12815,6 +13528,7 @@ begin
   CType.Subtype := PyLower(PyStrip(Token.Value));
   if V = '' then
     Exit;
+  { more text behind the type, so the RFC says plain text }
   if V[1] <> ';' then
   begin
     CType.Defects.Add(EInvalidHeaderDefect.Create('Only parameters are ' +
@@ -12860,6 +13574,7 @@ begin
   Disp.ContentDisposition := OS(PyLower(PyStrip(Token.Value)));
   if V = '' then
     Exit;
+  { more text behind the word }
   if V[1] <> ';' then
   begin
     Disp.Defects.Add(EInvalidHeaderDefect.Create('Only parameters are ' +
@@ -12893,6 +13608,7 @@ begin
     Token := GetToken(V, R);
     V := R;
   except
+    { go on below, as the text has to be kept }
     on EHeaderParseError do
     begin
       Ok := False;
@@ -12907,6 +13623,7 @@ begin
   end;
   if V = '' then
     Exit;
+  { one defect for each word, as in Python }
   while V <> '' do
   begin
     Cte.Defects.Add(EInvalidHeaderDefect.Create(
@@ -12934,6 +13651,7 @@ begin
   if Length(Lines) > 0 then
   begin
     L := Lines[High(Lines)];
+    { the last character of the last line }
     if (L <> '') and (L[Length(L)] in WSP) then
     begin
       Result := L[Length(L)];
@@ -12955,11 +13673,14 @@ var
 begin
   ToEncode := AToEncode;
   LeadingWhitespace := ALeadingWhitespace;
+  { the line ends with an encoded word, so make one of the two }
   if HasLastEw and EwCombineAllowed then
   begin
+    { the tokens are needed for a moment only }
     Pool := TTokenPool.Create;
     Pool.Enter;
     try
+      { decode the old word, and add the new text to it }
       ToEncode := GetUnstructured(CpSlice(Lines[High(Lines)], LastEw) +
         ToEncode).Str;
     finally
@@ -12967,45 +13688,55 @@ begin
     end;
     Lines[High(Lines)] := CpSlice(Lines[High(Lines)], 0, LastEw);
   end
+  { a blank in front is not encoded }
   else if StartsIn(ToEncode, WSP) then
   begin
     LeadingWsp := ToEncode[1];
     ToEncode := Copy(ToEncode, 2, MaxInt);
+    { no room even for the blank, so begin a new line }
     if CpLen(Lines[High(Lines)]) = MaxLen then
     begin
       SetLength(Lines, Length(Lines) + 1);
       Lines[High(Lines)] := '';
+      { move the blank along, or the line would end with it }
       Lines[High(Lines)] := StealTrailingWSPIfExists(Lines);
     end;
     Lines[High(Lines)] := Lines[High(Lines)] + LeadingWsp;
   end;
   TrailingWsp := '';
+  { a blank at the end is not encoded either }
   if C0(CpLast(ToEncode)) in WSP then
   begin
     TrailingWsp := CpLast(ToEncode);
     ToEncode := CpAllButLast(ToEncode);
   end;
+  { here a later call may go on with the word }
   if HasLastEw then
     NewLastEw := LastEw
   else
     NewLastEw := CpLen(Lines[High(Lines)]);
+  { there is no need to encode plain ASCII }
   if Charset = 'us-ascii' then
     EncodeAs := 'utf-8'
   else
     EncodeAs := Charset;
+  { all signs of the word that are not text }
   ChromeLen := Length(EncodeAs) + 7;
+  { it would never fit, so the loop would not end }
   if ChromeLen + 1 >= MaxLen then
     raise HPE('max_line_length is too small to fit an encoded word');
   while ToEncode <> '' do
   begin
     RemainingSpace := MaxLen - CpLen(Lines[High(Lines)]);
     TextSpace := RemainingSpace - ChromeLen - CpLen(LeadingWhitespace);
+    { no room for text, so begin a new line }
     if TextSpace <= 0 then
     begin
       SetLength(Lines, Length(Lines) + 1);
       Lines[High(Lines)] := ' ';
       Continue;
     end;
+    { blanks between two encoded words are not shown, so encode them }
     if (Length(Lines) > 1) and (CpLen(Lines[High(Lines)]) = 1) and
       (LeadingWhitespace <> '') then
     begin
@@ -13013,9 +13744,11 @@ begin
       Lines[High(Lines)] := Lines[High(Lines)] + EncodedWord;
       LeadingWhitespace := '';
     end;
+    { the most that may fit, as encoded text is never shorter }
     ToEncodeWord := CpSlice(ToEncode, 0, TextSpace);
     EncodedWord := EwEncode(ToEncodeWord, EncodeAs);
     Excess := CpLen(EncodedWord) - RemainingSpace;
+    { cut single characters off until it fits }
     while Excess > 0 do
     begin
       ToEncodeWord := CpAllButLast(ToEncodeWord);
@@ -13025,6 +13758,7 @@ begin
     Lines[High(Lines)] := Lines[High(Lines)] + EncodedWord;
     ToEncode := CpSlice(ToEncode, CpLen(ToEncodeWord));
     LeadingWhitespace := '';
+    { the rest needs a word of its own on the next line }
     if ToEncode <> '' then
     begin
       SetLength(Lines, Length(Lines) + 1);
@@ -13033,6 +13767,7 @@ begin
     end;
   end;
   Lines[High(Lines)] := Lines[High(Lines)] + TrailingWsp;
+  { the caller has to know if it may add to this word }
   NewHasLastEw := EwCombineAllowed;
   if EwCombineAllowed then
     Result := NewLastEw
@@ -13056,6 +13791,7 @@ begin
   begin
     Name := P[I].Name;
     Value := P[I].Value;
+    { parts are separated by semicolons }
     if not EndsWith(PyRStrip(Lines[High(Lines)]), ';') then
       Lines[High(Lines)] := Lines[High(Lines)] + ';';
     Charset := Encoding;
@@ -13065,6 +13801,7 @@ begin
     else
     begin
       EncodingRequired := True;
+      { bytes of an unknown character set are kept as they are }
       if HasSurrogates(Value) then
       begin
         Charset := 'unknown-8bit';
@@ -13073,6 +13810,7 @@ begin
       else
         Charset := 'utf-8';
     end;
+    { the name gets a star, and the value begins with the character set }
     if EncodingRequired then
     begin
       EncodedValue := UrlQuoteErr(Value, ErrorHandler);
@@ -13080,29 +13818,37 @@ begin
     end
     else
       TStr := Name + '=' + QuoteString(Value);
+    { one blank, the text and a semicolon }
     if CpLen(Lines[High(Lines)]) + CpLen(TStr) + 1 < MaxLen then
     begin
       Lines[High(Lines)] := Lines[High(Lines)] + ' ' + TStr;
       Continue;
     end
+    { it fits on a line of its own }
     else if CpLen(TStr) + 2 <= MaxLen then
     begin
       SetLength(Lines, Length(Lines) + 1);
       Lines[High(Lines)] := ' ' + TStr;
       Continue;
     end;
+    { too long, so cut it into numbered parts }
     Section := 0;
+    { only the first part names the character set }
     ExtraChrome := Charset + '''''';
     while Value <> '' do
     begin
+      { the stars and the equals sign }
       ChromeLen := CpLen(Name) + Length(IntToStr(Section)) + 3 +
         CpLen(ExtraChrome);
+      { there would be no room for text, so take the usual length }
       if MaxLen <= ChromeLen + 3 then
         MaxLen := 78;
+      { a blank in front and a semicolon at the end }
       MaxChars := MaxLen - ChromeLen - 2;
       SplitPoint := MaxChars;
       while True do
       begin
+        { encoded text is longer, so try with less and less }
         Partial := CpSlice(Value, 0, SplitPoint);
         EncodedValue := UrlQuoteErr(Partial, ErrorHandler);
         if Length(EncodedValue) <= MaxChars then
@@ -13115,6 +13861,7 @@ begin
       ExtraChrome := '';
       Inc(Section);
       Value := CpSlice(Value, SplitPoint);
+      { more parts will follow }
       if Value <> '' then
         Lines[High(Lines)] := Lines[High(Lines)] + ';';
     end;
@@ -13141,6 +13888,7 @@ var
   var
     Old: TTokenArray;
     J: Integer;
+  { make room at the front }
   begin
     Old := Parts;
     Parts := nil;
@@ -13168,6 +13916,7 @@ var
   end;
 
 begin
+  { no limit, or 0, means that lines may have any length }
   if Policy.MaxLineLength.Has and (Policy.MaxLineLength.V <> 0) then
     MaxLen := Policy.MaxLineLength.V
   else
@@ -13177,6 +13926,7 @@ begin
   else
     Encoding := 'us-ascii';
   Lines := nil;
+  { the text goes to the last line, so there must be one }
   AddLine('');
   LeadingWhitespace := '';
   LastEw := 0;
@@ -13184,15 +13934,20 @@ begin
   LastCharset := '';
   WrapAsEwBlocked := 0;
   WantEncoding := False;
+  { all tokens made here go away at the end }
   Pool := TTokenPool.Create;
   Pool.Enter;
   try
+    { a mark, put behind tokens that may not be encoded as a whole }
     EndEwNotAllowed := TTerminal.CreateText('', 'wrap_as_ew_blocked');
     Parts := ListItems(ParseTree);
+    { a list of things to do: a token is written, or its parts take its place
+      }
     while Length(Parts) > 0 do
     begin
       Part := TToken(Parts[0]);
       Parts := Copy(Parts, 1, MaxInt);
+      { all parts of such a token are done }
       if Part = EndEwNotAllowed then
       begin
         Dec(WrapAsEwBlocked);
@@ -13201,17 +13956,20 @@ begin
       TStr := Part.Str;
       if not WantEncoding then
       begin
+        { in plain text more signs have to be encoded }
         if (Part.TokenType = 'ptext') or (Part.TokenType = 'vtext') then
           WantEncoding := AnyIn(TStr, SPECIALSNL)
         else
           WantEncoding := AnyIn(TStr, NLSET);
       end;
+      { characters that the output cannot hold }
       if CanEncode(TStr, Encoding) then
         Charset := Encoding
       else
       begin
         D := Part.AllDefects;
         Undecodable := False;
+        { bytes without a character set need a name of their own }
         for I := 0 to High(D) do
           if D[I] is EUndecodableBytesDefect then
             Undecodable := True;
@@ -13221,6 +13979,7 @@ begin
           Charset := 'utf-8';
         WantEncoding := True;
       end;
+      { parameters have their own rules }
       if Part.TokenType = 'mime-parameters' then
       begin
         FoldMimeParameters(TTkMimeParameters(Part), Lines, MaxLen, Encoding);
@@ -13228,6 +13987,7 @@ begin
       end;
       if WantEncoding and (WrapAsEwBlocked = 0) then
       begin
+        { the token itself must not be encoded, but perhaps its parts }
         if not Part.AsEwAllowed then
         begin
           WantEncoding := False;
@@ -13236,9 +13996,12 @@ begin
           begin
             if not Part.IsList then
               raise NoAttribute(Part.PyClassName, 'fold');
+            { try to put it on a line of its own }
             EncodedPart := TTokenList(Part).Fold(Policy);
+            { without the end of the line }
             EncodedPart := CpSlice(EncodedPart, 0,
               CpLen(EncodedPart) - CpLen(Policy.Linesep));
+            { it fits on one line }
             if Pos(Policy.Linesep, EncodedPart) = 0 then
             begin
               if CpLen(EncodedPart) > MaxLen - CpLen(Lines[High(Lines)]) then
@@ -13251,6 +14014,7 @@ begin
             end;
           end;
         end;
+        { look at the parts instead }
         if not Part.HasEncode then
         begin
           PartsPrepend(ListItems(Part));
@@ -13259,6 +14023,7 @@ begin
         end
         else if Part.AsEwAllowed then
         begin
+          { words with different character sets cannot be put together }
           if HasLastEw and (Charset <> LastCharset) and
             ((LastCharset = 'unknown-8bit') or ((LastCharset = 'utf-8') and
             (Charset <> 'us-ascii'))) then
@@ -13271,23 +14036,28 @@ begin
           Continue;
         end
         else
+        { write it as it is, in the lines below }
         begin
           HasLastEw := False;
           WantEncoding := False;
         end;
       end;
+      { it fits on the current line }
       if CpLen(TStr) <= MaxLen - CpLen(Lines[High(Lines)]) then
       begin
         Lines[High(Lines)] := Lines[High(Lines)] + TStr;
         Continue;
       end;
       LeadingWhitespace := '';
+      { it fits on the next line, and a line may end here }
       if Part.SyntacticBreak and (CpLen(TStr) + 1 <= MaxLen) then
       begin
         NewLine := StealTrailingWSPIfExists(Lines);
+        { the new line has to begin with a blank }
         if (NewLine <> '') or Part.StartswithFws then
         begin
           AddLine(NewLine + TStr);
+          { remember the blanks, an encoded word may need them }
           Ws := '';
           for K := 1 to Length(Lines[High(Lines)]) do
           begin
@@ -13300,9 +14070,11 @@ begin
           Continue;
         end;
       end;
+      { too long for a line, so look at the parts }
       if not Part.HasEncode then
       begin
         NewParts := ListItems(Part);
+        { the quotes and backslashes are no tokens, so put them back }
         if Part.TokenType = 'bare-quoted-string' then
         begin
           for K := 0 to High(NewParts) do
@@ -13311,6 +14083,7 @@ begin
           NewParts := Concat([TObject(VT('"', 'ptext'))], NewParts,
             [TObject(VT('"', 'ptext'))]);
         end;
+        { the same for the brackets of a comment }
         if Part.TokenType = 'comment' then
         begin
           for K := 0 to High(NewParts) do
@@ -13320,6 +14093,7 @@ begin
           NewParts := Concat([TObject(VT('(', 'ptext'))], NewParts,
             [TObject(VT(')', 'ptext'))]);
         end;
+        { none of the parts may be encoded, up to this mark }
         if not Part.AsEwAllowed then
         begin
           Inc(WrapAsEwBlocked);
@@ -13329,12 +14103,14 @@ begin
         PartsPrepend(NewParts);
         Continue;
       end;
+      { a single word that is too long: encode it, so that it can be cut }
       if Part.AsEwAllowed and (WrapAsEwBlocked = 0) then
       begin
         PartsPrepend([Part]);
         WantEncoding := True;
         Continue;
       end;
+      { there is no way to cut it, so the line becomes too long }
       NewLine := StealTrailingWSPIfExists(Lines);
       if (NewLine <> '') or Part.StartswithFws then
         AddLine(NewLine + TStr)
@@ -13373,19 +14149,23 @@ var
   D: TExceptionArray;
 begin
   inherited Create;
+  { look at all parts at once }
   Inputs := ADisplayName + AUsername + ADomain;
   if AAddrSpec.Has then
     Inputs := Inputs + AAddrSpec.S;
+  { a line break would allow others to add headers }
   if (Pos(#13, Inputs) > 0) or (Pos(#10, Inputs) > 0) then
     raise EPyValueError.Create(
       'invalid arguments; address parts cannot contain CR or LF');
   User := AUsername;
   Dom := ADomain;
   if AAddrSpec.Has then
+  { either the whole address or its two halves }
   begin
     if (AUsername <> '') or (ADomain <> '') then
       raise EPyTypeError.Create('addrspec specified when username and/or ' +
         'domain also specified');
+    { the tokens are needed for a moment only }
     Pool := TTokenPool.Create;
     Pool.Enter;
     try
@@ -13395,6 +14175,7 @@ begin
           ASpec.Str + ''' could be parsed from ''' + AAddrSpec.S + '''');
       D := ASpec.AllDefects;
       if Length(D) > 0 then
+        { the defect goes away with the pool, so raise a copy }
         raise CopyDefect(D[0]);
       User := OptStrText(ASpec.LocalPart);
       Dom := OptStrText(ASpec.Domain);
@@ -13422,10 +14203,12 @@ var
   Lp: string;
 begin
   Lp := FUsername;
+  { such signs need quotes }
   if AnyIn(Lp, DOT_ATOM_ENDS) then
     Lp := QuoteString(Lp);
   if FDomain <> '' then
     Exit(Lp + '@' + FDomain);
+  { the empty address }
   if Lp = '' then
     Exit('<>');
   Result := Lp;
@@ -13447,6 +14230,7 @@ begin
     Disp := QuoteString(Disp);
   if Disp <> '' then
   begin
+    { the brackets are written below }
     if AddrSpec = '<>' then
       ASpec := ''
     else
@@ -13474,6 +14258,7 @@ var
 begin
   inherited Create;
   FDisplayName := ADisplayName;
+  { the group owns copies, so the caller keeps its objects }
   FAddresses := TObjectList.Create(True);
   for I := 0 to High(AAddresses) do
     FAddresses.Add(AAddresses[I].Copy);
@@ -13531,6 +14316,7 @@ var
   Disp, AdrStr: string;
   I: Integer;
 begin
+  { a group without a name that stands for one address }
   if (not FDisplayName.Has) and (FAddresses.Count = 1) then
     Exit(TAddress(FAddresses[0]).Str);
   if FDisplayName.Has then
@@ -13540,6 +14326,7 @@ begin
       Disp := QuoteString(Disp);
   end
   else
+    { as Python writes it }
     Disp := 'None';
   AdrStr := '';
   for I := 0 to FAddresses.Count - 1 do
@@ -13578,6 +14365,7 @@ var
   I: Integer;
 begin
   inherited Create;
+  { the list owns copies, so the caller keeps its objects }
   FItems := TObjectList.Create(True);
   for I := 0 to High(AItems) do
     if AItems[I] is TAddress then
@@ -13654,6 +14442,7 @@ begin
   FOwnDefects := TDefectList.Create;
   FDefects := nil;
   FParseTree := nil;
+  { all tokens of the header live as long as the header }
   FPool := TTokenPool.Create;
   FPool.Enter;
   try
@@ -13661,9 +14450,11 @@ begin
   finally
     FPool.Leave;
   end;
+  { bytes without a character set become question marks }
   if HasSurrogates(FDecoded) then
     FDecoded := Sanitize(FDecoded);
   FName := AName;
+  { what a class makes of the tokens }
   FPool.Enter;
   try
     Init;
@@ -13681,6 +14472,7 @@ end;
 
 procedure TBaseHeader.AddDefect(D: Exception);
 begin
+  { this one is owned, those from the tokens are not }
   FOwnDefects.Add(D);
   SetLength(FDefects, Length(FDefects) + 1);
   FDefects[High(FDefects)] := D;
@@ -13708,6 +14500,7 @@ end;
 
 class function TBaseHeader.MaxCount: Integer;
 begin
+  { any number of them }
   Result := 0;
 end;
 
@@ -13728,6 +14521,7 @@ end;
 
 function TBaseHeader.Defects: TExceptionArray;
 begin
+  { the caller may change its copy }
   Result := Copy(FDefects);
 end;
 
@@ -13751,17 +14545,20 @@ begin
   Pool := TTokenPool.Create;
   Pool.Enter;
   try
+    { the name takes part in the folding, as it needs room too }
     HLabel := TTkHeaderLabel.Create;
     HLabel.Append(TValueTerminal.CreateText(FName, 'header-name'));
     HLabel.Append(TValueTerminal.CreateText(':', 'header-sep'));
     Header := TTkHeader.Create;
     Header.Append(HLabel);
+    { no blank before an empty value }
     if FParseTree.Count > 0 then
     begin
       Ws := TTkCFWSList.Create;
       Ws.Append(TWhiteSpaceTerminal.CreateText(' ', 'fws'));
       Header.Append(Ws);
     end;
+    { the list does not own its tokens, so they stay with this header }
     Header.Append(FParseTree);
     Result := Header.Fold(Policy);
   finally
@@ -13804,6 +14601,7 @@ procedure TDateHeader.Parse(const Value: TFieldValue);
 var
   Dt: TDateTimeRec;
 begin
+  { no date at all }
   if Value.IsNone or (FVIsStrLike(Value) and (FVText(Value) = '')) then
   begin
     AddDefect(EHeaderMissingRequiredValue.Create);
@@ -13812,12 +14610,14 @@ begin
     FParseTree := TTokenList.Create;
     Exit;
   end;
+  { a text is read, and written anew below }
   if FVIsStrLike(Value) then
   begin
     FDecoded := FVText(Value);
     try
       Dt := ParsedateToDatetime(FDecoded);
     except
+      { keep the wrong text as it is }
       on EPyValueError do
       begin
         AddDefect(EInvalidDateDefect.Create('Invalid date value or format'));
@@ -13827,6 +14627,7 @@ begin
       end;
     end;
   end
+  { the caller gave a date }
   else if Value.V.Obj is TDatetimeValue then
     Dt := TDatetimeValue(Value.V.Obj).Dt
   else
@@ -13834,6 +14635,7 @@ begin
       ''' object has no attribute ''timetuple''');
   FHasDatetime := True;
   FDatetime := Dt;
+  { all dates have the same form }
   FDecoded := FormatDatetime(FDatetime);
   FParseTree := GetUnstructured(FDecoded);
 end;
@@ -13880,6 +14682,7 @@ procedure TAddressHeader.Parse(const Value: TFieldValue);
   begin
     if O is TGroup then
       FGroups.Add(TGroup(O).Copy)
+    { a single address becomes a group without a name }
     else if O is TAddress then
       FGroups.Add(TGroup.Create(ONone, [TAddress(O)]))
     else
@@ -13897,6 +14700,7 @@ var
   Vs: TAddressValues;
 begin
   FGroups := TObjectList.Create(True);
+  { a text has to be read }
   if FVIsStrLike(Value) then
   begin
     AddressList := ValueParser(FVText(Value));
@@ -13904,6 +14708,7 @@ begin
     Addrs := AddressList.Addresses;
     for I := 0 to High(Addrs) do
     begin
+      { also those that are wrong }
       Mbs := TTkAddressToken(Addrs[I]).AllMailboxes;
       AObjs := nil;
       SetLength(AObjs, Length(Mbs));
@@ -13918,6 +14723,7 @@ begin
         FGroups.Add(TGroup.Create(TTkAddressToken(Addrs[I]).DisplayName,
           AObjs));
       finally
+        { the group has made copies }
         for J := 0 to High(AObjs) do
           AObjs[J].Free;
       end;
@@ -13928,6 +14734,7 @@ begin
   begin
     if Value.IsNone then
       raise EPyAttributeError.Create('''NoneType'' object has no attribute ' +
+        { nothing or some other object }
         '''display_name''');
     if Value.V.Obj is TAddressValues then
     begin
@@ -13938,6 +14745,7 @@ begin
     else
       AddItem(Value.V.Obj);
   end;
+  { all groups in one line }
   D := '';
   for I := 0 to FGroups.Count - 1 do
   begin
@@ -13946,6 +14754,7 @@ begin
     D := D + TGroup(FGroups[I]).Str;
   end;
   FDecoded := D;
+  { it came from objects, so read the text to get the tokens }
   if FParseTree = nil then
     FParseTree := ValueParser(FDecoded);
 end;
@@ -14031,6 +14840,7 @@ begin
   FParseTree := Tree;
   FDecoded := Tree.Str;
   ExtendDefects(Tree.AllDefects);
+  { the first number counts only together with the second }
   if Tree.Minor.Has then
     FMajor := Tree.Major
   else
@@ -14059,6 +14869,7 @@ var
   K: string;
   Found: Boolean;
 begin
+  { the class below has read the text already }
   FDecoded := FParseTree.Str;
   ExtendDefects(FParseTree.AllDefects);
   FParams := nil;
@@ -14116,6 +14927,7 @@ begin
 end;
 
 procedure TContentTypeHeader.Init;
+{ bytes without a character set become question marks }
 begin
   FMaintype := Sanitize(TTkContentType(FParseTree).Maintype);
   FSubtype := Sanitize(TTkContentType(FParseTree).Subtype);
@@ -14198,13 +15010,16 @@ constructor THeaderRegistry.Create(ADefaultClass: THeaderClass;
   UseDefaultMap: Boolean);
 begin
   inherited Create;
+  { the one who made it holds it }
   FRefCount := 1;
   FRegistry := TStringList.Create;
+  { plain text for all names that are not known }
   if ADefaultClass = nil then
     ADefaultClass := TUnstructuredHeader;
   DefaultClass := ADefaultClass;
   if UseDefaultMap then
   begin
+    { those with Unique may occur only once }
     MapToType('subject', TUniqueUnstructuredHeader);
     MapToType('date', TUniqueDateHeader);
     MapToType('resent-date', TDateHeader);
@@ -14251,6 +15066,7 @@ var
   I: Integer;
   K: string;
 begin
+  { upper and lower case do not matter }
   K := PyLower(AName);
   I := FRegistry.IndexOf(K);
   if I >= 0 then
@@ -14296,6 +15112,7 @@ end;
 
 function ContentStr(const S: string): TContent;
 begin
+  { the text has to be UTF-8 }
   Result.Kind := ckStr;
   Result.S := S;
   Result.Msg := nil;
@@ -14320,6 +15137,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(Keys) do
+    { upper and lower case matter here }
     if Keys[I] = K then
       Exit(I);
   Result := -1;
@@ -14331,6 +15149,7 @@ var
   I: Integer;
 begin
   I := KeyIndex(FGetKeys, Key);
+  { a new one; an old one is replaced }
   if I < 0 then
   begin
     I := Length(FGetKeys);
@@ -14347,6 +15166,7 @@ var
   CType: string;
   I: Integer;
 begin
+  { the full type, then the main type, then the one for all others }
   CType := Msg.GetContentType;
   I := KeyIndex(FGetKeys, CType);
   if I < 0 then
@@ -14355,6 +15175,7 @@ begin
     I := KeyIndex(FGetKeys, '');
   if I < 0 then
     raise EPyKeyError.Create(PythonReprStr(CType));
+  { one of them has to be there }
   Result := FGetHandlers[I](Msg, Args);
 end;
 
@@ -14379,12 +15200,14 @@ procedure TContentManager.SetContent(Msg: TMessage; const Obj: TContent;
 var
   Handler: TSetHandler;
 begin
+  { a multipart has no content of its own }
   if Msg.GetContentMaintype = 'multipart' then
     raise EPyTypeError.Create('set_content not valid on multipart');
   if not (Msg is TMIMEPart) then
     raise EPyAttributeError.Create('''' + Msg.PyClassName + ''' object has ' +
       'no attribute ''clear_content''');
   Handler := FindSetHandler(Msg, Obj);
+  { only once there is a handler, so nothing is lost }
   TMIMEPart(Msg).ClearContent;
   Handler(Msg, Obj, Args);
 end;
@@ -14408,12 +15231,14 @@ var
   end;
 
 begin
+  { the names of the class and all classes above it, as in Python }
   Mro := nil;
   case Obj.Kind of
     ckStr: Add('builtins', 'str');
     ckBytes: Add('builtins', 'bytes');
     ckMessage:
       begin
+        { the class of the message and its parents }
         C := Obj.Msg.ClassType;
         while (C <> nil) and C.InheritsFrom(TMessage) do
         begin
@@ -14422,9 +15247,11 @@ begin
         end;
       end;
   end;
+  { each class ends here }
   Add('builtins', 'object');
   HasError := False;
   FullPathForError := '';
+  { for each class first the class itself, then its full and short name }
   for I := 0 to High(Mro) do
   begin
     FullPath := Mro[I].Module + '.' + Mro[I].QualName;
@@ -14433,6 +15260,7 @@ begin
       K := KeyIndex(FSetKeys, '<class ''' + Mro[I].QualName + '''>');
     if K >= 0 then
       Exit(FSetHandlers[K]);
+    { the error names the first one }
     if not HasError then
     begin
       FullPathForError := FullPath;
@@ -14445,6 +15273,7 @@ begin
     if K >= 0 then
       Exit(FSetHandlers[K]);
   end;
+  { a handler for all others }
   K := KeyIndex(FSetKeys, 'None');
   if K >= 0 then
     Exit(FSetHandlers[K]);
@@ -14462,13 +15291,16 @@ begin
     raise EPyAttributeError.Create('''NoneType'' object has no attribute ' +
       '''decode''');
   CharsetP := Msg.GetParam('charset');
+  { no character set means ASCII }
   if not CharsetP.Has then
     Charset := 'ASCII'
+  { Python cannot deal with an encoded one here }
   else if CharsetP.V.IsTuple then
     raise EPyTypeError.Create('decode() argument ''encoding'' must be str, ' +
       'not tuple')
   else
     Charset := CharsetP.V.Value;
+  { wrong bytes do not stop the reading }
   if Args.Errors.Has then
     Errors := Args.Errors.S
   else
@@ -14484,12 +15316,14 @@ begin
   Result.Kind := ckNone;
   Result.S := '';
   Result.Msg := nil;
+  { several parts have no bytes }
   if Content.Has then
     Result := ContentBytes(Content.S);
 end;
 
 function GetMessageContent(Msg: TMessage; const Args: TContentArgs): TContent;
 begin
+  { the message inside is the only part }
   Result := ContentMessage(Msg.GetPayloadItem(0));
 end;
 
@@ -14510,9 +15344,12 @@ var
   D: TExceptionArray;
 begin
   Msg.SetItem('Content-Type', FVStr(Maintype + '/' + Subtype));
+  { headers of the caller are added now }
   if Args.HasHeaders and (Length(Args.Headers) > 0) then
   begin
+    { a copy, as texts are replaced by objects }
     Headers := Copy(Args.Headers);
+    { only the first one is looked at, as in Python }
     if not ((Headers[0].V <> nil) and (Headers[0].V.Obj is TBaseHeader)) then
     begin
       Mp := Msg.Policy;
@@ -14521,6 +15358,7 @@ begin
           'has no attribute ''header_factory''');
       for I := 0 to High(Headers) do
       begin
+        { cut the text into name and value }
         F := Mp.HeaderSourceParse([FVText(Headers[I])]);
         Headers[I] := FVObj(TEmailPolicy(Mp).HeaderFactory.Call(F.Name,
           F.Value));
@@ -14533,10 +15371,13 @@ begin
           '''defects''');
       H := TBaseHeader(Headers[I].V.Obj);
       D := H.Defects;
+      { a header with faults is refused }
       if Length(D) > 0 then
       begin
+        { show the header as it would be written }
         if D[0] is EHeaderDefect then
           raise EPyValueError.Create('Invalid header: ' + H.Fold(Msg.Policy));
+        { the header keeps its own, so raise a copy }
         raise CopyDefect(D[0]);
       end;
       Msg.SetItem(H.Name, Headers[I]);
@@ -14550,15 +15391,18 @@ var
   I: Integer;
 begin
   Disposition := Args.Disposition;
+  { a file name makes no sense without it }
   if (not Disposition.Has) and Args.Filename.Has then
     Disposition := OS('attachment');
   if Disposition.Has then
     Msg.SetItem('Content-Disposition', FVStr(Disposition.S));
   if Args.Filename.Has then
+    { replace a name that is there, and keep the others }
     Msg.SetParam('filename', Args.Filename.S, 'Content-Disposition', True,
       '', '', True);
   if Args.Cid.Has then
     Msg.SetItem('Content-ID', FVStr(Args.Cid.S));
+  { further parameters of the type }
   if Args.HasParams then
     for I := 0 to High(Args.Params) do
       Msg.SetParam(Args.Params[I].Name, Args.Params[I].Value);
@@ -14566,6 +15410,7 @@ end;
 
 function MaxLineLengthOf(P: TPolicy; const Op: string): Int64;
 begin
+  { Python fails with a text for each kind of use }
   if not P.MaxLineLength.Has then
   begin
     if Op = '//' then
@@ -14587,12 +15432,14 @@ var
   I: Int64;
 begin
   Result := '';
+  { three bytes make four characters }
   PerLine := (MaxLineLength div 4) * 3;
   if PerLine <= 0 then
     raise EPyValueError.Create('range() arg 3 must not be zero');
   I := 1;
   while I <= Length(Data) do
   begin
+    { each call ends the line itself }
     Result := Result + BytesToRaw(B2aBase64(BytesOf(Copy(Data, I, PerLine))));
     Inc(I, PerLine);
   end;
@@ -14606,6 +15453,7 @@ begin
   Result := '';
   for I := From to Upto - 1 do
   begin
+    { only between two lines }
     if I > From then
       Result := Result + Sep;
     Result := Result + Lines[I];
@@ -14625,23 +15473,27 @@ var
 
   function EmbeddedBody(Upto: Integer): RawByteString;
   begin
+    { with the line ends of the policy }
     Result := JoinBytesLines(Lines, 0, Upto, Linesep) + Linesep;
   end;
 
   function NormalBody: RawByteString;
   begin
+    { with plain LF, as the generator writes the others later }
     Result := JoinBytesLines(Lines, 0, Length(Lines), #10) + #10;
   end;
 
 begin
   Lines := BytesSplitLines(EncodeStr(S, Charset));
   Linesep := EncodeStr(Policy.Linesep, 'ascii');
+  { the caller has no wish, so look at the text }
   if not ACte.Has then
   begin
     MaxLen := 0;
     for I := 0 to High(Lines) do
       if Length(Lines[I]) > MaxLen then
         MaxLen := Length(Lines[I]);
+    { no line is too long, so it may stay as it is }
     if MaxLen <= MaxLineLengthOf(Policy, '<=') then
     begin
       try
@@ -14649,9 +15501,11 @@ begin
         Cte := '7bit';
         Exit;
       except
+        { not plain ASCII, so go on }
         on ECodecsUnicodeDecodeError do
           ;
       end;
+      { the bytes may be sent as they are }
       if Policy.CteType = '8bit' then
       begin
         Cte := '8bit';
@@ -14659,6 +15513,7 @@ begin
         Exit;
       end;
     end;
+    { try both ways with the first ten lines and take the shorter one }
     N := Length(Lines);
     if N > 10 then
       N := 10;
@@ -14671,6 +15526,7 @@ begin
     else
     begin
       CteS := 'quoted-printable';
+      { this was the whole text already }
       if Length(Lines) <= 10 then
       begin
         Cte := CteS;
@@ -14681,6 +15537,7 @@ begin
   end
   else
     CteS := ACte.S;
+  { the way is known now }
   if CteS = '7bit' then
     Data := DecodeBytes(NormalBody, 'ascii')
   else if CteS = '8bit' then
@@ -14709,9 +15566,11 @@ begin
     Charset := Args.Charset.S
   else
     Charset := 'utf-8';
+  { without a type or a character set of the caller }
   PrepareSet(Msg, 'text', Subtype, Args);
   EncodeText(Obj.S, Charset, Args.Cte, Msg.Policy, Cte, Payload);
   Msg.SetPayload(OS(Payload));
+  { the name of the character set as it is used in mails }
   Msg.SetParam('charset', AliasGet(Charset), 'Content-Type', True, '', '',
     True);
   Msg.SetItem('Content-Transfer-Encoding', FVStr(Cte));
@@ -14729,11 +15588,13 @@ begin
   else
     Subtype := 'rfc822';
   Cte := Args.Cte;
+  { a part of a message cannot be made this way }
   if Subtype = 'partial' then
     raise EPyValueError.Create(
       'message/partial is not supported for Message objects');
   if Subtype = 'rfc822' then
   begin
+    { a message inside must not be encoded as a whole }
     if Cte.Has and (Cte.S <> '7bit') and (Cte.S <> '8bit') and
       (Cte.S <> 'binary') then
       raise EPyValueError.Create('message/rfc822 parts do not support cte=' +
@@ -14741,6 +15602,7 @@ begin
     if not Cte.Has then
       Cte := OS('8bit');
   end
+  { here only plain ASCII is allowed }
   else if Subtype = 'external-body' then
   begin
     if Cte.Has and (Cte.S <> '7bit') then
@@ -14752,6 +15614,7 @@ begin
     Cte := OS('7bit');
   PrepareSet(Msg, 'message', Subtype, Args);
   Msg.SetPartsPayload;
+  { the message belongs to this one from now on }
   Msg.Attach(Obj.Msg);
   Msg.SetItem('Content-Transfer-Encoding', FVStr(Cte.S));
   FinalizeSet(Msg, Args);
@@ -14763,6 +15626,7 @@ var
   Cte, Data: string;
   IsStr: Boolean;
 begin
+  { the type of bytes cannot be guessed }
   if not Args.Maintype.Has then
     raise EPyTypeError.Create('set_bytes_content() missing 2 required ' +
       'positional arguments: ''maintype'' and ''subtype''');
@@ -14774,15 +15638,18 @@ begin
   else
     Cte := 'base64';
   PrepareSet(Msg, Args.Maintype.S, Args.Subtype.S, Args);
+  { False if the bytes are kept as they are }
   IsStr := True;
   if Cte = 'base64' then
     Data := EncodeBase64Lines(Obj.S, MaxLineLengthOf(Msg.Policy, '//'))
+  { with quoted tabs, but without a header or plain text }
   else if Cte = 'quoted-printable' then
     Data := BytesToRaw(B2aQp(BytesOf(Obj.S), True, False, False))
   else if Cte = '7bit' then
     Data := DecodeBytes(Obj.S, 'ascii')
   else if (Cte = '8bit') or (Cte = 'binary') then
     Data := DecodeBytes(Obj.S, 'ascii', 'surrogateescape')
+  { no check of the name, as in Python }
   else
     IsStr := False;
   if IsStr then
@@ -14796,6 +15663,7 @@ end;
 procedure InitRawDataManager;
 begin
   raw_data_manager := TContentManager.Create;
+  { the names are those that Python uses for its classes }
   raw_data_manager.AddGetHandler('text', @GetTextContent);
   raw_data_manager.AddGetHandler('audio', @GetNonTextContent);
   raw_data_manager.AddGetHandler('image', @GetNonTextContent);
@@ -14817,6 +15685,7 @@ end;
 
 constructor TMIMEPart.Create(APolicy: TPolicy);
 begin
+  { not the old policy, as for the class above }
   if APolicy = nil then
     APolicy := policy_default;
   inherited Create(APolicy);
@@ -14832,11 +15701,13 @@ function TMIMEPart.AsString(UnixFrom: Boolean; MaxHeaderLen: Integer;
 begin
   if APolicy = nil then
     APolicy := Policy;
+  { take the limit from the policy }
   if MaxHeaderLen = AS_DEFAULT then
   begin
     if APolicy.MaxLineLength.Has then
       MaxHeaderLen := APolicy.MaxLineLength.V
     else
+      { stands for no limit }
       MaxHeaderLen := -1;
   end;
   Result := inherited AsString(UnixFrom, MaxHeaderLen, APolicy);
@@ -14846,6 +15717,7 @@ function TMIMEPart.Str: string;
 var
   P: TPolicy;
 begin
+  { a copy that shows all characters as they are }
   P := Policy.Clone(['utf8', 'True']);
   try
     Result := AsString(False, AS_DEFAULT, P);
@@ -14859,8 +15731,10 @@ var
   Cd: TFieldValue;
 begin
   Cd := Get('content-disposition');
+  { no header, no attachment }
   if Cd.IsNone then
     Exit(False);
+  { this needs the headers of the new policies }
   if not ((Cd.V <> nil) and (Cd.V.Obj is TContentDispositionHeader)) then
     raise EPyAttributeError.Create('''str'' object has no attribute ' +
       '''content_disposition''');
@@ -14885,12 +15759,15 @@ procedure TMIMEPart.FindBody(Part: TMIMEPart;
 
   procedure Yield(Prio: Integer; P: TMIMEPart);
   begin
+    { the search has ended }
     if Done then
       Exit;
+    { a smaller number is better }
     if Prio < BestPrio then
     begin
       BestPrio := Prio;
       Body := P;
+      { nothing can be better than the first wish }
       if Prio = 0 then
         Done := True;
     end;
@@ -14906,23 +15783,28 @@ var
 begin
   if Done then
     Exit;
+  { a file is never the body }
   if Part.IsAttachment then
     Exit;
   Ct := Part.GetContentType;
+  { the main type and the subtype }
   Parts := PySplitSep(Ct, '/');
   if Length(Parts) <> 2 then
     raise EPyValueError.CreateFmt('not enough values to unpack (expected ' +
       '2, got %d)', [Length(Parts)]);
   Maintype := Parts[0];
   Subtype := Parts[1];
+  { plain text or HTML, if the caller wants it }
   if Maintype = 'text' then
   begin
     if PrefIndex(PreferenceList, Subtype) >= 0 then
       Yield(PrefIndex(PreferenceList, Subtype), Part);
     Exit;
   end;
+  { Python asks the outer message here, not the part }
   if (Maintype <> 'multipart') or not IsMultipart then
     Exit;
+  { look at all parts, for example the versions of a text }
   if Subtype <> 'related' then
   begin
     Subs := Part.IterParts;
@@ -14934,6 +15816,7 @@ begin
     end;
     Exit;
   end;
+  { a page together with its pictures, if the caller wants the whole }
   if PrefIndex(PreferenceList, 'related') >= 0 then
   begin
     Yield(PrefIndex(PreferenceList, 'related'), Part);
@@ -14941,10 +15824,12 @@ begin
       Exit;
   end;
   Candidate := nil;
+  { a parameter may name the part to begin with }
   Start := Part.GetParam('start');
   if Start.Has and (Start.V.IsTuple or (Start.V.Value <> '')) then
   begin
     Subs := Part.IterParts;
+    { an encoded name never matches }
     for I := 0 to High(Subs) do
       if (not Start.V.IsTuple) and
         FVEquals(Subs[I].GetItem('content-id'), Start.V.Value) then
@@ -14953,6 +15838,7 @@ begin
         Break;
       end;
   end;
+  { without it, the first part counts }
   if Candidate = nil then
   begin
     if Part.PayloadKind = pkList then
@@ -14987,6 +15873,7 @@ begin
   SetLength(L, Length(PreferenceList));
   for I := 0 to High(PreferenceList) do
     L[I] := PreferenceList[I];
+  { one more than the worst wish, so any part is better }
   BestPrio := Length(L);
   Result := nil;
   Done := False;
@@ -15017,21 +15904,25 @@ var
   end;
 
 begin
+  { all in this case are versions of the body }
   Result := nil;
   Parts := PySplitSep(GetContentType, '/');
   Maintype := Parts[0];
   Subtype := Parts[1];
   if (Maintype <> 'multipart') or (Subtype = 'alternative') then
     Exit;
+  { a single text has no parts }
   if PayloadKind <> pkList then
     Exit;
   Ps := nil;
   SetLength(Ps, PartCount);
   for I := 0 to PartCount - 1 do
     Ps[I] := GetPayloadItem(I);
+  { all but the first one, or but the one that is named }
   if (Maintype = 'multipart') and (Subtype = 'related') then
   begin
     Start := GetParam('start');
+    { the parameter names the part to begin with }
     if Start.Has and (Start.V.IsTuple or (Start.V.Value <> '')) then
     begin
       Found := False;
@@ -15041,20 +15932,25 @@ begin
           Found := True
         else
           Yield(Ps[I]);
+      { the named one is left out }
       if Found then
         Exit;
+      { no such part, so begin anew }
       Result := nil;
     end;
     if Length(Ps) = 0 then
       raise EPyIndexError.Create('pop from empty list');
+    { the first one is the body }
     for I := 1 to High(Ps) do
       Yield(Ps[I]);
     Exit;
   end;
+  { of each kind of text the first one is the body, all else is attached }
   Seen := nil;
   for I := 0 to High(Ps) do
   begin
     P := Ps[I];
+    { the class of the parts is not checked, as in Python }
     Ct := P.GetContentType;
     Parts := PySplitSep(Ct, '/');
     Maintype := Parts[0];
@@ -15099,6 +15995,7 @@ end;
 function TMIMEPart.GetContent(const Args: TContentArgs;
   CM: TContentManager): TContent;
 begin
+  { that of the policy }
   if CM = nil then
     CM := PolicyContentManager(Policy);
   Result := CM.GetContent(Self, Args);
@@ -15125,6 +16022,7 @@ var
   Keep, PartHeaders: TFields;
   Part: TMIMEPart;
 begin
+  { it has parts already, so only some changes are allowed }
   if GetContentMaintype = 'multipart' then
   begin
     Existing := GetContentSubtype;
@@ -15136,6 +16034,7 @@ begin
         raise EPyValueError.Create('Cannot convert ' + Existing + ' to ' +
           Subtype);
   end;
+  { headers about the content go with the content }
   Keep := nil;
   PartHeaders := nil;
   for I := 0 to High(FHeaders) do
@@ -15149,11 +16048,14 @@ begin
       SetLength(Keep, Length(Keep) + 1);
       Keep[High(Keep)] := FHeaders[I];
     end;
+  { the old content becomes the first part }
   if Length(PartHeaders) > 0 then
   begin
+    { of the same class as this message }
     Part := TMIMEPart(TMessageClass(ClassType).Create(Policy));
     Part.FHeaders := PartHeaders;
     { part._payload = self._payload }
+    { move the content over, with the parts it owns }
     Part.FPayloadKind := FPayloadKind;
     Part.FPayload := FPayload;
     Part.FParts := FParts;
@@ -15163,6 +16065,7 @@ begin
     SetPartsPayload;
     Attach(Part);
   end
+  { there is no content to keep }
   else
   begin
     FParts.Free;
@@ -15171,6 +16074,7 @@ begin
     FPayloadKind := pkNone;
     SetPartsPayload;
   end;
+  { the other headers stay here }
   FHeaders := Keep;
   SetItem('Content-Type', FVStr('multipart/' + Subtype));
   if Boundary.Has then
@@ -15179,6 +16083,7 @@ end;
 
 procedure TMIMEPart.MakeRelated(const Boundary: TOptStr);
 begin
+  { both of these can only hold a related part, not become one }
   MakeMultipart('related', ['alternative', 'mixed'], Boundary);
 end;
 
@@ -15212,6 +16117,7 @@ procedure TMIMEPart.AddMultipart(const Subtype: string; const Obj: TContent;
 var
   Part: TMIMEPart;
 begin
+  { make it the right kind first }
   if (GetContentMaintype <> 'multipart') or
     (GetContentSubtype <> Subtype) then
   begin
@@ -15225,8 +16131,10 @@ begin
   Part := TMIMEPart(TMessageClass(ClassType).Create(Policy));
   try
     Part.SetContent(Obj, Args, CM);
+    { a handler or the caller may have set it already }
     if (Disp <> '') and not Part.Contains('content-disposition') then
       Part.SetItem('Content-Disposition', FVStr(Disp));
+  { the new part belongs to nobody yet }
   except
     Part.Free;
     raise;
@@ -15255,6 +16163,7 @@ end;
 procedure TMIMEPart.Clear;
 begin
   FHeaders := nil;
+  { no text and no parts }
   SetRawPayload(ONone);
 end;
 
@@ -15265,6 +16174,7 @@ var
 begin
   Keep := nil;
   for I := 0 to High(FHeaders) do
+    { all headers about the content go away }
     if not StartsWith(PyLower(FHeaders[I].Name), 'content-') then
     begin
       SetLength(Keep, Length(Keep) + 1);
@@ -15283,6 +16193,7 @@ procedure TEmailMessage.SetContent(const Obj: TContent;
   const Args: TContentArgs; CM: TContentManager);
 begin
   inherited SetContent(Obj, Args, CM);
+  { the message as a whole needs this one }
   if not Contains('MIME-Version') then
     SetItem('MIME-Version', FVStr('1.0'));
 end;
@@ -15298,8 +16209,10 @@ begin
   inherited Create;
   MessageFactory := TEmailMessage;
   Utf8 := False;
+  { fold anew only what is too long }
   RefoldSource := 'long';
   ContentManager := raw_data_manager;
+  { each policy made this way has its own }
   FHeaderFactory := THeaderRegistry.Create;
   NoteSet('header_factory');
 end;
@@ -15318,6 +16231,7 @@ end;
 
 function TEmailPolicy.HeaderFactory: THeaderRegistry;
 begin
+  { its own, or the one for all policies }
   if FHeaderFactory <> nil then
     Result := FHeaderFactory
   else
@@ -15326,6 +16240,7 @@ end;
 
 procedure TEmailPolicy.SetHeaderFactory(Registry: THeaderRegistry);
 begin
+  { first take the new one, as it may be the same as the old one }
   Registry.AddRef;
   if FHeaderFactory <> nil then
     FHeaderFactory.Release;
@@ -15337,10 +16252,12 @@ procedure TEmailPolicy.DelHeaderFactory;
 var
   I, J: Integer;
 begin
+  { only its own can be taken away }
   if FHeaderFactory = nil then
     raise EPyAttributeError.Create('header_factory');
   FHeaderFactory.Release;
   FHeaderFactory := nil;
+  { the name also leaves the list of names that were set }
   for I := 0 to High(FSetNames) do
     if FSetNames[I] = 'header_factory' then
     begin
@@ -15376,6 +16293,7 @@ begin
     RefoldSource := Value;
     NoteSet(Name);
   end
+  { the value here is a text, but these are objects }
   else if (Name = 'header_factory') or (Name = 'content_manager') then
     raise EPyTypeError.Create(Name + ' takes an object; use Set' +
       'HeaderFactory or SetContentManager')
@@ -15408,6 +16326,7 @@ begin
     Utf8 := E.Utf8;
     RefoldSource := E.RefoldSource;
     ContentManager := E.ContentManager;
+    { both policies use the same one, so count it }
     if E.FHeaderFactory <> nil then
       E.FHeaderFactory.AddRef;
     if FHeaderFactory <> nil then
@@ -15423,6 +16342,7 @@ end;
 
 function TEmailPolicy.HeaderMaxCount(const Name: string): Integer;
 begin
+  { the class of the header knows }
   Result := HeaderFactory.GetItem(Name).MaxCount;
 end;
 
@@ -15436,8 +16356,10 @@ begin
   if P = 0 then
     raise EPyValueError.Create('not enough values to unpack (expected 2, ' +
       'got 1)');
+  { the name stands before the colon }
   Result.Name := Copy(SourceLines[0], 1, P - 1);
   Value := Copy(SourceLines[0], P + 1, MaxInt);
+  { the lines that go on, with their line ends }
   for I := 1 to High(SourceLines) do
     Value := Value + SourceLines[I];
   Value := StripChars(Value, ' '#9#13#10, True, False);
@@ -15447,9 +16369,11 @@ end;
 function TEmailPolicy.HeaderStoreParse(const Name: string;
   const Value: TFieldValue): TField;
 begin
+  { a header with the same name is taken as it is }
   if (Value.V <> nil) and (Value.V.Obj is TBaseHeader) and
     (PyLower(TBaseHeader(Value.V.Obj).Name) = PyLower(Name)) then
     Exit(MakeField(Name, Value));
+  { a line break would allow others to add headers }
   if FVIsStrLike(Value) and (Length(PySplitLines(FVText(Value))) > 1) then
     raise EPyValueError.Create('Header values may not contain linefeed or ' +
       'carriage return characters');
@@ -15468,6 +16392,7 @@ begin
     if S[I] = #10 then
       Inc(I)
     else if S[I] = #13 then
+    { CR and LF together are one end }
     begin
       Inc(I);
       if (I <= Length(S)) and (S[I] = #10) then
@@ -15504,6 +16429,7 @@ begin
       Inc(I);
       Start := I;
     end
+    { CR and LF together are one end }
     else if S[I] = #13 then
     begin
       Add(Copy(S, Start, I - Start));
@@ -15515,17 +16441,20 @@ begin
     else
       Inc(I);
   end;
+  { what follows the last end, perhaps nothing }
   Add(Copy(S, Start, MaxInt));
 end;
 
 function TEmailPolicy.HeaderFetchParse(const Name: string;
   const Value: TFieldValue): TFieldValue;
 begin
+  { a header made before }
   if (Value.V <> nil) and (Value.V.Obj is TBaseHeader) then
     Exit(Value);
   if not FVIsStr(Value) then
     raise EPyTypeError.Create('expected string or bytes-like object, got ''' +
       Value.V.Obj.PyTypeName + '''');
+  { the text comes from a file, so it may have several lines }
   Result := FVObj(HeaderFactory.Call(Name, FVStr(JoinLinesepSplit(Value.S))));
 end;
 
@@ -15549,21 +16478,25 @@ var
   H: TBaseHeader;
   V: string;
 begin
+  { a header made before knows how to fold itself }
   if (Value.V <> nil) and (Value.V.Obj is TBaseHeader) then
     Exit(TBaseHeader(Value.V.Obj).Fold(Self));
   if not FVIsStr(Value) then
     raise EPyTypeError.Create('expected string or bytes-like object, got ''' +
       Value.V.Obj.PyTypeName + '''');
   V := Value.S;
+  { no limit, or 0, means that lines may have any length }
   if MaxLineLength.Has and (MaxLineLength.V <> 0) then
     MaxLen := MaxLineLength.V
   else
     MaxLen := High(Int64);
   Lines := LinesepSplit(V);
   Refold := RefoldSource = 'all';
+  { only if a line is too long }
   if (not Refold) and (RefoldSource = 'long') then
   begin
     if (Length(Lines) > 0) and
+      { the first line also holds the name, a colon and a blank }
       (CpLen(Lines[0]) + CpLen(Name) + 2 > MaxLen) then
       Refold := True
     else
@@ -15576,12 +16509,14 @@ begin
   end;
   if not Refold then
   begin
+    { such characters have to be encoded }
     if not Utf8 then
       Refold := not IsAsciiStr(V)
     else if RefoldBinary then
       Refold := HasSurrogates(V);
   end;
   if Refold then
+  { a new header, only to write it }
   begin
     H := HeaderFactory.Call(Name, FVStr(JoinStr('', Lines)));
     try
@@ -15590,6 +16525,7 @@ begin
       H.Free;
     end;
   end;
+  { write the lines as they came in }
   Result := Name + ': ' + JoinStr(Linesep, Lines) + Linesep;
 end;
 
@@ -15604,6 +16540,7 @@ function TEmailPolicy.FoldBinary(const Name: string;
 var
   Folded: string;
 begin
+  { with 8 bits the bytes may stay as they are }
   Folded := DoFold(Name, Value, CteType = '7bit');
   if Utf8 then
     Result := EncodeStr(Folded, 'utf-8', 'surrogateescape')
@@ -15615,6 +16552,7 @@ procedure InitPolicies;
 begin
   ClassHeaderFactory := THeaderRegistry.Create;
   policy_default := TEmailPolicy.Create;
+  { it then uses the one for all policies }
   policy_default.DelHeaderFactory;
   policy_strict := TEmailPolicy(policy_default.Clone(['raise_on_defect',
     'True']));
@@ -15632,6 +16570,7 @@ begin
   policy_SMTP.Free;
   policy_strict.Free;
   policy_default.Free;
+  { last, as the policies use it }
   ClassHeaderFactory.Release;
 end;
 
@@ -15659,6 +16598,7 @@ end;
 
 procedure TMIMENonMultipart.Attach(Payload: TMessage);
 begin
+  { it was given away already, so free it before the error }
   Payload.Free;
   raise EMultipartConversionError.Create(
     'Cannot attach additional subparts to non-multipart/*');
@@ -15671,6 +16611,7 @@ var
   I: Integer;
 begin
   CreateBase('multipart', Subtype, APolicy, Params);
+  { it holds parts, even if there are none }
   SetRawPayload(ONone);
   SetPartsPayload;
   for I := 0 to High(Subparts) do
@@ -15696,6 +16637,7 @@ var
 begin
   if Charset.Has then
     Cs := Charset.S
+  { the smallest character set that can hold the text }
   else if CanEncode(Text, 'us-ascii') then
     Cs := 'us-ascii'
   else
@@ -15716,6 +16658,7 @@ end;
 
 function BytesAt(const B: RawByteString; From, Upto: Integer): RawByteString;
 begin
+  { counts from 0, and leaves out the last one, like a slice in Python }
   Result := Copy(B, From + 1, Upto - From);
 end;
 
@@ -15723,9 +16666,11 @@ function ImageWhat(const Data: RawByteString): TOptStr;
 var
   H: RawByteString;
 begin
+  { known bytes at the begin of the file }
   H := Data;
   if (BytesAt(H, 6, 10) = 'JFIF') or (BytesAt(H, 6, 10) = 'Exif') then
     Exit(OS('jpeg'));
+  { some JPEG files have no name in them }
   if BytesAt(H, 0, 4) = #$ff#$d8#$ff#$db then
     Exit(OS('jpeg'));
   if StartsWith(H, #$89'PNG'#13#10#$1a#10) then
@@ -15736,6 +16681,7 @@ begin
     Exit(OS('tiff'));
   if StartsWith(H, #$01#$da) then
     Exit(OS('rgb'));
+  { a letter, a digit and white space }
   if (Length(H) >= 3) and (H[1] = 'P') and (H[3] in [' ', #9, #10, #13]) then
   begin
     if H[2] in ['1', '4'] then
@@ -15762,6 +16708,7 @@ function AudioWhat(const Data: RawByteString): TOptStr;
 var
   H: RawByteString;
 begin
+  { the begin is enough }
   H := Copy(Data, 1, 512);
   if StartsWith(H, 'FORM') and ((BytesAt(H, 8, 12) = 'AIFC') or
     (BytesAt(H, 8, 12) = 'AIFF')) then
@@ -15788,6 +16735,7 @@ begin
     raise EPyTypeError.Create('Could not guess image MIME subtype');
   CreateBase('image', St.S, APolicy, Params);
   SetPayloadBytes(ImageData);
+  { Base64 unless the caller has another way }
   if Encoder = nil then
     Encoder := @EncodeBase64;
   Encoder(Self);
@@ -15836,6 +16784,7 @@ constructor TMIMEApplication.CreateApplication(const Data: RawByteString;
   const Params: array of THeaderParam);
 begin
   if not Subtype.Has then
+    { Python allows no missing type here }
     raise EPyTypeError.Create('Invalid application MIME subtype');
   CreateBase('application', Subtype.S, APolicy, Params);
   SetPayloadBytes(Data);
@@ -15862,6 +16811,7 @@ begin
   if Msg = nil then
     raise EPyTypeError.Create('Argument is not an instance of Message');
   { Message.attach(self, _msg) }
+  { past the check of the class above, which refuses parts }
   DoAttach(Msg);
   SetDefaultType('message/rfc822');
 end;
@@ -15873,6 +16823,7 @@ end;
 
 
 
+{ the order matters: tokens before the policies that use them }
 initialization
   InitCharsets;
   InitQuopri;
@@ -15887,6 +16838,7 @@ initialization
   InitRawDataManager;
   InitPolicies;
 
+{ the policies first, as they use the others }
 finalization
   DonePolicies;
   raw_data_manager.Free;

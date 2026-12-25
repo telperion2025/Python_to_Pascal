@@ -432,6 +432,7 @@ uses
 { ------------------------------------------------------------------ }
 
 const
+  { the names as Python writes them, in the order of the types }
   RoundingNames: array[TDecimalRounding] of string = ('ROUND_DOWN',
     'ROUND_HALF_UP', 'ROUND_HALF_EVEN', 'ROUND_CEILING', 'ROUND_FLOOR',
     'ROUND_UP', 'ROUND_HALF_DOWN', 'ROUND_05UP');
@@ -440,6 +441,7 @@ const
     'InvalidOperation', 'Subnormal', 'FloatOperation');
   AllSignals: TDecimalSignals = [Low(TDecimalSignal)..High(TDecimalSignal)];
   { sys.hash_info on 64-bit builds }
+  { 2^61 - 1, a prime number }
   PyHashModulus = Int64(2305843009213693951);
   PyHashInf = Int64(314159);
   { exponents are kept well inside Int64 so sums cannot wrap }
@@ -459,6 +461,7 @@ end;
 function FloorDivI(A, B: Int64): Int64;
 begin
   Result := A div B;
+  { div rounds towards zero, Python rounds down }
   if ((A mod B) <> 0) and ((A < 0) <> (B < 0)) then
     Dec(Result);
 end;
@@ -466,12 +469,14 @@ end;
 function FloorModI(A, B: Int64): Int64;
 begin
   Result := A mod B;
+  { the result has the sign of the divisor, as in Python }
   if (Result <> 0) and ((Result < 0) <> (B < 0)) then
     Inc(Result, B);
 end;
 
 function PyRaise(const PyName, Msg: string): EDecimalPyError;
 begin
+  { the caller raises it; the name tells the class in Python }
   Result := EDecimalPyError.CreatePy(PyName, Msg);
 end;
 
@@ -487,6 +492,7 @@ end;
 { s[:n] with Python index semantics }
 function SliceTo(const S: string; N: Int64): string;
 begin
+  { a negative index counts from the end }
   if N < 0 then
     N := Length(S) + N;
   if N <= 0 then
@@ -497,17 +503,20 @@ end;
 { s[n:] with Python index semantics }
 function SliceFrom(const S: string; N: Int64): string;
 begin
+  { a negative index counts from the end }
   if N < 0 then
   begin
     N := Length(S) + N;
     if N < 0 then
       N := 0;
   end;
+  { past the end: an empty text, no error }
   if N >= Length(S) then
     Exit('');
   Result := System.Copy(S, N + 1, MaxInt);
 end;
 
+{ cuts off zeros on the left; may give an empty text }
 function LStrip0(const S: string): string;
 var
   I: Integer;
@@ -518,6 +527,7 @@ begin
   Result := System.Copy(S, I, MaxInt);
 end;
 
+{ cuts off zeros on the right; may give an empty text }
 function RStrip0(const S: string): string;
 var
   I: Integer;
@@ -533,6 +543,7 @@ function AllZeros(const S: string; P: Int64): Boolean;
 var
   I: Int64;
 begin
+  { P counts from 0, the characters from 1 }
   for I := P + 1 to Length(S) do
     if S[I] <> '0' then
       Exit(False);
@@ -542,6 +553,7 @@ end;
 { _exact_half(s, pos): re.match('50*$', s, pos) }
 function ExactHalf(const S: string; P: Int64): Boolean;
 begin
+  { a 5 first, and after it only zeros }
   if (P >= Length(S)) or (S[P + 1] <> '5') then
     Exit(False);
   Result := AllZeros(S, P + 1);
@@ -556,6 +568,7 @@ begin
   Result := BigFromInt64(V);
 end;
 
+{ short names keep the formulas below close to those of Python }
 function BS(const S: string): TBigNum;
 begin
   Result := BigFromString(S);
@@ -567,6 +580,7 @@ begin
 end;
 
 var
+  { the first powers of ten are needed all the time }
   Pow10Cache: array[0..63] of TBigNum;
   Pow10Ready: Boolean = False;
 
@@ -577,6 +591,7 @@ var
 begin
   if N < 0 then
     raise PyRaise('ValueError', 'negative power of ten');
+  { the table is filled on first use }
   if not Pow10Ready then
   begin
     Pow10Cache[0] := BI(1);
@@ -584,6 +599,7 @@ begin
       Pow10Cache[I] := BigMul(Pow10Cache[I - 1], BI(10));
     Pow10Ready := True;
   end;
+  { larger ones are worked out each time }
   if N <= High(Pow10Cache) then
     Result := Pow10Cache[N]
   else
@@ -609,6 +625,7 @@ function BFloorDiv(const A, B: TBigNum): TBigNum;
 var
   Q, R: TBigNum;
 begin
+  { quotient rounded down, as with // in Python }
   BigFloorDivMod(A, B, Q, R);
   Result := Q;
 end;
@@ -617,6 +634,7 @@ function BMod(const A, B: TBigNum): TBigNum;
 var
   Q, R: TBigNum;
 begin
+  { the remainder that goes with it }
   BigFloorDivMod(A, B, Q, R);
   Result := R;
 end;
@@ -639,6 +657,7 @@ end;
 { x & 1 }
 function BIsOdd(const A: TBigNum): Boolean;
 begin
+  { zero has no limbs at all }
   Result := (Length(A.Limbs) > 0) and ((A.Limbs[0] and 1) <> 0);
 end;
 
@@ -650,6 +669,7 @@ end;
 
 function BToI(const A: TBigNum): Int64;
 begin
+  { too large for an Int64 }
   if not BigTryToInt64(A, Result) then
     raise PyRaise('OverflowError', 'Python int too large to convert to C ssize_t');
 end;
@@ -664,10 +684,12 @@ begin
   for I := 0 to High(A.Limbs) do
   begin
     W := A.Limbs[I];
+    { a limb of 32 bits without any bit set }
     if W = 0 then
       Inc(Result, 32)
     else
     begin
+      { count within the first limb that is not zero }
       while (W and 1) = 0 do
       begin
         W := W shr 1;
@@ -684,6 +706,7 @@ var
   Q, R, T: TBigNum;
 begin
   BigFloorDivMod(A, B, Q, R);
+  { rounds to the nearest number, a half to the even one }
   T := BAdd(BAdd(R, R), BI(Ord(BIsOdd(Q))));
   if BCmp(T, B) > 0 then
     Result := BAdd(Q, BI(1))
@@ -698,7 +721,9 @@ var
 begin
   B := BigShl(BI(1), AShift);
   Q := BigShr(X, AShift);
+  { the part that is shifted out }
   Masked := BMod(X, B);
+  { rounds to the nearest number, a half to the even one }
   T := BAdd(BAdd(Masked, Masked), BI(Ord(BIsOdd(Q))));
   if BCmp(T, B) > 0 then
     Result := BAdd(Q, BI(1))
@@ -716,6 +741,7 @@ begin
       'Both arguments to _sqrt_nearest should be positive.');
   A := A0;
   B := BI(0);
+  { Newton's method: repeat until nothing changes any more }
   while not BigEqual(A, B) do
   begin
     T := A;
@@ -736,10 +762,13 @@ begin
   Ok := True;
   if BIsZero(N) then
     Exit(BI(0));
+  { multiplying is always exact }
   if E >= 0 then
     Exit(BMul(N, Pow10(E)));
+  { how many zeros the number has at its end }
   StrN := BStr(BigAbs(N));
   ValN := Length(StrN) - Length(RStrip0(StrN));
+  { dividing would lose digits }
   if ValN < -E then
   begin
     Ok := False;
@@ -755,24 +784,30 @@ var
   R, T, K: Int64;
   Cond: Boolean;
 begin
+  { the work is done with y = x - 1, scaled by M }
   Y := BSub(X, M);
+  { how often the root was taken }
   R := 0;
   while True do
   begin
+    { is y still larger than 2^-L ? }
     if R <= L then
       Cond := BCmp(BigShl(BigAbs(Y), L - R), M) >= 0
     else
       Cond := BCmp(BigShr(BigAbs(Y), R - L), M) >= 0;
     if not Cond then
       Break;
+    { log(1+y) = 2 log(sqrt(1+y)), so replace y by a smaller one }
     Y := DivNearest(BigShl(BMul(M, Y), 1),
       BAdd(M, SqrtNearest(BMul(M, BAdd(M, RShiftNearest(Y, R))), M)));
     Inc(R);
   end;
+  { the number of terms of the series that are needed }
   T := -FloorDivI(-10 * BLen(M), 3 * L);
   YShift := RShiftNearest(Y, R);
   W := DivNearest(M, BI(T));
   K := T - 1;
+  { sum up the Taylor series, beginning with its last term }
   while K >= 1 do
   begin
     W := BSub(DivNearest(M, BI(K)), DivNearest(BMul(YShift, W), M));
@@ -782,6 +817,7 @@ begin
 end;
 
 var
+  { the digits of log(10) as known so far, without the point }
   Log10Digits: string = '23025850929940456840179914546843642076011014886';
 
 { _log10_digits(p) (_Log10Memoize.getdigits) }
@@ -793,20 +829,25 @@ var
 begin
   if P < 0 then
     raise PyRaise('ValueError', 'p should be nonnegative');
+  { more digits are wanted than are known }
   if P >= Length(Log10Digits) then
   begin
+    { a few digits more than needed, to be sure of the rounding }
     Extra := 3;
     while True do
     begin
       M := Pow10(P + Extra + 2);
       Digits := BStr(DivNearest(ILog(BMul(BI(10), M), M), BI(100)));
+      { only a row of zeros leaves the rounding open, then take more }
       if SliceFrom(Digits, -Extra) <> StrRep('0', Extra) then
         Break;
       Inc(Extra, 3);
     end;
+    { cut off the zeros and the last digit, which may be wrong }
     Digits := RStrip0(Digits);
     Log10Digits := SliceTo(Digits, -1);
   end;
+  { the digits before the point count as well }
   Result := BS(SliceTo(Log10Digits, P + 1));
 end;
 
@@ -816,27 +857,34 @@ var
   L, F, K: Int64;
   M, LogD, Log10V, LogTenPower: TBigNum;
 begin
+  { two digits more than asked for }
   Inc(P, 2);
   L := BLen(C);
+  { split into a power of ten and a number near 1 }
   F := E + L - Ord(E + L >= 1);
   if P > 0 then
   begin
+    { scale the number near 1 to P digits }
     M := Pow10(P);
     K := E + P - F;
     if K >= 0 then
       C := BMul(C, Pow10(K))
     else
       C := DivNearest(C, Pow10(-K));
+    { natural logarithm, then divided by log(10) }
     LogD := ILog(C, M);
     Log10V := Log10DigitsOf(P);
     LogD := DivNearest(BMul(LogD, M), Log10V);
+    { the power of ten adds a whole number }
     LogTenPower := BMul(BI(F), M);
   end
   else
+  { so few digits that only the power of ten counts }
   begin
     LogD := BI(0);
     LogTenPower := DivNearest(BI(F), Pow10(-P));
   end;
+  { drop the two extra digits again }
   Result := DivNearest(BAdd(LogTenPower, LogD), BI(100));
 end;
 
@@ -846,8 +894,10 @@ var
   L, F, K, Extra: Int64;
   LogD, FLogTen: TBigNum;
 begin
+  { two digits more than asked for }
   Inc(P, 2);
   L := BLen(C);
+  { split into a power of ten and a number near 1 }
   F := E + L - Ord(E + L >= 1);
   if P > 0 then
   begin
@@ -856,12 +906,15 @@ begin
       C := BMul(C, Pow10(K))
     else
       C := DivNearest(C, Pow10(-K));
+    { the logarithm of the number near 1 }
     LogD := ILog(C, Pow10(P));
   end
   else
     LogD := BI(0);
+  { add the power of ten times log(10) }
   if F <> 0 then
   begin
+    { a large factor needs more digits of log(10) }
     Extra := Length(IntToStr(System.Abs(F))) - 1;
     if P + Extra >= 0 then
       FLogTen := DivNearest(BMul(BI(F), Log10DigitsOf(P + Extra)),
@@ -871,6 +924,7 @@ begin
   end
   else
     FLogTen := BI(0);
+  { drop the two extra digits again }
   Result := DivNearest(BAdd(FLogTen, LogD), BI(100));
 end;
 
@@ -880,23 +934,28 @@ var
   R, T, I, K: Int64;
   Y, MShift: TBigNum;
 begin
+  { halve x so often that the series ends quickly }
   R := BigBitLength(BFloorDiv(BigShl(X, L), M));
+  { the number of terms of the series that are needed }
   T := -FloorDivI(-10 * BLen(M), 3 * L);
   Y := DivNearest(X, BI(T));
   MShift := BigShl(M, R);
   I := T - 1;
+  { sum up the Taylor series for exp(x/2^R) - 1 }
   while I >= 1 do
   begin
     Y := DivNearest(BMul(X, BAdd(MShift, Y)), BMul(MShift, BI(I)));
     Dec(I);
   end;
   K := R - 1;
+  { undo the halving by squaring, R times }
   while K >= 0 do
   begin
     MShift := BigShl(M, K + 2);
     Y := DivNearest(BMul(Y, BAdd(Y, MShift)), MShift);
     Dec(K);
   end;
+  { plus the 1 that was left out }
   Result := BAdd(M, Y);
 end;
 
@@ -907,7 +966,9 @@ var
   Extra, Q, AShift: Int64;
   CShift, Quot, Rem: TBigNum;
 begin
+  { two digits more than asked for }
   Inc(P, 2);
+  { the digits of the number before its point }
   Extra := IMax(0, E + BLen(C) - 1);
   Q := P + Extra;
   AShift := E + Q;
@@ -915,8 +976,10 @@ begin
     CShift := BMul(C, Pow10(AShift))
   else
     CShift := BFloorDiv(C, Pow10(-AShift));
+  { the quotient becomes the exponent, the remainder is small }
   BigFloorDivMod(CShift, Log10DigitsOf(Q), Quot, Rem);
   Rem := DivNearest(Rem, Pow10(Extra));
+  { three digits less: two extra ones and the scale }
   Coeff := DivNearest(IExp(Rem, Pow10(P)), BI(1000));
   OutExp := BToI(Quot) - P + 3;
 end;
@@ -928,15 +991,19 @@ var
   B, AShift: Int64;
   LXC, PC: TBigNum;
 begin
+  { the size of y decides how exact log(x) must be }
   B := BLen(BigAbs(YC)) + YE;
+  { x^y = exp(y * log(x)) }
   LXC := DLog(XC, XE, P + B + 1);
   AShift := YE - B;
   if AShift >= 0 then
     PC := BMul(BMul(LXC, YC), Pow10(AShift))
   else
     PC := DivNearest(BMul(LXC, YC), Pow10(-AShift));
+  { the power is so close to 1 that it needs a careful answer }
   if BIsZero(PC) then
   begin
+    { a little above 1, or a little below it }
     if (BLen(XC) + XE >= 1) = (BigSign(YC) > 0) then
     begin
       Coeff := BAdd(Pow10(P - 1), BI(1));
@@ -950,6 +1017,7 @@ begin
   end
   else
   begin
+    { one digit more than needed, dropped again below }
     DExp(PC, -(P + 1), P + 1, Coeff, OutExp);
     Coeff := DivNearest(Coeff, BI(10));
     Inc(OutExp);
@@ -959,6 +1027,7 @@ end;
 { _log10_lb(c) }
 function Log10Lb(const C: TBigNum): Int64;
 const
+  { lower bounds for -100*log10 of a number with this first digit }
   Correction: array['1'..'9'] of Integer = (100, 70, 53, 40, 31, 23, 16,
     10, 5);
 var
@@ -968,6 +1037,7 @@ begin
     raise PyRaise('ValueError',
       'The argument to _log10_lb should be nonnegative.');
   StrC := BStr(C);
+  { 100 times the logarithm, a little too small }
   Result := 100 * Length(StrC) - Correction[StrC[1]];
 end;
 
@@ -991,6 +1061,7 @@ begin
   if S = Signal then
     Exit(True);
   case Signal of
+    { Overflow and Underflow are derived from these in Python }
     sigOverflow: Result := S in [sigInexact, sigRounded];
     sigUnderflow: Result := S in [sigInexact, sigRounded, sigSubnormal];
   else
@@ -1000,6 +1071,7 @@ end;
 
 function EDecimalSignal.IsZeroDivisionError: Boolean;
 begin
+  { the two classes with a second base class outside of decimal }
   Result := Signal = sigDivisionByZero;
 end;
 
@@ -1017,6 +1089,7 @@ function RoundingFromName(const S: string): TDecimalRounding;
 var
   R: TDecimalRounding;
 begin
+  { the names are few, so a plain search will do }
   for R := Low(TDecimalRounding) to High(TDecimalRounding) do
     if RoundingNames[R] = S then
       Exit(R);
@@ -1040,6 +1113,7 @@ begin
     condUnderflow: Result := sigUnderflow;
     condSubnormal: Result := sigSubnormal;
     condFloatOperation: Result := sigFloatOperation;
+  { the five kinds of invalid operations share one signal }
   else
     Result := sigInvalidOperation;
   end;
@@ -1065,6 +1139,7 @@ end;
 
 function DecNaN: TDecimal;
 begin
+  { no digits: a NaN without a payload }
   Result := DecFromTriple(0, '', 0, dkQNaN);
 end;
 
@@ -1095,10 +1170,12 @@ begin
   else
     Result.Sign := 1;
   Result.Exponent := 0;
+  { the digits are those of the number without its sign }
   Result.Digits := BStr(BigAbs(V));
   Result.Kind := dkFinite;
 end;
 
+{ the number as three parts for the arithmetic, never special }
 { _WorkRep }
 type
   TWorkRep = record
@@ -1110,6 +1187,7 @@ type
 function WorkRep(const D: TDecimal): TWorkRep;
 begin
   Result.Sign := D.Sign;
+  { the text of the digits becomes a large integer }
   Result.Int := BS(D.Digits);
   Result.Exp := D.Exponent;
 end;
@@ -1128,17 +1206,21 @@ var
   begin
     TmpLen := BLen(Tmp.Int);
     OtherLen := BLen(Other.Int);
+    { below this exponent the other number is only noise }
     E := Tmp.Exp + IMin(-1, TmpLen - Prec - 2);
+    { so a 1 in its place gives the same rounded result }
     if OtherLen + Other.Exp - 1 < E then
     begin
       Other.Int := BI(1);
       Other.Exp := E;
     end;
+    { now bring both to the smaller exponent }
     Tmp.Int := BMul(Tmp.Int, Pow10(Tmp.Exp - Other.Exp));
     Tmp.Exp := Other.Exp;
   end;
 
 begin
+  { the one with the larger exponent is the one to be scaled }
   if Op1.Exp < Op2.Exp then
     Work(Op2, Op1)
   else
@@ -1150,16 +1232,20 @@ end;
 { ------------------------------------------------------------------ }
 
 var
+  { the contexts that this unit made and has to free }
   OwnedLock: TRTLCriticalSection;
   OwnedContexts: array of TDecimalContext;
 
 threadvar
+  { each thread has its own current context }
   CurrentContext: TDecimalContext;
+  { what was current before each LocalContext, and what it made }
   LocalStack: array of TDecimalContext;
   LocalMade: array of TDecimalContext;
 
 procedure Own(C: TDecimalContext);
 begin
+  { several threads may add contexts at the same time }
   EnterCriticalSection(OwnedLock);
   try
     SetLength(OwnedContexts, Length(OwnedContexts) + 1);
@@ -1171,6 +1257,7 @@ end;
 
 function GetContext: TDecimalContext;
 begin
+  { the first use in this thread }
   if CurrentContext = nil then
   begin
     CurrentContext := TDecimalContext.Create;
@@ -1181,6 +1268,7 @@ end;
 
 procedure SetContext(Ctx: TDecimalContext);
 begin
+  { the three templates must never be changed by calculations }
   if (Ctx = DefaultContext) or (Ctx = BasicContext) or
     (Ctx = ExtendedContext) then
   begin
@@ -1197,10 +1285,12 @@ var
 begin
   if Ctx = nil then
     Ctx := GetContext;
+  { always a copy, so changes inside end with the block }
   Result := Ctx.Copy;
   N := Length(LocalStack);
   SetLength(LocalStack, N + 1);
   SetLength(LocalMade, N + 1);
+  { remember the old context }
   LocalStack[N] := GetContext;
   LocalMade[N] := Result;
   SetContext(Result);
@@ -1212,17 +1302,21 @@ var
   Saved, Made: TDecimalContext;
 begin
   N := Length(LocalStack);
+  { each end needs a beginning }
   if N = 0 then
     raise PyRaise('RuntimeError', 'EndLocalContext without LocalContext');
   Saved := LocalStack[N - 1];
   Made := LocalMade[N - 1];
   SetLength(LocalStack, N - 1);
   SetLength(LocalMade, N - 1);
+  { the old context is current again }
   SetContext(Saved);
+  { the copy belongs to the block, nobody else may use it }
   if Made <> Saved then
     Made.Free;
 end;
 
+{ nil stands for the context of the thread }
 function Ctx0(C: TDecimalContext): TDecimalContext; inline;
 begin
   if C = nil then
@@ -1238,6 +1332,7 @@ end;
 constructor TDecimalContext.Create;
 begin
   inherited Create;
+  { new contexts are copies of the default one }
   if DefaultContext <> nil then
   begin
     FPrec := DefaultContext.FPrec;
@@ -1248,6 +1343,7 @@ begin
     FClamp := DefaultContext.FClamp;
     Traps := DefaultContext.Traps;
   end
+  { the default context itself is just being made }
   else
   begin
     FPrec := 28;
@@ -1259,6 +1355,7 @@ begin
     Traps := [sigDivisionByZero, sigOverflow, sigInvalidOperation];
   end;
   Flags := [];
+  { only copies made for internal steps ignore signals }
   IgnoredFlags := [];
 end;
 
@@ -1267,6 +1364,7 @@ constructor TDecimalContext.CreateFull(APrec: Int64;
   AFlags, ATraps: TDecimalSignals);
 begin
   Create;
+  { through the properties, so that the values are checked }
   Prec := APrec;
   FRounding := ARounding;
   Emin := AEmin;
@@ -1336,6 +1434,7 @@ begin
   Result := SysUtils.Format('Context(prec=%d, rounding=%s, Emin=%d, Emax=%d, ' +
     'capitals=%d, clamp=%d', [FPrec, RoundingNames[FRounding], FEmin, FEmax,
     FCapitals, FClamp]);
+  { the names of the flags that are set, in the order of the type }
   Names := '';
   for S := Low(TDecimalSignal) to High(TDecimalSignal) do
     if S in Flags then
@@ -1345,6 +1444,7 @@ begin
       Names := Names + SignalNames[S];
     end;
   Result := Result + ', flags=[' + Names + ']';
+  { and the same for the traps }
   Names := '';
   for S := Low(TDecimalSignal) to High(TDecimalSignal) do
     if S in Traps then
@@ -1368,6 +1468,7 @@ end;
 
 function TDecimalContext.Copy: TDecimalContext;
 begin
+  { the values are valid already, so no checks here }
   Result := TDecimalContext.Create;
   Result.FPrec := FPrec;
   Result.FRounding := FRounding;
@@ -1382,17 +1483,20 @@ end;
 
 function TDecimalContext.Etiny: Int64;
 begin
+  { the smallest exponent of a subnormal number }
   Result := FEmin - FPrec + 1;
 end;
 
 function TDecimalContext.Etop: Int64;
 begin
+  { the largest exponent of a number with all its digits }
   Result := FEmax - FPrec + 1;
 end;
 
 function FixNaN(const D: TDecimal; Ctx: TDecimalContext): TDecimal; forward;
 
 type
+  { what the caller gave along: nothing, a sign or a number }
   TRaiseArg = (raNone, raSign, raDec);
 
 { <condition>().handle(context, *args) }
@@ -1401,6 +1505,7 @@ function HandleCondition(Ctx: TDecimalContext; Cond: TDecimalCondition;
 begin
   case Cond of
     condInvalidOperation:
+      { a signalling NaN goes on as a quiet one, with its payload }
       if ArgKind = raDec then
         Result := FixNaN(DecFromTriple(Arg.Sign, Arg.Digits, 0, dkQNaN), Ctx)
       else
@@ -1409,12 +1514,15 @@ begin
     condInvalidContext:
       Result := DecNaN;
     condDivisionByZero:
+      { the sign comes from the two operands }
       Result := DecInfinity(ASign);
     condOverflow:
       begin
+        { these modes round away from the largest number }
         if Ctx.Rounding in [ROUND_HALF_UP, ROUND_HALF_EVEN, ROUND_HALF_DOWN,
           ROUND_UP] then
           Result := DecInfinity(ASign)
+        { the others stop at the largest number, except towards infinity }
         else if ASign = 0 then
         begin
           if Ctx.Rounding = ROUND_CEILING then
@@ -1438,6 +1546,7 @@ begin
   end;
 end;
 
+{ from a signal back to the condition with the same name }
 function SignalCondition(S: TDecimalSignal): TDecimalCondition;
 begin
   case S of
@@ -1462,14 +1571,18 @@ var
   E: EDecimalSignal;
 begin
   Error := SignalOf(Cond);
+  { the context ignores this signal: just the result }
   if Error in Ctx.IgnoredFlags then
     Exit(HandleCondition(Ctx, SignalCondition(Error), ArgKind, ASign, Arg));
+  { the flag is set even if the signal is not trapped }
   Include(Ctx.Flags, Error);
+  { no trap: go on with a special value }
   if not (Error in Ctx.Traps) then
     Exit(HandleCondition(Ctx, Cond, ArgKind, ASign, Arg));
   if HasExplanation then
     E := EDecimalSignal.Create(Explanation)
   else
+    { without a text Python shows the argument None }
     E := EDecimalSignal.Create('None');
   E.Signal := Error;
   raise E;
@@ -1495,6 +1608,7 @@ end;
 
 function RaiseErrorSignNoMsg(Ctx: TDecimalContext; Cond: TDecimalCondition;
   ASign: Integer): TDecimal;
+{ the same without a text, for the two signals that have none }
 begin
   Result := DoRaiseError(Ctx, Cond, False, '', raSign, ASign, DecNaN);
 end;
@@ -1511,6 +1625,7 @@ end;
 
 function IsPySpace(C: Char): Boolean;
 begin
+  { the separators of ASCII count as white space in Python }
   Result := C in [#9..#13, ' ', #$1C..#$1F];
 end;
 
@@ -1534,6 +1649,7 @@ var
   I: Integer;
   C: Char;
 begin
+  { double quotes only if that saves escaping }
   if (System.Pos('''', S) > 0) and (System.Pos('"', S) = 0) then
     Q := '"'
   else
@@ -1542,6 +1658,7 @@ begin
   for I := 1 to Length(S) do
   begin
     C := S[I];
+    { the quote, the backslash and three control characters }
     if C = Q then
       Result := Result + '\' + C
     else if C = '\' then
@@ -1552,6 +1669,7 @@ begin
       Result := Result + '\n'
     else if C = #13 then
       Result := Result + '\r'
+    { other control characters in hexadecimal }
     else if (C < ' ') or (C = #127) then
       Result := Result + '\x' + LowerCase(IntToHex(Ord(C), 2))
     else
@@ -1584,7 +1702,9 @@ begin
     Neg := S[P] = '-';
     Inc(P);
   end;
+  { the rest in lower case, for the names further down }
   L := LowerCase(System.Copy(S, P, MaxInt));
+  { a digit, or a point followed by a digit }
   if (P <= N) and (IsDigitCh(S[P]) or ((S[P] = '.') and (P < N) and
     IsDigitCh(S[P + 1]))) then
   begin
@@ -1593,6 +1713,7 @@ begin
       Inc(P);
     IntPart := System.Copy(S, Q, P - Q);
     FracPart := '';
+    { a point without digits after it is allowed, as in "1." }
     if (P <= N) and (S[P] = '.') then
     begin
       Inc(P);
@@ -1602,6 +1723,7 @@ begin
       FracPart := System.Copy(S, Q, P - Q);
     end;
     ExpV := 0;
+    { the exponent }
     if (P <= N) and (S[P] in ['e', 'E']) then
     begin
       Inc(P);
@@ -1614,8 +1736,10 @@ begin
       Q := P;
       while (P <= N) and IsDigitCh(S[P]) do
         Inc(P);
+      { an "e" without any digit is not allowed }
       if P = Q then
         Exit;
+      { zeros in front do not count for the length }
       ExpPart := LStrip0(System.Copy(S, Q, P - Q));
       if (Length(ExpPart) > 19) or ((ExpPart <> '') and
         not TryStrToInt64(ExpPart, ExpV)) or (ExpV > ExpLimit) then
@@ -1623,12 +1747,15 @@ begin
       if ExpNeg then
         ExpV := -ExpV;
     end;
+    { something is left over }
     if P <= N then
       Exit;
     D.Sign := Ord(Neg);
+    { the digits without the point and without zeros in front }
     D.Digits := LStrip0(IntPart + FracPart);
     if D.Digits = '' then
       D.Digits := '0';
+    { the digits after the point lower the exponent }
     D.Exponent := ExpV - Length(FracPart);
     D.Kind := dkFinite;
     Exit(True);
@@ -1638,12 +1765,14 @@ begin
     D := DecInfinity(Ord(Neg));
     Exit(True);
   end;
+  { an "s" in front means a signalling NaN }
   Signal := (L <> '') and (L[1] = 's');
   if Signal then
     Delete(L, 1, 1);
   if System.Copy(L, 1, 3) <> 'nan' then
     Exit;
   Diag := System.Copy(L, 4, MaxInt);
+  { only digits may follow; they are the payload }
   for Q := 1 to Length(Diag) do
     if not IsDigitCh(Diag[Q]) then
       Exit;
@@ -1660,8 +1789,10 @@ end;
 
 function Decimal(const S: string; Ctx: TDecimalContext): TDecimal;
 begin
+  { white space around and underscores between do not matter }
   if not ParseDecimalText(StringReplace(PyStrip(S), '_', '', [rfReplaceAll]),
     Result) then
+    { an invalid text signals and gives NaN if that is not trapped }
     Result := Ctx0(Ctx).RaiseError(condConversionSyntax,
       'Invalid literal for Decimal: ' + PyStrRepr(S));
 end;
@@ -1680,8 +1811,10 @@ begin
   Result.Digits := '';
   Started := False;
   for I := 0 to High(ADigits) do
+    { each number must be a single digit }
     if (ADigits[I] >= 0) and (ADigits[I] <= 9) then
     begin
+      { leave out zeros in front }
       if Started or (ADigits[I] <> 0) then
       begin
         Result.Digits := Result.Digits + Chr(Ord('0') + ADigits[I]);
@@ -1691,6 +1824,7 @@ begin
     else
       raise PyRaise('ValueError', 'The second value in the tuple must be ' +
         'composed of integers in the range 0 through 9.');
+  { only zeros, or no digits at all }
   if Result.Digits = '' then
     Result.Digits := '0';
   Result.Exponent := AExp;
@@ -1709,6 +1843,7 @@ begin
       'for a negative number.');
   Result.Sign := ASign;
   Result.Exponent := 0;
+  { F stands for infinity, whatever the digits are }
   if AMarker = 'F' then
   begin
     Result.Digits := '0';
@@ -1720,6 +1855,7 @@ begin
   for I := 0 to High(ADigits) do
     if (ADigits[I] >= 0) and (ADigits[I] <= 9) then
     begin
+      { leave out zeros in front }
       if Started or (ADigits[I] <> 0) then
       begin
         Result.Digits := Result.Digits + Chr(Ord('0') + ADigits[I]);
@@ -1729,6 +1865,7 @@ begin
     else
       raise PyRaise('ValueError', 'The second value in the tuple must be ' +
         'composed of integers in the range 0 through 9.');
+  { n and N stand for the two kinds of NaN }
   if AMarker = 'n' then
     Result.Kind := dkQNaN
   else if AMarker = 'N' then
@@ -1748,7 +1885,9 @@ var
   Mant: UInt64;
   E: Integer;
 begin
+  { the 64 bits of the number: sign, exponent, fraction }
   Move(F, Bits, SizeOf(Bits));
+  { all bits of the exponent set: infinity or NaN }
   if ((Bits shr 52) and $7FF) = $7FF then
   begin
     if (Bits and ((UInt64(1) shl 52) - 1)) <> 0 then
@@ -1760,10 +1899,12 @@ begin
   { abs(f).as_integer_ratio(): n / d with d a power of two }
   Mant := Bits and ((UInt64(1) shl 52) - 1);
   E := Integer((Bits shr 52) and $7FF);
+  { subnormal numbers lack the hidden leading bit }
   if E = 0 then
     E := 1
   else
     Mant := Mant or (UInt64(1) shl 52);
+  { the exponent for a mantissa without a point }
   E := E - 1075;
   if Mant = 0 then
   begin
@@ -1772,17 +1913,20 @@ begin
   end
   else
   begin
+    { make the denominator as small as possible }
     while (Mant and 1) = 0 do
     begin
       Mant := Mant shr 1;
       Inc(E);
     end;
     N := BigFromUInt64(Mant);
+    { a whole number }
     if E >= 0 then
     begin
       N := BigShl(N, E);
       K := 0;
     end
+    { a real fraction, with 2^K below }
     else
       K := -E;
   end;
@@ -1791,6 +1935,7 @@ begin
   Result := DecFromTriple(ASign, BStr(BMul(N, D)), -K);
 end;
 
+{ for whole numbers, as from_float also takes an int }
 function DecimalFromFloat(const F: TBigNum): TDecimal;
 begin
   Result := DecimalFromBig(F);
@@ -1798,6 +1943,7 @@ end;
 
 function DecimalFromFloatValue(F: Double; Ctx: TDecimalContext): TDecimal;
 begin
+  { sets the flag, or raises if the signal is trapped }
   Ctx0(Ctx).RaiseError(condFloatOperation,
     'strict semantics for mixing floats and Decimals are enabled');
   Result := DecimalFromFloat(F);
@@ -1805,6 +1951,7 @@ end;
 
 function CLocaleConv: TDecimalLocaleConv;
 begin
+  { the locale named C has no groups }
   Result.DecimalPoint := '.';
   Result.ThousandsSep := '';
   SetLength(Result.Grouping, 0);
@@ -1816,6 +1963,7 @@ end;
 
 function DecIsTrue(const D: TDecimal): Boolean; inline;
 begin
+  { only a finite zero counts as false }
   Result := (D.Kind <> dkFinite) or (D.Digits <> '0');
 end;
 
@@ -1825,18 +1973,22 @@ var
   MaxPayloadLen: Int64;
 begin
   Payload := D.Digits;
+  { the payload may only be as long as the context allows }
   MaxPayloadLen := Ctx.Prec - Ctx.Clamp;
   if Length(Payload) > MaxPayloadLen then
   begin
+    { the last digits are kept }
     Payload := LStrip0(SliceFrom(Payload, Length(Payload) - MaxPayloadLen));
     Exit(DecFromTriple(D.Sign, Payload, D.Exponent, D.Kind));
   end;
   Result := D;
 end;
 
+{ -1: cut off, 0: exact, 1: cut off and add 1 to the last digit }
 { the _round_* functions }
 function RoundDown(const D: TDecimal; Prec: Int64): Integer;
 begin
+  { only zeros are cut off, so nothing changes }
   if AllZeros(D.Digits, Prec) then
     Result := 0
   else
@@ -1845,6 +1997,7 @@ end;
 
 function RoundHalfUp(const D: TDecimal; Prec: Int64): Integer;
 begin
+  { the first digit that is cut off decides }
   if D.Digits[Prec + 1] in ['5'..'9'] then
     Result := 1
   else if AllZeros(D.Digits, Prec) then
@@ -1856,6 +2009,7 @@ end;
 function PickRounding(const D: TDecimal; Prec: Int64;
   Mode: TDecimalRounding): Integer;
 begin
+  { up is the opposite of down: a lost digit means one more }
   case Mode of
     ROUND_DOWN:
       Result := RoundDown(D, Prec);
@@ -1864,28 +2018,33 @@ begin
     ROUND_HALF_UP:
       Result := RoundHalfUp(D, Prec);
     ROUND_HALF_DOWN:
+      { exactly in the middle: down }
       if ExactHalf(D.Digits, Prec) then
         Result := -1
       else
         Result := RoundHalfUp(D, Prec);
     ROUND_HALF_EVEN:
+      { exactly in the middle: towards the even digit }
       if ExactHalf(D.Digits, Prec) and ((Prec = 0) or
         (D.Digits[Prec] in ['0', '2', '4', '6', '8'])) then
         Result := -1
       else
         Result := RoundHalfUp(D, Prec);
     ROUND_CEILING:
+      { towards plus infinity, so the sign matters }
       if D.Sign <> 0 then
         Result := RoundDown(D, Prec)
       else
         Result := -RoundDown(D, Prec);
     ROUND_FLOOR:
+      { towards minus infinity }
       if D.Sign = 0 then
         Result := RoundDown(D, Prec)
       else
         Result := -RoundDown(D, Prec);
   else
     { ROUND_05UP }
+    { away from zero only if the last digit is 0 or 5 }
     if (Prec <> 0) and not (D.Digits[Prec] in ['0', '5']) then
       Result := RoundDown(D, Prec)
     else
@@ -1893,11 +2052,13 @@ begin
   end;
 end;
 
+{ adds 1 to a row of digits; may become one digit longer }
 function IncDigits(const Coeff: string): string;
 begin
   Result := BStr(BAdd(BS(Coeff), BI(1)));
 end;
 
+{ fits a number into the limits of its context }
 { _fix }
 function Fix(const D0: TDecimal; Ctx: TDecimalContext): TDecimal;
 var
@@ -1909,14 +2070,17 @@ var
   Ans: TDecimal;
 begin
   D := D0;
+  { infinity stays, a NaN may have to lose digits }
   if D.Kind <> dkFinite then
   begin
     if D.Kind in [dkQNaN, dkSNaN] then
       Exit(FixNaN(D, Ctx));
     Exit(D);
   end;
+  { the limits for the exponent }
   LEtiny := Ctx.Etiny;
   LEtop := Ctx.Etop;
+  { a zero needs only an exponent within the limits }
   if not DecIsTrue(D) then
   begin
     if Ctx.Clamp <> 0 then
@@ -1931,7 +2095,9 @@ begin
     end;
     Exit(D);
   end;
+  { the exponent that leaves exactly Prec digits }
   ExpMin := Length(D.Digits) + D.Exponent - Ctx.Prec;
+  { too large even after rounding }
   if ExpMin > LEtop then
   begin
     Ans := Ctx.RaiseErrorSign(condOverflow, 'above Emax', D.Sign);
@@ -1939,14 +2105,19 @@ begin
     Ctx.RaiseError(condRounded);
     Exit(Ans);
   end;
+  { so small that fewer digits are left }
   SelfIsSubnormal := ExpMin < LEtiny;
   if SelfIsSubnormal then
     ExpMin := LEtiny;
+  { there are digits to be cut off }
   if D.Exponent < ExpMin then
   begin
+    { how many digits stay }
     NDigits := Length(D.Digits) + D.Exponent - ExpMin;
+    { all digits are far below the last place }
     if NDigits < 0 then
     begin
+      { any small number rounds the same way }
       D := DecFromTriple(D.Sign, '1', ExpMin - 1);
       NDigits := 0;
     end;
@@ -1954,19 +2125,23 @@ begin
     Coeff := SliceTo(D.Digits, NDigits);
     if Coeff = '' then
       Coeff := '0';
+    { round away from zero }
     if Changed > 0 then
     begin
       Coeff := IncDigits(Coeff);
+      { for example 999 becomes 1000, which is one digit too long }
       if Length(Coeff) > Ctx.Prec then
       begin
         Coeff := SliceTo(Coeff, -1);
         Inc(ExpMin);
       end;
     end;
+    { rounding may have made it too large }
     if ExpMin > LEtop then
       Ans := Ctx.RaiseErrorSign(condOverflow, 'above Emax', D.Sign)
     else
       Ans := DecFromTriple(D.Sign, Coeff, ExpMin);
+    { the signals in the order of the original }
     if (Changed <> 0) and SelfIsSubnormal then
       Ctx.RaiseError(condUnderflow);
     if SelfIsSubnormal then
@@ -1974,21 +2149,25 @@ begin
     if Changed <> 0 then
       Ctx.RaiseError(condInexact);
     Ctx.RaiseError(condRounded);
+    { rounded down to zero }
     if not DecIsTrue(Ans) then
       Ctx.RaiseError(condClamped);
     Exit(Ans);
   end;
   if SelfIsSubnormal then
     Ctx.RaiseError(condSubnormal);
+  { with clamp, a large exponent is changed into zeros }
   if (Ctx.Clamp = 1) and (D.Exponent > LEtop) then
   begin
     Ctx.RaiseError(condClamped);
     Exit(DecFromTriple(D.Sign, D.Digits + StrRep('0', D.Exponent - LEtop),
       LEtop));
   end;
+  { nothing had to be changed }
   Result := D;
 end;
 
+{ the same value with the exponent AExp, without any limits }
 { _rescale }
 function Rescale(const D0: TDecimal; AExp: Int64;
   Mode: TDecimalRounding): TDecimal;
@@ -2003,10 +2182,13 @@ begin
     Exit(D);
   if not DecIsTrue(D) then
     Exit(DecFromTriple(D.Sign, '0', AExp));
+  { more digits: fill up with zeros }
   if D.Exponent >= AExp then
     Exit(DecFromTriple(D.Sign, D.Digits + StrRep('0', D.Exponent - AExp),
       AExp));
+  { fewer digits: how many stay }
   NDigits := Length(D.Digits) + D.Exponent - AExp;
+  { all digits are far below the last place }
   if NDigits < 0 then
   begin
     D := DecFromTriple(D.Sign, '1', AExp - 1);
@@ -2016,11 +2198,13 @@ begin
   Coeff := SliceTo(D.Digits, NDigits);
   if Coeff = '' then
     Coeff := '0';
+  { round away from zero }
   if Changed = 1 then
     Coeff := IncDigits(Coeff);
   Result := DecFromTriple(D.Sign, Coeff, AExp);
 end;
 
+{ the exponent of the first digit }
 function DecAdjusted(const D: TDecimal): Int64; inline;
 begin
   if D.Kind <> dkFinite then
@@ -2038,6 +2222,7 @@ begin
   if (D.Kind <> dkFinite) or not DecIsTrue(D) then
     Exit(D);
   Result := Rescale(D, DecAdjusted(D) + 1 - Places, Mode);
+  { rounding gave one digit more, for example 9.99 becomes 10.0 }
   if DecAdjusted(Result) <> DecAdjusted(D) then
     Result := Rescale(Result, DecAdjusted(Result) + 1 - Places, Mode);
 end;
@@ -2057,14 +2242,17 @@ begin
   if not Result then
     Exit;
   Ctx := Ctx0(Ctx);
+  { a signalling NaN comes first, and the left one before the right }
   if SelfIsNaN = 2 then
     Ans := Ctx.RaiseErrorArg(condInvalidOperation, 'sNaN', A)
   else if OtherIsNaN = 2 then
     Ans := Ctx.RaiseErrorArg(condInvalidOperation, 'sNaN', B)
+  { a quiet NaN goes on as the result }
   else if SelfIsNaN <> 0 then
     Ans := FixNaN(A, Ctx)
   else
     Ans := FixNaN(B, Ctx);
+  { so the result itself tells Python that there was one }
   { a NaN result is always truthy }
 end;
 
@@ -2074,6 +2262,7 @@ begin
   Result := CheckNans(A, A, False, Ctx, Ans);
 end;
 
+{ every NaN signals here, not only the signalling ones }
 { _compare_check_nans }
 function CompareCheckNans(const A, B: TDecimal; Ctx: TDecimalContext;
   out Ans: TDecimal): Boolean;
@@ -2095,6 +2284,7 @@ begin
     else if B.Kind = dkQNaN then
       Ans := Ctx.RaiseErrorArg(condInvalidOperation,
         'comparison involving NaN', B)
+    { only infinities, which can be compared }
     else
       Result := False;
   end;
@@ -2108,6 +2298,7 @@ begin
     Exit(False);
   if D.Exponent >= 0 then
     Exit(True);
+  { all digits after the point must be zeros }
   Rest := SliceFrom(D.Digits, D.Exponent);
   Result := Rest = StrRep('0', Length(Rest));
 end;
@@ -2116,8 +2307,10 @@ function IsEven(const D: TDecimal): Boolean;
 var
   Idx: Int64;
 begin
+  { zero, or a zero in the last place before the point }
   if (not DecIsTrue(D)) or (D.Exponent > 0) then
     Exit(True);
+  { the digit in front of the point }
   Idx := -1 + D.Exponent;
   Idx := Length(D.Digits) + Idx;
   if Idx < 0 then
@@ -2130,10 +2323,12 @@ function DecToBig(const D: TDecimal): TBigNum;
 var
   S: string;
 begin
+  { append the zeros }
   if D.Exponent >= 0 then
     Result := BMul(BS(D.Digits), Pow10(D.Exponent))
   else
   begin
+    { cut off the digits after the point }
     S := SliceTo(D.Digits, D.Exponent);
     if S = '' then
       S := '0';
@@ -2150,6 +2345,7 @@ var
   B: TBigNum;
 begin
   B := DecToBig(D);
+  { compare as large numbers, so that nothing can wrap }
   Result := (BCmpI(B, Lo) >= 0) and (BCmpI(B, Hi) <= 0);
   if Result then
     V := BToI(B);
@@ -2157,6 +2353,7 @@ end;
 
 function BigPowMod(Base, E: TBigNum; const M: TBigNum): TBigNum;
 begin
+  { pow(base, e, m): square and multiply }
   Result := BMod(BI(1), M);
   Base := BMod(Base, M);
   while not BIsZero(E) do
@@ -2164,12 +2361,14 @@ begin
     if BIsOdd(E) then
       Result := BMod(BMul(Result, Base), M);
     E := BigShr(E, 1);
+    { the last squaring would not be used }
     if not BIsZero(E) then
       Base := BMod(BMul(Base, Base), M);
   end;
 end;
 
 var
+  { the inverse of 10 for the modulus of the hash }
   PyHash10Inv: TBigNum;
   PyHash10InvReady: Boolean = False;
 
@@ -2184,6 +2383,7 @@ end;
 
 function TDecimal.IsNaNCode: Integer;
 begin
+  { 1 for a quiet and 2 for a signalling NaN }
   case Kind of
     dkQNaN: Result := 1;
     dkSNaN: Result := 2;
@@ -2217,6 +2417,7 @@ var
   SelfPadded, OtherPadded: string;
   SgnSelf: Integer;
 begin
+  { the callers have dealt with NaN before }
   if (Kind <> dkFinite) or (Other.Kind <> dkFinite) then
   begin
     SelfInf := IsInfinityCode;
@@ -2228,7 +2429,9 @@ begin
     else
       Exit(1);
   end;
+  { for the case that only the sign decides }
   if Sign = 0 then SgnSelf := 1 else SgnSelf := -1;
+  { zeros are equal, whatever their sign }
   if not DecIsTrue(Self) then
   begin
     if not DecIsTrue(Other) then
@@ -2240,12 +2443,14 @@ begin
   end;
   if not DecIsTrue(Other) then
     Exit(SgnSelf);
+  { a negative number is below a positive one }
   if Other.Sign < Sign then
     Exit(-1);
   if Sign < Other.Sign then
     Exit(1);
   SelfAdj := DecAdjusted(Self);
   OtherAdj := DecAdjusted(Other);
+  { the same size: compare the digits, filled up to the same length }
   if SelfAdj = OtherAdj then
   begin
     SelfPadded := Digits + StrRep('0', Exponent - Other.Exponent);
@@ -2253,10 +2458,12 @@ begin
     if SelfPadded = OtherPadded then
       Result := 0
     else if SelfPadded < OtherPadded then
+      { for negative numbers the order is the other way round }
       Result := -SgnSelf
     else
       Result := SgnSelf;
   end
+  { more digits before the point }
   else if SelfAdj > OtherAdj then
     Result := SgnSelf
   else
@@ -2267,6 +2474,7 @@ function TDecimal.Eq(const Other: TDecimal; Ctx: TDecimalContext): Boolean;
 var
   Ans: TDecimal;
 begin
+  { NaN is equal to nothing, not even to itself }
   if CheckNans(Self, Other, True, Ctx, Ans) then
     Exit(False);
   Result := Cmp(Other) = 0;
@@ -2281,6 +2489,7 @@ function TDecimal.Lt(const Other: TDecimal; Ctx: TDecimalContext): Boolean;
 var
   Ans: TDecimal;
 begin
+  { with a NaN every order is false }
   if CompareCheckNans(Self, Other, Ctx, Ans) then
     Exit(False);
   Result := Cmp(Other) < 0;
@@ -2319,8 +2528,10 @@ var
   C: TDecimalContext;
 begin
   C := GetContext;
+  { == between a float and a Decimal only sets the flag }
   if Equality then
     Include(C.Flags, sigFloatOperation)
+  { the other operators may raise }
   else
     C.RaiseError(condFloatOperation,
       'strict semantics for mixing floats and Decimals are enabled');
@@ -2356,6 +2567,7 @@ end;
 procedure FractionOperands(const D: TDecimal; const F: TFraction;
   out A, B: TDecimal);
 begin
+  { compare d * denominator with the numerator, so nothing is lost }
   if D.Kind = dkFinite then
     A := DecFromTriple(D.Sign, BStr(BMul(BS(D.Digits), F.Den)), D.Exponent)
   else
@@ -2408,9 +2620,11 @@ function TDecimal.Compare(const Other: TDecimal;
 var
   Ans: TDecimal;
 begin
+  { the test for a NaN, written as in Python }
   if (Kind <> dkFinite) or (DecIsTrue(Other) and (Other.Kind <> dkFinite)) then
     if CheckNans(Self, Other, True, Ctx, Ans) then
       Exit(Ans);
+  { -1, 0 or 1 as a Decimal }
   Result := Decimal(Cmp(Other));
 end;
 
@@ -2419,6 +2633,7 @@ function TDecimal.CompareSignal(const Other: TDecimal;
 var
   Ans: TDecimal;
 begin
+  { differs from Compare: a quiet NaN signals too }
   if CompareCheckNans(Self, Other, Ctx, Ans) then
     Exit(Ans);
   Result := Compare(Other, Ctx);
@@ -2428,6 +2643,7 @@ function TDecimal.CompareTotal(const Other: TDecimal): TDecimal;
 var
   ASign, SelfNaN, OtherNaN, C: Integer;
 begin
+  { negative ones come before positive ones, even with zeros }
   if (Sign <> 0) and (Other.Sign = 0) then
     Exit(DecNegOne);
   if (Sign = 0) and (Other.Sign <> 0) then
@@ -2435,11 +2651,13 @@ begin
   ASign := Sign;
   SelfNaN := IsNaNCode;
   OtherNaN := Other.IsNaNCode;
+  { NaNs lie beyond infinity }
   if (SelfNaN <> 0) or (OtherNaN <> 0) then
   begin
     if SelfNaN = OtherNaN then
     begin
       { (len(int), int) tuple comparison }
+      { the payloads are compared as numbers, the longer one is larger }
       if Length(Digits) <> Length(Other.Digits) then
       begin
         if Length(Digits) < Length(Other.Digits) then C := -1 else C := 1;
@@ -2450,6 +2668,7 @@ begin
         C := 1
       else
         C := 0;
+      { among negative numbers the order is the other way round }
       if C < 0 then
       begin
         if ASign <> 0 then Exit(DecOne) else Exit(DecNegOne);
@@ -2460,6 +2679,7 @@ begin
       end;
       Exit(DecZero);
     end;
+    { a quiet NaN lies further out than a signalling one }
     if ASign <> 0 then
     begin
       if SelfNaN = 1 then Exit(DecNegOne);
@@ -2479,6 +2699,7 @@ begin
     Exit(DecNegOne);
   if Gt(Other) then
     Exit(DecOne);
+  { equal in value: the smaller exponent comes first }
   if Exponent < Other.Exponent then
   begin
     if ASign <> 0 then Exit(DecOne) else Exit(DecNegOne);
@@ -2501,6 +2722,7 @@ var
 begin
   if Kind <> dkFinite then
   begin
+    { a hash is asked for in dicts, where signals make no sense }
     if Kind = dkSNaN then
       raise PyRaise('TypeError', 'Cannot hash a signaling NaN value.');
     if Kind = dkQNaN then
@@ -2510,20 +2732,25 @@ begin
     else
       Exit(PyHashInf);
   end;
+  { the hash of a fraction is taken modulo a prime number }
   M := BI(PyHashModulus);
   if not PyHash10InvReady then
   begin
+    { 10^(p-2) is the inverse of 10 modulo a prime p }
     PyHash10Inv := BigPowMod(BI(10), BI(PyHashModulus - 2), M);
     PyHash10InvReady := True;
   end;
+  { 10^e modulo p, also for negative exponents }
   if Exponent >= 0 then
     ExpHash := BigPowMod(BI(10), BI(Exponent), M)
   else
     ExpHash := BigPowMod(PyHash10Inv, BI(-Exponent), M);
+  { equal numbers get the same hash, whatever their type }
   H := BMod(BMul(BS(Digits), ExpHash), M);
   Result := BToI(H);
   if not Ge(DecZero) then
     Result := -Result;
+  { -1 means an error in C, so Python never uses it as a hash }
   if Result = -1 then
     Result := -2;
 end;
@@ -2532,11 +2759,13 @@ function TDecimal.AsTuple: TDecimalTuple;
 var
   I: Integer;
 begin
+  { the parts as Python's as_tuple() gives them }
   Result.Sign := Sign;
   SetLength(Result.Digits, Length(Digits));
   for I := 1 to Length(Digits) do
     Result.Digits[I - 1] := Ord(Digits[I]) - Ord('0');
   Result.Exponent := 0;
+  { #0: the exponent is a number }
   Result.ExpMarker := #0;
   case Kind of
     dkFinite: Result.Exponent := Exponent;
@@ -2559,6 +2788,7 @@ begin
       raise PyRaise('OverflowError',
         'cannot convert Infinity to integer ratio');
   end;
+  { zero is 0/1, whatever its exponent }
   if not DecIsTrue(Self) then
   begin
     N := BI(0);
@@ -2566,12 +2796,14 @@ begin
     Exit;
   end;
   N := BS(Digits);
+  { a whole number has the denominator 1 }
   if Exponent >= 0 then
   begin
     N := BMul(N, Pow10(Exponent));
     D := BI(1);
   end
   else
+  { the denominator is a power of ten: cancel the fives }
   begin
     D5 := -Exponent;
     while D5 > 0 do
@@ -2582,6 +2814,7 @@ begin
       N := Q;
       Dec(D5);
     end;
+    { and then the twos }
     D2 := -Exponent;
     Shift2 := IMin(BTrailingZeroBits(N), D2);
     if Shift2 <> 0 then
@@ -2589,6 +2822,7 @@ begin
       N := BigShr(N, Shift2);
       Dec(D2, Shift2);
     end;
+    { what is left of both makes the denominator }
     D := BigShl(BigPow(BI(5), UInt64(D5)), D2);
   end;
   if Sign <> 0 then
@@ -2605,46 +2839,57 @@ var
   SignS, IntPart, FracPart, ExpS: string;
   LeftDigits, DotPlace: Int64;
 begin
+  { the text of a number as str() of Python gives it }
   if Sign <> 0 then SignS := '-' else SignS := '';
   if Kind <> dkFinite then
   begin
     case Kind of
       dkInfinity: Result := SignS + 'Infinity';
+      { the digits of a NaN are its payload }
       dkQNaN: Result := SignS + 'NaN' + Digits;
     else
       Result := SignS + 'sNaN' + Digits;
     end;
     Exit;
   end;
+  { the number of digits in front of the point, without exponent }
   LeftDigits := Exponent + Length(Digits);
+  { small enough for a plain number without an exponent }
   if (Exponent <= 0) and (LeftDigits > -6) then
     DotPlace := LeftDigits
+  { one digit before the point }
   else if not Eng then
     DotPlace := 1
+  { with Eng the exponent is a multiple of 3 }
   else if Digits = '0' then
     DotPlace := FloorModI(LeftDigits + 1, 3) - 1
   else
     DotPlace := FloorModI(LeftDigits - 1, 3) + 1;
+  { the point lies in front of all digits }
   if DotPlace <= 0 then
   begin
     IntPart := '0';
     FracPart := '.' + StrRep('0', -DotPlace) + Digits;
   end
+  { the point lies behind all digits }
   else if DotPlace >= Length(Digits) then
   begin
     IntPart := Digits + StrRep('0', DotPlace - Length(Digits));
     FracPart := '';
   end
+  { the point lies between the digits }
   else
   begin
     IntPart := SliceTo(Digits, DotPlace);
     FracPart := '.' + SliceFrom(Digits, DotPlace);
   end;
+  { an exponent only if the point had to be moved }
   if LeftDigits = DotPlace then
     ExpS := ''
   else
   begin
     Ctx := Ctx0(Ctx);
+    { the context decides between E and e }
     if Ctx.Capitals <> 0 then ExpS := 'E' else ExpS := 'e';
     if LeftDigits - DotPlace >= 0 then
       ExpS := ExpS + '+';
@@ -2671,10 +2916,12 @@ begin
     if CheckNans1(Self, Ctx, Ans) then
       Exit(Ans);
   Ctx := Ctx0(Ctx);
+  { there is no negative zero except when rounding down }
   if (not DecIsTrue(Self)) and (Ctx.Rounding <> ROUND_FLOOR) then
     Ans := CopyAbs
   else
     Ans := CopyNegate;
+  { the result is rounded to the precision of the context }
   Result := Fix(Ans, Ctx);
 end;
 
@@ -2686,6 +2933,7 @@ begin
     if CheckNans1(Self, Ctx, Ans) then
       Exit(Ans);
   Ctx := Ctx0(Ctx);
+  { there is no negative zero except when rounding down }
   if (not DecIsTrue(Self)) and (Ctx.Rounding <> ROUND_FLOOR) then
     Ans := CopyAbs
   else
@@ -2697,6 +2945,7 @@ function TDecimal.AbsValue(Round: Boolean; Ctx: TDecimalContext): TDecimal;
 var
   Ans: TDecimal;
 begin
+  { without rounding, only the sign goes away }
   if not Round then
     Exit(CopyAbs);
   if Kind <> dkFinite then
@@ -2720,8 +2969,10 @@ begin
   begin
     if CheckNans(Self, Other, True, Ctx, Ans) then
       Exit(Ans);
+    { infinity plus anything finite is infinity }
     if IsInfinityCode <> 0 then
     begin
+      { two infinities with different signs have no sum }
       if (Sign <> Other.Sign) and (Other.IsInfinityCode <> 0) then
         Exit(Ctx.RaiseError(condInvalidOperation, '-INF + INF'));
       Exit(Self);
@@ -2729,10 +2980,13 @@ begin
     if Other.IsInfinityCode <> 0 then
       Exit(Other);
   end;
+  { the exponent of an exact sum }
   AExp := IMin(Exponent, Other.Exponent);
   NegativeZero := 0;
+  { x - x gives -0 only when rounding down }
   if (Ctx.Rounding = ROUND_FLOOR) and (Sign <> Other.Sign) then
     NegativeZero := 1;
+  { 0 + 0 }
   if (not DecIsTrue(Self)) and (not DecIsTrue(Other)) then
   begin
     ASign := Sign;
@@ -2742,11 +2996,13 @@ begin
       ASign := 1;
     Exit(Fix(DecFromTriple(ASign, '0', AExp), Ctx));
   end;
+  { 0 + x: only the exponent may change }
   if not DecIsTrue(Self) then
   begin
     AExp := IMax(AExp, Other.Exponent - Ctx.Prec - 1);
     Exit(Fix(Rescale(Other, AExp, Ctx.Rounding), Ctx));
   end;
+  { x + 0: only the exponent may change }
   if not DecIsTrue(Other) then
   begin
     AExp := IMax(AExp, Exponent - Ctx.Prec - 1);
@@ -2754,18 +3010,23 @@ begin
   end;
   Op1 := WorkRep(Self);
   Op2 := WorkRep(Other);
+  { from here on both have the same exponent }
   NormalizeOps(Op1, Op2, Ctx.Prec);
   Res.Sign := 0;
+  { different signs: subtract the smaller from the larger }
   if Op1.Sign <> Op2.Sign then
   begin
+    { the numbers cancel each other }
     if BigEqual(Op1.Int, Op2.Int) then
       Exit(Fix(DecFromTriple(NegativeZero, '0', AExp), Ctx));
+    { the larger number has to be the first one }
     if BCmp(Op1.Int, Op2.Int) < 0 then
     begin
       Tmp := Op1;
       Op1 := Op2;
       Op2 := Tmp;
     end;
+    { the result has the sign of the larger one }
     if Op1.Sign = 1 then
     begin
       Res.Sign := 1;
@@ -2776,6 +3037,7 @@ begin
     else
       Res.Sign := 0;
   end
+  { two negative numbers: add them and set the sign }
   else if Op1.Sign = 1 then
   begin
     Res.Sign := 1;
@@ -2784,6 +3046,7 @@ begin
   end
   else
     Res.Sign := 0;
+  { now the sign of the second one tells what to do }
   if Op2.Sign = 0 then
     Res.Int := BAdd(Op1.Int, Op2.Int)
   else
@@ -2799,6 +3062,7 @@ begin
   if (Kind <> dkFinite) or (Other.Kind <> dkFinite) then
     if CheckNans(Self, Other, True, Ctx, Ans) then
       Exit(Ans);
+  { a - b = a + (-b) }
   Result := Add(Other.CopyNegate, Ctx);
 end;
 
@@ -2809,17 +3073,20 @@ var
   ResultExp: Int64;
 begin
   Ctx := Ctx0(Ctx);
+  { minus times minus is plus }
   ResultSign := Sign xor Other.Sign;
   if (Kind <> dkFinite) or (Other.Kind <> dkFinite) then
   begin
     if CheckNans(Self, Other, True, Ctx, Ans) then
       Exit(Ans);
+    { infinity times anything but zero }
     if IsInfinityCode <> 0 then
     begin
       if not DecIsTrue(Other) then
         Exit(Ctx.RaiseError(condInvalidOperation, '(+-)INF * 0'));
       Exit(DecInfinity(ResultSign));
     end;
+    { the same with the infinity on the right }
     if Other.IsInfinityCode <> 0 then
     begin
       if not DecIsTrue(Self) then
@@ -2827,13 +3094,17 @@ begin
       Exit(DecInfinity(ResultSign));
     end;
   end;
+  { the exponents are added }
   ResultExp := Exponent + Other.Exponent;
+  { a product with zero }
   if (not DecIsTrue(Self)) or (not DecIsTrue(Other)) then
     Exit(Fix(DecFromTriple(ResultSign, '0', ResultExp), Ctx));
+  { 1 times x needs no multiplication }
   if Digits = '1' then
     Exit(Fix(DecFromTriple(ResultSign, Other.Digits, ResultExp), Ctx));
   if Other.Digits = '1' then
     Exit(Fix(DecFromTriple(ResultSign, Digits, ResultExp), Ctx));
+  { multiply the digits as large integers, then round }
   Result := Fix(DecFromTriple(ResultSign,
     BStr(BMul(BS(Digits), BS(Other.Digits))), ResultExp), Ctx);
 end;
@@ -2847,6 +3118,7 @@ var
   Coeff, Remainder, Q, R: TBigNum;
 begin
   Ctx := Ctx0(Ctx);
+  { minus divided by minus is plus }
   ASign := Sign xor Other.Sign;
   if (Kind <> dkFinite) or (Other.Kind <> dkFinite) then
   begin
@@ -2856,18 +3128,21 @@ begin
       Exit(Ctx.RaiseError(condInvalidOperation, '(+-)INF/(+-)INF'));
     if IsInfinityCode <> 0 then
       Exit(DecInfinity(ASign));
+    { a finite number divided by infinity is almost zero }
     if Other.IsInfinityCode <> 0 then
     begin
       Ctx.RaiseError(condClamped, 'Division by infinity');
       Exit(DecFromTriple(ASign, '0', Ctx.Etiny));
     end;
   end;
+  { two different errors for 0/0 and x/0 }
   if not DecIsTrue(Other) then
   begin
     if not DecIsTrue(Self) then
       Exit(Ctx.RaiseError(condDivisionUndefined, '0 / 0'));
     Exit(Ctx.RaiseErrorSign(condDivisionByZero, 'x / 0', ASign));
   end;
+  { 0 divided by x }
   if not DecIsTrue(Self) then
   begin
     AExp := Exponent - Other.Exponent;
@@ -2875,6 +3150,7 @@ begin
   end
   else
   begin
+    { so many zeros are added that the quotient has enough digits }
     AShift := Length(Other.Digits) - Length(Digits) + Ctx.Prec + 1;
     AExp := Exponent - Other.Exponent - AShift;
     if AShift >= 0 then
@@ -2883,11 +3159,14 @@ begin
     else
       BigFloorDivMod(BS(Digits), BMul(BS(Other.Digits), Pow10(-AShift)),
         Coeff, Remainder);
+    { not exact: make sure that rounding sees that }
     if not BIsZero(Remainder) then
     begin
+      { a last digit of 0 or 5 could look like an exact result }
       if BIsZero(BMod(Coeff, BI(5))) then
         Coeff := BAdd(Coeff, BI(1));
     end
+    { exact: take away zeros down to the natural exponent }
     else
     begin
       IdealExp := Exponent - Other.Exponent;
@@ -2914,33 +3193,41 @@ var
   QB, RB: TBigNum;
 begin
   ASign := A.Sign xor B.Sign;
+  { the remainder has the smaller of the two exponents }
   if B.IsInfinityCode <> 0 then
     IdealExp := A.Exponent
   else
     IdealExp := IMin(A.Exponent, B.Exponent);
+  { how many digits the quotient has, more or less }
   ExpDiff := DecAdjusted(A) - DecAdjusted(B);
+  { the quotient is 0, so all of A is the remainder }
   if (not DecIsTrue(A)) or (B.IsInfinityCode <> 0) or (ExpDiff <= -2) then
   begin
     Q := DecFromTriple(ASign, '0', 0);
     R := Rescale(A, IdealExp, Ctx.Rounding);
     Exit;
   end;
+  { the quotient may fit into the precision }
   if ExpDiff <= Ctx.Prec then
   begin
     Op1 := WorkRep(A);
     Op2 := WorkRep(B);
+    { bring both to the same exponent }
     if Op1.Exp >= Op2.Exp then
       Op1.Int := BMul(Op1.Int, Pow10(Op1.Exp - Op2.Exp))
     else
       Op2.Int := BMul(Op2.Int, Pow10(Op2.Exp - Op1.Exp));
     BigFloorDivMod(Op1.Int, Op2.Int, QB, RB);
+    { it does fit }
     if BCmp(QB, Pow10(Ctx.Prec)) < 0 then
     begin
       Q := DecFromTriple(ASign, BStr(QB), 0);
+      { the remainder has the sign of the first number }
       R := DecFromTriple(A.Sign, BStr(RB), IdealExp);
       Exit;
     end;
   end;
+  { Python refuses a quotient with too many digits }
   Q := Ctx.RaiseError(condDivisionImpossible,
     'quotient too large in //, % or divmod');
   R := Q;
@@ -2953,6 +3240,7 @@ var
   ASign: Integer;
 begin
   Ctx := Ctx0(Ctx);
+  { a NaN counts for both results }
   if CheckNans(Self, Other, True, Ctx, Ans) then
   begin
     Q := Ans;
@@ -2960,6 +3248,7 @@ begin
     Exit;
   end;
   ASign := Sign xor Other.Sign;
+  { infinity can be divided, but it has no remainder }
   if IsInfinityCode <> 0 then
   begin
     if Other.IsInfinityCode <> 0 then
@@ -2975,6 +3264,7 @@ begin
     end;
     Exit;
   end;
+  { the errors for a division by zero }
   if not DecIsTrue(Other) then
   begin
     if not DecIsTrue(Self) then
@@ -2991,6 +3281,7 @@ begin
     Exit;
   end;
   DivideParts(Self, Other, Ctx, Q, R);
+  { the quotient is a whole number that fits, only the rest is rounded }
   R := Fix(R, Ctx);
 end;
 
@@ -3002,8 +3293,10 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans(Self, Other, True, Ctx, Ans) then
     Exit(Ans);
+  { infinity has no remainder }
   if IsInfinityCode <> 0 then
     Exit(Ctx.RaiseError(condInvalidOperation, 'INF % x'))
+  { the errors for a division by zero }
   else if not DecIsTrue(Other) then
   begin
     if DecIsTrue(Self) then
@@ -3011,6 +3304,7 @@ begin
     else
       Exit(Ctx.RaiseError(condDivisionUndefined, '0 % 0'));
   end;
+  { the quotient is not used }
   DivideParts(Self, Other, Ctx, Q, Result);
   Result := Fix(Result, Ctx);
 end;
@@ -3036,32 +3330,40 @@ begin
     else
       Exit(Ctx.RaiseError(condDivisionUndefined, 'remainder_near(0, 0)'));
   end;
+  { a finite number is its own remainder }
   if Other.IsInfinityCode <> 0 then
     Exit(Fix(Self, Ctx));
+  { the exponent of an exact remainder }
   IdealExponent := IMin(Exponent, Other.Exponent);
   if not DecIsTrue(Self) then
     Exit(Fix(DecFromTriple(Sign, '0', IdealExponent), Ctx));
   ExpDiff := DecAdjusted(Self) - DecAdjusted(Other);
+  { the quotient would have too many digits }
   if ExpDiff >= Ctx.Prec + 1 then
     Exit(Ctx.RaiseError(condDivisionImpossible));
+  { less than half of the other number: nothing to subtract }
   if ExpDiff <= -2 then
     Exit(Fix(Rescale(Self, IdealExponent, Ctx.Rounding), Ctx));
   Op1 := WorkRep(Self);
   Op2 := WorkRep(Other);
+  { bring both to the same exponent }
   if Op1.Exp >= Op2.Exp then
     Op1.Int := BMul(Op1.Int, Pow10(Op1.Exp - Op2.Exp))
   else
     Op2.Int := BMul(Op2.Int, Pow10(Op2.Exp - Op1.Exp));
   BigFloorDivMod(Op1.Int, Op2.Int, Q, R);
+  { more than half is left, so the next multiple is nearer }
   T := BAdd(BAdd(R, R), BI(Ord(BIsOdd(Q))));
   if BCmp(T, Op2.Int) > 0 then
   begin
     R := BSub(R, Op2.Int);
     Q := BAdd(Q, BI(1));
   end;
+  { the same limit for the quotient as in the other divisions }
   if BCmp(Q, Pow10(Ctx.Prec)) >= 0 then
     Exit(Ctx.RaiseError(condDivisionImpossible));
   ASign := Sign;
+  { the remainder may lie on the other side of zero }
   if BigSign(R) < 0 then
   begin
     ASign := 1 - ASign;
@@ -3078,6 +3380,7 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans(Self, Other, True, Ctx, Ans) then
     Exit(Ans);
+  { infinity divided by a finite number }
   if IsInfinityCode <> 0 then
   begin
     if Other.IsInfinityCode <> 0 then
@@ -3085,6 +3388,7 @@ begin
     else
       Exit(DecInfinity(Sign xor Other.Sign));
   end;
+  { the errors for a division by zero }
   if not DecIsTrue(Other) then
   begin
     if DecIsTrue(Self) then
@@ -3093,6 +3397,7 @@ begin
     else
       Exit(Ctx.RaiseError(condDivisionUndefined, '0 // 0'));
   end;
+  { the remainder is not used }
   DivideParts(Self, Other, Ctx, Result, R);
 end;
 
@@ -3137,6 +3442,7 @@ end;
 
 function TDecimal.RoundTo(N: Int64): TDecimal;
 begin
+  { one unit in the place where the rounding shall happen }
   Result := Quantize(DecFromTriple(0, '1', -N));
 end;
 
@@ -3154,23 +3460,27 @@ end;
 function TDecimal.RoundInt: TBigNum;
 begin
   RoundSpecialCheck(Self);
+  { round() without a number of places takes the even one }
   Result := DecToBig(Rescale(Self, 0, ROUND_HALF_EVEN));
 end;
 
 function TDecimal.Floor: TBigNum;
 begin
   RoundSpecialCheck(Self);
+  { down, towards minus infinity }
   Result := DecToBig(Rescale(Self, 0, ROUND_FLOOR));
 end;
 
 function TDecimal.Ceil: TBigNum;
 begin
   RoundSpecialCheck(Self);
+  { up, towards plus infinity }
   Result := DecToBig(Rescale(Self, 0, ROUND_CEILING));
 end;
 
 function TDecimal.Real: TDecimal;
 begin
+  { a Decimal is a complex number without an imaginary part }
   Result := Self;
 end;
 
@@ -3189,13 +3499,16 @@ function TDecimal.Fma(const Other, Third: TDecimal;
 var
   Product: TDecimal;
 begin
+  { the product with infinity or NaN }
   if (Kind <> dkFinite) or (Other.Kind <> dkFinite) then
   begin
     Ctx := Ctx0(Ctx);
+    { signalling NaNs first }
     if Kind = dkSNaN then
       Exit(Ctx.RaiseErrorArg(condInvalidOperation, 'sNaN', Self));
     if Other.Kind = dkSNaN then
       Exit(Ctx.RaiseErrorArg(condInvalidOperation, 'sNaN', Other));
+    { a quiet NaN goes on into the sum }
     if Kind = dkQNaN then
       Product := Self
     else if Other.Kind = dkQNaN then
@@ -3213,6 +3526,7 @@ begin
       Product := DecInfinity(Sign xor Other.Sign);
     end;
   end
+  { the exact product: rounding happens only once, after the sum }
   else
     Product := DecFromTriple(Sign xor Other.Sign,
       BStr(BMul(BS(Digits), BS(Other.Digits))), Exponent + Other.Exponent);
@@ -3233,18 +3547,21 @@ begin
   ModuloIsNaN := AModulo.IsNaNCode;
   if (SelfIsNaN <> 0) or (OtherIsNaN <> 0) or (ModuloIsNaN <> 0) then
   begin
+    { signalling NaNs first, from left to right }
     if SelfIsNaN = 2 then
       Exit(Ctx.RaiseErrorArg(condInvalidOperation, 'sNaN', Self));
     if OtherIsNaN = 2 then
       Exit(Ctx.RaiseErrorArg(condInvalidOperation, 'sNaN', Other));
     if ModuloIsNaN = 2 then
       Exit(Ctx.RaiseErrorArg(condInvalidOperation, 'sNaN', AModulo));
+    { then the first quiet one }
     if SelfIsNaN <> 0 then
       Exit(FixNaN(Self, Ctx));
     if OtherIsNaN <> 0 then
       Exit(FixNaN(Other, Ctx));
     Exit(FixNaN(AModulo, Ctx));
   end;
+  { the limits that Python sets for pow(a, b, c) }
   if not (IsInteger(Self) and IsInteger(Other) and IsInteger(AModulo)) then
     Exit(Ctx.RaiseError(condInvalidOperation, 'pow() 3rd argument not ' +
       'allowed unless all arguments are integers'));
@@ -3260,21 +3577,27 @@ begin
   if (not DecIsTrue(Other)) and (not DecIsTrue(Self)) then
     Exit(Ctx.RaiseError(condInvalidOperation, 'at least one of pow() 1st ' +
       'argument and 2nd argument must be nonzero; 0**0 is not defined'));
+  { a negative number to an odd power stays negative }
   if IsEven(Other) then
     ASign := 0
   else
     ASign := Sign;
+  { the sign of the modulus does not matter }
   ModB := BigAbs(DecToBig(AModulo));
+  { whole numbers, so no digits are lost }
   BaseW := WorkRep(ToIntegralValue);
   ExpW := WorkRep(Other.ToIntegralValue);
+  { the base with its power of ten, modulo m }
   BaseB := BMod(BMul(BMod(BaseW.Int, ModB),
     BigPowMod(BI(10), BI(BaseW.Exp), ModB)), ModB);
   I := 0;
+  { the power of ten in the exponent is raised step by step }
   while I < ExpW.Exp do
   begin
     BaseB := BigPowMod(BaseB, BI(10), ModB);
     Inc(I);
   end;
+  { and then the digits of the exponent }
   BaseB := BigPowMod(BaseB, ExpW.Int, ModB);
   Result := DecFromTriple(ASign, BStr(BaseB), 0);
 end;
@@ -3306,16 +3629,19 @@ var
   end;
 
 begin
+  { False: the power cannot be written exactly with P digits }
   Result := False;
   X := WorkRep(Self_);
   XC := X.Int;
   XE := X.Exp;
+  { no zeros at the end, so that the tests below are simple }
   StripTens(XC, XE);
   Y := WorkRep(Other);
   YC := Y.Int;
   YE := Y.Exp;
   StripTens(YC, YE);
 
+  { the base is a power of ten }
   if BCmpI(XC, 1) = 0 then
   begin
     { xe *= yc; strip zeros of xe into ye }
@@ -3334,11 +3660,13 @@ begin
         only when the coefficient is 1 with exponent 0, which
         __pow__ handles before calling _power_exact }
     end;
+    { the exponent of the result would not be a whole number }
     if YE < 0 then
       Exit(False);
     ExponentB := BMul(XEB, Pow10(YE));
     if Y.Sign = 1 then
       ExponentB := BigNeg(ExponentB);
+    { zeros at the end, as an exact multiplication would give }
     if IsInteger(Other) and (Other.Sign = 0) then
     begin
       { zeros = min(exponent - ideal_exponent, p - 1) }
@@ -3356,6 +3684,7 @@ begin
     Exit(True);
   end;
 
+  { a negative exponent: x must be a power of 2 or of 5 }
   if Y.Sign = 1 then
   begin
     LastDigit := BToI(BMod(XC, BI(10)));
@@ -3364,25 +3693,32 @@ begin
       { xc & -xc != xc: xc is not a power of two }
       if BTrailingZeroBits(XC) <> BigBitLength(XC) - 1 then
         Exit(False);
+      { x is 2 to the power E }
       E := BI(BigBitLength(XC) - 1);
+      { 5^E would have more than P digits beyond this }
       EMax := P * 93 div 65;
       if YE >= Length(IntToStr(EMax)) then
         Exit(False);
+      { the exponent times y; it must be a whole number }
       E := DecimalLShiftExact(BMul(E, YC), YE, Ok1);
       XEB := DecimalLShiftExact(BMul(BI(XE), YC), YE, Ok2);
       if (not Ok1) or (not Ok2) then
         Exit(False);
       if BCmpI(E, EMax) > 0 then
         Exit(False);
+      { 1/2^E has the digits of 5^E }
       XC := BigPow(BI(5), UInt64(BToI(E)));
     end
     else if LastDigit = 5 then
     begin
+      { the power of 5 that x may be, guessed from its size }
       E := BI(BigBitLength(XC) * 28 div 65);
+      { x must divide a power of 5, so it is one itself }
       BigFloorDivMod(BigPow(BI(5), UInt64(BToI(E))), XC, Q, BRem);
       XC := Q;
       if not BIsZero(BRem) then
         Exit(False);
+      { make the guess exact }
       while True do
       begin
         BigFloorDivMod(XC, BI(5), Q, R);
@@ -3391,6 +3727,7 @@ begin
         XC := Q;
         E := BSub(E, BI(1));
       end;
+      { 2^E would have more than P digits beyond this }
       EMax := P * 10 div 3;
       if YE >= Length(IntToStr(EMax)) then
         Exit(False);
@@ -3400,8 +3737,10 @@ begin
         Exit(False);
       if BCmpI(E, EMax) > 0 then
         Exit(False);
+      { 1/5^E has the digits of 2^E }
       XC := BigPow(BI(2), UInt64(BToI(E)));
     end
+    { any other last digit has no end after the point }
     else
       Exit(False);
     if BCmpI(XC, 1) <= 0 then
@@ -3409,33 +3748,41 @@ begin
     if BIsZero(BMod(XC, BI(10))) then
       raise PyRaise('AssertionError', Self_.ToString);
     StrXC := BStr(XC);
+    { too many digits }
     if Length(StrXC) > P then
       Exit(False);
+    { the exponent of 1/x turns its sign }
     XE := -BToI(E) - BToI(XEB);
     Res := DecFromTriple(0, StrXC, XE);
     Exit(True);
   end;
 
   XCBits := 0;
+  { y as the fraction m/n }
   if YE >= 0 then
   begin
     M := BMul(YC, Pow10(YE));
     N := BI(1);
   end
+  { y has digits after the point }
   else
   begin
+    { the exponent times y cannot be a whole number }
     if (XE <> 0) and (BLen(BigAbs(BMul(YC, BI(XE)))) <= -YE) then
       Exit(False);
     XCBits := BigBitLength(XC);
+    { x is too small to be such a high power }
     if BLen(BMul(BigAbs(YC), BI(XCBits))) <= -YE then
       Exit(False);
     M := YC;
     N := Pow10(-YE);
+    { cancel the twos }
     while (not BIsOdd(M)) and (not BIsOdd(N)) do
     begin
       M := BigShr(M, 1);
       N := BigShr(N, 1);
     end;
+    { cancel the fives }
     while BIsZero(BMod(M, BI(5))) and BIsZero(BMod(N, BI(5))) do
     begin
       M := BFloorDiv(M, BI(5));
@@ -3443,17 +3790,22 @@ begin
     end;
   end;
 
+  { the n-th root of x must be exact }
   if BCmpI(N, 1) > 0 then
   begin
+    { x would have to be larger than 2^n }
     if BCmpI(N, XCBits) >= 0 then
       Exit(False);
     NI := BToI(N);
+    { the exponent must be a multiple of n }
     BigFloorDivMod(BI(XE), N, Q, Rem);
     if not BIsZero(Rem) then
       Exit(False);
     XE := BToI(Q);
     { a = 1 << -(-_nbits(xc) // n) }
+    { a first guess that is not too small }
     A := BigShl(BI(1), -FloorDivI(-BigBitLength(XC), NI));
+    { Newton's method for the n-th root }
     while True do
     begin
       Pw := BigPow(A, UInt64(NI - 1));
@@ -3463,14 +3815,17 @@ begin
       else
         A := BFloorDiv(BAdd(BMul(A, BI(NI - 1)), Q), BI(NI));
     end;
+    { not the n-th power of a whole number }
     if not (BigEqual(A, Q) and BIsZero(R)) then
       Exit(False);
     XC := A;
   end;
 
+  { the result would have more than P digits }
   if (BCmpI(XC, 1) > 0) and
     (BCmp(M, BFloorDiv(BI(P * 100), BI(Log10Lb(XC)))) > 0) then
     Exit(False);
+  { now raise the root to the power m }
   XC := BigPow(XC, UInt64(BToI(M)));
   XE := BToI(BMul(BI(XE), M));
   if BCmpI(XC, 1) <= 0 then
@@ -3480,6 +3835,7 @@ begin
   StrXC := BStr(XC);
   if Length(StrXC) > P then
     Exit(False);
+  { zeros at the end, as an exact multiplication would give }
   if IsInteger(Other) and (Other.Sign = 0) then
   begin
     IdealB := BMul(BI(Self_.Exponent), DecToBig(Other));
@@ -3502,18 +3858,23 @@ var
   Op: TWorkRep;
   Num, Den: string;
 begin
+  { the exponent of the first digit }
   Adj := D.Exponent + Length(D.Digits) - 1;
+  { 10 or more: the logarithm is at least Adj }
   if Adj >= 1 then
     Exit(Length(IntToStr(Adj)) - 1);
+  { less than 0.1 }
   if Adj <= -2 then
     Exit(Length(IntToStr(-1 - Adj)) - 1);
   Op := WorkRep(D);
+  { between 1 and 10: log10(x) is at least (1-1/x)/2.31 }
   if Adj = 0 then
   begin
     Num := BStr(BSub(Op.Int, Pow10(-Op.Exp)));
     Den := BStr(BMul(BI(231), Op.Int));
     Exit(Length(Num) - Length(Den) - Ord(Num < Den) + 2);
   end;
+  { between 0.1 and 1: log10(x) is at least (1-x)/2.31 }
   Num := BStr(BSub(Pow10(-Op.Exp), Op.Int));
   Result := Length(Num) + Op.Exp - Ord(Num < '231') - 1;
 end;
@@ -3525,18 +3886,23 @@ var
   Op: TWorkRep;
   Num, Den: string;
 begin
+  { the exponent of the first digit }
   Adj := D.Exponent + Length(D.Digits) - 1;
+  { 10 or more; 2.3 is a little less than log(10) }
   if Adj >= 1 then
     Exit(Length(IntToStr(Adj * 23 div 10)) - 1);
+  { less than 0.1 }
   if Adj <= -2 then
     Exit(Length(IntToStr((-1 - Adj) * 23 div 10)) - 1);
   Op := WorkRep(D);
+  { between 1 and 10: the logarithm is at least 1-1/x }
   if Adj = 0 then
   begin
     Num := BStr(BSub(Op.Int, Pow10(-Op.Exp)));
     Den := BStr(Op.Int);
     Exit(Length(Num) - Length(Den) - Ord(Num < Den));
   end;
+  { between 0.1 and 1: the logarithm is at least 1-x }
   Result := Op.Exp + Length(BStr(BSub(Pow10(-Op.Exp), Op.Int))) - 1;
 end;
 
@@ -3545,6 +3911,7 @@ function NotRoundingAmbiguous(const Coeff: TBigNum; P: Int64): Boolean;
 var
   L: Int64;
 begin
+  { the digits behind the wanted ones, less one }
   L := BLen(Coeff) - P - 1;
   if L < 0 then
     { 10 ** negative is a float in Python; coeff % (5 * 0.1**k) is
@@ -3568,6 +3935,7 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans(Self, Other, True, Ctx, Ans) then
     Exit(Ans);
+  { anything but zero to the power 0 is 1 }
   if not DecIsTrue(Other) then
   begin
     if not DecIsTrue(Self) then
@@ -3577,18 +3945,22 @@ begin
   end;
   S := Self;
   ResultSign := 0;
+  { work with the positive base and remember the sign }
   if S.Sign = 1 then
   begin
+    { an odd power keeps the sign }
     if IsInteger(Other) then
     begin
       if not IsEven(Other) then
         ResultSign := 1;
     end
+    { a negative base needs a whole exponent }
     else if DecIsTrue(S) then
       Exit(Ctx.RaiseError(condInvalidOperation,
         'x ** y with x negative and y not an integer'));
     S := S.CopyNegate;
   end;
+  { zero to a positive or a negative power }
   if not DecIsTrue(S) then
   begin
     if Other.Sign = 0 then
@@ -3596,6 +3968,7 @@ begin
     else
       Exit(DecInfinity(ResultSign));
   end;
+  { infinity to a positive or a negative power }
   if S.IsInfinityCode <> 0 then
   begin
     if Other.Sign = 0 then
@@ -3603,12 +3976,15 @@ begin
     else
       Exit(DecFromTriple(ResultSign, '0', 0));
   end;
+  { 1 or -1: only the exponent of the result has to be found }
   if S.Cmp(DecOne) = 0 then
   begin
     if IsInteger(Other) then
     begin
       if Other.Sign = 1 then
+        { 1 to a negative power has the exponent 0 }
         Multiplier := 0
+      { a large power gives as many zeros as the context allows }
       else if Other.Cmp(Decimal(Ctx.Prec)) > 0 then
         Multiplier := Ctx.Prec
       else
@@ -3620,6 +3996,7 @@ begin
         Ctx.RaiseError(condRounded);
       end;
     end
+    { not a whole exponent: counts as rounded }
     else
     begin
       Ctx.RaiseError(condInexact);
@@ -3629,6 +4006,7 @@ begin
     Exit(DecFromTriple(ResultSign, '1' + StrRep('0', -AExp), AExp));
   end;
   SelfAdj := DecAdjusted(S);
+  { x to the power of infinity: only the size of x counts }
   if Other.IsInfinityCode <> 0 then
   begin
     if (Other.Sign = 0) = (SelfAdj < 0) then
@@ -3638,18 +4016,23 @@ begin
   end;
   HaveAns := False;
   Exact := False;
+  { a lower limit for the size of the logarithm of the result }
   Bound := Log10ExpBound(S) + DecAdjusted(Other);
+  { the result is larger than 1 }
   if (SelfAdj >= 0) = (Other.Sign = 0) then
   begin
+    { sure to overflow, so any number that is too large will do }
     if Bound >= Length(IntToStr(Ctx.Emax)) then
     begin
       Ans := DecFromTriple(ResultSign, '1', Ctx.Emax + 1);
       HaveAns := True;
     end;
   end
+  { the result is smaller than 1 }
   else
   begin
     LEtiny := Ctx.Etiny;
+    { sure to underflow, so any number that is too small will do }
     if Bound >= Length(IntToStr(-LEtiny)) then
     begin
       Ans := DecFromTriple(ResultSign, '1', LEtiny - 1);
@@ -3658,6 +4041,7 @@ begin
   end;
   if not HaveAns then
   begin
+    { an exact result, with one more digit than the context has }
     if PowerExact(S, Other, Ctx.Prec + 1, Ans) then
     begin
       if ResultSign = 1 then
@@ -3666,6 +4050,7 @@ begin
       HaveAns := True;
     end;
   end;
+  { the usual way: exp(y * log(x)) with some extra digits }
   if not HaveAns then
   begin
     P := Ctx.Prec;
@@ -3677,6 +4062,7 @@ begin
       YC := BigNeg(YC);
     Extra := 3;
     while True do
+    { three more digits until the rounding is certain }
     begin
       DPower(XC, X.Exp, YC, Y.Exp, P + Extra, Coeff, OutExp);
       if NotRoundingAmbiguous(Coeff, P) then
@@ -3685,24 +4071,29 @@ begin
     end;
     Ans := DecFromTriple(ResultSign, BStr(Coeff), OutExp);
   end;
+  { an exact result of a broken power still counts as not exact }
   if Exact and not IsInteger(Other) then
   begin
+    { append zeros so that rounding signals }
     if Length(Ans.Digits) <= Ctx.Prec then
     begin
       ExpDiff := Ctx.Prec + 1 - Length(Ans.Digits);
       Ans := DecFromTriple(Ans.Sign, Ans.Digits + StrRep('0', ExpDiff),
         Ans.Exponent - ExpDiff);
     end;
+    { round in a copy of the context, which shows what happens }
     NewCtx := Ctx.Copy;
     try
       NewCtx.ClearFlags;
       NewCtx.Traps := [];
       NewAns := Fix(Ans, NewCtx);
       Ans := NewAns;
+      { now raise the flags in the order that Python uses }
       NewCtx.RaiseError(condInexact);
       if sigSubnormal in NewCtx.Flags then
         NewCtx.RaiseError(condUnderflow);
       if sigOverflow in NewCtx.Flags then
+        { Overflow needs the sign, so it is raised by itself }
         Ctx.RaiseErrorSign(condOverflow, 'above Emax', Ans.Sign);
       for Sg in [sigUnderflow, sigSubnormal, sigInexact, sigRounded,
         sigClamped] do
@@ -3726,17 +4117,21 @@ begin
   if Kind <> dkFinite then
     if CheckNans1(Self, Ctx, Ans) then
       Exit(Ans);
+  { first the rounding, then the zeros }
   Dup := Fix(Self, Ctx);
   if Dup.IsInfinityCode <> 0 then
     Exit(Dup);
+  { a zero always gets the exponent 0 }
   if not DecIsTrue(Dup) then
     Exit(DecFromTriple(Dup.Sign, '0', 0));
+  { the largest exponent allowed }
   if Ctx.Clamp <> 0 then
     ExpMax := Ctx.Etop
   else
     ExpMax := Ctx.Emax;
   AEnd := Length(Dup.Digits);
   AExp := Dup.Exponent;
+  { take away zeros at the end }
   while (Dup.Digits[AEnd] = '0') and (AExp < ExpMax) do
   begin
     Inc(AExp);
@@ -3755,6 +4150,7 @@ begin
   begin
     if CheckNans(Self_, AExp, True, Ctx, Ans) then
       Exit(Ans);
+    { quantize works with two infinities or with none }
     if (AExp.IsInfinityCode <> 0) or (Self_.IsInfinityCode <> 0) then
     begin
       if (AExp.IsInfinityCode <> 0) and (Self_.IsInfinityCode <> 0) then
@@ -3762,19 +4158,24 @@ begin
       Exit(Ctx.RaiseError(condInvalidOperation, 'quantize with one INF'));
     end;
   end;
+  { the exponent of the pattern must lie within the limits }
   if not ((Ctx.Etiny <= AExp.Exponent) and (AExp.Exponent <= Ctx.Emax)) then
     Exit(Ctx.RaiseError(condInvalidOperation,
       'target exponent out of bounds in quantize'));
+  { a zero only takes over the exponent }
   if not DecIsTrue(Self_) then
     Exit(Fix(DecFromTriple(Self_.Sign, '0', AExp.Exponent), Ctx));
   SelfAdjusted := DecAdjusted(Self_);
+  { the limits are checked before the work is done }
   if SelfAdjusted > Ctx.Emax then
     Exit(Ctx.RaiseError(condInvalidOperation,
       'exponent of quantize result too large for current context'));
   if SelfAdjusted - AExp.Exponent + 1 > Ctx.Prec then
     Exit(Ctx.RaiseError(condInvalidOperation,
       'quantize result has too many digits for current context'));
+  { the rounding itself }
   Ans := Rescale(Self_, AExp.Exponent, Mode);
+  { rounding may have made the number longer }
   if DecAdjusted(Ans) > Ctx.Emax then
     Exit(Ctx.RaiseError(condInvalidOperation,
       'exponent of quantize result too large for current context'));
@@ -3783,6 +4184,7 @@ begin
       'quantize result has too many digits for current context'));
   if DecIsTrue(Ans) and (DecAdjusted(Ans) < Ctx.Emin) then
     Ctx.RaiseError(condSubnormal);
+  { digits were cut off, maybe only zeros }
   if Ans.Exponent > Self_.Exponent then
   begin
     if Ans.Cmp(Self_) <> 0 then
@@ -3808,6 +4210,7 @@ end;
 function TDecimal.SameQuantum(const Other: TDecimal): Boolean;
 begin
   if (Kind <> dkFinite) or (Other.Kind <> dkFinite) then
+    { two NaNs, or two infinities }
     Exit((IsNaN and Other.IsNaN) or (IsInfinite and Other.IsInfinite));
   Result := Exponent = Other.Exponent;
 end;
@@ -3823,14 +4226,17 @@ begin
       Exit(Ans);
     Exit(D);
   end;
+  { a whole number already }
   if D.Exponent >= 0 then
     Exit(D);
   if not DecIsTrue(D) then
     Exit(DecFromTriple(D.Sign, '0', 0));
   Ctx := Ctx0(Ctx);
+  { the rounding of the context, unless one was given }
   if not HasMode then
     Mode := Ctx.Rounding;
   Ans := Rescale(D, 0, Mode);
+  { differs from ToIntegralValue: the signals }
   if Ans.Cmp(D) <> 0 then
     Ctx.RaiseError(condInexact);
   Ctx.RaiseError(condRounded);
@@ -3854,6 +4260,7 @@ var
   Ans: TDecimal;
 begin
   Ctx := Ctx0(Ctx);
+  { the rounding of the context, unless one was given }
   if not HasMode then
     Mode := Ctx.Rounding;
   if D.Kind <> dkFinite then
@@ -3864,6 +4271,7 @@ begin
   end;
   if D.Exponent >= 0 then
     Result := D
+  { no signals here, even if digits are lost }
   else
     Result := Rescale(D, 0, Mode);
 end;
@@ -3889,6 +4297,7 @@ function FixHalfEven(const Ans: TDecimal; Ctx: TDecimalContext): TDecimal;
 var
   Saved: TDecimalRounding;
 begin
+  { the context is changed for a moment, so the flags land in it }
   Saved := Ctx.Rounding;
   Ctx.Rounding := ROUND_HALF_EVEN;
   try
@@ -3914,13 +4323,16 @@ begin
     if (IsInfinityCode <> 0) and (Sign = 0) then
       Exit(Self);
   end;
+  { the root of zero, with half the exponent }
   if not DecIsTrue(Self) then
     Exit(Fix(DecFromTriple(Sign, '0', FloorDivI(Exponent, 2)), Ctx));
   if Sign = 1 then
     Exit(Ctx.RaiseError(condInvalidOperation, 'sqrt(-x), x > 0'));
+  { one digit more than wanted, for the rounding }
   Prec := Ctx.Prec + 1;
   Op := WorkRep(Self);
   E := FloorDivI(Op.Exp, 2);
+  { the exponent must be even, so that it can be halved }
   if (Op.Exp and 1) <> 0 then
   begin
     C := BMul(Op.Int, BI(10));
@@ -3931,21 +4343,26 @@ begin
     C := Op.Int;
     L := (Length(Digits) + 1) shr 1;
   end;
+  { so many places are missing or left over in the root }
   AShift := Prec - L;
+  { each digit of the root needs two digits of the number }
   if AShift >= 0 then
   begin
     C := BMul(C, Pow10(2 * AShift));
     Exact := True;
   end
   else
+  { too many digits: remember whether something was lost }
   begin
     BigFloorDivMod(C, Pow10(-2 * AShift), Q, Remainder);
     C := Q;
     Exact := BIsZero(Remainder);
   end;
   E := E - AShift;
+  { larger than the root, so the steps go down }
   N := Pow10(Prec);
   while True do
+  { Newton's method for whole numbers }
   begin
     Q := BFloorDiv(C, N);
     if BCmp(N, Q) <= 0 then
@@ -3953,7 +4370,9 @@ begin
     else
       N := BigShr(BAdd(N, Q), 1);
   end;
+  { the root is exact if its square gives the number back }
   Exact := Exact and BigEqual(BMul(N, N), C);
+  { use the natural exponent }
   if Exact then
   begin
     if AShift >= 0 then
@@ -3962,6 +4381,7 @@ begin
       N := BMul(N, Pow10(-AShift));
     E := E + AShift;
   end
+  { make sure that rounding sees that something is left }
   else if BIsZero(BMod(N, BI(5))) then
     N := BAdd(N, BI(1));
   Ans := DecFromTriple(0, BStr(N), E);
@@ -3973,6 +4393,7 @@ var
   T: TDecimal;
 begin
   T := A.CompareTotal(B);
+  { turns -1, 0 and 1 back into a number }
   if T.Digits = '0' then
     Result := 0
   else if T.Sign = 1 then
@@ -3995,10 +4416,12 @@ begin
     if (SN <> 0) or (ON_ <> 0) then
     begin
       Result := True;
+      { a single quiet NaN loses against a number }
       if (ON_ = 1) and (SN = 0) then
         Ans := Fix(A, Ctx)
       else if (SN = 1) and (ON_ = 0) then
         Ans := Fix(B, Ctx)
+      { a signalling one, or two of them }
       else
         CheckNans(A, B, True, Ctx, Ans);
     end;
@@ -4014,6 +4437,7 @@ begin
   if MaxMinNaNs(Self, Other, Ctx, Ans) then
     Exit(Ans);
   C := Cmp(Other);
+  { equal numbers, such as 1 and 1.0, are told apart as well }
   if C = 0 then
     C := CompareTotalInt(Self, Other);
   if C = -1 then
@@ -4032,6 +4456,7 @@ begin
   if MaxMinNaNs(Self, Other, Ctx, Ans) then
     Exit(Ans);
   C := Cmp(Other);
+  { equal numbers, such as 1 and 1.0, are told apart as well }
   if C = 0 then
     C := CompareTotalInt(Self, Other);
   if C = -1 then
@@ -4050,6 +4475,7 @@ begin
   Ctx := Ctx0(Ctx);
   if MaxMinNaNs(Self, Other, Ctx, Ans) then
     Exit(Ans);
+  { the sizes without the signs }
   C := CopyAbs.Cmp(Other.CopyAbs);
   if C = 0 then
     C := CompareTotalInt(Self, Other);
@@ -4069,6 +4495,7 @@ begin
   Ctx := Ctx0(Ctx);
   if MaxMinNaNs(Self, Other, Ctx, Ans) then
     Exit(Ans);
+  { the sizes without the signs }
   C := CopyAbs.Cmp(Other.CopyAbs);
   if C = 0 then
     C := CompareTotalInt(Self, Other);
@@ -4096,6 +4523,7 @@ end;
 
 function TDecimal.CopyNegate: TDecimal;
 begin
+  { no rounding and no signals, not even for a NaN }
   if Sign <> 0 then
     Result := DecFromTriple(0, Digits, Exponent, Kind)
   else
@@ -4117,6 +4545,7 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans1(Self, Ctx, Ans) then
     Exit(Ans);
+  { the simple cases first }
   if IsInfinityCode = -1 then
     Exit(DecZero);
   if not DecIsTrue(Self) then
@@ -4125,13 +4554,17 @@ begin
     Exit(Self);
   P := Ctx.Prec;
   Adj := DecAdjusted(Self);
+  { sure to overflow }
   if (Sign = 0) and (Adj > BLen(BMul(BAdd(BI(Ctx.Emax), BI(1)), BI(3)))) then
     Ans := DecFromTriple(0, '1', Ctx.Emax + 1)
+  { sure to underflow }
   else if (Sign = 1) and
     (Adj > BLen(BMul(BAdd(BI(-Ctx.Etiny), BI(1)), BI(3)))) then
     Ans := DecFromTriple(0, '1', Ctx.Etiny - 1)
+  { so close to 1 that only the rounding matters }
   else if (Sign = 0) and (Adj < -P) then
     Ans := DecFromTriple(0, '1' + StrRep('0', P - 1) + '1', -P)
+  { the same from below }
   else if (Sign = 1) and (Adj < -P - 1) then
     Ans := DecFromTriple(0, StrRep('9', P + 1), -P - 1)
   else
@@ -4141,6 +4574,7 @@ begin
     if Op.Sign = 1 then
       C := BigNeg(C);
     Extra := 3;
+    { three more digits until the rounding is certain }
     while True do
     begin
       DExp(C, Op.Exp, P + Extra, Coeff, OutExp);
@@ -4154,6 +4588,7 @@ begin
 end;
 
 function TDecimal.IsCanonical: Boolean;
+{ every Decimal is written in just one way }
 begin
   Result := True;
 end;
@@ -4177,6 +4612,7 @@ function TDecimal.IsNormal(Ctx: TDecimalContext): Boolean;
 begin
   if (Kind <> dkFinite) or not DecIsTrue(Self) then
     Exit(False);
+  { at least as large as the smallest normal number }
   Result := Ctx0(Ctx).Emin <= DecAdjusted(Self);
 end;
 
@@ -4199,6 +4635,7 @@ function TDecimal.IsSubnormal(Ctx: TDecimalContext): Boolean;
 begin
   if (Kind <> dkFinite) or not DecIsTrue(Self) then
     Exit(False);
+  { smaller than the smallest normal number }
   Result := DecAdjusted(Self) < Ctx0(Ctx).Emin;
 end;
 
@@ -4217,6 +4654,7 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans1(Self, Ctx, Ans) then
     Exit(Ans);
+  { the simple cases first }
   if not DecIsTrue(Self) then
     Exit(DecInfinity(1));
   if IsInfinityCode = 1 then
@@ -4227,7 +4665,9 @@ begin
     Exit(Ctx.RaiseError(condInvalidOperation, 'ln of a negative value'));
   Op := WorkRep(Self);
   P := Ctx.Prec;
+  { so many places give a few digits more than wanted }
   Places := P - LnExpBound(Self) + 2;
+  { three more places until the rounding is certain }
   while True do
   begin
     Coeff := DLog(Op.Int, Op.Exp, Places);
@@ -4249,12 +4689,14 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans1(Self, Ctx, Ans) then
     Exit(Ans);
+  { the simple cases first }
   if not DecIsTrue(Self) then
     Exit(DecInfinity(1));
   if IsInfinityCode = 1 then
     Exit(DecInfinity(0));
   if Sign = 1 then
     Exit(Ctx.RaiseError(condInvalidOperation, 'log10 of a negative value'));
+  { a power of ten has a whole logarithm }
   if (Digits[1] = '1') and (SliceFrom(Digits, 1) =
     StrRep('0', Length(Digits) - 1)) then
     Ans := Decimal(Exponent + Length(Digits) - 1)
@@ -4262,7 +4704,9 @@ begin
   begin
     Op := WorkRep(Self);
     P := Ctx.Prec;
+    { so many places give a few digits more than wanted }
     Places := P - Log10ExpBound(Self) + 2;
+    { three more places until the rounding is certain }
     while True do
     begin
       Coeff := DLog10(Op.Int, Op.Exp, Places);
@@ -4283,13 +4727,16 @@ begin
   if CheckNans1(Self, Ctx, Ans) then
     Exit(Ans);
   Ctx := Ctx0(Ctx);
+  { the size of infinity is infinity }
   if IsInfinityCode <> 0 then
     Exit(DecInfinity(0));
+  { zero has no first digit }
   if not DecIsTrue(Self) then
     Exit(Ctx.RaiseErrorSign(condDivisionByZero, 'logb(0)', 1));
   Result := Fix(Decimal(DecAdjusted(Self)), Ctx);
 end;
 
+{ a row of the digits 0 and 1, without sign and exponent }
 function IsLogical(const D: TDecimal): Boolean;
 var
   I: Integer;
@@ -4306,6 +4753,7 @@ procedure FillLogical(Ctx: TDecimalContext; var OpA, OpB: string);
 var
   Dif: Int64;
 begin
+  { zeros in front, or only the last digits }
   Dif := Ctx.Prec - Length(OpA);
   if Dif > 0 then
     OpA := StrRep('0', Dif) + OpA
@@ -4331,6 +4779,7 @@ begin
   OpB := B.Digits;
   FillLogical(Ctx, OpA, OpB);
   SetLength(Res, Length(OpA));
+  { each digit on its own }
   for I := 1 to Length(OpA) do
   begin
     X := Ord(OpA[I]) - Ord('0');
@@ -4343,6 +4792,7 @@ begin
     end;
     Res[I] := Chr(Ord('0') + Z);
   end;
+  { no zeros in front }
   Res := LStrip0(Res);
   if Res = '' then
     Res := '0';
@@ -4358,6 +4808,7 @@ end;
 function TDecimal.LogicalInvert(Ctx: TDecimalContext): TDecimal;
 begin
   Ctx := Ctx0(Ctx);
+  { the opposite of each digit }
   Result := LogicalOp(Self, DecFromTriple(0, StrRep('1', Ctx.Prec), 0), Ctx,
     '^');
 end;
@@ -4382,17 +4833,21 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans1(Self, Ctx, Ans) then
     Exit(Ans);
+  { nothing lies below minus infinity }
   if IsInfinityCode = -1 then
     Exit(DecInfinity(1));
+  { the largest finite number }
   if IsInfinityCode = 1 then
     Exit(DecFromTriple(0, StrRep('9', Ctx.Prec), Ctx.Etop));
   C := Ctx.Copy;
   try
+    { rounding down gives the next number unless it was exact }
     C.Rounding := ROUND_FLOOR;
     C.IgnoredFlags := C.IgnoredFlags + AllSignals;
     NewSelf := Fix(Self, C);
     if NewSelf.Cmp(Self) <> 0 then
       Exit(NewSelf);
+    { subtract less than the smallest step, then round down }
     Result := Sub(DecFromTriple(0, '1', C.Etiny - 1), C);
   finally
     C.Free;
@@ -4407,17 +4862,21 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans1(Self, Ctx, Ans) then
     Exit(Ans);
+  { nothing lies above infinity }
   if IsInfinityCode = 1 then
     Exit(DecInfinity(0));
+  { the most negative finite number }
   if IsInfinityCode = -1 then
     Exit(DecFromTriple(1, StrRep('9', Ctx.Prec), Ctx.Etop));
   C := Ctx.Copy;
   try
+    { rounding up gives the next number unless it was exact }
     C.Rounding := ROUND_CEILING;
     C.IgnoredFlags := C.IgnoredFlags + AllSignals;
     NewSelf := Fix(Self, C);
     if NewSelf.Cmp(Self) <> 0 then
       Exit(NewSelf);
+    { add less than the smallest step, then round up }
     Result := Add(DecFromTriple(0, '1', C.Etiny - 1), C);
   finally
     C.Free;
@@ -4434,12 +4893,14 @@ begin
   if CheckNans(Self, Other, True, Ctx, Ans) then
     Exit(Ans);
   Comparison := Cmp(Other);
+  { equal already: only the sign is taken over }
   if Comparison = 0 then
     Exit(CopySign(Other));
   if Comparison = -1 then
     Ans := NextPlus(Ctx)
   else
     Ans := NextMinus(Ctx);
+  { the signals that the two functions left out }
   if Ans.IsInfinityCode <> 0 then
   begin
     Ctx.RaiseErrorSign(condOverflow, 'Infinite result from next_toward',
@@ -4447,6 +4908,7 @@ begin
     Ctx.RaiseError(condInexact);
     Ctx.RaiseError(condRounded);
   end
+  { the result lies in the range of the subnormal numbers }
   else if DecAdjusted(Ans) < Ctx.Emin then
   begin
     Ctx.RaiseError(condUnderflow);
@@ -4467,6 +4929,7 @@ begin
     Exit('sNaN');
   if IsQNaN then
     Exit('NaN');
+  { the names are those of the standard }
   Inf := IsInfinityCode;
   if Inf = 1 then
     Exit('+Infinity');
@@ -4501,18 +4964,22 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans(Self, Other, True, Ctx, Ans) then
     Exit(Ans);
+  { the second number must be a whole one with exponent 0 }
   if (Other.Kind <> dkFinite) or (Other.Exponent <> 0) then
     Exit(Ctx.RaiseError(condInvalidOperation));
+  { and not go beyond the precision }
   if not DecIntInRange(Other, -Ctx.Prec, Ctx.Prec, ToRot) then
     Exit(Ctx.RaiseError(condInvalidOperation));
   if IsInfinityCode <> 0 then
     Exit(Self);
   RotDig := Digits;
+  { exactly as many digits as the context has }
   ToPad := Ctx.Prec - Length(RotDig);
   if ToPad > 0 then
     RotDig := StrRep('0', ToPad) + RotDig
   else if ToPad < 0 then
     RotDig := SliceFrom(RotDig, -ToPad);
+  { the digits leave on one side and come in at the other }
   Rotated := SliceFrom(RotDig, ToRot) + SliceTo(RotDig, ToRot);
   Rotated := LStrip0(Rotated);
   if Rotated = '' then
@@ -4529,14 +4996,17 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans(Self, Other, True, Ctx, Ans) then
     Exit(Ans);
+  { the second number must be a whole one with exponent 0 }
   if (Other.Kind <> dkFinite) or (Other.Exponent <> 0) then
     Exit(Ctx.RaiseError(condInvalidOperation));
+  { a wide range, but not without end }
   LimInf := -2 * (Ctx.Emax + Ctx.Prec);
   LimSup := 2 * (Ctx.Emax + Ctx.Prec);
   if not DecIntInRange(Other, LimInf, LimSup, V) then
     Exit(Ctx.RaiseError(condInvalidOperation));
   if IsInfinityCode <> 0 then
     Exit(Self);
+  { only the exponent changes }
   Result := Fix(DecFromTriple(Sign, Digits, Exponent + V), Ctx);
 end;
 
@@ -4550,6 +5020,7 @@ begin
   Ctx := Ctx0(Ctx);
   if CheckNans(Self, Other, True, Ctx, Ans) then
     Exit(Ans);
+  { the second number must be a whole one with exponent 0 }
   if (Other.Kind <> dkFinite) or (Other.Exponent <> 0) then
     Exit(Ctx.RaiseError(condInvalidOperation));
   if not DecIntInRange(Other, -Ctx.Prec, Ctx.Prec, ToRot) then
@@ -4557,13 +5028,16 @@ begin
   if IsInfinityCode <> 0 then
     Exit(Self);
   RotDig := Digits;
+  { exactly as many digits as the context has }
   ToPad := Ctx.Prec - Length(RotDig);
   if ToPad > 0 then
     RotDig := StrRep('0', ToPad) + RotDig
   else if ToPad < 0 then
     RotDig := SliceFrom(RotDig, -ToPad);
+  { to the right: digits are lost at the end }
   if ToRot < 0 then
     Shifted := SliceTo(RotDig, ToRot)
+  { to the left: zeros come in, digits are lost in front }
   else
   begin
     Shifted := RotDig + StrRep('0', ToRot);
@@ -4596,6 +5070,7 @@ type
     DecimalPoint: string;
   end;
 
+{ the first byte tells how long a UTF-8 character is }
 function Utf8CharLen(C: Char): Integer;
 begin
   case Ord(C) of
@@ -4654,7 +5129,9 @@ begin
   HasAlign := False;
   if N > 0 then
   begin
+    { the fill character may take more than one byte }
     L := Utf8CharLen(S[1]);
+    { a fill character counts only with an alignment after it }
     if (L + 1 <= N) and (S[L + 1] in ['<', '>', '=', '^']) then
     begin
       Result.Fill := System.Copy(S, 1, L);
@@ -4663,6 +5140,7 @@ begin
       HasAlign := True;
       P := L + 2;
     end
+    { an alignment alone }
     else if S[1] in ['<', '>', '=', '^'] then
     begin
       Result.Align := S[1];
@@ -4676,12 +5154,15 @@ begin
     Result.SignCh := S[P];
     Inc(P);
   end;
+  { z: no minus sign in front of a zero }
   Result.NoNeg0 := (P <= N) and (S[P] = 'z');
   if Result.NoNeg0 then
     Inc(P);
+  { #: always show the point }
   Result.Alt := (P <= N) and (S[P] = '#');
   if Result.Alt then
     Inc(P);
+  { 0: fill with zeros after the sign }
   Result.ZeroPad := (P <= N) and (S[P] = '0');
   if Result.ZeroPad then
     Inc(P);
@@ -4702,6 +5183,7 @@ begin
   Result.Precision := 0;
   if (P <= N) and (S[P] = '.') then
   begin
+    { a zero must stand alone }
     if (P + 1 <= N) and (S[P + 1] = '0') then
     begin
       Result.HasPrecision := True;
@@ -4723,17 +5205,20 @@ begin
     else
       Fail;
   end;
+  { the last letter tells the kind of number }
   Result.TypeCh := #0;
   if (P <= N) and (S[P] in ['e', 'E', 'f', 'F', 'g', 'G', 'n', '%']) then
   begin
     Result.TypeCh := S[P];
     Inc(P);
   end;
+  { something is left that has no meaning }
   if P <= N then
     Fail;
 
   if Result.ZeroPad then
   begin
+    { a zero in front stands for a fill and an alignment by itself }
     if HasFill then
       raise PyRaise('ValueError', 'Fill character conflicts with ''0'' in ' +
         'format specifier: ' + FormatSpec);
@@ -4741,15 +5226,18 @@ begin
       raise PyRaise('ValueError', 'Alignment conflicts with ''0'' in ' +
         'format specifier: ' + FormatSpec);
   end;
+  { the defaults }
   if not HasFill then
     Result.Fill := ' ';
   if not HasAlign then
     Result.Align := '>';
   if Result.SignCh = #0 then
     Result.SignCh := '-';
+  { at least one digit in total }
   if Result.HasPrecision and (Result.Precision = 0) then
     if (Result.TypeCh = #0) or (Result.TypeCh in ['g', 'G', 'n']) then
       Result.Precision := 1;
+  { n takes its signs from the locale }
   if Result.TypeCh = 'n' then
   begin
     Result.TypeCh := 'g';
@@ -4760,6 +5248,7 @@ begin
     Result.Grouping := System.Copy(Conv.Grouping, 0, Length(Conv.Grouping));
     Result.DecimalPoint := Conv.DecimalPoint;
   end
+  { groups of three, without end }
   else
   begin
     if HasThousands then
@@ -4781,6 +5270,7 @@ var
   PadLen, Half: Int64;
   I, Cut: Integer;
 begin
+  { counted in characters, not in bytes }
   PadLen := Spec.MinimumWidth - CpLen(ASign) - CpLen(Body);
   Padding := StrTimes(Spec.Fill, PadLen);
   case Spec.Align of
@@ -4829,11 +5319,13 @@ begin
   Infinite := False;
   if NG = 0 then
     NG := 0
+  { a 0 at the end: the group before it is repeated }
   else if (Spec.Grouping[NG - 1] = 0) and (NG >= 2) then
   begin
     Infinite := True;
     NG := NG - 1;
   end
+  { the C library's sign for "no more groups" }
   else if Spec.Grouping[NG - 1] = CHAR_MAX then
     NG := NG - 1
   else
@@ -4843,6 +5335,7 @@ begin
   Idx := 0;
   while True do
   begin
+    { the lengths of the groups from the right }
     if Idx < NG then
     begin
       G := Spec.Grouping[Idx];
@@ -4860,23 +5353,28 @@ begin
     Inc(Idx);
     if G <= 0 then
       raise PyRaise('ValueError', 'group length should be positive');
+    { as long as the group, but no longer than what is left }
     L := IMin(IMax(IMax(Length(Digits), MinWidth), 1), G);
     AddGroup(L);
     Digits := SliceTo(Digits, -L);
     Dec(MinWidth, L);
+    { all digits are used and the width is reached }
     if (Digits = '') and (MinWidth <= 0) then
     begin
       Broke := True;
       Break;
     end;
+    { the separator takes one place of the width }
     Dec(MinWidth, CpLen(Sep));
   end;
+  { the rest is one long group }
   if not Broke then
   begin
     L := IMax(IMax(Length(Digits), MinWidth), 1);
     AddGroup(L);
   end;
   Result := '';
+  { the groups were collected from right to left }
   for G := High(Groups) downto 0 do
   begin
     Result := Result + Groups[G];
@@ -4890,6 +5388,7 @@ function FormatSign(IsNegative: Boolean; const Spec: TFormatSpec): string;
 begin
   if IsNegative then
     Result := '-'
+  { a plus or a space only if it was asked for }
   else if Spec.SignCh in [' ', '+'] then
     Result := Spec.SignCh
   else
@@ -4904,8 +5403,10 @@ var
   MinWidth: Int64;
 begin
   ASign := FormatSign(IsNegative, Spec);
+  { the point belongs to the fraction }
   if (FracPart <> '') or Spec.Alt then
     FracPart := Spec.DecimalPoint + FracPart;
+  { the exponent always has a sign }
   if (AExp <> 0) or (Spec.TypeCh in ['e', 'E']) then
   begin
     case Spec.TypeCh of
@@ -4920,6 +5421,7 @@ begin
   end;
   if Spec.TypeCh = '%' then
     FracPart := FracPart + '%';
+  { how much is left for the digits in front of the point }
   if Spec.ZeroPad then
     MinWidth := Spec.MinimumWidth - CpLen(FracPart) - CpLen(ASign)
   else
@@ -4931,6 +5433,7 @@ end;
 function TDecimal.Format(const Spec: string; Ctx: TDecimalContext): string;
 begin
   Result := Format(Spec, Ctx, CLocaleConv);
+{ the plain format, without a locale }
 end;
 
 function TDecimal.Format(const Spec: string; Ctx: TDecimalContext;
@@ -4945,6 +5448,7 @@ var
 begin
   Ctx := Ctx0(Ctx);
   FS := ParseFormatSpecifier(Spec, Conv);
+  { infinity and NaN are only aligned }
   if Kind <> dkFinite then
   begin
     ASign := FormatSign(Sign <> 0, FS);
@@ -4953,14 +5457,17 @@ begin
       Body := Body + '%';
     Exit(FormatAlign(ASign, Body, FS));
   end;
+  { no letter means g, in the case that the context has }
   if FS.TypeCh = #0 then
   begin
     if Ctx.Capitals <> 0 then FS.TypeCh := 'G' else FS.TypeCh := 'g';
   end;
   S := Self;
+  { a percentage is 100 times larger }
   if FS.TypeCh = '%' then
     S := DecFromTriple(S.Sign, S.Digits, S.Exponent + 2);
   Mode := Ctx.Rounding;
+  { round first; each kind counts the places in its own way }
   if FS.HasPrecision then
   begin
     if FS.TypeCh in ['e', 'E'] then
@@ -4970,13 +5477,16 @@ begin
     else if (FS.TypeCh in ['g', 'G']) and (Length(S.Digits) > FS.Precision) then
       S := RoundPlaces(S, FS.Precision, Mode);
   end;
+  { the zeros of a zero are not shown }
   if (not DecIsTrue(S)) and (S.Exponent > 0) and (FS.TypeCh in ['f', 'F', '%']) then
     S := Rescale(S, 0, Mode);
+  { a zero loses its minus sign with z }
   if (not DecIsTrue(S)) and FS.NoNeg0 and (S.Sign <> 0) then
     AdjustedSign := 0
   else
     AdjustedSign := S.Sign;
   LeftDigits := S.Exponent + Length(S.Digits);
+  { one digit in front of the point }
   if FS.TypeCh in ['e', 'E'] then
   begin
     if (not DecIsTrue(S)) and FS.HasPrecision then
@@ -4984,8 +5494,10 @@ begin
     else
       DotPlace := 1;
   end
+  { no exponent }
   else if FS.TypeCh in ['f', 'F', '%'] then
     DotPlace := LeftDigits
+  { g: the same rule as for str() }
   else
   begin
     if (S.Exponent <= 0) and (LeftDigits > -6) then
@@ -4993,17 +5505,20 @@ begin
     else
       DotPlace := 1;
   end;
+  { the point lies in front of all digits }
   if DotPlace < 0 then
   begin
     IntPart := '0';
     FracPart := StrRep('0', -DotPlace) + S.Digits;
   end
+  { the point lies behind all digits }
   else if DotPlace > Length(S.Digits) then
   begin
     IntPart := S.Digits + StrRep('0', DotPlace - Length(S.Digits));
     FracPart := '';
   end
   else
+  { the point lies between the digits }
   begin
     IntPart := SliceTo(S.Digits, DotPlace);
     if IntPart = '' then
@@ -5096,12 +5611,15 @@ function TDecimalContext.CreateDecimal(const S: string): TDecimal;
 var
   D: TDecimal;
 begin
+  { stricter than Decimal(): no spaces and no underscores }
   if (S <> PyStrip(S)) or (System.Pos('_', S) > 0) then
     Exit(RaiseError(condConversionSyntax,
       'trailing or leading whitespace and underscores are not permitted.'));
   D := Decimal(S, Self);
+  { the payload must fit into the context }
   if (D.IsNaNCode <> 0) and (Length(D.Digits) > FPrec - FClamp) then
     Exit(RaiseError(condConversionSyntax, 'diagnostic info too long in NaN'));
+  { differs from Decimal(): the result is rounded }
   Result := Fix(D, Self);
 end;
 
@@ -5119,6 +5637,7 @@ end;
 
 function TDecimalContext.CreateDecimalFloat(F: Double): TDecimal;
 begin
+  { also signals that a float was used }
   Result := CreateDecimal(DecimalFromFloatValue(F, Self));
 end;
 
@@ -5127,6 +5646,7 @@ begin
   Result := Fix(DecimalFromFloat(F), Self);
 end;
 
+{ the methods below call those of TDecimal with this context }
 function TDecimalContext.Abs(const A: TDecimal): TDecimal;
 begin
   Result := A.AbsValue(True, Self);
@@ -5441,16 +5961,20 @@ procedure FreeOwned;
 var
   I: Integer;
 begin
+  { all contexts that this unit made for the threads }
   for I := 0 to High(OwnedContexts) do
     OwnedContexts[I].Free;
   OwnedContexts := nil;
 end;
 
 initialization
+  { the lock must be there before the first context is made }
   InitCriticalSection(OwnedLock);
+  { the three contexts of the decimal module }
   DefaultContext := TDecimalContext.CreateFull(28, ROUND_HALF_EVEN,
     -999999, 999999, 1, 0, [],
     [sigDivisionByZero, sigOverflow, sigInvalidOperation]);
+  { copies of the default one, except for what follows }
   BasicContext := TDecimalContext.Create;
   BasicContext.Prec := 9;
   BasicContext.Rounding := ROUND_HALF_UP;
@@ -5459,6 +5983,7 @@ initialization
   ExtendedContext := TDecimalContext.Create;
   ExtendedContext.Prec := 9;
   ExtendedContext.Rounding := ROUND_HALF_EVEN;
+  { no signal raises, all errors give special values }
   ExtendedContext.Traps := [];
 
 finalization

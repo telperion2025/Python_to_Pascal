@@ -2,18 +2,21 @@
 
 function OS(const S: string): TOptStr;
 begin
+  { a text that is there, even if it is empty }
   Result.Has := True;
   Result.S := S;
 end;
 
 function ONone: TOptStr;
 begin
+  { stands for None }
   Result.Has := False;
   Result.S := '';
 end;
 
 function OptEq(const A, B: TOptStr): Boolean;
 begin
+  { without a text, S does not matter }
   Result := (A.Has = B.Has) and (not A.Has or (A.S = B.S));
 end;
 
@@ -37,6 +40,7 @@ end;
   three bytes, as in the surrogatepass form) }
 function SeqLen(B: Byte): Integer; inline;
 begin
+  { the first byte tells how many belong to the character }
   if B < $80 then
     Result := 1
   else if B >= $F0 then
@@ -45,6 +49,7 @@ begin
     Result := 3
   else if B >= $C0 then
     Result := 2
+  { a byte from the middle of a character, taken alone }
   else
     Result := 1;
 end;
@@ -55,10 +60,12 @@ var
 begin
   B := Ord(S[I]);
   N := SeqLen(B);
+  { the text ends too early, so take the one byte only }
   if I + N - 1 > Length(S) then
     N := 1;
   case N of
     1: Result := B;
+    { six bits come from each byte that follows }
     2: Result := ((B and $1F) shl 6) or (Ord(S[I + 1]) and $3F);
     3: Result := ((B and $0F) shl 12) or ((Ord(S[I + 1]) and $3F) shl 6) or
          (Ord(S[I + 2]) and $3F);
@@ -70,6 +77,7 @@ end;
 
 function CpEncode(Cp: Integer): string;
 begin
+  { the shortest form that can hold the code point }
   if Cp < $80 then
     Result := Chr(Cp)
   else if Cp < $800 then
@@ -87,6 +95,7 @@ var
   I, N, K: Integer;
 begin
   Result := nil;
+  { there cannot be more characters than bytes }
   SetLength(Result, Length(S));
   K := 0;
   I := 1;
@@ -104,6 +113,7 @@ function CpString(const A: TIntArray; From: Integer = 0;
 var
   I: Integer;
 begin
+  { a negative number means "up to the end" }
   if Upto < 0 then
     Upto := Length(A);
   Result := '';
@@ -123,6 +133,7 @@ begin
   while I <= Length(S) do
   begin
     N := SeqLen(Ord(S[I]));
+    { a broken character at the end counts as one byte }
     if I + N - 1 > Length(S) then
       N := 1;
     Result[K] := Copy(S, I, N);
@@ -138,6 +149,7 @@ var
 begin
   Result := 0;
   for I := 1 to Length(S) do
+    { count only the bytes that begin a character }
     if (Ord(S[I]) and $C0) <> $80 then
       Inc(Result);
 end;
@@ -155,6 +167,7 @@ begin
     Inc(Result, SeqLen(Ord(S[Result])));
     Inc(K);
   end;
+  { a broken character may lead past the end }
   if Result > Length(S) + 1 then
     Result := Length(S) + 1;
 end;
@@ -166,12 +179,14 @@ function CpSlice(const S: string; From: Integer; Upto: Integer = MaxInt):
 var
   L, A, B: Integer;
 begin
+  { the usual case needs no length }
   if (From >= 0) and (Upto = MaxInt) then
   begin
     A := CpByteIndex(S, From);
     Exit(Copy(S, A, MaxInt));
   end;
   L := CpLen(S);
+  { a negative index counts from the end }
   if From < 0 then
   begin
     From := From + L;
@@ -190,6 +205,7 @@ begin
   end;
   if Upto > L then
     Upto := L;
+  { an empty or a reversed range gives an empty text }
   if Upto <= From then
     Exit('');
   A := CpByteIndex(S, From);
@@ -218,6 +234,7 @@ begin
   if S = '' then
     Exit('');
   I := Length(S);
+  { go back over the bytes in the middle of the character }
   while (I > 1) and ((Ord(S[I]) and $C0) = $80) do
     Dec(I);
   Result := Copy(S, I, MaxInt);
@@ -236,6 +253,7 @@ end;
 function IsSpaceCp(Cp: Integer): Boolean;
 begin
   case Cp of
+    { all white space that Python knows, also outside ASCII }
     9..13, 28..32, $85, $A0, $1680, $2000..$200A, $2028, $2029, $202F,
     $205F, $3000:
       Result := True;
@@ -249,6 +267,7 @@ function PyIsSpace(const S: string): Boolean;
 var
   I, N: Integer;
 begin
+  { an empty text is no white space }
   if S = '' then
     Exit(False);
   I := 1;
@@ -287,6 +306,7 @@ var
   L: string;
 begin
   Result := S;
+  { character by character from the end }
   while Result <> '' do
   begin
     L := CpLast(Result);
@@ -309,6 +329,7 @@ begin
   A := 1;
   B := Length(S);
   if Left then
+    { Chars holds ASCII only, so bytes will do }
     while (A <= B) and (Pos(S[A], Chars) > 0) do
       Inc(A);
   if Right then
@@ -354,10 +375,12 @@ begin
   begin
     Cp := CpDecodeAt(S, I, N);
     EolLen := 0;
+    { all ends of lines that Python knows for text }
     case Cp of
       10, 11, 12, 28, 29, 30, $85, $2028, $2029:
         EolLen := N;
       13:
+        { CR and LF together are one end }
         if (I < Length(S)) and (S[I + 1] = #10) then
           EolLen := 2
         else
@@ -366,6 +389,7 @@ begin
     if EolLen > 0 then
     begin
       SetLength(Result, K + 1);
+      { with the end of the line or without }
       if KeepEnds then
         Result[K] := Copy(S, Start, I + EolLen - Start)
       else
@@ -377,6 +401,7 @@ begin
     else
       Inc(I, N);
   end;
+  { the last line may have no end }
   if Start <= Length(S) then
   begin
     SetLength(Result, K + 1);
@@ -397,6 +422,7 @@ begin
   Rest := S;
   while True do
   begin
+    { enough pieces, the rest stays in one }
     if (MaxSplit >= 0) and (K >= MaxSplit) then
       Break;
     P := Pos(Sep, Rest);
@@ -407,8 +433,10 @@ begin
     Inc(K);
     Rest := Copy(Rest, P + Length(Sep), MaxInt);
   end;
+  { there is always a last piece, though it may be empty }
   SetLength(Result, K + 1);
   Result[K] := Rest;
+  { keeps the compiler quiet about I }
   I := 0;
   if I = 0 then ;
 end;
@@ -429,6 +457,7 @@ begin
   begin
     if IsSpaceCp(CpDecodeAt(S, I, N)) then
     begin
+      { the end of a word }
       if InWord then
       begin
         SetLength(Result, K + 1);
@@ -444,6 +473,7 @@ begin
     end;
     Inc(I, N);
   end;
+  { the last word ends with the text }
   if InWord then
   begin
     SetLength(Result, K + 1);
@@ -458,6 +488,7 @@ begin
   Result := '';
   for I := 0 to High(A) do
   begin
+    { no separator before the first one }
     if I > 0 then
       Result := Result + Sep;
     Result := Result + A[I];
@@ -494,6 +525,7 @@ end;
 { s.encode(Codec) succeeds }
 function CanEncode(const S, Codec: string): Boolean;
 begin
+  { trying is the only sure way to know }
   try
     EncodeStr(S, Codec);
     Result := True;

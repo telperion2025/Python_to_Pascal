@@ -198,8 +198,11 @@ function JoinStrings(const Parts: TStringArray;
   const Sep: string): string; forward;
 
 var
+  { a constant argument for JsonObject, always empty }
   EmptyValArr: array of TJsonValue;
+  { every class that was defined, freed at the end of the program }
   GDefs: array of TDataclassDef;
+  { the factories by name; both arrays have the same length }
   GFactoryIds: TStringArray;
   GFactoryFuncs: array of TDefaultFactoryFunc;
 
@@ -221,6 +224,7 @@ begin
   Result.Init := True;
   Result.Repr := True;
   Result.Compare := True;
+  { -1: not given, so Compare decides, as with hash=None in Python }
   Result.HashFlag := -1;
   Result.Metadata := JsonObject(nil, EmptyValArr);
   Result.FieldType := ftField;
@@ -234,6 +238,7 @@ end;
 function FldDef(const AName, AType: string;
   const ADefault: TJsonValue): TDataclassFieldInfo;
 begin
+  { required: neither a default nor a factory }
   Result := BaseField(AName, AType);
   Result.HasDefault := True;
   Result.Default := ADefault;
@@ -251,6 +256,7 @@ function FldClassVar(const AName, AType: string;
   const ADefault: TJsonValue): TDataclassFieldInfo;
 begin
   Result := BaseField(AName, AType);
+  { belongs to the class and is no part of the instances }
   Result.FieldType := ftClassVar;
   Result.HasDefault := True;
   Result.Default := ADefault;
@@ -260,6 +266,7 @@ function FldInitVar(const AName, AType: string;
   const ADefault: TJsonValue): TDataclassFieldInfo;
 begin
   Result := BaseField(AName, AType);
+  { only an argument for the post-init function, never stored }
   Result.FieldType := ftInitVar;
   Result.HasDefault := True;
   Result.Default := ADefault;
@@ -278,6 +285,7 @@ constructor TDataclassDef.Create(const AName: string;
 begin
   inherited Create;
   FName := AName;
+  { a copy, so that later changes by the caller have no effect }
   FFields := System.Copy(AFields);
   FOptions := AOptions;
   FPostInit := nil;
@@ -300,10 +308,12 @@ end;
 
 function TDataclassDef.IsHashable: Boolean;
 begin
+  { the same order of questions as in Python's table of hash actions }
   if FOptions.UnsafeHash then
     Exit(True);
   if not FOptions.Eq then
     Exit(True); { identity hash }
+  { with Eq only a frozen class has a hash }
   Result := FOptions.Frozen;
 end;
 
@@ -315,6 +325,7 @@ begin
   for I := 0 to High(GFactoryIds) do
     if GFactoryIds[I] = Id then
     begin
+      { an identifier that is known already gets the new function }
       GFactoryFuncs[I] := Func;
       Exit;
     end;
@@ -341,6 +352,7 @@ end;
 
 function MutableDefaultClassName(const V: TJsonValue): string;
 begin
+  { only lists and dicts can be mutable in the value model }
   case V.Kind of
     jkArray: Result := '<class ''list''>';
     jkObject: Result := '<class ''dict''>';
@@ -355,10 +367,12 @@ var
   SeenDefault: Boolean;
   F: TDataclassFieldInfo;
 begin
+  { fields without a default may not follow those with one }
   SeenDefault := False;
   for I := 0 to High(AFields) do
   begin
     F := AFields[I];
+    { a shared list or dict would be changed by every instance }
     if F.HasDefault and (not F.HasFactory) and
       (F.FieldType = ftField) then
     begin
@@ -367,6 +381,7 @@ begin
           'mutable default %s for field %s is not allowed: use default_factory',
           [MutableDefaultClassName(F.Default), F.Name]));
     end;
+    { only fields that are positional arguments count for the order }
     if F.FieldType <> ftField then
       Continue;
     if (not F.Init) then
@@ -386,6 +401,7 @@ function DefineDataclass(const AName: string;
   const AFields: TDataclassFieldArray;
   const AOptions: TDCOptions): TDataclassDef;
 begin
+  { raises before anything was created }
   ValidateFields(AFields);
   Result := TDataclassDef.Create(AName, AFields, AOptions);
   SetLength(GDefs, Length(GDefs) + 1);
@@ -401,6 +417,7 @@ var
   I, J: Integer;
   OverrideIdx: Integer;
 begin
+  { first the fields of the parent, in their order }
   Combined := nil;
   for I := 0 to High(Parent.Fields) do
   begin
@@ -408,15 +425,18 @@ begin
     for J := 0 to High(AFields) do
       if AFields[J].Name = Parent.Fields[I].Name then
         OverrideIdx := J;
+    { a field of the child replaces the one of the parent in place }
     SetLength(Combined, Length(Combined) + 1);
     if OverrideIdx >= 0 then
       Combined[High(Combined)] := AFields[OverrideIdx]
     else
       Combined[High(Combined)] := Parent.Fields[I];
   end;
+  { then those that only the child has }
   for J := 0 to High(AFields) do
   begin
     OverrideIdx := -1;
+    { look whether the parent has it too }
     for I := 0 to High(Parent.Fields) do
       if Parent.Fields[I].Name = AFields[J].Name then
         OverrideIdx := I;
@@ -432,6 +452,7 @@ begin
   GDefs[High(GDefs)] := Result;
 end;
 
+{ the first definition with that name counts }
 function FindDef(const AName: string): TDataclassDef;
 var
   I: Integer;
@@ -448,6 +469,7 @@ var
   I: Integer;
 begin
   Result := False;
+  { JsonNull stands for "no keywords" }
   if KwArgs.Kind <> jkObject then
     Exit;
   for I := 0 to High(KwArgs.Keys) do
@@ -466,12 +488,14 @@ procedure ObjSetField(var Obj: TJsonValue;
 var
   I: Integer;
 begin
+  { replace the value, so the order of the keys stays the same }
   for I := 0 to High(Obj.Keys) do
     if Obj.Keys[I] = AName then
     begin
       Obj.Values[I] := V;
       Exit;
     end;
+  { a new key goes to the end }
   SetLength(Obj.Keys, Length(Obj.Keys) + 1);
   SetLength(Obj.Values, Length(Obj.Values) + 1);
   Obj.Keys[High(Obj.Keys)] := AName;
@@ -495,6 +519,7 @@ function FactoryValue(const Id: string): TJsonValue;
 var
   Func: TDefaultFactoryFunc;
 begin
+  { the factory runs anew for each instance }
   if LookupFactory(Id, Func) then
     Exit(Func());
   raise EDataclassError.Create(
@@ -518,6 +543,7 @@ var
   function FieldValue(
     const AF: TDataclassFieldInfo): TJsonValue;
   begin
+    { the factory comes first, then the plain default }
     if AF.HasFactory then
       Exit(FactoryValue(AF.FactoryId));
     if AF.HasDefault then
@@ -528,7 +554,9 @@ var
 
 begin
   Inst := JsonObject(nil, EmptyValArr);
+  { the hidden key _dc holds the name of the class }
   ObjSetField(Inst, '_dc', JsonString(Def.Name));
+  { one place for each field, also for those that take no argument }
   SetLength(Supplied, Length(Def.Fields));
   SetLength(HasSupplied, Length(Def.Fields));
   for I := 0 to High(Def.Fields) do
@@ -545,6 +573,7 @@ begin
       Continue;
     if F.KwOnly then
       Continue;
+    { fewer arguments than fields is no error yet }
     if PosIdx <= High(PArgs) then
     begin
       Supplied[I] := PArgs[PosIdx];
@@ -559,8 +588,10 @@ begin
     F := Def.Fields[I];
     if (F.FieldType = ftClassVar) or (not F.Init) then
       Continue;
+    { the names of the keywords are checked further down }
     if KwHas(KwArgs, F.Name) then
     begin
+      { the value was also given by position }
       if HasSupplied[I] then
         raise EDcTypeError.Create(Format(
           '%s.__init__() got multiple values for argument ''%s''',
@@ -581,6 +612,7 @@ begin
     end;
   { too many positional }
   if UsedPos < Length(PArgs) then
+  { the count for the message, plus 1 for self }
   begin
     InitCount := 0;
     for I := 0 to High(Def.Fields) do
@@ -600,6 +632,7 @@ begin
     F := Def.Fields[I];
     if F.FieldType = ftInitVar then
     begin
+      { the values go to the post-init function in the order of the fields }
       if HasSupplied[I] then
         SetLength(InitVarVals, Length(InitVarVals) + 1);
       if HasSupplied[I] then
@@ -611,13 +644,16 @@ begin
       end
       else
       begin
+        { only the first missing name is reported }
         if Missing = '' then
           Missing := F.Name;
+        { keep the place, the error follows after the loop }
         SetLength(InitVarVals, Length(InitVarVals) + 1);
         InitVarVals[High(InitVarVals)] := JsonNull;
       end;
       Continue;
     end;
+    { a class variable is not stored in the instance }
     if F.FieldType = ftClassVar then
       Continue;
     if HasSupplied[I] then
@@ -629,6 +665,7 @@ begin
       else if Missing = '' then
         Missing := F.Name;
     end
+    { init=False: the field exists only if there is a default }
     else
     begin
       if F.HasDefault or F.HasFactory then
@@ -639,6 +676,7 @@ begin
     raise EDcTypeError.Create(Format(
       '%s.__init__() missing 1 required positional argument: ''%s''',
       [Def.Name, Missing]));
+  { a method pointer that was never set has no code }
   if TMethod(Def.PostInit).Code <> nil then
     Def.PostInit(Inst, InitVarVals);
   Result := Inst;
@@ -653,6 +691,7 @@ end;
 function DataclassDefOf(const V: TJsonValue): TDataclassDef;
 begin
   Result := nil;
+  { the hidden key leads to the definition }
   if IsDataclass(V) then
     Result := FindDef(JsonGet(V, '_dc').StringValue);
 end;
@@ -668,7 +707,9 @@ begin
       'getattr on non-dataclass instance');
   Def := DataclassDefOf(Inst);
   if ObjHasField(Inst, AName) then
+    { the usual case: the value is stored }
     Exit(JsonGet(Inst, AName));
+  { an InitVar is known to the class, but not kept }
   if Def.FieldByName(AName, F) and
     (F.FieldType = ftInitVar) then
     raise EDcAttributeError.Create(Format(
@@ -689,9 +730,11 @@ begin
     raise EDcTypeError.Create(
       'setattr on non-dataclass instance');
   Def := DataclassDefOf(Inst);
+  { the instance came from a class with Frozen }
   if Def.Options.Frozen then
     raise EDcFrozenError.Create(Format(
       'cannot assign to field ''%s''', [AName]));
+  { with slots only the declared names can be set }
   if Def.Options.Slots and
     (not Def.FieldByName(AName, F)) and
     (not ObjHasField(Inst, AName)) then
@@ -719,6 +762,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { class variables and InitVars are left out }
   for I := 0 to High(Def.Fields) do
     if Def.Fields[I].FieldType = ftField then
     begin
@@ -751,6 +795,7 @@ function FieldRepr(const Info: TDataclassFieldInfo): string;
 var
   FT: string;
 begin
+  { the names of the marks in dataclasses.py }
   case Info.FieldType of
     ftField: FT := '_FIELD';
     ftClassVar: FT := '_CLASSVAR';
@@ -768,6 +813,7 @@ begin
     IfThenStr(Info.HasFactory,
       '<factory '' + Info.FactoryId + ''>', MissingRepr),
     BoolWord(Info.Init), BoolWord(Info.Repr),
+    { -1 stands for None }
     IfThenStr(Info.HashFlag = 0, 'False',
       IfThenStr(Info.HashFlag > 0, 'True', 'None')),
     BoolWord(Info.Compare),
@@ -799,6 +845,7 @@ begin
   case V.Kind of
     jkNull: Result := 'None';
     jkBool: Result := BoolWord(V.BoolValue);
+    { whole numbers are kept apart from floats }
     jkNumber:
       if V.IsInt then
         Result := IntToStr(V.IntValue)
@@ -818,6 +865,7 @@ begin
     jkObject:
     begin
       Parts := nil;
+      { the hidden key is not shown }
       for I := 0 to High(V.Keys) do
         if V.Keys[I] <> '_dc' then
         begin
@@ -839,6 +887,7 @@ begin
   Result := '';
   for I := 0 to High(Parts) do
   begin
+    { the separator only between the parts }
     if I > 0 then
       Result := Result + Sep;
     Result := Result + Parts[I];
@@ -860,6 +909,7 @@ begin
   for I := 0 to High(Def.Fields) do
   begin
     F := Def.Fields[I];
+    { fields with repr=False are left out }
     if (F.FieldType <> ftField) or (not F.Repr) then
       Continue;
     SetLength(Parts, Length(Parts) + 1);
@@ -879,6 +929,7 @@ begin
     jkNull: Exit(True);
     jkBool: Exit(A.BoolValue = B.BoolValue);
     jkNumber:
+      { compare exactly as long as both are whole numbers }
       if A.IsInt and B.IsInt then
         Exit(A.IntValue = B.IntValue)
       else
@@ -888,6 +939,7 @@ begin
     begin
       if Length(A.Items) <> Length(B.Items) then
         Exit(False);
+      { lists are equal if all their elements are }
       for I := 0 to High(A.Items) do
         if not JsonValuesEqual(A.Items[I], B.Items[I]) then
           Exit(False);
@@ -895,10 +947,12 @@ begin
     end;
     jkObject:
     begin
+      { two instances of a class are compared by its rules }
       if not DataclassEq(A, B) and IsDataclass(A) then
         Exit(False);
       if Length(A.Keys) <> Length(B.Keys) then
         Exit(False);
+      { the keys must come in the same order here }
       for I := 0 to High(A.Keys) do
       begin
         if A.Keys[I] <> B.Keys[I] then
@@ -922,13 +976,16 @@ begin
     Exit(False);
   DefA := DataclassDefOf(A);
   DefB := DataclassDefOf(B);
+  { instances of different classes are never equal }
   if DefA <> DefB then
     Exit(False);
+  { without Eq two values are equal only if they share their storage }
   if not DefA.Options.Eq then
     Exit(Pointer(A.Keys) = Pointer(B.Keys));
   for I := 0 to High(DefA.Fields) do
   begin
     F := DefA.Fields[I];
+    { fields with compare=False do not count }
     if (F.FieldType <> ftField) or (not F.Compare) then
       Continue;
     if not JsonValuesEqual(GetField(A, F.Name),
@@ -942,6 +999,7 @@ function JsonCompare(const A, B: TJsonValue): Integer;
 var
   I: Integer;
 begin
+  { values of different kinds: the order of the kinds, no error }
   if A.Kind <> B.Kind then
   begin
     if Ord(A.Kind) < Ord(B.Kind) then
@@ -951,6 +1009,7 @@ begin
   case A.Kind of
     jkNull: Result := 0;
     jkBool:
+      { False comes before True }
       if A.BoolValue = B.BoolValue then
         Result := 0
       else if B.BoolValue then
@@ -973,12 +1032,14 @@ begin
         Result := 0;
     jkArray:
     begin
+      { the first pair that differs decides }
       for I := 0 to MinInt(Length(A.Items), Length(B.Items)) - 1 do
       begin
         Result := JsonCompare(A.Items[I], B.Items[I]);
         if Result <> 0 then
           Exit;
       end;
+      { all the same so far: the shorter list comes first }
       if Length(A.Items) < Length(B.Items) then
         Result := -1
       else if Length(A.Items) > Length(B.Items) then
@@ -1012,6 +1073,7 @@ begin
   DefA := DataclassDefOf(A);
   DefB := DataclassDefOf(B);
   if DefA <> DefB then
+    { the same message as Python gives }
     raise EDcTypeError.Create(Format(
       '''<'' not supported between instances of ''%s'' and ''%s''',
       [DefA.Name, DefB.Name]));
@@ -1019,6 +1081,7 @@ begin
     raise EDcTypeError.Create(Format(
       '''<'' not supported between instances of ''%s'' and ''%s''',
       [DefA.Name, DefB.Name]));
+  { as with tuples, the first field that differs decides }
   for I := 0 to High(DefA.Fields) do
   begin
     F := DefA.Fields[I];
@@ -1042,6 +1105,7 @@ begin
   if not IsDataclass(Inst) then
     raise EDcTypeError.Create('unhashable type');
   Def := DataclassDefOf(Inst);
+  { with Eq but without Frozen there is no hash, as in Python }
   if not Def.IsHashable then
     raise EDcTypeError.Create(Format(
       'unhashable type: ''%s''', [Def.Name]));
@@ -1053,12 +1117,14 @@ begin
       Result := 1;
     Exit;
   end;
+  { equal instances give the same text, so the same hash }
   S := '';
   for I := 0 to High(Def.Fields) do
   begin
     F := Def.Fields[I];
     if (F.FieldType <> ftField) or (not F.Compare) then
       Continue;
+    { the separator keeps 'ab','c' apart from 'a','bc' }
     S := S + JsonPyRepr(GetField(Inst, F.Name)) + #1;
   end;
   { FNV-1a style deterministic hash (32-bit, masked so
@@ -1078,16 +1144,19 @@ var
   OutObj: TJsonValue;
   Items: array of TJsonValue;
 begin
+  { an instance becomes a plain object without the hidden key }
   if IsDataclass(V) then
   begin
     OutObj := JsonObject(nil, EmptyValArr);
     Def := DataclassDefOf(V);
     for I := 0 to High(Def.Fields) do
+      { only real fields }
       if Def.Fields[I].FieldType = ftField then
         ObjSetField(OutObj, Def.Fields[I].Name,
           DeepAsDict(GetField(V, Def.Fields[I].Name)));
     Exit(OutObj);
   end;
+  { instances may also sit in lists }
   if V.Kind = jkArray then
   begin
     Items := nil;
@@ -1096,6 +1165,7 @@ begin
       Items[I] := DeepAsDict(V.Items[I]);
     Exit(JsonArray(Items));
   end;
+  { and in plain objects }
   if V.Kind = jkObject then
   begin
     OutObj := JsonObject(nil, EmptyValArr);
@@ -1105,6 +1175,7 @@ begin
           DeepAsDict(V.Values[I]));
     Exit(OutObj);
   end;
+  { anything else is copied as it is }
   Result := V;
 end;
 
@@ -1128,6 +1199,7 @@ begin
   Def := DataclassDefOf(Inst);
   Items := nil;
   for I := 0 to High(Def.Fields) do
+    { the values only, in the order of the fields }
     if Def.Fields[I].FieldType = ftField then
     begin
       SetLength(Items, Length(Items) + 1);
@@ -1148,18 +1220,22 @@ var
   PosCount: Integer;
   CF: TDataclassFieldInfo;
 begin
+  { only instances can be copied with changes }
   if not IsDataclass(Inst) then
     raise EDcTypeError.Create(
       'replace() should be called on dataclass instances');
   Def := DataclassDefOf(Inst);
+  { the arguments for a new instance are put together here }
   KwObj := JsonObject(nil, EmptyValArr);
   PArgs := nil;
   PosCount := 0;
   for I := 0 to High(Def.Fields) do
   begin
     F := Def.Fields[I];
+    { what is no argument of the constructor is made anew }
     if (F.FieldType = ftClassVar) or (not F.Init) then
       Continue;
+    { a changed value }
     if KwHas(Changes, F.Name) then
     begin
       if F.KwOnly then
@@ -1171,6 +1247,7 @@ begin
         Inc(PosCount);
       end;
     end
+    { an unchanged value comes from the old instance }
     else if F.FieldType = ftField then
     begin
       if F.KwOnly then
@@ -1188,11 +1265,13 @@ begin
     for I := 0 to High(Changes.Keys) do
     begin
       if (not Def.FieldByName(Changes.Keys[I], CF)) or
+        { fields with init=False cannot be replaced either }
         (not CF.Init) or (CF.FieldType = ftClassVar) then
         raise EDcTypeError.Create(Format(
           'got an unexpected keyword argument ''%s''',
           [Changes.Keys[I]]));
     end;
+  { the constructor runs again, with the post-init function }
   Result := MakeInstance(Def, PArgs, KwObj);
 end;
 
@@ -1204,6 +1283,7 @@ end;
   dataclasses.py. }
 
 var
+  { the module object, and the state of the model that it belongs to }
   DcMod: TPyObj = nil;
   DcGeneration: Integer = -1;
   { the objects of the module }
@@ -1219,11 +1299,13 @@ const
 
 function DataclassesModule: TPyObj;
 begin
+  { loads the module on first use; AfterLoad then fills the variables }
   Result := PyModule('dataclasses');
 end;
 
 procedure EnsureModule;
 begin
+  { a reset of the model makes all old objects invalid }
   if (DcMod = nil) or (DcGeneration <> PyObjectsGeneration) then
     DataclassesModule;
 end;
@@ -1241,8 +1323,10 @@ end;
 { bool(O) for the objects the model has }
 function DcTruth(O: TPyObj): Boolean;
 begin
+  { no object at all counts as false }
   if (O = nil) or IsNone(O) then
     Exit(False);
+  { numbers, texts and containers are false when 0 or empty }
   if O.Kind = okData then
     case O.Value.Kind of
       jkBool: Exit(O.Value.BoolValue);
@@ -1256,6 +1340,7 @@ begin
     Exit(Length(O.Items) > 0);
   if O.Kind in [okDict, okMappingProxy] then
     Exit(Length(O.Dict.Names) > 0);
+  { all other objects are true }
   Result := True;
 end;
 
@@ -1271,9 +1356,11 @@ var
 begin
   Result := nil;
   if O.Kind = okTuple then
+    { a copy, so the tuple itself cannot be changed by accident }
     Exit(Copy(O.Items));
   if (O.Kind = okData) and (O.Value.Kind = jkArray) then
   begin
+    { wrap the values of the value model as objects }
     for I := 0 to High(O.Value.Items) do
       AddObj(Result, PyData(O.Value.Items[I]));
     Exit;
@@ -1283,6 +1370,7 @@ end;
 
 function IsInstanceOf(O, Cls: TPyObj): Boolean;
 begin
+  { the class or one of its bases }
   Result := (O <> nil) and InObjs(ComputeMro(PyTypeOf(O)), Cls);
 end;
 
@@ -1302,13 +1390,17 @@ procedure SetNative(Owner: TPyObj; const Name: string; Func: TPyNativeFunc;
 var
   F, CM: TPyObj;
 begin
+  { the Python text must have the function already }
   if not NsFind(Owner.Dict, Name, F) then
     raise EPyObjectsError.CreateFmt('no %s in %s', [Name, Owner.Name]);
+  { the function lies inside the method object }
   if F.Kind in [okClassMethod, okStaticMethod] then
     F := F.Func;
+  { from now on, calls run the Pascal function }
   F.Native := Func;
   if AsClassMethod then
   begin
+    { the text has a plain function there, so make the method object }
     CM := NewObj(okClassMethod);
     CM.Func := F;
     NsSet(Owner.Dict, Name, CM);
@@ -1318,6 +1410,7 @@ end;
 function Kw(const Kwargs: TPyNamespace; const Name: string;
   Default: TPyObj): TPyObj;
 begin
+  { the keyword, or the default }
   if not NsFind(Kwargs, Name, Result) then
     Result := Default;
 end;
@@ -1338,6 +1431,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(Kwargs.Names) do
+    { the first unknown name is reported }
     if not InOpen(Allowed, Kwargs.Names[I]) then
       raise DcTypeErr(Format('%s() got an unexpected keyword argument %s',
         [Fn, PythonReprStr(Kwargs.Names[I])]));
@@ -1352,8 +1446,10 @@ var
 begin
   Result := Default(TPyNamespace);
   if O.Kind in [okDict, okMappingProxy] then
+    { a dict of the model already has the right form }
     Exit(O.Dict);
   if (O.Kind = okData) and (O.Value.Kind = jkObject) and
+    { a dict in the value model is an object marked with "_lit" }
     (JGet(O.Value, '_lit').Kind = jkString) and
     (JGet(O.Value, '_lit').StringValue = 'dict') then
   begin
@@ -1361,6 +1457,7 @@ begin
     Values := JGet(O.Value, 'values');
     for I := 0 to High(Keys.Items) do
     begin
+      { keys that are no texts cannot be names }
       if Keys.Items[I].Kind <> jkString then
         raise EPyObjectsError.Create('the model has str keys only');
       NsSet(Result, Keys.Items[I].StringValue, PyData(Values.Items[I]));
@@ -1374,6 +1471,7 @@ procedure CheckPositional(const Fn: string; const Args: TPyObjArray;
   N: Integer);
 begin
   if Length(Args) > N then
+    { the wording of the message depends on both numbers }
     raise DcTypeErr(Format('%s() takes %d positional argument%s but %d %s ' +
       'given', [Fn, N, IfThenStr(N = 1, '', 's'), Length(Args),
       IfThenStr(Length(Args) = 1, 'was', 'were')]));
@@ -1382,9 +1480,11 @@ end;
 { functools.wraps(user_function) of _recursive_repr: the wrapper }
 function RecursiveRepr(UserFunction: TPyObj): TPyObj;
 begin
+  { a small Python function serves as the wrapper }
   Result := PyExecDef('def wrapper(self):' + NL + '    pass' + NL, DcMod,
     nil, '_recursive_repr.<locals>.');
   PyUpdateWrapper(Result, UserFunction);
+  { the Pascal code of the inner function does the work }
   Result.Native := UserFunction.Native;
 end;
 
@@ -1397,6 +1497,7 @@ var
 
   function R(const Name: string): string;
   begin
+    { the repr of one attribute of the field }
     Result := PyRepr(GetA(S, Name));
   end;
 
@@ -1405,6 +1506,7 @@ var
     T: TPyObj;
   begin
     T := GetA(S, '_field_type');
+    { the mark is still None before the class was processed }
     if IsNone(T) then
       Result := 'None'
     else
@@ -1413,6 +1515,7 @@ var
 
 begin
   S := Args[0];
+  { the texts are put together as the f-strings of dataclasses.py do }
   Result := PyStr('Field(' + 'name=' + R('name') + ',' + 'type=' + R('type') +
     ',' + 'default=' + R('default') + ',' + 'default_factory=' +
     R('default_factory') + ',' + 'init=' + R('init') + ',' + 'repr=' +
@@ -1433,6 +1536,7 @@ var
 
 begin
   S := Args[0];
+  { all options in the order of the original }
   Result := PyStr('_DataclassParams(' + 'init=' + R('init') + ',' + 'repr=' +
     R('repr') + ',' + 'eq=' + R('eq') + ',' + 'order=' + R('order') + ',' +
     'unsafe_hash=' + R('unsafe_hash') + ',' + 'frozen=' + R('frozen') + ',' +
@@ -1447,6 +1551,7 @@ var
   TypeName: string;
 begin
   T := GetA(Args[0], 'type');
+  { a class is shown by its name only }
   if T.Kind = okClass then
     TypeName := T.Name
   else
@@ -1460,12 +1565,14 @@ function InitVarClassGetItem_(const Args: TPyObjArray;
 begin
   { InitVar(type) }
   Result := PyNewInstance(InitVarCls);
+  { the type given in the square brackets }
   SetA(Result, 'type', Args[1]);
 end;
 
 function FieldBaseRepr_(const Args: TPyObjArray;
   const Kwargs: TPyNamespace): TPyObj;
 begin
+  { shown as its bare name, without quotes }
   Result := GetA(Args[0], 'name');
 end;
 
@@ -1483,7 +1590,9 @@ var
   M: TPyObj;
   I: Integer;
 begin
+  { the attributes are set in the order of Field.__init__ }
   Result := PyNewInstance(FieldCls);
+  { name and type are only known when the class is processed }
   SetA(Result, 'name', PyNone);
   SetA(Result, 'type', PyNone);
   SetA(Result, 'default', Default);
@@ -1492,6 +1601,7 @@ begin
   SetA(Result, 'repr', Repr);
   SetA(Result, 'hash', Hash);
   SetA(Result, 'compare', Compare);
+  { one shared empty mapping for all fields without metadata }
   if IsNone(Metadata) then
     SetA(Result, 'metadata', EMPTY_METADATA)
   else
@@ -1501,6 +1611,7 @@ begin
     M.Dict := DictItemsOf(Metadata);
     SetA(Result, 'metadata', M);
   end;
+  { may still be MISSING; the class then decides }
   SetA(Result, 'kw_only', KwOnly);
   SetA(Result, '_field_type', PyNone);
 end;
@@ -1509,14 +1620,17 @@ function NativeField(const Args: TPyObjArray; const Kwargs: TPyNamespace): TPyOb
 var
   Default, DefaultFactory: TPyObj;
 begin
+  { field() takes keywords only }
   CheckPositional('field', Args, 0);
   CheckKwargs('field', Kwargs, ['default', 'default_factory', 'init', 'repr',
     'hash', 'compare', 'metadata', 'kw_only']);
   Default := Kw(Kwargs, 'default', MISSING);
   DefaultFactory := Kw(Kwargs, 'default_factory', MISSING);
+  { only one of the two makes sense }
   if (Default <> MISSING) and (DefaultFactory <> MISSING) then
     raise EPyValueError.Create('cannot specify both default and ' +
       'default_factory');
+  { the defaults of the options are those of dataclasses.field() }
   Result := MakeField(Default, DefaultFactory, Kw(Kwargs, 'init',
     DcBool(True)), Kw(Kwargs, 'repr', DcBool(True)), Kw(Kwargs, 'hash',
     PyNone), Kw(Kwargs, 'compare', DcBool(True)), Kw(Kwargs, 'metadata',
@@ -1525,11 +1639,13 @@ end;
 
 function F_(F: TPyObj; const Name: string): TPyObj;
 begin
+  { a short name for GetA, for the many tests below }
   Result := GetA(F, Name);
 end;
 
 function FName(F: TPyObj): string;
 begin
+  { the name as a Pascal string }
   Result := DcStr(GetA(F, 'name'));
 end;
 
@@ -1550,6 +1666,7 @@ var
 begin
   Std := nil;
   KwOnly := nil;
+  { the arguments of __init__: first the usual ones, then keywords only }
   for I := 0 to High(Fields) do
     if FBool(Fields[I], 'init') then
       if FBool(Fields[I], 'kw_only') then
@@ -1568,6 +1685,7 @@ begin
     Exit('()');
   Parts := nil;
   for I := 0 to High(Fields) do
+    { for example self.x }
     AddStr(Parts, ObjName + '.' + FName(Fields[I]));
   { Note the trailing comma, needed if this turns out to be a 1-tuple. }
   Result := '(' + JoinStr(Parts, ',') + ',)';
@@ -1582,14 +1700,17 @@ var
   ReturnAnnotation, Txt: string;
   I: Integer;
 begin
+  { the caller may pass no names at all }
   if Locals = nil then
     Locals := NewObj(okDict);
   ReturnAnnotation := '';
   if ReturnType <> nil then
   begin
+    { the annotation refers to an object, so it needs a name as well }
     NsSet(Locals.Dict, '__dataclass_return_type__', ReturnType);
     ReturnAnnotation := '->__dataclass_return_type__';
   end;
+  { put the text of the function together }
   Txt := 'def ' + Name + '(';
   for I := 0 to High(Args) do
   begin
@@ -1598,9 +1719,11 @@ begin
     Txt := Txt + Args[I];
   end;
   Txt := Txt + ')' + ReturnAnnotation + ':';
+  { each line of the body is indented by two spaces }
   for I := 0 to High(Body) do
     Txt := Txt + NL + '  ' + Body[I];
   Result := PyExecDef(Txt + NL, Globals, Locals, '__create_fn__.<locals>.');
+  { the values that CPython shows for generated functions }
   Result.CodeObj.FileName := '<string>';
   Result.CodeObj.FirstLineno := 2;
 end;
@@ -1608,6 +1731,7 @@ end;
 function FieldAssign(Frozen: Boolean; const Name, Value,
   SelfName: string): string;
 begin
+  { the class forbids assignments, so go past its __setattr__ }
   if Frozen then
     Exit('__dataclass_builtins_object__.__setattr__(' + SelfName + ',' +
       PythonReprStr(Name) + ',' + Value + ')');
@@ -1619,30 +1743,38 @@ function FieldInit(F: TPyObj; Frozen: Boolean; Globals: TPyObj;
 var
   DefaultName, Value, N: string;
 begin
+  { the default is reached by a name that cannot clash }
   N := FName(F);
   DefaultName := '__dataclass_dflt_' + N + '__';
+  { a factory runs in the constructor, once for each instance }
   if F_(F, 'default_factory') <> MISSING then
   begin
     NsSet(Globals.Dict, DefaultName, F_(F, 'default_factory'));
+    { the marker shows that the caller gave no value }
     if FBool(F, 'init') then
       Value := DefaultName + '() if ' + N +
         ' is __dataclass_HAS_DEFAULT_FACTORY__ else ' + N
     else
+      { no argument, so the factory always runs }
       Value := DefaultName + '()';
   end
   else if FBool(F, 'init') then
   begin
+    { the default is needed for the list of parameters }
     if F_(F, 'default') <> MISSING then
       NsSet(Globals.Dict, DefaultName, F_(F, 'default'));
     Value := N;
   end
+  { with slots there is no class attribute that holds the default }
   else if Slots and (F_(F, 'default') <> MISSING) then
   begin
     NsSet(Globals.Dict, DefaultName, F_(F, 'default'));
     Value := DefaultName;
   end
   else
+    { the class attribute serves as the default, or there is none }
     Exit('');
+  { an InitVar is passed on, but not stored }
   if F_(F, '_field_type') = FIELD_INITVAR then
     Exit('');
   Result := FieldAssign(Frozen, N, Value, SelfName);
@@ -1652,13 +1784,17 @@ function InitParam(F: TPyObj): string;
 var
   Default: string;
 begin
+  { no default: a required argument }
   if (F_(F, 'default') = MISSING) and (F_(F, 'default_factory') = MISSING)
   then
     Default := ''
+  { a plain default }
   else if F_(F, 'default') <> MISSING then
     Default := '=__dataclass_dflt_' + FName(F) + '__'
   else
+    { the marker, so that the body can tell that nothing was given }
     Default := '=__dataclass_HAS_DEFAULT_FACTORY__';
+  { name, annotation and default as one parameter }
   Result := FName(F) + ':__dataclass_type_' + FName(F) + '__' + Default;
 end;
 
@@ -1672,6 +1808,7 @@ var
   BodyLines, Params, InitVars: TStringArray;
   Line: string;
 begin
+  { only the arguments that can be given by position have this rule }
   SeenDefault := False;
   for I := 0 to High(StdFields) do
   begin
@@ -1684,7 +1821,9 @@ begin
         raise DcTypeErr(Format('non-default argument %s follows default ' +
           'argument', [PythonReprStr(FName(F))]));
   end;
+  { the names that the text of the function refers to }
   Locals := NewObj(okDict);
+  { the types, for the annotations }
   for I := 0 to High(Fields) do
     NsSet(Locals.Dict, '__dataclass_type_' + FName(Fields[I]) + '__',
       F_(Fields[I], 'type'));
@@ -1692,12 +1831,14 @@ begin
     HAS_DEFAULT_FACTORY);
   NsSet(Locals.Dict, '__dataclass_builtins_object__', PyObjectClass);
   BodyLines := nil;
+  { one assignment for each field }
   for I := 0 to High(Fields) do
   begin
     Line := FieldInit(Fields[I], Frozen, Locals, SelfName, Slots);
     if Line <> '' then
       AddStr(BodyLines, Line);
   end;
+  { the last line calls __post_init__ with the InitVars }
   if HasPostInit then
   begin
     InitVars := nil;
@@ -1707,11 +1848,14 @@ begin
     AddStr(BodyLines, SelfName + '.' + POST_INIT_NAME + '(' +
       JoinStr(InitVars, ',') + ')');
   end;
+  { a body must have at least one line }
   if Length(BodyLines) = 0 then
     BodyLines := ['pass'];
+  { now the list of the parameters }
   Params := [SelfName];
   for I := 0 to High(StdFields) do
     AddStr(Params, InitParam(StdFields[I]));
+  { a star separates the arguments that need their name }
   if Length(KwOnlyFields) > 0 then
   begin
     AddStr(Params, '*');
@@ -1728,10 +1872,13 @@ var
 begin
   Parts := nil;
   for I := 0 to High(Fields) do
+    { becomes a part of an f-string, for example x=(self.x!r) with curly ones
+      }
     AddStr(Parts, FName(Fields[I]) + '={self.' + FName(Fields[I]) + '!r}');
   Result := CreateFn('__repr__', ['self'],
     ['return self.__class__.__qualname__ + f"(' + JoinStr(Parts, ', ') +
     ')"'], Globals, nil);
+  { an instance may contain itself }
   Result := RecursiveRepr(Result);
 end;
 
@@ -1743,9 +1890,11 @@ var
   Names: TStringArray;
   I: Integer;
 begin
+  { the names that the two functions close over }
   Locals := NewObj(okDict);
   NsSet(Locals.Dict, 'cls', Cls);
   NsSet(Locals.Dict, 'FrozenInstanceError', FrozenInstanceErrorCls);
+  { for subclasses only the fields themselves are protected }
   Condition := 'type(self) is cls';
   if Length(Fields) > 0 then
   begin
@@ -1754,10 +1903,12 @@ begin
       AddStr(Names, PythonReprStr(FName(Fields[I])));
     Condition := Condition + ' or name in {' + JoinStr(Names, ', ') + '}';
   end;
+  { setting raises for this class or for one of the fields }
   SetFn := CreateFn('__setattr__', ['self', 'name', 'value'],
     ['if ' + Condition + ':',
     ' raise FrozenInstanceError(f"cannot assign to field {name!r}")',
     'super(cls, self).__setattr__(name, value)'], Globals, Locals);
+  { deleting works the same way }
   DelFn := CreateFn('__delattr__', ['self', 'name'],
     ['if ' + Condition + ':',
     ' raise FrozenInstanceError(f"cannot delete field {name!r}")',
@@ -1767,6 +1918,7 @@ end;
 function CmpFn(const Name, Op, SelfTuple, OtherTuple: string;
   Globals: TPyObj): TPyObj;
 begin
+  { compares the fields as tuples, only within the same class }
   Result := CreateFn(Name, ['self', 'other'],
     ['if other.__class__ is self.__class__:',
     ' return ' + SelfTuple + Op + OtherTuple, 'return NotImplemented'],
@@ -1775,6 +1927,7 @@ end;
 
 function HashFn(const Fields: TFieldList; Globals: TPyObj): TPyObj;
 begin
+  { the hash of a tuple with the fields }
   Result := CreateFn('__hash__', ['self'],
     ['return hash(' + TupleStr('self', Fields) + ')'], Globals, nil);
 end;
@@ -1788,6 +1941,7 @@ begin
   CV := GetA(Typing, 'ClassVar');
   { type(a_type) is typing._GenericAlias: of the Typing unit's forms, or
     of the model's own typing }
+  { the bare name, or a form such as ClassVar[int] }
   Result := (AType = CV) or ((AType.Kind = okTyping) and
     ((AType.TypingForm = 'generic') or (AType.Name = '_GenericAlias')) and
     (AType.Func = CV));
@@ -1795,12 +1949,14 @@ end;
 
 function IsInitVar(AType: TPyObj; Dataclasses: TPyObj): Boolean;
 begin
+  { the bare class, or InitVar[int], which is an instance of it }
   Result := (AType = InitVarCls) or ((AType.Kind = okInstance) and
     (AType.Cls = InitVarCls));
 end;
 
 function IsKwOnly(AType: TPyObj; Dataclasses: TPyObj): Boolean;
 begin
+  { the marker is a single object }
   Result := AType = KW_ONLY;
 end;
 
@@ -1830,6 +1986,7 @@ var
   var
     B: Integer;
   begin
+    { the longest run of word characters }
     B := I;
     while (I <= Length(S)) and IsWordChar(S[I]) do
       Inc(I);
@@ -1876,6 +2033,7 @@ var
   Ns, Module, V: TPyObj;
 begin
   Result := False;
+  { the text does not begin with a name }
   if not MatchModuleIdentifier(Annotation, ModuleName, Name) then
     Exit;
   Ns := nil;
@@ -1887,10 +2045,12 @@ begin
   begin
     { Look up module_name in the class's module. }
     Module := PyModule(Cls.ModuleName);
+    { the name must stand for the module that is meant }
     if (Module <> nil) and NsFind(Module.Dict, ModuleName, V) and
       (V = AModule) then
       Ns := PyModule(PyGetAttr(AType, '__module__').Value.StringValue);
   end;
+  { the object with that name must be of the kind asked for }
   if (Ns <> nil) and NsFind(Ns.Dict, Name, V) and Pred(V, AModule) then
     Result := True;
 end;
@@ -1917,6 +2077,7 @@ begin
   { Only at this point do we know the name and the type.  Set them. }
   SetA(Result, 'name', PyStr(AName));
   SetA(Result, 'type', AType);
+  { the order of the tests is that of dataclasses.py }
   { Assume it's a normal field until proven otherwise. }
   FT := FIELD_PLAIN;
   Typing := PyModule('typing');
@@ -1930,6 +2091,7 @@ begin
     if IsInitVar(AType, DcMod) or (IsStrObj(AType) and DcIsType(DcStr(AType),
       Cls, DcMod, InitVarCls, @IsInitVar)) then
       FT := FIELD_INITVAR;
+  { the mark is used by all later steps }
   SetA(Result, '_field_type', FT);
   { Special restrictions for ClassVar and InitVar. }
   if (FT = FIELD_CLASSVAR) or (FT = FIELD_INITVAR) then
@@ -1939,6 +2101,7 @@ begin
   { kw_only validation and assignment. }
   if (FT = FIELD_PLAIN) or (FT = FIELD_INITVAR) then
   begin
+    { not given for the field: the setting of the class counts }
     if F_(Result, 'kw_only') = MISSING then
       SetA(Result, 'kw_only', DcBool(DefaultKwOnly));
   end
@@ -1947,6 +2110,7 @@ begin
       [AName]));
   { For real fields, disallow mutable defaults.  Use unhashable as a
     proxy indicator for mutability. }
+  { None as __hash__ marks a class without hash, such as list }
   if (FT = FIELD_PLAIN) and MroLookup(PyTypeOf(F_(Result, 'default')),
     '__hash__', Hash) and IsNone(Hash) then
     raise EPyValueError.CreateFmt('mutable default %s for field %s is not ' +
@@ -1956,6 +2120,7 @@ end;
 
 function SetQualName(Cls, Value: TPyObj): TPyObj;
 begin
+  { other objects have no qualified name to set }
   if Value.Kind = okFunction then
     Value.QualName := Cls.QualName + '.' + Value.Name;
   Result := Value;
@@ -1968,6 +2133,7 @@ function SetNewAttribute(Cls: TPyObj; const Name: string;
 var
   V: TPyObj;
 begin
+  { only the class itself counts, not its bases }
   if NsFind(Cls.Dict, Name, V) then
     Exit(True);
   SetQualName(Cls, Value);
@@ -1978,6 +2144,7 @@ end;
 { _hash_action: 0 None, 1 _hash_set_none, 2 _hash_add, 3 _hash_exception,
   by (unsafe_hash, eq, frozen, has-explicit-hash) }
 const
+  { the order of the indexes is the one above, False before True }
   HASH_ACTION: array[Boolean, Boolean, Boolean, Boolean] of Integer =
     (((( 0, 0), (0, 0)), ((1, 0), (2, 0))),
      (((2, 3), (2, 3)), ((2, 3), (2, 3))));
@@ -1988,6 +2155,7 @@ var
 begin
   Result := nil;
   for I := 0 to High(Fields.Objs) do
+    { the marks are single objects, so comparing them is enough }
     if F_(Fields.Objs[I], '_field_type') = FIELD_PLAIN then
       AddObj(Result, Fields.Objs[I]);
 end;
@@ -1998,6 +2166,7 @@ var
 begin
   Result := nil;
   for I := 0 to High(Fields) do
+    { fields with compare=False are left out }
     if FBool(Fields[I], 'compare') then
       AddObj(Result, Fields[I]);
 end;
@@ -2010,6 +2179,7 @@ var
   I: Integer;
 begin
   Result := nil;
+  { no __slots__ at all }
   if not NsFind(Cls.Dict, '__slots__', V) or IsNone(V) then
   begin
     { a class of Python code has a dict and weakref slot; a built-in
@@ -2021,8 +2191,10 @@ begin
     end;
     Exit;
   end;
+  { a single text means a single slot }
   if IsStrObj(V) then
     Exit(TStringArray.Create(DcStr(V)));
+  { a list or tuple of names }
   Items := DcItems(V);
   for I := 0 to High(Items) do
     AddStr(Result, DcStr(Items[I]));
@@ -2043,6 +2215,7 @@ begin
   if NsFind(Cls.Dict, '__slots__', V) then
     raise DcTypeErr(Cls.Name + ' already specifies __slots__');
   { Create a new dict for our new class. }
+  { copies, since the old class keeps its own }
   ClsDict.Names := Copy(Cls.Dict.Names);
   ClsDict.Objs := Copy(Cls.Dict.Objs);
   Fields := RealFields(GetA(Cls, FIELDS_).Dict);
@@ -2052,6 +2225,7 @@ begin
   { Make sure slots don't overlap with those in base classes. }
   Mro := ComputeMro(Cls);
   InheritedSlots := nil;
+  { without the class itself and without object }
   for I := 1 to High(Mro) - 1 do
   begin
     S := GetSlots(Mro[I]);
@@ -2060,11 +2234,13 @@ begin
         AddStr(InheritedSlots, S[J]);
   end;
   Slots := nil;
+  { a slot that a base has already is not made again }
   for I := 0 to High(FieldNames) do
     if not InStrs(InheritedSlots, FieldNames[I]) then
       AddObj(Slots, PyStr(FieldNames[I]));
   if WeakrefSlot and not InStrs(InheritedSlots, '__weakref__') then
     AddObj(Slots, PyStr('__weakref__'));
+  { the names become the __slots__ of the new class }
   NsSet(ClsDict, '__slots__', PyTupleOf(Slots));
   for I := 0 to High(FieldNames) do
     { Remove our attributes, if present. }
@@ -2076,13 +2252,16 @@ begin
   NsDelete(ClsDict, '__weakref__');
   { And finally create the class. }
   QualName := Cls.QualName;
+  { the new class has the same metaclass }
   Meta := Cls.MetaClass;
   V := PyNewClass(Cls.Name, Cls.Bases, ClsDict, Cls.ModuleName, Meta);
+  { the parts that are not in the dict }
   V.Doc := Cls.Doc;
   V.QualName := QualName;
   if IsFrozen then
   begin
     { Need this for pickling frozen classes with slots. }
+    { only if the class has no such method of its own; the value is not used }
     if not NsFind(ClsDict, '__getstate__', Meta) then
       SetA(V, '__getstate__', GetA(DcMod, '_dataclass_getstate'));
     if not NsFind(ClsDict, '__setstate__', Meta) then
@@ -2111,12 +2290,15 @@ const
     ('__gt__', '>'), ('__ge__', '>='));
 begin
   Fields := Default(TPyNamespace);
+  { the generated functions see the names of this module }
   Globals := PyModule(Cls.ModuleName);
+  { the module may not be loaded, then an empty one serves }
   if Globals = nil then
   begin
     Globals := NewObj(okModule);
     Globals.Name := Cls.ModuleName;
   end;
+  { the options are kept with the class }
   Params := PyNewInstance(ParamsCls);
   SetA(Params, 'init', DcBool(Init));
   SetA(Params, 'repr', DcBool(Repr));
@@ -2133,21 +2315,26 @@ begin
   AnyFrozenBase := False;
   HasDataclassBases := False;
   Mro := ComputeMro(Cls);
+  { from the most distant base to the nearest, which so wins }
   for I := High(Mro) downto 1 do
   begin
     B := Mro[I];
+    { a base may be no dataclass at all }
     BaseFields := PyGetAttrDef(B, FIELDS_, nil);
     if (BaseFields <> nil) and not IsNone(BaseFields) then
     begin
       HasDataclassBases := True;
+      { a later field with the same name replaces the earlier one in place }
       for J := 0 to High(BaseFields.Dict.Objs) do
         NsSet(Fields, FName(BaseFields.Dict.Objs[J]), BaseFields.Dict.Objs[J]);
+      { looked up in the base, for the rule about frozen classes }
       if DcTruth(GetA(GetA(B, PARAMS_), 'frozen')) then
         AnyFrozenBase := True;
     end;
   end;
   { Annotations defined specifically in this class (not in base
     classes): inspect.get_annotations(cls) }
+  { only the annotations make fields }
   if not NsFind(Cls.Dict, '__annotations__', ClsAnnotations) then
     ClsAnnotations := NewObj(okDict);
   ClsFields := nil;
@@ -2160,18 +2347,22 @@ begin
     if IsKwOnly(AType, DcMod) or (IsStrObj(AType) and
       DcIsType(DcStr(AType), Cls, DcMod, KW_ONLY, @IsKwOnly)) then
     begin
+      { a second marker is an error }
       if KwOnlySeen then
         raise DcTypeErr(Format('%s is KW_ONLY, but KW_ONLY has already ' +
           'been specified', [PythonReprStr(Name)]));
       KwOnlySeen := True;
+      { from here on all fields need their name in the call }
       KwOnly := True;
     end
     else
+      { the class is not changed yet }
       AddObj(ClsFields, GetField_(Cls, Name, AType, KwOnly));
   end;
   for I := 0 to High(ClsFields) do
   begin
     F := ClsFields[I];
+    { a field of a base with this name is replaced in place }
     NsSet(Fields, FName(F), F);
     { If the class attribute (which is the default value for this field)
       exists and is of type 'Field', replace it with the real default. }
@@ -2199,9 +2390,11 @@ begin
   end;
   { Remember all of the fields on our class (including bases). }
   V := NewObj(okDict);
+  { the dict that fields() reads later }
   V.Dict := Fields;
   SetA(Cls, FIELDS_, V);
   { Was this class defined with an explicit __hash__? }
+  { __eq__ alone sets __hash__ to None, which does not count }
   if not NsFind(Cls.Dict, '__hash__', ClassHash) then
     ClassHash := MISSING;
   HasExplicitHash := not ((ClassHash = MISSING) or (IsNone(ClassHash) and
@@ -2211,6 +2404,7 @@ begin
   if Order and not Eq then
     raise EPyValueError.Create('eq must be true if order is true');
   AllInitFields := nil;
+  { all that can be an argument: fields and InitVars }
   for I := 0 to High(Fields.Objs) do
     if (F_(Fields.Objs[I], '_field_type') = FIELD_PLAIN) or
       (F_(Fields.Objs[I], '_field_type') = FIELD_INITVAR) then
@@ -2220,6 +2414,7 @@ begin
   begin
     { Does this class have a post-init function? }
     HasPostInit := PyHasAttr(Cls, POST_INIT_NAME);
+    { a field with the name self needs another name for the instance }
     if NsFind(Fields, 'self', V) then
       SelfName := '__dataclass_self__'
     else
@@ -2239,6 +2434,7 @@ begin
   end;
   if Eq then
   begin
+    { __eq__ of the class itself is never replaced }
     Flds := CompareFields(FieldList);
     SelfTuple := TupleStr('self', Flds);
     OtherTuple := TupleStr('other', Flds);
@@ -2247,6 +2443,7 @@ begin
   end;
   if Order then
   begin
+    { the same fields, with the four operators }
     Flds := CompareFields(FieldList);
     SelfTuple := TupleStr('self', Flds);
     OtherTuple := TupleStr('other', Flds);
@@ -2258,6 +2455,7 @@ begin
   end;
   if Frozen then
   begin
+    { the two functions that refuse changes }
     FrozenGetDelAttr(Cls, FieldList, Globals, SetFn, DelFn);
     if SetNewAttribute(Cls, SetFn.Name, SetFn) then
       raise DcTypeErr(Format('Cannot overwrite attribute %s in class %s',
@@ -2269,10 +2467,12 @@ begin
   { Decide if/how we're going to create a hash function. }
   Action := HASH_ACTION[UnsafeHash, Eq, Frozen, HasExplicitHash];
   case Action of
+    { instances cannot be hashed }
     1: SetA(Cls, '__hash__', PyNone);
     2:
       begin
         Flds := nil;
+        { hash=None means: the same as compare }
         for I := 0 to High(FieldList) do
           if (IsNone(F_(FieldList[I], 'hash')) and
             FBool(FieldList[I], 'compare')) or
@@ -2284,15 +2484,18 @@ begin
     3: raise DcTypeErr('Cannot overwrite attribute __hash__ in class ' +
       Cls.Name);
   end;
+  { a text of the class itself is kept }
   if not DcTruth(PyGetAttr(Cls, '__doc__')) then
   begin
     { Create a class doc-string. }
     try
       Sig := Signature(Cls);
+      { the signature without the return type of __init__ }
       TextSig := StringReplace(SignatureStr(Sig), ' -> None', '',
         [rfReplaceAll]);
     except
       on EPyTypeError do
+        { no signature can be made, for example for some bases }
         TextSig := '';
       on EPyValueError do
         TextSig := '';
@@ -2301,22 +2504,27 @@ begin
   end;
   if MatchArgs then
   begin
+    { the names for match by position }
     MatchNames := nil;
     for I := 0 to High(StdInitFields) do
       AddObj(MatchNames, PyStr(FName(StdInitFields[I])));
     SetNewAttribute(Cls, '__match_args__', PyTupleOf(MatchNames));
   end;
   { It's an error to specify weakref_slot if slots is False. }
+  { checked late, as in the original }
   if WeakrefSlot and not Slots then
     raise DcTypeErr('weakref_slot is True but slots is False');
   if Slots then
+    { this makes a new class, with another identity }
     Cls := AddSlots(Cls, Frozen, WeakrefSlot);
+  { the new methods may fill in abstract ones }
   AbcUpdateAbstractMethods(Cls);
   Result := Cls;
 end;
 
 { ---- the functions of the module ---- }
 
+{ the names and defaults of the options, in the order of dataclass() }
 const
   DATACLASS_OPTIONS: array[0..9] of string = ('init', 'repr', 'eq', 'order',
     'unsafe_hash', 'frozen', 'match_args', 'kw_only', 'slots',
@@ -2329,6 +2537,7 @@ var
   I: Integer;
 begin
   for I := 0 to 9 do
+    { the option, or its default }
     Result[I] := DcTruth(Kw(Kwargs, DATACLASS_OPTIONS[I],
       DcBool(DATACLASS_DEFAULTS[I])));
 end;
@@ -2350,6 +2559,7 @@ begin
     Result.Keywords.Objs := Copy(Kwargs.Objs);
     Exit;
   end;
+  { used as @dataclass without parentheses, or with the class }
   O := OptionsOf(Kwargs);
   Result := DcProcessClass(Args[0], O[0], O[1], O[2], O[3], O[4], O[5], O[6],
     O[7], O[8], O[9]);
@@ -2360,6 +2570,7 @@ var
   F: TPyObj;
 begin
   EnsureModule;
+  { the dict that processing left in the class }
   F := PyGetAttrDef(ClassOrInstance, FIELDS_, nil);
   if F = nil then
     raise DcTypeErr('must be called with a dataclass type or instance');
@@ -2381,6 +2592,7 @@ function DcIsDataclass(Obj: TPyObj): Boolean;
 var
   Cls: TPyObj;
 begin
+  { an instance is judged by its class }
   if Obj.Kind = okClass then
     Cls := Obj
   else
@@ -2412,12 +2624,14 @@ begin
   EnsureModule;
   { While we're looking through the field names, validate that they are
     identifiers, are not keywords, and not duplicates. }
+  { the names that were used so far }
   Seen := nil;
   Annotations := NewObj(okDict);
   Defaults := Default(TPyNamespace);
   for I := 0 to High(FieldItems) do
   begin
     Item := FieldItems[I];
+    { only a name: the type is typing.Any }
     if IsStrObj(Item) then
     begin
       V := Item;
@@ -2431,15 +2645,18 @@ begin
       else
         raise DcTypeErr(Format('object of type ''%s'' has no len()',
           [Item.TypeName]));
+      { name and type }
       if Length(Parts) = 2 then
       begin
         V := Parts[0];
         Tp := Parts[1];
       end
+      { name, type and default or field() }
       else if Length(Parts) = 3 then
       begin
         V := Parts[0];
         Tp := Parts[1];
+        { other objects are refused below }
         if IsStrObj(V) then
           NsSet(Defaults, DcStr(V), Parts[2]);
       end
@@ -2449,6 +2666,7 @@ begin
     if not IsStrObj(V) or not PyIsIdentifier(DcStr(V)) then
       raise DcTypeErr('Field names must be valid identifiers: ' + PyRepr(V));
     Name := DcStr(V);
+    { a keyword is a valid identifier, so it needs its own test }
     if PyIsKeyword(Name) then
       raise DcTypeErr('Field names must not be keywords: ' + PyRepr(V));
     if InStrs(Seen, Name) then
@@ -2464,15 +2682,18 @@ begin
     for I := 0 to High(Defaults2.Names) do
       NsSet(Ns, Defaults2.Names[I], Defaults2.Objs[I]);
   end;
+  { the defaults win over the namespace }
   for I := 0 to High(Defaults.Names) do
     NsSet(Ns, Defaults.Names[I], Defaults.Objs[I]);
   NsSet(Ns, '__annotations__', Annotations);
   { types.new_class: the class is made in the module types }
+  { no module given }
   Module := ModuleName;
   if Module = '' then
     Module := '__main__';
   Result := PyNewClass(ClsName, Bases, Ns, Module, nil);
   Result.ModuleName := Module;
+  { the options in the order of DATACLASS_OPTIONS }
   Result := DcProcessClass(Result, Options[0], Options[1], Options[2],
     Options[3], Options[4], Options[5], Options[6], Options[7], Options[8],
     Options[9]);
@@ -2489,15 +2710,18 @@ begin
   CheckKwargs('make_dataclass', Kwargs, ['bases', 'namespace', 'init',
     'repr', 'eq', 'order', 'unsafe_hash', 'frozen', 'match_args', 'kw_only',
     'slots', 'weakref_slot', 'module']);
+  { the message is shorter than the one of Python }
   if Length(Args) < 2 then
     raise DcTypeErr('make_dataclass() missing required positional ' +
       'arguments');
+  { a tuple of classes, by default empty }
   Bases := DcItems(Kw(Kwargs, 'bases', PyTupleOf(nil)));
   { For pickling to work, the __module__ variable needs to be set to the
     frame where the dataclass is created. }
   M := Kw(Kwargs, 'module', PyNone);
   if IsNone(M) then
   begin
+    { the module whose code runs now }
     if PyCurrentModule <> nil then
       Module := PyCurrentModule.Name
     else
@@ -2515,8 +2739,10 @@ procedure AfterLoad(M: TPyObj);
 var
   Fb: TPyObj;
 begin
+  { from here on, EnsureModule is content }
   DcMod := M;
   DcGeneration := PyObjectsGeneration;
+  { keep the objects that the Pascal code compares with }
   MISSING := GetA(M, 'MISSING');
   KW_ONLY := GetA(M, 'KW_ONLY');
   HAS_DEFAULT_FACTORY := GetA(M, '_HAS_DEFAULT_FACTORY');
@@ -2529,6 +2755,7 @@ begin
   SetA(M, '_EMPTY_METADATA', EMPTY_METADATA);
   { _FIELD = _FIELD_BASE('_FIELD') and the others }
   Fb := GetA(M, '_FIELD_BASE');
+  { the three marks for the kinds of fields }
   FIELD_PLAIN := PyNewInstance(Fb);
   SetA(FIELD_PLAIN, 'name', PyStr('_FIELD'));
   FIELD_CLASSVAR := PyNewInstance(Fb);
@@ -2557,6 +2784,7 @@ end;
 
 function DcDataclass(Cls: TPyObj; const Options: TDcModelOptions): TPyObj;
 begin
+  { the module must be there before a class is processed }
   EnsureModule;
   Result := DcProcessClass(Cls, Options[0], Options[1], Options[2],
     Options[3], Options[4], Options[5], Options[6], Options[7], Options[8],
@@ -2572,6 +2800,7 @@ begin
 end;
 
 initialization
+  { the Python text runs only when the module is first used }
   PyRegisterModuleSource('dataclasses', 'dataclasses.py', DATACLASSES_SOURCE,
     @AfterLoad);
   GDefs := nil;

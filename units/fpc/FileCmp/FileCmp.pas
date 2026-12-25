@@ -101,14 +101,17 @@ uses
   Math;
 
 const
+  { bytes read from each file at a time }
   cBufSize = 8 * 1024;
 
+  { names that are left out unless the caller gives other ones }
   cDefaultIgnores: array[0..7] of string = (
     'RCS', 'CVS', 'tags', '.git', '.hg', '.bzr',
     '_darcs', '__pycache__');
 
   cHideDefault: array[0..1] of string = ('.', '..');
 
+{ the names of the file kinds, as on a POSIX system }
 {$IFNDEF UNIX}
 const
   S_IFMT = $F000;
@@ -116,6 +119,7 @@ const
   S_IFDIR = $4000;
 {$ENDIF}
 
+{ what is enough to see that a file has changed }
 type
   TSig = record
     ModeType: Integer;
@@ -125,6 +129,7 @@ type
 
   TSigArray = array of TSig;
 
+{ results of earlier calls; the same index in all lists is one entry }
 var
   CacheF1: TStringArray = nil;
   CacheF2: TStringArray = nil;
@@ -147,6 +152,7 @@ var
 begin
   Result := nil;
   SetLength(Result, Length(cDefaultIgnores));
+  { a copy, so that the caller may change it }
   for I := 0 to High(cDefaultIgnores) do
     Result[I] := cDefaultIgnores[I];
 end;
@@ -173,9 +179,11 @@ begin
   Result := False;
   FillChar(Sig, SizeOf(Sig), 0);
   {$IFDEF UNIX}
+  { follows links, like os.stat in Python }
   Rc := FpStat(Path, St);
   if Rc <> 0 then
     Exit(False);
+  { only the kind of file, not the rights }
   Sig.ModeType := St.st_mode and S_IFMT;
   Sig.Size := St.st_size;
   {$IFDEF LINUX}
@@ -189,6 +197,7 @@ begin
   if FindRc <> 0 then
     Exit(False);
   try
+    { there are only two kinds here }
     if (SR.Attr and faDirectory) <> 0 then
       Sig.ModeType := S_IFDIR
     else
@@ -200,6 +209,7 @@ begin
       2-second resolution, not a TDateTime.) }
     Ticks := ((Int64(SR.FindData.ftLastWriteTime.dwHighDateTime) shl 32)
       or Int64(SR.FindData.ftLastWriteTime.dwLowDateTime))
+      { the ticks begin in 1601, and this many of them lead up to 1970 }
       - 116444736000000000;
     Sig.Mtime := Double(Ticks div 10000000) +
       Double((Ticks mod 10000000) * 100) * 1e-9;
@@ -222,6 +232,7 @@ end;
 
 procedure RaiseStatError(const Path: string);
 begin
+  { tell a missing file from any other trouble }
   if not FileExists(Path) and not DirectoryExists(Path) then
     raise EFileCmpError.Create(Format(
       '[Errno 2] No such file or directory: ''%s''', [Path]));
@@ -243,8 +254,11 @@ begin
       begin
         N1 := FS1.Read(B1, cBufSize);
         N2 := FS2.Read(B2, cBufSize);
+        { the last blocks may be shorter, and then the sizes tell the
+          difference }
         if (N1 <> N2) or (not CompareMem(@B1, @B2, N1)) then
           Exit(False);
+        { both files have ended and no byte was different }
         if N1 = 0 then
           Exit(True);
       end;
@@ -262,21 +276,27 @@ var
   I: Integer;
   Outcome: Boolean;
 begin
+  { the error names the file that has the trouble }
   if not StatSig(F1, S1) then
     RaiseStatError(F1);
   if not StatSig(F2, S2) then
     RaiseStatError(F2);
+  { only plain files can be equal }
   if (S1.ModeType <> S_IFREG) or (S2.ModeType <> S_IFREG) then
     Exit(False);
+  { the same size and time are enough for a shallow comparison }
   if Shallow and SigEqual(S1, S2) then
     Exit(True);
+  { different sizes need no reading }
   if S1.Size <> S2.Size then
     Exit(False);
+  { a result from before counts only if both files are unchanged }
   for I := 0 to High(CacheF1) do
     if (CacheF1[I] = F1) and (CacheF2[I] = F2) and
       SigEqual(CacheS1[I], S1) and SigEqual(CacheS2[I], S2) then
       Exit(CacheRes[I]);
   Outcome := DoCmp(F1, F2);
+  { begin anew rather than let the lists grow without end }
   if Length(CacheF1) > 100 then
     ClearCache;
   SetLength(CacheF1, Length(CacheF1) + 1);
@@ -285,6 +305,7 @@ begin
   SetLength(CacheS2, Length(CacheS2) + 1);
   SetLength(CacheRes, Length(CacheRes) + 1);
   CacheF1[High(CacheF1)] := F1;
+  { all lists have the same length, so any High will do }
   CacheF2[High(CacheF1)] := F2;
   CacheS1[High(CacheS1)] := S1;
   CacheS2[High(CacheS2)] := S2;
@@ -295,6 +316,7 @@ end;
 function CmpIndex(const A, B: string;
   Shallow: Boolean): Integer;
 begin
+  { 0 for equal, 1 for different, 2 for files that cannot be read }
   try
     if Cmp(A, B, Shallow) then
       Result := 0
@@ -340,6 +362,7 @@ var
 begin
   Result := False;
   for I := 0 to High(Arr) do
+    { a simple search, as folders are mostly small }
     if Arr[I] = S then
       Exit(True);
 end;
@@ -351,6 +374,7 @@ var
 begin
   for I := 0 to High(Arr) do
     for J := I + 1 to High(Arr) do
+      { in the order of the bytes, like sorted() for plain names }
       if Arr[J] < Arr[I] then
       begin
         Tmp := Arr[I];
@@ -367,6 +391,7 @@ var
   Pattern: string;
 begin
   Result := nil;
+  { all entries of the folder }
   Pattern := IncludeTrailingPathDelimiter(Dir) + '*';
   Rc := FindFirst(Pattern, faAnyFile, SR);
   if Rc <> 0 then
@@ -374,6 +399,7 @@ begin
       '[Errno 2] No such file or directory: ''%s''', [Dir]));
   try
     repeat
+      { the folder itself and the one above it are never listed }
       if (SR.Name <> '.') and (SR.Name <> '..') and
         not InStringArray(Skip, SR.Name) then
         AppendStr(Result, SR.Name);
@@ -395,6 +421,7 @@ var
   Quote: Char;
 begin
   Quote := '''';
+  { the double quote only if it saves a backslash }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Quote := '"';
   Result := Quote;
@@ -408,6 +435,7 @@ begin
     else
       if S[I] = Quote then
         Result := Result + '\' + Quote
+      { control characters as hexadecimal numbers }
       else if Ord(S[I]) < 32 then
         Result := Result + Format('\x%02x', [Ord(S[I])])
       else
@@ -450,6 +478,7 @@ destructor TDircmp.Destroy;
 var
   I: Integer;
 begin
+  { frees the comparisons of all folders below too }
   for I := 0 to High(FSubdirs) do
     FSubdirs[I].Free;
   inherited Destroy;
@@ -460,6 +489,7 @@ procedure TDircmp.InitLists(const A, B: string;
 begin
   FLeft := A;
   FRight := B;
+  { no names given, so use the usual ones }
   if Hide = nil then
   begin
     SetLength(FHide, Length(cHideDefault));
@@ -472,6 +502,7 @@ begin
   FPhase4Done := False;
   FSubdirNames := nil;
   FSubdirs := nil;
+  { all but the folders below is done at once }
   Phase0;
   Phase1;
   Phase2;
@@ -483,6 +514,7 @@ var
   Skip: TStringArray;
   I: Integer;
 begin
+  { one list of all names to leave out }
   Skip := nil;
   for I := 0 to High(FHide) do
     AppendStr(Skip, FHide[I]);
@@ -501,11 +533,13 @@ begin
   FCommon := nil;
   FLeftOnly := nil;
   FRightOnly := nil;
+  { the names on both sides, and those on the left side only }
   for I := 0 to High(FLeftList) do
     if InStringArray(FRightList, FLeftList[I]) then
       AppendStr(FCommon, FLeftList[I])
     else
       AppendStr(FLeftOnly, FLeftList[I]);
+  { now those on the right side only }
   for I := 0 to High(FRightList) do
     if not InStringArray(FLeftList, FRightList[I]) then
       AppendStr(FRightOnly, FRightList[I]);
@@ -522,19 +556,23 @@ begin
   FCommonFunny := nil;
   for I := 0 to High(FCommon) do
   begin
+    { the kind of each entry on both sides }
     OkA := StatSig(JoinPath(FLeft, FCommon[I]), SA);
     OkB := StatSig(JoinPath(FRight, FCommon[I]), SB);
     if OkA and OkB then
     begin
+      { for example a file on one side and a folder on the other }
       if SA.ModeType <> SB.ModeType then
         AppendStr(FCommonFunny, FCommon[I])
       else if SA.ModeType = S_IFDIR then
         AppendStr(FCommonDirs, FCommon[I])
       else if SA.ModeType = S_IFREG then
         AppendStr(FCommonFiles, FCommon[I])
+      { devices, pipes and the like }
       else
         AppendStr(FCommonFunny, FCommon[I]);
     end
+    { at least one of them cannot be read, such as a dead link }
     else
       AppendStr(FCommonFunny, FCommon[I]);
   end;
@@ -542,6 +580,7 @@ end;
 
 procedure TDircmp.Phase3;
 begin
+  { a shallow comparison, as in Python }
   CmpFiles(FLeft, FRight, FCommonFiles, True,
     FSameFiles, FDiffFiles, FFunnyFiles);
 end;
@@ -550,6 +589,7 @@ procedure TDircmp.EnsureSubdirs;
 var
   I: Integer;
 begin
+  { only once, and only if somebody asks for it }
   if FPhase4Done then
     Exit;
   FPhase4Done := True;
@@ -558,6 +598,7 @@ begin
     SetLength(FSubdirNames, Length(FSubdirNames) + 1);
     SetLength(FSubdirs, Length(FSubdirs) + 1);
     FSubdirNames[High(FSubdirNames)] := FCommonDirs[I];
+    { the same names are left out below }
     FSubdirs[High(FSubdirs)] := TDircmp.CreateWith(
       JoinPath(FLeft, FCommonDirs[I]),
       JoinPath(FRight, FCommonDirs[I]), FIgnore, FHide);
@@ -640,6 +681,7 @@ var
   I: Integer;
 begin
   EnsureSubdirs;
+  { nil if there is no such folder }
   Result := nil;
   for I := 0 to High(FSubdirNames) do
     if FSubdirNames[I] = Name then
@@ -655,6 +697,7 @@ end;
 function TDircmp.ReportText: string;
 begin
   Result := Format('diff %s %s'#10, [FLeft, FRight]);
+  { each line only if there is something to tell }
   if Length(FLeftOnly) > 0 then
     Result := Result + Format('Only in %s : %s'#10,
       [FLeft, PyReprList(SortedCopy(FLeftOnly))]);
@@ -682,6 +725,7 @@ function TDircmp.ReportPartialClosureText: string;
 var
   I: Integer;
 begin
+  { this folder and those directly below it }
   Result := ReportText;
   EnsureSubdirs;
   for I := 0 to High(FSubdirs) do
@@ -695,6 +739,7 @@ begin
   Result := ReportText;
   EnsureSubdirs;
   for I := 0 to High(FSubdirs) do
+    { calls itself for the folders below }
     Result := Result + #10 + FSubdirs[I].ReportFullClosureText;
 end;
 

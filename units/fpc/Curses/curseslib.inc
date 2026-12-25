@@ -4,6 +4,7 @@
 { ---- the library ---- }
 
 type
+  { one type for each number of arguments; all pass as machine words }
   TC0 = function: PtrInt; cdecl;
   TC1 = function(A: PtrInt): PtrInt; cdecl;
   TC2 = function(A, B: PtrInt): PtrInt; cdecl;
@@ -64,14 +65,17 @@ function CursesAvailable: Boolean;
 var
   I: Integer;
 begin
+  { only one attempt, whether it works or not }
   if not Tried then
   begin
     Tried := True;
     {$IFDEF UNIX}
     for I := 0 to High(LIBRARIES) do
+      { the first library that can be loaded }
       if Lib = NilHandle then
         Lib := LoadLibrary(LIBRARIES[I]);
     for I := 0 to High(PANEL_LIBRARIES) do
+      { the panels need the library itself }
       if (Lib <> NilHandle) and (PanelLib = NilHandle) then
         PanelLib := LoadLibrary(PANEL_LIBRARIES[I]);
     if Lib <> NilHandle then
@@ -80,6 +84,7 @@ begin
         if SetLocale(LC_CTYPE) = 'C' then
           SetLocale(LC_CTYPE, '');
       except
+        { an unknown locale is no reason to fail }
         on ELocaleError do ;
       end;
     {$ENDIF}
@@ -93,6 +98,7 @@ begin
   if not CursesAvailable then
     raise ECursesError.Create('there is no curses library');
   Result := GetProcAddress(Lib, Name);
+  { a function may be in the panel library }
   if (Result = nil) and (PanelLib <> NilHandle) then
     Result := GetProcAddress(PanelLib, Name);
   if Result = nil then
@@ -104,6 +110,7 @@ var
   P: Pointer;
 begin
   P := Sym(Name);
+  { a call needs the right number of arguments }
   case Length(A) of
     0: Result := TC0(P)();
     1: Result := TC1(P)(A[0]);
@@ -155,6 +162,7 @@ end;
 
 procedure CheckErr(Code: LongInt; const Name: string);
 begin
+  { ERR is -1 }
   if Code = ERR then
     raise ECursesError.Create(Name + '() returned ERR');
 end;
@@ -189,6 +197,7 @@ begin
   if Flag then
     Simple(Name)
   else
+    { for example echo and noecho }
     Simple('no' + Name);
 end;
 
@@ -223,6 +232,7 @@ var
   C: LongWord;
 begin
   Result := nil;
+  { there are never more characters than bytes }
   SetLength(Result, Length(S) + 1);
   N := 0;
   I := 1;
@@ -230,12 +240,15 @@ begin
   begin
     C := Ord(S[I]);
     More := 0;
+    { the first byte tells how many bytes follow }
     case C of
       $C2..$DF: More := 1;
       $E0..$EF: More := 2;
       $F0..$F4: More := 3;
+      { a stray byte becomes a surrogate }
       $80..$C1, $F5..$FF: C := $DC00 + C;
     end;
+    { the bits of the first byte that belong to the character }
     if More > 0 then
       C := C and ($3F shr More);
     Inc(I);
@@ -249,6 +262,7 @@ begin
     Result[N] := C;
     Inc(N);
   end;
+  { the zero that C expects }
   Result[N] := 0;
   SetLength(Result, N + 1);
 end;
@@ -278,6 +292,7 @@ const
 
 function NumberToChType(Value: Int64): LongWord;
 begin
+  { a chtype has 32 bits without a sign }
   if (Value < 0) or (Value > High(LongWord)) then
     raise EPyOverflowError.Create('byte doesn''t fit in chtype');
   Result := Value;
@@ -294,18 +309,22 @@ begin
       Result := NumberToChType(Arg.Number);
     caBytes:
       begin
+        { a string of bytes must hold exactly one }
         if Length(Arg.Text) <> 1 then
           raise EPyTypeError.Create('expect ' + ONE_CHAR + ', got bytes');
         Result := Ord(Arg.Text[1]);
       end;
   else
     Wide := WideChars(Arg.Text);
+    { the list has one more place for the zero at the end }
     if Length(Wide) <> 2 then
       RaiseLength(ONE_CHAR, Length(Wide) - 1);
     Result := Wide[0];
+    { the character has to fit one byte in the encoding of the window }
     if Result > 128 then
     begin
       Bytes := CodecEncodeText(Arg.Text, Encoding);
+      { a character of several bytes gives the error for numbers }
       if Length(Bytes) <> 1 then
         NumberToChType(-1);
       Result := Bytes[0];
@@ -318,9 +337,11 @@ procedure CheckText(const Arg: TCursesArg);
 begin
   if Arg.Kind = caInt then
     raise EPyTypeError.Create('expect bytes or str, got int');
+  { C would stop at a zero character }
   if Pos(#0, Arg.Text) = 0 then
     Exit;
   if Arg.Kind = caStr then
+    { the messages differ for str and bytes }
     raise EPyValueError.Create('embedded null character');
   raise EPyValueError.Create('embedded null byte');
 end;
@@ -330,6 +351,7 @@ var
   Count: Integer;
 begin
   Count := 0;
+  { without a library there are no colours at all }
   if CursesAvailable then
     Count := IntVar('COLORS');
   if ColorNumber >= Count then
@@ -352,6 +374,7 @@ end;
 
 procedure CheckComponent(Value: Integer);
 begin
+  { components go from 0 to 1000 }
   if Value > 1000 then
     raise EPyValueError.Create('Color component is greater than 1000');
   if Value < 0 then
@@ -363,6 +386,7 @@ var
   Count: Integer;
 begin
   Count := IntVar('COLOR_PAIRS');
+  { tell a wrong number from any other error }
   if PairNo >= Count then
     raise EPyValueError.Create('Color pair is greater than COLOR_PAIRS-1 (' +
       IntToStr(Count - 1) + ').');
@@ -371,6 +395,7 @@ end;
 
 function PairOf(Attr: Int64): Integer;
 begin
+  { the pair lies in the bits 8 to 15 }
   Result := (Attr and A_COLOR) shr 8;
 end;
 
@@ -379,6 +404,7 @@ end;
 function MakeWindow(Win: Pointer; const Encoding: string = ''):
   TCursesWindow;
 begin
+  { for example when the window would not fit on the screen }
   if Win = nil then
     raise ECursesError.Create(CATCHALL_NULL);
   Result := TCursesWindow.Create(Win, Encoding);
@@ -390,6 +416,7 @@ begin
   inherited Create;
   FWin := AWin;
   FEncoding := AEncoding;
+  { the encoding of the locale }
   if FEncoding = '' then
     FEncoding := GetEncoding;
   if FEncoding = '' then
@@ -398,6 +425,7 @@ end;
 
 destructor TCursesWindow.Destroy;
 begin
+  { the main window belongs to the library }
   if (FWin <> nil) and (FWin <> PtrVar('stdscr')) then
     CallInt('delwin', [Ref(FWin)]);
   inherited Destroy;
@@ -427,6 +455,7 @@ end;
 
 procedure TCursesWindow.GetPair(const Name: string; out Y, X: Integer);
 begin
+  { for example getbegy and getbegx }
   Y := CallInt('get' + Name + 'y', [Ref(FWin)]);
   X := CallInt('get' + Name + 'x', [Ref(FWin)]);
 end;
@@ -440,12 +469,14 @@ var
   Value: LongWord;
   Code: LongInt;
 begin
+  { str goes the way of wide characters }
   if Ch.Kind = caStr then
   begin
     Wide := WideChars(Ch.Text);
     if Length(Wide) <> 2 then
       RaiseLength(ONE_CHAR, Length(Wide) - 1);
     FillChar(Cell, SizeOf(Cell), 0);
+    { the attributes and the colours are separate here }
     CallInt('setcchar', [Ref(@Cell), Ref(@Wide[0]),
       PtrInt(LongWord(Attr and $FFFFFFFF)), PairOf(Attr), 0]);
     if Y <> nil then
@@ -455,6 +486,7 @@ begin
     CheckErr(Code, 'add_wch');
     Exit;
   end;
+  { int and bytes: character and attributes in one number }
   Value := ToChType(Ch, FEncoding) or LongWord(Attr and $FFFFFFFF);
   if Y <> nil then
     Code := CallInt('mvwaddch', [Ref(FWin), Y^, X^, PtrInt(Value)])
@@ -531,6 +563,7 @@ begin
   Old := A_NORMAL;
   if Attr <> nil then
   begin
+    { remember the attributes and set those for this text }
     Old := CallInt('getattrs', [Ref(FWin)]);
     CallInt('wattrset', [Ref(FWin), PtrInt(Attr^)]);
   end;
@@ -542,6 +575,7 @@ begin
     Code := CallInt('w' + Name, [Ref(FWin), P, N])
   else
     Code := CallInt('w' + Name, [Ref(FWin), P]);
+  { and go back to the old ones, also after an error }
   if Attr <> nil then
     CallInt('wattrset', [Ref(FWin), Old]);
   CheckErr(Code, Shown);
@@ -549,6 +583,7 @@ end;
 
 procedure TCursesWindow.AddNStr(const Str: TCursesArg; N: Integer);
 begin
+  { -1 means the whole text; WHOLE must stay out of reach }
   AddText(Str, Max(N, -1), nil, nil, nil, False);
 end;
 
@@ -615,12 +650,14 @@ end;
 
 procedure TCursesWindow.BkgdSet(const Ch: TCursesArg; Attr: Int64);
 begin
+  { this function returns nothing }
   CallC('wbkgdset', [Ref(FWin),
     PtrInt(ToChType(Ch, FEncoding) or LongWord(Attr and $FFFFFFFF))]);
 end;
 
 procedure TCursesWindow.Border;
 begin
+  { 0 stands for the usual character of the library }
   Border(0, 0, 0, 0, 0, 0, 0, 0);
 end;
 
@@ -649,6 +686,7 @@ end;
 
 procedure TCursesWindow.Box(const VerCh, HorCh: TCursesArg);
 begin
+  { the corners stay as usual }
   Border(VerCh, VerCh, HorCh, HorCh, 0, 0, 0, 0);
 end;
 
@@ -658,7 +696,9 @@ var
   Code: LongInt;
   Attrs: PtrInt;
 begin
+  { only the attributes, without a character }
   Attrs := PtrInt(LongWord(Attr and $FFFFFFFF) and LongWord(A_ATTRIBUTES));
+  { -1 for N reaches to the end of the line }
   if Y <> nil then
   begin
     Row := Y^;
@@ -670,6 +710,7 @@ begin
     GetYx(Row, Col);
     Code := CallInt('wchgat', [Ref(FWin), N, Attrs, PairOf(Attr), 0]);
   end;
+  { mark the line, or the change would not be shown }
   CallInt('touchline', [Ref(FWin), Row, 1]);
   CheckErr(Code, 'chgat');
 end;
@@ -751,6 +792,7 @@ var
   Value: LongWord;
 begin
   Value := ToChType(Ch, FEncoding) or LongWord(Attr and $FFFFFFFF);
+  { pads have a function of their own }
   if IsPad then
     CheckErr(CallInt('pechochar', [Ref(FWin), PtrInt(Value)]),
       'echochar')
@@ -791,8 +833,10 @@ end;
 
 function TCursesWindow.KeyText(Key: Integer): string;
 begin
+  { no key in time, with nodelay or a timeout }
   if Key = ERR then
     raise ECursesError.Create('no input');
+  { a character, or the name of a special key }
   if Key <= 255 then
     Result := Utf8Of(Key)
   else
@@ -826,6 +870,7 @@ var
   Buf: array[0..1023] of Char;
   Code: LongInt;
 begin
+  { 1023 characters and a zero at the end }
   if N = WHOLE then
     N := 1023
   else if N < 0 then
@@ -837,6 +882,7 @@ begin
     Code := CallInt('mvw' + Name, [Ref(FWin), Y^, X^, Ref(@Buf), N])
   else
     Code := CallInt('w' + Name, [Ref(FWin), Ref(@Buf), N]);
+  { as in Python, an error reads as nothing }
   if Code = ERR then
     Exit('');
   Result := PChar(@Buf);
@@ -866,6 +912,7 @@ function TCursesWindow.WideKey(Status: Integer; Key: LongWord): TCursesArg;
 begin
   if Status = ERR then
     raise ECursesError.Create('no input');
+  { a number for a special key, a text for a character }
   if Status = KEY_CODE_YES then
     Result := Int64(Key)
   else
@@ -905,10 +952,12 @@ var
 begin
   Value := ToChType(Ch, FEncoding) or LongWord(Attr and $FFFFFFFF);
   if Y <> nil then
+    { this is the method of the window, not the one of System }
     Move(Y^, X^);
   CheckErr(CallInt('w' + Name, [Ref(FWin), PtrInt(Value), N]), Name);
 end;
 
+{ the library draws to the edge of the window at most }
 procedure TCursesWindow.HLine(const Ch: TCursesArg; N: Integer);
 begin
   Line('hline', Ch, N, nil, nil, A_NORMAL);
@@ -1062,6 +1111,7 @@ var
 begin
   { the macro of the ncurses header, which Python uses }
   GetMaxYx(Row, Col);
+  { one line too many is allowed, as in Python }
   if (LineNo < 0) or (LineNo > Row) then
     raise EPyTypeError.Create(
       'is_linetouched: line number outside of boundaries');
@@ -1110,6 +1160,7 @@ end;
 
 procedure TCursesWindow.NoutRefresh;
 begin
+  { a pad has to know which part goes where on the screen }
   if IsPad then
     raise ECursesError.Create(
       'noutrefresh() called for a pad requires 6 arguments');
@@ -1119,6 +1170,7 @@ end;
 procedure TCursesWindow.NoutRefresh(PMinRow, PMinCol, SMinRow, SMinCol,
   SMaxRow, SMaxCol: Integer);
 begin
+  { only pads take the six numbers }
   if not IsPad then
     raise EPyTypeError.Create('noutrefresh() takes no arguments (6 given)');
   CheckErr(CallInt('pnoutrefresh', [Ref(FWin), PMinRow, PMinCol, SMinRow,
@@ -1128,6 +1180,7 @@ end;
 procedure TCursesWindow.CopyTo(const Name: string; Dest: TCursesWindow;
   const Area: array of Integer; Over: Integer);
 begin
+  { the whole overlap of both windows, or a given area }
   if Length(Area) = 0 then
     CheckErr(CallInt(Name, [Ref(FWin), Ref(Dest.FWin)]), Name)
   else
@@ -1175,12 +1228,14 @@ var
 begin
   F := OpenTemp;
   try
+    { the library writes to C files only }
     CheckErr(CallInt('putwin', [Ref(FWin), Ref(F)]), 'putwin');
     CallC('rewind', [Ref(F)]);
     repeat
       N := CallC('fread', [Ref(@Buf), 1, SizeOf(Buf), Ref(F)]);
       if N > 0 then
         Dest.WriteBuffer(Buf, N);
+    { until the file has ended }
     until N <= 0;
   finally
     CallInt('fclose', [Ref(F)]);
@@ -1199,6 +1254,7 @@ end;
 
 procedure TCursesWindow.Refresh;
 begin
+  { a pad has to know which part goes where on the screen }
   if IsPad then
     raise ECursesError.Create('refresh() for a pad requires 6 arguments');
   CheckErr(CallInt('wrefresh', [Ref(FWin)]), 'prefresh');
@@ -1207,6 +1263,7 @@ end;
 procedure TCursesWindow.Refresh(PMinRow, PMinCol, SMinRow, SMinCol, SMaxRow,
   SMaxCol: Integer);
 begin
+  { only pads take the six numbers }
   if not IsPad then
     raise EPyTypeError.Create('refresh() takes no arguments (6 given)');
   CheckErr(CallInt('prefresh', [Ref(FWin), PMinRow, PMinCol, SMinRow,
@@ -1271,6 +1328,7 @@ var
   Name: string;
 begin
   Name := 'subwin';
+  { a part of a pad is a pad as well }
   if IsPad then
     Name := 'subpad';
   Result := MakeWindow(CallP(Name, [Ref(FWin), NLines, NCols,
@@ -1350,6 +1408,7 @@ var
 begin
   { ncurses 6.4.20240113 }
   S := PChar(CallP('curses_version', []));
+  { cut off the name in front of the number }
   Delete(S, 1, Pos(' ', S));
   P := Pos('.', S);
   Major := StrToIntDef(Copy(S, 1, P - 1), 0);
@@ -1366,6 +1425,7 @@ type
 var
   M: PAcsMap;
 begin
+  { the characters go by the letters of the VT100 }
   M := Sym('acs_map');
   ACS_ULCORNER := M^['l'];
   ACS_LLCORNER := M^['m'];
@@ -1392,6 +1452,7 @@ begin
   ACS_BOARD := M^['h'];
   ACS_LANTERN := M^['i'];
   ACS_BLOCK := M^['0'];
+  { other names: B for blank and S for single, from the top round }
   ACS_BSSB := ACS_ULCORNER;
   ACS_SSBB := ACS_LLCORNER;
   ACS_BBSS := ACS_URCORNER;
@@ -1420,9 +1481,11 @@ begin
   { we call setupterm() here because it raises an error instead of calling
     exit() in error cases. }
   Term := PChar(CallP('getenv', [Ref(PChar('TERM'))]));
+  { as in Python, setupterm() then fails with a clear message }
   if Term = '' then
     Term := 'unknown';
   SetupTerm(Term, 1);
+  { a second call only refreshes the screen }
   if Initialised then
   begin
     CallInt('wrefresh', [Ref(PtrVar('stdscr'))]);
@@ -1431,11 +1494,14 @@ begin
   Win := CallP('initscr', []);
   if Win = nil then
     raise ECursesError.Create(CATCHALL_NULL);
+  { from here on, NeedInit is content }
   Initialised := True;
+  { known only once the terminal is open }
   SetAcs;
   LINES := IntVar('LINES');
   COLS := IntVar('COLS');
   Result := MakeWindow(Win);
+  { the encoding for functions without a window }
   ScreenEncoding := Result.Encoding;
 end;
 
@@ -1465,6 +1531,7 @@ begin
       on ECursesError do ;
     end;
   except
+    { the terminal must not stay in a strange state }
     EndWin;
     Result.Free;
     raise;
@@ -1479,6 +1546,7 @@ begin
     Echo;
     NoCBreak;
     EndWin;
+  { even if something above failed }
   finally
     StdScr.Free;
   end;
@@ -1491,6 +1559,7 @@ begin
   StdScr := BeginWrapper;
   try
     Func(StdScr);
+  { also after an exception in Func }
   finally
     EndWrapper(StdScr);
   end;
@@ -1513,14 +1582,18 @@ var
   Status: LongInt;
   P: PtrInt;
 begin
+  { -1 stands for the standard output }
   if Fd = -1 then
     Fd := 1;
   P := 0;
+  { 0 lets the library look at TERM itself }
   if Term <> '' then
     P := Ref(PChar(Term));
   Status := 0;
+  { only the first call has an effect }
   if not InitialisedSetupTerm then
     if CallInt('setupterm', [P, Fd, Ref(@Status)]) = ERR then
+      { the status tells what was missing }
       case Status of
         0: raise ECursesError.Create('setupterm: could not find terminal');
         -1: raise ECursesError.Create(
@@ -1556,9 +1629,11 @@ begin
     repeat
       N := Source.Read(Buf, SizeOf(Buf));
       if N > 0 then
+        { the library reads from C files only }
         if CallC('fwrite', [Ref(@Buf), 1, N, Ref(F)]) <> N then
           raise EPyOSError.Create('cannot write a temporary file');
     until N <= 0;
+    { back to the beginning for reading }
     CallC('rewind', [Ref(F)]);
     Result := MakeWindow(CallP('getwin', [Ref(F)]));
   finally
@@ -1591,6 +1666,7 @@ end;
 function HasExtendedColorSupport: Boolean;
 begin
   Result := CursesAvailable and
+    { the library of ncurses 6 has functions with more colours }
     (GetProcAddress(Lib, 'init_extended_pair') <> nil);
 end;
 
@@ -1627,12 +1703,14 @@ function ColorPair(PairNumber: Integer): Integer;
 begin
   NeedInit;
   NeedColor;
+  { the pair goes to the bits 8 to 15 }
   Result := (Int64(PairNumber) shl 8) and A_COLOR;
 end;
 
 function CursSet(Visibility: Integer): Integer;
 begin
   NeedInit;
+  { the old state is the result }
   Result := CallInt('curs_set', [Visibility]);
   CheckErr(Result, 'curs_set');
 end;
@@ -1695,6 +1773,7 @@ var
   E: TCMouseEvent;
 begin
   NeedInit;
+  { the library fills only what it knows }
   E := Default(TCMouseEvent);
   CheckErr(CallInt('getmouse', [Ref(@E)]), 'getmouse');
   Result.Id := E.Id;
@@ -1714,6 +1793,7 @@ begin
   W := Ref(PtrVar('newscr'));
   if W = 0 then
     Exit;
+  { "leave the cursor" is written as -1, -1 }
   if CallBool('is_leaveok', [W]) then
   begin
     Y := -1;
@@ -1789,6 +1869,7 @@ begin
   Name := 'init_pair';
   if HasExtendedColorSupport then
     Name := 'init_extended_pair';
+  { -1 is the default colour of the terminal }
   if CallInt(Name, [PairNumber, Max(Fg, -1), Max(Bg, -1)]) = ERR then
     RaisePair(PairNumber, Name);
 end;
@@ -1796,6 +1877,7 @@ end;
 procedure IntrFlush(Flag: Boolean);
 begin
   NeedInit;
+  { the window is ignored by the library }
   CheckErr(CallInt('intrflush', [0, Ord(Flag)]), 'intrflush');
 end;
 
@@ -1850,6 +1932,7 @@ begin
   OldMask := 0;
   NeedInit;
   Old := 0;
+  { the mask that the library can really deliver }
   AvailMask := LongWord(CallInt('mousemask', [PtrInt(NewMask),
     Ref(@Old)]));
   OldMask := Old;
@@ -1919,6 +2002,7 @@ begin
   end
   else
   begin
+    { the older function works with 16 bits }
     SF := 0;
     SB := 0;
     if CallInt('pair_content', [PairNumber, Ref(@SF), Ref(@SB)]) =
@@ -2023,6 +2107,7 @@ begin
   W := Ref(PtrVar('newscr'));
   if W = 0 then
     Exit;
+  { -1, -1 means "leave the cursor" }
   Leave := (Y = -1) and (X = -1);
   CallInt('leaveok', [W, Ord(Leave)]);
   if not Leave then
@@ -2039,6 +2124,7 @@ end;
 procedure StartColor;
 begin
   Simple('start_color');
+  { from here on, NeedColor is content }
   InitialisedColors := True;
   COLORS := IntVar('COLORS');
   COLOR_PAIRS := IntVar('COLOR_PAIRS');
@@ -2078,6 +2164,7 @@ begin
   CheckNoNull(CapName, 'character');
   NeedSetupTerm;
   P := CallC('tigetstr', [Ref(PChar(CapName))]);
+  { 0: absent; -1: no string at all }
   Result := (P <> 0) and (P <> -1);
   if Result then
     Value := PChar(P);
@@ -2136,6 +2223,7 @@ var
   Value: LongInt;
 begin
   NeedInit;
+  { bytes are not allowed here }
   case Ch.Kind of
     caBytes:
       raise EPyTypeError.Create(
@@ -2181,8 +2269,10 @@ var
   I: Integer;
 begin
   Result := nil;
+  { no panel there }
   if P = 0 then
     Exit;
+  { each panel is known here from its creation to its end }
   for I := 0 to High(Panels) do
     if Ref(Panels[I].FPanel) = P then
       Exit(Panels[I]);
@@ -2193,6 +2283,7 @@ constructor TCursesPanel.Create(AWindow: TCursesWindow);
 begin
   inherited Create;
   FPanel := CallP('new_panel', [Ref(AWindow.FWin)]);
+  { no panel was made, so there is nothing to register }
   if FPanel = nil then
     raise ECursesPanelError.Create(CATCHALL_NULL);
   FWindow := AWindow;
@@ -2206,6 +2297,7 @@ var
 begin
   if FPanel <> nil then
     CallInt('del_panel', [Ref(FPanel)]);
+  { take it out of the list }
   for I := High(Panels) downto 0 do
     if Panels[I] = Self then
       Delete(Panels, I, 1);
@@ -2248,6 +2340,7 @@ procedure TCursesPanel.Replace(AWindow: TCursesWindow);
 begin
   CheckPanel(CallInt('replace_panel', [Ref(FPanel),
     Ref(AWindow.FWin)]), 'replace_panel');
+  { the old window is no longer used by the panel }
   FWindow := AWindow;
 end;
 
@@ -2270,6 +2363,7 @@ end;
 function TCursesPanel.UserPtr: Pointer;
 begin
   NeedInit;
+  { as in Python, reading before setting is an error }
   if FUserPtr = nil then
     raise ECursesPanelError.Create('no userptr set');
   Result := FUserPtr;
@@ -2283,12 +2377,14 @@ end;
 function BottomPanel: TCursesPanel;
 begin
   NeedInit;
+  { the one above "nothing" is the lowest }
   Result := FindPanel(CallC('panel_above', [0]), 'panel_above');
 end;
 
 function TopPanel: TCursesPanel;
 begin
   NeedInit;
+  { the one below "nothing" is the highest }
   Result := FindPanel(CallC('panel_below', [0]), 'panel_below');
 end;
 
@@ -2302,6 +2398,7 @@ end;
 
 procedure TextRectangle(Win: TCursesWindow; UlY, UlX, LrY, LrX: Integer);
 begin
+  { the sides first, then the corners }
   Win.VLine(UlY + 1, UlX, Int64(ACS_VLINE), LrY - UlY - 1);
   Win.HLine(UlY, UlX + 1, Int64(ACS_HLINE), LrX - UlX - 1);
   Win.HLine(LrY, UlX + 1, Int64(ACS_HLINE), LrX - UlX - 1);
@@ -2326,6 +2423,7 @@ end;
 procedure TTextbox.UpdateMaxYx;
 begin
   FWin.GetMaxYx(FMaxY, FMaxX);
+  { the largest numbers of row and column, not the counts }
   Dec(FMaxY);
   Dec(FMaxX);
 end;
@@ -2338,8 +2436,10 @@ begin
   Result := FMaxX;
   while True do
   begin
+    { look for the last character that is no blank }
     if AsciiAscii(FWin.InCh(Y, Result)) <> ASCII_SP then
       Exit(Min(FMaxX, Result + 1));
+    { an empty line }
     if Result = 0 then
       Exit;
     Dec(Result);
@@ -2358,6 +2458,7 @@ begin
   OldKey := 0;
   while (Y < FMaxY) or (X < FMaxX) do
   begin
+    { in insert mode the old character moves on to the right }
     if InsertMode then
       OldKey := FWin.InCh;
     { The try-catch ignores the error we trigger from some curses versions by
@@ -2367,6 +2468,7 @@ begin
     except
       on ECursesError do ;
     end;
+    { nothing left to move }
     if not InsertMode or not AsciiIsPrint(OldKey) then
       Break;
     Key := OldKey;
@@ -2378,6 +2480,7 @@ begin
       BackX := X;
     end;
   end;
+  { the cursor goes behind the new character }
   if BackY >= 0 then
     FWin.Move(BackY, BackX);
 end;
@@ -2392,6 +2495,7 @@ begin
   FLastCmd := Key;
   if AsciiIsPrint(Key) then
   begin
+    { not in the last corner of the window }
     if (Y < FMaxY) or (X < FMaxX) then
       InsertPrintableChar(Key);
     Exit;
@@ -2401,6 +2505,7 @@ begin
       FWin.Move(Y, 0);
     ASCII_STX, KEY_LEFT, ASCII_BS, KEY_BACKSPACE, ASCII_DEL:
       begin
+        { to the left, or to the end of the line above }
         if X > 0 then
           FWin.Move(Y, X - 1)
         else if Y = 0 then
@@ -2409,6 +2514,7 @@ begin
           FWin.Move(Y - 1, EndOfLine(Y - 1))
         else
           FWin.Move(Y - 1, FMaxX);
+        { the other keys also delete }
         if (Key <> ASCII_STX) and (Key <> KEY_LEFT) then
           FWin.DelCh;
       end;
@@ -2420,6 +2526,7 @@ begin
       else
         FWin.Move(Y, FMaxX);
     ASCII_ACK, KEY_RIGHT:                                    { ^f }
+      { to the right, or to the beginning of the next line }
       if X < FMaxX then
         FWin.Move(Y, X + 1)
       else if Y <> FMaxY then
@@ -2427,11 +2534,13 @@ begin
     ASCII_BEL:                                               { ^g }
       Result := False;
     ASCII_NL:                                                { ^j }
+      { a box of a single line is finished by the return key }
       if FMaxY = 0 then
         Result := False
       else if Y < FMaxY then
         FWin.Move(Y + 1, 0);
     ASCII_VT:                                                { ^k }
+      { an empty line is taken out as a whole }
       if (X = 0) and (EndOfLine(Y) = 0) then
         FWin.DeleteLn
       else
@@ -2446,6 +2555,7 @@ begin
       if Y < FMaxY then
       begin
         FWin.Move(Y + 1, X);
+        { not behind the end of a shorter line }
         if X > EndOfLine(Y + 1) then
           FWin.Move(Y + 1, EndOfLine(Y + 1));
       end;
@@ -2455,6 +2565,7 @@ begin
       if Y > 0 then
       begin
         FWin.Move(Y - 1, X);
+        { not behind the end of a shorter line }
         if X > EndOfLine(Y - 1) then
           FWin.Move(Y - 1, EndOfLine(Y - 1));
       end;
@@ -2471,14 +2582,17 @@ begin
   begin
     FWin.Move(Y, 0);
     Stop := EndOfLine(Y);
+    { an empty line adds nothing }
     if (Stop = 0) and StripSpaces then
       Continue;
     for X := 0 to FMaxX do
     begin
       if StripSpaces and (X > Stop) then
         Break;
+      { only the character, without its attributes }
       Result := Result + Chr(AsciiAscii(FWin.InCh(Y, X)));
     end;
+    { a single line has no line feed at the end }
     if FMaxY > 0 then
       Result := Result + #10;
   end;
@@ -2492,12 +2606,15 @@ begin
   while True do
   begin
     Key := FWin.GetCh;
+    { the function of the caller may change a key or swallow it }
     if Validate <> nil then
       Key := Validate(Key)
     else if Method <> nil then
       Key := Method(Key);
+    { 0: the key was swallowed }
     if Key = 0 then
       Continue;
+    { the end key }
     if not DoCommand(Key) then
       Break;
     FWin.Refresh;
@@ -2574,6 +2691,7 @@ end;
 
 function AsciiIsPunct(C: Int64): Boolean;
 begin
+  { what can be seen and is neither letter nor digit }
   Result := AsciiIsGraph(C) and not AsciiIsAlnum(C);
 end;
 
@@ -2595,16 +2713,19 @@ end;
 
 function AsciiAscii(C: Int64): Int64;
 begin
+  { take away the highest bit }
   Result := C and $7F;
 end;
 
 function AsciiCtrl(C: Int64): Int64;
 begin
+  { the key together with Ctrl }
   Result := C and $1F;
 end;
 
 function AsciiAlt(C: Int64): Int64;
 begin
+  { the key together with Alt }
   Result := C or $80;
 end;
 
@@ -2615,7 +2736,9 @@ begin
   else if AsciiIsPrint(C and $7F) then
     Result := Chr(C and $7F)
   else
+    { for example ^A for 1 }
     Result := '^' + Chr(((C and $7F) or $20) + $20);
+  { a "!" stands for the highest bit }
   if (C and $80) <> 0 then
     Result := '!' + Result;
 end;

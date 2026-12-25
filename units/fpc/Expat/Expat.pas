@@ -373,6 +373,7 @@ uses
 
 { ---- libexpat ---- }
 
+{ the records must match those of the C library byte by byte }
 type
   { XML_Size and XML_Index: unsigned long and long, which are 32 bits on
     Windows; the low half is right with XML_LARGE_SIZE too }
@@ -414,9 +415,11 @@ type
   end;
   PXmlEncoding = ^TXmlEncoding;
 
+  { all handlers but one are set in the same way }
   TSetter = procedure(P: Pointer; H: Pointer); cdecl;
 
 var
+  { the functions are looked up at run time, so no library is needed to link }
   LibHandle: TLibHandle;
   LibLoaded: Boolean;
   XML_ParserCreate_MM: function(Encoding: PChar; MemSuite: Pointer;
@@ -482,6 +485,7 @@ const
     'libexpat.1.dylib', 'libexpat-1.dll', 'libexpat.dll');
 
   function Need(const Sym: string): Pointer;
+  { all functions but one have to be there }
   begin
     Result := GetProcAddress(LibHandle, Sym);
     if Result = nil then
@@ -492,9 +496,11 @@ var
   N: string;
   K: THandlerKind;
 begin
+  { only once for the whole program }
   if LibLoaded then
     Exit;
   LibHandle := NilHandle;
+  { the first name that works }
   for N in NAMES do
   begin
     LibHandle := LoadLibrary(N);
@@ -526,6 +532,7 @@ begin
     Need('XML_ExternalEntityParserCreate');
   Pointer(XML_SetParamEntityParsing) := Need('XML_SetParamEntityParsing');
   Pointer(XML_UseForeignDTD) := Need('XML_UseForeignDTD');
+  { only new versions of the library have this one }
   Pointer(XML_SetReparseDeferralEnabled) := GetProcAddress(LibHandle,
     'XML_SetReparseDeferralEnabled');
   Pointer(XML_FreeContentModel) := Need('XML_FreeContentModel');
@@ -534,6 +541,7 @@ begin
   Pointer(XML_GetFeatureList) := Need('XML_GetFeatureList');
   Pointer(XML_SetUnknownEncodingHandler) :=
     Need('XML_SetUnknownEncodingHandler');
+  { one function for each kind of handler }
   for K := Low(THandlerKind) to High(THandlerKind) do
     Pointer(Setters[K]) := Need(SETTER_NAMES[K]);
   XML_SetExternalEntityRefHandler := Setters[hkExternalEntityRef];
@@ -545,6 +553,7 @@ end;
 
 function XmlStrNone: TXmlStr;
 begin
+  { Has tells None from an empty text }
   Result.Has := False;
   Result.S := '';
 end;
@@ -558,6 +567,7 @@ end;
 { conv_string_to_unicode, string_intern }
 function Conv(P: PChar): TXmlStr;
 begin
+  { a null pointer stands for None }
   if P = nil then
     Exit(XmlStrNone);
   Result := XmlStrOf(string(P));
@@ -567,6 +577,7 @@ function ConvLen(P: PChar; Len: Integer): TXmlStr;
 var
   S: string;
 begin
+  { text of a given length, without a zero at the end }
   if P = nil then
     Exit(XmlStrNone);
   S := '';
@@ -590,12 +601,14 @@ var
   E: EExpatError;
   Arg: string;
 begin
+  { the usual message with the place in the text }
   if not HasMsg then
     Arg := Format('%s: line %d, column %d', [string(XML_ErrorString(Code)),
       Lineno, Column])
   else
     Arg := ErrMsg;
   E := EExpatError.Create(Arg);
+  { the caller can ask for these }
   E.Code := Code;
   E.Lineno := Lineno;
   E.Offset := Column;
@@ -605,6 +618,7 @@ end;
 procedure TExpatParser.RaiseError(Code: Integer; const ErrMsg: string;
   HasMsg: Boolean);
 begin
+  { the library knows where it stopped }
   SetXmlError(Code, XML_GetCurrentLineNumber(FItself),
     XML_GetCurrentColumnNumber(FItself), ErrMsg, HasMsg);
 end;
@@ -613,12 +627,14 @@ end;
 
 function HandlerOf(UserData: Pointer): TExpatParser; inline;
 begin
+  { the parser came with the call, as a plain pointer }
   Result := TExpatParser(UserData);
 end;
 
 function ErrorExternalEntityRefHandler(Parser: Pointer; Context, Base,
   SystemId, PublicId: PChar): LongInt; cdecl;
 begin
+  { 0 makes the library stop }
   Result := 0;
 end;
 
@@ -630,6 +646,7 @@ end;
 
 procedure TExpatParser.FlagError;
 begin
+  { from here on nothing is called any more }
   ClearHandlers(False);
   XML_SetExternalEntityRefHandler(FItself, @ErrorExternalEntityRefHandler);
 end;
@@ -637,10 +654,12 @@ end;
 { call_with_frame failed: the exception is in hand; Expat stops }
 procedure TExpatParser.Caught(E: Exception);
 begin
+  { only the first error counts, it is raised later }
   if FError = nil then
     FError := E
   else
     E.Free;
+  { an exception must not pass through the C code, so stop it this way }
   XML_StopParser(FItself, 0);
 end;
 
@@ -649,6 +668,7 @@ function TExpatParser.CallCharacterHandler(Data: PChar;
 var
   S: TXmlStr;
 begin
+  { -1 tells the caller to do nothing more }
   if not HaveHandler(hkCharacterData) then
     Exit(-1);
   S := ConvLen(Data, Len);
@@ -668,9 +688,11 @@ end;
 
 function TExpatParser.FlushCharacterBuffer: Integer;
 begin
+  { nothing has been collected }
   if not FHasBuffer or (FBufferUsed = 0) then
     Exit(0);
   Result := CallCharacterHandler(PChar(FBuffer), FBufferUsed);
+  { empty now, even after an error }
   FBufferUsed := 0;
 end;
 
@@ -680,12 +702,15 @@ var
   Self: TExpatParser;
 begin
   Self := HandlerOf(UserData);
+  { an error waits already, so nothing more is called }
   if Self.FError <> nil then
     Exit;
+  { without a buffer each piece goes straight to the handler }
   if not Self.FHasBuffer then
     Self.CallCharacterHandler(Data, Len)
   else
   begin
+    { it does not fit, so send first what is there }
     if Self.FBufferUsed + Len > Self.FBufferSize then
     begin
       if Self.FlushCharacterBuffer < 0 then
@@ -695,12 +720,14 @@ begin
       if not Self.HaveHandler(hkCharacterData) then
         Exit;
     end;
+    { longer than the whole buffer }
     if Len > Self.FBufferSize then
     begin
       Self.CallCharacterHandler(Data, Len);
       Self.FBufferUsed := 0;
     end
     else
+    { keep it until more text or something else comes }
     begin
       if Len > 0 then
         System.Move(Data^, Self.FBuffer[Self.FBufferUsed + 1], Len);
@@ -725,6 +752,7 @@ begin
   begin
     if Self.FError <> nil then
       Exit;
+    { the text before the tag comes first }
     if Self.FlushCharacterBuffer < 0 then
       Exit;
     { Set max to the number of slots filled in atts[]; max/2 is the number
@@ -732,6 +760,7 @@ begin
     if Self.FSpecifiedAttributes then
       Max := XML_GetSpecifiedAttributeCount(Self.FItself)
     else
+    { name and value in turn, up to a null pointer }
     begin
       Max := 0;
       while Atts^[Max] <> nil do
@@ -739,8 +768,10 @@ begin
     end;
     Container := nil;
     SetLength(Container, Max);
+    { copy the texts, since the library uses its memory again }
     for I := 0 to Max - 1 do
       Container[I] := string(Atts^[I]);
+    { some questions are allowed only during a call }
     Self.FInCallback := True;
     try
       TStartElementHandler(Self.FHandlers[hkStartElement])(string(Name),
@@ -760,18 +791,22 @@ end;
 function BeginCall(Self: TExpatParser; Kind: THandlerKind): Boolean;
 begin
   Result := False;
+  { nobody wants to know }
   if not Self.HaveHandler(Kind) then
     Exit;
   if Self.FError <> nil then
     Exit;
+  { collected text comes before everything else }
   if Self.FlushCharacterBuffer < 0 then
     Exit;
+  { the caller clears this when the handler is done }
   Self.FInCallback := True;
   Result := True;
 end;
 
 procedure CallFailed(Self: TExpatParser);
 begin
+  { always called inside "except", so there is an exception to take }
   Self.FInCallback := False;
   Self.Caught(Exception(AcquireExceptionObject));
   Self.FlagError;
@@ -873,6 +908,7 @@ function ConvContentModel(Model: PXmlCp): TXmlContent;
 var
   I: Integer;
 begin
+  { the parts of a declaration form a tree }
   Result.CType := Model^.CType;
   Result.Quant := Model^.Quant;
   Result.Name := Conv(Model^.Name);
@@ -890,6 +926,7 @@ var
 begin
   Self := HandlerOf(UserData);
   try
+    { the model must be freed in any case, so there is no early exit }
     if Self.HaveHandler(hkElementDecl) then
     begin
       if Self.FError <> nil then
@@ -906,6 +943,7 @@ begin
       end;
       Self.FInCallback := False;
     end;
+  { the library leaves this to the handler }
   finally
     XML_FreeContentModel(Self.FItself, Model);
   end;
@@ -1088,6 +1126,7 @@ function MyNotStandaloneHandler(UserData: Pointer): LongInt; cdecl;
 var
   Self: TExpatParser;
 begin
+  { 0 makes the library stop, so an error has the same effect }
   Result := 0;
   Self := HandlerOf(UserData);
   if not BeginCall(Self, hkNotStandalone) then
@@ -1116,6 +1155,7 @@ begin
     Result := TExternalEntityRefHandler(
       Self.FHandlers[hkExternalEntityRef])(Conv(Context), Conv(Base),
       Conv(SystemId), Conv(PublicId));
+  { the entity counts as not read }
   except
     CallFailed(Self);
     Exit(0);
@@ -1159,6 +1199,7 @@ end;
 
 function CHandler(Kind: THandlerKind): Pointer;
 begin
+  { the C function that belongs to each kind }
   case Kind of
     hkStartElement: Result := @MyStartElementHandler;
     hkEndElement: Result := @MyEndElementHandler;
@@ -1198,7 +1239,9 @@ var
   Map: array[0..255] of LongInt;
 begin
   Result := 0;
+  { no exception may leave this function }
   try
+    { decode each of the 256 bytes to see what it stands for }
     Template := nil;
     SetLength(Template, 256);
     for I := 0 to 255 do
@@ -1210,6 +1253,7 @@ begin
     while P <= Length(U) do
     begin
       B := Ord(U[P]);
+      { the first byte tells how many follow }
       if B < $80 then
       begin
         CP := B;
@@ -1230,28 +1274,35 @@ begin
         CP := B and $07;
         N := 3;
       end;
+      { six more bits from each }
       for I := 1 to N do
         CP := (CP shl 6) or (Ord(U[P + I]) and $3F);
       Inc(P, N + 1);
+      { more than 256 would not fit }
       if Count < 256 then
         if CP <> $FFFD then
+          { -1 marks a byte that stands for nothing }
           Map[Count] := CP
         else
           Map[Count] := -1;
       Inc(Count);
     end;
+    { each byte must be exactly one character }
     if Count <> 256 then
       raise EPyValueError.Create('multi-byte encodings are not supported');
     for I := 0 to 255 do
       Info^.Map[I] := Map[I];
+    { no function is needed, the table says it all }
     Info^.Data := nil;
     Info^.Convert := nil;
     Info^.Release := nil;
     Result := 1;
   except
+    { the new error takes the place of an older one }
     TExpatParser(EncodingHandlerData).FError.Free;
     TExpatParser(EncodingHandlerData).FError :=
       Exception(AcquireExceptionObject);
+    { 0 tells the library that the encoding is unknown }
     Result := 0;
   end;
 end;
@@ -1266,8 +1317,11 @@ var
 begin
   inherited Create;
   LoadLib;
+  { the size for the case that a buffer is asked for }
   FBufferSize := CHARACTER_DATA_BUFFER_SIZE;
+  { on, if the library knows about it }
   FReparseDeferralEnabled := Pointer(XML_SetReparseDeferralEnabled) <> nil;
+  { without one the text itself tells its encoding }
   if HasEncoding then
     Enc := PChar(Encoding)
   else
@@ -1280,6 +1334,7 @@ begin
   FItself := XML_ParserCreate_MM(Enc, nil, Sep);
   if FItself = nil then
     raise EPyRuntimeError.Create('XML_ParserCreate failed');
+  { this comes back with each call of a handler }
   XML_SetUserData(FItself, Self);
   XML_SetUnknownEncodingHandler(FItself, @UnknownEncodingHandler, Self);
   ClearHandlers(True);
@@ -1290,6 +1345,7 @@ begin
   if FItself <> nil then
     XML_ParserFree(FItself);
   FItself := nil;
+  { an error that was never raised }
   FError.Free;
   inherited Destroy;
 end;
@@ -1302,6 +1358,7 @@ begin
   begin
     FHandlers[K].Code := nil;
     FHandlers[K].Data := nil;
+    { a new parser has none in the library either }
     if not Initial then
       Setters[K](FItself, nil);
   end;
@@ -1323,11 +1380,13 @@ var
   C: Pointer;
   E: Exception;
 begin
+  { the text so far belongs to the old handler }
   if Kind = hkCharacterData then
     { If we're changing the character data handler, flush all cached data
       with the old handler. }
     if FlushCharacterBuffer < 0 then
     begin
+      { raise the error of the old handler here }
       E := FError;
       FError := nil;
       raise E;
@@ -1335,11 +1394,13 @@ begin
   C := nil;
   if M.Code = nil then
   begin
+    { inside a call the library must not lose its handler }
     if (Kind = hkCharacterData) and FInCallback then
       C := @NoopCharacterDataHandler;
   end
   else
     C := CHandler(Kind);
+  { our own table first, then the library }
   FHandlers[Kind] := M;
   if M.Code = nil then
     FHandlers[Kind].Data := nil;
@@ -1351,14 +1412,18 @@ procedure TExpatParser.GetParseResult(Rv: Integer);
 var
   E: Exception;
 begin
+  { an error in a handler goes before one of the library }
   if FError <> nil then
   begin
     E := FError;
+    { the one who catches it will free it }
     FError := nil;
     raise E;
   end;
+  { the text itself is wrong }
   if Rv = 0 then
     RaiseError(XML_GetErrorCode(FItself));
+  { the last text may still be in the buffer }
   if FlushCharacterBuffer < 0 then
   begin
     E := FError;
@@ -1377,9 +1442,11 @@ begin
   S := PChar(Data);
   SLen := Length(Data);
   Rc := 1;
+  { large data in pieces, as the length has only 32 bits }
   while SLen > MAX_CHUNK_SIZE do
   begin
     Rc := XML_Parse(FItself, S, MAX_CHUNK_SIZE, 0);
+    { the error is dealt with below }
     if Rc = 0 then
       Break;
     Inc(S, MAX_CHUNK_SIZE);
@@ -1406,14 +1473,18 @@ begin
   Rv := 1;
   while True do
   begin
+    { read straight into the memory of the library }
     Buf := XML_GetBuffer(FItself, BUF_SIZE);
     if Buf = nil then
+    { no memory, or the parser cannot go on }
     begin
       GetParseResult(0);
       Exit(0);
     end;
     BytesRead := Source.Read(Buf^, BUF_SIZE);
+    { nothing read means the end of the file }
     Rv := XML_ParseBuffer(FItself, BytesRead, Ord(BytesRead = 0));
+    { do not read on after an error in a handler }
     if FError <> nil then
       GetParseResult(Rv);
     if (Rv = 0) or (BytesRead = 0) then
@@ -1425,6 +1496,7 @@ end;
 
 procedure TExpatParser.SetBase(const Base: string);
 begin
+  { it copies the text }
   if XML_SetBase(FItself, PChar(Base)) = 0 then
     raise EPyMemoryError.Create('');
 end;
@@ -1441,6 +1513,7 @@ var
 begin
   Context := '';
   Result := False;
+  { the text around the place is known only during a call }
   if FInCallback then
   begin
     Offset := 0;
@@ -1448,6 +1521,7 @@ begin
     Buffer := XML_GetInputContext(FItself, @Offset, @Size);
     if Buffer <> nil then
     begin
+      { from the current place to the end }
       Context := ConvLen(Buffer + Offset, Size - Offset).S;
       Result := True;
     end;
@@ -1460,6 +1534,7 @@ var
   Ctx, Enc: PChar;
   K: THandlerKind;
 begin
+  { make the object without a constructor, which would open a new parser }
   Result := TExpatParser.NewInstance as TExpatParser;
   Result.FBufferSize := FBufferSize;
   Result.FBufferUsed := 0;
@@ -1469,6 +1544,7 @@ begin
   Result.FInCallback := False;
   Result.FNsPrefixes := FNsPrefixes;
   Result.FReparseDeferralEnabled := FReparseDeferralEnabled;
+  { the context tells which names are open }
   if Context.Has then
     Ctx := PChar(Context.S)
   else
@@ -1477,7 +1553,9 @@ begin
     Enc := PChar(Encoding)
   else
     Enc := nil;
+  { shares the state of this parser }
   Result.FItself := XML_ExternalEntityParserCreate(FItself, Ctx, Enc);
+  { the parent must live longer than this one }
   Result.FParent := Self;
   if FHasBuffer then
   begin
@@ -1486,9 +1564,11 @@ begin
   end;
   if Result.FItself = nil then
   begin
+    { the destructor copes with a missing parser }
     Result.Free;
     raise EPyMemoryError.Create('');
   end;
+  { its handlers must be called with the new object }
   XML_SetUserData(Result.FItself, Result);
   XML_SetUnknownEncodingHandler(Result.FItself, @UnknownEncodingHandler,
     Result);
@@ -1497,6 +1577,7 @@ begin
   for K := Low(THandlerKind) to High(THandlerKind) do
     if FHandlers[K].Code <> nil then
     begin
+      { both tables, ours and that of the library }
       Result.FHandlers[K] := FHandlers[K];
       Setters[K](Result.FItself, CHandler(K));
     end;
@@ -1511,6 +1592,7 @@ procedure TExpatParser.UseForeignDTD(Flag: Boolean);
 var
   Rc: Integer;
 begin
+  { only allowed before parsing starts }
   Rc := XML_UseForeignDTD(FItself, Ord(Flag));
   if Rc <> XML_ERROR_NONE then
     RaiseError(Rc);
@@ -1518,6 +1600,7 @@ end;
 
 procedure TExpatParser.SetReparseDeferralEnabled(Enabled: Boolean);
 begin
+  { an old library does not know it, and nothing happens }
   if Pointer(XML_SetReparseDeferralEnabled) <> nil then
   begin
     XML_SetReparseDeferralEnabled(FItself, Ord(Enabled));
@@ -1541,6 +1624,7 @@ var
 begin
   if V then
   begin
+    { on twice does nothing }
     if not FHasBuffer then
     begin
       FBuffer := '';
@@ -1551,6 +1635,7 @@ begin
   end
   else if FHasBuffer then
   begin
+    { the text so far must not get lost }
     if FlushCharacterBuffer < 0 then
     begin
       E := FError;
@@ -1586,6 +1671,7 @@ begin
         raise E;
       end;
   end;
+  { the new buffer; this also turns buffering on }
   FBuffer := '';
   SetLength(FBuffer, V);
   FHasBuffer := True;
@@ -1600,6 +1686,7 @@ end;
 procedure TExpatParser.SetNamespacePrefixes(V: Boolean);
 begin
   FNsPrefixes := V;
+  { names then come with their prefix as a third part }
   XML_SetReturnNSTriplet(FItself, Ord(FNsPrefixes));
 end;
 
@@ -1885,6 +1972,7 @@ end;
 
 function ErrorString(Code: Integer): TXmlStr;
 begin
+  { the texts are in the library too }
   LoadLib;
   Result := Conv(XML_ErrorString(Code));
 end;
@@ -1899,6 +1987,7 @@ procedure VersionInfo(out Major, Minor, Micro: Integer);
 var
   V: TXmlExpatVersion;
 begin
+  { it need not be loaded yet }
   LoadLib;
   V := XML_ExpatVersionInfo();
   Major := V.Major;
@@ -1916,6 +2005,7 @@ begin
   if F = nil then
     Exit;
   { XML_FEATURE_END is 0 }
+  { the list has no length, only an end }
   while F^.Feature <> 0 do
   begin
     SetLength(Result, Length(Result) + 1);
@@ -1983,6 +2073,7 @@ var
   P: PChar;
 begin
   LoadLib;
+  { there is no error with this number }
   if (Code < Low(ERROR_NAMES)) or (Code > High(ERROR_NAMES)) then
     raise EPyKeyError.Create(IntToStr(Code));
   P := XML_ErrorString(Code);
@@ -1997,6 +2088,7 @@ var
   I: Integer;
 begin
   for I := Low(ERROR_NAMES) to High(ERROR_NAMES) do
+    { try each message, as there are only a few }
     if ErrorMessageOfCode(I) = Msg then
       Exit(I);
   raise EPyKeyError.Create('''' + Msg + '''');
