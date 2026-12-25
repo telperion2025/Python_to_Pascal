@@ -211,6 +211,33 @@ begin
   Check(YMapGet(V, 'a', Got) and (Got.Kind = ykSeq),
     'dump roundtrip golden');
 
+  { the results are those of PyYAML 6.0.3 }
+  V := YamlX.ParseYaml('a: >'#10'  x'#10#10'    more'#10#10'  y'#10);
+  Check(YamlX.YMapGet(V, 'a', Got), 'folded lines with more indent, key');
+  CheckStr('x'#10#10'  more'#10#10'y'#10, Got.S,
+    'folded lines with more indent');
+  V := YamlX.ParseYaml('a: | # 3 items'#10'  one'#10'  two'#10);
+  Check(YamlX.YMapGet(V, 'a', Got), 'comment after the block sign, key');
+  CheckStr('one'#10'two'#10, Got.S, 'comment after the block sign');
+  V := YamlX.ParseYaml('a: >+'#10'  one'#10'  two'#10#10);
+  Check(YamlX.YMapGet(V, 'a', Got),
+    'folded text keeps its last blank lines, key');
+  CheckStr('one two'#10#10, Got.S, 'folded text keeps its last blank lines');
+  CheckStr('one'#10' two'#10,
+    YamlX.ParseYaml('--- |2'#10'  one'#10'   two'#10).S,
+    'indent sign at the top');
+  V := YamlX.ParseYaml('- &a {x: 1, z: 5}'#10'- &b {x: 2}'#10 +
+    '- {}'#10'- z: 7'#10'  <<: [*a, *b]'#10);
+  CheckStr('x: 1'#10'z: 7'#10, YamlX.DumpYaml(V.Items[3]),
+    'the first merged mapping wins');
+  V := YamlX.ParseYaml('[&a [], *a, !!str 12, !!int "7"]');
+  Check((V.Items[1].Kind = ykSeq) and (V.Items[1].Items = nil),
+    'anchor of an empty list');
+  Check((V.Items[2].Kind = ykText) and (V.Items[2].S = '12'),
+    'text tag in a list');
+  Check((V.Items[3].Kind = ykInt) and (V.Items[3].I = 7),
+    'number tag in a list');
+
   if TestFinish <> 0 then
     Halt(1);
 end.

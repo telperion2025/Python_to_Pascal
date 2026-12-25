@@ -950,6 +950,42 @@ begin
   Result := (AddrBuf[2] shl 8) or AddrBuf[3];
 end;
 
+type
+  PHostEntRec = ^THostEntRec;
+  THostEntRec = record
+    h_name: PChar;
+    h_aliases: ^PChar;
+    h_addrtype: cint;
+    h_length: cint;
+    h_addr_list: ^PChar;
+  end;
+
+function ref_gethostbyname(Name: PChar): PHostEntRec; cdecl;
+  external 'c' name 'gethostbyname';
+
+{ The address in network byte order; False when the name is not known }
+function ResolveHost(const Host: string; out Addr: in_addr): Boolean;
+var
+  HE: PHostEntRec;
+begin
+  Addr.s_addr := 0;
+  { an empty host means every address of this computer }
+  if Host = '' then
+    Exit(True);
+  { StrToHostAddr would give 0.0.0.0 for a name: every address, too }
+  if TryStrToHostAddr(Host, Addr) then
+  begin
+    Addr.s_addr := htonl(Addr.s_addr);
+    Exit(True);
+  end;
+  HE := ref_gethostbyname(PChar(Host));
+  if (HE = nil) or (HE^.h_addr_list = nil) or
+    (HE^.h_addr_list^ = nil) then
+    Exit(False);
+  Move(HE^.h_addr_list^^, Addr.s_addr, 4);
+  Result := True;
+end;
+
 procedure TWebServer.Start(Port: Integer = 0);
 var
   SA: TInetSockAddr;
@@ -959,6 +995,10 @@ begin
   { a second Start does nothing }
   if FRunning then
     Exit;
+  { before the socket is made, so that nothing has to be closed again }
+  if not ResolveHost(FHost, HostAddr) then
+    raise EWebServerError.Create(Format(
+      'failed to resolve host ''%s''', [FHost]));
   FListenFd := fpSocket(AF_INET, SOCK_STREAM, 0);
   if FListenFd < 0 then
     raise EWebServerError.Create('failed to create listen socket');
@@ -971,8 +1011,7 @@ begin
   SA.sin_family := AF_INET;
   { the network wants the larger byte first }
   SA.sin_port := htons(Word(Port));
-  HostAddr := StrToHostAddr(FHost);
-  SA.sin_addr.s_addr := htonl(HostAddr.s_addr);
+  SA.sin_addr.s_addr := HostAddr.s_addr;
   if fpBind(FListenFd, PSockAddr(@SA), SizeOf(SA)) <> 0 then
     raise EWebServerError.Create(Format(
       'failed to bind %s:%d: %s',

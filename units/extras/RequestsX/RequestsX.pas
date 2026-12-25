@@ -741,33 +741,27 @@ function PlainResolveIPv4(const Host: string;
   out AddrBytes: array of Byte): Boolean;
 var
   HE: PHostEntRec;
+  Written: in_addr;
   Raw: LongWord;
-  Invalid: Boolean;
-  I: Integer;
 begin
-  Result := False;
-  Invalid := False;
-  try
-    Raw := StrToHostAddr(Host).s_addr;
+  { StrToHostAddr would give 0.0.0.0 for a name, which is this computer }
+  if TryStrToHostAddr(Host, Written) then
+  begin
     { s_addr is host byte order here: emit network-order octets }
+    Raw := Written.s_addr;
     AddrBytes[0] := Byte((Raw shr 24) and $FF);
     AddrBytes[1] := Byte((Raw shr 16) and $FF);
     AddrBytes[2] := Byte((Raw shr 8) and $FF);
     AddrBytes[3] := Byte(Raw and $FF);
-    Result := True;
-    Exit;
-  except
-    Invalid := True;
+    Exit(True);
   end;
-  if Invalid then
-  begin
-    HE := ref_gethostbyname(PChar(Host));
-    if (HE = nil) or (HE^.h_addr_list = nil) or
-      (HE^.h_addr_list^ = nil) then
-      Exit(False);
-    Move(HE^.h_addr_list^^, AddrBytes[0], 4);
-    Result := True;
-  end;
+  HE := ref_gethostbyname(PChar(Host));
+  if (HE = nil) or (HE^.h_addr_list = nil) or
+    (HE^.h_addr_list^ = nil) then
+    Exit(False);
+  { the address comes in network order }
+  Move(HE^.h_addr_list^^, AddrBytes[0], 4);
+  Result := True;
 end;
 
 procedure PlainSetNonBlocking(Fd: cint);
@@ -1440,9 +1434,49 @@ begin
     (Code = 307) or (Code = 308);
 end;
 
+{ Whether an Authorization header may go along to the address of a
+  redirect: only to the same scheme, host and port, or from http to https
+  on the usual ports (requests' should_strip_auth). }
+function KeepsAuthorization(const OldUrl, NewUrl: string): Boolean;
+
+  function PortOf(const Parts: TSplitResult): Integer;
+  begin
+    Result := UrlParser.NetlocPort(Parts.Netloc);
+    if Result < 0 then
+      if LowerCase(Parts.Scheme) = 'https' then
+        Result := 443
+      else
+        Result := 80;
+  end;
+
+var
+  OldParts, NewParts: TSplitResult;
+  OldPort, NewPort: Integer;
+begin
+  try
+    OldParts := UrlParser.UrlSplit(OldUrl);
+    NewParts := UrlParser.UrlSplit(NewUrl);
+    OldPort := PortOf(OldParts);
+    NewPort := PortOf(NewParts);
+  except
+    on EUrlParseError do
+      Exit(False);
+  end;
+  if LowerCase(UrlParser.NetlocHostname(OldParts.Netloc)) <>
+    LowerCase(UrlParser.NetlocHostname(NewParts.Netloc)) then
+    Exit(False);
+  if LowerCase(OldParts.Scheme) = LowerCase(NewParts.Scheme) then
+    Result := OldPort = NewPort
+  else
+    Result := (LowerCase(NewParts.Scheme) = 'https') and (OldPort = 80) and
+      (NewPort = 443);
+end;
+
 function TRequestSession.Request(const Method, Url: string;
   const Opts: TRequestOptions): TResponse;
 var
+  PrevUrl: string;
+  DropAuth: Boolean;
   CurMethod, CurUrl, Scheme, CurCT: string;
   Body: TByteArray;
   EffectiveTimeout: Double;
@@ -1501,11 +1535,17 @@ begin
 
   Hist := nil;
   Result := nil;
+  PrevUrl := '';
+  DropAuth := False;
   { one round for each address, the first and those of the redirects }
   while True do
   begin
     HopTick := GetTickCount64;
     ValidateUrl(CurUrl, Scheme);
+    { a password for one computer must not go to another one }
+    if (PrevUrl <> '') and not KeepsAuthorization(PrevUrl, CurUrl) then
+      DropAuth := True;
+    PrevUrl := CurUrl;
     { name and password become a header and leave the address }
     EffUrl := StripUserinfo(CurUrl, Userinfo, HasUserinfo);
 
@@ -1517,6 +1557,8 @@ begin
     for I := 0 to High(Opts.ExtraHeaders.Entries) do
       CIDSet(FinalHeaders, Opts.ExtraHeaders.Entries[I].Name,
         Opts.ExtraHeaders.Entries[I].Value);
+    if DropAuth then
+      CIDDel(FinalHeaders, 'Authorization');
     { a type that the caller has set stays }
     if (CurCT <> '') and not CIDContains(FinalHeaders, 'Content-Type') then
       CIDSet(FinalHeaders, 'Content-Type', CurCT);

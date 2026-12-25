@@ -2141,8 +2141,12 @@ begin
     SshKeys.PutUInt32(CHANNEL_PACKET) + Fields);
   Deadline := DeadlineIn(FTimeout);
   { messages for other channels are handled while waiting }
+  { a wait below zero would never end, so look at the clock first }
   while not (Result.FOpen or Result.FOpenFailed) do
-    if not Pump((Deadline - NowNs) / 1e9) then
+    if Deadline = High(Int64) then
+      Pump(SSH_WAIT_FOREVER)
+    else if (NowNs >= Deadline) or
+      not Pump((Deadline - NowNs) / 1e9) then
       raise ESshError.Create('Timeout opening channel.');
   if Result.FOpenFailed then
     raise ESshError.CreateFmt('the channel was refused: %s',

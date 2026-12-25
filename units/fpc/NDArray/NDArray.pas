@@ -1631,8 +1631,7 @@ var
 begin
   ValidateArray(A);
   RequireDtype(A, dtInt64, 'NDArraySumAllInt');
-  { unlike NDArraySumAll this raises for an array without elements }
-  CheckNonEmpty(A);
+  { the sum of nothing is 0 }
   Result := 0;
   for I := 0 to High(A.IntData) do
     Result := Result + A.IntData[I];
@@ -1646,7 +1645,7 @@ var
 begin
   ValidateArray(A);
   RequireDtype(A, dtBool, 'NDArraySumAllBool');
-  CheckNonEmpty(A);
+  { the sum of nothing is 0 }
   Result := 0;
   for I := 0 to High(A.BoolData) do
     if A.BoolData[I] then

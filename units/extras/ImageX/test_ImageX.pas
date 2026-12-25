@@ -270,6 +270,19 @@ begin
   CheckStr('cannot identify image file <bytes>', EMsg,
     'open garbage msg golden');
 
+  { a JPEG file that ends inside its frame header }
+  ResetCatch;
+  try
+    Im := ImageX.OpenImageBytes(StrBytes(#$FF#$D8#$FF#$C0#$00#$11));
+  except
+    on E: Exception do
+    begin
+      Caught := True;
+      EMsg := E.Message;
+    end;
+  end;
+  CheckStr('cannot identify image file <bytes>', EMsg, 'cut off JPEG');
+
   if TestFinish <> 0 then
     Halt(1);
 end.

@@ -61,7 +61,7 @@ var
   Resp: TResponse;
   Opts: TRequestOptions;
   JV: TJsonValue;
-  StoppedOk: Boolean;
+  StoppedOk, Raised: Boolean;
 
 begin
   Srv := TWebServer.Create('127.0.0.1');
@@ -150,6 +150,46 @@ begin
     Srv.Free;
   end;
   Check(StoppedOk, 'server stopped golden');
+
+  { a host name is looked up; localhost is this computer only }
+  Srv := TWebServer.Create('localhost');
+  try
+    Srv.Get('/hello/<name>', @HelloHandler);
+    Srv.Start(0);
+    Resp := RequestsX.HttpGet('http://127.0.0.1:' + IntToStr(Srv.Port) +
+      '/hello/name');
+    CheckStr('hello name', Resp.Text, 'localhost answers');
+    Resp.Free;
+    { 127.0.0.2 is this computer, too, but another address: only a server on
+      all addresses answers there }
+    Raised := False;
+    try
+      Resp := RequestsX.HttpGet('http://127.0.0.2:' + IntToStr(Srv.Port) +
+        '/hello/name');
+      Resp.Free;
+    except
+      on E: EConnectionError do
+        Raised := True;
+    end;
+    Check(Raised, 'localhost is not open to other addresses');
+  finally
+    Srv.Stop;
+    Srv.Free;
+  end;
+
+  Srv := TWebServer.Create('no-such-host.invalid');
+  try
+    Raised := False;
+    try
+      Srv.Start(0);
+    except
+      on E: EWebServerError do
+        Raised := True;
+    end;
+    Check(Raised and not Srv.IsRunning, 'unknown host raises');
+  finally
+    Srv.Free;
+  end;
 
   if TestFinish <> 0 then
     Halt(1);

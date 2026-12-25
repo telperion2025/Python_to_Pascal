@@ -1082,8 +1082,9 @@ begin
       if (Marker = $C0) or (Marker = $C1) or
         (Marker = $C2) then
       begin
-        { the number of components: 1 is gray }
-        if Data[I + 9] = 1 then
+        { the number of components: 1 is gray; the file may be cut off inside
+          this header }
+        if (I + 9 < Length(Data)) and (Data[I + 9] = 1) then
           Exit('L');
         Exit('RGB');
       end;
