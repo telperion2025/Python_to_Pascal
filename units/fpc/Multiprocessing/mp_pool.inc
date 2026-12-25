@@ -46,8 +46,10 @@ type
   { the tasks of a job, made one by one }
   TTaskSequence = class
   private
+    { which kind of task, one of the constants above }
     FMode: Integer;
     FFunc: TMpFunc;
+    { FPos counts the values, FIndex the tasks }
     FJob, FIndex, FPos, FChunk: Int64;
     FArgs: TPickleValue;
     FSource: TMpSource;
@@ -109,8 +111,10 @@ begin
     if Result then
     begin
       V := FValues[FHead];
+      { let go of the value, the array itself stays for now }
       FValues[FHead] := PickleNone;
       Inc(FHead);
+      { all taken, so start again with an empty array }
       if FHead = Length(FValues) then
       begin
         FValues := nil;
@@ -128,6 +132,7 @@ begin
   begin
     FCond.Acquire;
     try
+      { look again, now with the lock }
       if FHead = Length(FValues) then
         FCond.Wait;
     finally
@@ -171,6 +176,7 @@ function TSequenceQueue.Get: TTaskSequence;
 begin
   FCond.Acquire;
   try
+    { a wait can end without a reason, so look again }
     while FList.Count = 0 do
       FCond.Wait;
     Result := TTaskSequence(FList[0]);
@@ -210,6 +216,7 @@ end;
 
 function TPoolCache.Find(Job: Int64): Integer;
 begin
+  { only called with the lock }
   for Result := 0 to High(FJobs) do
     if FJobs[Result].FJob = Job then
       Exit;
@@ -237,6 +244,7 @@ begin
     if I < 0 then
       Exit;
     Delete(FJobs, I, 1);
+    { the worker handler may wait for the last job to end }
     if (FJobs = nil) and (FPool <> nil) then
       FPool.FNotifier.Put(PickleNone);
   finally
@@ -251,6 +259,7 @@ var
 begin
   FLock.Acquire;
   try
+    { a job that was given up by its owner is not here any more }
     K := Find(Job);
     if K >= 0 then
       FJobs[K].DoSet(I, Success, V);
@@ -269,6 +278,7 @@ end;
 constructor TMpPoolJob.Create(ACache: TObject);
 begin
   inherited Create;
+  { the first job has number 0 }
   FJob := InterlockedIncrement64(JobCounter) - 1;
   FCache := ACache;
   TPoolCache(ACache).AddRef;
@@ -287,6 +297,7 @@ begin
     { a result that is just being set has the lock }
     TPoolCache(FCache).Remove(Self);
     TPoolCache(FCache).DropRef;
+  { the last one frees the list }
   end;
   inherited Destroy;
 end;
@@ -294,6 +305,7 @@ end;
 constructor TMpAsyncResult.Create(ACache: TObject; ACallback: TMpCallback;
   AErrorCallback: TMpErrorCallback);
 begin
+  { before inherited Create: from then on results can come in }
   FEvent := TThrEvent.Create;
   FCallback := ACallback;
   FErrorCallback := AErrorCallback;
@@ -304,14 +316,17 @@ constructor TMpAsyncResult.CreateMap(ACache: TObject; AChunkSize,
   ALength: Int64; ACallback: TMpCallback; AErrorCallback:
   TMpErrorCallback);
 begin
+  { all values arrive in parts, but are given back as one list }
   FIsMap := True;
   FSuccess := True;
   FValue := PickleList;
   SetLength(FValue.Items, ALength);
   FChunkSize := AChunkSize;
   if AChunkSize > 0 then
+    { number of parts, rounded up }
     FLeft := (ALength + AChunkSize - 1) div AChunkSize;
   Create(ACache, ACallback, AErrorCallback);
+  { nothing to do, so it is ready at once }
   if AChunkSize <= 0 then
   begin
     FEvent.SetEvent;
@@ -321,6 +336,7 @@ end;
 
 destructor TMpAsyncResult.Destroy;
 begin
+  { first takes the job out of the list, so nobody sets the event }
   inherited Destroy;
   FEvent.Free;
 end;
@@ -359,6 +375,7 @@ begin
   if not Ready then
     raise EMpTimeoutError.Create('');
   if not FSuccess then
+    { the error of the worker, raised here }
     raise ExcFromValue(FValue.Items[0]);
   Result := FValue;
 end;
@@ -380,11 +397,14 @@ begin
   if FIsMap then
   begin
     Dec(FLeft);
+    { only the first error counts }
     if not Success and FSuccess then
       Fail(V)
     else if Success and FSuccess then
       for J := 0 to High(V.Items) do
+        { each part has its place }
         FValue.Items[I * FChunkSize + J] := V.Items[J];
+    { other parts are still missing }
     if FLeft > 0 then
       Exit;
   end
@@ -396,6 +416,7 @@ begin
   else
     Fail(V);
   try
+    { the callback runs in the thread of the pool }
     if FSuccess and Assigned(FCallback) then
       FCallback(FValue)
     else if not FSuccess and Assigned(FErrorCallback) then
@@ -408,20 +429,24 @@ begin
       end;
     end;
   except
+    { an error in the callback must not stop that thread }
     on X: Exception do
       PrintExc(X);
   end;
   Done;
+  { last, as the owner may free the job right after it }
   FEvent.SetEvent;
 end;
 
 constructor TMpIMapIterator.Create(ACache: TObject; AUnordered,
   AChunked: Boolean);
 begin
+  { before inherited Create: from then on results can come in }
   FLock := TThrLock.Create;
   FCond := TThrCondition.Create(FLock);
   FUnordered := AUnordered;
   FChunked := AChunked;
+  { not known until all tasks were made }
   FLength := -1;
   FChunk := PickleList;
   inherited Create(ACache);
@@ -448,12 +473,15 @@ var
   end;
 
 begin
+  { kept together until it is taken }
   Item := MpArgs([Success, @V]);
   FCond.Acquire;
   try
+    { the one that is expected next, or the order does not matter }
     if FUnordered or (FIndex = I) then
     begin
       Add(Item);
+      { later ones that came early may fit now }
       J := 0;
       while J < Length(FNumbers) do
         if FNumbers[J] = FIndex then
@@ -461,6 +489,7 @@ begin
           Add(FUnsorted[J]);
           Delete(FUnsorted, J, 1);
           Delete(FNumbers, J, 1);
+          { look through all again }
           J := 0;
         end
         else
@@ -469,11 +498,13 @@ begin
     end
     else
     begin
+      { too early, so keep it with its number }
       SetLength(FUnsorted, Length(FUnsorted) + 1);
       FUnsorted[High(FUnsorted)] := Item;
       SetLength(FNumbers, Length(FNumbers) + 1);
       FNumbers[High(FNumbers)] := I;
     end;
+    { that was the last one }
     if FIndex = FLength then
       Done;
   finally
@@ -481,6 +512,7 @@ begin
   end;
 end;
 
+{ the number is only known when the source has ended }
 procedure TMpIMapIterator.SetTotal(N: Int64);
 begin
   FCond.Acquire;
@@ -503,11 +535,14 @@ var
 begin
   FCond.Acquire;
   try
+    { nothing there yet }
     if FHead = Length(FItems) then
     begin
+      { and nothing will come }
       if FIndex = FLength then
         Exit(False);
       FCond.Wait(Timeout);
+      { still nothing: the end, or the time is over }
       if FHead = Length(FItems) then
       begin
         if FIndex = FLength then
@@ -516,6 +551,7 @@ begin
       end;
     end;
     Item := FItems[FHead];
+    { let go of the value }
     FItems[FHead] := PickleNone;
     Inc(FHead);
     if FHead = Length(FItems) then
@@ -527,6 +563,7 @@ begin
     FCond.Release;
   end;
   V := Item.Items[1];
+  { the function has raised an error for this item }
   if not Item.Items[0].BoolValue then
     raise ExcFromValue(V.Items[0]);
   Result := True;
@@ -538,8 +575,10 @@ begin
   if not FChunked then
     Exit(NextItem(V, Timeout));
   { a generator over the chunks, which ends with an exception }
+  { the next part that has values in it }
   while FChunkPos = Length(FChunk.Items) do
   begin
+    { after an error or the end nothing more comes }
     if FFailed then
       Exit(False);
     try
@@ -565,10 +604,12 @@ end;
 
 function TTaskSequence.NextValue(out V: TPickleValue): Boolean;
 begin
+  { the program gives the values one by one }
   if Assigned(FSource) then
     Result := FSource(V)
   else
   begin
+    { or they come from a list }
     Result := FPos < Length(FArgs.Items);
     if Result then
       V := FArgs.Items[FPos];
@@ -584,10 +625,12 @@ var
 begin
   if FEnded then
     Exit(False);
+  { how the worker has to call the function }
   Mode := FMode;
   if FMode = TASK_APPLY then
   begin
     if FFunc = nil then ;
+    { 0 marks a job with a single call }
     if FChunk = 0 then
     begin
       { a job of one call }
@@ -598,6 +641,7 @@ begin
   end;
   Args := PickleTuple;
   try
+    { up to FChunk values for one task }
     while Length(Args.Items) < Max(FChunk, Int64(1)) do
     begin
       if not NextValue(V) then
@@ -609,6 +653,7 @@ begin
     end;
   except
     on E: Exception do
+    { the source has failed, so the worker raises its error }
     begin
       FEnded := True;
       Mode := TASK_RAISE;
@@ -625,10 +670,12 @@ end;
 function FunctionRef(const Fn: TMpCallable; SameMemory: Boolean):
   TPickleValue;
 begin
+  { another process can have another address for it }
   if not SameMemory then
     Exit(FunctionName(Fn));
   if not IsCallable(Fn) then
     Exit(PickleNone);
+  { both pointers, of which one is nil }
   Result := MpArgs([Int64(PtrUInt(Pointer(Fn.Func))),
     Int64(PtrUInt(Pointer(Fn.Proc)))]);
 end;
@@ -636,6 +683,7 @@ end;
 function RefToFunction(const V: TPickleValue; SameMemory: Boolean):
   TMpCallable;
 begin
+  { the pair of pointers, as made above }
   if SameMemory and (V.Kind = pkTuple) then
   begin
     Result.Func := TMpFunc(Pointer(PtrInt(MpInt(V.Items[0]))));
@@ -668,28 +716,34 @@ begin
   Args := Task.Items[4];
   try
     if MpInt(Task.Items[2]) = TASK_RAISE then
+      { so the error comes back as the result of this task }
       raise ExcFromValue(Args);
     Fn := RefToFunction(Task.Items[3], SameMemory);
     case MpInt(Task.Items[2]) of
+      { one call with all arguments }
       TASK_APPLY: V := CallIt(Fn, Args);
       TASK_MAP:
         begin
           V := PickleList;
           for I := 0 to High(Args.Items) do
+            { one call for each value }
             PickleListAppend(V, CallIt(Fn, MpArgs([@Args.Items[I]])));
         end;
     else
       V := PickleList;
       for I := 0 to High(Args.Items) do
+        { each value is itself a tuple of arguments }
         PickleListAppend(V, CallIt(Fn, Args.Items[I]));
     end;
     Result := MpArgs([@Task.Items[0], @Task.Items[1], True, @V]);
   except
     on E: EMpSystemExit do
+      { an exit ends the worker, it is not a result }
       raise;
     on E: Exception do
     begin
       V := ExcToValue(E);
+      { the text of the traceback goes with it }
       V := MpArgs([@V, TracebackText(E)]);
       Result := MpArgs([@Task.Items[0], @Task.Items[1], False, @V]);
     end;
@@ -708,6 +762,7 @@ var
 begin
   InQ := TMpSimpleQueue(MpObj(Args.Items[0]));
   OutQ := TMpSimpleQueue(MpObj(Args.Items[1]));
+  { it only reads tasks and only writes results }
   InQ.FWriter.Close;
   OutQ.FReader.Close;
   Init := RefToFunction(Args.Items[2], Args.Items[5].BoolValue);
@@ -715,6 +770,7 @@ begin
     CallIt(Init, Args.Items[3]);
   MaxTasks := MpInt(Args.Items[4]);
   Completed := 0;
+  { 0 means without a limit }
   while (MaxTasks = 0) or (Completed < MaxTasks) do
   begin
     try
@@ -722,12 +778,14 @@ begin
     except
       on E: Exception do
       begin
+        { the pool is gone }
         if not (E is EPyEOFError) and not (E is EPyOSError) then
           raise;
         Debug('worker got EOFError or OSError -- exiting');
         Break;
       end;
     end;
+    { the sign to stop }
     if Task.Kind = pkNone then
     begin
       Debug('worker got sentinel -- exiting');
@@ -735,10 +793,12 @@ begin
     end;
     R := RunTask(Task, False);
     try
+      { fails if the value cannot be pickled }
       OutQ.Put(R);
     except
       on E: Exception do
       begin
+        { tell the caller instead, so it does not wait forever }
         X := EMpMaybeEncodingError.Create('Error sending result: ''' +
           MpRepr(R.Items[3]) + '''. Reason: ''' + MpExcRepr(E) + '''');
         try
@@ -759,6 +819,7 @@ end;
 
 { ---- the pool ---- }
 
+{ for all that has no arguments for the initializer }
 constructor TMpPool.Create(Processes: Integer; Initializer: TMpProc);
 begin
   Create(Processes, Initializer, []);
@@ -772,6 +833,7 @@ begin
   FCtx := ACtx;
   if FCtx = nil then
     FCtx := DefaultContext;
+  { keep the method of now, also if the default changes later }
   if FCtx.FName = '' then
     FCtx := MpGetContext(FCtx.StartMethod);
   FCache := TPoolCache.Create(Self);
@@ -790,8 +852,10 @@ begin
       'None');
   FCount := Processes;
   try
+    { starts the workers }
     Repopulate;
   except
+    { those that have started must not stay }
     TerminateWorkers;
     JoinWorkers;
     raise;
@@ -799,15 +863,19 @@ begin
   FWorkersState := psRun;
   FTasksState := psRun;
   FResultsState := psRun;
+  { one looks after the workers }
   FWorkerHandler := TThrThread.CreateTarget(@HandleWorkers, '', tdTrue,
     '_handle_workers');
   FWorkerHandler.Start;
+  { one gives out the tasks }
   FTaskHandler := TThrThread.CreateTarget(@HandleTasks, '', tdTrue,
     '_handle_tasks');
   FTaskHandler.Start;
+  { one takes the results }
   FResultHandler := TThrThread.CreateTarget(@HandleResults, '', tdTrue,
     '_handle_results');
   FResultHandler.Start;
+  { so all of it ends with the process }
   FFinal := TFinalizer.Create(@DoTerminate, 15);
   FState := psRun;
 end;
@@ -818,6 +886,7 @@ var
   Cache: TPoolCache;
 begin
   if FFinal <> nil then
+    { stops the pool, if it still runs }
     TFinalizer(FFinal).Call;
   FWorkerHandler.Free;
   FTaskHandler.Free;
@@ -826,6 +895,7 @@ begin
   if Cache <> nil then
   begin
     Cache.FLock.Acquire;
+    { jobs that live on must not use the pool any more }
     Cache.FPool := nil;
     Cache.FLock.Release;
     Cache.DropRef;
@@ -862,6 +932,7 @@ end;
 { only the task handler writes, so no lock is taken }
 procedure TMpPool.PutTask(const V: TPickleValue);
 begin
+  { the pipe is used directly }
   FInQueue.FWriter.Send(V);
 end;
 
@@ -893,11 +964,13 @@ var
 begin
   Fork := FCtx.StartMethod = 'fork';
   Init := FunctionRef(ProcCallable(FInitializer), Fork);
+  { the same arguments as in PoolWorker }
   P := FCtx.NewProcess(@PoolWorker, [FInQueue, FOutQueue, @Init, @FInitArgs,
     FMaxTasks, Fork]);
   try
     P.Name := StringReplace(P.Name, 'Process', 'PoolWorker',
       [rfReplaceAll]);
+    { so it ends with its parent }
     P.Daemon := True;
     P.Start;
   except
@@ -922,6 +995,7 @@ var
   I, Code: Integer;
 begin
   Result := False;
+  { from the end, as entries are removed }
   for I := High(FWorkers) downto 0 do
     if FWorkers[I].GetExitCode(Code) then
     begin
@@ -957,6 +1031,7 @@ begin
 end;
 
 procedure TMpPool.CheckRunning;
+{ only while tasks may still come }
 begin
   if FState <> psRun then
     raise EPyValueError.Create('Pool not running');
@@ -968,12 +1043,15 @@ var
   I: Integer;
 begin
   List := nil;
+  { the workers, and two pipes at the end }
   SetLength(List, Length(FWorkers) + 2);
   for I := 0 to High(FWorkers) do
     List[I] := FWorkers[I];
   List[Length(FWorkers)] := FOutQueue.FReader;
   List[Length(FWorkers) + 1] := FNotifier.FReader;
+  { until a worker ends, a result comes or somebody calls }
   MpWait(List);
+  { only the call counts, not what is in it }
   while not FNotifier.Empty do
     FNotifier.Get;
 end;
@@ -981,6 +1059,7 @@ end;
 { replaces the workers that have ended }
 procedure TMpPool.HandleWorkers;
 begin
+  { after Close until the last job is done }
   while (FWorkersState = psRun) or ((FWorkersState <> psTerminate) and
     (TPoolCache(FCache).Count > 0)) do
   begin
@@ -988,6 +1067,7 @@ begin
       Repopulate;
     WaitForUpdates;
   end;
+  { nil is the sign for the task handler to stop }
   TSequenceQueue(FTasks).Put(nil);
   Debug('worker handler exiting');
 end;
@@ -1002,6 +1082,7 @@ var
   { puts the tasks into the queue; False if the pool is terminated }
   function PutAll: Boolean;
   begin
+    { one task after the other, as the source gives them }
     while S.Next(Mode, Args) do
     begin
       if FTasksState <> psRun then
@@ -1016,6 +1097,7 @@ var
           Ref := PoolRef(S.FFunc);
         PutTask(MpArgs([S.FJob, S.FIndex, Mode, @Ref, @Args]));
       except
+        { the task cannot be sent, so its job fails }
         on E: Exception do
         begin
           Args := ExcToValue(E);
@@ -1032,6 +1114,7 @@ var
       TPoolCache(FCache).FLock.Acquire;
       try
         if TPoolCache(FCache).Find(S.FJob) >= 0 then
+          { now it knows how many results will come }
           S.FIter.SetTotal(S.FIndex);
       finally
         TPoolCache(FCache).FLock.Release;
@@ -1045,6 +1128,7 @@ begin
   while not Stop do
   begin
     S := TSequenceQueue(FTasks).Get;
+    { the worker handler wants an end }
     if S = nil then
     begin
       Debug('task handler got sentinel');
@@ -1058,8 +1142,10 @@ begin
   end;
   try
     Debug('task handler sending sentinel to result handler');
+    { no more tasks, so tell the other thread }
     PutResult(PickleNone);
     Debug('task handler sending sentinel to workers');
+    { one sign for each worker }
     for I := 1 to WorkerCount do
       PutTask(PickleNone);
   except
@@ -1076,6 +1162,7 @@ begin
   Debug('ensuring that outqueue is not full');
   { the task handler may be blocked }
   try
+    { only a few, to make room in the pipe }
     for I := 1 to 10 do
       if FOutQueue.FReader.Poll then
         GetResult
@@ -1102,6 +1189,7 @@ var
     except
       on E: Exception do
       begin
+        { all other errors are real ones }
         if not (E is EPyEOFError) and not (E is EPyOSError) then
           raise;
         Debug('result handler got EOFError/OSError -- exiting');
@@ -1119,6 +1207,7 @@ var
 begin
   Cache := TPoolCache(FCache);
   repeat
+    { the normal work, until the sign or the end }
     if not GetOne then
       Exit;
     if FResultsState <> psRun then
@@ -1133,6 +1222,7 @@ begin
     end;
     SetOne;
   until False;
+  { tasks can still be on their way }
   while (Cache.Count > 0) and (FResultsState <> psTerminate) do
   begin
     if not GetOne then
@@ -1168,6 +1258,7 @@ var
 begin
   CheckRunning;
   Result := TMpAsyncResult.Create(FCache, Callback, ErrorCallback);
+  { 0 marks a job with a single call }
   S := TTaskSequence(GetSequence(TASK_APPLY, Func, Args, 0));
   S.FJob := Result.FJob;
   TSequenceQueue(FTasks).Put(S);
@@ -1184,6 +1275,7 @@ begin
   CheckRunning;
   L := ItemsOf(Items);
   N := Length(L.Items);
+  { about four parts for each worker }
   if ChunkSize = 0 then
   begin
     Parts := Max(WorkerCount, 1) * 4;
@@ -1192,6 +1284,7 @@ begin
   if ChunkSize < 0 then
     raise EPyValueError.Create('Stop argument for islice() must be None or ' +
       'an integer: 0 <= x <= sys.maxsize.');
+  { no parts at all }
   if N = 0 then
     ChunkSize := 0;
   Result := TMpAsyncResult.CreateMap(FCache, ChunkSize, N, Callback,
@@ -1215,6 +1308,7 @@ begin
   L := PickleNone;
   if not Assigned(Source) then
     L := ItemsOf(Items);
+  { the worker gets more than one value at a time }
   Mode := TASK_MAP;
   if ChunkSize = 1 then
     Mode := TASK_APPLY;
@@ -1222,6 +1316,7 @@ begin
   S := TTaskSequence(GetSequence(Mode, Func, L, ChunkSize));
   S.FJob := Result.FJob;
   S.FSource := Source;
+  { it will hear how many tasks there were }
   S.FIter := Result;
   TSequenceQueue(FTasks).Put(S);
 end;
@@ -1300,8 +1395,10 @@ begin
   Debug('closing pool');
   if FState <> psRun then
     Exit;
+  { no more tasks, but the ones that are there are done }
   FState := psClose;
   FWorkersState := psClose;
+  { wake up the worker handler }
   FNotifier.Put(PickleNone);
 end;
 
@@ -1312,6 +1409,7 @@ begin
   Debug('terminating pool');
   FState := psTerminate;
   F := TFinalizer(FFinal);
+  { so a second call does nothing }
   FFinal := nil;
   if F <> nil then
     F.Call;
@@ -1320,6 +1418,7 @@ end;
 procedure TMpPool.Join;
 begin
   Debug('joining pool');
+  { it would never end }
   if FState = psRun then
     raise EPyValueError.Create('Pool is still running');
   FWorkerHandler.Join;
@@ -1333,9 +1432,11 @@ end;
 procedure TMpPool.HelpFinish;
 begin
   Debug('removing tasks from inqueue until task handler finished');
+  { so no worker can take a task }
   FInQueue.FRLock.Acquire;
   while FTaskHandler.IsAlive and FInQueue.FReader.Poll do
   begin
+    { the task is lost, which is what is wanted }
     FInQueue.FReader.RecvBytes;
     Sleep(0);
   end;
@@ -1344,7 +1445,9 @@ end;
 procedure TMpPool.DoTerminate;
 begin
   Debug('finalizing pool');
+  { each thread looks at its own state }
   FWorkersState := psTerminate;
+  { wake up the worker handler }
   FNotifier.Put(PickleNone);
   FTasksState := psTerminate;
   Debug('helping task handler/workers to finish');
@@ -1353,7 +1456,9 @@ begin
     raise EPyAssertionError.Create('Cannot have cache with result_handler ' +
       'not alive');
   FResultsState := psTerminate;
+  { a second sign, in case the first was used up }
   FNotifier.Put(PickleNone);
+  { wake up the result handler }
   PutResult(PickleNone);
   Debug('joining worker handler');
   FWorkerHandler.Join;
@@ -1380,17 +1485,20 @@ var
   Task: TPickleValue;
   Completed: Int64;
 begin
+  { each thread calls it, as each process would }
   if Assigned(FPool.FInitializer) then
     FPool.FInitializer(FPool.FInitArgs);
   Completed := 0;
   while (FPool.FMaxTasks = 0) or (Completed < FPool.FMaxTasks) do
   begin
+    { waits until there is one }
     Task := TLocalQueue(FPool.FIn).Get;
     if Task.Kind = pkNone then
     begin
       Debug('worker got sentinel -- exiting');
       Break;
     end;
+    { no pickles are needed inside of one process }
     TLocalQueue(FPool.FOut).Put(RunTask(Task, True));
     Inc(Completed);
   end;
@@ -1401,6 +1509,7 @@ destructor TMpThreadPool.Destroy;
 var
   I: Integer;
 begin
+  { first stops all threads, which still use the queues }
   inherited Destroy;
   for I := 0 to High(FThreads) do
     FThreads[I].Free;
@@ -1434,6 +1543,7 @@ begin
   TLocalQueue(FOut).Put(V);
 end;
 
+{ the queue here is never full }
 procedure TMpThreadPool.DrainResults;
 begin
 end;
@@ -1443,6 +1553,7 @@ var
   V: TPickleValue;
   I: Integer;
 begin
+  { throw away what is still there }
   while TLocalQueue(FIn).TryGet(V) do
     ;
   for I := 1 to WorkerCount do
@@ -1486,6 +1597,7 @@ begin
     FNotifier.Get;
 end;
 
+{ a thread cannot be stopped from outside, it gets a sign }
 procedure TMpThreadPool.TerminateWorkers;
 begin
 end;
@@ -1500,5 +1612,6 @@ end;
 
 function TMpThreadPool.PoolRef(Func: TMpFunc): TPickleValue;
 begin
+  { the address is enough here }
   Result := FunctionRef(FuncCallable(Func), True);
 end;

@@ -80,6 +80,7 @@ begin
   if E is EPyError then
     Result := EPyError(E).PyName
   else if E is EThreadingError then
+    { without the name of the module in front }
     Result := Copy(EThreadingError(E).PyType,
       LastDelimiter('.', EThreadingError(E).PyType) + 1, MaxInt)
   else if E is EPickleError then
@@ -96,10 +97,12 @@ begin
   if (E is EPyOSError) and EPyOSError(E).HasErrno then
     Result := Result + IntToStr(EPyOSError(E).Errno) + ', ' +
       PythonReprStr(EPyOSError(E).StrError)
+  { the message of these is already a repr }
   else if (E is EPyKeyError) or (E is EMpBufferTooShort) then
     Result := Result + E.Message
   else if E is EMpSystemExit then
   begin
+    { a code of None is not shown }
     if EMpSystemExit(E).Code.Kind <> pkNone then
       Result := Result + MpRepr(EMpSystemExit(E).Code);
   end
@@ -128,6 +131,7 @@ var
 begin
   Name := V.Items[0].StringValue;
   Msg := V.Items[1].StringValue;
+  { this one came with an errno, so the class follows from it }
   if Length(V.Items) > 2 then
     Exit(PyOSErrorClass(MpInt(V.Items[2])).CreateFile(MpInt(V.Items[2]),
       V.Items[3].StringValue, V.Items[4].StringValue));
@@ -177,6 +181,7 @@ begin
     'RemoteError': Result := EMpRemoteError.Create(Msg);
     'BrokenBarrierError': Result := EMpBrokenBarrierError.Create(Msg);
   else
+    { unknown here, but the name is kept }
     Result := EMpOtherError.CreateNamed(Name, Msg);
   end;
 end;
@@ -188,6 +193,7 @@ begin
   if Obj = nil then
     Result := PickleNone
   else
+    { only good in this process, so it is replaced before it is sent }
     Result := PickleGlobal(OBJECT_MODULE, IntToStr(PtrInt(Pointer(Obj))));
 end;
 
@@ -198,6 +204,7 @@ end;
 
 function MpObj(const V: TPickleValue): TMpObject;
 begin
+  { None stands for nil }
   if V.Kind = pkNone then
     Exit(nil);
   if not MpIsObj(V) then
@@ -213,6 +220,7 @@ begin
   for I := 0 to High(A) do
     case A[I].VType of
       vtInteger: PickleListAppend(V, PickleInt(A[I].VInteger));
+      { a constant in the list comes as a pointer to it }
       vtInt64: PickleListAppend(V, PickleInt(A[I].VInt64^));
       vtQWord: PickleListAppend(V, PickleBigInt(BigFromUInt64(
         A[I].VQWord^)));
@@ -221,9 +229,11 @@ begin
       vtChar: PickleListAppend(V, PickleStr(A[I].VChar));
       vtString: PickleListAppend(V, PickleStr(A[I].VString^));
       vtPChar: PickleListAppend(V, PickleStr(A[I].VPChar));
+      { the pointer is the text itself }
       vtAnsiString: PickleListAppend(V, PickleStr(AnsiString(
         A[I].VAnsiString)));
       vtObject:
+        { only objects of this unit can travel }
         if (A[I].VObject = nil) or (A[I].VObject is TMpObject) then
           PickleListAppend(V, MpRef(TMpObject(A[I].VObject)))
         else
@@ -232,6 +242,7 @@ begin
       vtPointer:
         if A[I].VPointer = nil then
           PickleListAppend(V, PickleNone)
+        { a value given with @ }
         else
           PickleListAppend(V, TPickleValue(A[I].VPointer^));
     else
@@ -255,8 +266,10 @@ function MpInt(const V: TPickleValue): Int64;
 begin
   case V.Kind of
     pkInt:
+      { Python has no limit here, Int64 has }
       if not BigTryToInt64(V.IntValue, Result) then
         raise EPyOverflowError.Create('int too big to convert');
+    { bool is a kind of int in Python }
     pkBool: Result := Ord(V.BoolValue);
   else
     raise EPyTypeError.Create('''' + MpTypeName(V) +
@@ -347,11 +360,13 @@ begin
       Result := 'bytearray(' + PythonReprBytes(ToText(V.DataValue)) + ')';
     pkList: Result := '[' + JoinReprs(V.Items) + ']';
     pkTuple:
+      { a tuple with one element needs the comma }
       if Length(V.Items) = 1 then
         Result := '(' + MpRepr(V.Items[0]) + ',)'
       else
         Result := '(' + JoinReprs(V.Items) + ')';
     pkSet:
+      { an empty pair of braces would be a dict }
       if V.Items = nil then
         Result := 'set()'
       else
@@ -395,6 +410,7 @@ function CompareNumbers(const A, B: TPickleValue; out Order: Integer):
 var
   X, Y: Double;
 
+  { the exact integer, for a float without a fraction }
   function Whole(const V: TPickleValue): TBigNum;
   begin
     if V.Kind = pkInt then
@@ -413,15 +429,18 @@ var
 
 begin
   Result := True;
+  { exact, so large integers are not rounded }
   if Fits(A) and Fits(B) then
   begin
     Order := BigCompare(Whole(A), Whole(B));
     Exit;
   end;
   X := MpFloat(A);
+  { else at least one has a fraction, or is inf or nan }
   Y := MpFloat(B);
   Order := 0;
   if IsNan(X) or IsNan(Y) then
+    { nan has no order }
     Exit(False);
   if X < Y then
     Order := -1
@@ -431,6 +450,7 @@ end;
 
 function FindKey(const V, Key: TPickleValue): Integer;
 begin
+  { a simple search, as the dicts here are small }
   for Result := 0 to High(V.Keys) do
     if MpEqual(V.Keys[Result], Key) then
       Exit;
@@ -446,10 +466,12 @@ begin
     Result := CompareNumbers(A, B, I) and (I = 0);
     Exit;
   end;
+  { bytes and bytearray can be equal }
   if (A.Kind in [pkBytes, pkByteArray]) and
     (B.Kind in [pkBytes, pkByteArray]) then
     Exit(ToText(A.DataValue) = ToText(B.DataValue));
   if (A.Kind in [pkSet, pkFrozenSet]) and
+    { every element must be in the other one; there are no doubles }
     (B.Kind in [pkSet, pkFrozenSet]) then
   begin
     if Length(A.Items) <> Length(B.Items) then
@@ -483,6 +505,7 @@ begin
         I := 0;
         while Result and (I < Length(A.Keys)) do
         begin
+          { the order of the keys does not count }
           J := FindKey(B, A.Keys[I]);
           Result := (J >= 0) and MpEqual(A.DictValues[I], B.DictValues[J]);
           Inc(I);
@@ -512,10 +535,12 @@ begin
     I := 0;
     while (I < Length(A.Items)) and (I < Length(B.Items)) do
     begin
+      { the first difference decides }
       if not MpEqual(A.Items[I], B.Items[I]) then
         Exit(MpLess(A.Items[I], B.Items[I]));
       Inc(I);
     end;
+    { all equal so far, so the shorter one is less }
     Exit(Length(A.Items) < Length(B.Items));
   end;
   raise EPyTypeError.Create('''<'' not supported between instances of ''' +
@@ -539,6 +564,7 @@ var
   I: Integer;
 begin
   I := 0;
+  { the same name again replaces the function }
   while (I < Length(Functions)) and (Functions[I].Name <> Name) do
     Inc(I);
   if I = Length(Functions) then
@@ -596,6 +622,7 @@ begin
   if not IsCallable(Fn) then
     Exit(PickleNone);
   for I := 0 to High(Functions) do
+    { only one of the two fields is set, the other is nil }
     if (Functions[I].Fn.Func = Fn.Func) and (Functions[I].Fn.Proc = Fn.Proc)
       then
       Exit(PickleStr(Functions[I].Name));
@@ -608,12 +635,14 @@ var
   I: Integer;
 begin
   if Name.Kind = pkNone then
+    { None stands for no function }
     Exit(NoCallable);
   for I := 0 to High(Functions) do
     if Functions[I].Name = Name.StringValue then
       Exit(Functions[I].Fn);
   raise EPyAttributeError.Create('Can''t get attribute ' +
     PythonReprStr(Name.StringValue) + ' on <module ''__main__''>');
+{ the text that Python shows for a missing function }
 end;
 
 function CallIt(const Fn: TMpCallable; const Args: TPickleValue):
@@ -623,6 +652,7 @@ begin
     Result := Fn.Func(Args)
   else
   begin
+    { a procedure gives None, as in Python }
     Fn.Proc(Args);
     Result := PickleNone;
   end;
@@ -644,6 +674,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(Classes_) do
+    { class names have no big and small letters in Pascal, but here they do }
     if Classes_[I].ClassName = Name then
       Exit(Classes_[I]);
   raise EPyAttributeError.Create('Can''t get the class ' + Name);
@@ -662,9 +693,11 @@ begin
   if (V.Kind = pkGlobal) and (V.GlobalModule = Module) then
     Exit(True);
   Result := False;
+  { look also into lists, tuples and sets }
   for I := 0 to High(V.Items) do
     if HasGlobal(V.Items[I], Module) then
       Exit(True);
+  { and into the keys and values of dicts }
   for I := 0 to High(V.DictValues) do
     if HasGlobal(V.DictValues[I], Module) or
       HasGlobal(V.Keys[I], Module) then
@@ -686,6 +719,7 @@ begin
   if MpIsObj(V) then
   begin
     Obj := MpObj(V);
+    { seen before in this pickle, so its number is enough }
     I := Seen.IndexOf(Obj);
     Result := PickleTuple;
     if I >= 0 then
@@ -694,12 +728,15 @@ begin
       PickleListAppend(Result, PickleInt(I));
       Exit;
     end;
+    { before its state, which can lead back to it }
     Seen.Add(Obj);
     PickleListAppend(Result, PickleGlobal(CLASS_MODULE, Obj.ClassName));
+    { the state can hold objects too }
     PickleListAppend(Result, Reduced(Obj.GetState, Seen));
     Exit;
   end;
   Result := V;
+  { most values have none, so they are not copied }
   if not HasObject(V) then
     Exit;
   Result.Items := Copy(V.Items);
@@ -724,13 +761,16 @@ var
   I: Integer;
   Obj: TMpObject;
 begin
+  { the pair that Reduced has made }
   if (V.Kind = pkTuple) and (Length(V.Items) = 2) and
     (V.Items[0].Kind = pkGlobal) and
     (V.Items[0].GlobalModule = CLASS_MODULE) then
   begin
+    { an object that has been built already }
     if V.Items[0].GlobalName = '#' then
       Exit(MpRef(TMpObject(Seen[MpInt(V.Items[1])])));
     Obj := ClassOfName(V.Items[0].GlobalName).CreateBare;
+    { in the same order as in Reduced, so the numbers fit }
     Seen.Add(Obj);
     Obj.SetState(Rebuilt(V.Items[1], Seen));
     Exit(MpRef(Obj));
@@ -769,6 +809,7 @@ end;
 function MpDumps(const V: TPickleValue): TByteArray;
 begin
   Result := PickleDumps(Portable(V));
+{ no address may leave the process }
 end;
 
 function MpLoads(const Data: TByteArray): TPickleValue;
@@ -802,6 +843,7 @@ end;
 procedure TMpObject.WatchForks;
 begin
   EnterCriticalSection(BaseLock);
+  { put it at the end of the list, so older ones come first }
   FPrev := LastWatched;
   if LastWatched = nil then
     FirstWatched := Self
@@ -826,6 +868,7 @@ destructor TMpObject.Destroy;
 begin
   if FListed then
   begin
+    { take it out of the list }
     EnterCriticalSection(BaseLock);
     if FPrev = nil then
       FirstWatched := FNext
@@ -843,6 +886,7 @@ end;
 function TMpObject.GetState: TPickleValue;
 begin
   raise EPyTypeError.Create('cannot pickle ''' + PyType + ''' object');
+  { never reached, but the compiler wants a result }
   Result := PickleNone;
 end;
 
@@ -861,6 +905,7 @@ begin
   Result := PyType;
   if PyModule <> '' then
     Result := PyModule + '.' + Result;
+  { twelve digits, as Python shows an address }
   Result := Format('<%s object at 0x%s>', [Result,
     LowerCase(HexStr(PtrUInt(Self), 12))]);
 end;
@@ -872,6 +917,7 @@ end;
 
 procedure TMpObject.AssertSpawning;
 begin
+  { only set while a process is started }
   if SpawningPopen = nil then
     raise EPyRuntimeError.Create(PyType + ' objects should only be shared ' +
       'between processes through inheritance');
@@ -887,15 +933,18 @@ var
 
 procedure MpGetLogger;
 begin
+  { the logger is made only once }
   if Logger <> nil then
     Exit;
   Logger := LogGetLogger('multiprocessing');
+  { its messages do not go to the handlers of the program }
   Logger.Propagate := False;
 end;
 
 procedure MpLogToStderr(Level: Integer);
 begin
   MpGetLogger;
+  { only one handler, also when called twice }
   if StderrHandler = nil then
   begin
     StderrFormat := TLogFormatter.Create(
@@ -911,6 +960,7 @@ end;
 
 procedure LogIt(Level: Integer; const Msg: string);
 begin
+  { without MpGetLogger nothing is logged }
   if Logger <> nil then
     Logger.Log(Level, Msg);
 end;
@@ -963,6 +1013,7 @@ begin
   inherited Create;
   FProc := AProc;
   FPriority := APriority;
+  { a forked child must not run it }
   FPid := CurrentPid;
   EnterCriticalSection(BaseLock);
   FOrder := FinalizerCount;
@@ -991,6 +1042,7 @@ end;
 
 procedure TFinalizer.Call;
 begin
+  { not if it ran already, or belongs to the parent }
   if RemoveFinalizer(Self) and (FPid = CurrentPid) then
     FProc();
   Free;
@@ -1028,6 +1080,7 @@ begin
   try
     if E is EThreadingError then
       X.TypeName := EThreadingError(E).PyType
+    { the name in Python, not the class in Pascal }
     else if not (E is EPyError) then
       X.TypeName := MpExcName(E);
     Result := FormatException(X);
@@ -1054,6 +1107,7 @@ var
   Todo: array of TFinalizer;
   F: TFinalizer;
 begin
+  { first a copy, as the calls change the list }
   Todo := nil;
   EnterCriticalSection(BaseLock);
   for I := 0 to High(Finalizers) do
@@ -1065,6 +1119,7 @@ begin
   LeaveCriticalSection(BaseLock);
   while Todo <> nil do
   begin
+    { the best one that is left }
     Best := 0;
     for I := 1 to High(Todo) do
       if (Todo[I].FPriority > Todo[Best].FPriority) or
@@ -1074,11 +1129,13 @@ begin
     F := Todo[Best];
     Delete(Todo, Best, 1);
     EnterCriticalSection(BaseLock);
+    { it can be gone, if another one has called it }
     I := High(Finalizers);
     while (I >= 0) and (Finalizers[I] <> F) do
       Dec(I);
     LeaveCriticalSection(BaseLock);
     if I >= 0 then
+      { an error in one must not stop the others }
       try
         if F.FPid = CurrentPid then
           F.FProc();
@@ -1119,10 +1176,12 @@ function c_realloc(P: Pointer; Size: PtrUInt): Pointer; cdecl;
   external 'c' name 'realloc';
 
 function IsCBlock(P: Pointer): Boolean;
+{ the block header stands before the memory }
 var
   B: PCBlock;
 begin
   B := PCBlock(P - SizeOf(TCBlock));
+  { the check depends on the address, so copied data does not pass }
   Result := (B^.Mark = C_BLOCK_MARK) and
     (B^.Check = QWord(PtrUInt(B)) xor C_BLOCK_MARK);
 end;
@@ -1133,10 +1192,12 @@ var
 begin
   B := c_malloc(Size + SizeOf(TCBlock));
   if B = nil then
+    { the error of Free Pascal for a full heap }
     RunError(203);
   B^.Mark := C_BLOCK_MARK;
   B^.Check := QWord(PtrUInt(B)) xor C_BLOCK_MARK;
   B^.Size := Size;
+  { the caller gets what comes after the header }
   Result := Pointer(B) + SizeOf(TCBlock);
 end;
 
@@ -1145,10 +1206,12 @@ var
   B: PCBlock;
 begin
   Result := 0;
+  { a block from before the fork is just left }
   if (P = nil) or not IsCBlock(P) then
     Exit;
   B := PCBlock(P - SizeOf(TCBlock));
   Result := B^.Size;
+  { so a second free is noticed }
   B^.Mark := 0;
   c_free(B);
 end;
@@ -1179,6 +1242,7 @@ var
 begin
   if Size = 0 then
   begin
+    { size 0 means to free it }
     CFreeMem(P);
     P := nil;
   end
@@ -1189,12 +1253,14 @@ begin
     B := c_realloc(P - SizeOf(TCBlock), Size + SizeOf(TCBlock));
     if B = nil then
       RunError(203);
+    { it may have moved, so the check changes too }
     B^.Check := QWord(PtrUInt(B)) xor C_BLOCK_MARK;
     B^.Size := Size;
     P := Pointer(B) + SizeOf(TCBlock);
   end
   else
   begin
+    { an old block: copy it to the heap of C }
     Old := OldManager.MemSize(P);
     if Old > Size then
       Old := Size;
@@ -1213,6 +1279,7 @@ procedure UseCHeap;
 var
   M: TMemoryManager;
 begin
+  { its size function is still needed for old blocks }
   GetMemoryManager(OldManager);
   M := OldManager;
   M.Getmem := @CGetMem;
@@ -1221,6 +1288,7 @@ begin
   M.AllocMem := @CAllocMem;
   M.ReAllocMem := @CReAllocMem;
   M.MemSize := @CMemSize;
+  { the old hooks would use the heap of Free Pascal }
   M.InitThread := @NoThreadHook;
   M.DoneThread := @NoThreadHook;
   SetMemoryManager(M);
@@ -1237,6 +1305,7 @@ begin
   if Logger <> nil then
   begin
     if StderrHandler <> nil then
+      { the logger lives longer than its handler }
       Logger.RemoveHandler(StderrHandler);
     StderrHandler.Free;
     StderrFormat.Free;
