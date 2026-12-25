@@ -21,9 +21,9 @@ unit Base64X;
     - a85/b85 implemented (2026-12-10): A85Encode/A85Decode(+Ignore) and
       B85Encode/B85Decode transliterate _85encode + wrappers incl.
       foldspaces, wrapcol, pad, adobe framing and CPython error messages.
-    - Not ported (documented gaps): the legacy uu/xx codecs
-      (encode/decode/encodebytes/decodebytes) and the file-oriented
-      encode/decode helpers.
+    - The legacy interface: EncodeBytes, DecodeBytes, and encode and
+      decode of files as EncodeStream and DecodeStream over TStream. The
+      command line (main) is not ported.
     - b64decode lenient mode reproduces binascii.a2b_base64 (CPython
       3.12) streaming semantics: non-alphabet bytes are discarded;
       '=' padding inside a quantum is skipped or completes it; once a
@@ -47,7 +47,7 @@ unit Base64X;
 interface
 
 uses
-  SysUtils, PyTypes;
+  SysUtils, Classes, PyTypes;
 
 type
   EBase64Error = class(EArgumentException);
@@ -84,6 +84,14 @@ function A85DecodeIgnore(const S: string; FoldSpaces: Boolean; Adobe: Boolean;
   const IgnoreChars: string): TByteArray;
 function B85Encode(const Data: TByteArray; Pad: Boolean): string;
 function B85Decode(const S: string): TByteArray;
+
+{ encodebytes() and decodebytes(): lines of 76 characters }
+function EncodeBytes(const Data: TByteArray): string;
+function DecodeBytes(const S: string): TByteArray;
+{ encode() and decode(): from Input, where it stands, to Output. Each line
+  is decoded by itself. }
+procedure EncodeStream(Input, Output: TStream);
+procedure DecodeStream(Input, Output: TStream);
 
 implementation
 
@@ -817,6 +825,96 @@ begin    { raise sites marked }
   end;
   if Padding > 0 then
     SetLength(Result, Length(Result) - Padding);
+end;
+
+{ ---- Legacy interface ---- }
+
+const
+  MAXBINSIZE = 57;    { (MAXLINESIZE // 4) * 3 with 76 characters a line }
+
+function EncodeBytes(const Data: TByteArray): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  I := 0;
+  while I < Length(Data) do
+  begin
+    Result := Result + B64Encode(Copy(Data, I, MAXBINSIZE)) + #10;
+    Inc(I, MAXBINSIZE);
+  end;
+end;
+
+function DecodeBytes(const S: string): TByteArray;
+begin
+  Result := B64Decode(S);
+end;
+
+procedure WriteText(Output: TStream; const S: string);
+begin
+  if S <> '' then
+    Output.WriteBuffer(S[1], Length(S));
+end;
+
+procedure EncodeStream(Input, Output: TStream);
+var
+  Chunk: TByteArray;
+  N, Got: Integer;
+begin
+  repeat
+    Chunk := nil;
+    SetLength(Chunk, MAXBINSIZE);
+    N := 0;
+    repeat
+      Got := Input.Read(Chunk[N], MAXBINSIZE - N);
+      Inc(N, Got);
+    until (Got <= 0) or (N = MAXBINSIZE);
+    SetLength(Chunk, N);
+    WriteText(Output, EncodeBytes(Chunk));
+  until N < MAXBINSIZE;
+end;
+
+procedure DecodeStream(Input, Output: TStream);
+var
+  Buffer: array[0..4095] of Char;
+  Line: string;
+  Got, I, Start: Integer;
+
+  procedure DecodeLine;
+  var
+    Data: TByteArray;
+  begin
+    Data := B64Decode(Line);
+    if Data <> nil then
+      Output.WriteBuffer(Data[0], Length(Data));
+    Line := '';
+  end;
+
+  procedure Take(Count: Integer);
+  var
+    Part: string;
+  begin
+    SetString(Part, PChar(@Buffer[Start]), Count);
+    Line := Line + Part;
+  end;
+
+begin
+  Line := '';
+  repeat
+    Got := Input.Read(Buffer, SizeOf(Buffer));
+    Start := 0;
+    for I := 0 to Got - 1 do
+      if Buffer[I] = #10 then
+      begin
+        Take(I + 1 - Start);
+        DecodeLine;
+        Start := I + 1;
+      end;
+    if Got > Start then
+      Take(Got - Start);
+  until Got <= 0;
+  if Line <> '' then
+    DecodeLine;
 end;
 
 end.

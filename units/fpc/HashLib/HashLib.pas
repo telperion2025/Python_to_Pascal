@@ -3,7 +3,9 @@ unit HashLib;
 { HashLib - Free Pascal port of Python's hashlib and hmac modules (subset).
 
   Algorithm cores follow the public specifications (FIPS 180-4
-  for SHA-1/SHA-2, RFC 1321 for MD5, FIPS 202 for SHA-3/SHAKE):
+  for SHA-1/SHA-2, RFC 1321 for MD5, FIPS 202 for SHA-3/SHAKE,
+  RFC 7693 and the BLAKE2 paper for BLAKE2b and BLAKE2s with key,
+  salt, person and the tree parameters):
   streaming Update/Digest objects like CPython's hash objects,
   HMAC (RFC 2104), PBKDF2 (RFC 2898), scrypt (RFC 7914, via
   PBKDF2-HMAC-SHA256 + Salsa20/8 ROMix), and compare_digest.
@@ -16,9 +18,11 @@ unit HashLib;
   SHA-1 are included for compatibility, not security.
 
   Documented gaps/adaptations:
-    - No BLAKE2, no OpenSSL-only digests (md4, ripemd160, sm3,
+    - No OpenSSL-only digests (md4, ripemd160, sm3,
       whirlpool, ...): HashNew raises 'unsupported hash type X'
       for them, as CPython does for unknown names.
+    - The keyword arguments of blake2b() and blake2s() are the fields
+      of a TBlake2Params record; Blake2Params gives the defaults.
     - Bytes are TByteArray; string overloads take the string's
       bytes. usedforsecurity is accepted and ignored.
     - SHAKE Digest requires an explicit length
@@ -45,7 +49,19 @@ type
     haMD5, haSHA1, haSHA224, haSHA256, haSHA384, haSHA512,
     haSHA512_224, haSHA512_256,
     haSHA3_224, haSHA3_256, haSHA3_384, haSHA3_512,
-    haShake128, haShake256);
+    haShake128, haShake256, haBLAKE2b, haBLAKE2s);
+
+  { The keyword arguments of blake2b() and blake2s(). DigestSize 0 is the
+    largest one, Depth 1 and Fanout 1 are sequential hashing. }
+  TBlake2Params = record
+    DigestSize: Integer;
+    Key, Salt, Person: TByteArray;
+    Fanout, Depth: Integer;
+    LeafSize: Int64;
+    NodeOffset: UInt64;
+    NodeDepth, InnerSize: Integer;
+    LastNode: Boolean;
+  end;
 
   THashState = class
   private
@@ -63,8 +79,12 @@ type
     FKeccakPos: Integer;
     FSqueezing: Boolean;
     FRate: Integer;
+    FBlake2LastNode, FFinal: Boolean;
     function GetAlgName: string;
     procedure InitState;
+    procedure InitBlake2(const Params: TBlake2Params);
+    procedure Blake2Block(Count: Integer);
+    procedure FeedBlake2(const Data: TByteArray);
     procedure ProcessBlock;
     procedure FeedRaw(const Data: TByteArray);
     procedure FinalizeDigestInto(out OutDigest: TByteArray);
@@ -73,6 +93,9 @@ type
     function Sha3Squeeze(Len: Integer): TByteArray;
   public
     constructor Create(Alg: THashAlgorithm);
+    { Alg is haBLAKE2b or haBLAKE2s }
+    constructor CreateBlake2(Alg: THashAlgorithm;
+      const Params: TBlake2Params);
     function Copy: THashState;
     procedure Update(const Data: TByteArray); overload;
     procedure Update(const S: string); overload;
@@ -123,6 +146,14 @@ function Sha3_384(const Data: TByteArray): THashState;
 function Sha3_512(const Data: TByteArray): THashState;
 function Shake128(const Data: TByteArray): THashState;
 function Shake256(const Data: TByteArray): THashState;
+{ The defaults of the keyword arguments }
+function Blake2Params(DigestSize: Integer = 0): TBlake2Params;
+function Blake2b(const Data: TByteArray): THashState; overload;
+function Blake2b(const Data: TByteArray;
+  const Params: TBlake2Params): THashState; overload;
+function Blake2s(const Data: TByteArray): THashState; overload;
+function Blake2s(const Data: TByteArray;
+  const Params: TBlake2Params): THashState; overload;
 function AlgorithmsGuaranteed: TStringArray;
 
 function HmacDigest(const Key, Msg: TByteArray; Alg: THashAlgorithm): TByteArray;
@@ -153,6 +184,21 @@ const
   KECCAK_RC: array[0..23] of UInt64 = (UInt64($0000000000000001), UInt64($0000000000008082), UInt64($800000000000808A), UInt64($8000000080008000), UInt64($000000000000808B), UInt64($0000000080000001), UInt64($8000000080008081), UInt64($8000000000008009), UInt64($000000000000008A), UInt64($0000000000000088), UInt64($0000000080008009), UInt64($000000008000000A), UInt64($000000008000808B), UInt64($800000000000008B), UInt64($8000000000008089), UInt64($8000000000008003), UInt64($8000000000008002), UInt64($8000000000000080), UInt64($000000000000800A), UInt64($800000008000000A), UInt64($8000000080008081), UInt64($8000000000008080), UInt64($0000000080000001), UInt64($8000000080008008));
   KECCAK_ROT: array[0..24] of Integer = (0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14);
   KECCAK_PI: array[0..24] of Integer = (0, 10, 20, 5, 15, 16, 1, 11, 21, 6, 7, 17, 2, 12, 22, 23, 8, 18, 3, 13, 14, 24, 9, 19, 4);
+  BLAKE2_SIGMA: array[0..9, 0..15] of Byte = (
+    (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15),
+    (14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3),
+    (11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4),
+    (7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8),
+    (9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13),
+    (2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9),
+    (12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11),
+    (13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10),
+    (6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5),
+    (10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0));
+  { The words that one G mixes: four columns, then four diagonals }
+  BLAKE2_MIX: array[0..7, 0..3] of Byte = (
+    (0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15),
+    (0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14));
   MD5_S: array[0..63] of Integer = (
     7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
     5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
@@ -273,6 +319,8 @@ begin
     haSHA3_512: begin BlockSize := 72; DigestSize := 64; end;
     haShake128: begin BlockSize := 168; DigestSize := 0; end;
     haShake256: begin BlockSize := 136; DigestSize := 0; end;
+    haBLAKE2b: begin BlockSize := 128; DigestSize := 64; end;
+    haBLAKE2s: begin BlockSize := 64; DigestSize := 32; end;
   end;
 end;
 
@@ -293,6 +341,8 @@ begin
     haSHA3_512: Result := 'sha3_512';
     haShake128: Result := 'shake_128';
     haShake256: Result := 'shake_256';
+    haBLAKE2b: Result := 'blake2b';
+    haBLAKE2s: Result := 'blake2s';
   end;
 end;
 
@@ -304,6 +354,11 @@ end;
 function IsSha3Alg(Alg: THashAlgorithm): Boolean;
 begin
   Result := (Alg >= haSHA3_224) and (Alg <= haShake256);
+end;
+
+function IsBlake2Alg(Alg: THashAlgorithm): Boolean;
+begin
+  Result := (Alg = haBLAKE2b) or (Alg = haBLAKE2s);
 end;
 
 { ---- construction ---- }
@@ -318,6 +373,53 @@ begin
   InitState;
 end;
 
+{ py_blake2b_new_impl and py_blake2s_new_impl }
+constructor THashState.CreateBlake2(Alg: THashAlgorithm;
+  const Params: TBlake2Params);
+var
+  P: TBlake2Params;
+  MaxOut, MaxSalt: Integer;
+begin
+  inherited Create;
+  if not IsBlake2Alg(Alg) then
+    raise EHashLibError.Create('no BLAKE2 algorithm: ' + AlgNameOf(Alg));
+  FAlg := Alg;
+  AlgInfo(Alg, FBlockSize, MaxOut);
+  MaxSalt := MaxOut div 4;
+  P := Params;
+  if P.DigestSize = 0 then
+    P.DigestSize := MaxOut;
+  if (P.DigestSize < 0) or (P.DigestSize > MaxOut) then
+    raise EHashLibError.CreateFmt('digest_size must be between 1 and %d ' +
+      'bytes', [MaxOut]);
+  if Length(P.Salt) > MaxSalt then
+    raise EHashLibError.CreateFmt('maximum salt length is %d bytes',
+      [MaxSalt]);
+  if Length(P.Person) > MaxSalt then
+    raise EHashLibError.CreateFmt('maximum person length is %d bytes',
+      [MaxSalt]);
+  if (P.Fanout < 0) or (P.Fanout > 255) then
+    raise EHashLibError.Create('fanout must be between 0 and 255');
+  if (P.Depth <= 0) or (P.Depth > 255) then
+    raise EHashLibError.Create('depth must be between 1 and 255');
+  if P.LeafSize < 0 then
+    raise EHashLibError.Create('value must be positive');
+  if P.LeafSize > $FFFFFFFF then
+    raise EHashLibError.Create('leaf_size is too large');
+  if (Alg = haBLAKE2s) and (P.NodeOffset > UInt64($FFFFFFFFFFFF)) then
+    raise EHashLibError.Create('node_offset is too large');
+  if (P.NodeDepth < 0) or (P.NodeDepth > 255) then
+    raise EHashLibError.Create('node_depth must be between 0 and 255');
+  if (P.InnerSize < 0) or (P.InnerSize > MaxOut) then
+    raise EHashLibError.CreateFmt('inner_size must be between 0 and is %d',
+      [MaxOut]);
+  if Length(P.Key) > MaxOut then
+    raise EHashLibError.CreateFmt('maximum key length is %d bytes',
+      [MaxOut]);
+  FDigestSize := P.DigestSize;
+  InitBlake2(P);
+end;
+
 procedure THashState.InitState;
 var
   I: Integer;
@@ -328,6 +430,12 @@ begin
   FSqueezing := False;
   for I := 0 to 127 do
     FBuffer[I] := 0;
+  FFinal := False;
+  if IsBlake2Alg(FAlg) then
+  begin
+    InitBlake2(Blake2Params(FDigestSize));
+    Exit;
+  end;
   case FAlg of
     haMD5:
       begin
@@ -386,6 +494,9 @@ begin
   Result.FKeccak := FKeccak;
   Result.FKeccakPos := FKeccakPos;
   Result.FSqueezing := FSqueezing;
+  Result.FDigestSize := FDigestSize;
+  Result.FBlake2LastNode := FBlake2LastNode;
+  Result.FFinal := FFinal;
 end;
 
 { ---- block compression ---- }
@@ -559,6 +670,162 @@ begin
 end;
 {$OVERFLOWCHECKS ON}{$RANGECHECKS ON}
 
+{ The parameter block, xored into the initial state, and the key block }
+procedure THashState.InitBlake2(const Params: TBlake2Params);
+var
+  Block: array[0..63] of Byte;
+  KeyBlock: TByteArray;
+  I, SaltAt, SaltMax: Integer;
+begin
+  FillChar(Block, SizeOf(Block), 0);
+  Block[0] := Params.DigestSize;
+  Block[1] := Length(Params.Key);
+  Block[2] := Params.Fanout;
+  Block[3] := Params.Depth;
+  StoreLE32(Block, 4, UInt32(Params.LeafSize));
+  StoreLE32(Block, 8, UInt32(Params.NodeOffset and $FFFFFFFF));
+  if FAlg = haBLAKE2b then
+  begin
+    StoreLE32(Block, 12, UInt32(Params.NodeOffset shr 32));
+    Block[16] := Params.NodeDepth;
+    Block[17] := Params.InnerSize;
+    SaltAt := 32;
+    SaltMax := 16;
+  end
+  else
+  begin
+    Block[12] := (Params.NodeOffset shr 32) and $FF;
+    Block[13] := (Params.NodeOffset shr 40) and $FF;
+    Block[14] := Params.NodeDepth;
+    Block[15] := Params.InnerSize;
+    SaltAt := 16;
+    SaltMax := 8;
+  end;
+  for I := 0 to High(Params.Salt) do
+    Block[SaltAt + I] := Params.Salt[I];
+  for I := 0 to High(Params.Person) do
+    Block[SaltAt + SaltMax + I] := Params.Person[I];
+  for I := 0 to 7 do
+    if FAlg = haBLAKE2b then
+      FSHA512[I] := SHA512_H0[I] xor (UInt64(LoadLE32(Block, 8 * I)) or
+        (UInt64(LoadLE32(Block, 8 * I + 4)) shl 32))
+    else
+      FSHA256[I] := SHA256_H0[I] xor LoadLE32(Block, 4 * I);
+  FBlake2LastNode := Params.LastNode;
+  if Params.Key <> nil then
+  begin
+    KeyBlock := System.Copy(Params.Key);
+    SetLength(KeyBlock, FBlockSize);
+    FeedBlake2(KeyBlock);
+  end;
+end;
+
+{ A block is compressed when more data follows it, as the last one needs
+  the finalization flags }
+procedure THashState.FeedBlake2(const Data: TByteArray);
+var
+  I, Take: Integer;
+begin
+  I := 0;
+  while I < Length(Data) do
+  begin
+    if FBufLen = FBlockSize then
+    begin
+      Blake2Block(FBlockSize);
+      FBufLen := 0;
+    end;
+    Take := FBlockSize - FBufLen;
+    if Take > Length(Data) - I then
+      Take := Length(Data) - I;
+    Move(Data[I], FBuffer[FBufLen], Take);
+    FBufLen := FBufLen + Take;
+    I := I + Take;
+  end;
+end;
+
+{$PUSH}{$OVERFLOWCHECKS OFF}{$RANGECHECKS OFF}
+{ The compression function over FBuffer; Count of its bytes are data.
+  FTotal is the counter of bytes, with the key block. }
+procedure THashState.Blake2Block(Count: Integer);
+var
+  M, V: array[0..15] of UInt64;
+  M32, V32: array[0..15] of UInt32;
+  Round, I, A, B, C, D: Integer;
+begin
+  FTotal := FTotal + UInt64(Count);
+  if FAlg = haBLAKE2b then
+  begin
+    for I := 0 to 15 do
+      M[I] := UInt64(LoadLE32(FBuffer, 8 * I)) or
+        (UInt64(LoadLE32(FBuffer, 8 * I + 4)) shl 32);
+    for I := 0 to 7 do
+    begin
+      V[I] := FSHA512[I];
+      V[I + 8] := SHA512_H0[I];
+    end;
+    V[12] := V[12] xor FTotal;
+    if FFinal then
+    begin
+      V[14] := not V[14];
+      if FBlake2LastNode then
+        V[15] := not V[15];
+    end;
+    for Round := 0 to 11 do
+      for I := 0 to 7 do
+      begin
+        A := BLAKE2_MIX[I, 0];
+        B := BLAKE2_MIX[I, 1];
+        C := BLAKE2_MIX[I, 2];
+        D := BLAKE2_MIX[I, 3];
+        V[A] := V[A] + V[B] + M[BLAKE2_SIGMA[Round mod 10, 2 * I]];
+        V[D] := RotR64(V[D] xor V[A], 32);
+        V[C] := V[C] + V[D];
+        V[B] := RotR64(V[B] xor V[C], 24);
+        V[A] := V[A] + V[B] + M[BLAKE2_SIGMA[Round mod 10, 2 * I + 1]];
+        V[D] := RotR64(V[D] xor V[A], 16);
+        V[C] := V[C] + V[D];
+        V[B] := RotR64(V[B] xor V[C], 63);
+      end;
+    for I := 0 to 7 do
+      FSHA512[I] := FSHA512[I] xor V[I] xor V[I + 8];
+    Exit;
+  end;
+  for I := 0 to 15 do
+    M32[I] := LoadLE32(FBuffer, 4 * I);
+  for I := 0 to 7 do
+  begin
+    V32[I] := FSHA256[I];
+    V32[I + 8] := SHA256_H0[I];
+  end;
+  V32[12] := V32[12] xor UInt32(FTotal and $FFFFFFFF);
+  V32[13] := V32[13] xor UInt32(FTotal shr 32);
+  if FFinal then
+  begin
+    V32[14] := not V32[14];
+    if FBlake2LastNode then
+      V32[15] := not V32[15];
+  end;
+  for Round := 0 to 9 do
+    for I := 0 to 7 do
+    begin
+      A := BLAKE2_MIX[I, 0];
+      B := BLAKE2_MIX[I, 1];
+      C := BLAKE2_MIX[I, 2];
+      D := BLAKE2_MIX[I, 3];
+      V32[A] := V32[A] + V32[B] + M32[BLAKE2_SIGMA[Round, 2 * I]];
+      V32[D] := RotR32(V32[D] xor V32[A], 16);
+      V32[C] := V32[C] + V32[D];
+      V32[B] := RotR32(V32[B] xor V32[C], 12);
+      V32[A] := V32[A] + V32[B] + M32[BLAKE2_SIGMA[Round, 2 * I + 1]];
+      V32[D] := RotR32(V32[D] xor V32[A], 8);
+      V32[C] := V32[C] + V32[D];
+      V32[B] := RotR32(V32[B] xor V32[C], 7);
+    end;
+  for I := 0 to 7 do
+    FSHA256[I] := FSHA256[I] xor V32[I] xor V32[I + 8];
+end;
+{$POP}
+
 procedure THashState.KeccakPermute;
 var
   Round, X, Y, I: Integer;
@@ -671,6 +938,11 @@ procedure THashState.Update(const Data: TByteArray);
 begin
   if Length(Data) = 0 then
     Exit;
+  if IsBlake2Alg(FAlg) then
+  begin
+    FeedBlake2(Data);
+    Exit;
+  end;
   FTotal := FTotal + UInt64(Length(Data));
   if IsSha3Alg(FAlg) then
     Sha3Absorb(Data)
@@ -692,6 +964,24 @@ var
   Suffix: Byte;
 begin
   OutDigest := nil;
+  if IsBlake2Alg(FAlg) then
+  begin
+    FFinal := True;
+    for I := FBufLen to High(FBuffer) do
+      FBuffer[I] := 0;
+    Blake2Block(FBufLen);
+    for I := 0 to 7 do
+      if FAlg = haBLAKE2b then
+      begin
+        StoreLE32(FBuffer, 8 * I, UInt32(FSHA512[I] and $FFFFFFFF));
+        StoreLE32(FBuffer, 8 * I + 4, UInt32(FSHA512[I] shr 32));
+      end
+      else
+        StoreLE32(FBuffer, 4 * I, FSHA256[I]);
+    SetLength(OutDigest, FDigestSize);
+    Move(FBuffer[0], OutDigest[0], FDigestSize);
+    Exit;
+  end;
   if IsSha3Alg(FAlg) then
   begin
     if IsShakeAlg(FAlg) then
@@ -854,6 +1144,8 @@ begin
     'sha3_512': Result := haSHA3_512;
     'shake_128', 'shake128': Result := haShake128;
     'shake_256', 'shake256': Result := haShake256;
+    'blake2b': Result := haBLAKE2b;
+    'blake2s': Result := haBLAKE2s;
   else
     raise EHashLibError.Create(Format('unsupported hash type %s', [Name]));
   end;
@@ -903,13 +1195,38 @@ function Sha3_512(const Data: TByteArray): THashState;
 begin Result := MakeHash(haSHA3_512, Data, True); end;
 function Shake128(const Data: TByteArray): THashState;
 begin Result := MakeHash(haShake128, Data, True); end;
+function Blake2Params(DigestSize: Integer): TBlake2Params;
+begin
+  Result := Default(TBlake2Params);
+  Result.DigestSize := DigestSize;
+  Result.Fanout := 1;
+  Result.Depth := 1;
+end;
+
+function MakeBlake2(Alg: THashAlgorithm; const Data: TByteArray;
+  const Params: TBlake2Params): THashState;
+begin
+  Result := THashState.CreateBlake2(Alg, Params);
+  Result.Update(Data);
+end;
+
+function Blake2b(const Data: TByteArray): THashState;
+begin Result := MakeHash(haBLAKE2b, Data, True); end;
+function Blake2b(const Data: TByteArray;
+  const Params: TBlake2Params): THashState;
+begin Result := MakeBlake2(haBLAKE2b, Data, Params); end;
+function Blake2s(const Data: TByteArray): THashState;
+begin Result := MakeHash(haBLAKE2s, Data, True); end;
+function Blake2s(const Data: TByteArray;
+  const Params: TBlake2Params): THashState;
+begin Result := MakeBlake2(haBLAKE2s, Data, Params); end;
 function Shake256(const Data: TByteArray): THashState;
 begin Result := MakeHash(haShake256, Data, True); end;
 
 function AlgorithmsGuaranteed: TStringArray;
 begin
   Result := nil;
-  SetLength(Result, 12);
+  SetLength(Result, 14);
   Result[0] := 'md5';
   Result[1] := 'sha1';
   Result[2] := 'sha224';
@@ -922,6 +1239,8 @@ begin
   Result[9] := 'sha3_512';
   Result[10] := 'shake_128';
   Result[11] := 'shake_256';
+  Result[12] := 'blake2b';
+  Result[13] := 'blake2s';
 end;
 
 { ---- HMAC ---- }
