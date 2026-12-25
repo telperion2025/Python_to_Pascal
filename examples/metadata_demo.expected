@@ -1,0 +1,25 @@
+photo.jpg
+  Image Make = Canon
+  Image Orientation = Rotated 90 CW
+  Image DateTime = 2002:10:28 11:05:09
+  Image Copyright = Ann
+  GPS GPSLatitudeRef = N
+  GPS GPSLatitude = [53, 32, 216/5]
+  GPS GPSLongitudeRef = E
+  GPS GPSLongitude = [9, 58, 12]
+  Image GPSInfo = 74
+  taken at 53.54533 9.97000
+  on 2002-10-28
+  cleaned: 0 tags left
+report.pdf
+  Author = Ann
+  Producer = by hand
+  CreationDate = D:20240506070809+02'00'
+  in UTC: 2024-05-06 05:08
+  pages: 1
+  text: Traffic of the week | TCP 15%
+places.sqlite
+  2012-06-20 02:52:52  https://www.freepascal.org/
+  2012-06-20 02:52:58  https://www.python.org/
+  2012-06-21 02:53:09  https://www.freepascal.org/
+traffic.svg is there: TRUE
