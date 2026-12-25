@@ -1622,6 +1622,14 @@ required before breadth elsewhere but may be revisited when scheduled.
 - **DeviceApi** (2026-12-25): Arista eAPI and Cisco NX-API. 21 checks.
 - **Nvd** and **Cvss** (2026-12-25): known vulnerabilities and their scores.
   29 and 413 checks.
+- **GeoIp** (2026-12-25): where an IP address is, from a MaxMind DB file.
+  62 checks.
+- **Exif** (2026-12-25): port of ExifRead 3.5.1, and a cleaner for JPEG. 32
+  checks.
+- **PdfReader** (2026-12-25): facts, text and pictures of PDF files. 43
+  checks.
+- **Charts** (2026-12-25): pies, for the traffic of Mastering Python
+  Networking.
 ## Roadmap priorities (2026-12-11 review)
 
 Build order: shared test unit (TestKit, done) -> foundations

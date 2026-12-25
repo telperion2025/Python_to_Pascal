@@ -602,6 +602,21 @@ begin
     TGrid.Create(Arr([1, 2]), Arr([1])));
 end;
 
+procedure Negative;
+begin
+  Charts.PieChart('', Words(['a', 'b']), Arr([1, -2]));
+end;
+
+procedure NoLabel;
+begin
+  Charts.PieChart('', Words(['a']), Arr([1, 2]));
+end;
+
+procedure NothingToDivide;
+begin
+  Charts.PieChart('', Words(['a', 'b']), Arr([0, 0]));
+end;
+
 procedure Raises(Action: TAction; const What: string);
 begin
   try
@@ -612,6 +627,25 @@ begin
       TestKit.Check(X is ChartData.EChartError, What + ' raised ' +
         X.ClassName + ': ' + X.Message);
   end;
+end;
+
+{ the traffic of matplotlib_3.py and pygal_2.py }
+procedure RunPie;
+var
+  P: TPicture;
+begin
+  P := Charts.PieChart('Protocol Breakdown', Words(['TCP', 'UDP', 'ICMP',
+    'Others']), Arr([15, 30, 45, 10]), Arr([0, 0.1, 0, 0]));
+  CheckCount(P.Svg, 'path', '', 4, 'slices');
+  TestKit.CheckStr('UDP'#10'30, 30.0%', First(P.Svg, 'title', '', '', 1),
+    'the second one');
+  { from the top to the left: 54 degrees }
+  TestKit.Check(Pos('d="M240 185L240 65A120 120 0 0 0 142.9 114.5Z"',
+    P.Svg) > 0, 'the first slice');
+  TestKit.Check(Pos('>ICMP 45.0%<', P.Svg) > 0, 'a label');
+  TestKit.Check(Pos('45.0%', P.Table) > 0, 'the table');
+  P := Charts.PieChart('all', Words(['one', 'none']), Arr([3, 0]));
+  CheckCount(P.Svg, 'circle', '', 1, 'a whole pie');
 end;
 
 procedure RunEmpty;
@@ -643,6 +677,10 @@ begin
   RunSwarms;
   RunOthers;
   RunEmpty;
+  RunPie;
+  Raises(@Negative, 'a negative slice');
+  Raises(@NoLabel, 'a slice without a label');
+  Raises(@NothingToDivide, 'a pie of nothing');
   Raises(@TooMany, 'nine series');
   Raises(@Unequal, 'unequal lengths');
   Raises(@Endless, 'an infinite value');

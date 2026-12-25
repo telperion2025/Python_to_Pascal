@@ -68,6 +68,7 @@ uses
   Graphviz, NetFlow, Nmap, SFlow, Snmp,
   Netconf, NetDevices, PExpect, Templates,
   ApiClient, Cvss, DeviceApi, Jwt, Nvd, WebAuth,
+  Exif, GeoIp, PdfReader,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   Algorithms, EventSourcing, Observables, Resilience,
   ExcelX, StatFiles, RFiles,
