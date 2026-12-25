@@ -1334,9 +1334,49 @@ begin
     (Code = 307) or (Code = 308);
 end;
 
+{ Whether an Authorization header may go along to the address of a
+  redirect: only to the same scheme, host and port, or from http to https
+  on the usual ports (requests' should_strip_auth). }
+function KeepsAuthorization(const OldUrl, NewUrl: string): Boolean;
+
+  function PortOf(const Parts: TSplitResult): Integer;
+  begin
+    Result := UrlParser.NetlocPort(Parts.Netloc);
+    if Result < 0 then
+      if LowerCase(Parts.Scheme) = 'https' then
+        Result := 443
+      else
+        Result := 80;
+  end;
+
+var
+  OldParts, NewParts: TSplitResult;
+  OldPort, NewPort: Integer;
+begin
+  try
+    OldParts := UrlParser.UrlSplit(OldUrl);
+    NewParts := UrlParser.UrlSplit(NewUrl);
+    OldPort := PortOf(OldParts);
+    NewPort := PortOf(NewParts);
+  except
+    on EUrlParseError do
+      Exit(False);
+  end;
+  if LowerCase(UrlParser.NetlocHostname(OldParts.Netloc)) <>
+    LowerCase(UrlParser.NetlocHostname(NewParts.Netloc)) then
+    Exit(False);
+  if LowerCase(OldParts.Scheme) = LowerCase(NewParts.Scheme) then
+    Result := OldPort = NewPort
+  else
+    Result := (LowerCase(NewParts.Scheme) = 'https') and (OldPort = 80) and
+      (NewPort = 443);
+end;
+
 function TRequestSession.Request(const Method, Url: string;
   const Opts: TRequestOptions): TResponse;
 var
+  PrevUrl: string;
+  DropAuth: Boolean;
   CurMethod, CurUrl, Scheme, CurCT: string;
   Body: TByteArray;
   EffectiveTimeout: Double;
@@ -1392,10 +1432,15 @@ begin
 
   Hist := nil;
   Result := nil;
+  PrevUrl := '';
+  DropAuth := False;
   while True do
   begin
     HopTick := GetTickCount64;
     ValidateUrl(CurUrl, Scheme);
+    if (PrevUrl <> '') and not KeepsAuthorization(PrevUrl, CurUrl) then
+      DropAuth := True;
+    PrevUrl := CurUrl;
     EffUrl := StripUserinfo(CurUrl, Userinfo, HasUserinfo);
 
     FinalHeaders := CIDNew;
@@ -1405,6 +1450,8 @@ begin
     for I := 0 to High(Opts.ExtraHeaders.Entries) do
       CIDSet(FinalHeaders, Opts.ExtraHeaders.Entries[I].Name,
         Opts.ExtraHeaders.Entries[I].Value);
+    if DropAuth then
+      CIDDel(FinalHeaders, 'Authorization');
     if (CurCT <> '') and not CIDContains(FinalHeaders, 'Content-Type') then
       CIDSet(FinalHeaders, 'Content-Type', CurCT);
     if HasUserinfo and

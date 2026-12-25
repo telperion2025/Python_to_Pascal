@@ -1098,7 +1098,8 @@ type
     Owner: TYamlParser;
     procedure SkipWsComments;
     function ParseFlowValue: TYamlValue;
-    function ParseFlowPlain(IsKey: Boolean): TYamlValue;
+    function ParseFlowPlain(IsKey: Boolean;
+      out Raw: string): TYamlValue;
     function ParseFlowQuoted(QuoteCh: Char): TYamlValue;
   public
     constructor Create(const AText: string;
@@ -1178,10 +1179,10 @@ begin
   Result := YText(Owner.DecodeDoubleQuoted(Inner));
 end;
 
-function TFlowParser.ParseFlowPlain(IsKey: Boolean): TYamlValue;
+function TFlowParser.ParseFlowPlain(IsKey: Boolean;
+  out Raw: string): TYamlValue;
 var
   StartPos: Integer;
-  Raw: string;
 begin
   StartPos := P;
   while P <= Length(S) do
@@ -1204,8 +1205,18 @@ begin
 end;
 
 function TFlowParser.ParseFlowValue: TYamlValue;
+
+  { every value ends here, so that its tag and its anchor count }
+  procedure Finish(const AnchorName, TagName, Raw: string;
+    IsScalar: Boolean);
+  begin
+    Result := Owner.ApplyTag(TagName, Result, Raw, IsScalar);
+    if AnchorName <> '' then
+      Owner.StoreAnchor(AnchorName, Result);
+  end;
+
 var
-  AnchorName, TagName, TokEnd, AName: string;
+  AnchorName, TagName, TokEnd, AName, Raw: string;
   Anchored: Boolean;
   TmpPos, AEnd: Integer;
   KeyV, ValV: TYamlValue;
@@ -1258,6 +1269,7 @@ begin
     if (P <= Length(S)) and (S[P] = ']') then
     begin
       Inc(P);
+      Finish(AnchorName, TagName, '', False);
       Exit;
     end;
     while True do
@@ -1286,8 +1298,7 @@ begin
       raise EYamlError.Create(
         'while parsing a flow sequence: expected '','' or '']''');
     end;
-    if AnchorName <> '' then
-      Owner.StoreAnchor(AnchorName, Result);
+    Finish(AnchorName, TagName, '', False);
     Exit;
   end;
   if S[P] = '{' then
@@ -1298,6 +1309,7 @@ begin
     if (P <= Length(S)) and (S[P] = '}') then
     begin
       Inc(P);
+      Finish(AnchorName, TagName, '', False);
       Exit;
     end;
     while True do
@@ -1341,21 +1353,17 @@ begin
       raise EYamlError.Create(
         'while parsing a flow mapping: expected '','' or ''}''');
     end;
-    if AnchorName <> '' then
-      Owner.StoreAnchor(AnchorName, Result);
+    Finish(AnchorName, TagName, '', False);
     Exit;
   end;
   if (S[P] = '"') or (S[P] = '''') then
   begin
     Result := ParseFlowQuoted(S[P]);
-    if AnchorName <> '' then
-      Owner.StoreAnchor(AnchorName, Result);
+    Finish(AnchorName, TagName, Result.S, True);
     Exit;
   end;
-  Result := ParseFlowPlain(False);
-  if AnchorName <> '' then
-    Owner.StoreAnchor(AnchorName, Result);
-  Result := Owner.ApplyTag(TagName, Result, '', False);
+  Result := ParseFlowPlain(False, Raw);
+  Finish(AnchorName, TagName, Raw, True);
 end;
 
 function TFlowParser.Parse: TYamlValue;
@@ -1372,9 +1380,8 @@ var
   ExplicitIndent, BlockIndent, I, FirstNonBlank: Integer;
   ContentLines: TStringArray;
   LineText: string;
-  Folded, Core: string;
+  Core: string;
   TrailingBlanks, Scan, BRun, LastContent: Integer;
-  CoreStripped: string;
   PrevMore: Boolean;
 begin
   Style := Header[1];
@@ -1387,7 +1394,9 @@ begin
     else if Header[I] = '-' then
       Chomping := '-'
     else if (Header[I] >= '1') and (Header[I] <= '9') then
-      ExplicitIndent := Ord(Header[I]) - Ord('0');
+      ExplicitIndent := Ord(Header[I]) - Ord('0')
+    else
+      Break; { what follows is a comment }
   end;
   ContentLines := nil;
   FirstNonBlank := -1;
@@ -1407,7 +1416,7 @@ begin
   if ExplicitIndent > 0 then
   begin
     if ParentIndent < 0 then
-      BlockIndent := ExplicitIndent - 1
+      BlockIndent := ExplicitIndent
     else
       BlockIndent := ParentIndent + ExplicitIndent;
   end
@@ -1441,80 +1450,43 @@ begin
     Inc(TrailingBlanks);
     Dec(I);
   end;
-  if Style = '|' then
+  LastContent := High(ContentLines) - TrailingBlanks;
+  Core := '';
+  { blank lines before the text are kept }
+  I := 0;
+  while (I <= LastContent) and (ContentLines[I] = '') do
   begin
-    Core := '';
-    for I := 0 to High(ContentLines) do
-    begin
-      if I > 0 then
-        Core := Core + #10;
-      Core := Core + ContentLines[I];
-    end;
-    if Length(ContentLines) > 0 then
-      Core := Core + #10;
-    { remove trailing blank lines from core for chomping math }
-    while (Length(Core) > 0) and
-      (Copy(Core, Length(Core) - TrailingBlanks, TrailingBlanks) =
-       StringOfChar(#10, TrailingBlanks)) and
-      (TrailingBlanks > 0) do
+    Core := Core + #10;
+    Inc(I);
+  end;
+  while I <= LastContent do
+  begin
+    Core := Core + ContentLines[I];
+    PrevMore := ContentLines[I][1] in [' ', #9];
+    Inc(I);
+    if I > LastContent then
       Break;
-  end
-  else
-  begin
-    Core := '';
-    PrevMore := False;
-    LastContent := High(ContentLines) - TrailingBlanks;
-    I := 0;
-    while I <= LastContent do
+    BRun := 0;
+    while ContentLines[I] = '' do
     begin
-      if ContentLines[I] = '' then
-      begin
-        BRun := 0;
-        while (I <= LastContent) and
-          (ContentLines[I] = '') do
-        begin
-          Inc(BRun);
-          Inc(I);
-        end;
-        Core := Core + StringOfChar(#10, BRun);
-        PrevMore := False;
-        Continue;
-      end;
-      if (Core <> '') and (Core[Length(Core)] <> #10) then
-      begin
-        if PrevMore or
-          ((Length(ContentLines[I]) > 0) and
-           (ContentLines[I][1] = ' ')) then
-          Core := Core + #10
-        else
-          Core := Core + ' ';
-      end;
-      PrevMore := (Length(ContentLines[I]) > 0) and
-        (ContentLines[I][1] = ' ');
-      Core := Core + ContentLines[I];
+      Inc(BRun);
       Inc(I);
     end;
-    if Length(ContentLines) > 0 then
-      Core := Core + #10;
+    { folding joins two lines with a space, or drops the first line end
+      when blank lines follow; lines with more indent keep all of them }
+    if (Style = '|') or PrevMore or (ContentLines[I][1] in [' ', #9]) then
+      Core := Core + #10
+    else if BRun = 0 then
+      Core := Core + ' ';
+    Core := Core + StringOfChar(#10, BRun);
   end;
-  { apply chomping: count trailing newlines in Core }
-  CoreStripped := Core;
-  while (Length(CoreStripped) > 0) and
-    (CoreStripped[Length(CoreStripped)] = #10) do
-    Delete(CoreStripped, Length(CoreStripped), 1);
-  if Length(ContentLines) = 0 then
-    Result := YText('')
-  else if Chomping = '-' then
-    Result := YText(CoreStripped)
-  else if Chomping = '+' then
-    Result := YText(Core)
-  else
-  begin
-    if CoreStripped = '' then
-      Result := YText(#10)
-    else
-      Result := YText(CoreStripped + #10);
-  end;
+  { the last line end: dropped by '-', kept once, or kept with all blank
+    lines after it by '+' }
+  if (Chomping <> '-') and (LastContent >= 0) then
+    Core := Core + #10;
+  if Chomping = '+' then
+    Core := Core + StringOfChar(#10, TrailingBlanks);
+  Result := YText(Core);
 end;
 
 { ---- node parsing ---- }
@@ -1928,16 +1900,9 @@ var
   Key, Val, SrcVal: TYamlValue;
   ExplicitKey: Boolean;
 
-  function KeyExistsExplicit(const KK: TYamlValue): Boolean;
-  var
-    I: Integer;
+  function IsMergeKey(const K: TYamlValue): Boolean;
   begin
-    Result := False;
-    for I := 0 to High(EntryKeys) do
-      if not ((EntryKeys[I].Kind = ykText) and
-        (EntryKeys[I].S = '<<')) and
-        YamlEqual(EntryKeys[I], KK) then
-        Exit(True);
+    Result := (K.Kind = ykText) and (K.S = '<<');
   end;
 
   procedure AddMerged(const Src: TYamlValue);
@@ -1948,8 +1913,7 @@ var
       raise EYamlError.Create(
         'expected a mapping for merging, but found a non-mapping');
     for I := 0 to High(Src.Keys) do
-      if not KeyExistsExplicit(Src.Keys[I]) then
-        YMapSet(Result, Src.Keys[I], Src.Items[I]);
+      YMapSet(Result, Src.Keys[I], Src.Items[I]);
   end;
 
 begin
@@ -2044,28 +2008,26 @@ begin
     K := 0;
     K := K;
   end;
-  { build result with merge-key expansion }
+  { the merged entries first, as in PyYAML, so that the entries written
+    here replace them }
   Result := YMapEmpty;
   for I := 0 to High(EntryKeys) do
-  begin
-    if (EntryKeys[I].Kind = ykText) and
-      (EntryKeys[I].S = '<<') then
+    if IsMergeKey(EntryKeys[I]) then
     begin
       SrcVal := EntryVals[I];
       if SrcVal.Kind = ykMap then
         AddMerged(SrcVal)
       else if SrcVal.Kind = ykSeq then
-      begin
-        for M := 0 to High(SrcVal.Items) do
-          AddMerged(SrcVal.Items[M]);
-      end
+        { the first mapping of a list wins, so it comes last }
+        for M := High(SrcVal.Items) downto 0 do
+          AddMerged(SrcVal.Items[M])
       else
         raise EYamlError.Create(
           'expected a mapping for merging, but found a non-mapping');
-    end
-    else
+    end;
+  for I := 0 to High(EntryKeys) do
+    if not IsMergeKey(EntryKeys[I]) then
       YMapSet(Result, EntryKeys[I], EntryVals[I]);
-  end;
 end;
 
 function TYamlParser.ParseKeyToken(const S: string): TYamlValue;

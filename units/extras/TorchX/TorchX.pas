@@ -813,42 +813,36 @@ function ScalarOp(A: TTensor; Op: Integer;
   V: Double): TTensor;
 var
   Req: Boolean;
-  ND: TNDArray;
+  F, ND: TNDArray;
 begin
   Req := GradOn and A.FRequiresGrad and A.FIsFloat;
   try
-    if A.FIsFloat then
-    begin
-      case Op of
-        opAddScalar: ND := NDArrayAddScalar(A.FData, V);
-        opSubScalar: ND := NDArraySubScalar(A.FData, V);
-        opScalarSub: ND := NDArraySubScalar(
-          NDArrayNeg(A.FData), -V);
-        opMulScalar: ND := NDArrayMulScalar(A.FData, V);
-        opDivScalar: ND := NDArrayDivScalar(A.FData, V);
-        opScalarDiv:
-          ND := NDArrayDiv(NDArrayFull(
-            NdShapeOf(A.FShape), V), A.FData);
-      else
-        ND := A.FData;
-      end;
-      Result := MakeTensor(ND, A.FShape, True, Req);
-    end
-    else
+    { whole numbers stay whole, except for a division or a scalar with a
+      fraction }
+    if not A.FIsFloat and (Op <> opDivScalar) and (Op <> opScalarDiv) and
+      (Abs(V) < 9e18) and (Frac(V) = 0) then
     begin
       case Op of
         opAddScalar: ND := NDArrayAddScalarInt(A.FData, Trunc(V));
         opSubScalar: ND := NDArraySubScalarInt(A.FData, Trunc(V));
-        opMulScalar: ND := NDArrayMulScalarInt(A.FData, Trunc(V));
+        opScalarSub: ND := NDArrayAddScalarInt(
+          NDArrayNegInt(A.FData), Trunc(V));
       else
-        ND := NDArrayToFloat64(A.FData);
-        ND := NDArrayMulScalar(ND, V);
-        Result := MakeTensor(ND, A.FShape, True, False);
-        Exit;
+        ND := NDArrayMulScalarInt(A.FData, Trunc(V));
       end;
-      Result := MakeTensor(ND, A.FShape, False, False);
-      Exit;
+      Exit(MakeTensor(ND, A.FShape, False, False));
     end;
+    F := ToFloatND(A);
+    case Op of
+      opAddScalar: ND := NDArrayAddScalar(F, V);
+      opSubScalar: ND := NDArraySubScalar(F, V);
+      opScalarSub: ND := NDArraySubScalar(NDArrayNeg(F), -V);
+      opMulScalar: ND := NDArrayMulScalar(F, V);
+      opDivScalar: ND := NDArrayDivScalar(F, V);
+    else
+      ND := NDArrayDiv(NDArrayFull(NdShapeOf(A.FShape), V), F);
+    end;
+    Result := MakeTensor(ND, A.FShape, True, Req);
   except
     on E: ENDArrayError do
       raise ETorchError.Create(E.Message);

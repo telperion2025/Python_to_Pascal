@@ -570,6 +570,29 @@ begin
   end;
 
   TensorClearTape;
+  { whole numbers with a scalar: a division and a fraction give a float }
+  A := TorchX.TensorInt([6, -3], [2]);
+  R := TorchX.TensorDivScalar(A, 2);
+  Check(R.IsFloat64 and (R.FlatAt(0) = 3) and (R.FlatAt(1) = -1.5),
+    'int tensor / scalar');
+  R.Free;
+  R := TorchX.TensorScalarDiv(12, A);
+  Check(R.IsFloat64 and (R.FlatAt(0) = 2) and (R.FlatAt(1) = -4),
+    'scalar / int tensor');
+  R.Free;
+  R := TorchX.TensorScalarSub(10, A);
+  Check(not R.IsFloat64 and (R.FlatAt(0) = 4) and (R.FlatAt(1) = 13),
+    'scalar - int tensor');
+  R.Free;
+  R := TorchX.TensorAddScalar(A, 1.5);
+  Check(R.IsFloat64 and (R.FlatAt(0) = 7.5) and (R.FlatAt(1) = -1.5),
+    'int tensor + fraction');
+  R.Free;
+  R := TorchX.TensorMulScalar(A, 2);
+  Check(not R.IsFloat64 and (R.FlatAt(0) = 12) and (R.FlatAt(1) = -6),
+    'int tensor * whole number');
+  R.Free; A.Free;
+
   if TestFinish <> 0 then
     Halt(1);
 end.
