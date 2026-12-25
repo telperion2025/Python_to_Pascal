@@ -2,6 +2,7 @@
 # Build: FPCDIR=<fpc lib dir> fpcmake && make
 [target]
 units=units/fpc/Abc/Abc \
+    units/fpc/Algorithms/Algorithms \
     units/fpc/ArgParse/ArgParse \
     units/fpc/ArrayX/ArrayX \
     units/fpc/Asn1/Asn1 \
@@ -46,6 +47,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/EmailAddr/EmailAddr \
     units/fpc/Encodings/Encodings \
     units/fpc/Enum/Enum \
+    units/fpc/EventSourcing/EventSourcing \
+    units/fpc/ExcelX/ExcelX \
     units/fpc/Expat/Expat \
     units/fpc/FileCmp/FileCmp \
     units/fpc/FileInput/FileInput \
@@ -53,8 +56,22 @@ units=units/fpc/Abc/Abc \
     units/fpc/Forecast/Forecast \
     units/fpc/Forecast/ForecastArima \
     units/fpc/Forecast/ForecastEts \
+    units/fpc/Forecast/ForecastIntermittent \
     units/fpc/Forecast/ForecastOptim \
+    units/fpc/Forecast/ForecastSeasons \
+    units/fpc/Forecast/ForecastTbats \
+    units/fpc/Forecast/ForecastTheta \
     units/fpc/Forecast/TablesForecast \
+    units/fpc/ForecastTools/ForecastClean \
+    units/fpc/ForecastTools/ForecastCombine \
+    units/fpc/ForecastTools/ForecastConformal \
+    units/fpc/ForecastTools/ForecastErrors \
+    units/fpc/ForecastTools/ForecastHierarchy \
+    units/fpc/ForecastTools/ForecastSteps \
+    units/fpc/ForecastTools/ForecastTransform \
+    units/fpc/ForecastTools/ForecastValidate \
+    units/fpc/ForecastTools/SeriesFeatures \
+    units/fpc/ForecastTools/TablesFeatures \
     units/fpc/FormatX/FormatX \
     units/fpc/Fractions/Fractions \
     units/fpc/Ftplib/Ftplib \
@@ -119,10 +136,21 @@ units=units/fpc/Abc/Abc \
     units/fpc/NetX/NetXSockets \
     units/fpc/Netconf/Netconf \
     units/fpc/Netrc/Netrc \
+    units/fpc/NeuralForecast/NeuralBeats \
+    units/fpc/NeuralForecast/NeuralFormers \
+    units/fpc/NeuralForecast/NeuralFusion \
+    units/fpc/NeuralForecast/NeuralMixers \
+    units/fpc/NeuralNets/NeuralAttention \
+    units/fpc/NeuralNets/NeuralLayers \
+    units/fpc/NeuralNets/NeuralNets \
+    units/fpc/NeuralNets/NeuralRecurrent \
+    units/fpc/NeuralNets/NeuralSeries \
+    units/fpc/NeuralNets/NeuralTraining \
     units/fpc/Nmap/Nmap \
     units/fpc/Nntplib/Nntplib \
     units/fpc/NtUrl2Path/NtUrl2Path \
     units/fpc/Numbers/Numbers \
+    units/fpc/Observables/Observables \
     units/fpc/OnnxRuntime/OnnxRuntime \
     units/fpc/Options/Options \
     units/fpc/Options/TablesOptions \
@@ -166,6 +194,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Re/ReTables \
     units/fpc/Re/ReVM \
     units/fpc/ReprLib/ReprLib \
+    units/fpc/Resilience/Resilience \
     units/fpc/Sax/Sax \
     units/fpc/Sched/Sched \
     units/fpc/Secrets/Secrets \
@@ -246,11 +275,18 @@ units=units/fpc/Abc/Abc \
     units/fpc/ZipFileX/ZipFileX \
     units/fpc/ZipImport/ZipImport \
     units/fpc/ZoneInfo/ZoneInfo \
+    units/extras/DataModels/DataModels \
+    units/extras/FakerX/FakerX \
     units/extras/ImageX/ImageX \
+    units/extras/InvokeX/InvokeX \
+    units/extras/JsonSchemaX/JsonSchemaX \
     units/extras/LisaLook/LisaLook \
     units/extras/MarkdownX/MarkdownX \
     units/extras/PlotX/PlotX \
+    units/extras/RedisX/RedisX \
     units/extras/RequestsX/RequestsX \
+    units/extras/SoupX/SoupSelect \
+    units/extras/SoupX/SoupX \
     units/extras/TerminalX/TerminalX \
     units/extras/TorchX/TorchX \
     units/extras/WebServerX/WebServerX \
@@ -258,6 +294,7 @@ units=units/fpc/Abc/Abc \
 
 [compiler]
 options=-Fu./units/fpc/Abc \
+    -Fu./units/fpc/Algorithms \
     -Fu./units/fpc/ArgParse \
     -Fu./units/fpc/ArrayX \
     -Fu./units/fpc/Asn1 \
@@ -296,11 +333,14 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/EmailAddr \
     -Fu./units/fpc/Encodings \
     -Fu./units/fpc/Enum \
+    -Fu./units/fpc/EventSourcing \
+    -Fu./units/fpc/ExcelX \
     -Fu./units/fpc/Expat \
     -Fu./units/fpc/FileCmp \
     -Fu./units/fpc/FileInput \
     -Fu./units/fpc/FnMatch \
     -Fu./units/fpc/Forecast \
+    -Fu./units/fpc/ForecastTools \
     -Fu./units/fpc/FormatX \
     -Fu./units/fpc/Fractions \
     -Fu./units/fpc/Ftplib \
@@ -351,10 +391,13 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/NetX \
     -Fu./units/fpc/Netconf \
     -Fu./units/fpc/Netrc \
+    -Fu./units/fpc/NeuralForecast \
+    -Fu./units/fpc/NeuralNets \
     -Fu./units/fpc/Nmap \
     -Fu./units/fpc/Nntplib \
     -Fu./units/fpc/NtUrl2Path \
     -Fu./units/fpc/Numbers \
+    -Fu./units/fpc/Observables \
     -Fu./units/fpc/OnnxRuntime \
     -Fu./units/fpc/Options \
     -Fu./units/fpc/Os \
@@ -382,6 +425,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/RandomX \
     -Fu./units/fpc/Re \
     -Fu./units/fpc/ReprLib \
+    -Fu./units/fpc/Resilience \
     -Fu./units/fpc/Sax \
     -Fu./units/fpc/Sched \
     -Fu./units/fpc/Secrets \
@@ -438,11 +482,17 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ZipFileX \
     -Fu./units/fpc/ZipImport \
     -Fu./units/fpc/ZoneInfo \
+    -Fu./units/extras/DataModels \
+    -Fu./units/extras/FakerX \
     -Fu./units/extras/ImageX \
+    -Fu./units/extras/InvokeX \
+    -Fu./units/extras/JsonSchemaX \
     -Fu./units/extras/LisaLook \
     -Fu./units/extras/MarkdownX \
     -Fu./units/extras/PlotX \
+    -Fu./units/extras/RedisX \
     -Fu./units/extras/RequestsX \
+    -Fu./units/extras/SoupX \
     -Fu./units/extras/TerminalX \
     -Fu./units/extras/TorchX \
     -Fu./units/extras/WebServerX \

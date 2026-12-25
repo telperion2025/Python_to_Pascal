@@ -1,0 +1,10 @@
+Gap of 8 days filled, 2.49 away from the truth
+Outliers on the days 40 121
+
+Backtest over 8 fortnights:   MAE   MASE   bias
+  a week before             2.77   0.91   0.4%
+  recursive                 2.04   0.67  -0.7%
+  direct                    2.06   0.68  -0.6%
+
+Best combination: recursive
+The next fortnight: MAE 1.12, 14 of 14 days within 4.35
