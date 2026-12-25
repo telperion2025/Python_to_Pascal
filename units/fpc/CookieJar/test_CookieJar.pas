@@ -474,9 +474,12 @@ begin
 end;
 
 procedure TestFiles;
+const
+  NOT_NUMBERS: array[0..3] of string = ('nan', 'inf', '-inf', '1e400');
 var
   Jar: TFileCookieJar;
-  Raised, Path: string;
+  Raised, Path, Number: string;
+  F: TTextIOWrapper;
   {$IFDEF UNIX}
   Info: stat;
   {$ENDIF}
@@ -512,6 +515,22 @@ begin
     end;
     CheckStr('FileNotFoundError', Raised, 'revert to a missing file');
     CheckInt(1, Jar.Count, 'the jar is unchanged');
+    { int(float('nan')) and int(float('inf')) are errors everywhere }
+    for Number in NOT_NUMBERS do
+    begin
+      F := PyIO.OpenText(Path, 'w');
+      F.Write('# Netscape HTTP Cookie File'#10'x.org'#9'FALSE'#9'/'#9'FALSE' +
+        #9 + Number + #9'a'#9'b'#10);
+      F.Free;
+      Raised := '';
+      try
+        Jar.Load;
+      except
+        on E: ELoadError do
+          Raised := 'LoadError';
+      end;
+      CheckStr('LoadError', Raised, 'expires ' + Number);
+    end;
   finally
     Jar.Free;
   end;

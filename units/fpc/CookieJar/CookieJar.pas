@@ -387,7 +387,7 @@ implementation
 
 uses
   {$IFDEF UNIX}BaseUnix,{$ENDIF}
-  StrUtils, Re, StringX, HtmlParser, Csv, TimeX, UrlParser, Warnings;
+  Math, StrUtils, Re, StringX, HtmlParser, Csv, TimeX, UrlParser, Warnings;
 
 const
   NetscapeHeaderText = '# Netscape HTTP Cookie File'#10 +
@@ -556,9 +556,15 @@ begin
     Result := A + B;
 end;
 
-{ int(float(V)) }
+{ int(V); beyond Int64 it is the nearest one }
 function HeldTrunc(const V: Double): Int64;
 begin
+  { before any comparison, for processors differ in what a NaN does there }
+  { DOWNPORT: raise -> error code }
+  if Math.IsNan(V) then
+    raise EPyValueError.Create('cannot convert float NaN to integer');
+  if Math.IsInfinite(V) then
+    raise EPyOverflowError.Create('cannot convert float infinity to integer');
   if V >= 9223372036854775807.0 then
     Result := High(Int64)
   else if V <= -9223372036854775807.0 then
