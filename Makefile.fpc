@@ -22,6 +22,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Bz2X/Bz2X \
     units/fpc/CMath/CMath \
     units/fpc/Calendar/Calendar \
+    units/fpc/CalendarLocale/CalendarLocale \
     units/fpc/Charts/ChartData \
     units/fpc/Charts/Charts \
     units/fpc/Cmd/Cmd \
@@ -32,6 +33,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/ConfigParserX/ConfigParserX \
     units/fpc/ContextLib/ContextLib \
     units/fpc/ContextVars/ContextVars \
+    units/fpc/CookieJar/CookieJar \
     units/fpc/Copy/Copy \
     units/fpc/CopyReg/CopyReg \
     units/fpc/Cryptography/Cryptography \
@@ -121,6 +123,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Logging/Logging \
     units/fpc/LoggingConfig/LoggingConfig \
     units/fpc/LoggingHandlers/LoggingHandlers \
+    units/fpc/LoggingNet/LoggingNet \
     units/fpc/Lz4X/Lz4X \
     units/fpc/Lzma/Lzma \
     units/fpc/MachineLearning/MachineLearning \
@@ -213,6 +216,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Re/ReVM \
     units/fpc/ReprLib/ReprLib \
     units/fpc/Resilience/Resilience \
+    units/fpc/RobotParser/RobotParser \
     units/fpc/Sax/Sax \
     units/fpc/Sched/Sched \
     units/fpc/Secrets/Secrets \
@@ -337,6 +341,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Bz2X \
     -Fu./units/fpc/CMath \
     -Fu./units/fpc/Calendar \
+    -Fu./units/fpc/CalendarLocale \
     -Fu./units/fpc/Charts \
     -Fu./units/fpc/Cmd \
     -Fu./units/fpc/Code \
@@ -346,6 +351,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ConfigParserX \
     -Fu./units/fpc/ContextLib \
     -Fu./units/fpc/ContextVars \
+    -Fu./units/fpc/CookieJar \
     -Fu./units/fpc/Copy \
     -Fu./units/fpc/CopyReg \
     -Fu./units/fpc/Cryptography \
@@ -413,6 +419,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Logging \
     -Fu./units/fpc/LoggingConfig \
     -Fu./units/fpc/LoggingHandlers \
+    -Fu./units/fpc/LoggingNet \
     -Fu./units/fpc/Lz4X \
     -Fu./units/fpc/Lzma \
     -Fu./units/fpc/MachineLearning \
@@ -470,6 +477,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Re \
     -Fu./units/fpc/ReprLib \
     -Fu./units/fpc/Resilience \
+    -Fu./units/fpc/RobotParser \
     -Fu./units/fpc/Sax \
     -Fu./units/fpc/Sched \
     -Fu./units/fpc/Secrets \

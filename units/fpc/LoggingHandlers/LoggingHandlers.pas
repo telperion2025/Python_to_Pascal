@@ -32,8 +32,9 @@ unit LoggingHandlers;
     the Logging unit), so a target's writes to a buffered record are
     not seen by handlers called after the MemoryHandler.
   - The QueueListener thread is a TThread.
-  - SocketHandler, DatagramHandler, SysLogHandler, SMTPHandler,
-    NTEventLogHandler and HTTPHandler are not ported.
+  - SocketHandler, DatagramHandler, SysLogHandler, SMTPHandler and
+    HTTPHandler are in the unit LoggingNet. NTEventLogHandler is not
+    ported.
 
   Verification: CPython 3.12.13 goldens (src/logging_handlers_goldens.py):
   computeRollover over random times, kinds and zones, and scripted

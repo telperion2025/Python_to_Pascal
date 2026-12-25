@@ -44,8 +44,8 @@ unit UrlRequest;
     The deprecated arguments cafile, capath and cadefault are left out; use
     an SSL context.
   - HTTPCookieProcessor takes a TCookieJarBase, which has the two methods
-    that it calls. http.cookiejar is not ported, so there is no jar to begin
-    with.
+    that it calls. The jars of the unit CookieJar descend from it; there is
+    no jar of its own without one.
   - The SSL context of an HTTPS handler is made at the first use, so
     programs without OpenSSL can use http.
   - No audit event is raised. On macOS, proxies come from the environment

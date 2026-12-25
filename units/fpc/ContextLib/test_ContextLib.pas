@@ -10,7 +10,7 @@ program test_ContextLib;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, ContextLib;
+  SysUtils, Classes, PyIO, Sys, ContextLib;
 
 type
   EMyValueError = class(Exception);
@@ -50,6 +50,8 @@ type
     procedure AppendCb(Arg: Pointer);
     procedure BodyRaiseValue(Arg, Entered: Pointer);
     procedure BodyOk(Arg, Entered: Pointer);
+    procedure Print(Arg: Pointer);
+    procedure PrintAndFail(Arg, Entered: Pointer);
   end;
 
 var
@@ -487,6 +489,101 @@ begin
   end;
 end;
 
+procedure TProbe.Print(Arg: Pointer);
+begin
+  Log.Add('print');
+  Sys.SysStdout.Write(PChar(Arg));
+end;
+
+procedure TProbe.PrintAndFail(Arg, Entered: Pointer);
+begin
+  TTextIOBase(Entered).Write('entered ');
+  Sys.SysStdout.Write(PChar(Arg));
+  raise EMyValueError.Create('stop');
+end;
+
+{ redirect_stdout, redirect_stderr and ContextDecorator, as this script of
+  CPython 3.12.13 does it:
+
+    a, b = io.StringIO(), io.StringIO()
+    to_a, to_b = redirect_stdout(a), redirect_stdout(b)
+    with to_a:
+        print('one', end=' ')
+        with to_b:
+            print('two', end=' ')
+            with to_a:
+                print('three', end=' ')
+            print('four', end=' ')
+        print('five', end=' ')
+    a: 'one three five ', b: 'two four '
+}
+procedure TestRedirect;
+var
+  A, B: TStringIO;
+  ToA, ToB, Err: TRedirectStream;
+  Old: TTextIOBase;
+  Failed: Boolean;
+  Managed: TLogCM;
+  Func: TDecorated;
+begin
+  Old := Sys.SysStdout;
+  A := TStringIO.Create('');
+  B := TStringIO.Create('');
+  ToA := TRedirectStream.Create(@Sys.SysStdout, A);
+  ToB := TRedirectStream.Create(@Sys.SysStdout, B);
+  Err := TRedirectStream.Create(@Sys.SysStderr, B);
+  Check(ToA.Enter = Pointer(A), 'redirect gives the new target');
+  Sys.SysStdout.Write('one ');
+  ToB.Enter;
+  Sys.SysStdout.Write('two ');
+  ToA.Enter;
+  Sys.SysStdout.Write('three ');
+  Check(not ToA.Exit(EmptyExcInfo), 'redirect suppresses nothing');
+  Sys.SysStdout.Write('four ');
+  ToB.Exit(EmptyExcInfo);
+  Sys.SysStdout.Write('five ');
+  ToA.Exit(EmptyExcInfo);
+  Check(Sys.SysStdout = Old, 'redirect puts the old target back');
+  CheckStr('one three five ', A.GetValue, 'redirect, outer');
+  CheckStr('two four ', B.GetValue, 'redirect, inner');
+
+  Failed := False;
+  try
+    ContextLib.RunContext(ToA, @Probe.PrintAndFail, PChar('six '));
+  except
+    on EMyValueError do
+      Failed := True;
+  end;
+  Check(Failed and (Sys.SysStdout = Old), 'redirect after an exception');
+  CheckStr('one three five entered six ', A.GetValue, 'redirect, body');
+
+  Err.Enter;
+  Sys.SysStderr.Write('error');
+  Err.Exit(EmptyExcInfo);
+  CheckStr('two four error', B.GetValue, 'redirect_stderr');
+
+  { a decorated procedure runs inside the manager each time }
+  Func := TDecorated.Create(ToB, @Probe.Print);
+  Func.Call(PChar('!'));
+  Func.Call(PChar('?'));
+  CheckStr('two four error!?', B.GetValue, 'decorator, redirect');
+  Func.Free;
+  Log.Clear;
+  Managed := MakeCM('m', False);
+  Func := TDecorated.Create(Managed, @Probe.GoodCb);
+  Func.Call;
+  Func.Call;
+  Check(Managed.EnterCount = 2, 'decorator enters each time');
+  Check(Managed.ExitCount = 2, 'decorator exits each time');
+  Func.Free;
+  Managed.Free;
+  ToA.Free;
+  ToB.Free;
+  Err.Free;
+  A.Free;
+  B.Free;
+end;
+
 begin
   PassCount := 0;
   FailCount := 0;
@@ -648,6 +745,8 @@ begin
   Check(St.Push(CmA) = CmA, 'push returns cm golden');
   St.Close;
   St.Free; CmA.Free;
+
+  TestRedirect;
 
   Probe.Free;
   Log.Free;

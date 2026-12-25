@@ -34,6 +34,68 @@ begin
     Result[I] := Byte((I * 31 + 7) and $FF);
 end;
 
+{$I blake2_goldens.inc}
+
+{ Digests, updates in pieces and errors recorded from CPython by
+  src/blake2_goldens.py }
+procedure TestBlake2;
+var
+  G: TBlake2Golden;
+  P: TBlake2Params;
+  St, Other: THashState;
+  Alg: THashAlgorithm;
+  Got, Data: string;
+  Cut: Integer;
+  Mac: THmac;
+begin
+  for G in BLAKE2_GOLDENS do
+  begin
+    if G.Name = 'blake2b' then
+      Alg := haBLAKE2b
+    else
+      Alg := haBLAKE2s;
+    P := HashLib.Blake2Params(G.DigestSize);
+    P.Key := HashLib.StrToBytes(G.Key);
+    P.Salt := HashLib.StrToBytes(G.Salt);
+    P.Person := HashLib.StrToBytes(G.Person);
+    P.Fanout := G.Fanout;
+    P.Depth := G.Depth;
+    P.LeafSize := G.LeafSize;
+    P.NodeOffset := G.NodeOffset;
+    P.NodeDepth := G.NodeDepth;
+    P.InnerSize := G.InnerSize;
+    P.LastNode := G.LastNode;
+    Data := BytesToHex(PatternBytes(G.Count div 2 + 1));
+    SetLength(Data, G.Count);
+    try
+      St := THashState.CreateBlake2(Alg, P);
+      Cut := G.Count div 3;
+      St.Update(Copy(Data, 1, Cut));
+      Other := St.Copy;
+      St.HexDigest;
+      St.Update(Copy(Data, Cut + 1, MaxInt));
+      Got := St.HexDigest;
+      Other.Update(Copy(Data, Cut + 1, MaxInt));
+      CheckStr(Got, Other.HexDigest, 'the copy of a blake2 state');
+      CheckInt(Length(Got) div 2, St.DigestSize, 'blake2 digest size');
+      CheckStr(G.Name, St.AlgorithmName, 'blake2 name');
+      Other.Free;
+      St.Free;
+    except
+      on E: EHashLibError do
+        Got := E.Message;
+    end;
+    CheckStr(G.Expected, Got, Format('%s of %d bytes', [G.Name, G.Count]));
+  end;
+  Data := BytesToHex(PatternBytes(500));
+  CheckStr(BLAKE2_NEW, HashLib.HashNew('blake2b',
+    HashLib.StrToBytes(Data)).HexDigest, 'new(blake2b)');
+  Mac := THmac.Create(HashLib.StrToBytes('key'), haBLAKE2s);
+  Mac.Update(Data);
+  CheckStr(BLAKE2_HMAC, Mac.HexDigest, 'hmac with blake2s');
+  Mac.Free;
+end;
+
 function BA(const V: array of Byte): TByteArray;
 var
   I: Integer;
@@ -366,6 +428,8 @@ begin
   Check(CompareDigest(StrToBytes(''), StrToBytes('')), 'cd empty golden');
   Check(CompareDigest('same', 'same'), 'cd str equal golden');
   Check(not CompareDigest('same', 'diff'), 'cd str differ golden');
+
+  TestBlake2;
 
   { file digest over a stream }
   FS := StreamFromBytes(PatternBytes(1000));

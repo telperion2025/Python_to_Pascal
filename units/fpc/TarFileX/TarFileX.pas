@@ -4,16 +4,17 @@ unit TarFileX;
 
   Translated from CPython 3.12.13 Lib/tarfile.py, together with the
   parts of gzip.py (GzipFile, _GzipReader, _PaddedFile), lzma.py
-  (LZMAFile), _compression.py (DecompressReader) and the C
+  (LZMAFile), bz2.py (BZ2File), _compression.py (DecompressReader) and the C
   io.BufferedReader that tarfile reaches through its file objects, so
   that reads, seeks and errors happen in the same order as in CPython.
 
   Covered: TarInfo (frombuf/tobuf in USTAR, GNU and PAX formats, GNU
   longname/longlink, old GNU sparse, pax 0.0/0.1/1.0 sparse, pax
   global headers, hdrcharset=BINARY, base-256 numbers), TarFile with
-  every open mode ('r', 'r:*', 'r:', 'r:gz', 'r:xz', 'a', 'w', 'x',
-  'w:gz', 'w:xz', 'x:gz', 'x:xz' and the stream modes 'r|*', 'r|',
-  'r|gz', 'r|xz', 'w|', 'w|gz', 'w|xz'), getmember(s)/getnames/next/
+  every open mode ('r', 'r:*', 'r:', 'r:gz', 'r:bz2', 'r:xz', 'a',
+  'w', 'x', 'w:gz', 'w:bz2', 'w:xz', 'x:gz', 'x:bz2', 'x:xz' and the
+  stream modes 'r|*', 'r|', 'r|gz', 'r|bz2', 'r|xz', 'w|', 'w|gz',
+  'w|bz2', 'w|xz'), getmember(s)/getnames/next/
   iteration, extractfile (ExFileObject), add/addfile/gettarinfo,
   extract/extractall with the PEP 706 filters (fully_trusted, tar,
   data), list, is_tarfile.
@@ -24,8 +25,8 @@ unit TarFileX;
     the Codecs unit. bytes values are Pascal strings of raw bytes.
   - Integers are Int64 (Python ints are unbounded): header numbers
     past Int64 raise EInvalidHeaderError instead of being read.
-  - bz2 is not available (no bz2 port): 'bz2' compression raises
-    CompressionError('bz2 module is not available'), exactly as
+  - bz2 needs libbz2 (unit Bz2X). Without the library 'bz2' compression
+    raises CompressionError('bz2 module is not available'), exactly as
     CPython built without the bz2 module does.
   - Filters are plain functions; TarFile.extraction_filter is a
     function variable. The DeprecationWarning for a missing filter is
@@ -570,7 +571,7 @@ function TarRealPath(const P: string): string;
 implementation
 
 uses
-  Math, zlib, Codecs, Encodings, Lzma, OsPath, Stat, Json
+  Math, zlib, Codecs, Encodings, Lzma, Bz2X, PyErrors, OsPath, Stat, Json
   {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
 
 {$IFDEF UNIX}
@@ -1137,6 +1138,7 @@ begin
   if E is ETarIndexError then Exit('IndexError');
   if E is ETarZlibError then Exit('error');
   if E is ELzmaError then Exit('LZMAError');
+  if E is EPyRuntimeError then Exit('RuntimeError');
   if E is ECodecsUnicodeEncodeError then Exit('UnicodeEncodeError');
   if E is ECodecsUnicodeDecodeError then Exit('UnicodeDecodeError');
   if E is ECodecsLookupError then Exit('LookupError');
@@ -2127,6 +2129,17 @@ type
       MaxLength: Int64): string; override;
   end;
 
+  { bz2.BZ2Decompressor() }
+  TTarBz2Decompressor = class(TTarDecompressor)
+  private
+    FDec: TBz2Decompressor;
+  public
+    constructor Create; override;
+    destructor Destroy; override;
+    function Decompress(const Data: string;
+      MaxLength: Int64): string; override;
+  end;
+
 constructor TTarDecompressor.Create;
 begin
   inherited Create;
@@ -2269,6 +2282,41 @@ begin
   UnusedData := BytesToStr(FDec.UnusedData);
 end;
 
+{ The errors of Bz2X as those of this unit }
+function Bz2Decompress(Dec: TBz2Decompressor; const Data: string;
+  MaxLength: Int64): string;
+begin
+  try
+    Result := BytesToStr(Dec.Decompress(StrToBytes(Data), MaxLength));
+  except
+    on E: EPyOSError do
+      raise ETarOSError.Create(E.Message);
+    on E: EPyEOFError do
+      raise ETarEOFError.Create(E.Message);
+  end;
+end;
+
+constructor TTarBz2Decompressor.Create;
+begin
+  inherited Create;
+  FDec := TBz2Decompressor.Create;
+end;
+
+destructor TTarBz2Decompressor.Destroy;
+begin
+  FDec.Free;
+  inherited Destroy;
+end;
+
+function TTarBz2Decompressor.Decompress(const Data: string;
+  MaxLength: Int64): string;
+begin
+  Result := Bz2Decompress(FDec, Data, MaxLength);
+  Eof := FDec.Eof;
+  NeedsInput := FDec.NeedsInput;
+  UnusedData := BytesToStr(FDec.UnusedData);
+end;
+
 { ---- _compression.DecompressReader ---- }
 
 type
@@ -2280,13 +2328,14 @@ type
     FSize: Int64;
     FFactory: TTarDecompressorClass;
     FDecomp: TTarDecompressor;
-    FTrailingLzma: Boolean;
+    { trailing_error: ends the reading after a complete stream; nil: none }
+    FTrailingError: ExceptClass;
     FClosed: Boolean;
     procedure NewDecompressor;
     procedure Rewind; virtual;
   public
     constructor Create(AFp: TTarFileObj; AFactory: TTarDecompressorClass;
-      ATrailingLzma: Boolean);
+      ATrailingError: ExceptClass);
     destructor Destroy; override;
     function Read(Size: Int64 = -1): string; override;
     function ReadAllRaw: string;
@@ -2298,7 +2347,7 @@ type
   end;
 
 constructor TTarDecompressReader.Create(AFp: TTarFileObj;
-  AFactory: TTarDecompressorClass; ATrailingLzma: Boolean);
+  AFactory: TTarDecompressorClass; ATrailingError: ExceptClass);
 begin
   inherited Create;
   FFp := AFp;
@@ -2306,7 +2355,7 @@ begin
   FPos := 0;
   FSize := -1;
   FFactory := AFactory;
-  FTrailingLzma := ATrailingLzma;
+  FTrailingError := ATrailingError;
   FDecomp := FFactory.Create;
 end;
 
@@ -2346,9 +2395,9 @@ begin
       try
         Data := FDecomp.Decompress(RawBlock, Size);
       except
-        on E: ELzmaError do
+        on E: Exception do
         begin
-          if FTrailingLzma then
+          if (FTrailingError <> nil) and (E is FTrailingError) then
             Break;
           raise;
         end;
@@ -2553,7 +2602,7 @@ type
 constructor TTarGzipReader.Create(AFp: TTarFileObj);
 begin
   FPadded := TTarPaddedFile.Create(AFp);
-  inherited Create(FPadded, TTarZlibDecompressor, False);
+  inherited Create(FPadded, TTarZlibDecompressor, nil);
   FNewMember := True;
 end;
 
@@ -3030,21 +3079,27 @@ begin
   Result := True;
 end;
 
-{ ---- lzma.LZMAFile ---- }
+{ ---- lzma.LZMAFile and bz2.BZ2File ---- }
 
 type
-  TTarLzmaFile = class(TTarFileObj)
+  { What the two classes have in common in lzma.py and bz2.py }
+  TTarPackedFile = class(TTarFileObj)
   private
     FMode: Integer;              { 0 closed, 1 read, 3 write }
     FFp: TTarFileObj;
     FMyFp: TTarFileObj;
     FBuffer: TTarBufferedReader;
-    FComp: TLzmaCompressor;
     FPos: Int64;
     procedure CheckNotClosed;
+  protected
+    { Opens the file of a mode that the constructor has checked; FMode is
+      set }
+    procedure Start(const AFilename: string; AFileObj: TTarFileObj;
+      const AMode: string; AFactory: TTarDecompressorClass;
+      ATrailingError: ExceptClass);
+    function CompressData(const S: string): string; virtual; abstract;
+    function FlushData: string; virtual; abstract;
   public
-    constructor Create(const AFilename: string; AFileObj: TTarFileObj;
-      const AMode: string; Preset: Integer);
     destructor Destroy; override;
     function Read(Size: Int64 = -1): string; override;
     procedure Write(const S: string); override;
@@ -3055,10 +3110,58 @@ type
     function Seekable: Boolean; override;
   end;
 
-constructor TTarLzmaFile.Create(const AFilename: string;
-  AFileObj: TTarFileObj; const AMode: string; Preset: Integer);
+  TTarLzmaFile = class(TTarPackedFile)
+  private
+    FComp: TLzmaCompressor;
+  protected
+    function CompressData(const S: string): string; override;
+    function FlushData: string; override;
+  public
+    constructor Create(const AFilename: string; AFileObj: TTarFileObj;
+      const AMode: string; Preset: Integer);
+    destructor Destroy; override;
+  end;
+
+  TTarBz2File = class(TTarPackedFile)
+  private
+    FComp: TBz2Compressor;
+  protected
+    function CompressData(const S: string): string; override;
+    function FlushData: string; override;
+  public
+    constructor Create(const AFilename: string; AFileObj: TTarFileObj;
+      const AMode: string; CompressLevel: Integer);
+    destructor Destroy; override;
+  end;
+
+procedure TTarPackedFile.Start(const AFilename: string;
+  AFileObj: TTarFileObj; const AMode: string;
+  AFactory: TTarDecompressorClass; ATrailingError: ExceptClass);
 var
   M: string;
+begin
+  if AFileObj = nil then
+  begin
+    M := AMode;
+    if Pos('b', M) = 0 then
+      M := M + 'b';
+    try
+      FMyFp := TTarStreamFile.CreateOpen(AFilename, M);
+    except
+      FMode := 0;
+      raise;
+    end;
+    FFp := FMyFp;
+  end
+  else
+    FFp := AFileObj;
+  if FMode = 1 then
+    FBuffer := TTarBufferedReader.Create(
+      TTarDecompressReader.Create(FFp, AFactory, ATrailingError), True);
+end;
+
+constructor TTarLzmaFile.Create(const AFilename: string;
+  AFileObj: TTarFileObj; const AMode: string; Preset: Integer);
 begin
   inherited Create;
   FMode := 0;
@@ -3078,42 +3181,73 @@ begin
   end
   else
     raise ETarValueError.Create('Invalid mode: ' + TarPyStrRepr(AMode));
-  if AFileObj = nil then
-  begin
-    M := AMode;
-    if Pos('b', M) = 0 then
-      M := M + 'b';
-    try
-      FMyFp := TTarStreamFile.CreateOpen(AFilename, M);
-    except
-      FreeAndNil(FComp);
-      FMode := 0;
-      raise;
-    end;
-    FFp := FMyFp;
-  end
-  else
-    FFp := AFileObj;
-  if FMode = 1 then
-    FBuffer := TTarBufferedReader.Create(
-      TTarDecompressReader.Create(FFp, TTarLzmaDecompressor, True), True);
+  Start(AFilename, AFileObj, AMode, TTarLzmaDecompressor, ELzmaError);
 end;
 
 destructor TTarLzmaFile.Destroy;
 begin
-  FBuffer.Free;
   FComp.Free;
+  inherited Destroy;
+end;
+
+function TTarLzmaFile.CompressData(const S: string): string;
+begin
+  Result := BytesToStr(FComp.Compress(StrToBytes(S)));
+end;
+
+function TTarLzmaFile.FlushData: string;
+begin
+  Result := BytesToStr(FComp.Flush);
+end;
+
+constructor TTarBz2File.Create(const AFilename: string;
+  AFileObj: TTarFileObj; const AMode: string; CompressLevel: Integer);
+begin
+  inherited Create;
+  if (CompressLevel < 1) or (CompressLevel > 9) then
+    raise ETarValueError.Create('compresslevel must be between 1 and 9');
+  if AMode = 'r' then
+    FMode := 1
+  else if (AMode = 'w') or (AMode = 'x') then
+  begin
+    FComp := TBz2Compressor.Create(CompressLevel);
+    FMode := 3;
+  end
+  else
+    raise ETarValueError.Create('Invalid mode: ' + TarPyStrRepr(AMode));
+  Start(AFilename, AFileObj, AMode, TTarBz2Decompressor, ETarOSError);
+end;
+
+destructor TTarBz2File.Destroy;
+begin
+  FComp.Free;
+  inherited Destroy;
+end;
+
+function TTarBz2File.CompressData(const S: string): string;
+begin
+  Result := BytesToStr(FComp.Compress(StrToBytes(S)));
+end;
+
+function TTarBz2File.FlushData: string;
+begin
+  Result := BytesToStr(FComp.Flush);
+end;
+
+destructor TTarPackedFile.Destroy;
+begin
+  FBuffer.Free;
   FMyFp.Free;
   inherited Destroy;
 end;
 
-procedure TTarLzmaFile.CheckNotClosed;
+procedure TTarPackedFile.CheckNotClosed;
 begin
   if FMode = 0 then
     raise ETarValueError.Create('I/O operation on closed file');
 end;
 
-function TTarLzmaFile.Read(Size: Int64): string;
+function TTarPackedFile.Read(Size: Int64): string;
 begin
   CheckNotClosed;
   if FMode <> 1 then
@@ -3121,16 +3255,16 @@ begin
   Result := FBuffer.Read(Size);
 end;
 
-procedure TTarLzmaFile.Write(const S: string);
+procedure TTarPackedFile.Write(const S: string);
 begin
   CheckNotClosed;
   if FMode <> 3 then
     raise ETarUnsupportedOperation.Create('File not open for writing');
-  FFp.Write(BytesToStr(FComp.Compress(StrToBytes(S))));
+  FFp.Write(CompressData(S));
   Inc(FPos, Length(S));
 end;
 
-function TTarLzmaFile.Tell: Int64;
+function TTarPackedFile.Tell: Int64;
 begin
   CheckNotClosed;
   if FMode = 1 then
@@ -3139,7 +3273,7 @@ begin
     Result := FPos;
 end;
 
-function TTarLzmaFile.Seek(Offset: Int64; Whence: Integer): Int64;
+function TTarPackedFile.Seek(Offset: Int64; Whence: Integer): Int64;
 begin
   CheckNotClosed;
   if FMode <> 1 then
@@ -3151,7 +3285,7 @@ begin
   Result := FBuffer.Seek(Offset, Whence);
 end;
 
-procedure TTarLzmaFile.Close;
+procedure TTarPackedFile.Close;
 begin
   if FMode = 0 then
     Exit;
@@ -3159,7 +3293,7 @@ begin
     if FMode = 1 then
       FBuffer.Close
     else if FMode = 3 then
-      FFp.Write(BytesToStr(FComp.Flush));
+      FFp.Write(FlushData);
   finally
     try
       if FMyFp <> nil then
@@ -3170,12 +3304,12 @@ begin
   end;
 end;
 
-function TTarLzmaFile.Closed: Boolean;
+function TTarPackedFile.Closed: Boolean;
 begin
   Result := FMode = 0;
 end;
 
-function TTarLzmaFile.Seekable: Boolean;
+function TTarPackedFile.Seekable: Boolean;
 begin
   Result := (FMode = 1) and FBuffer.Seekable;
 end;
@@ -3259,6 +3393,8 @@ type
     FInflateEof: Boolean;
     FLzmaDec: TLzmaDecompressor;
     FLzmaComp: TLzmaCompressor;
+    FBz2Dec: TBz2Decompressor;
+    FBz2Comp: TBz2Compressor;
     procedure InitWriteGz(CompressLevel: Integer);
     procedure InitReadGz;
     procedure RawWrite(const S: string);
@@ -3330,7 +3466,16 @@ begin
         InitWriteGz(CompressLevel);
     end
     else if CT = 'bz2' then
-      raise ECompressionError.Create('bz2 module is not available')
+    begin
+      if not Bz2X.Bz2Available then
+        raise ECompressionError.Create('bz2 module is not available');
+      if AMode = 'r' then
+        FBz2Dec := TBz2Decompressor.Create
+      else if (CompressLevel < 1) or (CompressLevel > 9) then
+        raise ETarValueError.Create('compresslevel must be between 1 and 9')
+      else
+        FBz2Comp := TBz2Compressor.Create(CompressLevel);
+    end
     else if CT = 'xz' then
     begin
       if AMode = 'r' then
@@ -3361,6 +3506,8 @@ begin
     inflateEnd(FInflate);
   FLzmaDec.Free;
   FLzmaComp.Free;
+  FBz2Dec.Free;
+  FBz2Comp.Free;
   for I := High(FOwnedObjs) downto 0 do
     FOwnedObjs[I].Free;
   inherited Destroy;
@@ -3391,7 +3538,9 @@ begin
   if FCompType = 'gz' then
     D := FDeflate.Compress(S)
   else if FCompType = 'xz' then
-    D := BytesToStr(FLzmaComp.Compress(StrToBytes(S)));
+    D := BytesToStr(FLzmaComp.Compress(StrToBytes(S)))
+  else if FCompType = 'bz2' then
+    D := BytesToStr(FBz2Comp.Compress(StrToBytes(S)));
   RawWrite(D);
 end;
 
@@ -3416,7 +3565,9 @@ begin
       if FCompType = 'gz' then
         FBuf := FBuf + FDeflate.Flush
       else if FCompType = 'xz' then
-        FBuf := FBuf + BytesToStr(FLzmaComp.Flush);
+        FBuf := FBuf + BytesToStr(FLzmaComp.Flush)
+      else if FCompType = 'bz2' then
+        FBuf := FBuf + BytesToStr(FBz2Comp.Flush);
     end;
     if (FMode = 'w') and (FBuf <> '') then
     begin
@@ -3579,6 +3730,8 @@ begin
     try
       if FCompType = 'gz' then
         Buf := ZlibDecompress(Buf)
+      else if FCompType = 'bz2' then
+        Buf := Bz2Decompress(FBz2Dec, Buf, -1)
       else
       begin
         if FLzmaDec.Eof then
@@ -3589,6 +3742,8 @@ begin
       on E: ETarZlibError do
         raise EReadError.Create('invalid compressed data');
       on E: ELzmaError do
+        raise EReadError.Create('invalid compressed data');
+      on E: ETarOSError do
         raise EReadError.Create('invalid compressed data');
     end;
     T := T + Buf;
@@ -5693,11 +5848,32 @@ end;
 
 function DoBz2Open(const A: TOpenArgs; const AMode: string;
   AFileObj: TTarFileObj): TTarFile;
+var
+  B: TTarBz2File;
+  Level: Integer;
 begin
   if (AMode <> 'r') and (AMode <> 'w') and (AMode <> 'x') then
     raise ETarValueError.Create('mode must be ''r'', ''w'' or ''x''');
-  raise ECompressionError.Create('bz2 module is not available');
-  Result := nil;
+  if not Bz2X.Bz2Available then
+    raise ECompressionError.Create('bz2 module is not available');
+  Level := A.CompressLevel;
+  if Level = -1 then
+    Level := 9;
+  B := TTarBz2File.Create(A.Name, AFileObj, AMode, Level);
+  try
+    Result := DoTarOpen(A, AMode, B, True, False, False);
+  except
+    on E: Exception do
+    begin
+      B.Close;
+      B.Free;
+      if (AMode = 'r') and ((E is ETarOSError) or (E is ETarEOFError)) then
+        raise EReadError.Create('not a bzip2 file');
+      raise;
+    end;
+  end;
+  Result.FExtFileObj := False;
+  Result.FOwnsFileObj := True;
 end;
 
 function DoXzOpen(const A: TOpenArgs; const AMode: string;

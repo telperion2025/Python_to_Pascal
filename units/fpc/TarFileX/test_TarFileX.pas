@@ -8,10 +8,11 @@ program test_TarFileX;
 {$MINFPCONSTPREC 64}
 
 uses
-  SysUtils, Classes, PyTypes, TestKit, TarFileX, md5, Json
+  SysUtils, Classes, PyTypes, TestKit, Bz2X, TarFileX, md5, Json
   {$IFDEF UNIX}, BaseUnix, Unix{$ENDIF};
 
 {$I tarfile_goldens.inc}
+{$I tarfile_bz2_goldens.inc}
 
 function StrBytes(const S: string): TByteArray;
 var
@@ -880,11 +881,50 @@ begin
   raise Exception.Create('unknown op ' + K);
 end;
 
-procedure TestGoldens;
+procedure RunGolden(const Name, OpsText, Expected: string);
 var
-  C, J, NFail: Integer;
+  J: Integer;
   Ops, Exp, Got: TStringArray;
   S: TTSession;
+begin
+  Ops := TSplit(OpsText, #2);
+  Exp := TSplit(Expected, #2);
+  Got := nil;
+  SetLength(Got, Length(Ops));
+  S := TTSession.Create;
+  try
+    for J := 0 to High(Ops) do
+      Got[J] := S.Run(TSplit(Ops[J], #1));
+  finally
+    S.Free;
+  end;
+  for J := 0 to High(Ops) do
+    if (J > High(Exp)) or (Got[J] <> Exp[J]) then
+    begin
+      Check(False, Format('%s op %d [%s]: expected [%s], got [%s]',
+        [Name, J, Copy(StringReplace(Ops[J], #1, ' ', [rfReplaceAll]), 1, 160),
+         Copy(Exp[J], 1, 600), Copy(Got[J], 1, 600)]));
+      Break;
+    end
+    else if J = High(Ops) then
+      Check(True, '');
+end;
+
+{ The result of case C: with libbz2 some cases come out differently }
+function ExpectedResult(C: Integer): string;
+var
+  I: Integer;
+begin
+  Result := TfGoldenExpected[C];
+  if Bz2X.Bz2Available then
+    for I := 0 to TfBz2ChangedCount - 1 do
+      if TfBz2ChangedCase[I] = C then
+        Exit(TfBz2ChangedExpected[I]);
+end;
+
+procedure TestGoldens;
+var
+  C: Integer;
 begin
   {$IFDEF UNIX}
   fpUmask(&022);
@@ -892,7 +932,6 @@ begin
   c_tzset;
   {$ENDIF}
   TarDebugSink := @TDbgSink;
-  NFail := 0;
   for C := 0 to TfGoldenCount - 1 do
   begin
     if (GetEnvironmentVariable('TCASE') <> '') and
@@ -902,29 +941,18 @@ begin
     if TfGoldenPosixOnly[C] then
       Continue;   { recorded on a POSIX host; see the generator }
     {$ENDIF}
-    Ops := TSplit(TfGoldenOps[C], #2);
-    Exp := TSplit(TfGoldenExpected[C], #2);
-    Got := nil;
-    SetLength(Got, Length(Ops));
-    S := TTSession.Create;
-    try
-      for J := 0 to High(Ops) do
-        Got[J] := S.Run(TSplit(Ops[J], #1));
-    finally
-      S.Free;
-    end;
-    for J := 0 to High(Ops) do
-      if (J > High(Exp)) or (Got[J] <> Exp[J]) then
-      begin
-        Inc(NFail);
-        Check(False, Format('golden %d op %d [%s]: expected [%s], got [%s]',
-          [C, J, Copy(StringReplace(Ops[J], #1, ' ', [rfReplaceAll]), 1, 160),
-           Copy(Exp[J], 1, 600), Copy(Got[J], 1, 600)]));
-        Break;
-      end
-      else if J = High(Ops) then
-        Check(True, '');
+    RunGolden(Format('golden %d', [C]), TfGoldenOps[C], ExpectedResult(C));
   end;
+  if Bz2X.Bz2Available then
+    for C := 0 to TfBz2GoldenCount - 1 do
+    begin
+      {$IFNDEF UNIX}
+      if TfBz2GoldenPosixOnly[C] then
+        Continue;
+      {$ENDIF}
+      RunGolden(Format('bz2 golden %d', [C]), TfBz2GoldenOps[C],
+        TfBz2GoldenExpected[C]);
+    end;
   TarDebugSink := nil;
   {$IFDEF UNIX}
   TRemoveTree(TROOT);
