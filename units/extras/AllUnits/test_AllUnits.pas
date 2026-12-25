@@ -54,6 +54,8 @@ uses
   TkTtk, Tkinter, Tokenize, TomlLib,
   Traceback, TypesX, Typing, UrlParser, UrlRequest, Warnings, WaveX, Weakref,
   Wsgiref, XmlEvents, XmlRpc, XmlRpcValues, XmlRpcServer, ZipApp, ZipFileX,
+  MachineLearning, MlBoost, MlCluster, MlInspect, MlLinear, MlNgboost,
+  MlSearch, MlTree, NumpyRandom, TablesLearn,
   Asn1, Cryptography, Fernet, Sftp, Ssh, SshKeys,
   Capture, Dns, Packets, Pcap,
   Graphviz, NetFlow, Nmap, SFlow, Snmp,

@@ -240,8 +240,13 @@ required before breadth elsewhere but may be revisited when scheduled.
   SciPy. **Forecasting added 2026-12-24** (Forecast, ForecastEts,
   ForecastArima, TablesForecast): exponential smoothing with AutoETS and
   ARIMA with AutoARIMA, checked against statsforecast 2.1.1 and
-  statsmodels. Not yet covered: Theta, TBATS and MSTL forecasts,
-  cross-validation and the error measures of the time series book.
+  statsmodels. Not yet covered: Theta, TBATS and MSTL forecasts and the
+  error measures of the time series book. **Machine learning added
+  2026-12-25** (MachineLearning with MlLinear, MlTree, MlBoost, MlNgboost,
+  MlCluster, MlSearch, MlInspect, NumpyRandom and TablesLearn): the models of
+  chapters 8, 10 and 17 of that book, checked against scikit-learn 1.10,
+  LightGBM 4.7, NGBoost 0.7, Optuna 5.1 and shap 0.54. Not covered:
+  classification.
   **Trading tools added 2026-12-24** (Indicators, TablesIndicators,
   Backtest, RiskMetrics, TablesBacktest): indicators, backtests from
   signals, walk-forward tests and risk measures of the trading book,
