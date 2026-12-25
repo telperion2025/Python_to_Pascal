@@ -293,6 +293,8 @@ units=units/fpc/Abc/Abc \
     units/extras/LisaLook/LisaLook \
     units/extras/MarkdownX/MarkdownX \
     units/extras/PlotX/PlotX \
+    units/extras/Postgres/Postgres \
+    units/extras/Postgres/PostgresTables \
     units/extras/RedisX/RedisX \
     units/extras/RequestsX/RequestsX \
     units/extras/SoupX/SoupSelect \
@@ -506,6 +508,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/extras/LisaLook \
     -Fu./units/extras/MarkdownX \
     -Fu./units/extras/PlotX \
+    -Fu./units/extras/Postgres \
     -Fu./units/extras/RedisX \
     -Fu./units/extras/RequestsX \
     -Fu./units/extras/SoupX \
