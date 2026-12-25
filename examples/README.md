@@ -56,11 +56,17 @@ Notes:
 | `longseason_demo.pas` | `ForecastArima`, `Forecast`, `StatsTime` | Daily values with a yearly season: ArimaFitFast, MSTL with ARIMA and Fourier terms predict 90 days held back |
 | `trading_demo.pas` | `Indicators`, `Backtest`, `RiskMetrics`, `TablesIndicators`, `TablesBacktest`, `StatsModels`, `Tables`, `TablesText`, `TablesTime` | A made-up share with moving averages, RSI and MACD, a crossover strategy with fees against holding the share, its worst losses, and a walk-forward test of the averages |
 | `portfolio_demo.pas` | `Portfolio`, `MarketCalendar`, `Factors`, `FactorAnalysis`, `FactorModels`, `PortfolioReport`, `TablesPortfolio` | Sixteen made-up shares: a strategy that buys the best four by momentum and sells the worst four each week, with commissions and slippage, what the factor says about later returns, and a report with exposure, sectors and round trips |
+| `papertrading_demo.pas` | `Options`, `PaperTrading`, `RelativeValue`, `TradeStore`, `TablesSql` | An iron condor with its limits and Greeks, a refiner's share traded against the crack spread on made-up quotes in a simulated account with a risk alert, and its trades read back from SQLite |
+| `charts_demo.pas` | `Charts`, `ChartData`, `Options`, `Indicators` | Ten charts of made-up markets on one page, `charts.html`: prices with bands, returns, box plots, a joint plot, a scatter matrix, correlations, a bootstrap plot, a volatility surface and a moving yield curve |
+| `dashboard_demo.pas` | `Charts`, `FactorModels`, `WebServerX` + `RequestsX` (extras) | A web page with a form and three charts of the principal components of returns; `dashboard_demo serve` keeps it running for a browser |
 | `ndstats_demo.pas` | `NDArray`, `Statistics` | Array reductions and row means vs scalar statistics |
 | `torch_demo.pas` | `TorchX` (extras) | Fit `y = 2x + 1` with `TLinear`, MSE loss, SGD+momentum (deterministic, weights start at 0) |
 | `sqlite_demo.pas` | `Sqlite3` | In-memory database: create, parameterized insert, ordered select |
 | `markdown_demo.pas` | `MarkdownX` (extras) | CommonMark document rendered to HTML |
 | `yaml_demo.pas` | `YamlX` (extras) | Parse YAML, look up values, canonical dump |
+| `crypto_demo.pas` | `Cryptography`, `Fernet` | A message sealed with Fernet and with AES-GCM under a password, an Ed25519 signature, a key agreed over X25519 (needs libcrypto) |
+| `ssh_demo.pas` | `Ssh`, `SshKeys` | An SSH server and a client in one program: the check of the host key, a login, two commands, and which algorithms the server offers (needs libcrypto) |
+| `packets_demo.pas` | `Packets`, `Pcap`, `Capture`, `Dns` | A small conversation written to a capture file, read again, filtered, taken apart, and a case of ARP spoofing noticed |
 | `web_demo.pas` | `WebServerX` + `RequestsX` (extras) | Routed loopback server (`/hello/<name>`, `/echo`) driven by the requests-style client |
 | `lisa_form.pas` | `Tkinter`, `TkTtk`, `LisaLook` (extras) | A data entry form with menus, checks, a table and a CSV file, in the look of the Apple Lisa; `--plain` for the look of the system |
 

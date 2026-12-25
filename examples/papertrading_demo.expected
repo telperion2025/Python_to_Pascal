@@ -1,0 +1,27 @@
+an iron condor on a share at 100
+  received   2.781
+  most       2.781
+  least     -7.219
+  pays from 92.22 to 107.78
+  delta -0.0351, gamma -0.0552, theta 0.0474, vega -0.1702
+  implied volatility of the short put 0.2500
+
+a refiner against the crack spread
+10:59 conditional money at risk below -60
+profit of the day -4128.67
+largest drawdown  -4.166%
+alerts            6
+
+the first trades
+time      action  quantity   price  placed_price  slippage
+10:44:00  SELL         643  139.73        139.79     -0.06
+11:09:00  BUY          643  140.80        140.67      0.13
+11:19:00  SELL         634  140.97        140.89      0.08
+11:21:00  BUY          634  140.96        140.98     -0.02
+11:24:00  BUY          634  141.01        140.93      0.08
+11:54:00  SELL         634  140.05        140.10     -0.05
+
+action  trades  shares
+BUY         10    6278
+SELL         9    5664
+
