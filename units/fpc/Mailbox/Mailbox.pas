@@ -602,8 +602,11 @@ function libc_errno_location: PInteger; cdecl;
   external 'c' name '__errno_location';
 
 const
+  { the current directory }
   MB_AT_FDCWD = -100;
+  { leave this time as it is }
   MB_UTIME_OMIT = (1 shl 30) - 2;
+  { set or clear a lock without waiting }
   MB_F_SETLK = 6;
   MB_F_WRLCK = 1;
   MB_F_UNLCK = 2;
@@ -623,7 +626,9 @@ const
   O_CREAT = $100;
   O_TRUNC = $200;
   O_EXCL = $400;
+  { the name of the machine as known on the network }
   MB_ComputerNameDnsHostname = 1;
+  { the right to change the times only }
   MB_FILE_WRITE_ATTRIBUTES = $100;
 
 function MB_CreateHardLinkW(NewName, Existing: PWideChar;
@@ -642,6 +647,7 @@ procedure MB_GetSystemTimeAsFileTime(var FT: TFileTime);
 {$ENDIF}
 
 const
+  { this line parts the full headers from the short ones in a Babyl file }
   MbEOOH = '*** EOOH ***';
 
 { ------------------------------------------------------------------ }
@@ -661,6 +667,7 @@ var
   I: Integer;
   C: Char;
 begin
+  { Python prefers the single quote, unless only that one is inside }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"'
   else
@@ -674,6 +681,7 @@ begin
       #9: Result := Result + '\t';
       #10: Result := Result + '\n';
       #13: Result := Result + '\r';
+      { the other control signs as a number }
       #0..#8, #11, #12, #14..#31, #127:
         Result := Result + '\x' + LowerCase(IntToHex(Ord(C), 2));
       #128..#255:
@@ -692,6 +700,7 @@ end;
 function KeyErr(const Arg: string): EMailboxKeyError;
 begin
   Result := EMailboxKeyError.CreatePy('KeyError', PyRepr(Arg));
+{ the text of a KeyError shows its key with quotes }
 end;
 
 function NoKeyErr(Key: Int64): EMailboxKeyError;
@@ -705,6 +714,7 @@ begin
   Result := PyErrnoText(Code);
 {$ELSE}
   case Code of
+    { the words of the C library, which Python shows }
     1: Result := 'Operation not permitted';
     2: Result := 'No such file or directory';
     5: Result := 'Input/output error';
@@ -729,6 +739,7 @@ end;
 
 function OSErrName(Code: Integer): string;
 begin
+  { Python has a class of its own for some codes }
   case Code of
     2: Result := 'FileNotFoundError';
     17: Result := 'FileExistsError';
@@ -777,6 +788,7 @@ begin
   for I := 1 to Length(S) do
     if Ord(S[I]) >= 128 then
     begin
+      { the error names the whole run of bad letters }
       J := I;
       while (J < Length(S)) and (Ord(S[J + 1]) >= 128) do
         Inc(J);
@@ -829,6 +841,7 @@ function LowerAscii(const S: string): string;
 var
   I: Integer;
 begin
+  { only A to Z, whatever the language of the system }
   Result := S;
   for I := 1 to Length(Result) do
     if Result[I] in ['A'..'Z'] then
@@ -859,6 +872,7 @@ end;
 function IsPySpace(C: Char): Boolean;
 begin
   Result := C in [#9, #10, #11, #12, #13, #28, #29, #30, #31, ' '];
+{ the last four before the space are the separators that Python counts too }
 end;
 
 function PyLStrip(const S: string): string;
@@ -918,6 +932,7 @@ begin
   Result := Length(S) > 0;
   for I := 1 to Length(S) do
     if not IsPySpace(S[I]) then
+      { one other letter is enough }
       Exit(False);
 end;
 
@@ -944,6 +959,7 @@ var
   T: Char;
 begin
   Result := S;
+  { sort by insertion, as the texts are very short }
   for I := 2 to Length(Result) do
   begin
     T := Result[I];
@@ -964,6 +980,7 @@ var
 begin
   Result := '';
   for I := 1 to Length(S) do
+    { keep the first of each }
     if Pos(S[I], Result) = 0 then
       Result := Result + S[I];
 end;
@@ -998,6 +1015,7 @@ begin
       AppendStr(Result, Copy(S, Start, I - Start + 1));
       Start := I + 1;
     end;
+  { the last line may have no line end }
   if Start <= Length(S) then
     AppendStr(Result, Copy(S, Start, MaxInt));
 end;
@@ -1028,6 +1046,7 @@ var
   T: string;
 begin
   V := 0;
+  { white space around the number is allowed }
   T := StripChars(S, [' ', #9, #10, #11, #12, #13], True, True);
   Result := False;
   N := Length(T);
@@ -1050,6 +1069,7 @@ begin
       V := V * 10 + (Ord(T[I]) - 48);
       LastDigit := True;
     end
+    { one underscore between two digits is allowed }
     else if (T[I] = '_') and LastDigit and (I < N) and
       (T[I + 1] in ['0'..'9']) then
       LastDigit := False
@@ -1080,21 +1100,28 @@ procedure CivilFromDays(Z: Int64; out Y, M, D: Int64);
 var
   Era, Doe, Yoe, Doy, Mp: Int64;
 begin
+  { count from the 1st of March of the year 0 }
   Z := Z + 719468;
+  { blocks of 400 years, all with the same number of days }
   if Z >= 0 then
     Era := Z div 146097
   else
     Era := (Z - 146096) div 146097;
+  { the day in this block }
   Doe := Z - Era * 146097;
+  { the year in this block, with the leap days taken out }
   Yoe := (Doe - Doe div 1460 + Doe div 36524 - Doe div 146096) div 365;
   Y := Yoe + Era * 400;
+  { the day in the year that begins in March }
   Doy := Doe - (365 * Yoe + Yoe div 4 - Yoe div 100);
+  { the months from March on follow a pattern of 153 days in five }
   Mp := (5 * Doy + 2) div 153;
   D := Doy - (153 * Mp + 2) div 5 + 1;
   if Mp < 10 then
     M := Mp + 3
   else
     M := Mp - 9;
+  { January and February belong to the next year }
   if M <= 2 then
     Inc(Y);
 end;
@@ -1103,18 +1130,21 @@ function DaysFromCivil(Y, M, D: Int64): Int64;
 var
   Era, Yoe, Doy, Doe, MM: Int64;
 begin
+  { the year begins in March, so the leap day is the last one }
   if M <= 2 then
     Dec(Y);
   if Y >= 0 then
     Era := Y div 400
   else
     Era := (Y - 399) div 400;
+  { the year in the block of 400 }
   Yoe := Y - Era * 400;
   if M > 2 then
     MM := M - 3
   else
     MM := M + 9;
   Doy := (153 * MM + 2) div 5 + D - 1;
+  { the day in this block }
   Doe := Yoe * 365 + Yoe div 4 - Yoe div 100 + Doy;
   Result := Era * 146097 + Doe - 719468;
 end;
@@ -1129,6 +1159,7 @@ const
 function FloorDiv64(A, B: Int64): Int64;
 begin
   Result := A div B;
+  { div cuts towards 0, so go one down below 0 }
   if ((A mod B) <> 0) and ((A < 0) <> (B < 0)) then
     Dec(Result);
 end;
@@ -1141,6 +1172,7 @@ begin
   Days := FloorDiv64(Secs, 86400);
   Rem := Secs - Days * 86400;
   CivilFromDays(Days, Y, Mo, D);
+  { one digit gets a space in front, not a 0 }
   DayStr := IntToStr(D);
   if D < 10 then
     DayStr := ' ' + DayStr;
@@ -1167,6 +1199,7 @@ var
   FT: TFileTime;
 begin
   MB_GetSystemTimeAsFileTime(FT);
+  { Windows counts steps of 100 ns from 1601 on }
   Result := ((Int64(FT.dwHighDateTime) shl 32 or FT.dwLowDateTime) -
     116444736000000000) / 1e7;
 end;
@@ -1175,6 +1208,7 @@ end;
 function FloorF(X: Double): Double;
 begin
   Result := Int(X);
+  { Int cuts towards 0 }
   if Result > X then
     Result := Result - 1;
 end;
@@ -1197,6 +1231,7 @@ begin
   DayStr := IntToStr(D);
   if D < 10 then
     DayStr := ' ' + DayStr;
+  { DayOfWeek counts from Sunday, the table from Monday }
   Result := WeekdayAbbr[(DayOfWeek(T) + 5) mod 7] + ' ' + MonthAbbr[Mo] +
     ' ' + DayStr + ' ' + Format('%.2d:%.2d:%.2d', [H, Mi, S]) + ' ' +
     IntToStr(Y);
@@ -1226,6 +1261,7 @@ var
     K: Integer;
   begin
     for K := 0 to High(Names) do
+      { big and small letters are the same here }
       if LowerAscii(Copy(S, P, 3)) = LowerAscii(Names[K]) then
       begin
         Idx := K;
@@ -1300,11 +1336,13 @@ begin
   Secs := 0;
   Result := False;
   P := 1;
+  { the parts in the order in which they are written }
   if not MatchName(WeekdayAbbr, Wd) then
     Exit;
   if not NeedWs then
     Exit;
   if not MatchName(MonthAbbr, Mon) then
+    { the table counts from 0 here }
     Exit;
   Mon := Mon + 1;
   if not NeedWs then
@@ -1416,6 +1454,7 @@ begin
   if not FClosed then
   begin
     {$IFDEF UNIX}
+    { no buffer in between, so nothing has to be written first }
     FpClose(FFd);
     {$ELSE}
     FileClose(FFd);
@@ -1433,6 +1472,7 @@ begin
   {$ELSE}
   Result := FileRead(FFd, Buffer, Count);
   {$ENDIF}
+  { an error reads as the end of the file }
   if Result < 0 then
     Result := 0;
 end;
@@ -1471,6 +1511,7 @@ function TFdStream.GetSize: Int64;
 var
   Cur: Int64;
 begin
+  { go to the end and back }
   Cur := Seek(0, soCurrent);
   Result := Seek(0, soEnd);
   Seek(Cur, soBeginning);
@@ -1498,6 +1539,7 @@ end;
 
 procedure TFdStream.SyncClose;
 begin
+  { first be sure that all is on the disk }
   SyncFlush;
   CloseFile;
 end;
@@ -1508,6 +1550,7 @@ var
   N: Integer;
 begin
   Result := '';
+  { read in blocks until nothing comes }
   Seek(APos, soBeginning);
   repeat
     N := Read(Buf, SizeOf(Buf));
@@ -1528,10 +1571,12 @@ begin
     raise EMailboxValueError.CreatePy('ValueError',
       'read length must be non-negative or -1');
   Result := '';
+  { room for the whole answer }
   SetLength(Result, N);
   if N = 0 then
     Exit;
   Got := Read(Result[1], N);
+  { fewer bytes can come near the end of the file }
   SetLength(Result, Got);
 end;
 
@@ -1542,8 +1587,10 @@ var
   P: Integer;
 begin
   Result := '';
+  { to find the way back after reading too much }
   Start := Seek(0, soCurrent);
   repeat
+    { a block is much faster than byte by byte }
     Chunk := ReadCount(4096);
     if Chunk = '' then
       Break;
@@ -1551,6 +1598,7 @@ begin
     if P > 0 then
     begin
       Result := Result + Copy(Chunk, 1, P);
+      { go to the start of the next line }
       Seek(Start + Length(Result), soBeginning);
       Exit;
     end;
@@ -1601,6 +1649,7 @@ begin
     Access := GENERIC_WRITE
   else
     Access := GENERIC_READ;
+  { the flags for creating a file, in the words of Windows }
   if (Flags and O_CREAT) <> 0 then
   begin
     if (Flags and O_EXCL) <> 0 then
@@ -1614,8 +1663,10 @@ begin
     Disp := TRUNCATE_EXISTING
   else
     Disp := OPEN_EXISTING;
+  { Windows has no such rights, but the parameter is there }
   if Mode = 0 then;
   H := CreateFileW(PWideChar(UnicodeString(Path)), Access,
+    { others may read, write and delete it at the same time, as on Unix }
     FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, Disp,
     FILE_ATTRIBUTE_NORMAL, 0);
   if H = INVALID_HANDLE_VALUE then
@@ -1638,6 +1689,7 @@ var
   H: THandle;
 begin
   H := OsOpenRaw(Path, Flags, Mode, Err);
+  { the code is 0 when all went well }
   if Err <> 0 then
     raise OsErr(Err, Path);
   Result := TFdStream.CreateFd(H, Path);
@@ -1645,6 +1697,7 @@ end;
 
 procedure OsCloseOpen(const Path: string; Flags, Mode: Integer);
 begin
+  { only to create or to empty it }
   OsOpen(Path, Flags, Mode).Free;
 end;
 
@@ -1726,6 +1779,7 @@ begin
   MTime := Int64(St.st_mtime) + Int64(St.st_mtime_nsec) * 1e-9;
   ATime := Int64(St.st_atime) + Int64(St.st_atime_nsec) * 1e-9;
   Mode := St.st_mode;
+  { the bits for the kind of file, here a directory }
   IsDir := (St.st_mode and $F000) = $4000;
   Result := True;
 end;
@@ -1801,10 +1855,13 @@ var
   Ts: array[0..1] of TMbTimespec;
   Fl: Double;
 begin
+  { whole seconds and the rest, also right below 0 }
   Fl := FloorF(MTime);
   Ts[0].Sec := 0;
+  { the time of the last read stays }
   Ts[0].NSec := MB_UTIME_OMIT;
   Ts[1].Sec := Trunc(Fl);
+  { the rest as nanoseconds }
   Ts[1].NSec := Trunc(FloorF((MTime - Fl) * 1e9));
   if libc_utimensat(MB_AT_FDCWD, PChar(Path), @Ts[0], 0) <> 0 then
     raise OsErr(LastErrno, Path);
@@ -1817,10 +1874,12 @@ var
 begin
   H := CreateFileW(PWideChar(UnicodeString(Path)), MB_FILE_WRITE_ATTRIBUTES,
     FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
+    { this flag is needed for directories }
     OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0);
   if H = INVALID_HANDLE_VALUE then
     raise OsErr(PyWinErrToErrno(GetLastError), Path);
   try
+    { Windows counts steps of 100 ns from 1601 on }
     V := Trunc(FloorF(MTime * 1e7)) + 116444736000000000;
     FT.dwLowDateTime := DWORD(V and $FFFFFFFF);
     FT.dwHighDateTime := DWORD(V shr 32);
@@ -1842,6 +1901,7 @@ begin
   if not OsStat(Src, M, A, Mode, D, E) then
     raise OsErr(E, Src);
   {$IFDEF UNIX}
+  { only the rights, not the kind of file }
   if FpChmod(Dst, Mode and $FFF) <> 0 then
     raise OsErr(fpgeterrno, Dst);
   {$ENDIF}
@@ -1865,6 +1925,7 @@ begin
       if E <> nil then
       begin
         N := StrPas(PChar(@E^.d_name[0]));
+        { these two are no real entries }
         if (N <> '.') and (N <> '..') then
           AppendStr(Result, N);
       end;
@@ -1890,6 +1951,7 @@ begin
       R := FindNext(SR);
     end;
   finally
+    { Windows has a routine with the same name }
     SysUtils.FindClose(SR);
   end;
 end;
@@ -1943,6 +2005,7 @@ begin
     if Length(P) = 1 then
       Result := Home
     else if P[2] in AllowDirectorySeparators then
+      { ~name for another user is not looked up }
       Result := Home + Copy(P, 2, MaxInt);
   end;
 end;
@@ -1950,12 +2013,14 @@ end;
 { _create_carefully }
 function CreateCarefully(const Path: string): TFdStream;
 begin
+  { the file must not exist yet; everyone may read and write }
   Result := OsOpen(Path, O_CREAT or O_EXCL or O_RDWR, $1B6);
 end;
 
 { _create_temporary }
 function CreateTemporary(const Path: string): TFdStream;
 begin
+  { the name is different for each time, machine and process }
   Result := CreateCarefully(Format('%s.%d.%s.%d',
     [Path, TimeNowSecs, HostName, OsGetPid]));
 end;
@@ -1974,8 +2039,10 @@ begin
   else
     Lk.LType := MB_F_UNLCK;
   Lk.LWhence := 0;
+  { 0 as length means up to the end, however long it gets }
   Lk.LStart := 0;
   Lk.LLen := 0;
+  { comes back at once when someone else has the lock }
   Result := libc_fcntl_lock(F.Fd, MB_F_SETLK, Lk) = 0;
   if Result then
     Err := 0
@@ -1986,6 +2053,7 @@ end;
 begin
   if F.Closed then
     raise ClosedFileErr;
+  { Windows has no such lock }
   if DoLock then;
   Err := 0;
   Result := True;
@@ -2005,8 +2073,10 @@ begin
   PreName := '';
   try
     {$IFDEF UNIX}
+    { first the lock of the system }
     if not LockfFile(F, True, Err) then
     begin
+      { someone else has it, or the disk is read only }
       if (Err = 11) or (Err = 13) or (Err = 30) then
         raise EExternalClashError.CreatePy('ExternalClashError',
           'lockf: lock unavailable: ' + F.FileName)
@@ -2014,6 +2084,7 @@ begin
         raise OsErr(Err, F.FileName);
     end;
     {$ENDIF}
+    { then a file next to it, which other mail programs respect }
     if DotLock then
     begin
       try
@@ -2022,6 +2093,7 @@ begin
         PreLock.Free;
       except
         on E: EMailboxOSError do
+          { no right to write here, so go on without that file }
           if (E.Errno = 13) or (E.Errno = 30) then
             Exit
           else
@@ -2029,10 +2101,12 @@ begin
       end;
       try
         try
+          { a link fails when the name exists, so only one can win }
           OsLink(PreName, F.FileName + '.lock');
           DotlockDone := True;
           OsRemove(PreName);
         except
+          { no links here, so rename instead }
           on E: EMailboxOSError do
             if (E.Errno = 1) or (E.Errno = 13) then
             begin
@@ -2044,6 +2118,7 @@ begin
         end;
       except
         on E: EMailboxOSError do
+          { the name exists, so someone else has the lock }
           if (E.Errno = 17) and not DotlockDone then
           begin
             OsRemove(PreName);
@@ -2056,12 +2131,14 @@ begin
     end;
   except
     {$IFDEF UNIX}
+    { give back what we have got so far }
     LockfFile(F, False, Err);
     {$ENDIF}
     if DotlockDone then
       OsRemove(F.FileName + '.lock');
     raise;
   end;
+  { keeps the compiler quiet }
   if Err = 0 then;
 end;
 
@@ -2071,6 +2148,7 @@ var
   Err: Integer;
 begin
   LockfFile(F, False, Err);
+  { only there when we could make it }
   if OsExists(F.FileName + '.lock') then
     OsRemove(F.FileName + '.lock');
 end;
@@ -2092,6 +2170,7 @@ begin
   begin
     if S[I] = #13 then
     begin
+      { both signs together are one line end }
       if (I < N) and (S[I + 1] = #10) then
         Inc(I);
       AppendStr(Result, Copy(S, Start, I - Start + 1));
@@ -2114,12 +2193,16 @@ var
   I: Integer;
 begin
   if StartsWithStr(Line, 'From ') then
+    { the line that parts the mails in an mbox file }
     Exit(True);
+  { the line before goes on here }
   if (Line <> '') and (Line[1] in [#9, ' ']) then
     Exit(True);
   I := 1;
+  { the letters that a name can have }
   while (I <= Length(Line)) and (Line[I] in [#33..#57, #59..#126]) do
     Inc(I);
+  { the name must end with a colon }
   Result := (I <= Length(Line)) and (Line[I] = ':');
 end;
 
@@ -2147,10 +2230,13 @@ var
   begin
     { Compat32.header_source_parse }
     K := Pos(':', LastValue[0]);
+    { the name is all before the first colon }
     Name := Copy(LastValue[0], 1, K - 1);
     V := Copy(LastValue[0], K + 1, MaxInt);
+    { the other lines keep their line ends }
     for J := 1 to High(LastValue) do
       V := V + LastValue[J];
+    { white space only goes away at the front }
     V := StripChars(V, [' ', #9, #13, #10], True, False);
     Value := StripChars(V, [#13, #10], False, True);
     SetLength(Msg.FHeaders, Length(Msg.FHeaders) + 1);
@@ -2161,6 +2247,7 @@ var
 begin
   Msg.FHeaders := nil;
   Msg.FHasUnixFrom := False;
+  { no headers and no text yet }
   Msg.FUnixFrom := '';
   Lines := SplitUniversalKeep(Data);
   NLines := Length(Lines);
@@ -2169,6 +2256,7 @@ begin
   while I < NLines do
   begin
     Line := Lines[I];
+    { the headers end here }
     if not HeaderREMatch(Line) then
     begin
       { a blank line ends the headers and is consumed; anything else
@@ -2187,6 +2275,7 @@ begin
   for LineNo := 0 to High(Headers) do
   begin
     Line := Headers[LineNo];
+    { the header before goes on }
     if Line[1] in [' ', #9] then
     begin
       if LastHeader = '' then
@@ -2194,6 +2283,7 @@ begin
       AppendStr(LastValue, Line);
       Continue;
     end;
+    { the header before is complete now }
     if LastHeader <> '' then
     begin
       SetRaw;
@@ -2216,6 +2306,7 @@ begin
       else
         Continue;  { MisplacedEnvelopeHeaderDefect }
     end;
+    { HeaderREMatch has found a colon, or this is no header }
     K := Pos(':', Line);
     if K = 1 then
       Continue;  { InvalidHeaderDefect }
@@ -2223,10 +2314,12 @@ begin
     LastValue := nil;
     AppendStr(LastValue, Line);
   end;
+  { the last one has no line behind it }
   if LastHeader <> '' then
     SetRaw;
   while I < NLines do
   begin
+    { all the rest is the text, as it is }
     Body := Body + Lines[I];
     Inc(I);
   end;
@@ -2264,6 +2357,7 @@ begin
   I := 1;
   while I <= N do
   begin
+    { more signs end a line here than in a file }
     if S[I] in [#10, #11, #12, #13, #28, #29, #30] then
     begin
       AppendStr(Result, Copy(S, Start, I - Start));
@@ -2303,6 +2397,7 @@ function VFLen(const F: TValueFormatter): Integer;
 var
   I: Integer;
 begin
+  { the name of the header already takes some room }
   Result := F.InitialSize;
   for I := 0 to High(F.Parts) do
     Inc(Result, Length(F.Parts[I].Fws) + Length(F.Parts[I].Part));
@@ -2330,20 +2425,24 @@ begin
   begin
     EF := F.Parts[High(F.Parts)].Fws;
     EP := F.Parts[High(F.Parts)].Part;
+    { take the last part off for a moment }
     SetLength(F.Parts, Length(F.Parts) - 1);
   end;
+  { a lone space at the end is dropped }
   if not ((EF = ' ') and (EP = '')) then
     VFPush(F, EF, EP);
   if VFLen(F) > 0 then
   begin
     S := VFStr(F);
     { is_onlyws: _initial_size == 0 and (not self or str.isspace()) }
+    { a line of white space only is glued to the one before }
     if (F.InitialSize = 0) and IsPyIsSpaceStr(S) and (Length(F.Lines) > 0)
       then
       F.Lines[High(F.Lines)] := F.Lines[High(F.Lines)] + S
     else
       AppendStr(F.Lines, S);
   end;
+  { the next line starts empty }
   F.Parts := nil;
   F.InitialSize := 0;
 end;
@@ -2359,17 +2458,21 @@ var
   S: string;
 begin
   VFPush(F, Fws, Part);
+  { it still fits }
   if VFLen(F) <= F.MaxLen then
     Exit;
   Split := 0;
+  { the signs in the order in which they are liked }
   for C := 0 to High(SPLIT_CHARS) do
   begin
     for I := High(F.Parts) downto 1 do
     begin
       S := F.Parts[I].Fws;
+      { white space stands in front of a part }
       if (C >= 2) and (S <> '') and (S[1] = SPLIT_CHARS[C]) then
         Split := I;
       S := F.Parts[I - 1].Part;
+      { the others stand at the end of a part }
       if (S <> '') and (S[Length(S)] = SPLIT_CHARS[C]) then
         Split := I;
       if Split > 0 then
@@ -2393,10 +2496,12 @@ begin
     VFPush(F, Last.Fws, Last.Part);
     Exit;
   end;
+  { all before the split makes one line }
   S := '';
   for J := 0 to Split - 1 do
     S := S + F.Parts[J].Fws + F.Parts[J].Part;
   AppendStr(F.Lines, S);
+  { the rest begins the next line }
   Delete(F.Parts, 0, Split);
   F.InitialSize := 0;
 end;
@@ -2417,6 +2522,7 @@ begin
   I := 1;
   while I <= N do
   begin
+    { a piece ends where white space begins or ends }
     if (T[I] in [' ', #9]) <> InWs then
     begin
       AppendStr(Pieces, Copy(T, Start, I - Start));
@@ -2426,6 +2532,7 @@ begin
     Inc(I);
   end;
   AppendStr(Pieces, Copy(T, Start, MaxInt));
+  { it must end with text, so add an empty one }
   if InWs then
     AppendStr(Pieces, '');
   { Pieces alternate text, ws, text, ... starting and ending with text }
@@ -2453,9 +2560,11 @@ var
 begin
   F.Lines := nil;
   F.Parts := nil;
+  { the name, the colon and the space }
   F.InitialSize := Length(Name) + 2;
   F.MaxLen := MaxLen;
   if MaxLen = 0 then
+    { 0 means no limit }
     F.MaxLen := 1000000;
   Lines := PySplitLines(Value);
   if Length(Lines) > 0 then
@@ -2463,9 +2572,11 @@ begin
   else
     VFAsciiSplit(F, '', '');
   for I := 1 to High(Lines) do
+  { a new line in the value is a new line in the header }
   begin
     VFNewline(F);
     SLine := PyLStrip(Lines[I]);
+    { the white space at the front of this line }
     Fws := Copy(Lines[I], 1, Length(Lines[I]) - Length(SLine));
     VFAsciiSplit(F, Fws, SLine);
   end;
@@ -2476,6 +2587,7 @@ begin
   Result := '';
   for I := 0 to High(F.Lines) do
   begin
+    { the lines get their line end here }
     if I > 0 then
       Result := Result + Eol;
     Result := Result + F.Lines[I];
@@ -2484,6 +2596,7 @@ begin
   for I := 1 to Length(Result) do
     if Result[I] = #10 then
     begin
+      { a line break with a name and a colon behind would make a new header }
       Found := False;
       J := I + 1;
       K := 0;
@@ -2511,6 +2624,7 @@ var
   I: Integer;
   C: Char;
 begin
+  { the same choice of quotes as for texts }
   if (Pos('''', S) > 0) and (Pos('"', S) = 0) then
     Q := '"'
   else
@@ -2545,6 +2659,7 @@ var
   I: Integer;
   Bad: Boolean;
 begin
+  { other letters go out as they are }
   if HasHighBytes(Value) then
     Result := Name + ': ' + Value + Eol
   else
@@ -2557,6 +2672,7 @@ begin
       and not (Body[I + 2] in [' ', #9])) or
       ((Body[I] = #13) and not (Body[I + 1] in [' ', #10, #9])) or
       ((Body[I] = #10) and not (Body[I + 1] in [' ', #9])) then
+    { a new line without white space would begin another header }
     begin
       Bad := True;
       Break;
@@ -2575,6 +2691,7 @@ begin
   I := 1;
   while I <= Length(S) do
   begin
+    { only at the start of a line }
     if ((I = 1) or (S[I - 1] = #10)) and
       (Copy(S, I, 5) = 'From ') then
       Result := Result + '>';
@@ -2598,6 +2715,7 @@ begin
   I := 1;
   while I <= N do
   begin
+    { all kinds of line ends become the same one }
     if S[I] = #13 then
     begin
       AppendStr(Parts, Copy(S, Start, I - Start));
@@ -2613,6 +2731,7 @@ begin
     Inc(I);
   end;
   AppendStr(Parts, Copy(S, Start, MaxInt));
+  { the last part has no line end }
   for I := 0 to High(Parts) - 1 do
     Result := Result + Parts[I] + Eol;
   Result := Result + Parts[High(Parts)];
@@ -2631,6 +2750,7 @@ begin
     if Msg.FHasUnixFrom then
       UFrom := Msg.FUnixFrom;
     if UFrom = '' then
+      { there must be one, so make it up }
       UFrom := 'From nobody ' + CtimeNow;
     Result := UFrom + Eol;
   end;
@@ -2647,9 +2767,11 @@ begin
       if HasHighBytes(Msg.FPayload) then
         Msg.FPayload := Payload;
     end;
+    { the text gets the wanted line ends }
     Body := WriteLines(Payload, Eol);
   end;
   Head := '';
+  { the headers, then an empty line, then the text }
   for I := 0 to High(Msg.FHeaders) do
     Head := Head + FoldHeader(Msg.FHeaders[I].Name, Msg.FHeaders[I].Value,
       MaxLen, Eol);
@@ -2700,6 +2822,7 @@ end;
 { Mailbox._string_to_bytes }
 function StringToBytes(const S: string): string;
 begin
+  { a text with other letters would need an encoding }
   if HasHighBytes(S) then
     raise EMailboxValueError.CreatePy('ValueError',
       'String input must be ASCII-only; use bytes or a Message instead');
@@ -2709,6 +2832,7 @@ end;
 { TextIOWrapper(newline=None) translation: \r\n and \r become \n }
 function UniversalNewlines(const S: string): string;
 begin
+  { first the pairs, or they would become two }
   Result := ReplaceAll(ReplaceAll(S, #13#10, #10), #13, #10);
 end;
 
@@ -2721,6 +2845,7 @@ begin
   while S.Read(C, 1) = 1 do
   begin
     Result := Result + C;
+    { the line end belongs to the line }
     if C = #10 then
       Break;
   end;
@@ -2756,6 +2881,7 @@ end;
 
 constructor TMailboxMessage.CreateFromBytes(const Data: TByteArray);
 begin
+  { this one also sets the defaults }
   CreateFromString(BytesToStr(Data));
 end;
 
@@ -2775,8 +2901,10 @@ end;
 constructor TMailboxMessage.CreateFromMessage(Src: TMailboxMessage);
 begin
   Create;
+  { the order matters: it can take the first line first }
   PrepareFrom(Src);
   BecomeMessage(Src);
+  { the old message knows how its marks are called elsewhere }
   Src.ExplainTo(Self);
 end;
 
@@ -2791,6 +2919,7 @@ end;
 
 procedure TMailboxMessage.BecomeMessage(Src: TMailboxMessage);
 begin
+  { a copy, so that both can change }
   FHeaders := Copy(Src.FHeaders);
   FPayload := Src.FPayload;
   FHasPayload := Src.FHasPayload;
@@ -2800,6 +2929,7 @@ end;
 
 function TMailboxMessage.Clone: TMailboxMessage;
 begin
+  { the same class as this one }
   Result := TMailboxMessageClass(ClassType).CreateFromMessage(Self);
 end;
 
@@ -2814,6 +2944,7 @@ var
   I: Integer;
   L: string;
 begin
+  { names of headers do not care for big and small letters }
   L := LowerAscii(Name);
   for I := 0 to High(FHeaders) do
     if LowerAscii(FHeaders[I].Name) = L then
@@ -2854,6 +2985,7 @@ end;
 procedure TMailboxMessage.AddHeader(const Name, Value: string);
 begin
   SetLength(FHeaders, Length(FHeaders) + 1);
+  { never replaces one, as in Python }
   FHeaders[High(FHeaders)].Name := Name;
   FHeaders[High(FHeaders)].Value := Value;
 end;
@@ -2872,6 +3004,7 @@ begin
   for I := 0 to High(FHeaders) do
     if LowerAscii(FHeaders[I].Name) = L then
     begin
+      { the place stays, and only the first one changes }
       FHeaders[I].Value := Value;
       Exit;
     end;
@@ -2886,6 +3019,7 @@ begin
   L := LowerAscii(Name);
   J := 0;
   for I := 0 to High(FHeaders) do
+    { move the ones that stay to the front }
     if LowerAscii(FHeaders[I].Name) <> L then
     begin
       FHeaders[J] := FHeaders[I];
@@ -2929,6 +3063,7 @@ end;
 
 function TMailboxMessage.Headers: TMailboxHeaderArray;
 begin
+  { a copy, so the caller cannot change ours }
   Result := Copy(FHeaders);
 end;
 
@@ -3013,6 +3148,7 @@ end;
 
 procedure TMaildirMessage.InitDefaults;
 begin
+  { new means that no mail program has seen it }
   FSubdir := 'new';
   FInfo := '';
   FDate := TimeNow;
@@ -3025,6 +3161,7 @@ end;
 
 procedure TMaildirMessage.SetSubdir(const Subdir: string);
 begin
+  { a message can only be in these two }
   if (Subdir = 'new') or (Subdir = 'cur') then
     FSubdir := Subdir
   else
@@ -3034,6 +3171,7 @@ end;
 
 function TMaildirMessage.GetFlags: string;
 begin
+  { this sign tells that letters for marks follow }
   if StartsWithStr(FInfo, '2,') then
     Result := Copy(FInfo, 3, MaxInt)
   else
@@ -3042,6 +3180,7 @@ end;
 
 procedure TMaildirMessage.SetFlags(const Flags: string);
 begin
+  { the letters must be in order }
   FInfo := '2,' + SortChars(Flags);
 end;
 
@@ -3052,6 +3191,7 @@ end;
 
 procedure TMaildirMessage.RemoveFlag(const Flag: string);
 begin
+  { nothing to take away }
   if GetFlags <> '' then
     SetFlags(CharSetMinus(GetFlags, Flag));
 end;
@@ -3081,6 +3221,7 @@ var
   Flags: string;
 begin
   Flags := GetFlags;
+  { the same kind takes over all }
   if Target is TMaildirMessage then
   begin
     TMaildirMessage(Target).SetFlags(GetFlags);
@@ -3089,21 +3230,28 @@ begin
   end
   else if Target is TMboxMMDFMessage then
   begin
+    { S is seen, here R for read }
     if Pos('S', Flags) > 0 then
       TMboxMMDFMessage(Target).AddFlag('R');
+    { cur means that it is no longer new }
     if GetSubdir = 'cur' then
       TMboxMMDFMessage(Target).AddFlag('O');
+    { T is for the trash }
     if Pos('T', Flags) > 0 then
       TMboxMMDFMessage(Target).AddFlag('D');
+    { F is flagged in both }
     if Pos('F', Flags) > 0 then
       TMboxMMDFMessage(Target).AddFlag('F');
+    { R is replied, here A for answered }
     if Pos('R', Flags) > 0 then
       TMboxMMDFMessage(Target).AddFlag('A');
+    { the date goes into the first line }
     TMboxMMDFMessage(Target).SetFromTime('MAILER-DAEMON',
       Trunc(FloorF(GetDate)));
   end
   else if Target is TMHMessage then
   begin
+    { the other way round: only the ones not seen are marked }
     if Pos('S', Flags) = 0 then
       TMHMessage(Target).AddSequence('unseen');
     if Pos('R', Flags) > 0 then
@@ -3130,11 +3278,13 @@ end;
 
 procedure TMboxMMDFMessage.InitDefaults;
 begin
+  { a line like this must be there, so begin with this name }
   SetFromNow('MAILER-DAEMON');
 end;
 
 procedure TMboxMMDFMessage.PrepareFrom(Src: TMailboxMessage);
 begin
+  { without the word From in front }
   if Src.FHasUnixFrom and StartsWithStr(Src.FUnixFrom, 'From ') then
     SetFrom(Copy(Src.FUnixFrom, 6, MaxInt));
 end;
@@ -3161,6 +3311,7 @@ end;
 
 function TMboxMMDFMessage.GetFlags: string;
 begin
+  { the marks stand in two headers }
   Result := GetHeader('Status', '') + GetHeader('X-Status', '');
 end;
 
@@ -3169,22 +3320,27 @@ var
   Rest, StatusFlags, XStatusFlags: string;
   C: Char;
 begin
+  { each letter once }
   Rest := UniqueChars(Flags);
   StatusFlags := '';
   XStatusFlags := '';
+  { these two belong into the first header, in this order }
   for C in 'RO' do
     if Pos(C, Rest) > 0 then
     begin
       StatusFlags := StatusFlags + C;
       Delete(Rest, Pos(C, Rest), 1);
     end;
+  { and these three into the second }
   for C in 'DFA' do
     if Pos(C, Rest) > 0 then
     begin
       XStatusFlags := XStatusFlags + C;
       Delete(Rest, Pos(C, Rest), 1);
     end;
+  { all others go to the end, in order }
   XStatusFlags := XStatusFlags + SortChars(Rest);
+  { keep the place of the header when it is there }
   if HasHeader('Status') then
     ReplaceHeader('Status', StatusFlags)
   else
@@ -3202,6 +3358,7 @@ end;
 
 procedure TMboxMMDFMessage.RemoveFlag(const Flag: string);
 begin
+  { without these headers there are no marks }
   if HasHeader('Status') or HasHeader('X-Status') then
     SetFlags(CharSetMinus(GetFlags, Flag));
 end;
@@ -3213,6 +3370,7 @@ var
   I, N: Integer;
   Secs: Int64;
 begin
+  { the letters stand for other things in the other kinds }
   Flags := GetFlags;
   if Target is TMaildirMessage then
   begin
@@ -3226,9 +3384,11 @@ begin
       TMaildirMessage(Target).AddFlag('S');
     if Pos('D', Flags) > 0 then
       TMaildirMessage(Target).AddFlag('T');
+    { the marks are no headers there }
     Target.DelHeader('status');
     Target.DelHeader('x-status');
     { ' '.join(self.get_from().split()[-5:]) }
+    { the last five words are the date }
     Words := nil;
     F := GetFrom;
     I := 1;
@@ -3253,6 +3413,7 @@ begin
         MaybeDate := MaybeDate + ' ';
       MaybeDate := MaybeDate + Words[I];
     end;
+    { when they are none, the time of now stays }
     if StrptimeFromLine(MaybeDate, Secs) then
       TMaildirMessage(Target).SetDate(Secs);
   end
@@ -3296,6 +3457,7 @@ end;
 
 function TMHMessage.GetSequences: TStringArray;
 begin
+  { a copy, so the caller cannot change ours }
   Result := Copy(FSequences);
 end;
 
@@ -3306,6 +3468,7 @@ end;
 
 procedure TMHMessage.AddSequence(const Sequence: string);
 begin
+  { each name only once }
   if not StrArrayHas(FSequences, Sequence) then
     AppendStr(FSequences, Sequence);
 end;
@@ -3328,6 +3491,7 @@ var
 begin
   if Target is TMaildirMessage then
   begin
+    { a message in cur without S has been seen in the list, but not read }
     if StrArrayHas(FSequences, 'unseen') then
       TMaildirMessage(Target).SetSubdir('cur')
     else
@@ -3342,6 +3506,7 @@ begin
   end
   else if Target is TMboxMMDFMessage then
   begin
+    { both marks: read and old }
     if not StrArrayHas(FSequences, 'unseen') then
       TMboxMMDFMessage(Target).AddFlag('RO')
     else
@@ -3372,6 +3537,7 @@ end;
 procedure TBabylMessage.InitDefaults;
 begin
   FLabels := nil;
+  { the short headers that a reader shows }
   FVisible := TMailboxMessage.Create;
 end;
 
@@ -3392,6 +3558,7 @@ var
 begin
   Result := nil;
   for I := 0 to High(FLabels) do
+    { labels from a file are bytes, the others are texts }
     if not FLabels[I].IsBytes then
       AppendStr(Result, FLabels[I].Text);
 end;
@@ -3419,6 +3586,7 @@ var
   I: Integer;
 begin
   for I := 0 to High(L) do
+    { as in Python, a text never equals bytes }
     if (L[I].Text = Text) and (L[I].IsBytes = IsBytes) then
       Exit(I);
   Result := -1;
@@ -3445,6 +3613,7 @@ end;
 
 function TBabylMessage.GetVisible: TMailboxMessage;
 begin
+  { a copy, which the caller has to free }
   Result := TMailboxMessage.CreateFromMessage(FVisible);
 end;
 
@@ -3452,6 +3621,7 @@ procedure TBabylMessage.SetVisible(Visible: TMailboxMessage);
 var
   N: TMailboxMessage;
 begin
+  { copy first, as it may be our own }
   N := TMailboxMessage.CreateFromMessage(Visible);
   FVisible.Free;
   FVisible := N;
@@ -3476,11 +3646,13 @@ const
     ('Date', 'From', 'Reply-To', 'To', 'CC', 'Subject');
 begin
   Names := FVisible.Keys;
+  { the ones that are there follow the full headers }
   for I := 0 to High(Names) do
     if Get(Names[I], V) then
       FVisible.ReplaceHeader(Names[I], V)
     else
       FVisible.DelHeader(Names[I]);
+  { then the usual ones, when they are missing }
   for I := 0 to High(Std) do
     if Get(Std[I], V) and not FVisible.HasHeader(Std[I]) then
       FVisible.AddHeader(Std[I], V);
@@ -3497,6 +3669,7 @@ var
 begin
   if Target is TMaildirMessage then
   begin
+    { a message in cur without S has been seen in the list, but not read }
     if Has('unseen') then
       TMaildirMessage(Target).SetSubdir('cur')
     else
@@ -3513,6 +3686,7 @@ begin
   end
   else if Target is TMboxMMDFMessage then
   begin
+    { both marks: read and old }
     if not Has('unseen') then
       TMboxMMDFMessage(Target).AddFlag('RO')
     else
@@ -3531,6 +3705,7 @@ begin
   end
   else if Target is TBabylMessage then
   begin
+    { the short headers go along too }
     V := GetVisible;
     try
       TBabylMessage(Target).SetVisible(V);
@@ -3538,6 +3713,7 @@ begin
       V.Free;
     end;
     for I := 0 to High(FLabels) do
+      { only the ones it does not have yet }
       if LabelIndex(TBabylMessage(Target).FLabels, FLabels[I].Text,
         FLabels[I].IsBytes) < 0 then
       begin
@@ -3557,6 +3733,7 @@ constructor TMailbox.Create(const APath: string; Factory: TMailboxFactory;
   CreateIfMissing: Boolean);
 begin
   inherited Create;
+  { the classes below use it }
   if CreateIfMissing then;
   FPath := ExcludeTrailingPathDelimiter(ExpandFileName(
     ExpandUserPath(APath)));
@@ -3584,8 +3761,10 @@ begin
     mskMessage:
       begin
         Data := Src.Msg.Flatten(MangleFrom, False);
+        { the line ends of the system }
         Data := ReplaceAll(Data, #10, LineSep);
         StreamWrite(Target, Data);
+        { the next message needs a line of its own }
         if AppendNewline and not EndsWithStr(Data, LineSep) then
           StreamWrite(Target, LineSep);
       end;
@@ -3596,6 +3775,7 @@ begin
         else
           Data := Src.Data;
         if MangleFrom then
+          { a line like this would begin a new message }
           Data := ReplaceAll(Data, #10'From ', #10'>From ');
         Data := ReplaceAll(Data, #10, LineSep);
         StreamWrite(Target, Data);
@@ -3609,6 +3789,7 @@ begin
         while True do
         begin
           Line := StreamReadLine(Src.Stream);
+          { all kinds of line ends become the same one }
           if EndsWithStr(Line, #13#10) then
             Line := Copy(Line, 1, Length(Line) - 2) + #10
           else if EndsWithStr(Line, #13) then
@@ -3637,6 +3818,7 @@ function TIntKeyMailbox.GetStringKey(Key: Int64): string;
 var
   M: TMailboxMessage;
 begin
+  { read and write it once, as Python does }
   M := TMailboxMessage.CreateFromString(GetBytesStr(Key));
   try
     Result := M.AsString(False);
@@ -3675,6 +3857,7 @@ begin
   try
     Remove(Key);
   except
+    { a missing one is fine here }
     on EMailboxKeyError do
       ;
   end;
@@ -3684,6 +3867,7 @@ function TIntKeyMailbox.Item(Key: Int64): TMailboxMessage;
 var
   F: TMemoryStream;
 begin
+  { the program can bring its own way to make a message }
   if not Assigned(FFactory) then
     Result := GetMessage(Key)
   else
@@ -3692,6 +3876,7 @@ begin
     try
       Result := FFactory(F);
     finally
+      { it only had to be read }
       F.Free;
     end;
   end;
@@ -3732,6 +3917,7 @@ begin
   K := Keys;
   if Length(K) = 0 then
     raise KeyErr('No messages in mailbox');
+  { the first one, whichever it is }
   Key := K[0];
   Result := Pop(Key);
 end;
@@ -3742,6 +3928,7 @@ var
   I: Integer;
 begin
   K := Keys;
+  { a copy of the keys, as the list changes }
   for I := 0 to High(K) do
     Discard(K[I]);
 end;
@@ -3753,6 +3940,7 @@ var
 begin
   Bad := False;
   for I := 0 to High(Pairs) do
+    { the others are still done, the error comes at the end }
     try
       SetItemSrc(Pairs[I].Key, Pairs[I].Src);
     except
@@ -3777,6 +3965,7 @@ begin
       M := Item(K[I]);
     except
       on EMailboxKeyError do
+        { it went away in the meantime }
         Continue;
     end;
     SetLength(Result, Length(Result) + 1);
@@ -3795,6 +3984,7 @@ var
   H: THandle;
 begin
   inherited Create(APath, Factory, CreateIfMissing);
+  { try to open it for reading and writing }
   H := OsOpenRaw(FPath, O_RDWR, $1B6, Err);
   if Err = 0 then
     FFile := TFdStream.CreateFd(H, FPath)
@@ -3805,6 +3995,7 @@ begin
     else
       raise ENoSuchMailboxError.CreatePy('NoSuchMailboxError', FPath);
   end
+  { no right to write, so only read it }
   else if (Err = 13) or (Err = 30) then
     FFile := OsOpen(FPath, O_RDONLY, $1B6)
   else
@@ -3836,6 +4027,7 @@ end;
 
 procedure TSingleFileMailbox.LookupAll;
 begin
+  { the table is made at the first use }
   if not FHasToc then
   begin
     GenerateToc;
@@ -3857,6 +4049,7 @@ end;
 
 procedure TSingleFileMailbox.PreMailboxHook(F: TStream);
 begin
+  { the classes below write something here }
   if F = nil then;
 end;
 
@@ -3875,7 +4068,9 @@ procedure TSingleFileMailbox.AppendMessage(const Src: TMbSource;
 var
   Before: Int64;
 begin
+  { to cut the file back after an error }
   Before := FFile.Seek(0, soEnd);
+  { the very first message needs the head of the file }
   if (Length(FToc) = 0) and not FPending then
     PreMailboxHook(FFile);
   try
@@ -3886,6 +4081,7 @@ begin
     TFdStream(FFile).Truncate(Before);
     raise;
   end;
+  { to find out later if someone else has changed the file }
   FFileLength := FFile.Seek(0, soCurrent);
 end;
 
@@ -3902,6 +4098,7 @@ begin
   Inc(FNextKey);
   FPendingSync := True;
   Result := FNextKey - 1;
+{ the key that was used, not the next one }
 end;
 
 procedure TSingleFileMailbox.Remove(Key: Int64);
@@ -3909,6 +4106,7 @@ var
   S, E: Int64;
 begin
   Lookup(Key, S, E);
+  { only the table changes; Flush writes the file anew }
   Delete(FToc, TocIndex(Key), 1);
   FPending := True;
 end;
@@ -3918,7 +4116,9 @@ var
   S, E: Int64;
   I: Integer;
 begin
+  { fails when there is no such message }
   Lookup(Key, S, E);
+  { the new text goes to the end of the file }
   AppendMessage(Src, S, E);
   I := TocIndex(Key);
   FToc[I].Start := S;
@@ -3979,6 +4179,7 @@ var
 begin
   if not FPending then
   begin
+    { only messages were added, so they are in the file already }
     if FPendingSync then
     begin
       TFdStream(FFile).SyncFlush;
@@ -3987,15 +4188,18 @@ begin
     Exit;
   end;
   CurLen := FFile.Seek(0, soEnd);
+  { someone else has written to it, so nothing can be trusted }
   if CurLen <> FFileLength then
     raise EExternalClashError.CreatePy('ExternalClashError',
       Format('Size of mailbox file changed (expected %d, found %d)',
       [FFileLength, CurLen]));
+  { write a new file next to the old one }
   NewFile := CreateTemporary(FPath);
   NewName := NewFile.FileName;
   NewToc := nil;
   try
     Sorted := Copy(FToc);
+    { in the order of the keys }
     for I := 1 to High(Sorted) do
     begin
       T := Sorted[I];
@@ -4013,8 +4217,10 @@ begin
       FFile.Seek(Sorted[I].Start, soBeginning);
       PreMessageHook(NewFile);
       NewStart := NewFile.Seek(0, soCurrent);
+      { copy the message in blocks }
       while True do
       begin
+        { how much of it is left }
         Remaining := Sorted[I].Stop - FFile.Seek(0, soCurrent);
         if Remaining > 4096 then
           Remaining := 4096;
@@ -4024,6 +4230,7 @@ begin
         NewFile.WriteStr(Chunk);
       end;
       SetLength(NewToc, Length(NewToc) + 1);
+      { where it stands now }
       NewToc[High(NewToc)].Key := Sorted[I].Key;
       NewToc[High(NewToc)].Start := NewStart;
       NewToc[High(NewToc)].Stop := NewFile.Seek(0, soCurrent);
@@ -4032,17 +4239,21 @@ begin
     FFileLength := NewFile.Seek(0, soCurrent);
   except
     NewFile.Free;
+    { the old file is still whole }
     OsRemove(NewName);
     raise;
   end;
+  { all must be on the disk before the old one goes away }
   NewFile.SyncClose;
   NewFile.Free;
   TFdStream(FFile).CloseFile;
+  { the same rights as before }
   OsCopyMode(FPath, NewName);
   try
     OsRename(NewName, FPath);
   except
     on E: EMailboxOSError do
+      { the name exists, which some systems do not allow }
       if E.Errno = 17 then
       begin
         OsRemove(FPath);
@@ -4052,16 +4263,19 @@ begin
         raise;
   end;
   FFile.Free;
+  { go on with the new file }
   FFile := OsOpen(FPath, O_RDWR, $1B6);
   FToc := NewToc;
   FPending := False;
   FPendingSync := False;
+  { the lock was on the old file, so lock the new one too }
   if FLocked then
     LockFile(TFdStream(FFile), False);
 end;
 
 procedure TSingleFileMailbox.Close;
 begin
+  { close it in any case }
   try
     Flush;
   finally
@@ -4087,11 +4301,13 @@ begin
   Lookup(Key, Start, Stop);
   F := TFdStream(FFile);
   F.Seek(Start, soBeginning);
+  { the first line is no part of the message }
   FromLine := ReplaceAll(F.ReadLine, LineSep, '');
   CheckAsciiDecode(FromLine);
   S := F.ReadCount(Stop - F.Seek(0, soCurrent));
   Result := MessageClass.CreateFromString(ReplaceAll(S, LineSep, #10));
   Result.SetUnixFrom(FromLine);
+  { without the word From in front }
   TMboxMMDFMessage(Result).SetFrom(Copy(FromLine, 6, MaxInt));
 end;
 
@@ -4104,6 +4320,7 @@ begin
   Lookup(Key, Start, Stop);
   F := TFdStream(FFile);
   F.Seek(Start, soBeginning);
+  { read over the first line }
   if not FromLine then
     F.ReadLine;
   Result := ReplaceAll(F.ReadCount(Stop - F.Seek(0, soCurrent)),
@@ -4146,12 +4363,14 @@ begin
   if not FromLine then
     F.ReadLine;
   P := F.Seek(0, soCurrent);
+  { nothing is left when the message is empty }
   if Stop - P > 0 then
     S := F.ReadCount(Stop - P)
   else
     S := '';
   Result := TMemoryStream.Create;
   StreamWrite(Result, S);
+  { so that the caller can read from the start }
   Result.Position := 0;
 end;
 
@@ -4171,18 +4390,21 @@ var
 begin
   HasFrom := False;
   FromLine := '';
+  { a copy, as it can be changed here }
   S := Src;
   if S.Kind = mskText then
   begin
     S.Kind := mskBytes;
     S.Data := StringToBytes(S.Data);
   end;
+  { the text brings its own first line }
   if (S.Kind = mskBytes) and StartsWithStr(S.Data, 'From ') then
   begin
     Data := S.Data;
     NL := Pos(#10, Data);
     if NL > 0 then
     begin
+      { cut it off, as it is written on its own }
       FromLine := Copy(Data, 1, NL - 1);
       S.Data := Copy(Data, NL + 1, MaxInt);
     end
@@ -4208,10 +4430,12 @@ begin
       HasFrom := True;
     end;
   end;
+  { there must be one, so make it up }
   if not HasFrom then
     FromLine := 'From MAILER-DAEMON ' + MailboxAsctime(TimeNowSecs);
   Start := FFile.Seek(0, soCurrent);
   StreamWrite(FFile, FromLine + LineSep);
+  { lines in the text that look like it get a sign in front }
   DumpMessage(S, FFile, True);
   Stop := FFile.Seek(0, soCurrent);
 end;
@@ -4232,6 +4456,7 @@ end;
 
 procedure TMboxMailbox.PostMessageHook(F: TStream);
 begin
+  { an empty line parts the messages }
   StreamWrite(F, LineSep);
 end;
 
@@ -4246,10 +4471,12 @@ begin
   Starts := nil;
   Stops := nil;
   LastWasEmpty := False;
+  { the whole file at once }
   Data := TFdStream(FFile).ReadAllFrom(0);
   P := 0;
   while True do
   begin
+    { where this line begins }
     LinePos := P;
     if P >= Length(Data) then
       Line := ''
@@ -4262,11 +4489,14 @@ begin
         Line := Copy(Data, P + 1, NL);
     end;
     P := P + Length(Line);
+    { a new message begins }
     if StartsWithStr(Line, 'From ') then
     begin
+      { the one before ends here }
       if Length(Stops) < Length(Starts) then
       begin
         SetLength(Stops, Length(Stops) + 1);
+        { the empty line in between belongs to no message }
         if LastWasEmpty then
           Stops[High(Stops)] := LinePos - Length(LineSep)
         else
@@ -4276,6 +4506,7 @@ begin
       Starts[High(Starts)] := LinePos;
       LastWasEmpty := False;
     end
+    { the end of the file ends the last message }
     else if Line = '' then
     begin
       SetLength(Stops, Length(Stops) + 1);
@@ -4291,6 +4522,7 @@ begin
       LastWasEmpty := False;
   end;
   FToc := nil;
+  { make the table from both lists }
   for I := 0 to High(Starts) do
     if I <= High(Stops) then
     begin
@@ -4300,6 +4532,7 @@ begin
       FToc[High(FToc)].Stop := Stops[I];
     end;
   FNextKey := Length(FToc);
+  { to find out later if someone else has changed the file }
   FFileLength := P;
 end;
 
@@ -4310,11 +4543,13 @@ end;
 
 procedure TMMDFMailbox.PreMessageHook(F: TStream);
 begin
+  { a line with four signs of code 1 stands before each message }
   StreamWrite(F, #1#1#1#1 + LineSep);
 end;
 
 procedure TMMDFMailbox.PostMessageHook(F: TStream);
 begin
+  { and one more after it }
   StreamWrite(F, LineSep + #1#1#1#1 + LineSep);
 end;
 
@@ -4329,6 +4564,7 @@ function CursorReadLine(var C: TLineCursor): string;
 var
   NL: Integer;
 begin
+  { an empty line is the answer at the end }
   if C.Pos >= Length(C.Data) then
     Exit('');
   NL := Pos(#10, Copy(C.Data, C.Pos + 1, MaxInt));
@@ -4359,18 +4595,22 @@ begin
     if StartsWithStr(Line, #1#1#1#1 + LineSep) then
     begin
       SetLength(Starts, Length(Starts) + 1);
+      { the message begins after this line }
       Starts[High(Starts)] := NextPos;
       while True do
       begin
         LinePos := NextPos;
         Line := CursorReadLine(C);
         NextPos := C.Pos;
+        { the end of the message }
         if Line = #1#1#1#1 + LineSep then
         begin
           SetLength(Stops, Length(Stops) + 1);
+          { without the line end in front of the mark }
           Stops[High(Stops)] := LinePos - Length(LineSep);
           Break;
         end
+        { the file ends too early }
         else if Line = '' then
         begin
           SetLength(Stops, Length(Stops) + 1);
@@ -4379,6 +4619,7 @@ begin
         end;
       end;
     end
+    { text outside of the marks is of no interest }
     else if Line = '' then
       Break;
   end;
@@ -4400,6 +4641,7 @@ end;
 { ------------------------------------------------------------------ }
 
 const
+  { the labels that have a meaning for the program }
   BabylSpecial: array[0..6] of string = ('unseen', 'deleted', 'filed',
     'answered', 'forwarded', 'edited', 'resent');
 
@@ -4407,6 +4649,7 @@ function IsBabylSpecial(const L: TMbLabel): Boolean;
 var
   I: Integer;
 begin
+  { bytes never equal a text, as in Python }
   if L.IsBytes then
     Exit(False);
   for I := 0 to High(BabylSpecial) do
@@ -4436,6 +4679,7 @@ var
   I: Integer;
 begin
   I := LabelsIndex(Key);
+  { a new key goes to the end }
   if I < 0 then
   begin
     SetLength(FLabels, Length(FLabels) + 1);
@@ -4447,6 +4691,7 @@ end;
 
 function TBabylMailbox.Add(const Src: TMbSource): Int64;
 begin
+  { the base class writes the text, and the labels are kept here }
   Result := inherited Add(Src);
   if (Src.Kind = mskMessage) and (Src.Msg is TBabylMessage) then
     SetKeyLabels(Result, TBabylMessage(Src.Msg).GetLabels);
@@ -4458,6 +4703,7 @@ var
 begin
   inherited Remove(Key);
   I := LabelsIndex(Key);
+  { its labels are of no use now }
   if I >= 0 then
     Delete(FLabels, I, 1);
 end;
@@ -4479,11 +4725,13 @@ begin
   Lookup(Key, Start, Stop);
   F := TFdStream(FFile);
   F.Seek(Start, soBeginning);
+  { read over the line with the labels }
   F.ReadLine;
   Orig := '';
   while True do
   begin
     Line := F.ReadLine;
+    { the full headers end here }
     if (Line = MbEOOH + LineSep) or (Line = '') then
       Break;
     Orig := Orig + ReplaceAll(Line, LineSep, #10);
@@ -4492,17 +4740,21 @@ begin
   while True do
   begin
     Line := F.ReadLine;
+    { an empty line ends the short headers }
     if (Line = LineSep) or (Line = '') then
       Break;
     Vis := Vis + ReplaceAll(Line, LineSep, #10);
   end;
+  { the rest is the text }
   N := Stop - F.Seek(0, soCurrent);
   if N < 0 then
     raise EMailboxAssertionError.CreatePy('AssertionError', '');
   Body := ReplaceAll(F.ReadCount(N), LineSep, #10);
+  { the full headers and the text make the message }
   Result := TBabylMessage.CreateFromString(Orig + Body);
   TBabylMessage(Result).SetVisibleBytes(Vis);
   I := LabelsIndex(Key);
+  { the labels are not read again }
   if I >= 0 then
     TBabylMessage(Result).SetLabelList(FLabels[I].Labels);
 end;
@@ -4525,6 +4777,7 @@ begin
       Break;
     Orig := Orig + ReplaceAll(Line, LineSep, #10);
   end;
+  { read over the short headers }
   while True do
   begin
     Line := F.ReadLine;
@@ -4575,8 +4828,10 @@ begin
     for J := 0 to High(FLabels[I].Labels) do
     begin
       L := FLabels[I].Labels[J];
+      { the ones with a meaning are not listed }
       if IsBabylSpecial(L) then
         Continue;
+      { each only once }
       if LabelIndex(Result, L.Text, L.IsBytes) < 0 then
       begin
         SetLength(Result, Length(Result) + 1);
@@ -4607,16 +4862,20 @@ begin
     LinePos := NextPos;
     Line := CursorReadLine(C);
     NextPos := C.Pos;
+    { a new message begins }
     if Line = #31#12 + LineSep then
     begin
       if Length(Stops) < Length(Starts) then
+      { the one before had no end mark }
       begin
         SetLength(Stops, Length(Stops) + 1);
         Stops[High(Stops)] := LinePos - Length(LineSep);
       end;
       SetLength(Starts, Length(Starts) + 1);
       Starts[High(Starts)] := NextPos;
+      { the line with the labels, without the first sign }
       LabelLine := Copy(CursorReadLine(C), 2, MaxInt);
+      { the labels have commas between them }
       Parts := LabelLine.Split([',']);
       if LabelLine = '' then
       begin
@@ -4637,6 +4896,7 @@ begin
       SetLength(LabelLists, Length(LabelLists) + 1);
       LabelLists[High(LabelLists)] := Labels;
     end
+    { the end mark of a message }
     else if (Line = #31) or (Line = #31 + LineSep) then
     begin
       if Length(Stops) < Length(Starts) then
@@ -4647,6 +4907,7 @@ begin
     end
     else if Line = '' then
     begin
+      { there can be one more end than starts }
       SetLength(Stops, Length(Stops) + 1);
       Stops[High(Stops)] := LinePos - Length(LineSep);
       Break;
@@ -4662,6 +4923,7 @@ begin
       FToc[High(FToc)].Stop := Stops[I];
     end;
   FLabels := nil;
+  { each message has its labels, maybe none }
   for I := 0 to High(LabelLists) do
     SetKeyLabels(I, LabelLists[I]);
   FNextKey := Length(FToc);
@@ -4674,9 +4936,11 @@ var
   L: TMbLabelArray;
   I: Integer;
 begin
+  { the head of the file }
   S := 'BABYL OPTIONS:' + LineSep + 'Version: 5' + LineSep;
   L := GetLabels;
   for I := 0 to High(L) do
+    { labels that were read from a file cannot be written, as in Python }
     if L[I].IsBytes then
       raise BytesLabelEncodeErr;
   S := S + 'Labels:';
@@ -4686,17 +4950,20 @@ begin
       S := S + ',';
     S := S + L[I].Text;
   end;
+  { the first message follows after this sign }
   S := S + LineSep + #31;
   StreamWrite(F, S);
 end;
 
 procedure TBabylMailbox.PreMessageHook(F: TStream);
 begin
+  { this sign begins a message }
   StreamWrite(F, #12 + LineSep);
 end;
 
 procedure TBabylMailbox.PostMessageHook(F: TStream);
 begin
+  { this sign ends it }
   StreamWrite(F, LineSep + #31);
 end;
 
@@ -4716,8 +4983,10 @@ begin
   if (Src.Kind = mskMessage) and (Src.Msg is TBabylMessage) then
   begin
     L := TBabylMessage(Src.Msg).GetLabels;
+    { 1 means that the short headers were made }
     StreamWrite(FFile, '1');
     for I := 0 to High(L) do
+      { first the labels with a meaning, then the others }
       if IsBabylSpecial(L[I]) then
         StreamWrite(FFile, ', ' + L[I].Text);
     StreamWrite(FFile, ',,');
@@ -4735,6 +5004,7 @@ begin
   case Src.Kind of
     mskMessage:
       begin
+        { in one piece, then line by line }
         Orig := Src.Msg.Flatten(False, False);
         Lines := SplitKeepNL(Orig);
         K := 0;
@@ -4742,10 +5012,12 @@ begin
         begin
           if K <= High(Lines) then
             Line := Lines[K]
+          { an empty line stands for the end }
           else
             Line := '';
           Inc(K);
           StreamWrite(FFile, ReplaceAll(Line, #10, LineSep));
+          { the headers end with the empty line }
           if (Line = #10) or (Line = '') then
             Break;
         end;
@@ -4763,6 +5035,7 @@ begin
         end
         else
         begin
+          { here the short headers are the same as the full ones }
           I := 0;
           while True do
           begin
@@ -4776,6 +5049,7 @@ begin
               Break;
           end;
         end;
+        { the rest is the text }
         while K <= High(Lines) do
         begin
           StreamWrite(FFile, ReplaceAll(Lines[K], #10, LineSep));
@@ -4788,9 +5062,11 @@ begin
           Msg := StringToBytes(Src.Data)
         else
           Msg := Src.Data;
+        { the empty line after the headers }
         BodyStart := Pos(#10#10, Msg);
         if BodyStart > 0 then
         begin
+          { the headers with the empty line }
           HeadPart := Copy(Msg, 1, BodyStart + 1);
           StreamWrite(FFile, ReplaceAll(HeadPart, #10, LineSep));
           StreamWrite(FFile, MbEOOH + LineSep);
@@ -4799,6 +5075,7 @@ begin
             #10, LineSep));
         end
         else
+        { no headers at all }
         begin
           StreamWrite(FFile, MbEOOH + LineSep + LineSep);
           StreamWrite(FFile, ReplaceAll(Msg, #10, LineSep));
@@ -4806,6 +5083,7 @@ begin
       end;
     mskStream:
       begin
+        { the headers are read twice }
         OrigPos := Src.Stream.Position;
         FirstPass := True;
         while True do
@@ -4816,11 +5094,13 @@ begin
           else if EndsWithStr(Line, #13) then
             Line := Copy(Line, 1, Length(Line) - 1) + #10;
           StreamWrite(FFile, ReplaceAll(Line, #10, LineSep));
+          { the end of the headers }
           if (Line = #10) or (Line = '') then
           begin
             if FirstPass then
             begin
               FirstPass := False;
+              { now once more, as the short headers }
               StreamWrite(FFile, MbEOOH + LineSep);
               Src.Stream.Position := OrigPos;
             end
@@ -4833,6 +5113,7 @@ begin
           Line := StreamReadLine(Src.Stream);
           if Line = '' then
             Break;
+          { all kinds of line ends become the one of the system }
           if EndsWithStr(Line, #13#10) then
             Line := Copy(Line, 1, Length(Line) - 2) + LineSep
           else if EndsWithStr(Line, #13) then
@@ -4858,7 +5139,9 @@ begin
   begin
     if CreateIfMissing then
     begin
+      { only the owner may enter }
       OsMkdir(FPath, $1C0);
+      { this file holds the names of the groups }
       OsCloseOpen(JoinPath(FPath, '.mh_sequences'),
         O_CREAT or O_EXCL or O_WRONLY, $180);
     end
@@ -4884,11 +5167,13 @@ var
   I: Integer;
 begin
   K := Keys;
+  { the file names are numbers, starting with 1 }
   if Length(K) = 0 then
     NewKey := 1
   else
   begin
     NewKey := K[0];
+    { one more than the biggest }
     for I := 1 to High(K) do
       if K[I] > NewKey then
         NewKey := K[I];
@@ -4907,10 +5192,12 @@ begin
         if FLocked then
           UnlockFile(F);
         F.SyncClose;
+        { so that it is not closed twice }
         Closed := True;
         OsRemove(NewPath);
         raise;
       end;
+      { the message knows the groups it belongs to }
       if (Src.Kind = mskMessage) and (Src.Msg is TMHMessage) then
         DumpSequences(TMHMessage(Src.Msg), NewKey);
     finally
@@ -4932,6 +5219,7 @@ var
 begin
   P := JoinPath(FPath, IntToPyStr(Key));
   try
+    { opened first, as Python does, to find a missing one }
     F := OsOpen(P, O_RDWR, $1B6);
   except
     on E: EMailboxOSError do
@@ -4963,6 +5251,7 @@ begin
     if FLocked then
       LockFile(F);
     try
+      { empty it, as the new text can be shorter }
       OsCloseOpen(P, O_WRONLY or O_TRUNC, $1B6);
       DumpMessage(Src, F);
       if (Src.Kind = mskMessage) and (Src.Msg is TMHMessage) then
@@ -4986,11 +5275,13 @@ var
 begin
   P := JoinPath(FPath, IntToPyStr(Key));
   try
+    { to lock it, it must be open for writing }
     if FLocked then
       F := OsOpen(P, O_RDWR, $1B6)
     else
       F := OsOpen(P, O_RDONLY, $1B6);
   except
+    { no such file means no such message }
     on E: EMailboxOSError do
       if E.Errno = 2 then
         raise NoKeyErr(Key)
@@ -5010,6 +5301,7 @@ begin
     F.Free;
   end;
   try
+    { the groups are kept in a file of their own }
     Seqs := GetSequences;
   except
     Result.Free;
@@ -5104,11 +5396,13 @@ begin
   Result := nil;
   Names := OsListDir(FPath);
   for I := 0 to High(Names) do
+    { other files are no messages }
     if IsAllDigits(Names[I]) and PyIntParse(Names[I], V) then
     begin
       SetLength(Result, Length(Result) + 1);
       Result[High(Result)] := V;
     end;
+  { sort by insertion }
   for I := 1 to High(Result) do
   begin
     T := Result[I];
@@ -5136,6 +5430,7 @@ procedure TMHMailbox.Lock;
 begin
   if not FLocked then
   begin
+    { the lock is on the file with the groups }
     FSeqFile := OsOpen(JoinPath(FPath, '.mh_sequences'), O_RDWR, $1B6);
     LockFile(TFdStream(FSeqFile));
     FLocked := True;
@@ -5154,6 +5449,7 @@ begin
 end;
 
 procedure TMHMailbox.Flush;
+{ all is written at once, so there is nothing to do }
 begin
 end;
 
@@ -5192,6 +5488,7 @@ var
 begin
   P := JoinPath(FPath, Folder);
   Entries := OsListDir(P);
+  { the file with the groups does not count }
   if (Length(Entries) = 1) and (Entries[0] = '.mh_sequences') then
     OsRemove(JoinPath(P, '.mh_sequences'))
   else if Length(Entries) = 0 then
@@ -5212,6 +5509,7 @@ begin
   finally
     F.Free;
   end;
+  { as in Python, only plain letters are allowed }
   CheckAsciiDecode(Result);
 end;
 
@@ -5278,11 +5576,13 @@ begin
   { universal newlines }
   Text := ReplaceAll(ReplaceAll(Text, #13#10, #10), #13, #10);
   AllKeys := Keys;
+  { one group on each line }
   Lines := SplitKeepNL(Text);
   for I := 0 to High(Lines) do
   begin
     Line := Lines[I];
     Colon := Line.Split([':']);
+    { a name, a colon and the numbers }
     Ok := Length(Colon) = 2;
     KeySet := nil;
     if Ok then
@@ -5293,6 +5593,7 @@ begin
       for J := 0 to High(Specs) do
       begin
         Spec := Specs[J];
+        { a single number }
         if IsAllDigits(Spec) then
         begin
           if not PyIntParse(Spec, V) then
@@ -5304,6 +5605,7 @@ begin
         end
         else
         begin
+          { else two numbers with a dash, for all in between }
           Idx := Pos('-', Spec);
           A := Copy(Spec, 1, Idx - 1);
           B := Copy(Spec, Idx + 1, MaxInt);
@@ -5322,6 +5624,7 @@ begin
         end;
       end;
     end;
+    { one bad line makes the whole file bad }
     if not Ok then
       raise EFormatError.CreatePy('FormatError',
         'Invalid sequence specification: ' + PyRStrip(Line));
@@ -5339,6 +5642,7 @@ begin
     end;
     Specs := nil;
     Idx := FindName(Result, Name);
+    { a second line with this name replaces the first one }
     if Idx < 0 then
     begin
       SetLength(Result, Length(Result) + 1);
@@ -5346,12 +5650,14 @@ begin
       Result[Idx].Name := Name;
     end;
     Result[Idx].Keys := nil;
+    { leave out the messages that are gone }
     for J := 0 to High(KeySet) do
       if SetHas(AllKeys, KeySet[J]) then
       begin
         SetLength(Result[Idx].Keys, Length(Result[Idx].Keys) + 1);
         Result[Idx].Keys[High(Result[Idx].Keys)] := KeySet[J];
       end;
+    { an empty group is not shown }
     if Length(Result[Idx].Keys) = 0 then
       Delete(Result, Idx, 1);
   end;
@@ -5369,6 +5675,7 @@ begin
   P := JoinPath(FPath, '.mh_sequences');
   F := OsOpen(P, O_RDWR, $1B6);
   try
+    { empty it, as the new text can be shorter }
     OsCloseOpen(P, O_WRONLY or O_TRUNC, $1B6);
     S := '';
     for I := 0 to High(Sequences) do
@@ -5390,6 +5697,7 @@ begin
           Keys2[High(Keys2)] := Sequences[I].Keys[J];
         end;
       end;
+      { sort by insertion }
       for J := 1 to High(Keys2) do
       begin
         T := Keys2[J];
@@ -5406,14 +5714,17 @@ begin
       Completing := False;
       for J := 0 to High(Keys2) do
       begin
+        { follows directly, so it becomes part of a row }
         if HavePrev and (Keys2[J] - 1 = Prev) then
         begin
           if not Completing then
           begin
             Completing := True;
+            { the end of the row is written when it is known }
             S := S + '-';
           end;
         end
+        { the row ends with the number before }
         else if Completing then
         begin
           Completing := False;
@@ -5424,6 +5735,7 @@ begin
         Prev := Keys2[J];
         HavePrev := True;
       end;
+      { a row was still open }
       if Completing then
         S := S + IntToPyStr(Prev) + LineSep
       else
@@ -5452,6 +5764,7 @@ begin
   for I := 0 to High(K) do
   begin
     Key := K[I];
+    { there is a gap in front of this one }
     if Key - 1 <> Prev then
     begin
       SetLength(Changes, Length(Changes) + 1);
@@ -5460,10 +5773,12 @@ begin
       Src := JoinPath(FPath, IntToPyStr(Key));
       Dst := JoinPath(FPath, IntToPyStr(Prev + 1));
       try
+        { a link fails when the name exists, so nothing is lost }
         OsLink(Src, Dst);
         OsRemove(Src);
       except
         on E: EMailboxOSError do
+          { no links here, so rename instead }
           if (E.Errno = 1) or (E.Errno = 13) then
             OsRename(Src, Dst)
           else
@@ -5472,11 +5787,13 @@ begin
     end;
     Inc(Prev);
   end;
+  { the groups are still right }
   if Length(Changes) = 0 then
     Exit;
   for I := 0 to High(Seqs) do
     for C := 0 to High(Changes) do
       for J := 0 to High(Seqs[I].Keys) do
+        { the new number in all groups }
         if Seqs[I].Keys[J] = Changes[C].Old then
         begin
           Seqs[I].Keys[J] := Changes[C].New;
@@ -5496,12 +5813,14 @@ begin
   All := GetSequences;
   for I := 0 to High(All) do
   begin
+    { the message belongs to this group }
     if StrArrayHas(Pending, All[I].Name) then
     begin
       SetLength(All[I].Keys, Length(All[I].Keys) + 1);
       All[I].Keys[High(All[I].Keys)] := Key;
     end
     else
+      { it does not, so take it out }
       for J := 0 to High(All[I].Keys) do
         if All[I].Keys[J] = Key then
         begin
@@ -5518,6 +5837,7 @@ begin
         Found := True;
         Break;
       end;
+    { a group that is new }
     if not Found then
     begin
       SetLength(All, Length(All) + 1);
@@ -5534,6 +5854,7 @@ end;
 { ------------------------------------------------------------------ }
 
 var
+  { makes the names different within one second }
   MaildirCount: Int64 = 1;
 
 constructor TMaildir.Create(const APath: string; Factory: TMailboxFactory;
@@ -5547,6 +5868,7 @@ begin
   begin
     if CreateIfMissing then
     begin
+      { only the owner may enter }
       OsMkdir(FPath, $1C0);
       OsMkdir(FPathTmp, $1C0);
       OsMkdir(FPathNew, $1C0);
@@ -5559,6 +5881,7 @@ begin
   FTocMtimeCur := 0;
   FTocMtimeNew := 0;
   FLastRead := 0;
+  { the clocks of two machines can differ a bit }
   FSkewFactor := 0.1;
 end;
 
@@ -5590,6 +5913,7 @@ begin
   Result := S;
   if Sep = '' then
     Exit;
+  { from the end, to find the last one }
   for I := Length(S) - Length(Sep) + 1 downto 1 do
     if Copy(S, I, Length(Sep)) = Sep then
       Exit(Copy(S, I + Length(Sep), MaxInt));
@@ -5606,13 +5930,16 @@ var
 begin
   Now_ := TimeNow;
   Host := HostName;
+  { these two signs cannot be in the file name }
   Host := ReplaceAll(Host, '/', '\057');
   Host := ReplaceAll(Host, ':', '\072');
+  { seconds, millionths, process, count and machine }
   Uniq := Format('%d.M%dP%dQ%d.%s', [Trunc(Now_),
     Trunc((Now_ - FloorF(Now_)) * 1e6), OsGetPid, MaildirCount, Host]);
   P := JoinPath(FPathTmp, Uniq);
   if not OsStat(P, M, A, Mode, D, Err) then
   begin
+    { it should not exist, all other errors are real }
     if Err <> 2 then
       raise OsErr(Err, P);
     Inc(MaildirCount);
@@ -5622,6 +5949,7 @@ begin
       Exit;
     except
       on E: EMailboxOSError do
+        { someone made it in this moment }
         if E.Errno <> 17 then
           raise;
     end;
@@ -5638,6 +5966,7 @@ var
   I, J: Integer;
   PSub, Uniq: string;
 begin
+  { the time of a directory can be too coarse to trust it right away }
   if TimeNow - FLastRead > 2 + FSkewFactor then
   begin
     Refr := False;
@@ -5649,6 +5978,7 @@ begin
     if MT > FTocMtimeNew then
       Refr := True;
     FTocMtimeNew := MT;
+    { nothing has changed in both }
     if not Refr then
       Exit;
   end;
@@ -5665,14 +5995,17 @@ begin
     Entries := OsListDir(PSub);
     for J := 0 to High(Entries) do
     begin
+      { not a message }
       if OsIsDir(JoinPath(PSub, Entries[J])) then
         Continue;
+      { the key is the name without the marks }
       Uniq := SplitFirst(Entries[J], MaildirColon);
       if TocFind(Uniq) < 0 then
       begin
         SetLength(FToc, Length(FToc) + 1);
         FToc[High(FToc)].Key := Uniq;
       end;
+      { the one in new wins when it is in both }
       FToc[TocFind(Uniq)].SubPath := JoinPath(Sub[I], Entries[J]);
     end;
   end;
@@ -5684,10 +6017,12 @@ var
   I: Integer;
 begin
   I := TocFind(Key);
+  { the file may have been renamed by another program }
   if (I >= 0) and OsExists(JoinPath(FPath, FToc[I].SubPath)) then
     Exit(FToc[I].SubPath);
   Refresh;
   I := TocFind(Key);
+  { still missing, so it is gone }
   if I < 0 then
     raise KeyErr('No message with key: ' + Key);
   Result := FToc[I].SubPath;
@@ -5701,10 +6036,12 @@ begin
   Tmp := CreateTmp(TmpName);
   try
     try
+      { first write it whole into tmp }
       DumpMessage(Src, Tmp);
     except
       Tmp.Free;
       Tmp := nil;
+      { no half a message may stay }
       OsRemove(TmpName);
       raise;
     end;
@@ -5715,7 +6052,9 @@ begin
   if (Src.Kind = mskMessage) and (Src.Msg is TMaildirMessage) then
   begin
     Subdir := TMaildirMessage(Src.Msg).GetSubdir;
+    { the marks are part of the file name }
     Suffix := MaildirColon + TMaildirMessage(Src.Msg).GetInfo;
+    { without marks there is no colon either }
     if Suffix = MaildirColon then
       Suffix := '';
   end
@@ -5726,13 +6065,16 @@ begin
   end;
   Uniq := SplitFirst(BaseName(TmpName), MaildirColon);
   Dest := JoinPath(JoinPath(FPath, Subdir), Uniq + Suffix);
+  { the time of the file is the date of the message }
   if (Src.Kind = mskMessage) and (Src.Msg is TMaildirMessage) then
     OsSetMTime(TmpName, TMaildirMessage(Src.Msg).GetDate);
   try
     try
+      { a link fails when the name exists, so nothing is lost }
       OsLink(TmpName, Dest);
     except
       on E: EMailboxOSError do
+        { no links here, so rename instead }
         if (E.Errno = 1) or (E.Errno = 13) then
         begin
           OsRename(TmpName, Dest);
@@ -5743,6 +6085,7 @@ begin
     end;
     OsRemove(TmpName);
   except
+    { no half a message may stay }
     on E: EMailboxOSError do
     begin
       OsRemove(TmpName);
@@ -5784,6 +6127,7 @@ begin
     on EMailboxKeyError do
       ;
     on E: EMailboxOSError do
+      { it is fine when it was gone already }
       if E.Errno <> 2 then
         raise;
   end;
@@ -5795,12 +6139,15 @@ var
     NewPath: string;
 begin
   OldSub := Lookup(Key);
+  { add it as a new one, then give it the old name }
   TempKey := Add(Src);
   TempSub := Lookup(TempKey);
+  { a message of this kind brings its place and marks along }
   if (Src.Kind = mskMessage) and (Src.Msg is TMaildirMessage) then
     Dominant := TempSub
   else
     Dominant := OldSub;
+  { new or cur }
   Subdir := ExtractFileDir(Dominant);
   if Pos(MaildirColon, Dominant) > 0 then
     Suffix := MaildirColon + SplitLast(Dominant, MaildirColon)
@@ -5828,6 +6175,7 @@ begin
   Full := JoinPath(FPath, SubPath);
   F := OsOpen(Full, O_RDONLY, $1B6);
   try
+    { the program can bring its own way to make a message }
     if Assigned(FFactory) then
       Result := FFactory(F)
     else
@@ -5837,10 +6185,12 @@ begin
     F.Free;
   end;
   try
+    { only such a message can take the marks, as in Python }
     if not (Result is TMaildirMessage) then
       raise EMailboxAttributeError.CreatePy('AttributeError',
         '''' + Result.ClassName + ''' object has no attribute ' +
         '''set_subdir''');
+    { the place and the marks come from the file name }
     TMaildirMessage(Result).SetSubdir(ExtractFileDir(SubPath));
     Name := ExtractFileName(SubPath);
     if Pos(MaildirColon, Name) > 0 then
@@ -5960,6 +6310,7 @@ var
   Bad: Boolean;
 begin
   Bad := False;
+  { the others are still done, the error comes at the end }
   for I := 0 to High(Pairs) do
     try
       SetItemSrc(Pairs[I].Key, Pairs[I].Src);
@@ -5984,6 +6335,7 @@ begin
     try
       M := Item(K[I]);
     except
+      { it went away in the meantime }
       on EMailboxKeyError do
         Continue;
     end;
@@ -5999,6 +6351,7 @@ var
 begin
   Refresh;
   Result := nil;
+  { a copy, as Lookup can make the list anew }
   Snapshot := Copy(FToc);
   for I := 0 to High(Snapshot) do
   begin
@@ -6025,10 +6378,12 @@ begin
 end;
 
 procedure TMaildir.Flush;
+{ all is written at once, so there is nothing to do }
 begin
 end;
 
 procedure TMaildir.Lock;
+{ this kind needs no lock, as each message is a file }
 begin
 end;
 
@@ -6048,6 +6403,7 @@ begin
   Result := nil;
   Names := OsListDir(FPath);
   for I := 0 to High(Names) do
+    { a folder is a directory with a dot in front }
     if (Length(Names[I]) > 1) and (Names[I][1] = '.') and
       OsIsDir(JoinPath(FPath, Names[I])) then
       AppendStr(Result, Copy(Names[I], 2, MaxInt));
@@ -6066,6 +6422,7 @@ begin
   Result := TMaildir.Create(P, FFactory, True);
   try
     MF := JoinPath(P, 'maildirfolder');
+    { this empty file marks it as a folder }
     if not OsExists(MF) then
       OsCloseOpen(MF, O_CREAT or O_WRONLY, $1B6);
   except
@@ -6102,16 +6459,19 @@ var
   I: Integer;
 begin
   P := JoinPath(FPath, '.' + Folder);
+  { it must have no messages }
   Entries := OsListDir(JoinPath(P, 'new'));
   More := OsListDir(JoinPath(P, 'cur'));
   for I := 0 to High(More) do
     AppendStr(Entries, More[I]);
   for I := 0 to High(Entries) do
+    { names with a dot are no messages }
     if (Length(Entries[I]) < 1) or (Entries[I][1] <> '.') then
       raise ENotEmptyError.CreatePy('NotEmptyError',
         'Folder contains message(s): ' + Folder);
   Entries := OsListDir(P);
   for I := 0 to High(Entries) do
+    { and no folders inside }
     if (Entries[I] <> 'new') and (Entries[I] <> 'cur') and
       (Entries[I] <> 'tmp') and OsIsDir(JoinPath(P, Entries[I])) then
       raise ENotEmptyError.CreatePy('NotEmptyError',
@@ -6133,6 +6493,7 @@ begin
   for I := 0 to High(Names) do
   begin
     P := JoinPath(FPathTmp, Names[I]);
+    { 36 hours, as this kind of mailbox asks for }
     if Now_ - OsGetATime(P) > 129600 then
       OsRemove(P);
   end;
