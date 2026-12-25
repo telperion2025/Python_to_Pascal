@@ -4334,7 +4334,8 @@ begin
       end;
       if Ret = 4 then
         Break;
-      if Ret <> 1 then
+      { 3 (BZ_FINISH_OK): more output is waiting for the next call }
+      if Ret <> 3 then
         BzRaiseForRet(Ret);
     until False;
   finally
