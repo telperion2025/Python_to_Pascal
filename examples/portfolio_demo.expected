@@ -9,11 +9,11 @@ bar              value        cash  returns  longs  shorts     net  gross
 
 the first trades
 bar         asset    amount   price  commission  order
-2021-07-07  SHARE01   609.0   27.67      0.4568      1
-2021-07-07  SHARE03   508.0   49.34      0.3810      2
-2021-07-07  SHARE09  -296.0   84.10      0.2220      6
-2021-07-07  SHARE10  -202.0  102.98      0.1515      5
-2021-07-07  SHARE13   151.0  164.45      0.1132      3
+2021-07-07  SHARE01   609.0   27.67        0.46      1
+2021-07-07  SHARE03   508.0   49.34        0.38      2
+2021-07-07  SHARE09  -296.0   84.10        0.22      6
+2021-07-07  SHARE10  -202.0  102.98        0.15      5
+2021-07-07  SHARE13   151.0  164.45        0.11      3
 
 mean return by quantile of the factor
 quantile         5  5_error        21  21_error

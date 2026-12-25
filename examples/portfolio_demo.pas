@@ -169,7 +169,7 @@ begin
     'date'), 4), 3));
   WriteLn('the first trades');
   WriteLn(Rounded(Tables.TableHead(TablesPortfolio.TableFills(R, Dates,
-    'date'), 5), 4));
+    'date'), 5), 2));
 
   { get_clean_factor_and_forward_returns(factor, prices, periods=(5, 21)) }
   Data := FactorAnalysis.CleanFactor(Factor, Market.Close, [5, 21],
