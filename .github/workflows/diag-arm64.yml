@@ -15,58 +15,8 @@ jobs:
       - name: Build
         run: |
           mkdir -p /tmp/o /tmp/st
-          python3 - <<'P'
-          f = 'units/fpc/SocketX/SocketX.pas'
-          t = open(f).read()
-          a = "  E := c_getaddrinfo(Host, OptPtr(Service), @Hints, Res);\n  if E <> 0 then\n"
-          assert t.count(a) == 1
-          t = t.replace(a, "  WriteStr(Before, 'len=', Length(Service), ' text=', PAnsiChar(Service), ' at=', HexStr(Pointer(Service)));\n"
-            "  E := c_getaddrinfo(Host, OptPtr(Service), @Hints, Res);\n"
-            "  if (E = 0) and (Res^.Addr^.InPort = 0) then\n  begin\n"
-            "    WriteLn(StdErr, 'DIAG before ', Before);\n"
-            "    WriteLn(StdErr, 'DIAG after len=', Length(Service), ' text=', PAnsiChar(Service), ' fam=', Res^.Family, ' addrlen=', Res^.AddrLen, ' raw=', HexStr(PQWord(Res^.Addr)^, 16));\n"
-            "    E := c_getaddrinfo(Host, OptPtr(Service), @Hints, Res);\n"
-            "    WriteLn(StdErr, 'DIAG again raw=', HexStr(PQWord(Res^.Addr)^, 16));\n"
-            "  end;\n  if E <> 0 then\n")
-          a = "  S: TStorage;\n  E, N: Integer;\nbegin\n  Result := nil;\n  if Pos(#0, Service)"
-          assert t.count(a) == 1
-          t = t.replace(a, a.replace("E, N: Integer;\n", "E, N: Integer;\n  Before: ShortString;\n"))
-          open(f, 'w').write(t)
-          f = 'examples/automation_demo.pas'
-          t = open(f).read()
-          a = "  Port := Server.Start('127.0.0.1', 0);\n"
-          assert a in t
-          t = t.replace(a, a + "  WriteLn(StdErr, 'DIAG listening on ', Port);\n")
-          open(f, 'w').write(t)
-          P
           fpc -gl -O2 -B "-Fuunits/fpc/*/" "-Fuunits/extras/*/" -FU/tmp/o -o/tmp/o/demo examples/automation_demo.pas > /tmp/o/log 2>&1 || { grep -E "Error|Fatal" /tmp/o/log; exit 1; }
-      - name: The same lookup in C, two threads in a new process
-        run: |
-          cat > /tmp/two.c <<'C'
-          #include <stdio.h>
-          #include <string.h>
-          #include <netdb.h>
-          #include <pthread.h>
-          #include <netinet/in.h>
-          static void *one(void *arg) {
-            struct addrinfo h, *r = 0;
-            memset(&h, 0, sizeof h); h.ai_socktype = SOCK_STREAM;
-            char port[] = "46405", host[] = "127.0.0.1";
-            int e = getaddrinfo(host, port, &h, &r);
-            if (e || ntohs(((struct sockaddr_in *)r->ai_addr)->sin_port) != 46405)
-              printf("C lookup wrong: e=%d port=%d\n", e, e ? 0 : ntohs(((struct sockaddr_in *)r->ai_addr)->sin_port));
-            return 0;
-          }
-          int main(void) {
-            pthread_t a, b;
-            pthread_create(&a, 0, one, 0); pthread_create(&b, 0, one, 0);
-            pthread_join(a, 0); pthread_join(b, 0);
-            return 0;
-          }
-          C
-          gcc -O2 -pthread /tmp/two.c -o /tmp/two
-          seq 60000 | timeout 60 xargs -P 4 -I{} sh -c '/tmp/two; echo ran' | sort | uniq -c || true
       - name: The demo, many times
         run: |
-          seq 100000 | timeout 120 xargs -P 4 -I{} sh -c 'timeout 40 /tmp/o/demo > /tmp/st/{}.out 2>/tmp/st/{}.err; cmp -s /tmp/st/{}.out examples/automation_demo.expected && rm /tmp/st/{}.* && echo OK || { echo BAD {}; cat /tmp/st/{}.err; diff /tmp/st/{}.out examples/automation_demo.expected | grep "^<" | head -4; }' > /tmp/res || true
+          seq 100000 | timeout 400 xargs -P 4 -I{} sh -c 'timeout 40 /tmp/o/demo > /tmp/st/{}.out 2>/tmp/st/{}.err; cmp -s /tmp/st/{}.out examples/automation_demo.expected && rm /tmp/st/{}.* && echo OK || { echo BAD {}; cat /tmp/st/{}.err; diff /tmp/st/{}.out examples/automation_demo.expected | grep "^<" | head -4; }' > /tmp/res || true
           grep -c OK /tmp/res; grep -v OK /tmp/res | head -80
