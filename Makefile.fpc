@@ -2,6 +2,7 @@
 # Build: FPCDIR=<fpc lib dir> fpcmake && make
 [target]
 units=units/fpc/Abc/Abc \
+    units/fpc/Algorithms/Algorithms \
     units/fpc/ArgParse/ArgParse \
     units/fpc/ArrayX/ArrayX \
     units/fpc/Ast/Ast \
@@ -40,6 +41,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/EmailAddr/EmailAddr \
     units/fpc/Encodings/Encodings \
     units/fpc/Enum/Enum \
+    units/fpc/EventSourcing/EventSourcing \
     units/fpc/Expat/Expat \
     units/fpc/FileCmp/FileCmp \
     units/fpc/FileInput/FileInput \
@@ -101,6 +103,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Nntplib/Nntplib \
     units/fpc/NtUrl2Path/NtUrl2Path \
     units/fpc/Numbers/Numbers \
+    units/fpc/Observables/Observables \
     units/fpc/OnnxRuntime/OnnxRuntime \
     units/fpc/Os/Os \
     units/fpc/OsPath/OsPath \
@@ -128,6 +131,7 @@ units=units/fpc/Abc/Abc \
     units/fpc/Re/ReTables \
     units/fpc/Re/ReVM \
     units/fpc/ReprLib/ReprLib \
+    units/fpc/Resilience/Resilience \
     units/fpc/Sax/Sax \
     units/fpc/Sched/Sched \
     units/fpc/Secrets/Secrets \
@@ -201,10 +205,12 @@ units=units/fpc/Abc/Abc \
     units/fpc/ZipFileX/ZipFileX \
     units/fpc/ZipImport/ZipImport \
     units/fpc/ZoneInfo/ZoneInfo \
+    units/extras/FakerX/FakerX \
     units/extras/ImageX/ImageX \
     units/extras/LisaLook/LisaLook \
     units/extras/MarkdownX/MarkdownX \
     units/extras/PlotX/PlotX \
+    units/extras/RedisX/RedisX \
     units/extras/RequestsX/RequestsX \
     units/extras/TerminalX/TerminalX \
     units/extras/TorchX/TorchX \
@@ -213,6 +219,7 @@ units=units/fpc/Abc/Abc \
 
 [compiler]
 options=-Fu./units/fpc/Abc \
+    -Fu./units/fpc/Algorithms \
     -Fu./units/fpc/ArgParse \
     -Fu./units/fpc/ArrayX \
     -Fu./units/fpc/Ast \
@@ -247,6 +254,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/EmailAddr \
     -Fu./units/fpc/Encodings \
     -Fu./units/fpc/Enum \
+    -Fu./units/fpc/EventSourcing \
     -Fu./units/fpc/Expat \
     -Fu./units/fpc/FileCmp \
     -Fu./units/fpc/FileInput \
@@ -300,6 +308,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Nntplib \
     -Fu./units/fpc/NtUrl2Path \
     -Fu./units/fpc/Numbers \
+    -Fu./units/fpc/Observables \
     -Fu./units/fpc/OnnxRuntime \
     -Fu./units/fpc/Os \
     -Fu./units/fpc/OsPath \
@@ -322,6 +331,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/RandomX \
     -Fu./units/fpc/Re \
     -Fu./units/fpc/ReprLib \
+    -Fu./units/fpc/Resilience \
     -Fu./units/fpc/Sax \
     -Fu./units/fpc/Sched \
     -Fu./units/fpc/Secrets \
@@ -374,10 +384,12 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ZipFileX \
     -Fu./units/fpc/ZipImport \
     -Fu./units/fpc/ZoneInfo \
+    -Fu./units/extras/FakerX \
     -Fu./units/extras/ImageX \
     -Fu./units/extras/LisaLook \
     -Fu./units/extras/MarkdownX \
     -Fu./units/extras/PlotX \
+    -Fu./units/extras/RedisX \
     -Fu./units/extras/RequestsX \
     -Fu./units/extras/TerminalX \
     -Fu./units/extras/TorchX \
