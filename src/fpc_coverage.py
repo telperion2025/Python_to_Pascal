@@ -253,6 +253,7 @@ SUPPORT_UNITS = [
     ("NetFlow", "usable", "NetFlow v1, v5 and v9, IPFIX and sFlow v5: decoders, collectors, totals"),
     ("Nmap", "usable", "runs nmap and reads its XML in the shape of python-nmap; TCP port check without it"),
     ("Graphviz", "usable", "graphs in the DOT language and the dot program run on them, port of graphviz 0.21"),
+    ("Neighbors", "usable", "nearest rows: search, regression, classes, outliers, filling gaps"),
     ("OnnxRuntime", "experimental", "binding to ONNX Runtime 1.20 C API; 17 checks"),
     ("MachineX", "experimental", "simulated MicroPython machine HAL"),
     ("HarnessX", "experimental", "telnet harness session layer"),
