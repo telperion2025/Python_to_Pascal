@@ -157,6 +157,11 @@ begin
     Skip := (Fields[0] <> 'C') and (Fields[0] <> 'xx_YY.nope') or
       (Pos('|-L|', Case_) > 0) and (Pos('Error: ', Expected) <> 1) and
       (Pos('exit: ', Expected) <> 1);
+    {$IFDEF WINDOWS}
+    { Windows takes any short name for a language }
+    if Pos('|-L|xx|', Case_) > 0 then
+      Continue;
+    {$ENDIF}
     if Compiled or not Skip then
       CheckStr(Expected, RunCase(Fields), Case_);
   end;

@@ -121,6 +121,33 @@ begin
     Result := 'None';
 end;
 
+{$IFDEF WINDOWS}
+{ the jars write in the encoding of the locale, as in Python, and that is not
+  UTF-8 on Windows }
+procedure WriteFile(const Path, Data: string);
+var
+  F: TTextIOWrapper;
+begin
+  F := PyIO.OpenText(Path, 'w');
+  try
+    F.Write(Data);
+  finally
+    F.Free;
+  end;
+end;
+
+function ReadFile(const Path: string): string;
+var
+  F: TTextIOWrapper;
+begin
+  F := PyIO.OpenText(Path);
+  try
+    Result := F.Read;
+  finally
+    F.Free;
+  end;
+end;
+{$ELSE}
 procedure WriteFile(const Path, Data: string);
 var
   F: TFileStream;
@@ -147,9 +174,8 @@ begin
   finally
     F.Free;
   end;
-  { text files have CR LF on Windows }
-  Result := StringReplace(Result, LineEnding, #10, [rfReplaceAll]);
 end;
+{$ENDIF}
 
 type
   TRunner = class

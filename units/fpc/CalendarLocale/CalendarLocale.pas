@@ -126,6 +126,9 @@ begin
   Time.WDay := WDay;
   N := c_wcsftime(@Buffer[0], Length(Buffer), PWideChar(F), Time);
   Result := UTF8Encode(Copy(UnicodeString(PWideChar(@Buffer[0])), 1, N));
+  { the bytes are UTF-8 as in all strings of the library, and are not to be
+    converted to the code page of Windows }
+  SetCodePage(RawByteString(Result), DefaultSystemCodePage, False);
 end;
 {$ENDIF}
 
