@@ -9,7 +9,8 @@ program test_NeuralNets;
 
 uses
   SysUtils, Math, PyTypes, TestKit, Json, NumpyRandom, NeuralNets,
-  NeuralLayers, NeuralRecurrent, NeuralAttention, NeuralTraining;
+  NeuralLayers, NeuralRecurrent, NeuralAttention, NeuralTraining,
+  NeuralSeries;
 
 {$I neuralnets_goldens.inc}
 
@@ -538,6 +539,8 @@ begin
       NeuralAttention.CausalMask(G, 5))], [Q, V], Decoder);
     Decoder.Free;
   end;
+  Q := Given([2, 3, 5], 11);
+  Judge('op sparsemax', [NeuralAttention.Sparsemax(G, Q)], [Q]);
   Places := TPositionalEncoding.Create(4, 50);
   Y := Places.Forward(G, G.Zeros([1, 10, 4]));
   TestKit.CheckNear(Sin(9.0), Y.Data[36], 'position 9, sine', 1e-14);
@@ -734,6 +737,263 @@ begin
   Net.Free;
 end;
 
+{ ---- Series ---- }
+
+{ The data of panel in the Python script }
+function Panel: TSeriesData;
+var
+  S, I: Integer;
+  V: TDoubleArray;
+begin
+  Result := TSeriesData.Create(8, 3);
+  Result.Scaling := wsStandard;
+  for S := 0 to 1 do
+  begin
+    V := Series(20, 41 + S);
+    for I := 0 to High(V) do
+      V[I] := V[I] * 10 + 30;
+    Result.AddSeries(V);
+    Result.AddPast(S, Series(20, 51 + S));
+    Result.AddKnown(S, Series(20, 61 + S));
+    Result.AddKnown(S, Series(20, 71 + S));
+    Result.SetStatic(S, [S + 0.5]);
+    Result.SetCodes(S, [1 + 3 * S]);
+  end;
+end;
+
+procedure RunForecaster(const Name: string; Data: TSeriesData; Net:
+  TForecaster);
+var
+  Chosen: TSeriesWindows;
+begin
+  Prepare(Name, Net);
+  Chosen := nil;
+  SetLength(Chosen, 2);
+  Chosen[0].Series := 0;
+  Chosen[0].Start := 1;
+  Chosen[1].Series := 1;
+  Chosen[1].Start := 5;
+  Judge(Name, [Net.Forward(G, Data.Batch(G, Chosen))], [], Net);
+  Net.Free;
+end;
+
+procedure TestForecasters;
+var
+  Data: TSeriesData;
+  Point, Quantiles: TLoss;
+  Options: TSequenceOptions;
+begin
+  Data := Panel;
+  Point := TPointLoss.Create(plMse);
+  Quantiles := TQuantileLoss.Create([0.1, 0.5, 0.9]);
+  Options := NeuralSeries.NewSequenceOptions;
+  Options.Hidden := 4;
+  Options.Layers := 2;
+  RunForecaster('sequence last', Data, TSequenceForecaster.Create(Data,
+    Point, Options));
+  Options.Head := hdAll;
+  RunForecaster('sequence all', Data, TSequenceForecaster.Create(Data,
+    Quantiles, Options));
+  Options.Head := hdRecurrent;
+  RunForecaster('sequence recurrent', Data, TSequenceForecaster.Create(Data,
+    Point, Options));
+  Options.Bidirectional := True;
+  Options.Attention := True;
+  Options.Scoring := scAdditive;
+  RunForecaster('sequence attention', Data, TSequenceForecaster.Create(Data,
+    Quantiles, Options));
+  RunForecaster('sequence transformer', Data, TTransformerForecaster.Create(
+    Data, Point, 6, 2, 2, 2, 0.0, ukRelu, 7));
+  Point.Free;
+  Quantiles.Free;
+  Data.Free;
+end;
+
+procedure TestWindows;
+var
+  Data: TSeriesData;
+  Chosen: TSeriesWindows;
+  Batch: TSeriesBatch;
+  Weights: TDoubleArray;
+  Groups: TIntArray;
+  Form: TSeriesShape;
+  Rows: TDoubleRows;
+  Sums: array[0..2] of Double;
+  I: Integer;
+  Failed: Boolean;
+begin
+  Data := TSeriesData.Create(4, 2);
+  Data.AddSeries(Series(10, 1));
+  Data.AddSeries(Series(17, 2));
+  Data.AddSeries(Series(30, 3));
+  Data.AddSeries(Series(20, 4));
+  TestKit.CheckInt(5 + 12 + 25 + 15, Length(Data.Windows), 'all windows');
+  TestKit.CheckInt(2 + 9 + 22 + 12, Length(Data.Windows(3)),
+    'windows to learn from');
+  Chosen := Data.Windows(3, True);
+  TestKit.CheckInt(8, Length(Chosen), 'windows for a test');
+  TestKit.CheckInt(3, Chosen[0].Start, 'the first of them');
+  TestKit.CheckInt(3 + 6 + 13 + 8, Length(Data.Windows(0, False, 2)),
+    'every second window');
+  { pandas.cut([10, 17, 30, 20], 3): borders at 16.67 and 23.33 }
+  Groups := Data.LengthGroups(3);
+  TestKit.CheckInt(0, Groups[0], 'length group of 10');
+  TestKit.CheckInt(1, Groups[1], 'length group of 17');
+  TestKit.CheckInt(2, Groups[2], 'length group of 30');
+  TestKit.CheckInt(1, Groups[3], 'length group of 20');
+  Chosen := Data.Windows;
+  Weights := Data.BalancedWeights(Chosen, Groups);
+  Sums[0] := 0.0; Sums[1] := 0.0; Sums[2] := 0.0;
+  for I := 0 to High(Chosen) do
+    Sums[Groups[Chosen[I].Series]] := Sums[Groups[Chosen[I].Series]] +
+      Weights[I];
+  for I := 0 to 2 do
+    TestKit.CheckNear(1.0, Sums[I], 'each group weighs the same', 1e-12);
+  Data.Free;
+
+  { scaling, and series side by side }
+  Data := TSeriesData.Create(4, 1, True);
+  Data.AddSeries(TDoubleArray.Create(1, 2, 3, 6, 9));
+  Data.AddSeries(TDoubleArray.Create(5, 5, 5, 5, 7));
+  Form := Data.Shape;
+  TestKit.CheckInt(2, Form.Channels, 'two channels');
+  Data.Scaling := wsRobust;
+  Batch := Data.Batch(G, Data.Windows);
+  TestKit.CheckStr('[1, 4, 2]', Batch.History.ShapeText, 'side by side');
+  TestKit.CheckNear(2.5, Batch.Centre[0], 'median', 0.0);
+  TestKit.CheckNear(1.0, Batch.Spread[0], 'median distance', 0.0);
+  TestKit.CheckNear(1.0, Batch.Spread[1], 'a constant past', 0.0);
+  TestKit.CheckNear(3.5, Batch.History.Data[6], 'scaled value', 0.0);
+  TestKit.CheckNear(2.0, Batch.Target.Data[1], 'scaled target', 0.0);
+  Data.Scaling := wsMinMax;
+  Batch := Data.Batch(G, Data.Windows);
+  TestKit.CheckNear(0.4, Batch.History.Data[4], 'least and largest', 1e-15);
+  Data.Scaling := wsMean;
+  Batch := Data.Batch(G, Data.Windows);
+  TestKit.CheckNear(3.0, Batch.Target.Data[0], 'mean distance', 1e-15);
+  Rows := NeuralSeries.Targets(Data, Data.Windows);
+  TestKit.CheckNear(7.0, Rows[0][1], 'Targets', 0.0);
+  Batch := Data.Batch(G, Data.LastWindows);
+  TestKit.Check(Batch.Target = nil, 'no target past the end');
+  Failed := False;
+  try
+    Data.AddSeries(Series(3, 1));
+  except
+    on ENeuralError do
+      Failed := True;
+  end;
+  TestKit.Check(Failed, 'another length');
+  G.Clear;
+  Data.Free;
+end;
+
+{ The mean distance of forecasts from the targets }
+function Away(const Rows, Truth: TDoubleRows): Double;
+var
+  B, I: Integer;
+begin
+  Result := 0.0;
+  for B := 0 to High(Rows) do
+    for I := 0 to High(Rows[B]) do
+      Result := Result + Abs(Rows[B][I] - Truth[B][I]) / Length(Rows) /
+        Length(Rows[B]);
+end;
+
+{ Three waves of period 12 that go up and down by 5, 10 and 15, with noise of
+  up to a quarter, a half and three quarters }
+procedure TestFit;
+var
+  Data: TSeriesData;
+  Loss, Spread: TLoss;
+  Options: TSequenceOptions;
+  Fitting: TFitOptions;
+  Report: TFitReport;
+  Net: TForecaster;
+  Train, Test: TSeriesWindows;
+  Truth, Low, High_: TDoubleRows;
+  Passes: specialize TArray<TDoubleRows>;
+  V: TDoubleArray;
+  S, I, Pass, Inside: Integer;
+begin
+  Data := TSeriesData.Create(12, 3);
+  Data.Scaling := wsStandard;
+  Data.AddScale := True;
+  V := nil;
+  SetLength(V, 80);
+  for S := 0 to 2 do
+  begin
+    for I := 0 to High(V) do
+      V[I] := (S + 1) * (20 + 5 * Sin(2 * Pi * (I + S) / 12) + Series(80, S +
+        5)[I] / 4);
+    Data.AddSeries(V);
+    Data.SetCodes(S, [S]);
+  end;
+  Train := Data.Windows(15);
+  Test := Data.Windows(15, True);
+  Truth := NeuralSeries.Targets(Data, Test);
+  Loss := TPointLoss.Create(plMse);
+  Options := NeuralSeries.NewSequenceOptions;
+  Options.Hidden := 12;
+  Options.Kind := rkGru;
+  Fitting := NeuralSeries.NewFitOptions;
+  Fitting.LearningRate := 0.01;
+  Fitting.Epochs := 12;
+  Fitting.MaxNorm := 1.0;
+  for Pass := 0 to 2 do
+  begin
+    NeuralLayers.ManualSeed(Pass);
+    if Pass < 2 then
+    begin
+      Options.Head := THead(2 * Pass);
+      Options.Attention := Pass = 1;
+      Options.TeacherForcing := 0.5;
+      Net := TSequenceForecaster.Create(Data, Loss, Options);
+    end
+    else
+      Net := TTransformerForecaster.Create(Data, Loss, 12, 2, 1, 2, 0.1,
+        ukGelu, 16);
+    Report := NeuralSeries.Fit(Net, Data, Train, Test, Fitting);
+    TestKit.CheckNear(MinValue(Report.Valid), NeuralSeries.LossOver(Net,
+      Data, Test), 'the best weights are back', 1e-12);
+    TestKit.Check(Away(NeuralSeries.ForecastPoints(Net, Data, Test), Truth)
+      < 1.0, Format('network %d learns the waves', [Pass]));
+    if Pass = 2 then
+    begin
+      Passes := NeuralSeries.ForecastWithDropout(Net, Data, Test, 3);
+      TestKit.Check((Passes[0][0][0] <> Passes[1][0][0]) and
+        (Passes[1][0][0] <> Passes[2][0][0]), 'dropout moves the forecast');
+    end;
+    Net.Free;
+  end;
+  Loss.Free;
+
+  { a distribution: most targets are between the outer quantiles }
+  Spread := TDistributionLoss.Create(dkNormal);
+  Options.Head := hdAll;
+  Options.Attention := False;
+  NeuralLayers.ManualSeed(9);
+  Net := TSequenceForecaster.Create(Data, Spread, Options);
+  Fitting.Weights := Data.BalancedWeights(Train, TIntArray.Create(0, 1,
+    2));
+  Fitting.RatePatience := 2;
+  Fitting.Draws := 200;
+  NeuralSeries.Fit(Net, Data, Train, Test, Fitting);
+  Low := NeuralSeries.ForecastQuantile(Net, Data, Test, 0.05);
+  High_ := NeuralSeries.ForecastQuantile(Net, Data, Test, 0.95);
+  Inside := 0;
+  for S := 0 to High(Truth) do
+    for I := 0 to 2 do
+      Inc(Inside, Ord((Low[S][I] < Truth[S][I]) and (Truth[S][I] <
+        High_[S][I])));
+  TestKit.Check(Inside >= 0.7 * 3 * Length(Truth), 'targets between the ' +
+    'quantiles');
+  TestKit.CheckInt(3, Length(NeuralSeries.ForecastPoints(Net, Data,
+    Data.LastWindows)[2]), 'past the end');
+  Net.Free;
+  Spread.Free;
+  Data.Free;
+end;
+
 begin
   G := TGraph.Create(1);
   G.Training := False;
@@ -747,6 +1007,9 @@ begin
     TestLosses;
     TestTraining;
     TestLearning;
+    TestForecasters;
+    TestWindows;
+    TestFit;
   finally
     G.Free;
   end;

@@ -98,6 +98,9 @@ type
   public
     Recording: Boolean;
     Training: Boolean;
+    { Batch normalization goes on by its running values while Training: for
+      Monte Carlo dropout }
+    DropoutOnly: Boolean;
     { Draws for dropout and the like }
     Random: TNumpyRandom;
     constructor Create(ASeed: UInt32 = 0);

@@ -233,6 +233,128 @@ for first in (False, True):
             lambda x, e: m(x, e, tgt_mask=MASK), tensor((2, 5, 8), 1),
             tensor((2, 3, 8), 2))
 
+
+
+def sparsemax(z):
+    s = torch.sort(z, descending=True, dim=-1).values
+    c = torch.cumsum(s, -1)
+    k = torch.arange(1, z.shape[-1] + 1)
+    n = ((1 + k * s) > c).sum(-1, keepdim=True)
+    tau = (torch.gather(c, -1, n - 1) - 1) / n
+    return torch.clamp(z - tau, min=0)
+
+
+op('sparsemax', sparsemax, (2, 3, 5))
+
+
+# ---- forecasters -----------------------------------------------------------
+class Tables(nn.ModuleList):
+    def __init__(self, cards):
+        super().__init__(nn.Embedding(c, min(50, (c + 1) // 2))
+                         for c in cards)
+
+
+class Sequence(nn.Module):
+    """The Seq2Seq models of chapters 13 to 15 for a window of 8 values and a
+    horizon of 3: 1 past, 2 known, 1 static feature, 5 categories (3 wide).
+    """
+
+    def __init__(self, head, width=1, both=False, how=None):
+        super().__init__()
+        self.head, self.width = head, width
+        self.embeddings = Tables([5])
+        self.encoder = nn.LSTM(1 + 2 + 1 + 3 + 1, 4, 2, batch_first=True,
+                               bidirectional=both)
+        wide = 8 if both else 4
+        self.attention = Book(how, wide, wide) if how else None
+        if head == 'recurrent':
+            self.decoder = nn.LSTM(1 + 2 + 1 + 3 + (wide if how else 0),
+                                   wide, 2, batch_first=True)
+            self.fc = nn.Linear(wide, width)
+        else:
+            self.fc = nn.Linear(wide * (8 if head == 'all' else 1),
+                                3 * width)
+        if how is None:
+            del self.attention
+        self.how = how
+
+    def forward(self, y, past, known, static, codes):
+        rows = y.shape[0]
+        fixed = torch.cat([static, self.embeddings[0](codes)], 1)
+        x = torch.cat([y.unsqueeze(2), known[:, 1:9],
+                       fixed.unsqueeze(1).expand(-1, 8, -1), past], 2)
+        o, (h, c) = self.encoder(x)
+        if self.head != 'recurrent':
+            o = o[:, -1] if self.head == 'last' else o.reshape(rows, -1)
+            out = self.fc(o)
+            return out if self.width == 1 else out.reshape(rows, 3, -1)
+        if self.encoder.bidirectional:
+            h = torch.cat([h[0::2], h[1::2]], 2)
+            c = torch.cat([c[0::2], c[1::2]], 2)
+        value = y[:, -1:]
+        seen = []
+        for i in range(3):
+            parts = [value, known[:, 8 + i], fixed]
+            if self.how:
+                parts.append(self.attention(h[-1], o)[0])
+            out, (h, c) = self.decoder(torch.cat(parts, 1).unsqueeze(1),
+                                       (h, c))
+            out = self.fc(out.squeeze(1))
+            seen.append(out)
+            value = out[:, self.width // 2:self.width // 2 + 1]
+        return torch.cat(seen, 1) if self.width == 1 else torch.stack(seen, 1)
+
+
+class Transformer(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.embeddings = Tables([5])
+        self.input_projection = nn.Linear(8, 6, bias=False)
+        self.transformer_encoder = nn.TransformerEncoder(
+            nn.TransformerEncoderLayer(6, 2, 12, 0.0, batch_first=True), 2,
+            enable_nested_tensor=False)
+        self.decoder = nn.Sequential(nn.Linear(6, 7), nn.ReLU(),
+                                     nn.Linear(7, 3))
+        at = torch.arange(8.)[:, None] * torch.exp(
+            -math.log(10000.) * torch.arange(0, 6, 2) / 6)
+        self.at = torch.stack([torch.sin(at), torch.cos(at)], 2).flatten(1)
+
+    def forward(self, y, past, known, static, codes):
+        fixed = torch.cat([static, self.embeddings[0](codes)], 1)
+        x = torch.cat([y.unsqueeze(2), known[:, 1:9],
+                       fixed.unsqueeze(1).expand(-1, 8, -1), past], 2)
+        x = self.input_projection(x) + self.at
+        x = self.transformer_encoder(
+            x, mask=torch.triu(torch.ones(8, 8), 1).bool())
+        return self.decoder(x[:, -1])
+
+
+def panel():
+    """Windows from 1 of series 0 and from 5 of series 1."""
+    rows = []
+    for s, start in ((0, 1), (1, 5)):
+        y = series(20, 41 + s) * 10 + 30
+        part = y[start:start + 8]
+        known = np.stack([series(20, 61 + s), series(20, 71 + s)], 1)
+        rows.append(((part - part.mean()) / part.std(),
+                     series(20, 51 + s)[start:start + 8, None],
+                     known[start:start + 11], [s + 0.5]))
+    return [torch.tensor(np.array(v)) for v in zip(*rows)] + [
+        torch.tensor([1, 4])]
+
+
+def forecaster(name, m):
+    with torch.no_grad():
+        STATES.append((name, ';'.join(fill(m, 100))))
+    judge(name, m(*panel()), (), m)
+
+
+forecaster('sequence last', Sequence('last'))
+forecaster('sequence all', Sequence('all', 3))
+forecaster('sequence recurrent', Sequence('recurrent'))
+forecaster('sequence attention', Sequence('recurrent', 3, True, 'additive'))
+forecaster('sequence transformer', Transformer())
+
 # ---- losses ----------------------------------------------------------------
 Y = tensor((3, 4), 21, False)
 COUNTS = torch.floor((Y + 1) * 6)

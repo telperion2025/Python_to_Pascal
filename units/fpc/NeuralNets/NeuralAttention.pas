@@ -20,7 +20,7 @@ unit NeuralAttention;
 interface
 
 uses
-  SysUtils, NeuralNets, NeuralLayers;
+  SysUtils, PyTypes, NeuralNets, NeuralLayers;
 
 type
   { dot product; divided by the root of the width; query * W * key;
@@ -117,13 +117,17 @@ function CausalMask(G: TGraph; Size: Integer): TTensor;
 function ScaledDotProduct(G: TGraph; Q, K, V, Mask: TTensor; Dropout: Double;
   out Weights: TTensor): TTensor;
 
+{ Like softmax over the last axis, but gives most places a weight of exactly
+  0: the point of the simplex that is nearest to X (Martins and Astudillo) }
+function Sparsemax(G: TGraph; X: TTensor): TTensor;
+
 { sin(place / 10000^(i / width)) for even i, cos for odd: [Length, Width] }
 function SinusoidTable(Count, Width: Integer): TTensor;
 
 implementation
 
 uses
-  Math;
+  Generics.Collections, Math;
 
 function CausalMask(G: TGraph; Size: Integer): TTensor;
 var
@@ -143,6 +147,43 @@ begin
     Weights := G.MaskedFill(Weights, Mask, NegInfinity);
   Weights := G.Dropout(G.Softmax(Weights), Dropout);
   Result := G.MatMul(Weights, V);
+end;
+
+function Sparsemax(G: TGraph; X: TTensor): TTensor;  { entry point }
+var
+  Kept, Counts: TTensor;
+  Row: TDoubleArray;
+  Total, V: Double;
+  N, R, I, K: Integer;
+begin
+  { the K largest values of a row share the weight }
+  N := X.Dim(-1);
+  Kept := G.Zeros(X.Shape);
+  Counts := G.Zeros([X.Size div N, 1]);
+  for R := 0 to X.Size div N - 1 do
+  begin
+    Row := Copy(X.Data, R * N, N);
+    specialize TArrayHelper<Double>.Sort(Row);
+    Total := 0.0;
+    K := 0;
+    for I := N - 1 downto 0 do
+    begin
+      Total := Total + Row[I];
+      if 1.0 + (N - I) * Row[I] <= Total then
+      begin
+        Total := Total - Row[I];
+        Break;
+      end;
+      Inc(K);
+    end;
+    V := (Total - 1.0) / K;
+    for I := 0 to N - 1 do
+      Kept.Data[R * N + I] := Ord(X.Data[R * N + I] > V);
+    Counts.Data[R] := 1.0 / K;
+  end;
+  Counts := G.Reshape(Counts, G.Sum(X, -1, True).Shape);
+  Result := G.Relu(G.Sub(X, G.Mul(G.Scale(G.Sum(G.Mul(X, Kept), -1, True),
+    1.0, -1.0), Counts)));
 end;
 
 function SinusoidTable(Count, Width: Integer): TTensor;

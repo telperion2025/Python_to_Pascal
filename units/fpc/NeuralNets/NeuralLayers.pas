@@ -642,7 +642,7 @@ begin
     Shape := NeuralNets.IntsOf([1, Weight.Size, 1]);
   Factor := G.Reshape(Weight, Shape);
   Shift := G.Reshape(Bias, Shape);
-  if G.Training then
+  if G.Training and not G.DropoutOnly then
   begin
     Rows := X;
     if Length(X.Shape) = 3 then

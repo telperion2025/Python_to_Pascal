@@ -2,7 +2,7 @@
   PyTorch 2.16.0 on CPython 3.13. Do not edit by hand. }
 
 const
-  NnNames: array[0..94] of string = (
+  NnNames: array[0..100] of string = (
     'op add',
     'op sub',
     'op mul',
@@ -76,6 +76,12 @@ const
     'decoder',
     'encoder first',
     'decoder first',
+    'op sparsemax',
+    'sequence last',
+    'sequence all',
+    'sequence recurrent',
+    'sequence attention',
+    'sequence transformer',
     'loss mse',
     'loss mae',
     'loss huber',
@@ -99,7 +105,7 @@ const
     'rate onecycle',
     'rate plateau'
   );
-  NnExpected: array[0..94] of string = (
+  NnExpected: array[0..100] of string = (
     '[0.203125,-0.9189453125,0.33203125,-0.1572265625,0.7216796875,0.0166015625,-0.28125,0.5869140625,1.09765625,0.6376953125,1.021484375,0.642578125,0.2919921875,0.876953125,-0.7353515625,0.3076171875,-0.' +
     '83203125,0.19140625,0.5361328125,0.283203125,-0.3837890625,-0.853515625,0.8115234375,0.408203125,-0.923828125,0.21484375,0.6123046875,0.9990234375]',
     '[-0.443359375,-0.6591796875,-0.123046875,-1.5068359375,0.57421875,0.0986328125,-0.189453125,-0.7109375,-0.888671875,-1.333984375,0.599609375,-0.8505859375,-0.923828125,0.21484375,0.6123046875,0.999023' +
@@ -453,6 +459,25 @@ const
     '353,-0.273928408395,-0.325861902453,0.314440406215,0.19222549889,0.0174445946039,-0.326658126054,-0.216480062452,0.286378539509,-0.258977509167,-0.184582736256,-1.2149432136,2.75279844932,1.1742076743' +
     '1,-0.634337686447,2.03932864341,-1.95003694823,-2.67784279738,-0.579146601102,-3.73575646015,1.38787404448,7.08152708362,-3.41693019867,1.07667269444,1.12907994508,0.268151634525,0.330929797095,-0.265' +
     '265664353,0.406565860327]',
+    '[0.0856119791667,0,0.310221354167,0,0.604166666667,0,0,0,0.50341796875,0.49658203125,0.9130859375,0.0869140625,0,0,0,0.51171875,0.1611328125,0.1162109375,0.2109375,0,0.333658854167,0.295572916667,0,0.' +
+    '370768229167,0,0.6982421875,0,0,0,0.3017578125,0.717122395833,0,-0.310221354167,0,-0.406901041667,0,0,0,0.23486328125,-0.23486328125,0.20166015625,-0.20166015625,0,0,0,-0.43212890625,-0.81787109375,0.' +
+    '50244140625,0.74755859375,0,-0.373697916667,0.689778645833,0,-0.316080729167,0,-0.453125,0,0,0,0.453125]',
+    '[-0.0281231886803,0.180559068022,0.072098811265,-0.0118678420438,0.199364472488,0.0589808620889,-0.0273282061302,-0.0161395236625,0.0108019297086,0.118553381781,0.0628900332153,-0.00789379735545,0.004' +
+    '62318530313,-0.147996076487,-0.0992555686174,-0.110419162913,0.0206727981567]',
+    '[-0.110379300254,-0.0313523963335,0.153483024565,-0.00950463756727,0.0681723229804,0.191224013369,0.430201227582,0.00456434850395,0.13852307331,-0.0615342679802,-0.0950245310522,0.0918570853237,0.0589' +
+    '729558693,0.113406155934,0.143830369165,0.536013093863,-0.0508464707368,0.152028641209,-0.0551615283465,0.642979869036,-0.126802053477,-0.432847350309,-0.223237705914,-0.280440248128,-0.0717085216612,' +
+    '0.937576303859,0.93704028946,-0.246448437615,-0.236171722412]',
+    '[-0.120808380999,-0.231118507216,-0.292038660619,-0.144252211944,-0.248339925064,-0.29828136688,0.00753164928249,0.00578007104672,-0.000118029707203,-0.0238117624042,-0.00927965738916,0.00378908451009' +
+    ',-0.0364242170143,0.0759463511278,0.0833176078785,0.0176915565627,-0.00325117763272,-0.00984855702445,0.00465576751036,0.065168662892,0.0159871896277,0.0189873682994,0.035546870304,0.0249093468525,-0.' +
+    '0449415044335]',
+    '[-0.384810045041,0.0615605407504,0.514793236573,-0.347220377121,0.0877921403547,0.437649016214,-0.336607575848,0.099808773398,0.398251386493,-0.350333897243,0.0171512229684,0.488812074648,-0.337174081' +
+    '162,0.0312341015098,0.44917702614,-0.310470350321,0.0300526752972,0.417943231485,-0.0772699067808,-0.0896425250946,-0.00808690316927,0.012580290993,-0.0118406339688,0.0750367354993,0.00179471660005,-0' +
+    '.0344307326926,0.0118166337249,0.0548823610921,-0.00345723538413,-0.036155044145,0.0767854625532,-0.0182010855946,-0.0523156843957,0.145800905507,-0.0483357144275,-7.9862557007e-05,-9.23967174932e-06,' +
+    '-3.63483693565e-06,0.000161184359384,2.85107338432e-05,0.0754297323311,-0.00805926534061,-0.00366309540014,0.0721228945216,-0.0161251452732,-0.0127637133906,-0.553411625006,0.250264515687,-0.061187072' +
+    '1764,0.145927006718]',
+    '[0.108479197511,0.535663087795,0.385734884625,0.10785917629,0.536106923412,0.385020000672,0.00191495552816,0.000138520256645,0.00695626377137,-0.000184945808755,0.00240239459878,0.00227173770897,0.019' +
+    '3013116101,-0.00344737960149,-0.0253716318462,0.00716807820928,0.0125008023021,0.00485853885067,-0.111407677936,-0.0752962555524,-0.0197123184718,0.00082574453555,-0.0100707403745,-0.177620115004,-0.0' +
+    '243835683887,0.0482458802404,-0.101905779286,0.0953065072576,-0.0927833816581,-0.0185107477237,-0.056549954643,-0.20543438345,0.235431782153,0.290915952995,-0.0493046044352,0.120386123657]',
     '[0.320410569509,0.0738932291667,0.10986328125,0.0205078125,-0.0821940104167,0.151204427083,0.160807291667,0.133626302083,-0.00569661458333,-0.0009765625,-0.037109375,0.118489583333,0.00830078125]',
     '[0.451334635417,0.0833333333333,0.0833333333333,0.0833333333333,-0.0833333333333,0.0833333333333,0.0833333333333,0.0833333333333,-0.0833333333333,-0.0833333333333,-0.0833333333333,0.0833333333333,0.08' +
     '33333333333]',
@@ -496,7 +521,7 @@ const
     '03765166921,0.0218175644858,0.00990387359731,0.00250799875298,8e-07]',
     '[0.1,0.1,0.1,0.1,0.05,0.05,0.05,0.05,0.05,0.025,0.025,0.025,0.02,0.02,0.02,0.02,0.02]'
   );
-  NnNetworks: array[0..23] of string = (
+  NnNetworks: array[0..28] of string = (
     'mlp',
     'embedding',
     'batchnorm',
@@ -520,9 +545,14 @@ const
     'encoder',
     'decoder',
     'encoder first',
-    'decoder first'
+    'decoder first',
+    'sequence last',
+    'sequence all',
+    'sequence recurrent',
+    'sequence attention',
+    'sequence transformer'
   );
-  NnStates: array[0..23] of string = (
+  NnStates: array[0..28] of string = (
     '0.weight [4, 5];0.bias [4];2.weight [4];2.bias [4];3.weight [2, 4]',
     'weight [5, 3]',
     'weight [3];bias [3];running_mean [3];running_var [3]',
@@ -557,5 +587,24 @@ const
     '.linear2.weight [8, 12];layers.1.linear2.bias [8];layers.1.norm1.weight [8];layers.1.norm1.bias [8];layers.1.norm2.weight [8];layers.1.norm2.bias [8]',
     'self_attn.in_proj_weight [24, 8];self_attn.in_proj_bias [24];self_attn.out_proj.weight [8, 8];self_attn.out_proj.bias [8];multihead_attn.in_proj_weight [24, 8];multihead_attn.in_proj_bias [24];multihe' +
     'ad_attn.out_proj.weight [8, 8];multihead_attn.out_proj.bias [8];linear1.weight [12, 8];linear1.bias [12];linear2.weight [8, 12];linear2.bias [8];norm1.weight [8];norm1.bias [8];norm2.weight [8];norm2.' +
-    'bias [8];norm3.weight [8];norm3.bias [8]'
+    'bias [8];norm3.weight [8];norm3.bias [8]',
+    'embeddings.0.weight [5, 3];encoder.weight_ih_l0 [16, 8];encoder.weight_hh_l0 [16, 4];encoder.bias_ih_l0 [16];encoder.bias_hh_l0 [16];encoder.weight_ih_l1 [16, 4];encoder.weight_hh_l1 [16, 4];encoder.b' +
+    'ias_ih_l1 [16];encoder.bias_hh_l1 [16];fc.weight [3, 4];fc.bias [3]',
+    'embeddings.0.weight [5, 3];encoder.weight_ih_l0 [16, 8];encoder.weight_hh_l0 [16, 4];encoder.bias_ih_l0 [16];encoder.bias_hh_l0 [16];encoder.weight_ih_l1 [16, 4];encoder.weight_hh_l1 [16, 4];encoder.b' +
+    'ias_ih_l1 [16];encoder.bias_hh_l1 [16];fc.weight [9, 32];fc.bias [9]',
+    'embeddings.0.weight [5, 3];encoder.weight_ih_l0 [16, 8];encoder.weight_hh_l0 [16, 4];encoder.bias_ih_l0 [16];encoder.bias_hh_l0 [16];encoder.weight_ih_l1 [16, 4];encoder.weight_hh_l1 [16, 4];encoder.b' +
+    'ias_ih_l1 [16];encoder.bias_hh_l1 [16];decoder.weight_ih_l0 [16, 7];decoder.weight_hh_l0 [16, 4];decoder.bias_ih_l0 [16];decoder.bias_hh_l0 [16];decoder.weight_ih_l1 [16, 4];decoder.weight_hh_l1 [16, ' +
+    '4];decoder.bias_ih_l1 [16];decoder.bias_hh_l1 [16];fc.weight [1, 4];fc.bias [1]',
+    'embeddings.0.weight [5, 3];encoder.weight_ih_l0 [16, 8];encoder.weight_hh_l0 [16, 4];encoder.bias_ih_l0 [16];encoder.bias_hh_l0 [16];encoder.weight_ih_l0_reverse [16, 8];encoder.weight_hh_l0_reverse [' +
+    '16, 4];encoder.bias_ih_l0_reverse [16];encoder.bias_hh_l0_reverse [16];encoder.weight_ih_l1 [16, 8];encoder.weight_hh_l1 [16, 4];encoder.bias_ih_l1 [16];encoder.bias_hh_l1 [16];encoder.weight_ih_l1_re' +
+    'verse [16, 8];encoder.weight_hh_l1_reverse [16, 4];encoder.bias_ih_l1_reverse [16];encoder.bias_hh_l1_reverse [16];attention.v [8];attention.W_q.weight [8, 8];attention.W_q.bias [8];attention.W_v.weig' +
+    'ht [8, 8];attention.W_v.bias [8];decoder.weight_ih_l0 [32, 15];decoder.weight_hh_l0 [32, 8];decoder.bias_ih_l0 [32];decoder.bias_hh_l0 [32];decoder.weight_ih_l1 [32, 8];decoder.weight_hh_l1 [32, 8];de' +
+    'coder.bias_ih_l1 [32];decoder.bias_hh_l1 [32];fc.weight [3, 8];fc.bias [3]',
+    'embeddings.0.weight [5, 3];input_projection.weight [6, 8];transformer_encoder.layers.0.self_attn.in_proj_weight [18, 6];transformer_encoder.layers.0.self_attn.in_proj_bias [18];transformer_encoder.lay' +
+    'ers.0.self_attn.out_proj.weight [6, 6];transformer_encoder.layers.0.self_attn.out_proj.bias [6];transformer_encoder.layers.0.linear1.weight [12, 6];transformer_encoder.layers.0.linear1.bias [12];trans' +
+    'former_encoder.layers.0.linear2.weight [6, 12];transformer_encoder.layers.0.linear2.bias [6];transformer_encoder.layers.0.norm1.weight [6];transformer_encoder.layers.0.norm1.bias [6];transformer_encod' +
+    'er.layers.0.norm2.weight [6];transformer_encoder.layers.0.norm2.bias [6];transformer_encoder.layers.1.self_attn.in_proj_weight [18, 6];transformer_encoder.layers.1.self_attn.in_proj_bias [18];transfor' +
+    'mer_encoder.layers.1.self_attn.out_proj.weight [6, 6];transformer_encoder.layers.1.self_attn.out_proj.bias [6];transformer_encoder.layers.1.linear1.weight [12, 6];transformer_encoder.layers.1.linear1.' +
+    'bias [12];transformer_encoder.layers.1.linear2.weight [6, 12];transformer_encoder.layers.1.linear2.bias [6];transformer_encoder.layers.1.norm1.weight [6];transformer_encoder.layers.1.norm1.bias [6];tr' +
+    'ansformer_encoder.layers.1.norm2.weight [6];transformer_encoder.layers.1.norm2.bias [6];decoder.0.weight [7, 6];decoder.0.bias [7];decoder.2.weight [3, 7];decoder.2.bias [3]'
   );
