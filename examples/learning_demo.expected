@@ -1,16 +1,16 @@
 Mean absolute error over the last 56 days:
-  a week before         5.77
-  ridge regression      2.19
-  random forest         1.61
-  gradient boosting     1.67
-  boosting, tuned       1.67
+  a week before         5.75
+  ridge regression      2.16
+  random forest         1.56
+  gradient boosting     1.70
+  boosting, tuned       1.63
 
-Settings found: 15 leaves, rate 0.080
+Settings found: 15 leaves, rate 0.083
 
 What the forecasts rest on:
   temperature           9.05
-  weekday               2.45
-  lag 1                 0.29
-  lag 7                 0.11
+  weekday               2.46
+  lag 1                 0.28
+  lag 7                 0.13
 
-Of 56 days, 55 lie in the range that NGBoost gives nine tenths.
+Of 56 days, 54 lie in the range that NGBoost gives nine tenths.
