@@ -164,26 +164,26 @@ end;
 function ResolveIPv4(const Host: string; out Addr: LongWord): Boolean;
 var
   HE: PHostEnt;
+  Written: in_addr;
   Raw: LongWord;
-  Invalid: Boolean;
 begin
   Addr := 0;
-  Invalid := False;
-  try
-    Addr := StrToHostAddr(Host).s_addr;
-  except
-    Invalid := True;
-  end;
-  if Invalid then
+  { an empty host means every address of this computer }
+  if Host = '' then
+    Exit(True);
+  { StrToHostAddr would give 0.0.0.0 for a name, which is this computer }
+  if TryStrToHostAddr(Host, Written) then
   begin
-    HE := gethostbyname(PChar(Host));
-    if (HE = nil) or (HE^.h_addr_list = nil) or
-       (HE^.h_addr_list^ = nil) then
-      Exit(False);
-    Raw := 0;
-    Move(HE^.h_addr_list^^, Raw, SizeOf(Raw));
-    Addr := ntohl(Raw);
+    Addr := Written.s_addr;
+    Exit(True);
   end;
+  HE := gethostbyname(PChar(Host));
+  if (HE = nil) or (HE^.h_addr_list = nil) or
+     (HE^.h_addr_list^ = nil) then
+    Exit(False);
+  Raw := 0;
+  Move(HE^.h_addr_list^^, Raw, SizeOf(Raw));
+  Addr := ntohl(Raw);
   Result := True;
 end;
 

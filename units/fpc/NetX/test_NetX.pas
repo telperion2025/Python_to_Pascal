@@ -232,6 +232,23 @@ begin
   Check(Text = 'pong', 'sockets accepted to client');
   NetClose(Client);
   NetClose(Accepted);
+
+  // Hosts given by name, with the server still listening
+  Client := NetXSockets.NetSocketsCreate;
+  NetX.NetConnect(Client, NetX.NetParseAddress('localhost:19101'));
+  Check(NetX.NetIsConnected(Client), 'sockets connect by name');
+  NetX.NetClose(Client);
+  Client := NetXSockets.NetSocketsCreate;
+  Raised := False;
+  try
+    NetX.NetConnect(Client,
+      NetX.NetParseAddress('no-such-host.invalid:19101'));
+  except
+    on E: ENetError do
+      Raised := True;
+  end;
+  Check(Raised, 'sockets unknown host raises');
+  NetX.NetClose(Client);
   NetClose(Server);
 
   // Sockets connect to a closed port raises
