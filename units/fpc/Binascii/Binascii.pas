@@ -90,6 +90,8 @@ const
   HexDigitsLower: string = '0123456789abcdef';
   HexDigitsUpper: string = '0123456789ABCDEF';
 
+  { the remainder for each value of a byte, for the checksum of BinHex
+    (polynomial 1021) }
   CrcTabHqx: array[0..255] of Word = (
     $0000, $1021, $2042, $3063, $4084, $50A5, $60C6, $70E7,
     $8108, $9129, $A14A, $B16B, $C18C, $D1AD, $E1CE, $F1EF,
@@ -125,6 +127,8 @@ const
     $6E17, $7E36, $4E55, $5E74, $2E93, $3EB2, $0ED1, $1EF0
   );
 
+  { the same for the CRC-32 of zip and PNG (polynomial EDB88320, bits in
+    reverse) }
   Crc32Tab: array[0..255] of LongWord = (
     $00000000, $77073096, $EE0E612C, $990951BA, $076DC419, $706AF48F, $E963A535, $9E6495A3,
     $0EDB8832, $79DCB8A4, $E0D5E91E, $97D2D988, $09B64C2B, $7EB17CBD, $E7B82D07, $90BF1D91,
@@ -203,6 +207,8 @@ begin
   end;
 end;
 
+{ one line of uuencoded text; its first character tells how many bytes follow
+  }
 function A2bUu(const Data: TByteArray): TByteArray;
 var
   AsciiLen, BinLen, AIdx, Out: Int64;
@@ -211,6 +217,7 @@ var
   ThisCh: Byte;
 begin
   Result := nil;
+  { the bits that were read but not written yet }
   LeftBits := 0;
   LeftChar := 0;
   AsciiLen := Length(Data);
@@ -230,27 +237,32 @@ begin
       ThisCh := Data[AIdx]
     else
       ThisCh := 0;
+    { spaces at the end of a line may be lost; missing characters count as 0 }
     if (ThisCh = 10) or (ThisCh = 13) or (AsciiLen <= 0) then
       ThisCh := 0
     else
     begin
+      { only the 64 characters from the space on, and the backtick for 0 }
       if (ThisCh < Ord(' ')) or (ThisCh > Ord(' ') + 64) then
         raise EBinasciiError.Create('Illegal char');
       ThisCh := (ThisCh - Ord(' ')) and $3F;
     end;
     LeftChar := (LeftChar shl 6) or ThisCh;
     Inc(LeftBits, 6);
+    { a whole byte is there }
     if LeftBits >= 8 then
     begin
       Dec(LeftBits, 8);
       Result[Out] := (LeftChar shr LeftBits) and $FF;
       Inc(Out);
+      { keep the bits that are left }
       LeftChar := LeftChar and ((LongWord(1) shl LeftBits) - 1);
       Dec(BinLen);
     end;
     Dec(AsciiLen);
     Inc(AIdx);
   end;
+  { after the data only spaces and line ends may follow }
   while AsciiLen > 0 do
   begin
     ThisCh := Data[AIdx];
@@ -267,6 +279,7 @@ begin
   Result := A2bUu(AsciiBuffer(Data));
 end;
 
+{ one line of at most 45 bytes }
 function B2aUu(const Data: TByteArray; Backtick: Boolean): TByteArray;
 var
   BinLen, BIdx, Out: Int64;
@@ -278,16 +291,20 @@ begin
   BinLen := Length(Data);
   if BinLen > 45 then
     raise EBinasciiError.Create('At most 45 bytes at once');
+  { the length, the characters and the line end }
   SetLength(Result, 2 + (BinLen + 2) div 3 * 4);
   Out := 0;
   LeftBits := 0;
   LeftChar := 0;
+  { a backtick in place of the space for 0, because mail programs cut spaces
+    off }
   if Backtick and (BinLen = 0) then
     Result[Out] := Ord('`')
   else
     Result[Out] := Ord(' ') + BinLen;
   Inc(Out);
   BIdx := 0;
+  { go on until all bits are written, with zeros at the end }
   while (BinLen > 0) or (LeftBits <> 0) do
   begin
     if BinLen > 0 then
@@ -295,6 +312,7 @@ begin
     else
       LeftChar := (LeftChar shl 8) and $FFFFFFFF;
     Inc(LeftBits, 8);
+    { one or two characters for each byte }
     while LeftBits >= 6 do
     begin
       ThisCh := (LeftChar shr (LeftBits - 6)) and $3F;
@@ -313,6 +331,8 @@ begin
   SetLength(Result, Out);
 end;
 
+{ the same algorithm as in the C module, so that errors come at the same
+  places }
 function A2bBase64(const Data: TByteArray; StrictMode: Boolean): TByteArray;
 var
   AsciiLen, I, Out: Int64;
@@ -339,6 +359,7 @@ begin
       PaddingStarted := True;
       if StrictMode and (QuadPos = 0) then
         raise EBinasciiError.Create('Excess padding not allowed');
+      { with fewer than two characters a padding sign has no meaning }
       if QuadPos >= 2 then
       begin
         Inc(Pads);
@@ -353,6 +374,7 @@ begin
       Inc(I);
       Continue;
     end;
+    { the value of the character, 255 for one that does not belong here }
     ThisCh := A2bBase64Value(ThisCh);
     if ThisCh >= 64 then
     begin
@@ -364,6 +386,7 @@ begin
     if StrictMode and PaddingStarted then
       raise EBinasciiError.Create('Discontinuous padding not allowed');
     Pads := 0;
+    { four characters of 6 bits give three bytes }
     case QuadPos of
       0:
         begin
@@ -396,6 +419,7 @@ begin
   end;
   if QuadPos <> 0 then
   begin
+    { the number of characters follows from the bytes that were written }
     if QuadPos = 1 then
       raise EBinasciiError.CreateFmt('Invalid base64-encoded string: ' +
         'number of data characters (%d) cannot be 1 more ' +
@@ -411,6 +435,7 @@ begin
   Result := A2bBase64(AsciiBuffer(Data), StrictMode);
 end;
 
+{ a stream of bits: 8 in, 6 out }
 function B2aBase64(const Data: TByteArray; Newline: Boolean): TByteArray;
 var
   I, Out: Int64;
@@ -435,6 +460,7 @@ begin
       Inc(Out);
     end;
   end;
+  { one byte is left over: two characters and two padding signs }
   if LeftBits = 2 then
   begin
     Result[Out] := Ord(B2aBase64Table[((LeftChar and 3) shl 4) + 1]);
@@ -442,6 +468,7 @@ begin
     Result[Out + 2] := Base64Pad;
     Inc(Out, 3);
   end
+  { two bytes are left over: three characters and one sign }
   else if LeftBits = 4 then
   begin
     Result[Out] := Ord(B2aBase64Table[((LeftChar and $F) shl 2) + 1]);
@@ -456,6 +483,7 @@ begin
   SetLength(Result, Out);
 end;
 
+{ byte by byte with the table }
 function CrcHqx(const Data: TByteArray; Crc: LongWord): LongWord;
 var
   I: Int64;
@@ -470,6 +498,8 @@ function Crc32(const Data: TByteArray; Crc: LongWord): LongWord;
 var
   I: Int64;
 begin
+  { starts and ends with all bits turned around; doing the same first allows a
+    checksum in several parts }
   Crc := not Crc;
   for I := 0 to High(Data) do
     Crc := Crc32Tab[(Crc xor Data[I]) and $FF] xor (Crc shr 8);
@@ -478,6 +508,8 @@ end;
 
 { _Py_strhex_impl with return_bytes = 1. HasSep = False is the
   sep=NULL case. }
+{ a group is counted from the right when BytesPerSepGroup is positive, from
+  the left when it is negative }
 function StrHex(const Data: TByteArray; HasSep: Boolean; SepChar: Byte;
   BytesPerSepGroup: LongInt): TByteArray;
 var
@@ -492,8 +524,10 @@ begin
   AbsBytesPerSep := Abs(Int64(BytesPerSepGroup));
   ResultLen := 0;
   if (BytesPerSepGroup <> 0) and (ArgLen > 0) then
+    { no separator after the last group }
     ResultLen := (ArgLen - 1) div AbsBytesPerSep;
   ResultLen := ResultLen + ArgLen * 2;
+  { one group only: no separator is needed }
   if AbsBytesPerSep >= ArgLen then
   begin
     BytesPerSepGroup := 0;
@@ -514,12 +548,14 @@ begin
   else
   begin
     Chunks := (ArgLen - 1) div AbsBytesPerSep;
+    { from the left: the last group may be short }
     if BytesPerSepGroup < 0 then
     begin
       I := 0;
       J := 0;
       for Chunk := 0 to Chunks - 1 do
       begin
+        { a full group and its separator }
         for K := 0 to AbsBytesPerSep - 1 do
         begin
           C := Data[I];
@@ -531,6 +567,7 @@ begin
         Result[J] := SepChar;
         Inc(J);
       end;
+      { the rest }
       while I < ArgLen do
       begin
         C := Data[I];
@@ -542,6 +579,7 @@ begin
     end
     else
     begin
+      { from the right: the first group may be short, so write backwards }
       I := ArgLen - 1;
       J := ResultLen - 1;
       for Chunk := 0 to Chunks - 1 do
@@ -585,6 +623,7 @@ begin
   while I <= Length(S) do
   begin
     B := Ord(S[I]);
+    { the first byte tells how many follow }
     if B < $80 then
     begin
       N := 0;
@@ -610,6 +649,7 @@ begin
       N := 0;
       Cp := B;
     end;
+    { cut off at the end }
     if I + N > Length(S) then
       N := 0;
     for K := 1 to N do
@@ -665,6 +705,7 @@ begin
   Result := B2aHex(Data, Sep, BytesPerSep);
 end;
 
+{ two digits for each byte }
 function A2bHex(const HexStr: TByteArray): TByteArray;
 var
   ArgLen, I, J: Int64;
@@ -711,6 +752,8 @@ begin
     ((B >= Ord('0')) and (B <= Ord('9')));
 end;
 
+{ quoted-printable: =XX stands for a byte; in headers the underscore is a
+  space }
 function A2bQp(const Data: TByteArray; Header: Boolean): TByteArray;
 var
   DataLen, InP, Out: Int64;
@@ -727,14 +770,17 @@ begin
       Inc(InP);
       if InP >= DataLen then
         Break;
+      { an equal sign at the end of a line joins it with the next one }
       if (Data[InP] = 10) or (Data[InP] = 13) then
       begin
+        { go to the line feed, over the carriage return and what is between }
         if Data[InP] <> 10 then
           while (InP < DataLen) and (Data[InP] <> 10) do
             Inc(InP);
         if InP < DataLen then
           Inc(InP);
       end
+      { broken text that is seen in practice }
       else if Data[InP] = Ord('=') then
       begin
         Result[Out] := Ord('=');
@@ -750,6 +796,7 @@ begin
         Inc(Out);
       end
       else
+      { no hexadecimal digits: the sign stays as it is }
       begin
         Result[Out] := Ord('=');
         Inc(Out);
@@ -776,6 +823,7 @@ begin
   Result := A2bQp(AsciiBuffer(Data), Header);
 end;
 
+{ the other way round; lines are at most 76 characters long }
 function B2aQp(const Data: TByteArray; Quotetabs, Istext,
   Header: Boolean): TByteArray;
 var
@@ -784,6 +832,7 @@ var
   Ch, B: Byte;
   Crlf, NeedsQuote: Boolean;
 
+  { the output can be longer than expected }
   procedure Put(V: Byte);
   begin
     if Out >= Length(Result) then
@@ -792,12 +841,14 @@ var
     Inc(Out);
   end;
 
+  { capital letters, as the standard says }
   procedure PutHex(V: Byte);
   begin
     Put(Ord(HexDigitsUpper[(V div 16) mod 16 + 1]));
     Put(Ord(HexDigitsUpper[V mod 16 + 1]));
   end;
 
+  { a line end that disappears when the text is decoded }
   procedure SoftBreak;
   begin
     Put(Ord('='));
@@ -823,6 +874,10 @@ begin
   while InP < DataLen do
   begin
     B := Data[InP];
+    { what cannot stand for itself: bytes outside ASCII, the equal sign, the
+      underscore in headers, a dot alone on its line, which ends a mail in
+      SMTP, line ends in binary data, white space at the end, and control
+      characters }
     NeedsQuote := (B > 126) or (B = Ord('=')) or
       (Header and (B = Ord('_'))) or
       ((B = Ord('.')) and (LineLen = 0) and
@@ -834,6 +889,8 @@ begin
        (Quotetabs or ((B <> 9) and (B <> Ord(' ')))));
     if NeedsQuote then
     begin
+      { no room for three more characters and the sign at the end of the line
+        }
       if LineLen + 3 >= MaxLineSize then
       begin
         SoftBreak;
@@ -844,6 +901,7 @@ begin
       Inc(InP);
       Inc(LineLen, 3);
     end
+    { a line end of the text stays one }
     else if Istext and ((B = 10) or
       ((InP + 1 < DataLen) and (B = 13) and (Data[InP + 1] = 10))) then
     begin
@@ -866,6 +924,7 @@ begin
     end
     else
     begin
+      { one character more would make the line too long }
       if (InP + 1 <> DataLen) and (Data[InP + 1] <> 10) and
         (LineLen + 1 >= MaxLineSize) then
       begin
