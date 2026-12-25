@@ -1,0 +1,43 @@
+0000 Ether / ARP who has 10.0.0.1 says 10.0.0.5
+0001 Ether / ARP is at 00:11:22:33:44:66 says 10.0.0.1
+0002 Ether / IP / UDP / DNS Qry b'www.example.org.'
+0003 Ether / IP / UDP / DNS Ans 192.0.2.7
+0004 Ether / IP / TCP 10.0.0.5:40001 > 192.0.2.7:https S
+0005 Ether / ARP is at 00:11:22:33:44:77 says 10.0.0.1
+
+Filter "udp and port 53":
+  10.0.0.5 to 10.0.0.1, 41 bytes
+  10.0.0.1 to 10.0.0.5, 57 bytes
+
+###[ Ethernet ]###
+  dst       = 00:11:22:33:44:66
+  src       = 00:11:22:33:44:55
+  type      = IPv4
+###[ IP ]###
+     version   = 4
+     ihl       = 5
+     tos       = 0x0
+     len       = 44
+     id        = 1
+     flags     = 
+     frag      = 0
+     ttl       = 64
+     proto     = tcp
+     chksum    = 0xaebf
+     src       = 10.0.0.5
+     dst       = 192.0.2.7
+     \options   \
+###[ TCP ]###
+        sport     = 40001
+        dport     = https
+        seq       = 0
+        ack       = 0
+        dataofs   = 6
+        reserved  = 0
+        flags     = S
+        window    = 8192
+        chksum    = 0xe1e
+        urgptr    = 0
+        options   = [('MSS', 1460)]
+
+ARP spoofing? 10.0.0.1 had 00:11:22:33:44:66 and now claims 00:11:22:33:44:77

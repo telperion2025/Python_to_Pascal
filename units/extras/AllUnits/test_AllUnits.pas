@@ -57,6 +57,7 @@ uses
   MachineLearning, MlBoost, MlCluster, MlInspect, MlLinear, MlNgboost,
   MlSearch, MlTree, NumpyRandom, TablesLearn,
   Asn1, Cryptography, Fernet, Sftp, Ssh, SshKeys,
+  Capture, Dns, Packets, Pcap,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   ZipImport, ZoneInfo, ImageX, LisaLook, MarkdownX, PlotX, RequestsX,
   TerminalX, TorchX, WebServerX, YamlX;
