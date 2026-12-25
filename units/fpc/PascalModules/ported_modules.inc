@@ -3,7 +3,7 @@
   from src/fpc_coverage.py and CPython 3.12.3. Do not edit. }
 
 const
-  PORTED_MODULES: array[0..132] of TPortedModule = (
+  PORTED_MODULES: array[0..135] of TPortedModule = (
     (Name: 'abc'; UnitName: 'Abc'; IsPackage: False),
     (Name: 'argparse'; UnitName: 'ArgParse'; IsPackage: False),
     (Name: 'array'; UnitName: 'ArrayX'; IsPackage: False),
@@ -12,6 +12,7 @@ const
     (Name: 'base64'; UnitName: 'Base64X'; IsPackage: False),
     (Name: 'binascii'; UnitName: 'Binascii'; IsPackage: False),
     (Name: 'bisect'; UnitName: 'Bisect'; IsPackage: False),
+    (Name: 'bz2'; UnitName: 'Bz2X'; IsPackage: False),
     (Name: 'calendar'; UnitName: 'Calendar'; IsPackage: False),
     (Name: 'cmath'; UnitName: 'CMath'; IsPackage: False),
     (Name: 'cmd'; UnitName: 'Cmd'; IsPackage: False),
@@ -87,6 +88,7 @@ const
     (Name: 'posixpath'; UnitName: 'OsPath'; IsPackage: False),
     (Name: 'pprint'; UnitName: 'PPrint'; IsPackage: False),
     (Name: 'pyexpat'; UnitName: 'Expat'; IsPackage: False),
+    (Name: 'queue'; UnitName: 'QueueX'; IsPackage: False),
     (Name: 'quopri'; UnitName: 'Quopri'; IsPackage: False),
     (Name: 'random'; UnitName: 'RandomX'; IsPackage: False),
     (Name: 're'; UnitName: 'Re'; IsPackage: True),
@@ -119,13 +121,14 @@ const
     (Name: 'threading'; UnitName: 'Threading'; IsPackage: False),
     (Name: 'time'; UnitName: 'TimeX'; IsPackage: False),
     (Name: 'timeit'; UnitName: 'TimeIt'; IsPackage: False),
-    (Name: 'tkinter'; UnitName: 'Tkinter'; IsPackage: True),
+    (Name: 'tkinter'; UnitName: 'Tkinter'; IsPackage: False),
     (Name: 'token'; UnitName: 'Tokenize'; IsPackage: False),
     (Name: 'tokenize'; UnitName: 'Tokenize'; IsPackage: False),
     (Name: 'tomllib'; UnitName: 'TomlLib'; IsPackage: True),
     (Name: 'traceback'; UnitName: 'Traceback'; IsPackage: False),
     (Name: 'types'; UnitName: 'TypesX'; IsPackage: False),
     (Name: 'typing'; UnitName: 'Typing'; IsPackage: False),
+    (Name: 'unittest'; UnitName: 'UnitTest'; IsPackage: True),
     (Name: 'urllib'; UnitName: 'UrlParser'; IsPackage: True),
     (Name: 'warnings'; UnitName: 'Warnings'; IsPackage: False),
     (Name: 'wave'; UnitName: 'WaveX'; IsPackage: False),

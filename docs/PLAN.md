@@ -254,6 +254,9 @@ required before breadth elsewhere but may be revisited when scheduled.
   0.7.3. Not yet covered: portfolios of several assets by weight or rank
   (chapter 7), factor evaluation (chapter 8), stop orders; live trading is
   out of scope.
+  **The six remaining Python books, begun 2026-12-25** (design patterns,
+  cookbook, algorithmic thinking, data cleaning, Tkinter, object-oriented
+  programming): UnitTest with Mock, QueueX and Bz2X first.
   Mac-Pi Phase 2 harness protocol core (HarnessX session layer over
   NetX/TelnetX/StreamX) also done 2026-12-06 (see NOTICE.md), now
   tested over the NetXSockets TCP backend.
