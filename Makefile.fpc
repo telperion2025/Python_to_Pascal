@@ -8,6 +8,9 @@ units=units/fpc/Abc/Abc \
     units/fpc/Asyncio/AsyncNet \
     units/fpc/Asyncio/Asyncio \
     units/fpc/Asyncio/Fibers \
+    units/fpc/Backtest/Backtest \
+    units/fpc/Backtest/RiskMetrics \
+    units/fpc/Backtest/TablesBacktest \
     units/fpc/Base64X/Base64X \
     units/fpc/BigNum/BigNum \
     units/fpc/Binascii/Binascii \
@@ -71,6 +74,8 @@ units=units/fpc/Abc/Abc \
     units/fpc/Importlib/Importlib \
     units/fpc/ImportlibMetadata/ImportlibMetadata \
     units/fpc/ImportlibResources/ImportlibResources \
+    units/fpc/Indicators/Indicators \
+    units/fpc/Indicators/TablesIndicators \
     units/fpc/Inspect/Inspect \
     units/fpc/IpAddress/IpAddress \
     units/fpc/IterUtils/IterUtils \
@@ -207,6 +212,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/ArrayX \
     -Fu./units/fpc/Ast \
     -Fu./units/fpc/Asyncio \
+    -Fu./units/fpc/Backtest \
     -Fu./units/fpc/Base64X \
     -Fu./units/fpc/BigNum \
     -Fu./units/fpc/Binascii \
@@ -264,6 +270,7 @@ options=-Fu./units/fpc/Abc \
     -Fu./units/fpc/Importlib \
     -Fu./units/fpc/ImportlibMetadata \
     -Fu./units/fpc/ImportlibResources \
+    -Fu./units/fpc/Indicators \
     -Fu./units/fpc/Inspect \
     -Fu./units/fpc/IpAddress \
     -Fu./units/fpc/IterUtils \
