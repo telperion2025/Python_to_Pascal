@@ -68,7 +68,10 @@ uses
   Graphviz, NetFlow, Nmap, SFlow, Snmp,
   Bz2X, Mock, PyArgs, QueueX, UnitTest,
   Algorithms, EventSourcing, Observables, Resilience,
-  ExcelX,
+  ExcelX, StatFiles, RFiles,
+  MsgPack, SnappyX, Lz4X, Arrow, Parquet, DeltaLake,
+  Neighbors, DataPrep, StatsChecks,
+  StatsCharts, TkForms, TkCharts,
   ZipImport, ZoneInfo, DataModels, FakerX, ImageX, InvokeX, JsonSchemaX,
   LisaLook, MarkdownX, PlotX, RedisX, RequestsX, SoupSelect, SoupX,
   TerminalX, TorchX, WebServerX, YamlX;

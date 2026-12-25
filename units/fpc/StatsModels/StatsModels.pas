@@ -156,6 +156,8 @@ function LeastSquares(const Y: TDoubleArray; const X: TStatsMatrix;
   out Rank: Integer; Cutoff: Double = 1e-15): TDoubleArray;
 { The order that sorts X, equal values in their old order }
 function StatsArgSort(const X: TDoubleArray): TIntArray;
+{ 1 for the lowest; equal values share the mean of their ranks }
+function AverageRanks(const X: TDoubleArray): TDoubleArray;
 { np.median }
 function StatsMedian(const X: TDoubleArray): Double;
 { Raises unless X has MinCount finite values or more }

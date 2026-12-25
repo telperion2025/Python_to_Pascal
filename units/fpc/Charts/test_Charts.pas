@@ -344,6 +344,80 @@ begin
   end;
 end;
 
+{ The middles of circles, left to right in the text of the picture }
+function Middles(const Svg, Attribute: string; Count: Integer):
+  TDoubleArray;
+var
+  I, Fault: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Count);
+  for I := 0 to Count - 1 do
+    Val(First(Svg, 'circle', '', Attribute, I), Result[I], Fault);
+end;
+
+procedure RunSwarms;
+var
+  Chart: TChart;
+  P: TPicture;
+  X, Y: TDoubleArray;
+  I, J, Near_: Integer;
+begin
+  Chart := TChart.Create('', 400, 300);
+  try
+    Chart.AddViolin(Arr([1, 2, 3, 4, 100]), 'x');
+    Chart.AddViolin(Arr([1, 2, 3, 4, 5]), 'y');
+    Chart.AddBox(Arr([1, 2, 3, 4, 5]), 'y');
+    P := Chart.Picture;
+    CheckCount(P.Svg, 'path', 'violin', 2, 'violins');
+    CheckCount(P.Svg, 'text', 'tm', 2, 'two places');
+    TestKit.CheckStr('x'#10'upper quartile 4'#10'median 3'#10 +
+      'lower quartile 2'#10'5 values', First(P.Svg, 'title', '', ''),
+      'text of a violin');
+    TestKit.Check(P.Table.CountChar('y') = 1, 'one row for y');
+  finally
+    Chart.Free;
+  end;
+  Chart := TChart.Create('', 400, 300);
+  try
+    Chart.AddSwarm(Arr([5, 1, 1, 1, 1.01, 3]), 'x');
+    Chart.AddUpright(0.25, 'limit');
+    P := Chart.Picture;
+    CheckCount(P.Svg, 'circle', 'swarm', 6, 'points');
+    X := Middles(P.Svg, 'cx', 6);
+    Y := Middles(P.Svg, 'cy', 6);
+    Near_ := 0;
+    for I := 0 to 5 do
+      for J := 0 to I - 1 do
+        if Sqr(X[I] - X[J]) + Sqr(Y[I] - Y[J]) < 36 then
+          Inc(Near_);
+    TestKit.CheckInt(Near_, 0, 'points that cover one another');
+    TestKit.CheckNear(X[5], X[4], 'alone in the middle', 1E-9);
+    CheckCount(P.Svg, 'line', 'ref', 1, 'upright line');
+    TestKit.CheckStr('limit 0.25', First(P.Svg, 'text', 'halo', ''),
+      'its name');
+  finally
+    Chart.Free;
+  end;
+  Chart := TChart.Create('', 400, 300);
+  try
+    Chart.AddBubbles(Arr([1, 2, 3]), Arr([1, 2, 3]), Arr([0, 4, 16]), '',
+      Words(['', 'b', '']));
+    P := Chart.Picture;
+    { the largest first; the area follows the size }
+    TestKit.CheckStr('24', First(P.Svg, 'circle', '', 'r'), 'largest');
+    TestKit.CheckStr('13.3', First(P.Svg, 'circle', '', 'r', 1), 'middle');
+    TestKit.CheckStr('2.5', First(P.Svg, 'circle', '', 'r', 2), 'none');
+    TestKit.CheckStr('b'#10'2, 2'#10'size 4', First(P.Svg, 'title', '', '',
+      1), 'text of a bubble');
+    CheckCount(P.Svg, 'text', 'tag', 1, 'labels');
+    TestKit.Check(Pos('<td>b</td><td>2</td><td>2</td><td>4</td>',
+      P.Table) > 0, 'table of bubbles');
+  finally
+    Chart.Free;
+  end;
+end;
+
 procedure RunOthers;
 var
   Chart: TChart;
@@ -566,6 +640,7 @@ begin
   RunTicks;
   RunLines;
   RunBars;
+  RunSwarms;
   RunOthers;
   RunEmpty;
   Raises(@TooMany, 'nine series');
