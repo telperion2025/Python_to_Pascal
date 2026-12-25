@@ -14,46 +14,38 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y fpc strace
       - name: Build
         run: |
-          mkdir -p /tmp/o /tmp/st; uname -a; nproc
-          fpc -O2 -B "-Fuunits/fpc/*/" "-Fuunits/extras/*/" -FU/tmp/o -o/tmp/o/demo examples/automation_demo.pas > /tmp/o/log 2>&1 || { tail /tmp/o/log; exit 1; }
-      - name: Plain Python, two connections at once
-        run: |
-          cat > /tmp/two.py <<'P'
-          import socket, threading, collections, time
-          seen = collections.Counter()
-          def one(port, gate):
-              gate.wait()
-              try:
-                  s = socket.create_connection(('127.0.0.1', port), 10)
-                  s.close(); seen['ok'] += 1
-              except OSError as e:
-                  seen[str(e)] += 1
-          end = time.time() + 60
-          while time.time() < end:
-              l = socket.create_server(('127.0.0.1', 0)); l.settimeout(0.1)
-              g = threading.Barrier(2)
-              ts = [threading.Thread(target=one, args=(l.getsockname()[1], g)) for _ in range(2)]
-              [t.start() for t in ts]
-              for _ in range(2):
-                  try: l.accept()[0].close()
-                  except OSError as e: seen['accept ' + str(e)] += 1
-              [t.join() for t in ts]; l.close()
-          print(seen)
+          mkdir -p /tmp/o /tmp/st
+          python3 - <<'P'
+          f = 'units/fpc/SocketX/SocketX.pas'
+          t = open(f).read()
+          a = "        Last := Exception(AcquireExceptionObject);\n        Inc(N);\n"
+          assert t.count(a) == 1
+          t = t.replace(a, "        Last := Exception(AcquireExceptionObject);\n        Inc(N);\n"
+            "        WriteLn(StdErr, 'DIAG host=', Host, ' port=', Port, ' list=', Length(List), ' i=', I,\n"
+            "          ' addr=', List[I].Addr.Host, ' aport=', List[I].Addr.Port, ' fam=', List[I].Family,\n"
+            "          ' kind=', List[I].Kind, ' proto=', List[I].Proto, ' shape=', Ord(List[I].Addr.Shape), ' msg=', Last.Message);\n")
+          a = "  if c_connect(TCSock(PtrInt(FFd)), @S, Len) = 0 then\n"
+          assert t.count(a) == 1
+          t = t.replace(a, "  WriteStr(DiagText, 'fd=', FFd, ' len=', Len, ' bytes=', HexStr(PQWord(@S)^, 16), ' timeout=', FTimeout);\n" + a)
+          a = "  Call := TConnectCall.Create;\n"
+          assert t.count(a) == 1
+          t = t.replace(a, "  DiagErr := E;\n" + a)
+          a = "  if E <> 0 then\n  begin\n    SetSockErrno(E);\n    Exit(False);"
+          assert t.count(a) == 1
+          t = t.replace(a, "  if E <> 0 then\n  begin\n    WriteLn(StdErr, 'DIAG so_error=', E, ' fd=', Fd, ' first errno=', DiagErr, ' ', DiagText);\n    SetSockErrno(E);\n    Exit(False);")
+          i = t.index("\nimplementation\n") + len("\nimplementation\n")
+          j = t.index(";", t.index("\nuses", i)) + 1
+          t = t[:j] + "\n\nthreadvar\n  DiagText: ShortString;\n  DiagErr: Integer;\n" + t[j:]
+          open(f, 'w').write(t)
+          f = 'examples/automation_demo.pas'
+          t = open(f).read()
+          a = "  Port := Server.Start('127.0.0.1', 0);\n"
+          assert a in t
+          t = t.replace(a, a + "  WriteLn(StdErr, 'DIAG listening on ', Port);\n")
+          open(f, 'w').write(t)
           P
-          python3 /tmp/two.py
+          fpc -gl -O2 -B "-Fuunits/fpc/*/" "-Fuunits/extras/*/" -FU/tmp/o -o/tmp/o/demo examples/automation_demo.pas > /tmp/o/log 2>&1 || { grep -E "Error|Fatal" /tmp/o/log; exit 1; }
       - name: The demo, many times
         run: |
-          run() { timeout 60 "$@"; }
-          seq 1500 | timeout 150 xargs -P 4 -I{} sh -c 'timeout 40 /tmp/o/demo > /tmp/st/{}.out 2>&1; cmp -s /tmp/st/{}.out examples/automation_demo.expected || { echo BAD {}; diff /tmp/st/{}.out examples/automation_demo.expected | grep "^<" | head -4; }' || true
-          ls /tmp/st | wc -l
-      - name: The demo, one at a time with its system calls
-        run: |
-          n=0; end=$(($(date +%s) + 150))
-          while [ $(date +%s) -lt $end ]; do
-            n=$((n + 1))
-            strace -f -tt -e trace=network,close,poll,ppoll -o /tmp/tr timeout 40 /tmp/o/demo > /tmp/out 2>&1
-            if ! cmp -s /tmp/out examples/automation_demo.expected; then
-              echo "BAD at $n"; cat /tmp/out; head -150 /tmp/tr; break
-            fi
-          done
-          echo "$n runs"
+          seq 100000 | timeout 270 xargs -P 4 -I{} sh -c 'timeout 40 /tmp/o/demo > /tmp/st/{}.out 2>/tmp/st/{}.err; cmp -s /tmp/st/{}.out examples/automation_demo.expected && rm /tmp/st/{}.* && echo OK || { echo BAD {}; cat /tmp/st/{}.err; diff /tmp/st/{}.out examples/automation_demo.expected | grep "^<" | head -4; }' > /tmp/res || true
+          grep -c OK /tmp/res; grep -v OK /tmp/res | head -80
