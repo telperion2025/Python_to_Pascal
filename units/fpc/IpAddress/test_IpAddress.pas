@@ -159,6 +159,34 @@ begin
   Result := JList(J);
 end;
 
+{ the items of the case F, sorted }
+function MixedJson(const F: TStringArray): string;
+var
+  Keys: array of TIpMixedKey;
+  Parts: TStringArray;
+  I: Integer;
+begin
+  Parts := nil;
+  if (Length(F) > 1) and (F[1] <> '') then
+    Parts := F[1].Split([',']);
+  Keys := nil;
+  SetLength(Keys, Length(Parts));
+  for I := 0 to High(Parts) do
+    if Pos('/', Parts[I]) > 0 then
+      Keys[I] := IpAddress.GetMixedTypeKey(ParseIpNetworkStr(Parts[I]))
+    else
+      Keys[I] := IpAddress.GetMixedTypeKey(ParseIpAddressStr(Parts[I]));
+  IpAddress.IpMixedSort(Keys);
+  Result := '';
+  for I := 0 to High(Keys) do
+  begin
+    if I > 0 then
+      Result := Result + ',';
+    Result := Result + '"' + IpAddress.IpMixedToString(Keys[I]) + '"';
+  end;
+  Result := '[' + Result + ']';
+end;
+
 function RunIpCase(const C: string): string;
 var
   F, Parts: TStringArray;
@@ -223,6 +251,7 @@ begin
             Nets[I] := ParseIpNetworkStr(Parts[I]);
           Result := NetsJson(CollapseAddresses(Nets));
         end;
+      'm': Result := MixedJson(F);
     else
       Result := 'unknown case kind ' + F[0];
     end;

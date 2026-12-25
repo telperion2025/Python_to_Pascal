@@ -24,7 +24,8 @@ unit IpAddress;
       Int64 operands), int() (IpToDecimal), v4/v6_int_to_packed,
       summarize_address_range and collapse_addresses (networks
       only: pass an address as its host network).
-      get_mixed_type_key is not ported.
+    - get_mixed_type_key gives a TIpMixedKey, for IpMixedCompare and
+      IpMixedSort. An interface is not taken: pass its address.
     - num_addresses returns a decimal string (NetNumAddresses);
       NetNumAddresses64 raises EIpError past UInt64 range.
     - Strings are UTF-8 bytes; IPv6 scope ids are preserved on
@@ -64,6 +65,15 @@ type
   end;
 
   TIpNetworkArray = array of TIpNetwork;
+
+  { get_mixed_type_key(): (version, address), or (version, network
+    address, netmask) }
+  TIpMixedKey = record
+    IsNetwork: Boolean;
+    Addr: TIpAddress;
+    NetMask: TIpAddress;
+    PrefixLen: Integer;
+  end;
 
 function ParseIpv4Address(const S: string): TIpAddress;
 function ParseIpv6Address(const S: string): TIpAddress;
@@ -197,6 +207,18 @@ function SummarizeAddressRange(const First, Last: TIpAddress): TIpNetworkArray;
 { collapse_addresses over networks (pass an address as its /32 or
   /128 host network). }
 function CollapseAddresses(const Nets: array of TIpNetwork): TIpNetworkArray;
+
+{ A key for sorting networks and addresses together: IPv4 before IPv6,
+  then by the address, where the address itself goes before a network
+  that begins with it, and then the larger network first. }
+function GetMixedTypeKey(const A: TIpAddress): TIpMixedKey; overload;
+function GetMixedTypeKey(const N: TIpNetwork): TIpMixedKey; overload;
+{ less than 0, 0 or more }
+function IpMixedCompare(const A, B: TIpMixedKey): Integer;
+{ sorted(..., key=get_mixed_type_key), which is stable }
+procedure IpMixedSort(var Keys: array of TIpMixedKey);
+{ the address or the network of the key }
+function IpMixedToString(const Key: TIpMixedKey): string;
 
 implementation
 
@@ -2538,6 +2560,64 @@ begin
   for I := 0 to High(NetList) do
     AppendNet(Addrs, NetList[I]);
   Result := CollapseInternal(Addrs);
+end;
+
+function GetMixedTypeKey(const A: TIpAddress): TIpMixedKey;
+begin
+  Result.IsNetwork := False;
+  Result.Addr := A;
+  Result.NetMask := A;
+  Result.PrefixLen := -1;
+end;
+
+function GetMixedTypeKey(const N: TIpNetwork): TIpMixedKey;
+begin
+  Result.IsNetwork := True;
+  Result.Addr := N.Addr;
+  Result.NetMask := NetNetmask(N);
+  Result.PrefixLen := N.PrefixLen;
+end;
+
+function IpMixedCompare(const A, B: TIpMixedKey): Integer;
+begin
+  Result := A.Addr.Version - B.Addr.Version;
+  if Result = 0 then
+    Result := IpCompare(A.Addr, B.Addr);
+  if Result <> 0 then
+    Exit;
+  { the shorter tuple is the smaller one }
+  Result := Ord(A.IsNetwork) - Ord(B.IsNetwork);
+  if (Result = 0) and A.IsNetwork then
+    Result := IpCompare(A.NetMask, B.NetMask);
+end;
+
+procedure IpMixedSort(var Keys: array of TIpMixedKey);
+var
+  I, J: Integer;
+  Key: TIpMixedKey;
+begin
+  for I := 1 to High(Keys) do
+  begin
+    Key := Keys[I];
+    J := I;
+    while (J > 0) and (IpMixedCompare(Key, Keys[J - 1]) < 0) do
+    begin
+      Keys[J] := Keys[J - 1];
+      Dec(J);
+    end;
+    Keys[J] := Key;
+  end;
+end;
+
+function IpMixedToString(const Key: TIpMixedKey): string;
+var
+  N: TIpNetwork;
+begin
+  if not Key.IsNetwork then
+    Exit(IpToString(Key.Addr));
+  N.Addr := Key.Addr;
+  N.PrefixLen := Key.PrefixLen;
+  Result := IpNetworkToString(N);
 end;
 
 end.

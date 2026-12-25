@@ -19,9 +19,11 @@ A case is fields joined with '`':
     q`HI`LO                v6_int_to_packed(HI << 64 | LO).hex()
     r`FIRST`LAST           summarize_address_range(...)
     c`NET,NET,...          collapse_addresses(networks)
+    m`ITEM,ITEM,...        sorted(items, key=get_mixed_type_key) of
+                           addresses, and networks with a '/'
 i, h and n expect a JSON list of the strings taken, followed by true
 when the iterator was exhausted. The others expect the str() of the
-result (JSON list of str for r and c). An exception gives
+result (JSON list of str for r, c and m). An exception gives
 'E:<Exception>:<str(exc)>'.
 """
 
@@ -197,6 +199,25 @@ for _ in range(700):
             continue
     add(['c', ','.join(str(n) for n in nets)],
         lambda: dump([str(x) for x in ip.collapse_addresses(nets)]))
+
+
+# after the others, so that these stay as they are
+for _ in range(60):
+    items = []
+    for _ in range(random.randint(0, 9)):
+        n = rnet()
+        items.append(n)
+        r = random.random()
+        if r < 0.4:
+            items.append(n.network_address)
+        elif r < 0.6:
+            items.append(n[-1])
+        elif r < 0.8 and n.prefixlen < n.max_prefixlen:
+            items.append(next(n.subnets()))
+    random.shuffle(items)
+    add(['m', ','.join(map(str, items))],
+        lambda: dump([str(x)
+                      for x in sorted(items, key=ip.get_mixed_type_key)]))
 
 
 def lit(s, indent='    '):
